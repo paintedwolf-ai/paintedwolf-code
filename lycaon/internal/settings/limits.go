@@ -137,7 +137,7 @@ func (s *LimitsStore) PutProject(projectDir string, lim SessionLimits) error {
 	lim = projectLayer(lim)
 	path := projectLimitsPath(projectDir)
 	if lim == (SessionLimits{}) {
-		if err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(path)}); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if _, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(path)}); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil

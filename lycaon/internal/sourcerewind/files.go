@@ -91,6 +91,8 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 	return nil
 }
 
+var testHookBeforeRenameRemove func()
+
 func pubStatePtr(s fseffect.PublicationState) *fseffect.PublicationState {
 	return &s
 }
@@ -101,35 +103,26 @@ func removeState(root string, v sourceledger.RestorableVersion) (*fseffect.Publi
 		return pubStatePtr(fseffect.PublicationNotCommitted), err
 	}
 	if v.State == api.SourceVersionStateLink {
-		if err := matchState(root, v); err != nil {
-			return pubStatePtr(fseffect.PublicationNotCommitted), err
-		}
-		return nil, fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveLink, Location: loc, LinkSHA256: v.SHA256})
+		pub, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveLink, Location: loc, LinkSHA256: v.SHA256})
+		return pubStatePtr(pub), err
 	}
-	beforeCommitFailed := false
-	err = fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: loc, BeforeCommit: func(target fseffect.Target) error {
+	pub, err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: loc, BeforeCommit: func(target fseffect.Target) error {
 		// The descriptor held by fseffect confines the last check and unlink.
 		file, err := target.Open()
 		if err != nil {
-			beforeCommitFailed = true
 			return err
 		}
 		raw, readErr := io.ReadAll(io.LimitReader(file, int64(len(v.Content))+1))
 		_ = file.Close()
 		if readErr != nil {
-			beforeCommitFailed = true
 			return readErr
 		}
 		if textfile.SHA256(raw) != v.SHA256 {
-			beforeCommitFailed = true
 			return fmt.Errorf("rewind file changed: %s", v.Path)
 		}
 		return nil
 	}})
-	if err != nil && beforeCommitFailed {
-		return pubStatePtr(fseffect.PublicationNotCommitted), err
-	}
-	return nil, err
+	return pubStatePtr(pub), err
 }
 
 func replaceState(root string, before, after sourceledger.RestorableVersion, mode uint32, allowedRoots []string) (*fseffect.PublicationState, error) {
@@ -147,21 +140,17 @@ func replaceState(root string, before, after sourceledger.RestorableVersion, mod
 		if err := projectpaths.AdmitLinkTargetRoots(filepath.Join(root, filepath.FromSlash(after.Path)), string(after.Content), allowedRoots); err != nil {
 			return pubStatePtr(fseffect.PublicationNotCommitted), err
 		}
-		beforeCommitFailed := false
-		err = fseffect.Link(fseffect.LinkRequest{Location: loc, Target: string(after.Content), Replace: before.State != api.SourceVersionStateAbsent, BeforeCommit: func(fseffect.Target) error {
-			if err := matchState(root, before); err != nil {
-				beforeCommitFailed = true
-				return err
-			}
-			return nil
+		pub, err := fseffect.Link(fseffect.LinkRequest{Location: loc, Target: string(after.Content), Replace: before.State != api.SourceVersionStateAbsent, BeforeCommit: func(fseffect.Target) error {
+			return matchState(root, before)
 		}})
-		if err != nil && beforeCommitFailed {
-			return pubStatePtr(fseffect.PublicationNotCommitted), err
-		}
-		return nil, err
+		return pubStatePtr(pub), err
 	}
 	res, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: loc, Source: bytes.NewReader(after.Content), Mode: os.FileMode(mode), DirMode: 0o755,
+		Location:     loc,
+		Source:       bytes.NewReader(after.Content),
+		Mode:         os.FileMode(mode),
+		DirMode:      0o755,
+		NoReplace:    before.State == api.SourceVersionStateAbsent,
 		BeforeCommit: func(_ fseffect.Target, _ fseffect.Result) error { return matchState(root, before) },
 	})
 	pub := res.Publication
@@ -173,7 +162,10 @@ func replaceState(root string, before, after sourceledger.RestorableVersion, mod
 }
 
 // A rename publishes the target only while absent so an external file at the
-// destination is never adopted, then removes the source path.
+// destination is never adopted, then removes the source path. If removing the
+// source fails, the newly written target is taken back while it still matches
+// our exact content so the step remains cleanly not committed; if taking back
+// the target also fails, both paths are named as diverged.
 func transition(f File, before, after sourceledger.RestorableVersion) (*fseffect.PublicationState, error) {
 	if before.Path == after.Path {
 		if before.State == after.State && before.SHA256 == after.SHA256 {
@@ -183,9 +175,6 @@ func transition(f File, before, after sourceledger.RestorableVersion) (*fseffect
 			return nil, nil
 		}
 		if after.State == api.SourceVersionStateAbsent {
-			if err := matchState(f.RootPath, before); err != nil {
-				return pubStatePtr(fseffect.PublicationNotCommitted), err
-			}
 			return removeState(f.RootPath, before)
 		}
 		return replaceState(f.RootPath, before, after, f.Mode, f.AllowedRoots)
@@ -201,15 +190,28 @@ func transition(f File, before, after sourceledger.RestorableVersion) (*fseffect
 		return pubStatePtr(fseffect.PublicationNotCommitted), err
 	}
 	if pub, err := replaceState(f.RootPath, absent, after, f.Mode, f.AllowedRoots); err != nil {
-		return pub, err
+		if pub == nil || !pub.Committed() {
+			return pubStatePtr(fseffect.PublicationNotCommitted), err
+		}
+		// Target was published but directory sync failed; try to take it back
+		// so the operation does not strand both paths.
+		if _, undoErr := removeState(f.RootPath, after); undoErr != nil {
+			return pubStatePtr(fseffect.PublicationNotCommitted), fmt.Errorf("rewind rename diverged between %s and %s: %w", before.Path, after.Path, errors.Join(err, undoErr))
+		}
+		return pubStatePtr(fseffect.PublicationNotCommitted), err
 	}
-	absentBefore := before
-	absentBefore.State = api.SourceVersionStateAbsent
-	absentBefore.SHA256 = ""
-	absentBefore.Content = nil
-	if err := matchState(f.RootPath, absentBefore); err == nil {
-		return nil, nil
+	if testHookBeforeRenameRemove != nil {
+		testHookBeforeRenameRemove()
 	}
-	_, err := removeState(f.RootPath, before)
-	return nil, err
+	remPub, remErr := removeState(f.RootPath, before)
+	if remErr == nil {
+		return remPub, nil
+	}
+	if remPub != nil && remPub.Committed() {
+		return remPub, remErr
+	}
+	if _, undoErr := removeState(f.RootPath, after); undoErr != nil {
+		return pubStatePtr(fseffect.PublicationNotCommitted), fmt.Errorf("rewind rename diverged between %s and %s: %w", before.Path, after.Path, errors.Join(remErr, undoErr))
+	}
+	return pubStatePtr(fseffect.PublicationNotCommitted), remErr
 }

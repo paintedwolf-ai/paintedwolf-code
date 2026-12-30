@@ -251,6 +251,25 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 		case sourceeffect.EffectReceiptCommitted:
 			return matchEffectResult(f, before, after)
 		case sourceeffect.EffectReceiptUnapplied:
+			// A stop between publishing a rename target and removing its source
+			// leaves both endpoints with their exact expected content; finish
+			// the interrupted rename by removing the source.
+			if before.Path != after.Path && matchState(f.RootPath, before) == nil && matchState(f.RootPath, after) == nil {
+				o.StepAttempt++
+				if err := save(); err != nil {
+					return err
+				}
+				effect, err = buildFileEffect(o, index, reverse, o.StepAttempt)
+				if err != nil {
+					return err
+				}
+				pending, err := s.Mutations.PrepareEffect(ctx, effect)
+				if err != nil {
+					return err
+				}
+				remPub, remErr := removeState(f.RootPath, before)
+				return errors.Join(remErr, pending.Finish(ctx, remPub, remErr))
+			}
 			// Only mint a new attempt ID when disk proves the earlier attempt
 			// left the pre-step state completely unchanged.
 			if err := matchEffectBefore(f, before, after); err != nil {

@@ -16,17 +16,17 @@ func TestLinkPublishesEntryWithoutFollowingReplacedTarget(t *testing.T) {
 		testutil.FailErr(t, "write file", err)
 	}
 	loc := Location{Root: root, Rel: "link"}
-	if err := Link(LinkRequest{Location: loc, Target: "target"}); err != nil {
-		testutil.FailErr(t, "Link failed", err)
+	if pub, err := Link(LinkRequest{Location: loc, Target: "target"}); err != nil || !pub.Committed() {
+		t.Fatalf("Link failed: pub=%v err=%v", pub, err)
 	}
 	if got, err := os.Readlink(filepath.Join(root, "link")); err != nil || got != "target" {
 		t.Fatalf("created link = %q, %v", got, err)
 	}
-	if err := Link(LinkRequest{Location: loc, Target: "missing"}); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("no-force replacement = %v", err)
+	if pub, err := Link(LinkRequest{Location: loc, Target: "missing"}); !errors.Is(err, os.ErrExist) || pub != PublicationNotCommitted {
+		t.Fatalf("no-force replacement = (%v, %v), want (not committed, ErrExist)", pub, err)
 	}
-	if err := Link(LinkRequest{Location: loc, Target: "missing", Replace: true}); err != nil {
-		testutil.FailErr(t, "Link failed", err)
+	if pub, err := Link(LinkRequest{Location: loc, Target: "missing", Replace: true}); err != nil || !pub.Committed() {
+		t.Fatalf("Link replace failed: pub=%v err=%v", pub, err)
 	}
 	if got, err := os.Readlink(filepath.Join(root, "link")); err != nil || got != "missing" {
 		t.Fatalf("replaced link = %q, %v", got, err)
@@ -87,7 +87,8 @@ func TestHardLinkRetainsAndReplacesInodeWithoutFollowingSymlink(t *testing.T) {
 
 	// Refuses symlink source.
 	symLoc := Location{Root: root, Rel: "sym"}
-	testutil.FailErr(t, "create symlink", Link(LinkRequest{Location: symLoc, Target: "a.txt"}))
+	_, err = Link(LinkRequest{Location: symLoc, Target: "a.txt"})
+	testutil.FailErr(t, "create symlink", err)
 	if err := HardLink(HardLinkRequest{
 		Source:   symLoc,
 		Location: Location{Root: retainRoot, Rel: "bad"},

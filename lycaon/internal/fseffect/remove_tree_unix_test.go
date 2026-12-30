@@ -123,7 +123,7 @@ func TestFileRemovalRestoresPipeWithoutAWriter(t *testing.T) {
 	testutil.FailErr(t, "create replacement pipe", unix.Mkfifo(path, 0600))
 	before, err := os.Lstat(path)
 	testutil.FailErr(t, "observe pipe", err)
-	if err := Remove(RemoveRequest{Location: Location{Root: root, Rel: "result"}, Kind: RemoveFile}); err == nil {
+	if _, err := Remove(RemoveRequest{Location: Location{Root: root, Rel: "result"}, Kind: RemoveFile}); err == nil {
 		t.Fatal("accepted pipe as file")
 	}
 	after, err := os.Lstat(path)

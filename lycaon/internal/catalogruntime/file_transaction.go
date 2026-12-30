@@ -308,7 +308,7 @@ func restoreCatalogFile(target string, before []byte, existed bool, after []byte
 		return verifyUnwrittenCatalogFile(target, before, existed)
 	}
 	if !existed {
-		err := fseffect.Remove(fseffect.RemoveRequest{
+		_, err := fseffect.Remove(fseffect.RemoveRequest{
 			Kind:         fseffect.RemoveFile,
 			Location:     fseffect.PathLocation(target),
 			BeforeCommit: fseffect.RequireTargetContent(after),

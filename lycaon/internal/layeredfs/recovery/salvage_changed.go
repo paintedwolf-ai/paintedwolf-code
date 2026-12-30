@@ -107,7 +107,8 @@ func retainEntry(c *Coordinator, src, staging, rel string) (int64, error) {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(staging, rel)), 0o700); err != nil {
 			return 0, err
 		}
-		return 0, fseffect.Link(fseffect.LinkRequest{Location: fseffect.Location{Root: staging, Rel: rel}, Target: link})
+		_, err = fseffect.Link(fseffect.LinkRequest{Location: fseffect.Location{Root: staging, Rel: rel}, Target: link})
+		return 0, err
 	case info.Mode().IsRegular():
 		return retainRegularFile(c, src, staging, rel, info)
 	default:

@@ -53,6 +53,13 @@ func entryOutcome(err error) (writeOutcome, error) {
 	}
 }
 
+func publicationOutcome(pub fseffect.PublicationState, err error) (writeOutcome, error) {
+	if pub.Committed() {
+		return writeCommitted, err
+	}
+	return writeUnchanged, err
+}
+
 func beginWorkerEffect(tc tools.ToolContext) func(bool) {
 	if !skipWorkerMutationHooks(tc) && tc.Source.WorkerCoord != nil {
 		if settle := tc.Source.WorkerCoord.BeginWorkerEffect(tc.Identity.WorkerJobID); settle != nil {

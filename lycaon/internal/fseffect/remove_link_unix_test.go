@@ -26,7 +26,7 @@ func TestConditionalLinkRemoveDeletesMatchingLinkWithoutAffectingTarget(t *testi
 	linkPath := filepath.Join(root, "alias.txt")
 	testutil.FailErr(t, "create symlink", os.Symlink("target.txt", linkPath))
 
-	err := Remove(RemoveRequest{Kind: RemoveLink,
+	_, err := Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "alias.txt"},
 		LinkSHA256: linkDigestHex("target.txt"),
 	})
@@ -47,7 +47,7 @@ func TestConditionalLinkRemovePreservesRegularReplacement(t *testing.T) {
 	entryPath := filepath.Join(root, "alias.txt")
 	testutil.FailErr(t, "seed replacement file", os.WriteFile(entryPath, []byte("replacement-data"), 0o600))
 
-	err := Remove(RemoveRequest{Kind: RemoveLink,
+	_, err := Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "alias.txt"},
 		LinkSHA256: linkDigestHex("original-target.txt"),
 	})
@@ -66,7 +66,7 @@ func TestConditionalLinkRemovePreservesChangedLinkTarget(t *testing.T) {
 	linkPath := filepath.Join(root, "alias.txt")
 	testutil.FailErr(t, "create changed symlink", os.Symlink("other-target.txt", linkPath))
 
-	err := Remove(RemoveRequest{Kind: RemoveLink,
+	_, err := Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "alias.txt"},
 		LinkSHA256: linkDigestHex("original-target.txt"),
 	})
@@ -92,7 +92,7 @@ func TestConditionalLinkRemoveRaceBeforeStagePreservesReplacement(t *testing.T) 
 	}
 	t.Cleanup(func() { testHookBeforeLinkStage = prevHook })
 
-	err := Remove(RemoveRequest{Kind: RemoveLink,
+	_, err := Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "alias.txt"},
 		LinkSHA256: linkDigestHex("original-target.txt"),
 	})
@@ -117,7 +117,7 @@ func TestConditionalLinkRemoveRaceDuringVerifyPreservesConcurrentReplacement(t *
 	}
 	t.Cleanup(func() { testHookBeforeLinkVerify = prevHook })
 
-	err := Remove(RemoveRequest{Kind: RemoveLink,
+	_, err := Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "alias.txt"},
 		LinkSHA256: linkDigestHex("original-target.txt"),
 	})
@@ -144,7 +144,7 @@ func TestConditionalLinkRemoveRaceBeforeStageDirectoryRestored(t *testing.T) {
 	}
 	t.Cleanup(func() { testHookBeforeLinkStage = prevHook })
 
-	err := Remove(RemoveRequest{Kind: RemoveLink,
+	_, err := Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "alias.txt"},
 		LinkSHA256: linkDigestHex("original-target.txt"),
 	})
@@ -165,7 +165,7 @@ func TestConditionalLinkRemoveRaceBeforeStageDirectoryRestored(t *testing.T) {
 
 func TestConditionalLinkRemoveMissingEntryPreservesNotExist(t *testing.T) {
 	root := t.TempDir()
-	err := Remove(RemoveRequest{Kind: RemoveLink,
+	_, err := Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "missing.txt"},
 		LinkSHA256: linkDigestHex("target.txt"),
 	})

@@ -399,7 +399,7 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 		}
 	}
 	return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
-		return entryOutcome(fseffect.Remove(remove))
+		return publicationOutcome(fseffect.Remove(remove))
 	})
 }
 

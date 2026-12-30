@@ -448,14 +448,14 @@ func verifyWindowsTarget(target windowsTarget, want Result, buffer []byte) error
 }
 
 // Remove deletes a target by handle without reopening an absolute path.
-func Remove(req RemoveRequest) error {
+func Remove(req RemoveRequest) (PublicationState, error) {
 	parent, err := openWindowsParent(req.Location, false, true)
 	if err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	defer parent.close()
 	if err := req.validate(); err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	if req.Kind == RemoveLink {
 		return removeWindowsLinkConditionally(parent, req.LinkSHA256)
@@ -474,28 +474,31 @@ func Remove(req RemoveRequest) error {
 	handle, err := ntOpenRelativeShared(parent.handle, parent.name,
 		access, windows.FILE_OPEN, options, share)
 	if err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	if req.BeforeCommit != nil {
 		target := windowsHandleTarget{handle: handle, path: filepath.Join(parent.path, parent.name)}
 		info, statErr := target.Lstat()
 		if statErr != nil || !info.Mode().IsRegular() {
 			_ = windows.CloseHandle(handle)
-			return fmt.Errorf("conditional remove requires a regular file")
+			return PublicationNotCommitted, fmt.Errorf("conditional remove requires a regular file")
 		}
 		if err := req.BeforeCommit(target); err != nil {
 			_ = windows.CloseHandle(handle)
-			return err
+			return PublicationNotCommitted, err
 		}
 	}
 	if err := deleteWindowsHandle(handle); err != nil {
 		_ = windows.CloseHandle(handle)
-		return err
+		return PublicationNotCommitted, err
 	}
 	if err := windows.CloseHandle(handle); err != nil {
-		return err
+		return PublicationReplaced, afterRename(err)
 	}
-	return windows.FlushFileBuffers(parent.handle)
+	if err := windows.FlushFileBuffers(parent.handle); err != nil {
+		return PublicationReplaced, afterRename(err)
+	}
+	return PublicationDurable, nil
 }
 
 // Rename moves a target through held source and destination parent handles.

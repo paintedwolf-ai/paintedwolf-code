@@ -3,11 +3,14 @@ package sourcerewind
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestLinkTransitionRemovesAndRestoresRetainedText(t *testing.T) {
@@ -45,4 +48,57 @@ func TestLinkTransitionRefusesTargetOutsideAttachedRoot(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(root, "link")); !os.IsNotExist(err) {
 		t.Fatalf("outside link appeared: %v", err)
 	}
+}
+
+func TestRenameRemovalFailureTakesBackTargetOrReportsDiverged(t *testing.T) {
+	content := []byte("rename-body\n")
+	before := sourceledger.RestorableVersion{
+		RootID: "r", Path: "src.txt", State: api.SourceVersionStateContent,
+		SHA256: textfile.SHA256(content), Content: content,
+	}
+	after := sourceledger.RestorableVersion{
+		RootID: "r", Path: "dst.txt", State: api.SourceVersionStateContent,
+		SHA256: textfile.SHA256(content), Content: content,
+	}
+
+	t.Run("takes_back_target_and_reports_not_committed", func(t *testing.T) {
+		root := t.TempDir()
+		testutil.FailErr(t, "seed src", os.WriteFile(filepath.Join(root, "src.txt"), content, 0o644))
+		testHookBeforeRenameRemove = func() {
+			testutil.FailErr(t, "mutate src before remove", os.WriteFile(filepath.Join(root, "src.txt"), []byte("external-src\n"), 0o644))
+		}
+		t.Cleanup(func() { testHookBeforeRenameRemove = nil })
+
+		pub, err := transition(File{RootPath: root, Mode: 0o644}, before, after)
+		if err == nil {
+			t.Fatal("transition succeeded despite source changing before removal")
+		}
+		if pub == nil || *pub != fseffect.PublicationNotCommitted {
+			t.Fatalf("publication = %v, want PublicationNotCommitted", pub)
+		}
+		if _, statErr := os.Lstat(filepath.Join(root, "dst.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("target dst.txt was not taken back: %v", statErr)
+		}
+	})
+
+	t.Run("reports_diverged_with_both_paths_when_takeback_fails", func(t *testing.T) {
+		root := t.TempDir()
+		testutil.FailErr(t, "seed src", os.WriteFile(filepath.Join(root, "src.txt"), content, 0o644))
+		testHookBeforeRenameRemove = func() {
+			testutil.FailErr(t, "mutate src", os.WriteFile(filepath.Join(root, "src.txt"), []byte("external-src\n"), 0o644))
+			testutil.FailErr(t, "mutate dst", os.WriteFile(filepath.Join(root, "dst.txt"), []byte("external-dst\n"), 0o644))
+		}
+		t.Cleanup(func() { testHookBeforeRenameRemove = nil })
+
+		pub, err := transition(File{RootPath: root, Mode: 0o644}, before, after)
+		if err == nil {
+			t.Fatal("transition succeeded despite both endpoints diverging")
+		}
+		if pub == nil || *pub != fseffect.PublicationNotCommitted {
+			t.Fatalf("publication = %v, want PublicationNotCommitted", pub)
+		}
+		if !strings.Contains(err.Error(), "diverged") || !strings.Contains(err.Error(), "src.txt") || !strings.Contains(err.Error(), "dst.txt") {
+			t.Fatalf("error = %q, want diverged naming both src.txt and dst.txt", err.Error())
+		}
+	})
 }
