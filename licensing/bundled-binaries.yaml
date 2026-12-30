@@ -10,11 +10,14 @@
 #     name: string
 #     artifact: opengrep derives version, licence and notices from its release
 #               (artifact entries contain only name and artifact)
-#     version: string
+#     pin: { file: string, entry: string }
+#          derives version and source_url from the named repository pin file;
+#          must not be combined with version, source_url, or source_path
+#     version: string (only when no pin exists in this repository)
 #     license: SPDX id or short name
 #     source_url: URL where corresponding source may be obtained
 #     source_path: corresponding source inside the application resources
-#                  (exactly one of source_url or source_path)
+#                  (exactly one of source_url or source_path when not pinned)
 #     license_text_file: optional path relative to this file's directory
 #                        (required when license is copyleft / LGPL / GPL)
 
@@ -28,24 +31,27 @@ binaries:
   # manifest sees it. Git Credential Manager is pruned by
   # scripts/gitengine-fetch.sh and does not ship.
   - name: git
-    version: "2.56.1"
+    pin:
+      file: lycaon/config/gitengine/pin.yaml
+      entry: git
     license: GPL-2.0
-    source_url: https://github.com/git/git
     license_text_file: texts/GPL-2.0.txt
 
   - name: git-lfs
-    version: "3.8.1"
+    pin:
+      file: lycaon/config/gitengine/pin.yaml
+      entry: git-lfs
     license: MIT
-    source_url: https://github.com/git-lfs/git-lfs
     license_text_file: texts/MIT-git-lfs.txt
 
   # The Linux Git toolchain links curl, OpenSSL and zlib statically. Its
   # licenses/ directory, with every component's texts and notices, ships in the
   # staged tree; this archive is the complete corresponding source.
   - name: paintedwolf-git (Linux Git toolchain)
-    version: "2.56.1+paintedwolf.1"
+    pin:
+      file: lycaon/config/gitengine/pin.yaml
+      entry: paintedwolf-git
     license: GPL-2.0
-    source_url: https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v2.56.1+paintedwolf.1/paintedwolf-git-2.56.1+paintedwolf.1-source.tar.gz
     license_text_file: texts/GPL-2.0.txt
 
   # Linux text recognition engine staged into engine-root/ocr by
@@ -53,9 +59,10 @@ binaries:
   # lycaon/config/runtime/ocrengine/pin.yaml; the paintedwolf-tesseract producer builds
   # it statically from these sources, so no dependency manifest sees them.
   - name: tesseract
-    version: "5.5.3"
+    pin:
+      file: lycaon/config/runtime/ocrengine/pin.yaml
+      entry: tesseract
     license: Apache-2.0
-    source_url: https://github.com/tesseract-ocr/tesseract
     license_text_file: texts/Apache-2.0.txt
 
   - name: leptonica
@@ -84,45 +91,51 @@ binaries:
     license_text_file: texts/GPL-3.0-with-GCC-exception.txt
 
   - name: chrome-headless-shell
-    version: "158.0.8127.107"
+    pin:
+      file: lycaon/internal/browserengine/chrome_pin.go
+      entry: chrome-headless-shell
     license: BSD-3-Clause
-    source_url: https://github.com/GoogleChromeLabs/chrome-for-testing
     license_text_file: texts/BSD-3-Clause.txt
 
   # TrueType faces embedded in the sidecar for workflow reports and
   # terminal screen captures (lycaon/internal/fonts/). The webview sets itself
   # in the same typefaces from a WOFF2 build — see designkit/provenance.yaml.
   - name: Inter
-    version: "4.1"
+    pin:
+      file: lycaon/internal/fonts/provenance.yaml
+      entry: Inter
     license: OFL-1.1
-    source_url: https://github.com/rsms/inter
     license_text_file: texts/OFL-1.1-inter.txt
 
   - name: JetBrains Mono
-    version: "2.304"
+    pin:
+      file: lycaon/internal/fonts/provenance.yaml
+      entry: JetBrains Mono
     license: OFL-1.1
-    source_url: https://github.com/JetBrains/JetBrainsMono
     license_text_file: texts/OFL-1.1-jetbrainsmono.txt
 
   # Native MLX sources and kernels are shared by both local model runtimes.
   - name: MLX
-    version: "0.32.2"
+    pin:
+      file: third_party/mlx/pin.json
+      entry: mlx
     license: MIT
-    source_url: https://github.com/ml-explore/mlx/tree/1f8e74e3f12f31365464a6867c6579f0e9b29d85
     license_text_file: texts/MIT-mlx.txt
     notice_text_file: texts/mlx-compiled-notices.md
 
-  # Staged into engine-root/decide/models/ from the pins in bialy/models.go.
+  # Staged into engine-root/decide/models/ from decision-release.json.
   - name: Laya multilingual checkpoint
-    version: "e4e9ddf21a7b"
+    pin:
+      file: lycaon/config/packs/painted-wolf/platform/host/decision-release.json
+      entry: laya-multilingual
     license: Apache-2.0
-    source_url: https://huggingface.co/convaiinnovations/laya-multilingual
     license_text_file: texts/Apache-2.0.txt
     notice_text_file: texts/laya-multilingual-notices.md
 
   - name: llama.cpp generation adapter
-    version: "bc428e407a52bd3e21b5985cabeef57cdff9bc4a"
+    pin:
+      file: scripts/generation/sources.json
+      entry: llama.cpp
     license: MIT
-    source_url: https://github.com/ggml-org/llama.cpp/tree/bc428e407a52bd3e21b5985cabeef57cdff9bc4a
     license_text_file: texts/MIT-llama.txt
     notice_text_file: texts/llama-compiled-notices.md
