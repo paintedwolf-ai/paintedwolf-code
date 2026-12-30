@@ -19,12 +19,12 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -200,35 +200,35 @@ func TestOverlayPathsKeepReadableRowsAndNameOnlyRequestedGaps(t *testing.T) {
 func TestWorkerOverlayPathsCoverOnlyItsOwnVisibleChanges(t *testing.T) {
 	f := newOverlayFixture(t)
 	rows, gaps, err := f.overlayPaths(t, true, recordrelations.Request{},
-				api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", ChangedPaths: []string{"main.go"}},
-				api.OverlayMergePlanEntry{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
-				api.OverlayMergePlanEntry{OverlayID: "res-2-missing", Worker: "builder-b", ChangedPaths: []string{"lost.go"}},
-			)
-			if err != nil {
-				t.Fatalf("worker OverlayPaths failed due to denied peer: %v", err)
-			}
-			if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonWithheld {
-				t.Fatalf("worker gaps = %v", gaps)
-			}
-			if len(rows) != 3 {
-				t.Fatalf("got %d overlay_paths rows, want 3: %+v", len(rows), rows)
-			}
-			gotKinds := map[string]string{}
-			for _, r := range rows {
-				if r.WorkerId != f.first {
-					t.Fatalf("row %s WorkerId = %q, want durable %q", r.Path, r.WorkerId, f.first)
-				}
-				if r.RootId != "root-vis" {
-					t.Fatalf("row %s leaked RootId %q, want only root-vis", r.Path, r.RootId)
-				}
-				if r.Complete != 1 {
-					t.Fatalf("row %s Complete = %d, want %d", r.Path, r.Complete, 1)
-				}
-				gotKinds[r.Path] = r.ChangeKind
-			}
-			if gotKinds["main.go"] != "added" || gotKinds[" main.go"] != "modified" || gotKinds[" "] != "deleted" {
-				t.Fatalf("wrong change kinds for literal names: %q", gotKinds)
-			}
+		api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", ChangedPaths: []string{"main.go"}},
+		api.OverlayMergePlanEntry{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
+		api.OverlayMergePlanEntry{OverlayID: "res-2-missing", Worker: "builder-b", ChangedPaths: []string{"lost.go"}},
+	)
+	if err != nil {
+		t.Fatalf("worker OverlayPaths failed due to denied peer: %v", err)
+	}
+	if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonWithheld {
+		t.Fatalf("worker gaps = %v", gaps)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("got %d overlay_paths rows, want 3: %+v", len(rows), rows)
+	}
+	gotKinds := map[string]string{}
+	for _, r := range rows {
+		if r.WorkerId != f.first {
+			t.Fatalf("row %s WorkerId = %q, want durable %q", r.Path, r.WorkerId, f.first)
+		}
+		if r.RootId != "root-vis" {
+			t.Fatalf("row %s leaked RootId %q, want only root-vis", r.Path, r.RootId)
+		}
+		if r.Complete != 1 {
+			t.Fatalf("row %s Complete = %d, want %d", r.Path, r.Complete, 1)
+		}
+		gotKinds[r.Path] = r.ChangeKind
+	}
+	if gotKinds["main.go"] != "added" || gotKinds[" main.go"] != "modified" || gotKinds[" "] != "deleted" {
+		t.Fatalf("wrong change kinds for literal names: %q", gotKinds)
+	}
 }
 
 type stubReviewAssignmentsRepo struct {
@@ -723,7 +723,6 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 				source: appOverlaySource{
 					projectID: testdbseed.DefaultProjectID,
 					records:   f.records,
-					
 				},
 			},
 			{
@@ -731,7 +730,6 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 				source: appOverlaySource{
 					projectID: testdbseed.DefaultProjectID,
 					tasks:     f.tasks,
-					
 				},
 			},
 			{

@@ -20427,6 +20427,8 @@ export interface components {
         };
         /** @description Pending results whose changes or handles could not be determined. */
         WorkerUnknownOverlap: {
+            /** @description The pending results could not be listed. No count is available. */
+            list_unread?: boolean;
             workers?: string[];
             /** @description Worker names in the full result that were left out of this summary. */
             workers_omitted?: number;

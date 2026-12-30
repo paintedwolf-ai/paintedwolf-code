@@ -16,13 +16,13 @@ const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 // PromoteConflict explains why a path needs coordinator reconcile.
 type PromoteConflict struct {
 	OverlapOverlayIDs []string `json:"overlap_overlay_ids,omitempty"`
-	Path          string `json:"path"`
-	Reason        string `json:"reason"`
-	Base          string `json:"base,omitempty"`
-	Primary       string `json:"primary,omitempty"`
-	Branch        string `json:"branch,omitempty"`
-	Hunks         []api.WorkerMergeHunk
-	Summary       []string `json:"summary,omitempty"`
+	Path              string   `json:"path"`
+	Reason            string   `json:"reason"`
+	Base              string   `json:"base,omitempty"`
+	Primary           string   `json:"primary,omitempty"`
+	Branch            string   `json:"branch,omitempty"`
+	Hunks             []api.WorkerMergeHunk
+	Summary           []string `json:"summary,omitempty"`
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
 }
@@ -58,8 +58,8 @@ type promotePrimarySnapshot struct {
 
 // PromoteAssessment classifies every path as clean or conflicting.
 type PromoteAssessment struct {
-	UnknownOverlap *api.WorkerUnknownOverlap `json:"unknown_overlap,omitempty"`
-	overlaps map[string][]string
+	UnknownOverlap    *api.WorkerUnknownOverlap `json:"unknown_overlap,omitempty"`
+	overlaps          map[string][]string
 	Conflicts         []PromoteConflict `json:"conflicts,omitempty"`
 	CleanPaths        []string          `json:"clean_paths,omitempty"`
 	DeletedPaths      []string          `json:"deleted_paths,omitempty"`

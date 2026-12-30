@@ -166,7 +166,6 @@ func TestCountsForSessionRefreshesWorkerAndBatchFacts(t *testing.T) {
 	batchFacts := liveCountsBatch{"phase": batch.PhaseDispatch, "seq": 5}
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
 		Workers: ledger, Workflows: batchFacts,
-
 	})
 	delivered := []string{"result-one"}
 	state.SetDeliveredWorkerIDs(func(_ context.Context, sessionID string) ([]string, error) {

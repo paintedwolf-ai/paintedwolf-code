@@ -20,11 +20,11 @@ func TestTrimOverlayPromoteChunkPreservesRealProjectOverlayToolResult(t *testing
 		overlaps[i] = fmt.Sprintf("ov-dep-%02d", i)
 	}
 	mergeResult := api.WorkerMergeResult{
-		JobID:        "job-real-1",
-		ResultHandle: "ov-real-handle",
-		Mode:         "preview",
-		Status:       api.WorkerMergeStatusPending,
-		SpillHostDir: t.TempDir(),
+		JobID:             "job-real-1",
+		ResultHandle:      "ov-real-handle",
+		Mode:              "preview",
+		Status:            api.WorkerMergeStatusPending,
+		SpillHostDir:      t.TempDir(),
 		OverlapOverlayIDs: overlaps,
 		PathStatus: []api.WorkerPromotePathStatus{
 			{Path: "clean.go", Status: api.WorkerPromotePathOutcomeClean},

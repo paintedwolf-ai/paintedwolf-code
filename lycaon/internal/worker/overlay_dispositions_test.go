@@ -995,7 +995,6 @@ func TestPreviewOverlapAfterProjectEdit(t *testing.T) {
 	}
 }
 
-
 func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 	ctx := t.Context()
 	const origMain = "package p\nconst Val = 1\n"

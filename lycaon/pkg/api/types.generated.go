@@ -13477,7 +13477,9 @@ type WorkerSummaryMeta struct {
 
 // WorkerUnknownOverlap Pending results whose changes or handles could not be determined.
 type WorkerUnknownOverlap struct {
-	Workers []string `json:"workers,omitempty"`
+	// The pending results could not be listed. No count is available.
+	ListUnread bool     `json:"list_unread,omitempty"`
+	Workers    []string `json:"workers,omitempty"`
 	// Worker names in the full result that were left out of this summary.
 	WorkersOmitted int `json:"workers_omitted,omitempty"`
 	// Results without an available name or handle.

@@ -29,16 +29,17 @@ func (s *MergeService) promotionSiblings(ctx context.Context, projectID, session
 	out := promotionSiblings{exact: make(map[layeredfs.QualifiedPath][]string), descendants: make(map[layeredfs.QualifiedPath][]string)}
 	for _, result := range results {
 		var paths []layeredfs.QualifiedPath
+		var readErr error
 		for i := range result.Jobs {
 			if excluded[result.Jobs[i].ID] {
 				continue
 			}
-			err = s.readSiblingChanges(ctx, &result.Jobs[i], func(q layeredfs.QualifiedPath) { paths = append(paths, q) })
-			if err != nil {
+			readErr = s.readSiblingChanges(ctx, &result.Jobs[i], func(q layeredfs.QualifiedPath) { paths = append(paths, q) })
+			if readErr != nil {
 				break
 			}
 		}
-		if err != nil || result.Handle == "" {
+		if readErr != nil || result.Handle == "" {
 			if ctx.Err() != nil {
 				return promotionSiblings{}, ctx.Err()
 			}

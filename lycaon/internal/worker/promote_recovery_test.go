@@ -333,7 +333,7 @@ func TestPromotionUsesOneHostJournal(t *testing.T) {
 			switch scenario {
 			case "both", "duplicate", "unknown", "untrusted":
 				if scenario == "both" {
-					if got, found, err := checkpoint.ReadTransactionID(promoteTransactionDir(dir, id)); err != nil || !found || got != id {
+					if got, found, err := checkpoint.ReadTransactionID(promoteTransactionDir(dir, id)); err != nil || !found || got != promoteTransactionID(id) {
 						t.Fatalf("current journal after recovery: %q, found %v, error %v", got, found, err)
 					}
 					if got, found, err := readShippedPromoteJournal(shippedPromoteJournalPath(previous, id)); err != nil || !found || got.JobID != id {
