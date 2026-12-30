@@ -44,8 +44,8 @@ func (*completionFixture) Get(context.Context, string) (*api.Session, error) {
 func (f *completionFixture) RecordSourceRunTerminal(_ context.Context, _ *api.Session, _, _ string, c tools.SourceRunCapture, _ time.Time) {
 	f.captures = append(f.captures, c)
 }
-func (*completionFixture) AfterTool(_ context.Context, _ *api.Session, _ string, _ map[string]any, out string, _ int, f guidance.ToolResultFacts) (string, guidance.ToolResultFacts) {
-	return out + "\npolicy guidance", f
+func (*completionFixture) AfterToolMessage(_ context.Context, _ *api.Session, _ string, _ map[string]any, out string, _ int, _ guidance.ToolResultFacts) string {
+	return out + "\npolicy guidance"
 }
 func (f *completionFixture) Emit(_ context.Context, _ string, id anchor.ID, env anchor.Envelope) {
 	f.emitted = append(f.emitted, id)

@@ -36,7 +36,7 @@ func TestACOP01WriteLegGitWarningAnnotatesTheCommand(t *testing.T) {
 			t.Fatalf("offered=%v, warning:\n%s", offered, out)
 		}
 	}
-	if plain, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "git status"}, output, 1, guidance.ToolResultFacts{}); plain != output {
+	if plain := mgr.ToolPolicy.AfterToolMessage(context.Background(), sess, "command", map[string]any{"command": "git status"}, output, 1, guidance.ToolResultFacts{}); plain != output {
 		t.Fatalf("a call with no miss was annotated: %q", plain)
 	}
 }
