@@ -282,13 +282,38 @@ class MaintenancePublishTests(unittest.TestCase):
         return dispatched
 
     def test_open_pr_without_all_checks_starts_only_missing_ones(self):
-        existing = [{'number': 42, 'state': 'open', 'html_url': 'https://example.test/pr/42'}]
-        dispatched = self._run_publish(existing, {'ci.yml': [{'id': 1}], 'dco.yml': []})
+        existing = [{'number': 42, 'state': 'open', 'head': {'sha': 'head42'}, 'html_url': 'https://example.test/pr/42'}]
+        dispatched = self._run_publish(existing, {'ci.yml': [{'id': 1, 'head_sha': 'head42'}], 'dco.yml': []})
         self.assertEqual(len(dispatched), 1)
         self.assertIn('/workflows/dco.yml/dispatches', dispatched[0][0])
         self.assertEqual(dispatched[0][1]['inputs']['pull_request'], '42')
 
     def test_human_closed_pr_is_left_alone(self):
-        existing = [{'number': 42, 'state': 'closed', 'html_url': 'https://example.test/pr/42'}]
+        existing = [{'number': 42, 'state': 'closed', 'head': {'sha': 'head42'}, 'html_url': 'https://example.test/pr/42'}]
         dispatched = self._run_publish(existing, {'ci.yml': [], 'dco.yml': []})
         self.assertEqual(dispatched, [])
+
+    def test_open_pr_with_only_stale_head_run_dispatches_missing_checks(self):
+        existing = [{'number': 42, 'state': 'open', 'head': {'sha': 'newsha'},
+                     'html_url': 'https://example.test/pr/42'}]
+        dispatched = []
+
+        def api(path, method='GET', body=None):
+            if method == 'POST':
+                dispatched.append((path, body))
+                return {'number': 42, 'html_url': 'https://example.test/pr/42'}
+            if '/workflows/ci.yml/runs' in path:
+                runs = [{'id': 1, 'head_sha': 'oldsha'}]
+                if 'head_sha=' in path:
+                    want = path.split('head_sha=', 1)[1].split('&', 1)[0]
+                    runs = [r for r in runs if r['head_sha'] == want]
+                return {'workflow_runs': runs}
+            return {'workflow_runs': []}
+
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'o/r'}), \
+                patch.object(maintenance.subprocess, 'run'), \
+                patch.object(maintenance.subprocess, 'check_output', return_value=b'diff-bytes'), \
+                patch.object(maintenance, 'pages', return_value=existing), \
+                patch.object(maintenance, 'api', api):
+            maintenance.publish()
+        self.assertEqual([path.split('/workflows/')[1].split('/')[0] for path, _ in dispatched], ['ci.yml', 'dco.yml'])
