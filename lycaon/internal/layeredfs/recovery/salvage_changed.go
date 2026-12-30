@@ -1,12 +1,10 @@
 package recovery
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -117,20 +115,9 @@ func retainEntry(c *Coordinator, src, staging, rel string) (int64, error) {
 	}
 }
 
-// retainRegularFile links, which keeps the mode, needs no read permission and costs no file
-// data, so a worker that filled the disk can still be canceled. Copying is for volumes where
-// a link cannot exist, and fails honestly when the bytes do not fit.
+// retainRegularFile copies regular files into staging so the retained record of cancelled work
+// has its own inode and cannot change if the live working file is later mutated.
 func retainRegularFile(c *Coordinator, src, staging, rel string, info fs.FileInfo) (int64, error) {
-	err := injectFault(c, PhaseRelease, "link_changed_file")
-	if err == nil {
-		err = fseffect.LinkIntoStaging(fseffect.PathLocation(src), fseffect.Location{Root: staging, Rel: rel})
-	}
-	if err == nil {
-		return info.Size(), nil
-	}
-	if !linkImpossible(err) {
-		return 0, err
-	}
 	if err := injectFault(c, PhaseRelease, "copy_changed_file"); err != nil {
 		return 0, err
 	}
@@ -143,8 +130,4 @@ func retainRegularFile(c *Coordinator, src, staging, rel string, info fs.FileInf
 		return written, err
 	}
 	return written, os.Chmod(dst, info.Mode().Perm())
-}
-
-func linkImpossible(err error) bool {
-	return fseffect.HardLinkUnavailable(err) || errors.Is(err, syscall.EMLINK)
 }
