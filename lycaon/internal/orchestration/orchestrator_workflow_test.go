@@ -331,10 +331,13 @@ func TestPausedWorkflowHoldsItsTopologyRun(t *testing.T) {
 	case err := <-finished:
 		t.Fatalf("the run ended while its workflow was paused: %v", err)
 	}
-	rec.mu.Lock()
-	before := len(rec.order)
-	rec.mu.Unlock()
-	if before != 1 {
+	// A dispatch attempt may reach the admission gate while paused. Only
+	// a committed job means that a worker was actually admitted.
+	jobs := func() (count int) {
+		testutil.FailErr(t, "count jobs", sqlDB.QueryRowContext(ctx, "SELECT count(*) FROM worker_jobs WHERE workflow_run_id = ?", wfRun.ID).Scan(&count))
+		return count
+	}
+	if before := jobs(); before != 1 {
 		t.Fatalf("%d workers ran while the workflow was paused, want the one before it", before)
 	}
 	paused, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
@@ -345,8 +348,8 @@ func TestPausedWorkflowHoldsItsTopologyRun(t *testing.T) {
 	_, err = wfMgr.Controls.Resume(ctx, wfRun.ID)
 	testutil.FailErr(t, "resume workflow", err)
 	testutil.FailErr(t, "finish the topology", <-finished)
-	if len(rec.order) != 2 {
-		t.Fatalf("%d workers ran, want both", len(rec.order))
+	if after := jobs(); after != 2 {
+		t.Fatalf("%d workers ran, want both", after)
 	}
 }
 
