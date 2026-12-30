@@ -81,6 +81,10 @@ export type ChatBlueprintStateDeps = {
   exitWorkflow: (reason?: string) => void;
 };
 
+type BlueprintRead =
+  | { status: "loading" | "failed"; value?: Blueprint }
+  | { status: "ready"; value: Blueprint };
+
 export type ChatBlueprintState = {
   name: Accessor<string | null>;
   reviewOpen: Accessor<boolean>;
@@ -107,6 +111,8 @@ export type ChatBlueprintState = {
   bindBlueprintPath: (blueprintPath: string) => void;
   blueprintWarningFor: (blueprintPath: string) => string | null;
   blueprintLoadingFor: (blueprintPath: string) => boolean;
+  inlineApprovalFor: (blueprintPath: string) => "ready" | "failed" | "blocked";
+  retryBlueprint: (blueprintPath: string) => void;
   blueprintContentFor: (blueprintPath: string) => string | null;
 };
 
@@ -117,8 +123,7 @@ async function sha256Hex(value: string): Promise<string> {
 
 export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlueprintState {
   // Loaded blueprints outlive their run; a run patch never swaps text for the placeholder.
-  const [blueprints, setBlueprints] = createSignal<ReadonlyMap<string, Blueprint>>(new Map());
-  const [pendingKeys, setPendingKeys] = createSignal<ReadonlySet<string>>(new Set());
+  const [reads, setReads] = createSignal<ReadonlyMap<string, BlueprintRead>>(new Map());
   const [reviewOpen, setReviewOpen] = createSignal(false);
   const [reviewView, setReviewView] = createSignal<BlueprintReviewView>("preview");
   const [error, setError] = createSignal<string | null>(null);
@@ -186,6 +191,11 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
   ): Promise<never> => {
     if (err instanceof LycaonApiError && isApiErrorCodeStaleReview(err.code)) {
       if (deps.sessionId() === context.sessionId && projectId() === context.projectId) {
+        if (context.refreshBlueprint && context.blueprintPath) {
+          // Block another approval before the workflow refresh can yield.
+          fetchBlueprint(context.blueprintPath, context.projectId);
+          if (awaitingApproval()) setRevisionChangedAtReview(true);
+        }
         await refreshWorkflowState(
           deps.appStore,
           deps.clientOrThrow(),
@@ -193,10 +203,6 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
           context.projectDir,
           deps.projects,
         ).catch(() => undefined);
-        if (context.refreshBlueprint && context.blueprintPath) {
-          fetchBlueprint(context.blueprintPath, context.projectId);
-          if (awaitingApproval()) setRevisionChangedAtReview(true);
-        }
       }
       throw new Error(copy);
     }
@@ -230,19 +236,25 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
   const blueprintKeyForProject = (targetProjectId: string, blueprintPath: string) =>
     `${targetProjectId}\0${blueprintPath.trim()}`;
   const blueprintKey = (blueprintPath: string) => blueprintKeyForProject(projectId(), blueprintPath);
-  const blueprintFor = (blueprintPath: string | null) =>
-    blueprintPath ? blueprints().get(blueprintKey(blueprintPath)) ?? null : null;
-  const rememberBlueprintByKey = (key: string, blueprint: Blueprint) => {
-    setBlueprints((prior) => new Map(prior).set(key, blueprint));
+  const readFor = (path: string) => reads().get(blueprintKey(path));
+  const name = () => {
+    const path = activeBlueprintPath();
+    return path ? readFor(path)?.value?.title ?? null : null;
   };
-  const name = () => blueprintFor(activeBlueprintPath())?.title ?? null;
 
-  const blueprintContentFor = (blueprintPath: string) => blueprintFor(blueprintPath)?.content ?? null;
+  const blueprintContentFor = (path: string) => readFor(path)?.value?.content ?? null;
 
-  /** The placeholder stands in only while there is nothing to show. */
-  const blueprintLoadingFor = (blueprintPath: string) => {
-    const key = blueprintKey(blueprintPath);
-    return pendingKeys().has(key) && !blueprints().has(key);
+  // A cached preview stays visible during a refresh. Only a completed
+  // read of the current plan can authorize approval from the transcript.
+  const blueprintLoadingFor = (path: string) => {
+    const read = readFor(path);
+    return read?.status === "loading" && !read.value;
+  };
+  const inlineApprovalFor: ChatBlueprintState["inlineApprovalFor"] = (path) => {
+    if (!canApprove() || activeBlueprintPath() !== path.trim()) return "blocked";
+    const read = readFor(path);
+    if (read?.status === "failed") return "failed";
+    return read?.status === "ready" && getLycaonClient() ? "ready" : "blocked";
   };
 
   const fetchBlueprint = (blueprintPath: string, explicitProjectId?: string) => {
@@ -252,20 +264,19 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     const key = blueprintKeyForProject(targetProjectId, blueprintPath);
     const seq = (fetchSeq.get(key) ?? 0) + 1;
     fetchSeq.set(key, seq);
-    setPendingKeys((prior) => new Set(prior).add(key));
-    void blueprintAtPath(client, targetProjectId, blueprintPath)
-      .then((blueprint) => {
-        if (fetchSeq.get(key) === seq) rememberBlueprintByKey(key, blueprint);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (fetchSeq.get(key) !== seq) return;
-        setPendingKeys((prior) => {
-          const next = new Set(prior);
-          next.delete(key);
-          return next;
-        });
-      });
+    const cached = reads().get(key)?.value;
+    const publish = (read: BlueprintRead) => {
+      if (fetchSeq.get(key) === seq) setReads(prior => new Map(prior).set(key, read));
+    };
+    publish({ status: "loading", value: cached });
+    void blueprintAtPath(client, targetProjectId, blueprintPath).then(
+      value => publish({ status: "ready", value }),
+      () => publish({ status: "failed", value: cached }),
+    );
+  };
+
+  const retryBlueprint = (path: string) => {
+    if (inlineApprovalFor(path) === "failed") fetchBlueprint(path);
   };
 
   createEffect(() => {
@@ -448,7 +459,13 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
                 ? openBuffer.content.text
                 : null)
           : null;
-      const cachedBlueprint = blueprints().get(clickedKey) ?? null;
+      const currentReview = () => !hasExplicitReviewedContent || (
+        blueprintPath?.trim() === clickedPath &&
+        inlineApprovalFor(clickedPath) === "ready" &&
+        options?.reviewedContent === blueprintContentFor(clickedPath)
+      );
+      if (!currentReview()) return;
+      const cachedBlueprint = reads().get(clickedKey)?.value ?? null;
 
       // Pin the exact bytes shown by the acting surface before any async work.
       let displayedContent: string | null;
@@ -468,7 +485,8 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
           activeBlueprintPath() === clickedPath &&
           currentRun?.id === clickedRunId &&
           currentRun?.revision === clickedRevision &&
-          reviewInstance === clickedReviewInstance
+          reviewInstance === clickedReviewInstance &&
+          currentReview()
         );
       };
 
@@ -665,6 +683,8 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     bindBlueprintPath,
     blueprintWarningFor,
     blueprintLoadingFor,
+    inlineApprovalFor,
+    retryBlueprint,
     blueprintContentFor,
   };
 }

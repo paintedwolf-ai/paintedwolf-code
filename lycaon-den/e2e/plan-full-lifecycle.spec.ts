@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import {
   PLAN_STUB_VALID_CONTENT,
   activateProject,
@@ -32,7 +32,7 @@ async function setTextScale(page: Page, scale?: number): Promise<number> {
 
 /** Exercises plan writing, approval, critique, and execution with API-driven setup. */
 webE2e.describe("plan full lifecycle", () => {
-  webE2e("/plan expand → approve → execute", async ({ page, request }) => {
+  async function preparePlan(page: Page, request: APIRequestContext) {
     test.setTimeout(180_000);
 
     await page.goto("/");
@@ -83,6 +83,83 @@ webE2e.describe("plan full lifecycle", () => {
         timeout: 30_000,
       })
       .toBe("approve");
+    return { project, sessionId, planRunId };
+  }
+
+  webE2e("keyboard approval requires a visible, freshly loaded plan", async ({ page, request }) => {
+    let releaseInitial = () => {};
+    let releaseConflict = () => {};
+    const initial = new Promise<void>(resolve => { releaseInitial = resolve; });
+    const conflict = new Promise<void>(resolve => { releaseConflict = resolve; });
+    let submissions = 0;
+    let heldReads = 0;
+    let hold: Promise<void> | null = initial;
+    await page.route("**/v1/projects/*/blueprints/*", async route => {
+      if (route.request().method() !== "GET" || !hold) return route.continue();
+      heldReads++;
+      await hold;
+      await route.fulfill({ status: 500, json: { code: "internal_error", message: "offline" } });
+    });
+    await page.route("**/v1/projects/*/blueprints/*/approve", async route => {
+      submissions++;
+      if (submissions !== 1) return route.continue();
+      hold = conflict;
+      await route.fulfill({ status: 409, json: { code: "blueprint_content_conflict", message: "changed" } });
+    });
+
+    const chat = liveChatStage(page);
+    const card = chat.getByTestId("blueprint-card");
+    const approve = card.getByTestId("blueprint-approve");
+    const retry = card.getByTestId("blueprint-retry");
+    const checkBlocked = async (previous: number) => {
+      await expect(approve).toBeVisible();
+      await approve.evaluate(button => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        button.focus();
+      });
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Space");
+      await expect(approve).not.toBeFocused();
+      await expect(approve).toBeDisabled();
+      expect(submissions).toBe(previous);
+    };
+    try {
+      const { planRunId } = await preparePlan(page, request);
+      await chat.getByTestId("blueprint-review-close").click();
+      await expect.poll(() => heldReads).toBeGreaterThan(0);
+      await expect(card.locator(".markdown-body")).toHaveCount(0);
+      await checkBlocked(0);
+      hold = null;
+      releaseInitial();
+      await expect(retry).toBeVisible();
+      await checkBlocked(0);
+
+      await retry.click();
+      await expect(card.locator(".markdown-body")).toBeVisible();
+      await expect(approve).toBeEnabled();
+      const before = heldReads;
+      await approve.press("Enter");
+      await expect.poll(() => heldReads).toBeGreaterThan(before);
+      await checkBlocked(1);
+      hold = null;
+      releaseConflict();
+      await expect(retry).toBeVisible();
+      await checkBlocked(1);
+
+      await retry.click();
+      await expect(approve).toBeEnabled();
+      await approve.press("Space");
+      await expect.poll(async () => (await apiGetWorkflowRun(request, planRunId)).current_phase,
+        { timeout: 30_000 }).toBe("execute");
+      expect(submissions).toBe(2);
+    } finally {
+      releaseInitial();
+      releaseConflict();
+    }
+  });
+
+  webE2e("/plan expand → approve → execute", async ({ page, request }) => {
+    const { project, sessionId, planRunId } = await preparePlan(page, request);
     let run = await apiGetWorkflowRun(request, planRunId);
     expect(run.blueprint_path).toBeTruthy();
     const blueprintPath = run.blueprint_path!;
