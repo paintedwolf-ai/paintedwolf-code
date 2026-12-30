@@ -222,13 +222,13 @@ func TestPendingPathsRequireEveryComparison(t *testing.T) {
 		},
 	})
 	first := state.ForSessionWithReading(ctx, sess)
-	if !errors.Is(first.ParentErr, failure) || first.Parent.Known || !first.State.WorkerReadUnknown || len(first.State.PendingOverlayPaths) != 0 {
+	if !errors.Is(first.Parent.Unknown, failure) || first.Parent.Known || !errors.Is(first.State.WorkersUnread, failure) || len(first.State.PendingOverlayPaths) != 0 {
 		t.Fatalf("partial comparison published: %+v", first)
 	}
 	readErr = nil
 	next := state.ForSessionWithReading(ctx, sess)
 	slices.Sort(next.State.PendingOverlayPaths)
-	if next.ParentErr != nil || !next.Parent.Known || next.State.WorkerReadUnknown || !slices.Equal(next.State.PendingOverlayPaths, []string{"a.go", "b.go"}) {
+	if next.Parent.Unknown != nil || !next.Parent.Known || next.State.WorkersUnread != nil || !slices.Equal(next.State.PendingOverlayPaths, []string{"a.go", "b.go"}) {
 		t.Fatalf("reconnected comparison: %+v", next)
 	}
 }
