@@ -394,11 +394,12 @@ func TestWorkerEnrichBindsAuthoritativeRecordsTopology(t *testing.T) {
 		t.Fatalf("authoritative worker 2 bindings = id:%+v host:%+v", out2.Identity, out2.Host)
 	}
 
-	// Review assignment lookup error fails closed.
-	service.SetReviewAssignments(stubReviewAssignments{err: errors.New("db unavailable")})
+	// Review assignment lookup error fails closed with the underlying refusal.
+	lookupErr := errors.New("db unavailable")
+	service.SetReviewAssignments(stubReviewAssignments{err: lookupErr})
 	if _, err := service.Enrich(t.Context(), &api.Session{ID: "sess-rev-1", ParentSessionID: "sess-root"}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-1"},
-	}); err == nil {
-		t.Fatal("review assignment lookup error must fail closed")
+	}); !errors.Is(err, lookupErr) {
+		t.Fatalf("review assignment lookup error = %v, want %v", err, lookupErr)
 	}
 }

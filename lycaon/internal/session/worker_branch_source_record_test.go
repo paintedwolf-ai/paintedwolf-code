@@ -314,8 +314,10 @@ func (unavailableWorkerEvidence) ReadAll(context.Context, string, string, string
 }
 
 func TestWorkerValidationEvidenceUnavailablePreservesDelivery(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
+	mgr.SetDataDir(t.TempDir())
 	mgr.Verification.SetEvidenceStore(unavailableWorkerEvidence{})
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // A pass that starts while wait is blocked holds wait until it finishes too.
@@ -18,15 +19,25 @@ func TestRoundEndDrainWaitCoversPassStartedDuringWait(t *testing.T) {
 		drains.wait(context.Background())
 		close(waited)
 	}()
+	testutil.WaitFor(t, "wait blocks on first pass", func() bool {
+		drains.mu.Lock()
+		defer drains.mu.Unlock()
+		return len(drains.idle) > 0
+	})
 	_, second := drains.start(context.Background(), "s2")
 	drains.finish("s1", first)
+	testutil.WaitFor(t, "wait re-blocks on second pass", func() bool {
+		drains.mu.Lock()
+		defer drains.mu.Unlock()
+		return drains.running == 1 && len(drains.idle) > 0
+	})
 	select {
 	case <-waited:
 		t.Fatal("wait returned while the second pass was still running")
 	default:
 	}
 	drains.finish("s2", second)
-	<-waited
+	testutil.AwaitClosed(t, "wait returns after second pass finishes", waited)
 }
 
 func TestRoundEndDrainWaitCancelsPassesWhenContextEnds(t *testing.T) {
@@ -37,8 +48,18 @@ func TestRoundEndDrainWaitCancelsPassesWhenContextEnds(t *testing.T) {
 		drains.finish("s1", work)
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
+	waited := make(chan struct{})
+	go func() {
+		drains.wait(ctx)
+		close(waited)
+	}()
+	testutil.WaitFor(t, "wait blocks on running pass", func() bool {
+		drains.mu.Lock()
+		defer drains.mu.Unlock()
+		return len(drains.idle) > 0
+	})
 	cancel()
-	drains.wait(ctx)
+	testutil.AwaitClosed(t, "wait returns after cancel", waited)
 	if passCtx.Err() == nil {
 		t.Fatal("wait returned without canceling the running pass")
 	}
