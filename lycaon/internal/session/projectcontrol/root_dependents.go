@@ -47,18 +47,10 @@ type RootDependentDocument struct {
 	Path       string `json:"path"`
 }
 
-// RootDependentBackgroundProcess is a live background command whose working directory is within a folder root.
+// RootDependentBackgroundProcess is a live command that the removal would stop.
 type RootDependentBackgroundProcess struct {
-	Handle          string   `json:"handle"`
-	ProcessID       string   `json:"process_id"`
-	SessionID       string   `json:"session_id"`
-	SessionTitle    string   `json:"session_title,omitempty"`
-	SessionArchived bool     `json:"session_archived,omitempty"`
-	Command         string   `json:"command,omitempty"`
-	RootID          string   `json:"root_id,omitempty"`
-	WorkingDir      string   `json:"working_dir,omitempty"`
-	Cwd             string   `json:"cwd"`
-	Ports           []string `json:"ports,omitempty"`
+	api.ProjectBackgroundProcess
+	Cwd string `json:"cwd"`
 }
 
 // RootDependents inventories project-scoped sandbox-bound work that breaks when a folder vanishes.
@@ -82,12 +74,17 @@ type use struct {
 
 // uses is the one list of the kinds, the most telling one first.
 func (d RootDependents) uses() []use {
+	// Deletion stops every project command. A move only affects a command
+	// running in a folder that moves.
+	commandWait := project.PromotionWaitNone
+	if slices.ContainsFunc(d.BackgroundProcesses, func(p RootDependentBackgroundProcess) bool { return p.RootID != "" }) {
+		commandWait = project.PromotionWaitCommand
+	}
 	return []use{
 		{count: len(d.Sessions), wait: project.PromotionWaitChat, holdsFolderList: true},
 		{count: len(d.Workers), wait: project.PromotionWaitWorker, holdsFolderList: true},
 		{count: len(d.Overlays), wait: project.PromotionWaitChanges, holdsFolderList: true},
-		// A command works in one folder, which stays where it is when the list changes.
-		{count: len(d.BackgroundProcesses), wait: project.PromotionWaitCommand},
+		{count: len(d.BackgroundProcesses), wait: commandWait},
 		// A document belongs to the folder's identity, not to its place, and keeps
 		// its unsaved text when the folder moves.
 		{count: len(d.Documents)},
@@ -131,11 +128,7 @@ func (d RootDependents) Digest() (string, error) {
 		Documents: uniqueSortedStrings(len(d.Documents), func(i int) string { return d.Documents[i].DocumentID + "\x00" + d.Documents[i].Path }),
 		BackgroundProcesses: uniqueSortedStrings(len(d.BackgroundProcesses), func(i int) string {
 			p := d.BackgroundProcesses[i]
-			processID := p.ProcessID
-			if processID == "" {
-				processID = p.Handle
-			}
-			return p.SessionID + "\x00" + processID
+			return p.SessionID + "\x00" + p.ProcessID
 		}),
 	}
 	encoded, err := json.Marshal(canonical)
@@ -217,13 +210,9 @@ func (d RootDependents) Details() map[string]any {
 	}
 	backgroundProcesses := make([]map[string]any, 0, len(d.BackgroundProcesses))
 	for _, p := range d.BackgroundProcesses {
-		processID := p.ProcessID
-		if processID == "" {
-			processID = p.Handle
-		}
 		entry := map[string]any{
-			"handle":           p.Handle,
-			"process_id":       processID,
+			"handle":           p.ProcessID,
+			"process_id":       p.ProcessID,
 			"session_id":       p.SessionID,
 			"session_title":    p.SessionTitle,
 			"session_archived": p.SessionArchived,
@@ -278,7 +267,7 @@ func (m *Service) RootDependents(ctx context.Context, projectID, rootID string) 
 }
 
 // ProjectDependents returns the work of a whole project, with or without
-// folders. Commands count while they run in one of its folders.
+// folders, including commands that run outside its attached folders.
 func (m *Service) ProjectDependents(ctx context.Context, projectID string) (RootDependents, error) {
 	if m == nil || m.projects == nil {
 		return RootDependents{}, fmt.Errorf("project registry not configured")
@@ -320,13 +309,7 @@ func (m *Service) dependentsOf(ctx context.Context, projectID string, roots []pr
 			}
 		}
 	}
-	if folder != nil {
-		m.addCommandDependents(ctx, &out, projectID, sessionIDs, roots, *folder)
-		return out, nil
-	}
-	for _, root := range roots {
-		m.addCommandDependents(ctx, &out, projectID, sessionIDs, roots, root)
-	}
+	m.addCommandDependents(ctx, &out, projectID, sessionIDs, roots, folder)
 	return out, nil
 }
 
@@ -369,34 +352,23 @@ func (m *Service) addWorkerDependents(ctx context.Context, out *RootDependents, 
 	return nil
 }
 
-func (m *Service) addCommandDependents(ctx context.Context, out *RootDependents, projectID string, sessionIDs map[string]struct{}, roots []projectroot.RootRef, folder projectroot.RootRef) {
+func (m *Service) addCommandDependents(ctx context.Context, out *RootDependents, projectID string, sessionIDs map[string]struct{}, roots []projectroot.RootRef, folder *projectroot.RootRef) {
 	if m.processes == nil {
 		return
 	}
+	var path string
+	if folder != nil {
+		path = folder.Path
+	}
 	sessionCache := make(map[string]hydratedSessionMeta)
-	for _, proc := range m.processes.ProjectProcessesUnderRoot(ctx, projectID, sessionIDs, folder.Path) {
+	for _, proc := range m.processes.ProjectProcessesUnderRoot(ctx, projectID, sessionIDs, path) {
 		hydrated := m.hydrateProjectProcess(ctx, proc, roots, sessionCache)
-		// Folders can lie inside one another.
-		if slices.ContainsFunc(out.BackgroundProcesses, func(known RootDependentBackgroundProcess) bool {
-			return known.Handle == proc.Handle && known.SessionID == hydrated.SessionID
-		}) {
-			continue
-		}
-		rootID := hydrated.RootID
-		if rootID == "" {
-			rootID = folder.ID
+		if hydrated.RootID == "" && folder != nil {
+			hydrated.RootID = folder.ID
 		}
 		out.BackgroundProcesses = append(out.BackgroundProcesses, RootDependentBackgroundProcess{
-			Handle:          proc.Handle,
-			ProcessID:       proc.Handle,
-			SessionID:       hydrated.SessionID,
-			SessionTitle:    hydrated.SessionTitle,
-			SessionArchived: hydrated.SessionArchived,
-			Command:         hydrated.Command,
-			RootID:          rootID,
-			WorkingDir:      hydrated.WorkingDir,
-			Cwd:             proc.Cwd,
-			Ports:           hydrated.Ports,
+			ProjectBackgroundProcess: hydrated,
+			Cwd:                      proc.Cwd,
 		})
 	}
 }

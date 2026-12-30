@@ -51,7 +51,7 @@ Attaching, renaming and reordering folders move no content: the host advances th
 
 ### Lifecycle mutations are exclusive against running work
 
-A transition must preserve the boundary that work has already read. Another transition, an active turn, a worker or its open changes can hold the project in place. Removing a folder or deleting the project also checks for running commands and open documents. The person can stop that work and discard the changes. If anything remains active, the folder or project stays and the person sees what remains and can try again.
+A transition must preserve the boundary that work has already read. Another transition, an active turn, a worker or its open changes can hold the project in place. A folder removal checks for open documents and commands running in that folder or any folder inside it. Deleting the whole project checks all its documents and commands, including commands that run outside attached folders. The person can stop that work and discard the changes. If anything remains active, the folder or project stays and the person sees what remains and can try again.
 
 A forced removal first tries to undo any merge interrupted by a crash. If a file has since changed and recovery would overwrite it, the files stay as they are. The removal question or notice names the files the merge left changed.
 

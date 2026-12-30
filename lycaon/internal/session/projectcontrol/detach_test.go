@@ -271,7 +271,7 @@ func TestRemovalNamesTheCommandsItStopsEvenWithoutAttachedFolders(t *testing.T) 
 	}
 	bound, err := s.RootDependents(ctx, p.ID, "outer")
 	testutil.FailErr(t, "inventory folder", err)
-	if len(bound.BackgroundProcesses) != 1 || bound.BackgroundProcesses[0].Handle != insideJob || bound.BackgroundProcesses[0].RootID != "inner" {
+	if len(bound.BackgroundProcesses) != 1 || bound.BackgroundProcesses[0].ProcessID != insideJob || bound.BackgroundProcesses[0].RootID != "inner" {
 		t.Fatalf("outer folder inventory = %+v, want the job inside its nested root", bound)
 	}
 	leaves := func([]string) error { return nil }
@@ -280,7 +280,7 @@ func TestRemovalNamesTheCommandsItStopsEvenWithoutAttachedFolders(t *testing.T) 
 	p.Roots = nil
 	left, err := s.ProjectDependents(ctx, p.ID)
 	testutil.FailErr(t, "inventory without folders", err)
-	if len(left.BackgroundProcesses) != 1 || left.BackgroundProcesses[0].Handle != outsideJob || left.waitsFor() != project.PromotionWaitNone {
+	if len(left.BackgroundProcesses) != 1 || left.BackgroundProcesses[0].ProcessID != outsideJob || left.waitsFor() != project.PromotionWaitNone {
 		t.Errorf("without folders = %+v, want the outside job, which cannot hold a folder move", left)
 	}
 	_, err = s.ForceCancelForProjectDelete(ctx, p.ID, left, leaves)

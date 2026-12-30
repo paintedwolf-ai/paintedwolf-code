@@ -220,7 +220,7 @@ func (m *Service) stopCommands(ctx context.Context, removal forcedRemoval, comma
 	}
 	handles := make([]bgprocess.RootProcess, 0, len(commands))
 	for _, proc := range commands {
-		handles = append(handles, bgprocess.RootProcess{Handle: proc.Handle, SessionID: proc.SessionID, Cwd: proc.Cwd})
+		handles = append(handles, bgprocess.RootProcess{Handle: proc.ProcessID, SessionID: proc.SessionID, Cwd: proc.Cwd})
 	}
 	return m.processes.Lifecycle.StopUnderRoot(ctx, removal.projectID, sessions, removal.path, handles, removal.termination)
 }

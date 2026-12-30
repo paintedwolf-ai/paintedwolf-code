@@ -21,7 +21,7 @@ func TestRootDependentsDigestCanonicalAndSensitiveToEveryCategory(t *testing.T) 
 			{DocumentID: "doc-1", Path: "src/main.go"},
 		},
 		BackgroundProcesses: []RootDependentBackgroundProcess{
-			{Handle: "bg-1", ProcessID: "bg-1", SessionID: "sess-1", Command: "sleep 30"},
+			{ProjectBackgroundProcess: api.ProjectBackgroundProcess{ProcessID: "bg-1", SessionID: "sess-1", Command: "sleep 30"}},
 		},
 	}
 
@@ -86,7 +86,7 @@ func TestRootDependentsDigestCanonicalAndSensitiveToEveryCategory(t *testing.T) 
 		{
 			name: "background process identity replaced",
 			mutate: func(d *RootDependents) {
-				d.BackgroundProcesses = []RootDependentBackgroundProcess{{Handle: "bg-2", ProcessID: "bg-2", SessionID: "sess-1", Command: "sleep 30"}}
+				d.BackgroundProcesses = []RootDependentBackgroundProcess{{ProjectBackgroundProcess: api.ProjectBackgroundProcess{ProcessID: "bg-2", SessionID: "sess-1", Command: "sleep 30"}}}
 			},
 		},
 	}

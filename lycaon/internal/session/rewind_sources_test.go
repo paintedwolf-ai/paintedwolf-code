@@ -464,7 +464,7 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 
 	dependents, err := mgr.ProjectControl.RootDependents(ctx, p.ID, rootA.ID)
 	testutil.FailErr(t, "RootDependents(rootA)", err)
-	if len(dependents.BackgroundProcesses) != 1 || dependents.BackgroundProcesses[0].Handle != handleA {
+	if len(dependents.BackgroundProcesses) != 1 || dependents.BackgroundProcesses[0].ProcessID != handleA {
 		t.Fatalf("BackgroundProcesses = %+v, want only [%s]", dependents.BackgroundProcesses, handleA)
 	}
 	if len(dependents.Sessions) != 1 || dependents.Sessions[0].SessionID != sess.ID {

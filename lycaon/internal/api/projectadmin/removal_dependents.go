@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectremoval"
@@ -75,14 +74,14 @@ func (s *Removal) dependents(ctx context.Context, removal projectremoval.Removal
 	found, err = s.Roots.withEditorDocumentDependents(ctx, found, removal.ProjectID, removal.RootID)
 	if err == nil && found.HasAny() {
 		if !removal.Force {
-			err = s.stillInUse(ctx, removal, projectcontrol.StillInUseError{Dependents: found})
+			err = stillInUse(removal, projectcontrol.StillInUseError{Dependents: found})
 		} else if removal.DependentsDigest != "" {
 			liveDigest, digestErr := found.Digest()
 			if digestErr != nil {
 				return found, digestErr
 			}
 			if liveDigest != removal.DependentsDigest {
-				err = s.stillInUse(ctx, removal, projectcontrol.StillInUseError{Dependents: found})
+				err = stillInUse(removal, projectcontrol.StillInUseError{Dependents: found})
 			}
 		}
 	}
@@ -104,7 +103,7 @@ func (s *Removal) endDependents(ctx context.Context, removal projectremoval.Remo
 	if left, ok := errors.AsType[*projectcontrol.StillInUseError](err); ok {
 		slog.WarnContext(ctx, "work did not end for a forced removal", "project_id", removal.ProjectID, "root_id", removal.RootID, "error", err)
 		left.Dependents.Documents = dependents.Documents
-		return ended, s.stillInUse(ctx, removal, *left)
+		return ended, stillInUse(removal, *left)
 	}
 	return ended, err
 }
@@ -120,20 +119,17 @@ func (s *Removal) awaitAdmittedTurns(ctx context.Context, removal projectremoval
 	return nil
 }
 
-func (s *Removal) stillInUse(ctx context.Context, removal projectremoval.Removal, left projectcontrol.StillInUseError) error {
+func stillInUse(removal projectremoval.Removal, left projectcontrol.StillInUseError) error {
 	dependents := left.Dependents
-	commands, err := s.Sessions.ProjectControl.RunningProjectBackground(ctx, removal.ProjectID)
-	if err != nil {
-		return err
+	// The question and its digest describe the same observation, even when
+	// commands start or exit while the removal settles.
+	commands := make([]wire.ProjectBackgroundProcess, 0, len(dependents.BackgroundProcesses))
+	for _, process := range dependents.BackgroundProcesses {
+		commands = append(commands, process.ProjectBackgroundProcess)
 	}
 	message := "The project has in-flight dependents."
 	if removal.RootID != "" {
 		message = "The folder has in-flight dependents."
-		commands = slices.DeleteFunc(commands, func(command wire.ProjectBackgroundProcess) bool {
-			return !slices.ContainsFunc(dependents.BackgroundProcesses, func(kept projectcontrol.RootDependentBackgroundProcess) bool {
-				return kept.Handle == command.ProcessID && kept.SessionID == command.SessionID
-			})
-		})
 	}
 	digest, err := dependents.Digest()
 	if err != nil {
