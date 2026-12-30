@@ -144,3 +144,24 @@ func TestDropDeferredFilesPersistsBudgetGap(t *testing.T) {
 		t.Fatalf("after second drop: gaps=%+v", state.gaps)
 	}
 }
+
+func TestSymbolProgressCountsUnreadableFileOnceAcrossPasses(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := &project.Project{
+		ID:    "p1",
+		Roots: []project.Root{{ID: "r1", Path: dir, IsPrimary: true}},
+	}
+	state := &Progress{
+		pending: []projectsource.DeclarationSearchHit{{RootID: "r1", Path: "missing.go"}},
+	}
+	run := &symbolSearchRun{p: p, filesLeft: 10, fileDigests: map[projectsource.DeclarationFileKey]string{}}
+	// First pass encounters missing.go.
+	run.outlinePending(t.Context(), state)
+	// Second pass encounters the same missing.go again.
+	state.pending = []projectsource.DeclarationSearchHit{{RootID: "r1", Path: "missing.go"}}
+	run.outlinePending(t.Context(), state)
+	if len(state.gaps) != 1 || state.gaps[0].Reason != projectsource.DeclarationFilesSkipped || state.gaps[0].Count != 1 {
+		t.Fatalf("gaps = %+v, want single DeclarationFilesSkipped with Count=1", state.gaps)
+	}
+}

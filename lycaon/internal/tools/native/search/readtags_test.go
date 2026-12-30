@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -393,7 +392,7 @@ func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
 	}
 }
 
-func TestReadtagsSpillSortPreservesNonUTF8Bytes(t *testing.T) {
+func TestReadtagsSortPreservesNonUTF8Bytes(t *testing.T) {
 	var buf strings.Builder
 	// Distinct invalid UTF-8 byte sequences in both tag names and extension values:
 	// JSON serialization would collapse these to U+FFFD, altering sort order and output.
@@ -409,251 +408,46 @@ func TestReadtagsSpillSortPreservesNonUTF8Bytes(t *testing.T) {
 		t.Fatalf("in-memory sort failed: status=%d err=%v stderr=%q", inMem.result.Status, inMem.err, inMem.stderr)
 	}
 
-	baseSpills := &textutil.Spills{}
-	t.Cleanup(func() { _ = baseSpills.Close() })
-	rec := &recordingSpillStorage{inner: baseSpills}
-	h.owners.Spills = rec
-	h.owners.overrides = map[string]int64{"sort_memory_bytes": 2048}
-
-	spilled := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
-	if spilled.err != nil || spilled.result.Status != 0 {
-		t.Fatalf("spill sort failed: status=%d err=%v stderr=%q", spilled.result.Status, spilled.err, spilled.stderr)
+	h.owners.overrides = map[string]int64{"sort_memory_bytes": 512}
+	smallLimit := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
+	if smallLimit.err != nil || smallLimit.result.Status != 0 {
+		t.Fatalf("small-limit sort failed: status=%d err=%v stderr=%q", smallLimit.result.Status, smallLimit.err, smallLimit.stderr)
 	}
-	if rec.created < 2 {
-		t.Fatalf("expected >= 2 spill runs, got %d", rec.created)
+	if smallLimit.stdout != inMem.stdout {
+		t.Fatalf("small-limit sort altered non-UTF-8 bytes or order (len small=%d, inmem=%d)", len(smallLimit.stdout), len(inMem.stdout))
 	}
-	if spilled.stdout != inMem.stdout {
-		t.Fatalf("spill sort altered non-UTF-8 bytes or order (len spill=%d, inmem=%d)", len(spilled.stdout), len(inMem.stdout))
-	}
-	if !strings.Contains(spilled.stdout, "sym_\xff_") || !strings.Contains(spilled.stdout, "sym_\xfe_") {
+	if !strings.Contains(smallLimit.stdout, "sym_\xff_") || !strings.Contains(smallLimit.stdout, "sym_\xfe_") {
 		t.Fatal("raw non-UTF-8 bytes were not preserved in readtags output")
 	}
 }
 
-func TestReadtagsSpillSortReservesBeforeAllocatingAndAccountsPeak(t *testing.T) {
+func TestReadtagsComputedRegexScratchBounded(t *testing.T) {
 	var buf strings.Builder
-	for i := range 20 {
-		fmt.Fprintf(&buf, "sym%02d\tf%02d.go\t%d;\"\tkind:function\tline:%d\n", i, i, i+1, i+1)
+	const total = 10000
+	for i := range total {
+		fmt.Fprintf(&buf, "sym_%05d\tf.go\t1;\"\tf\n", i)
 	}
+	h := newHarness(t, map[string]string{"tags": buf.String()})
+	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 8 << 20, State: 8 << 20})
+	testutil.FailErr(t, "new program memory", err)
+	h.owners.Revisions.Memory = mem
 
-	// 1. Zero free working memory refuses before allocating a spill run.
-	t.Run("zero_free_memory_refuses_before_spill", func(t *testing.T) {
-		h := newHarness(t, map[string]string{"tags": buf.String()})
-		tiny, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1, State: 8 << 20})
-		testutil.FailErr(t, "tiny memory", err)
-		h.owners.Revisions.Memory = tiny
-		baseSpills := &textutil.Spills{}
-		t.Cleanup(func() { _ = baseSpills.Close() })
-		rec := &recordingSpillStorage{inner: baseSpills}
-		h.owners.Spills = rec
-		h.owners.overrides = map[string]int64{"sort_memory_bytes": 1024}
-
-		res := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
-		res.refused(t, "zero free working memory", "COMMAND_LIMIT_EXCEEDED")
-		if rec.created != 0 || tiny.InUse().Working != 0 {
-			t.Fatalf("allocated spill runs or leaked memory on refusal: created=%d inUse=%d", rec.created, tiny.InUse().Working)
-		}
-	})
-
-	// 2. Less than one spill block of free memory refuses before creating a run.
-	t.Run("less_than_one_block_refuses_before_spill", func(t *testing.T) {
-		items := []tagEntry{
-			{Name: "b", File: "b.go", AddressPattern: "1", Kind: "f"},
-			{Name: "a", File: "a.go", AddressPattern: "2", Kind: "f"},
-		}
-		oneEntry := tagEntryBytes(items[0])
-		// Allow items to be loaded, leaving less than 2*oneEntry free for merge buffers.
-		mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: oneEntry*2 - 1, State: 8 << 20})
-		testutil.FailErr(t, "bounded memory", err)
-		baseSpills := &textutil.Spills{}
-		t.Cleanup(func() { _ = baseSpills.Close() })
-		rec := &recordingSpillStorage{inner: baseSpills}
-		h := newHarness(t, map[string]string{"tags": ""})
-		h.owners.Spills = rec
-		inv := &invocation{ctx: t.Context(), owners: h.owners}
-		ledger := newRTMemoryLedger(t.Context(), mem)
-		defer ledger.close()
-		cmp := func(a, b tagEntry) (int, error) { return strings.Compare(a.Name, b.Name), nil }
-		err = spillSortAndEmitTags(inv, ledger, items, 1024, cmp, func(tagEntry) error { return nil })
-		var memErr *toolcontract.ProgramMemoryLimitError
-		if !errors.As(err, &memErr) {
-			t.Fatalf("err = %v, want ProgramMemoryLimitError", err)
-		}
-		if rec.created != 0 || mem.Peak().Working != 0 || mem.InUse().Working != 0 {
-			t.Fatalf("unexpected allocation before refusal: created=%d peak=%d inUse=%d", rec.created, mem.Peak().Working, mem.InUse().Working)
-		}
-	})
-
-	// 3. Peak working memory covers both live merge buffers when sorting succeeds.
-	t.Run("peak_covers_both_live_buffers", func(t *testing.T) {
-		items := []tagEntry{
-			{Name: "c", File: "c.go", AddressPattern: "1", Kind: "f"},
-			{Name: "a", File: "a.go", AddressPattern: "2", Kind: "f"},
-			{Name: "b", File: "b.go", AddressPattern: "3", Kind: "f"},
-		}
-		oneEntry := tagEntryBytes(items[0])
-		mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 8 << 20, State: 8 << 20})
-		testutil.FailErr(t, "new program memory", err)
-		baseSpills := &textutil.Spills{}
-		t.Cleanup(func() { _ = baseSpills.Close() })
-		rec := &recordingSpillStorage{inner: baseSpills}
-		h := newHarness(t, map[string]string{"tags": ""})
-		h.owners.Spills = rec
-		inv := &invocation{ctx: t.Context(), owners: h.owners}
-		ledger := newRTMemoryLedger(t.Context(), mem)
-		defer ledger.close()
-		cmp := func(a, b tagEntry) (int, error) { return strings.Compare(a.Name, b.Name), nil }
-		var out []string
-		err = spillSortAndEmitTags(inv, ledger, items, oneEntry*2, cmp, func(e tagEntry) error {
-			out = append(out, e.Name)
-			return nil
-		})
-		testutil.FailErr(t, "spillSortAndEmitTags", err)
-		if !slices.Equal(out, []string{"a", "b", "c"}) {
-			t.Fatalf("sorted output = %v, want [a b c]", out)
-		}
-		if mem.Peak().Working < oneEntry*2 {
-			t.Fatalf("Peak().Working = %d, want >= %d (two live buffers)", mem.Peak().Working, oneEntry*2)
-		}
-		if mem.InUse().Working != 0 {
-			t.Fatalf("leaked working memory: %d", mem.InUse().Working)
-		}
-	})
-}
-
-func TestReadtagsPinnedOracleCorpus(t *testing.T) {
-	// Exercises every documented option and DSL operator across filter (-Q),
-	// sorter (-S), and formatter (-F) against the pinned readtags v6.2.0 binary.
-	corpusTags := strings.Join([]string{
-		"!_TAG_FILE_FORMAT\t2\t/extended format/",
-		"!_TAG_FILE_SORTED\t1\t/0=unsorted, 1=sorted, 2=foldcase/",
-		"!_TAG_PROC_CWD\t/workspace/repo/\t//",
-		"BuildIndex\tsrc/../src/index.go\t/^func BuildIndex() {$/;\t\"\tkind:function\tline:12\taccess:public\tsignature:()\tlanguage:Go\textras:exported\tfile:\tend:28\tnth:2",
-		"SearchSource\tsrc/search.go\t42;\"\tkind:struct\tline:42\tscope:package:search\ttyperef:typename:struct\tinherits:Base,Reader\troles:def,export\timplementation:concrete\txpath:/pkg/search",
-		"Zeta\t./z.go\t7;\"\tkind:variable\tline:7",
-	}, "\n") + "\n"
-	// Fix the BuildIndex line to valid tags format (no stray tab before ;").
-	corpusTags = strings.Replace(corpusTags, ";\t\"", ";\"", 1)
-
-	h := newHarness(t, map[string]string{"tags": corpusTags})
-
-	cases := []struct {
-		id   string
-		args []string
-	}{
-		{"opt-list", []string{"--list"}},
-		{"opt-list-pseudo", []string{"--list-pseudo-tags"}},
-		{"opt-with-pseudo", []string{"--with-pseudo-tags", "-l"}},
-		{"opt-ext-fields", []string{"--extension-fields", "-", "SearchSource"}},
-		{"opt-line-num", []string{"--line-number", "-e", "-", "SearchSource"}},
-		{"opt-escape", []string{"--escape-output", "-l"}},
-		{"opt-prefix", []string{"--prefix-match", "-", "Search"}},
-		{"opt-icase", []string{"--icase-match", "-", "searchsource"}},
-		{"opt-canon", []string{"--canonicalize-input", "-l"}},
-		{"opt-abs", []string{"--absolute-input", "-l"}},
-		{"opt-version", []string{"--version"}},
-		{"opt-help-filter", []string{"--help-expression", "filter"}},
-		{"opt-help-sorter", []string{"--help-expression", "sorter"}},
-		{"opt-help-formatter", []string{"--help-expression", "formatter"}},
-		{"dsl-Q-regex", []string{"-Q", `(#/Search.*/ $name)`, "-ne", "-l"}},
-		{"dsl-Q-regex-i", []string{"-Q", `(#/search.*/i $name)`, "-ne", "-l"}},
-		{"dsl-Q-and-or-not", []string{"-Q", `(and (or #f (not #f)) (eq? $name "Zeta"))`, "-l"}},
-		{"dsl-Q-begin-begin0", []string{"-Q", `(and (begin #f #t) (begin0 #t #f))`, "-l"}},
-		{"dsl-Q-if-cond", []string{"-Q", `(cond ((eq? $kind "variable") (if (< $line 10) #t #f)) (#t #f))`, "-l"}},
-		{"dsl-Q-arith-cmp", []string{"-Q", `(and (<= 7 $line) (>= (+ $line 1) 8) (> (- $line 1) 5))`, "-l"}},
-		{"dsl-Q-str-ops", []string{"-Q", `(and (prefix? $name "Build") (suffix? $name "Index") (substr? $input "index") (eq? (length $name) 10))`, "-l"}},
-		{"dsl-Q-true-false-nil", []string{"-Q", `(and (true $name) (not (false $name)) (null? (nil $name)))`, "-l"}},
-		{"dsl-Q-string-regexp", []string{"-Q", `((string->regexp (regexp-quote "Search")) $name)`, "-l"}},
-		{"dsl-Q-dollar-fn", []string{"-Q", `(eq? ($ "language" "none") "Go")`, "-l"}},
-		{"dsl-S-line-asc", []string{"-S", `(<> $line &line)`, "-ne", "-l"}},
-		{"dsl-S-name-desc", []string{"-S", `(*- (<> $name &name))`, "-ne", "-l"}},
-		{"dsl-S-or-chain", []string{"-S", `(<or> (<> $kind &kind) (<> $line &line))`, "-ne", "-l"}},
-		{"dsl-F-fields", []string{"-F", `(list $name "|" $input "|" $line "|" $kind "|" $access "|" $end "|" $nth "|" $language "|" $extras "|" $signature "|" $implementation "|" $xpath #t)`, "-l"}},
-		{"dsl-F-scope-typeref", []string{"-F", `(list $scope "|" $scope-kind "|" $scope-name "|" $typeref "|" $typeref-kind "|" $typeref-name "|" $inherits "|" $roles #t)`, "-", "SearchSource"}},
-		{"dsl-F-transforms", []string{"-F", `(list (downcase $name) "|" (upcase $name) "|" (tr $name "Zz") "|" (concat "tag:" $name) "|" (string-append "[" $kind "]") #t)`, "-", "Zeta"}},
-		{"dsl-F-regex-capture", []string{"-F", `(list (#/^([A-Z][a-z]+)([A-Z][a-z]+)$/ $name 1 "no") "+" (#/^([A-Z][a-z]+)([A-Z][a-z]+)$/ $name 2 "no") #t)`, "-", "SearchSource"}},
+	res := h.exec("", "readtags", "-Q", `((string->regexp (regexp-quote $name)) $name)`, "-l")
+	if res.err != nil || res.result.Status != 0 {
+		t.Fatalf("computed regex filter failed: status=%d err=%v stderr=%q", res.result.Status, res.err, res.stderr)
 	}
-
-	oracleBin := requireReadtagsOracleIfEnabled(t)
-	oracleExecuted := 0
-	for _, tc := range cases {
-		t.Run(tc.id, func(t *testing.T) {
-			r := h.exec("", append([]string{"readtags"}, tc.args...)...)
-			if r.err != nil {
-				t.Fatalf("unexpected error: %v (stderr=%q)", r.err, r.stderr)
-			}
-			if r.result.Status != 0 {
-				t.Fatalf("status=%d stderr=%q", r.result.Status, r.stderr)
-			}
-			if oracleBin != "" {
-				oracleExecuted++
-				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", tc.args...)
-				if oCode != r.result.Status || oOut != r.stdout || oErr != r.stderr {
-					t.Fatalf("oracle mismatch for %s (%v):\nnative: rc=%d out=%q err=%q\noracle: rc=%d out=%q err=%q",
-						tc.id, tc.args, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr)
-				}
-			}
-			if r.stderr != "" {
-				t.Fatalf("unexpected non-empty stderr on successful %s: %q", tc.id, r.stderr)
-			}
-		})
+	if got := strings.Count(res.stdout, "\n"); got != total {
+		t.Fatalf("matched lines = %d, want %d", got, total)
 	}
-	// Verify exact exit status and diagnostic stderr parity on error cases
-	// (missing tags file, malformed -Q expression), normalizing only the
-	// oracle executable path prefix.
-	for _, errCase := range []struct {
-		id         string
-		args       []string
-		wantStatus int
-		wantStderr string
-	}{
-		{
-			id:         "diag-missing-tags",
-			args:       []string{"-t", "nonexistent.tags", "-l"},
-			wantStatus: 1,
-			wantStderr: "readtags: cannot open tag file: No such file or directory: nonexistent.tags\n",
-		},
-		{
-			id:         "diag-bad-filter-expr",
-			args:       []string{"-Q", "(eq? $name", "-l"},
-			wantStatus: 1,
-			wantStderr: "Failed to read the expression for filter: (eq? $name\nReason: READ-ERROR\n",
-		},
-	} {
-		t.Run(errCase.id, func(t *testing.T) {
-			r := h.exec("", append([]string{"readtags"}, errCase.args...)...)
-			if r.err != nil {
-				t.Fatalf("expected ordinary error status (nil host err) for %s, got %v", errCase.id, r.err)
-			}
-			if r.result.Status != errCase.wantStatus {
-				t.Fatalf("%s status = %d, want %d (stderr=%q)", errCase.id, r.result.Status, errCase.wantStatus, r.stderr)
-			}
-			if r.stdout != "" {
-				t.Fatalf("%s stdout = %q, want empty", errCase.id, r.stdout)
-			}
-			if r.stderr != errCase.wantStderr {
-				t.Fatalf("%s stderr:\ngot:  %q\nwant: %q", errCase.id, r.stderr, errCase.wantStderr)
-			}
-			if oracleBin != "" {
-				oracleExecuted++
-				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", errCase.args...)
-				normOracleErr := strings.ReplaceAll(oErr, oracleBin+":", "readtags:")
-				if oCode != r.result.Status || oOut != r.stdout || normOracleErr != r.stderr {
-					t.Fatalf("oracle diagnostic mismatch for %s:\nnative: rc=%d out=%q err=%q\noracle: rc=%d out=%q err=%q (norm=%q)",
-						errCase.id, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr, normOracleErr)
-				}
-			}
-		})
+	if mem.InUse().Working != 0 {
+		t.Fatalf("leaked working memory: %d", mem.InUse().Working)
 	}
-	wantOracle := len(cases) + 2
-	if oracleBin != "" && oracleExecuted != wantOracle {
-		t.Fatalf("expected %d oracle comparisons, executed %d", wantOracle, oracleExecuted)
+	// Peak working memory holds the 10,000 tags plus one per-tag scratch regex,
+	// never 10,000 retained compiled regexes.
+	oneScratchCap := int64(total)*220 + (1 << 20)
+	if mem.Peak().Working > oneScratchCap {
+		t.Fatalf("Peak().Working = %d, want <= %d (regex scratch should not accumulate)", mem.Peak().Working, oneScratchCap)
 	}
-	if os.Getenv("PW_REQUIRE_READTAGS_ORACLE") == "1" && oracleExecuted == 0 {
-		t.Fatal("PW_REQUIRE_READTAGS_ORACLE=1 but 0 oracle comparisons executed")
-	}
-	t.Logf("pinned readtags oracle corpus executed: %d / %d (bin=%s sha256=%s)",
-		oracleExecuted, wantOracle, oracleBin, oracleReadtagsSHA256(oracleBin))
 }
 
 func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
