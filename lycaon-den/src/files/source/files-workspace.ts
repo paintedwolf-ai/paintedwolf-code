@@ -27,6 +27,7 @@ import { workspaceMismatchId } from "./source-workspace-identity.ts";
 import { resolveSourceWorkspaceRoots } from "./source-workspace-roots.ts";
 import { recordOutsideRoot } from "./outside-namespace.ts";
 import { observeWorkspaceInvalidation } from "./workspace-invalidation.ts";
+import { readSourceWorkspace } from "./read-source-workspace.ts";
 import { dropRefusedPicks, isPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 
 type FilesWorkspacePresentation = {
@@ -110,7 +111,7 @@ export function createFilesWorkspace(options: {
     const sessionId = untrack(chatSessionId);
     const wt = untrack(worktrees);
     const request = workspaceRequest;
-    const workspace = wt ? await c.getSourceWorkspace(options.projectId, sessionId, wt) : await c.getSourceWorkspace(options.projectId, sessionId);
+    const workspace = await readSourceWorkspace(c, options.projectId, sessionId, wt);
     if (request !== workspaceRequest || c !== client() || sessionId !== untrack(chatSessionId)) return;
     recordWatchCoverage(workspace.roots);
   };
@@ -192,7 +193,7 @@ export function createFilesWorkspace(options: {
     let identityReconciliations = 0;
     const resolveWorkspace = (attempt: number) => {
       if (disposed || request !== workspaceRequest) return;
-      void (wt ? c.getSourceWorkspace(projectId, sessionId, wt) : c.getSourceWorkspace(projectId, sessionId))
+      void readSourceWorkspace(c, projectId, sessionId, wt)
         .then(async (workspace: SourceWorkspace) => {
           if (disposed || request !== workspaceRequest) return;
           const workspaceId = workspace.workspace_id.trim();
