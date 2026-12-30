@@ -324,6 +324,124 @@ func TestDurableStoreRestartSurvival(t *testing.T) {
 	}
 }
 
+func TestDurableStoreResolveAndHandleErrorReportUnavailable(t *testing.T) {
+	f := newDurableFixture(t, []string{"root-1"})
+	wire, err := f.store.Put(t.Context(), "root-1", Entry{
+		Meta:  api.VisualArtifact{Mime: "image/png", Source: api.VisualArtifactSourceCapture, EvidenceHandle: "page#1"},
+		Bytes: onePixelPNG(t),
+	})
+	testutil.FailErr(t, "Put failed", err)
+
+	fresh := f.restart()
+	if err := f.sqlDB.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+	if res := fresh.Resolve(t.Context(), "root-1", wire.ID); res.IsPresent() || res.Reason() != AbsenceUnavailable {
+		t.Fatalf("Resolve on closed DB = present:%v reason:%q, want unavailable", res.IsPresent(), res.Reason())
+	}
+	if _, res := ResolveRef(t.Context(), fresh, "root-1", "page#1"); res.IsPresent() || res.Reason() != AbsenceUnavailable {
+		t.Fatalf("ResolveRef handle on closed DB = present:%v reason:%q, want unavailable", res.IsPresent(), res.Reason())
+	}
+}
+
+func TestDurableStorePutOversizedRecordingKeepsHotCacheIntact(t *testing.T) {
+	f := newDurableFixture(t, []string{"root-1"})
+	kept, err := f.store.Put(t.Context(), "root-1", Entry{
+		Meta:  api.VisualArtifact{Mime: "image/png", Source: api.VisualArtifactSourceRender},
+		Bytes: onePixelPNG(t),
+	})
+	testutil.FailErr(t, "put kept artifact", err)
+
+	oversized := make([]byte, MaxTreeMemoryBytes+1)
+	big, err := f.store.Put(t.Context(), "root-1", Entry{
+		Meta:  api.VisualArtifact{Mime: "video/mp4", Source: api.VisualArtifactSourceCapture},
+		Bytes: oversized,
+	})
+	testutil.FailErr(t, "put oversized durable recording", err)
+
+	if hotRes := f.store.hot.Resolve(t.Context(), "root-1", kept.ID); !hotRes.IsPresent() {
+		t.Fatalf("hot cache entry evicted by oversized durable Put: %s", hotRes.Note())
+	}
+	if bigRes := f.store.Resolve(t.Context(), "root-1", big.ID); !bigRes.IsPresent() || len(bigRes.Bytes()) != len(oversized) {
+		t.Fatalf("oversized durable recording resolve = present:%v bytes:%d, want %d", bigRes.IsPresent(), len(bigRes.Bytes()), len(oversized))
+	}
+}
+
+func TestDurableStoreResolvePausedBeforePublishNeverRestoresDeletedOrReplaced(t *testing.T) {
+	t.Run("delete during resolve", func(t *testing.T) {
+		f := newDurableFixture(t, []string{"root-1"})
+		orig := onePixelPNG(t)
+		wire, err := f.store.Put(t.Context(), "root-1", Entry{
+			Meta:  api.VisualArtifact{Mime: "image/png", Source: api.VisualArtifactSourceRender},
+			Bytes: orig,
+		})
+		testutil.FailErr(t, "Put failed", err)
+		f.store.hot.forget(wire.ID)
+
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		f.store.beforeHotPublish = func() {
+			close(paused)
+			<-release
+		}
+		done := make(chan Resolution, 1)
+		go func() {
+			done <- f.store.Resolve(t.Context(), "root-1", wire.ID)
+		}()
+		<-paused
+		_, deleted, err := f.store.Delete(t.Context(), f.project, wire.ID, "removed")
+		testutil.FailErr(t, "Delete failed", err)
+		if !deleted {
+			t.Fatal("expected artifact to be deleted")
+		}
+		close(release)
+		<-done
+		f.store.beforeHotPublish = nil
+
+		after := f.store.Resolve(t.Context(), "root-1", wire.ID)
+		if after.IsPresent() || after.Reason() != AbsenceDeleted {
+			t.Fatalf("Resolve after concurrent Delete = present:%v reason:%q, want deleted", after.IsPresent(), after.Reason())
+		}
+	})
+
+	t.Run("replace during resolve", func(t *testing.T) {
+		f := newDurableFixture(t, []string{"root-1"})
+		orig := append(onePixelPNG(t), 1, 2, 3)
+		replaced := append(onePixelPNG(t), 9, 8, 7, 6)
+		wire, err := f.store.Put(t.Context(), "root-1", Entry{
+			Meta:  api.VisualArtifact{Mime: "image/png", Source: api.VisualArtifactSourceRender},
+			Bytes: orig,
+		})
+		testutil.FailErr(t, "initial Put failed", err)
+		f.store.hot.forget(wire.ID)
+
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		f.store.beforeHotPublish = func() {
+			close(paused)
+			<-release
+		}
+		done := make(chan Resolution, 1)
+		go func() {
+			done <- f.store.Resolve(t.Context(), "root-1", wire.ID)
+		}()
+		<-paused
+		_, err = f.store.Put(t.Context(), "root-1", Entry{
+			Meta:  api.VisualArtifact{ID: wire.ID, Mime: "image/png", Source: api.VisualArtifactSourceRender},
+			Bytes: replaced,
+		})
+		testutil.FailErr(t, "replacement Put failed", err)
+		close(release)
+		<-done
+		f.store.beforeHotPublish = nil
+
+		after := f.store.Resolve(t.Context(), "root-1", wire.ID)
+		if !after.IsPresent() || len(after.Bytes()) != len(replaced) {
+			t.Fatalf("Resolve after concurrent replacement = present:%v len=%d, want len=%d", after.IsPresent(), len(after.Bytes()), len(replaced))
+		}
+	})
+}
+
 func insertWorkflowRun(t *testing.T, sqlDB db.Handle, runID, sessionID, projectID string) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339)

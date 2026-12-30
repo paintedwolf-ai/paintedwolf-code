@@ -48,6 +48,9 @@ func (s *MemoryStore) Put(_ context.Context, rootSessionID string, entry Entry) 
 	if err != nil {
 		return api.VisualArtifact{}, err
 	}
+	if int64(len(raw)) > MaxTreeMemoryBytes {
+		return api.VisualArtifact{}, fmt.Errorf("artifact exceeds max bytes (%d)", MaxTreeMemoryBytes)
+	}
 	id := meta.ID
 
 	s.mu.Lock()
