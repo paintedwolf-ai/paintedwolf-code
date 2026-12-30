@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -170,20 +171,39 @@ func TestLayoutIsWholeOnTheFirstRequestAfterADelivery(t *testing.T) {
 			ActiveRootID: "r1"},
 		Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID, ProjectID: project},
 	}}
-	layout := func() ProbeCoverage {
+	layout := func(target string) ([]evidence.Record, int, ProbeCoverage) {
 		t.Helper()
-		_, _, coverage, err := runLayoutProbe(t.Context(), Probe{Label: "layout"}, ".", scope, 96)
+		recs, total, coverage, err := runLayoutProbe(t.Context(), Probe{Label: "layout"}, target, scope, 96)
 		testutil.FailErr(t, "layout", err)
-		return coverage
+		return recs, total, coverage
 	}
 
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "pkg", "late.go"), []byte("package pkg\n"), 0o644))
 	repochange.NotifyWorktreeDebounced(t.Context(), root, []string{"pkg/late.go"}, repochange.SourceWatcher)
-	if got := layout(); got.InventoryState != "stale" || got.Resolution != "immediate_children" {
-		t.Fatalf("layout during the delivery = %+v, want the immediate children beside a stale inventory", got)
+	staleRecs, staleTotal, staleCov := layout(".")
+	if staleCov.InventoryState != "stale" || staleCov.Resolution != "immediate_children" {
+		t.Fatalf("layout during the delivery = %+v, want the immediate children beside a stale inventory", staleCov)
+	}
+	if staleTotal != 1 || len(staleRecs) != 1 || staleRecs[0].Path != "pkg" || staleRecs[0].Kind != "dir" {
+		t.Fatalf("stale layout records = (total=%d, recs=%+v), want only immediate child pkg", staleTotal, staleRecs)
 	}
 	deliver()
-	if got := layout(); got.InventoryState != "ready" || got.InventoryEntries != 4 {
-		t.Fatalf("first layout after the delivery = %+v, want all four entries of a ready inventory", got)
+	readyRecs, readyTotal, readyCov := layout(".")
+	if readyCov.InventoryState != "ready" || readyCov.Resolution != "subtree_rollups" || readyCov.InventoryEntries != 4 {
+		t.Fatalf("first layout after the delivery = %+v, want all four entries of a ready inventory", readyCov)
+	}
+	if readyTotal != 1 || len(readyRecs) != 1 || readyRecs[0].Path != "pkg" || len(readyRecs[0].Body) == 0 ||
+		!strings.Contains(readyRecs[0].Body[0], "files=2") ||
+		!strings.Contains(readyRecs[0].Body[0], "pkg/late.go") ||
+		!strings.Contains(readyRecs[0].Body[0], "pkg/sub/old.go") {
+		t.Fatalf("ready root layout records = (total=%d, recs=%+v), want pkg rollup including pkg/late.go and pkg/sub/old.go", readyTotal, readyRecs)
+	}
+	pkgRecs, _, _ := layout("pkg")
+	seenPkgPaths := map[string]bool{}
+	for _, rec := range pkgRecs {
+		seenPkgPaths[rec.Path] = true
+	}
+	if !seenPkgPaths["pkg/late.go"] || !seenPkgPaths["pkg/sub"] {
+		t.Fatalf("ready pkg layout paths = %v, want pkg/late.go and pkg/sub", seenPkgPaths)
 	}
 }
