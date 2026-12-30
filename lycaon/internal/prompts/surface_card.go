@@ -6,11 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// Sticky members enable inline capabilities; deferred members require activation.
-var (
-	surfaceCardEditTools     = []string{toolcontract.ToolRestoreVersion}
-	surfaceCardDispatchTools = toolcontract.ClassMembers(toolcontract.ClassStartsWorkerRound)
-)
+var surfaceCardDispatchTools = toolcontract.ClassMembers(toolcontract.ClassStartsWorkerRound)
 
 const surfaceCardMaxEnumerated = 8
 
@@ -31,25 +27,21 @@ type SurfaceCardVars struct {
 	MayEdit       bool
 	MayRun        bool
 	MayDispatch   bool
-	// EditDeferred distinguishes unloaded editing tools from unavailable ones.
-	EditDeferred bool
 	// OnlyTools enumerates sticky tools when no rule or capability summarizes them.
 	OnlyTools []string
 }
 
 // An empty catalog label selects the execution-mode family during rendering.
-func CoordinatorSurfaceCardVars(card SurfaceCard, sticky, deferred []string, commandMutates bool) SurfaceCardVars {
+func CoordinatorSurfaceCardVars(card SurfaceCard, sticky []string, commandMutates bool) SurfaceCardVars {
 	out := SurfaceCardVars{
 		Label:         strings.TrimSpace(card.Label),
 		Rule:          strings.TrimSpace(card.Rule),
 		PublishesText: card.PublishesText,
 	}
 	stickySet := toolNameSet(sticky)
-	out.MayEdit = anyPresent(surfaceCardEditTools, stickySet) || (stickySet[toolcontract.ToolCommand] && commandMutates)
+	out.MayEdit = stickySet[toolcontract.ToolRestoreVersion] || (stickySet[toolcontract.ToolCommand] && commandMutates)
 	out.MayRun = stickySet["verify"] || (stickySet[toolcontract.ToolCommand] && commandMutates)
 	out.MayDispatch = anyPresent(surfaceCardDispatchTools, stickySet)
-	deferredSet := toolNameSet(deferred)
-	out.EditDeferred = anyPresent(surfaceCardEditTools, deferredSet) || (deferredSet[toolcontract.ToolCommand] && commandMutates)
 
 	if !out.MayEdit && !out.MayRun && !out.MayDispatch && out.Rule == "" {
 		if names := presentNames(sticky, stickySet); len(names) > 0 && len(names) <= surfaceCardMaxEnumerated {

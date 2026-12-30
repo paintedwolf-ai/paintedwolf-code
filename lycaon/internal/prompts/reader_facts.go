@@ -652,7 +652,7 @@ func publishCoordinatorReaderFacts(
 		if err != nil {
 			return err
 		}
-		cv = CoordinatorSurfaceCardVars(card, offered, requestable, commandMutates)
+		cv = CoordinatorSurfaceCardVars(card, offered, commandMutates)
 	}
 	return firstErr(
 		PublishReaderScalar(coordPub, ReaderFactReadGlobs, scopeData.ReadGlobs),
@@ -666,7 +666,6 @@ func publishCoordinatorReaderFacts(
 		PublishReaderScalar(coordPub, ReaderFactCardMayEdit, cv.MayEdit),
 		PublishReaderScalar(coordPub, ReaderFactCardMayRun, cv.MayRun),
 		PublishReaderScalar(coordPub, ReaderFactCardMayDispatch, cv.MayDispatch),
-		PublishReaderScalar(coordPub, ReaderFactCardEditDeferred, cv.EditDeferred),
 		PublishReaderScalar(coordPub, ReaderFactCardOnlyTools, cv.OnlyTools),
 		PublishReaderScalar(coordPub, ReaderFactAgentTools, []map[string]any(nil)),
 		PublishReaderScalar(coordPub, ReaderFactWorkerCheckIns, []map[string]any(nil)),
@@ -722,7 +721,6 @@ func publishWorkerReaderFacts(
 		PublishReaderScalar(workerPub, ReaderFactCardMayEdit, false),
 		PublishReaderScalar(workerPub, ReaderFactCardMayRun, false),
 		PublishReaderScalar(workerPub, ReaderFactCardMayDispatch, false),
-		PublishReaderScalar(workerPub, ReaderFactCardEditDeferred, false),
 		PublishReaderScalar(workerPub, ReaderFactCardOnlyTools, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactAgentTools, toolsCtx),
 		PublishReaderScalar(workerPub, ReaderFactWorkerCheckIns, CheckInVars(CheckIns(slices.Concat(offered, requestable)))),
