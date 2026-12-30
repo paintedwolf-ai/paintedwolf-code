@@ -1,0 +1,20 @@
+[
+  [".pdf", false],
+  ["/tmp/.pdf", false],
+  ["/tmp/.html", false],
+  ["/tmp/.hidden.pdf", true],
+  ["report.PDF", true],
+  ["/tmp/report.pdf", true],
+  ["/tmp/report.tar.pdf", true],
+  ["page.html", true],
+  ["a.svg", true],
+  ["photo.avif", true],
+  ["notes.txt", true],
+  ["/tmp/dir.pdf/README", false],
+  ["/tmp/report.pdf.", false],
+  ["script.sh", false],
+  ["program.exe", false],
+  ["source.ts", false],
+  ["folder", false],
+  ["page.html.exe", false]
+]

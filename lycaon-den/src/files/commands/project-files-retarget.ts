@@ -8,6 +8,7 @@ import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { rekeySessionFidelityUnderPath } from "../editor/editor-session-fidelity.ts";
 import { retargetProjectJumpHistory } from "../components/project-files-jump-bridge.ts";
 import { retargetPathUnderPath } from "../components/project-files-model.ts";
+import { linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 
 export function retargetOpenFilesUnderPath(
   projectId: string,
@@ -23,7 +24,7 @@ export function retargetOpenFilesUnderPath(
     const buffer = state.byKey[key];
     if (
       buffer?.rootId === rootId &&
-      (scopedWorktree ? buffer.worktreeId === scopedWorktree : !buffer.worktreeId) &&
+      linkedCheckoutWorktreeId(buffer) === scopedWorktree &&
       !buffer.source &&
       !isWorkerFileBuffer(buffer) &&
       retargetPathUnderPath(buffer.path, fromPath, toPath) != null
@@ -36,7 +37,5 @@ export function retargetOpenFilesUnderPath(
     rekeySessionFidelityUnderPath(rootId, fromPath, toPath, toRootId);
   }
   retargetFilesBufferStoreUnderPath(projectId, rootId, fromPath, toPath, toRootId, scopedWorktree);
-  if (!scopedWorktree) {
-    retargetProjectJumpHistory(projectId, rootId, fromPath, toPath, toRootId);
-  }
+  retargetProjectJumpHistory(projectId, rootId, fromPath, toPath, toRootId, scopedWorktree);
 }

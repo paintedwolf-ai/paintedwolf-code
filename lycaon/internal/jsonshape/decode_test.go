@@ -97,6 +97,22 @@ func TestDecodeRefusesInputThatCannotFillTheDestination(t *testing.T) {
 	if _, err := Decode([]byte(`["findings"]`), &got); !errors.Is(err, ErrWrongType) {
 		t.Fatalf("array for an object: err = %v, want ErrWrongType", err)
 	}
+	for _, raw := range []string{`null`, "  null\n"} {
+		if _, err := Decode([]byte(raw), &got); !errors.Is(err, ErrWrongType) {
+			t.Fatalf("outer %q: err = %v, want ErrWrongType", raw, err)
+		}
+	}
+}
+
+func TestDecodeAllowsNullOptionalInnerFields(t *testing.T) {
+	var got report
+	issues, err := Decode([]byte(`{"findings": null, "ask": null, "limits": null}`), &got)
+	if err != nil {
+		t.Fatalf("Decode with null inner fields: %v", err)
+	}
+	if len(issues) != 0 {
+		t.Fatalf("issues = %+v, want none", issues)
+	}
 }
 
 func TestFieldsListsDeclaredMembers(t *testing.T) {

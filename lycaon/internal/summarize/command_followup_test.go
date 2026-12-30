@@ -37,3 +37,35 @@ func TestSummaryCommandFollowupPreservesContinuationAndLiteralArguments(t *testi
 		t.Fatal("projection changed routing identity")
 	}
 }
+
+func TestSummaryCommandFollowupPreservesMultiplePathsAndPattern(t *testing.T) {
+	original := NextAction{
+		Tool:    "summarize",
+		Paths:   []string{"dir/alpha.go", "dir/beta's.go"},
+		Task:    "trace callers",
+		Pattern: "needle'1",
+		Cursor:  "cur-2",
+		Why:     "Continue multi-path pattern briefing",
+	}
+	action, err := original.CommandFollowup()
+	testutil.FailErr(t, "project multi-path follow-up", err)
+	if action.Tool != "command" || !action.Continue {
+		t.Fatalf("unexpected follow-up action: %+v", action)
+	}
+	for _, want := range []string{
+		"--path 'dir/alpha.go'",
+		"--path 'dir/beta'\\''s.go'",
+		"--focus 'trace callers'",
+		"--pattern 'needle'\\''1'",
+		"--cursor 'cur-2'",
+	} {
+		if !strings.Contains(action.Command, want) {
+			t.Fatalf("command %q missing %q", action.Command, want)
+		}
+	}
+	program, err := commandsurfacetest.Admit(t, []byte(action.Command), commandsurface.ParseOptions{})
+	testutil.FailErr(t, "parse multi-path follow-up", err)
+	if len(program.View(t).Statements) != 1 {
+		t.Fatal("follow-up command injected extra statements")
+	}
+}

@@ -2,4 +2,4 @@ code: unknown_agent
 message: |
   Unknown agent {{agent}}.
 replacement: |
-  Use an agent id from config/catalog/agents.
+  Use an agent id declared in an enabled pack's agents directory (for example config/packs/painted-wolf/*/agents/).

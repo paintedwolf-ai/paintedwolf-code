@@ -209,6 +209,46 @@ func TestDiffCommentsExcludeChangedAndContextLines(t *testing.T) {
 	}
 }
 
+func TestRegexQuoteBeforeLineCommentUsesSyntaxValidation(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	opts := options{
+		root: root, maxLineLength: 120, workMarkersRequireIssue: true,
+		issuePattern: regexp.MustCompile(`#[0-9]+`), parseTimeout: time.Second,
+	}
+	languages := languageRegistry{values: map[string]*gotreesitter.Language{}}
+
+	regexWithComment := "const quote = /\"/; // TODO missing issue \"\n"
+	if _, supported := lexicalComments("typescript", []byte(regexWithComment)); supported {
+		t.Fatal("regex literal containing quote before comment must fall back to syntax validation")
+	}
+
+	tests := []struct {
+		name         string
+		source       string
+		wantFindings int
+	}{
+		{name: "regex-quote-comment", source: regexWithComment, wantFindings: 1},
+		{name: "string-with-todo", source: "const text = \"// TODO inside string\";\n", wantFindings: 0},
+		{name: "division-then-string-with-todo", source: "const ratio = a / b; const text = \"// TODO inside string\";\n", wantFindings: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(root, tc.name+".ts")
+			if err := os.WriteFile(path, []byte(tc.source), 0o600); err != nil {
+				t.Fatalf("write fixture: %v", err)
+			}
+			result := scanFile(opts, fileJob{path: path, rel: filepath.Base(path)}, map[string]syntaxParser{}, &languages)
+			if result.err != nil {
+				t.Fatalf("scan file: %v", result.err)
+			}
+			if len(result.findings) != tc.wantFindings {
+				t.Fatalf("findings = %#v, want %d", result.findings, tc.wantFindings)
+			}
+		})
+	}
+}
+
 func TestLargeDiffReportsCommentsWithoutSyntaxParsing(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "large.patch")

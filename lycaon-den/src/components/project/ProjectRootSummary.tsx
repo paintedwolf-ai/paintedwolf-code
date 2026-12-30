@@ -18,7 +18,7 @@ import type {
 } from "../../api/types.ts";
 import type { GitWorkspaceStatus } from "../../chat/actions/git-workspace-status.ts";
 import { OpenInButton } from "../OpenInButton.tsx";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { writeClipboardText } from "../../utils/clipboard.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { formatSourceMtime } from "../source/editor/source-editor-model.ts";
 import type { FilesTreeSelection } from "../../files/tree/files-tree-context.ts";
@@ -385,8 +385,12 @@ export function ProjectRootSummary(props: Props) {
       ? "No project instructions apply at this root."
       : "No project skills apply at this root.";
   };
-  const copyPath = () => {
-    void copyTextToClipboard(root().path);
+  const copyPath = async () => {
+    try {
+      await writeClipboardText(root().path);
+    } catch {
+      return;
+    }
     setCopied(true);
     if (copiedTimer) clearTimeout(copiedTimer);
     copiedTimer = setTimeout(() => setCopied(false), 1400);
@@ -464,7 +468,7 @@ export function ProjectRootSummary(props: Props) {
           </p>
         </div>
         <div class="den-files-root-summary__actions box-border flex shrink-0 flex-wrap gap-1.5">
-          <DenButton variant="ghost" compact onClick={copyPath}>
+          <DenButton variant="ghost" compact onClick={() => void copyPath()}>
             {copied() ? "Copied" : "Copy path"}
           </DenButton>
           <OpenInButton compact target={{ absolutePath: root().path, ...rootOpenScope(props.projectId, props.roots, root()), entryKind: "folder" }} />

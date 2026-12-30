@@ -43,7 +43,7 @@ describe("patchAppState", () => {
       { display: { diffCollapsed: true } },
       { ...EMPTY_APP_STATE_V1 },
     );
-    expect(afterDisplay.display).toEqual({ diffCollapsed: true });
+    expect(afterDisplay.display).toEqual({ diffWordWrap: true, diffCollapsed: true });
     expect(afterDisplay.layout).toEqual({ navCollapsed: false });
     expect(afterDisplay.version).toBe(1);
 

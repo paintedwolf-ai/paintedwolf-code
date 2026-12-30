@@ -88,6 +88,7 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
       path: "Message draft",
       line: 1,
       dirty: true,
+      scope: "chat",
       preview: async (trim) => previewSecretSelection(selection, trim),
       mark: async ({ name, purpose, trim }) => {
         if (text().slice(selection.start, selection.end) !== selection.value) {

@@ -159,10 +159,21 @@ export function ManagedSecretDetail(props: ManagedSecretDetailProps) {
                   class="den-secret-reveal__code"
                   data-testid="managed-secret-revealed-value"
                   onCopy={(event) => {
-                    // A partial selection copies only the selected text.
-                    const selected =
-                      event.currentTarget.ownerDocument.getSelection()?.toString() ?? "";
-                    props.onCopyValue(selected || undefined);
+                    // Only a non-empty selection inside the revealed value counts as copying it.
+                    const selection = event.currentTarget.ownerDocument.getSelection();
+                    if (!selection || selection.isCollapsed) return;
+                    const { anchorNode, focusNode } = selection;
+                    if (
+                      !anchorNode ||
+                      !focusNode ||
+                      !event.currentTarget.contains(anchorNode) ||
+                      !event.currentTarget.contains(focusNode)
+                    ) {
+                      return;
+                    }
+                    const selected = selection.toString();
+                    if (!selected) return;
+                    props.onCopyValue(selected);
                   }}
                 >
                   {props.revealedValue}

@@ -231,3 +231,46 @@ func fieldCoverage(d *logoutline.Digest, key string) int {
 	}
 	return -1
 }
+
+func TestBuildDigestDoesNotDoubleCountSeverityFacet(t *testing.T) {
+	content := strings.Join([]string{
+		`{"severity":"error","msg":"disk full"}`,
+		`{"severity":"error","msg":"disk full"}`,
+		`{"severity":"error","msg":"disk full"}`,
+	}, "\n") + "\n"
+	d, err := logoutline.BuildDigest(logoutline.FormatJSONLines, []byte(content))
+	testutil.FailErr(t, "BuildDigest", err)
+	for _, f := range d.Facets {
+		if f.Key == "severity" {
+			if got := facetCount(&f, "error"); got != 3 {
+				t.Fatalf("severity error count = %d, want 3", got)
+			}
+			return
+		}
+	}
+	t.Fatalf("severity facet missing: %+v", d.Facets)
+}
+
+func TestParseCEFMultiWordMessageAndTimestamp(t *testing.T) {
+	content := readTestdata(t, "cef.log")
+	parser, ok := logoutline.ParserFor(logoutline.FormatCEF)
+	if !ok {
+		t.Fatal("CEF parser missing")
+	}
+	lines := bytes.Split(bytes.TrimSpace(content), []byte("\n"))
+	rec, ok := parser.Parse(lines[0])
+	if !ok {
+		t.Fatal("failed to parse CEF line")
+	}
+	if rec.Message != "auth failure" {
+		t.Fatalf("CEF msg = %q, want %q", rec.Message, "auth failure")
+	}
+	if rec.Time.IsZero() || rec.Time.UTC().Format("2006-01-02T15:04:05Z") != "2024-01-15T10:00:00Z" {
+		t.Fatalf("CEF rt time = %v, want 2024-01-15T10:00:00Z", rec.Time)
+	}
+	d, err := logoutline.BuildDigest(logoutline.FormatCEF, content)
+	testutil.FailErr(t, "BuildDigest CEF", err)
+	if d.TimeSpan == nil || d.TimeSpan.Start != "2024-01-15T10:00:00Z" || d.TimeSpan.End != "2024-01-15T10:01:00Z" {
+		t.Fatalf("CEF TimeSpan = %+v, want 2024-01-15T10:00:00Z..10:01:00Z", d.TimeSpan)
+	}
+}

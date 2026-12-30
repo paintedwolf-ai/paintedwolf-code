@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from decimal import Decimal
 import json
 import re
 
@@ -67,16 +68,22 @@ def observe(variant: dict, selected_snapshot: dict, observations: dict, binding:
             raise ValueError('actual installed package snapshot differs from the independently selected plan')
     if variant['display']['xwayland'] == 'disabled' or variant['display']['clipboard_manager'] == 'absent':
         raise CaseUnavailable('actual-xwayland-and-clipboard-absence-observer-required')
-    session = observations['session']
-    if session.get('Desktop', '').casefold() in support()['desktops']['Plasma']['session_ids']:
-        from .plasma import observe as plasma_monitors
-        monitors = plasma_monitors(session)
-    else:
-        monitors = gnome_monitors(session)
+    monitors = observe_monitors(observations['session'])
     if monitors['scales_percent'] != sorted(variant['scales_percent']):
         raise ValueError('actual logical monitor scales differ from the selected qualification variant')
     return ObservedVariant(format_version=1, variant=variant, snapshot=selected_snapshot,
                            monitors=monitors, factory=factory)
+
+
+def is_plasma_session(session: dict) -> bool:
+    return session.get('Desktop', '').casefold() in support()['desktops']['Plasma']['session_ids']
+
+
+def observe_monitors(session: dict) -> dict:
+    if is_plasma_session(session):
+        from .plasma import observe as plasma_monitors
+        return plasma_monitors(session)
+    return gnome_monitors(session)
 
 
 def gnome_monitors(session: dict) -> dict:
@@ -92,6 +99,17 @@ def gnome_monitors(session: dict) -> dict:
     signature = 'ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv}'
     if set(state) != {'type', 'data'} or state['type'] != signature or len(state['data']) != 4:
         raise ValueError('Mutter monitor state has an unexpected typed shape')
+    physical = state['data'][1]
+    if not isinstance(physical, list) or not 1 <= len(physical) <= 16:
+        raise ValueError('Mutter physical monitor inventory is empty or invalid')
+    physical_ids = set()
+    for entry in physical:
+        if (not isinstance(entry, list) or len(entry) != 3
+                or not isinstance(entry[0], list) or len(entry[0]) != 4
+                or not all(isinstance(part, str) for part in entry[0])
+                or not entry[0][0]):
+            raise ValueError('Mutter physical monitor record has an invalid identity')
+        physical_ids.add(tuple(entry[0]))
     logical = state['data'][2]
     if not isinstance(logical, list) or not 1 <= len(logical) <= 16:
         raise ValueError('Mutter logical monitor count is invalid')
@@ -100,10 +118,15 @@ def gnome_monitors(session: dict) -> dict:
         if (not isinstance(monitor, list) or len(monitor) != 7 or type(monitor[2]) not in {int, float}
                 or not 1 <= monitor[2] <= 4 or not isinstance(monitor[5], list) or not monitor[5]):
             raise ValueError('Mutter logical monitor has an invalid scale or physical binding')
-        percent = monitor[2] * 100
-        if percent != int(percent):
+        for binding in monitor[5]:
+            if (not isinstance(binding, list) or len(binding) != 4
+                    or not all(isinstance(part, str) for part in binding)
+                    or tuple(binding) not in physical_ids):
+                raise ValueError('Mutter logical monitor references an unknown or malformed physical monitor')
+        exact = Decimal(str(monitor[2])) * 100
+        if exact != int(exact):
             raise ValueError('Mutter monitor scale is not an exact declared percentage')
-        scales.append(int(percent))
+        scales.append(int(exact))
     return {'scales_percent': sorted(set(scales)), 'state': state}
 
 

@@ -3583,10 +3583,11 @@ type CreateProjectRootInput struct {
 	IsPrimary *bool  `json:"is_primary,omitempty"`
 }
 
-// CreateProjectSourceEntryRequest In-app creation of one new, empty project file or folder. Missing parent
+// CreateProjectSourceEntryRequest In-app creation of one new project file or folder. Missing parent
 // folders are created along the way, so a nested path needs no separate
-// call per level. A new file starts empty — its content arrives through
-// PUT /source like any later edit.
+// call per level. A new file starts empty when content is omitted, or
+// carries initial text content and encoding bounded to the 4 MiB encoded
+// file limit, matching PUT /source.
 type CreateProjectSourceEntryRequest struct {
 	// Stable mutation identity; exact retries return the original result and conflicting reuse returns 409 idempotency_conflict.
 	OperationID string `json:"operation_id"`
@@ -3597,6 +3598,9 @@ type CreateProjectSourceEntryRequest struct {
 	Kind string `json:"kind"`
 	// Attached root the new entry lands on; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Optional initial text content when creating a file (kind=file); written atomically with absent-only semantics and zero intermediate empty write. Refused for folders.
+	Content  string         `json:"content,omitempty"`
+	Encoding SourceEncoding `json:"encoding,omitempty"`
 	// Worker workspace selector; always refused with 403 source_read_only.
 	WorkspaceKey string `json:"workspace_key,omitempty"`
 }
@@ -5898,7 +5902,7 @@ type InvocationReceipt struct {
 	Evidence       InvocationEvidence   `json:"evidence"`
 	Failure        *InvocationFailure   `json:"failure,omitempty"`
 	Isolation      *InvocationIsolation `json:"isolation,omitempty"`
-	// Host worktree generation after this invocation settled. Verification evidence applies only while this exact generation remains current.
+	// Source revision recorded when this invocation settled; a content digest for verification checks, or a host worktree generation for other tools.
 	SourceRevision string `json:"source_revision,omitempty"`
 	// SHA-256 identity of the workspace root, without exposing its local path.
 	SourceRootDigest string `json:"source_root_digest,omitempty"`
@@ -7544,12 +7548,16 @@ type ProjectSettingsRejectedRow struct {
 	Detail string `json:"detail"`
 }
 
-// ProjectSourceEntryCreatedResponse Completed in-app creation. Only the normalized path comes back — a new
-// file is read through GET /source like any other, which is where the
-// editor gets the sha256 its first save must echo.
+// ProjectSourceEntryCreatedResponse Completed in-app creation. File creations also return the committed
+// sha256 and byte length so callers can guard subsequent mutations without
+// a separate read.
 type ProjectSourceEntryCreatedResponse struct {
 	// Normalized repo-relative path (slash-separated)
 	Path string `json:"path"`
+	// Lowercase hex SHA-256 of the created file bytes (omitted for folders)
+	SHA256 string `json:"sha256,omitempty"`
+	// Size in bytes of the created file (omitted for folders)
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
 }
 
 // ProjectSourceLifecycleResponse Canonical address a rename or copy landed on.
@@ -8342,7 +8350,13 @@ type RevertEditorDocumentChangeRequest struct {
 type ReviewSettingsResponse struct {
 	Scope       SettingsScope       `json:"scope"`
 	ReviewPaths []ContentReviewRule `json:"review_paths"`
-	MergedFrom  []string            `json:"merged_from"`
+	// Rules owned directly by the requested scope (editable layer).
+	OwnedReviewPaths []ContentReviewRule `json:"owned_review_paths"`
+	// Read-only rules inherited from lower layers (bundled or global).
+	InheritedReviewPaths []ContentReviewRule `json:"inherited_review_paths"`
+	// Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
+	Revision   string   `json:"revision,omitempty"`
+	MergedFrom []string `json:"merged_from"`
 	// Present on project scope when the project's review.yaml could not be applied. Every edit asks for review until it is fixed, and the project's review settings cannot be saved until then.
 	Rejected []ProjectSettingsRejectedRow `json:"rejected,omitempty"`
 }
@@ -8353,6 +8367,12 @@ func (v ReviewSettingsResponse) MarshalJSON() ([]byte, error) {
 	value := wire(v)
 	if value.ReviewPaths == nil {
 		value.ReviewPaths = []ContentReviewRule{}
+	}
+	if value.OwnedReviewPaths == nil {
+		value.OwnedReviewPaths = []ContentReviewRule{}
+	}
+	if value.InheritedReviewPaths == nil {
+		value.InheritedReviewPaths = []ContentReviewRule{}
 	}
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}
@@ -9830,6 +9850,13 @@ type SkillActivation struct {
 	Compatibility string `json:"compatibility,omitempty"`
 	// Author's allowed-tools frontmatter. Shown so a skill that declares tool limits reads honestly; this host never honors it as a permission.
 	AllowedTools string `json:"allowed_tools,omitempty"`
+}
+
+// SkipReviewPathRequest
+type SkipReviewPathRequest struct {
+	Path string `json:"path"`
+	Tool string `json:"tool,omitempty"`
+	Mode string `json:"mode"`
 }
 
 // SourceAttributedText Character range in UTF-16 code units after CRLF is normalized to LF. The comparison endpoints retain their original text and saved hashes.
@@ -12517,6 +12544,8 @@ type UpdateProviderRequest struct {
 // UpdateReviewSettingsRequest
 type UpdateReviewSettingsRequest struct {
 	ReviewPaths []ContentReviewRule `json:"review_paths,omitempty"`
+	// Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently.
+	ExpectedRevision string `json:"expected_revision,omitempty"`
 }
 
 // UpdateScannerRequest

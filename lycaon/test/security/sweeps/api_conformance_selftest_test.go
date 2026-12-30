@@ -106,6 +106,63 @@ func TestConformanceSweepDetectsEachBrokenInvariant(t *testing.T) {
 	}
 }
 
+func TestConformanceSweepChecksPageIdentitiesAtEqualCount(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		swap bool
+		want int
+	}{
+		{"same rows", false, 0},
+		{"second page substitutes a different row", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sweep := newWidgetSweep(t, widgetFaults{wrongPageRow: tc.swap})
+			sweep.walkPages(t.Context())
+			success := sweep.outcomes.succeeded["listWidgets"]
+			if sweep.outcomes.paged != 1 || !success {
+				t.Fatalf("lists walked = %d, listWidgets succeeded = %t, want 1 and true", sweep.outcomes.paged, success)
+			}
+			if found := sweep.findings.list(rulePagination); len(found) != tc.want {
+				t.Fatalf("pagination findings = %v, want %d", found, tc.want)
+			}
+		})
+	}
+}
+
+func TestConformanceSweepRequiresReplayAfterPrerequisiteSuccess(t *testing.T) {
+	t.Parallel()
+	const op = "renameWidget"
+	for _, tc := range []struct {
+		name     string
+		conflict bool
+		want     int
+	}{
+		{"rename succeeds again", false, 0},
+		{"only prerequisite succeeds", true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sweep := newWidgetSweep(t, widgetFaults{conflictAfterPrereq: tc.conflict})
+			if _, err := sweep.prerequisite(t.Context(), op, successInputs{params: map[string]string{"id": fixtureWidgetID}}); err != nil {
+				t.Fatalf("prerequisite renameWidget failed: %v", err)
+			}
+			if !sweep.outcomes.succeeded[op] {
+				t.Fatal("prerequisite did not establish a validated success")
+			}
+			sweep.runAll(t.Context())
+			replayed := sweep.outcomes.replayedOps[op]
+			concurrent := sweep.outcomes.concurrentFirstUseOps[op]
+			wantRan := !tc.conflict
+			if replayed != wantRan || concurrent != wantRan {
+				t.Fatalf("rename replayed = %t, concurrent first use = %t, want both %t", replayed, concurrent, wantRan)
+			}
+			if found := sweep.findings.list(ruleKeyedOperationsAreIdempotent); len(found) != tc.want {
+				t.Fatalf("idempotency findings = %v, want %d", found, tc.want)
+			}
+		})
+	}
+}
+
 // TestConformanceSweepDetectsEventScopeFaults requires a path, a non-UUID, and
 // an id the host never registered to be reported.
 func TestConformanceSweepDetectsEventScopeFaults(t *testing.T) {

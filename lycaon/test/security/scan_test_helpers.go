@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -140,11 +142,50 @@ func securityScannerContract(id string) scancatalog.ScannerContract {
 	}
 }
 
-// ScanFixtureDir returns the bundled scan fixture.
-func ScanFixtureDir(t *testing.T) string {
+// TestdataDir returns the shared test/testdata directory in the repository.
+func TestdataDir(t *testing.T) string {
 	t.Helper()
 	file := testpath.CallerFile()
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "testdata", "scan"))
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "testdata"))
+}
+
+// ScanFixtureDir copies the bundled scan fixture into an isolated temporary
+// Git repository so project attachment indexes only the fixture files rather
+// than the enclosing source checkout.
+func ScanFixtureDir(t *testing.T) string {
+	t.Helper()
+	src := filepath.Join(TestdataDir(t), "scan")
+	dst := t.TempDir()
+	err := filepath.Walk(src, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, info.Mode())
+		}
+		data, err := os.ReadFile(path) // #nosec G304 -- reading checked-in test fixture
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode())
+	})
+	testutil.FailErr(t, "copy scan fixture to isolated repo", err)
+	gittest.InitCommit(t, dst, "scan fixture")
+	return dst
 }
 
 func SecurityToolContext(sessionID, dir, agent string) tools.ToolContext {

@@ -22,7 +22,7 @@ import {
   submitHomeLaunch,
   updateLaunch,
 } from "../../home/launch/home-launches.ts";
-import { boundChat, firstPromptAdmitted, type LaunchRecord } from "../../home/launch/home-launch-model.ts";
+import { boundChat, firstPromptAdmitted, sameHost, type LaunchRecord } from "../../home/launch/home-launch-model.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { RecentsStore } from "../../store/recents-store.ts";
@@ -233,13 +233,29 @@ export function createHomeLaunchController(options: Options) {
     void driveLaunch(launchId);
   };
 
+  /** Sends stop only when the currently connected engine matches the launch's bound host. */
+  const stopBoundLaunchOnHost = (record: LaunchRecord) => {
+    if (!record.hostState || !record.host) return;
+    if (options.appStore.state.sidecarStatus !== "connected") return;
+    const client = getLycaonClient();
+    if (!client) return;
+    const expectedHost = record.host;
+    void client.getHomeStartCapabilities()
+      .then((capabilities) => {
+        if (options.appStore.state.sidecarStatus !== "connected" || getLycaonClient() !== client) return;
+        const currentHost = { storeId: capabilities.store_id, personId: capabilities.person_id };
+        if (!sameHost(expectedHost, currentHost)) return;
+        return client.stopHomeStart(record.launchId);
+      })
+      .catch(() => undefined);
+  };
+
   /** Removes the idea. A chat the host already created keeps its project. */
   const discard = (launchId: string) => {
     const record = homeLaunches.record(launchId);
     if (!record) return;
     haltLaunch(launchId);
-    const client = getLycaonClient();
-    if (record.hostState && client) void client.stopHomeStart(launchId).catch(() => undefined);
+    stopBoundLaunchOnHost(record);
     forgetLaunch(launchId);
     options.shell.closeLaunch(launchId);
   };
@@ -249,8 +265,7 @@ export function createHomeLaunchController(options: Options) {
     const record = homeLaunches.record(launchId);
     if (!record) return;
     haltLaunch(launchId);
-    const client = getLycaonClient();
-    if (record.hostState && client) void client.stopHomeStart(launchId).catch(() => undefined);
+    stopBoundLaunchOnHost(record);
     const composition: CompositionRecord = {
       id: crypto.randomUUID(),
       revision: 1,
@@ -274,8 +289,7 @@ export function createHomeLaunchController(options: Options) {
     const record = homeLaunches.record(launchId);
     if (!record) return;
     haltLaunch(launchId);
-    const client = getLycaonClient();
-    if (record.hostState && client) void client.stopHomeStart(launchId).catch(() => undefined);
+    stopBoundLaunchOnHost(record);
     const next = replaceHomeLaunch(
       launchId,
       {
@@ -286,6 +300,14 @@ export function createHomeLaunchController(options: Options) {
         compositionRevision: 1,
       },
       (winner) => { void driveLaunch(winner); },
+      (remaining) => {
+        if (options.shell.state.launch?.launchId !== next) return;
+        if (remaining && homeLaunches.record(remaining)) {
+          options.shell.openLaunch(remaining);
+        } else {
+          options.shell.closeLaunch(next);
+        }
+      },
     );
     options.shell.openLaunch(next);
   };
@@ -299,6 +321,24 @@ export function createHomeLaunchController(options: Options) {
       : { ...record, text, firstPrompt: undefined });
     if (admitted) {
       clearLaunchBlocker(launchId);
+      const latest = homeLaunches.record(launchId);
+      const chat = latest ? boundChat(latest) : null;
+      if (chat && text) {
+        const inFlight = pendingFollowUpStages.get(launchId);
+        const stageEdited = () => {
+          const current = homeLaunches.record(launchId);
+          const currentChat = current && firstPromptAdmitted(current) ? boundChat(current) : null;
+          if (!current || !currentChat || current.proposedText !== text) return;
+          void stageFollowUp(launchId, currentChat, text, {
+            bindIfShowing: options.shell.state.launch?.launchId === launchId,
+          });
+        };
+        if (inFlight) {
+          void inFlight.then(() => stageEdited());
+        } else {
+          stageEdited();
+        }
+      }
       return;
     }
     wakeLaunch(launchId);

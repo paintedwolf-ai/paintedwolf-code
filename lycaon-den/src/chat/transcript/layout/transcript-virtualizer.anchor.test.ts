@@ -247,4 +247,80 @@ describe("createTranscriptVirtualizer lost anchor resolution", () => {
       el.remove();
     }
   });
+
+  it("clearLanding restores row-change anchor balancing on the real virtualizer", async () => {
+    const el = document.createElement("div");
+    Object.defineProperty(el, "clientHeight", { value: 400, configurable: true });
+    Object.defineProperty(el, "clientWidth", { value: 400, configurable: true });
+    Object.defineProperty(el, "scrollHeight", { value: 100_000, configurable: true });
+    Object.defineProperty(el, "scrollTop", { value: 0, writable: true, configurable: true });
+    mockScrollerMotion(el);
+    document.body.appendChild(el);
+
+    const user = (key: string): TranscriptItem => ({ kind: "user", key, text: key });
+    const users = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => user(`${prefix}-${i}`));
+
+    const [items, setItems] = createSignal<TranscriptItem[]>([
+      ...users("u", 10),
+      ...users("after", 20),
+    ]);
+    const shifts: number[] = [];
+    let virtualizer!: MeasuredTranscriptVirtualizer;
+    const dispose = createRoot((d) => {
+      virtualizer = createTranscriptVirtualizer({
+        items,
+        scrollElement: () => el,
+        revealOffset: () => {},
+        shiftContent: (delta) => {
+          shifts.push(delta);
+          return delta;
+        },
+        observeElementRect: (_instance, cb) => {
+          cb({ width: 400, height: 400 });
+          return () => {};
+        },
+        observeElementOffset: (_instance, cb) => {
+          cb(10 * 72 + 12, false);
+          return () => {};
+        },
+      });
+      return d;
+    });
+
+    try {
+      expect(virtualizer.getVirtualItemForOffset(virtualizer.scrollOffset!)?.key).toBe("after-0");
+
+      // Without clearLanding, a stale prepared landing suppresses row-change balancing
+      // and the reading position moves off after-0 when content is inserted above.
+      virtualizer.prepareLanding(0);
+      setItems([
+        user("above-1"),
+        ...users("u", 10),
+        ...users("after", 20),
+      ]);
+      flush();
+      await Promise.resolve();
+      expect(shifts).toEqual([]);
+      expect(virtualizer.getVirtualItemForOffset(virtualizer.scrollOffset!)?.key).not.toBe("after-0");
+
+      // After clearLanding, inserting content above is balanced and the reading anchor stays put.
+      const anchorKey = virtualizer.getVirtualItemForOffset(virtualizer.scrollOffset!)?.key;
+      virtualizer.prepareLanding(0);
+      virtualizer.clearLanding();
+      setItems([
+        user("above-0"),
+        user("above-1"),
+        ...users("u", 10),
+        ...users("after", 20),
+      ]);
+      flush();
+      await Promise.resolve();
+      expect(shifts).toEqual([72]);
+      expect(virtualizer.getVirtualItemForOffset(virtualizer.scrollOffset!)?.key).toBe(anchorKey);
+    } finally {
+      dispose();
+      el.remove();
+    }
+  });
 });

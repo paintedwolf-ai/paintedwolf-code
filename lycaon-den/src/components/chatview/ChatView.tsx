@@ -28,6 +28,7 @@ import { createChatViewTranscript } from "./chat-view-transcript-runtime.ts";
 export function ChatView(props: ChatViewProps) {
   const chrome = useChatTabChrome();
   const viewport = createTranscriptViewportController({
+    projectId: () => props.projectId,
     sessionId: () => props.sessionId,
   });
 
@@ -262,11 +263,19 @@ export function ChatView(props: ChatViewProps) {
           onApprove={() => blueprint.approve()}
           onChoiceTransition={(id) => blueprint.fireChoiceTransition(id)}
           onRequestChanges={async (text) => {
+            const reviewToken = blueprint.reviewInstance();
+            const requestSessionId = props.sessionId;
             if (!(await blueprint.savePendingEdits())) return false;
+            if (props.sessionId !== requestSessionId || blueprint.reviewInstance() !== reviewToken) {
+              return false;
+            }
             const blueprintPath = blueprint.activeBlueprintPath();
             if (blueprintPath) blueprint.bindBlueprintPath(blueprintPath);
-            blueprint.closeReview();
-            await sendWithStreamFollow({ text });
+            const accepted = await sendWithStreamFollow({ text });
+            if (accepted === false) return false;
+            if (props.sessionId === requestSessionId) {
+              blueprint.closeReview(reviewToken);
+            }
             return true;
           }}
         />

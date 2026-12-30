@@ -436,9 +436,6 @@ func applyToolCallDiagnostic(out *LLMCompletionToolCall, tc api.ToolCall, requir
 		out.RawArgsBytes = &rawBytes
 		out.ArgsParseOutcome = diag.ParseOutcome
 	} else if tc.ArgsTruncated {
-		if n := tc.TruncatedArgsBytes(); n > 0 {
-			out.RawArgsBytes = &n
-		}
 		out.ArgsParseOutcome = "truncated"
 	} else if tc.ArgsMalformed {
 		out.ArgsParseOutcome = "malformed"

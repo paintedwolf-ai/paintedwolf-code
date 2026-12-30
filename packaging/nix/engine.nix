@@ -21,7 +21,7 @@ assert lib.assertMsg
   src = source;
   modRoot = "lycaon";
   vendorHash = import ./go-vendor-hash.nix;
-  subPackages = [ "cmd/lycaon" "cmd/pw-logs" "cmd/pw-vault-identity" "cmd/pw-launch" "cmd/pw-launch-entry" ];
+  subPackages = import ./engine-packages.nix;
   env.CGO_ENABLED = "0";
   tags = [ "paintedwolf_release" ];
   ldflags = [

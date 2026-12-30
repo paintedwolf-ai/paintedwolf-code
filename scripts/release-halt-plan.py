@@ -168,6 +168,13 @@ def validate_selection(plan, registry):
             raise ValueError("a withdrawn bridge cannot remain offered on the other source channel")
     from release_distribution_contract.halt_plan import classify
     distribution = classify(plan.get("distribution", distribution_plan(list(rows.values()))))
+    bad_versions = set(distribution["bad_versions"])
+    for row in rows.values():
+        if row["action"] == "withdraw":
+            if row["bad"] not in bad_versions:
+                raise ValueError(f"distribution bad_versions omits withdrawn feed version {row['bad']}")
+            if row["last_good"] is not None and row["last_good"] in bad_versions:
+                raise ValueError(f"feed replacement {row['last_good']} cannot be in distribution bad_versions")
     return rows, distribution
 
 

@@ -39,6 +39,22 @@
       "expectDirectoryScope": "src/**",
       "selectedPath": "src/file.ts",
       "adjacentPaths": ["other/file.ts"]
+    },
+    {
+      "name": "backslash in directory withholds both path and directory scopes",
+      "paths": ["src/a\\b/file.ts"],
+      "expectPathScope": null,
+      "expectDirectoryScope": null,
+      "selectedPath": "src/a\\b/file.ts",
+      "adjacentPaths": ["src/ab/file.ts", "src/a/b/file.ts"]
+    },
+    {
+      "name": "backslash in basename only withholds path scope while preserving safe directory scope",
+      "paths": ["src/dir/a\\b.ts"],
+      "expectPathScope": null,
+      "expectDirectoryScope": "src/dir/**",
+      "selectedPath": "src/dir/a\\b.ts",
+      "adjacentPaths": ["src/dir-other/a\\b.ts", "src/other/ab.ts"]
     }
   ],
   "explicitGlobCases": [

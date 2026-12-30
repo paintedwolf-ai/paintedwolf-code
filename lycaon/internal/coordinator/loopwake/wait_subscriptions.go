@@ -143,6 +143,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		condition, matched := waitConditionForWake(triggers, waitMatchInput{
 			Wake: wake, CompletingJobID: completingJobID, Subject: legID,
 			Worker:            l.workerName(ctx, completingJobID, legID),
+			Conditions:        lease.Conditions,
 			ProcessHandles:    processHandles,
 			RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 			WorkerHandles:     workerHandlesFromConditions(lease.Conditions),
@@ -243,6 +244,7 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 		winner, matched := waitConditionForWake(triggers, waitMatchInput{
 			Wake: anchor.WorkerTaskFinished, CompletingJobID: jobID,
 			Worker:        l.workerName(ctx, jobID, ""),
+			Conditions:    lease.Conditions,
 			WorkerHandles: workerHandlesFromConditions(lease.Conditions),
 			WholeSet:      proj,
 			CycleIdle:     proj.Known && proj.Satisfied,
@@ -340,12 +342,15 @@ func (l *WaitSubscriptions) processCycleOpen(sessionID string, handles []string)
 }
 
 // workerName names the worker a wake's job belongs to.
-func (l *WaitSubscriptions) workerName(ctx context.Context, completingJobID, _ string) string {
+func (l *WaitSubscriptions) workerName(ctx context.Context, completingJobID, legID string) string {
 	deps := l.loopDeps()
 	if deps.WorkerName == nil {
 		return ""
 	}
 	job := strings.TrimSpace(completingJobID)
+	if job == "" {
+		job = strings.TrimSpace(legID)
+	}
 	if job == "" {
 		return ""
 	}
@@ -387,6 +392,7 @@ func (l *WaitSubscriptions) waitWakeAccepted(
 		CompletingJobID:   completingJobID,
 		Subject:           legID,
 		Worker:            l.workerName(ctx, completingJobID, legID),
+		Conditions:        l.Waits.sleep.activeConditions(sessionID),
 		ProcessHandles:    l.Waits.ActiveProcessHandles(sessionID),
 		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		WorkerHandles:     l.Waits.activeWorkerHandles(sessionID),
@@ -406,6 +412,7 @@ func (l *WaitSubscriptions) matchesActiveWait(ctx context.Context, sessionID str
 	_, matched := waitConditionForWake(l.Waits.Triggers(sessionID), waitMatchInput{
 		Wake: pending.wake, CompletingJobID: pending.completingJobID, Subject: pending.legID,
 		Worker:         l.workerName(ctx, pending.completingJobID, pending.legID),
+		Conditions:     l.Waits.sleep.activeConditions(sessionID),
 		ProcessHandles: l.Waits.ActiveProcessHandles(sessionID), WorkerHandles: l.Waits.activeWorkerHandles(sessionID),
 		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		WholeSet:          proj,

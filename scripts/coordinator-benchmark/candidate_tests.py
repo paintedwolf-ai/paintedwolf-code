@@ -23,6 +23,34 @@ def same_node(left, right):
     return ast.dump(left, include_attributes=False) == ast.dump(right, include_attributes=False)
 
 
+def _target_names(node):
+    names = set()
+    if isinstance(node, ast.Name):
+        names.add(node.id)
+    elif isinstance(node, (ast.Tuple, ast.List)):
+        for elt in node.elts:
+            names.update(_target_names(elt))
+    elif isinstance(node, ast.Starred):
+        names.update(_target_names(node.value))
+    return names
+
+
+def _bound_or_deleted_names(statement):
+    names = set()
+    if isinstance(statement, ast.Assign):
+        for target in statement.targets:
+            names.update(_target_names(target))
+    elif isinstance(statement, (ast.AnnAssign, ast.AugAssign)):
+        names.update(_target_names(statement.target))
+    elif isinstance(statement, ast.Delete):
+        for target in statement.targets:
+            names.update(_target_names(target))
+    elif isinstance(statement, (ast.Import, ast.ImportFrom)):
+        for alias in statement.names:
+            names.add(alias.asname or alias.name.split('.', 1)[0])
+    return names
+
+
 def preserved_statements(original, candidate):
     cursor = 0
     for statement in original:
@@ -30,6 +58,8 @@ def preserved_statements(original, candidate):
             definitions = [node for node in candidate if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
                            and node.name == statement.name]
             if len(definitions) != 1:
+                return False
+            if any(statement.name in _bound_or_deleted_names(node) for node in candidate):
                 return False
         while cursor < len(candidate):
             current = candidate[cursor]

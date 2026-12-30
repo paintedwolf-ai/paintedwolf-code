@@ -139,6 +139,15 @@ func TestPrimaryMutationCapturesPreTurnBytesIntoTheOpenAnchor(t *testing.T) {
 func TestPrimaryMutationRecordsTheProjectRootIdentity(t *testing.T) {
 	mgr, sessionID, dir, repositories := newCheckpointTestSession(t)
 	ctx := context.Background()
+	sess, err := repositories.Sessions.Get(ctx, sessionID)
+	testutil.FailErr(t, "load session", err)
+	roots, err := mgr.Workspace.Roots(ctx, sess)
+	testutil.FailErr(t, "list attached project roots", err)
+	if len(roots) == 0 || strings.TrimSpace(roots[0].ID) == "" {
+		t.Fatalf("expected attached project root for session %q, got %+v", sessionID, roots)
+	}
+	attachedRootID := roots[0].ID
+
 	testutil.FailErr(t, "seed files", func() error {
 		if err := os.WriteFile(filepath.Join(dir, "foo.go"), []byte("before"), 0o644); err != nil {
 			return err
@@ -146,21 +155,52 @@ func TestPrimaryMutationRecordsTheProjectRootIdentity(t *testing.T) {
 		return os.WriteFile(filepath.Join(dir, "notes.md"), []byte("notes"), 0o644)
 	}())
 
-	_, err := mgr.Submissions.Prompt(ctx, sessionID, "hello")
+	_, err = mgr.Submissions.Prompt(ctx, sessionID, "hello")
 	testutil.FailErr(t, "prompt", err)
 	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
 
-	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "root-alpha", "foo.go")
+	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, attachedRootID, "foo.go")
 	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", "notes.md")
 
 	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	man, err := store.Load(t.Context(), sessionID, anchor)
 	testutil.FailErr(t, "load checkpoint", err)
-	if entry := man.Paths["foo.go"]; entry.RootID != "root-alpha" {
-		t.Fatalf("foo.go root id = %q, want root-alpha", entry.RootID)
+	if man.Truncated {
+		t.Fatal("attached project root mutation must not mark the checkpoint incomplete")
 	}
-	if entry := man.Paths["notes.md"]; entry.RootID != "" {
-		t.Fatalf("notes.md root id = %q, want empty for a session artifact", entry.RootID)
+	entry, ok := man.Paths[attachedRootID+"\x00foo.go"]
+	if !ok {
+		t.Fatalf("checkpoint missing foo.go under root %q; paths = %v", attachedRootID, man.Paths)
+	}
+	if entry.RootID != attachedRootID {
+		t.Fatalf("foo.go root id = %q, want %q", entry.RootID, attachedRootID)
+	}
+	if entry, ok := man.Paths["notes.md"]; !ok || entry.RootID != "" {
+		t.Fatalf("notes.md entry = (%+v, %v), want present with empty root for a session artifact", entry, ok)
+	}
+}
+
+// An unattached project root ID cannot be resolved safely and marks the
+// checkpoint incomplete instead of recording a bogus root identity.
+func TestPrimaryMutationWithUnknownRootMarksCheckpointIncomplete(t *testing.T) {
+	mgr, sessionID, dir, repositories := newCheckpointTestSession(t)
+	ctx := context.Background()
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "foo.go"), []byte("before"), 0o644))
+
+	_, err := mgr.Submissions.Prompt(ctx, sessionID, "hello")
+	testutil.FailErr(t, "prompt", err)
+	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
+
+	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "root-unattached", "foo.go")
+
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
+	man, err := store.Load(t.Context(), sessionID, anchor)
+	testutil.FailErr(t, "load checkpoint", err)
+	if !man.Truncated {
+		t.Fatal("unknown project root must mark the checkpoint incomplete")
+	}
+	if len(man.Paths) != 0 {
+		t.Fatalf("unknown project root must not record any paths; paths = %v", man.Paths)
 	}
 }
 

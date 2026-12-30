@@ -1,13 +1,18 @@
 package page
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestEffectiveRenderPatchPreservesCommittedRevisionAndPresentation(t *testing.T) {
@@ -73,4 +78,90 @@ func TestRenderAdmissionRejectsMissingSourceAndMIMEWithoutChangingSavedView(t *t
 			t.Fatal("invalid render changed saved markup")
 		}
 	}
+}
+
+type stubViewRasterizer struct {
+	projectedCaptions []string
+}
+
+func (s *stubViewRasterizer) Rasterize(_ context.Context, _ browser.RasterizeRequest) (browser.RasterizeResult, error) {
+	return browser.RasterizeResult{
+		Mime:  "image/png",
+		Bytes: []byte("png"),
+		Canvas: browser.RenderCanvas{
+			Fit:           "content",
+			Width:         100,
+			Height:        100,
+			Frame:         100,
+			ContentHeight: 100,
+			Scale:         1,
+		},
+	}, nil
+}
+
+func (s *stubViewRasterizer) ProjectCaption(_ context.Context, _ captureprojection.Scope, caption string) (string, error) {
+	s.projectedCaptions = append(s.projectedCaptions, caption)
+	return caption, nil
+}
+
+func TestRenderViewHandlerCarriesSavedCaptionToVisualAndResult(t *testing.T) {
+	store := renderhandle.NewStore()
+	_, err := store.Put("session", &renderhandle.RenderHandle{
+		ID:      "view",
+		Markup:  "<p>old</p>",
+		Mime:    "text/html",
+		Caption: "saved caption",
+	}, 0)
+	testutil.FailErr(t, "seed render handle", err)
+
+	raster := &stubViewRasterizer{}
+	handler := renderViewHandler(raster, nil, store)
+
+	t.Run("replay preserves saved caption", func(t *testing.T) {
+		effects := &tools.ToolInvocationOut{}
+		raw, err := handler(t.Context(), map[string]any{"handle": "view"}, tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "session"},
+			Effects:  tools.InvocationEffects{Out: effects},
+		})
+		testutil.FailErr(t, "replay render", err)
+		var res renderViewResult
+		testutil.FailErr(t, "decode result", json.Unmarshal([]byte(raw), &res))
+		if effects.Visual == nil || effects.Visual.Caption != "saved caption" {
+			t.Fatalf("visual caption = %+v, want %q", effects.Visual, "saved caption")
+		}
+		if res.Caption != "saved caption" {
+			t.Fatalf("result caption = %q, want %q", res.Caption, "saved caption")
+		}
+	})
+
+	t.Run("patch preserves saved caption", func(t *testing.T) {
+		effects := &tools.ToolInvocationOut{}
+		raw, err := handler(t.Context(), map[string]any{"handle": "view", "old_string": "old", "new_string": "new"}, tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "session"},
+			Effects:  tools.InvocationEffects{Out: effects},
+		})
+		testutil.FailErr(t, "patch render", err)
+		var res renderViewResult
+		testutil.FailErr(t, "decode result", json.Unmarshal([]byte(raw), &res))
+		if effects.Visual == nil || effects.Visual.Caption != "saved caption" {
+			t.Fatalf("visual caption = %+v, want %q", effects.Visual, "saved caption")
+		}
+		if res.Caption != "saved caption" {
+			t.Fatalf("result caption = %q, want %q", res.Caption, "saved caption")
+		}
+	})
+
+	t.Run("explicit caption overrides saved caption", func(t *testing.T) {
+		effects := &tools.ToolInvocationOut{}
+		raw, err := handler(t.Context(), map[string]any{"handle": "view", "caption": "new caption"}, tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "session"},
+			Effects:  tools.InvocationEffects{Out: effects},
+		})
+		testutil.FailErr(t, "override render", err)
+		var res renderViewResult
+		testutil.FailErr(t, "decode result", json.Unmarshal([]byte(raw), &res))
+		if effects.Visual == nil || effects.Visual.Caption != "new caption" || res.Caption != "new caption" {
+			t.Fatalf("override caption visual=%+v result=%q", effects.Visual, res.Caption)
+		}
+	})
 }

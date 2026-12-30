@@ -84,7 +84,7 @@ describe("HistoryStorageSettingsPanel", () => {
     await waitFor(() => expect(screen.queryByTestId("history-save")).toBeNull());
     expect(document.activeElement).toBe(input);
     await preview();
-    expect(client.previewHistoryRetention).toHaveBeenLastCalledWith(expect.objectContaining({ policy: expect.objectContaining({ recordings: { mode: "max_age", max_age_days: 60 } }) }));
+    expect(client.previewHistoryRetention).toHaveBeenLastCalledWith(expect.objectContaining({ policy: expect.objectContaining({ recordings: { mode: "max_age", max_age_days: 60 } }) }), undefined);
   });
   it("requires loss confirmation before enabling imported retention", async () => {
     const client = clientFixture({ suspended: true, recordings: { mode: "max_age", max_age_days: 30 } });
@@ -157,6 +157,26 @@ describe("HistoryStorageSettingsPanel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(client.pruneHistory).not.toHaveBeenCalled();
     expect(client.updateHistoryStorage).not.toHaveBeenCalled();
+  });
+
+  it("passes selected project_id separately from the request body when previewing and pruning", async () => {
+    const client = clientFixture({ recordings: { mode: "max_age", max_age_days: 30 } });
+    render(() => <HistoryStorageSettingsPanel client={client} />);
+    await waitFor(() => expect(client.listProjects).toHaveBeenCalled());
+    fireEvent.click(assertNamedControl(screen.getByLabelText("Preview and prune scope"), "button"));
+    fireEvent.click(await screen.findByRole("option", { name: "Example project" }));
+
+    await preview();
+    const previewCall = client.previewHistoryRetention.mock.calls.at(-1) as unknown[];
+    expect(previewCall[0]).not.toHaveProperty("project_id");
+    expect(previewCall[1]).toBe("project-1");
+
+    fireEvent.click(screen.getByTestId("history-prune"));
+    await waitFor(() => expect(client.pruneHistory).toHaveBeenCalledTimes(2));
+    for (const call of client.pruneHistory.mock.calls as unknown[][]) {
+      expect(call[0]).not.toHaveProperty("project_id");
+      expect(call[1]).toBe("project-1");
+    }
   });
 
 });

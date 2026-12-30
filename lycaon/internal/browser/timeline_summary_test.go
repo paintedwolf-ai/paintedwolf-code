@@ -185,3 +185,27 @@ func TestTimelineManifestScreensEventTextAndPreservesActionLabels(t *testing.T) 
 		t.Fatalf("screened event = %+v", event)
 	}
 }
+
+func TestTimelineSummaryCountsFailedRequestsThroughTimelineEvents(t *testing.T) {
+	in := timelineInput{
+		startWallMS: 1000,
+		network: []NetworkRecord{
+			{Method: "GET", URL: "https://example.test/ok", Status: 399, wallMS: 1010},
+			{Method: "GET", URL: "https://example.test/client", Status: 400, wallMS: 1020},
+			{Method: "GET", URL: "https://example.test/server", Status: 500, wallMS: 1030},
+			{Method: "GET", URL: "https://example.test/conn", Failure: "net::ERR_CONNECTION_REFUSED", wallMS: 1040},
+			{Method: "GET", URL: "https://example.test/both", Status: 500, Failure: "net::ERR_FAILED", wallMS: 1050},
+		},
+	}
+	manifest := timelinearchive.Manifest{
+		DurationMS: 100,
+		Events:     timelineEvents(in),
+	}
+	got := summarize(manifest, []screenedFrame{{atMS: 0}})
+	if got.Requests != 5 {
+		t.Fatalf("Requests = %d, want 5", got.Requests)
+	}
+	if got.FailedRequests != 4 {
+		t.Fatalf("FailedRequests = %d, want 4 (399 ok; 400, 500, connection failure, and combined counted once each)", got.FailedRequests)
+	}
+}

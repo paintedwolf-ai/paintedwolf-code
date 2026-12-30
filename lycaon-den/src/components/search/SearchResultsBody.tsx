@@ -25,6 +25,7 @@ type Props = {
   fitted: FittedColumns<SearchHit>; groups: () => ReturnType<typeof groupHitsByProject>;
   selectedHitKey: () => string | null; highlightTerms: () => string[];
   codeCaseSensitive: () => boolean | undefined; issueNote: () => string | undefined;
+  onContinueSymbolSearch?: () => (() => void) | undefined;
   setResultsRoot: (el: HTMLDivElement) => void;
   rootRefsForProject: (projectId: string) => { id: string; path: string; is_primary: boolean }[];
   selectHit: (hit: SearchHit, key: string) => void; pivotQuery: (field: string, value: string) => void;
@@ -218,6 +219,7 @@ return <>
                   highlightTerms={props.highlightTerms()}
                   codeCaseSensitive={props.codeCaseSensitive()}
                   issueNote={props.issueNote()}
+                  onContinueSymbolSearch={props.onContinueSymbolSearch?.()}
                   busy={props.refining()}
                   gridTemplate={props.fitted.template()}
                   showsLocation={props.fitted.shows("location")}

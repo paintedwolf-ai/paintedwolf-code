@@ -395,10 +395,6 @@ func projectAgentWatch(ctx context.Context, q db.DBTX, reg Registration) (wire.A
 	for i, c := range reg.Conditions {
 		conds[i] = ConditionToWire(c)
 	}
-	tz := ""
-	if len(reg.Conditions) > 0 {
-		tz = reg.Conditions[0].TimeZone
-	}
 	var draft *wire.AgentStandingDraft
 	if reg.Standing != nil {
 		draft = &wire.AgentStandingDraft{
@@ -426,7 +422,7 @@ func projectAgentWatch(ctx context.Context, q db.DBTX, reg Registration) (wire.A
 		SourceProcessID:  reg.DerivedCommandHandle,
 		Label:            "",
 		Conditions:       conds,
-		ConditionSummary: SummarizeConditions(reg.Conditions, tz),
+		ConditionSummary: SummarizeConditions(reg.Conditions, ""),
 		Delivery:         string(reg.Lifecycle.Delivery),
 		Repeat:           reg.Lifecycle.Repeat,
 		Derived:          reg.DerivedCommandHandle != "",

@@ -77,10 +77,12 @@ describe("markdown preview scroll extent", () => {
   it("stops sizing when the box reports no layout rather than reading every block", async () => {
     measureProbesAs([]);
     const { window, reads, probes } = renderDocument();
+    await waitFor(() => expect(reads.length).toBeGreaterThan(0));
     await waitFor(() => expect(window()?.style.height).toBeTruthy());
     await waitFor(() => expect(probes()).toHaveLength(0));
 
     const settled = [...new Set(reads)];
+    expect(settled.length).toBeGreaterThan(0);
     expect(settled.length).toBeLessThan(BLOCK_HEIGHTS.length);
     expect(Number.parseFloat(window()!.style.height)).toBeGreaterThan(0);
   });

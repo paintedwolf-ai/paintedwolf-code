@@ -117,6 +117,37 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 		}
 	}
 	bind.Categories = parsed.Categories
+	if guard := workflowAdmissionGuardFromContext(ctx); guard != nil {
+		bind.GuardAdmission = guard
+	} else if run != nil && strings.TrimSpace(run.ID) != "" && (o.Runs != nil || o.EntryID != nil) {
+		expectedRunID := strings.TrimSpace(run.ID)
+		expectedPhase := strings.TrimSpace(run.CurrentPhase)
+		expectedEntryID := entryID
+		bind.GuardAdmission = func(checkCtx context.Context, admit func(context.Context) error) (bool, error) {
+			if o.Runs != nil {
+				current, getErr := o.Runs(checkCtx, expectedRunID)
+				if getErr != nil {
+					return false, getErr
+				}
+				if current == nil || (current.Status != "" && current.Status != api.WorkflowRunStatusRunning) {
+					return false, nil
+				}
+				if expectedPhase != "" && strings.TrimSpace(current.CurrentPhase) != expectedPhase {
+					return false, nil
+				}
+			}
+			if o.EntryID != nil && expectedEntryID > 0 {
+				curEntry, legacy, entryErr := o.EntryID(checkCtx, expectedRunID, expectedPhase)
+				if entryErr != nil {
+					return false, entryErr
+				}
+				if !legacy && curEntry != expectedEntryID {
+					return false, nil
+				}
+			}
+			return true, admit(checkCtx)
+		}
+	}
 	_, err = o.Full.RequestFull(ctx, projectDir, nil, api.ScanTriggerPhaseEnter, bind)
 	return err
 }

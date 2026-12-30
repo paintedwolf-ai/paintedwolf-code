@@ -221,7 +221,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			entry, _ := p.ModelEntry(model)
 			return completion, modelcall.EmptyOrTruncatedOutputError(
 				p.id, model, reason, bedrockEmptyCompletionRetryable(out), reason != "",
-				usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, nil,
+				usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, nil, nil,
 			)
 		}
 		lastErr = err
@@ -373,7 +373,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 			ch <- modelcall.StreamChunk{Reasoning: completion.Reasoning}
 		}
 		if len(completion.ToolCalls) > 0 {
-			ch <- modelcall.StreamChunk{ToolCalls: completion.ToolCalls, Usage: completion.Usage, Done: true}
+			ch <- modelcall.StreamChunk{Content: completion.Content, ToolCalls: completion.ToolCalls, Usage: completion.Usage, Done: true}
 			return
 		}
 		ch <- modelcall.StreamChunk{Content: completion.Content, Usage: completion.Usage, Done: true}
@@ -460,7 +460,8 @@ func bedrockToolConfig(metas []tools.ToolMeta) *brtypes.ToolConfiguration {
 		return nil
 	}
 	out := make([]brtypes.Tool, 0, len(metas))
-	for _, t := range metas {
+	for _, raw := range metas {
+		t := providerwire.ProjectToolMetaForModel(raw)
 		schema := t.ArgsSchema
 		if schema == nil {
 			schema = map[string]any{"type": "object"}

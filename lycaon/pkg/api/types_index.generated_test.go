@@ -662,6 +662,7 @@ var generatedDTOs = map[string]any{
 	"SettingsPricingResponse":               api.SettingsPricingResponse{},
 	"SettingsPricingSource":                 api.SettingsPricingSource{},
 	"SkillActivation":                       api.SkillActivation{},
+	"SkipReviewPathRequest":                 api.SkipReviewPathRequest{},
 	"SourceAttributedText":                  api.SourceAttributedText{},
 	"SourceAttributionInterval":             api.SourceAttributionInterval{},
 	"SourceAttributionResponse":             api.SourceAttributionResponse{},

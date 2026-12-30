@@ -272,6 +272,23 @@ pub fn automatic_updates_allowed_in(dir: &Path, in_memory_enabled: bool) -> bool
     }
 }
 
+/// Authoritative check for automatic update handoff against durable preferences.
+/// Requires automatic updates to remain enabled and the stored channel to match the candidate.
+/// Fails closed when present preferences are unreadable or malformed, while preserving first use.
+pub fn automatic_update_allowed_for_channel_in(
+    dir: &Path,
+    in_memory_enabled: bool,
+    candidate_channel: UpdateChannel,
+) -> bool {
+    match read_durable_preferences(dir) {
+        Ok(Some(preferences)) => {
+            preferences.automatic_updates_enabled && preferences.channel == candidate_channel
+        }
+        Ok(None) => in_memory_enabled,
+        Err(_) => false,
+    }
+}
+
 pub fn automatic_updates_allowed(in_memory_enabled: bool) -> bool {
     preferences_dir()
         .ok()

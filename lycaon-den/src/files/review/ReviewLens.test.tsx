@@ -966,4 +966,101 @@ describe("ReviewLens names and lists the answer on screen", () => {
     setVisible(true);
     await waitFor(() => expect(noticeRows("p1").map((n) => n.code)).toContain("files_inventory_unavailable"));
   });
+
+  it("clears files_inventory_unavailable when a storage check fails and then succeeds on the same open panel", async () => {
+    const getProjectSourceStorage = vi.fn()
+      .mockRejectedValueOnce(new Error("storage 503"))
+      .mockResolvedValueOnce({
+        inventory: { status: "ready", complete: true, roots_generation: 4, indexed_files: 8 },
+        storage: { lanes: [{ lane: "source_blobs", scope: "device", used_bytes: 0 }] },
+      })
+      .mockRejectedValueOnce(new Error("storage 503 again"));
+    const [visible, setVisible] = createSignal(true);
+    const client = mockClient({ getProjectSourceStorage });
+
+    render(() => (
+      <ReviewLens projectId="p1" visible={visible()} appStore={mockAppStore()} client={client} onOpenFile={vi.fn()} />
+    ));
+
+    await waitFor(() => expect(noticeRows("p1").map((n) => n.code)).toContain("files_inventory_unavailable"));
+    for (const notice of noticeRows("p1")) notices.dismiss(notice.id);
+    await waitFor(() => expect(noticeRows("p1")).toHaveLength(0));
+
+    // Toggle visibility on the same open panel instance so storage re-fetches and succeeds.
+    setVisible(false);
+    await Promise.resolve();
+    setVisible(true);
+    await waitFor(() => expect(getProjectSourceStorage).toHaveBeenCalledTimes(2));
+    expect(noticeRows("p1").map((n) => n.code)).not.toContain("files_inventory_unavailable");
+
+    // A later failure on the same open panel fires a fresh notice, proving the earlier error cleared.
+    setVisible(false);
+    await Promise.resolve();
+    setVisible(true);
+    await waitFor(() => expect(getProjectSourceStorage).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(noticeRows("p1").map((n) => n.code)).toContain("files_inventory_unavailable"));
+  });
+
+  it("ignores mark-unseen settlements that arrive after the panel closes or changes project", async () => {
+    const seenResponse = {
+      files: [{
+        file_id: "file-seen.ts",
+        root_id: "r1",
+        path: "seen.ts",
+        seen_at: "2026-08-09T10:00:00Z",
+        through_ordinal: 4,
+        tip: { state: "content", sha256: "sha-seen" },
+        effects: [],
+      }],
+      next_cursor: undefined,
+    };
+
+    // Case 1: panel closes (unmounts) while mark-unseen is in flight, then the request rejects.
+    let rejectClose!: (err: Error) => void;
+    const closePromise = new Promise<void>((_resolve, reject) => {
+      rejectClose = reject;
+    });
+    const closeClient = mockClient({
+      listProjectSourceSeen: vi.fn(async () => seenResponse),
+      withdrawProjectSourcePresentation: vi.fn(() => closePromise),
+    });
+    const first = render(() => (
+      <ReviewLens projectId="p1" appStore={mockAppStore()} client={closeClient} onOpenFile={vi.fn()} />
+    ));
+    const closeButton = await screen.findByTestId("changes-row-mark-unseen");
+    fireEvent.click(closeButton);
+    first.unmount();
+
+    rejectClose(new Error("late failure after close"));
+    await Promise.allSettled([closePromise]);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(noticeRows("p1").map((n) => n.code)).not.toContain("files_unseen_failed");
+
+    // Case 2: panel switches project while mark-unseen is in flight, then the request rejects.
+    let rejectSwitch!: (err: Error) => void;
+    const switchPromise = new Promise<void>((_resolve, reject) => {
+      rejectSwitch = reject;
+    });
+    const switchClient = mockClient({
+      listProjectSourceSeen: vi.fn(async (pid: string) => (pid === "p1" ? seenResponse : { files: [], next_cursor: undefined })),
+      withdrawProjectSourcePresentation: vi.fn(() => switchPromise),
+    });
+    const [projectId, setProjectId] = createSignal("p1");
+    render(() => (
+      <Show keyed when={projectId()}>
+        {(id) => (
+          <ReviewLens projectId={id} appStore={mockAppStore()} client={switchClient} onOpenFile={vi.fn()} />
+        )}
+      </Show>
+    ));
+    const switchButton = await screen.findByTestId("changes-row-mark-unseen");
+    fireEvent.click(switchButton);
+    setProjectId("p2");
+
+    rejectSwitch(new Error("late failure after project switch"));
+    await Promise.allSettled([switchPromise]);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(noticeRows("p1").map((n) => n.code)).not.toContain("files_unseen_failed");
+    expect(noticeRows("p2").map((n) => n.code)).not.toContain("files_unseen_failed");
+  });
 });

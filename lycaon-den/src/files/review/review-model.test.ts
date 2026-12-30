@@ -416,9 +416,46 @@ describe("liveRowsInScope", () => {
     expect(liveRowsInScope(rows(), view({ scope: { kind: "turn" }, subject: null, turn: null }))).toEqual([]);
   });
 
-  it("lists every chat's work for comparisons that include it, and while marking is off", () => {
-    expect(paths(liveRowsInScope(rows(), view({})))).toEqual(["a.ts", "b.ts", "c.ts"]);
-    expect(paths(liveRowsInScope(rows(), view({ scope: { kind: "turn" }, turn: 3, comparisonOff: true }))))
+  it("lists every chat's work for shared-worktree views and while marking is off", () => {
+    const shared = (overrides: Partial<LiveRowScope> = {}) =>
+      view({ subject: { sessionId: "s1", title: "One", sessionScoped: false }, ...overrides });
+    expect(paths(liveRowsInScope(rows(), shared({ scope: { kind: "new" } })))).toEqual(["a.ts", "b.ts", "c.ts"]);
+    expect(paths(liveRowsInScope(rows(), shared({ scope: { kind: "commit" } })))).toEqual(["a.ts", "b.ts", "c.ts"]);
+    expect(paths(liveRowsInScope(rows(), shared({ scope: { kind: "pin", pinId: "p1" } })))).toEqual(["a.ts", "b.ts", "c.ts"]);
+    expect(paths(liveRowsInScope(rows(), shared({ scope: { kind: "turn" }, turn: 3, comparisonOff: true }))))
       .toEqual(["a.ts", "b.ts", "c.ts"]);
+  });
+
+  it("filters to the subject chat before combining when the chat has its own worktree", () => {
+    const contested: ReviewLiveRow[] = [
+      { rootId: "r1", path: "shared.ts", state: "waiting", chatId: "s2", chatTitle: "Two", turn: 3, toolCallIds: ["c-other"], jobIds: [] },
+      { rootId: "r1", path: "shared.ts", state: "editing", chatId: "s1", chatTitle: "One", turn: 3, toolCallIds: ["c-mine"], jobIds: [] },
+      { rootId: "r1", path: "other-only.ts", state: "waiting", chatId: "s2", chatTitle: "Two", turn: 3, toolCallIds: ["c-other-2"], jobIds: [] },
+    ];
+    for (const scopeView of [
+      view({ scope: { kind: "new" } }),
+      view({ scope: { kind: "commit" } }),
+      view({ scope: { kind: "pin", pinId: "p1" } }),
+      view({ scope: { kind: "new" }, comparisonOff: true }),
+    ]) {
+      const result = liveRowsInScope(contested, scopeView);
+      expect(result).toHaveLength(1);
+      expect(result[0]).toMatchObject({ path: "shared.ts", chatId: "s1", state: "editing" });
+    }
+  });
+
+  it("prefers current live rows over finished past rows before comparing state rank", () => {
+    const mixed: ShownLiveRow[] = [
+      { rootId: "r1", path: "a.ts", state: "editing", phase: "past", chatId: "s1", chatTitle: "Finished", turn: 2, toolCallIds: ["c1"], jobIds: [] },
+      { rootId: "r1", path: "a.ts", state: "editing", phase: "live", chatId: "s2", chatTitle: "Current", turn: 4, toolCallIds: ["c2"], jobIds: [] },
+    ];
+    const shared = liveRowsInScope(mixed, {
+      scope: { kind: "commit" },
+      subject: { sessionId: "s1", title: "Finished", sessionScoped: false },
+      turn: null,
+      comparisonOff: false,
+    });
+    expect(shared).toHaveLength(1);
+    expect(shared[0]).toMatchObject({ chatId: "s2", chatTitle: "Current", phase: "live", state: "editing" });
   });
 });

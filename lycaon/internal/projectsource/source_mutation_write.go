@@ -3,6 +3,7 @@ package projectsource
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -142,35 +143,83 @@ func (s *SourceMutationService) BatchWrite(ctx context.Context, operationID stri
 	})
 }
 
-func (s *SourceMutationService) Create(ctx context.Context, operationID string, p ProjectSource, req SourceEntryCreateRequest) (string, error) {
+func (s *SourceMutationService) Create(ctx context.Context, operationID string, p ProjectSource, req SourceEntryCreateRequest) (*SourceEntryCreateResult, error) {
 	memory, err := newSourceOperationMemory()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	if p == nil || len(p.SourceRoots()) == 0 {
-		return "", ErrSourceNoRoot
+		return nil, ErrSourceNoRoot
 	}
 	releaseHistory, lockErr := s.Paths.lockSourceHistory(ctx, p.SourceID())
 	if lockErr != nil {
-		return "", lockErr
+		return nil, lockErr
 	}
 	defer releaseHistory()
 
-	digest, err := sourceMutationDigest(struct {
-		ProjectID, Path, RootID, Kind, SessionID string
-		Turn                                     int
-	}{p.SourceID(), req.Path, req.RootID, string(req.Kind), req.SessionID, req.Turn})
+	hasContent := req.Content != nil
+	contentValue := ""
+	if req.Content != nil {
+		contentValue = *req.Content
+	}
+	encoding := strings.TrimSpace(req.Encoding)
+
+	var digest string
+	if hasContent || encoding != "" {
+		digest, err = sourceMutationDigest(struct {
+			ProjectID, Path, RootID, Kind, Content, Encoding, SessionID string
+			HasContent                                                  bool
+			Turn                                                        int
+		}{p.SourceID(), req.Path, req.RootID, string(req.Kind), contentValue, encoding, req.SessionID, hasContent, req.Turn})
+	} else {
+		// Preserve legacy operation digest when optional payload fields are omitted.
+		digest, err = sourceMutationDigest(struct {
+			ProjectID, Path, RootID, Kind, SessionID string
+			Turn                                     int
+		}{p.SourceID(), req.Path, req.RootID, string(req.Kind), req.SessionID, req.Turn})
+	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	response, err := s.execute(ctx, operationID, p.SourceID(), digest, memory, func() (*sourceMutationPlan, error) {
 		if req.Kind != SourceEntryFile && req.Kind != SourceEntryFolder {
 			return nil, ErrSourceKindInvalid
 		}
+		if req.Kind == SourceEntryFolder && (hasContent || encoding != "") {
+			return nil, ErrSourceKindInvalid
+		}
+		if hasContent && encoding == "" {
+			return nil, ErrSourceEncodingInvalid
+		}
+		if !hasContent && encoding != "" {
+			return nil, ErrSourceEncodingInvalid
+		}
 		pathQuery := req.Path
 		if pathQuery == "" {
 			return nil, ErrSourcePathInvalid
+		}
+		var afterBytes []byte
+		var afterSHA string
+		var afterSize int64
+		if req.Kind == SourceEntryFile {
+			if hasContent {
+				encodedBytes, encErr := textfile.EncodeBounded(contentValue, encoding, textfile.LimitsForRaw(SourceWriteMaxBytes))
+				if errors.Is(encErr, textfile.ErrRawTooLarge) || errors.Is(encErr, textfile.ErrTextTooLarge) {
+					return nil, ErrSourceWriteTooLarge
+				}
+				if errors.Is(encErr, textfile.ErrBinary) {
+					return nil, ErrSourceBinary
+				}
+				if encErr != nil {
+					return nil, ErrSourceEncodingInvalid
+				}
+				afterBytes = encodedBytes
+			} else {
+				afterBytes = []byte{}
+			}
+			afterSHA = textfile.SHA256(afterBytes)
+			afterSize = int64(len(afterBytes))
 		}
 		abs, rel, resolveErr := resolveFreeSourcePath(p, req.RootID, pathQuery)
 		if resolveErr != nil {
@@ -180,7 +229,13 @@ func (s *SourceMutationService) Create(ctx context.Context, operationID string, 
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
-		encoded, _ := json.Marshal(struct{ Path string }{rel})
+		res := SourceEntryCreateResult{Path: rel}
+		if req.Kind == SourceEntryFile {
+			sizeCopy := afterSize
+			res.SHA256 = afterSHA
+			res.SizeBytes = &sizeCopy
+		}
+		encoded, _ := json.Marshal(res)
 		plan := &sourceMutationPlan{
 			sourceMutationRecovery:    sourceMutationRecovery{NativeTrash: &sourceTrashRecovery{}},
 			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), SessionID: req.SessionID, Turn: req.Turn},
@@ -194,16 +249,16 @@ func (s *SourceMutationService) Create(ctx context.Context, operationID string, 
 			Response:                  encoded,
 		}
 		if req.Kind == SourceEntryFile {
-			plan.After, plan.AfterSHA = []byte{}, textfile.SHA256(nil)
+			plan.After, plan.AfterSHA, plan.AfterSize = afterBytes, afterSHA, afterSize
 		}
 		return plan, nil
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	var wire struct{ Path string }
-	if err := json.Unmarshal(response, &wire); err != nil {
-		return "", err
+	var out SourceEntryCreateResult
+	if err := json.Unmarshal(response, &out); err != nil {
+		return nil, err
 	}
-	return wire.Path, nil
+	return &out, nil
 }

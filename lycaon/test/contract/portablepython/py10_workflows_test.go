@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -972,9 +973,35 @@ raise RuntimeError("py10 boom before settlement")
 		ws := t.TempDir()
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
 
-		// 1. Mid-flight cancellation of CPU-bound guest
-		cancelCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		// 1. Mid-flight cancellation of CPU-bound guest: wait until guest is running before cancelling.
+		cancelCtx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		started := make(chan struct{})
+		var startedOnce sync.Once
+		editor := &qualEditorBridge{
+			drafts: map[string]pythondocuments.EditorDraft{
+				"started.txt": {DocumentID: "doc-start", Revision: "rev-1", Bytes: []byte("go"), BaseSHA256: pythondocuments.SHA256Hex([]byte("go"))},
+			},
+			onCapture: func(relPath string) {
+				if relPath == "started.txt" {
+					startedOnce.Do(func() { close(started) })
+				}
+			},
+		}
+		go func() {
+			select {
+			case <-started:
+				// Let the guest finish closing started.txt and enter the pure CPU loop before cancelling.
+				timer := time.NewTimer(300 * time.Millisecond)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+					cancel()
+				case <-cancelCtx.Done():
+				}
+			case <-cancelCtx.Done():
+			}
+		}()
 		start := time.Now()
 		respCancel, err := svc.ExecuteTool(cancelCtx, portablepython.ToolRequest{
 			ExecutionID:  "py10-cancel-cpu",
@@ -983,13 +1010,16 @@ raise RuntimeError("py10 boom before settlement")
 			Actor:        "coordinator",
 			View:         "primary",
 			Surface:      "implement_investigate",
-			RawArgs:      map[string]any{"code": "x = 0\nwhile True:\n    x += 1\n"},
+			RawArgs:      map[string]any{"code": "open('started.txt').read()\nx = 0\nwhile True:\n    x += 1\n"},
 			Roots:        roots,
+			Editor:       editor,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
+			Limits:       pythonruntime.ResourceLimits{MaxGuestWork: 10_000_000_000, Timeout: 30 * time.Second},
 		})
 		elapsed := time.Since(start)
-		if err == nil && respCancel != nil && respCancel.CleanCompletion {
-			t.Fatalf("infinite loop should not complete cleanly")
+		contractcheck.FailErr(t, "cancel running CPU-bound guest", err)
+		if respCancel.CleanCompletion || respCancel.Stop == nil || respCancel.Stop.Code != policycode.PythonCancelled {
+			t.Fatalf("expected %s, got clean=%v stop=%+v", policycode.PythonCancelled, respCancel.CleanCompletion, respCancel.Stop)
 		}
 		if elapsed > 5*time.Second {
 			t.Fatalf("cancellation took too long (%v); expected prompt release", elapsed)

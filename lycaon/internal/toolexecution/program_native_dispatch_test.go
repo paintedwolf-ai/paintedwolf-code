@@ -217,7 +217,7 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 			entered, recorded := false, 0
 			asks := 0
 			needsReview := phase == "late-ask" || phase == "deny-during-review" || phase == "frame-close-during-review"
-			manager := &nativeRecorderReviewManager{invariantCheckpointMgr: invariantCheckpointMgr{status: hitl.DecisionStatusApproved, result: &hitl.DecisionResult{Approved: true}}}
+			manager := &nativeRecorderReviewManager{invariantCheckpointMgr: invariantCheckpointMgr{status: api.CheckpointStatusApproved, result: &hitl.DecisionResult{Approved: true}}}
 			manager.onRequest = func(req hitl.CheckpointRequest) {
 				asks++
 				if !needsReview || asks != 1 || recorded != 1 || entered || output.Len() != 0 {
@@ -368,7 +368,7 @@ func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
 			testutil.FailErr(t, "bind read", err)
 			var preparedBytes, output bytes.Buffer
 			asks, waits, records, preparations := 0, 0, 0, 0
-			manager := &nativeRecorderReviewManager{invariantCheckpointMgr: invariantCheckpointMgr{status: hitl.DecisionStatusApproved, result: &hitl.DecisionResult{Approved: true}}}
+			manager := &nativeRecorderReviewManager{invariantCheckpointMgr: invariantCheckpointMgr{status: api.CheckpointStatusApproved, result: &hitl.DecisionResult{Approved: true}}}
 			manager.onRequest = func(req hitl.CheckpointRequest) {
 				asks++
 				if asks > wantAsks || preparedBytes.Len() != 0 || records != 0 {
@@ -551,7 +551,7 @@ func TestNativeCapabilityDenialSurvivesProducerStop(t *testing.T) {
 			effect.PrepareReviewed = func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error) {
 				return PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, actual tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					raise := egressRaise{cmd: tools.CommandEgressIdentity(actual, "command", "cat input")}
-					executor.Network.settleEgressDecision(ctx, raise, false, &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected})
+					executor.Network.settleEgressDecision(ctx, raise, false, &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected})
 					return producer, failure
 				}}, nil
 			}

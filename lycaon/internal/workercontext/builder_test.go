@@ -302,3 +302,62 @@ func TestWorkerScansRequireAnOfferedToolThatCanInspectScanIDs(t *testing.T) {
 		t.Fatal("no scan drilldown accepts scan IDs")
 	}
 }
+
+func TestCompositeWorkerContextPlanReviewPlaybooksInReviewPhase(t *testing.T) {
+	agents := orchestration.NewMemoryAgentRegistry()
+	testutil.FailErr(t, "load agents", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
+	contract, err := prompts.LoadPersonaContract()
+	testutil.FailErr(t, "load persona contract", err)
+	matcher, err := prompts.LoadPlaybookMatcherEffective(contract)
+	testutil.FailErr(t, "load playbook matcher", err)
+
+	cases := []struct {
+		agentType string
+		wantItem  string
+	}{
+		{
+			agentType: "plan-reviewer",
+			wantItem:  "Read plan and worker context; do not modify plan files",
+		},
+		{
+			agentType: "plan-reviewer-alt",
+			wantItem:  "Propose at least one credible alternative reading of the plan",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.agentType, func(t *testing.T) {
+			buildForPhase := func(phase string) []string {
+				t.Helper()
+				sess := &api.Session{ID: "child-" + tc.agentType + "-" + phase, ParentSessionID: "parent-1", AgentType: tc.agentType}
+				c := &workercontext.CompositeWorkerContext{
+					Tasks: contextTaskLookup{task: &api.WorkerTask{
+						ID:              "job-" + tc.agentType + "-" + phase,
+						ChildSessionID:  sess.ID,
+						ParentSessionID: sess.ParentSessionID,
+						AgentType:       tc.agentType,
+						WorkflowRunID:   "run-plan-1",
+						WorkflowPhase:   phase,
+					}},
+					WorkflowIDForRun: func(context.Context, string) string { return "plan" },
+					Topology:         func(string) string { return "pipeline" },
+					AgentsFor:        func(*api.Session) profiles.AgentProfileResolver { return agents },
+					MatcherFor:       func(*api.Session) workercontext.PlaybookMatcherInterface { return matcher },
+				}
+				got, err := c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
+				testutil.FailErr(t, "build worker context", err)
+				return got.Checklist
+			}
+
+			reviewChecklist := buildForPhase("review")
+			if !strings.Contains(strings.Join(reviewChecklist, "\n"), tc.wantItem) {
+				t.Fatalf("%s in phase review missing checklist item %q; got %v", tc.agentType, tc.wantItem, reviewChecklist)
+			}
+
+			researchChecklist := buildForPhase("research")
+			if strings.Contains(strings.Join(researchChecklist, "\n"), tc.wantItem) {
+				t.Fatalf("%s in non-review phase research unexpectedly received checklist item %q; got %v", tc.agentType, tc.wantItem, researchChecklist)
+			}
+		})
+	}
+}

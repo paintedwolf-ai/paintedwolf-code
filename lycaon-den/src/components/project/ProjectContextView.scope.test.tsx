@@ -119,16 +119,22 @@ function makeHarness() {
     global: {
       scope: "global",
       review_paths: [{ path: "global-only/**", tool: "" }],
+      owned_review_paths: [{ path: "global-only/**", tool: "" }],
+      inherited_review_paths: [],
       merged_from: [],
     },
     "proj-a": {
       scope: "project",
       review_paths: [{ path: "a-only/**", tool: "" }],
+      owned_review_paths: [{ path: "a-only/**", tool: "" }],
+      inherited_review_paths: [],
       merged_from: [],
     },
     "proj-b": {
       scope: "project",
       review_paths: [{ path: "b-only/**", tool: "" }],
+      owned_review_paths: [{ path: "b-only/**", tool: "" }],
+      inherited_review_paths: [],
       merged_from: [],
     },
   };

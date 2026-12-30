@@ -133,7 +133,10 @@ def parse_go_json_logs(
     source_digest: str,
 ) -> InProcessRunResult:
     """Parse Go `test2json` NDJSON logs and require pilot run + terminal pass."""
-    run_tests: set[str] = set()
+    ran_pairs: set[tuple[str, str]] = set()
+    passed_after_run_pairs: set[tuple[str, str]] = set()
+    failed_pairs: set[tuple[str, str]] = set()
+    skipped_pairs: set[tuple[str, str]] = set()
     passed_tests: set[str] = set()
     failed_tests: set[str] = set()
     passed_pkgs: set[str] = set()
@@ -153,23 +156,32 @@ def parse_go_json_logs(
             test_name = str(ev.get("Test") or "")
             pkg_name = str(ev.get("Package") or "")
             if test_name:
+                pair = (pkg_name, test_name)
                 if action == "run":
-                    run_tests.add(test_name)
+                    ran_pairs.add(pair)
                 elif action == "pass":
                     passed_tests.add(test_name)
+                    if pair in ran_pairs:
+                        passed_after_run_pairs.add(pair)
                 elif action == "fail":
                     failed_tests.add(test_name)
+                    failed_pairs.add(pair)
+                elif action == "skip":
+                    skipped_pairs.add(pair)
             elif pkg_name:
                 if action == "pass":
                     passed_pkgs.add(pkg_name)
                 elif action == "fail":
                     failed_pkgs.add(pkg_name)
 
+    def _matches_pilot(name: str) -> bool:
+        return name == pilot_test or name.startswith(pilot_test + "/")
+
     executed_cases = len(passed_tests | failed_tests)
-    pilot_ran = any(t == pilot_test or t.startswith(pilot_test + "/") for t in run_tests)
-    pilot_passed = any(t == pilot_test or t.startswith(pilot_test + "/") for t in passed_tests)
-    pilot_failed = any(t == pilot_test or t.startswith(pilot_test + "/") for t in failed_tests)
-    pilot_matched = pilot_ran and pilot_passed and not pilot_failed
+    pilot_passed = any(_matches_pilot(t) for _, t in passed_after_run_pairs)
+    pilot_failed = any(_matches_pilot(t) for _, t in failed_pairs)
+    pilot_skipped = any(_matches_pilot(t) for _, t in skipped_pairs)
+    pilot_matched = pilot_passed and not pilot_failed and not pilot_skipped
 
     if exit_code != 0 or failed_tests or failed_pkgs:
         verdict = "FAIL"

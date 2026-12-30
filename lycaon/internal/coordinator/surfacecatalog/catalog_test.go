@@ -97,6 +97,27 @@ no_folder_allowlist:
 	}
 }
 
+func TestCatalogRejectsDuplicateTrimmedSurfaceID(t *testing.T) {
+	configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: `
+demo:
+  mode_ref: demo
+  turn_class: orchestration
+  exit: none
+  floor: [recall]
+"demo ":
+  mode_ref: demo
+  turn_class: orchestration
+  exit: none
+  floor: [recall]
+no_folder_allowlist:
+  floor: [recall]
+`})
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("Load error = %v, want duplicate surface id error", err)
+	}
+}
+
 func TestBundledSurfacesOfferNoCommandOperation(t *testing.T) {
 	catalog, err := Load()
 	testutil.FailErr(t, "load coordinator surfaces", err)

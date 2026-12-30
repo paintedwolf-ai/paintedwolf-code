@@ -1595,14 +1595,15 @@ export interface paths {
          */
         put: operations["replaceProjectSource"];
         /**
-         * Create a new, empty project file or folder from the Files tree
+         * Create a new project file or folder
          * @description Creates a file or folder that does not exist yet, under the same path
          *     jail as the source read; kind picks which. Missing parent folders are
          *     created along the way, so one call handles a nested path. The target
          *     must be a new path — an existing file or folder is refused with 409
          *     source_already_exists rather than overwritten or adopted; use PUT to
-         *     change a file that already exists. A new file starts empty and is then
-         *     read like any other file, so its first content arrives through PUT.
+         *     change a file that already exists. A new file starts empty when content
+         *     is omitted, or is created atomically with optional initial text content
+         *     and encoding bounded to the 4 MiB encoded file limit.
          *     Creation always lands on the project roots — worker overlays are
          *     read-only.
          */
@@ -3840,7 +3841,11 @@ export interface paths {
         get: operations["listProjectScanners"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Remove project scanner overrides
+         * @description Removes scanners.yaml in the project overlay directory so the project inherits device scanner settings.
+         */
+        delete: operations["deleteProjectScanners"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4575,6 +4580,23 @@ export interface paths {
         patch: operations["updateReviewSettings"];
         trace?: never;
     };
+    "/v1/settings/review/skip-path": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Narrowly pause or remove exact-path edit review rules for one path */
+        post: operations["skipReviewPath"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/file-summaries": {
         parameters: {
             query?: never;
@@ -5014,7 +5036,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List rebuildable local-data bucket presence and sizes */
+        /** List local-data bucket presence and sizes */
         get: operations["getLocalData"];
         put?: never;
         post?: never;
@@ -5119,7 +5141,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clear one or more rebuildable local-data buckets */
+        /** Clear one or more local-data buckets */
         post: operations["clearLocalData"];
         delete?: never;
         options?: never;
@@ -10749,12 +10771,26 @@ export interface components {
         ReviewSettingsResponse: {
             scope: components["schemas"]["SettingsScope"];
             review_paths: components["schemas"]["ContentReviewRule"][];
+            /** @description Rules owned directly by the requested scope (editable layer). */
+            owned_review_paths: components["schemas"]["ContentReviewRule"][];
+            /** @description Read-only rules inherited from lower layers (bundled or global). */
+            inherited_review_paths: components["schemas"]["ContentReviewRule"][];
+            /** @description Canonical digest of owned_review_paths for optimistic concurrency on PATCH. */
+            revision?: string;
             merged_from: string[];
             /** @description Present on project scope when the project's review.yaml could not be applied. Every edit asks for review until it is fixed, and the project's review settings cannot be saved until then. */
             rejected?: components["schemas"]["ProjectSettingsRejectedRow"][];
         };
         UpdateReviewSettingsRequest: {
             review_paths?: components["schemas"]["ContentReviewRule"][];
+            /** @description Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently. */
+            expected_revision?: string;
+        };
+        SkipReviewPathRequest: {
+            path: string;
+            tool?: string;
+            /** @enum {string} */
+            mode: "day" | "always";
         };
         VerifySettingsResponse: {
             scope: components["schemas"]["SettingsScope"];
@@ -12079,7 +12115,7 @@ export interface components {
          * @description Closed machine-readable error identity emitted by the private Den-sidecar API.
          * @enum {string}
          */
-        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_limits_device_only" | "project_spend_looser" | "project_spend_ceiling_required" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_confinement_unavailable" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "confinement_unavailable" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid" | "watch_capacity_reached";
+        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "session_background_changed" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_limits_device_only" | "project_spend_looser" | "project_spend_ceiling_required" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_confinement_unavailable" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "confinement_unavailable" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid" | "watch_capacity_reached";
         /** @enum {string} */
         NoticeAction: "open_ai_providers" | "retry_contribution_frame" | "prompt_retry" | "prompt_keep_going" | "prompt_rewind_and_retry";
         /** @enum {string} */
@@ -13047,7 +13083,7 @@ export interface components {
             evidence: components["schemas"]["InvocationEvidence"];
             failure?: components["schemas"]["InvocationFailure"];
             isolation?: components["schemas"]["InvocationIsolation"];
-            /** @description Host worktree generation after this invocation settled. Verification evidence applies only while this exact generation remains current. */
+            /** @description Source revision recorded when this invocation settled; a content digest for verification checks, or a host worktree generation for other tools. */
             source_revision?: string;
             /** @description SHA-256 identity of the workspace root, without exposing its local path. */
             source_root_digest?: string;
@@ -14246,6 +14282,11 @@ export interface components {
             revision_conflict?: components["schemas"]["CommandRevisionConflict"];
             transport?: components["schemas"]["CommandExecutionTransport"];
         };
+        /**
+         * @description Whether a command program came to a statement, including one it was then refused.
+         * @enum {string}
+         */
+        InvocationProgramNodeState: "not_started" | "reached";
         CommandProgramNode: {
             /** @description Host syntax node identity within its program. */
             id: string;
@@ -14257,8 +14298,7 @@ export interface components {
             end_byte: number;
             line: number;
             column: number;
-            /** @enum {string} */
-            state: "not_started" | "reached";
+            state: components["schemas"]["InvocationProgramNodeState"];
         };
         CommandProgramReceiptPage: {
             program: components["schemas"]["CommandProgramReceipt"];
@@ -14936,13 +14976,20 @@ export interface components {
          */
         SourceOperationPhase: "preparing" | "preserving" | "copying" | "restoring" | "verifying" | "applying" | "completed" | "interrupted";
         /**
-         * @description Completed in-app creation. Only the normalized path comes back — a new
-         *     file is read through GET /source like any other, which is where the
-         *     editor gets the sha256 its first save must echo.
+         * @description Completed in-app creation. File creations also return the committed
+         *     sha256 and byte length so callers can guard subsequent mutations without
+         *     a separate read.
          */
         ProjectSourceEntryCreatedResponse: {
             /** @description Normalized repo-relative path (slash-separated) */
             path: string;
+            /** @description Lowercase hex SHA-256 of the created file bytes (omitted for folders) */
+            sha256?: string;
+            /**
+             * Format: int64
+             * @description Size in bytes of the created file (omitted for folders)
+             */
+            size_bytes?: number;
         };
         /** @description Canonical address a rename or copy landed on. */
         ProjectSourceLifecycleResponse: {
@@ -15217,10 +15264,11 @@ export interface components {
             sha256: string;
         };
         /**
-         * @description In-app creation of one new, empty project file or folder. Missing parent
+         * @description In-app creation of one new project file or folder. Missing parent
          *     folders are created along the way, so a nested path needs no separate
-         *     call per level. A new file starts empty — its content arrives through
-         *     PUT /source like any later edit.
+         *     call per level. A new file starts empty when content is omitted, or
+         *     carries initial text content and encoding bounded to the 4 MiB encoded
+         *     file limit, matching PUT /source.
          */
         CreateProjectSourceEntryRequest: {
             /**
@@ -15243,6 +15291,9 @@ export interface components {
              * @description Attached root the new entry lands on; omitted uses the primary root
              */
             root_id?: string;
+            /** @description Optional initial text content when creating a file (kind=file); written atomically with absent-only semantics and zero intermediate empty write. Refused for folders. */
+            content?: string;
+            encoding?: components["schemas"]["SourceEncoding"];
             /**
              * Format: uuid
              * @description Worker workspace selector; always refused with 403 source_read_only.
@@ -20979,7 +21030,12 @@ export interface operations {
     };
     deleteSession: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Conditional admission mode for live background processes in the session tree. `reviewed` checks that every live process is in `expected_background_processes` (empty means known empty) and returns 409 `session_background_changed` otherwise. `uncertain` admits deletion when the person explicitly confirmed despite an unavailable process check. Omitting this parameter preserves legacy unguarded deletion. */
+                background_admission?: "reviewed" | "uncertain";
+                /** @description Process handles reviewed by the person when `background_admission=reviewed`. Rejected with 400 when supplied with `background_admission=uncertain` or without `background_admission`. */
+                expected_background_processes?: string[];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["SessionId"];
@@ -23614,6 +23670,8 @@ export interface operations {
             query?: {
                 /** @description When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. */
                 force?: boolean;
+                /** @description Optional canonical digest of the reviewed dependents from a prior root_busy response. When supplied with force=true, the detach proceeds only if the live dependents under admission still match this digest; otherwise the host returns 409 root_busy with the refreshed dependents before any cancellation. */
+                dependents_digest?: string;
             };
             header?: never;
             path: {
@@ -24196,6 +24254,8 @@ export interface operations {
                 root_id?: string;
                 /** @description Required true when deleting a non-empty folder */
                 recursive?: boolean;
+                /** @description Expected SHA-256 hex digest of the file before moving to Trash; when provided and the live file differs, returns 409 source_write_conflict without deleting. */
+                base_sha256?: string;
                 /** @description Worker workspace selector; always refused with 403 source_read_only. */
                 workspace_key?: components["parameters"]["SourceReadOnlyWorkspaceKeyQuery"];
             };
@@ -29773,6 +29833,32 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    deleteProjectScanners: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Project scanner overrides removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
     updateProjectScanner: {
         parameters: {
             query?: never;
@@ -31373,6 +31459,40 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    skipReviewPath: {
+        parameters: {
+            query?: {
+                project_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkipReviewPathRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated edit review settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSettingsResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
     getFileSummariesSettings: {
         parameters: {
             query?: never;
@@ -32528,9 +32648,7 @@ export interface operations {
     };
     updateHistoryStorage: {
         parameters: {
-            query?: {
-                project_id?: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -32568,7 +32686,9 @@ export interface operations {
     };
     previewHistoryRetention: {
         parameters: {
-            query?: never;
+            query?: {
+                project_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -32606,7 +32726,9 @@ export interface operations {
     };
     pruneHistory: {
         parameters: {
-            query?: never;
+            query?: {
+                project_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -35400,6 +35522,7 @@ export type SettingsLimitsResponse = components["schemas"]["SettingsLimitsRespon
 export type ContentReviewRule = components["schemas"]["ContentReviewRule"];
 export type ReviewSettingsResponse = components["schemas"]["ReviewSettingsResponse"];
 export type UpdateReviewSettingsRequest = components["schemas"]["UpdateReviewSettingsRequest"];
+export type SkipReviewPathRequest = components["schemas"]["SkipReviewPathRequest"];
 export type VerifySettingsResponse = components["schemas"]["VerifySettingsResponse"];
 export type UpdateVerifySettingsRequest = components["schemas"]["UpdateVerifySettingsRequest"];
 export type SecurityScannersSettingsResponse = components["schemas"]["SecurityScannersSettingsResponse"];
@@ -35737,6 +35860,7 @@ export type CommandRevisionConflict = components["schemas"]["CommandRevisionConf
 export type CommandExecutionTransportAttempt = components["schemas"]["CommandExecutionTransportAttempt"];
 export type CommandExecutionTransport = components["schemas"]["CommandExecutionTransport"];
 export type CommandExecutionReceipt = components["schemas"]["CommandExecutionReceipt"];
+export type InvocationProgramNodeState = components["schemas"]["InvocationProgramNodeState"];
 export type CommandProgramNode = components["schemas"]["CommandProgramNode"];
 export type CommandProgramReceiptPage = components["schemas"]["CommandProgramReceiptPage"];
 export type CommandReceiptRow = components["schemas"]["CommandReceiptRow"];

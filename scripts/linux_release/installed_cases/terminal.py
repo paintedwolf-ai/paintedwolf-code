@@ -82,6 +82,8 @@ def _reconcile_messages(messages: list[dict]) -> dict[str, str]:
             if phase_id is None or phase_id in results:
                 raise ValueError('terminal fixture received foreign or duplicate tool results')
             results[phase_id] = row.get('content')
+    if len(emitted_phases) != len(results):
+        raise ValueError('terminal fixture received incomplete assistant tool call without result')
     return results
 
 

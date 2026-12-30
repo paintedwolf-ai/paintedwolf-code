@@ -256,3 +256,26 @@ func TestFilterErrorsStillPointAtTheField(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestQuotedParenthesizedFilterAndQuotedDoubleSpaceRoundTrip(t *testing.T) {
+	node, err := ParseQuery(`path:"src/routes/(auth)/login.ts" "foo  bar" project:current`)
+	if err != nil {
+		t.Fatalf("ParseQuery: %v", err)
+	}
+	and, ok := node.(AndExpr)
+	if !ok || len(and.Exprs) != 3 {
+		t.Fatalf("node = %#v, want AndExpr with 3 terms", node)
+	}
+	pathFilter, ok := and.Exprs[0].(FilterExpr)
+	if !ok || pathFilter.Field != "path" || pathFilter.Value != "src/routes/(auth)/login.ts" {
+		t.Fatalf("path filter = %#v, want full parenthesized path", and.Exprs[0])
+	}
+	phrase, ok := and.Exprs[1].(TextExpr)
+	if !ok || !phrase.Phrase || phrase.Text != "foo  bar" {
+		t.Fatalf("phrase = %#v, want double space preserved", and.Exprs[1])
+	}
+	proj, ok := and.Exprs[2].(FilterExpr)
+	if !ok || proj.Field != "project" || proj.Value != ProjectScopeCurrent {
+		t.Fatalf("project filter = %#v, want project:current", and.Exprs[2])
+	}
+}

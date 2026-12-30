@@ -182,9 +182,10 @@ export function stepSexp(cursor: ScanCursor, dataMode: boolean, pos: number, end
   const { state, text } = cursor;
   const protectedEnd = text.tokens?.protectedEnd(pos) ?? -1;
   if (protectedEnd > pos) {
+    const continuingProtected = pos > 0 && (text.tokens?.protectedEnd(pos - 1) ?? -1) > pos;
     const to = Math.min(protectedEnd, end);
     state.visits += to - pos;
-    if (state.laidOut && pos === cursor.skipSpaces(pos, end)) {
+    if (!continuingProtected && state.laidOut && pos === cursor.skipSpaces(pos, end)) {
       maybeBreakBeforeForm(cursor, pos, "");
     }
     state.col += to - pos;

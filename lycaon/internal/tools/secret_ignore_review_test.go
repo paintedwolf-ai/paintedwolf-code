@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -36,7 +37,7 @@ func TestSecretIgnoreReviewNeverPersistsValueOrInstallsGrant(t *testing.T) {
 		return []projectignore.Root{{ID: "root", Path: t.TempDir()}}, nil
 	}}
 	var token string
-	mgr := &reviewingSecretHITL{secretScreenHITL: secretScreenHITL{status: hitl.DecisionStatusApproved}}
+	mgr := &reviewingSecretHITL{secretScreenHITL: secretScreenHITL{status: api.CheckpointStatusApproved}}
 	mgr.inspect = func(req hitl.CheckpointRequest) {
 		if hitl.PayloadAs[*hitl.SecretScreen](req.Payload) == nil || hitl.PayloadAs[*hitl.SecretScreen](req.Payload).IgnoreCandidateID == "" {
 			t.Fatal("missing contextual review")

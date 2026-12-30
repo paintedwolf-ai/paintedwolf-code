@@ -37,6 +37,7 @@ func PendingFeedbackFromVars(vars map[string]any) (api.PendingFeedback, bool) {
 			PhaseID:      phaseID,
 			Prompt:       prompt,
 			ResponseType: api.FeedbackResponseSingleChoice,
+			Options:      DecisionOptionsFromVars(vars, phaseID),
 		}
 		return out, true
 	}

@@ -20,7 +20,7 @@ func (m *Checkpoints) CancelPendingForSession(ctx context.Context, sessionID, re
 	if sessionID == "" {
 		return fmt.Errorf("session_id required")
 	}
-	rows, err := m.Store.ListBySession(ctx, sessionID, DecisionStatusPending, nil)
+	rows, err := m.Store.ListBySession(ctx, sessionID, api.CheckpointStatusPending, nil)
 	if err != nil {
 		return err
 	}
@@ -40,18 +40,18 @@ func (m *Checkpoints) cancelPending(ctx context.Context, checkpointID, reason st
 			reason = "the session stopped"
 		}
 	}
-	return m.settlePending(ctx, checkpointID, DecisionStatusCanceled, DecisionResult{Approved: false, Comments: reason}, resolution)
+	return m.settlePending(ctx, checkpointID, api.CheckpointStatusCanceled, DecisionResult{Approved: false, Comments: reason}, resolution)
 }
 
 // settlePending settles a still-pending checkpoint the host answers itself.
-func (m *Checkpoints) settlePending(ctx context.Context, checkpointID string, status DecisionStatus, result DecisionResult, resolution Resolution) error {
+func (m *Checkpoints) settlePending(ctx context.Context, checkpointID string, status api.CheckpointStatus, result DecisionResult, resolution Resolution) error {
 	unlock := m.resolutionLocks.Lock(checkpointID)
 	defer unlock()
 	row, err := m.Store.Get(ctx, checkpointID)
 	if err != nil {
 		return err
 	}
-	if row.Status != DecisionStatusPending {
+	if row.Status != api.CheckpointStatusPending {
 		return nil
 	}
 	now := time.Now().UTC()

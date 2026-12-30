@@ -213,7 +213,10 @@ class ScrollportMotion {
       const anchorSample = this.pressAnchor.sampleDrift();
       const drift = anchorSample?.drift ?? 0;
 
-      if (anchorSample && drift !== 0) {
+      if (
+        anchorSample &&
+        (drift !== 0 || Math.abs(anchorSample.target - nativeOffset) >= SCROLL_EPSILON_PX)
+      ) {
         const target = anchorSample.target;
         const tail = this.extent.tailOffsetY();
         if (target > tail + SCROLL_EPSILON_PX) {

@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -76,6 +77,32 @@ func plannedTopologyLegs(spec *TopologySpec, stagePhases map[string]string, stat
 			id := fanOutSubtaskKey(i)
 			out = append(out, api.WorkflowTopologyLeg{
 				ID: id, Stage: TopologyBindStageFanOut, PhaseID: phase, Label: strings.TrimSpace(subtask), Status: status(id),
+			})
+		}
+	case spec.Pack != nil:
+		phase := stagePhases[TopologyBindStagePack]
+		if phase == "" {
+			return nil
+		}
+		count := effectivePackCount(*spec.Pack)
+		profile := effectivePackProfile(*spec.Pack)
+		for i := range count {
+			id := packProbeKey(i)
+			out = append(out, api.WorkflowTopologyLeg{
+				ID: id, Stage: TopologyBindStagePack, PhaseID: phase, Label: fmt.Sprintf("%s #%d", profile, i+1), Status: status(id),
+			})
+		}
+	case spec.Supervisor != nil:
+		phase := stagePhases[TopologyBindStageSupervisor]
+		if phase == "" || len(spec.Supervisor.ProfileIDs) == 0 {
+			return nil
+		}
+		out = append(out, api.WorkflowTopologyLeg{
+			ID: supervisorWorkID, Stage: TopologyBindStageSupervisor, PhaseID: phase, Label: spec.Supervisor.ProfileIDs[0], Status: status(supervisorWorkID),
+		})
+		for _, profileID := range spec.Supervisor.ProfileIDs[1:] {
+			out = append(out, api.WorkflowTopologyLeg{
+				ID: profileID, Stage: TopologyBindStageSupervisor, PhaseID: phase, Label: profileID, Status: status(profileID), WaitsFor: []string{supervisorWorkID},
 			})
 		}
 	}

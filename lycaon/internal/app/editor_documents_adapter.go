@@ -16,6 +16,11 @@ type editorDocumentsAdapter struct {
 	service *editordoc.Service
 }
 
+// NewEditorDocumentsAdapter adapts an editor document service for tool calls.
+func NewEditorDocumentsAdapter(service *editordoc.Service) tools.EditorDocuments {
+	return editorDocumentsAdapter{service: service}
+}
+
 func (a editorDocumentsAdapter) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
 	d, ok, err := a.service.OpenText(ctx, projectID, branch, rootID, path)
 	if err != nil || !ok {

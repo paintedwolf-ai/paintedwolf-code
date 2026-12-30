@@ -317,6 +317,87 @@ func TestEvaluateWorkerCitations_pageMeasureFabricatedWithGeometryPresent(t *tes
 	}
 }
 
+func TestEvaluateWorkerCitations_surfaceSnapshotRefusalScope(t *testing.T) {
+	tui := evidence.BuildEvidenceRecord("/tmp/proj", "terminal_snapshot", map[string]any{"id": "pty-1"},
+		`{"surface":"tui","state":{},"snapshot":{"lines":["4 tests succeeded"]},"log":[]}`)
+	page := evidence.BuildEvidenceRecord("/tmp/proj", "capture_page", map[string]any{"url": "http://127.0.0.1/"},
+		`{"log":["ok"],"snapshot":{"role":"document","name":"Settings Dashboard"}}`)
+	geom := evidence.BuildEvidenceRecord("/tmp/proj", "measure_page", map[string]any{"selectors": []any{"#box"}},
+		`{"elements":[{"selector":"#box","rect":{"width":120}}]}`)
+	ev := evidence.Ledger{Handles: map[string]evidence.Record{
+		"tui#1":           tui,
+		"page#1":          page,
+		"page_geometry#1": geom,
+	}}
+
+	cases := []struct {
+		name     string
+		finding  guidance.WorkerFindingInput
+		wantCode string
+	}{
+		{
+			name:     "terminal text right",
+			finding:  guidance.WorkerFindingInput{Evidence: "tui#1", Line: 1, Excerpt: "4 tests succeeded"},
+			wantCode: "",
+		},
+		{
+			name:     "terminal text wrong uses ordinary refusal",
+			finding:  guidance.WorkerFindingInput{Evidence: "tui#1", Line: 1, Excerpt: "9 tests failed"},
+			wantCode: policycode.WorkerEvidenceHandleUnknown.String(),
+		},
+		{
+			name:     "page text right",
+			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: "Settings Dashboard"},
+			wantCode: "",
+		},
+		{
+			name:     "page text wrong uses ordinary refusal",
+			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: "Missing Banner Heading"},
+			wantCode: policycode.WorkerEvidenceHandleUnknown.String(),
+		},
+		{
+			name:     "page width right",
+			finding:  guidance.WorkerFindingInput{Evidence: "page_geometry#1", Line: 1, Excerpt: `"width":120`},
+			wantCode: "",
+		},
+		{
+			name:     "page width wrong on page capture uses page measure refusal",
+			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: `"width": 120`},
+			wantCode: policycode.PageMeasureUngrounded.String(),
+		},
+		{
+			name:     "page percentage wrong on page capture uses page measure refusal",
+			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: "width is 50%"},
+			wantCode: policycode.PageMeasureUngrounded.String(),
+		},
+		{
+			name:     "page direct inches wrong on page capture uses page measure refusal",
+			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: "margin is 5in"},
+			wantCode: policycode.PageMeasureUngrounded.String(),
+		},
+		{
+			name:     "page ordinary text with spaced in uses ordinary refusal",
+			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: "done in 5 in total"},
+			wantCode: policycode.WorkerEvidenceHandleUnknown.String(),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eval := guidance.EvaluateWorkerCitations(
+				evidence.CitationRoots{},
+				[]guidance.WorkerFindingInput{tc.finding},
+				nil,
+				guidance.WorkerNarrativeInput{},
+				ev,
+			)
+			if eval.Code != tc.wantCode {
+				t.Fatalf("code = %q, want %q (eval=%+v)", eval.Code, tc.wantCode, eval)
+			}
+		})
+	}
+}
+
 func TestEvaluateWorkerCitationsReportsURLOffendersAlongsidePathOffenders(t *testing.T) {
 	ev := ledgertest.BuildFromMessages("", nil)
 	eval := guidance.EvaluateWorkerCitations(

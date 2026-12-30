@@ -72,11 +72,7 @@ _harness_set_model() {
 
 _harness_json_field() {
   local field="$1"
-  if command -v jq >/dev/null 2>&1; then
-    jq -r ".${field} // empty"
-  else
-    sed -n "s/.*\"${field}\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" | head -n1
-  fi
+  python3 -c 'import json, sys; data = json.load(sys.stdin); val = data.get(sys.argv[1]) if isinstance(data, dict) else None; print("" if val is None else val)' "$field"
 }
 
 _harness_seed_project() {

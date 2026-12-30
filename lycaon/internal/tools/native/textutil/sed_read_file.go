@@ -26,17 +26,22 @@ func (r *sedRun) readFileFactory() (func(string) (sedscript.ReadFile, error), er
 			}
 			return nil, pathRejection(err, word)
 		}
-		return &sedReadFile{inv: r.inv, reader: reader, name: name}, nil
+		delimiter := byte('\n')
+		if r.inv.flag("-z") {
+			delimiter = 0
+		}
+		return &sedReadFile{inv: r.inv, reader: reader, name: name, delimiter: delimiter}, nil
 	}, nil
 }
 
 // sedReadFile keeps capture and framing storage for one reached script file.
 // The machine uses either byte reads for r or LF records for R.
 type sedReadFile struct {
-	inv     *invocation
-	reader  io.ReadCloser
-	records *records
-	name    string
+	inv       *invocation
+	reader    io.ReadCloser
+	records   *records
+	name      string
+	delimiter byte
 }
 
 func (f *sedReadFile) Read(p []byte) (int, error) { return f.reader.Read(p) }
@@ -44,7 +49,7 @@ func (f *sedReadFile) Read(p []byte) (int, error) { return f.reader.Read(p) }
 func (f *sedReadFile) Next() (sedscript.Record, error) {
 	if f.records == nil {
 		var err error
-		f.records, err = f.inv.records(f.reader, '\n')
+		f.records, err = f.inv.records(f.reader, f.delimiter)
 		if err != nil {
 			return sedscript.Record{}, err
 		}

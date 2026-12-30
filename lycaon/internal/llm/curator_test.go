@@ -258,6 +258,28 @@ func TestRegistrySummarizerCurate_retryUnionOnParseError(t *testing.T) {
 	}
 }
 
+func TestRegistrySummarizerCurate_retriesOnTwoJSONBlocks(t *testing.T) {
+	snapshot := snapshotFromRead(t, "pkg/a.go", "10| func entry() {}", 10)
+	first := "```json\n" + `{"selections":[{"path":"pkg/a.go","line":10,"excerpt":"func entry"}],"gloss":[]}` + "\n```\n\n```json\n" + `{"selections":[],"gloss":[{"label":"second block"}]}` + "\n```"
+	second := `{"selections":[{"path":"pkg/a.go","line":10,"excerpt":"func entry"}],"gloss":[{"label":"single block"}]}`
+	provider := &stubCuratorProvider{
+		id:        "lite",
+		responses: []string{first, second},
+	}
+	cur := newTestRegistrySummarizer(t, provider)
+	got, err := cur.Curate(context.Background(), snapshot, CurationFocus{Target: "entry"}, 3)
+	testutil.FailErr(t, "Curate", err)
+	if provider.calls != 2 {
+		t.Fatalf("provider calls = %d, want 2 (retry after two JSON blocks)", provider.calls)
+	}
+	if got.Report.Retries != 1 {
+		t.Fatalf("retries = %d, want 1", got.Report.Retries)
+	}
+	if len(got.Gloss) != 1 || got.Gloss[0].Label != "single block" {
+		t.Fatalf("gloss = %#v, want retried single-block gloss", got.Gloss)
+	}
+}
+
 func TestRegistrySummarizerCurate_usesLiteProvider(t *testing.T) {
 	snapshot := snapshotFromRead(t, "pkg/a.go", "10| func entry() {}", 10)
 	provider := &stubCuratorProvider{

@@ -27,7 +27,7 @@ export function createEditorSymbolNavigation({ projectId, sessionId, client, buf
   const [symbolActive, setSymbolActive] = createSignal(0);
   const symbolListId = createUniqueId();
   const [symbols, setSymbols] = createSignal<readonly SourceSymbol[]>([]);
-  const [symbolsStatus, setSymbolsStatus] = createSignal<"loading" | "ready" | "unavailable">("loading");
+  const [symbolsStatus, setSymbolsStatus] = createSignal<"loading" | "ready" | "stale" | "unavailable">("loading");
   const filteredSymbols = createMemo(() =>
     filterSymbolsByQuery(symbols(), symbolFilter()),
   );
@@ -104,11 +104,17 @@ export function createEditorSymbolNavigation({ projectId, sessionId, client, buf
       }
       setSymbolsStatus("loading");
       const controller = new AbortController();
-      void fetchCachedSourceSymbols({ ...scope.request, signal: controller.signal }).then((rows) => {
+      void fetchCachedSourceSymbols({ ...scope.request, signal: controller.signal }).then((result) => {
         if (controller.signal.aborted) return;
-        setSymbols(rows);
+        if (result.status === "stale") {
+          setSymbols([]);
+          setSymbolsStatus("stale");
+          markSymbols([]);
+          return;
+        }
+        setSymbols(result.symbols);
         setSymbolsStatus("ready");
-        markSymbols(rows);
+        markSymbols(result.symbols);
       }).catch(() => {
         if (controller.signal.aborted) return;
         setSymbols([]);
@@ -194,7 +200,10 @@ export function FilesSymbolMenu(props: { symbols: ReturnType<typeof createEditor
           fallback={
             <p class="den-files-editor__symbol-empty">
               {props.symbols.symbolsStatus() === "loading" ? "Loading outline…"
-                : props.symbols.symbolsStatus() === "unavailable" ? "The outline is unavailable. You can still read and edit this file."
+                : props.symbols.symbolsStatus() === "stale"
+                ? "Symbols are not available for this version of the file."
+                : props.symbols.symbolsStatus() === "unavailable"
+                ? "The outline is unavailable. You can still read and edit this file."
                 : props.symbols.symbols().length === 0
                 ? "No symbols in this file"
                 : "No symbols match that filter"}

@@ -1,6 +1,6 @@
 import { createCheckpointSubmission } from "./checkpoint-submission.ts";
+import type { ContentSkipSelection } from "./approval-card-types.ts";
 import type { LycaonClient } from "../../api/client.ts";
-import type { ContentReviewRule } from "../../api/types.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import { sessionScope } from "../../notices/notice-scope.ts";
 import { resolveContentApply, resolveToolApproval } from "../../chat/checkpoint/checkpoint-actions.ts";
@@ -9,24 +9,36 @@ import { pendingAttachmentsForSession } from "../../chat/composer/composer-attac
 import { promptPartsFromPendingAttachments } from "../../chat/composer/prompt-parts.ts";
 import { removeComposerDocumentAttachment, replaceComposerDocumentDraft } from "../../chat/composer/composer-document-store.ts";
 
-/** Review rules match an exact path or a directory subtree. */
-function reviewRuleMatches(
-  rule: ContentReviewRule,
-  tool: string,
-  path: string,
-): boolean {
-  if (rule.tool && rule.tool !== tool) return false;
-  const p = rule.path.trim();
-  if (p === "" || p === "*" || p === "**") return true;
-  if (p.endsWith("/**")) {
-    const prefix = p.slice(0, -3);
-    return path === prefix || path.startsWith(prefix + "/");
+function normalizeContentSelection(
+  checkpoint: PendingCheckpoint,
+  selection?: ContentSkipSelection,
+): ContentSkipSelection | null {
+  const hunks = checkpoint.content_apply?.hunks ?? [];
+  if (hunks.length === 0) {
+    if (selection?.decision === "approve_partial" && (!selection.approvedHunks || selection.approvedHunks.length === 0)) {
+      return null;
+    }
+    return { decision: "approve" };
   }
-  return p === path;
+  if (!selection) {
+    return { decision: "approve" };
+  }
+  if (selection.decision === "approve_partial") {
+    const chosen = (selection.approvedHunks ?? []).filter((id) => id.trim() !== "");
+    if (chosen.length === 0) return null;
+    if (chosen.length === hunks.length && hunks.every((h) => chosen.includes(h.id))) {
+      return { decision: "approve" };
+    }
+    return { decision: "approve_partial", approvedHunks: chosen };
+  }
+  if (selection.approvedHunks !== undefined && selection.approvedHunks.length === 0) {
+    return null;
+  }
+  return { decision: "approve" };
 }
 
 type Dependencies = {
-  client: Pick<LycaonClient, "resolveCheckpoint" | "getReviewSettings" | "updateReviewSettings">;
+  client: Pick<LycaonClient, "resolveCheckpoint" | "skipReviewPath">;
   sessionId: () => string;
   projectId: () => string | undefined;
   onStart: (checkpointId: string) => void;
@@ -86,32 +98,52 @@ export function createCheckpointDecisions(dependencies: Dependencies) {
       }),
     );
 
-  const onContentApply = (checkpoint: PendingCheckpoint, body: { decision: "approve" | "reject" | "approve_partial"; approvedHunks?: string[]; withGuidance?: boolean }) =>
-    submit(checkpoint, body.decision === "reject" && Boolean(body.withGuidance), (captured) =>
-      resolveContentApply(dependencies.client, checkpoint, body.decision, {
+  const onContentApply = (checkpoint: PendingCheckpoint, body: { decision: "approve" | "reject" | "approve_partial"; approvedHunks?: string[]; withGuidance?: boolean }) => {
+    if (body.decision !== "reject") {
+      const normalized = normalizeContentSelection(checkpoint, {
+        decision: body.decision,
         approvedHunks: body.approvedHunks,
+      });
+      if (!normalized) return Promise.resolve();
+      return submit(checkpoint, false, () =>
+        resolveContentApply(dependencies.client, checkpoint, normalized.decision, {
+          approvedHunks: normalized.approvedHunks,
+        }),
+      );
+    }
+    return submit(checkpoint, Boolean(body.withGuidance), (captured) =>
+      resolveContentApply(dependencies.client, checkpoint, "reject", {
         guidance: captured.draft.trim() || undefined,
         secrets: captured.secrets,
       }),
     );
+  };
 
-  const skipReviewPath = async (checkpoint: PendingCheckpoint, mode: "day" | "always") => {
+  const skipReviewPath = async (
+    checkpoint: PendingCheckpoint,
+    mode: "day" | "always",
+    selection?: ContentSkipSelection,
+  ) => {
     if (submissions.pending(checkpoint.checkpointId)) return;
     const path = checkpoint.content_apply?.path?.trim();
     const tool = checkpoint.content_apply?.tool?.trim() || "write";
     const projectId = dependencies.projectId();
     if (!path || !projectId) return;
+    const normalized = normalizeContentSelection(checkpoint, selection);
+    if (!normalized) return;
     dependencies.onStart(checkpoint.checkpointId);
-    await submissions.run(checkpoint.checkpointId, scope(checkpoint, projectId), async () => {
-      const current = await dependencies.client.getReviewSettings(projectId);
-      const review_paths = mode === "always"
-        ? (current.review_paths ?? []).filter((rule) => !reviewRuleMatches(rule, tool, path))
-        : (current.review_paths ?? []).map((rule) => reviewRuleMatches(rule, tool, path)
-          ? { ...rule, disabled_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() }
-          : rule);
-      await dependencies.client.updateReviewSettings({ review_paths }, projectId);
-      await resolveContentApply(dependencies.client, checkpoint, "approve");
+    const completed = await submissions.run(checkpoint.checkpointId, scope(checkpoint, projectId), async () => {
+      await resolveContentApply(dependencies.client, checkpoint, normalized.decision, {
+        approvedHunks: normalized.approvedHunks,
+      });
     });
+    if (completed) {
+      try {
+        await dependencies.client.skipReviewPath({ path, tool, mode }, projectId);
+      } catch (error) {
+        dependencies.reportError(error);
+      }
+    }
   };
 
   return { ...submissions, onToolApproval, onContentApply, skipReviewPath };

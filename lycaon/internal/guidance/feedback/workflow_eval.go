@@ -15,6 +15,7 @@ type WorkflowEvaluationContext struct {
 	CurrentGatesKnown  bool
 	CurrentGatesPassed bool
 	PhaseExitKind      string
+	RequireThreatModel bool
 }
 
 // CoordinatorPhaseExitRequired reports whether coordinator proof may advance the phase.
@@ -43,6 +44,7 @@ func GateFeedbackContext(wf WorkflowEvaluationContext, extras map[string]any) ma
 		"current_gates_known":   wf.CurrentGatesKnown,
 		"current_gates_passed":  wf.CurrentGatesPassed,
 		"phase_exit_kind":       strings.TrimSpace(wf.PhaseExitKind),
+		"require_threat_model":  wf.RequireThreatModel,
 	}
 	for k, v := range extras {
 		ctx[k] = v

@@ -139,7 +139,7 @@ func newReporter(protocol, trace io.Writer, interval time.Duration) (*Reporter, 
 		return nil, errors.New("startup heartbeat interval must be positive")
 	}
 	r := &Reporter{
-		encoder: json.NewEncoder(protocol), trace: trace, started: time.Now().UTC(),
+		encoder: json.NewEncoder(protocol), trace: trace, started: time.Now(),
 		phase: PhaseLaunch, done: make(chan struct{}), interval: interval,
 	}
 	if err := r.emitLocked(kindPhase, PhaseLaunch, 0, ""); err != nil {

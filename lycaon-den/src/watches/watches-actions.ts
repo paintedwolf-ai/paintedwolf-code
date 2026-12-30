@@ -10,6 +10,7 @@ import type {
   WatchRun,
 } from "../api/types.ts";
 import {
+  hasProjectWatchesState,
   refreshProjectWatches,
   refreshSessionWatches,
   removeStandingWatchFromStore,
@@ -107,7 +108,9 @@ export async function pauseProjectStandingWatchAction(
   const paused = await client.pauseStandingWatch(projectId, watchId, {
     revision,
   });
-  upsertStandingWatchInStore(paused);
+  if (hasProjectWatchesState(projectId)) {
+    upsertStandingWatchInStore(paused);
+  }
   return paused;
 }
 
@@ -120,7 +123,9 @@ export async function resumeProjectStandingWatchAction(
   const resumed = await client.resumeStandingWatch(projectId, watchId, {
     revision,
   });
-  upsertStandingWatchInStore(resumed);
+  if (hasProjectWatchesState(projectId)) {
+    upsertStandingWatchInStore(resumed);
+  }
   return resumed;
 }
 

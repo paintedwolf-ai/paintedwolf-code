@@ -28,7 +28,7 @@ mod wea_native_probe;
 #[cfg(target_os = "macos")]
 mod wheel_glide;
 
-const USAGE: &str = "usage: webkit-harness probe | scroll-invariants <harness URL> | command-receipt-smoke <harness URL> | spinner-composite <harness URL> [--load page-busy|cpu|memory] | wheel-glide | wea-native-probe <harness URL> <screenshot PNG>";
+const USAGE: &str = "usage: webkit-harness probe | scroll-invariants <harness URL> | command-receipt-smoke <harness URL> | spinner-composite <harness URL> [--load page-busy|cpu|memory] | wheel-glide | wea-native-probe <harness URL> <screenshot PNG> [--same-element-label-control]";
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -47,6 +47,9 @@ fn main() {
         },
         ["wheel-glide"] => wheel_glide::run(),
         ["wea-native-probe", url, screenshot_path] => wea_native_probe::run(url, screenshot_path),
+        ["wea-native-probe", url, screenshot_path, "--same-element-label-control"] => {
+            wea_native_probe::run_same_element_label_control(url, screenshot_path)
+        }
         _ => {
             eprintln!("{USAGE}");
             2

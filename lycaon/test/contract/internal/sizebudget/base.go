@@ -10,6 +10,9 @@ import (
 // false, with a note saying why, when there is nothing to compare: the file
 // did not exist there, or it used an earlier shape.
 func BasePolicy(root, base, path string, decode func([]byte) (Policy, error)) (policy Policy, ok bool, note string, err error) {
+	if out, commitErr := exec.Command("git", "-C", root, "cat-file", "-e", base+"^{commit}").CombinedOutput(); commitErr != nil {
+		return Policy{}, false, "", fmt.Errorf("resolve base commit %s: %w (%s)", short(base), commitErr, strings.TrimSpace(string(out)))
+	}
 	if exec.Command("git", "-C", root, "cat-file", "-e", base+":"+path).Run() != nil {
 		return Policy{}, false, fmt.Sprintf("%s does not exist at base %s", path, short(base)), nil
 	}

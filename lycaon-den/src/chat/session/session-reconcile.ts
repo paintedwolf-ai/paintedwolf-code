@@ -12,6 +12,7 @@ import {
   applySessionBootstrapAuxiliaryChrome,
   installSessionBootstrapChrome,
 } from "./session-chrome.ts";
+import { beginContinuationSnapshotFetch } from "../../notices/continuation-notices.ts";
 import { resumeProjectEventsAfter } from "../../platform/connection/app-connection.ts";
 
 export type RecentsReconcileResult = {
@@ -153,6 +154,7 @@ export async function reconcileActiveScope(
   const request = {};
   bootstrapRequests.set(appStore, request);
   const shouldApply = () => matchesView() && bootstrapRequests.get(appStore) === request;
+  const continuationFetch = beginContinuationSnapshotFetch(sessionId);
   try {
     const bootstrap = await client.getSessionBootstrap(sessionId, { signal: opts?.signal });
     const { transcript } = bootstrap;
@@ -165,7 +167,7 @@ export async function reconcileActiveScope(
     if (projectId && actualProjectId && actualProjectId !== projectId) {
       throw new Error(`reconcile session ${sessionId} belongs to project ${actualProjectId}, expected ${projectId}`);
     }
-    epoch = installSessionBootstrapChrome(appStore, bootstrap);
+    epoch = installSessionBootstrapChrome(appStore, bootstrap, bootstrap.session, continuationFetch);
     if (opts?.resumeEvents !== false) {
       resumeProjectEventsAfter(bootstrap.event_cursor);
     }
@@ -197,10 +199,12 @@ export async function reconcileActiveScope(
       }
       if (!shouldApply()) return;
       appStore.actions.resetChatForSessionSwitch();
-    } else if (resumeVisible && hydrationLockAllows(appStore, sessionId)) {
-      appStore.actions.completeChatSessionHydration();
+    } else if (resumeVisible && appStore.state.chatHydrationLock?.trim() === sessionId) {
+      completeChatHydrationAndReplay(appStore);
     }
     throw err;
+  } finally {
+    continuationFetch.finish();
   }
 }
 

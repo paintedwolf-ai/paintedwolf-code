@@ -80,6 +80,64 @@ export function worktreeIdFromBranchId(branchId: string | undefined | null): str
   return trimmed.startsWith("worktree:") ? trimmed.slice("worktree:".length) || undefined : undefined;
 }
 
+/**
+ * Returns the linked worktree ID for a checkout-scoped buffer, root, or entry,
+ * or `undefined` when it belongs to the project folder (`branchId` empty or absent).
+ */
+export function linkedCheckoutWorktreeId(
+  target: { branchId?: string | null } | undefined | null,
+): string | undefined {
+  return worktreeIdFromBranchId(target?.branchId);
+}
+
+type BufferAddress = Pick<FileBuffer, "rootId" | "branchId" | "worktreeId">;
+
+/** A tab can point to another checkout of a root while the tree stays put. */
+export function isDisplayedRootCheckout(projectId: string, buffer: BufferAddress): boolean {
+  const root = workspaceRootCheckout(projectId, buffer.rootId);
+  if (!root) return !linkedCheckoutWorktreeId(buffer);
+  if (buffer.branchId !== undefined && buffer.branchId !== root.branchId) return false;
+  return !buffer.worktreeId || !root.worktreeId || buffer.worktreeId === root.worktreeId;
+}
+
+/** A path read carries the whole displayed workspace, but only the tab's checkout is required on retry. */
+export function bufferReadScope(projectId: string, buffer: BufferAddress) {
+  const displayed = isDisplayedRootCheckout(projectId, buffer);
+  const checkoutId = singleCheckoutWorktreeId(bufferCheckoutWorktreeId(projectId, buffer)) ?? undefined;
+  const roots = projectFilesStateIfPresent(projectId)?.rootCheckouts;
+  if (buffer.branchId === "" && !checkoutId && (!displayed || !roots?.[buffer.rootId])) {
+    throw new Error("The project folder checkout is not available yet. Refresh and try again.");
+  }
+  if (!displayed) return { checkoutId, worktreeIds: checkoutId };
+  if (!roots?.[buffer.rootId]) return { checkoutId, worktreeIds: checkoutId ?? activeProjectWorktreeIds(projectId) };
+  const ids = new Set<string>();
+  if (checkoutId) ids.add(checkoutId);
+  for (const root of Object.values(roots)) {
+    const id = root.worktreeId || linkedCheckoutWorktreeId(root);
+    if (id) ids.add(id);
+  }
+  const selected = [...ids];
+  return { checkoutId, worktreeIds: selected.length > 1 ? selected : selected[0] };
+}
+
+/**
+ * Normalizes a checkout selector to a single UUID string, `undefined` when absent,
+ * or `null` when multiple distinct checkouts make the target ambiguous.
+ */
+export function singleCheckoutWorktreeId(
+  worktreeId: string | readonly string[] | undefined,
+): string | null | undefined {
+  if (worktreeId === undefined) return undefined;
+  if (typeof worktreeId === "string") {
+    const trimmed = worktreeId.trim();
+    return trimmed || undefined;
+  }
+  const unique = [...new Set(worktreeId.map((id) => id.trim()).filter(Boolean))];
+  if (unique.length === 0) return undefined;
+  if (unique.length === 1) return unique[0];
+  return null;
+}
+
 /** Resolves the explicit checkout UUID addressing a specific buffer, independent of the visible tree. */
 export function bufferCheckoutWorktreeId(
   projectId: string,

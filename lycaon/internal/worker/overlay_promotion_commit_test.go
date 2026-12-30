@@ -707,15 +707,15 @@ type overlayOutcomeTracker struct {
 	onProject   func()
 }
 
-func (o *overlayOutcomeTracker) TaskByID(id string) (workeroutcomes.SummaryInput, bool) {
-	task, ok := o.queue.reads.Get(id)
-	if !ok || task == nil {
-		return workeroutcomes.SummaryInput{}, false
+func (o *overlayOutcomeTracker) ReadTask(ctx context.Context, id string) (workeroutcomes.SummaryInput, bool, error) {
+	task, ok, err := o.queue.reads.ReadTask(ctx, id)
+	if err != nil || !ok || task == nil {
+		return workeroutcomes.SummaryInput{}, false, err
 	}
 	return workeroutcomes.SummaryInput{
 		ParentSessionID: task.ParentSessionID,
 		ProjectID:       task.ProjectID,
-	}, true
+	}, true, nil
 }
 
 func (o *overlayOutcomeTracker) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {

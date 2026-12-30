@@ -94,8 +94,8 @@ export function useProjectFilesController(options: {
     delegates = next;
   };
 
-  let tabsScrollerEl: HTMLDivElement | undefined;
-  let tabsEl: HTMLDivElement | undefined;
+  const [tabsScrollerEl, setTabsScrollerEl] = createSignal<HTMLDivElement | undefined>();
+  const [tabsEl, setTabsEl] = createSignal<HTMLDivElement | undefined>();
   const [hiddenTabCount, setHiddenTabCount] = createSignal(0);
   const [loadingMounted, setLoadingMounted] = createSignal(true);
   const [loadingLayer, setLoadingLayer] = createSignal<HTMLDivElement>();
@@ -115,8 +115,8 @@ export function useProjectFilesController(options: {
     filesRoots,
     rootLabelFor: (rootId) => isOutsideRoot(props.projectId, rootId) ? OUTSIDE_ROOT_LABEL : filesRoots().find((r) => r.id === rootId)?.label ?? rootId,
     stripOrder: () => stripOrder(),
-    tabsElement: () => tabsEl,
-    scrollerElement: () => tabsScrollerEl,
+    tabsElement: tabsEl,
+    scrollerElement: tabsScrollerEl,
     setSaveError,
     versionForBuffer: (buf) => delegates!.versionForBuffer(buf),
     dropFileVersionState: (key) => delegates?.dropFileVersionState(key),
@@ -278,8 +278,8 @@ export function useProjectFilesController(options: {
     documents, restoringVersion, setRestoringVersion, updatedNote, definitions, merge,
     cursor, setCursor, innerLayerOpen, setInnerLayerOpen, reopenBufferAs,
     editorPaneEl, setEditorPaneEl, stageEl, setStageEl,
-    setTabsScrollerEl: (el: HTMLDivElement | undefined) => { tabsScrollerEl = el; },
-    setTabsEl: (el: HTMLDivElement | undefined) => { tabsEl = el; },
+    setTabsScrollerEl,
+    setTabsEl,
     observeControllerEffects,
   };
 }

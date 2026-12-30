@@ -76,9 +76,13 @@ func checkOverlayAttachSessionCreate(m workflowdef.Manifest) []api.ComposeValida
 }
 
 func checkInvoke(opts CatalogValidateOptions, m workflowdef.Manifest) []api.ComposeValidationError {
+	if !workflowdef.ManifestHasInvokeWorkflow(m) {
+		return nil
+	}
 	reg, err := workflowdef.RegistryFromDirs(opts.ProjectDir)
 	if err != nil {
-		return nil
+		return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "invoke_workflow",
+			map[string]any{"detail": err.Error()})}
 	}
 	var out []api.ComposeValidationError
 	for _, p := range m.PhaseDefs {

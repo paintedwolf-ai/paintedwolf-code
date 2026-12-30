@@ -164,18 +164,26 @@ class ProcessTests(unittest.TestCase):
 
 
     def test_native_crashes_require_this_installation_and_current_launch(self):
+        import os
         import tempfile
         import json
         installation = self.installation()
-        installation.launched_at = 0
+        installation.launched_at = 1000.0
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             reports = root / "Library/Logs/DiagnosticReports"
             reports.mkdir(parents=True)
             evidence = root / "evidence"
             evidence.mkdir()
-            (reports / "owned.ips").write_text('{}\n' + json.dumps({"procPath": str(installation.executable), "pid": 10}))
-            (reports / "foreign.ips").write_text('{}\n' + json.dumps({"procPath": "/foreign/app", "pid": 11}))
+            old_owned = reports / "old-owned.ips"
+            old_owned.write_text('{}\n' + json.dumps({"procPath": str(installation.executable), "pid": 9}))
+            os.utime(old_owned, (900.0, 900.0))
+            owned = reports / "owned.ips"
+            owned.write_text('{}\n' + json.dumps({"procPath": str(installation.executable), "pid": 10}))
+            os.utime(owned, (1100.0, 1100.0))
+            foreign = reports / "foreign.ips"
+            foreign.write_text('{}\n' + json.dumps({"procPath": "/foreign/app", "pid": 11}))
+            os.utime(foreign, (1100.0, 1100.0))
             with patch.object(Path, "home", return_value=root):
                 installation.retain_crashes(evidence)
             self.assertEqual(len(list(evidence.glob("native-crash-*.ips"))), 1)

@@ -31,6 +31,24 @@ func TestEvidenceStoreReadsLargeRecordsAndRejectsDamagedTail(t *testing.T) {
 	}
 }
 
+func TestReadAllTreatsStoredRowWithoutAtAsZeroTime(t *testing.T) {
+	root := t.TempDir()
+	store := NewJSONLStore("evidence")
+	path := filepath.Join(root, EvidencePath("evidence", "run-legacy", "tests", evidence.GateTypeVerify))
+	testutil.FailErr(t, "mkdir evidence dir", os.MkdirAll(filepath.Dir(path), 0o700))
+	raw := `{"type":"verify","slot":"tests","run_id":"run-legacy","verdict":"passed","summary":"legacy pass"}` + "\n"
+	testutil.FailErr(t, "write legacy row", os.WriteFile(path, []byte(raw), 0o600))
+
+	records, err := store.ReadAll(t.Context(), root, "run-legacy", "tests", evidence.GateTypeVerify)
+	testutil.FailErr(t, "read legacy row", err)
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want 1", len(records))
+	}
+	if !records[0].GateAt().IsZero() || records[0].RecordedAt != "" {
+		t.Fatalf("stored row without at got timestamp RecordedAt=%q GateAt=%v, want zero time", records[0].RecordedAt, records[0].GateAt())
+	}
+}
+
 func TestEvidencePathFormat(t *testing.T) {
 	for _, tc := range []struct {
 		gate evidence.GateType

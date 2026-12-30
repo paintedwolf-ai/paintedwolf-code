@@ -158,7 +158,7 @@ func toAPIIgnoreEntry(entry scanignore.IgnoreEntry) api.FindingIgnoreEntry {
 func fromAPIIgnoreEntry(entry api.FindingIgnoreEntry) scanignore.IgnoreEntry {
 	return scanignore.IgnoreEntry{
 		ID:            strings.TrimSpace(entry.ID),
-		Path:          strings.TrimSpace(entry.Path),
+		Path:          entry.Path,
 		Kind:          strings.TrimSpace(string(entry.Kind)),
 		Scanner:       strings.TrimSpace(entry.Scanner),
 		Rule:          strings.TrimSpace(entry.Rule),

@@ -1,7 +1,7 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
-title: Command changed
+title: Extension state changed
 message: >-
-  This command changed since the view loaded, so it was not run. Nothing
-  happened.
-suggested_action: The updated command is already loaded — run it again to use it.
+  The available extension commands or data changed since this view loaded, so
+  the request was not run. Nothing happened.
+suggested_action: Refresh the view, then try the action again.

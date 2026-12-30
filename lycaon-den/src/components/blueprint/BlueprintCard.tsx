@@ -32,6 +32,7 @@ type Props = {
   /** Opens the full-screen blueprint workspace. */
   onOpen: () => void;
   onApprove?: () => void;
+  onRetry?: () => void;
   onReject?: () => void;
   onChoiceTransition?: (transitionId: string) => void;
   projectId?: string;
@@ -53,6 +54,24 @@ export function BlueprintCard(props: Props) {
     setRevising(false);
     setReviseText("");
   });
+
+  // A refresh can replace the text without changing the transcript revision.
+  // Record it only after an expanded render, so folding it later remains safe.
+  const [shownContent, setShownContent] = createSignal<string | null>(null);
+  createEffect(
+    () => ({
+      content: props.view.showActions && !props.loading ? props.content : null,
+      open: expanded(),
+    }),
+    ({ content, open }) => {
+      if (content === null || content === shownContent()) return;
+      if (open) setShownContent(content);
+      else setExpanded(true);
+    },
+  );
+  const canApprove = () =>
+    props.view.canApprove && !props.loading && props.onApprove &&
+    props.content !== null && props.content === shownContent();
 
   const submitRevision = () => {
     const text = reviseText().trim();
@@ -120,6 +139,16 @@ export function BlueprintCard(props: Props) {
         </Scrollport>
       </Show>
 
+      <Show when={props.onRetry} keyed>
+        {(retry) => (
+          <p class="den-blueprint-inline-card__warn" role="alert">
+            Could not load the current blueprint.{" "}
+            <DenButton variant="link" data-testid="blueprint-retry" onClick={() => retry()}>
+              Retry
+            </DenButton>
+          </p>
+        )}
+      </Show>
       <Show when={props.warning}>
         {(text) => (
           <p class="den-blueprint-inline-card__warn" role="status" data-testid="blueprint-card-warning">
@@ -208,8 +237,10 @@ export function BlueprintCard(props: Props) {
               <DenButton
                 variant="primary"
                 data-testid="blueprint-approve"
-                disabled={!props.view.canApprove}
-                onClick={() => props.onApprove?.()}
+                disabled={!canApprove()}
+                onClick={() => {
+                  if (canApprove()) props.onApprove?.();
+                }}
               >
                 {BLUEPRINT_CARD_COPY.approve}
               </DenButton>

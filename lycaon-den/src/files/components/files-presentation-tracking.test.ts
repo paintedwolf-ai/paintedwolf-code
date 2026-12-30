@@ -84,6 +84,9 @@ describe("File presentation acknowledgement ordering", () => {
       await pending.promise.catch(() => undefined);
       await Promise.resolve();
       expect(notices("project-b")).toEqual([]);
+      expect(notices("project-a")).toMatchObject([
+        { code: "files_review_save_failed", message: "old project failure" },
+      ]);
       expect(tracking.refreshScopeMarks).not.toHaveBeenCalled();
     } finally { tracking.dispose(); }
   });

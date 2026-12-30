@@ -41,6 +41,7 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 	st.interruptedUntil = time.Time{}
 	st.reason = strings.TrimSpace(arm.reason)
 	st.waitTriggers = dedupeWaitTriggers(triggers)
+	st.conditions = cloneConditions(arm.conditions)
 	st.processHandles = normalizeProcessHandles(arm.processHandles)
 	st.workerHandles = normalizeProcessHandles(arm.workerHandles)
 	st.watchHandles = normalizeProcessHandles(arm.watchHandles)

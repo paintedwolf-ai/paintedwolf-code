@@ -59,10 +59,12 @@ export type EditorActionContext = {
   projectId: string;
   sessionId: string;
   rootId: string;
+  worktreeId?: string | readonly string[];
   isOutside?: boolean;
   fileId?: string;
   path: string;
   bufferKey: string;
+  documentId?: string | null;
   rootLabel: string;
   multiRoot: boolean;
   view: EditorView;
@@ -99,17 +101,19 @@ export async function resolveScopeForView(
   args: EditorActionContext,
 ): Promise<ResolvedInlineEditScope> {
   const sel = editorSelectionRange(args.view);
-  const symbols = await fetchCachedSourceSymbols({
+  const symbolResult = await fetchCachedSourceSymbols({
     client: args.client,
     projectId: args.projectId,
     sessionId: args.sessionId,
     rootId: args.rootId,
+    worktreeId: args.worktreeId,
     isOutside: args.isOutside,
     fileId: args.fileId,
     path: args.path,
     sha256: args.contentSha256,
     signal: args.abortSignal,
-  }).catch(() => []);
+  }).catch(() => ({ status: "stale" as const }));
+  const symbols = symbolResult.status === "ready" ? symbolResult.symbols : [];
   return resolveInlineEditScope({
     selection: sel,
     caretLine: sel.startLine,
@@ -141,14 +145,28 @@ export async function beginInlineEditPanel(
     const gate = await ctx.ensureCleanDisk();
     if (gate !== "proceed") return;
   }
+  const initialDoc = ctx.view.state.doc;
+  const initialRevision = editorDocumentRevisionFor(
+    ctx.projectId,
+    ctx.rootId,
+    ctx.path,
+    ctx.documentId,
+  );
   const scope = await resolveScopeForView(ctx);
   if (ctx.abortSignal?.aborted) return;
-  highlightScope(ctx.view, scope);
   const documentRevision = editorDocumentRevisionFor(
     ctx.projectId,
     ctx.rootId,
     ctx.path,
+    ctx.documentId,
   );
+  if (
+    ctx.view.state.doc !== initialDoc ||
+    (initialRevision !== null && documentRevision !== initialRevision)
+  ) {
+    return;
+  }
+  highlightScope(ctx.view, scope);
   const opened = openInlineEdit({
     projectId: ctx.projectId,
     rootId: ctx.rootId,
@@ -248,6 +266,7 @@ export async function submitInlineEditPanel(
       ctx.projectId,
       ctx.rootId,
       ctx.path,
+      ctx.documentId,
     );
     if (liveRevision !== open.documentRevision) {
       return;
@@ -347,8 +366,27 @@ export async function runSelectionVerbAction(
   let started = false;
   try {
     if (ctx.dirty && await ctx.ensureCleanDisk() !== "proceed") return;
+    const initialDoc = ctx.view.state.doc;
+    const initialRevision = editorDocumentRevisionFor(
+      ctx.projectId,
+      ctx.rootId,
+      ctx.path,
+      ctx.documentId,
+    );
     const scope = await resolveScopeForView(ctx);
     if (ctx.abortSignal?.aborted) return;
+    const liveRevision = editorDocumentRevisionFor(
+      ctx.projectId,
+      ctx.rootId,
+      ctx.path,
+      ctx.documentId,
+    );
+    if (
+      ctx.view.state.doc !== initialDoc ||
+      (initialRevision !== null && liveRevision !== initialRevision)
+    ) {
+      return;
+    }
     highlightScope(ctx.view, scope);
     started = true;
     setInlineEditRunning(true, args.verb.progressLabel);
@@ -357,6 +395,7 @@ export async function runSelectionVerbAction(
       scope,
       symbol: scope.symbolName,
       finding: args.finding,
+      expectedRevision: initialRevision,
     });
   } catch (error) {
     if (ctx.abortSignal?.aborted || error instanceof DOMException && error.name === "AbortError") return;
@@ -401,12 +440,13 @@ async function executeEditorAction(
   const beforeRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
+    ...(ctx.worktreeId !== undefined ? { worktreeId: ctx.worktreeId } : {}),
   });
   throwIfAborted(ctx.abortSignal);
   const before = beforeRead.content ?? "";
 
   // The host rejects writes against a different document revision.
-  const revision = editorDocumentRevisionFor(ctx.projectId, ctx.rootId, ctx.path);
+  const revision = editorDocumentRevisionFor(ctx.projectId, ctx.rootId, ctx.path, ctx.documentId);
   if (
     args.expectedRevision !== undefined &&
     args.expectedRevision !== null &&
@@ -475,6 +515,7 @@ async function executeEditorAction(
   const afterRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
+    ...(ctx.worktreeId !== undefined ? { worktreeId: ctx.worktreeId } : {}),
   });
   throwIfAborted(ctx.abortSignal);
   const after = afterRead.content ?? "";
@@ -488,6 +529,7 @@ async function executeEditorAction(
     projectId: ctx.projectId,
     sessionId: ctx.sessionId,
     rootId: ctx.rootId,
+    worktreeId: ctx.worktreeId,
     path: ctx.path,
     before,
     after,

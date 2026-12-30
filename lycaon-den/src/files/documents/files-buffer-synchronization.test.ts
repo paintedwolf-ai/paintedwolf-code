@@ -139,3 +139,23 @@ it("ignores a retired document failure and dirty-file reveal", async () => {
   await settle();
   expect(projectFilesState(projectId).activeKey).toBe(selected);
 });
+
+it("ignores an observation error from an earlier opening after the file is reopened", async () => {
+  const key = open();
+  setFilesStore(projectId, (state) => { state.byKey[key]!.documentId = "doc-opening-1"; });
+  const pendingFailure = deferred<ObservedDocument>();
+  vi.mocked(observeEditorDocument).mockReturnValueOnce(pendingFailure.promise);
+  bind();
+  emit();
+  expect(observeEditorDocument).toHaveBeenCalledOnce();
+
+  // Simulate closing and reopening the same path with a new document opening.
+  setFilesStore(projectId, (state) => {
+    state.byKey[key]!.documentId = "doc-opening-2";
+    state.byKey[key]!.payloadGeneration += 1;
+  });
+
+  pendingFailure.reject(new Error("earlier opening failed"));
+  await settle();
+  expect(projectFilesState(projectId).byKey[key]!.loadError).toBeNull();
+});

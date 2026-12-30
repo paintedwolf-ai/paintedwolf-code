@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/releasecontract"
 )
 
 // toolRetirement is one tools entry in schemas/agent-public-retirements.json:
@@ -46,18 +48,60 @@ func loadToolRetirements(path string) (map[string]toolRetirement, error) {
 	}
 	var doc struct {
 		Vocabularies struct {
-			Tools map[string]toolRetirement `json:"tools"`
+			Tools json.RawMessage `json:"tools"`
 		} `json:"vocabularies"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := releasecontract.DecodeUniqueJSON(raw, &doc); err != nil {
 		return nil, fmt.Errorf("decode retirements: %w", err)
 	}
-	for name, retirement := range doc.Vocabularies.Tools {
+	tools, err := decodeUniqueToolRetirements(doc.Vocabularies.Tools)
+	if err != nil {
+		return nil, fmt.Errorf("decode retirements: %w", err)
+	}
+	for name, retirement := range tools {
 		if len(retirement.Successors) == 0 && retirement.ContentContract == "" {
 			return nil, fmt.Errorf("retired tool %s records no successor", name)
 		}
 	}
-	return doc.Vocabularies.Tools, nil
+	return tools, nil
+}
+
+func decodeUniqueToolRetirements(raw json.RawMessage) (map[string]toolRetirement, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, fmt.Errorf("vocabularies.tools must be a JSON object")
+	}
+	out := map[string]toolRetirement{}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		name, ok := keyTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("vocabularies.tools key must be a string")
+		}
+		if _, dup := out[name]; dup {
+			return nil, fmt.Errorf("duplicate retired tool %q", name)
+		}
+		var retirement toolRetirement
+		if err := dec.Decode(&retirement); err != nil {
+			return nil, err
+		}
+		out[name] = retirement
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // RetiredSuccessors maps each retired tool absent from live tools that declares

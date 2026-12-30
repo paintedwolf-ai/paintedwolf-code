@@ -114,7 +114,7 @@ func TestCheckpointDatabaseEnforcesSessionProject(t *testing.T) {
 		t.Run("insert-"+projectID, func(t *testing.T) {
 			err := manager.Store.Insert(testdbseed.OwnerCaller(t, t.Context(), database), hitl.StoredCheckpoint{
 				ID: "invalid-" + projectID, SessionID: sid, ProjectID: projectID,
-				Kind: api.CheckpointKindToolApproval, Status: hitl.DecisionStatusPending, CreatedAt: time.Now().UTC(),
+				Kind: api.CheckpointKindToolApproval, Status: api.CheckpointStatusPending, CreatedAt: time.Now().UTC(),
 			})
 			if err == nil {
 				t.Fatalf("database accepted project %q for session %q", projectID, sid)

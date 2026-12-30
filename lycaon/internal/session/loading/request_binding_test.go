@@ -5,6 +5,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
@@ -102,4 +105,109 @@ func TestRequestUsesPersistedOpeningAcrossReentry(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecoveryTurnsWithTextReuseOriginalOpeningAndDecision(t *testing.T) {
+	const (
+		origOpening = "opening-1"
+		origText    = "Refactor the router to validate headers"
+	)
+	history := []api.Message{
+		{ID: origOpening, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: origText},
+		{ID: "asst-partial", Role: api.MessageRoleAssistant, Origin: api.MessageOriginModel, Content: "partial output"},
+	}
+
+	for _, action := range []string{"continue", "retry"} {
+		t.Run("recovery_"+action, func(t *testing.T) {
+			in := promptinput.Input{
+				TurnKind:     turnkind.User,
+				Text:         "Keep going",
+				Continuation: true,
+				Recovery:     &api.PromptRecovery{Action: action},
+			}
+			// Request must resolve to the original opening and text, not "Keep going".
+			fresh := &Service{turnStore: requestReceipts{}}
+			opening, text, decide := fresh.Request(t.Context(), in, history, "recovery-msg", workflowfacts.ResolvedWorkflowRequest{})
+			if opening != origOpening || text != origText || !decide {
+				t.Fatalf("fresh Request(%s) = (opening=%q, text=%q, decide=%v), want (%q, %q, true)",
+					action, opening, text, decide, origOpening, origText)
+			}
+
+			// With a saved turn decision on the original opening, Request and Begin must reuse it.
+			recorded := &decisionReceiptStore{
+				receipts: []store.TurnLoadReceipt{{
+					SessionID:        "session",
+					Trigger:          store.TurnLoadTriggerTurn,
+					OpeningMessageID: origOpening,
+				}},
+			}
+			fakeDecider := &decidetest.Fake{}
+			svc := &Service{
+				sessionStore: recorded,
+				turnStore:    recorded,
+				Ledger:       turnload.NewLedger(),
+				decider:      fakeDecider,
+				implement: func(context.Context, *api.Session) surface.ImplementSessionState {
+					return surface.ImplementSessionState{}
+				},
+			}
+			opening, text, decide = svc.Request(t.Context(), in, history, "recovery-msg", workflowfacts.ResolvedWorkflowRequest{})
+			if opening != origOpening || text != origText || decide {
+				t.Fatalf("decided Request(%s) = (opening=%q, text=%q, decide=%v), want (%q, %q, false)",
+					action, opening, text, decide, origOpening, origText)
+			}
+			sess := &api.Session{ID: "session"}
+			if got := svc.Begin(t.Context(), sess, in, history, history, "implement", "coordinator", "recovery-msg"); got != nil {
+				t.Fatalf("Begin(%s) returned new decision %+v instead of reusing saved decision", action, got.opening)
+			}
+		})
+	}
+
+	t.Run("recovery_falls_back_when_no_opening_exists", func(t *testing.T) {
+		in := promptinput.Input{
+			TurnKind:     turnkind.User,
+			Text:         "Keep going",
+			Continuation: true,
+			Recovery:     &api.PromptRecovery{Action: "continue"},
+		}
+		fresh := &Service{turnStore: requestReceipts{}}
+		opening, text, decide := fresh.Request(t.Context(), in, nil, "recovery-msg", workflowfacts.ResolvedWorkflowRequest{})
+		if opening != "recovery-msg" || text != "Keep going" || !decide {
+			t.Fatalf("fallback Request = (opening=%q, text=%q, decide=%v), want (\"recovery-msg\", \"Keep going\", true)",
+				opening, text, decide)
+		}
+	})
+
+	t.Run("user_typed_keep_going_stays_new_instruction", func(t *testing.T) {
+		in := promptinput.Input{
+			TurnKind: turnkind.User,
+			Text:     "Keep going",
+		}
+		recorded := &decisionReceiptStore{
+			receipts: []store.TurnLoadReceipt{{
+				SessionID:        "session",
+				Trigger:          store.TurnLoadTriggerTurn,
+				OpeningMessageID: origOpening,
+			}},
+		}
+		svc := &Service{
+			sessionStore: recorded,
+			turnStore:    recorded,
+			Ledger:       turnload.NewLedger(),
+			decider:      &decidetest.Fake{},
+			implement: func(context.Context, *api.Session) surface.ImplementSessionState {
+				return surface.ImplementSessionState{}
+			},
+		}
+		opening, text, decide := svc.Request(t.Context(), in, history, "user-keep-going", workflowfacts.ResolvedWorkflowRequest{})
+		if opening != "user-keep-going" || text != "Keep going" || !decide {
+			t.Fatalf("user Request = (opening=%q, text=%q, decide=%v), want (\"user-keep-going\", \"Keep going\", true)",
+				opening, text, decide)
+		}
+		sess := &api.Session{ID: "session"}
+		got := svc.Begin(t.Context(), sess, in, history, history, "implement", "coordinator", "user-keep-going")
+		if got == nil || got.opening.OpeningMessageID != "user-keep-going" || got.state.User != "Keep going" {
+			t.Fatalf("user Begin = %+v, want new decision for user-keep-going / \"Keep going\"", got)
+		}
+	})
 }

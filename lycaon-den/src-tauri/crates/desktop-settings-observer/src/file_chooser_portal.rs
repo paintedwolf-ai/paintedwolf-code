@@ -200,9 +200,15 @@ fn parse_response(parameters: &Variant, multiple: bool) -> FileChooserResponse {
     let mut paths = Vec::with_capacity(if multiple { uris.len() } else { 1 });
     for uri in uris.into_iter().take(if multiple { MAX_CHOOSER_PATHS } else { 1 }) {
         match glib::filename_from_uri(&uri) {
-            Ok((path, _)) if path.is_absolute() => {
-                paths.push(path.to_string_lossy().into_owned());
-            }
+            Ok((path, _)) if path.is_absolute() => match path.to_str() {
+                Some(utf8) => paths.push(utf8.to_owned()),
+                None => {
+                    return FileChooserResponse::failure(
+                        FileChooserStatus::Failed,
+                        "portal returned a path that is not valid UTF-8",
+                    );
+                }
+            },
             Ok(_) => {
                 return FileChooserResponse::failure(
                     FileChooserStatus::Failed,
@@ -494,5 +500,30 @@ mod tests {
         let bad_params = Variant::tuple_from_iter([0u32.to_variant(), bad_dict.end()]);
         let bad = parse_response(&bad_params, true);
         assert_eq!(bad.status, FileChooserStatus::Failed);
+    }
+
+    #[test]
+    fn parse_response_refuses_non_utf8_file_paths_instead_of_mutating_them() {
+        let single_dict = VariantDict::new(None);
+        single_dict.insert("uris", vec!["file:///tmp/bad%FFname.txt".to_owned()]);
+        let single_params = Variant::tuple_from_iter([0u32.to_variant(), single_dict.end()]);
+        let single = parse_response(&single_params, false);
+        assert_eq!(single.status, FileChooserStatus::Failed);
+        assert!(single.selected_paths().is_empty());
+        assert!(single.detail.as_deref().is_some_and(|msg| !msg.is_empty()));
+
+        let multi_dict = VariantDict::new(None);
+        multi_dict.insert(
+            "uris",
+            vec![
+                "file:///tmp/valid.txt".to_owned(),
+                "file:///tmp/bad%FFname.txt".to_owned(),
+            ],
+        );
+        let multi_params = Variant::tuple_from_iter([0u32.to_variant(), multi_dict.end()]);
+        let multi = parse_response(&multi_params, true);
+        assert_eq!(multi.status, FileChooserStatus::Failed);
+        assert!(multi.selected_paths().is_empty());
+        assert!(multi.detail.as_deref().is_some_and(|msg| !msg.is_empty()));
     }
 }

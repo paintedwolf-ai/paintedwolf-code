@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -45,12 +46,15 @@ func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *a
 	if err != nil {
 		return api.Message{}, false, err
 	}
-	if turn != nil {
-		turn.PendingMessages = delivery
+	if len(delivery.Lines) == 0 {
+		return api.Message{}, false, nil
 	}
 	block := inject.RenderWorkerMessagesBlock(ctx, e.deps.Injects, sess.ID, delivery.Recipient, delivery.Lines, delivery.More)
 	if block.Header == "" {
-		return api.Message{}, false, nil
+		return api.Message{}, false, fmt.Errorf("render worker messages block for %s: header unavailable", delivery.Recipient)
+	}
+	if turn != nil {
+		turn.PendingMessages = delivery
 	}
 	return api.Message{
 		Role: api.MessageRoleSystem, Content: strings.TrimSpace(block.Header + "\n\n" + block.Messages),

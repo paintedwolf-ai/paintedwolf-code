@@ -1,5 +1,6 @@
 import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { projectFilesStateIfPresent } from "../documents/files-buffer-state.ts";
+import { linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 /** Session-scoped jump history by project. */
 
 import {
@@ -68,15 +69,20 @@ export function retargetProjectJumpHistory(
   fromPath: string,
   toPath: string,
   toRootId = rootId,
+  worktreeId?: string,
 ): void {
+  const scopedWorktree = worktreeId?.trim() || undefined;
   const mapEntry = (entry: JumpEntry): JumpEntry | null => {
+    if (isWorkerFileBuffer(entry) || linkedCheckoutWorktreeId(entry) !== scopedWorktree) {
+      return entry;
+    }
     const parsed = parseFileBufferKey(entry.bufferKey);
     let nextKey = entry.bufferKey;
     if (parsed?.kind === "path" && parsed.rootId === rootId && !isWorkerFileBuffer({ jobId: parsed.jobId })) {
       const nextPath = retargetPathUnderPath(parsed.path, fromPath, toPath);
-      if (nextPath != null) nextKey = fileBufferKey(toRootId, nextPath);
+      if (nextPath != null) nextKey = fileBufferKey(toRootId, nextPath, undefined, undefined, entry.branchId);
     }
-    if (entry.rootId !== rootId || isWorkerFileBuffer(entry)) {
+    if (entry.rootId !== rootId) {
       return { ...entry, bufferKey: nextKey };
     }
     const nextPath = retargetPathUnderPath(entry.path, fromPath, toPath);

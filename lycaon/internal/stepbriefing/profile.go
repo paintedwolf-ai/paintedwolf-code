@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/briefing"
@@ -88,13 +89,17 @@ func (p *Profile) Resolve(ctx context.Context, target briefing.Target) (briefing
 		return briefing.Request{}, err
 	}
 	got := resolved.fingerprint()
+	expectedScope := resolved.scope()
 	// An effect never changes, so a target naming only its id is complete.
 	if briefing.TargetKind(wanted.Kind) == briefing.TargetEffect && wanted.ScopeFingerprint == "" {
 		wanted.ScopeFingerprint = got
-		wanted.Scope = wire.SourceStepBriefingScope{Kind: wire.SourceStepBriefingScopeKindFile, RootIds: []string{resolved.effects[0].RootID}, FileID: resolved.effects[0].FileID}
+		wanted.Scope = expectedScope
 	}
 	if got != wanted.ScopeFingerprint {
 		return briefing.Request{}, fmt.Errorf("%w: the step changed since it was listed", briefing.ErrTargetUnavailable)
+	}
+	if !scopesEqual(wanted.Scope, expectedScope) {
+		return briefing.Request{}, fmt.Errorf("%w: scope does not match the resolved step", briefing.ErrInvalidTarget)
 	}
 	sections, err := p.sections(ctx, target.ProjectID, resolved)
 	if err != nil {
@@ -134,6 +139,9 @@ func (p *Profile) read(ctx context.Context, projectID string, target wire.Source
 		}
 		out.window, out.session, out.call = &window, window.SessionID, window.ToolCallID
 		out.effects, err = p.ledger.EffectsInGroup(ctx, projectID, id, "")
+		if err == nil {
+			out.effects, err = p.excludeGitOwned(ctx, projectID, out.effects)
+		}
 	case briefing.TargetGit:
 		id := strings.TrimPrefix(target.TargetKey, "git:")
 		changes, readErr := p.ledger.GitTransitionsByIDs(ctx, []string{id})
@@ -185,6 +193,77 @@ func (s step) fingerprint() string {
 		}
 		return fingerprint(append([]string{s.target.TargetKey}, ids...)...)
 	}
+}
+
+func (s step) scope() wire.SourceStepBriefingScope {
+	kind := briefing.TargetKind(s.target.Kind)
+	switch kind {
+	case briefing.TargetEffect:
+		return wire.SourceStepBriefingScope{
+			Kind:    wire.SourceStepBriefingScopeKindFile,
+			RootIds: []string{s.effects[0].RootID},
+			FileID:  s.effects[0].FileID,
+		}
+	case briefing.TargetGit:
+		rootIDs := make([]string, 0, len(s.effects)+1)
+		if s.git != nil {
+			rootIDs = append(rootIDs, s.git.RootID)
+		}
+		for _, effect := range s.effects {
+			rootIDs = append(rootIDs, effect.RootID)
+		}
+		return wire.SourceStepBriefingScope{
+			Kind:    wire.SourceStepBriefingScopeKindGit,
+			RootIds: unique(rootIDs),
+		}
+	default:
+		rootIDs := make([]string, 0, len(s.effects))
+		for _, effect := range s.effects {
+			rootIDs = append(rootIDs, effect.RootID)
+		}
+		return wire.SourceStepBriefingScope{
+			Kind:    wire.SourceStepBriefingScopeKind(kind),
+			RootIds: unique(rootIDs),
+		}
+	}
+}
+
+func scopesEqual(got, want wire.SourceStepBriefingScope) bool {
+	return got.Kind == want.Kind &&
+		got.BranchID == want.BranchID &&
+		got.FileID == want.FileID &&
+		slices.Equal(got.RootIds, want.RootIds)
+}
+
+// excludeGitOwned applies the same Git-before-command ownership rule as Targets
+// so effects attributed to a Git movement are not double-counted in a command step.
+func (p *Profile) excludeGitOwned(ctx context.Context, projectID string, effects []sourceledger.Effect) ([]sourceledger.Effect, error) {
+	var gitIDs []string
+	for _, effect := range effects {
+		if id := strings.TrimSpace(effect.GitTransitionID); id != "" && !slices.Contains(gitIDs, id) {
+			gitIDs = append(gitIDs, id)
+		}
+	}
+	if len(gitIDs) == 0 {
+		return effects, nil
+	}
+	changes, err := p.ledger.GitTransitionsByIDs(ctx, gitIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(changes) == 0 {
+		return effects, nil
+	}
+	kept := make([]sourceledger.Effect, 0, len(effects))
+	for _, effect := range effects {
+		if id := strings.TrimSpace(effect.GitTransitionID); id != "" {
+			if change, ok := changes[id]; ok && change.ProjectID == projectID {
+				continue
+			}
+		}
+		kept = append(kept, effect)
+	}
+	return kept, nil
 }
 
 // ledgerParts reads through the ledger's walk, command, Git and comparison

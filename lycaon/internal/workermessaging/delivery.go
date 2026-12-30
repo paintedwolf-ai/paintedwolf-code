@@ -54,7 +54,7 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 			return assembly.MessageDelivery{}, err
 		}
 		out := assembly.MessageDelivery{Recipient: inject.RecipientWorker}
-		_, err = d.openPage(ctx, actor, w.ID, w.Name, generation, workerrecords.MaxPageMessages, maxCoordinatorBytes, &out)
+		_, err = d.openPage(ctx, actor, w.ID, w.Name, generation, workerrecords.MaxPageMessages, maxCoordinatorBytes, true, &out)
 		if err != nil {
 			return assembly.MessageDelivery{}, err
 		}
@@ -76,7 +76,8 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 		remWorkers := len(pending) - i
 		lineQuota := max(1, remLines/remWorkers)
 		byteQuota := max(1, remBytes/remWorkers)
-		addedBytes, err := d.openPage(ctx, actor, w.ID, w.Name, generation, lineQuota, byteQuota, &out)
+		allowOversized := len(out.Lines) == 0
+		addedBytes, err := d.openPage(ctx, actor, w.ID, w.Name, generation, lineQuota, byteQuota, allowOversized, &out)
 		if err != nil {
 			return assembly.MessageDelivery{}, err
 		}
@@ -85,15 +86,26 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 	return out, nil
 }
 
-func (d *Delivery) openPage(ctx context.Context, actor workerrecords.Actor, workerID, workerName string, generation int64, limit, maxBytes int, out *assembly.MessageDelivery) (int, error) {
-	page, err := d.Records.OpenPageBounded(ctx, actor, workerID, generation, limit, maxBytes)
-	if err != nil || page.ID == "" {
+func (d *Delivery) openPage(ctx context.Context, actor workerrecords.Actor, workerID, workerName string, generation int64, limit, maxBytes int, allowOversized bool, out *assembly.MessageDelivery) (int, error) {
+	var (
+		page workerrecords.Page
+		err  error
+	)
+	if allowOversized {
+		page, err = d.Records.OpenPageBounded(ctx, actor, workerID, generation, limit, maxBytes)
+	} else {
+		page, err = d.Records.OpenPageFitting(ctx, actor, workerID, generation, limit, maxBytes)
+	}
+	if err != nil {
 		return 0, err
 	}
-	out.Pages = append(out.Pages, assembly.MessagePageRef{WorkerID: workerID, PageID: page.ID, Generation: generation})
 	if page.More {
 		out.More = true
 	}
+	if page.ID == "" {
+		return 0, nil
+	}
+	out.Pages = append(out.Pages, assembly.MessagePageRef{WorkerID: workerID, PageID: page.ID, Generation: generation})
 	addedBytes := 0
 	for _, m := range page.Messages {
 		addedBytes += len(m.Body) + len(m.ArtifactRef)
@@ -135,7 +147,14 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (inject.Wo
 	if err != nil || !ok {
 		return inject.WorkerRoundFrame{}, false, err
 	}
-	out := inject.WorkerRoundFrame{Ordinal: frame.Ordinal, Charter: frame.Charter, Workspace: frame.Workspace, PriorChange: frame.PriorChange, EarlierResults: frame.EarlierResults}
+	out := inject.WorkerRoundFrame{
+		Ordinal:             frame.Ordinal,
+		Charter:             frame.Charter,
+		InstructionsOmitted: frame.InstructionsOmitted,
+		Workspace:           frame.Workspace,
+		PriorChange:         frame.PriorChange,
+		EarlierResults:      frame.EarlierResults,
+	}
 	for _, m := range frame.Instructions {
 		out.Instructions = append(out.Instructions, inject.WorkerMessageLine{Seq: m.Seq, ReplyToSeq: m.ReplyToSeq, Body: m.Body, ArtifactRef: m.ArtifactRef})
 	}

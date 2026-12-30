@@ -384,4 +384,170 @@ describe("provider actions", () => {
       dispose();
     }
   });
+
+  it("blocks retry after credential failure when deployment priced_as changes or is removed", async () => {
+    const tmpl = {
+      kind: "azure_openai",
+      label: "Azure",
+      base_url: "https://azure.example.com",
+      endpoint_style: "url",
+      requires_api_key: true,
+      api_key_optional: false,
+      requires_deployments: true,
+    };
+    let formState = {
+      ...emptyForm(),
+      kind: "azure_openai",
+      label: "AzPricing",
+      baseUrl: "https://azure.example.com",
+      models: "dep-a=gpt-4o",
+      apiKey: "synthetic-key-a",
+      requireApiKey: true,
+    };
+    const store = createSettingsStore({ providers: [] });
+    const createdProvider: ProviderMeta = {
+      ...includedProvider(),
+      id: "azpricing",
+      kind: "azure_openai",
+      label: "AzPricing",
+      base_url: "https://azure.example.com",
+    };
+
+    const createProvider = vi.fn().mockResolvedValue(createdProvider);
+    const replaceProviderCredential = vi.fn()
+      .mockRejectedValueOnce(new Error("cred-fail"))
+      .mockResolvedValueOnce(createdProvider);
+    const listProviders = vi.fn().mockResolvedValue({ providers: [createdProvider] });
+
+    const actions = createProviderActions({
+      client: () => stubClient({ createProvider, replaceProviderCredential, listProviders }),
+      providers: () => store.state.providers,
+      settingsStore: () => store,
+      form: () => formState,
+      setForm: (patch) => { formState = { ...formState, ...patch }; },
+      kinds: () => [tmpl as never],
+      selectedTemplate: () => tmpl as never,
+      existingIds: () => new Set(store.state.providers.map((p) => p.id)),
+      selectedId: () => null,
+      setSelectedId: vi.fn(),
+      setShowAddForm: vi.fn(),
+      notifyAddOpenChange: vi.fn(),
+      removeProviderFromSettings: vi.fn(),
+    });
+
+    // Commit create with dep-a=gpt-4o; credential fails.
+    await actions.addProvider();
+    expect(createProvider).toHaveBeenCalledTimes(1);
+    expect(replaceProviderCredential).toHaveBeenCalledTimes(1);
+
+    // Changing priced_as must be refused instead of skipping createProvider.
+    formState = { ...formState, models: "dep-a=gpt-4.1", error: undefined };
+    await actions.addProvider();
+    expect(createProvider).toHaveBeenCalledTimes(1);
+    expect(replaceProviderCredential).toHaveBeenCalledTimes(1);
+    expect(formState.error).toBeTruthy();
+
+    // Removing priced_as (missing pricing name) must also be refused.
+    formState = { ...formState, models: "dep-a", error: undefined };
+    await actions.addProvider();
+    expect(createProvider).toHaveBeenCalledTimes(1);
+    expect(replaceProviderCredential).toHaveBeenCalledTimes(1);
+    expect(formState.error).toBeTruthy();
+
+    // Restoring the exact parsed pair allows the credential retry to complete.
+    formState = { ...formState, models: "dep-a=gpt-4o", error: undefined };
+    await actions.addProvider();
+    expect(createProvider).toHaveBeenCalledTimes(1);
+    expect(replaceProviderCredential).toHaveBeenCalledTimes(2);
+    expect(actions.pendingAddStep()).toBeNull();
+  });
+
+  it.each(["refresh-b-first", "status-a-first"] as const)(
+    "keeps both rows current when provider A status read and provider B model refresh finish (%s)",
+    async (order) => {
+      const provA: ProviderMeta = {
+        ...includedProvider(),
+        id: "prov-a",
+        base_url: "https://a.example/v1",
+        discovery_status: "error",
+        ready_to_assign: false,
+      };
+      const provATested: ProviderMeta = {
+        ...provA,
+        discovery_status: "ok",
+        ready_to_assign: true,
+      };
+      const provB: ProviderMeta = {
+        ...includedProvider(),
+        id: "prov-b",
+        base_url: "https://b.example/v1",
+        models: [providerModel("old-b")],
+      };
+      const provBRefreshed: ProviderMeta = {
+        ...provB,
+        models: [providerModel("new-b-1"), providerModel("new-b-2")],
+      };
+
+      let resolveListA!: (res: { providers: ProviderMeta[] }) => void;
+      const listAPromise = new Promise<{ providers: ProviderMeta[] }>((resolve) => {
+        resolveListA = resolve;
+      });
+      let resolveRefreshB!: (res: ProviderMeta) => void;
+      const refreshBPromise = new Promise<ProviderMeta>((resolve) => {
+        resolveRefreshB = resolve;
+      });
+
+      const testClient = stubClient({
+        testProvider: vi.fn().mockResolvedValue({ ok: true, latency_ms: 11 }),
+        listProviders: vi.fn().mockReturnValueOnce(listAPromise),
+        refreshProviderModels: vi.fn().mockReturnValueOnce(refreshBPromise),
+      });
+      const store = createSettingsStore({ providers: [provA, provB] });
+      const actions = createProviderActions({
+        client: () => testClient,
+        providers: () => store.state.providers,
+        settingsStore: () => store,
+        form: emptyForm,
+        setForm: vi.fn(),
+        kinds: () => [],
+        selectedTemplate: () => undefined,
+        existingIds: () => new Set(["prov-a", "prov-b"]),
+        selectedId: () => null,
+        setSelectedId: vi.fn(),
+        setShowAddForm: vi.fn(),
+        notifyAddOpenChange: vi.fn(),
+        removeProviderFromSettings: vi.fn(),
+      });
+      const dispose = createRoot((d) => {
+        actions.observeProviders();
+        return d;
+      });
+      try {
+        flush();
+        const testA = actions.testProvider(provA);
+        await Promise.resolve();
+        const refreshB = actions.refreshModels(provB);
+
+        if (order === "refresh-b-first") {
+          resolveRefreshB(provBRefreshed);
+          await refreshB;
+          resolveListA({ providers: [provATested, provB] });
+          await testA;
+        } else {
+          resolveListA({ providers: [provATested, provB] });
+          await testA;
+          resolveRefreshB(provBRefreshed);
+          await refreshB;
+        }
+
+        const finalA = store.state.providers.find((p) => p.id === "prov-a");
+        const finalB = store.state.providers.find((p) => p.id === "prov-b");
+        expect(finalA?.discovery_status).toBe("ok");
+        expect(finalA?.ready_to_assign).toBe(true);
+        expect(finalB?.models.map((m) => m.id)).toEqual(["new-b-1", "new-b-2"]);
+      } finally {
+        dispose();
+      }
+    },
+  );
 });

@@ -99,14 +99,21 @@ func (s *SecretService) Remove(ctx context.Context, projectID, rootID, key strin
 			continue
 		}
 		err = Edit(root.Path, "secrets", func(list *yaml.Node) error {
+			refusedIDs := duplicateSecretIDs(list.Content)
 			kept := make([]*yaml.Node, 0, len(list.Content))
+			matches := 0
 			for _, node := range list.Content {
-				if secretNodeKey(node) != key {
-					kept = append(kept, node)
+				if secretNodeKey(node, refusedIDs) == key {
+					matches++
+					continue
 				}
+				kept = append(kept, node)
 			}
-			if len(kept) == len(list.Content) {
+			if matches == 0 {
 				return ErrEntryNotFound
+			}
+			if matches > 1 {
+				return ErrConflict
 			}
 			list.Content = kept
 			return nil
@@ -119,12 +126,36 @@ func (s *SecretService) Remove(ctx context.Context, projectID, rootID, key strin
 	return ErrRootNotFound
 }
 
+func duplicateSecretIDs(nodes []*yaml.Node) map[string]bool {
+	seen := make(map[string]bool, len(nodes))
+	dups := make(map[string]bool)
+	for _, node := range nodes {
+		var entry SecretEntry
+		raw, err := yaml.Marshal(node)
+		if err != nil {
+			continue
+		}
+		_ = config.DecodeYAML(raw, &entry)
+		if entry.ID == "" {
+			continue
+		}
+		if seen[entry.ID] {
+			dups[entry.ID] = true
+		}
+		seen[entry.ID] = true
+	}
+	return dups
+}
+
 // secretNodeKey reads the listing key of one declaration. A refused entry has no
 // key, so it stays in place and remains addressable only in the file itself.
-func secretNodeKey(node *yaml.Node) string {
+func secretNodeKey(node *yaml.Node, refusedIDs map[string]bool) string {
 	var entry SecretEntry
 	raw, err := yaml.Marshal(node)
 	if err != nil || config.DecodeYAML(raw, &entry) != nil || entry.Validate() != nil {
+		return ""
+	}
+	if entry.ID != "" && refusedIDs[entry.ID] {
 		return ""
 	}
 	return entry.Key()

@@ -384,8 +384,12 @@ func emitActionsFromText(
 	}
 	slices.Sort(sortedActions)
 	span := fmt.Sprintf("%s:L%d", contribID, line)
+	guardSig := formatGuardSignature(guards)
 	for _, act := range sortedActions {
 		id := fmt.Sprintf("%s|%s|%s|%s", deliverySite, span, strings.Join(ancestry, ">"), act)
+		if guardSig != "" {
+			id += "|" + guardSig
+		}
 		emit(InstructionSite{
 			ID:                id,
 			Family:            family,
@@ -401,6 +405,21 @@ func emitActionsFromText(
 			OccurrenceFacts:   occFacts,
 		})
 	}
+}
+
+func formatGuardSignature(guards []GuardClause) string {
+	if len(guards) == 0 {
+		return ""
+	}
+	parts := make([]string, len(guards))
+	for i, g := range guards {
+		prefix := "+"
+		if g.Negated {
+			prefix = "!"
+		}
+		parts[i] = prefix + strings.TrimSpace(g.Expression)
+	}
+	return strings.Join(parts, "&")
 }
 
 func partitionTemplateGuardFacts(

@@ -499,6 +499,7 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		CanonicalPath:  "/repo/a",
 		Status:         api.CodeScanStatusComplete,
 		CoverageStatus: api.ScanCoverageComplete,
+		FindingsStored: new(0),
 		CreatedAt:      now.Add(-time.Minute),
 	}
 	// pass-old is an older pass with a nonzero finding whose scan is pushed

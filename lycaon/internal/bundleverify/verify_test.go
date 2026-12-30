@@ -90,6 +90,8 @@ type appOptions struct {
 	sidecarDylibs []string
 	sidecarExtra  []byte
 	logsExtra     []byte
+	coreExtra     []byte
+	decideExtra   []byte
 	browserArch   macho.Cpu
 	browserFat    bool
 	omitSidecar   bool
@@ -132,13 +134,14 @@ func buildFakeApp(t *testing.T, opts appOptions) string {
 			opts.logsExtra)
 	}
 	if !opts.omitCore {
-		writeThinMachO(t, filepath.Join(app, documentCoreRelPath),
-			macho.CpuArm64, "13.0", []string{"/usr/lib/libSystem.B.dylib"})
+		writeThinMachOWithExtra(t, filepath.Join(app, documentCoreRelPath),
+			macho.CpuArm64, "13.0", []string{"/usr/lib/libSystem.B.dylib"}, opts.coreExtra)
 	}
 	if !opts.omitDecide {
-		writeThinMachO(t, filepath.Join(app, decideEngineRelPath),
+		writeThinMachOWithExtra(t, filepath.Join(app, decideEngineRelPath),
 			macho.CpuArm64, "13.0",
-			[]string{"/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/Metal.framework/Metal"})
+			[]string{"/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/Metal.framework/Metal"},
+			opts.decideExtra)
 	}
 	if !opts.omitDecide && !opts.omitMetallib {
 		mustWriteFile(t, filepath.Join(app, filepath.FromSlash(decideMetallibRelPath)), []byte("metallib fixture"))
@@ -433,9 +436,53 @@ var verifyCases = []verifyCase{
 		inspect: findingDetail(CodeBuildPathLeak, "path", leakedSource),
 	},
 	{
+		name: "logs CLI Go build path leak",
+		bundle: func(o *appOptions) {
+			o.logsExtra = []byte("\x00/Users/someone/src/lycaon/cmd/pw-logs/main.go\x00")
+		},
+		want: []wantCode{{code: CodeBuildPathLeak, count: 1}},
+		inspect: func(t *testing.T, run verifyRun) {
+			findingAt(CodeBuildPathLeak, logsCLIRelPath)(t, run)
+			findingDetail(CodeBuildPathLeak, "path", "/Users/someone/src/lycaon/cmd/pw-logs/main.go")(t, run)
+		},
+	},
+	{
+		name: "document core Rust build path leak",
+		bundle: func(o *appOptions) {
+			o.coreExtra = []byte("\x00/Users/someone/src/document-core/src/lib.rs\x00")
+		},
+		want: []wantCode{{code: CodeBuildPathLeak, count: 1}},
+		inspect: func(t *testing.T, run verifyRun) {
+			findingAt(CodeBuildPathLeak, documentCoreRelPath)(t, run)
+			findingDetail(CodeBuildPathLeak, "path", "/Users/someone/src/document-core/src/lib.rs")(t, run)
+		},
+	},
+	{
+		name: "decide engine Rust build path leak",
+		bundle: func(o *appOptions) {
+			o.decideExtra = []byte("\x00/Users/someone/src/bialy/src/main.rs\x00")
+		},
+		want: []wantCode{{code: CodeBuildPathLeak, count: 1}},
+		inspect: func(t *testing.T, run verifyRun) {
+			findingAt(CodeBuildPathLeak, decideEngineRelPath)(t, run)
+			findingDetail(CodeBuildPathLeak, "path", "/Users/someone/src/bialy/src/main.rs")(t, run)
+		},
+	},
+	{
+		name: "directly followed Rust build path leak without NUL terminator",
+		bundle: func(o *appOptions) {
+			o.coreExtra = []byte("\x00/Users/someone/src/document-core/src/lib.rsattempt to add with overflow\x00")
+		},
+		want: []wantCode{{code: CodeBuildPathLeak, count: 1}},
+		inspect: func(t *testing.T, run verifyRun) {
+			findingAt(CodeBuildPathLeak, documentCoreRelPath)(t, run)
+			findingDetail(CodeBuildPathLeak, "path", "/Users/someone/src/document-core/src/lib.rs")(t, run)
+		},
+	},
+	{
 		name: "embedded user path that is not a source file is not a leak",
 		bundle: func(o *appOptions) {
-			o.sidecarExtra = []byte("\x00'''^/Users/(?i)[a-z0-9]+/[\\w .-/]+$'''\x00/Users/me/.config/paintedwolf/sandboxes/deadbeef/job-a\x00")
+			o.sidecarExtra = []byte("\x00'''^/Users/(?i)[a-z0-9]+/[\\w .-/]+$'''\x00/Users/me/.config/paintedwolf/sandboxes/deadbeef/job-a\x00/Users/someone/Library/com.google.Chrome/x\x00")
 		},
 		want: []wantCode{{code: CodeBuildPathLeak}},
 	},
@@ -889,6 +936,37 @@ func TestGitengineWeightMeasurementOutcomes(t *testing.T) {
 			t.Fatal("expected report to fail when over size budget")
 		}
 	})
+
+	t.Run("two files summing to exact size boundary are clean", func(t *testing.T) {
+		app := buildFakeApp(t, defaultAppOptions())
+		firstHalf := int64(gitengineMaxBytes) / 2
+		secondHalf := int64(gitengineMaxBytes) - firstHalf
+		writeSparse(t, filepath.Join(app, engineGitRelPath, "bin", "part-a"), firstHalf)
+		writeSparse(t, filepath.Join(app, engineGitRelPath, "libexec", "git-core", "part-b"), secondHalf)
+		report := runVerify(t, app, false, signedOK())
+		if hits := findingsWithCode(report, CodeGitengineBloated); len(hits) != 0 {
+			t.Fatalf("two files summing to exact limit must not trip GITENGINE_BLOATED: %+v", hits)
+		}
+	})
+
+	t.Run("two files individually under budget summing over budget report GITENGINE_BLOATED", func(t *testing.T) {
+		app := buildFakeApp(t, defaultAppOptions())
+		partA := int64(gitengineMaxBytes)/2 + 1
+		partB := int64(gitengineMaxBytes) - int64(gitengineMaxBytes)/2
+		writeSparse(t, filepath.Join(app, engineGitRelPath, "bin", "part-a"), partA)
+		writeSparse(t, filepath.Join(app, engineGitRelPath, "libexec", "git-core", "part-b"), partB)
+		report := runVerify(t, app, false, signedOK())
+		hits := findingsWithCode(report, CodeGitengineBloated)
+		if len(hits) != 1 {
+			t.Fatalf("expected 1 GITENGINE_BLOATED finding, got %+v", hits)
+		}
+		if hits[0].Severity != SeverityError || hits[0].Path != engineGitRelPath || hits[0].Detail["reason"] != "over size budget" {
+			t.Fatalf("unexpected finding metadata: %+v", hits[0])
+		}
+		if !report.Failed() {
+			t.Fatal("expected report to fail when combined size exceeds budget")
+		}
+	})
 }
 
 func TestGitengineBloatedRejectsMaterializedAlias(t *testing.T) {
@@ -916,5 +994,19 @@ func TestGitengineSlimTreeIsClean(t *testing.T) {
 	report := runVerify(t, app, false, signedOK())
 	if hits := findingsWithCode(report, CodeGitengineBloated); len(hits) != 0 {
 		t.Fatalf("slim gitengine must not trip GITENGINE_BLOATED: %+v", hits)
+	}
+}
+
+func TestCheckGitengineWeightReturnsNonNotExistLstatError(t *testing.T) {
+	opts := defaultAppOptions()
+	app := buildFakeApp(t, opts)
+	libexec := filepath.Join(app, engineGitRelPath, "libexec")
+	mustMkdirAll(t, libexec)
+	// Placing a regular file at libexec/git-core makes os.Lstat on children return ENOTDIR, not ErrNotExist.
+	mustWriteFile(t, filepath.Join(libexec, "git-core"), []byte("not-a-dir"))
+
+	_, err := checkGitengineWeight(app, filepath.WalkDir)
+	if err == nil {
+		t.Fatal("expected error when lstat on git-status fails with non-ErrNotExist error")
 	}
 }

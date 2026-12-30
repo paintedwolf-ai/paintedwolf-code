@@ -1,7 +1,7 @@
 import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
-import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId, linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { EditorEditingBlock } from "./editor-draft.ts";
 import { applyFilesBufferDocumentStatus, projectFilesState, registerFilesBufferReplicaReader, suspendFilesBufferContent, type FileBuffer, type LoadedDocumentText } from "./files-buffer-state.ts";
@@ -228,7 +228,7 @@ export async function resolveEditorDocument(projectId: string, buffer: EditorDra
   }
   const connection = connectionFor(projectId);
   const activeWorkspaceId = connection?.workspaceId?.() ?? "";
-  const linkedCheckout = Boolean(buffer.worktreeId || (buffer.branchId && buffer.branchId !== "") || buffer.checkoutUnavailable);
+  const linkedCheckout = Boolean(linkedCheckoutWorktreeId(buffer) || buffer.checkoutUnavailable);
   const workspaceId = linkedCheckout ? (buffer.workspaceId || activeWorkspaceId) : activeWorkspaceId;
   const key = [projectId, workspaceId, buffer.branchId ?? "", buffer.rootId, buffer.path, buffer.fileId, buffer.encoding].join("\0");
   const suppliedId = suppliedDocuments.get(key);
@@ -285,7 +285,7 @@ async function openReplica(projectId: string, buffer: EditorDraft, connection: C
   if (workspaceId && !document.workspace_id) {
     throw new Error("The backend did not identify this file's workspace. Update and restart the backend, then retry editing.");
   }
-  const linkedCheckout = Boolean(buffer.worktreeId || (buffer.branchId && buffer.branchId !== "") || buffer.checkoutUnavailable);
+  const linkedCheckout = Boolean(linkedCheckoutWorktreeId(buffer) || buffer.checkoutUnavailable);
   if (!linkedCheckout && workspaceId && document.workspace_id !== workspaceId) {
     throw new SourceWorkspaceMismatchError(workspaceId, document.workspace_id);
   }
@@ -580,7 +580,16 @@ export async function flushEditorDocumentOperations(): Promise<void> {
   if (failure?.status === "rejected") throw failure.reason;
 }
 
-export function editorDocumentRevisionFor(projectId: string, rootId: string, path: string): number | null {
+export function editorDocumentRevisionFor(
+  projectId: string,
+  rootId: string,
+  path: string,
+  documentId?: string | null,
+): number | null {
+  if (documentId) {
+    const doc = documents.read(documentId);
+    return doc && doc.pending === 0 ? doc.revision : null;
+  }
   return documents.values().find((d) => d.projectId === projectId && d.rootId === rootId && d.path === path && d.pending === 0)?.revision ?? null;
 }
 

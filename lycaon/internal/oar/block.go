@@ -50,6 +50,29 @@ func (gc *GuardContext) PutRejectData(code string, data map[string]any) {
 	}
 }
 
+// EnableHostAnchors enables all host runtime anchors on pipeline.
+func EnableHostAnchors(pipeline *GuardPipeline) {
+	if pipeline == nil {
+		return
+	}
+	pipeline.EnableAnchor(AnchorToolHandler)
+	pipeline.EnableAnchor(AnchorToolRejected)
+	pipeline.EnableAnchor(AnchorToolPreInvoke)
+	pipeline.EnableAnchor(AnchorSessionPreInvoke)
+	pipeline.EnableAnchor(AnchorCoordinatorPreInvoke)
+	pipeline.EnableAnchor(AnchorCoordinatorPostTurn)
+	pipeline.EnableAnchor(AnchorCoordinatorCloseoutCheck)
+	pipeline.EnableAnchor(AnchorCoordinatorMidTurnNote)
+	pipeline.EnableAnchor(AnchorToolPost)
+	pipeline.EnableAnchor(AnchorCredentialAssignment)
+	pipeline.EnableAnchor(AnchorReferencePublication)
+	pipeline.EnableAnchor(AnchorWorkerFinalize)
+	pipeline.EnableAnchor(AnchorWorkerReportCheck)
+	pipeline.EnableAnchor(AnchorContentInput)
+	pipeline.EnableAnchor(AnchorContentOutput)
+	pipeline.EnableAnchor(AnchorContentToolResult)
+}
+
 // EnableAnchor turns on authoritative EvaluateBlock for a catalog Anchor.
 func (p *GuardPipeline) EnableAnchor(anchor string) {
 	if p == nil {

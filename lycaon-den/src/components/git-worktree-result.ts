@@ -3,7 +3,7 @@ import type { WorktreeLandOutcome } from "../chat/actions/git-actions.ts";
 export function formatWorktreeLandResult(
   result: WorktreeLandOutcome,
   branch: string,
-): { sentence: string; conflicts: string[] } {
+): { sentence: string; conflicts: string[]; conflictsUnavailable?: boolean } {
   if (result.landed) {
     return {
       sentence: `Merged ${result.commits} ${result.commits === 1 ? "commit" : "commits"} into ${result.base_branch}.`,
@@ -36,6 +36,7 @@ export function formatWorktreeLandResult(
       return {
         sentence: "The merge conflicts and was not applied. Nothing changed.",
         conflicts: result.conflicts ?? [],
+        ...(result.conflicts_unavailable ? { conflictsUnavailable: true } : {}),
       };
     case "base_missing":
       return {

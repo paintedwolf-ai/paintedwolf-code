@@ -109,7 +109,7 @@ export type FilesContextMenuActions = {
   addTabToChat: (bufferKey: string) => void;
   showTabChanges?: (bufferKey: string) => void;
   openFile?: (rootId: string, path: string) => void;
-  revertChangedFile?: (rootId: string, path: string) => void;
+  revertChangedFile?: (rootId: string, path: string, origin?: "tree" | "review") => void;
   copyPathLine: (path: string, line: number) => void;
   copyRelativePathLine: (path: string, line: number) => void;
   addPathLineToChat: (path: string, line: number) => void;
@@ -394,7 +394,7 @@ export function filesContextMenuItems(
           contextAction("restoreComparisonBaseline", {
             testId: "files-ctx-changed-revert",
 
-            onSelect: () => revertChangedFile(target.rootId, target.path),
+            onSelect: () => revertChangedFile(target.rootId, target.path, "review"),
           }),
         );
       }

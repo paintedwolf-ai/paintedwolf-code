@@ -30,9 +30,12 @@ describe("what chrome a stage pane carries", () => {
 
   it("gives the toolbar to every pane that is not a page", () => {
     const isPage = (kind: FileBufferKind) => filesPaneChrome(kind).page;
-    const pages: FileBufferKind[] = ["walk", "trust", "diffs"];
+    const pages: FileBufferKind[] = ["walk", "trust", "briefing", "diffs"];
     const addressed: FileBufferKind[] = ["text", "image", "info", "diff", "chat"];
+    expect(new Set([...pages, ...addressed])).toEqual(new Set(FILE_BUFFER_KINDS));
     expect(pages.every(isPage)).toBe(true);
     expect(addressed.some(isPage)).toBe(false);
+    expect(filesPaneChrome("briefing")).toEqual({ address: false, document: false, page: true });
+    expect(filesPaneChrome("briefing")).not.toEqual(filesPaneChrome("chat"));
   });
 });

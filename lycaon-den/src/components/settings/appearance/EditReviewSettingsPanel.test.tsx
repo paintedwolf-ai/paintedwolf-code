@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { createSettingsStore } from "../../../store/settings-store.ts";
@@ -9,7 +10,13 @@ import { EditReviewSettingsPanel } from "./EditReviewSettingsPanel.tsx";
 describe("edit review drafts", () => {
   it("preserves the focused input and pending edit through a host refresh", () => {
     const store = createSettingsStore();
-    const review = { scope: "global" as const, review_paths: [{ path: "src/**", tool: "" }], merged_from: [] };
+    const review = {
+      scope: "global" as const,
+      review_paths: [{ path: "src/**", tool: "" }],
+      owned_review_paths: [{ path: "src/**", tool: "" }],
+      inherited_review_paths: [],
+      merged_from: [],
+    };
     store.actions.setReview(review);
     const view = render(() => <EditReviewSettingsPanel client={{ updateReviewSettings: vi.fn() } as never}
       settingsStore={store} appStore={createAppStore()} projects={mockProjectsStore()} />);
@@ -27,8 +34,10 @@ describe("edit review drafts", () => {
     const store = createSettingsStore();
     const update = vi.fn();
     store.actions.setReview({
-      scope: "project" as const,
+      scope: "global" as const,
       review_paths: [{ path: "**", reason: "Every edit asks for review" }],
+      owned_review_paths: [],
+      inherited_review_paths: [{ path: "**", reason: "Every edit asks for review" }],
       merged_from: ["bundled"],
       rejected: [{ code: "project_unreadable", detail: ".paintedwolf/review.yaml: unknown field reson" }],
     });
@@ -37,9 +46,24 @@ describe("edit review drafts", () => {
     const alert = screen.getByTestId("edit-review-rejected");
     expect(alert.getAttribute("role")).toBe("alert");
     expect(alert.textContent).toContain(".paintedwolf/review.yaml: unknown field reson");
+    expect(screen.queryByTestId("edit-review-path-0")).toBeNull();
+    const addBtn = screen.getByTestId("edit-review-add-rule") as HTMLButtonElement;
+    expect(addBtn.disabled || Boolean(addBtn.closest("fieldset")?.disabled)).toBe(true);
+    fireEvent.click(addBtn);
+    expect(update).not.toHaveBeenCalled();
+
+    // When owned rules are present alongside a rejected file, their inputs stay locked/disabled.
+    store.actions.setReview({
+      scope: "global" as const,
+      review_paths: [{ path: "src/**", reason: "Local rule" }],
+      owned_review_paths: [{ path: "src/**", reason: "Local rule" }],
+      inherited_review_paths: [],
+      merged_from: ["global"],
+      rejected: [{ code: "project_unreadable", detail: ".paintedwolf/review.yaml: unknown field reson" }],
+    });
+    flush();
     const input = screen.getByTestId("edit-review-path-0") as HTMLInputElement;
     expect(input.closest("fieldset")?.disabled).toBe(true);
-    fireEvent.click(screen.getByTestId("edit-review-add-rule"));
     expect(update).not.toHaveBeenCalled();
     view.unmount();
   });

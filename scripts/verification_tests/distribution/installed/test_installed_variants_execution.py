@@ -9,15 +9,24 @@ from linux_release.installed_cases.records import CaseUnavailable
 
 class InstalledVariantTests(unittest.TestCase):
     def test_mutter_typed_logical_scales_and_physical_binding(self):
+        physical = [
+            [['Virtual-1', 'QEMU', 'Monitor', '1'], [], {}],
+            [['Virtual-2', 'QEMU', 'Monitor', '2'], [], {}],
+        ]
         state = {'type': 'ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv}',
-                 'data': [1, [], [[0, 0, 1.0, 0, True, [['Virtual-1', 'QEMU', 'Monitor', '1']], {}],
-                                  [1024, 0, 1.5, 0, False, [['Virtual-2', 'QEMU', 'Monitor', '2']], {}]], {}]}
+                 'data': [1, physical, [[0, 0, 1.0, 0, True, [['Virtual-1', 'QEMU', 'Monitor', '1']], {}],
+                                        [1024, 0, 1.5, 0, False, [['Virtual-2', 'QEMU', 'Monitor', '2']], {}]], {}]}
         with patch.object(owner, 'query', return_value={'exit_code': 0, 'stdout': json.dumps(state)}):
             self.assertEqual(owner.gnome_monitors({'Desktop': 'GNOME'})['scales_percent'], [100, 150])
-        state['data'][2][0][2] = True
-        with patch.object(owner, 'query', return_value={'exit_code': 0, 'stdout': json.dumps(state)}):
-            with self.assertRaises(ValueError):
-                owner.gnome_monitors({'Desktop': 'GNOME'})
+        for bad_state in (
+            {**state, 'data': [1, [], state['data'][2], {}]},
+            {**state, 'data': [1, physical, [[0, 0, 1.0, 0, True, [None], {}]], {}]},
+            {**state, 'data': [1, physical, [[0, 0, 1.0, 0, True, [['Virtual-9', 'QEMU', 'Monitor', '9']], {}]], {}]},
+            {**state, 'data': [1, physical, [[0, 0, True, 0, True, [['Virtual-1', 'QEMU', 'Monitor', '1']], {}]], {}]},
+        ):
+            with patch.object(owner, 'query', return_value={'exit_code': 0, 'stdout': json.dumps(bad_state)}):
+                with self.assertRaises(ValueError):
+                    owner.gnome_monitors({'Desktop': 'GNOME'})
         with self.assertRaises(CaseUnavailable):
             owner.gnome_monitors({'Desktop': 'Plasma'})
 

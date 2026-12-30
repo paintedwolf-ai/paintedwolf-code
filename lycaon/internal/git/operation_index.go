@@ -43,7 +43,7 @@ func (m *Manager) IndexBlobOID(ctx context.Context, projectDir, repoRelPath stri
 	if !ok {
 		return "", ErrNotRepository
 	}
-	clean := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(repoRelPath)), "/")
+	clean := strings.TrimPrefix(filepath.ToSlash(repoRelPath), "/")
 	if clean == "" || clean == "." {
 		return "", fmt.Errorf("repository-relative path is required")
 	}

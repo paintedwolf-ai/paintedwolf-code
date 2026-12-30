@@ -1,5 +1,6 @@
 import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LycaonApiError } from "../../api/http.ts";
 import {
   registerOpenSourceProjectLookup,
   registerOpenSourceSink,
@@ -94,5 +95,69 @@ describe("file destination targets", () => {
     } finally {
       release();
     }
+  });
+
+  it("keeps unreadable checkouts distinct from missing files and asks instead of opening the sole readable match", async () => {
+    const listGitRepos = vi.fn(async () => ({
+      active_repo_id: "repo-1",
+      repos: [{ repo_id: "repo-1", available: true }],
+    }));
+    const listGitWorktrees = vi.fn(async () => ({
+      worktrees: [
+        { worktree_id: "wt-1", available: true, is_project_checkout: true },
+        { worktree_id: "wt-2", available: true, is_project_checkout: false },
+      ],
+    }));
+
+    // wt-1 matches, wt-2 fails to read (non-not-found error) -> must ask (ambiguous), not auto-open wt-1.
+    const unreadable = await resolveLegacyLiveCandidates({
+      client: {
+        listGitRepos,
+        listGitWorktrees,
+        browseProjectSource: vi.fn(async (_pid, _target, _sid, worktreeId) => {
+          if (worktreeId === "wt-1") return { entries: [{ name: "a.ts", is_dir: false }] };
+          throw new Error("checkout I/O error");
+        }),
+      } as unknown as Parameters<typeof resolveLegacyLiveCandidates>[0]["client"],
+      projectId: "p1",
+      roots: [{ id: "main", path: "/repo" }],
+      path: "src/a.ts",
+    });
+    expect(unreadable.status).toBe("ambiguous");
+    expect(unreadable.candidates).toHaveLength(1);
+    expect(unreadable.candidates?.[0]).toMatchObject({ root_id: "main", worktree_id: "wt-1", path: "src/a.ts" });
+
+    // wt-1 has no match, wt-2 fails to read -> unavailable, not missing.
+    const noneReadable = await resolveLegacyLiveCandidates({
+      client: {
+        listGitRepos,
+        listGitWorktrees,
+        browseProjectSource: vi.fn(async (_pid, _target, _sid, worktreeId) => {
+          if (worktreeId === "wt-1") return { entries: [] };
+          throw new Error("checkout I/O error");
+        }),
+      } as unknown as Parameters<typeof resolveLegacyLiveCandidates>[0]["client"],
+      projectId: "p1",
+      roots: [{ id: "main", path: "/repo" }],
+      path: "src/a.ts",
+    });
+    expect(noneReadable.status).toBe("unavailable");
+
+    // Control: wt-1 matches, wt-2 confirms source_not_found -> resolves cleanly to wt-1.
+    const confirmedAbsent = await resolveLegacyLiveCandidates({
+      client: {
+        listGitRepos,
+        listGitWorktrees,
+        browseProjectSource: vi.fn(async (_pid, _target, _sid, worktreeId) => {
+          if (worktreeId === "wt-1") return { entries: [{ name: "a.ts", is_dir: false }] };
+          throw new LycaonApiError("not found", 404, "source_not_found");
+        }),
+      } as unknown as Parameters<typeof resolveLegacyLiveCandidates>[0]["client"],
+      projectId: "p1",
+      roots: [{ id: "main", path: "/repo" }],
+      path: "src/a.ts",
+    });
+    expect(confirmedAbsent.status).toBe("resolved");
+    expect(confirmedAbsent).toMatchObject({ root_id: "main", worktree_id: "wt-1", path: "src/a.ts" });
   });
 });

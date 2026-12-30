@@ -57,46 +57,81 @@ func contractFixtureMatchesRule(
 	fixture detectionpack.FixtureCase,
 	semantics *detectionpack.ActionSemanticsCatalog,
 ) bool {
-	tool := fixture.Tool
-	if tool == "" {
-		tool = "command"
-	}
-	args := fixture.Args
-	if len(args) == 0 {
-		args = map[string]any{"command": fixture.Command}
-	}
 	source := detectionpack.NewGateSource(detectionpack.NewMatcher(&detectionpack.Catalog{Packs: []detectionpack.Pack{{
 		ID: pack.ID, Enabled: true, Rules: []detectionpack.Rule{rule},
 	}}}), semantics)
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			Tool:     tool,
-			Args:     args,
-			Files:    fixture.TargetFiles,
-			ActionID: "contract-fixture",
-		},
-		Resources: hitl.ActionResources{
-			ApprovalCategory: fixture.ApprovalCategory,
-			ApprovalSubject:  fixture.ApprovalSubject,
-		},
-		Scope: hitl.ActionScope{
-			ProjectDir: "/tmp/proj",
-			SessionID:  "s",
-		},
-		Execution: hitl.ActionExecution{
-			Contained: hitl.Contained{
-				FSJailed: true,
-				Egress:   "proxy",
-				Roots:    []string{"/tmp/proj"},
-			},
-		},
-	}
+	action := fixture.ProposedAction("s", "contract-fixture")
 	if detectionpack.EffectFromTags(rule.Tags).MintsCredential {
 		hit, ok := source.MintedCredentialRule(action)
 		return ok && hit.RuleID == rule.ID
 	}
 	hit, ok := source.MatchAction(action, "strict")
 	return ok && hit.RuleID == rule.ID
+}
+
+func TestContractAndRehearsalPreserveCommandAndMetadataRegardlessOfOrder(t *testing.T) {
+	t.Parallel()
+	const ruleYAML = `
+title: Combined command and metadata fixture rule
+id: 9f48e66e-1c7a-4b4e-8d19-28c254e6b101
+description: Synthetic rule matching both command text and nested metadata arguments.
+status: test
+logsource:
+  product: lycaon
+  service: tool_exec
+detection:
+  selection_cmd:
+    CommandLine|contains: 'demo-action --apply'
+  selection_meta:
+    ToolArg|contains: 'meta.env=prod'
+  condition: selection_cmd and selection_meta
+level: high
+`
+	rule, err := detectionpack.ParseRule([]byte(ruleYAML))
+	testutil.FailErr(t, "parse synthetic rule", err)
+	rule.Slug = "combined-fixture-order"
+	pack := detectionpack.Pack{ID: "synthetic-order-pack", Enabled: true, Rules: []detectionpack.Rule{rule}}
+
+	// Two YAML key orders carrying both command and nested metadata args.
+	caseA := `
+tool: command
+command: "demo-action --apply"
+args:
+  meta:
+    env: prod
+    region: us-east
+`
+	caseB := `
+args:
+  meta:
+    region: us-east
+    env: prod
+command: "demo-action --apply"
+tool: command
+`
+	var fxA, fxB detectionpack.FixtureCase
+	testutil.FailErr(t, "unmarshal caseA", yaml.Unmarshal([]byte(caseA), &fxA))
+	testutil.FailErr(t, "unmarshal caseB", yaml.Unmarshal([]byte(caseB), &fxB))
+
+	for name, fx := range map[string]detectionpack.FixtureCase{"command-first": fxA, "args-first": fxB} {
+		if !contractFixtureMatchesRule(pack, rule, fx, nil) {
+			t.Fatalf("%s: contractFixtureMatchesRule did not match fixture with command + nested args", name)
+		}
+		corpus := detectionpack.FixtureCorpus{
+			Fixtures: []detectionpack.FixtureRow{{
+				Rule:     "combined-fixture-order",
+				Positive: []detectionpack.FixtureCase{fx},
+				Negative: []detectionpack.FixtureCase{{
+					Tool:    "command",
+					Command: "demo-action --apply",
+					Args:    map[string]any{"meta": map[string]any{"env": "dev"}},
+				}},
+			}},
+		}
+		if findings := detectionpack.Rehearse(pack, corpus, nil); len(findings) != 0 {
+			t.Fatalf("%s: Rehearse failed: %+v", name, findings)
+		}
+	}
 }
 
 func contractEgressEvent(host string) detectionpack.EgressEvent {

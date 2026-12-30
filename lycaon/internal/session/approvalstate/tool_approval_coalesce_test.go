@@ -143,18 +143,76 @@ func TestToolApprovalCoalesceConcurrentBegin(t *testing.T) {
 			mints++
 		case approvalstate.ToolApprovalCoalesceJoin:
 			joins++
-			if ids[i] != "" && ids[i] != "cp-race" {
-				// A join before RegisterPending sees an empty id; after it, the registered id.
-				t.Fatalf("join id=%q", ids[i])
+			if ids[i] != "cp-race" {
+				t.Fatalf("join %d id=%q, want cp-race", i, ids[i])
 			}
-
 		}
 	}
-	if mints < 1 {
-		t.Fatal("expected at least one Mint")
+	if mints != 1 {
+		t.Fatalf("mints=%d want 1", mints)
 	}
-	if mints+joins != 32 {
-		t.Fatalf("mints=%d joins=%d want sum 32", mints, joins)
+	if joins != 31 {
+		t.Fatalf("joins=%d want 31", joins)
+	}
+}
+
+func TestToolApprovalCoalesceAbortMintWakesOnlyOneSuccessor(t *testing.T) {
+	t.Parallel()
+	rt := approvalstate.NewToolApprovalCoalesce()
+	chat := "chat-1"
+	key := "key-abort-handoff"
+
+	action, _, err := rt.Begin(chat, key)
+	if err != nil || action != approvalstate.ToolApprovalCoalesceMint {
+		t.Fatalf("initial Begin: action=%v err=%v", action, err)
+	}
+
+	const waiters = 8
+	var wg sync.WaitGroup
+	results := make([]approvalstate.ToolApprovalCoalesceBegin, waiters)
+	ids := make([]string, waiters)
+	started := make(chan struct{}, waiters)
+	wg.Add(waiters)
+	for i := range waiters {
+		go func(i int) {
+			defer wg.Done()
+			started <- struct{}{}
+			act, id, beginErr := rt.Begin(chat, key)
+			if beginErr != nil {
+				t.Errorf("waiter %d Begin err=%v", i, beginErr)
+				return
+			}
+			results[i] = act
+			ids[i] = id
+			if act == approvalstate.ToolApprovalCoalesceMint {
+				rt.RegisterPending(chat, key, "cp-recovered", fmt.Sprintf("tc-%d", i))
+			}
+		}(i)
+	}
+	for range waiters {
+		<-started
+	}
+
+	// Abort the initial reservation: exactly one waiter should take over and mint,
+	// while all other waiters wait for its reservation and join cp-recovered.
+	rt.AbortMint(chat, key)
+	wg.Wait()
+
+	mints := 0
+	joins := 0
+	for i, act := range results {
+		switch act {
+		case approvalstate.ToolApprovalCoalesceMint:
+			mints++
+		case approvalstate.ToolApprovalCoalesceJoin:
+			joins++
+			if ids[i] != "cp-recovered" {
+				t.Fatalf("waiter %d join id=%q, want cp-recovered", i, ids[i])
+			}
+		}
+	}
+	if mints != 1 || joins != waiters-1 {
+		t.Fatalf("mints=%d joins=%d, want 1 mint and %d joins", mints, joins, waiters-1)
 	}
 }
 

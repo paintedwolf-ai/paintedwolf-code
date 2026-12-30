@@ -45,6 +45,17 @@ describe("blueprintPreviewSource", () => {
     ).toBe("## Goal\n\nShip it\n");
   });
 
+  it("drops an empty leading frontmatter block", () => {
+    expect(blueprintPreviewSource("---\n---\n## Goal\n\nShip it\n")).toBe(
+      "## Goal\n\nShip it\n",
+    );
+    expect(blueprintPreviewSource("---\r\n---\r\n## Goal\r\n")).toBe(
+      "## Goal\r\n",
+    );
+    expect(blueprintPreviewSource("---\n---")).toBe("");
+    expect(blueprintIsTitleOnly("---\n---\n# Ship it\n")).toBe(true);
+  });
+
   it("leaves a body with no frontmatter alone", () => {
     expect(blueprintPreviewSource("## Goal\n\nShip it\n")).toBe(
       "## Goal\n\nShip it\n",

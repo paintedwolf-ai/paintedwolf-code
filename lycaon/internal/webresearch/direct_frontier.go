@@ -96,6 +96,17 @@ func (f *frontier) admitLocked(cs ...indexCandidate) {
 			if f.candidates[i].Title == "" {
 				f.candidates[i].Title = c.Title
 			}
+			if c.Source == sourceProviderSeed {
+				if f.candidates[i].Source.traits().remembered {
+					f.candidates[i].Source = c.Source
+				}
+				if f.candidates[i].APISnippet == "" && c.APISnippet != "" {
+					f.candidates[i].APISnippet = c.APISnippet
+				}
+				if f.candidates[i].APIProviderID == "" && c.APIProviderID != "" {
+					f.candidates[i].APIProviderID = c.APIProviderID
+				}
+			}
 			continue
 		}
 		if len(f.candidates) >= frontierMaxCandidates {
@@ -419,14 +430,15 @@ func (h *hostCrawler) launch(base string, phrases []string) {
 	go func() {
 		defer h.crawls.Done()
 		h.ensureSlot()
-		local, ok := h.discovery.crawler.indexes.get(base)
+		cached, ok := h.discovery.crawler.indexes.get(base)
 		if !ok {
-			local = h.discovery.crawler.discoverSiteIndexes(h.ctx, base, phrases)
+			cached = h.discovery.crawler.discoverSiteIndexes(h.ctx, base, phrases)
 			// Empty crawls remain uncached because transient failures also return no candidates.
-			if h.ctx.Err() == nil && len(local) > 0 {
-				h.discovery.crawler.indexes.put(base, local)
+			if h.ctx.Err() == nil && len(cached) > 0 {
+				h.discovery.crawler.indexes.put(base, cached)
 			}
 		}
+		local := rankIndexCandidates(cached, phrases, maxSitemapFetch)
 		h.mu.Lock()
 		h.results[key] = local
 		h.completed[key] = struct{}{}

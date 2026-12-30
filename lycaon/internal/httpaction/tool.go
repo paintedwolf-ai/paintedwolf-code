@@ -162,7 +162,7 @@ func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.Too
 		External:       len(extURLs) > 0,
 		ObservedURLs:   extURLs,
 		Listener:       ex.listener,
-		RemotePage:     remotePage(ex.spec, ex.resp),
+		RemotePage:     remotePage(ex.lastHop, ex.resp),
 	}, nil
 }
 
@@ -185,6 +185,7 @@ type exchanged struct {
 	cookieJarRef string
 	tokenJarRef  string
 	spec         requestSpec
+	lastHop      requestSpec
 	outbound     outboundRequest
 	resp         outboundhttp.Response
 	finalURL     string
@@ -332,7 +333,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		tokenRef = tokens.Reference
 	}
 	finalURL, redirects := resp.FinalURL, resp.Redirects
-	return exchanged{cookieJarRef: cookieRef, tokenJarRef: tokenRef, spec: spec, outbound: outbound, resp: resp, finalURL: finalURL, redirects: redirects,
+	return exchanged{cookieJarRef: cookieRef, tokenJarRef: tokenRef, spec: spec, lastHop: lastHop, outbound: outbound, resp: resp, finalURL: finalURL, redirects: redirects,
 		sentHeaders: sentHeaders(spec, statedHeaders(tctx, args, screened)),
 		listener:    listenerFact}, nil
 }

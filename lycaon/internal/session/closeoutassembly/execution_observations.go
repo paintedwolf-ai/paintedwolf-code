@@ -69,7 +69,7 @@ func executionObservationPayload(messages []api.Message, summary *api.Completion
 		} else if len(fallbackRows) > 0 {
 			rendered = progress.RenderMarkdown(fallbackRows)
 		}
-		out.ModelChecklist = runeclamp.ClampBytes(strings.TrimSpace(rendered), 800)
+		out.ModelChecklist = runeclamp.FitBytes(strings.TrimSpace(rendered), 800)
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {

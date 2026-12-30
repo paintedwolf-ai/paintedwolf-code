@@ -1,10 +1,12 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import {
   KeyboardSettingsPanel,
   matchesShortcutQuery,
 } from "./KeyboardSettingsPanel.tsx";
+import { ResidentPresenceProvider } from "../../../ui/resident-presence-context.tsx";
+import type { ResidentPresence } from "../../../ui/resident-surfaces.ts";
 import {
   resetShortcutPrefsForTests,
   shortcutOverrides,
@@ -488,6 +490,190 @@ describe("KeyboardSettingsPanel", () => {
     );
     expect(shortcutOverrides()[NAV_LEADER_ID]).toBeUndefined();
   });
+
+  it("releases shortcut capture when unmounted mid-recording, including after a pending leader", async () => {
+    const search = vi.fn();
+    registerCommandHandler("search.open", search);
+    const detach = attachDispatcher();
+
+    try {
+      const first = render(() => <KeyboardSettingsPanel />);
+      const searchRecordId = `keyboard-record-${stockBindingId("search-open")}`;
+      await waitFor(() => expect(screen.getByTestId(searchRecordId)).toBeTruthy());
+
+      fireEvent.click(screen.getByTestId(searchRecordId));
+      flush();
+      await waitFor(() =>
+        expect(screen.getByTestId(`keyboard-chord-${stockBindingId("search-open")}`).textContent).toMatch(
+          /Press keys/,
+        ),
+      );
+
+      first.unmount();
+      flush();
+      await Promise.resolve();
+
+      pressKey({ key: "k", code: "KeyK", metaKey: true });
+      expect(shortcutOverrides()[stockBindingId("search-open")]).toBeUndefined();
+      expect(search).toHaveBeenCalledTimes(1);
+
+      const second = render(() => <KeyboardSettingsPanel />);
+      const goChatRecordId = `keyboard-record-${stockBindingId("go-chat")}`;
+      await waitFor(() => expect(screen.getByTestId(goChatRecordId)).toBeTruthy());
+
+      fireEvent.click(screen.getByTestId(goChatRecordId));
+      flush();
+      pressKey({ key: ";", code: "Semicolon", metaKey: true });
+      await waitFor(() =>
+        expect(screen.getByTestId(`keyboard-chord-${stockBindingId("go-chat")}`).textContent).toMatch(
+          /⌘; then…/,
+        ),
+      );
+
+      second.unmount();
+      flush();
+      await Promise.resolve();
+
+      pressKey({ key: "d", code: "KeyD" });
+      expect(shortcutOverrides()[stockBindingId("go-chat")]).toBeUndefined();
+      pressKey({ key: "k", code: "KeyK", metaKey: true });
+      expect(search).toHaveBeenCalledTimes(2);
+    } finally {
+      detach();
+    }
+  });
+
+  it("cancels recording when the panel becomes non-interactive in a hidden tab, including after a pending leader", async () => {
+    const search = vi.fn();
+    registerCommandHandler("search.open", search);
+    const detach = attachDispatcher();
+    const [presence, setPresence] = createSignal<ResidentPresence>("active");
+
+    try {
+      render(() => (
+        <ResidentPresenceProvider presence={presence()}>
+          <KeyboardSettingsPanel />
+        </ResidentPresenceProvider>
+      ));
+      const searchRecordId = `keyboard-record-${stockBindingId("search-open")}`;
+      await waitFor(() => expect(screen.getByTestId(searchRecordId)).toBeTruthy());
+
+      fireEvent.click(screen.getByTestId(searchRecordId));
+      flush();
+      await waitFor(() =>
+        expect(screen.getByTestId(`keyboard-chord-${stockBindingId("search-open")}`).textContent).toMatch(
+          /Press keys/,
+        ),
+      );
+
+      setPresence("idle");
+      flush();
+      await Promise.resolve();
+
+      pressKey({ key: "j", code: "KeyJ", metaKey: true });
+      expect(shortcutOverrides()[stockBindingId("search-open")]).toBeUndefined();
+      pressKey({ key: "k", code: "KeyK", metaKey: true });
+      expect(search).toHaveBeenCalledTimes(1);
+
+      setPresence("active");
+      flush();
+      expect(
+        screen.getByTestId(`keyboard-chord-${stockBindingId("search-open")}`).getAttribute("data-binding"),
+      ).toBe("⌘K");
+
+      fireEvent.click(screen.getByTestId(`keyboard-record-${stockBindingId("go-chat")}`));
+      flush();
+      pressKey({ key: ";", code: "Semicolon", metaKey: true });
+      await waitFor(() =>
+        expect(screen.getByTestId(`keyboard-chord-${stockBindingId("go-chat")}`).textContent).toMatch(
+          /⌘; then…/,
+        ),
+      );
+
+      setPresence("idle");
+      flush();
+      await Promise.resolve();
+
+      pressKey({ key: "d", code: "KeyD" });
+      expect(shortcutOverrides()[stockBindingId("go-chat")]).toBeUndefined();
+      pressKey({ key: "k", code: "KeyK", metaKey: true });
+      expect(search).toHaveBeenCalledTimes(2);
+
+      setPresence("active");
+      flush();
+      expect(
+        screen.getByTestId(`keyboard-chord-${stockBindingId("go-chat")}`).textContent,
+      ).not.toMatch(/then…/);
+    } finally {
+      detach();
+    }
+  });
+
+  it("cancels recording when switching scope tabs inside the panel, including after a pending leader", async () => {
+    const search = vi.fn();
+    registerCommandHandler("search.open", search);
+    const detach = attachDispatcher();
+
+    try {
+      render(() => <KeyboardSettingsPanel />);
+      const goChatRecordId = `keyboard-record-${stockBindingId("go-chat")}`;
+      await waitFor(() => expect(screen.getByTestId(goChatRecordId)).toBeTruthy());
+
+      fireEvent.click(screen.getByTestId(goChatRecordId));
+      flush();
+      pressKey({ key: ";", code: "Semicolon", metaKey: true });
+      await waitFor(() =>
+        expect(screen.getByTestId(`keyboard-chord-${stockBindingId("go-chat")}`).textContent).toMatch(
+          /⌘; then…/,
+        ),
+      );
+
+      fireEvent.click(screen.getByTestId("keyboard-tab-composer"));
+      flush();
+      await Promise.resolve();
+
+      pressKey({ key: "d", code: "KeyD" });
+      expect(shortcutOverrides()[stockBindingId("go-chat")]).toBeUndefined();
+      pressKey({ key: "k", code: "KeyK", metaKey: true });
+      expect(search).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByTestId("keyboard-tab-global"));
+      flush();
+      await waitFor(() =>
+        expect(
+          screen.getByTestId(`keyboard-chord-${stockBindingId("go-chat")}`).textContent,
+        ).not.toMatch(/then…/),
+      );
+    } finally {
+      detach();
+    }
+  });
+
+  it("refuses resetting the leader when a custom shortcut uses the default leader chord", async () => {
+    const searchId = stockBindingId("search-open");
+    expect(await saveShortcutOverride(NAV_LEADER_ID, "Mod+'")).toEqual({ ok: true });
+    expect(await saveShortcutOverride(searchId, "Mod+;")).toEqual({ ok: true });
+
+    render(() => <KeyboardSettingsPanel />);
+    await waitFor(() =>
+      expect(screen.getByTestId(`keyboard-reset-${NAV_LEADER_ID}`)).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByTestId(`keyboard-reset-${NAV_LEADER_ID}`));
+    flush();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("keyboard-reserved-refuse").textContent).toContain(
+        "already used",
+      ),
+    );
+    expect(shortcutOverrides()).toEqual({
+      [NAV_LEADER_ID]: "Mod+'",
+      [searchId]: "Mod+;",
+    });
+    expect(
+      screen.getByTestId(`keyboard-chord-${searchId}`).getAttribute("data-binding"),
+    ).toBe("⌘;");
+  });
 });
 
 describe("matchesShortcutQuery", () => {
@@ -545,5 +731,35 @@ describe("matchesShortcutQuery", () => {
 
   it("treats a separator-only query as no filter rather than matching nothing", () => {
     expect(match("+")).toBe(true);
+  });
+});
+
+describe("Overlay command sequence restriction", () => {
+  it("refuses saving a two-key sequence for an overlay command and keeps the default for a saved one", async () => {
+    const { liveResolvedKeymap } = await import("../../../contributions/frame-keymap.ts");
+    const overlayBindingId = stockBindingId("list-confirm");
+    const defaultChords = liveResolvedKeymap("macos", {}).byDeclaration.get(overlayBindingId);
+    expect(defaultChords?.length).toBeGreaterThan(0);
+
+    const leader = liveResolvedKeymap("macos", {}).leaderChord;
+    const seq = `${leader} x`;
+    const result = await saveShortcutOverride(overlayBindingId, seq);
+    expect(result.ok).toBe(false);
+    expect(shortcutOverrides()[overlayBindingId]).toBeUndefined();
+
+    // Even if a two-key sequence for an overlay command is passed directly to
+    // keymap resolution or loaded from persisted app state, it is ignored and
+    // the default chord is kept.
+    const directResolved = liveResolvedKeymap("macos", { [overlayBindingId]: seq });
+    expect(directResolved.byDeclaration.get(overlayBindingId)).toEqual(defaultChords);
+
+    setAppStateSnapshot({
+      ...EMPTY_APP_STATE_V1,
+      shortcuts: { overrides: { [overlayBindingId]: seq } },
+    });
+    syncShortcutPrefsFromSnapshot();
+    expect(shortcutOverrides()[overlayBindingId]).toBeUndefined();
+    const resolved = liveResolvedKeymap("macos", shortcutOverrides());
+    expect(resolved.byDeclaration.get(overlayBindingId)).toEqual(defaultChords);
   });
 });

@@ -80,7 +80,27 @@ func (m *Capture) RecordPrimaryMutation(ctx context.Context, sessionID, projectR
 	if err != nil || store == nil {
 		return
 	}
-	m.Capture.RecordPath(ctx, store, rootID, strings.TrimSpace(projectRootID), relPath)
+	projectRootID = strings.TrimSpace(projectRootID)
+	rootDir := ""
+	if projectRootID != "" {
+		if m.workspace != nil && m.sessionStore != nil {
+			if sess, getErr := m.sessionStore.Get(ctx, sessionID); getErr == nil && sess != nil {
+				if roots, rootsErr := m.workspace.Roots(ctx, sess); rootsErr == nil {
+					for _, r := range roots {
+						if r.ID == projectRootID {
+							rootDir = strings.TrimSpace(r.Path)
+							break
+						}
+					}
+				}
+			}
+		}
+		if rootDir == "" {
+			m.Capture.MarkIncomplete(ctx, store, rootID)
+			return
+		}
+	}
+	m.Capture.RecordPathInDir(ctx, store, rootID, projectRootID, rootDir, relPath)
 }
 
 // RecordBlueprintBinding stores the pre-turn bound blueprint path on the open checkpoint.

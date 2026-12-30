@@ -97,6 +97,7 @@ func (l *Waits) ForgetSession(ctx context.Context, sessionID string) {
 			timerDone := st.timerDone
 			cancelSleepTimerLocked(st)
 			st.waitTriggers = nil
+			st.conditions = nil
 			st.processHandles = nil
 			st.workerHandles = nil
 			st.refusalHandles = nil

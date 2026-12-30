@@ -32,11 +32,10 @@ type Record struct {
 	UntrustedContent bool        // true when this record delivered untrusted external content to the model
 	Custody          FileCustody // workspace file custody state and cross-kind replacement sequence
 
-	grepLines    map[string]map[int]string // grep kind: path → line → content
-	pathsTouched []string                  // additional normalized paths for ByPath index
-	pathTiers    map[string]string         // normalized path → trust tier at capture
-	rooted       recordPathRoots           // root identity of indexed paths beyond RootID
-	urls         recordURLs                // addresses beyond the primary URL
+	recordPathIndex
+	urls              recordURLs                // addresses beyond the primary URL
+	sourceRowIndex    int                       // 0-based position in source highlights/anchors array when minted
+	hasSourceRowIndex bool
 
 	// Gate/inspector fields — populated when GateType != "" (scan verify/security rows).
 	GateType       string         `json:"type,omitempty"`
@@ -50,6 +49,14 @@ type Record struct {
 	Attempt        int            `json:"attempt,omitempty"`
 	HeadSHA        string         `json:"head_sha,omitempty"`
 	RecordedAt     string         `json:"at,omitempty"` // RFC3339 in gate JSONL
+}
+
+// recordPathIndex holds the paths and line matches used to look up this record.
+type recordPathIndex struct {
+	grepLines    map[string]map[int]string // grep kind: path → line → content
+	pathsTouched []string                  // additional normalized paths for ByPath index
+	pathTiers    map[string]string         // normalized path → trust tier at capture
+	rooted       recordPathRoots           // root identity of indexed paths beyond RootID
 }
 
 // recordPathRoots is the root identity of a record's indexed paths.
@@ -98,6 +105,18 @@ func (r Record) CustodySeq() int { return r.Custody.Seq }
 func (r *Record) SetCustodySeq(seq int) {
 	if r != nil && seq > 0 {
 		r.Custody.Seq = seq
+	}
+}
+
+// SourceRowIndex returns the original 0-based row position in a highlight or anchor array.
+func (r Record) SourceRowIndex() (int, bool) {
+	return r.sourceRowIndex, r.hasSourceRowIndex
+}
+
+func (r *Record) setSourceRowIndex(idx int) {
+	if r != nil && idx >= 0 {
+		r.sourceRowIndex = idx
+		r.hasSourceRowIndex = true
 	}
 }
 

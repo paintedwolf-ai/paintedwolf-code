@@ -79,8 +79,9 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
         self.assertEqual(summary["in_process_slots"], 6)
         self.assertEqual(summary["base_slots"], 34)
         self.assertEqual(summary["sidecar_d5_runs"], 84)
-        self.assertEqual(summary["in_process_d5_runs"], 18)
-        self.assertEqual(summary["d5_runs_total"], 102)
+        self.assertEqual(summary["in_process_d5_runs"], 0)
+        self.assertEqual(summary["in_process_state_checks"], 6)
+        self.assertEqual(summary["d5_runs_total"], 84)
 
         sidecar_catalog = {s.selector for s in ALL_GB07_SLOTS if s.lane == "sidecar"}
         inproc_catalog = {s.selector for s in ALL_GB07_SLOTS if s.lane == "in_process"}
@@ -88,7 +89,7 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
         self.assertEqual(set(INPROCESS_SLOTS), inproc_catalog)
         self.assertEqual(set(GB07_EXECUTION_SPECS_BY_SELECTOR.keys()) | set(INPROCESS_SLOTS), set(SLOTS_BY_SELECTOR.keys()))
 
-        # Verify test-only Go overlays exist, pass Decision 010 validation, and reference all 6 in-process slots + 3 D5 wordings
+        # Verify test-only Go overlays exist, pass Decision 010 validation, and reference all 6 in-process slots as state checks
         grounding_dir = pathlib.Path(__file__).resolve().parents[2]
         combined_go_src = ""
         replacements: dict[str, str] = {}
@@ -101,8 +102,6 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
         self.assertEqual(len(validated), len(INPROCESS_OVERLAYS))
         for sel in INPROCESS_SLOTS:
             self.assertIn(sel, combined_go_src)
-        for w in WORDING_VARIANTS:
-            self.assertIn(f'"{w}"', combined_go_src)
 
     def test_full_runner_sharding_partitions_84_sidecar_runs_disjointly(self) -> None:
         all_runs = select_gb07_runs()

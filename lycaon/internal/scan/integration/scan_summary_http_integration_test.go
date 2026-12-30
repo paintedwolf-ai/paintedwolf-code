@@ -124,8 +124,8 @@ func TestScanSummaryHTTPIntegration(t *testing.T) {
 	if summary.FindingsByLevel == nil || summary.FindingsByLevel["high"] == 0 {
 		t.Fatalf("findings_by_level = %#v", summary.FindingsByLevel)
 	}
-	if summary.FindingsStored == 0 {
-		t.Fatalf("findings_stored = %d", summary.FindingsStored)
+	if summary.FindingsStored == nil || *summary.FindingsStored == 0 {
+		t.Fatalf("findings_stored = %v", summary.FindingsStored)
 	}
 	if summary.AgentBudget == nil || summary.ScanScope == "" {
 		t.Fatalf("agent_budget=%#v scan_scope=%q", summary.AgentBudget, summary.ScanScope)

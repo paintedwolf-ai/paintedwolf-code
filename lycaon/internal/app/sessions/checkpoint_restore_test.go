@@ -18,7 +18,7 @@ func TestCheckpointRestartRestoresJoinedApproval(t *testing.T) {
 	testdbseed.InsertSession(t, database, "chat", testdbseed.DefaultProjectID)
 	saved := hitl.NewSQLStore(database)
 	for _, row := range []hitl.StoredCheckpoint{
-		{ID: "pending", SessionID: "chat", ProjectID: testdbseed.DefaultProjectID, Kind: api.CheckpointKindToolApproval, Status: hitl.DecisionStatusPending, Type: hitl.DecisionTypeApprove, Title: "Pending command", ToolName: "command", CreatedAt: time.Now(), Payload: map[string]any{"coalesce_chat": "chat", "coalesce_grant_key": "pending-key", "joined_count": 3, "joined_tool_call_ids": []any{"call-1", "call-2", "call-3"}}},
+		{ID: "pending", SessionID: "chat", ProjectID: testdbseed.DefaultProjectID, Kind: api.CheckpointKindToolApproval, Status: api.CheckpointStatusPending, Type: hitl.DecisionTypeApprove, Title: "Pending command", ToolName: "command", CreatedAt: time.Now(), Payload: map[string]any{"coalesce_chat": "chat", "coalesce_grant_key": "pending-key", "joined_count": 3, "joined_tool_call_ids": []any{"call-1", "call-2", "call-3"}}},
 	} {
 		testutil.FailErr(t, "persist approval before restart", saved.Insert(t.Context(), row))
 	}

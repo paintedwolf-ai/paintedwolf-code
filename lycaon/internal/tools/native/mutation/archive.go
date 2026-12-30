@@ -142,7 +142,7 @@ func (inv *invocation) collect(base string, operands []string, rule collectRule,
 		if base != "" && !filepath.IsAbs(name) {
 			operand = filepath.Join(base, name)
 		}
-		bound, err := inv.bindInput(operand)
+		bound, err := inv.bind(operand, false)
 		if err != nil {
 			return err
 		}

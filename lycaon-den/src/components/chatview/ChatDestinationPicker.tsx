@@ -125,6 +125,7 @@ export function ChatDestinationPicker(props: Props) {
   });
 
   const changeProject = (nextProjectId: string) => {
+    if (creating()) return;
     const gen = ++generation;
     setProjectId(nextProjectId);
     void loadSessions(nextProjectId, gen);
@@ -201,6 +202,7 @@ export function ChatDestinationPicker(props: Props) {
                 class="chat-destination-project"
                 data-testid="chat-destination-project"
                 value={projectId()}
+                disabled={creating()}
                 options={projects().map((project) => ({
                   value: project.id,
                   label: project.name?.trim() || "Untitled project",

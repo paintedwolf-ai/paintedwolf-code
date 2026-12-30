@@ -23,8 +23,11 @@ export type LocalPathTarget = {
 export type LocalPathDestination = "file-manager" | "editor" | "browser" | "default-application";
 
 export function browserCanOpenPath(path: string): boolean {
-  const extension = path.split(/[\\/]/).pop()?.split(".").slice(1).pop()?.toLowerCase();
-  return extension != null && localFileFormats.browser.includes(extension);
+  const fileName = path.split(/[\\/]/).pop() ?? "";
+  const dot = fileName.lastIndexOf(".");
+  if (dot <= 0 || dot === fileName.length - 1) return false;
+  const extension = fileName.slice(dot + 1).toLowerCase();
+  return localFileFormats.browser.includes(extension);
 }
 
 export function localPathDestinations(target: LocalPathTarget): LocalPathDestination[] {

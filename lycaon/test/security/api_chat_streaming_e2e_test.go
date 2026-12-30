@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -63,13 +64,18 @@ func TestChatStreamingTwoChannelE2E(t *testing.T) {
 		t.Fatal("joined token stream is empty")
 	}
 
-	// Flush debounced project events.
-	if hub := h.MemoryHub(); hub != nil {
-		hub.FlushDebounced()
+	// Flush debounced project events, then publish a post-turn marker so we drain
+	// every event produced during the turn (including late LLM events) before checking.
+	hub := h.MemoryHub()
+	if hub == nil {
+		t.Fatal("in-memory event hub missing")
 	}
-	collected := collectHubUntil(t, hubEvents, func(seen map[string]int) bool {
-		return seen[string(wire.EventTopicSession)] >= 1
-	})
+	hub.FlushDebounced()
+	const markerID = "post-turn-stream-marker"
+	testutil.FailErr(t, "publish post-turn marker", hub.Publish(t.Context(), wire.EventTopicProject, events.PublishKey{Project: project.ID}, map[string]string{
+		"marker": markerID,
+	}))
+	collected := collectHubUntil(t, hubEvents, markerID)
 	hubCancel()
 
 	sessionEnvelopes := collected[string(wire.EventTopicSession)]
@@ -255,24 +261,15 @@ func subscribeProjectEvents(t *testing.T, ctx context.Context, base, projectID s
 	return ch
 }
 
-// collectHubUntil groups envelopes until a predicate matches.
-func collectHubUntil(t *testing.T, ch <-chan wire.EventEnvelope, satisfied func(map[string]int) bool) map[string][]wire.EventEnvelope {
+// collectHubUntil groups envelopes through the post-turn marker.
+func collectHubUntil(t *testing.T, ch <-chan wire.EventEnvelope, markerID string) map[string][]wire.EventEnvelope {
 	t.Helper()
 	out := map[string][]wire.EventEnvelope{}
-	counts := map[string]int{}
 	for {
-		select {
-		case env, ok := <-ch:
-			if !ok {
-				return out
-			}
-			topic := string(env.Topic)
-			out[topic] = append(out[topic], env)
-			counts[topic]++
-			if satisfied(counts) {
-				return out
-			}
-		case <-t.Context().Done():
+		env := testutil.Receive(t, "receive project hub events through the post-turn marker", ch)
+		topic := string(env.Topic)
+		out[topic] = append(out[topic], env)
+		if env.Topic == wire.EventTopicProject && strings.Contains(string(env.Data), markerID) {
 			return out
 		}
 	}

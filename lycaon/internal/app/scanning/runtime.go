@@ -2,8 +2,12 @@ package scanning
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
+	"sort"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
@@ -77,7 +81,7 @@ type Dependencies struct {
 	WorkflowRunsGet       func(context.Context, string) (*api.WorkflowRun, error)
 	WorkflowRunParams     func(context.Context, string, string, string) (map[string]any, error)
 	WorkflowRunEntryID    func(context.Context, string, string) (int64, bool, error)
-	OnDelta               func(context.Context, api.CodeScan, []api.SecurityFinding, []api.SecurityFinding)
+	OnDelta               func(context.Context, api.CodeScan, scanexecution.DeltaAttribution)
 	OnScanDone            func(context.Context, api.CodeScan)
 	OnScanCloseout        func(context.Context, api.CodeScan) error
 	WorkflowTerminals     func(context.Context, string) error
@@ -185,6 +189,11 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	obligation.Triggers = triggers
 	obligation.Full = cadence
 
+	var pendingBindMu sync.Mutex
+	var bindRetryMu sync.Mutex
+	// pendingBinds is in-memory only; failed bind retries are lost on restart.
+	pendingBinds := make(map[string]api.CodeScan)
+
 	runner.OnTerminal = func(c context.Context, completed api.CodeScan) {
 		if cadence != nil {
 			cadence.OnTerminal(c, completed)
@@ -193,7 +202,16 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 			deps.OnScanDone(c, completed)
 		}
 		if deps.BindMovedFiles != nil {
-			_ = deps.BindMovedFiles(c, completed)
+			if err := deps.BindMovedFiles(c, completed); err != nil {
+				slog.WarnContext(c, "bind moved files failed; queued for terminal repair", "scan_id", completed.ID, "err", err)
+				pendingBindMu.Lock()
+				pendingBinds[completed.ID] = completed
+				pendingBindMu.Unlock()
+			} else {
+				pendingBindMu.Lock()
+				delete(pendingBinds, completed.ID)
+				pendingBindMu.Unlock()
+			}
 		}
 		if deps.WorkflowTerminals != nil {
 			_ = deps.WorkflowTerminals(c, completed.ID)
@@ -203,10 +221,35 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		}
 	}
 	runner.ReconcileTerminal = func(c context.Context) error {
-		if deps.WorkflowTerminals != nil {
-			return deps.WorkflowTerminals(c, "")
+		var errs []error
+		if deps.BindMovedFiles != nil {
+			bindRetryMu.Lock()
+			pendingBindMu.Lock()
+			ids := make([]string, 0, len(pendingBinds))
+			snapshot := make(map[string]api.CodeScan, len(pendingBinds))
+			for id, item := range pendingBinds {
+				ids = append(ids, id)
+				snapshot[id] = item
+			}
+			pendingBindMu.Unlock()
+			sort.Strings(ids)
+			for _, id := range ids {
+				if err := deps.BindMovedFiles(c, snapshot[id]); err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				pendingBindMu.Lock()
+				delete(pendingBinds, id)
+				pendingBindMu.Unlock()
+			}
+			bindRetryMu.Unlock()
 		}
-		return nil
+		if deps.WorkflowTerminals != nil {
+			if err := deps.WorkflowTerminals(c, ""); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		return errors.Join(errs...)
 	}
 
 	scanProvider := scan.NewGuidanceProvider(coord, gatesCfg.Gates.AgentBudget)

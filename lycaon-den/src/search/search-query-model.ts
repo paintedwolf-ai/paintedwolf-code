@@ -266,22 +266,122 @@ export function projectScopeIsCurrent(query: string): boolean {
   );
 }
 
+/** True when the query carries a positive project scope other than project:current. */
+export function hasExplicitProjectScope(query: string): boolean {
+  return queryFilterOccurrences(query).some(
+    (occurrence) =>
+      !occurrence.negated &&
+      occurrence.field === "project" &&
+      occurrence.value.trim() !== "" &&
+      occurrence.value.toLowerCase() !== "current",
+  );
+}
+
 /** User-editable DSL with managed project scope tokens removed. */
 export function stripProjectScopeToken(query: string): string {
   return pruneQueryFilters(
     query,
     ALLOWED_FIELDS,
-    (occurrence) => occurrence.field === "project",
+    (occurrence) =>
+      !occurrence.negated &&
+      occurrence.field === "project" &&
+      occurrence.value.toLowerCase() === "current",
   );
+}
+
+function stripPositiveProjectScopeTokens(query: string): string {
+  return pruneQueryFilters(
+    query,
+    ALLOWED_FIELDS,
+    (occurrence) => !occurrence.negated && occurrence.field === "project",
+  );
+}
+
+function collapseUnquotedSpaces(query: string): string {
+  let out = "";
+  let i = 0;
+  let pendingSpace = false;
+  while (i < query.length) {
+    const ch = query[i]!;
+    if (ch === '"' || ch === "'") {
+      if (pendingSpace && out.length > 0) out += " ";
+      pendingSpace = false;
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < query.length) {
+        const cur = query[i]!;
+        out += cur;
+        if (cur === "\\" && i + 1 < query.length) {
+          out += query[i + 1]!;
+          i += 2;
+          continue;
+        }
+        i++;
+        if (cur === quote) break;
+      }
+      continue;
+    }
+    if (/\s/u.test(ch)) {
+      pendingSpace = true;
+      i++;
+      continue;
+    }
+    if (pendingSpace && out.length > 0) out += " ";
+    pendingSpace = false;
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function hasTopLevelOr(query: string): boolean {
+  let depth = 0;
+  let i = 0;
+  while (i < query.length) {
+    const ch = query[i]!;
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < query.length) {
+        if (query[i] === "\\" && i + 1 < query.length) {
+          i += 2;
+          continue;
+        }
+        if (query[i++] === quote) break;
+      }
+      continue;
+    }
+    if (ch === "(") {
+      depth++;
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      i++;
+      continue;
+    }
+    if (
+      depth === 0 &&
+      (i === 0 || /[\s(]/u.test(query[i - 1]!)) &&
+      /^OR(?=[\s)]|$)/u.test(query.slice(i))
+    ) {
+      return true;
+    }
+    i++;
+  }
+  return false;
 }
 
 /** Merge editable text with the scope pill's project:current token for API search. */
 export function composeQueryWithProjectScope(editable: string, scoped: boolean): string {
-  const base = editable.replace(/\s{2,}/g, " ").trim();
-  if (scoped) {
-    return base ? `${base} project:current` : "project:current";
-  }
-  return base;
+  const trimmed = editable.trim();
+  if (!scoped) return collapseUnquotedSpaces(trimmed);
+  const stripped = stripPositiveProjectScopeTokens(editable).trim();
+  const base = stripped === trimmed ? trimmed : collapseUnquotedSpaces(stripped);
+  if (!base) return "project:current";
+  return hasTopLevelOr(base) ? `(${base}) project:current` : `${base} project:current`;
 }
 
 function queryHasKindFilter(query: string): boolean {
@@ -291,15 +391,26 @@ function queryHasKindFilter(query: string): boolean {
   );
 }
 
-/** project:current alone does not walk the live tree. */
-function ensureCodeKind(query: string): string {
-  if (queryHasKindFilter(query)) return query;
-  return toggleQueryFilter(query, "kind", "code");
-}
-
 export function projectScopedCodeQuery(freeText: string): string {
-  const editable = stripProjectScopeToken(freeText.trim());
-  return composeQueryWithProjectScope(ensureCodeKind(editable), true);
+  const trimmed = freeText.trim();
+  const stripped = stripPositiveProjectScopeTokens(trimmed).trim();
+  const base = stripped === trimmed ? trimmed : collapseUnquotedSpaces(stripped);
+  if (!base) return "kind:code project:current";
+  if (queryHasKindFilter(base)) {
+    const grouped = hasTopLevelOr(base) ? `(${base})` : base;
+    return `${grouped} project:current`;
+  }
+  const cleared = pruneQueryFilters(
+    base,
+    ALLOWED_FIELDS,
+    (occurrence) =>
+      occurrence.negated &&
+      occurrence.field === "kind" &&
+      sameValue(occurrence.value, "code"),
+  ).trim();
+  if (!cleared) return "kind:code project:current";
+  const grouped = hasTopLevelOr(cleared) ? `(${cleared})` : cleared;
+  return `${grouped} kind:code project:current`;
 }
 
 type FieldSuggestionContext = {
@@ -471,7 +582,7 @@ export function rewriteProjectScope(
 
 /** Quote a filter value when needed, escaping so it survives a re-parse. */
 export function quoteFilterValue(value: string): string {
-  if (/[\s"']/.test(value)) {
+  if (/[\s"'()]/.test(value) || value === "AND" || value === "OR" || value === "NOT") {
     return `"${value.replace(/(["\\])/g, "\\$1")}"`;
   }
   return value;

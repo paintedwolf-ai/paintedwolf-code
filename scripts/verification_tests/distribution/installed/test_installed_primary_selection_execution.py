@@ -158,6 +158,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
         composer_width: int = 400,
         xclip_path: str | None = "/usr/bin/xclip",
         xdotool_path: str | None = "/usr/bin/xdotool",
+        duplicate_primary: bool = False,
     ) -> tuple[dict, dict]:
         app = app or _FakeApp()
         selections = {"clipboard": "", "primary": ""}
@@ -198,6 +199,8 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                 before_middle_click()
             if leak_clipboard:
                 pasted["text"] = selections["clipboard"] + selections["primary"]
+            elif duplicate_primary:
+                pasted["text"] = selections["primary"] + selections["primary"]
             elif paste_primary:
                 pasted["text"] = selections["primary"]
             return window_id
@@ -245,6 +248,8 @@ class PrimarySelectionDriverTests(unittest.TestCase):
     def test_broken_app_negative_controls_fail_closed(self):
         for label, kwargs in [
             ("primary_not_pasted", {"paste_primary": False}),
+            ("duplicate_primary_paste", {"duplicate_primary": True}),
+            ("duplicate_primary_paste_copy_readback", {"duplicate_primary": True, "atspi_exposes_text": False}),
             ("clipboard_leaked_into_composer", {"leak_clipboard": True}),
             ("clipboard_clobbered", {"clobber_clipboard": True}),
             ("focus_refused", {"focus_ok": False}),

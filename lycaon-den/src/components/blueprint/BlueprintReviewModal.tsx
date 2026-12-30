@@ -57,6 +57,7 @@ export function BlueprintReviewModal(props: Props) {
   const [changesOpen, setChangesOpen] = createSignal(false);
   const [changesText, setChangesText] = createSignal("");
   const [changesSending, setChangesSending] = createSignal(false);
+  let openGeneration = 0;
 
   createModalFocusTrap(open, modalEl, {
     onEscape: () => {
@@ -71,6 +72,7 @@ export function BlueprintReviewModal(props: Props) {
 
   createEffect(open, visible => {
     if (!visible) {
+      openGeneration += 1;
       setChangesOpen(false);
       setChangesText("");
       setChangesSending(false);
@@ -85,16 +87,22 @@ export function BlueprintReviewModal(props: Props) {
   };
 
   const submitChanges = async () => {
-    const text = changesText().trim();
+    const submittedRaw = changesText();
+    const text = submittedRaw.trim();
     if (!text || changesSending()) return;
+    const generation = openGeneration;
     setChangesSending(true);
     try {
       const accepted = await props.onRequestChanges(text);
-      if (accepted === false) return;
-      setChangesText("");
-      setChangesOpen(false);
+      if (generation !== openGeneration || accepted === false) return;
+      if (changesText() === submittedRaw) {
+        setChangesText("");
+        setChangesOpen(false);
+      }
     } finally {
-      setChangesSending(false);
+      if (generation === openGeneration) {
+        setChangesSending(false);
+      }
     }
   };
 
@@ -224,8 +232,11 @@ export function BlueprintReviewModal(props: Props) {
                   data-testid="blueprint-review-changes-input"
                   placeholder="Describe what to change — sent to the planner in chat"
                   rows={2}
+                  disabled={changesSending()}
                   value={changesText()}
-                  onInput={(event) => setChangesText(event.currentTarget.value)}
+                  onInput={(event) => {
+                    if (!changesSending()) setChangesText(event.currentTarget.value);
+                  }}
                   ref={(element) =>
                     queueMicrotask(() => focusWithoutScroll(element))
                   }

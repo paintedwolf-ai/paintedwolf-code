@@ -266,13 +266,13 @@ func GuardStreamStall(ctx context.Context, ch <-chan StreamChunk, stall time.Dur
 					default:
 					}
 				}
-				timer.Reset(stall)
 				select {
 				case out <- chunk:
 				case <-ctx.Done():
 					DrainStream(ch)
 					return
 				}
+				timer.Reset(stall)
 			case <-timer.C:
 				if onStall != nil {
 					onStall()

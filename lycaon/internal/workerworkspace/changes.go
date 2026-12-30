@@ -52,7 +52,7 @@ func BuildChangeMarks(set workspace.WorkerTreeChangeSet) *ChangeMarks {
 	dirs := make(map[RootPath]bool)
 	for _, f := range set.Files {
 		rel := path.Clean(strings.TrimPrefix(f.Path, "/"))
-		if rel == "" || rel == "." || strings.HasPrefix(rel, "..") {
+		if rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
 			continue
 		}
 		files[RootPath{RootID: f.RootID, Path: rel}] = FileChangeMark{

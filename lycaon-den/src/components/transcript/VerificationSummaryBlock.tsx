@@ -324,8 +324,8 @@ function AttemptRow(props: {
                     };
                     void revealChicklet(stream, reveal, {
                       isCurrent: () => !isStale(),
-                    }).then((revealed) => {
-                      if (!revealed) warnMissing();
+                    }).then((result) => {
+                      if (result === "missing") warnMissing();
                     }, () => {
                       warnMissing();
                     });

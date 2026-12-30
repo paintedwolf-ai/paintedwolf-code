@@ -43,6 +43,37 @@ func TestGateableKeysComplete(t *testing.T) {
 	}
 }
 
+func TestGateableKeysAreReachableByResolveExplanationKey(t *testing.T) {
+	// Command-scoped tools route to KeyCommand / KeyCommandDestructive / KeyPathOutsideProject;
+	// non-command tools like terminal_read route to their own key.
+	if got := approvals.ResolveExplanationKey(hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "terminal_open"},
+	}, settings.TierRecoverable); got != approvals.KeyCommand {
+		t.Fatalf("recoverable terminal_open key = %q, want %q", got, approvals.KeyCommand)
+	}
+	if got := approvals.ResolveExplanationKey(hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "terminal_open"},
+	}, settings.TierIrreversible); got != approvals.KeyCommandDestructive {
+		t.Fatalf("irreversible terminal_open key = %q, want %q", got, approvals.KeyCommandDestructive)
+	}
+	if got := approvals.ResolveExplanationKey(hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "terminal_open", Files: []string{"/etc/hosts"}},
+		Scope:      hitl.ActionScope{ProjectDir: "/workspace/project"},
+	}, settings.TierRecoverable); got != approvals.KeyPathOutsideProject {
+		t.Fatalf("outside-workspace terminal_open key = %q, want %q", got, approvals.KeyPathOutsideProject)
+	}
+	if got := approvals.ResolveExplanationKey(hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "terminal_read"},
+	}, settings.TierRecoverable); got != "terminal_read" {
+		t.Fatalf("terminal_read key = %q, want terminal_read", got)
+	}
+	for _, key := range approvals.GateableKeys() {
+		if key != approvals.KeyCommand && settings.IsCommandToolName(key) {
+			t.Errorf("gateable key %q is unreachable because command-scoped tools route to %q/%q", key, approvals.KeyCommand, approvals.KeyCommandDestructive)
+		}
+	}
+}
+
 func TestRenderFailureNeverReturnsAuthoredExplanationTemplate(t *testing.T) {
 	raw := "{{ invalid"
 	copy := approvals.RenderEntry(approvals.ExplanationEntry{WhatChanges: raw}, nil)

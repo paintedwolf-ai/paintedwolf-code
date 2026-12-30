@@ -38,6 +38,12 @@ describe("cn", () => {
   it("merges input skins in both orders while keeping wrapper layout utilities orthogonal", () => {
     expect(cn("den-input", "den-rules-input")).toBe("den-rules-input");
     expect(cn("den-rules-input", "den-input")).toBe("den-input");
+    expect(cn("den-input", "den-select")).toBe("den-select");
+    expect(cn("den-select", "den-input")).toBe("den-input");
+    expect(cn("den-select", "den-rules-input")).toBe("den-rules-input");
+    expect(cn("den-rules-input", "den-select")).toBe("den-select");
     expect(cn("den-select w-full", "max-w-xs")).toBe("den-select w-full max-w-xs");
+    expect(cn("btn-link", "btn-icon")).toBe("btn-icon");
+    expect(cn("btn-icon", "btn-link")).toBe("btn-link");
   });
 });

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/designkit"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -230,8 +231,21 @@ func validateRenderScale(scale float64) error {
 	return nil
 }
 
+type viewRasterizer interface {
+	Rasterize(ctx context.Context, req browser.RasterizeRequest) (browser.RasterizeResult, error)
+	ProjectCaption(ctx context.Context, scope captureprojection.Scope, caption string) (string, error)
+}
+
 // RenderViewHandler builds the render_view handler for authored mockup rasterization.
 func RenderViewHandler(raster *browser.Rasterizer, destWriter DestWriter, handleStore renderhandle.Store) tools.ToolHandler {
+	var r viewRasterizer
+	if raster != nil {
+		r = raster
+	}
+	return renderViewHandler(r, destWriter, handleStore)
+}
+
+func renderViewHandler(raster viewRasterizer, destWriter DestWriter, handleStore renderhandle.Store) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		in, err := parseRenderViewArgs(args)
 		if err != nil {
@@ -303,7 +317,7 @@ func RenderViewHandler(raster *browser.Rasterizer, destWriter DestWriter, handle
 		if tctx.Effects.Out == nil {
 			tctx.Effects.Out = &tools.ToolInvocationOut{}
 		}
-		caption, err := raster.ProjectCaption(ctx, captureScope(tctx), strings.TrimSpace(in.Caption))
+		caption, err := raster.ProjectCaption(ctx, captureScope(tctx), strings.TrimSpace(eff.caption))
 		if err != nil {
 			return "", err
 		}

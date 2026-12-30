@@ -203,6 +203,8 @@ def run(tree, *, lease=None, output=None, require_baseline_refusal=False, host=N
             report['baseline'] = command_output(baseline, trim=False)
             if baseline.returncode == 0:
                 raise ValueError('unprofiled baseline already succeeds; no differential qualification claimed')
+            if baseline.returncode < 0:
+                raise ValueError(f'unprofiled baseline terminated by signal {-baseline.returncode}; not a controlled refusal')
         if profiled and before == '1':
             if any(line.startswith(name + ' (') for line in profiles()):
                 raise ValueError('the exact transient profile already belongs to another operation')

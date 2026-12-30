@@ -95,7 +95,7 @@ func projectRulesJudge(t *testing.T, tc tools.ToolContext, root string, rules hi
 			registry, err := tools.NewCatalogRegistry(approvalCatalog(t))
 			testutil.FailErr(t, "registry", err)
 			e := NewExecutor(nil, registry, "implement")
-			cards := &invariantCheckpointMgr{status: hitl.DecisionStatusRejected}
+			cards := &invariantCheckpointMgr{status: api.CheckpointStatusRejected}
 			e.Approvals.checkpointMgr, e.Approvals.approvalGate = cards, rules
 			if !denied(t, e, cards) {
 				t.Error("the project's rule does not count")
@@ -134,7 +134,7 @@ func TestAWorkerAsksBeforeItChangesRulesInItsBranch(t *testing.T) {
 			registry, err := tools.NewCatalogRegistry(approvalCatalog(t))
 			testutil.FailErr(t, "registry", err)
 			e := NewExecutor(nil, registry, "implement")
-			cards := &invariantCheckpointMgr{status: hitl.DecisionStatusRejected}
+			cards := &invariantCheckpointMgr{status: api.CheckpointStatusRejected}
 			e.Approvals.checkpointMgr, e.Approvals.approvalGate = cards, settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			if err := e.Boundary.fileChangeReviewer("command", map[string]any{"command": "true"}, tc)(t.Context(), []tools.FileChange{change}); err == nil {
 				t.Error("a refused change went through")

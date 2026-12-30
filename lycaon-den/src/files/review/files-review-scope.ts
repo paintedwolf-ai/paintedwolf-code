@@ -1,11 +1,12 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { setSourceRefresh, type SourceRefresh } from "../source/source-refresh.ts";
 import { resolveScope, rebindScopeSubject, scopeContentEpoch, scopeMarksEpoch, setScopeResolver, subscribeResolvedScope } from "../tree/scope-resolution.ts";
 import { getSidebarScope } from "./review-pane.ts";
-import { chatIsTheQuestion, subjectAddress, type ScopeSubject } from "./review-model.ts";
+import { chatIsTheQuestion, encodeEyeChoice, subjectAddress, type ScopeSubject } from "./review-model.ts";
 
 /** Binds one Files stage to its project's resolved review comparison and the chat it follows. */
 export function createFilesReviewScope(options: Pick<FilesScope, "projectId" | "client"> & {
@@ -46,19 +47,29 @@ export function createFilesReviewScope(options: Pick<FilesScope, "projectId" | "
   /** Turn scopes refresh when the selected chat advances. */
   const subjectTurn = () =>
     chatSessionId() ? options.appStore.state.currentSession?.current_turn ?? 0 : 0;
-  /** What the host would be asked; unchanged when another chat shares the checkout. */
-  const question = createMemo(
-    () => ({ subject: scopeSubject(), turn: subjectTurn() }),
-    {
-      equals: (a, b) => {
-        const scope = getSidebarScope(untrack(projectId));
-        return subjectAddress(scope, a.subject) === subjectAddress(scope, b.subject) &&
-          (!chatIsTheQuestion(scope) || a.turn === b.turn);
-      },
-    },
-  );
+  let lastAsked: {
+    project: string;
+    client: LycaonClient | null;
+    scopeKey: string;
+    subject: ScopeSubject | null;
+    turn: number;
+  } | undefined;
+  const recordAsked = (project: string, currentClient: LycaonClient | null, subject: ScopeSubject | null, turn: number) => {
+    lastAsked = {
+      project,
+      client: currentClient,
+      scopeKey: encodeEyeChoice(getSidebarScope(project)),
+      subject,
+      turn,
+    };
+  };
   const refreshScopeMarks = async () => {
-    await resolveScope(projectId(), client(), untrack(scopeSubject));
+    const project = projectId();
+    const currentClient = client();
+    const subject = untrack(scopeSubject);
+    const turn = untrack(subjectTurn);
+    recordAsked(project, currentClient, subject, turn);
+    await resolveScope(project, currentClient, subject);
   };
   // Source batches can report restored watch coverage or a resync.
   const refreshSourcePresentation = async ({ watchCoverage }: SourceRefresh) => {
@@ -68,9 +79,23 @@ export function createFilesReviewScope(options: Pick<FilesScope, "projectId" | "
     ]);
   };
   createEffect(
-    () => live() ? { project: projectId(), client: client(), question: question() } : undefined,
+    () => live() ? { project: projectId(), client: client(), subject: scopeSubject(), turn: subjectTurn() } : undefined,
     input => {
-      if (input) void resolveScope(input.project, input.client, untrack(scopeSubject));
+      if (!input) {
+        lastAsked = undefined;
+        return;
+      }
+      const scope = getSidebarScope(input.project);
+      const scopeKey = encodeEyeChoice(scope);
+      const sameQuestion = lastAsked !== undefined &&
+        lastAsked.project === input.project &&
+        lastAsked.client === input.client &&
+        lastAsked.scopeKey === scopeKey &&
+        subjectAddress(scope, lastAsked.subject) === subjectAddress(scope, input.subject) &&
+        (!chatIsTheQuestion(scope) || lastAsked.turn === input.turn);
+      if (sameQuestion) return;
+      recordAsked(input.project, input.client, input.subject, input.turn);
+      void resolveScope(input.project, input.client, input.subject);
     },
   );
   createEffect(

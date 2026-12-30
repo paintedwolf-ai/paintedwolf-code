@@ -1,4 +1,5 @@
 export type RevealChickletKind = "citation" | "tool" | "message";
+export type TranscriptRevealResult = "revealed" | "missing" | "superseded";
 
 export type TranscriptRevealAnchor = {
   chicklet: RevealChickletKind;

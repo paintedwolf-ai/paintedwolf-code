@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/visual"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -56,10 +57,12 @@ func sendPromptWithBlobIDs(t *testing.T, srv *api.Server, sessionID string, blob
 }
 
 func TestPromptTextAttachmentAcceptedAndFenced(t *testing.T) {
-	srv := wiring.BuildForTest(t).Server
+	h := wiring.BuildForTest(t, wiring.WithRecordingLLM())
+	srv := h.Server
 	sess := createSessionHTTP(t, srv, t.TempDir())
 
-	receipt, up := uploadAttachment(t, srv, sess.ProjectID, "main.go", "text/plain", []byte("package main\n"))
+	const body = "package main\n"
+	receipt, up := uploadAttachment(t, srv, sess.ProjectID, "main.go", "text/plain", []byte(body))
 	if up.Code != http.StatusCreated {
 		t.Fatalf("upload status = %d body = %s", up.Code, up.Body.String())
 	}
@@ -68,6 +71,26 @@ func TestPromptTextAttachmentAcceptedAndFenced(t *testing.T) {
 	}
 	if w := sendPromptWithBlobIDs(t, srv, sess.ID, receipt.BlobID); w.Code != http.StatusAccepted {
 		t.Fatalf("prompt status = %d body = %s", w.Code, w.Body.String())
+	}
+	req, err := h.Recording.AwaitRequest(t.Context(), 0)
+	testutil.FailErr(t, "await recorded LLM request", err)
+	var sawFenced bool
+	for _, msg := range req.Messages {
+		if msg.Role != wire.MessageRoleUser {
+			continue
+		}
+		_, block, ok := strings.Cut(msg.Content, "```attachment ")
+		if !ok {
+			continue
+		}
+		header, payload, ok := strings.Cut(block, "\n")
+		if ok && strings.Contains(header, `filename="main.go"`) && strings.HasPrefix(payload, body+"\n```\n") {
+			sawFenced = true
+			break
+		}
+	}
+	if !sawFenced {
+		t.Fatalf("recorded model request did not contain fenced main.go attachment: %+v", req.Messages)
 	}
 }
 

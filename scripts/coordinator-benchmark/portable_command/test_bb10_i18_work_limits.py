@@ -124,14 +124,14 @@ class BB10I18WorkLimitsTests(unittest.TestCase):
             db.commit(); db.close()
             obs_cancel, _ = observe.build_observation(case, session_id='sess1234', identity=IDENT, project_dir=proj, db_path=db_path, sidecar_log=log_path, baseline_hashes=base, turn_records=[{'program': case['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c0', 'c1']}], prelude_records=[])
             g_cancel = grading.grade_case(case, obs_cancel, proj, IDENT)
+            out_rel = next(iter(case['expected']['files']))
             self.assertFalse(g_cancel['passed'])
             self.assertFalse(g_cancel['dimensions']['execution'])
-            self.assertFalse((proj / 'out.txt').exists())
+            self.assertFalse((proj / out_rel).exists())
 
             # Unaffected fresh repeat command in a clean session succeeds with no stale carryover.
             proj2, db2, lp2 = root / 'proj2', root / 'store2.db', root / 'sidecar2.log'
             base2 = materialize(case, proj2)
-            out_rel = next(iter(case['expected']['files']))
             (proj2 / out_rel).write_bytes(bytes_value(case['expected']['files'][out_rel]))
             create_audit_db(db2)
             lp2.write_text('level=INFO msg="server listening"\nlevel=INFO msg="shutdown signal received"\n')

@@ -11,8 +11,10 @@ import {
 } from "../../shortcuts/dispatcher.ts";
 import { isImeComposition } from "./ime-composition.ts";
 
-export type SolidTrapOptions = Omit<FocusTrapOptions, "inertTarget"> & {
+export type SolidTrapOptions = Omit<FocusTrapOptions, "inertTarget" | "initialFocus"> & {
   inertTarget?: Accessor<HTMLElement | HTMLElement[] | null | undefined>;
+  /** Preferred initial focus target; accessors resolve after DOM commit. */
+  initialFocus?: HTMLElement | null | Accessor<HTMLElement | null | undefined>;
   /** Whether deactivation returns focus to the opener. */
   restoreFocus?: Accessor<boolean>;
 };
@@ -50,7 +52,10 @@ function createFocusTrap(
       onEscape: options.onEscape,
       returnFocus: options.returnFocus,
       fallbackFocus: options.fallbackFocus,
-      initialFocus: options.initialFocus,
+      initialFocus:
+        typeof options.initialFocus === "function"
+          ? untrack(options.initialFocus) ?? null
+          : options.initialFocus,
       autoFocus: options.autoFocus,
       inertTarget: untrack(() => resolveInertTarget(element)),
     });

@@ -6,7 +6,12 @@ import type { ProjectFileDocumentSession } from "../components/project-files-vie
 import { filesControllerFixture } from "../../test/files-controller-fixture.ts";
 import { bindFilesEditorSurface } from "./files-editor-surface.ts";
 import { bindFindableView } from "../../find/use-findable-view.ts";
-import { finishInlineEdit, inlineEditOpen } from "../../components/source/inline-edit/inline-edit-controller.ts";
+import {
+  cancelInlineEdit,
+  finishInlineEdit,
+  inlineEditDispatched,
+  inlineEditOpen,
+} from "../../components/source/inline-edit/inline-edit-controller.ts";
 import { clearScopePreview } from "../../components/source/editor/codemirror-theme.ts";
 import { getFilesEditorView } from "./files-editor-host.ts";
 import { applyFilesBufferDraft } from "../documents/project-files-buffer-io.ts";
@@ -14,6 +19,8 @@ import { resetProjectFilesForTests } from "../documents/project-files-buffer-lif
 vi.mock("../../find/use-findable-view.ts", () => ({ bindFindableView: vi.fn() }));
 vi.mock("../../components/source/inline-edit/inline-edit-controller.ts", () => ({
   inlineEditOpen: vi.fn(),
+  inlineEditDispatched: vi.fn(() => false),
+  cancelInlineEdit: vi.fn(),
   finishInlineEdit: vi.fn(),
 }));
 vi.mock("../../components/source/editor/codemirror-theme.ts", async original => ({ ...await original<typeof import("../../components/source/editor/codemirror-theme.ts")>(), clearScopePreview: vi.fn() }));
@@ -101,9 +108,10 @@ it("closes an open inline panel and clears its scope preview when switching acti
   flush();
   expect(finishInlineEdit).not.toHaveBeenCalled();
 
-  // Switching away from the owning buffer in the same project clears its preview and finishes the panel.
+  // Switching away before dispatch aborts the unsent request and closes the panel.
   setActiveKey(keyA);
   flush();
+  vi.mocked(inlineEditDispatched).mockReturnValue(false);
   setOpened({
     projectId: f.projectId, rootId: "root", path: "a.ts", bufferKey: keyA,
     mode: { kind: "inline" }, scope: { startLine: 1, endLine: 1, kind: "selection" },
@@ -113,5 +121,23 @@ it("closes an open inline panel and clears its scope preview when switching acti
   setActiveKey(keyB);
   flush();
   expect(clearScopePreview).toHaveBeenCalledWith(viewA);
+  expect(cancelInlineEdit).toHaveBeenCalledOnce();
+  expect(finishInlineEdit).not.toHaveBeenCalled();
+
+  // Switching away after dispatch closes the panel without aborting so chat work continues.
+  vi.mocked(cancelInlineEdit).mockClear();
+  vi.mocked(finishInlineEdit).mockClear();
+  setActiveKey(keyA);
+  flush();
+  vi.mocked(inlineEditDispatched).mockReturnValue(true);
+  setOpened({
+    projectId: f.projectId, rootId: "root", path: "a.ts", bufferKey: keyA,
+    mode: { kind: "inline" }, scope: { startLine: 1, endLine: 1, kind: "selection" },
+    anchor: { top: 0, left: 0, width: 10 },
+  });
+  flush();
+  setActiveKey(keyB);
+  flush();
   expect(finishInlineEdit).toHaveBeenCalledOnce();
+  expect(cancelInlineEdit).not.toHaveBeenCalled();
 });

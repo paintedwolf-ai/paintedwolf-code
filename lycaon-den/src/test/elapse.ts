@@ -44,5 +44,6 @@ export function stopElapsableClock(): void {
 
 /** A host answer that takes `ms` on the elapsable clock. */
 export function hostLatency(ms: number): Promise<void> {
+  // eslint-disable-next-line den/no-unscoped-real-time-in-tests -- schedules on the caller's elapsable fake clock
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

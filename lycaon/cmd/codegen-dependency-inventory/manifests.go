@@ -179,7 +179,11 @@ func cargoRows(p *pinReader, m *manifestConfig) ([]row, error) {
 		}
 		var best string
 		for _, v := range lock[dep.name] {
-			if cargoMatches(dep.req, v) && (best == "" || compareVersions(v, best) > 0) {
+			ok, err := cargoMatches(dep.req, v)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %s: %w", m.Path, dep.name, err)
+			}
+			if ok && (best == "" || compareVersions(v, best) > 0) {
 				best = v
 			}
 		}

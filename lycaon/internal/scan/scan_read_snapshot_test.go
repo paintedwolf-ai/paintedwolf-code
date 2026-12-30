@@ -49,16 +49,16 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 			if got.CompletedAt != nil {
 				t.Errorf("%s: running scan has CompletedAt=%v", label, got.CompletedAt)
 			}
-			if got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID != "" || got.FindingsStored > 0 || len(got.Findings) > 0 {
-				t.Errorf("%s: mixed running row with complete facts: coverage=%q findingSet=%q stored=%d findings=%d",
+			if got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID != "" || (got.FindingsStored != nil && *got.FindingsStored > 0) || len(got.Findings) > 0 {
+				t.Errorf("%s: mixed running row with complete facts: coverage=%q findingSet=%q stored=%v findings=%d",
 					label, got.CoverageStatus, got.FindingSetID, got.FindingsStored, len(got.Findings))
 			}
 		case api.CodeScanStatusComplete:
 			if got.CompletedAt == nil {
 				t.Errorf("%s: complete scan missing CompletedAt", label)
 			}
-			if !got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID == "" || got.FindingsStored != 2 {
-				t.Errorf("%s: incomplete complete row: coverage=%q findingSet=%q stored=%d",
+			if !got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID == "" || got.FindingsStored == nil || *got.FindingsStored != 2 {
+				t.Errorf("%s: incomplete complete row: coverage=%q findingSet=%q stored=%v",
 					label, got.CoverageStatus, got.FindingSetID, got.FindingsStored)
 			}
 		default:
@@ -171,12 +171,14 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 			testutil.FailErr(t, "bind scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 
 			var once sync.Once
+			var hookFired atomic.Bool
 			var finErr error
 			hook.onBeginRead = func(call int) {
 				if call != 1 {
 					return
 				}
 				once.Do(func() {
+					hookFired.Store(true)
 					done := make(chan struct{})
 					go func() {
 						defer close(done)
@@ -189,10 +191,18 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 			got, err := tc.read(ctx, sqlStore, passID, scanID, canonicalPath)
 			testutil.FailErr(t, tc.name, err)
 			testutil.FailErr(t, "concurrent finalize", finErr)
+			if !hookFired.Load() {
+				t.Fatalf("%s: snapshot read hook never fired", tc.name)
+			}
 			if got.ID != scanID {
 				t.Fatalf("%s did not return %s", tc.name, scanID)
 			}
 			assertConsistent(t, tc.name, got)
+			after, err := sqlStore.Reads.Get(ctx, scanID)
+			testutil.FailErr(t, "read finalized scan after snapshot", err)
+			if after == nil || after.Status != api.CodeScanStatusComplete {
+				t.Fatalf("%s: finalized scan status = %+v, want complete", tc.name, after)
+			}
 		})
 	}
 }

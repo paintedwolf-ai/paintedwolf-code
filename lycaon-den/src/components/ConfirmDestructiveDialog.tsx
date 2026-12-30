@@ -21,8 +21,10 @@ function messageLines(message: string): string[] {
 
 export function ConfirmDestructiveDialog(props: DialogProps) {
   let dialogEl: HTMLDivElement | undefined;
+  let cancelEl: HTMLButtonElement | undefined;
   createModalFocusTrap(() => props.request != null, () => dialogEl, {
     onEscape: () => props.onCancel(),
+    initialFocus: () => cancelEl,
   });
   return (
     <Show when={props.request} keyed>
@@ -64,9 +66,24 @@ export function ConfirmDestructiveDialog(props: DialogProps) {
                     </DenButton>
                   )}
                 </Show>
+                <Show when={req.onRetry} keyed>
+                  {(retry) => (
+                    <DenButton
+                      variant="ghost"
+                      data-testid="confirm-destructive-retry"
+                      onClick={() => {
+                        retry();
+                        props.onCancel();
+                      }}
+                    >
+                      {req.retryLabel ?? "Retry check"}
+                    </DenButton>
+                  )}
+                </Show>
                 <DenButton
                   variant="ghost"
                   data-testid="confirm-destructive-cancel"
+                  ref={(el) => (cancelEl = el)}
                   autofocus
                   onClick={() => props.onCancel()}
                 >

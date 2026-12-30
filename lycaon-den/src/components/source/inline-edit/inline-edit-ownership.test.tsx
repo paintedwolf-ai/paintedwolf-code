@@ -35,13 +35,17 @@ import {
   type EditorActionContext,
 } from "./run-editor-action.ts";
 import {
+  inlineEditDispatched,
   inlineEditError,
   inlineEditOpen,
+  inlineEditOpenId,
   inlineEditRenameCountPending,
   inlineEditRenameProjectCount,
   inlineEditRunning,
   openInlineEdit,
   resetInlineEditForTests,
+  setInlineEditDispatched,
+  setInlineEditError,
   setInlineEditRunning,
 } from "./inline-edit-controller.ts";
 import { InlineEditPanel } from "./InlineEditPanel.tsx";
@@ -615,5 +619,156 @@ describe("inline edit and rename ownership and cancellation", () => {
     expect(inlineEditOpen()).toBeNull();
 
     paneHost.remove();
+  });
+
+  it("does not pair a pre-wait selection with a post-wait document revision", async () => {
+    const symbolsDeferred = deferred<{ symbols: Array<{ name: string; line: number; kind: string }> }>();
+    const hostA = new DocumentFixture("const a = 1;\nconst b = 2;\n", {
+      id: "doc-a",
+      file_id: "file-src/alpha.ts",
+      project_id: "proj-1",
+      root_id: "root-1",
+      path: "src/alpha.ts",
+      revision: 3,
+      published_revision: 3,
+    });
+    const client = stubClient({
+      listProjectSourceSymbols: vi.fn().mockReturnValue(symbolsDeferred.promise),
+      syncEditorDocument: async (pid: string, docId: string, req: Parameters<DocumentFixture["sync"]>[2]) => hostA.sync(pid, docId, req),
+      leaveEditorDocument: async () => undefined,
+      replaceEditorDocumentRetention: async () => undefined,
+      publishEditorDocumentPresence: async () => undefined,
+    });
+    const bufA = makeBuffer("root-1", "src/alpha.ts", "const a = 1;\nconst b = 2;\n", "doc-a", 3);
+    configureEditorDocuments("proj-1", () => client, () => "sess-1", { all: () => [bufA] } as never);
+    await receiveOpenedEditorDocument("proj-1", client, hostA.snapshot());
+
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: "const a = 1;\nconst b = 2;\n",
+        selection: { anchor: 0, head: 12 },
+      }),
+    });
+    const ctx: EditorActionContext = {
+      client,
+      projectId: "proj-1",
+      sessionId: "sess-1",
+      rootId: "root-1",
+      path: "src/alpha.ts",
+      bufferKey: bufA.key,
+      rootLabel: "root",
+      multiRoot: false,
+      view,
+      hostEl: null,
+      contentSha256: "sha-1",
+      dirty: false,
+      ensureCleanDisk: async () => "proceed",
+      onHunkReview: vi.fn(),
+      onError: vi.fn(),
+    };
+
+    const opening = beginInlineEditPanel(ctx, { kind: "inline" });
+    await Promise.resolve();
+
+    // Document advances from revision 3 to revision 4 while waiting for symbols.
+    hostA.wire.revision = 4;
+    hostA.wire.published_revision = 4;
+    resetEditorDocumentsForTests();
+    configureEditorDocuments("proj-1", () => client, () => "sess-1", { all: () => [bufA] } as never);
+    await receiveOpenedEditorDocument("proj-1", client, hostA.snapshot());
+
+    symbolsDeferred.resolve({ symbols: [] });
+    await opening;
+
+    // Must not stamp the stale pre-wait selection with the post-wait revision 4.
+    const opened = inlineEditOpen();
+    expect(opened === null || opened.documentRevision === 3).toBe(true);
+    view.destroy();
+  });
+
+  it("resolves document revision by document identity when two checkouts share a path", async () => {
+    const hostMain = new DocumentFixture("main\n", {
+      id: "doc-main",
+      file_id: "file-main",
+      project_id: "proj-1",
+      root_id: "root-1",
+      path: "src/shared.ts",
+      revision: 2,
+      published_revision: 2,
+    });
+    const hostWorktree = new DocumentFixture("wt\n", {
+      id: "doc-wt",
+      file_id: "file-wt",
+      project_id: "proj-1",
+      root_id: "root-1",
+      path: "src/shared.ts",
+      revision: 9,
+      published_revision: 9,
+    });
+    const client = stubClient({
+      syncEditorDocument: async (pid: string, docId: string, req: Parameters<DocumentFixture["sync"]>[2]) =>
+        (docId === "doc-main" ? hostMain.sync(pid, docId, req) : hostWorktree.sync(pid, docId, req)),
+      leaveEditorDocument: async () => undefined,
+      replaceEditorDocumentRetention: async () => undefined,
+      publishEditorDocumentPresence: async () => undefined,
+    });
+    const bufMain = makeBuffer("root-1", "src/shared.ts", "main\n", "doc-main", 2);
+    const bufWt = makeBuffer("root-1", "src/shared.ts", "wt\n", "doc-wt", 9);
+    configureEditorDocuments("proj-1", () => client, () => "sess-1", { all: () => [bufMain, bufWt] } as never);
+    await receiveOpenedEditorDocument("proj-1", client, hostMain.snapshot());
+    await receiveOpenedEditorDocument("proj-1", client, hostWorktree.snapshot());
+
+    expect(
+      editorDocumentRevisionFor("proj-1", "root-1", "src/shared.ts", "doc-wt"),
+    ).toBe(9);
+  });
+
+  it("resets dispatched state after a failed attempt so retries start unsent", () => {
+    flush(() => {
+      openInlineEdit({
+        projectId: "proj-1",
+        rootId: "root-1",
+        path: "src/retry.ts",
+        bufferKey: fileBufferKey("root-1", "src/retry.ts"),
+        scope: { kind: "selection", startLine: 1, endLine: 1 },
+        mode: { kind: "inline" },
+        anchor: { top: 0, left: 0, width: 300 },
+      });
+      setInlineEditRunning(true, "Rewriting selection…");
+    });
+    flush(() => setInlineEditDispatched(inlineEditOpenId()));
+    expect(inlineEditDispatched()).toBe(true);
+
+    flush(() => setInlineEditError("No changes were made"));
+    expect(inlineEditDispatched()).toBe(false);
+
+    flush(() => setInlineEditRunning(true, "Rewriting selection…"));
+    expect(inlineEditDispatched()).toBe(false);
+  });
+
+  it("reopens a rename card on the same symbol when the document revision changed", () => {
+    const baseState = {
+      projectId: "proj-1",
+      rootId: "root-1",
+      path: "src/rename.ts",
+      bufferKey: fileBufferKey("root-1", "src/rename.ts"),
+      scope: { kind: "symbol" as const, startLine: 1, endLine: 1, symbolName: "alpha" },
+      mode: { kind: "rename" as const, symbolName: "alpha" },
+      anchor: { top: 0, left: 0, width: 300 },
+    };
+    const firstOpened = flush(() => openInlineEdit({ ...baseState, documentRevision: 3 }));
+    expect(firstOpened).toBe(true);
+    const firstId = inlineEditOpenId();
+
+    // Same revision keeps the live rename card.
+    const sameRevOpened = flush(() => openInlineEdit({ ...baseState, documentRevision: 3 }));
+    expect(sameRevOpened).toBe(false);
+    expect(inlineEditOpenId()).toBe(firstId);
+
+    // Changed revision opens a fresh card stamped with the new revision.
+    const nextRevOpened = flush(() => openInlineEdit({ ...baseState, documentRevision: 4 }));
+    expect(nextRevOpened).toBe(true);
+    expect(inlineEditOpenId()).not.toBe(firstId);
+    expect(inlineEditOpen()?.documentRevision).toBe(4);
   });
 });

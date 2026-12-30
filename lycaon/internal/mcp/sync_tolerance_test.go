@@ -5,12 +5,16 @@ package mcp_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestSyncToolsContinuesWhenOneProviderFails(t *testing.T) {
@@ -68,5 +72,126 @@ func TestSyncToolsDoesNotPropagateConnectorError(t *testing.T) {
 	// LastSyncError must surface so a future Check call (or UI) can flag it.
 	if msg := reg.Catalog.LastSyncError("svca"); msg == "" {
 		t.Fatal("expected non-empty LastSyncError after failed sync")
+	}
+}
+
+func TestSyncToolsIsolatesConflictingEvidenceKindShapes(t *testing.T) {
+	evidence.SetBinding(nil)
+	binding, err := evidence.LoadBinding()
+	testutil.FailErr(t, "evidence.LoadBinding failed", err)
+	evidence.SetBinding(binding)
+	t.Cleanup(func() { evidence.SetBinding(nil) })
+
+	conn := &mcptest.Connector{
+		Tools: map[string][]*sdkmcp.Tool{
+			"alpha": {{
+				Name:        "check",
+				Description: "alpha scan",
+				Meta: sdkmcp.Meta{
+					"produces_evidence": map[string]any{"kind": "scan", "shape": evidence.ShapeFileRegion},
+				},
+			}},
+			"beta": {{
+				Name:        "check",
+				Description: "beta scan",
+				Meta: sdkmcp.Meta{
+					"produces_evidence": map[string]any{"kind": "scan", "shape": evidence.ShapeOpaque},
+				},
+			}},
+			"gamma": {{
+				Name:        "fetch",
+				Description: "gamma healthy",
+				Meta: sdkmcp.Meta{
+					"produces_evidence": map[string]any{"kind": "report", "shape": evidence.ShapeURL},
+				},
+			}},
+			"selfbad": {
+				{
+					Name:        "one",
+					Description: "self conflict 1",
+					Meta: sdkmcp.Meta{
+						"produces_evidence": map[string]any{"kind": "dup", "shape": evidence.ShapeFileRegion},
+					},
+				},
+				{
+					Name:        "two",
+					Description: "self conflict 2",
+					Meta: sdkmcp.Meta{
+						"produces_evidence": map[string]any{"kind": "dup", "shape": evidence.ShapeOpaque},
+					},
+				},
+			},
+		},
+	}
+	// Register providers in reverse order to prove stable provider ordering chooses alpha over beta.
+	reg := newTestRegistry(t, conn, "selfbad", "gamma", "beta", "alpha")
+	toolReg := tools.NewDefaultRegistry()
+	reg.Tools.SetToolRegistry(toolReg)
+
+	for _, id := range []string{"beta", "alpha", "gamma", "selfbad"} {
+		if err := reg.Administration.SetProviderEnabled(context.Background(), mcp.CallScope{}, id, true, ""); err != nil {
+			t.Fatalf("SetProviderEnabled(%s) returned error: %v", id, err)
+		}
+	}
+
+	if err := reg.Tools.SyncTools(context.Background()); err != nil {
+		t.Fatalf("SyncTools failed on conflicting evidence shapes: %v", err)
+	}
+
+	// Healthy gamma and first conflicting server alpha must be published (tools + evidence kinds).
+	registered := reg.Catalog.RegisteredMCPTools()
+	if !slices.Contains(registered, "mcp_alpha_check") {
+		t.Fatalf("expected alpha tool to be published, got %v", registered)
+	}
+	if !slices.Contains(registered, "mcp_gamma_fetch") {
+		t.Fatalf("expected gamma tool to be published, got %v", registered)
+	}
+	if slices.Contains(registered, "mcp_beta_check") {
+		t.Fatalf("expected later conflicting beta tool to be held back, got %v", registered)
+	}
+	if slices.Contains(registered, "mcp_selfbad_one") {
+		t.Fatalf("expected self-conflicting provider tool to be held back, got %v", registered)
+	}
+
+	scanKind := evidence.MCPServerKindPrefix + "scan"
+	reportKind := evidence.MCPServerKindPrefix + "report"
+	if got := binding.ShapeForToolKind("mcp_alpha_check", scanKind); got != evidence.ShapeFileRegion {
+		t.Fatalf("alpha scan shape = %q, want %q", got, evidence.ShapeFileRegion)
+	}
+	if got := binding.ShapeForToolKind("mcp_gamma_fetch", reportKind); got != evidence.ShapeURL {
+		t.Fatalf("gamma report shape = %q, want %q", got, evidence.ShapeURL)
+	}
+	if got := reg.Catalog.LastSyncError("alpha"); got != "" {
+		t.Fatalf("alpha LastSyncError = %q, want empty", got)
+	}
+	if got := reg.Catalog.LastSyncError("gamma"); got != "" {
+		t.Fatalf("gamma LastSyncError = %q, want empty", got)
+	}
+	if got := reg.Catalog.LastSyncError("beta"); got == "" {
+		t.Fatal("expected non-empty LastSyncError for conflicting beta")
+	}
+	if got := reg.Catalog.LastSyncError("selfbad"); got == "" {
+		t.Fatal("expected non-empty LastSyncError for self-conflicting provider")
+	}
+
+	// Turning off alpha allows beta to publish on the next sync.
+	if err := reg.Administration.SetProviderEnabled(context.Background(), mcp.CallScope{}, "alpha", false, ""); err != nil {
+		t.Fatalf("disable alpha: %v", err)
+	}
+	if err := reg.Tools.SyncTools(context.Background()); err != nil {
+		t.Fatalf("SyncTools after disabling alpha failed: %v", err)
+	}
+	registered = reg.Catalog.RegisteredMCPTools()
+	if slices.Contains(registered, "mcp_alpha_check") {
+		t.Fatalf("disabled alpha tool should be removed, got %v", registered)
+	}
+	if !slices.Contains(registered, "mcp_beta_check") {
+		t.Fatalf("expected beta tool to publish after alpha is disabled, got %v", registered)
+	}
+	if got := binding.ShapeForToolKind("mcp_beta_check", scanKind); got != evidence.ShapeOpaque {
+		t.Fatalf("beta scan shape after alpha disabled = %q, want %q", got, evidence.ShapeOpaque)
+	}
+	if got := reg.Catalog.LastSyncError("beta"); got != "" {
+		t.Fatalf("beta LastSyncError after alpha disabled = %q, want empty", got)
 	}
 }

@@ -110,6 +110,7 @@ var doorExemptions = []invariants.Exemption{
 	{Key: "internal/sourceblob/store.go", Reason: "stream-then-name: the object's destination is its digest"},
 
 	// Directory transactions promote and roll back whole trees.
+	{Key: "cmd/codegen-detection-packs/structured_cloud.go", Reason: "whole-directory exchange with backup and rollback of the replaced generated pack tree"},
 	{Key: "internal/editoroutbox/capture.go", Reason: "streams published frames into the backup caller's private staging tree before whole-tree publication"},
 	{Key: "internal/detectionpack/import.go", Reason: "directory promotion with rollback of the replaced pack tree"},
 	{Key: "internal/extpacks/meta_install.go", Reason: "directory promotion with backup and rollback"},
@@ -138,6 +139,7 @@ var doorExemptions = []invariants.Exemption{
 	{Key: "internal/db/rebuild_copy.go", Reason: "O_EXCL staging database created with 0600 mode before SQLite populates and fseffect exchanges it"},
 	{Key: "internal/db/store_mode_unix.go", Reason: "in-place O_CREATE|O_NOFOLLOW|O_NONBLOCK 0600 pre-open preserving existing SQLite inode and lock identity with no data mutation"},
 	{Key: "internal/db/store_mode_other.go", Reason: "in-place O_CREATE 0600 pre-open preserving existing SQLite inode and lock identity with no data mutation"},
+	{Key: "internal/eval/toolusage/suite_run.go", Reason: "O_EXCL report path claim refuses collisions without replacing an existing report"},
 	{Key: "internal/filelock/filelock.go", Reason: "lock file opened for the flock it carries, not for its contents"},
 	{Key: "internal/launchguard/stage_linux.go", Reason: "/dev/null opened read-write for the detached broker agent's standard streams"},
 	{Key: "internal/packagegeneration/lifetime.go", Reason: "lock file opened for the flock it carries, not for its contents"},

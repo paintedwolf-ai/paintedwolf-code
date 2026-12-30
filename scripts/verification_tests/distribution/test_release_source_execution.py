@@ -53,6 +53,12 @@ class ReleaseSourceTests(unittest.TestCase):
             self.assertEqual(facts(root, selected)["version"], "1.2.3-rc.6")
 
     def test_symlink_metadata_and_oversize_metadata_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root)
+            (root / "VERSION").write_text("1.2.3" + " " * (1024 - 5))
+            selected = self.commit(root)
+            self.assertEqual(facts(root, selected)["version"], "1.2.3")
         for mutation in ["symlink", "oversize"]:
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -61,7 +67,7 @@ class ReleaseSourceTests(unittest.TestCase):
                     (root / "VERSION").unlink()
                     (root / "VERSION").symlink_to("1.2.3")
                 else:
-                    (root / "VERSION").write_text("1" * 1025)
+                    (root / "VERSION").write_text("1.2.3" + " " * (1025 - 5))
                 selected = self.commit(root)
                 with self.assertRaises(ValueError):
                     facts(root, selected)

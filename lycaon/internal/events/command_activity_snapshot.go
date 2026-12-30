@@ -39,6 +39,20 @@ func cloneCommandActivityProgram(input *api.CommandProgramReceipt) *api.CommandP
 		activity.StatusCode = cloneActivityStatus(activity.StatusCode)
 		if activity.Action != nil {
 			action := *activity.Action
+			action.Facts = slices.Clone(activity.Action.Facts)
+			action.Row = slices.Clone(activity.Action.Row)
+			action.Links = slices.Clone(activity.Action.Links)
+			if activity.Action.Preview != nil {
+				preview := *activity.Action.Preview
+				preview.Lines = slices.Clone(activity.Action.Preview.Lines)
+				preview.Receipts = slices.Clone(activity.Action.Preview.Receipts)
+				action.Preview = &preview
+			}
+			if activity.Action.Opener != nil {
+				opener := *activity.Action.Opener
+				opener.Line = cloneActivityStatus(activity.Action.Opener.Line)
+				action.Opener = &opener
+			}
 			activity.Action = &action
 		}
 	}

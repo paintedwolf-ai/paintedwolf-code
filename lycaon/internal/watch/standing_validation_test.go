@@ -170,3 +170,58 @@ func TestWatchToolRefusesBadExpiryAndUngrantedLoopback(t *testing.T) {
 		}
 	}
 }
+
+func TestCalendarTimesRejectSignedDigitsAcrossParsers(t *testing.T) {
+	h := newStandingHarness(t, time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC))
+	// Signed digits (+9:00, -0:00, 09:+5, 09:-0) test the signed-digit guard;
+	// 9:00, 24:00, and 12:60 are shape/range controls.
+	invalid := []string{"+9:00", "-0:00", "09:+5", "09:-0", "9:00", "24:00", "12:60"}
+	for i, tm := range invalid {
+		t.Run(tm+"/standing_create", func(t *testing.T) {
+			in := watch.StandingWatchInput{
+				ProjectID: h.projectID,
+				Name:      "Calendar check",
+				Prompt:    "Check status.",
+				Conditions: []awaitstore.Condition{{
+					Kind:     "timer",
+					Calendar: &awaitstore.CalendarSpec{Days: []string{"every_day"}, Times: []string{tm}},
+				}},
+			}
+			_, err := h.engine.Create(t.Context(), h.ownerID, in)
+			var invalidErr *watch.ValidationError
+			if !errors.As(err, &invalidErr) || invalidErr.Code != policycode.WatchConditionInvalid || invalidErr.Field != "conditions[0].calendar.times" {
+				t.Fatalf("standing Create(%q): err = %v, want WatchConditionInvalid on conditions[0].calendar.times", tm, err)
+			}
+		})
+
+		t.Run(tm+"/watch_tool", func(t *testing.T) {
+			args := map[string]any{
+				"conditions": []any{map[string]any{
+					"kind": "timer",
+					"calendar": map[string]any{
+						"days":  []any{"every_day"},
+						"times": []any{tm},
+					},
+				}},
+			}
+			_, err := h.execTool(t.Context(), "watch", args, "watch-cal-invalid-"+strconv.Itoa(i))
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Code != policycode.WatchConditionInvalid {
+				t.Fatalf("watch tool(%q): err = %v, want WatchConditionInvalid", tm, err)
+			}
+		})
+	}
+
+	valid := watch.StandingWatchInput{
+		ProjectID: h.projectID,
+		Name:      "Calendar check",
+		Prompt:    "Check status.",
+		Conditions: []awaitstore.Condition{{
+			Kind:     "timer",
+			Calendar: &awaitstore.CalendarSpec{Days: []string{"every_day"}, Times: []string{"00:00", "09:05", "23:59"}},
+		}},
+	}
+	if _, err := h.engine.Create(t.Context(), h.ownerID, valid); err != nil {
+		t.Fatalf("standing Create(valid times): unexpected err = %v", err)
+	}
+}

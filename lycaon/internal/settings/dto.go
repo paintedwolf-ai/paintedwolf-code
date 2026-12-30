@@ -91,10 +91,24 @@ func SecurityScannersToDTO(cfg SecurityScannersConfig, mergedFrom []string) wire
 	}
 }
 
-// ReviewToDTO converts internal review config to API response.
-func ReviewToDTO(scope wire.SettingsScope, cfg ReviewConfig, mergedFrom []string, rejected []ProjectRejection) wire.ReviewSettingsResponse {
-	rules := make([]wire.ContentReviewRule, 0, len(cfg.ReviewPaths))
-	for _, r := range cfg.ReviewPaths {
+// ReviewSnapshotToDTO converts a single-snapshot review read into an API response
+// preserving effective review_paths while additively exposing owned, inherited,
+// and revision fields from the same snapshot.
+func ReviewSnapshotToDTO(scope wire.SettingsScope, snap ReviewSnapshot) wire.ReviewSettingsResponse {
+	return wire.ReviewSettingsResponse{
+		Scope:                scope,
+		ReviewPaths:          reviewRulesToDTO(snap.Effective.ReviewPaths),
+		OwnedReviewPaths:     reviewRulesToDTO(snap.Owned.ReviewPaths),
+		InheritedReviewPaths: reviewRulesToDTO(snap.Inherited.ReviewPaths),
+		Revision:             snap.Revision,
+		MergedFrom:           snap.MergedFrom,
+		Rejected:             RejectedRows(snap.Rejected),
+	}
+}
+
+func reviewRulesToDTO(in []ContentReviewRule) []wire.ContentReviewRule {
+	rules := make([]wire.ContentReviewRule, 0, len(in))
+	for _, r := range in {
 		rules = append(rules, wire.ContentReviewRule{
 			Tool:            r.Tool,
 			Path:            r.Path,
@@ -102,12 +116,7 @@ func ReviewToDTO(scope wire.SettingsScope, cfg ReviewConfig, mergedFrom []string
 			DisabledUntilAt: r.DisabledUntil,
 		})
 	}
-	return wire.ReviewSettingsResponse{
-		Scope:       scope,
-		ReviewPaths: rules,
-		MergedFrom:  mergedFrom,
-		Rejected:    RejectedRows(rejected),
-	}
+	return rules
 }
 
 // ReviewFromDTO converts API request to internal review config.

@@ -364,8 +364,11 @@ export function TranscriptItemRow(props: {
         {(blueprintItem) => {
           const blueprintPath = blueprintItem.meta.blueprint_path;
           const blueprintState = props.blueprint;
-          const wireContent = blueprintItem.content;
-          const loadedContent = blueprintState?.blueprintContentFor(blueprintPath);
+          const content = createMemo(() =>
+            blueprintState?.blueprintContentFor(blueprintPath) ??
+              (blueprintState && blueprintItem.view.canApprove ? null : blueprintItem.content),
+          );
+          const approval = () => blueprintState?.inlineApprovalFor(blueprintPath);
           return (
             <BlueprintCard
               anchorId={blueprintItem.key}
@@ -373,7 +376,7 @@ export function TranscriptItemRow(props: {
               entryKey={blueprintItem.key}
               view={blueprintItem.view}
               blueprintName={blueprintItem.meta.blueprint_title}
-              content={loadedContent ?? wireContent}
+              content={content()}
               loading={blueprintState?.blueprintLoadingFor(blueprintPath) ?? false}
               warning={blueprintState?.blueprintWarningFor(blueprintPath) ?? null}
               projectId={props.projectId}
@@ -386,7 +389,12 @@ export function TranscriptItemRow(props: {
                 blueprintState?.bindBlueprintPath(blueprintPath);
                 blueprintState?.openReview({ blueprintPath });
               }}
-              onApprove={() => blueprintState?.approve(blueprintPath)}
+              onApprove={approval() === "ready"
+                ? () => blueprintState?.approve(blueprintPath, { reviewedContent: content() })
+                : undefined}
+              onRetry={approval() === "failed"
+                ? () => blueprintState?.retryBlueprint(blueprintPath)
+                : undefined}
               onReject={() => {
                 blueprintState?.bindBlueprintPath(blueprintPath);
                 blueprintState?.reject();

@@ -184,4 +184,68 @@ func TestWatchAdmissionRejectsUnknownAndInappropriateKinds(t *testing.T) {
 	}
 }
 
+func TestProjectAgentWatchPreservesPerTimerTimeZones(t *testing.T) {
+	store, _, _, owner := openTestWatchStore(t)
+	ny := awaitstore.Condition{
+		Kind:     "timer",
+		At:       "2026-12-20T09:00:00",
+		TimeZone: "America/New_York",
+	}
+	tokyo := awaitstore.Condition{
+		Kind:     "timer",
+		Calendar: &awaitstore.CalendarSpec{Days: []string{"weekdays"}, Times: []string{"18:00"}},
+		TimeZone: "Asia/Tokyo",
+	}
+
+	firstOrder, err := AgentWatchToWire(t.Context(), store, Registration{
+		WatchID:    "w-ny-tokyo",
+		Handle:     "watch-1",
+		Owner:      owner,
+		Conditions: []awaitstore.Condition{ny, tokyo},
+		Lifecycle:  Lifecycle{State: StateLive, Revision: 1},
+	})
+	if err != nil {
+		t.Fatalf("project [ny, tokyo]: %v", err)
+	}
+	wantFirst := "Once at 2026-12-20T09:00:00 (America/New_York) or Weekdays at 18:00 (Asia/Tokyo)"
+	if firstOrder.ConditionSummary != wantFirst {
+		t.Fatalf("[ny, tokyo] ConditionSummary = %q, want %q", firstOrder.ConditionSummary, wantFirst)
+	}
+
+	secondOrder, err := AgentWatchToWire(t.Context(), store, Registration{
+		WatchID:    "w-tokyo-ny",
+		Handle:     "watch-2",
+		Owner:      owner,
+		Conditions: []awaitstore.Condition{tokyo, ny},
+		Lifecycle:  Lifecycle{State: StateLive, Revision: 1},
+	})
+	if err != nil {
+		t.Fatalf("project [tokyo, ny]: %v", err)
+	}
+	wantSecond := "Weekdays at 18:00 (Asia/Tokyo) or Once at 2026-12-20T09:00:00 (America/New_York)"
+	if secondOrder.ConditionSummary != wantSecond {
+		t.Fatalf("[tokyo, ny] ConditionSummary = %q, want %q", secondOrder.ConditionSummary, wantSecond)
+	}
+
+	shared := SummarizeConditions([]awaitstore.Condition{{Kind: "timer", At: "2026-12-20T09:00:00"}}, "Europe/London")
+	if shared != "Once at 2026-12-20T09:00:00 (Europe/London)" {
+		t.Fatalf("shared standing timezone summary = %q, want Europe/London fallback", shared)
+	}
+}
+
+func TestSummarizeProcessOutputUsesHandle(t *testing.T) {
+	alpha := SummarizeConditions([]awaitstore.Condition{{Kind: "process_output", Handle: "cmd-alpha"}}, "")
+	beta := SummarizeConditions([]awaitstore.Condition{{Kind: "process_output", Handle: "cmd-beta"}}, "")
+	if alpha != "When command cmd-alpha writes output" {
+		t.Fatalf("alpha summary = %q, want When command cmd-alpha writes output", alpha)
+	}
+	if beta != "When command cmd-beta writes output" {
+		t.Fatalf("beta summary = %q, want When command cmd-beta writes output", beta)
+	}
+	fallback := SummarizeConditions([]awaitstore.Condition{{Kind: "process_output", Handles: []string{"cmd-legacy"}}}, "")
+	if fallback != "When command cmd-legacy writes output" {
+		t.Fatalf("handles fallback summary = %q, want When command cmd-legacy writes output", fallback)
+	}
+}
+
 func int64Ptr(v int64) *int64 { return &v }

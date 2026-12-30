@@ -7,19 +7,19 @@ fields:
   socket_paths: {type: array, minItems: 1, maxItems: 8, items: {type: string}, description: "Exact service path. External argv or env values use a whole `{{paintedwolf-socket:/absolute/path}}` reference. Clients needing a Unix URL use `{{paintedwolf-socket:unix-url:/absolute/path}}`. macOS datagrams use `{{paintedwolf-socket:unixgram:/absolute/path}}`; Linux confinement refuses Unix datagrams. Native socket arguments use the path."}
   process_control: {description: "Signals to processes outside the sandbox.", oneOf: [{type: boolean, enum: [true]}, {type: object, additionalProperties: false}]}
   credential_store: {type: boolean, enum: [true], description: Read-only access to the OS credential store.}
-  host_execution: {description: "Runs outside the sandbox after review. For operations no other field admits, such as binding a socket outside session scratch or starting a VM. Never opens policy-denied or control-plane targets.", oneOf: [{type: boolean, enum: [true]}, {type: object, additionalProperties: false}]}
+  host_execution: {description: "Unsandboxed after review, only when no other field fits (e.g. external socket or VM). Never opens denied/control-plane targets.", oneOf: [{type: boolean, enum: [true]}, {type: object, additionalProperties: false}]}
   direct_ip:
-    description: Direct IP for UDP or clients that ignore proxy variables.
+    description: Direct IP for UDP or proxy-ignoring clients (<=256 B each).
     oneOf: [{type: boolean}, {type: array, maxItems: 16, items: {type: string, maxLength: 256}}, {type: object, additionalProperties: false, properties: {declared_destinations: {type: array, maxItems: 16, items: {type: string, maxLength: 256}}}}]
   local_listen: {type: object, additionalProperties: false, description: Listen ports., properties: {ports: {type: array, minItems: 1, maxItems: 8, uniqueItems: true, description: Ports., items: {type: integer, minimum: 1, maximum: 65535}}}}
   loopback_connect: {type: object, additionalProperties: false, description: Client ports., properties: {ports: {type: array, minItems: 1, maxItems: 8, uniqueItems: true, description: Ports., items: {type: integer, minimum: 1, maximum: 65535}}}}
   write_root:
-    description: Outside paths this call will write (even if writable), as given; approval may cover a parent. End an absent folder with `/`.
+    description: Outside paths to write (even if writable), as given; parent ok; end absent dir with `/`; <=1024 B.
     oneOf:
       - {type: string, maxLength: 1024}
       - {type: array, minItems: 1, maxItems: 32, items: {type: string, maxLength: 1024}}
   read_path:
-    description: Paths outside the project this call will read (file or folder), asked for as given.
+    description: Outside paths to read (file or folder), as given (<=1024 B each).
     oneOf:
       - {type: string, maxLength: 1024}
       - {type: array, minItems: 1, maxItems: 32, items: {type: string, maxLength: 1024}}

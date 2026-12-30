@@ -16,9 +16,9 @@ import type {
 
 export interface StorageClient {
   getHistoryStorage(projectId?: string): Promise<HistoryStorageStatus>;
-  updateHistoryStorage(req: HistoryRetentionRequest, projectId?: string): Promise<HistoryRetentionPolicy>;
-  previewHistoryRetention(req: HistoryRetentionRequest): Promise<HistoryRetentionPreview>;
-  pruneHistory(req: HistoryRetentionRequest): Promise<HistoryPruneResult>;
+  updateHistoryStorage(req: HistoryRetentionRequest): Promise<HistoryRetentionPolicy>;
+  previewHistoryRetention(req: HistoryRetentionRequest, projectId?: string): Promise<HistoryRetentionPreview>;
+  pruneHistory(req: HistoryRetentionRequest, projectId?: string): Promise<HistoryPruneResult>;
   createHistoryProtection(req: HistoryProtection): Promise<HistoryProtection>;
   deleteHistoryProtection(protectionId: string): Promise<void>;
   getLocalData(): Promise<LocalDataStatus>;
@@ -38,18 +38,18 @@ export function createStorageClient(j: JsonRequester, connection: BackendConnect
   return {
     getHistoryStorage: (projectId) =>
       j(`/v1/history-storage${formatQuery({ project_id: projectId })}`),
-    updateHistoryStorage: (req, projectId) =>
-      j(`/v1/history-storage${formatQuery({ project_id: projectId })}`, {
+    updateHistoryStorage: (req) =>
+      j("/v1/history-storage", {
         method: "PATCH",
         body: JSON.stringify(req),
       }),
-    previewHistoryRetention: (req) =>
-      j("/v1/history-storage/preview", {
+    previewHistoryRetention: (req, projectId) =>
+      j(`/v1/history-storage/preview${formatQuery({ project_id: projectId })}`, {
         method: "POST",
         body: JSON.stringify(req),
       }),
-    pruneHistory: (req) =>
-      j("/v1/history-storage/prune", {
+    pruneHistory: (req, projectId) =>
+      j(`/v1/history-storage/prune${formatQuery({ project_id: projectId })}`, {
         method: "POST",
         body: JSON.stringify(req),
       }),

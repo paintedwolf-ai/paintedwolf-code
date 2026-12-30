@@ -186,10 +186,14 @@ def plan(issues, artifacts, observation, backfill=False, intake_keys=None, held=
             if row:
                 old.setdefault(workstream(row), []).append(issue)
                 previous.setdefault(row['key'], (issue, row))
-    holds, frozen, areas = set(), set(), {}
+    holds, frozen, areas, area_boundaries = set(), set(), {}, {}
     for identity in sorted(set(artifacts) | set(previous)):
         row = artifacts.get(identity) or previous[identity][1]
-        areas.setdefault(workstream(row), set()).add((row['category'], row['id']))
+        pair = (row['category'], row['id'])
+        areas.setdefault(workstream(row), set()).add(pair)
+        boundaries = (row.get('review') or {}).get('boundaries') or {}
+        if boundaries:
+            area_boundaries[pair] = dict(boundaries)
         if not held(row):
             continue
         holds.add(identity)
@@ -262,7 +266,10 @@ def plan(issues, artifacts, observation, backfill=False, intake_keys=None, held=
                 'state': 'closed', 'state_reason': 'not_planned', 'body': (duplicate.get('body') or '') +
                 f"\n\nConsolidated into #{canonical['number']}; the debt remains tracked there.\n{SUPERSEDED}{identity} -->"}})
     for operation in operations:
-        operation['artifacts'] = [{'category': c, 'id': i} for c, i in sorted(areas.get(operation['key'], ()))]
+        operation['artifacts'] = [
+            {'category': c, 'id': i, **({'review': {'boundaries': dict(area_boundaries[(c, i)])}} if (c, i) in area_boundaries else {})}
+            for c, i in sorted(areas.get(operation['key'], ()))
+        ]
     listed = {identity for identity, (issue, _) in previous.items() if issue['state'] == 'open'}
     waiting = {}
     for identity, row in sorted(artifacts.items()):

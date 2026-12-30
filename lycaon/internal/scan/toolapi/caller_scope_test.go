@@ -46,7 +46,7 @@ func TestCallerScopeNarrowScanAndCoverageHelpers(t *testing.T) {
 		TargetPaths:    []string{"pkg/a.go", "secret/b.go"},
 		DeletedPaths:   []string{"pkg/old.go", "secret/old.go"},
 		FindingsCount:  2,
-		FindingsStored: 2,
+		FindingsStored: new(2),
 		Findings: []api.SecurityFinding{
 			{RuleID: "r.vis", Level: api.FindingLevelHigh, Locations: []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 1}}},
 			{RuleID: "r.hid", Level: api.FindingLevelHigh, Locations: []api.SecurityFindingLocation{{URI: "secret/b.go", StartLine: 2}}},
@@ -88,7 +88,7 @@ func TestCallerScopeNarrowScanAndCoverageHelpers(t *testing.T) {
 		CoverageStatus: api.ScanCoverageComplete,
 		DetailPrunedAt: "2026-04-02T00:00:00Z",
 		FindingsCount:  2,
-		FindingsStored: 2,
+		FindingsStored: new(2),
 		Result:         json.RawMessage(`{"raw":true}`),
 	}
 	narrowedPruned, pCounts, pWithheld := scope.NarrowScan(pruned, folder)
@@ -513,7 +513,7 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 				Scan: &api.CodeScan{
 					ID: "scan-osv", CanonicalPath: canonA, ScannerID: "osv", Status: api.CodeScanStatusComplete,
 					CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
-					FindingsCount: 1, FindingsStored: 1, Findings: []api.SecurityFinding{sharedFinding},
+					FindingsCount: 1, FindingsStored: new(1), Findings: []api.SecurityFinding{sharedFinding},
 				},
 			},
 			{
@@ -521,7 +521,7 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 				Scan: &api.CodeScan{
 					ID: "scan-trivy", CanonicalPath: canonA, ScannerID: "trivy", Status: api.CodeScanStatusComplete,
 					CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
-					DetailPrunedAt: "2026-04-02T23:05:00Z", FindingsCount: 1, FindingsStored: 1,
+					DetailPrunedAt: "2026-04-02T23:05:00Z", FindingsCount: 1, FindingsStored: new(1),
 				},
 			},
 		},

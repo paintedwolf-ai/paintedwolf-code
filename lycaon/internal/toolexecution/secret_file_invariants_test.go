@@ -25,7 +25,7 @@ import (
 
 type invariantCheckpointMgr struct {
 	hitl.CheckpointManager
-	status hitl.DecisionStatus
+	status api.CheckpointStatus
 	result *hitl.DecisionResult
 	req    hitl.CheckpointRequest
 	err    error
@@ -36,12 +36,12 @@ func (m *invariantCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.C
 	if m.err != nil {
 		return nil, m.err
 	}
-	return &hitl.CheckpointResponse{CheckpointID: "chk-invariant", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "chk-invariant", Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *invariantCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	resp := &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: m.status, Result: m.result}
-	if m.status != hitl.DecisionStatusPending {
+	if m.status != api.CheckpointStatusPending {
 		resp.ResolvedBy = authzledger.ResolvedByHuman
 	}
 	return resp, nil
@@ -126,7 +126,7 @@ func runInvariant1Case1B(t *testing.T, service *secretcap.Service, m *secretmatc
 
 			{
 				recorder := &capabilityRecorder{}
-				mgr := &invariantCheckpointMgr{status: hitl.DecisionStatusApproved}
+				mgr := &invariantCheckpointMgr{status: api.CheckpointStatusApproved}
 				exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 				exec.Secrets.SetSecretMatcher(m)
 				exec.Approvals.SetAuthzRecorder(recorder)
@@ -175,7 +175,7 @@ func runInvariant1Case1B(t *testing.T, service *secretcap.Service, m *secretmatc
 
 			{
 				recorder := &capabilityRecorder{}
-				mgr := &invariantCheckpointMgr{status: hitl.DecisionStatusRejected}
+				mgr := &invariantCheckpointMgr{status: api.CheckpointStatusRejected}
 				exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 				exec.Secrets.SetSecretMatcher(m)
 				exec.Approvals.SetAuthzRecorder(recorder)
@@ -217,7 +217,7 @@ func runInvariant1Case1B(t *testing.T, service *secretcap.Service, m *secretmatc
 func runInvariant1Case1C(t *testing.T, service *secretcap.Service, m *secretmatch.Matcher, projSecretRef, projSecretVal string) {
 	t.Run("grant_covered_skips_card", func(t *testing.T) {
 		recorder := &capabilityRecorder{}
-		mgr := &invariantCheckpointMgr{status: hitl.DecisionStatusPending}
+		mgr := &invariantCheckpointMgr{status: api.CheckpointStatusPending}
 		exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 		exec.Secrets.SetSecretMatcher(m)
 		exec.Approvals.SetAuthzRecorder(recorder)

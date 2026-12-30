@@ -44,7 +44,8 @@ export function sectionRows(digest: SourceComparisonDigest | undefined): number 
 }
 
 function sectionIsNoop(digest: SourceComparisonDigest | undefined): boolean {
-  return digestIsNoop(digest) || digestIsBinary(digest) || (digest !== undefined && !digest.in_range);
+  if (!digest || digest.failure) return false;
+  return digestIsNoop(digest) || digestIsBinary(digest) || !digest.in_range;
 }
 
 const headerSlots = new Map<string, ReaderSlot>();

@@ -72,9 +72,14 @@ export function applyBackgroundProcessEvent(ev: BackgroundProcessEvent): void {
   if (!sessionId || !processId) return;
   const refresh = refreshTokens.get(sessionId); if (refresh) refresh.changed = true;
   const id = key(sessionId, processId); const prev = snapshots.get(id);
-  const before = textCache.get(id) ?? "";
-  const text = ev.stream === "exit" || ev.stream === "status" ? before : ev.reset ? ev.text ?? "" : before + (ev.text ?? "");
-  rememberText(id, text);
+  const cached = textCache.get(id);
+  const isMetadataOnly = ev.stream === "exit" || ev.stream === "status";
+  let textLength = 0;
+  if (!isMetadataOnly) {
+    const text = ev.reset ? (ev.text ?? "") : (cached ?? "") + (ev.text ?? "");
+    rememberText(id, text);
+    textLength = text.length;
+  }
   const liveness = ev.running ? (ev.liveness ?? prev?.liveness) : undefined;
   const terminationReason = ev.running ? undefined : (ev.termination_reason ?? prev?.terminationReason);
   const activity = ev.running ? undefined : (ev.activity ?? prev?.activity);
@@ -88,7 +93,7 @@ export function applyBackgroundProcessEvent(ev: BackgroundProcessEvent): void {
     exitCode: ev.exit_code ?? prev?.exitCode,
     ...(activity ? { activity } : {}),
     ...(terminationReason ? { terminationReason } : {}),
-    truncated: text.length > MAX_BACKGROUND_TEXT_CHARS || ev.truncated || prev?.truncated,
+    truncated: textLength > MAX_BACKGROUND_TEXT_CHARS || ev.truncated || prev?.truncated,
   });
   touchSession(sessionId);
   notify(
@@ -160,19 +165,22 @@ export function applyBackgroundProcessOutputs(sessionId: string, outputs: readon
   const sid = sessionId.trim(); if (!sid) return;
   const list = outputs ?? [];
   refreshTokens.delete(sid);
+  for (const id of preparing.keys()) if (id.startsWith(`${sid}:`)) preparing.delete(id);
   const visible = new Set(list.flatMap(output => output?.process_id?.trim() ? [key(sid, output.process_id.trim())] : []));
   for (const [id, snapshot] of snapshots) if (snapshot.sessionId === sid && !visible.has(id)) { snapshots.delete(id); textCache.delete(id); }
   for (const output of list) if (output) applyOutput(sid, output);
   hydratedSessions.add(sid); touchSession(sid); notify(sid);
 }
-/** Prepare a nearby card's bounded output; reject a response overtaken by events. */
+/** Prepare a nearby card's bounded output; reject a response overtaken by events or snapshots. */
 export function prepareBackgroundProcessOutput(client: BackgroundProcessSnapshotClient, sessionId: string, processId: string): Promise<void> {
-  const id = key(sessionId, processId); const before = snapshots.get(id);
+  const sid = sessionId.trim(); const pid = processId.trim();
+  if (!sid || !pid) return Promise.resolve();
+  const id = key(sid, pid); const before = snapshots.get(id);
   if (before && textCache.get(id) !== undefined) return Promise.resolve();
   const pending = preparing.get(id); if (pending) return pending;
-  const request = client.getSessionBackgroundProcessOutput(sessionId, processId).then(output => {
+  const request = client.getSessionBackgroundProcessOutput(sid, pid).then(output => {
     if (preparing.get(id) !== request || snapshots.get(id) !== before) return;
-    applyOutput(sessionId, output); touchSession(sessionId); notify(sessionId, processId);
+    applyOutput(sid, output); touchSession(sid); notify(sid, pid);
   }).finally(() => { if (preparing.get(id) === request) preparing.delete(id); });
   preparing.set(id, request);
   return request;

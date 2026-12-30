@@ -105,7 +105,12 @@ func compiledTables() map[Name]Table {
 	for _, r := range compiled {
 		t := Table{Database: r.Database}
 		for _, c := range r.Columns {
-			t.Columns = append(t.Columns, Column{Name: c, Type: "TEXT"})
+			col := Column{Name: c, Type: "TEXT"}
+			if c == "untrusted" {
+				col.Type = "INTEGER"
+				col.Required = true
+			}
+			t.Columns = append(t.Columns, col)
 		}
 		for _, c := range r.Arguments {
 			t.Columns = append(t.Columns, Column{Name: c, Type: "TEXT", Hidden: true})

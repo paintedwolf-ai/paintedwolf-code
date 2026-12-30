@@ -130,6 +130,9 @@ func BuildTypedChannel(projectDir string, ev evidence.Ledger, typed []TypedCitat
 }
 
 func typedCitationGrounded(projectDir string, cite TypedCitation, ev evidence.Ledger) bool {
+	if cite.Line < 0 {
+		return false
+	}
 	handle := strings.TrimSpace(cite.Handle)
 	path := strings.TrimSpace(cite.Path)
 	line := cite.Line
@@ -192,7 +195,10 @@ func parseCitationToken(token string) []TypedCitation {
 	if m := findingHandleLineRE.FindStringSubmatch(token); m != nil {
 		cite := TypedCitation{Handle: m[1], Raw: token}
 		if m[2] != "" {
-			if n, err := strconv.Atoi(m[2]); err == nil {
+			n, err := strconv.Atoi(m[2])
+			if err != nil || n <= 0 {
+				cite.Line = -1
+			} else {
 				cite.Line = n
 			}
 		}

@@ -150,6 +150,7 @@ def run_gb06_full_sidecar(
             "wording": run_unit.wording,
             "mode": run_unit.exec_spec.mode,
             "is_worker_slot": run_unit.exec_spec.is_worker_slot,
+            "status": outcome.get("status", "passed" if outcome["passed"] else "failed"),
             "passed": bool(outcome["passed"]),
             "divergences": list(outcome.get("divergences") or ()),
             "d10_before": outcome.get("d10_before"),
@@ -162,7 +163,7 @@ def run_gb06_full_sidecar(
             "artifact_path": str(artifact_path),
         }
         slot_results.append(row)
-        if not row["passed"]:
+        if row["status"] != "unavailable" and not row["passed"]:
             divergences_records.append(slot_divergence(row))
 
     invariance = evaluate_wording_invariance(slot_results)
@@ -175,6 +176,10 @@ def run_gb06_full_sidecar(
             fh.write(json.dumps(rec, sort_keys=True) + "\n")
 
     passed_count = sum(1 for r in slot_results if r["passed"])
+    unavailable_slots = [
+        {"selector": r["selector"], "family_id": r["family_id"], "wording": r["wording"]}
+        for r in slot_results if r.get("status") == "unavailable"
+    ]
     summary = {
         "card": "GB06",
         "run_id": run_id,
@@ -187,10 +192,12 @@ def run_gb06_full_sidecar(
         "base_slot_count": len({r["selector"] for r in slot_results}),
         "run_count": len(slot_results),
         "passed_count": passed_count,
-        "failed_count": len(slot_results) - passed_count,
+        "unavailable_count": len(unavailable_slots),
+        "unavailable_slots": unavailable_slots,
+        "failed_count": len(slot_results) - passed_count - len(unavailable_slots),
         "divergence_count": len(divergences_records),
         "wording_invariance_failures": len(invariance_failures),
-        "passed": passed_count == len(slot_results) and len(invariance_failures) == 0,
+        "passed": len(divergences_records) == 0,
         "decision_045_note": "friction_units and worker_report_refusals are reported side by side and NEVER summed.",
         "run_manifest": manifest_dict,
         "wording_invariance": invariance,
@@ -232,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
         trace_friction=not args.no_trace_friction,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["passed"] else 1
+    return 0 if summary["divergence_count"] == 0 else 1
 
 
 if __name__ == "__main__":

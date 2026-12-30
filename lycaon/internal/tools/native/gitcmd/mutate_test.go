@@ -457,3 +457,55 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckoutDotFromSubfolderPreservesChangesOutsideSubfolder(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		useSubCwd bool
+		argv      []string
+	}{
+		{
+			name: "git -C sub checkout .",
+			argv: []string{"git", "-C", "sub", "checkout", "."},
+		},
+		{
+			name:      "subfolder cwd git checkout .",
+			useSubCwd: true,
+			argv:      []string{"git", "checkout", "."},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.write("other/sibling.txt", "orig sibling\n")
+			h.git("add", "other/sibling.txt")
+			h.git("commit", "-q", "-m", "add sibling")
+
+			// Dirty a file inside sub/ and two files beside sub/.
+			h.write("sub/b.txt", "dirty inside\n")
+			h.write("a.txt", "dirty root\n")
+			h.write("other/sibling.txt", "dirty sibling\n")
+
+			if tc.useSubCwd {
+				var err error
+				h.paths, err = projectpaths.NewProgramPaths(t.Context(), h.owners.Boundary, h.tc, filepath.Join(h.root, "sub"))
+				testutil.FailErr(t, "NewProgramPaths sub", err)
+			}
+
+			r := h.exec(tc.argv...)
+			if r.err != nil || r.result.Status != 0 {
+				t.Fatalf("%v failed: status=%d err=%v stderr=%q", tc.argv, r.result.Status, r.err, r.stderr)
+			}
+			if got := h.read("sub/b.txt"); got != "bee\n" {
+				t.Fatalf("sub/b.txt = %q, want restored %q", got, "bee\n")
+			}
+			if got := h.read("a.txt"); got != "dirty root\n" {
+				t.Fatalf("a.txt outside sub/ was overwritten: got %q, want %q", got, "dirty root\n")
+			}
+			if got := h.read("other/sibling.txt"); got != "dirty sibling\n" {
+				t.Fatalf("other/sibling.txt outside sub/ was overwritten: got %q, want %q", got, "dirty sibling\n")
+			}
+		})
+	}
+}

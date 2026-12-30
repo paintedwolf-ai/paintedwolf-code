@@ -80,11 +80,11 @@ func (s *SQLStore) commitApprovalOperation(
 		return false, fmt.Errorf("approval operation %s is not prepared", row.ID)
 	}
 	committed := row
-	committed.Status = DecisionStatusApproved
+	committed.Status = api.CheckpointStatusApproved
 	committed.Result = result
 	committed.ResolvedAt = &resolvedAt
 	committed.Resolution = &resolution
-	if err := recordCheckpointDecisionTx(ctx, tx, committed, DecisionStatusApproved); err != nil {
+	if err := recordCheckpointDecisionTx(ctx, tx, committed, api.CheckpointStatusApproved); err != nil {
 		return false, err
 	}
 	if seal != nil {
@@ -108,7 +108,7 @@ func (s *SQLStore) commitApprovalOperation(
 // recordCheckpointDecisionTx stages a decision for the model. The first one
 // made before the call's result is recorded goes with that result; every other
 // one gets its own message.
-func recordCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status DecisionStatus) error {
+func recordCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status api.CheckpointStatus) error {
 	toolCallID := checkpointToolCallID(row)
 	if toolCallID == "" {
 		return nil

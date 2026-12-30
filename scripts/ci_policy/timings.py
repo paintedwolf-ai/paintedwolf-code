@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import zipfile
@@ -351,11 +352,16 @@ def merge(paths):
                               for (package, name), seconds in tests.items()])}
 
 
+def _numeric_path_key(path):
+    return tuple((0, int(part)) if part.isdigit() else (1, part)
+                 for part in re.split(r"(\d+)", str(path)))
+
+
 def publish(receipts, output, environment):
     """One file for the whole run, bound to the source it measured."""
     # One directory per receipt; the archive may root it at `ci/`. A later attempt sorts after the one it reran.
-    measured = merge(sorted(Path(receipts).glob("*/**/timings.json")))
-    measured["specs"] = merge_specs(sorted(Path(receipts).glob(f"*/**/{SPEC_FILES}")))
+    measured = merge(sorted(Path(receipts).glob("*/**/timings.json"), key=_numeric_path_key))
+    measured["specs"] = merge_specs(sorted(Path(receipts).glob(f"*/**/{SPEC_FILES}"), key=_numeric_path_key))
     measured.update(run=int(environment["GITHUB_RUN_ID"]),
                     source_sha=environment["SOURCE_SHA"], source_tree=environment["SOURCE_TREE"])
     Path(output).write_text(json.dumps(measured, indent=2, sort_keys=True) + "\n")

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { For, Show, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { AnchoredSurface } from "./AnchoredSurface.tsx";
 
 const anchorRect = {
@@ -287,5 +288,43 @@ describe("AnchoredSurface", () => {
     fireEvent.keyDown(outside!, { key: "Escape" });
     flush();
     expect(dismissTip).toHaveBeenCalledOnce();
+  });
+
+  it("ignores surfaces in hidden retained tabs when choosing the topmost surface for Escape", () => {
+    const dismissVisible = vi.fn();
+    const dismissHidden = vi.fn();
+    let outside: HTMLButtonElement | undefined;
+    render(() => (
+      <>
+        <button ref={outside} type="button">Outside</button>
+        <ResidentPresenceProvider presence="active">
+          <AnchoredSurface
+            anchor={() => anchorRect}
+            role="menu"
+            menuFocus="managed"
+            ariaLabel="Visible menu"
+            onDismiss={dismissVisible}
+          >
+            <div>Visible menu</div>
+          </AnchoredSurface>
+        </ResidentPresenceProvider>
+        <ResidentPresenceProvider presence="idle">
+          <AnchoredSurface
+            anchor={() => anchorRect}
+            role="menu"
+            menuFocus="managed"
+            ariaLabel="Hidden tab menu"
+            onDismiss={dismissHidden}
+          >
+            <div>Hidden tab menu</div>
+          </AnchoredSurface>
+        </ResidentPresenceProvider>
+      </>
+    ));
+
+    fireEvent.keyDown(outside!, { key: "Escape" });
+    flush();
+    expect(dismissVisible).toHaveBeenCalledOnce();
+    expect(dismissHidden).not.toHaveBeenCalled();
   });
 });

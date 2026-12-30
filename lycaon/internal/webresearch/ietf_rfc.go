@@ -106,14 +106,14 @@ func (p *ietfRFCProvider) Search(ctx context.Context, s Settings, query string, 
 		}
 		okCount++
 		for _, h := range part {
+			if len(hits) >= count {
+				break
+			}
 			if _, dup := seen[h.URL]; dup {
 				continue
 			}
 			seen[h.URL] = struct{}{}
 			hits = append(hits, h)
-			if len(hits) >= count {
-				break
-			}
 		}
 	}
 	if len(hits) == 0 && okCount == 0 {

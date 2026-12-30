@@ -267,21 +267,25 @@ class D1SidecarProcess:
             }
         )
         self._log_file = self.log_path.open("w", encoding="utf-8")
-        argv = [str(self.binary_path), "serve", "--db", str(self.db_path)]
-        self._proc = subprocess.Popen(
-            argv,
-            cwd=str(self.repo_root),
-            env=env,
-            stdout=self._log_file,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        self.transport = HTTPTransport(self.base_url, self.token)
-        self.driver = SidecarDriver(self.transport)
-        self._wait_healthy(timeout_s=30.0)
-        # NewManualProvider starts with autoEnabled=true; disable auto-reply so
-        # coordinator turns pause at /harness/llm/pending for deterministic tool calls.
-        self.transport.request("/harness/llm/auto", {"enabled": False}, method="POST")
+        try:
+            argv = [str(self.binary_path), "serve", "--db", str(self.db_path)]
+            self._proc = subprocess.Popen(
+                argv,
+                cwd=str(self.repo_root),
+                env=env,
+                stdout=self._log_file,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            self.transport = HTTPTransport(self.base_url, self.token)
+            self.driver = SidecarDriver(self.transport)
+            self._wait_healthy(timeout_s=30.0)
+            # NewManualProvider starts with autoEnabled=true; disable auto-reply so
+            # coordinator turns pause at /harness/llm/pending for deterministic tool calls.
+            self.transport.request("/harness/llm/auto", {"enabled": False}, method="POST")
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
         self.launch_receipt = {
             "pid": self._proc.pid,
             "port": self.port,

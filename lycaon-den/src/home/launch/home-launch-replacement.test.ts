@@ -1,4 +1,4 @@
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHomeComposition } from "../home-composition.ts";
@@ -12,6 +12,7 @@ import { homeOutbox } from "./home-outbox.ts";
 import { launchStore } from "./home-launch-state.ts";
 import {
   forgetLaunch,
+  homeLaunches,
   loadHomeLaunches,
   readLaunchBytes,
   rememberHost,
@@ -760,9 +761,13 @@ describe("atomic home launch replacement and intake sweep safety", () => {
       flushPaintCallbacks();
       await launchStore.writeChain;
 
-      // Release delayed putBlob -> post-put check sees item removed and automatically sweeps reclamation.
+      // Release delayed putBlob -> wait for both putBlob write and post-put sweep before asserting removal.
+      const sweepsBefore = bridge.sweepCalls().length;
       releasePut!();
-      await vi.waitFor(() => expect(bridge.hasBlob(delayedItemId)).toBe(false));
+      await vi.waitFor(() => {
+        expect(bridge.sweepCalls().length).toBeGreaterThan(sweepsBefore);
+        expect(bridge.hasBlob(delayedItemId)).toBe(false);
+      });
     } finally {
       dispose();
     }
@@ -954,6 +959,381 @@ describe("atomic home launch replacement and intake sweep safety", () => {
       });
       expect(bridge.manifest()?.composition?.chips[0]?.itemId).toBe(itemId);
     } finally {
+      dispose();
+    }
+  });
+
+  it("scopes late-finishing attachment cleanup to its own composition revision so another window's draft and file survive", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+    const oldItemId = "11111111-1111-4111-8111-111111111111";
+    const otherItemId = "22222222-2222-4222-8222-222222222222";
+
+    let dispose!: () => void;
+    let composition!: ReturnType<typeof createHomeComposition>;
+    createRoot((end) => {
+      dispose = end;
+      composition = createHomeComposition({ mode: () => "agent" });
+    });
+
+    try {
+      let releasePut: (() => void) | undefined;
+      bridge.setOnNextPutBlob(
+        () =>
+          new Promise<void>((resolve) => {
+            releasePut = resolve;
+          }),
+      );
+
+      const oldFile = new File(["old-bytes"], "old.txt", { type: "text/plain" });
+      composition.setAttachments([
+        {
+          id: oldItemId,
+          kind: "web-file",
+          name: "old.txt",
+          file: oldFile,
+          mime: "text/plain",
+          byteLength: oldFile.size,
+        },
+      ]);
+      await vi.waitFor(() => expect(releasePut).toBeDefined());
+
+      // Clear Home in window 1 while putBlob for oldFile is still held.
+      composition.clearAttachments();
+      await flushMicrotasks();
+      flushPaintCallbacks();
+      await launchStore.writeChain;
+
+      // Window 2 saves a new composition with its own file into the shared outbox.
+      await outbox.putBlob(otherItemId, new Blob(["other-window-bytes"], { type: "text/plain" }));
+      const currentRev = bridge.manifest()?.revision ?? 0;
+      bridge.commitExternal({
+        format: 1,
+        revision: currentRev + 1,
+        launches: [],
+        composition: {
+          id: "other-window-comp",
+          revision: 1,
+          text: "Other window text",
+          mode: "agent",
+          chips: [
+            {
+              kind: "bytes",
+              itemId: otherItemId,
+              name: "other.txt",
+              mime: "text/plain",
+              byteLength: 18,
+              snapshot: "ready",
+            },
+          ],
+          updatedAt: Date.now(),
+        },
+      });
+
+      // Release the held putBlob; wait for the post-put sweep to finish.
+      const sweepsBefore = bridge.sweepCalls().length;
+      releasePut!();
+      await vi.waitFor(() => {
+        expect(bridge.sweepCalls().length).toBeGreaterThan(sweepsBefore);
+        expect(bridge.hasBlob(oldItemId)).toBe(false);
+      });
+
+      // Reload: window 2's composition and file stay intact; only oldItemId is gone.
+      resetLaunchStore();
+      const loaded = await loadHomeLaunches();
+      expect(loaded.composition?.id).toBe("other-window-comp");
+      expect(loaded.composition?.text).toBe("Other window text");
+      expect(bridge.hasBlob(otherItemId)).toBe(true);
+      expect(await (await readLaunchBytes(otherItemId))?.text()).toBe("other-window-bytes");
+      expect(bridge.hasBlob(oldItemId)).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("removes saved older revisions of the same composition on immediate send while keeping newer revisions and other ids", async () => {
+    const bridge = installNativeHomeOutboxMock();
+
+    let dispose!: () => void;
+    let composition!: ReturnType<typeof createHomeComposition>;
+    createRoot((end) => {
+      dispose = end;
+      composition = createHomeComposition({ mode: () => "agent" });
+    });
+
+    try {
+      // Save revision 1 to storage.
+      composition.setText("Older saved text");
+      await flushMicrotasks();
+      flushPaintCallbacks();
+      await launchStore.writeChain;
+      expect(bridge.manifest()?.composition?.revision).toBe(1);
+
+      // Edit to revision 2 and submit immediately before paint saves revision 2.
+      composition.setText("Edited right before send");
+      await flushMicrotasks();
+      const frozen = composition.take();
+      expect(frozen.compositionRevision).toBe(2);
+
+      let committed: string | undefined;
+      submitHomeLaunch(
+        {
+          text: frozen.text,
+          mode: "agent",
+          chips: [],
+          compositionId: frozen.compositionId,
+          compositionRevision: frozen.compositionRevision,
+        },
+        (winner) => { committed = winner; },
+      );
+      flushPaintCallbacks();
+      await vi.waitFor(() => expect(committed).toBeDefined());
+
+      // Reload: older revision 1 of the sent composition was removed.
+      resetLaunchStore();
+      const loaded = await loadHomeLaunches();
+      expect(loaded.composition).toBeUndefined();
+
+      // Newer revision of the same id is preserved.
+      const revNow = bridge.manifest()!.revision;
+      bridge.commitExternal({
+        format: 1,
+        revision: revNow + 1,
+        launches: [],
+        composition: {
+          id: "same-id",
+          revision: 5,
+          text: "Newer revision",
+          chips: [],
+          updatedAt: Date.now(),
+        },
+      });
+      let committed2: string | undefined;
+      submitHomeLaunch(
+        {
+          text: "Older send",
+          mode: "agent",
+          chips: [],
+          compositionId: "same-id",
+          compositionRevision: 3,
+        },
+        (winner) => { committed2 = winner; },
+      );
+      flushPaintCallbacks();
+      await vi.waitFor(() => expect(committed2).toBeDefined());
+      expect(bridge.manifest()?.composition?.text).toBe("Newer revision");
+
+      // Different composition id is also preserved.
+      const revAfter = bridge.manifest()!.revision;
+      bridge.commitExternal({
+        format: 1,
+        revision: revAfter + 1,
+        launches: [],
+        composition: {
+          id: "other-id",
+          revision: 1,
+          text: "Other composition",
+          chips: [],
+          updatedAt: Date.now(),
+        },
+      });
+      let committed3: string | undefined;
+      submitHomeLaunch(
+        {
+          text: "Another send",
+          mode: "agent",
+          chips: [],
+          compositionId: "unrelated-id",
+          compositionRevision: 2,
+        },
+        (winner) => { committed3 = winner; },
+      );
+      flushPaintCallbacks();
+      await vi.waitFor(() => expect(committed3).toBeDefined());
+      expect(bridge.manifest()?.composition?.id).toBe("other-id");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("refuses startAgain and editOnHome when another window advanced the launch revision, and keeps showing the remaining launch", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+    const itemId = "33333333-3333-4333-8333-333333333333";
+    const launchId = "launch-concurrent-edit";
+
+    let dispose!: () => void;
+    let controller!: ReturnType<typeof createHomeLaunchController>;
+    let shell!: ReturnType<typeof createShellStore>;
+    createRoot((end) => {
+      dispose = end;
+      shell = createShellStore("connected");
+      controller = createHomeLaunchController({
+        shell,
+        appStore: createAppStore(),
+        recents: createRecentsStore(),
+        showProjects: vi.fn(),
+        resumeSession: vi.fn(async () => undefined),
+      });
+    });
+
+    try {
+      const base = makeFailedLaunch(launchId, itemId);
+      await outbox.putBlob(itemId, new Blob(["shared-bytes"]));
+      await outbox.commit({ ...emptyManifest(), launches: [base], foregroundLaunchId: launchId }, 0);
+      await loadHomeLaunches();
+      shell.openLaunch(launchId);
+
+      // Another window edits the same launch (bumping localRevision from 1 to 2).
+      const editedInOtherWindow: LaunchRecord = {
+        ...base,
+        localRevision: 2,
+        text: "Edited in second window",
+      };
+      bridge.commitExternal({
+        format: 1,
+        revision: 2,
+        launches: [editedInOtherWindow],
+        foregroundLaunchId: launchId,
+      });
+
+      // startAgain must refuse, keep the second window's edit, and show launchId (not the removed replacement).
+      controller.startAgain(launchId);
+      const optimisticNext = shell.state.launch?.launchId;
+      expect(optimisticNext).toBeTruthy();
+      expect(optimisticNext).not.toBe(launchId);
+      flushPaintCallbacks();
+      await vi.waitFor(() => {
+        expect(shell.state.launch?.launchId).toBe(launchId);
+      });
+      expect(homeLaunches.record(optimisticNext!)).toBeUndefined();
+      expect(homeLaunches.record(launchId)?.text).toBe("Edited in second window");
+      expect(bridge.manifest()?.launches.find((l) => l.launchId === launchId)?.text).toBe("Edited in second window");
+
+      // Another window bumps localRevision again (2 -> 3) before editOnHome runs.
+      bridge.commitExternal({
+        format: 1,
+        revision: 3,
+        launches: [{ ...editedInOtherWindow, localRevision: 3, text: "Third window edit" }],
+        foregroundLaunchId: launchId,
+      });
+
+      const restored = await restoreLaunchToComposition(launchId, {
+        id: "stale-restore",
+        revision: 1,
+        text: "Stale window text",
+        chips: [],
+        updatedAt: Date.now(),
+      });
+      expect(restored).toBe(false);
+      expect(bridge.manifest()?.composition).toBeUndefined();
+      expect(bridge.manifest()?.launches.find((l) => l.launchId === launchId)?.text).toBe("Third window edit");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("reopens the old launch with its text when startAgain fails to save", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+    const itemId = "44444444-4444-4444-8444-444444444444";
+    const launchId = "launch-failed-save-restart";
+
+    let dispose!: () => void;
+    let controller!: ReturnType<typeof createHomeLaunchController>;
+    let shell!: ReturnType<typeof createShellStore>;
+    createRoot((end) => {
+      dispose = end;
+      shell = createShellStore("connected");
+      controller = createHomeLaunchController({
+        shell,
+        appStore: createAppStore(),
+        recents: createRecentsStore(),
+        showProjects: vi.fn(),
+        resumeSession: vi.fn(async () => undefined),
+      });
+    });
+
+    try {
+      const base = makeFailedLaunch(launchId, itemId);
+      await outbox.putBlob(itemId, new Blob(["kept-bytes"]));
+      await outbox.commit({ ...emptyManifest(), launches: [base], foregroundLaunchId: launchId }, 0);
+      await loadHomeLaunches();
+      shell.openLaunch(launchId);
+
+      // Simulate durable commit failure during startAgain.
+      bridge.setFailCommits(true);
+      controller.startAgain(launchId);
+      const optimisticNext = shell.state.launch?.launchId;
+      expect(optimisticNext).toBeTruthy();
+      expect(optimisticNext).not.toBe(launchId);
+
+      flushPaintCallbacks();
+      await vi.waitFor(() => {
+        expect(shell.state.launch?.launchId).toBe(launchId);
+      });
+      expect(homeLaunches.record(optimisticNext!)).toBeUndefined();
+      expect(homeLaunches.record(launchId)?.text).toBe("Fix workspace setup");
+      expect(bridge.manifest()?.launches.find((l) => l.launchId === launchId)?.text).toBe("Fix workspace setup");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("preserves a newer waiting draft save when a late-finishing removed-attachment cleanup runs", async () => {
+    let releasePutBlob!: () => void;
+    const putBlobBlocked = new Promise<void>((resolve) => {
+      releasePutBlob = resolve;
+    });
+    const outbox = homeOutbox();
+    const realPutBlob = outbox.putBlob.bind(outbox);
+    const putSpy = vi.spyOn(outbox, "putBlob").mockImplementation(async (itemId, bytes) => {
+      await putBlobBlocked;
+      await realPutBlob(itemId, bytes);
+    });
+
+    let comp!: ReturnType<typeof createHomeComposition>;
+    let dispose!: () => void;
+    createRoot((end) => {
+      dispose = end;
+      comp = createHomeComposition({ mode: () => "agent" });
+    });
+
+    try {
+      // 1. Save text and file; putBlob is held.
+      comp.setText("initial text");
+      comp.setAttachments([
+        {
+          id: "item-late",
+          kind: "web-file",
+          name: "notes.txt",
+          file: new File(["hello"], "notes.txt", { type: "text/plain" }),
+          mime: "text/plain",
+          byteLength: 5,
+        },
+      ]);
+      flush();
+      await Promise.resolve();
+
+      // 2. Remove the file and change text; let the new draft save wait.
+      comp.setAttachments([]);
+      comp.setText("newer text after remove");
+      flush();
+      flushPaintCallbacks();
+
+      // 3. Release the late putBlob; cleanup must NOT overwrite the waiting newer draft save.
+      releasePutBlob();
+      await vi.waitFor(async () => {
+        const stored = await outbox.read();
+        expect(stored.composition?.text).toBe("newer text after remove");
+      });
+
+      // 4. Reload / restore verifies the new text survived.
+      const storedAfter = await outbox.read();
+      expect(storedAfter.composition?.text).toBe("newer text after remove");
+      expect(storedAfter.composition?.chips).toEqual([]);
+    } finally {
+      putSpy.mockRestore();
       dispose();
     }
   });

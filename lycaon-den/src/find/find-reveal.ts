@@ -5,6 +5,7 @@ export type FindRevealHost = {
   /** This data provider supplies the corpus for its virtualized descendants. */
   ownsCorpus?: boolean;
   remoteMatches?: () => readonly { from: number; to: number }[];
+  isIncomplete?: () => boolean;
   revealRemoteMatch?: (index: number) => void;
   /** Element containing the collapsible region. */
   hostEl: () => HTMLElement | null;

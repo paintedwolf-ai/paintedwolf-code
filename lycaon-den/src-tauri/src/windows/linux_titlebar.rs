@@ -6,22 +6,34 @@
 //! menu only for a real pointer press, so each web view records its latest
 //! button press and the menu is anchored to it.
 
+#[cfg(any(target_os = "linux", test))]
+use std::time::Duration;
+
 use tauri::WebviewWindow;
 
 use super::linux_decorations::TitlebarAction;
+
+/// A press older than this no longer belongs to the click that asked for the menu.
+#[cfg(any(target_os = "linux", test))]
+const PRESS_FRESHNESS: Duration = Duration::from_secs(2);
+
+/// Accepts a fresh primary, middle, or secondary pointer press to anchor the window menu.
+#[cfg(any(target_os = "linux", test))]
+fn press_anchors_menu(elapsed: Duration, button: u32) -> bool {
+    elapsed <= PRESS_FRESHNESS && matches!(button, 1..=3)
+}
 
 #[cfg(target_os = "linux")]
 mod native {
     use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use gtk::gdk;
     use gtk::prelude::*;
     use tauri::WebviewWindow;
 
-    /// A press older than this no longer belongs to the click that asked for the menu.
-    const PRESS_FRESHNESS: Duration = Duration::from_secs(2);
+    use super::press_anchors_menu;
 
     thread_local! {
         static PRESSES: RefCell<HashMap<String, (gdk::EventButton, Instant)>> = RefCell::new(HashMap::new());
@@ -65,10 +77,10 @@ mod native {
         let surface = gtk.window().ok_or("the window is not shown")?;
         let press = PRESSES.with(|presses| {
             presses.borrow().get(window.label()).and_then(|(event, at)| {
-                (at.elapsed() <= PRESS_FRESHNESS && event.button() == 3).then(|| event.clone())
+                press_anchors_menu(at.elapsed(), event.button()).then(|| event.clone())
             })
         });
-        let press = press.ok_or("no right-button press to anchor the window menu")?;
+        let press = press.ok_or("no pointer press to anchor the window menu")?;
         let mut event: gdk::Event = (*press).clone();
         if surface.show_window_menu(&mut event) {
             Ok(())
@@ -102,4 +114,19 @@ pub fn install(window: &WebviewWindow) {
     native::install(window);
     #[cfg(not(target_os = "linux"))]
     let _ = window;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_anchor_accepts_any_fresh_titlebar_button_and_rejects_stale_presses() {
+        let fresh = Duration::from_millis(50);
+        assert!(press_anchors_menu(fresh, 1));
+        assert!(press_anchors_menu(fresh, 2));
+        assert!(press_anchors_menu(fresh, 3));
+        assert!(!press_anchors_menu(fresh, 0));
+        assert!(!press_anchors_menu(PRESS_FRESHNESS + Duration::from_millis(1), 3));
+    }
 }

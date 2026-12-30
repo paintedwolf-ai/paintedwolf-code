@@ -86,3 +86,29 @@ func TestDeniedRootLeavesAttachmentUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestHasFolderFollowsSymlinksBeforeDotDot(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	realChild := filepath.Join(base, "real", "child")
+	realSibling := filepath.Join(base, "real", "sibling")
+	lexicalSibling := filepath.Join(base, "sibling")
+	link := filepath.Join(base, "link")
+	testutil.FailErr(t, "mkdir realChild", os.MkdirAll(realChild, 0o700))
+	testutil.FailErr(t, "mkdir realSibling", os.MkdirAll(realSibling, 0o700))
+	testutil.FailErr(t, "mkdir lexicalSibling", os.MkdirAll(lexicalSibling, 0o700))
+	testutil.FailErr(t, "symlink", os.Symlink(realChild, link))
+
+	// Construct the path without filepath.Join so ".." is preserved verbatim.
+	asked := link + string(filepath.Separator) + ".." + string(filepath.Separator) + "sibling"
+	attachedReal, err := HasFolder([]Project{projectWithRoots("p", realSibling)}, asked)
+	testutil.FailErr(t, "HasFolder realSibling", err)
+	if !attachedReal {
+		t.Fatalf("HasFolder(%q, %q) = false, want true (symlink must be followed before '..')", realSibling, asked)
+	}
+	attachedLexical, err := HasFolder([]Project{projectWithRoots("p", lexicalSibling)}, asked)
+	testutil.FailErr(t, "HasFolder lexicalSibling", err)
+	if attachedLexical {
+		t.Fatalf("HasFolder(%q, %q) = true, want false (lexical '..' must not bypass symlink)", lexicalSibling, asked)
+	}
+}

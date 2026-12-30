@@ -236,14 +236,15 @@ impl Delivery {
         let ids = self.delivered.borrow_mut().cancel(sessions);
         let mut failure = None;
         for id in ids {
-            if let Err(error) = call(
+            match call(
                 &self.connection,
                 &self.owner,
                 "CloseNotification",
                 Some(&(id,).to_variant()),
                 deadline,
             ) {
-                failure = Some(error);
+                Ok(_) => self.delivered.borrow_mut().closed(id),
+                Err(error) => failure = Some(error),
             }
         }
         failure.map_or(Ok(()), Err)

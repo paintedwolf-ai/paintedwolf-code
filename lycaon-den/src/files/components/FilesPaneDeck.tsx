@@ -305,7 +305,7 @@ export function FilesPaneDeck(props: {
                         onSaveToActiveCheckout={props.client ? () => void props.documents.saveToActiveCheckout(key) : undefined}
                         onDiscard={() => props.confirmations.requestDiscard(key)}
                         onRejectHunk={(hunk) => void props.restoration.runEditorHunkReject(hunk)}
-                        onRevertFile={() => void props.restoration.runFileRevert(buf.rootId, buf.path)}
+                        onRevertFile={() => void props.restoration.runFileRevert(buf.rootId, buf.path, buf)}
                         onRestoreDeleted={(versionId) => void props.restoration.runDeletedFileRestore(buf, versionId)}
                         onReload={() => {
                           props.confirmations.requestReload(key);

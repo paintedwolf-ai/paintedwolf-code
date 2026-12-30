@@ -86,4 +86,19 @@ describe("display-prefs", () => {
     expect(loaded.display?.showAllModels).toBe(true);
     expect(loaded.display?.diffWordWrap).toBe(false);
   });
+
+  it("merges distinct display fields with concurrent peer storage writes while last write wins on same field", async () => {
+    const { patchAppState } = await import("../../platform/persistence/app-state.ts");
+    // Simulate a peer window saving diffSplit=true to storage before this window reloads.
+    await patchAppState({ display: { diffSplit: true } }, { ...EMPTY_APP_STATE_V1 });
+
+    await saveDiffWordWrap(true);
+    const loaded = await loadAppState();
+    expect(loaded.display).toEqual({ diffSplit: true, diffWordWrap: true });
+
+    // Control: saving the same field from a peer then locally takes the last write.
+    await patchAppState({ display: { diffWordWrap: false } }, loaded);
+    const afterOverwrite = await loadAppState();
+    expect(afterOverwrite.display).toEqual({ diffSplit: true, diffWordWrap: false });
+  });
 });

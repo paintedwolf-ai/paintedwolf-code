@@ -92,6 +92,8 @@ type RetainedArtifactStore struct {
 	now              func() time.Time
 	artifacts        map[string]RetainedArtifact
 	totalBytes       int64
+	reservedCount    int
+	reservedBytes    int64
 	seq              uint64
 }
 
@@ -190,15 +192,22 @@ func (s *RetainedArtifactStore) Put(ctx context.Context, req PutRequest) (Retain
 	sum := sha256.Sum256(payload)
 	digest := hex.EncodeToString(sum[:])
 
+	byteLen := int64(len(payload))
 	s.mu.Lock()
-	if len(s.artifacts)+1 > s.maxArtifacts {
+	nextCount := len(s.artifacts) + s.reservedCount + 1
+	if nextCount > s.maxArtifacts {
+		maxArtifacts := s.maxArtifacts
 		s.mu.Unlock()
-		return RetainedArtifactSummary{}, fmt.Errorf("%w: artifact count %d > %d", ErrArtifactStoreFull, len(s.artifacts)+1, s.maxArtifacts)
+		return RetainedArtifactSummary{}, fmt.Errorf("%w: artifact count %d > %d", ErrArtifactStoreFull, nextCount, maxArtifacts)
 	}
-	if s.totalBytes+int64(len(payload)) > s.maxTotalBytes {
+	nextBytes := s.totalBytes + s.reservedBytes + byteLen
+	if nextBytes > s.maxTotalBytes {
+		maxTotalBytes := s.maxTotalBytes
 		s.mu.Unlock()
-		return RetainedArtifactSummary{}, fmt.Errorf("%w: total bytes %d > %d", ErrArtifactStoreFull, s.totalBytes+int64(len(payload)), s.maxTotalBytes)
+		return RetainedArtifactSummary{}, fmt.Errorf("%w: total bytes %d > %d", ErrArtifactStoreFull, nextBytes, maxTotalBytes)
 	}
+	s.reservedCount++
+	s.reservedBytes += byteLen
 	s.seq++
 	id := newDurableArtifactID(s.now, s.seq)
 	s.mu.Unlock()
@@ -207,6 +216,10 @@ func (s *RetainedArtifactStore) Put(ctx context.Context, req PutRequest) (Retain
 	if s.streamPort != nil {
 		ref, err := s.streamPort.StoreScreened(ctx, id, screenedOut)
 		if err != nil {
+			s.mu.Lock()
+			s.reservedCount--
+			s.reservedBytes -= byteLen
+			s.mu.Unlock()
 			return RetainedArtifactSummary{}, fmt.Errorf("store retained stream: %w", err)
 		}
 		streamRef = &ref
@@ -222,7 +235,7 @@ func (s *RetainedArtifactStore) Put(ctx context.Context, req PutRequest) (Retain
 		ParentOperationID: req.ParentOperationID,
 		Producer:          req.Producer,
 		MediaType:         mediaType,
-		ByteLength:        int64(len(payload)),
+		ByteLength:        byteLen,
 		SHA256:            digest,
 		RedactedCount:     redactions,
 		Truncated:         truncated,
@@ -237,6 +250,8 @@ func (s *RetainedArtifactStore) Put(ctx context.Context, req PutRequest) (Retain
 	}
 
 	s.mu.Lock()
+	s.reservedCount--
+	s.reservedBytes -= byteLen
 	s.artifacts[id] = RetainedArtifact{
 		RetainedArtifactSummary: summary,
 		Data:                    stored,

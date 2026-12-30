@@ -32,22 +32,33 @@ export async function resolveToolApproval(
   let body: ToolApprovalResolveBody;
   if (action === "approve") {
     if (!options?.optionId) throw new Error("Choose how to approve this request.");
+    const pathRungs = options.pathRungs?.length ? [...options.pathRungs] : undefined;
     if (optionNeedsPresence(checkpoint, options.optionId)) {
-      await resolveCheckpointWithPresence(checkpoint.sessionId, checkpoint.checkpointId, options.optionId);
+      await resolveCheckpointWithPresence(
+        checkpoint.sessionId,
+        checkpoint.checkpointId,
+        options.optionId,
+        ...(pathRungs ? [pathRungs] : []),
+      );
       return;
     }
     body = {
       kind: "tool_approval",
       action,
       option_id: options.optionId,
-      ...(options.pathRungs?.length ? { path_rungs: options.pathRungs } : {}),
+      ...(pathRungs ? { path_rungs: pathRungs } : {}),
     };
     try {
       await client.resolveCheckpoint(checkpoint.sessionId, checkpoint.checkpointId, body);
     } catch (error) {
       // The chat locked after this view last heard it was unlocked.
       if (!(error instanceof LycaonApiError) || error.code !== API_ERROR_CODE.PRESENCE_REQUIRED) throw error;
-      await resolveCheckpointWithPresence(checkpoint.sessionId, checkpoint.checkpointId, options.optionId);
+      await resolveCheckpointWithPresence(
+        checkpoint.sessionId,
+        checkpoint.checkpointId,
+        options.optionId,
+        ...(pathRungs ? [pathRungs] : []),
+      );
     }
     return;
   } else {

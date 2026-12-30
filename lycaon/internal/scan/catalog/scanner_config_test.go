@@ -45,13 +45,25 @@ func TestValidateScannerConfigRequiresContractFields(t *testing.T) {
 }
 
 func TestValidateScannerConfigRequiresExternalScanTarget(t *testing.T) {
-	entry := scancatalog.ScannerEntry{
+	base := scancatalog.ScannerEntry{
 		ID: "scanner", Driver: scancatalog.DriverExternal, Engine: "engine",
 		ScopeKind: string(scancatalog.ScopeDependencies), Categories: []string{"sca"},
-		Command: []string{"scanner", scancatalog.ArgTokenProjectDir}, OutputParser: scanoutput.OutputParserSARIF,
+		OutputParser: scanoutput.OutputParserSARIF,
 	}
-	if err := scancatalog.ValidateScannerConfig(&scancatalog.ScannerConfig{Scanners: []scancatalog.ScannerEntry{entry}}); err == nil {
+	valid := base
+	valid.Command = []string{"scanner", "--sarif", scancatalog.ArgTokenScanTarget}
+	testutil.FailErr(t, "external scanner with scan_target must pass", scancatalog.ValidateScannerConfig(&scancatalog.ScannerConfig{Scanners: []scancatalog.ScannerEntry{valid}}))
+
+	omitted := base
+	omitted.Command = []string{"scanner", "--sarif"}
+	if err := scancatalog.ValidateScannerConfig(&scancatalog.ScannerConfig{Scanners: []scancatalog.ScannerEntry{omitted}}); err == nil {
 		t.Fatal("external scanner without scan_target must fail")
+	}
+
+	projectOnly := base
+	projectOnly.Command = []string{"scanner", scancatalog.ArgTokenProjectDir}
+	if err := scancatalog.ValidateScannerConfig(&scancatalog.ScannerConfig{Scanners: []scancatalog.ScannerEntry{projectOnly}}); err == nil {
+		t.Fatal("external scanner with only project_dir must fail")
 	}
 }
 

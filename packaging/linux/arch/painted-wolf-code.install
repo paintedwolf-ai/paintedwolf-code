@@ -1,3 +1,6 @@
+# The protected launch's generation owner; the path is fixed, never configurable.
+PW_GENERATIONS=/opt/painted-wolf-code/bin/pw-generations
+
 _pw_refresh_desktop() {
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database -q /usr/share/applications
@@ -7,7 +10,28 @@ _pw_refresh_desktop() {
     fi
 }
 
+_pw_install_generation() {
+    # Select this payload for new launches; running launches keep their generation.
+    if ! "$PW_GENERATIONS" install --family pacman; then
+        printf 'painted-wolf-code: ERROR: failed to install protected launch generation and write /etc/paintedwolf/launch.json; Painted Wolf Code will not start until "%s install --family pacman" succeeds as root.\n' "$PW_GENERATIONS" >&2
+        return 1
+    fi
+}
+
+pre_install() {
+    # Report foreign content under the install root (generations a previous
+    # installation's running launch still held may remain). pacman still unpacks
+    # after a non-zero pre_install, and pw-generations in post_install refuses
+    # to select a generation while unlisted files remain under /opt/painted-wolf-code.
+    if [ -d /opt/painted-wolf-code ] && [ -n "$(ls -A /opt/painted-wolf-code 2>/dev/null | grep -vx generations)" ]; then
+        printf '%s\n' 'painted-wolf-code: ERROR: /opt/painted-wolf-code already exists and is not owned by this package' >&2
+        return 1
+    fi
+}
+
 post_install() {
+    rc=0
+    _pw_install_generation || rc=$?
     _pw_refresh_desktop
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
@@ -18,9 +42,12 @@ post_install() {
     else
         printf '%s\n' 'New or reopened app sessions require the packaged vault identity service to establish credential custody. Enable it with your configured systemd or OpenRC service manager; saved credentials remain intact.'
     fi
+    return "$rc"
 }
 
 post_upgrade() {
+    rc=0
+    _pw_install_generation || rc=$?
     _pw_refresh_desktop
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
@@ -31,9 +58,11 @@ post_upgrade() {
         fi
     fi
     printf '%s\n' 'Quit and reopen a running Painted Wolf Code desktop after this upgrade before new credential operations.'
+    return "$rc"
 }
 
 pre_remove() {
+    "$PW_GENERATIONS" remove || printf '%s\n' 'painted-wolf-code: generations still in use remain until reinstall' >&2
     printf '%s\n' 'After disabling the vault identity service, new or reopened app sessions cannot establish credential custody. A running app may retain its loaded key. Stored identities remain on disk; restore the service or reinstall before reopening.'
     if [ -d /run/systemd/system ]; then
         systemctl disable --now paintedwolf-vault-identity.socket
@@ -48,5 +77,27 @@ post_remove() {
     _pw_refresh_desktop
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
+    fi
+    # A generation a launch still held at removal stays until nothing holds its
+    # lifetime lock; the policy that selected it is gone.
+    rm -f /etc/paintedwolf/launch.json
+    rmdir /etc/paintedwolf 2>/dev/null || true
+    for generation in /opt/painted-wolf-code/generations/* /opt/painted-wolf-code/generations/.install-*; do
+        [ -d "$generation" ] && [ ! -L "$generation" ] || continue
+        identity=${generation##*/}
+        identity=${identity#.install-}
+        case "$identity" in
+            *[!0123456789abcdef]*|"") continue ;;
+        esac
+        [ "${#identity}" -eq 64 ] || continue
+        lock="/run/paintedwolf/generation-locks/${identity}.lock"
+        # Lifetime locks are root 0600; never let flock create one with another mode.
+        mkdir -p /run/paintedwolf/generation-locks
+        (umask 077 && : >> "$lock")
+        flock -n -x "$lock" rm -rf -- "$generation" || true
+    done
+    if [ -d /opt/painted-wolf-code ]; then
+        # Never inside generations: a held generation's empty directories are its bytes.
+        find /opt/painted-wolf-code -depth -type d -empty ! -path '/opt/painted-wolf-code/generations/*' -delete 2>/dev/null || true
     fi
 }

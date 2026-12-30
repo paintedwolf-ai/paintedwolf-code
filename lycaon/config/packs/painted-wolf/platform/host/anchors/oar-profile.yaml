@@ -1188,6 +1188,12 @@ host_facts:
  - name: paintedwolf.mcp_probe_in_flight
    type: bool
    diagnostic: true
+ - name: paintedwolf.mcp_definition_changed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.mcp_tool_removed
+   type: bool
+   diagnostic: true
  - name: paintedwolf.page_live_ids
    type: list<string>
    diagnostic: true
@@ -2072,6 +2078,9 @@ host_facts:
    type: list<string>
    diagnostic: true
  - name: paintedwolf.unaccounted_omitted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.unaccounted_groups_omitted
    type: int
    diagnostic: true
  - name: paintedwolf.regressed_group_ids

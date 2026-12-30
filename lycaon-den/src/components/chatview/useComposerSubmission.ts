@@ -13,6 +13,7 @@ import {
 } from "../../chat/composer/composer-attachments.ts";
 import { pendingAttachmentsForSession } from "../../chat/composer/composer-attachment-store.ts";
 import {
+  cancelSubmittedComposerConsume,
   captureSubmittedComposerOrigin,
   consumeComposerDocument,
   removeComposerDocumentAttachment,
@@ -135,6 +136,7 @@ export function useComposerSubmission(options: UseComposerSubmissionOptions) {
     clearRevealHighlight();
     const { attachments: attachParts, references, secrets } =
       promptPartsFromPendingAttachments(pending);
+    let submittedOrigin: ReturnType<typeof captureSubmittedComposerOrigin> | undefined;
     // Release only the submitted draft and attachments owned by this attempt.
     const clearSubmittedParts = (
       mode: "all" | "text-only",
@@ -151,7 +153,9 @@ export function useComposerSubmission(options: UseComposerSubmissionOptions) {
           currentAttachments.length === pending.length &&
           currentAttachments.every((attachment) => ownedIds.has(attachment.id));
         if (currentDraftMatches && attachmentsUnchanged) {
-          void consumeComposerDocument(submittedDestination).catch((error) => {
+          void consumeComposerDocument(submittedDestination, submittedOrigin, {
+            eagerLocalClear: true,
+          }).catch((error) => {
             options.setComposerError(
               submittedDestination,
               error instanceof Error
@@ -192,9 +196,12 @@ export function useComposerSubmission(options: UseComposerSubmissionOptions) {
       clearSubmittedParts("all", false);
       options.setComposerError(submittedDestination, null);
     };
-    // Restore a failed send only when no newer input exists.
+    // Restore a failed send once only when no newer input exists, cancelling any late consume cleanup.
+    let restored = false;
     const restoreDraft = () => {
-      if (!eagerCleared) return;
+      if (!eagerCleared || restored) return;
+      restored = true;
+      cancelSubmittedComposerConsume(submittedOrigin);
       if (
         value &&
         composerDraftForSession(submittedDestination.sessionId) === ""
@@ -214,7 +221,7 @@ export function useComposerSubmission(options: UseComposerSubmissionOptions) {
     inFlight.add(submittedDraft);
     inFlightDrafts.set(submittedKey, inFlight);
     try {
-      const submittedOrigin = captureSubmittedComposerOrigin(
+      submittedOrigin = captureSubmittedComposerOrigin(
         submittedDestination,
       );
       const rawResult = await options.onSend({

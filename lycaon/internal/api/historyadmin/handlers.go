@@ -69,8 +69,7 @@ func (s *Handler) UpdateStorage(w http.ResponseWriter, r *http.Request) {
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
-	out, err := s.service.SetPolicy(r.Context(), request, projectID)
+	out, err := s.service.SetPolicy(r.Context(), request)
 	if err != nil {
 		s.serviceError(w, r, err)
 		return

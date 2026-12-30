@@ -1,6 +1,8 @@
 package verification
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -128,11 +130,88 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 			sawZero = true
 		}
 		if s.ProgramID == "prog-rej" && s.TerminalOccurrenceID == "reconciled:prog-rej" &&
-			s.ExecutionState == "unstarted" && s.ObservedVerdict == "" && s.RefusalCode == "CAPABILITY_REFUSED" {
+			s.ExecutionState == "unstarted" && s.ObservedVerdict == "" && s.RefusalCode == "CAPABILITY_REFUSED" &&
+			s.ObjectiveDecision == "" {
 			sawRej = true
 		}
 	}
 	if !sawCrash || !sawZero || !sawRej {
 		t.Fatalf("reconciled settlements missing expected states: %+v", settlements)
+	}
+	// Item's own headline and prior decision remain intact.
+	snap, err := reopenedProgress.Snapshot(t.Context(), "sess-1")
+	testutil.FailErr(t, "load snapshot after reconcile", err)
+	if len(snap.Rows) != 1 || snap.Rows[0].Label != "Full gate" {
+		t.Fatalf("item headline changed after reconcile: %+v", snap.Rows)
+	}
+}
+
+type failingProgressApplier struct {
+	progress.Store
+	err error
+}
+
+func (f failingProgressApplier) Apply(context.Context, string, progress.Mutation, progress.ApplyOptions) (progress.MutationResult, error) {
+	return progress.MutationResult{}, f.err
+}
+
+func TestReconcileTerminalObjectivesStopsBeforeSettlingWhenApplyFails(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "apply-fail-reconcile.db")
+	storeDB := testdbfixture.OpenPath(t, dbPath)
+
+	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
+	store := progress.NewSQLStore(storeDB)
+	bindings := invocation.NewSQLRecorder(storeDB).VerificationBindings()
+
+	mut, err := progress.PrepareMutation(map[string]any{
+		"add": []any{map[string]any{"label": "Keep this headline"}},
+		"objective": map[string]any{
+			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
+			"predicate": map[string]any{"kind": "suite", "checker": "go test -json ./...", "selector": "pkg", "expected": "pass"},
+		},
+	})
+	testutil.FailErr(t, "prepare objective", err)
+	added, err := store.Apply(t.Context(), "sess-1", mut, progress.ApplyOptions{TurnID: "turn-1"})
+	testutil.FailErr(t, "apply objective", err)
+	obj := added.Snapshot.Rows[0].Verification.Objective
+	declared := added.Snapshot.Rows[0].Verification.DeclaredAt
+
+	now := declared.Add(2 * time.Second).UTC().Format(time.RFC3339Nano)
+	srcHash := textfile.StringSHA256("go test -json ./...")
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO session_entries (id, session_id, ord, created_at)
+		VALUES ('entry-turn-1', 'sess-1', 1, ?),
+		       ('entry-asst-1', 'sess-1', 2, ?)`, now, now)
+	testutil.FailErr(t, "seed session entries", err)
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO messages (id, entry_id, session_id, role, origin, authority, trust_tier, kind, content, seq, ord, ts)
+		VALUES ('turn-1', 'entry-turn-1', 'sess-1', 'user', 'user', 'user', 'trusted', 'message', 'run', 1, 1, ?),
+		       ('asst-1', 'entry-asst-1', 'sess-1', 'assistant', 'model', 'none', 'untrusted', 'message', 'running', 2, 2, ?)`, now, now)
+	testutil.FailErr(t, "seed messages", err)
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_receipts (id, project_id, session_id, assistant_message_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, invoked, started_at)
+		VALUES ('rec-rej', ?, 'sess-1', 'asst-1', 'call-rej', 'command', 'cd', 'ad', 'processes', 'durable_job', 'recoverable', 'job', 'owner', 'completed', 1, ?)`,
+		testdbseed.DefaultProjectID, now)
+	testutil.FailErr(t, "seed receipt", err)
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, status_code, stop_code, detail_ref, started_at, settled_at)
+		VALUES ('prog-rej', 'rec-rej', 'root-rej', 1, 'cat', 'submitted', ?, 'output:rej', 1, 'output:rej', 1, 'rejected', NULL, 'CAPABILITY_REFUSED', '', ?, ?)`,
+		srcHash, now, now)
+	testutil.FailErr(t, "seed rejected program", err)
+	testutil.FailErr(t, "record binding", bindings.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
+		ProgramID: "prog-rej", SessionID: "sess-1", RootSessionID: "sess-1",
+		ToolCallID: "call-rej", ToolName: "command", RunDisposition: "exact",
+		DisplayName: "go test -json ./...", Objective: obj, DeclaredAt: declared, AdmittedAt: declared.Add(time.Second),
+	}))
+
+	applyErr := errors.New("progress apply unavailable")
+	err = ReconcileTerminalObjectives(t.Context(), "sess-1", bindings, failingProgressApplier{Store: store, err: applyErr})
+	if !errors.Is(err, applyErr) {
+		t.Fatalf("ReconcileTerminalObjectives err = %v, want %v", err, applyErr)
+	}
+	settlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
+	testutil.FailErr(t, "list settlements after apply failure", err)
+	if len(settlements) != 0 {
+		t.Fatalf("expected 0 settlements when Apply fails, got %+v", settlements)
 	}
 }
