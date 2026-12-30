@@ -176,9 +176,6 @@ func (s Source) LatestResults(ctx context.Context, sessionID string) (map[string
 		if err != nil {
 			return nil, err
 		}
-		if !listedOnRoster(snap.View) {
-			continue
-		}
 		if ok {
 			out[round.JobID] = overlayplan.LatestResult{
 				WorkerID:   w.ID,
