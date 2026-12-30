@@ -1,7 +1,9 @@
 package editordoc
 
 import (
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
@@ -50,15 +52,69 @@ func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T
 		t.Fatalf("missing version substituted unrelated author: %+v", missing)
 	}
 
-	// Matching version by operation ID is returned accurately.
+	// Matching version by caller operation key (not internal OperationID) is returned accurately.
+	if recorded.OperationKey != "op-other" {
+		t.Fatalf("recorded.OperationKey = %q, want %q", recorded.OperationKey, "op-other")
+	}
 	found := retainedEditVersionFacts(t.Context(), ledger.History, []editDiagRef{{
 		projectID:   f.project.ID,
 		fileID:      d.FileID,
-		operationID: recorded.OperationID,
+		operationID: "op-other",
 		path:        "notes.txt",
 	}})
-	if len(found) != 1 || found[0].VersionID != recorded.ID || found[0].AuthorID != "call-other" {
-		t.Fatalf("matched version = %+v, want VersionID %q and author call-other", found, recorded.ID)
+	if len(found) != 1 || found[0].VersionID != recorded.ID || found[0].EffectID != "op-other" || found[0].AuthorID != "call-other" {
+		t.Fatalf("matched version = %+v, want VersionID %q, EffectID op-other, and author call-other", found, recorded.ID)
+	}
+}
+
+func TestWEAEditWrongAuthorReportsPartlyMissingVersionWitness(t *testing.T) {
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	baseObs := func() cmddiag.WEAObservation {
+		return cmddiag.WEAObservation{
+			SessionID:                 "11111111-2222-3333-4444-555555555555",
+			ProjectID:                 "proj-1",
+			InvocationID:              "call-1",
+			Settled:                   true,
+			VersionWitnessUnavailable: true,
+			ReadBases: []cmddiag.WEAReadBasisFact{
+				{ReadID: "r1", SessionID: "11111111-2222-3333-4444-555555555555", Path: "a.go", Revision: "1", Qualifying: true, Active: true},
+				{ReadID: "r2", SessionID: "11111111-2222-3333-4444-555555555555", Path: "b.go", Revision: "1", Qualifying: true, Active: true},
+			},
+			EditEffects: []cmddiag.WEAEditEffectFact{
+				{EffectID: "op-present", VersionID: "ver-1", SessionID: "11111111-2222-3333-4444-555555555555", Path: "a.go", Accepted: true, ReadBasisRevision: "1", CurrentRevision: "1", AuthorID: "call-1", AuthorKind: "agent"},
+				{EffectID: "op-missing", VersionID: "ver-2", SessionID: "11111111-2222-3333-4444-555555555555", Path: "b.go", Accepted: true, ReadBasisRevision: "1", CurrentRevision: "1", AuthorID: "call-1", AuthorKind: "agent"},
+			},
+			FileVersions: []cmddiag.WEAFileVersionFact{
+				{VersionID: "ver-1", EffectID: "op-present", SessionID: "11111111-2222-3333-4444-555555555555", Path: "a.go", AuthorID: "call-1", AuthorKind: "agent"},
+			},
+		}
+	}
+
+	findings := cmddiag.EvaluateWEA(baseObs(), now)
+	var authorFinding *cmddiag.Finding
+	for i := range findings {
+		if findings[i].RuleID == cmddiag.RuleWEAEditWrongAuthor {
+			authorFinding = &findings[i]
+			break
+		}
+	}
+	if authorFinding == nil || authorFinding.Disposition != cmddiag.DispositionIncomplete {
+		t.Fatalf("partly missing version witness must emit incomplete, got %+v", findings)
+	}
+	if !slices.Equal(authorFinding.ExecutionIDs, []string{"op-missing"}) {
+		t.Fatalf("incomplete execution IDs = %v, want [op-missing]", authorFinding.ExecutionIDs)
+	}
+
+	// Control: when both versions are present and match, no finding is emitted.
+	complete := baseObs()
+	complete.VersionWitnessUnavailable = false
+	complete.FileVersions = append(complete.FileVersions, cmddiag.WEAFileVersionFact{
+		VersionID: "ver-2", EffectID: "op-missing", SessionID: "11111111-2222-3333-4444-555555555555", Path: "b.go", AuthorID: "call-1", AuthorKind: "agent",
+	})
+	for _, f := range cmddiag.EvaluateWEA(complete, now) {
+		if f.RuleID == cmddiag.RuleWEAEditWrongAuthor {
+			t.Fatalf("complete matching versions emitted unexpected finding: %+v", f)
+		}
 	}
 }
 

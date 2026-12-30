@@ -234,29 +234,6 @@ func checkWEAEditWrongAuthor(obs WEAObservation, now time.Time) (Finding, bool) 
 	if len(obs.EditEffects) == 0 || obs.RetentionGapped {
 		return Finding{}, false
 	}
-	if len(obs.FileVersions) == 0 {
-		if !obs.VersionWitnessUnavailable {
-			return Finding{}, false
-		}
-		var effectIDs, sourceRefs []string
-		for _, ed := range obs.EditEffects {
-			if ed.RetentionPruned || !ed.Accepted || ed.Refused {
-				continue
-			}
-			effectIDs = append(effectIDs, ed.EffectID)
-			sourceRefs = append(sourceRefs, DigestReference(ed.SourceRef), DigestReference(normalizePathKey(ed.Path)))
-		}
-		if len(effectIDs) == 0 {
-			return Finding{}, false
-		}
-		f := baseWEAFinding(obs, now, RuleWEAEditWrongAuthor, DispositionIncomplete)
-		f.ExecutionIDs = effectIDs
-		f.SourceIDs = sourceRefs
-		f.Reason = "version_author_owner_witness_unavailable"
-		f.Expected = map[string]any{"version_author_owner_witness_present": true}
-		f.Observed = map[string]any{"version_author_owner_witness_present": false, "effect_ids": effectIDs}
-		return f, true
-	}
 
 	versionByID := make(map[string]WEAFileVersionFact, len(obs.FileVersions))
 	versionByEffect := make(map[string]WEAFileVersionFact, len(obs.FileVersions))
@@ -270,6 +247,7 @@ func checkWEAEditWrongAuthor(obs WEAObservation, now time.Time) (Finding, bool) 
 	}
 
 	var reasons, effectIDs, versionIDs, workerIDs, sourceRefs []string
+	var missingEffectIDs, missingSourceRefs []string
 	for _, ed := range obs.EditEffects {
 		if ed.RetentionPruned || !ed.Accepted || ed.Refused {
 			continue
@@ -279,6 +257,10 @@ func checkWEAEditWrongAuthor(obs WEAObservation, now time.Time) (Finding, bool) 
 			ver, hasVer = versionByEffect[ed.EffectID]
 		}
 		if !hasVer {
+			if obs.VersionWitnessUnavailable {
+				missingEffectIDs = append(missingEffectIDs, ed.EffectID)
+				missingSourceRefs = append(missingSourceRefs, DigestReference(ed.SourceRef), DigestReference(normalizePathKey(ed.Path)))
+			}
 			continue
 		}
 		authorMismatch := ed.AuthorID != "" && ver.AuthorID != "" && ed.AuthorID != ver.AuthorID
@@ -299,26 +281,35 @@ func checkWEAEditWrongAuthor(obs WEAObservation, now time.Time) (Finding, bool) 
 		sourceRefs = append(sourceRefs, DigestReference(ed.SourceRef), DigestReference(ver.SourceRef), pathDigest)
 	}
 
-	if len(reasons) == 0 {
-		return Finding{}, false
+	if len(reasons) > 0 {
+		slices.Sort(reasons)
+		reasons = slices.Compact(reasons)
+		f := baseWEAFinding(obs, now, RuleWEAEditWrongAuthor, DispositionContradiction)
+		f.ExecutionIDs = effectIDs
+		f.OperationIDs = versionIDs
+		f.SourceIDs = sourceRefs
+		f.Reason = reasons[0]
+		f.Expected = map[string]any{
+			"version_author_matches_effect": true,
+		}
+		f.Observed = map[string]any{
+			"mismatches":  reasons,
+			"effect_ids":  effectIDs,
+			"version_ids": versionIDs,
+			"worker_ids":  workerIDs,
+		}
+		return f, true
 	}
-	slices.Sort(reasons)
-	reasons = slices.Compact(reasons)
-	f := baseWEAFinding(obs, now, RuleWEAEditWrongAuthor, DispositionContradiction)
-	f.ExecutionIDs = effectIDs
-	f.OperationIDs = versionIDs
-	f.SourceIDs = sourceRefs
-	f.Reason = reasons[0]
-	f.Expected = map[string]any{
-		"version_author_matches_effect": true,
+	if len(missingEffectIDs) > 0 {
+		f := baseWEAFinding(obs, now, RuleWEAEditWrongAuthor, DispositionIncomplete)
+		f.ExecutionIDs = missingEffectIDs
+		f.SourceIDs = missingSourceRefs
+		f.Reason = "version_author_owner_witness_unavailable"
+		f.Expected = map[string]any{"version_author_owner_witness_present": true}
+		f.Observed = map[string]any{"version_author_owner_witness_present": false, "effect_ids": missingEffectIDs}
+		return f, true
 	}
-	f.Observed = map[string]any{
-		"mismatches":  reasons,
-		"effect_ids":  effectIDs,
-		"version_ids": versionIDs,
-		"worker_ids":  workerIDs,
-	}
-	return f, true
+	return Finding{}, false
 }
 
 // 4. Approval/grant authority: effect executed without a matching recorded
