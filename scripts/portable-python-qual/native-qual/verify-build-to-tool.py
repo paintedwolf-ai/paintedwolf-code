@@ -218,9 +218,18 @@ def verify_workbook_independent(xlsx_path: Path) -> dict:
             freeze_cell = pane.attrib.get("topLeftCell") if pane is not None else None
             ysplit = pane.attrib.get("ySplit") if pane is not None else None
 
+            def _col_index(cell_ref: str) -> int:
+                col = 0
+                for ch in cell_ref:
+                    if ch.isalpha():
+                        col = col * 26 + (ord(ch.upper()) - ord("A") + 1)
+                    else:
+                        break
+                return col - 1
+
             rows = []
             for row_el in sh_xml.findall(".//m:sheetData/m:row", ns):
-                vals = []
+                vals: list[str] = []
                 for c in row_el.findall("m:c", ns):
                     t_attr = c.attrib.get("t", "")
                     if t_attr == "inlineStr":
@@ -232,7 +241,16 @@ def verify_workbook_independent(xlsx_path: Path) -> dict:
                             val = shared_strings[int(raw_v)]
                         else:
                             val = raw_v
-                    vals.append(val)
+                    ref = c.attrib.get("r", "")
+                    if ref:
+                        idx = _col_index(ref)
+                        if idx < 0:
+                            raise AssertionError(f"invalid cell address {ref!r} in sheet {name}")
+                        while len(vals) <= idx:
+                            vals.append("")
+                        vals[idx] = val
+                    else:
+                        vals.append(val)
                 rows.append(vals)
 
             sheet_details[name] = {
@@ -262,8 +280,24 @@ def verify_workbook_independent(xlsx_path: Path) -> dict:
     r2 = sheet_details["counts_by_split_language"]
     if r2["freeze_top_left"] != "A2" or r2["freeze_ysplit"] != "1":
         raise AssertionError(f"unexpected counts_by_split_language freeze panes: {r2['freeze_top_left']} / {r2['freeze_ysplit']}")
+    if r2["header"] != ["split", "language", "count"]:
+        raise AssertionError(f"unexpected counts_by_split_language header: {r2['header']}")
+    expected_pair_counts: dict[tuple[str, str], int] = {}
+    expected_split_totals: dict[str, int] = {}
+    for _name, language, split, _lic, _commit in expected_rows:
+        expected_pair_counts[(split, language)] = expected_pair_counts.get((split, language), 0) + 1
+        expected_split_totals[split] = expected_split_totals.get(split, 0) + 1
+    actual_pair_counts = {
+        (row[0], row[1]): int(row[2])
+        for row in r2["rows"][1:]
+        if len(row) == 3 and row[0] and row[1] and row[2]
+    }
+    if actual_pair_counts != expected_pair_counts:
+        raise AssertionError(
+            f"unexpected split/language counts in counts_by_split_language: {actual_pair_counts} != {expected_pair_counts}"
+        )
     split_totals = {row[0]: int(row[1]) for row in r2["rows"] if len(row) == 2 and row[0] in ("train", "holdout")}
-    if split_totals != {"train": 13, "holdout": 3}:
+    if split_totals != expected_split_totals:
         raise AssertionError(f"unexpected split totals in counts_by_split_language: {split_totals}")
 
     return {
