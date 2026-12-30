@@ -5,7 +5,6 @@ package cadence
 import (
 	"encoding/json"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 
@@ -106,9 +105,6 @@ func TestFullPassReceiptReadsMembersThatHaveNotStarted(t *testing.T) {
 			if row.PassPhase == "" || row.ScanID != "" {
 				t.Fatalf("waiting member row = %+v", row)
 			}
-		}
-		if !strings.Contains(receipt.Message, "scan_summary with this pass_id") {
-			t.Fatalf("message = %q, want the pass_id follow-up", receipt.Message)
 		}
 	}
 

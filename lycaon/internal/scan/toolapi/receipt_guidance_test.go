@@ -2,6 +2,7 @@ package toolapi
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -39,13 +40,15 @@ func TestReceiptFollowupReadsFailureThroughTheOfferedSchema(t *testing.T) {
 	}, nil, ""))
 	receipt := func() ScanPackToolResult {
 		t.Helper()
-		out, err := views.scanPackResult(ctx, []string{id}, ReceiptOptions{})
+		raw, err := views.scanPackReceipt(ctx, []string{id}, ReceiptOptions{})
 		testutil.FailErr(t, "read receipt", err)
+		var out ScanPackToolResult
+		testutil.FailErr(t, "decode receipt", json.Unmarshal([]byte(raw), &out))
 		return out
 	}
 	pending := receipt()
 	wait, _ := pending.nextCalls(ctx, false, false)
-	if _, ok := request.Sequence(ctx, wait); wait.Tool != toolcontract.ToolWait || !ok {
+	if _, ok := request.Sequence(ctx, wait); wait.Tool != toolcontract.ToolWait || !ok || !strings.Contains(pending.Message, wait.Text()) {
 		t.Fatalf("pending wait unavailable: %+v", wait)
 	}
 	claimed, err := store.Runs.ClaimNext(ctx)
@@ -57,7 +60,7 @@ func TestReceiptFollowupReadsFailureThroughTheOfferedSchema(t *testing.T) {
 	}
 	failed := receipt()
 	wait, read := failed.nextCalls(ctx, false, false)
-	if wait.Tool != "" || read.Tool == "" {
+	if wait.Tool != "" || read.Tool == "" || !strings.Contains(failed.Message, read.Text()) {
 		t.Fatalf("failed scan wait=%+v read=%+v", wait, read)
 	}
 	raw, err := toolsReg.Run(ctx, read.Tool, read.Args, tctx)
