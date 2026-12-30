@@ -68,6 +68,9 @@ func EnsureProjectWatch(ctx context.Context, lifetime *WatchLifetime, projectID,
 	w.unbind = repochange.RegisterObserver(w.observe)
 	if previous != nil {
 		previous.unbind()
+		if previous.lifetime != nil {
+			previous.lifetime.trackRetiring(previous.changes)
+		}
 		pending, first := previous.changes.closeWithoutFlush()
 		w.changes.absorb(ctx, remapPendingBatch(pending, cleaned), first)
 	}
