@@ -174,6 +174,21 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 	return scoped, counts, withheld
 }
 
+// NarrowFixedFindings applies folder's compiled path policy to resolved
+// findings so restricted callers never see fixed findings outside readable paths.
+func (s CallerScope) NarrowFixedFindings(fixed []api.SecurityFinding, folder AuthorizedFolder) []api.SecurityFinding {
+	if !s.Enforced || len(fixed) == 0 {
+		return fixed
+	}
+	if folder.Inventory.Readable != nil {
+		return folder.Inventory.Findings(fixed)
+	}
+	if folder.Inventory.Limited() {
+		return nil
+	}
+	return fixed
+}
+
 func narrowGuidance(guidance []api.ScanGuidanceSummary, visibleFindings []api.SecurityFinding, inv scanfindings.InventoryScope, hadFindings bool) ([]api.ScanGuidanceSummary, bool) {
 	visibleRules := make(map[string]bool, len(visibleFindings))
 	for _, f := range visibleFindings {
@@ -243,7 +258,8 @@ func (s CallerScope) ScopeFullPass(pass scanbase.FullPass) (scanbase.FullPass, b
 }
 
 func queryScopedScan(scoped api.CodeScan, req scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
-	filtered := scanbase.FilterAndDedupeFindings(scoped.Findings, req)
+	introduced := scanbase.FilterIntroducedSince(scoped.Findings, req.IntroducedSince)
+	filtered := scanbase.FilterAndDedupeFindings(introduced, req)
 	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(filtered))
 	if err != nil {
 		return nil, err
