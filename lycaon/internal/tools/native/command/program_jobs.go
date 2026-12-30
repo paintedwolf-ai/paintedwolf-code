@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -555,7 +556,7 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	if binding, hasBinding := ctx.Value(sessionJobsKey{}).(programJobsBinding); hasBinding {
 		tc = binding.origin.ToolContext
 	}
-	tc.Effects.Out.AddShownEnd(handle)
+	tc.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
 	if registrar != nil {
 		if tc.Identity.SessionID == "" {
 			tc.Identity.SessionID = j.SessionID

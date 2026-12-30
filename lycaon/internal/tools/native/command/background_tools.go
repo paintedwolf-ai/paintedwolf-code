@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -62,7 +63,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
 	if snapshot.Output.ExitCode != nil {
-		tctx.Effects.Out.AddShownEnd(handle)
+		tctx.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
 	}
 	return string(encoded), nil
 }
@@ -236,7 +237,7 @@ func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx too
 	}
 	// Refusals this result does not show stay owed.
 	if out.ExitCode != nil && t.Registry.Output.UnshownRefusals(tctx.Identity.SessionID, handle) == 0 {
-		tctx.Effects.Out.AddShownEnd(handle)
+		tctx.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
 	}
 	return string(encoded), nil
 }

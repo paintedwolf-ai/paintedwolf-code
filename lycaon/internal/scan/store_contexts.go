@@ -32,7 +32,7 @@ func (s *RunStore) BindContexts(ctx context.Context, id, assessmentID, workflowR
 			}
 			return err
 		}
-		changed, err := bindScanContextsTx(ctx, qtx, id, assessmentID, workflowRunID, sessionID, time.Now().UTC())
+		changed, err := bindScanContextsTx(ctx, qtx, tx, id, assessmentID, workflowRunID, sessionID, time.Now().UTC())
 		if err != nil {
 			return err
 		}
@@ -91,7 +91,7 @@ func (s *RunStore) BindWorkflowRun(ctx context.Context, scanID, workflowRunID st
 		return fmt.Errorf("scan store not configured")
 	}
 	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
-		changed, err := bindScanContextsTx(ctx, qtx, strings.TrimSpace(scanID), "", workflowRunID, "", time.Now().UTC())
+		changed, err := bindScanContextsTx(ctx, qtx, tx, strings.TrimSpace(scanID), "", workflowRunID, "", time.Now().UTC())
 		if err != nil || !changed {
 			return err
 		}
@@ -110,7 +110,7 @@ func (s *RunStore) MarkWorkflowTerminalNotified(ctx context.Context, scanID, wor
 	})
 }
 
-func bindScanContextsTx(ctx context.Context, qtx *db.Queries, scanID, assessmentID, workflowRunID, sessionID string, at time.Time) (bool, error) {
+func bindScanContextsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID, assessmentID, workflowRunID, sessionID string, at time.Time) (bool, error) {
 	createdAt := timelayout.Format(at)
 	changed := false
 	if assessmentID = strings.TrimSpace(assessmentID); assessmentID != "" {

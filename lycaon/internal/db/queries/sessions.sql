@@ -642,6 +642,16 @@ WHERE session_id = ? AND status = 'queued' AND origin IN (
 )
 ORDER BY admission_seq;
 
+-- name: ListQueuedUserPromptSubmissionsBySession :many
+SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
+       COALESCE(claim_token, '') AS claim_token,
+       COALESCE(result_json, '') AS result_json,
+       error, error_code, created_at, started_at, completed_at, origin,
+       COALESCE(submitted_by, '') AS submitted_by
+FROM prompt_submissions
+WHERE session_id = ? AND status = 'queued' AND origin = 'user'
+ORDER BY admission_seq;
+
 -- Human prompts admitted and not yet terminal, whether waiting or claimed.
 -- name: ListUnsettledUserPromptSubmissionIDs :many
 SELECT id
@@ -652,6 +662,11 @@ WHERE session_id = ? AND status IN (
     -- codegen:PromptSubmissionStatus.pending:end
 ) AND origin = 'user'
 ORDER BY admission_seq;
+
+-- name: ListQueuedUserPromptSubmissionIDs :many
+SELECT id FROM prompt_submissions
+WHERE status = 'queued' AND origin = 'user'
+ORDER BY session_id, admission_seq;
 
 -- The status transition and claim token fence execution and closeout.
 -- name: ClaimPromptSubmission :execrows
