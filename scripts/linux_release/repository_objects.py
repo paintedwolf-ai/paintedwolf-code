@@ -68,7 +68,7 @@ def replace(path: Path, data: bytes):
     os.replace(staged, path)
 
 
-def activation_plan(record, expected, storage_prefix, base_url, phase, active, pending):
+def activation_plan(record, expected, storage_prefix, base_url, phase, active, pending, *, pending_withdrawn=False):
     plan = {"format_version": 1, "generation": record["generation"],
             "activation_sha256": hashlib.sha256(encoded(record)).hexdigest(), "expected": expected,
             "operation": record["operation"], "storage_prefix": storage_prefix,
@@ -91,6 +91,8 @@ def activation_plan(record, expected, storage_prefix, base_url, phase, active, p
         raise ValueError("repository pending activation differs from the protected origin")
     if pending["state"] == "pending":
         if previous != plan:
+            if pending_withdrawn:
+                return plan
             if (active is not None
                     and active.get("generation") == record["generation"]
                     and expected == record["generation"]
@@ -102,6 +104,17 @@ def activation_plan(record, expected, storage_prefix, base_url, phase, active, p
     elif active is None or hashlib.sha256(encoded(active)).hexdigest() != previous["activation_sha256"]:
         raise ValueError("completed repository activation differs from the active authority state")
     return plan
+
+
+def pending_is_withdrawn(pending, read, work: Path, storage_prefix: str) -> bool:
+    """Report whether a pending activation marker names a generation that is already withdrawn."""
+    return (
+        isinstance(pending, dict) and pending.get("state") == "pending"
+        and isinstance(pending.get("plan"), dict)
+        and isinstance(pending["plan"].get("generation"), str)
+        and bool(re.fullmatch("[0-9a-f]{64}", pending["plan"]["generation"]))
+        and read(storage_prefix + "/withdrawn/" + pending["plan"]["generation"] + ".json", work) is not None
+    )
 
 
 def marker(plan, state):
