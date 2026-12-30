@@ -454,7 +454,7 @@ func OperationOutputFailure() (int, wire.CommandInvokeResponse, bool) {
 // editorPromptVars is the closed prompt variable set.
 func editorPromptVars(ctx wire.CommandInvokeContext, roots []projectroot.RootRef, activeRootID string) map[string]any {
 	return map[string]any{
-		"path":         strings.TrimSpace(ctx.Path),
+		"path":         ctx.Path,
 		"path_display": editorPathDisplay(roots, activeRootID, ctx),
 		"root_id":      strings.TrimSpace(ctx.RootID),
 		"start_line":   ctx.StartLine,
@@ -469,8 +469,8 @@ func editorPromptVars(ctx wire.CommandInvokeContext, roots []projectroot.RootRef
 // session-folder spelling, matching the attachment fence for the same
 // reference; an unresolvable target falls back to the raw path.
 func editorPathDisplay(roots []projectroot.RootRef, activeRootID string, ctx wire.CommandInvokeContext) string {
-	path := strings.TrimSpace(ctx.Path)
-	if path == "" {
+	path := ctx.Path
+	if strings.TrimSpace(path) == "" {
 		return ""
 	}
 	abs, root, err := projectroot.ResolveAbs(roots, ctx.RootID, path)
