@@ -67,12 +67,14 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 	if m == nil || jobID == "" {
 		return true, facts, nil
 	}
+	var task *api.WorkerTask
 	if m.tasks != nil {
-		task, found, err := m.tasks.ReadTask(ctx, jobID)
+		var err error
+		task, _, err = m.tasks.ReadTask(ctx, jobID)
 		if err != nil {
 			return true, facts, err
 		}
-		if found && task != nil && !TaskResultStanding(task).StartsCoordinatorTurn() {
+		if task != nil && !TaskResultStanding(task).StartsCoordinatorTurn() {
 			return false, facts, nil
 		}
 	}
@@ -100,14 +102,8 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 			facts.Acknowledged = notice.Acknowledged
 		}
 	}
-	if !factsLoaded && m.tasks != nil {
-		task, found, err := m.tasks.ReadTask(ctx, jobID)
-		if err != nil {
-			return true, facts, err
-		}
-		if found && task != nil {
-			facts.Disposition = dispositionFromTask(task)
-		}
+	if !factsLoaded {
+		facts.Disposition = dispositionFromTask(task)
 	}
 	closure := m.closureArmedForJob(ctx, sessionID, jobID)
 	if closure {
@@ -167,12 +163,14 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 	facts := ResultFacts{Disposition: "none"}
 	var attempt int
 	var decision api.WorkerDecisionRequest
+	var task *api.WorkerTask
 	if m.tasks != nil {
-		task, found, err := m.tasks.ReadTask(ctx, jobID)
+		var err error
+		task, _, err = m.tasks.ReadTask(ctx, jobID)
 		if err != nil {
 			return CompletionObservation{}, err
 		}
-		if found && task != nil && !TaskResultStanding(task).StartsCoordinatorTurn() {
+		if task != nil && !TaskResultStanding(task).StartsCoordinatorTurn() {
 			return CompletionObservation{Owed: false, Facts: facts}, nil
 		}
 	}
@@ -202,14 +200,8 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 			facts.Acknowledged = ack
 		}
 	}
-	if notice == nil && m.resultFacts == nil && m.tasks != nil {
-		task, found, err := m.tasks.ReadTask(ctx, jobID)
-		if err != nil {
-			return CompletionObservation{}, err
-		}
-		if found && task != nil {
-			facts.Disposition = dispositionFromTask(task)
-		}
+	if notice == nil && m.resultFacts == nil {
+		facts.Disposition = dispositionFromTask(task)
 	}
 	closure := m.closureArmedForJob(ctx, sessionID, jobID)
 	if closure {
