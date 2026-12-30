@@ -42,10 +42,11 @@ function isErrorTyped(services, node) {
   try {
     const check = (type) => {
       if (!type) return false;
+      if (type.aliasSymbol && isErrorTypeName(type.aliasSymbol.name)) return true;
       if (type.isUnion?.() || type.isIntersection?.()) {
         return type.types.some(check);
       }
-      const symbol = type.getSymbol?.() ?? type.aliasSymbol;
+      const symbol = type.getSymbol?.();
       if (symbol && isErrorTypeName(symbol.name)) return true;
       const bases = type.getBaseTypes?.() ?? [];
       return bases.some((base) => {
@@ -246,6 +247,8 @@ export const cases = [
   { code: 'export function f() { const msg = err.message; const check = () => msg.includes("timeout"); return check() ? 1 : 0; }', errors: 1 },
   { code: 'export function f(err: unknown) { return String(err) === "x"; }', errors: 1 },
   { code: 'export function f(err: unknown) { return (err as { message: string }).message === "x"; }', errors: 1 },
+  { code: 'export function f(x: Error & { code: string }) { return x.message === "missing"; }', errors: 1 },
+  { code: 'type LoadError = { code: string } & { message: string }; export function f(x: LoadError) { return x.message === "missing"; }', errors: 1 },
   { code: 'export function f() { try { work(); } catch (e) { const inner = (e: { message: string }) => e.message === "ready"; return inner(notice) ? 1 : 0; } return 0; }', errors: 0 },
   { code: 'export function f() { const msg = err.message; const inner = () => { const msg = notice.message; return msg === "ready"; }; return inner() ? 1 : 0; }', errors: 0 },
   { code: 'export function f() { if (err.message !== "") return 1; return 0; }', errors: 0 },
