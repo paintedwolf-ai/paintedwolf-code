@@ -37,7 +37,7 @@ var approvalGrantCategoryRegistry=[]spec{{Category:Visible}` + tc.rows + "}",
 			result := invariants.Evaluate(corpus, rule)
 			invariantstest.Expect(t, result, tc.want, 0)
 			if tc.name == "missing member" {
-				invariantstest.ExpectSite(t, result.Violations, "internal/hitl/categories.go", 6, "Extra")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/hitl/categories.go", 6, 7, invariants.ID{Call: "check", Finding: "violation", Key: "Extra"})
 			}
 		})
 	}

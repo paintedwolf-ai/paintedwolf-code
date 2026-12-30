@@ -622,8 +622,10 @@ type ApprovalGrant struct {
 	// Host-classified elevated authority; empty for ordinary approvals.
 	ElevatedEffects []ElevatedAccessEffect `json:"elevated_effects,omitempty"`
 	// Opaque id bound to the complete authority and security witness.
-	ID       string                `json:"id"`
-	Scope    ApprovalGrantScope    `json:"scope"`
+	ID    string             `json:"id"`
+	Scope ApprovalGrantScope `json:"scope"`
+	// Host-classified enforcement reach of the lease across chats and projects. Filter, scope label, and device-scope note read only this field.
+	Reach    ApprovalGrantReach    `json:"reach"`
 	Category ApprovalGrantCategory `json:"category"`
 	// Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire.
 	Subject ApprovalSubject `json:"subject"`
@@ -8069,7 +8071,7 @@ type QueueItem struct {
 type QueueMutateRequest struct {
 	// Upgrade the session to Agent when sending queued prompts.
 	Mode *SessionMode  `json:"mode,omitempty"`
-	Op   QueueMutateOp `json:"op,omitempty"`
+	Op   QueueMutateOp `json:"op"`
 	// Queue revision the mutation was authored against; stale mutations are rejected atomically.
 	ExpectedRevision uint64   `json:"expected_revision"`
 	ItemIDs          []string `json:"item_ids,omitempty"`
@@ -13883,6 +13885,10 @@ const DefaultWorkflowID = "default"
 
 // Bounds declared by the schemas marked x-export-bounds.
 const (
+	UpdateBlueprintRequestTitleMinLength              = 1
+	UpdateBlueprintRequestTitleMaxLength              = 120
+	UpdateProviderRequestLabelMaxLength               = 64
+	UpdateProviderRequestMaxConcurrentRequestsMin     = 1
 	WatchCalendarScheduleDaysMinItems                 = 1
 	WatchCalendarScheduleDaysMaxItems                 = 7
 	WatchCalendarScheduleTimesMinItems                = 1
@@ -13917,4 +13923,9 @@ const (
 	CreateStandingWatchRequestDailyRunCapMin          = 1
 	CreateStandingWatchRequestDailyRunCapMax          = 96
 	CreateStandingWatchRequestTimeZoneMinLength       = 1
+	UpdateSessionRequestTitleMinLength                = 1
+	UpdateSessionRequestTitleMaxLength                = 80
+	UpdateSessionRequestPinPositionMin                = 1
+	UpdateProjectRootRequestLabelMinLength            = 1
+	UpdateProjectRootRequestLabelMaxLength            = 64
 )

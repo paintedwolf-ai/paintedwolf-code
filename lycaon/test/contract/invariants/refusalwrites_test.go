@@ -148,7 +148,7 @@ func (writer) note(facts map[string]any) { facts["place"] = 1 }
 				if key == "" {
 					key = defaultFuncKey
 				}
-				invariantstest.ExpectSite(t, result.Violations, ownerFile, line, key)
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/"+ownerFile, line, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: key})
 			}
 		})
 	}
@@ -196,7 +196,7 @@ import (
 			result := invariants.Evaluate(corpus, rule)
 			invariantstest.Expect(t, result, tc.outcome, tc.sites)
 			if tc.outcome == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, ownerFile, 8, "github.com/lycaon/lycaon/internal/owner.f")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/"+ownerFile, 8, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: "github.com/lycaon/lycaon/internal/owner.f"})
 			}
 		})
 	}
@@ -289,7 +289,7 @@ func facts(r *toolrejection.ToolReject) map[string]any { return r.Data }
 			result := invariants.Evaluate(corpus, rule)
 			invariantstest.Expect(t, result, outcome, tc.sites)
 			if outcome == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, ownerFile, tc.line, funcKey)
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/"+ownerFile, tc.line, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: funcKey})
 			}
 		})
 	}

@@ -129,7 +129,7 @@ func runReset(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "reset", Mode: mode, Ref: ref, Paths: paths})
-	if err == nil {
+	if err == nil && res.Status.Succeeded() {
 		if len(paths) > 0 {
 			unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 		} else if mode != "soft" {

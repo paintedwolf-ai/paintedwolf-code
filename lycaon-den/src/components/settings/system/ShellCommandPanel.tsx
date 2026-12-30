@@ -2,6 +2,7 @@ import { usePresentationParticipant } from "../../../ui/presentation-context.tsx
 import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { DenButton } from "../../primitives/DenButton.tsx";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import {
   installShellCommand,
   shellCommandStatus,
@@ -12,6 +13,7 @@ import { settingAnchor, settingLabel } from "../../../settings/settings-registry
 
 /** Settings → Advanced: install or remove the `pw` shell command. */
 export function ShellCommandPanel(): JSX.Element {
+  const isMounted = createMountedGuard();
   const [status, setStatus] = createSignal<ShellCommandStatus | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -35,10 +37,17 @@ export function ShellCommandPanel(): JSX.Element {
     try {
       setStatus(await action());
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      reportSettingsWriteError({
+        setting: "Shell command",
+        message: msg,
+        error: e,
+        isVisible: isMounted,
+        showInline: setError,
+      });
       await refresh(false);
     } finally {
-      setBusy(false);
+      if (isMounted()) setBusy(false);
     }
   };
 

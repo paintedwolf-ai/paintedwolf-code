@@ -157,15 +157,30 @@ type Order struct {
 	Desc   bool
 }
 
-// FilterRequiredError reports a read without a value it requires. Column is a
-// required column or table-valued argument.
+// FilterRequiredError reports a read without a value it requires, or with an
+// argument whose type is not text. Column is a required column or table-valued
+// argument.
 type FilterRequiredError struct {
-	Relation Name
-	Column   string
+	Relation  Name
+	Column    string
+	WrongType bool
 }
 
 func (e *FilterRequiredError) Error() string {
+	if e.WrongType {
+		return fmt.Sprintf("record relation %s requires text for %s", e.Relation, e.Column)
+	}
 	return fmt.Sprintf("record relation %s requires %s", e.Relation, e.Column)
+}
+
+// RequiresColumn reports whether column is a required filter or argument of r.
+func (r Relation) RequiresColumn(column string) bool {
+	for _, q := range r.Requires {
+		if q.Column == column {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrNoReader reports a relation whose reader is not bound in this session.
