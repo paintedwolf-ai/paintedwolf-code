@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -75,7 +76,10 @@ func TestBuildRegisteredTurnToolsUseSessionLoading(t *testing.T) {
 			callID := uuid.NewString()
 			toolContext := tools.ToolContext{Identity: tools.InvocationIdentity{
 				SessionID: sess.ID, ProjectID: sess.ProjectID, Agent: prompts.CoordinatorProfileID, ToolCallID: callID,
-			}, Turn: tools.InvocationTurn{TurnSurfaceID: loadingTestSurface}}
+			}, Turn: tools.InvocationTurn{
+				TurnSurfaceID: loadingTestSurface,
+				TurnToolPlan:  toolsurface.Compile([]string{"request_tools", "skills_read"}, []string{"read", "command"}),
+			}}
 			_, err := app.ToolRegistry.Run(t.Context(), route.tool, map[string]any{"need": "inspect fixture diagnostics"}, toolContext)
 			if err != nil && toolrejection.AsToolReject(err) == nil {
 				testutil.FailErr(t, "run registered turn tool", err)
