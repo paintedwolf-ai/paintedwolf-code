@@ -200,6 +200,9 @@ type promoteFinishInput struct {
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
+	if s.beforeSettle != nil {
+		s.beforeSettle()
+	}
 	roots := s.taskRootRefs(ctx, in.task)
 	fullPaths := in.expectedPaths
 	if in.checkpointID == "" {

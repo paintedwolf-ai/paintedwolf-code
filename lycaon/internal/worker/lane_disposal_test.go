@@ -155,6 +155,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("cancel: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver job-2 outcome", f.queue.MarkOutcomeDelivered(t.Context(), "job-2"))
 	rounds, err := f.records.Rounds(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "rounds", err)
 	if len(rounds) != 2 || rounds[0].CheckpointID != "checkpoint-1" || rounds[1].CheckpointID != "checkpoint-2" {

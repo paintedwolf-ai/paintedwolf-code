@@ -139,6 +139,7 @@ func TestSealedRoundCanLandAfterAnUnchangedRoundOnTheSameBranch(t *testing.T) {
 		if won, err := f.queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); !won || err != nil {
 			t.Fatalf("complete %s: won=%v err=%v", id, won, err)
 		}
+		testutil.FailErr(t, "deliver "+id, f.queue.MarkOutcomeDelivered(ctx, id))
 		assertFileHolds(t, filepath.Join(branch, "main.go"), edit)
 		got, ok, err := f.queue.reads.ReadTask(ctx, id)
 		if err != nil || !ok || (got.MergeStatus == api.WorkerMergeStatusPending) != (id == "first") {

@@ -120,8 +120,9 @@ type MergeService struct {
 	Accounted func(sessionID string, jobIDs []string)
 	// Lanes keeps a worker's lane through landing and rejection; its next
 	// round refreshes or resets it.
-	Lanes   *WorkerLanes
-	reviews checkpointReviews
+	Lanes        *WorkerLanes
+	reviews      checkpointReviews
+	beforeSettle func()
 }
 
 // PreviewForSession assesses one overlay without changing state.
