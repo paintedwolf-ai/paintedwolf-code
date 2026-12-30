@@ -117,6 +117,7 @@ class StageEngineFloorTests(unittest.TestCase):
                     self.assertEqual(build["deployment_target"], "13.7")
                     self.assertEqual(build["cgo"], "1")
                     self.assertIn("-trimpath", build["args"])
+                    self.assertIn("-tags=paintedwolf_release", build["args"])
                     flags = next(arg for arg in build["args"] if arg.startswith("-ldflags="))
                     self.assertIn("internal/pythonruntime.engineBuildIdentityBase64=aWRlbnRpdHk=", flags)
             self.assertFalse((home / ".config" / "paintedwolf").exists())
@@ -124,6 +125,20 @@ class StageEngineFloorTests(unittest.TestCase):
             self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/browser/chrome-headless-shell").is_file())
             self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/portable-python").is_dir())
             self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/decide/models/model@rev/.complete").is_file())
+
+            # Non-release staging must not pass the release credential build tag.
+            dev_builds = work / "dev-builds.jsonl"
+            dev_result = subprocess.run(
+                ["bash", str(fixture / "scripts" / "stage-engine.sh"), "--minimal"],
+                env={**env, "STAGE_TEST_BUILDS": str(dev_builds)},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(dev_result.returncode, 0, dev_result.stderr)
+            dev_recorded = [json.loads(line) for line in dev_builds.read_text().splitlines()]
+            self.assertEqual([build["package"] for build in dev_recorded], ["./cmd/lycaon", "./cmd/pw-logs"])
+            for build in dev_recorded:
+                with self.subTest(mode="dev", package=build["package"]):
+                    self.assertNotIn("-tags=paintedwolf_release", build["args"])
 
     def test_verify_bundle_does_not_create_release_config_dir_in_caller_home(self):
         with tempfile.TemporaryDirectory(prefix="verify-bundle-home-") as temporary:
