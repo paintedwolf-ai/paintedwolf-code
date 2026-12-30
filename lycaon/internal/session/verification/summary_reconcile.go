@@ -2,6 +2,7 @@ package verification
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -109,12 +110,15 @@ func ReconcileTerminalObjectives(
 				Observation:     &obs,
 			})
 			if applyErr != nil {
-				return applyErr
-			}
-			for _, row := range applied.Snapshot.Rows {
-				if row.ID == b.Objective.ItemID && row.Verification != nil && row.Verification.Decision.ReceiptID == obs.ReceiptID {
-					objDecision = row.Verification.Decision.Status
-					break
+				if !errors.Is(applyErr, progress.ErrVerificationItemUnavailable) {
+					return applyErr
+				}
+			} else {
+				for _, row := range applied.Snapshot.Rows {
+					if row.ID == b.Objective.ItemID && row.Verification != nil && row.Verification.Decision.ReceiptID == obs.ReceiptID {
+						objDecision = row.Verification.Decision.Status
+						break
+					}
 				}
 			}
 		}
