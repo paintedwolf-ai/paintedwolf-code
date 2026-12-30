@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -240,7 +241,9 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	if errors.Is(checkpointErr, checkpointcontrol.ErrCheckpointRootUnset) {
 		checkpointErr = nil
 	}
-	if err := m.sessionStore.Delete(ctx, id); err != nil {
+	if err := m.sessionStore.Delete(ctx, id); errors.Is(err, workerrecords.ErrRoundUnsettled) {
+		return errors.Join(ErrSessionBusy, err)
+	} else if err != nil {
 		return err
 	}
 	if m.resources != nil {

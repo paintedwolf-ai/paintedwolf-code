@@ -1,0 +1,20 @@
+spec_version: "1.0"
+id: WORKER_STARTED_IN_NEW_CHAT
+kind: policy
+on: tool.post_invoke
+selector:
+  tools: [instruct_worker]
+requires_facts: [paintedwolf.unseen_rounds, paintedwolf.worker]
+when: paintedwolf.unseen_rounds > 0
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:worker_started_in_new_chat
+message: The worker started in a new chat
+what: '{{ paintedwolf.worker }} started this round in a new chat and does not know its earlier rounds.'
+fix: If this round needs something from them, send it to the worker with another instruction.
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: instruct_worker
+      worker: scout
+      unseen_rounds: 1
