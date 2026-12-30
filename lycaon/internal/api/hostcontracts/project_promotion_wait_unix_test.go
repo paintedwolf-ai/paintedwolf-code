@@ -44,11 +44,12 @@ func (w *projectWork) set(tasks ...wire.WorkerTask) {
 	w.tasks = tasks
 }
 
+// List answers like the store: without statuses it lists every task.
 func (w *projectWork) List(_ context.Context, _ string, statuses ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return slices.DeleteFunc(slices.Clone(w.tasks), func(task wire.WorkerTask) bool {
-		return !slices.Contains(statuses, task.Status)
+		return len(statuses) > 0 && !slices.Contains(statuses, task.Status)
 	}), nil
 }
 
