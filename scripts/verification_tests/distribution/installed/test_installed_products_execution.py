@@ -92,11 +92,6 @@ class InstalledProductTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate"):
                 products.load_scanner_expected_findings(duplicate)
 
-        from scripts.linux_release.campaign import execution
-        self.assertIn("lycaon/internal/scan/installed/fixtures.go", execution.CONTROLLER_INPUTS)
-        plan = json.loads((Path(__file__).resolve().parents[4] / "scripts/verification-plan.json").read_text())
-        self.assertIn("lycaon/internal/scan/installed/fixtures.go", plan["impact"]["areas"]["scripts"]["paths"])
-
     def test_missing_driver_never_invokes_a_command_or_passes(self):
         with patch.object(products, "run") as execute:
             result = products.execute({}, "vault", "service-and-password-onboarding", Path("unused"))

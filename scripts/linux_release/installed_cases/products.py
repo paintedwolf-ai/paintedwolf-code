@@ -14,7 +14,7 @@ from ..campaign.runtime import PROCESS_STREAMS
 
 GO_SCANNER_FIXTURES = Path(__file__).resolve().parents[3] / "lycaon/internal/scan/installed/fixtures.go"
 _FIXTURE_ROW_RE = re.compile(
-    r'^\s*\{\s*"([^"]+)"\s*,\s*"(?:\\.|[^"\\])*"\s*,\s*"([^"]*)"\s*,\s*(\d+)\s*\}\s*,\s*$',
+    r'^[ \t]*\{[ \t]*"([^"]+)"[ \t]*,[ \t]*"(?:\\.|[^"\\])*"[ \t]*,[ \t]*"([^"]*)"[ \t]*,[ \t]*(\d+)[ \t]*\}[ \t]*,[ \t]*$',
     re.MULTILINE,
 )
 
