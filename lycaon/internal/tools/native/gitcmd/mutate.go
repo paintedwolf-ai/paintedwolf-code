@@ -228,6 +228,9 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	if err != nil {
 		return settleRestoreError(err, stderr)
 	}
+	if !staged || worktree {
+		reportObjectFlow(ctx, p, restored)
+	}
 	if staged {
 		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, restored)
 	}
