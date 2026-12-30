@@ -15,6 +15,7 @@ import { DocumentFixture } from "../../test/document-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { filesControllerFixture, controllerSource } from "../../test/files-controller-fixture.ts";
 import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
+import { clearOutsideRoot, recordOutsideRoot } from "../source/outside-namespace.ts";
 import { configureEditorDocuments, resetEditorDocumentsForTests, resolveEditorDocument } from "./editor-document.ts";
 import { createBufferLoading } from "./files-buffer-loading.ts";
 import { filesBufferText } from "./files-buffer-state.ts";
@@ -66,7 +67,8 @@ function fixture(shown: SourceWorkspace, stale = false, host?: DocumentFixture) 
     if (!session) at(only.roots, 1).branch_id = "";
     return only;
   });
-  const client = stubClient({ openEditorDocument, getProjectSource, getSourceWorkspace,
+  const createEditorDocumentSnapshot = vi.fn<LycaonClient["createEditorDocumentSnapshot"]>();
+  const client = stubClient({ openEditorDocument, createEditorDocumentSnapshot, getProjectSource, getSourceWorkspace,
     syncEditorDocument: host?.sync, submitEditorDocumentUpdate: host?.submit,
     publishEditorDocumentPresence: vi.fn(async () => undefined), leaveEditorDocument: vi.fn(async () => undefined),
     getProjectSourceFormatSettings: vi.fn(async () => ({ path, root_id: "root", sources: [], config_names: [] })),
@@ -92,7 +94,7 @@ function fixture(shown: SourceWorkspace, stale = false, host?: DocumentFixture) 
     loader.loadBuffer(buffer());
     await vi.waitFor(() => expect(!buffer().loading || refresh.mock.calls.length > 0).toBe(true));
   };
-  return { buffer, state: f.state, load, tabs, setSaveError, refresh, openEditorDocument, getProjectSource, dispose: () => {
+  return { buffer, state: f.state, load, tabs, setSaveError, refresh, openEditorDocument, createEditorDocumentSnapshot, getProjectSource, dispose: () => {
     disconnect?.();
     dispose();
     host?.doc.destroy();
@@ -195,6 +197,38 @@ it.each(["unknown", "linked"])("resolves an editor replica by the branchless tab
         expect.objectContaining({ root_id: address.rootId, path }), "chat", { worktreeId: "linked" });
     }
   } finally { f.dispose(); }
+});
+
+it.each([
+  { location: "outside", missing: false },
+  { location: "outside", missing: true },
+  { location: "project", missing: false },
+  { location: "project", missing: true },
+])("addresses a $location replica exclusively by its namespace (missing document: $missing)", async ({ location, missing }) => {
+  const shown = workspace("main");
+  const outside = location === "outside";
+  const outsideRoot = required(shown.outside_root_id);
+  const rootId = outside ? outsideRoot : address.rootId;
+  const host = new DocumentFixture("current draft", { project_id: project, root_id: rootId, path, workspace_id: shown.workspace_id });
+  const f = fixture(shown, false, host);
+  try {
+    recordOutsideRoot(project, outsideRoot);
+    openFilesBuffer(project, { ...address, rootId, fileId: host.wire.file_id, documentId: missing ? "retired" : undefined });
+    f.createEditorDocumentSnapshot.mockRejectedValueOnce(new LycaonApiError("Missing", 404, "editor_document_not_found"));
+    await expect(resolveEditorDocument(project, f.buffer())).resolves.toMatchObject({ documentId: host.wire.id });
+    if (missing) {
+      expect(f.createEditorDocumentSnapshot).toHaveBeenCalledExactlyOnceWith(project, "retired", { client_id: expect.any(String) });
+      expect(f.createEditorDocumentSnapshot).toHaveBeenCalledBefore(f.openEditorDocument);
+    } else {
+      expect(f.createEditorDocumentSnapshot).not.toHaveBeenCalled();
+    }
+    const locator = outside ? { file_id: host.wire.file_id } : { root_id: rootId, path };
+    expect(f.openEditorDocument).toHaveBeenCalledExactlyOnceWith(project, { ...locator, client_id: expect.any(String) },
+      "chat", outside ? { checkoutTarget: "project" } : { worktreeId: "main" });
+  } finally {
+    clearOutsideRoot(project);
+    f.dispose();
+  }
 });
 
 it.each(["main", "linked"])("rejects a stale answer for the displayed %s checkout", async id => {

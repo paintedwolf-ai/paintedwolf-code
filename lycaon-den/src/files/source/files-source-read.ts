@@ -1,5 +1,5 @@
 import { isSnapshotBuffer, type FileBufferSource } from "../documents/file-buffer-source.ts";
-import { outsideFileId } from "./outside-namespace.ts";
+import { editorDocumentAddress, outsideFileId } from "./outside-namespace.ts";
 import { workerWorkspaceUnavailableError } from "./worker-workspace-unavailable.ts";
 import { openByCheckout, readByPath, type CheckoutWriteTarget } from "./files-checkout-scope.ts";
 import { documentResidency, documentResourceKey, documentOpeningReservation, documentAdmissionBytes, type DocumentReservation, type ResidencyPriority } from "../documents/document-residency.ts";
@@ -139,17 +139,17 @@ async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
   if (isWorkerFileBuffer(buffer) || !buffer.rootId) return readWithEncoding(buffer.encoding, requested, sourceOnly);
   await prepareClientIdentity();
   const retained = await retainedOpening(projectId, { rootId: buffer.rootId, path: buffer.path, documentId: buffer.documentId, branchId: buffer.branchId, workspaceId: buffer.workspaceId }, reservation);
-  const fileId = outsideFileId(projectId, buffer);
+  const address = editorDocumentAddress(projectId, buffer);
 
   const read = async (decode_as?: "utf-16le" | "utf-16be"): Promise<OpenedFileBufferSource> => {
     const openReq = (byDocumentId: boolean): OpenEditorDocumentRequest => ({
       ...(byDocumentId && buffer.documentId ? { document_id: buffer.documentId } : {}),
-      ...(fileId ? { file_id: fileId } : { path: buffer.path, root_id: buffer.rootId }),
+      ...address,
       client_id: clientIdentity(), ...(decode_as ? { decode_as } : {}), ...(retained?.replica ? { replica: retained.replica } : {}),
     });
     try {
       const openByPath = (req: OpenEditorDocumentRequest) =>
-        openByCheckout(projectId, buffer, fileId, target => openSourceDocument(client, projectId, req, sessionId, target));
+        openByCheckout(projectId, buffer, address.file_id, target => openSourceDocument(client, projectId, req, sessionId, target));
       let opened: Awaited<ReturnType<typeof openSourceDocument>>;
       try {
         opened = buffer.documentId

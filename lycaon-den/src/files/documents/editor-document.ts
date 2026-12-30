@@ -1,5 +1,5 @@
 import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
-import { outsideFileId } from "../source/outside-namespace.ts";
+import { editorDocumentAddress } from "../source/outside-namespace.ts";
 import { linkedCheckoutWorktreeId, openByCheckout } from "../source/files-checkout-scope.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { EditorEditingBlock } from "./editor-draft.ts";
@@ -257,14 +257,13 @@ async function openReplica(projectId: string, buffer: EditorDraft, connection: C
   const sessionId = connection?.sessionId();
   await prepareClientIdentity();
   const decodeAs = buffer.encoding === SOURCE_ENCODING.UTF_16LE || buffer.encoding === SOURCE_ENCODING.UTF_16BE ? buffer.encoding : undefined;
-  const fileId = outsideFileId(projectId, buffer);
+  const address = editorDocumentAddress(projectId, buffer);
   const openByAddress = () => {
     const req = {
-      path: buffer.path, root_id: buffer.rootId,
-      ...(fileId ? { file_id: fileId } : {}),
+      ...address,
       client_id: clientIdentity(), ...(decodeAs ? { decode_as: decodeAs } : {}),
     };
-    return openByCheckout(projectId, buffer, fileId, target => client.openEditorDocument(projectId, req, sessionId, target));
+    return openByCheckout(projectId, buffer, address.file_id, target => client.openEditorDocument(projectId, req, sessionId, target));
   };
   let document: EditorDocument;
   if (buffer.documentId) {
