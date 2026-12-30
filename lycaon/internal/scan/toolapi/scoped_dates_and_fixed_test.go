@@ -223,3 +223,166 @@ func TestScopedSingleScanQueryAppliesIntroducedSinceAndFixedSince(t *testing.T) 
 		}
 	})
 }
+
+func TestScanGroupsAndFixedFindingsKeepFolderAndReportCounts(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "toolapi-groups-folder-count.db")
+	store := scanbase.NewSQLStore(sqlDB)
+	coord := scanbase.NewCoordinator(store, nil, nil)
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	canonA, err := scanbase.CanonicalPath(dirA)
+	testutil.FailErr(t, "canonA", err)
+	canonB, err := scanbase.CanonicalPath(dirB)
+	testutil.FailErr(t, "canonB", err)
+
+	scaFinding := func(driver, uri string) api.SecurityFinding {
+		f := api.SecurityFinding{
+			RuleID:    "osv:CVE-2024-9999",
+			Level:     api.FindingLevelHigh,
+			Message:   "vulnerable lodash",
+			Tool:      api.ToolDescriptor{Name: driver, DriverID: driver},
+			Locations: []api.SecurityFindingLocation{{URI: uri, StartLine: 1}},
+			Properties: &api.SecurityFindingProperties{
+				Lycaon: &api.SecurityFindingLycaonProperties{
+					Kind: api.FindingKindSCA,
+					Advisory: &api.AdvisoryRef{
+						OSVID:   "CVE-2024-9999",
+						Package: &api.AdvisoryPackageRef{Name: "lodash", Version: "4.17.20", Ecosystem: "npm"},
+					},
+				},
+			},
+		}
+		scanfindings.RefreshFingerprint(&f)
+		return f
+	}
+
+	seed := func(id, assessID, canon, scannerID, snap string, at time.Time, findings, fixed []api.SecurityFinding) {
+		t.Helper()
+		rec := api.CodeScan{
+			ID:                   id,
+			AssessmentID:         assessID,
+			CanonicalPath:        canon,
+			Categories:           []api.ScanCategory{api.ScanCategorySCA},
+			ScannerID:            scannerID,
+			TargetKind:           api.ScanTargetFull,
+			SourceSnapshotID:     snap,
+			SourceCaptureQuality: "exact",
+			SourceAdmissionMode:  "scope",
+			FingerprintScheme:    api.ScanFingerprintScheme,
+			ExecutionFingerprint: "exec-" + scannerID,
+			Status:               api.CodeScanStatusPending,
+			CreatedAt:            at,
+			Trigger:              api.ScanTriggerManual,
+		}
+		testutil.FailErr(t, "insert "+id, store.Runs.Insert(t.Context(), rec, nil, ""))
+		claimed, err := store.Runs.ClaimNext(t.Context())
+		testutil.FailErr(t, "claim "+id, err)
+		_, err = store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{
+			FindingsCount: len(findings),
+			Findings:      findings,
+		})
+		testutil.FailErr(t, "complete "+id, err)
+		testutil.FailErr(t, "ingest "+id, store.Findings.SaveIngest(t.Context(), id, evidence.Record{
+			GateVerdict: string(evidence.GateVerdictPassed),
+			Artifacts: map[string]any{
+				"findings":        findings,
+				"guidance":        []api.ScanGuidanceSummary{},
+				"findings_count":  len(findings),
+				"findings_stored": len(findings),
+			},
+		}))
+		testutil.FailErr(t, "events "+id, store.Findings.RecordFindingEvents(t.Context(), claimed, findings, fixed, at))
+	}
+
+	t0 := time.Date(2026, 8, 1, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Hour)
+	fixedA := scaFinding("lycaon-sca", "package-lock.json")
+	fixedB := scaFinding("lycaon-sca", "package-lock.json")
+	// Two folders both fix the exact same advisory.
+	seed("scan-a-1", "assess-a-1", canonA, "lycaon-sca", "snap-a-1", t0, []api.SecurityFinding{fixedA}, nil)
+	seed("scan-a-2", "assess-a-2", canonA, "lycaon-sca", "snap-a-2", t1, nil, []api.SecurityFinding{fixedA})
+	seed("scan-b-1", "assess-b-1", canonB, "lycaon-sca", "snap-b-1", t0, []api.SecurityFinding{fixedB}, nil)
+	seed("scan-b-2", "assess-b-2", canonB, "lycaon-sca", "snap-b-2", t1, nil, []api.SecurityFinding{fixedB})
+
+	// Register a pass so both folders have distinct root IDs.
+	testutil.FailErr(t, "insert pass", store.FullPasses.InsertFullPass(t.Context(), scanbase.FullPassDraft{
+		ID:            "pass-ab",
+		CanonicalPath: canonA,
+		Scanners:      []string{"lycaon-sca"},
+		Trigger:       api.ScanTriggerManual,
+		RequestedAt:   t1,
+		StartOrder:    1,
+		RequiredRoots: []scanbase.RequiredRoot{
+			{ProjectID: "proj-1", RootID: "root-a", CanonicalPath: canonA, Scanners: []string{"lycaon-sca"}},
+			{ProjectID: "proj-1", RootID: "root-b", CanonicalPath: canonB, Scanners: []string{"lycaon-sca"}},
+		},
+	}))
+	ts := t1.UTC().Format(time.RFC3339)
+	_, err = sqlDB.ExecContext(t.Context(), `
+		INSERT OR IGNORE INTO security_assessments (
+			id, canonical_path, source_snapshot_id, required_scanners_json, is_complete,
+			target_kind, target_paths_json, deleted_paths_json, trigger, created_at
+		) VALUES ('pass-ab', ?, 'snap-a-2', '["lycaon-sca"]', 1, 'full', '[]', '[]', 'manual', ?)`, canonA, ts)
+	testutil.FailErr(t, "insert assessment pass-ab", err)
+	for _, scanID := range []string{"scan-a-2", "scan-b-2"} {
+		_, err := sqlDB.ExecContext(t.Context(),
+			`INSERT OR IGNORE INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES ('pass-ab', ?, ?)`, scanID, ts)
+		testutil.FailErr(t, "bind "+scanID, err)
+	}
+
+	// Two scanners in dirA report the same advisory on two different paths.
+	seed("scan-grp-1", "pass-grp", canonA, "lycaon-sca", "snap-grp", t1, []api.SecurityFinding{scaFinding("lycaon-sca", "a/package-lock.json")}, nil)
+	seed("scan-grp-2", "pass-grp", canonA, "trivy", "snap-grp", t1, []api.SecurityFinding{scaFinding("trivy", "b/package.json")}, nil)
+
+	views := ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root-a", Path: dirA, IsPrimary: true}, {ID: "root-b", Path: dirB}}},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+
+	t.Run("fixed_findings_keep_both_folders_and_root_id", func(t *testing.T) {
+		out, err := views.runScanQuery(t.Context(), map[string]any{
+			"scan_ids":    []string{"scan-a-2", "scan-b-2"},
+			"view":        "findings",
+			"fixed_since": t0.Format(time.RFC3339),
+		}, tctx, coord, nil)
+		testutil.FailErr(t, "pack fixed_since", err)
+		var resp struct {
+			FixedFindings []ScanPackFinding `json:"fixed_findings"`
+		}
+		testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &resp))
+		if len(resp.FixedFindings) != 2 {
+			t.Fatalf("fixed_findings len = %d, want 2 (one per folder): %s", len(resp.FixedFindings), out)
+		}
+		roots := map[string]bool{resp.FixedFindings[0].RootID: true, resp.FixedFindings[1].RootID: true}
+		if !roots["root-a"] || !roots["root-b"] {
+			t.Fatalf("fixed_findings root_ids = %+v, want root-a and root-b", roots)
+		}
+	})
+
+	t.Run("groups_keep_original_report_count_and_path_filter", func(t *testing.T) {
+		out, err := views.runScanQuery(t.Context(), map[string]any{
+			"scan_ids": []string{"scan-grp-1", "scan-grp-2"},
+			"view":     "groups",
+		}, tctx, coord, nil)
+		testutil.FailErr(t, "groups unfiltered", err)
+		var resp ScanGroupsQueryResult
+		testutil.FailErr(t, "unmarshal groups", json.Unmarshal([]byte(out), &resp))
+		if len(resp.Groups) != 1 || resp.Groups[0].Count != 2 {
+			t.Fatalf("groups unfiltered = %+v, want 1 group with Count=2", resp.Groups)
+		}
+
+		filteredOut, err := views.runScanQuery(t.Context(), map[string]any{
+			"scan_ids": []string{"scan-grp-1", "scan-grp-2"},
+			"view":     "groups",
+			"path":     "b/",
+		}, tctx, coord, nil)
+		testutil.FailErr(t, "groups path=b/", err)
+		var filteredResp ScanGroupsQueryResult
+		testutil.FailErr(t, "unmarshal filtered groups", json.Unmarshal([]byte(filteredOut), &filteredResp))
+		if len(filteredResp.Groups) != 1 || filteredResp.Groups[0].Count != 1 {
+			t.Fatalf("groups path=b/ = %+v, want 1 group with Count=1", filteredResp.Groups)
+		}
+	})
+}

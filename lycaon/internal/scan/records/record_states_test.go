@@ -37,7 +37,7 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 	done := scan("done", func(*api.CodeScan) {}, finding("r.open", "a.go"))
 	pruned := scan("pruned", func(s *api.CodeScan) {
 		s.DetailPrunedAt, s.Warnings = "2026-12-22T01:00:00Z", nil
-		s.FindingsCount, s.FindingsByLevel = 1, map[string]int{"high": 1}
+		s.FindingsCount, s.FindingsStored, s.FindingsByLevel = 1, new(1), map[string]int{"high": 1}
 	})
 	hidden := scan("hidden", func(s *api.CodeScan) {
 		s.TargetPaths = append(s.TargetPaths, "private/key.go")
@@ -557,7 +557,7 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		scans[state] = scan
 	}
 	old := scans[pruned]
-	old.DetailPrunedAt, old.FindingsCount, old.FindingsByLevel = "2026-12-22T01:00:00Z", 1, map[string]int{"high": 1}
+	old.DetailPrunedAt, old.FindingsCount, old.FindingsStored, old.FindingsByLevel = "2026-12-22T01:00:00Z", 1, new(1), map[string]int{"high": 1}
 	scans[pruned] = old
 	part := answerScan("scan-1", "pass-1", "opengrep",
 		findingstest.Finding("r.open", api.FindingLevelHigh, "m", "a.go", 1), findingstest.Finding("r.secret", api.FindingLevelHigh, "m", "private/key.go", 1))

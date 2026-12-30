@@ -257,24 +257,6 @@ func (s CallerScope) ScopeFullPass(pass scanbase.FullPass) (scanbase.FullPass, b
 	return scoped, omitted, acceptedByPath
 }
 
-func queryScopedScan(scoped api.CodeScan, req scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
-	introduced := scanbase.FilterIntroducedSince(scoped.Findings, req.IntroducedSince)
-	filtered := scanbase.FilterAndDedupeFindings(introduced, req)
-	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(filtered))
-	if err != nil {
-		return nil, err
-	}
-	page := filtered[start:end]
-	return &api.ScanQueryResponse{
-		ScanID:     scoped.ID,
-		Findings:   page,
-		Guidance:   scanbase.GuidanceForFindings(page, scoped.Guidance),
-		TotalMatch: len(filtered),
-		Truncated:  truncated,
-		NextCursor: nextCursor,
-	}, nil
-}
-
 func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.RequiredRoot, omitted bool) api.ScanCoverageStatus {
 	if omitted {
 		return api.ScanCoveragePartial

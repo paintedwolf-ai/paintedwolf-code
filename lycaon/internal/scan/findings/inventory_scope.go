@@ -160,6 +160,9 @@ func storedFindingTotal(scan api.CodeScan) (total int, hasSet bool) {
 func (s InventoryScope) ViewScan(scan api.CodeScan) (api.CodeScan, ScanCounts) {
 	total, hasSet := storedFindingTotal(scan)
 	if !hasSet {
+		if scan.Status == api.CodeScanStatusComplete || scan.FindingSetID != "" {
+			return scan, ScanCounts{Unchecked: true, MergedWithheld: s.Limited()}
+		}
 		return scan, ScanCounts{}
 	}
 	pruned := scan.DetailPrunedAt != ""

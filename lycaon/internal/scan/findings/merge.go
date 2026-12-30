@@ -203,15 +203,22 @@ func mergeSCAFindings(winner, other api.SecurityFinding) api.SecurityFinding {
 			out.Properties.Lycaon.Advisory.SeveritySource = otherSrc
 		}
 	}
-	if preferSCALocation(other, winner) {
-		out.Locations = uniqueLocations(other.Locations, winner.Locations)
-	} else {
-		out.Locations = uniqueLocations(winner.Locations, other.Locations)
+	otherHint := ""
+	if other.Properties != nil && other.Properties.Lycaon != nil {
+		otherHint = strings.TrimSpace(other.Properties.Lycaon.HintCode)
 	}
-	if strings.TrimSpace(out.Properties.Lycaon.HintCode) == "" && other.Properties != nil && other.Properties.Lycaon != nil {
-		if code := strings.TrimSpace(other.Properties.Lycaon.HintCode); code != "" {
-			out.Properties.Lycaon.HintCode = code
+	winnerHint := strings.TrimSpace(out.Properties.Lycaon.HintCode)
+	switch {
+	case preferSCALocation(other, winner):
+		out.Locations = uniqueLocations(other.Locations, winner.Locations)
+		if otherHint != "" || PrimaryURI(other) != PrimaryURI(winner) {
+			out.Properties.Lycaon.HintCode = otherHint
 		}
+	case !preferSCALocation(winner, other) && winnerHint == "" && otherHint != "":
+		out.Locations = uniqueLocations(other.Locations, winner.Locations)
+		out.Properties.Lycaon.HintCode = otherHint
+	default:
+		out.Locations = uniqueLocations(winner.Locations, other.Locations)
 	}
 	if strings.TrimSpace(other.Message) != "" && len(strings.TrimSpace(winner.Message)) < len(strings.TrimSpace(other.Message)) {
 		out.Message = other.Message

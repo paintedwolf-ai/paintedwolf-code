@@ -11,6 +11,7 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const toolScanCompare = "scan_compare"
@@ -89,16 +90,14 @@ func (v ResultViews) runScanCompare(
 		}
 		oldScanID = resolvedOldExplicit
 	}
-	resolvedOld, err := scanbase.ResolveCompareBaseline(ctx, coord, oldScanID, resolvedNew, nil)
-	if err != nil {
-		return "", FormatCompareReject(err, rejectFmt)
-	}
-	if err := assertScanInSessionProject(ctx, coord, projectDirs, resolvedOld, policycode.ScanCompareOldNotFound); err != nil {
-		return "", FormatCompareReject(err, rejectFmt)
-	}
-	var compareFolder AuthorizedFolder
+	var (
+		compareFolder AuthorizedFolder
+		newRec        *api.CodeScan
+		oldRec        *api.CodeScan
+		visible       scanbase.ScanVisible
+	)
 	if scope.Enforced {
-		newRec, err := coord.Get(ctx, resolvedNew)
+		newRec, err = coord.Get(ctx, resolvedNew)
 		if err != nil {
 			return "", err
 		}
@@ -109,7 +108,21 @@ func (v ResultViews) runScanCompare(
 		if !allowed {
 			return "", FormatCompareReject(&scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch}, rejectFmt)
 		}
-		oldRec, err := coord.Get(ctx, resolvedOld)
+		compareFolder = folder
+		visible = func(ctx context.Context, candidate api.CodeScan) (bool, error) {
+			_, ok, err := scope.AuthorizeScan(ctx, v.FullPasses, &candidate)
+			return ok, err
+		}
+	}
+	resolvedOld, err := scanbase.ResolveCompareBaseline(ctx, coord, oldScanID, resolvedNew, visible)
+	if err != nil {
+		return "", FormatCompareReject(err, rejectFmt)
+	}
+	if err := assertScanInSessionProject(ctx, coord, projectDirs, resolvedOld, policycode.ScanCompareOldNotFound); err != nil {
+		return "", FormatCompareReject(err, rejectFmt)
+	}
+	if scope.Enforced {
+		oldRec, err = coord.Get(ctx, resolvedOld)
 		if err != nil {
 			return "", err
 		}
@@ -120,18 +133,15 @@ func (v ResultViews) runScanCompare(
 		if !oldAllowed {
 			return "", FormatCompareReject(&scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch}, rejectFmt)
 		}
-		compareFolder = folder
 	}
 	resp, err := coord.Compare(ctx, resolvedOld, resolvedNew)
 	if err != nil {
 		return "", FormatCompareReject(err, rejectFmt)
 	}
-	if scope.Enforced && resp != nil {
-		cp := *resp
-		cp.NewFindings = compareFolder.Inventory.Findings(cp.NewFindings)
-		cp.ResolvedFindings = compareFolder.Inventory.Findings(cp.ResolvedFindings)
-		cp.PersistedFindings = compareFolder.Inventory.Findings(cp.PersistedFindings)
-		resp = &cp
+	if scope.Enforced && resp != nil && (compareFolder.Inventory.Readable != nil || compareFolder.Inventory.Limited()) {
+		scopedOld, _, _ := scope.NarrowScan(*oldRec, compareFolder)
+		scopedNew, _, _ := scope.NarrowScan(*newRec, compareFolder)
+		resp = scanbase.BuildComparison(resolvedOld, resolvedNew, scopedOld.Findings, scopedNew.Findings)
 	}
 	left := scanDisplaySubject(ctx, tctx, coord, []string{resolvedOld})
 	right := scanDisplaySubject(ctx, tctx, coord, []string{resolvedNew})
