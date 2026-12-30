@@ -295,10 +295,9 @@ class TestCF08CorpusAndRunner(unittest.TestCase):
             secret.chmod(0o000)
             try:
                 transport = _FakeSidecarTransport()
-                proj = transport.request("POST", "/v1/projects", {"roots": [{"path": str(root)}]})
+                proj = transport.request("/v1/projects", {"roots": [{"path": str(root)}]}, method="POST")
                 with patch.object(Path, "read_bytes", return_value=b"Alpha_12\n"):
                     preview = transport.request(
-                        "POST",
                         "/v1/search/replace/preview",
                         {
                             "origin_project_id": proj["id"],
@@ -308,6 +307,7 @@ class TestCF08CorpusAndRunner(unittest.TestCase):
                             "case_sensitive": True,
                             "whole_word": False,
                         },
+                        method="POST",
                     )
                 self.assertEqual(preview["state"], "limited")
                 self.assertEqual(preview["files"], [])
