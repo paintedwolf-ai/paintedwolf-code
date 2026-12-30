@@ -171,7 +171,7 @@ export function ExtensionsConfigurationPanel(props: Props) {
         }
         replacements[packId] = { ...existing, ...accepted[packId], ...values };
       }
-      const seq = ++saveSeq;
+      let committedSeq = 0;
       await writer.run({
         setting: "Extension configuration",
         write: ({ client: c }) =>
@@ -191,6 +191,7 @@ export function ExtensionsConfigurationPanel(props: Props) {
             }
             setAcceptedPacksRevision(nextRevision);
           }
+          committedSeq = ++saveSeq;
           setAcceptedPacks((prev) => ({ ...prev, ...replacements }));
           setPending((current) => Object.fromEntries(Object.entries(current).filter(([id, value]) =>
             !(id in edits) || JSON.stringify(value) !== JSON.stringify(edits[id]))));
@@ -199,7 +200,7 @@ export function ExtensionsConfigurationPanel(props: Props) {
         },
         reload: async () => {
           const refreshed = await refetch();
-          if (refreshed !== undefined && saveSeq === seq) {
+          if (refreshed !== undefined && saveSeq === committedSeq) {
             setAcceptedPacks({});
             setAcceptedPacksRevision("");
           }

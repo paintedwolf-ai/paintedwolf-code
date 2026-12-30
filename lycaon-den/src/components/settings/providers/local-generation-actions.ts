@@ -30,11 +30,12 @@ export function createLocalGenerationActions(client: () => Client, publish: (pro
     await writer.run({
       setting: "Local generation",
       showInline: (m) => patchOperation(provider.id, { error: m }),
-      write: async ({ client: c }) => {
+      write: async ({ client: c, markAnswered }) => {
         startClient = c;
         if (action === "repair") {
           const result = await c.repairLocalGeneration(provider.id);
           if (!result.ok) {
+            markAnswered();
             throw new Error(result.status.detail || "The model could not be repaired.");
           }
         } else {

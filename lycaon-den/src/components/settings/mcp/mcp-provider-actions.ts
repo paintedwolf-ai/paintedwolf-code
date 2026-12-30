@@ -79,18 +79,19 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     let applied: McpProvider | undefined;
     await writer.run({
       setting: `MCP provider (${provider.id})`,
-      write: ({ client: c, projectId: pId }) =>
-        c.updateMcpProvider(
+      write: async ({ client: c, projectId: pId }) => {
+        const updated = await c.updateMcpProvider(
           provider.id,
           body,
           typeof pId === "string" ? pId : undefined,
-        ),
-      onSuccess: (updated) => {
-        if (!slot.markApplied()) return;
-        setProviders((prev) =>
-          prev.map((s) => (s.id === updated.id ? updated : s)),
         );
-        applied = updated;
+        if (slot.markApplied()) {
+          setProviders((prev) =>
+            prev.map((s) => (s.id === updated.id ? updated : s)),
+          );
+          applied = updated;
+        }
+        return updated;
       },
       onFinally: () => {
         if (togglingToken === myToggleToken) {

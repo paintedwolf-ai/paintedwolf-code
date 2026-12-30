@@ -229,7 +229,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
     };
 
     if (!resuming) {
-      let created = false;
+      let createFailed = false;
       await panelWriter.run({
         setting: "Provider",
         isVisible: () => isMounted() && attempt === addAttempt,
@@ -245,7 +245,6 @@ export function createProviderActions(options: ProviderActionsOptions) {
             ...(tmpl?.requires_deployments ? { models: configuredModels } : {}),
           }),
         onSuccess: () => {
-          created = true;
           if (!isCurrentAttempt()) return;
           const nextPhase = apiKey ? "credential" : "reload";
           pendingAdd = {
@@ -264,8 +263,11 @@ export function createProviderActions(options: ProviderActionsOptions) {
             credPromise = startCredentialSave();
           }
         },
+        onError: () => {
+          createFailed = true;
+        },
       });
-      if (!created) return;
+      if (createFailed) return;
       if (!isCurrentAttempt()) {
         if (sameClient(client(), startClient)) {
           try {

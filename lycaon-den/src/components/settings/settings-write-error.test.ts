@@ -1,5 +1,6 @@
 import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LycaonApiError } from "../../api/http.ts";
 import { APP_SCOPE, noticeScopeKey } from "../../notices/notice-scope.ts";
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import {
@@ -40,7 +41,7 @@ describe("createSettingsWriter", () => {
     expect(appNotices(notices)).toHaveLength(0);
   });
 
-  it("keeps distinct notices when two different settings fail after the page closes", async () => {
+  it("keeps distinct notices when two different settings fail after the page closes, without folding punctuation", async () => {
     const notices = createNoticeStore();
     registerNoticePublisher(notices);
     const showInline = vi.fn();
@@ -53,18 +54,18 @@ describe("createSettingsWriter", () => {
     createRoot((dispose) => {
       const writer = createSettingsWriter({ showInline });
       p1 = writer.run({
-        setting: "Budgets",
+        setting: "MCP provider (a.b)",
         write: () => new Promise((_, rej) => { rejectFirst = rej; }),
       });
       p2 = writer.run({
-        setting: "Edit review",
+        setting: "MCP provider (a-b)",
         write: () => new Promise((_, rej) => { rejectSecond = rej; }),
       });
       dispose();
     });
 
-    rejectFirst(new Error("budgets failed"));
-    rejectSecond(new Error("review failed"));
+    rejectFirst(new Error("first failed"));
+    rejectSecond(new Error("second failed"));
     await Promise.all([p1, p2]);
 
     expect(showInline).not.toHaveBeenCalled();
@@ -73,19 +74,20 @@ describe("createSettingsWriter", () => {
     expect(published).toMatchObject([
       {
         severity: "error",
-        title: "Failed to save Budgets",
-        message: "budgets failed",
+        code: "settings_write_failed:MCP provider (a.b)",
+        title: "Failed to save MCP provider (a.b)",
+        message: "first failed",
       },
       {
         severity: "error",
-        title: "Failed to save Edit review",
-        message: "review failed",
+        code: "settings_write_failed:MCP provider (a-b)",
+        title: "Failed to save MCP provider (a-b)",
+        message: "second failed",
       },
     ]);
-    expect(published[0]?.code).not.toBe(published[1]?.code);
   });
 
-  it("reports unconfirmed save when connection is replaced while saving, even on an open page", async () => {
+  it("reports unconfirmed save with detail on connection replacement or AbortError without explicit cancel", async () => {
     const notices = createNoticeStore();
     registerNoticePublisher(notices);
     const showInline = vi.fn();
@@ -103,16 +105,20 @@ describe("createSettingsWriter", () => {
         write: () => new Promise((_, rej) => { rejectOpen = rej; }),
       });
       currentClient = { id: "conn-2" };
-      rejectOpen(new Error("connection closed"));
+      const abortErr = new DOMException("Backend connection changed.", "AbortError");
+      rejectOpen(abortErr);
       await pending;
       dispose();
     });
 
     expect(showInline).toHaveBeenCalledTimes(1);
-    expect(showInline.mock.calls[0]?.[0]).toBe("Could not confirm that MCP provider was saved");
+    expect(showInline.mock.calls[0]?.[0]).toBe(
+      "Could not confirm that MCP provider was saved: Backend connection changed.",
+    );
+    expect(showInline.mock.calls[0]?.[2]).toBe("unconfirmed");
     expect(appNotices(notices)).toHaveLength(0);
 
-    // Also reports as an app notice when the page closed before the rejection settled.
+    // Also reports as an app notice when the page closed before the abort settled.
     const noticesClosed = createNoticeStore();
     registerNoticePublisher(noticesClosed);
     let closedClient: { id: string } | null = { id: "conn-a" };
@@ -132,47 +138,79 @@ describe("createSettingsWriter", () => {
       dispose();
     });
 
-    rejectClosed(new Error("socket dropped"));
+    rejectClosed(new DOMException("Backend connection changed.", "AbortError"));
     await closedPromise;
 
     expect(appNotices(noticesClosed)).toMatchObject([
       {
         severity: "error",
         title: "Could not confirm that MCP provider was saved",
-        message: "socket dropped",
+        message: "Backend connection changed.",
       },
     ]);
   });
 
-  it("stays silent when a newer save supersedes an earlier one or on AbortError", async () => {
+  it("shows the real reason instead of 'could not confirm' when the host answered before connection changed", async () => {
     const notices = createNoticeStore();
     registerNoticePublisher(notices);
     const showInline = vi.fn();
 
-    let rejectFirst!: (err: Error) => void;
-    let resolveSecond!: () => void;
+    let currentClient: { id: string } | null = { id: "conn-1" };
+    let rejectApi!: (err: Error) => void;
+    let rejectCaller!: (err: Error) => void;
+
+    await createRoot(async (dispose) => {
+      const writer = createSettingsWriter({
+        client: () => currentClient,
+        showInline,
+      });
+      const pApi = writer.run({
+        setting: "Approvals policy",
+        write: () => new Promise((_, rej) => { rejectApi = rej; }),
+      });
+      currentClient = { id: "conn-2" };
+      rejectApi(new LycaonApiError("invalid policy rule", 400, "invalid_request"));
+      await pApi;
+
+      const pCaller = writer.run({
+        setting: "Saved approvals",
+        write: (attempt) =>
+          new Promise((_, rej) => {
+            rejectCaller = (err) => {
+              attempt.markAnswered();
+              rej(err);
+            };
+          }),
+      });
+      currentClient = { id: "conn-3" };
+      rejectCaller(new Error("2 of 3 grants failed"));
+      await pCaller;
+      dispose();
+    });
+
+    expect(showInline).toHaveBeenCalledTimes(2);
+    expect(showInline.mock.calls[0]?.[0]).toBe("invalid policy rule");
+    expect(showInline.mock.calls[0]?.[2]).toBe("write");
+    expect(showInline.mock.calls[1]?.[0]).toBe("2 of 3 grants failed");
+    expect(showInline.mock.calls[1]?.[2]).toBe("write");
+  });
+
+  it("stays silent only when explicitly cancelled or superseded by caller", async () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    const showInline = vi.fn();
 
     await createRoot(async (dispose) => {
       const writer = createSettingsWriter({ showInline });
-      const first = writer.run({
-        setting: "Web research",
-        supersede: true,
-        write: () => new Promise((_, rej) => { rejectFirst = rej; }),
-      });
-      const second = writer.run({
-        setting: "Web research",
-        supersede: true,
-        write: () => new Promise<void>((res) => { resolveSecond = res; }),
-      });
-      rejectFirst(new Error("stale save failed"));
-      resolveSecond();
-      await Promise.all([first, second]);
-
-      const abortErr = new Error("aborted");
-      abortErr.name = "AbortError";
       await writer.run({
         setting: "Web research",
-        write: () => Promise.reject(abortErr),
+        isSuperseded: () => true,
+        write: () => Promise.reject(new Error("stale save failed")),
+      });
+      await writer.run({
+        setting: "Web research",
+        isCancelled: () => true,
+        write: () => Promise.reject(new Error("user cancelled")),
       });
       dispose();
     });
@@ -181,13 +219,116 @@ describe("createSettingsWriter", () => {
     expect(appNotices(notices)).toHaveLength(0);
   });
 
-  it("reports when reload fails after a successful save instead of swallowing it", async () => {
+  it("catches throwing callbacks, always runs onFinally, never rejects, and reports the error", async () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    const showInline = vi.fn();
+    const onFinallySuccess = vi.fn();
+    const onFinallyError = vi.fn();
+
+    await createRoot(async (dispose) => {
+      const writer = createSettingsWriter({ showInline });
+      await expect(
+        writer.run({
+          setting: "Pricing source",
+          write: () => Promise.resolve("ok"),
+          onSuccess: () => {
+            throw new Error("store update exploded");
+          },
+          onFinally: onFinallySuccess,
+        }),
+      ).resolves.toBeUndefined();
+
+      await expect(
+        writer.run({
+          setting: "Pricing source",
+          write: () => Promise.reject(new Error("write failed")),
+          onError: () => {
+            throw new Error("rollback exploded");
+          },
+          onFinally: onFinallyError,
+        }),
+      ).resolves.toBeUndefined();
+      dispose();
+    });
+
+    expect(onFinallySuccess).toHaveBeenCalledTimes(1);
+    expect(onFinallyError).toHaveBeenCalledTimes(1);
+    expect(showInline).toHaveBeenCalledWith("store update exploded", expect.any(Error), "write");
+    expect(showInline).toHaveBeenCalledWith("write failed", expect.any(Error), "write");
+  });
+
+  it("skips onSuccess and reload on a replaced connection, but runs them after page close when connection and project match", async () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+
+    let currentClient: { id: string } | null = { id: "conn-1" };
+    let resolveReplaced!: (v: string) => void;
+    const onSuccessReplaced = vi.fn();
+    const reloadReplaced = vi.fn().mockResolvedValue(undefined);
+    const onFinallyReplaced = vi.fn();
+
+    await createRoot(async (dispose) => {
+      const writer = createSettingsWriter({
+        client: () => currentClient,
+        showInline: vi.fn(),
+      });
+      const pending = writer.run({
+        setting: "Approvals policy",
+        write: () => new Promise<string>((res) => { resolveReplaced = res; }),
+        onSuccess: onSuccessReplaced,
+        reload: reloadReplaced,
+        onFinally: onFinallyReplaced,
+      });
+      currentClient = { id: "conn-2" };
+      resolveReplaced("stale-result");
+      await pending;
+      dispose();
+    });
+
+    expect(onSuccessReplaced).not.toHaveBeenCalled();
+    expect(reloadReplaced).not.toHaveBeenCalled();
+    expect(onFinallyReplaced).toHaveBeenCalledTimes(1);
+
+    // Same connection & project, but page closes before write resolves: onSuccess & reload MUST still run.
+    let resolveClosed!: (v: string) => void;
+    const onSuccessClosed = vi.fn();
+    const reloadClosed = vi.fn().mockResolvedValue(undefined);
+    const stableClient = { id: "conn-stable" };
+    let closedPromise!: Promise<unknown>;
+
+    createRoot((dispose) => {
+      const writer = createSettingsWriter({
+        client: () => stableClient,
+        projectId: () => "proj-1",
+        showInline: vi.fn(),
+      });
+      closedPromise = writer.run({
+        setting: "Providers",
+        write: () => new Promise<string>((res) => { resolveClosed = res; }),
+        onSuccess: onSuccessClosed,
+        reload: reloadClosed,
+      });
+      dispose();
+    });
+
+    resolveClosed("fresh-result");
+    await closedPromise;
+
+    expect(onSuccessClosed).toHaveBeenCalledTimes(1);
+    expect(reloadClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports reload failures with the reload error detail instead of the write formatter", async () => {
     const notices = createNoticeStore();
     registerNoticePublisher(notices);
     const showInline = vi.fn();
 
     await createRoot(async (dispose) => {
-      const writer = createSettingsWriter({ showInline });
+      const writer = createSettingsWriter({
+        showInline,
+        formatError: () => "Could not save providers",
+      });
       await writer.run({
         setting: "Providers",
         write: () => Promise.resolve("saved"),
@@ -198,8 +339,8 @@ describe("createSettingsWriter", () => {
 
     expect(showInline).toHaveBeenCalledTimes(1);
     const message = String(showInline.mock.calls[0]?.[0] ?? "");
-    expect(message).toContain("could not be refreshed");
-    expect(message).not.toContain("Failed to save");
+    expect(message).toBe("Saved Providers, but the page could not be refreshed: refresh timeout");
+    expect(message).not.toContain("Could not save");
     expect(appNotices(notices)).toHaveLength(0);
   });
 });

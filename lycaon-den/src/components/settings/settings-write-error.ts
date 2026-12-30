@@ -1,6 +1,8 @@
 import { createContext, getOwner, onCleanup, useContext } from "solid-js";
+import { LycaonApiError } from "../../api/http.ts";
 import { APP_SCOPE } from "../../notices/notice-scope.ts";
 import { publishNotice } from "../../notices/notice-store.ts";
+import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 
 export interface SettingsErrorHost {
   isMounted: () => boolean;
@@ -40,19 +42,9 @@ export function useSettingsErrorVisible(panelMounted?: () => boolean): () => boo
   return panelMounted ?? createMountedGuard();
 }
 
-export function isCancelledWriteError(err: unknown): boolean {
+function isAbortError(err: unknown): boolean {
   if (err == null || typeof err !== "object") return false;
-  const name = (err as { name?: unknown }).name;
-  return name === "AbortError";
-}
-
-function normalizeSettingKey(setting: string): string {
-  const slug = setting
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  return slug || "unknown";
+  return (err as { name?: unknown }).name === "AbortError";
 }
 
 export function settingsWriteNoticeCode(
@@ -65,7 +57,7 @@ export function settingsWriteNoticeCode(
       : kind === "refresh"
         ? "settings_refresh_failed"
         : "settings_write_failed";
-  return `${prefix}:${normalizeSettingKey(setting)}`;
+  return `${prefix}:${setting}`;
 }
 
 export function formatSettingsWriteError(err: unknown, fallback?: string): string {
@@ -75,6 +67,12 @@ export function formatSettingsWriteError(err: unknown, fallback?: string): strin
 }
 
 export type SettingsWritePhase = "write" | "unconfirmed" | "reload";
+
+export type SettingsInlineReporter = (
+  message: string,
+  err: unknown,
+  phase: SettingsWritePhase,
+) => void;
 
 export interface SettingsWriteContext<C = unknown> {
   /** Current connection/client accessor, captured when each write starts. */
@@ -91,8 +89,8 @@ export interface SettingsWriteContext<C = unknown> {
   /** Explicit mount guard when not using the reactive owner directly. */
   isMounted?: () => boolean;
   /** Default inline error display for this surface. */
-  showInline?: (message: string, err: unknown, phase: SettingsWritePhase) => void;
-  /** Default error formatter (defaults to `formatSettingsWriteError`). */
+  showInline?: SettingsInlineReporter;
+  /** Default write-error formatter (defaults to `formatSettingsWriteError`). */
   formatError?: (err: unknown) => string;
 }
 
@@ -111,91 +109,93 @@ export interface SettingsWriteAttempt<C = unknown> {
   readonly isSuperseded: () => boolean;
   /** True while mounted, same connection, same project, and not superseded. */
   readonly isCurrent: () => boolean;
+  /** Marks that the host answered before the caller threw a domain error. */
+  readonly markAnswered: () => void;
 }
 
-export interface SettingsWriteRun<T, C = unknown> {
+type SettingsWriteRunBase<T, C = unknown> = {
   /** Human-readable name of the setting or write action. */
   setting: string;
   /** Performs the settings write using the captured start context. */
   write: (attempt: SettingsWriteAttempt<C>) => Promise<T>;
   /**
-   * Optional reload to run after `write` succeeds.
+   * Optional reload to run after `write` succeeds when connection and project
+   * are unchanged and no later save superseded this one.
    * Failures are never swallowed: they report that the page could not be refreshed.
    */
   reload?: (result: T, attempt: SettingsWriteAttempt<C>) => Promise<unknown>;
-  /**
-   * When set, starting another write with the same key supersedes earlier
-   * in-flight writes with that key so their failures stay silent.
-   * Pass `true` to key by `setting`, or pass an explicit key string.
-   */
-  supersede?: boolean | string;
-  /** Additional caller-managed supersession predicate (e.g. a queued save epoch). */
+  /** Caller-managed supersession predicate (e.g. a queued save epoch). */
   isSuperseded?: () => boolean;
   /** Explicit user cancellation predicate (not connection replacement). */
   isCancelled?: () => boolean;
   /** Override inline visibility for this specific write (e.g. modal still open). */
   isVisible?: () => boolean;
-  /** Override inline display for this specific write. */
-  showInline?: (message: string, err: unknown, phase: SettingsWritePhase) => void;
-  /** Override error formatter for this specific write. */
+  /** Override write-error formatter for this specific write. */
   formatError?: (err: unknown) => string;
   /** Optional custom notice title for a write failure. */
   title?: string;
   /** Called on write failure before reporting (e.g. to roll back optimistic UI). */
   onError?: (err: unknown, attempt: SettingsWriteAttempt<C>) => void;
-  /** Called after `write` succeeds and before `reload`. */
+  /** Called after `write` succeeds when connection and project match and not superseded. */
   onSuccess?: (result: T, attempt: SettingsWriteAttempt<C>) => void;
-  /** Called in `finally` after write and any reload settle. */
+  /** Always called after write and any reload settle, even if a callback throws. */
   onFinally?: (attempt: SettingsWriteAttempt<C>) => void;
-}
+};
 
-export interface SettingsWriter<C = unknown> {
+export type SettingsWriteRun<
+  T,
+  C = unknown,
+  RequireInline extends boolean = true,
+> = SettingsWriteRunBase<T, C> &
+  (RequireInline extends true
+    ? { /** Inline error display for this write. */ showInline: SettingsInlineReporter }
+    : { /** Override inline display for this specific write. */ showInline?: SettingsInlineReporter });
+
+export interface SettingsWriter<C = unknown, RequireInline extends boolean = true> {
   readonly isMounted: () => boolean;
-  run<T>(spec: SettingsWriteRun<T, C>): Promise<T | undefined>;
+  run<T>(spec: SettingsWriteRun<T, C, RequireInline>): Promise<T | undefined>;
 }
 
 /**
  * Owns the start and outcome reporting of every settings write:
  * - Captures connection, project, and page lifetime when a write starts.
- * - Only explicit user cancellation, AbortError, or a superseding save stays silent.
- * - A replaced connection reports "Could not confirm that <setting> was saved" even while open.
- * - A failed reload after a good save reports that the page could not be refreshed.
- * - Notice identity includes the setting so concurrent failures never overwrite one another.
+ * - Silent only when the caller explicitly marks the write cancelled or superseded.
+ * - An unconfirmed write (abort or replaced connection without a host answer) reports
+ *   "Could not confirm that <setting> was saved" with detail, even while open.
+ * - A host error or post-answer caller error reports the real reason even if the connection changed.
+ * - A failed reload after a good save reports that the page could not be refreshed using the reload error.
+ * - `onSuccess` and `reload` run when connection and project match and not superseded (even after page close).
+ * - Throwing callbacks are caught and reported, `onFinally` always runs, and `run()` never rejects.
+ * - Notice identity includes the setting unchanged so distinct settings never overwrite one another.
  */
 export function createSettingsWriter<C = unknown>(
+  ctx: SettingsWriteContext<C> & { showInline: SettingsInlineReporter },
+): SettingsWriter<C, false>;
+export function createSettingsWriter<C = unknown>(
+  ctx?: SettingsWriteContext<C> & { showInline?: undefined },
+): SettingsWriter<C, true>;
+export function createSettingsWriter<C = unknown>(
   ctx: SettingsWriteContext<C> = {},
-): SettingsWriter<C> {
+): SettingsWriter<C, boolean> {
   const mounted =
     ctx.surface === "stage"
       ? useSettingsErrorVisible(ctx.isMounted)
       : (ctx.isMounted ?? createMountedGuard());
-  const generations = new Map<string, number>();
 
-  function run<T>(spec: SettingsWriteRun<T, C>): Promise<T | undefined> {
+  function run<T>(spec: SettingsWriteRun<T, C, false>): Promise<T | undefined> {
     const startClient = (ctx.client ? ctx.client() : undefined) as C;
     const startProjectId = ctx.projectId ? ctx.projectId() : undefined;
-    const supersedeKey =
-      spec.supersede === true
-        ? spec.setting
-        : typeof spec.supersede === "string"
-          ? spec.supersede
-          : undefined;
-    let myGen = 0;
-    if (supersedeKey !== undefined) {
-      myGen = (generations.get(supersedeKey) ?? 0) + 1;
-      generations.set(supersedeKey, myGen);
-    }
+    let answeredByCaller = false;
 
     const sameClient = ctx.sameClient ?? ((a: C, b: C) => a === b);
     const isConnectionReplaced = () =>
       ctx.client !== undefined && startClient != null && !sameClient(ctx.client(), startClient);
     const isProjectChanged = () =>
       ctx.projectId !== undefined && ctx.projectId() !== startProjectId;
-    const isSuperseded = () =>
-      (supersedeKey !== undefined && generations.get(supersedeKey) !== myGen) ||
-      Boolean(spec.isSuperseded?.());
-    const isCurrent = () =>
-      mounted() && !isConnectionReplaced() && !isProjectChanged() && !isSuperseded();
+    const isSuperseded = () => Boolean(spec.isSuperseded?.());
+    const isSameTarget = () =>
+      !isConnectionReplaced() && !isProjectChanged() && !isSuperseded();
+    const isCurrent = () => mounted() && isSameTarget();
 
     const attempt: SettingsWriteAttempt<C> = {
       client: startClient,
@@ -205,23 +205,31 @@ export function createSettingsWriter<C = unknown>(
       isProjectChanged,
       isSuperseded,
       isCurrent,
+      markAnswered: () => {
+        answeredByCaller = true;
+      },
     };
 
-    const showInline = spec.showInline ?? ctx.showInline ?? (() => undefined);
-    const formatError =
+    const showInline = spec.showInline ?? ctx.showInline;
+    const formatWriteError =
       spec.formatError ?? ctx.formatError ?? ((err: unknown) => formatSettingsWriteError(err));
     const isSurfaceVisible = () =>
       (spec.isVisible ? spec.isVisible() : mounted()) && !isProjectChanged();
 
-    const reportOutcome = (phase: "write" | "reload", err: unknown) => {
-      if (isSuperseded() || spec.isCancelled?.() || isCancelledWriteError(err)) {
+    const reportOutcome = (phase: "write" | "reload", err: unknown, fromCallback = false) => {
+      if (isSuperseded() || spec.isCancelled?.()) {
         return;
       }
-      const detail = formatError(err);
       if (phase === "write") {
-        if (isConnectionReplaced()) {
-          const text = `Could not confirm that ${spec.setting} was saved`;
-          if (isSurfaceVisible()) {
+        const detail = fromCallback ? formatSettingsWriteError(err) : formatWriteError(err);
+        const answered = fromCallback || answeredByCaller || err instanceof LycaonApiError;
+        const unconfirmed =
+          !answered &&
+          (isAbortError(err) || err instanceof BackendTransportError || isConnectionReplaced());
+        if (unconfirmed) {
+          const title = `Could not confirm that ${spec.setting} was saved`;
+          const text = detail ? `${title}: ${detail}` : title;
+          if (isSurfaceVisible() && showInline) {
             showInline(text, err, "unconfirmed");
             return;
           }
@@ -229,14 +237,14 @@ export function createSettingsWriter<C = unknown>(
             {
               code: settingsWriteNoticeCode(spec.setting, "unconfirmed"),
               severity: "error",
-              title: text,
+              title,
               message: detail,
             },
             APP_SCOPE,
           );
           return;
         }
-        if (isSurfaceVisible()) {
+        if (isSurfaceVisible() && showInline) {
           showInline(detail, err, "write");
           return;
         }
@@ -252,9 +260,10 @@ export function createSettingsWriter<C = unknown>(
         return;
       }
 
+      const detail = formatSettingsWriteError(err);
       const title = `Saved ${spec.setting}, but the page could not be refreshed`;
       const text = detail ? `${title}: ${detail}` : title;
-      if (isSurfaceVisible()) {
+      if (isSurfaceVisible() && showInline) {
         showInline(text, err, "reload");
         return;
       }
@@ -269,49 +278,94 @@ export function createSettingsWriter<C = unknown>(
       );
     };
 
+    const runFinally = () => {
+      try {
+        spec.onFinally?.(attempt);
+      } catch (finallyErr) {
+        try {
+          reportOutcome("write", finallyErr, true);
+        } catch {
+          // Never let run() reject from a reporting failure.
+        }
+      }
+    };
+
+    const handleFailure = (err: unknown) => {
+      try {
+        spec.onError?.(err, attempt);
+      } catch (onErrorErr) {
+        try {
+          reportOutcome("write", onErrorErr, true);
+        } catch {
+          // Preserve primary error reporting.
+        }
+      }
+      try {
+        reportOutcome("write", err);
+      } catch {
+        // Never let run() reject.
+      }
+      runFinally();
+      return undefined;
+    };
+
     let writePromise: Promise<T>;
     try {
       writePromise = spec.write(attempt);
     } catch (err) {
-      spec.onError?.(err, attempt);
-      reportOutcome("write", err);
-      spec.onFinally?.(attempt);
-      return Promise.resolve(undefined);
+      return Promise.resolve(handleFailure(err));
     }
 
     return writePromise.then(
       (result) => {
-        spec.onSuccess?.(result, attempt);
-        if (!spec.reload || !isCurrent()) {
-          spec.onFinally?.(attempt);
+        if (!isSameTarget()) {
+          runFinally();
+          return result;
+        }
+        try {
+          spec.onSuccess?.(result, attempt);
+        } catch (cbErr) {
+          try {
+            reportOutcome("write", cbErr, true);
+          } catch {
+            // Never let run() reject.
+          }
+          runFinally();
+          return undefined;
+        }
+        if (!spec.reload || !isSameTarget()) {
+          runFinally();
           return result;
         }
         let reloadPromise: Promise<unknown>;
         try {
           reloadPromise = spec.reload(result, attempt);
         } catch (reloadErr) {
-          reportOutcome("reload", reloadErr);
-          spec.onFinally?.(attempt);
+          try {
+            reportOutcome("reload", reloadErr);
+          } catch {
+            // Never let run() reject.
+          }
+          runFinally();
           return result;
         }
         return reloadPromise.then(
           () => {
-            spec.onFinally?.(attempt);
+            runFinally();
             return result;
           },
           (reloadErr) => {
-            reportOutcome("reload", reloadErr);
-            spec.onFinally?.(attempt);
+            try {
+              reportOutcome("reload", reloadErr);
+            } catch {
+              // Never let run() reject.
+            }
+            runFinally();
             return result;
           },
         );
       },
-      (err) => {
-        spec.onError?.(err, attempt);
-        reportOutcome("write", err);
-        spec.onFinally?.(attempt);
-        return undefined;
-      },
+      handleFailure,
     );
   }
 
@@ -323,8 +377,16 @@ export function createSettingsWriter<C = unknown>(
  * Requires an explicit `isMounted` guard or an active reactive owner.
  */
 export function runSettingsWrite<T, C = unknown>(
+  ctx: SettingsWriteContext<C> & { showInline: SettingsInlineReporter },
+  spec: SettingsWriteRun<T, C, false>,
+): Promise<T | undefined>;
+export function runSettingsWrite<T, C = unknown>(
+  ctx: SettingsWriteContext<C> & { showInline?: undefined },
+  spec: SettingsWriteRun<T, C, true>,
+): Promise<T | undefined>;
+export function runSettingsWrite<T, C = unknown>(
   ctx: SettingsWriteContext<C>,
-  spec: SettingsWriteRun<T, C>,
+  spec: SettingsWriteRun<T, C, false>,
 ): Promise<T | undefined> {
-  return createSettingsWriter(ctx).run(spec);
+  return createSettingsWriter(ctx as SettingsWriteContext<C> & { showInline: SettingsInlineReporter }).run(spec);
 }

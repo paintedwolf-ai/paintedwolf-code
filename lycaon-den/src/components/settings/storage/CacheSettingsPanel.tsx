@@ -72,7 +72,7 @@ export function CacheSettingsPanel(props: Props) {
     setStatusMessage(undefined);
     await writer.run({
       setting: "Local data",
-      write: async ({ client: c }) => {
+      write: async ({ client: c, markAnswered }) => {
         if (!c) return;
         const res = await c.clearLocalData({ buckets: bucketIds });
         const failed = res.results.filter((result) => !result.ok);
@@ -81,6 +81,7 @@ export function CacheSettingsPanel(props: Props) {
             failed.map((r) => r.message || r.code || r.id).join("; ") ||
             CACHE_SETTINGS_COPY.clearError;
           void reload().catch(() => undefined);
+          markAnswered();
           throw new Error(msg);
         }
       },

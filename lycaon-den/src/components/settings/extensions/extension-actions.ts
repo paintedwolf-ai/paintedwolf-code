@@ -137,15 +137,23 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
   };
 
   const beginUpdate = (pack: ExtensionPackSummary) => {
-    void runAction({
-      write: async () => {
+    void (async () => {
+      setBusy(true);
+      setActionError(undefined);
+      setActionStatus(undefined);
+      try {
         const res = await client().getExtensionPackUpdate(pack.id);
+        if (!writer.isMounted()) return;
         setUpdatePlan((prev) => ({ ...prev, [pack.id]: res }));
         setActionStatus(
           res.message || (res.available ? "Update available" : C.upToDate),
         );
-      },
-    });
+      } catch (err) {
+        if (writer.isMounted()) setActionError(catchNotice(err, C.actionError));
+      } finally {
+        if (writer.isMounted()) setBusy(false);
+      }
+    })();
   };
 
   const confirmUpdate = (pack: ExtensionPackSummary) => {

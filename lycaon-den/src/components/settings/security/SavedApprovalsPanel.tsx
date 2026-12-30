@@ -199,12 +199,13 @@ export function SavedApprovalsPanel(props: Props) {
     setActionError(undefined);
     await writer.run({
       setting: "Saved approvals",
-      write: async ({ client: c }) => {
+      write: async ({ client: c, markAnswered }) => {
         const res = await c.revokeApprovalGrants({ ids });
         const revoked = res.results.filter((r) => r.revoked).map((r) => r.id);
         if (revoked.length > 0) revokeGrantsOptimistic(revoked);
         const failed = res.results.length - revoked.length;
         if (failed > 0) {
+          markAnswered();
           throw new Error(SAVED_APPROVALS_COPY.revokeSomeFailed(failed, res.results.length));
         }
         return revoked.length;
@@ -233,7 +234,7 @@ export function SavedApprovalsPanel(props: Props) {
     let partialFailure = false;
     await writer.run({
       setting: "Elevated access",
-      write: async ({ client: c }) => {
+      write: async ({ client: c, markAnswered }) => {
         const response = await c.revokeElevatedAccess(sessionId);
         const removed = response.results
           .filter((result) => result.disposition !== "failed")
@@ -241,6 +242,7 @@ export function SavedApprovalsPanel(props: Props) {
         revokeGrantsOptimistic(removed);
         if (response.results.some((result) => result.disposition === "failed")) {
           partialFailure = true;
+          markAnswered();
           throw new Error(SAVED_APPROVALS_COPY.revokeElevatedPartial);
         }
       },

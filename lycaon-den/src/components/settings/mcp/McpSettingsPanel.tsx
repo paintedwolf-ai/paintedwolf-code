@@ -166,9 +166,16 @@ export function McpSettingsPanel(props: Props) {
       },
     };
   };
+  const reloadProviders = async () => {
+    const next = await providerQuery.refresh();
+    if (next === undefined && providerQuery.cause() !== undefined) {
+      throw providerQuery.cause();
+    }
+    return next;
+  };
   const scope: McpSettingsScope = {
     currentClient: () => props.client, projectId: () => projectId(), projectLocal: () => projectLocal(),
-    live, providers, providerWriter, beginProviderMutation, reloadProviders: () => providerQuery.refresh(),
+    live, providers, providerWriter, beginProviderMutation, reloadProviders,
     catchNotice: (error) => catchNotice(error), setOperationError,
   };
   const { checkRows, setCheckRows, checkRunning, checkError, togglingId, busyOverride,
