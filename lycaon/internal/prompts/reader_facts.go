@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -402,6 +403,10 @@ func publishTurnReaderScalars(
 	if offeredSet["command"] && records.CanRead(recordrelations.Workers) {
 		orientTools = append(orientTools, "command")
 	}
+	researchDepths, err := planResearchDepthRows()
+	if err != nil {
+		return err
+	}
 
 	if err := firstErr(
 		PublishReaderScalar(buildPub, ReaderFactToolProfile, turn.ProfileID),
@@ -409,6 +414,8 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactNativeEditLimitMiB, readcaps.MaxMutationBytes>>20),
 		PublishReaderScalar(buildPub, ReaderFactRunnerInlineWaitSeconds, int(toolcontract.ProgramInlineWait/time.Second)),
 		PublishReaderScalar(buildPub, ReaderFactRunnerParkSeconds, int(toolcontract.ProgramParkThreshold/time.Second)),
+		PublishReaderScalar(buildPub, ReaderFactPlanStubHeadings, conditions.PlanStubHeadings()),
+		PublishReaderScalar(buildPub, ReaderFactPlanResearchDepths, researchDepths),
 		PublishReaderScalar(buildPub, ReaderFactHasWorkspaceRoots, host.RootCount > 0),
 		PublishReaderScalar(buildPub, ReaderFactMultiRoot, host.RootCount > 1),
 		PublishReaderScalar(buildPub, ReaderFactCommandExternalShown, !host.CommandExternalHidden),
@@ -743,4 +750,17 @@ func publishWorkerReaderFacts(
 		PublishReaderScalar(workerPub, ReaderFactWorkerCheckIns, CheckInVars(CheckIns(slices.Concat(offered, requestable)))),
 		PublishReaderScalar(workerPub, ReaderFactRejectCodes, codesCtx),
 	)
+}
+
+// planResearchDepthRows are the research depths a plan may declare.
+func planResearchDepthRows() ([]map[string]any, error) {
+	depth, ok := conditions.PlanBlueprintField(conditions.ResearchDepthFieldKey)
+	if !ok {
+		return nil, fmt.Errorf("plan blueprint declares no %s", conditions.ResearchDepthFieldKey)
+	}
+	rows := make([]map[string]any, 0, len(depth.Values))
+	for _, value := range depth.Values {
+		rows = append(rows, map[string]any{"id": value.ID, "choose_when": value.ChooseWhen})
+	}
+	return rows, nil
 }

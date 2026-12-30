@@ -135,7 +135,7 @@ type postureRefusal string
 
 func (code postureRefusal) Evaluate(context.Context, rules.EvalContext) (*rules.RuleOutcome, error) {
 	c, _ := registered.Lookup(string(code))
-	return &rules.RuleOutcome{Allowed: false, RejectCode: c}, nil
+	return &rules.RuleOutcome{Allowed: false, Code: c}, nil
 }
 
 func collectPostureRuleWitnesses(t *testing.T) []rejectinventory.Witness {

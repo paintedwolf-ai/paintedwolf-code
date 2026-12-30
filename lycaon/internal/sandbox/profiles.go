@@ -23,26 +23,26 @@ var (
 func cloneToolProfiles(in []ToolProfile) []ToolProfile {
 	out := make([]ToolProfile, len(in))
 	for i, p := range in {
-		out[i] = ToolProfile{
-			ID:                   p.ID,
-			Description:          p.Description,
-			Tools:                maps.Clone(p.Tools),
-			StickyTools:          maps.Clone(p.StickyTools),
-			DeferredTools:        maps.Clone(p.DeferredTools),
-			DenyTools:            slices.Clone(p.DenyTools),
-			MCPDeny:              slices.Clone(p.MCPDeny),
-			ReadGlobs:            slices.Clone(p.ReadGlobs),
-			WriteGlobs:           slices.Clone(p.WriteGlobs),
-			WaitConditions:       slices.Clone(p.WaitConditions),
-			WatchConditions:      slices.Clone(p.WatchConditions),
-			CommandEffects:       p.CommandEffects,
-			MergeReconcileWrites: p.MergeReconcileWrites,
-			Records:              slices.Clone(p.Records),
-			CommandScope:         p.CommandScope,
-			RootRelations:        slices.Clone(p.RootRelations),
-		}
+		out[i] = p.clone()
 	}
 	return out
+}
+
+// clone isolates both cached profiles and invocation snapshots. In Records
+// an omitted list grants all kinds and an empty list grants none.
+func (p ToolProfile) clone() ToolProfile {
+	p.Tools = maps.Clone(p.Tools)
+	p.StickyTools = maps.Clone(p.StickyTools)
+	p.DeferredTools = maps.Clone(p.DeferredTools)
+	p.DenyTools = slices.Clone(p.DenyTools)
+	p.MCPDeny = slices.Clone(p.MCPDeny)
+	p.ReadGlobs = slices.Clone(p.ReadGlobs)
+	p.WriteGlobs = slices.Clone(p.WriteGlobs)
+	p.WaitConditions = slices.Clone(p.WaitConditions)
+	p.WatchConditions = slices.Clone(p.WatchConditions)
+	p.Records = slices.Clone(p.Records)
+	p.RootRelations = slices.Clone(p.RootRelations)
+	return p
 }
 
 // LoadToolProfiles loads path-scopes.yaml and tool profile units from every

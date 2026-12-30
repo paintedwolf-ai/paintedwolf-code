@@ -69,7 +69,7 @@ func (a *Adapter) preflightProbeChecks(ctx context.Context, probeCfg adapter.Pro
 	return nil
 }
 
-// Prepare creates the layeredfs.Core instance, starts an in-process FUSE v7.31 server for each root,
+// Prepare creates the layeredfs.Core instance, starts an in-process FUSE server for each root,
 // and mounts it onto an engine-owned worker directory via fusermount3 without allow_other.
 func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*adapter.PreparedView, error) {
 	if err := ctx.Err(); err != nil {

@@ -33,9 +33,6 @@ func TestPostureBundledRulesDeclareMatchingPosture(t *testing.T) {
 		for _, rule := range cfg.Rules {
 			raw, ok := rule.When["posture_is"]
 			if !ok {
-				if _, unresolved := rule.When["posture_unresolved"]; unresolved && file == "spec.yaml" {
-					continue
-				}
 				continue
 			}
 			hasPostureRule = true

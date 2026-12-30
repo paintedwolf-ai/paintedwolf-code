@@ -66,7 +66,7 @@ func ProfileReach(
 		CommandScope:     scope,
 		RootRelations:    rootRelations,
 		CommandExecution: cmdExec,
-		LoopbackProbe:    loopbackProbe,
+		LoopbackProbe:    len(kinds) > 0 && loopbackProbe,
 		Topology:         topology,
 	}
 }
