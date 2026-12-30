@@ -96,8 +96,8 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect.poll(activeMarkContext).toMatchObject({
     index: "0",
     articleTestId: "transcript-article-user",
+    articleText: expect.stringContaining(`please remember ${NEEDLE}`),
   });
-  expect((await activeMarkContext()).articleText).toContain(`please remember ${NEEDLE}`);
 
   // Forward navigation advances active mark to the assistant reply message.
   await page.keyboard.press(e2eChord("Mod+G").press);
@@ -105,8 +105,8 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect.poll(activeMarkContext).toMatchObject({
     index: "1",
     articleTestId: "transcript-article-assistant",
+    articleText: expect.stringContaining(`ack ${NEEDLE}`),
   });
-  expect((await activeMarkContext()).articleText).toContain(`ack ${NEEDLE}`);
 
   // Reverse navigation returns active mark to the user prompt message.
   await page.keyboard.press(e2eChord("Mod+Shift+G").press);
@@ -114,8 +114,8 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect.poll(activeMarkContext).toMatchObject({
     index: "0",
     articleTestId: "transcript-article-user",
+    articleText: expect.stringContaining(`please remember ${NEEDLE}`),
   });
-  expect((await activeMarkContext()).articleText).toContain(`please remember ${NEEDLE}`);
 
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("find-bar")).toHaveCount(0);
