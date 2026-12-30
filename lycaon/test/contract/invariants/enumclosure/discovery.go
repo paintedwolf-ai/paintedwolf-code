@@ -65,7 +65,7 @@ var discoveryDispatchRule = invariants.Invariant{
 		if !ok || fn.Body == nil {
 			r.Fatalf("fetchDiscoveredModels is not a function with a body")
 		}
-		info := r.TypedPackage("internal/llm").TypesInfo
+		info := r.TypedPackage("internal/llm").Info
 
 		var (
 			switches int
@@ -91,7 +91,7 @@ var discoveryDispatchRule = invariants.Invariant{
 				}
 				for _, expr := range cc.List {
 					if exprType := info.TypeOf(expr); exprType == nil || !types.Identical(exprType, strategyType) {
-						r.ReportAt(expr.Pos(), d.File.Site(expr.Pos()), "fetchDiscoveredModels case must have type DiscoveryStrategy")
+						r.ReportAt(expr.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "discovery-case-type:" + d.File.Site(expr.Pos())}, "fetchDiscoveredModels case must have type DiscoveryStrategy")
 						continue
 					}
 					val, status := r.StringValue(d.File, expr, snib.ReportUse("fetchDiscoveredModels case must be a constant DiscoveryStrategy"))
@@ -104,10 +104,11 @@ var discoveryDispatchRule = invariants.Invariant{
 			return false
 		})
 		if switches != 1 {
-			r.ReportAt(fn.Pos(), "fetchDiscoveredModels", "fetchDiscoveredModels must have exactly one DiscoveryStrategy switch, found %d", switches)
+			r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "fetchDiscoveredModels-switch-count"}, "fetchDiscoveredModels must have exactly one DiscoveryStrategy switch, found %d", switches)
 			return
 		}
-		r.Agree(
+		r.ExactCoverage(
+			"agree_2",
 			snib.Side{Name: "declared discovery strategies", Items: enumItems(declared)},
 			snib.Side{Name: "fetchDiscoveredModels switch arms", Items: handled},
 		)

@@ -58,7 +58,6 @@ export function forceRemovalMessage(
     background_processes?: readonly RunningCommandSummary[];
   },
   fallbackProcesses?: readonly RunningCommandSummary[],
-  backgroundCheckUnknown = false,
 ): string {
   const bgProcesses = result.background_processes ?? fallbackProcesses ?? [];
   const parts = [
