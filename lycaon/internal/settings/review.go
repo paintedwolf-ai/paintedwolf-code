@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"gopkg.in/yaml.v3"
 )
 
 // ContentReviewRule matches edits by path and optional tool.
@@ -34,7 +33,6 @@ type ReviewStore struct {
 	mu         sync.RWMutex
 	globalPath string
 	bundled    ReviewConfig
-	global     *ReviewConfig
 }
 
 // NewReviewStoreAt loads the global overlay at globalPath.
@@ -45,14 +43,7 @@ func NewReviewStoreAt(globalPath string) (*ReviewStore, error) {
 	if err := s.reloadBundled(); err != nil {
 		return nil, err
 	}
-	if data, err := os.ReadFile(globalPath); err == nil {
-		var cfg ReviewConfig
-		if err := config.DecodeYAML(data, &cfg); err != nil {
-			return nil, err
-		}
-		cfg = normalizeReviewConfig(cfg)
-		s.global = &cfg
-	} else if !os.IsNotExist(err) {
+	if _, err := loadReviewFile(globalPath); err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
 	return s, nil
@@ -122,52 +113,15 @@ type InheritedReviewRule struct {
 	File string
 }
 
-// ReviewLayers separates the rules a scope holds itself from those it inherits.
-type ReviewLayers struct {
-	Own       ReviewConfig
-	Inherited []InheritedReviewRule
-}
-
-func (l ReviewLayers) effective() ReviewConfig {
-	rules := make([]ContentReviewRule, 0, len(l.Inherited)+len(l.Own.ReviewPaths))
-	for _, inherited := range l.Inherited {
-		rules = append(rules, inherited.Rule)
-	}
-	return ReviewConfig{ReviewPaths: append(rules, l.Own.ReviewPaths...)}
-}
-
-// Get returns effective review config for scope.
+// Get applies all layers. An unreadable device file cannot silently remove its rules.
 func (s *ReviewStore) Get(scope llm.SettingsScope, projectDir string) ReviewConfig {
-	return s.Layers(scope, projectDir).effective()
-}
-
-// Layers returns the rules of scope, split by where they are held.
-func (s *ReviewStore) Layers(scope llm.SettingsScope, projectDir string) ReviewLayers {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var layers ReviewLayers
-	for _, rule := range s.bundled.ReviewPaths {
-		layers.Inherited = append(layers.Inherited, InheritedReviewRule{Rule: rule, Origin: ReviewOriginBundled})
+	snap, err := s.layersLocked(scope, projectDir)
+	if err != nil {
+		return ReviewConfig{ReviewPaths: []ContentReviewRule{{Path: "**", Reason: "Every edit asks for review until the device review settings can be read."}}}
 	}
-	if scope != llm.SettingsScopeProject || projectDir == "" {
-		if s.global != nil {
-			layers.Own = *s.global
-		}
-		return layers
-	}
-	if s.global != nil {
-		for _, rule := range s.global.ReviewPaths {
-			layers.Inherited = append(layers.Inherited, InheritedReviewRule{Rule: rule, Origin: ReviewOriginGlobal, File: s.globalPath})
-		}
-	}
-	proj, ok, rejected := s.readProject(projectDir)
-	switch {
-	case ok:
-		layers.Own = proj
-	case rejected != nil:
-		layers.Own = ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}}
-	}
-	return layers
+	return snap.Effective
 }
 
 func (s *ReviewStore) readProject(projectDir string) (ReviewConfig, bool, *ProjectRejection) {
@@ -175,14 +129,6 @@ func (s *ReviewStore) readProject(projectDir string) (ReviewConfig, bool, *Proje
 		return ReviewConfig{}, false, nil
 	}
 	return readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
-}
-
-func mergeReviewConfig(base, overlay ReviewConfig) ReviewConfig {
-	out := base
-	if len(overlay.ReviewPaths) > 0 {
-		out.ReviewPaths = append(append([]ContentReviewRule(nil), out.ReviewPaths...), overlay.ReviewPaths...)
-	}
-	return normalizeReviewConfig(out)
 }
 
 // reviewEverythingRule stands in for a project review.yaml the host could not
@@ -199,50 +145,18 @@ func (s *ReviewStore) ProjectRejected(projectDir string) []ProjectRejection {
 
 // MergedFrom reports which layers contributed.
 func (s *ReviewStore) MergedFrom(scope llm.SettingsScope, projectDir string) []string {
-	var layers []string
 	s.mu.RLock()
-	layers = append(layers, "bundled")
-	if s.global != nil {
-		layers = append(layers, "global")
-	}
-	s.mu.RUnlock()
-	if scope == llm.SettingsScopeProject && projectDir != "" {
-		if _, ok, _ := s.readProject(projectDir); ok {
-			layers = append(layers, "project")
-		}
-	}
-	return layers
+	defer s.mu.RUnlock()
+	snap, _ := s.layersLocked(scope, projectDir)
+	return snap.MergedFrom
 }
 
-// PutGlobal persists global user review overlay.
 func (s *ReviewStore) PutGlobal(cfg ReviewConfig) error {
-	cfg = normalizeReviewConfig(cfg)
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	if err := writeSettingsFile(s.globalPath, data); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	copied := cfg
-	s.global = &copied
-	s.mu.Unlock()
-	return nil
+	return s.PutScoped(llm.SettingsScopeGlobal, "", cfg, "")
 }
 
-// PutProject persists project overlay at <overlay>/review.yaml.
 func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
-	if len(s.ProjectRejected(projectDir)) > 0 {
-		return ErrProjectSettingsNeedRepair
-	}
-	cfg = normalizeReviewConfig(cfg)
-	path := projectReviewPath(projectDir)
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	return writeSettingsFile(path, data)
+	return s.PutScoped(llm.SettingsScopeProject, projectDir, cfg, "")
 }
 
 // MatchesReviewPath reports whether a change by tool to path, in the folder

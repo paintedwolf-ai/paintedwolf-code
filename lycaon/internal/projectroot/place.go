@@ -30,7 +30,13 @@ type FilePlaces struct {
 // Find returns the first file, of the named one and those inside it, that
 // covers accepts. A folder that cannot be read through counts as covered.
 func (f FilePlaces) Find(covers func(Place) bool) ([]Place, bool) {
-	if slices.ContainsFunc(f.Own, covers) {
+	return f.FindFile(func(aliases []Place) bool { return slices.ContainsFunc(aliases, covers) })
+}
+
+// FindFile tests each entry together with all its names. Unread contents
+// always count as covered, even when a named entry is exempt.
+func (f FilePlaces) FindFile(covers func([]Place) bool) ([]Place, bool) {
+	if covers(f.Own) {
 		return f.Own, true
 	}
 	if f.Within != nil {
@@ -38,7 +44,7 @@ func (f FilePlaces) Find(covers func(Place) bool) ([]Place, bool) {
 			if len(places) == 0 {
 				return f.Own, true
 			}
-			if slices.ContainsFunc(places, covers) {
+			if covers(places) {
 				return places, true
 			}
 		}

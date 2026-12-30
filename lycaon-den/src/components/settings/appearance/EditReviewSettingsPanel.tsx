@@ -6,7 +6,7 @@ import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
 import { createSettingsAutoSave } from "../../../settings/settings-auto-save.ts";
-import { reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
+import { createMountedGuard, reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
 import { SETTINGS_EDITOR_COPY } from "../../../settings/editor/settings-editor-copy.ts";
 import { resolveEditorSettingsScope } from "../../../settings/settings-scope.ts";
 import type { createProjectsStore } from "../../../store/projects-store.ts";
@@ -45,7 +45,8 @@ function ownedRulesOf(review: ReviewSettingsResponse | undefined): ContentReview
 }
 
 export function EditReviewSettingsPanel(props: Props) {
-  const isErrorVisible = useSettingsErrorVisible();
+  const mounted = createMountedGuard();
+  const isErrorVisible = useSettingsErrorVisible(mounted);
   const [rules, setRulesSignal] = createSignal<ContentReviewRule[]>([]);
   const [staleReview, setStaleReviewSignal] = createSignal<ReviewSettingsResponse | undefined>(undefined);
   let currentStaleReview: ReviewSettingsResponse | undefined;
@@ -389,14 +390,25 @@ export function EditReviewSettingsPanel(props: Props) {
     reviewMatchesActiveScope() ? (props.settingsStore.state.review?.skips ?? []) : [],
   );
 
+  const removalScope = createMemo(() => ({
+    projectId: activeScope()?.projectId,
+    client: props.client,
+    store: props.settingsStore,
+  }));
+
   const removeSkip = async (id: string) => {
-    const scope = activeScope();
-    if (!scope?.projectId) return;
+    const scope = removalScope();
+    if (!scope.projectId) return;
+    const current = () => mounted() && removalScope() === scope && reviewMatchesActiveScope();
     try {
-      await props.client.deleteReviewSkip(id, scope.projectId);
-      props.settingsStore.actions.setReview(await props.client.getReviewSettings(scope.projectId));
+      await scope.client.deleteReviewSkip(id, scope.projectId);
+      if (!current()) return;
+      const review = scope.store.state.review;
+      if (review?.skips.some((skip) => skip.id === id)) {
+        scope.store.actions.setReview({ ...review, skips: review.skips.filter((skip) => skip.id !== id) });
+      }
     } catch (err) {
-      props.settingsStore.actions.setError(err instanceof Error ? err.message : String(err));
+      if (current()) scope.store.actions.setError(err instanceof Error ? err.message : String(err));
     }
   };
 

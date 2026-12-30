@@ -75,7 +75,7 @@ func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, r
 		}
 	}
 	cfg := s.Review.Get(llm.SettingsScopeProject, root)
-	return ReviewNeed{Required: toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, root, path) && !s.skipped(ctx, resolved, tctx)}, nil
+	return ReviewNeed{Required: toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, root, path) && !s.exceptions(ctx, tctx.Identity.ProjectID).contains(reviewTarget(tctx, resolved), confine.FoldsCase(resolved.Abs))}, nil
 }
 
 // ReviewNeedForChanges reports whether any prepared file change requires a
@@ -111,35 +111,31 @@ func (s *ContentApplyService) ReviewNeedForChanges(ctx context.Context, tool str
 		}
 	}
 	if s.Review != nil {
+		skips := s.exceptions(ctx, action.Scope.ProjectID)
+		configs := make(map[string]settings.ReviewConfig)
 		for _, places := range action.Invocation.Places {
-			var skipped bool
-			if s.Skips != nil && action.Scope.ProjectID != "" {
-				if skips, err := s.Skips.List(ctx, action.Scope.ProjectID, time.Now()); err == nil && len(skips) > 0 {
-					_, skipped = places.Find(func(place projectroot.Place) bool {
-						target := hitl.ContentReviewTarget{RootID: place.Root.ID, Path: place.Rel}
-						if target.Path == "" {
-							target.Path = place.Abs
-						}
-						return slices.ContainsFunc(skips, func(skip hitl.ContentReviewSkip) bool {
-							return skip.Same(target, place.FoldsCase)
-						})
-					})
+			_, covered := places.FindFile(func(aliases []projectroot.Place) bool {
+				var required bool
+				for _, place := range aliases {
+					target := hitl.ContentReviewTarget{RootID: place.Root.ID, Path: place.Rel}
+					if target.Path == "" {
+						target.Path = place.Abs
+					}
+					if skips.contains(target, place.FoldsCase) {
+						return false
+					}
+					root := place.Root.Path
+					if root == "" {
+						root = action.Scope.ProjectDir
+					}
+					cfg, loaded := configs[root]
+					if !loaded {
+						cfg = s.Review.Get(llm.SettingsScopeProject, root)
+						configs[root] = cfg
+					}
+					required = required || cfg.MatchesReviewPath(tool, root, target.Path)
 				}
-			}
-			if skipped {
-				continue
-			}
-			_, covered := places.Find(func(place projectroot.Place) bool {
-				root := place.Root.Path
-				if root == "" {
-					root = action.Scope.ProjectDir
-				}
-				target := place.Rel
-				if target == "" {
-					target = place.Abs
-				}
-				cfg := s.Review.Get(llm.SettingsScopeProject, root)
-				return cfg.MatchesReviewPath(tool, root, target)
+				return required
 			})
 			if covered {
 				return "", true, nil
@@ -164,15 +160,22 @@ func resolvedRootAndPath(resolved projectpaths.Resolved, tctx tools.ToolContext)
 	return root, path
 }
 
-func (s *ContentApplyService) skipped(ctx context.Context, resolved projectpaths.Resolved, tctx tools.ToolContext) bool {
+type reviewExceptions []hitl.ContentReviewSkip
+
+func (s *ContentApplyService) exceptions(ctx context.Context, projectID string) reviewExceptions {
 	if s.Skips == nil {
-		return false
+		return nil
 	}
-	skips, err := s.Skips.List(ctx, tctx.Identity.ProjectID, time.Now())
-	if err != nil || len(skips) == 0 {
-		return false
+	skips, err := s.Skips.List(ctx, projectID, time.Now())
+	if err != nil {
+		// A partial list cannot exempt any file from review.
+		slog.WarnContext(ctx, "review exceptions unavailable", "project_id", projectID, "error", err)
+		return nil
 	}
-	target, folds := reviewTarget(tctx, resolved), confine.FoldsCase(resolved.Abs)
+	return skips
+}
+
+func (skips reviewExceptions) contains(target hitl.ContentReviewTarget, folds bool) bool {
 	return slices.ContainsFunc(skips, func(skip hitl.ContentReviewSkip) bool { return skip.Same(target, folds) })
 }
 
