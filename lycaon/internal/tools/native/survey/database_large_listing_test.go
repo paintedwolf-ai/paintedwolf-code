@@ -384,10 +384,13 @@ func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComple
 	boundary := testfixture.Boundary(t)
 	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
 	testutil.FailErr(t, "scope", err)
-	// Tight Working budget: enough for listing 401 files, LoadLimited, and one
-	// small folder, but smaller than moduleInventory's charge over 400 Python files (~400 KiB).
-	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 350 << 10, State: 64 << 20})
+	// Tight Working budget: enough for listing 401 files (~240 KiB), LoadLimited,
+	// and one small folder, but smaller than moduleInventory's charge over 400
+	// Python files (~400 KiB). Retained syntax uses its own account, matching production.
+	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 400 << 10, State: 64 << 20})
 	testutil.FailErr(t, "program memory", err)
+	retainedMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
+	testutil.FailErr(t, "retained memory", err)
 	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: mem}
 	capture, closeReads := revisions.InventorySources(tc, tc.Source.Roots[0].ID)
 	t.Cleanup(closeReads)
@@ -400,7 +403,7 @@ func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComple
 		Memory:        mem,
 		Capture:       capture,
 	}
-	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: mem})
+	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: retainedMem})
 	src := graph.NewSourceWithBudget(cache, v, sourceparse.New(), projectpaths.DatabaseBudget{Memory: mem})
 	t.Cleanup(func() {
 		_ = src.Close()
