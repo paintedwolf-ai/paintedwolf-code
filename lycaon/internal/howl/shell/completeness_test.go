@@ -143,6 +143,9 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 		})
 		testutil.FailErr(t, "statement-binding", err)
 		assertStructuredGap(t, "statement-binding", res, "rootA", recordrelations.GitCommits, recordrelations.ReasonShallowHistory)
+		if len(res.Coverage) != 1 || res.Coverage[0].Relation != string(recordrelations.GitCommits) {
+			t.Fatalf("statement-binding coverage = %+v, want single git_commits gap", res.Coverage)
+		}
 	})
 }
 
@@ -333,8 +336,13 @@ func TestRecordCompletenessCrossAliasCoverageAndRevocation(t *testing.T) {
 	// Graph coverage on main stays completely separate from record coverage.
 	stdout.Reset()
 	testutil.FailErr(t, "read main graph coverage", s.script(ctx, strings.NewReader("SELECT count(*) FROM main.coverage;")))
-	if strings.Contains(stdout.String(), "git_commits") {
-		t.Fatalf("graph main.coverage leaked record coverage: %q", stdout.String())
+	if strings.TrimSpace(stdout.String()) != "0" {
+		t.Fatalf("graph main.coverage count = %q, want 0", stdout.String())
+	}
+	stdout.Reset()
+	testutil.FailErr(t, "read main graph coverage rows", s.script(ctx, strings.NewReader("SELECT relation, reason FROM main.coverage;")))
+	if strings.TrimSpace(stdout.String()) != "" {
+		t.Fatalf("graph main.coverage leaked rows: %q", stdout.String())
 	}
 
 	// Revoking rootB blocks both data and count queries against rec.coverage
@@ -474,7 +482,11 @@ func runRuleMatrixMode(t *testing.T, ctx context.Context, tc ruleMatrixCase, com
 		{"left-join", fmt.Sprintf("WITH probe(k) AS (VALUES('x')) SELECT p.k, r.%s FROM probe p LEFT JOIN %s r ON r.%s = p.k;", tc.col, tc.table, tc.col)},
 		{"saved-view", fmt.Sprintf("CREATE VIEW v_%s_%s AS SELECT %s FROM %s; SELECT * FROM v_%s_%s;", tc.rule, mode, tc.col, tc.table, tc.rule, mode)},
 	}
-	if rel, ok := recordrelations.Lookup(tc.table); ok && rel.Persistable {
+	rel, ok := recordrelations.Lookup(string(tc.rel))
+	if !ok {
+		t.Fatalf("missing relation %q in catalog", tc.rel)
+	}
+	if rel.Persistable {
 		queries = append(queries, struct{ name, sql string }{"saved-copy", fmt.Sprintf("CREATE TABLE copied AS SELECT %s FROM %s;", tc.col, tc.table)})
 	}
 	for _, q := range queries {

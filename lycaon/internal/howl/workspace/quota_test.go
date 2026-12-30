@@ -38,9 +38,11 @@ func TestSessionPublicationBoundary(t *testing.T) {
 		}
 	}
 	entered, proceed := make(chan struct{}), make(chan struct{})
-	done := make(chan error, 2)
+	leftDone := make(chan error, 1)
+	rightStarted := make(chan struct{})
+	rightDone := make(chan error, 1)
 	go func() {
-		done <- publish(t.Context(), "left", shell.RootBytes, func() error {
+		leftDone <- publish(t.Context(), "left", shell.RootBytes, func() error {
 			close(entered)
 			<-proceed
 			return grow("left", shell.RootBytes)
@@ -48,10 +50,12 @@ func TestSessionPublicationBoundary(t *testing.T) {
 	}()
 	<-entered
 	go func() {
-		done <- publish(t.Context(), "right", 1, func() error { return errors.New("stale admission") })
+		close(rightStarted)
+		rightDone <- publish(t.Context(), "right", 1, func() error { return errors.New("stale admission") })
 	}()
+	<-rightStarted
 	close(proceed)
-	a, b := <-done, <-done
+	a, b := <-leftDone, <-rightDone
 	if a != nil && b != nil || !errors.Is(errors.Join(a, b), shell.ErrQuota) {
 		t.Fatalf("publication race %v %v", a, b)
 	}

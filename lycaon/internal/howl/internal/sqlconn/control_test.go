@@ -193,12 +193,12 @@ func TestManagedRowPreflight(t *testing.T) {
 			}
 		}
 		for _, n := range []int{511, 512, 513} {
-			var val any
-			var b []byte
+			var val any = "sentinel"
+			b := []byte("keep")
 			err := c.QueryRowContext(t.Context(), "SELECT printf('%0512d',0),zeroblob(?)", n).Scan(&val, &b)
 			if private && n > 512 {
-				if !errors.Is(err, sqlite.ErrRowLimit) || val != nil || b != nil {
-					t.Fatalf("partial row %T %d %v", val, len(b), err)
+				if !errors.Is(err, sqlite.ErrRowLimit) || val != "sentinel" || string(b) != "keep" {
+					t.Fatalf("partial row %#v %q %v", val, b, err)
 				}
 			} else if err != nil || len(b) != n {
 				t.Fatalf("%d bytes %v", n, err)
