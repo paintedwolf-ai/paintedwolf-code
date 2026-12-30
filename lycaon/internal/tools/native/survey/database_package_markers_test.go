@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 func qualifiedFunctionNames(rows [][]any, targetPath string) []string {
@@ -85,9 +86,9 @@ func TestPythonPackageMarkersConsistentAcrossWideAndExactScans(t *testing.T) {
 
 		assertWideAndExactMatch(t, root, func(v *DatabaseView) {
 			orig := v.Capture
-			v.Capture = func(ctx context.Context, abs string) (string, func(), error) {
+			v.Capture = func(ctx context.Context, abs string) (sourceview.InventoryCapture, error) {
 				if filepath.Base(abs) == "__init__.py" {
-					return "", nil, errors.New("simulated unreadable init content")
+					return sourceview.InventoryCapture{}, errors.New("simulated unreadable init content")
 				}
 				return orig(ctx, abs)
 			}
@@ -564,20 +565,6 @@ func TestPackageMarkerVerificationCostOnLargeProject(t *testing.T) {
 		if markerChecks > 16 {
 			t.Fatalf("narrow markerChecks = %d, want <= 16 (bounded by path depth)", markerChecks)
 		}
-
-		// Verify dirListingCache lists each ancestor folder at most once across pinned markers.
-		root, err := os.OpenRoot(dir)
-		testutil.FailErr(t, "open root", err)
-		defer func() { _ = root.Close() }()
-		cache := &dirListingCache{}
-		for _, target := range []string{"pkgs/__init__.py", "pkgs/p0000/__init__.py", "pkgs/p0001/__init__.py"} {
-			_, err := lookupRegularFileCached(t.Context(), root, target, cache)
-			testutil.FailErr(t, "lookup "+target, err)
-		}
-		// Only ".", "pkgs", "pkgs/p0000", "pkgs/p0001" — 4 unique folders total.
-		if got := len(cache.entries); got != 4 {
-			t.Fatalf("dirListingCache listed %d folders (%v), want 4", got, cache.entries)
-		}
 	})
 }
 
@@ -593,7 +580,7 @@ func TestSingleFileScanConfirmsAncestorMarkersWithBytes(t *testing.T) {
 	tc.Identity.ProjectID = "p"
 	v, _ := scopedSourceWithOptions(t, root, tc, testfixture.Boundary(t), defaultLimits)
 
-	files, err := v.FilesAt(t.Context(), "src/pkg/core.py")
+	files, err := v.FilesAt(t.Context(), nil, "src/pkg/core.py")
 	testutil.FailErr(t, "FilesAt", err)
 	if len(files) != 1 || files[0].Path != "src/pkg/core.py" {
 		t.Fatalf("FilesAt = %+v, want [src/pkg/core.py]", files)

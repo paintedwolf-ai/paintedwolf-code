@@ -191,7 +191,7 @@ func TestDatabaseViewFileChangedBetweenListingAndReadRevokesWithoutDeliveringNew
 	v, src, _, _ := newBoundedDatabaseView(t, root, 64<<20)
 	ctx := t.Context()
 
-	files, err := v.Files(ctx)
+	files, err := v.Files(ctx, nil)
 	testutil.FailErr(t, "initial list", err)
 	if len(files) != 1 || files[0].Path != "a.go" {
 		t.Fatalf("initial files = %+v, want [a.go]", files)

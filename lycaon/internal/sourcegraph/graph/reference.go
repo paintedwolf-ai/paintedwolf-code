@@ -395,11 +395,11 @@ func (u *unit) freeName(i int) bool {
 
 func bindAlone(ctx context.Context, u *unit, layout sourceLayout) (*document, error) {
 	a := newAnalysis(rows{}, demand{})
-	a.alone = true
 	a.layout = layout
 	if err := a.index(ctx, "", u); err != nil {
 		return nil, err
 	}
+	a.alone = true
 	d := a.docs[0]
 	if d.unit.file.Lang == "go" {
 		d.packageName, _, _ = extractDocNamespaces(d)
