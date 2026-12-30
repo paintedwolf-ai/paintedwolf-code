@@ -63,19 +63,36 @@ export function createBoardCoalescer(
   };
 }
 
+// A run event may change the waiting state without changing the run revision.
+// Keep unrelated board data when an older snapshot arrives after that event.
+export function boardAtWorkflowEpoch(
+  board: BoardView,
+  expected: number,
+  current: number,
+): BoardView {
+  if (current === expected || !board.active_workflow_run) return board;
+  return { ...board, active_workflow_run: undefined };
+}
+
 export function createStoreBoardCoalescer(
   actions: AppStoreActions,
-  state?: Pick<AppState, "boardEventEpoch" | "sessionViewEpoch" | "currentSession">,
+  state?: Pick<AppState, "boardEventEpoch" | "workflowEventEpoch" | "sessionViewEpoch" | "currentSession">,
 ): BoardCoalescer {
+  let workflowEpoch = 0;
   return createBoardCoalescer(
-    (snapshot) => actions.setBoard(snapshot),
+    (snapshot) => actions.setBoard(
+      state ? boardAtWorkflowEpoch(snapshot, workflowEpoch, state.workflowEventEpoch) : snapshot,
+    ),
     state
       ? {
           accepts: (snapshot) =>
             boardMatchesCurrentSession(state.currentSession?.id, snapshot),
           acceptedEpoch: () =>
             `${state.sessionViewEpoch}:${state.boardEventEpoch}`,
-          onSchedule: (snapshot) => actions.markBoardEventScheduled(snapshot),
+          onSchedule: (snapshot) => {
+            workflowEpoch = state.workflowEventEpoch;
+            actions.markBoardEventScheduled(snapshot);
+          },
           onCancel: () => actions.cancelPendingBoardEvent(),
         }
       : undefined,
