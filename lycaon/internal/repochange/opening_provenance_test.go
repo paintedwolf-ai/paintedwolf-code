@@ -2,6 +2,9 @@ package repochange
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -39,12 +42,15 @@ func TestOpeningReservationHoldsConcurrentCallersAndPinsReservedEpoch(t *testing
 		t.Fatalf("coverage before reservation = %+v, want incomplete with zero Opened", cov)
 	}
 
+	secondStarted := make(chan struct{})
 	secondDone := make(chan struct{})
 	go func() {
 		defer close(secondDone)
+		close(secondStarted)
 		reg.Ensure(t.Context(), root)
 	}()
 
+	resyncStarted := make(chan struct{})
 	resyncDone := make(chan struct{})
 	resyncEvent := make(chan Event, 4)
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
@@ -54,15 +60,20 @@ func TestOpeningReservationHoldsConcurrentCallersAndPinsReservedEpoch(t *testing
 	}))
 	go func() {
 		defer close(resyncDone)
+		close(resyncStarted)
 		reg.NotifyCoverageResync(t.Context(), root)
 	}()
 
+	testutil.AwaitClosed(t, "concurrent Ensure started", secondStarted)
+	testutil.AwaitClosed(t, "concurrent NotifyCoverageResync started", resyncStarted)
+	holdTimer := time.NewTimer(50 * time.Millisecond)
+	defer holdTimer.Stop()
 	select {
 	case <-secondDone:
 		t.Fatal("concurrent Ensure returned before opening reservation completed")
 	case <-resyncDone:
 		t.Fatal("concurrent NotifyCoverageResync returned before opening reservation completed")
-	default:
+	case <-holdTimer.C:
 	}
 
 	releaseOnce()
@@ -277,4 +288,93 @@ func TestFirstPublicationObserverMayReadCoverage(t *testing.T) {
 		t.Fatalf("SettleStatus = %v, want SettleQuiet or SettleUnproven", status)
 	}
 	testutil.WaitFor(t, "coverage complete after startup", func() bool { return reg.Coverage(root).Complete })
+}
+
+func TestReleaseRootStaysReleasedAgainstConcurrentEnsure(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve root", err)
+	reg := newWatcherRegistry()
+	t.Cleanup(reg.CloseAll)
+
+	inCheck := make(chan struct{})
+	allowCheck := make(chan struct{})
+	var firstCall sync.Once
+	attached := true
+	var mu sync.Mutex
+	t.Cleanup(reg.SetAttachments(func(context.Context, string) (bool, error) {
+		blocked := false
+		firstCall.Do(func() {
+			blocked = true
+			close(inCheck)
+			<-allowCheck
+		})
+		if blocked {
+			return true, nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return attached, nil
+	}))
+
+	ensureDone := make(chan error, 1)
+	go func() {
+		ensureDone <- reg.ensure(t.Context(), root, true)
+	}()
+	testutil.AwaitClosed(t, "concurrent ensure entered attachment check", inCheck)
+
+	mu.Lock()
+	attached = false
+	mu.Unlock()
+	reg.ReleaseRoot(root)
+	close(allowCheck)
+	testutil.FailErr(t, "concurrent ensure", testutil.Receive(t, "concurrent ensure finished", ensureDone))
+
+	if reg.Coverage(root).Watching {
+		t.Fatal("released root was opened by stale concurrent attached answer")
+	}
+	if !reg.attachments.isReleased(canonicalDir(root)) {
+		t.Fatal("stale concurrent attached answer cleared released mark")
+	}
+	reg.Ensure(t.Context(), root)
+	if reg.Coverage(root).Watching {
+		t.Fatal("ordinary Ensure reopened a root that stayed detached after ReleaseRoot")
+	}
+
+	mu.Lock()
+	attached = true
+	mu.Unlock()
+	reg.Ensure(t.Context(), root)
+	if !reg.Coverage(root).Watching {
+		t.Fatal("reattached root was not watchable again")
+	}
+}
+
+func TestRefObserverArmRegistersExistingBranchFolders(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve root", err)
+	gitDir := filepath.Join(root, ".git")
+	featDir := filepath.Join(gitDir, "refs", "heads", "feat")
+	nestedDir := filepath.Join(gitDir, "refs", "heads", "team", "sub")
+	testutil.FailErr(t, "mkdir feat branch dir", os.MkdirAll(featDir, 0o755))
+	testutil.FailErr(t, "mkdir nested branch dir", os.MkdirAll(nestedDir, 0o755))
+	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/feat/one\n"), 0o644))
+	testutil.FailErr(t, "write feat/one", os.WriteFile(filepath.Join(featDir, "one"), []byte("1111111111111111111111111111111111111111\n"), 0o644))
+	testutil.FailErr(t, "write team/sub/two", os.WriteFile(filepath.Join(nestedDir, "two"), []byte("2222222222222222222222222222222222222222\n"), 0o644))
+
+	obs := &refObserver{root: root, physicalRoot: root}
+	var registered []string
+	obs.arm(func(dir string) addOutcome {
+		registered = append(registered, dir)
+		return addRegistered
+	})
+	for _, want := range []string{
+		filepath.Join(gitDir, "refs", "heads"),
+		featDir,
+		filepath.Join(gitDir, "refs", "heads", "team"),
+		nestedDir,
+	} {
+		if !slices.Contains(registered, want) {
+			t.Fatalf("arm did not register existing branch folder %q; registered=%v", want, registered)
+		}
+	}
 }
