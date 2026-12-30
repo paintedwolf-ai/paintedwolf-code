@@ -1,3 +1,4 @@
+import { createSignal, onCleanup } from "solid-js";
 import { TAURI_PLATFORM } from "../../shared/shell-vocabulary.generated.ts";
 import { publishNotice } from "../notices/notice-store.ts";
 import { isTauriRuntime, tauriPlatform } from "../platform/runtime.ts";
@@ -42,6 +43,86 @@ export async function copyToClipboard(
     }
     return false;
   }
+}
+
+/**
+ * Reactive copy feedback bound to the newest press:
+ * clears any previous tick when a new copy starts, shows copied only after the
+ * newest write succeeds, and reports failures through copyToClipboard.
+ */
+export function createCopyFeedback(durationMs = 1400) {
+  const [copied, setCopied] = createSignal(false);
+  let attempt = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+
+  const clear = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    setCopied(false);
+  };
+
+  onCleanup(() => {
+    disposed = true;
+    attempt += 1;
+    clearTimeout(timer);
+    timer = undefined;
+  });
+
+  const copy = async (
+    textOrRead: string | (() => Promise<string>),
+    options?: Omit<CopyToClipboardOptions, "onCopied">,
+  ): Promise<boolean> => {
+    const seq = ++attempt;
+    clear();
+    let text: string;
+    try {
+      text = typeof textOrRead === "function" ? await textOrRead() : textOrRead;
+    } catch (error) {
+      if (disposed || seq !== attempt) return false;
+      if (options?.onFailed) {
+        options.onFailed(error);
+      } else {
+        const target = options?.label ? ` ${options.label}` : "";
+        publishNotice({
+          code: "clipboard_write_failed",
+          title: "Copy failed",
+          message: `Could not copy${target} to the clipboard.`,
+          severity: "warning",
+        });
+      }
+      return false;
+    }
+    if (disposed || seq !== attempt) return false;
+    return copyToClipboard(text, {
+      ...options,
+      onCopied: () => {
+        if (disposed || seq !== attempt) return;
+        setCopied(true);
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = undefined;
+          if (!disposed && seq === attempt) setCopied(false);
+        }, durationMs);
+      },
+      onFailed: options?.onFailed
+        ? (error) => {
+            if (disposed || seq !== attempt) return;
+            clear();
+            options.onFailed?.(error);
+          }
+        : undefined,
+    });
+  };
+
+  return {
+    copied,
+    copy,
+    reset: () => {
+      attempt += 1;
+      clear();
+    },
+  };
 }
 
 /** Clipboard write that throws when the platform has no clipboard. */

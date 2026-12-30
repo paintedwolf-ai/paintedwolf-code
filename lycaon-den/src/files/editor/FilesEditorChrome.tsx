@@ -1,6 +1,6 @@
 import { editorLineLayoutPref, saveEditorLineLayout } from "../../settings/editor/editor-prefs.ts";
 import { ShowLatest } from "../../components/primitives/ShowLatest.tsx";
-import { Show, createSignal, onCleanup } from "solid-js";
+import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { EditorView } from "@codemirror/view";
 import type { ProjectRoot } from "../../api/types.ts";
@@ -13,7 +13,7 @@ import { openFind } from "../../find/find-controller.ts";
 import { findBarDisclosure, gotoLineBarDisclosure } from "../../find/command-bar-disclosure.ts";
 import { invokeCommand } from "../../shortcuts/dispatcher.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
-import { writeClipboardText } from "../../utils/clipboard.ts";
+import { createCopyFeedback } from "../../utils/clipboard.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
@@ -124,18 +124,11 @@ export function createEditorToolbarMenus(options: {
   activeReaderHandle: () => SourceReaderHandle | undefined;
   activeEditorView: () => EditorView | undefined;
 }) {
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  let disposed = false;
-  const [copiedPath, setCopiedPath] = createSignal(false);
+  const copyFeedback = createCopyFeedback();
+  const copiedPath = copyFeedback.copied;
   const resolvedCopyPath = (): string | undefined => copyPathForBuffer(options.buffer(), options.roots());
-  const flashCopied = () => {
-    if (disposed) return;
-    setCopiedPath(true);
-    if (copiedTimer) clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => setCopiedPath(false), 1400);
-  };
-  const copyAndFlash = (text: string) => {
-    void writeClipboardText(text).then(flashCopied, () => undefined);
+  const copyAndFlash = (text: string, label = "path") => {
+    void copyFeedback.copy(text, { label });
   };
   const onCopy = () => {
     const path = resolvedCopyPath();
@@ -146,7 +139,7 @@ export function createEditorToolbarMenus(options: {
     copyAndFlash(options.buffer().path);
   };
   const onCopyFileName = () => {
-    copyAndFlash(options.buffer().name);
+    copyAndFlash(options.buffer().name, "file name");
   };
   const reportCopyFailure = (cause: unknown) => {
     const projectId = options.projectId?.();
@@ -155,18 +148,13 @@ export function createEditorToolbarMenus(options: {
   const onCopyContents = () => {
     const reader = options.activeReaderHandle();
     if (reader) {
-      void reader.content()
-        .then(text => writeClipboardText(text))
-        .then(() => flashCopied())
-        .catch(reportCopyFailure);
+      void copyFeedback.copy(() => reader.content(), { onFailed: reportCopyFailure });
       return;
     }
     const text =
       options.activeEditorView()?.state.doc.toString() ??
       filesBufferText(options.buffer());
-    void writeClipboardText(text)
-      .then(() => flashCopied())
-      .catch(reportCopyFailure);
+    void copyFeedback.copy(text, { onFailed: reportCopyFailure });
   };
   const copyMenuItems = (): ContextMenuItem[] => {
     const buffer = options.buffer();
@@ -183,10 +171,6 @@ export function createEditorToolbarMenus(options: {
       contentsTestId: "files-editor-copy-contents",
     });
   };
-  onCleanup(() => {
-    disposed = true;
-    if (copiedTimer) clearTimeout(copiedTimer);
-  });
   const openToolbarMenu = (kind: FilesEditorToolbarMenuKind, anchor: ContextMenuAnchor) => options.setToolbarMenu({ kind, anchor });
   const findMenuBind = bindChromeContextMenu((anchor) => openToolbarMenu("find", anchor));
   const gotoMenuBind = bindChromeContextMenu((anchor) => openToolbarMenu("goto", anchor));
