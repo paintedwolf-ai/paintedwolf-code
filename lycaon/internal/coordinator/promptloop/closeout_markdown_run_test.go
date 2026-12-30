@@ -268,7 +268,7 @@ func (promptloopStreamStub) CacheLive(string, string, string, []string, int) {}
 func (promptloopStreamStub) Project(context.Context, string, api.Message) error {
 	return nil
 }
-func (promptloopStreamStub) Finish(context.Context, string) {}
+func (promptloopStreamStub) Finish(string) {}
 
 // Replay must use the persisted presentation.
 func TestReplayCacheHoldsNoRawCitationNodes(t *testing.T) {

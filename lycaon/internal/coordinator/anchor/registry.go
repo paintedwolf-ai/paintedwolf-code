@@ -392,16 +392,6 @@ func selectorSpecificity(s Selector) int {
 	return n
 }
 
-// IndexBinding adds a Binding (workflow-tier injects or tests). Thread-safe.
-func (r *Registry) IndexBinding(b *Binding) {
-	if r == nil || b == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.add(b)
-}
-
 // WhenMatches evaluates Binding.when against gc (empty/nil ⇒ true).
 func (r *Registry) WhenMatches(b *Binding, gc *oar.GuardContext) bool {
 	if b == nil {
@@ -419,20 +409,6 @@ func (r *Registry) BindingsOn(id ID) []*Binding {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := append([]*Binding(nil), r.byAnchor[id]...)
-	return out
-}
-
-// InformAnchors returns every Anchor that has an inform Binding.
-func (r *Registry) InformAnchors() []ID {
-	if r == nil {
-		return nil
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]ID, 0, len(r.informPrimary))
-	for id := range r.informPrimary {
-		out = append(out, id)
-	}
 	return out
 }
 
@@ -465,16 +441,6 @@ func (r *Registry) AllInform() []*Binding {
 		out = append(out, b)
 	}
 	return out
-}
-
-// SetRules attaches the loaded OAR rule set used for hint resolution.
-func (r *Registry) SetRules(rules *oar.RuleSet) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	r.rules = rules
-	r.mu.Unlock()
 }
 
 // Rules returns the loaded OAR rule set attached to this registry.

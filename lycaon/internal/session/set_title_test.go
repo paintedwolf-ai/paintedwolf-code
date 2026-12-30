@@ -46,7 +46,7 @@ func TestSetTitleOverwritesAndPublishes(t *testing.T) {
 	outbox := eventoutbox.New(sessionFixture.DB(), hub)
 	sessionFixture.SetEventOutbox(outbox, publisher)
 
-	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: p.ID, Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
 
 	eventsCh, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Project: p.ID, Viewer: testutil.HostOwner()})
@@ -102,7 +102,7 @@ func TestUpdateTitleIfUnsetNoOpsAfterManualSet(t *testing.T) {
 	mgr := NewHost(sessionStore, Models{Client: mock, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetProjectRegistry(reg)
 
-	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: p.ID, Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
 
 	_, err = mgr.Chats.Naming.SetTitle(ctx, sess.ID, "Manual name")
@@ -136,7 +136,7 @@ func TestSetTitleWinsRaceVsIfUnset(t *testing.T) {
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetProjectRegistry(reg)
 
-	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: p.ID, Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)
 
 	// Concurrent-style: Set always writes; subsequent IfUnset no-ops.

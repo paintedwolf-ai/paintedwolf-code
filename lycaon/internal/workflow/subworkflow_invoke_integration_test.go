@@ -19,6 +19,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -156,8 +157,8 @@ func TestInvokeChildRejectsGrandchildDepth(t *testing.T) {
 		ID: childID, SessionID: sess.ID, WorkflowID: "implement", WorkflowVersion: "1.0.0",
 		ParentRunID: &pid, Status: api.WorkflowRunStatusRunning, CurrentPhase: "orient",
 	}
-	testutil.FailErr(t, "Create parent", wfStore.State.CreateState(ctx, &runParent, "", nil))
-	testutil.FailErr(t, "Create child", wfStore.State.CreateState(ctx, &runChild, "", nil))
+	testutil.FailErr(t, "Create parent", runstatetest.Start(ctx, wfStore, &runParent, "", nil))
+	testutil.FailErr(t, "Create child", runstatetest.Start(ctx, wfStore, &runChild, "", nil))
 
 	_, err = mgr.Children.InvokeChild(ctx, childID, workflowdef.InvokeWorkflowSpec{
 		WorkflowID: "implement", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,

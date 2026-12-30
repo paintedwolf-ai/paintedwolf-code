@@ -16,8 +16,8 @@ func TestOrchestratorPackMarksWorkflowStage(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 4)}
 	spy := &spyWorkflowRuns{}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID:      "recon-pack",

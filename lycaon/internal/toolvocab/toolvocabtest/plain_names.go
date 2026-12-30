@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/wireschema"
 )
 
 // PlainToolArgViolation reports an undeclared plain-word `<tool> <field>:<value>`
@@ -160,7 +161,7 @@ func collectDeclaredSchemaFields(node map[string]any, out map[string]bool) {
 	if len(node) == 0 {
 		return
 	}
-	for _, mapKey := range []string{"properties", "patternProperties", "$defs", "definitions"} {
+	for _, mapKey := range schemaMapKeywords {
 		sub, ok := node[mapKey].(map[string]any)
 		if !ok {
 			continue
@@ -184,12 +185,12 @@ func collectDeclaredSchemaFields(node map[string]any, out map[string]bool) {
 			}
 		}
 	}
-	for _, singleKey := range []string{"additionalProperties", "not", "if", "then", "else"} {
+	for _, singleKey := range schemaSingleKeywords {
 		if child, ok := node[singleKey].(map[string]any); ok {
 			collectDeclaredSchemaFields(child, out)
 		}
 	}
-	for _, listKey := range []string{"anyOf", "oneOf", "allOf"} {
+	for _, listKey := range wireschema.Combinators() {
 		list, ok := node[listKey].([]any)
 		if !ok {
 			continue

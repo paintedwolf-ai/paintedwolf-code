@@ -42,6 +42,7 @@ type SubmissionRepository interface {
 	ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string, holds func(inputJSON string) bool) ([]string, error)
 	SetQueueArranging(ctx context.Context, sessionID, clientID string, arranging bool) error
 	SetQueueHold(ctx context.Context, sessionID string, hold bool) error
+	TurnReceipts(ctx context.Context, id string) ([]PromptSubmission, error)
 	SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error
 	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
 	UpdateQueuedPromptSubmissionInputs(

@@ -41,6 +41,14 @@ type ReadStore struct {
 	findings *FindingStore
 }
 
+// FixedFindingsSince returns findings resolved at or after since for one scan series.
+func (s *ReadStore) FixedFindingsSince(ctx context.Context, canonicalPath, scannerID string, since time.Time) ([]api.SecurityFinding, error) {
+	if s == nil || s.findings == nil {
+		return nil, nil
+	}
+	return s.findings.FixedFindingsSince(ctx, canonicalPath, scannerID, since)
+}
+
 type RunStore struct {
 	tx      *transactions
 	reads   *ReadStore

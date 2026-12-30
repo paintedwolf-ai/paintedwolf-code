@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -65,12 +64,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 	req.BeforeWorktree = m.BeforeWorktree
 	result, err = m.Git.Operate(ctx, target, req)
 	if err != nil && !result.Attempted {
-		var precondition *git.OperationError
-		if errors.As(err, &precondition) {
-			paths := precondition.Paths[:min(len(precondition.Paths), 80)]
-			return result, &toolrejection.ToolReject{Code: precondition.Code(), Data: map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "path": strings.Join(paths, ", "), "tool": tool}}
-		}
-		return result, err
+		return result, preconditionReject(err, tool)
 	}
 	for _, path := range result.Paths {
 		tc.RecordSourcePath(path, api.NavigationEntryKindFile)
@@ -78,6 +72,26 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 	return result, err
 }
 
+// preconditionReject names an unmet Git precondition for the agent; any other
+// error stays as it is.
+func preconditionReject(err error, tool string) error {
+	var precondition *git.OperationError
+	if !errors.As(err, &precondition) {
+		return err
+	}
+	data := precondition.Data()
+	data["tool"] = tool
+	return &toolrejection.ToolReject{Code: precondition.Code(), Data: data}
+}
+
+// workerGitPrecondition admits a worker's Git only through its managed prepared view. A session has
+// no such constraint: its repository effects run in its own addressed root.
+func workerGitPrecondition(tc tools.ToolContext, managed bool) error {
+	if tc.Identity.WorkerJobID == "" || managed {
+		return nil
+	}
+	return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
+}
 func assertGitOperationPath(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, path, tool string) error {
 	_, err := assertWritePath(ctx, boundary, tc, path, tc.ProfileID(), tool, func(path string) error {
 		return &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}

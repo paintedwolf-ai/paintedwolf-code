@@ -37,7 +37,7 @@ func TestGitCheckoutReviewsInstructionFilesBeforeChangingBranch(t *testing.T) {
 	testutil.FailErr(t, "change policy", os.WriteFile(path, []byte("second\n"), 0o644))
 	gittest.Run(t, dir, "add", "--", "content/sdk/agents.md")
 	gittest.Run(t, dir, "commit", "-m", "Feature")
-	mutations := GitMutations{Git: git.NewManager(), Boundary: nativefixture.Boundary(t)}
+	mutations := GitMutations{Git: git.NewManagerAt(t.TempDir()), Boundary: nativefixture.Boundary(t)}
 	checkout := git.OperationRequest{Kind: "checkout", Branch: "main"}
 	tc := nativefixture.Context(dir)
 	refused := errors.New("review declined")
@@ -153,7 +153,7 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 	tc.Source.WorkerBranchRoot = wtDir
 	tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 	boundary := nativefixture.Boundary(t)
-	gitMgr := git.NewManager()
+	gitMgr := git.NewManagerAt(t.TempDir())
 
 	writeViewFile("README.md", "hello worker\n")
 	view, finish, err := tools.PrepareGitView(t.Context(), tc, mgr)
@@ -240,7 +240,7 @@ func TestWorkerGitRejectsUnbranchedWriteLegAndBlocksNativeGitInternalsWrite(t *t
 
 	refused := func(name string, tc tools.ToolContext) {
 		t.Helper()
-		_, opErr := GitMutations{Git: git.NewManager(), Boundary: nativefixture.Boundary(t)}.Operate(t.Context(), tc, git.OperationRequest{Kind: "checkout", Branch: "main"})
+		_, opErr := GitMutations{Git: git.NewManagerAt(t.TempDir()), Boundary: nativefixture.Boundary(t)}.Operate(t.Context(), tc, git.OperationRequest{Kind: "checkout", Branch: "main"})
 		var reject *toolrejection.ToolReject
 		if !errors.As(opErr, &reject) || reject.Code != policycode.GitOperationPrecondition {
 			t.Fatalf("%s: expected GIT_OPERATION_PRECONDITION, got %v", name, opErr)

@@ -105,6 +105,10 @@ func (s *Projects) publishProjectLifecycleEvent(ctx context.Context, action wire
 	projectview.PublishEvent(s.Registry, s.Events, ctx, action, p)
 }
 
+func (s *Projects) publishTransientProjectLifecycleEvent(ctx context.Context, action wire.ProjectEventAction, p *project.Project) {
+	projectview.PublishTransientEvent(s.Events, ctx, action, p)
+}
+
 func (s *Projects) HandleListProjects(w http.ResponseWriter, r *http.Request) {
 	query, err := httpio.ReadPageQuery(r, projectListBounds)
 	if err != nil {

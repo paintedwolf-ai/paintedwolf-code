@@ -68,24 +68,14 @@ func TestContinuationCopiesSlices(t *testing.T) {
 }
 
 func TestCompactionViewInvalidatesOnlyCoveredMessageMutations(t *testing.T) {
+	database := testdbfixture.Open(t, "compaction.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	st := NewSQL(database)
 
-	for _, streaming := range []bool{false, true} {
-		name := "committed"
-		if streaming {
-			name = "streaming"
-		}
-		t.Run(name, func(t *testing.T) {
-			database := testdbfixture.Open(t, "compaction.db")
-			testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
-			st := NewSQL(database)
-
-			checkCompactionMutationBoundary(t, st, streaming)
-		})
-	}
-
+	checkCompactionMutationBoundary(t, st)
 }
 
-func checkCompactionMutationBoundary(t *testing.T, st *Repositories, streaming bool) {
+func checkCompactionMutationBoundary(t *testing.T, st *Repositories) {
 	t.Helper()
 	ctx := t.Context()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
@@ -103,11 +93,7 @@ func checkCompactionMutationBoundary(t *testing.T, st *Repositories, streaming b
 		id       string
 		wantView bool
 	}{{"suffix", true}, {"covered", false}} {
-		if streaming {
-			err = st.Transcript.PatchLiveProjection(ctx, sess.ID, mutation.id, "updated", nil)
-		} else {
-			_, err = st.Transcript.UpdateMessage(ctx, sess.ID, mutation.id, api.Message{ID: mutation.id, Role: api.MessageRoleAssistant, Content: "updated"})
-		}
+		_, err = st.Transcript.UpdateMessage(ctx, sess.ID, mutation.id, api.Message{ID: mutation.id, Role: api.MessageRoleAssistant, Content: "updated"})
 		testutil.FailErr(t, "mutate message", err)
 		view, exists, err := st.Compaction.GetCompactionView(ctx, sess.ID)
 		testutil.FailErr(t, "get compaction view", err)

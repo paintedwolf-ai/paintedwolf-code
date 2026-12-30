@@ -5,15 +5,16 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"gopkg.in/yaml.v3"
+	"github.com/paintedwolf-ai/snib"
 )
 
 const signalLintConfig = "lycaon/.golangci.yml"
 
 var processSignals = []invariants.Invariant{{
-	Name: "raw-process-signals-stay-in-platform-adapters",
+	Name:  "raw-process-signals-stay-in-platform-adapters",
+	Claim: "Platform adapters isolate raw process signals so portable callers retain platform semantics.",
 	Anchors: []invariants.Anchor{
-		invariants.Package("internal/exec/internal/procsignal"),
+		invariants.Package("internal/osprocess"),
 		invariants.File(signalLintConfig),
 	},
 	Exempt: rawSignalAdapters,
@@ -28,31 +29,28 @@ var processSignals = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if !rawSignalAdapter(r, f) {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "raw %s outside a process adapter; end programs through internal/exec", ref.Object)
+				key := f.Site(ref.Pos)
+				for _, adapter := range rawSignalAdapters {
+					if invariants.Under(f, adapter.Key) {
+						key = adapter.Key
+						break
+					}
 				}
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: key}, "raw %s outside a process adapter; use osprocess", ref.Object)
 			}, targets...)
 		}
 	},
 }}
 
 var rawSignalAdapters = []invariants.Exemption{
-	{Key: "internal/exec/internal/procsignal", Reason: "sends the signals of internal/exec, the one package that can import it"},
-	{Key: "internal/osprocess", Reason: "asks with signal 0 whether a PID answers"},
-	{Key: "internal/hostprocess", Reason: "owns platform process handles"},
-	{Key: "internal/launchguard", Reason: "owns raw launch guardian process handles"},
-	{Key: "internal/confine/linuxsandbox", Reason: "owns namespace relay and target handles"},
-	{Key: "internal/exec/supervisor_linux.go", Reason: "process supervisor mirrors the child's exit signal"},
-	{Key: "internal/exec/relay_linux.go", Reason: "process supervisor relays signals to its child"},
-}
-
-func rawSignalAdapter(r *invariants.Run, f *invariants.GoFile) bool {
-	for _, adapter := range rawSignalAdapters {
-		if invariants.Under(f, adapter.Key) {
-			return r.Exempt(adapter.Key)
-		}
-	}
-	return false
+	{Call: "check", Finding: "violation", Key: "internal/exec/internal/procsignal", Reason: "sends the signals of internal/exec, the one package that can import it"},
+	{Call: "check", Finding: "violation", Key: "internal/osprocess", Reason: "owns typed process identity and signaling"},
+	{Call: "check", Finding: "violation", Key: "internal/hostprocess", Reason: "owns platform process handles"},
+	{Call: "check", Finding: "violation", Key: "internal/launchguard", Reason: "owns raw launch guardian process handles"},
+	{Call: "check", Finding: "violation", Key: "internal/confine/linuxsandbox", Reason: "owns namespace relay and target handles"},
+	{Call: "check", Finding: "violation", Key: "internal/exec/supervisor_linux.go", Reason: "process supervisor mirrors the child's exit signal"},
+	{Call: "check", Finding: "violation", Key: "internal/exec/supervisor_tree_linux.go", Reason: "process supervisor signals identified descendants"},
+	{Call: "check", Finding: "violation", Key: "internal/exec/relay_linux.go", Reason: "process supervisor relays signals to its child"},
 }
 
 func checkSignalLintConfig(r *invariants.Run) {
@@ -66,11 +64,12 @@ func checkSignalLintConfig(r *invariants.Run) {
 			}
 		}
 	}
-	if err := yaml.Unmarshal(r.Bytes(signalLintConfig), &config); err != nil {
+	doc := invariants.YAML(r, signalLintConfig)
+	if err := doc.Node.Decode(&config); err != nil {
 		r.Fatal(fmt.Errorf("decode %s: %w", signalLintConfig, err))
 	}
 	if !slices.Contains(config.Linters.Enable, "forbidigo") {
-		r.Report("%s must enable forbidigo", signalLintConfig)
+		r.ReportInput(snib.InputSite{File: doc.File, Line: doc.Node.Line, Key: "forbidigo"}, invariants.ID{Call: "check", Finding: "violation", Key: "forbidigo"}, "%s must enable forbidigo", signalLintConfig)
 	}
 	for _, pattern := range []string{
 		`^syscall\.Kill$`,
@@ -80,7 +79,7 @@ func checkSignalLintConfig(r *invariants.Run) {
 		if !slices.ContainsFunc(config.Linters.Settings.Forbidigo.Forbid, func(rule struct{ Pattern string }) bool {
 			return rule.Pattern == pattern
 		}) {
-			r.Report("%s is missing forbidigo pattern %q", signalLintConfig, pattern)
+			r.ReportInput(snib.InputSite{File: doc.File, Line: doc.Node.Line, Key: pattern}, invariants.ID{Call: "check", Finding: "violation", Key: pattern}, "%s is missing forbidigo pattern %q", signalLintConfig, pattern)
 		}
 	}
 }

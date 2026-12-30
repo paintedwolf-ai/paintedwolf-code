@@ -50,9 +50,6 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 		l.Outcomes.Forget(sessionID)
 	}
 }
-func (l *WaitSubscriptions) InterruptSession(ctx context.Context, sessionID string) {
-	l.interruptUnownedLeases(ctx, sessionID, "canceled", "session closed")
-}
 func (l *WaitDeliveries) closeWinner(ctx context.Context, sessionID string, reason api.WakeReason) {
 	if value, ok := l.waitWinners.LoadAndDelete(strings.TrimSpace(sessionID)); ok {
 		winner := value.(*waitWinner)

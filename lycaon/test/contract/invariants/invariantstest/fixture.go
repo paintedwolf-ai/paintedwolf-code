@@ -16,11 +16,15 @@ const FixtureModule = "module github.com/lycaon/lycaon\n\ngo 1.26\n"
 type Outcome = snibtest.Outcome
 
 const (
-	Passes         = snibtest.Passes
-	Violates       = snibtest.Violates
-	MissesAnchor   = snibtest.MissesAnchor
-	StaleExemption = snibtest.StaleExemption
-	Fails          = snibtest.Fails
+	Passes           = snibtest.Passes
+	Violates         = snibtest.Violates
+	Unresolved       = snibtest.Unresolved
+	MissesAnchor     = snibtest.MissesAnchor
+	StaleExemption   = snibtest.StaleExemption
+	Fails            = snibtest.Fails
+	UndeclaredTarget = snibtest.UndeclaredTarget
+	UnknownTarget    = snibtest.UnknownTarget
+	PromotedTarget   = snibtest.PromotedTarget
 )
 
 // Re-exported helpers from github.com/paintedwolf-ai/snib/snibtest.
@@ -28,6 +32,8 @@ var (
 	With        = snibtest.With
 	Rule        = snibtest.Rule
 	Bare        = snibtest.Bare
+	Check       = snibtest.Check
+	Run         = snibtest.Run
 	Expect      = snibtest.Expect
 	ExpectSite  = snibtest.ExpectSite
 	ExpectSites = snibtest.ExpectSites

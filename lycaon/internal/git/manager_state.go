@@ -6,16 +6,19 @@ import (
 	"maps"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 )
 
-// GitRefLogEntry pairs a HEAD destination with its reflog subject.
+// GitRefLogEntry is one movement of HEAD: where it ended, when, and its reflog subject.
 type GitRefLogEntry struct {
-	Commit  string `json:"commit"`
-	Subject string `json:"subject"`
+	Commit  string    `json:"commit"`
+	When    time.Time `json:"when"`
+	Subject string    `json:"subject"`
 }
 
 // DefaultRefLogLimit bounds the evidence read for a ref movement.
@@ -30,7 +33,7 @@ func (m *gitCommitManager) RefLogHead(ctx context.Context, projectDir string, li
 	if limit <= 0 || limit > DefaultRefLogLimit {
 		limit = DefaultRefLogLimit
 	}
-	args := []string{"reflog", "show", "--format=%H%x1f%gs", fmt.Sprintf("-%d", limit)}
+	args := []string{"reflog", "show", "--date=unix", "--format=%H%x1f%gd%x1f%gs", fmt.Sprintf("-%d", limit)}
 	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
 	if err != nil {
 		return nil, err
@@ -39,14 +42,21 @@ func (m *gitCommitManager) RefLogHead(ctx context.Context, projectDir string, li
 		return nil, fmt.Errorf("git reflog failed: %s", strings.TrimSpace(string(out)))
 	}
 	var entries []GitRefLogEntry
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		commit, subject, ok := strings.Cut(line, "\x1f")
-		if !ok || strings.TrimSpace(commit) == "" {
+	for _, line := range strings.Split(string(out), "\n") {
+		if line == "" {
 			continue
 		}
-		entries = append(entries, GitRefLogEntry{
-			Commit: strings.TrimSpace(commit), Subject: strings.TrimSpace(subject),
-		})
+		fields := strings.SplitN(line, "\x1f", 3)
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("malformed Git log entry: %q", line)
+		}
+		// The selector is HEAD@{seconds}.
+		_, selector, _ := strings.Cut(fields[1], "@{")
+		seconds, err := strconv.ParseInt(strings.TrimSuffix(selector, "}"), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("malformed time of a Git log entry: %q", fields[1])
+		}
+		entries = append(entries, GitRefLogEntry{Commit: fields[0], When: time.Unix(seconds, 0).UTC(), Subject: fields[2]})
 	}
 	return entries, nil
 }

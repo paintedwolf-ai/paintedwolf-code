@@ -76,7 +76,7 @@ func TestHugePasteCompaction(t *testing.T) {
 
 	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "what failed?")
 	testutil.FailErr(t, "mgr.Submissions.Prompt failed", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	// The transcript stays canonical: GetMessages returns the originals untouched,
 	// so Den renders the real text and FTS indexes it.
@@ -143,7 +143,7 @@ func TestLongSessionCompaction(t *testing.T) {
 
 	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "continue")
 	testutil.FailErr(t, "mgr.Submissions.Prompt failed", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	// Canonical history is not collapsed — the 40 seeded messages remain in the store.
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
@@ -189,7 +189,7 @@ func TestCompactionViewSplicesNewMessages(t *testing.T) {
 
 	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "continue")
 	testutil.FailErr(t, "mgr.Submissions.Prompt failed", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	sess, err = store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "store.Get failed", err)
@@ -528,7 +528,7 @@ func TestCompactOversizedSplitReadsInSession(t *testing.T) {
 	if err := mgr.Runner.History.ScheduleChunks(ctx, sess); err != nil {
 		testutil.FailErr(t, "compactOversizedToolResultsInSession failed", err)
 	}
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	// Canonical reads are untouched in the store — full bytes stay searchable.
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
@@ -601,7 +601,7 @@ func TestCompactOversizedPreservesBoundedReadPagesInSession(t *testing.T) {
 	if err := mgr.Runner.History.ScheduleChunks(ctx, sess); err != nil {
 		testutil.FailErr(t, "compactOversizedToolResultsInSession failed", err)
 	}
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	view := appliedView(t, mgr, store, sess.ID)
 	for _, m := range view {
@@ -648,7 +648,7 @@ func TestWorkerChildSessionDietsOversizedToolResultsInView(t *testing.T) {
 	if err := mgr.Runner.History.ScheduleChunks(ctx, child); err != nil {
 		testutil.FailErr(t, "compactOversizedToolResultsInSession", err)
 	}
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	// Canonical rows stay full-fidelity in the store.
 	msgs, err := store.Transcript.GetMessages(ctx, child.ID)

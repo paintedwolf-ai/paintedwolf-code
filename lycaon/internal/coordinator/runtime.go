@@ -29,7 +29,6 @@ type completionAssembler interface {
 	BuildCompletionMessages(ctx context.Context, sess *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error)
 	BeginPromptTurn(sessionID string, pendingKickIDs ...string)
 	EndPromptTurn(sessionID string)
-	SetTurnSurfaceID(sessionID, surfaceID string)
 	TurnSurfaceID(sessionID string) string
 }
 

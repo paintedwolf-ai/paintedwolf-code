@@ -1,4 +1,4 @@
-package app
+package loopwake
 
 import (
 	"context"
@@ -37,7 +37,7 @@ func (f fakeWaitJobs) Lookup(_ context.Context, id string) (*api.WorkerTask, boo
 
 // A wait names a worker by its name; a raw job id is a handle only for a job that runs no worker round.
 func TestWaitHandlesNameWorkersAndRoundlessJobs(t *testing.T) {
-	known := waitWorkerKnown(
+	known := WaitWorkerKnown(
 		fakeWaitRecords{names: map[string]bool{"ada": true}, rounds: map[string]bool{"job-ada": true}},
 		fakeWaitJobs{"job-ada": "parent", "job-scan": "parent", "job-other": "other-parent"},
 	)

@@ -35,14 +35,14 @@ type workerFlow struct {
 	call    tools.ToolContext
 }
 
-func newWorkerFlow(t *testing.T, name string) *workerFlow {
+func newWorkerFlow(t *testing.T, name string, beforeSession ...func(dir string)) *workerFlow {
 	t.Helper()
 	state := t.TempDir()
 	wiring.CleanupBundledRuntime(t, filepath.Join(state, "config"))
-	return openWorkerFlow(t, state, name, "")
+	return openWorkerFlow(t, state, name, "", beforeSession...)
 }
 
-func openWorkerFlow(t *testing.T, state, name, sessionID string) *workerFlow {
+func openWorkerFlow(t *testing.T, state, name, sessionID string, beforeSession ...func(dir string)) *workerFlow {
 	t.Helper()
 	var h *wiring.Harness
 	scripts := wiring.NewQueuedWorkerScripts()
@@ -55,6 +55,11 @@ func openWorkerFlow(t *testing.T, state, name, sessionID string) *workerFlow {
 	var err error
 	if sessionID == "" {
 		wiring.WriteTestProjectApprovalsAllowWrite(t, dir)
+		for _, fn := range beforeSession {
+			if fn != nil {
+				fn(dir)
+			}
+		}
 		sess, err = h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
 		testutil.FailErr(t, "create session", err)
 		h.SeedProgress(t, ctx, sess.ID)

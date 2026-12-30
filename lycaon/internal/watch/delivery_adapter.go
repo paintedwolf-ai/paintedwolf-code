@@ -73,11 +73,3 @@ func (d *Delivery) ReleaseWatches(ctx context.Context, sessionID string, deliver
 	}
 	return ReleaseCollectBatch(ctx, d.Store, sessionID, delivery.DeliveryID)
 }
-
-func (d *Delivery) HasActionableWatches(ctx context.Context, sess *api.Session) (bool, error) {
-	owner, ok := d.ownerFor(ctx, sess)
-	if !ok {
-		return false, nil
-	}
-	return HasActionableWatches(ctx, d.Store, owner)
-}

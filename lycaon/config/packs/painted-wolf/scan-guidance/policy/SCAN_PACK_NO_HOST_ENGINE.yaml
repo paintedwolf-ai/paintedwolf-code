@@ -17,7 +17,7 @@ instead: Preserve the requested assessment coverage and resolve missing host sup
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      categories: [secret]
+      categories: secret
       engines: lycaon-sca
       profile: coordinator
       project_dir: '@app'
@@ -26,7 +26,7 @@ x-paintedwolf-scenarios:
       valid_categories: sca
   - id: empty_inventory
     vars:
-      categories: [secret]
+      categories: secret
       engines: ''
       profile: coordinator
       project_dir: '@app'

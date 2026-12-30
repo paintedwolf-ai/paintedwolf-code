@@ -1,0 +1,8 @@
+[
+  ["src/main.go", "src/main.go"],
+  ["@foo", "./@foo"],
+  ["@types/index.d.ts", "./@types/index.d.ts"],
+  ["@scope/pkg/a.ts", "./@scope/pkg/a.ts"],
+  ["./@foo", "./@foo"],
+  ["dir/@nested/file.ts", "dir/@nested/file.ts"]
+]
