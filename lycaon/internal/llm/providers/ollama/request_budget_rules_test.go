@@ -1,6 +1,8 @@
 package ollama
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -25,7 +27,12 @@ func TestOllamaRequestBudgetAdmissionUsesBoundCatalogRules(t *testing.T) {
 	thinkingRules := providerprofile.NewCatalogRules(nil, thinkingDefs, nil, nil)
 	plainRules := providerprofile.NewCatalogRules(nil, plainDefs, nil, nil)
 
-	p := New("ollama-test", "http://127.0.0.1:11434", "", []modelinfo.Entry{{
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	p := New("ollama-test", srv.URL, "", []modelinfo.Entry{{
 		ID:        "qwen-test",
 		MaxTokens: 65536,
 	}})
