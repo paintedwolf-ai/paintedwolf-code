@@ -161,6 +161,11 @@ function currentHandler(id: string): CommandHandler | undefined {
 /** How a handler-less or handler-run invocation resolved. */
 export type InvokeCommandOutcome = "ran" | "declined" | "missing";
 
+/** Returns the sorted list of native handler ids currently registered with the dispatcher. */
+export function registeredCommandHandlerIds(): string[] {
+  return [...handlers.keys()].sort();
+}
+
 /** Runs a registered handler without shortcut gates, honoring declines. */
 export function invokeCommand(id: string): InvokeCommandOutcome {
   const handler = currentHandler(id);
