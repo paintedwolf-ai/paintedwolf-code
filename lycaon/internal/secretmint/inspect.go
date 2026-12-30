@@ -212,11 +212,9 @@ func hasAllFlags(args, need []string) bool {
 func (i *Inspector) inspectSQL(commandLine string) []Candidate {
 	var hits []Candidate
 	for _, frag := range i.catalog.SQLMint {
-		val, ok := quotedAfter(commandLine, frag.Pattern)
-		if !ok {
-			continue
+		for _, val := range quotedAllAfter(commandLine, frag.Pattern) {
+			hits = append(hits, i.candidate(frag.Pattern, val)...)
 		}
-		hits = append(hits, i.candidate(frag.Pattern, val)...)
 	}
 	return hits
 }
@@ -240,30 +238,44 @@ func indexFoldEnd(s, pattern string) (int, bool) {
 	return 0, false
 }
 
-func quotedAfter(s, pattern string) (string, bool) {
+func quotedAllAfter(s, pattern string) []string {
 	if pattern == "" {
-		return "", false
+		return nil
 	}
-	end, ok := indexFoldEnd(s, pattern)
-	if !ok {
-		return "", false
+	var values []string
+	rest := s
+	for len(rest) > 0 {
+		end, ok := indexFoldEnd(rest, pattern)
+		if !ok {
+			break
+		}
+		rest = rest[end:]
+		val, next, ok := nextQuoted(rest)
+		if !ok {
+			break
+		}
+		values = append(values, val)
+		rest = rest[next:]
 	}
-	rest := s[end:]
-	for i := 0; i < len(rest); i++ {
-		c := rest[i]
+	return values
+}
+
+func nextQuoted(s string) (val string, next int, ok bool) {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
 		if c != '\'' && c != '"' {
 			continue
 		}
 		j := i + 1
-		for j < len(rest) && rest[j] != c {
+		for j < len(s) && s[j] != c {
 			j++
 		}
-		if j >= len(rest) {
-			return "", false
+		if j >= len(s) {
+			return "", 0, false
 		}
-		return rest[i+1 : j], true
+		return s[i+1 : j], j + 1, true
 	}
-	return "", false
+	return "", 0, false
 }
 
 func (i *Inspector) hitEnv(key, val string) []Candidate {
