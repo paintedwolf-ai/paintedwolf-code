@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"modernc.org/sqlite"
 )
 
 func TestWALReaderContinuesWhileWriterTransactionIsOpen(t *testing.T) {
@@ -385,7 +387,8 @@ func TestWriterAcknowledgementsUseSyncedWALCommits(t *testing.T) {
 // release the connection cleanly on Close.
 func TestReadScopeSingleReaderNeverReentersPool(t *testing.T) {
 	ctx := t.Context()
-	store, err := Open(filepath.Join(t.TempDir(), "single-reader.db"))
+	dbPath := filepath.Join(t.TempDir(), "single-reader.db")
+	store, err := Open(dbPath)
 	testutil.FailErr(t, "open store", err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -456,13 +459,53 @@ func TestReadScopeSingleReaderNeverReentersPool(t *testing.T) {
 	}
 
 	// A snapshot pin failure under an active ReadScope must propagate through
-	// QueryRowContext rather than falling through to an independent reader query.
-	canceledCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	pinFailCtx, pinFailScope := WithReadScope(canceledCtx)
+	// QueryRowContext on a live parent context rather than falling through to
+	// an independent reader query.
+	errPinFailed := errors.New("injected read snapshot pin failure")
+	rawConn, err := sqlite.NewConnector(dbPath)
+	testutil.FailErr(t, "open raw connector", err)
+	failReader := sql.OpenDB(failBeginConnector{inner: rawConn, err: errPinFailed})
+	t.Cleanup(func() { _ = failReader.Close() })
+	pinStore := &Store{reader: failReader}
+
+	// Control: without a ReadScope, QueryRowContext on the live context succeeds.
+	var direct string
+	testutil.FailErr(t, "direct reader query on live ctx", pinStore.QueryRowContext(ctx, `SELECT val FROM scope_probe WHERE id = 'k1'`).Scan(&direct))
+	if direct != "v2" {
+		t.Fatalf("direct reader query = %q, want v2", direct)
+	}
+
+	pinFailCtx, pinFailScope := WithReadScope(ctx)
 	defer pinFailScope.Close()
 	var unused string
-	if err := store.QueryRowContext(pinFailCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`).Scan(&unused); err == nil {
-		t.Fatal("QueryRowContext succeeded after snapshot pin failure, want error")
+	if err := pinStore.QueryRowContext(pinFailCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`).Scan(&unused); err == nil {
+		t.Fatal("QueryRowContext succeeded after snapshot pin failure on live context, want error")
 	}
+}
+
+type failBeginConnector struct {
+	inner driver.Connector
+	err   error
+}
+
+func (c failBeginConnector) Driver() driver.Driver { return c.inner.Driver() }
+func (c failBeginConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.inner.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return failBeginConn{Conn: conn, err: c.err}, nil
+}
+
+type failBeginConn struct {
+	driver.Conn
+	err error
+}
+
+func (c failBeginConn) Begin() (driver.Tx, error) { return nil, c.err }
+func (c failBeginConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+	return nil, c.err
+}
+func (c failBeginConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	return c.Conn.(driver.QueryerContext).QueryContext(ctx, query, args)
 }

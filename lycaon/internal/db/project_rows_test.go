@@ -23,16 +23,25 @@ func TestProjectRowTablesPlaceEveryReferencingTableFirst(t *testing.T) {
 	names, err := queryStrings(t.Context(), store, `SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
 	testutil.FailErr(t, "list tables", err)
 	for _, name := range names {
-		refs, err := foreignKeyRefs(t.Context(), store, name)
-		testutil.FailErr(t, "read foreign keys", err)
+		var parents []string
+		fkRows, err := store.QueryContext(t.Context(), "PRAGMA foreign_key_list("+quoteIdent(name)+")")
+		testutil.FailErr(t, "pragma foreign_key_list "+name, err)
+		for fkRows.Next() {
+			var id, seq int
+			var table, from, to, onUpdate, onDelete, match string
+			testutil.FailErr(t, "scan fk "+name, fkRows.Scan(&id, &seq, &table, &from, &to, &onUpdate, &onDelete, &match))
+			parents = append(parents, table)
+		}
+		testutil.FailErr(t, "close fk "+name, fkRows.Close())
+		testutil.FailErr(t, "iter fk "+name, fkRows.Err())
 		_, planned := position[name]
-		ownsRows := slices.ContainsFunc(refs, func(ref foreignKeyRef) bool { return ref.parent == "projects" })
+		ownsRows := slices.Contains(parents, "projects")
 		if ownsRows != planned {
 			t.Fatalf("table %s references projects=%v but planned=%v", name, ownsRows, planned)
 		}
-		for _, ref := range refs {
-			if parent, ok := position[ref.parent]; ok && planned && ref.parent != name && position[name] > parent {
-				t.Fatalf("%s references %s but is cleared after it", name, ref.parent)
+		for _, parentName := range parents {
+			if parent, ok := position[parentName]; ok && planned && parentName != name && position[name] > parent {
+				t.Fatalf("%s references %s but is cleared after it", name, parentName)
 			}
 		}
 	}
@@ -78,6 +87,11 @@ func TestDeleteProjectRowsClearsChainedHistoryInBoundedStatements(t *testing.T) 
 	testutil.FailErr(t, "count kept versions", store.QueryRowContext(t.Context(), `SELECT count(*) FROM source_versions WHERE project_id = 'project-kept'`).Scan(&kept))
 	if kept != 10 {
 		t.Fatalf("the other project has %d versions, want 10", kept)
+	}
+	var keptDirs int
+	testutil.FailErr(t, "count kept directories", store.QueryRowContext(t.Context(), `SELECT count(*) FROM source_directories WHERE project_id = 'project-kept'`).Scan(&keptDirs))
+	if keptDirs != 10 {
+		t.Fatalf("the other project has %d directories, want 10", keptDirs)
 	}
 	var projects int
 	testutil.FailErr(t, "count projects", store.QueryRowContext(t.Context(), `SELECT count(*) FROM projects`).Scan(&projects))
