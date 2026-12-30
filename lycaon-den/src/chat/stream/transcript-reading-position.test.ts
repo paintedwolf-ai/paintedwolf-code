@@ -85,6 +85,8 @@ describe("reading position", () => {
     const stop = f.controller.bindRuntime(runtime("s-unstable"));
     beginShellLayoutBusy();
     try {
+      // Unstable layout ignores even reader-driven scroll events.
+      f.stream.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
       f.scrollTo(0);
       f.controller.saveSession();
       expect(f.controller.following()).toBe(true);
@@ -93,6 +95,21 @@ describe("reading position", () => {
       endShellLayoutBusy();
       resetShellLayoutBusyForTests();
       stop();
+    }
+
+    // Zero clientHeight also blocks releasing following or saving position 0.
+    const fZero = followingFixture("s-zero-height");
+    fZero.controller.attachVirtualWindow(rowsWindow(fZero.stream, () => true));
+    const stopZero = fZero.controller.bindRuntime(runtime("s-zero-height"));
+    Object.defineProperty(fZero.stream, "clientHeight", { value: 0, configurable: true });
+    try {
+      fZero.stream.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+      fZero.scrollTo(0);
+      fZero.controller.saveSession();
+      expect(fZero.controller.following()).toBe(true);
+      expect(transcriptViewportSnapshot("s-zero-height")?.position).toBeUndefined();
+    } finally {
+      stopZero();
     }
   });
 
@@ -169,10 +186,13 @@ describe("reading position", () => {
     f.controller.stopFollowing();
     f.scrollTo(800);
     expect(f.stream.scrollTop).toBe(800);
+    beginShellLayoutBusy();
     f.scrollTo(1_500);
+    endShellLayoutBusy();
 
     await flushShellLayoutSettleForTests();
     expect(f.stream.scrollTop).toBe(1_500);
+    resetShellLayoutBusyForTests();
     stop();
   });
 
