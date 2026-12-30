@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -65,7 +66,7 @@ func TestWorkerBackupScopeIncludesOnlyLayoutMetadata(t *testing.T) {
 			t.Fatalf("layout metadata excluded: %s", path)
 		}
 	}
-	for _, path := range []string{root + "/job-1/src/main.go", root + "/job-1.meta/used-at", root + "/job-1.meta/sub/state.json", "worker-branches/not-a-key/job.meta/state.json", "./store.db"} {
+	for _, path := range []string{root + "/job-1/src/main.go", root + "/job-1.meta/" + enginepaths.WorkerLastUse.Name(), root + "/job-1.meta/sub/state.json", "worker-branches/not-a-key/job.meta/state.json", "./store.db"} {
 		if RestorableRelPath(path) {
 			t.Fatalf("non-durable path included: %s", path)
 		}
