@@ -57,6 +57,9 @@ func (l *loss) hides(name string) bool {
 	if l == nil || name == "" {
 		return true
 	}
+	if l.unread != nil {
+		return l.unread(name, "")
+	}
 	parts := strings.FieldsFunc(name, func(r rune) bool { return !filefacts.WordRune(r) })
 	for _, part := range parts {
 		if !l.words[part] {

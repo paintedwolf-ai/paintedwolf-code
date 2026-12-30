@@ -117,7 +117,7 @@ func (src *Source) NewStored(ctx context.Context, facts *filefacts.Reader, files
 	unread := map[string][]string{}
 	for _, file := range s.files {
 		if layout.unknownPackage(file.File) {
-			file.problem, file.unread = "inventory_partial", false
+			file.problem, file.unread, file.loss = "inventory_partial", false, pythonPathLoss(file.Path)
 		}
 		s.place(file)
 		if file.unread {
