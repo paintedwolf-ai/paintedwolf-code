@@ -3,6 +3,7 @@ package worker
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -14,8 +15,9 @@ import (
 // UnsavedChangesError identifies the recovery folder and the step that failed.
 // The underlying storage diagnostics stay in the worker log.
 type UnsavedChangesError struct {
-	Folder     string
-	Inspection bool
+	Folder      string
+	Inspection  bool
+	FolderFound bool
 }
 
 func (e *UnsavedChangesError) Error() string { return "worker changes not saved" }
@@ -26,7 +28,14 @@ func (k *keptChanges) describe(renderer ExecuteFailureRenderer, folder string) {
 	}
 	cause := k.unsaved
 	if _, missing := errors.AsType[*workspace.MissingRepositoryError](cause); !missing {
-		cause = &UnsavedChangesError{Folder: folder, Inspection: k.changes.Err != nil}
+		inspection := k.changes.Err != nil
+		folderFound := !inspection
+		if inspection && strings.TrimSpace(folder) != "" {
+			if info, err := os.Stat(folder); err == nil && info.IsDir() {
+				folderFound = true
+			}
+		}
+		cause = &UnsavedChangesError{Folder: folder, Inspection: inspection, FolderFound: folderFound}
 	}
 	notice := renderer.RenderExecuteFailure(cause)
 	k.notice = &notice
