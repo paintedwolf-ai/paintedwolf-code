@@ -71,3 +71,12 @@ values:
   - id: records_coded
     comment: is a refusal that a record reader raises with a code of its own.
     groups: [recovery_safe]
+  - id: database_host_owned
+    comment: is a write naming a column filled by the host.
+    groups: [recovery_safe]
+  - id: plan_invalid
+    comment: is a record change that did not meet the relation's requirements.
+    groups: [recovery_safe]
+  - id: records_held
+    comment: is a write that stopped while waiting for an earlier commit to settle.
+    groups: [stopped]
