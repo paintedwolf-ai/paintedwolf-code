@@ -280,6 +280,47 @@ def start_managed_sidecar(argv, *, cwd, env, log_path):
     return ManagedSidecar(req_fd, resp_file, resp["id"], resp["pid"])
 
 
+class _StandaloneSidecar:
+    """Process-group wrapper matching ManagedSidecar for standalone package journeys."""
+
+    def __init__(self, proc):
+        self._proc = proc
+        self.pid = proc.pid
+        self.crashed = False
+
+    @property
+    def returncode(self):
+        return self._proc.returncode
+
+    def poll(self):
+        return self._proc.poll()
+
+    def stop(self, timeout=25):
+        if self._proc.poll() is None:
+            try:
+                os.killpg(self._proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        try:
+            return self._proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(self._proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            self._proc.wait()
+            raise
+
+    def crash(self):
+        require(self._proc.poll() is None, f"sidecar already exited ({self._proc.returncode})")
+        self.crashed = True
+        try:
+            os.killpg(self._proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        return self._proc.wait()
+
+
 @contextmanager
 def serve(root, executable, home, *, installed=False):
     home.mkdir(exist_ok=True)
@@ -326,8 +367,8 @@ def serve(root, executable, home, *, installed=False):
                 proc.stop(timeout=25)
     else:
         with log_path.open("ab") as log:
-            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=log, stderr=log,
-                                    start_new_session=True)
+            proc = _StandaloneSidecar(subprocess.Popen(argv, cwd=cwd, env=env, stdout=log, stderr=log,
+                                                       start_new_session=True))
             client.process = proc
             try:
                 while True:
@@ -344,21 +385,11 @@ def serve(root, executable, home, *, installed=False):
                         time.sleep(.1)
                 print("serving", executable.name, flush=True)
                 yield client
+                if not proc.crashed:
+                    require(proc.stop(timeout=25) == 0, f"sidecar stopped with status {proc.returncode}")
             finally:
                 if proc.poll() is None:
-                    try:
-                        os.killpg(proc.pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
-                try:
-                    proc.wait(timeout=25)
-                except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    proc.wait()
-                    raise
+                    proc.stop(timeout=25)
 
 
 def failed_start(root, exe):
