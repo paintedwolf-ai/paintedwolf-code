@@ -41,15 +41,15 @@ func (consumerClosedError) Is(target error) bool {
 // BytePipe carries exact producer bytes without a display projection or an
 // intermediate buffer. Writes return only after consumption or stream closure.
 type BytePipe struct {
-	identity      *consumerEndpointIdentity
-	stream        *pipeRendezvous
-	budget        *ByteBudget
-	done          chan struct{}
-	once          sync.Once
-	mu            sync.Mutex
-	digest        hash.Hash
-	completion    StreamCompletion
-	terminalError error
+	identity        *consumerEndpointIdentity
+	stream          *pipeRendezvous
+	budget          *ByteBudget
+	done            chan struct{}
+	once            sync.Once
+	mu              sync.Mutex
+	digest          hash.Hash
+	completion      StreamCompletion
+	terminalError   error
 	mapping         pipeMappings
 	originsExternal bool
 	origins         []string
