@@ -197,6 +197,7 @@ var (
 	KeyControlledHeader                         = NewFactKey[string]("paintedwolf.controlled_header", oarcore.TypeString)
 	KeyCookieJarName                            = NewFactKey[string]("paintedwolf.cookie_jar_name", oarcore.TypeString)
 	KeyCount                                    = NewFactKey[string]("paintedwolf.count", oarcore.TypeString)
+	KeyCreationRequired                         = NewFactKey[bool]("paintedwolf.creation_required", oarcore.TypeBool)
 	KeyCredentialDecisions                      = NewFactKey[int64]("paintedwolf.credential_decisions", oarcore.TypeInt)
 	KeyCredentialDistinctWords                  = NewFactKey[int64]("paintedwolf.credential_distinct_words", oarcore.TypeInt)
 	KeyCredentialFingerprint                    = NewFactKey[string]("paintedwolf.credential_fingerprint", oarcore.TypeString)

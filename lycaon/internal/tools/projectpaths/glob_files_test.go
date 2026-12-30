@@ -9,11 +9,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -210,5 +213,38 @@ func TestGlobFilesOnlyReportRefusedAlternativesWithoutAMatch(t *testing.T) {
 				t.Fatalf("matched %q, want only %q", got, want)
 			}
 		})
+	}
+}
+
+func TestGlobFilesSurfaceOperatingSystemRefusalOnlyWithoutMatches(t *testing.T) {
+	tc, root := readSessionContext(t)
+	for _, name := range []string{"locked", "open"} {
+		dir := filepath.Join(root, name)
+		testutil.FailErr(t, "create directory", os.Mkdir(dir, 0o755))
+		testutil.FailErr(t, "write child", os.WriteFile(filepath.Join(dir, "x.txt"), nil, 0o600))
+	}
+	locked := filepath.Join(root, "locked")
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	testutil.FailErr(t, "deny listing", os.Chmod(locked, 0o311))
+	paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
+	testutil.FailErr(t, "program paths", err)
+	files := projectpaths.GlobFiles{Paths: paths}
+	match := func(pattern string) ([]string, error) {
+		return commandsurface.MatchGlob(t.Context(), files, pattern, &commandsurface.GlobBudget{Matches: 100, Visits: 100})
+	}
+	for _, pattern := range []string{"locked/*.txt", "*/*.other"} {
+		got, err := match(pattern)
+		reject := toolrejection.AsToolReject(err)
+		if len(got) != 0 || !errors.Is(err, syscall.EACCES) || reject == nil || reject.Code != policycode.SystemPathUnavailable ||
+			reject.Data["path"] != "locked" || reject.Data["system_refusal_kind"] != string(osrefusal.KindFilePermissions) || reject.Data["creation_required"] != false {
+			t.Fatalf("%s matched %v with refusal %+v and error %v", pattern, got, reject, err)
+		}
+	}
+	for _, pattern := range []string{"*/*.txt", "**/*.txt"} {
+		got, err := match(pattern)
+		testutil.FailErr(t, "match "+pattern, err)
+		if !reflect.DeepEqual(got, []string{"open/x.txt"}) {
+			t.Fatalf("%s matched %v", pattern, got)
+		}
 	}
 }
