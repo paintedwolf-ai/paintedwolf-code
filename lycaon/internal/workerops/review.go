@@ -58,3 +58,9 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 	}
 	return workerrecords.ReviewSubject{}, workerrecords.ErrRoundNotFound
 }
+
+// NoteReviewAccounted notifies the in-memory progress latch after the
+// reviewer's round and result accounting have committed.
+func (s *Service) NoteReviewAccounted(sessionID, jobID string) {
+	s.accounted(sessionID, jobID)
+}

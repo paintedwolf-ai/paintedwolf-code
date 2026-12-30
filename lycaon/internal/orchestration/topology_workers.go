@@ -44,6 +44,8 @@ type TopologyUnit struct {
 	ParentID      string
 	Prompt        string
 	Phase         string
+	WorkspaceID   string
+	WorkspaceRoot string
 	WorkerID      string
 	JobID         string
 	Status        api.LegStatus
