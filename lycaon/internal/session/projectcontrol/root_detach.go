@@ -136,7 +136,7 @@ func (m *Service) forceCancelDependents(ctx context.Context, removal forcedRemov
 		return RootDependents{}, errors.Join(append(errs, err)...)
 	}
 	givenUp, leftFiles, err := m.giveUpChanges(ctx, open.Overlays, removal)
-	errs = append(errs, err, m.stopCommands(ctx, removal, dependents.BackgroundProcesses))
+	errs = append(errs, err, m.stopCommands(ctx, removal.projectID, removal.path, removal.termination, dependents.BackgroundProcesses))
 
 	left, err := removal.inventory(ctx)
 	if err := errors.Join(append(errs, err)...); left.HasAny() || err != nil {
@@ -210,11 +210,12 @@ func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay
 	return closed, leftFiles, errors.Join(errs...)
 }
 
-func (m *Service) stopCommands(ctx context.Context, removal forcedRemoval, commands []RootDependentBackgroundProcess) error {
+// An empty path ends all project commands. Only deleting the project does that.
+func (m *Service) stopCommands(ctx context.Context, projectID, path string, reason bgprocess.TerminationReason, commands []RootDependentBackgroundProcess) error {
 	if m.processes == nil {
 		return nil
 	}
-	sessions, err := m.projectSessionIDs(ctx, removal.projectID)
+	sessions, err := m.projectSessionIDs(ctx, projectID)
 	if err != nil {
 		return err
 	}
@@ -222,7 +223,7 @@ func (m *Service) stopCommands(ctx context.Context, removal forcedRemoval, comma
 	for _, proc := range commands {
 		handles = append(handles, bgprocess.RootProcess{Handle: proc.ProcessID, SessionID: proc.SessionID, Cwd: proc.Cwd})
 	}
-	return m.processes.Lifecycle.StopUnderRoot(ctx, removal.projectID, sessions, removal.path, handles, removal.termination)
+	return m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessions, path, handles, reason)
 }
 
 func (m *Service) projectSessionIDs(ctx context.Context, projectID string) (map[string]struct{}, error) {

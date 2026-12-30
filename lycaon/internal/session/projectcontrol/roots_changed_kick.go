@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -57,7 +58,9 @@ func (m *Service) rootsChanged(ctx context.Context, projectID string, before, af
 		}
 		for _, r := range before {
 			if _, ok := remaining[r.ID]; !ok && strings.TrimSpace(r.Path) != "" {
-				m.stopLeftoverCommands(ctx, projectID, r.Path)
+				if err := m.stopCommands(ctx, projectID, r.Path, bgprocess.TerminationRootDetached, nil); err != nil {
+					slog.WarnContext(ctx, "stop commands under a removed folder", "project_id", projectID, "error", err)
+				}
 			}
 		}
 	}
