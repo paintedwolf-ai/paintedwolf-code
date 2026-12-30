@@ -47,6 +47,9 @@ x-paintedwolf-reasons:
     uncommitted_transaction:
       cause: The input ended with an open transaction. SQLite rolled back its unsaved changes.
       fix: End the transaction with `COMMIT` to save its changes or `ROLLBACK` to discard them.
+    records_held:
+      cause: An earlier change to the session's records has yet to settle.
+      fix: Check which changes took effect before sending any more.
     busy:
       cause: Another operation was using the database.
       fix: "{% if not paintedwolf.database_commits %}Run it again when that operation finishes.{% endif %}"
@@ -60,6 +63,14 @@ x-paintedwolf-reasons:
       cause: "{% if paintedwolf.database_limit_seconds %}The statement reached its limit of {{ paintedwolf.database_limit_seconds }} seconds. Each statement has its own limit.{% else %}{% if paintedwolf.database_limit_instructions %}The statement reached its limit of {{ paintedwolf.database_limit_instructions }} SQLite instructions. Each statement has its own limit.{% else %}The operation reached a resource limit.{% endif %}{% endif %}"
       fix: Report the failed step and any confirmed effects.
 x-paintedwolf-scenarios:
+  - id: records-held
+    vars:
+      tool: command
+      database_reason: records_held
+      database_line: 1
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
   - id: attach-refused
     vars:
       tool: command

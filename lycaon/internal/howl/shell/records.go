@@ -92,9 +92,9 @@ type RecordRequests struct {
 	call *recordcommits.Call
 }
 
-// statementFailure names the failed statement. A refused record write also says
+// explainRefusal adds to a refused record write
 // what its table takes from an actor with reach.
-func (r *RecordRequests) statementFailure(index int, reach *recordrelations.Reach, err error) error {
+func (r *RecordRequests) explainRefusal(reach *recordrelations.Reach, err error) {
 	if invalid, ok := PlanInvalidRefusal(err); ok && r != nil && reach != nil && r.host.AdmitsWrites() {
 		for _, rel := range r.host.relations() {
 			if admit.Fold(string(rel.Name)) == admit.Fold(invalid.Table) {
@@ -102,7 +102,7 @@ func (r *RecordRequests) statementFailure(index int, reach *recordrelations.Reac
 			}
 		}
 	}
-	return &StatementError{Index: max(1, index), Err: err}
+
 }
 
 // In returns the call's requests for another kind of execution within it.

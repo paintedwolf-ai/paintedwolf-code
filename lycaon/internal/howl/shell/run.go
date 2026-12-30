@@ -91,11 +91,11 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	if errors.Is(err, errQuit) {
 		err = nil
 	}
-	if err == nil && s.store.tx.dirty {
+	if err == nil && (s.store.tx.dirty || len(s.records.StagedRequests()) != 0) {
 		err = fail(UncommittedTransaction, "input ended before commit")
 	}
 	if err != nil {
-		err = s.store.in.Records.statementFailure(s.statements, s.store.policy.Reach, err)
+		s.store.in.Records.explainRefusal(s.store.policy.Reach, err)
 		err = s.stopped(ctx, err)
 	}
 	return s.result, err

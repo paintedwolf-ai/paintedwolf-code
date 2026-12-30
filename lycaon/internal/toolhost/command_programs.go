@@ -160,7 +160,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			SettleInvocation: func(ctx context.Context) error {
 				settled, err := records().End(ctx)
 				if err != nil {
-					return DatabaseStop(shell.Kind(err), err, shell.Result{Records: settled})
+					return projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{Records: settled})
 				}
 				return nil
 			},
