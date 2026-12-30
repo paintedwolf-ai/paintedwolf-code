@@ -20,23 +20,28 @@ import (
 func TestRemoveTrackedFiles(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name     string
-		args     []string
-		status   int
-		retained bool
-		output   string
+		name      string
+		args      []string
+		preRemove string
+		status    int
+		retained  bool
+		output    string
 	}{
-		{"clean", []string{"rm", "--", "sub/b.txt"}, 0, false, "rm 'sub/b.txt'\n"},
-		{"cached", []string{"rm", "--cached", "--", "sub/b.txt"}, 0, true, "rm 'sub/b.txt'\n"},
-		{"force", []string{"rm", "-f", "--", "a.txt"}, 0, false, "rm 'a.txt'\n"},
-		{"dry", []string{"rm", "--dry-run", "--", "sub/b.txt"}, 0, true, "rm 'sub/b.txt'\n"},
-		{"quiet", []string{"rm", "-q", "--", "sub/b.txt"}, 0, false, ""},
-		{"recursive", []string{"rm", "-r", "--", "sub"}, 0, false, "rm 'sub/b.txt'\n"},
-		{"unmatched", []string{"rm", "--ignore-unmatch", "--", "absent"}, 0, true, ""},
+		{"clean", []string{"rm", "--", "sub/b.txt"}, "", 0, false, "rm 'sub/b.txt'\n"},
+		{"cached", []string{"rm", "--cached", "--", "sub/b.txt"}, "", 0, true, "rm 'sub/b.txt'\n"},
+		{"missing", []string{"rm", "--", "sub/b.txt"}, "sub/b.txt", 0, false, "rm 'sub/b.txt'\n"},
+		{"force", []string{"rm", "-f", "--", "a.txt"}, "", 0, false, "rm 'a.txt'\n"},
+		{"dry", []string{"rm", "--dry-run", "--", "sub/b.txt"}, "", 0, true, "rm 'sub/b.txt'\n"},
+		{"quiet", []string{"rm", "-q", "--", "sub/b.txt"}, "", 0, false, ""},
+		{"recursive", []string{"rm", "-r", "--", "sub"}, "", 0, false, "rm 'sub/b.txt'\n"},
+		{"unmatched", []string{"rm", "--ignore-unmatch", "--", "absent"}, "", 0, true, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			h := newApplyHarness(t)
+			if test.preRemove != "" {
+				testutil.FailErr(t, "pre-remove tracked file", os.Remove(filepath.Join(h.root, test.preRemove)))
+			}
 			before := h.git("ls-files", "--stage")
 			got := h.exec(append([]string{"git"}, test.args...)...)
 			testutil.FailErr(t, "remove", got.err)
@@ -50,15 +55,24 @@ func TestRemoveTrackedFiles(t *testing.T) {
 			if h.absent(name) == test.retained {
 				t.Fatalf("retained=%v", !h.absent(name))
 			}
+			after := h.git("ls-files", "--stage")
 			if test.name == "dry" || test.name == "unmatched" {
-				if after := h.git("ls-files", "--stage"); after != before {
+				if after != before {
 					t.Fatal("no-effect command changed index")
 				}
 				if got.result.EffectCertainty != toolcontract.EffectNone {
 					t.Fatal("dry run reported effects")
 				}
-			} else if staged := h.git("diff", "--cached", "--name-only"); !strings.Contains(staged, "staged.txt") {
-				t.Fatal("unrelated staging changed")
+			} else {
+				if strings.Contains(after, "\t"+name+"\n") {
+					t.Fatalf("index still contains removed entry %s:\n%s", name, after)
+				}
+				if !strings.Contains(after, "\tstaged.txt\n") {
+					t.Fatalf("unrelated staging changed:\n%s", after)
+				}
+				if got.result.EffectCertainty != toolcontract.EffectCompleted {
+					t.Fatalf("remove effect certainty = %q, want completed", got.result.EffectCertainty)
+				}
 			}
 		})
 	}
