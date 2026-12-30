@@ -15,7 +15,7 @@ type Crawler struct {
 	gates    map[string]*hostGate
 	robots   *ttlCache[string]
 	indexes  *ttlCache[siteIndexBase]
-	sitemaps *ttlCache[cachedSitemap]
+	sitemaps *sitemapCache
 }
 
 func NewCrawler(exchange Exchange) *Crawler {
@@ -28,6 +28,6 @@ func NewCrawler(exchange Exchange) *Crawler {
 		gates:    make(map[string]*hostGate),
 		robots:   newTTLCache[string](siteIndexCacheTTL, politeMaxHosts),
 		indexes:  newTTLCache[siteIndexBase](siteIndexCacheTTL, siteIndexCacheMaxHosts),
-		sitemaps: newTTLCache[cachedSitemap](siteIndexCacheTTL, siteSitemapCacheMaxEntries),
+		sitemaps: newSitemapCache(siteIndexCacheTTL, siteSitemapCacheMaxEntries, siteSitemapCacheMaxTotalLinks),
 	}
 }
