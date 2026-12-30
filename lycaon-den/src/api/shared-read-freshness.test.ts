@@ -53,8 +53,11 @@ describe("connection-scoped shared read freshness", () => {
           headers: { "Content-Type": "application/json" },
         });
       }
-      if (url === "http://127.0.0.1:8787/v1/projects/p1/roots/r1" && init?.method === "DELETE") {
-        return new Response(null, { status: 204 });
+      if (url === "http://127.0.0.1:8787/v1/projects/p1/removals" && init?.method === "POST") {
+        return new Response(JSON.stringify({ operation_id: "op-1", outcome: "completed", root_id: "r1" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
       throw new Error(`unexpected ${init?.method ?? "GET"} ${url}`);
     });
@@ -73,7 +76,7 @@ describe("connection-scoped shared read freshness", () => {
     await vi.waitFor(() => expect(releaseFirstGet).toBeTypeOf("function"));
 
     onEvent?.({ id: "p1", action: "updated", project: afterDetach });
-    await clientB.detachProjectRoot("p1", "r1");
+    await clientB.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1" });
     const refreshing = store.refreshProject("p1");
 
     await refreshing;
@@ -157,7 +160,7 @@ describe("connection-scoped shared read freshness", () => {
     let getCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === "http://127.0.0.1:8787/v1/projects/p1/roots/r1" && init?.method === "DELETE") {
+      if (url === "http://127.0.0.1:8787/v1/projects/p1/removals" && init?.method === "POST") {
         return new Promise<Response>((resolve) => { releaseDelete = resolve; });
       }
       if (url === "http://127.0.0.1:8787/v1/projects/p1" && (init?.method ?? "GET") === "GET") {
@@ -175,14 +178,17 @@ describe("connection-scoped shared read freshness", () => {
     const client = createLycaonClient(conn);
 
     // Start mutation, then start a GET while the mutation is in flight.
-    const deleting = client.detachProjectRoot("p1", "r1");
+    const deleting = client.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1" });
     await vi.waitFor(() => expect(releaseDelete).toBeTypeOf("function"));
 
     const midMutationGet = client.getProject("p1");
     await vi.waitFor(() => expect(releaseDuringGet).toBeTypeOf("function"));
 
     // Mutation finishes -> mid-mutation GET must be evicted.
-    releaseDelete(new Response(null, { status: 204 }));
+    releaseDelete(new Response(JSON.stringify({ operation_id: "op-1", outcome: "completed", root_id: "r1" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
     await deleting;
 
     // Post-mutation GET starts replacement flight #2.
@@ -225,11 +231,17 @@ describe("connection-scoped shared read freshness", () => {
         getP1BCalls++;
         return new Promise<Response>((resolve) => { releaseP1B = resolve; });
       }
-      if (url === "http://127.0.0.1:8787/v1/projects/p2/roots/r2" && init?.method === "DELETE") {
-        return new Response(null, { status: 204 });
+      if (url === "http://127.0.0.1:8787/v1/projects/p2/removals" && init?.method === "POST") {
+        return new Response(JSON.stringify({ operation_id: "op-2", outcome: "completed", root_id: "r2" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
-      if (url === "http://127.0.0.1:8787/v1/projects/p1/roots/r1" && init?.method === "DELETE") {
-        return new Response(null, { status: 204 });
+      if (url === "http://127.0.0.1:8787/v1/projects/p1/removals" && init?.method === "POST") {
+        return new Response(JSON.stringify({ operation_id: "op-1", outcome: "completed", root_id: "r1" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
       throw new Error(`unexpected ${init?.method ?? "GET"} ${url}`);
     });
@@ -247,12 +259,12 @@ describe("connection-scoped shared read freshness", () => {
     await vi.waitFor(() => expect(releaseP1B).toBeTypeOf("function"));
 
     // Unrelated write to p2 on connA must NOT evict GET p1 on connA.
-    await clientA.detachProjectRoot("p2", "r2");
+    await clientA.createProjectRemoval("p2", { operation_id: "op-2", root_id: "r2" });
     const readA2 = clientA.getProject("p1");
     expect(getP1ACalls).toBe(1);
 
     // Write to p1 on connA must NOT evict GET p1 on connB.
-    await clientA.detachProjectRoot("p1", "r1");
+    await clientA.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1" });
     const readB2 = clientB.getProject("p1");
     expect(getP1BCalls).toBe(1);
 
