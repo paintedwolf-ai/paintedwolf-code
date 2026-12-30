@@ -173,3 +173,17 @@ func TestDetectDepthShallowSkipsRealJSONLog(t *testing.T) {
 		t.Fatalf("tier = %d want not log classifier under shallow", res.Tier)
 	}
 }
+
+func TestDetectExtensionOutranksShebang(t *testing.T) {
+	res := filekind.Detect(t.Context(), filekind.DetectReq{
+		Filename:   "tool.go",
+		HeadSample: []byte("#!/usr/bin/env python3\nimport os\n"),
+		Mode:       filekind.DepthDeep,
+	})
+	if res.Tier != filekind.TierExtension {
+		t.Fatalf("tier = %d, want %d (extension must outrank shebang)", res.Tier, filekind.TierExtension)
+	}
+	if res.Grammar == nil || res.Grammar.Name != "go" {
+		t.Fatalf("grammar = %+v, want go", res.Grammar)
+	}
+}
