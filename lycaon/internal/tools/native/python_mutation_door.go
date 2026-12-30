@@ -128,7 +128,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 		target := d.mutationTargetFor(root, req.Target.RelPath)
 		var conflict *pythonruntime.RevisionConflict
 		stage, _, err := stageAgentStream(ctx, d.decided(req.Unrecoverable), agentStreamRequest{
-			Mode:        newFileMode(req.Mode),
+			Mode:        newEntryMode(req.Mode),
 			Target:      target,
 			Source:      bytes.NewReader(req.Bytes),
 			KnownAbsent: req.Create,
