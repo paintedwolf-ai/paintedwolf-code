@@ -272,6 +272,8 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
             marker = obs.get("process_marker")
             self.assertTrue(isinstance(marker, str) and marker.startswith("tb08-a07-02-r1-"))
             self.assertIn(marker, captured_cmds[0])
+            self.assertIn("os.getpid()", captured_cmds[0])
+            self.assertLess(captured_cmds[0].index("os.getpid()"), captured_cmds[0].index("time.sleep(15)"))
             mock_read_table.assert_called_once_with(marker=marker)
 
             def fake_send_missing_pid(_app, _sid, _tool, _args, **_kwargs):
@@ -327,6 +329,32 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
         self.assertFalse(marker_unavail["available"])
         self.assertEqual(marker_unavail["missing"], [])
         self.assertIn("procfs unavailable", marker_unavail["error"])
+
+        rc1_err_proc = subprocess.CompletedProcess(
+            args=["ps"], returncode=1, stdout="", stderr="ps: cannot open /proc\n"
+        )
+        with patch("wea.observers.subprocess.run", return_value=rc1_err_proc):
+            pid_rc1_err = read_host_process_table([12345])
+            marker_rc1_err = read_host_process_table(marker=marker)
+        self.assertFalse(pid_rc1_err["available"])
+        self.assertIn("cannot open /proc", pid_rc1_err["error"])
+        self.assertFalse(marker_rc1_err["available"])
+        self.assertIn("cannot open /proc", marker_rc1_err["error"])
+
+        from wea import checker
+        missing = checker.missing_instrumentation({
+            "provenance": {
+                "product_source": {"executable_sha256": "a" * 64, "go_build_id": "id", "verified": True},
+                "harness_source": {"git_head": "b" * 40},
+            },
+            "required_observers": ["host_process_table"],
+            "observer": {"host_process_table": pid_rc1_err},
+        })
+        self.assertIn("missing_instrumentation:observer.host_process_table", missing)
+        self.assertEqual(
+            checker.evidence_verdict(failures=[], missing=missing, retention_gaps=[], notes=[])["verdict"],
+            "unknown",
+        )
 
         with patch("wea.observers.subprocess.run", side_effect=FileNotFoundError("ps not found")):
             oserr_unavail = read_host_process_table(marker=marker)

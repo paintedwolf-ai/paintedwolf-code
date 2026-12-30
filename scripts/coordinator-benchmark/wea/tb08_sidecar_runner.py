@@ -672,7 +672,13 @@ def _execute_slot(
         pid_file.unlink(missing_ok=True)
         marker = f"tb08-a07-02-{run_id}-{uuid.uuid4().hex[:12]}"
         typed = call_cmd(
-            f"python3 -B -c 'import time; time.sleep(15)' {shlex.quote(marker)} </dev/null >/dev/null 2>&1 & echo $! > {shlex.quote(str(pid_file))}",
+            (
+                "python3 -B -c "
+                "'import os, pathlib, sys, time; "
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding=\"utf-8\"); "
+                "time.sleep(15)' "
+                f"{shlex.quote(str(pid_file))} {shlex.quote(marker)} </dev/null >/dev/null 2>&1 &"
+            ),
             checkpoint_policy=None,
         )
         daemon_pid = 0
