@@ -232,14 +232,16 @@ func (s *ProgramSupervisor) NamedJobs(sessionID string, words []string) []string
 	for _, word := range words {
 		handle, err := jobs.Resolve(word)
 		if err != nil {
-			continue
+			return nil
 		}
 		if _, running := registry.State(sessionID, handle); !running {
-			continue
+			return nil
 		}
-		if line, err := registry.CommandLine(sessionID, handle); err == nil && line != "" {
-			lines = append(lines, line)
+		line, err := registry.CommandLine(sessionID, handle)
+		if err != nil || line == "" {
+			return nil
 		}
+		lines = append(lines, line)
 	}
 	return lines
 }

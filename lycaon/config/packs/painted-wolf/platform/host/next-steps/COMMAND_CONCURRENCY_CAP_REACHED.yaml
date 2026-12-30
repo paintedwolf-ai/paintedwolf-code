@@ -1,5 +1,6 @@
 steps:
   - tool: "command_output"
+    complete: true
     pick:
       handle: "paintedwolf.live_command_handles"
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} to inspect an existing handle."

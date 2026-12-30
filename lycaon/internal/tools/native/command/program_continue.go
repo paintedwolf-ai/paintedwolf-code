@@ -47,6 +47,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	}
 	e.observeRunningConfinement()
 	if out := e.callTC.Effects.Out; out != nil {
+		out.Facts.RunningCommand = handle
 		if stamped.Observation.Applied {
 			out.Facts.Confine = out.Facts.Confine.WithoutStageReports()
 		}

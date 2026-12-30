@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/pkg/api"
 	"maps"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -99,27 +98,23 @@ func (e *Approvals) awaitApproval(
 		}
 		tcPtr.Host.BoundPython = &boundInv
 	}
-	if names, err := toolcontract.OperationNames(tool); err == nil && e.stoppedJobs != nil && slices.Contains(names, toolcontract.ToolProcessSignal) {
-		action.Presentation.Jobs = e.stoppedJobs(tc.Identity.SessionID, stopWords(action.Invocation))
+	if op := tc.Invocation.NativeOperation; e.stoppedJobs != nil && op != nil && op.Command() == "kill" {
+		action.Presentation.Jobs = e.stoppedJobs(tc.Identity.SessionID, stopOperands(args))
 	}
 	return e.awaitActionApproval(ctx, action, args, tc, approvalResult)
 }
 
-// stopWords are a stop command's words: its bound stages once it is reached, and
-// its reviewed operands before the program runs.
-func stopWords(call hitl.ActionInvocation) []string {
-	var words []string
-	for _, stage := range call.BoundStages {
-		words = append(words, stage.Argv...)
-	}
-	if len(words) > 0 {
-		return words
-	}
-	operands, _ := call.Args["operands"].([]any)
+// The binder supplies the same reviewed operands at preflight and execution.
+// A signal option or another stage's arguments do not name a stop target.
+func stopOperands(args map[string]any) []string {
+	operands, _ := args["operands"].([]any)
+	words := make([]string, 0, len(operands))
 	for _, operand := range operands {
-		if word, ok := operand.(string); ok {
-			words = append(words, word)
+		word, ok := operand.(string)
+		if !ok || word == "" {
+			return nil
 		}
+		words = append(words, word)
 	}
 	return words
 }

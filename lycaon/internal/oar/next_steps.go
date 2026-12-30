@@ -659,9 +659,11 @@ func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.
 		}
 		for position, fact := range step.Pick {
 			i, err := strconv.Atoi(position)
-			if value, ok := firstListValue(facts[fact]); err == nil && ok {
-				words[i] = fmt.Sprint(value)
+			value, ok := firstListValue(facts[fact])
+			if err != nil || i < 1 || i >= len(words) || !ok || value == nil || strings.TrimSpace(fmt.Sprint(value)) == "" {
+				return toolreach.Call{}, false
 			}
+			words[i] = fmt.Sprint(value)
 		}
 		call, ok := toolreach.ProgramCallWithOperands(words, step.Operands)
 		if !ok {

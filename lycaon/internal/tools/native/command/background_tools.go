@@ -248,7 +248,7 @@ func commandStartError(err error) error {
 		code = policycode.CommandDuplicateRunning
 	}
 	return &toolrejection.ToolReject{Code: code, Data: map[string]any{
-		"handles": conflict.Handles, "handles_text": strings.Join(conflict.Handles, ", "),
+		"live_command_handles": conflict.Handles, "handles_text": strings.Join(conflict.Handles, ", "),
 	}}
 }
 

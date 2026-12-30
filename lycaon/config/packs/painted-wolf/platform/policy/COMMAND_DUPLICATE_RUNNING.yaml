@@ -19,5 +19,5 @@ instead: Continue the existing command job
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      handles: [command-1]
+      live_command_handles: [command-1]
       handles_text: command-1

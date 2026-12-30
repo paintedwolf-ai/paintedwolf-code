@@ -31,6 +31,7 @@ type ToolResultFacts struct {
 	// Confine is the post-invoke boundary observation.
 	Confine           confine.Observation
 	CommandExitedZero bool
+	RunningCommand    string
 	// PythonUnresolvedPlaces records the finished run’s output and published paths for post-invoke guidance.
 	PythonUnresolvedPlaces []PythonReferencePlaces
 	// PythonOutsidePaths records post-activation outside-path denials observed

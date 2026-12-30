@@ -19,7 +19,7 @@ instead: Inspect or stop the live awaited command before launching another
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      handles:
+      live_command_handles:
         - command-1
       handles_text: command-1
       can_command_output: true

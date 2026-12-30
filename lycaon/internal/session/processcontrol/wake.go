@@ -228,7 +228,7 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 		return
 	}
 	digest := m.withPostToolGuidance(ctx, sess, notice.OriginTool, commandRefusalDigest(notice),
-		guidance.ToolResultFacts{Confine: notice.Observation})
+		guidance.ToolResultFacts{Confine: notice.Observation, RunningCommand: notice.Handle})
 	env := anchor.Envelope{
 		Subject:              strings.TrimSpace(notice.Handle),
 		CommandRefusalDigest: digest,
