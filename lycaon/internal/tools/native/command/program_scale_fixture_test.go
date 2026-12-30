@@ -14,9 +14,17 @@ func checkProgramEntrySpillQuota(t *testing.T, programs int) {
 	t.Helper()
 	f := newProgramFixture(t)
 	for i := range programs {
+		want := fmt.Sprintf("run-%d\n", i)
 		out, err := f.call(t, t.Context(), fmt.Sprintf("external -- /bin/echo run-%d | tee out.txt", i))
-		if err != nil || !strings.Contains(out, `"state":"completed"`) {
-			t.Fatalf("program %d: %v %s", i, err, out)
+		testutil.FailErr(t, fmt.Sprintf("program %d", i), err)
+		result := decodeOutcome(t, out)
+		if result.State != "completed" || result.Status != 0 || result.Refusal != nil || result.Stdout != want {
+			t.Fatalf("program %d: state=%s status=%d refusal=%+v stdout=%q want %q", i, result.State, result.Status, result.Refusal, result.Stdout, want)
+		}
+		written, readErr := os.ReadFile(filepath.Join(f.Dir, "out.txt"))
+		testutil.FailErr(t, fmt.Sprintf("read program %d out.txt", i), readErr)
+		if string(written) != want {
+			t.Fatalf("program %d out.txt = %q, want %q", i, written, want)
 		}
 	}
 }
