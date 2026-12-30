@@ -12,7 +12,7 @@ import { isEnterableSessionStatus } from "../api/session-status.generated.ts";
 import { replayBufferedChildMessageEvents } from "../chat/transcript/projection/worker-child-message-buffer.ts";
 import { replayForegroundBufferedMessages } from "../chat/transcript/projection/message-events.ts";
 import type { CodeScanEvent, Message, Project, QueueDraft, WorkerTask } from "../api/types.ts";
-import { dropWorkerTranscripts, WorkerTranscriptRetention } from "../chat/worker/worker-transcript.ts";
+import { dropWorkerTranscripts, workerTranscriptKey, WorkerTranscriptRetention } from "../chat/worker/worker-transcript.ts";
 import { loadFailed, loaded, unloaded, valueOf } from "./load-state.ts";
 import { reconcilePendingOnQueueDraft } from "../chat/send/pending-sends.ts";
 import { pendingFromEvent } from "../chat/checkpoint/checkpoint-model.ts";
@@ -885,6 +885,7 @@ export function createAppStore(
       const sessionId = snapshot.scope.sessionId.trim();
       const transcript = copyTranscriptWindow(snapshot.transcript);
       const messages = materializeTranscriptWindow(transcript);
+      const transcriptToolCallRows = indexTranscriptToolCallRows(messages);
       const turnClocks = mergeTurnClocks({}, snapshot.turnClocks);
       const turnLoads = mergeTurnLoads({}, snapshot.turnLoads);
       const workflowRuns = snapshot.workflowRuns.slice();
@@ -892,9 +893,13 @@ export function createAppStore(
       const blueprints = snapshot.blueprints.slice();
       const pendingCheckpoints = snapshot.pendingCheckpoints.slice();
       const workers = snapshot.workers.slice();
-      const sessionWorkers = workers.filter(
-        (w) => w.parent_session_id?.trim() === sessionId,
-      );
+      const droppedWorkerTranscriptKeys: string[] = [];
+      for (const worker of workers) {
+        const key = workerTranscriptKey(worker);
+        if (worker.parent_session_id?.trim() === sessionId && key) {
+          droppedWorkerTranscriptKeys.push(key);
+        }
+      }
       const workerTranscriptEntries = Object.entries(snapshot.workerTranscripts).map(
         ([id, entry]) => {
           const window = copyTranscriptWindow(entry.window);
@@ -912,7 +917,8 @@ export function createAppStore(
           draft.queueDraft = queueDrafts.get(sessionId);
         }
         draft.transcript = transcript;
-        replaceTranscriptMessages(draft, messages);
+        draft.messages = messages;
+        draft.transcriptToolCallRows = transcriptToolCallRows;
         draft.transcriptSessionId = sessionId;
         draft.transcriptWatermark = snapshot.transcriptWatermark;
         draft.turnClocks = turnClocks;
@@ -928,7 +934,9 @@ export function createAppStore(
           (w) => w.parent_session_id?.trim() !== sessionId,
         );
         draft.workers = [...rest, ...workers];
-        dropWorkerTranscripts(draft.workerTranscripts, sessionWorkers, []);
+        for (const key of droppedWorkerTranscriptKeys) {
+          delete draft.workerTranscripts[key];
+        }
         // Restored runs hydrate again; the snapshot may predate their newest rows.
         for (const [id, entry] of workerTranscriptEntries) {
           draft.workerTranscripts[id] = entry;

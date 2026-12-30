@@ -1,8 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Message, SessionBootstrapResponse } from "../../api/types.ts";
+import type { Message, SessionBootstrap } from "../../api/types.ts";
 import { parseAppState } from "../persistence/app-state-parse.ts";
-import { clearSessionChatCacheForTests, getSessionChatCache } from "../../chat/session/session-chat-cache.ts";
+import {
+  clearSessionChatCacheForTests,
+  getSessionChatCache,
+  putSessionChatCache,
+  restoreCachedSessionChat,
+} from "../../chat/session/session-chat-cache.ts";
+import { resumeChatSession } from "../../chat/session/session-lifecycle.ts";
+import {
+  createSessionSwitchGeneration,
+  runResumeSession,
+} from "../../chat/session/session-switch.ts";
 import { clearTranscriptEntryMemory } from "../../chat/transcript/presentation/transcript-entry.ts";
 import { resetVisualArtifactSessionMemoryForTests } from "../../chat/visual/visual-artifact-reveal.ts";
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
@@ -245,10 +255,10 @@ describe("startAppBoot persisted snapshot resilience", () => {
 
 const hostCorpus = hostCorpusJson as unknown as HostCorpus;
 
-function hostCorpusBootstrap(): SessionBootstrapResponse {
+function hostCorpusBootstrap(): SessionBootstrap {
   const exchange = hostCorpus.exchanges.find((ex) => ex.operation === "getSessionBootstrap");
   if (!exchange?.body) throw new Error("missing getSessionBootstrap exchange in host corpus");
-  return structuredClone(exchange.body as SessionBootstrapResponse);
+  return structuredClone(exchange.body as SessionBootstrap);
 }
 
 function hostCorpusSampleRows() {
@@ -276,7 +286,7 @@ function hostCorpusSampleRows() {
 }
 
 function makeCorpusPersistedSnapshot(
-  bootstrap: SessionBootstrapResponse,
+  bootstrap: SessionBootstrap,
   tail: unknown[],
   overrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
@@ -305,7 +315,7 @@ function makeCorpusPersistedSnapshot(
   };
 }
 
-function makeRealBootHarness(bootstrap: SessionBootstrapResponse, serverBootstrap: SessionBootstrapResponse) {
+function makeRealBootHarness(bootstrap: SessionBootstrap, serverBootstrap: SessionBootstrap) {
   const appStore = createAppStore();
   const shell = createShellStore("offline");
   const project = {
@@ -342,6 +352,7 @@ function makeRealBootHarness(bootstrap: SessionBootstrapResponse, serverBootstra
   return {
     appStore,
     shell,
+    project,
     getSessionBootstrap,
     stores: {
       appStore,
@@ -457,38 +468,72 @@ describe("startAppBoot persisted chat boot-scope resilience", () => {
         return { bootstrap, snapshot: makeCorpusPersistedSnapshot(bootstrap, [damaged]) };
       },
     ],
+    [
+      "assistant row with tool_calls [null]",
+      () => {
+        const bootstrap = hostCorpusBootstrap();
+        const { assistantRow } = hostCorpusSampleRows();
+        const damaged = { ...assistantRow, tool_calls: [null] };
+        return { bootstrap, snapshot: makeCorpusPersistedSnapshot(bootstrap, [damaged]) };
+      },
+    ],
+    [
+      "worker with non-string child_session_id",
+      () => {
+        const bootstrap = hostCorpusBootstrap();
+        const { assistantRow } = hostCorpusSampleRows();
+        return {
+          bootstrap,
+          snapshot: makeCorpusPersistedSnapshot(bootstrap, [assistantRow], {
+            workers: [
+              {
+                id: "w-1",
+                label: "Worker 1",
+                parent_session_id: bootstrap.session.id,
+                child_session_id: 5,
+              },
+            ],
+          }),
+        };
+      },
+    ],
   ])("continues boot and loads chat from server on %s", async (_label, buildCase) => {
-    const { bootstrap, snapshot } = buildCase();
-    const serverBootstrap = structuredClone(bootstrap);
-    const { assistantRow } = hostCorpusSampleRows();
-    const serverMsg = { ...assistantRow, id: "server-hydrated-msg", content: "loaded from server" };
-    serverBootstrap.transcript = {
-      ...serverBootstrap.transcript,
-      messages: [serverMsg],
-    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { bootstrap, snapshot } = buildCase();
+      const serverBootstrap = structuredClone(bootstrap);
+      const { assistantRow } = hostCorpusSampleRows();
+      const serverMsg = { ...assistantRow, id: "server-hydrated-msg", content: "loaded from server" };
+      serverBootstrap.transcript = {
+        ...serverBootstrap.transcript,
+        messages: [serverMsg],
+      };
 
-    const parsed = parseAppState({
-      version: 1,
-      recents: [],
-      lastActiveProjectId: bootstrap.session.project_id,
-      lastActiveSessionId: bootstrap.session.id,
-      lastSessionSnapshot: snapshot,
-    });
-    vi.mocked(loadAppState).mockResolvedValueOnce(parsed);
+      const parsed = parseAppState({
+        version: 1,
+        recents: [],
+        lastActiveProjectId: bootstrap.session.project_id,
+        lastActiveSessionId: bootstrap.session.id,
+        lastSessionSnapshot: snapshot,
+      });
+      vi.mocked(loadAppState).mockResolvedValueOnce(parsed);
 
-    const { appStore, shell, stores, getSessionBootstrap } = makeRealBootHarness(bootstrap, serverBootstrap);
-    await expect(startAppBoot(stores, new AbortController().signal)).resolves.toBeUndefined();
-    await vi.waitFor(() => expect(appBootPreparation.ready()).toBe(true));
+      const { appStore, shell, stores, getSessionBootstrap } = makeRealBootHarness(bootstrap, serverBootstrap);
+      await expect(startAppBoot(stores, new AbortController().signal)).resolves.toBeUndefined();
+      await vi.waitFor(() => expect(appBootPreparation.ready()).toBe(true));
 
-    expect(dismissBootFallback).toHaveBeenCalledOnce();
-    expect(followEngineState).toHaveBeenCalledOnce();
-    expect(connectAppBackend).toHaveBeenCalledOnce();
-    expect(getSessionBootstrap).toHaveBeenCalledWith(bootstrap.session.id, expect.anything());
-    expect(shell.state.foreground).toEqual({
-      projectId: bootstrap.session.project_id,
-      sessionId: bootstrap.session.id,
-    });
-    expect(appStore.state.messages.map((m) => m.id)).toEqual(["server-hydrated-msg"]);
+      expect(dismissBootFallback).toHaveBeenCalledOnce();
+      expect(followEngineState).toHaveBeenCalledOnce();
+      expect(connectAppBackend).toHaveBeenCalledOnce();
+      expect(getSessionBootstrap).toHaveBeenCalledWith(bootstrap.session.id, expect.anything());
+      expect(shell.state.foreground).toEqual({
+        projectId: bootstrap.session.project_id,
+        sessionId: bootstrap.session.id,
+      });
+      expect(appStore.state.messages.map((m) => m.id)).toEqual(["server-hydrated-msg"]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("shows the saved chat on boot when a message carries an unknown origin", async () => {
@@ -510,8 +555,8 @@ describe("startAppBoot persisted chat boot-scope resilience", () => {
     });
     vi.mocked(loadAppState).mockResolvedValueOnce(parsed);
 
-    let resolveServer!: (value: SessionBootstrapResponse) => void;
-    const serverPromise = new Promise<SessionBootstrapResponse>((resolve) => {
+    let resolveServer!: (value: SessionBootstrap) => void;
+    const serverPromise = new Promise<SessionBootstrap>((resolve) => {
       resolveServer = resolve;
     });
     const { appStore, shell, stores, getSessionBootstrap } = makeRealBootHarness(bootstrap, bootstrap);
@@ -547,8 +592,8 @@ describe("startAppBoot persisted chat boot-scope resilience", () => {
     });
     vi.mocked(loadAppState).mockResolvedValueOnce(parsed);
 
-    let resolveServer!: (value: SessionBootstrapResponse) => void;
-    const serverPromise = new Promise<SessionBootstrapResponse>((resolve) => {
+    let resolveServer!: (value: SessionBootstrap) => void;
+    const serverPromise = new Promise<SessionBootstrap>((resolve) => {
       resolveServer = resolve;
     });
     const { appStore, shell, stores, getSessionBootstrap } = makeRealBootHarness(bootstrap, bootstrap);
@@ -563,5 +608,167 @@ describe("startAppBoot persisted chat boot-scope resilience", () => {
 
     resolveServer(bootstrap);
     await vi.waitFor(() => expect(appBootPreparation.ready()).toBe(true));
+  });
+
+  it("loads chat from server in a window opened for one chat when the cached persisted snapshot is damaged", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const bootstrap = hostCorpusBootstrap();
+      const { assistantRow } = hostCorpusSampleRows();
+      const damagedSnapshot = makeCorpusPersistedSnapshot(bootstrap, [assistantRow], {
+        turnClocks: [null],
+      });
+      const serverBootstrap = structuredClone(bootstrap);
+      const serverMsg = { ...assistantRow, id: "server-window-msg", content: "loaded for window" };
+      serverBootstrap.transcript = {
+        ...serverBootstrap.transcript,
+        messages: [serverMsg],
+      };
+
+      const parsed = parseAppState({
+        version: 1,
+        recents: [],
+        lastActiveProjectId: bootstrap.session.project_id,
+        lastActiveSessionId: bootstrap.session.id,
+        lastSessionSnapshot: damagedSnapshot,
+      });
+      vi.mocked(loadAppState).mockResolvedValueOnce(parsed);
+
+      const { appStore, shell, stores, getSessionBootstrap } = makeRealBootHarness(bootstrap, serverBootstrap);
+      await expect(
+        startAppBoot(
+          {
+            ...stores,
+            requestedSession: {
+              projectId: bootstrap.session.project_id,
+              sessionId: bootstrap.session.id,
+            },
+          },
+          new AbortController().signal,
+        ),
+      ).resolves.toBeUndefined();
+      await vi.waitFor(() => expect(appBootPreparation.ready()).toBe(true));
+
+      expect(warn).toHaveBeenCalledOnce();
+      expect(getSessionBootstrap).toHaveBeenCalledWith(bootstrap.session.id, expect.anything());
+      expect(shell.state.foreground).toEqual({
+        projectId: bootstrap.session.project_id,
+        sessionId: bootstrap.session.id,
+      });
+      expect(appStore.state.messages.map((m) => m.id)).toEqual(["server-window-msg"]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("loads chat from server on same-project switch when the cached chat snapshot is damaged", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const bootstrap = hostCorpusBootstrap();
+      const { assistantRow } = hostCorpusSampleRows();
+      const targetScope = {
+        projectId: bootstrap.session.project_id,
+        sessionId: bootstrap.session.id,
+      };
+      const damagedRow = { ...assistantRow, tool_calls: [null] } as unknown as Message;
+      putSessionChatCache({
+        scope: targetScope,
+        touchedAt: 1,
+        session: structuredClone(bootstrap.session),
+        transcript: {
+          tail: [damagedRow],
+          pages: {},
+          hasTailGap: false,
+          hasMoreBefore: false,
+          hasMoreAfter: false,
+        },
+        messages: [damagedRow],
+        transcriptWatermark: 10,
+        turnClocks: [],
+        turnLoads: [],
+        workers: [],
+        workerTranscripts: {},
+        workflowRuns: [],
+        workflowCatalog: [],
+        blueprints: [],
+        pendingCheckpoints: [],
+      });
+
+      const serverBootstrap = structuredClone(bootstrap);
+      const serverMsg = { ...assistantRow, id: "server-switch-msg", content: "loaded on switch" };
+      serverBootstrap.transcript = {
+        ...serverBootstrap.transcript,
+        messages: [serverMsg],
+      };
+
+      const { appStore, shell, project, stores, getSessionBootstrap } = makeRealBootHarness(bootstrap, serverBootstrap);
+      const reportError = vi.fn();
+      const client = getLycaonClient()!;
+      const switched = await runResumeSession({
+        kind: "same-project",
+        scope: targetScope,
+        hasClient: true,
+        generation: createSessionSwitchGeneration(),
+        deps: {
+          snapshotSessionChat: vi.fn(),
+          clearChatForSessionSwitch: (sid) => appStore.actions.clearChatForSessionSwitch(sid),
+          restoreCachedSessionChat: (scope) => restoreCachedSessionChat(appStore, scope),
+          beginSessionResumeSwitch: (sid) => appStore.actions.beginSessionResumeSwitch(sid),
+          openSession: (scope) => {
+            shell.beginStageSwitch({ projectId: scope.projectId, kind: "same-project" });
+            shell.commitStageScope(scope);
+          },
+          completeChatSessionHydration: vi.fn(),
+          resetChat: () => appStore.actions.resetChatForSessionSwitch(),
+          returnToHome: () => shell.clearToHome({ preservePersistedSelection: true }),
+          reportError,
+        },
+        hydrate: ({ shouldApply, signal }) =>
+          resumeChatSession(
+            appStore,
+            client,
+            targetScope.sessionId,
+            [project as never],
+            stores.recents,
+            {
+              projectId: targetScope.projectId,
+              shouldApply,
+              signal,
+            },
+          ),
+      });
+
+      expect(warn).toHaveBeenCalledOnce();
+      expect(switched).toBe(true);
+      expect(reportError).not.toHaveBeenCalled();
+      expect(getSessionBootstrap).toHaveBeenCalledWith(bootstrap.session.id, expect.anything());
+      expect(shell.state.foreground).toEqual(targetScope);
+      expect(appStore.state.messages.map((m) => m.id)).toEqual(["server-switch-msg"]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("does not swallow shell stage switch errors inside persisted boot scope", async () => {
+    const bootstrap = hostCorpusBootstrap();
+    const { assistantRow } = hostCorpusSampleRows();
+    const snapshot = makeCorpusPersistedSnapshot(bootstrap, [assistantRow]);
+    const parsed = parseAppState({
+      version: 1,
+      recents: [],
+      lastActiveProjectId: bootstrap.session.project_id,
+      lastActiveSessionId: bootstrap.session.id,
+      lastSessionSnapshot: snapshot,
+    });
+    vi.mocked(loadAppState).mockResolvedValueOnce(parsed);
+
+    const { shell, stores } = makeRealBootHarness(bootstrap, bootstrap);
+    vi.spyOn(shell, "beginStageSwitch").mockImplementationOnce(() => {
+      throw new Error("shell stage switch exploded");
+    });
+
+    await expect(
+      startAppBoot(stores, new AbortController().signal),
+    ).rejects.toThrow("shell stage switch exploded");
   });
 });
