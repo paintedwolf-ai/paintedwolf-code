@@ -443,6 +443,7 @@ var (
 	KeyMcpDefinitionChanged                     = NewFactKey[bool]("paintedwolf.mcp_definition_changed", oarcore.TypeBool)
 	KeyMcpEnabledServers                        = NewProfileFactKey[[]string]("mcp_enabled_servers", oarcore.TypeListString, "mcp")
 	KeyMcpErrorCode                             = NewProfileFactKey[string]("mcp_error_code", oarcore.TypeString, "mcp")
+	KeyMcpOutcomeUnknown                        = NewFactKey[bool]("paintedwolf.mcp_outcome_unknown", oarcore.TypeBool)
 	KeyMcpProbeInFlight                         = NewFactKey[bool]("paintedwolf.mcp_probe_in_flight", oarcore.TypeBool)
 	KeyMcpQualifiedTool                         = NewProfileFactKey[string]("mcp_qualified_tool", oarcore.TypeString, "mcp")
 	KeyMcpResult                                = NewProfileFactKey[map[string]any]("mcp_result", oarcore.TypeMap, "mcp")

@@ -212,7 +212,11 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 			skill.Name, tool))
 	}
 	texts := []string{skill.Body}
-	for _, rel := range skill.MarkdownResources() {
+	refs, walkErr := skill.MarkdownResources()
+	if walkErr != nil {
+		problems = append(problems, walkErr.Error())
+	}
+	for _, rel := range refs {
 		body, err := skill.ReadResource(rel)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf(
@@ -256,7 +260,11 @@ func skillReachProblems(
 ) []string {
 	var problems []string
 	texts := []struct{ rel, body string }{{"", skill.Body}}
-	for _, rel := range skill.MarkdownResources() {
+	refs, walkErr := skill.MarkdownResources()
+	if walkErr != nil {
+		problems = append(problems, walkErr.Error())
+	}
+	for _, rel := range refs {
 		body, err := skill.ReadResource(rel)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf(

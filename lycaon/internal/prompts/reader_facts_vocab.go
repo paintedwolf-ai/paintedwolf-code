@@ -584,10 +584,14 @@ func checkTemplateVocabularyUncached(eff *extpacks.EffectiveCatalog) ([]string, 
 		if err := checkSource(unitID, sk.PackID, sk.Body, stock); err != nil {
 			return nil, err
 		}
-		for _, res := range sk.MarkdownResources() {
+		refs, walkErr := sk.MarkdownResources()
+		if walkErr != nil {
+			return nil, walkErr
+		}
+		for _, res := range refs {
 			raw, err := sk.ReadResource(res)
 			if err != nil {
-				continue
+				return nil, err
 			}
 			if err := checkSource(unitID+"/"+res, sk.PackID, string(raw), stock); err != nil {
 				return nil, err

@@ -24,10 +24,10 @@ func TestClassifyFetchMIME(t *testing.T) {
 	}{
 		{"text/css", "/a.css", "body{}", mimeTextual},
 		{"application/javascript", "/a.js", "x()", mimeTextual},
-		{"image/svg+xml", "/a.svg", "<svg/>", mimeTextual},
-		{"image/png", "/a.png", "\x89PNG", mimeBinary},
+		{"image/svg+xml", "/a.svg", "<svg/>", mimeVisual},
+		{"image/png", "/a.png", "\x89PNG", mimeVisual},
 		{"font/woff2", "/a.woff2", "w2", mimeBinary},
-		{"application/octet-stream", "/logo.png", "\x00\x01", mimeBinary},
+		{"application/octet-stream", "/logo.png", "\x00\x01", mimeVisual},
 		{"application/zip", "/a.zip", "PK", mimeUnsupported},
 		{"video/mp4", "/a.mp4", "ftyp", mimeUnsupported},
 	}
@@ -99,5 +99,18 @@ func TestFetchURLRejectsCachedNonDocument(t *testing.T) {
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.FetchUrlTypeUnsupported || out != "" || fetched != nil {
 		t.Fatalf("out=%q fetched=%v err=%v", out, fetched, err)
+	}
+}
+
+func TestFetchURLDeclaredDocumentAtImageAddress(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	url := testHTTPServer(t, "text/html", "<html><body>document payload</body></html>") + "/logo.png"
+	args := fetchURLToolArgs{Crawler: newTestCrawler(), Budget: NewFetchBudget(DefaultFetchURLLimits()), URL: url}
+	for i := range 2 {
+		out, fetched, err := fetchURLTool(t.Context(), args)
+		testutil.FailErr(t, "fetch document", err)
+		if !strings.Contains(out, "document payload") || (fetched != nil) != (i == 0) {
+			t.Fatalf("read %d returned %q, live result %v", i, out, fetched)
+		}
 	}
 }

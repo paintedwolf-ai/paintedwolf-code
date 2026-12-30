@@ -199,8 +199,11 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 			gc.ObserveCommandOperationReach()
 		}
 	}
-	// MCP rules branch on the structured machine code.
-	if strings.HasPrefix(strings.TrimSpace(gc.Invocation.Tool), "mcp_") {
+	if tr.MCPServerID != "" && gc.MCP.MCPServerID == "" {
+		gc.MCP.MCPServerID = tr.MCPServerID
+	}
+	// MCP rules branch on structured MCP identity or server code, never code-name prefixes.
+	if gc.MCP.MCPServerID != "" || tr.MCPServerCode != "" {
 		if mc := tr.MachineErrorCode(); mc != "" {
 			gc.MCP.MCPErrorCode = mc
 			gc.MCP.MCPCallOK = false

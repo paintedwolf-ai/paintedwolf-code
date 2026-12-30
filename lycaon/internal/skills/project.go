@@ -102,7 +102,7 @@ func DiscoverProject(rootPaths []string) ([]Skill, []ProjectNote) {
 				sk.Dir = skillDir
 				sk.Project = true
 				sk.UserProvided = true
-				resourceFS := os.DirFS(skillDir)
+				resourceFS := HostDirFS(skillDir)
 				sk.BindResources(resourceFS, ".", DiscoverBundledResources(resourceFS, "."), skillDir)
 				out = append(out, sk)
 				seen[name] = skillFile

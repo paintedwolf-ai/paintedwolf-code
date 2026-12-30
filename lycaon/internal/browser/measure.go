@@ -169,12 +169,9 @@ func MeasureHeld(ctx context.Context, held *HeldPage, pageID string, req Measure
 	}
 	// Idle-mode pages settle before each measurement.
 	waitIdleQuiet(page, held.Evidence, held.WaitIdle)
-	finalURL := held.TargetURL
-	if info, ierr := PageInfo(page); ierr == nil && info != nil {
-		finalURL = info.URL
-		if !SameOrigin(held.Origin, finalURL) && !strings.HasPrefix(finalURL, "about:") && !strings.HasPrefix(finalURL, "data:") {
-			return MeasureResult{}, browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"url": finalURL, "origin": held.Origin, "navigation_url": finalURL, "navigation_origin": held.Origin})
-		}
+	finalURL, err := held.captureURL(page)
+	if err != nil {
+		return MeasureResult{}, err
 	}
 	out, err := measureOpenPage(page, sels, styleKeys, held.Width, held.Height, finalURL, req)
 	if err != nil {

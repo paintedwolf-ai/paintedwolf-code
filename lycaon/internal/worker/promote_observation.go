@@ -37,6 +37,9 @@ func observePromoteFile(root, abs string) (promotePrimarySnapshot, error) {
 	if workspacebaseline.PathGone(err) {
 		return promotePrimarySnapshot{}, nil
 	}
+	if dir {
+		_ = file.Close()
+	}
 	if dir || errors.Is(err, fseffect.ErrSymlink) || errors.Is(err, fseffect.ErrInvalidPath) {
 		return promotePrimarySnapshot{}, fmt.Errorf("%w: %s", errNotRegular, rel)
 	}

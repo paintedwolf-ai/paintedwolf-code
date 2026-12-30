@@ -15,12 +15,12 @@ type completedAction struct {
 	LocatorsTruncated bool   `json:"locators_truncated,omitempty"`
 }
 
-func runCaptureActions(page *rod.Page, drive *pageDrive, actions []CaptureAction, idle bool, afterAction func(CaptureAction, json.RawMessage) error) ([]json.RawMessage, error) {
+func (h *HeldPage) runCaptureActions(page *rod.Page, actions []CaptureAction, idle bool, afterAction func(CaptureAction, json.RawMessage) error) ([]json.RawMessage, error) {
 	return runActionBatch(actions, func(act CaptureAction) (json.RawMessage, error) {
 		if idle && act.Wait == "" {
 			act.Wait = DefaultWaitIdle
 		}
-		return runAction(page, drive, act)
+		return h.runAction(page, act)
 	}, afterAction)
 }
 
