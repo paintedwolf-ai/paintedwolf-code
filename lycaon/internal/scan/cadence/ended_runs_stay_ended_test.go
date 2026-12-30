@@ -438,7 +438,8 @@ func TestUpgradeFromPublishedStoreKeepsHeldPassAndLeavesEndedPassDone(t *testing
 
 	// Seed held and ended passes directly into the published 1.0.2 schema BEFORE upgrading.
 	legacyDB, err := sql.Open("sqlite", dbPath)
-	testutil.FailErr(t, "open 1.0.2 store", legacyDB.PingContext(ctx))
+	testutil.FailErr(t, "open 1.0.2 store", err)
+	testutil.FailErr(t, "ping 1.0.2 store", legacyDB.PingContext(ctx))
 	for _, id := range []string{"pass-ended", "pass-held"} {
 		_, err = legacyDB.ExecContext(ctx, `
 			INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at)
