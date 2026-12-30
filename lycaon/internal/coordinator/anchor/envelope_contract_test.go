@@ -184,9 +184,18 @@ func TestKickTemplateReceivesStructuredContext(t *testing.T) {
 }
 
 var (
-	pongoVarRe = regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)`)
-	pongoForRe = regexp.MustCompile(`\{%\s*for\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*,\s*([a-zA-Z_][a-zA-Z0-9_]*))?\s+in\b`)
-	pongoSetRe = regexp.MustCompile(`\{%\s*with\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=`)
+	pongoVarRe      = regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)`)
+	pongoIfRe       = regexp.MustCompile(`\{%\s*(?:if|elif)\s+([^%]+)%\}`)
+	pongoForRe      = regexp.MustCompile(`\{%\s*for\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*,\s*([a-zA-Z_][a-zA-Z0-9_]*))?\s+in\s+([a-zA-Z_][a-zA-Z0-9_]*)`)
+	pongoSetRe      = regexp.MustCompile(`\{%\s*with\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=`)
+	pongoQuotedRe   = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+	pongoIdentRe    = regexp.MustCompile(`(^|[^a-zA-Z0-9_.])([a-zA-Z_][a-zA-Z0-9_]*)`)
+	pongoIfKeywords = map[string]bool{
+		"and": true, "or": true, "not": true, "in": true,
+		"true": true, "false": true, "True": true, "False": true,
+		"nil": true, "null": true, "none": true, "None": true,
+		"forloop": true,
+	}
 )
 
 func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
@@ -207,23 +216,30 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 			allowed[k] = true
 		}
 	}
+	reader := declaredRequestReader(t)
+	if readerVars, err := prompts.Vars(reader, nil); err == nil {
+		for k := range readerVars {
+			allowed[k] = true
+		}
+	}
 	// Live render-context keys supplied outside catalog.yaml envelope.vars.
 	for _, k := range []string{
-		"active_root", "after_omitted_count", "allowed_top_level_keys", "attempt",
-		"changes_omitted", "command_completion", "command_refusal", "current_phase",
-		"drafted_synthesis", "label", "leg_id", "max_attempts", "new_primary",
+		"active_root", "after_count", "after_omitted_count", "allowed_top_level_keys", "attempt",
+		"can_recall", "changes", "changes_omitted", "command_completion", "command_refusal", "current_phase",
+		"document_citation_targets", "document_issues", "drafted_synthesis", "label", "leg_id",
+		"max_attempts", "mints", "new_primary",
 		"observed_handles_omitted", "observed_handles_sample",
 		"observed_paths_omitted", "observed_paths_sample",
 		"observed_urls_omitted", "observed_urls_sample",
-		"offenders_omitted", "offenders_sample", "pinned_body_chars",
-		"progress_open_items", "repair_observations", "retained_document",
-		"session_folder_changed",
+		"offenders_omitted", "offenders_sample", "offending_keys", "overlays", "pinned_body_chars",
+		"primary_changed", "progress_closure_armed", "progress_open_items",
+		"repair_observations", "repair_targets", "resume_work_allowed", "retained_document",
+		"run_report", "session_folder_changed", "workers",
 	} {
 		allowed[k] = true
 	}
 
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
-	reader := declaredRequestReader(t)
 
 	entries, err := config.List(config.PlatformGuidance)
 	testutil.FailErr(t, "readdir kicks", err)
@@ -245,22 +261,31 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		testutil.FailErr(t, "read "+name, err)
 		src := string(raw)
 		locals := map[string]bool{"forloop": true}
+		checkVar := func(v, kind string) {
+			if locals[v] || pongoIfKeywords[v] {
+				return
+			}
+			if !allowed[v] {
+				t.Errorf("%s references %s %q not in Envelope/reader/live allowlist", name, kind, v)
+			}
+		}
 		for _, m := range pongoForRe.FindAllStringSubmatch(src, -1) {
 			locals[m[1]] = true
 			if m[2] != "" {
 				locals[m[2]] = true
 			}
+			checkVar(m[3], "for-in")
 		}
 		for _, m := range pongoSetRe.FindAllStringSubmatch(src, -1) {
 			locals[m[1]] = true
 		}
 		for _, m := range pongoVarRe.FindAllStringSubmatch(src, -1) {
-			v := m[1]
-			if locals[v] {
-				continue
-			}
-			if !allowed[v] {
-				t.Errorf("%s references {{ %s }} not in Envelope/live allowlist", name, v)
+			checkVar(m[1], "{{ }}")
+		}
+		for _, m := range pongoIfRe.FindAllStringSubmatch(src, -1) {
+			expr := pongoQuotedRe.ReplaceAllString(m[1], " ")
+			for _, id := range pongoIdentRe.FindAllStringSubmatch(expr, -1) {
+				checkVar(id[2], "{% if %}")
 			}
 		}
 	}
