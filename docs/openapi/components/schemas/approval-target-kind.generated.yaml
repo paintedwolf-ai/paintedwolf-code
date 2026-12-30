@@ -31,4 +31,3 @@ components:
         - key_material
         - control_plane_read
         - control_plane_write
-        - records
