@@ -129,6 +129,11 @@ func TestProtectedLaunchUpgradePreservesVaultIdentityCustody(t *testing.T) {
 
 	// Launch session A on generation A (1.0.0) and create a vault identity.
 	launchA := startLaunch(t, f, env)
+	selectionA, err := decodeEntry(launchA.facts.GenerationFrame)
+	testutil.FailErr(t, "decode generation A frame", err)
+	if selectionA.Generation.ManifestSHA256 != f.digest || selectionA.Generation.GenerationRoot != filepath.Join(f.dir, "generations", f.digest) {
+		t.Fatalf("session A generation = %+v, want digest %s", selectionA.Generation, f.digest)
+	}
 	created := launchA.vaultRequest(t, socketPath, testVaultRequest{
 		Op:      "create",
 		Account: account,
@@ -168,6 +173,14 @@ func TestProtectedLaunchUpgradePreservesVaultIdentityCustody(t *testing.T) {
 
 	// A new launch starts on generation B and verifies against generation B's manifest.
 	launchB := startLaunch(t, f, env)
+	selectionB, err := decodeEntry(launchB.facts.GenerationFrame)
+	testutil.FailErr(t, "decode generation B frame", err)
+	if selectionB.Generation.ManifestSHA256 != digestB || selectionB.Generation.GenerationRoot != filepath.Join(f.dir, "generations", digestB) {
+		t.Fatalf("session B generation = %+v, want digest %s", selectionB.Generation, digestB)
+	}
+	if err := sudoFixture(t, "lock-free", f.dir, fixtureHash+"="+digestB); err == nil {
+		t.Fatal("generation B lock was free while session B still ran")
+	}
 	fromB := launchB.vaultRequest(t, socketPath, testVaultRequest{
 		Op:      "read",
 		Account: account,
@@ -181,12 +194,15 @@ func TestProtectedLaunchUpgradePreservesVaultIdentityCustody(t *testing.T) {
 		t.Fatalf("secret workflow reopen on generation B = %+v, want %q", wfB, wantWorkflowB)
 	}
 
-	// Closing session A releases generation A's lifetime lock while session B continues.
+	// Closing session A releases generation A's lifetime lock while session B continues on generation B.
 	testutil.FailErr(t, "close session A", launchA.stdin.Close())
 	if err := launchA.wait(); err != nil {
 		t.Fatalf("wait session A: %v; bootstrap stderr: %s", err, launchA.stderr.String())
 	}
 	testutil.FailErr(t, "generation A lock released after session A exit", sudoFixture(t, "lock-free", f.dir, fixtureHash+"="+digestA))
+	if err := sudoFixture(t, "lock-free", f.dir, fixtureHash+"="+digestB); err == nil {
+		t.Fatal("generation B lock was free while session B still ran after session A exited")
+	}
 }
 
 func TestProtectedEntryLocksOSThreadAndSealsEveryThreadUnderContention(t *testing.T) {
