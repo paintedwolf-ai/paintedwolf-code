@@ -3,6 +3,7 @@ package toolapi
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"

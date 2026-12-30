@@ -52,16 +52,27 @@ func TestWorkerScanDigestNilWithoutScans(t *testing.T) {
 	}
 }
 
+type stubWorkflowScanLister struct {
+	scans []api.CodeScan
+	err   error
+}
+
+func (s stubWorkflowScanLister) ListByWorkflowRunID(_ context.Context, _ string) ([]api.CodeScan, error) {
+	return s.scans, s.err
+}
+
 func TestWorkflowWorkerScanDigestFailedWithFindingsIsNotUsable(t *testing.T) {
-	now := time.Date(2026, 6, 6, 12, 0, 0, 0, time.UTC)
-	lines := WorkflowWorkerScanDigest([]api.CodeScan{{
+	lines, allTerminal := WorkflowWorkerScanDigest(context.Background(), stubWorkflowScanLister{scans: []api.CodeScan{{
 		ID:             "scan-failed",
 		ScannerID:      "opengrep",
 		Status:         api.CodeScanStatusFailed,
 		FindingsCount:  5,
-		FindingsStored: 5,
-		ErrorMessage:   "scanner exited 2",
-	}}, now)
+		FindingsStored: new(5),
+		Error:          "scanner exited 2",
+	}}}, "wf-1")
+	if !allTerminal {
+		t.Fatal("expected allTerminal = true")
+	}
 	joined := strings.Join(lines, "\n")
 	if strings.Contains(joined, "scan_query(scan_id: scan-failed)") {
 		t.Fatalf("failed scan must not be offered as usable for scan_query: %q", joined)

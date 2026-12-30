@@ -62,8 +62,10 @@ func TestReloadInvalidatesMergedCatalogCacheEvenWithIdenticalStamp(t *testing.T)
 	testutil.FailErr(t, "new registry", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close registry", reg.Close(context.WithoutCancel(t.Context()))) })
 
-	first, err := reg.mergedConfig("")
-	testutil.FailErr(t, "first mergedConfig", err)
+	first, unread := reg.selection.Read(t.Context(), "")
+	if unread != nil {
+		t.Fatalf("first selection read failed: %v", unread)
+	}
 	if !scannerEnabledInConfig(first, "lycaon-sast") {
 		t.Fatal("expected lycaon-sast enabled in initial merged config")
 	}
@@ -73,10 +75,12 @@ func TestReloadInvalidatesMergedCatalogCacheEvenWithIdenticalStamp(t *testing.T)
 	testutil.FailErr(t, "pin mtime B", os.Chtimes(userFile, stamp, stamp))
 	testutil.FailErr(t, "reload registry", reg.Reload())
 
-	second, err := reg.mergedConfig("")
-	testutil.FailErr(t, "second mergedConfig", err)
+	second, unread := reg.selection.Read(t.Context(), "")
+	if unread != nil {
+		t.Fatalf("second selection read failed: %v", unread)
+	}
 	if scannerEnabledInConfig(second, "lycaon-sast") {
-		t.Fatal("mergedConfig returned stale cached copy after Reload despite updated file contents")
+		t.Fatal("selection reader returned stale cached copy after Reload despite updated file contents")
 	}
 }
 

@@ -45,6 +45,7 @@ func (r *Impl) Reload() error {
 	}
 	previous := r.adapters()
 	r.scannerRegistry().Replace(values)
+	r.selection.Invalidate()
 	retirementCtx, retired, _ := r.work.Begin(context.Background())
 	r.lifecycleMu.Unlock()
 	// Replaced adapters finish in-flight scans before their workers stop.

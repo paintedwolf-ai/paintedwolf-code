@@ -21,6 +21,16 @@ type SelectionReader struct {
 	read map[string]selectionRead
 }
 
+// Invalidate drops cached merged scanner catalogs so the next Read reloads from disk.
+func (r *SelectionReader) Invalidate() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.read = nil
+	r.mu.Unlock()
+}
+
 // selectionRead is one merged catalog and the file stamps it was read from.
 type selectionRead struct {
 	stamps [2]fileStamp
