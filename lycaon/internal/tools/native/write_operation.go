@@ -109,7 +109,14 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 			}
 			var committed *CommittedWrite
 			if errors.As(err, &committed) {
-				result = WriteResult{Path: resolved.DisplayPath, Accepted: true, Saved: true, PublishedSHA256: committed.SHA256}
+				if result.Path == "" {
+					result.Path = resolved.DisplayPath
+				}
+				result.Accepted = true
+				result.Saved = true
+				if result.PublishedSHA256 == "" {
+					result.PublishedSHA256 = committed.SHA256
+				}
 			}
 		}()
 
