@@ -316,7 +316,13 @@ print(json.dumps({{"Action": "pass", "Package": "fixture/a"}}))
         lease_path = self.queue.root / f"{ticket}.lease"
         lease_path.write_text(json.dumps({"ticket": ticket, "kind": "batch", "state": "running", "pid": os.getpid()}))
         manifest = self.root / "manifest.json"
-        manifest.write_text(json.dumps({"version": 1, "effective_go_argv": ["-json", "-race", "fixture/a"]}))
+        manifest.write_text(json.dumps({
+            "version": 1,
+            "effective_go_argv": ["-json", "-race", "fixture/a"],
+            "failed_packages": ["fixture/a"],
+            "failed_tests": [],
+            "failed_packages_without_tests": ["fixture/a"],
+        }))
         replay = {"PW_TEST_REPLAY_MANIFEST": str(manifest)}
         nested = {"PW_TEST_NESTED_PACKAGES": json.dumps(["fixture/a"])}
         for name in ("STAGE_EVENTS", "STAGE_RAW", "PACKAGE_STARTS"):
