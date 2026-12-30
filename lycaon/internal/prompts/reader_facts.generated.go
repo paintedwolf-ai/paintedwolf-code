@@ -90,6 +90,7 @@ var declaredReaderFactScalarNames = []string{
 	"surface_card_rule",
 	"surface_id",
 	"surface_publishes_text",
+	"token_session_owned_process_control",
 	"tool_check_scan_drilldown_tools",
 	"tool_check_survey_tools",
 	"tool_check_verify_tools",
@@ -107,105 +108,106 @@ var declaredReaderFactScalarNames = []string{
 }
 
 var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
-	"agent_tools":                        {Name: "agent_tools", Type: "[]map[string]any", States: "Offered worker tools with required argument summaries."},
-	"can_any_git_read":                   {Name: "can_any_git_read", Type: "bool", States: "At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command."},
-	"can_ask_user_secret":                {Name: "can_ask_user_secret", Type: "bool", States: "Ask-user is offered and its projected schema accepts response_type secret and the secret object."},
-	"can_command_external_selector":      {Name: "can_command_external_selector", Type: "bool", States: "Command is offered with external execution and the explicit external selector is visible."},
-	"can_command_verify":                 {Name: "can_command_verify", Type: "bool", States: "Command is offered and admits external execution for verification checks."},
-	"can_git_bisect":                     {Name: "can_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git bisect/worktree and external check execution through command."},
-	"can_git_commit":                     {Name: "can_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection, staging, and commit forms through command."},
-	"can_git_read":                       {Name: "can_git_read", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection forms through command."},
-	"can_name_secret_variable":           {Name: "can_name_secret_variable", Type: "bool", States: "An offered tool that creates a secret accepts variable in its projected schema."},
-	"can_orient":                         {Name: "can_orient", Type: "bool", States: "An inline workspace orientation tool is offered on this turn."},
-	"can_request_command_verify":         {Name: "can_request_command_verify", Type: "bool", States: "Command is loadable via request_tools and will admit external verification checks."},
-	"can_request_git_bisect":             {Name: "can_request_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and Git bisect/worktree plus external check execution are loadable via request_tools."},
-	"can_request_git_commit":             {Name: "can_request_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and Git staging and commit forms are loadable via request_tools."},
-	"can_request_git_read":               {Name: "can_request_git_read", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and Git inspection forms are loadable via request_tools."},
-	"can_spawn_implementer":              {Name: "can_spawn_implementer", Type: "bool", States: "The active spawn roster includes at least one mutation-capable worker."},
-	"can_spawn_web_research":             {Name: "can_spawn_web_research", Type: "bool", States: "The active spawn roster includes at least one external web-research worker."},
-	"can_spawn_workers":                  {Name: "can_spawn_workers", Type: "bool", States: "At least one worker agent is spawnable in the active roster."},
-	"caps.vision":                        {Name: "caps.vision", Type: "bool", States: "The active model accepts image inputs."},
-	"card_edit_deferred":                 {Name: "card_edit_deferred", Type: "bool", States: "The surface card holds edit tools as loadable rather than on the floor."},
-	"card_may_dispatch":                  {Name: "card_may_dispatch", Type: "bool", States: "The surface card can dispatch worker tasks."},
-	"card_may_edit":                      {Name: "card_may_edit", Type: "bool", States: "The surface card can reach edit tools."},
-	"card_may_run":                       {Name: "card_may_run", Type: "bool", States: "The surface card can reach command mutation or terminal execution."},
-	"card_only_tools":                    {Name: "card_only_tools", Type: "[]string", States: "Surface card tool list when the surface offers a fixed read-only floor."},
-	"command_external_hidden":            {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
-	"command_external_shown":             {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
-	"command_on_floor":                   {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
-	"coordination_records":               {Name: "coordination_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise."},
-	"execution_mode":                     {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
-	"has_any_git_root":                   {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
-	"has_file_tools":                     {Name: "has_file_tools", Type: "bool", States: "Workspace roots are attached and at least one project-file tool or command is offered."},
-	"has_git":                            {Name: "has_git", Type: "bool", States: "The primary workspace root is a Git repository."},
-	"has_workspace_roots":                {Name: "has_workspace_roots", Type: "bool", States: "At least one workspace root is attached to the session."},
-	"is_coordinator":                     {Name: "is_coordinator", Type: "bool", States: "The reader is a coordinator surface rather than a worker."},
-	"lane_s_sync_tools":                  {Name: "lane_s_sync_tools", Type: "[]string", States: "Offered tools that synchronize on the serial lane."},
-	"more_tools_loadable":                {Name: "more_tools_loadable", Type: "bool", States: "Deferred tools remain loadable via request_tools on this turn."},
-	"multi_root":                         {Name: "multi_root", Type: "bool", States: "More than one workspace root is attached to the session."},
-	"native_edit_limit_mib":              {Name: "native_edit_limit_mib", Type: "int", States: "Maximum file size in MiB accepted by native file edit tools."},
-	"on_worker_branch":                   {Name: "on_worker_branch", Type: "bool", States: "The workspace is on an isolated worker branch."},
-	"private_tmp_programs":               {Name: "private_tmp_programs", Type: "[]string", States: "Reachable command programs that run in Portable Python on a read-only surface, where each run gets a private temporary folder instead of the session program temporary folder."},
-	"profile_can_park_command":           {Name: "profile_can_park_command", Type: "bool", States: "The offered command schema accepts until_complete."},
-	"profile_command_external_exec":      {Name: "profile_command_external_exec", Type: "bool", States: "The executor admits command programs that run external executables."},
-	"profile_command_mutation":           {Name: "profile_command_mutation", Type: "bool", States: "The executor admits command programs that change the workspace."},
-	"profile_command_network_egress":     {Name: "profile_command_network_egress", Type: "bool", States: "The executor admits command programs that make outbound network requests."},
-	"profile_has_code_rewrite":           {Name: "profile_has_code_rewrite", Type: "bool", States: "Structural code rewrite is offered directly or through command."},
-	"profile_has_managed_secrets":        {Name: "profile_has_managed_secrets", Type: "bool", States: "Every managed secret tool is offered on this turn."},
-	"profile_has_page_controls":          {Name: "profile_has_page_controls", Type: "bool", States: "At least one browser page tool is offered on this turn."},
-	"profile_has_retrieval":              {Name: "profile_has_retrieval", Type: "bool", States: "At least one external retrieval tool is offered on this turn."},
-	"profile_has_scan_drilldown":         {Name: "profile_has_scan_drilldown", Type: "bool", States: "At least one scan drill-down tool is offered on this turn."},
-	"profile_has_summarize":              {Name: "profile_has_summarize", Type: "bool", States: "Summarize is offered directly or through command."},
-	"profile_has_survey_repo":            {Name: "profile_has_survey_repo", Type: "bool", States: "Repository survey is offered directly or through command."},
-	"profile_has_terminal_capture":       {Name: "profile_has_terminal_capture", Type: "bool", States: "Command admits external execution for one-shot terminal capture."},
-	"profile_has_write_tools":            {Name: "profile_has_write_tools", Type: "bool", States: "At least one workspace-mutating tool or mutating command is offered."},
-	"profile_mutation_capable":           {Name: "profile_mutation_capable", Type: "bool", States: "At least one workspace-mutating tool or mutating command is reachable."},
-	"profile_produces_visual":            {Name: "profile_produces_visual", Type: "bool", States: "An offered tool produces citable visual artifacts (produces_visual class or terminal capture)."},
-	"program_local_listen":               {Name: "program_local_listen", Type: "bool", States: "An offered program-execution tool can bind a local listener."},
-	"program_loopback_connect":           {Name: "program_loopback_connect", Type: "bool", States: "An offered program-execution tool can connect to loopback ports."},
-	"progress_gated_tools":               {Name: "progress_gated_tools", Type: "[]string", States: "Offered tools gated on an active progress checklist item."},
-	"progress_ungated_lifecycle_tools":   {Name: "progress_ungated_lifecycle_tools", Type: "[]string", States: "Offered worker-lifecycle tools that run without an active progress checklist item."},
-	"python_resolves_secrets":            {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
-	"read_globs":                         {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
-	"recall_may_widen":                   {Name: "recall_may_widen", Type: "bool", States: "Recall supports widening beyond the current leg."},
-	"reject_codes":                       {Name: "reject_codes", Type: "[]map[string]any", States: "Recoverable rejection codes reachable by this reader's tools."},
-	"requestable_capabilities":           {Name: "requestable_capabilities", Type: "[]string", States: "Capability group labels for tools loadable via request_tools."},
-	"reviews_confined_writes":            {Name: "reviews_confined_writes", Type: "bool", States: "Declared writes outside attached workspace roots and session scratch require review."},
-	"root_count":                         {Name: "root_count", Type: "int", States: "Workspace roots attached to the session."},
-	"runner_capability_request_tools":    {Name: "runner_capability_request_tools", Type: "[]string", States: "Offered host-runner tools whose projected schema accepts capability_request."},
-	"runner_direct_ip_tools":             {Name: "runner_direct_ip_tools", Type: "[]string", States: "Offered host-runner tools that can dial direct IP literals."},
-	"runner_host_resources_tools":        {Name: "runner_host_resources_tools", Type: "[]string", States: "Offered tools whose projected schema accepts capability_request.host_resources."},
-	"runner_inline_wait_seconds":         {Name: "runner_inline_wait_seconds", Type: "int", States: "Seconds a command call waits for running work before returning its handle."},
-	"runner_local_listen_tools":          {Name: "runner_local_listen_tools", Type: "[]string", States: "Offered host-runner tools that can bind a local listener."},
-	"runner_loopback_connect_tools":      {Name: "runner_loopback_connect_tools", Type: "[]string", States: "Offered host-runner tools that can connect to loopback ports."},
-	"runner_park_seconds":                {Name: "runner_park_seconds", Type: "int", States: "Seconds a command call holds a waiting program before parking it in the background."},
-	"runner_secret_use_tools":            {Name: "runner_secret_use_tools", Type: "[]string", States: "Offered tools whose projected schema accepts secret_use."},
-	"runner_secret_variable_tools":       {Name: "runner_secret_variable_tools", Type: "[]string", States: "Offered tools whose programs start with secret variables bound."},
-	"runner_socket_tools":                {Name: "runner_socket_tools", Type: "[]string", States: "Offered host-runner tools that can connect to Unix sockets."},
-	"runner_socks_proxy_tools":           {Name: "runner_socks_proxy_tools", Type: "[]string", States: "Offered tools whose projected schema accepts socks_proxy."},
-	"runner_write_root_tools":            {Name: "runner_write_root_tools", Type: "[]string", States: "Offered host-runner tools that can write inside workspace roots."},
-	"secret_process_env_admitted":        {Name: "secret_process_env_admitted", Type: "bool", States: "A tool in runner_secret_variable_tools admits external execution so NAME=\"$VAR\" ./program is usable."},
-	"session_mode":                       {Name: "session_mode", Type: "string", States: "Active session mode (agent or ask)."},
-	"session_records":                    {Name: "session_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query messages and observations there; empty otherwise."},
-	"session_scratch_dir":                {Name: "session_scratch_dir", Type: "string", States: "Session-private scratch directory path when allocated."},
-	"surface_card_label":                 {Name: "surface_card_label", Type: "string", States: "Human-readable label for the active coordinator surface card."},
-	"surface_card_rule":                  {Name: "surface_card_rule", Type: "string", States: "Operating rule summary for the active coordinator surface card."},
-	"surface_id":                         {Name: "surface_id", Type: "string", States: "Active coordinator surface identifier."},
-	"surface_publishes_text":             {Name: "surface_publishes_text", Type: "bool", States: "The active coordinator surface publishes direct assistant text."},
-	"tool_check_scan_drilldown_tools":    {Name: "tool_check_scan_drilldown_tools", Type: "[]string", States: "Offered scan drill-down tools."},
-	"tool_check_survey_tools":            {Name: "tool_check_survey_tools", Type: "[]string", States: "Offered repository survey tools."},
-	"tool_check_verify_tools":            {Name: "tool_check_verify_tools", Type: "[]string", States: "Offered verification tools."},
-	"tool_check_write_tools":             {Name: "tool_check_write_tools", Type: "[]string", States: "Offered workspace write tools."},
-	"tool_profile":                       {Name: "tool_profile", Type: "string", States: "Active tool profile identifier."},
-	"visual_review_cadence":              {Name: "visual_review_cadence", Type: "string", States: "Visual review cadence for this reader's offered capture and edit tools."},
-	"visual_show_available":              {Name: "visual_show_available", Type: "bool", States: "Page or terminal visual capture is offered on this turn."},
-	"visual_show_needs_request":          {Name: "visual_show_needs_request", Type: "bool", States: "Page capture is loadable via request_tools alongside write reach."},
-	"visual_show_page":                   {Name: "visual_show_page", Type: "bool", States: "Page capture is offered on this turn."},
-	"visual_show_terminal":               {Name: "visual_show_terminal", Type: "bool", States: "Terminal session capture or command is offered on this turn."},
-	"visual_show_terminal_needs_request": {Name: "visual_show_terminal_needs_request", Type: "bool", States: "Held terminal capture is loadable via request_tools alongside write reach."},
-	"web_search_enabled":                 {Name: "web_search_enabled", Type: "bool", States: "Web search and fetch are enabled for this session."},
-	"worker_check_ins":                   {Name: "worker_check_ins", Type: "[]map[string]any", States: "Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators."},
-	"write_globs":                        {Name: "write_globs", Type: "[]string", States: "Writable path globs for this reader scope."},
+	"agent_tools":                         {Name: "agent_tools", Type: "[]map[string]any", States: "Offered worker tools with required argument summaries."},
+	"can_any_git_read":                    {Name: "can_any_git_read", Type: "bool", States: "At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command."},
+	"can_ask_user_secret":                 {Name: "can_ask_user_secret", Type: "bool", States: "Ask-user is offered and its projected schema accepts response_type secret and the secret object."},
+	"can_command_external_selector":       {Name: "can_command_external_selector", Type: "bool", States: "Command is offered with external execution and the explicit external selector is visible."},
+	"can_command_verify":                  {Name: "can_command_verify", Type: "bool", States: "Command is offered and admits external execution for verification checks."},
+	"can_git_bisect":                      {Name: "can_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git bisect/worktree and external check execution through command."},
+	"can_git_commit":                      {Name: "can_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection, staging, and commit forms through command."},
+	"can_git_read":                        {Name: "can_git_read", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection forms through command."},
+	"can_name_secret_variable":            {Name: "can_name_secret_variable", Type: "bool", States: "An offered tool that creates a secret accepts variable in its projected schema."},
+	"can_orient":                          {Name: "can_orient", Type: "bool", States: "An inline workspace orientation tool is offered on this turn."},
+	"can_request_command_verify":          {Name: "can_request_command_verify", Type: "bool", States: "Command is loadable via request_tools and will admit external verification checks."},
+	"can_request_git_bisect":              {Name: "can_request_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and Git bisect/worktree plus external check execution are loadable via request_tools."},
+	"can_request_git_commit":              {Name: "can_request_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and Git staging and commit forms are loadable via request_tools."},
+	"can_request_git_read":                {Name: "can_request_git_read", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and Git inspection forms are loadable via request_tools."},
+	"can_spawn_implementer":               {Name: "can_spawn_implementer", Type: "bool", States: "The active spawn roster includes at least one mutation-capable worker."},
+	"can_spawn_web_research":              {Name: "can_spawn_web_research", Type: "bool", States: "The active spawn roster includes at least one external web-research worker."},
+	"can_spawn_workers":                   {Name: "can_spawn_workers", Type: "bool", States: "At least one worker agent is spawnable in the active roster."},
+	"caps.vision":                         {Name: "caps.vision", Type: "bool", States: "The active model accepts image inputs."},
+	"card_edit_deferred":                  {Name: "card_edit_deferred", Type: "bool", States: "The surface card holds edit tools as loadable rather than on the floor."},
+	"card_may_dispatch":                   {Name: "card_may_dispatch", Type: "bool", States: "The surface card can dispatch worker tasks."},
+	"card_may_edit":                       {Name: "card_may_edit", Type: "bool", States: "The surface card can reach edit tools."},
+	"card_may_run":                        {Name: "card_may_run", Type: "bool", States: "The surface card can reach command mutation or terminal execution."},
+	"card_only_tools":                     {Name: "card_only_tools", Type: "[]string", States: "Surface card tool list when the surface offers a fixed read-only floor."},
+	"command_external_hidden":             {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
+	"command_external_shown":              {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
+	"command_on_floor":                    {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
+	"coordination_records":                {Name: "coordination_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise."},
+	"execution_mode":                      {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
+	"has_any_git_root":                    {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
+	"has_file_tools":                      {Name: "has_file_tools", Type: "bool", States: "Workspace roots are attached and at least one project-file tool or command is offered."},
+	"has_git":                             {Name: "has_git", Type: "bool", States: "The primary workspace root is a Git repository."},
+	"has_workspace_roots":                 {Name: "has_workspace_roots", Type: "bool", States: "At least one workspace root is attached to the session."},
+	"is_coordinator":                      {Name: "is_coordinator", Type: "bool", States: "The reader is a coordinator surface rather than a worker."},
+	"lane_s_sync_tools":                   {Name: "lane_s_sync_tools", Type: "[]string", States: "Offered tools that synchronize on the serial lane."},
+	"more_tools_loadable":                 {Name: "more_tools_loadable", Type: "bool", States: "Deferred tools remain loadable via request_tools on this turn."},
+	"multi_root":                          {Name: "multi_root", Type: "bool", States: "More than one workspace root is attached to the session."},
+	"native_edit_limit_mib":               {Name: "native_edit_limit_mib", Type: "int", States: "Maximum file size in MiB accepted by native file edit tools."},
+	"on_worker_branch":                    {Name: "on_worker_branch", Type: "bool", States: "The workspace is on an isolated worker branch."},
+	"private_tmp_programs":                {Name: "private_tmp_programs", Type: "[]string", States: "Reachable command programs that run in Portable Python on a read-only surface, where each run gets a private temporary folder instead of the session program temporary folder."},
+	"profile_can_park_command":            {Name: "profile_can_park_command", Type: "bool", States: "The offered command schema accepts until_complete."},
+	"profile_command_external_exec":       {Name: "profile_command_external_exec", Type: "bool", States: "The executor admits command programs that run external executables."},
+	"profile_command_mutation":            {Name: "profile_command_mutation", Type: "bool", States: "The executor admits command programs that change the workspace."},
+	"profile_command_network_egress":      {Name: "profile_command_network_egress", Type: "bool", States: "The executor admits command programs that make outbound network requests."},
+	"profile_has_code_rewrite":            {Name: "profile_has_code_rewrite", Type: "bool", States: "Structural code rewrite is offered directly or through command."},
+	"profile_has_managed_secrets":         {Name: "profile_has_managed_secrets", Type: "bool", States: "Every managed secret tool is offered on this turn."},
+	"profile_has_page_controls":           {Name: "profile_has_page_controls", Type: "bool", States: "At least one browser page tool is offered on this turn."},
+	"profile_has_retrieval":               {Name: "profile_has_retrieval", Type: "bool", States: "At least one external retrieval tool is offered on this turn."},
+	"profile_has_scan_drilldown":          {Name: "profile_has_scan_drilldown", Type: "bool", States: "At least one scan drill-down tool is offered on this turn."},
+	"profile_has_summarize":               {Name: "profile_has_summarize", Type: "bool", States: "Summarize is offered directly or through command."},
+	"profile_has_survey_repo":             {Name: "profile_has_survey_repo", Type: "bool", States: "Repository survey is offered directly or through command."},
+	"profile_has_terminal_capture":        {Name: "profile_has_terminal_capture", Type: "bool", States: "Command admits external execution for one-shot terminal capture."},
+	"profile_has_write_tools":             {Name: "profile_has_write_tools", Type: "bool", States: "At least one workspace-mutating tool or mutating command is offered."},
+	"profile_mutation_capable":            {Name: "profile_mutation_capable", Type: "bool", States: "At least one workspace-mutating tool or mutating command is reachable."},
+	"profile_produces_visual":             {Name: "profile_produces_visual", Type: "bool", States: "An offered tool produces citable visual artifacts (produces_visual class or terminal capture)."},
+	"program_local_listen":                {Name: "program_local_listen", Type: "bool", States: "An offered program-execution tool can bind a local listener."},
+	"program_loopback_connect":            {Name: "program_loopback_connect", Type: "bool", States: "An offered program-execution tool can connect to loopback ports."},
+	"progress_gated_tools":                {Name: "progress_gated_tools", Type: "[]string", States: "Offered tools gated on an active progress checklist item."},
+	"progress_ungated_lifecycle_tools":    {Name: "progress_ungated_lifecycle_tools", Type: "[]string", States: "Offered worker-lifecycle tools that run without an active progress checklist item."},
+	"python_resolves_secrets":             {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
+	"read_globs":                          {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
+	"recall_may_widen":                    {Name: "recall_may_widen", Type: "bool", States: "Recall supports widening beyond the current leg."},
+	"reject_codes":                        {Name: "reject_codes", Type: "[]map[string]any", States: "Recoverable rejection codes reachable by this reader's tools."},
+	"requestable_capabilities":            {Name: "requestable_capabilities", Type: "[]string", States: "Capability group labels for tools loadable via request_tools."},
+	"reviews_confined_writes":             {Name: "reviews_confined_writes", Type: "bool", States: "Declared writes outside attached workspace roots and session scratch require review."},
+	"root_count":                          {Name: "root_count", Type: "int", States: "Workspace roots attached to the session."},
+	"runner_capability_request_tools":     {Name: "runner_capability_request_tools", Type: "[]string", States: "Offered host-runner tools whose projected schema accepts capability_request."},
+	"runner_direct_ip_tools":              {Name: "runner_direct_ip_tools", Type: "[]string", States: "Offered host-runner tools that can dial direct IP literals."},
+	"runner_host_resources_tools":         {Name: "runner_host_resources_tools", Type: "[]string", States: "Offered tools whose projected schema accepts capability_request.host_resources."},
+	"runner_inline_wait_seconds":          {Name: "runner_inline_wait_seconds", Type: "int", States: "Seconds a command call waits for running work before returning its handle."},
+	"runner_local_listen_tools":           {Name: "runner_local_listen_tools", Type: "[]string", States: "Offered host-runner tools that can bind a local listener."},
+	"runner_loopback_connect_tools":       {Name: "runner_loopback_connect_tools", Type: "[]string", States: "Offered host-runner tools that can connect to loopback ports."},
+	"runner_park_seconds":                 {Name: "runner_park_seconds", Type: "int", States: "Seconds a command call holds a waiting program before parking it in the background."},
+	"runner_secret_use_tools":             {Name: "runner_secret_use_tools", Type: "[]string", States: "Offered tools whose projected schema accepts secret_use."},
+	"runner_secret_variable_tools":        {Name: "runner_secret_variable_tools", Type: "[]string", States: "Offered tools whose programs start with secret variables bound."},
+	"runner_socket_tools":                 {Name: "runner_socket_tools", Type: "[]string", States: "Offered host-runner tools that can connect to Unix sockets."},
+	"runner_socks_proxy_tools":            {Name: "runner_socks_proxy_tools", Type: "[]string", States: "Offered tools whose projected schema accepts socks_proxy."},
+	"runner_write_root_tools":             {Name: "runner_write_root_tools", Type: "[]string", States: "Offered host-runner tools that can write inside workspace roots."},
+	"secret_process_env_admitted":         {Name: "secret_process_env_admitted", Type: "bool", States: "A tool in runner_secret_variable_tools admits external execution so NAME=\"$VAR\" ./program is usable."},
+	"session_mode":                        {Name: "session_mode", Type: "string", States: "Active session mode (agent or ask)."},
+	"session_records":                     {Name: "session_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query messages and observations there; empty otherwise."},
+	"session_scratch_dir":                 {Name: "session_scratch_dir", Type: "string", States: "Session-private scratch directory path when allocated."},
+	"surface_card_label":                  {Name: "surface_card_label", Type: "string", States: "Human-readable label for the active coordinator surface card."},
+	"surface_card_rule":                   {Name: "surface_card_rule", Type: "string", States: "Operating rule summary for the active coordinator surface card."},
+	"surface_id":                          {Name: "surface_id", Type: "string", States: "Active coordinator surface identifier."},
+	"surface_publishes_text":              {Name: "surface_publishes_text", Type: "bool", States: "The active coordinator surface publishes direct assistant text."},
+	"token_session_owned_process_control": {Name: "token_session_owned_process_control", Type: "bool", States: "The executor admits command programs that stop the session's own jobs and processes."},
+	"tool_check_scan_drilldown_tools":     {Name: "tool_check_scan_drilldown_tools", Type: "[]string", States: "Offered scan drill-down tools."},
+	"tool_check_survey_tools":             {Name: "tool_check_survey_tools", Type: "[]string", States: "Offered repository survey tools."},
+	"tool_check_verify_tools":             {Name: "tool_check_verify_tools", Type: "[]string", States: "Offered verification tools."},
+	"tool_check_write_tools":              {Name: "tool_check_write_tools", Type: "[]string", States: "Offered workspace write tools."},
+	"tool_profile":                        {Name: "tool_profile", Type: "string", States: "Active tool profile identifier."},
+	"visual_review_cadence":               {Name: "visual_review_cadence", Type: "string", States: "Visual review cadence for this reader's offered capture and edit tools."},
+	"visual_show_available":               {Name: "visual_show_available", Type: "bool", States: "Page or terminal visual capture is offered on this turn."},
+	"visual_show_needs_request":           {Name: "visual_show_needs_request", Type: "bool", States: "Page capture is loadable via request_tools alongside write reach."},
+	"visual_show_page":                    {Name: "visual_show_page", Type: "bool", States: "Page capture is offered on this turn."},
+	"visual_show_terminal":                {Name: "visual_show_terminal", Type: "bool", States: "Terminal session capture or command is offered on this turn."},
+	"visual_show_terminal_needs_request":  {Name: "visual_show_terminal_needs_request", Type: "bool", States: "Held terminal capture is loadable via request_tools alongside write reach."},
+	"web_search_enabled":                  {Name: "web_search_enabled", Type: "bool", States: "Web search and fetch are enabled for this session."},
+	"worker_check_ins":                    {Name: "worker_check_ins", Type: "[]map[string]any", States: "Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators."},
+	"write_globs":                         {Name: "write_globs", Type: "[]string", States: "Writable path globs for this reader scope."},
 }
 
 var readerFactFamilies = []readerfactspec.Family{
@@ -238,105 +240,106 @@ var capabilityBindingPrefixes = []string{
 
 // Typed scalar keys generated from platform/host/reader-facts.yaml.
 var (
-	ReaderFactAgentTools                     = ReaderScalarKey[[]map[string]any]{Name: "agent_tools", Type: "[]map[string]any"}
-	ReaderFactCanAnyGitRead                  = ReaderScalarKey[bool]{Name: "can_any_git_read", Type: "bool"}
-	ReaderFactCanAskUserSecret               = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
-	ReaderFactCanCommandExternalSelector     = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}
-	ReaderFactCanCommandVerify               = ReaderScalarKey[bool]{Name: "can_command_verify", Type: "bool"}
-	ReaderFactCanGitBisect                   = ReaderScalarKey[bool]{Name: "can_git_bisect", Type: "bool"}
-	ReaderFactCanGitCommit                   = ReaderScalarKey[bool]{Name: "can_git_commit", Type: "bool"}
-	ReaderFactCanGitRead                     = ReaderScalarKey[bool]{Name: "can_git_read", Type: "bool"}
-	ReaderFactCanNameSecretVariable          = ReaderScalarKey[bool]{Name: "can_name_secret_variable", Type: "bool"}
-	ReaderFactCanOrient                      = ReaderScalarKey[bool]{Name: "can_orient", Type: "bool"}
-	ReaderFactCanRequestCommandVerify        = ReaderScalarKey[bool]{Name: "can_request_command_verify", Type: "bool"}
-	ReaderFactCanRequestGitBisect            = ReaderScalarKey[bool]{Name: "can_request_git_bisect", Type: "bool"}
-	ReaderFactCanRequestGitCommit            = ReaderScalarKey[bool]{Name: "can_request_git_commit", Type: "bool"}
-	ReaderFactCanRequestGitRead              = ReaderScalarKey[bool]{Name: "can_request_git_read", Type: "bool"}
-	ReaderFactCanSpawnImplementer            = ReaderScalarKey[bool]{Name: "can_spawn_implementer", Type: "bool"}
-	ReaderFactCanSpawnWebResearch            = ReaderScalarKey[bool]{Name: "can_spawn_web_research", Type: "bool"}
-	ReaderFactCanSpawnWorkers                = ReaderScalarKey[bool]{Name: "can_spawn_workers", Type: "bool"}
-	ReaderFactCapsVision                     = ReaderScalarKey[bool]{Name: "caps.vision", Type: "bool"}
-	ReaderFactCardEditDeferred               = ReaderScalarKey[bool]{Name: "card_edit_deferred", Type: "bool"}
-	ReaderFactCardMayDispatch                = ReaderScalarKey[bool]{Name: "card_may_dispatch", Type: "bool"}
-	ReaderFactCardMayEdit                    = ReaderScalarKey[bool]{Name: "card_may_edit", Type: "bool"}
-	ReaderFactCardMayRun                     = ReaderScalarKey[bool]{Name: "card_may_run", Type: "bool"}
-	ReaderFactCardOnlyTools                  = ReaderScalarKey[[]string]{Name: "card_only_tools", Type: "[]string"}
-	ReaderFactCommandExternalHidden          = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
-	ReaderFactCommandExternalShown           = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
-	ReaderFactCommandOnFloor                 = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}
-	ReaderFactCoordinationRecords            = ReaderScalarKey[string]{Name: "coordination_records", Type: "string"}
-	ReaderFactExecutionMode                  = ReaderScalarKey[string]{Name: "execution_mode", Type: "string"}
-	ReaderFactHasAnyGitRoot                  = ReaderScalarKey[bool]{Name: "has_any_git_root", Type: "bool"}
-	ReaderFactHasFileTools                   = ReaderScalarKey[bool]{Name: "has_file_tools", Type: "bool"}
-	ReaderFactHasGit                         = ReaderScalarKey[bool]{Name: "has_git", Type: "bool"}
-	ReaderFactHasWorkspaceRoots              = ReaderScalarKey[bool]{Name: "has_workspace_roots", Type: "bool"}
-	ReaderFactIsCoordinator                  = ReaderScalarKey[bool]{Name: "is_coordinator", Type: "bool"}
-	ReaderFactLaneSSyncTools                 = ReaderScalarKey[[]string]{Name: "lane_s_sync_tools", Type: "[]string"}
-	ReaderFactMoreToolsLoadable              = ReaderScalarKey[bool]{Name: "more_tools_loadable", Type: "bool"}
-	ReaderFactMultiRoot                      = ReaderScalarKey[bool]{Name: "multi_root", Type: "bool"}
-	ReaderFactNativeEditLimitMiB             = ReaderScalarKey[int]{Name: "native_edit_limit_mib", Type: "int"}
-	ReaderFactOnWorkerBranch                 = ReaderScalarKey[bool]{Name: "on_worker_branch", Type: "bool"}
-	ReaderFactPrivateTmpPrograms             = ReaderScalarKey[[]string]{Name: "private_tmp_programs", Type: "[]string"}
-	ReaderFactProfileCanParkCommand          = ReaderScalarKey[bool]{Name: "profile_can_park_command", Type: "bool"}
-	ReaderFactProfileCommandExternalExec     = ReaderScalarKey[bool]{Name: "profile_command_external_exec", Type: "bool"}
-	ReaderFactProfileCommandMutation         = ReaderScalarKey[bool]{Name: "profile_command_mutation", Type: "bool"}
-	ReaderFactProfileCommandNetworkEgress    = ReaderScalarKey[bool]{Name: "profile_command_network_egress", Type: "bool"}
-	ReaderFactProfileHasCodeRewrite          = ReaderScalarKey[bool]{Name: "profile_has_code_rewrite", Type: "bool"}
-	ReaderFactProfileHasManagedSecrets       = ReaderScalarKey[bool]{Name: "profile_has_managed_secrets", Type: "bool"}
-	ReaderFactProfileHasPageControls         = ReaderScalarKey[bool]{Name: "profile_has_page_controls", Type: "bool"}
-	ReaderFactProfileHasRetrieval            = ReaderScalarKey[bool]{Name: "profile_has_retrieval", Type: "bool"}
-	ReaderFactProfileHasScanDrilldown        = ReaderScalarKey[bool]{Name: "profile_has_scan_drilldown", Type: "bool"}
-	ReaderFactProfileHasSummarize            = ReaderScalarKey[bool]{Name: "profile_has_summarize", Type: "bool"}
-	ReaderFactProfileHasSurveyRepo           = ReaderScalarKey[bool]{Name: "profile_has_survey_repo", Type: "bool"}
-	ReaderFactProfileHasTerminalCapture      = ReaderScalarKey[bool]{Name: "profile_has_terminal_capture", Type: "bool"}
-	ReaderFactProfileHasWriteTools           = ReaderScalarKey[bool]{Name: "profile_has_write_tools", Type: "bool"}
-	ReaderFactProfileMutationCapable         = ReaderScalarKey[bool]{Name: "profile_mutation_capable", Type: "bool"}
-	ReaderFactProfileProducesVisual          = ReaderScalarKey[bool]{Name: "profile_produces_visual", Type: "bool"}
-	ReaderFactProgramLocalListen             = ReaderScalarKey[bool]{Name: "program_local_listen", Type: "bool"}
-	ReaderFactProgramLoopbackConnect         = ReaderScalarKey[bool]{Name: "program_loopback_connect", Type: "bool"}
-	ReaderFactProgressGatedTools             = ReaderScalarKey[[]string]{Name: "progress_gated_tools", Type: "[]string"}
-	ReaderFactProgressUngatedLifecycleTools  = ReaderScalarKey[[]string]{Name: "progress_ungated_lifecycle_tools", Type: "[]string"}
-	ReaderFactPythonResolvesSecrets          = ReaderScalarKey[bool]{Name: "python_resolves_secrets", Type: "bool"}
-	ReaderFactReadGlobs                      = ReaderScalarKey[[]string]{Name: "read_globs", Type: "[]string"}
-	ReaderFactRecallMayWiden                 = ReaderScalarKey[bool]{Name: "recall_may_widen", Type: "bool"}
-	ReaderFactRejectCodes                    = ReaderScalarKey[[]map[string]any]{Name: "reject_codes", Type: "[]map[string]any"}
-	ReaderFactRequestableCapabilities        = ReaderScalarKey[[]string]{Name: "requestable_capabilities", Type: "[]string"}
-	ReaderFactReviewsConfinedWrites          = ReaderScalarKey[bool]{Name: "reviews_confined_writes", Type: "bool"}
-	ReaderFactRootCount                      = ReaderScalarKey[int]{Name: "root_count", Type: "int"}
-	ReaderFactRunnerCapabilityRequestTools   = ReaderScalarKey[[]string]{Name: "runner_capability_request_tools", Type: "[]string"}
-	ReaderFactRunnerDirectIPTools            = ReaderScalarKey[[]string]{Name: "runner_direct_ip_tools", Type: "[]string"}
-	ReaderFactRunnerHostResourcesTools       = ReaderScalarKey[[]string]{Name: "runner_host_resources_tools", Type: "[]string"}
-	ReaderFactRunnerInlineWaitSeconds        = ReaderScalarKey[int]{Name: "runner_inline_wait_seconds", Type: "int"}
-	ReaderFactRunnerLocalListenTools         = ReaderScalarKey[[]string]{Name: "runner_local_listen_tools", Type: "[]string"}
-	ReaderFactRunnerLoopbackConnectTools     = ReaderScalarKey[[]string]{Name: "runner_loopback_connect_tools", Type: "[]string"}
-	ReaderFactRunnerParkSeconds              = ReaderScalarKey[int]{Name: "runner_park_seconds", Type: "int"}
-	ReaderFactRunnerSecretUseTools           = ReaderScalarKey[[]string]{Name: "runner_secret_use_tools", Type: "[]string"}
-	ReaderFactRunnerSecretVariableTools      = ReaderScalarKey[[]string]{Name: "runner_secret_variable_tools", Type: "[]string"}
-	ReaderFactRunnerSocketTools              = ReaderScalarKey[[]string]{Name: "runner_socket_tools", Type: "[]string"}
-	ReaderFactRunnerSocksProxyTools          = ReaderScalarKey[[]string]{Name: "runner_socks_proxy_tools", Type: "[]string"}
-	ReaderFactRunnerWriteRootTools           = ReaderScalarKey[[]string]{Name: "runner_write_root_tools", Type: "[]string"}
-	ReaderFactSecretProcessEnvAdmitted       = ReaderScalarKey[bool]{Name: "secret_process_env_admitted", Type: "bool"}
-	ReaderFactSessionMode                    = ReaderScalarKey[string]{Name: "session_mode", Type: "string"}
-	ReaderFactSessionRecords                 = ReaderScalarKey[string]{Name: "session_records", Type: "string"}
-	ReaderFactSessionScratchDir              = ReaderScalarKey[string]{Name: "session_scratch_dir", Type: "string"}
-	ReaderFactSurfaceCardLabel               = ReaderScalarKey[string]{Name: "surface_card_label", Type: "string"}
-	ReaderFactSurfaceCardRule                = ReaderScalarKey[string]{Name: "surface_card_rule", Type: "string"}
-	ReaderFactSurfaceID                      = ReaderScalarKey[string]{Name: "surface_id", Type: "string"}
-	ReaderFactSurfacePublishesText           = ReaderScalarKey[bool]{Name: "surface_publishes_text", Type: "bool"}
-	ReaderFactToolCheckScanDrilldownTools    = ReaderScalarKey[[]string]{Name: "tool_check_scan_drilldown_tools", Type: "[]string"}
-	ReaderFactToolCheckSurveyTools           = ReaderScalarKey[[]string]{Name: "tool_check_survey_tools", Type: "[]string"}
-	ReaderFactToolCheckVerifyTools           = ReaderScalarKey[[]string]{Name: "tool_check_verify_tools", Type: "[]string"}
-	ReaderFactToolCheckWriteTools            = ReaderScalarKey[[]string]{Name: "tool_check_write_tools", Type: "[]string"}
-	ReaderFactToolProfile                    = ReaderScalarKey[string]{Name: "tool_profile", Type: "string"}
-	ReaderFactVisualReviewCadence            = ReaderScalarKey[string]{Name: "visual_review_cadence", Type: "string"}
-	ReaderFactVisualShowAvailable            = ReaderScalarKey[bool]{Name: "visual_show_available", Type: "bool"}
-	ReaderFactVisualShowNeedsRequest         = ReaderScalarKey[bool]{Name: "visual_show_needs_request", Type: "bool"}
-	ReaderFactVisualShowPage                 = ReaderScalarKey[bool]{Name: "visual_show_page", Type: "bool"}
-	ReaderFactVisualShowTerminal             = ReaderScalarKey[bool]{Name: "visual_show_terminal", Type: "bool"}
-	ReaderFactVisualShowTerminalNeedsRequest = ReaderScalarKey[bool]{Name: "visual_show_terminal_needs_request", Type: "bool"}
-	ReaderFactWebSearchEnabled               = ReaderScalarKey[bool]{Name: "web_search_enabled", Type: "bool"}
-	ReaderFactWorkerCheckIns                 = ReaderScalarKey[[]map[string]any]{Name: "worker_check_ins", Type: "[]map[string]any"}
-	ReaderFactWriteGlobs                     = ReaderScalarKey[[]string]{Name: "write_globs", Type: "[]string"}
+	ReaderFactAgentTools                      = ReaderScalarKey[[]map[string]any]{Name: "agent_tools", Type: "[]map[string]any"}
+	ReaderFactCanAnyGitRead                   = ReaderScalarKey[bool]{Name: "can_any_git_read", Type: "bool"}
+	ReaderFactCanAskUserSecret                = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
+	ReaderFactCanCommandExternalSelector      = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}
+	ReaderFactCanCommandVerify                = ReaderScalarKey[bool]{Name: "can_command_verify", Type: "bool"}
+	ReaderFactCanGitBisect                    = ReaderScalarKey[bool]{Name: "can_git_bisect", Type: "bool"}
+	ReaderFactCanGitCommit                    = ReaderScalarKey[bool]{Name: "can_git_commit", Type: "bool"}
+	ReaderFactCanGitRead                      = ReaderScalarKey[bool]{Name: "can_git_read", Type: "bool"}
+	ReaderFactCanNameSecretVariable           = ReaderScalarKey[bool]{Name: "can_name_secret_variable", Type: "bool"}
+	ReaderFactCanOrient                       = ReaderScalarKey[bool]{Name: "can_orient", Type: "bool"}
+	ReaderFactCanRequestCommandVerify         = ReaderScalarKey[bool]{Name: "can_request_command_verify", Type: "bool"}
+	ReaderFactCanRequestGitBisect             = ReaderScalarKey[bool]{Name: "can_request_git_bisect", Type: "bool"}
+	ReaderFactCanRequestGitCommit             = ReaderScalarKey[bool]{Name: "can_request_git_commit", Type: "bool"}
+	ReaderFactCanRequestGitRead               = ReaderScalarKey[bool]{Name: "can_request_git_read", Type: "bool"}
+	ReaderFactCanSpawnImplementer             = ReaderScalarKey[bool]{Name: "can_spawn_implementer", Type: "bool"}
+	ReaderFactCanSpawnWebResearch             = ReaderScalarKey[bool]{Name: "can_spawn_web_research", Type: "bool"}
+	ReaderFactCanSpawnWorkers                 = ReaderScalarKey[bool]{Name: "can_spawn_workers", Type: "bool"}
+	ReaderFactCapsVision                      = ReaderScalarKey[bool]{Name: "caps.vision", Type: "bool"}
+	ReaderFactCardEditDeferred                = ReaderScalarKey[bool]{Name: "card_edit_deferred", Type: "bool"}
+	ReaderFactCardMayDispatch                 = ReaderScalarKey[bool]{Name: "card_may_dispatch", Type: "bool"}
+	ReaderFactCardMayEdit                     = ReaderScalarKey[bool]{Name: "card_may_edit", Type: "bool"}
+	ReaderFactCardMayRun                      = ReaderScalarKey[bool]{Name: "card_may_run", Type: "bool"}
+	ReaderFactCardOnlyTools                   = ReaderScalarKey[[]string]{Name: "card_only_tools", Type: "[]string"}
+	ReaderFactCommandExternalHidden           = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
+	ReaderFactCommandExternalShown            = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
+	ReaderFactCommandOnFloor                  = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}
+	ReaderFactCoordinationRecords             = ReaderScalarKey[string]{Name: "coordination_records", Type: "string"}
+	ReaderFactExecutionMode                   = ReaderScalarKey[string]{Name: "execution_mode", Type: "string"}
+	ReaderFactHasAnyGitRoot                   = ReaderScalarKey[bool]{Name: "has_any_git_root", Type: "bool"}
+	ReaderFactHasFileTools                    = ReaderScalarKey[bool]{Name: "has_file_tools", Type: "bool"}
+	ReaderFactHasGit                          = ReaderScalarKey[bool]{Name: "has_git", Type: "bool"}
+	ReaderFactHasWorkspaceRoots               = ReaderScalarKey[bool]{Name: "has_workspace_roots", Type: "bool"}
+	ReaderFactIsCoordinator                   = ReaderScalarKey[bool]{Name: "is_coordinator", Type: "bool"}
+	ReaderFactLaneSSyncTools                  = ReaderScalarKey[[]string]{Name: "lane_s_sync_tools", Type: "[]string"}
+	ReaderFactMoreToolsLoadable               = ReaderScalarKey[bool]{Name: "more_tools_loadable", Type: "bool"}
+	ReaderFactMultiRoot                       = ReaderScalarKey[bool]{Name: "multi_root", Type: "bool"}
+	ReaderFactNativeEditLimitMiB              = ReaderScalarKey[int]{Name: "native_edit_limit_mib", Type: "int"}
+	ReaderFactOnWorkerBranch                  = ReaderScalarKey[bool]{Name: "on_worker_branch", Type: "bool"}
+	ReaderFactPrivateTmpPrograms              = ReaderScalarKey[[]string]{Name: "private_tmp_programs", Type: "[]string"}
+	ReaderFactProfileCanParkCommand           = ReaderScalarKey[bool]{Name: "profile_can_park_command", Type: "bool"}
+	ReaderFactProfileCommandExternalExec      = ReaderScalarKey[bool]{Name: "profile_command_external_exec", Type: "bool"}
+	ReaderFactProfileCommandMutation          = ReaderScalarKey[bool]{Name: "profile_command_mutation", Type: "bool"}
+	ReaderFactProfileCommandNetworkEgress     = ReaderScalarKey[bool]{Name: "profile_command_network_egress", Type: "bool"}
+	ReaderFactProfileHasCodeRewrite           = ReaderScalarKey[bool]{Name: "profile_has_code_rewrite", Type: "bool"}
+	ReaderFactProfileHasManagedSecrets        = ReaderScalarKey[bool]{Name: "profile_has_managed_secrets", Type: "bool"}
+	ReaderFactProfileHasPageControls          = ReaderScalarKey[bool]{Name: "profile_has_page_controls", Type: "bool"}
+	ReaderFactProfileHasRetrieval             = ReaderScalarKey[bool]{Name: "profile_has_retrieval", Type: "bool"}
+	ReaderFactProfileHasScanDrilldown         = ReaderScalarKey[bool]{Name: "profile_has_scan_drilldown", Type: "bool"}
+	ReaderFactProfileHasSummarize             = ReaderScalarKey[bool]{Name: "profile_has_summarize", Type: "bool"}
+	ReaderFactProfileHasSurveyRepo            = ReaderScalarKey[bool]{Name: "profile_has_survey_repo", Type: "bool"}
+	ReaderFactProfileHasTerminalCapture       = ReaderScalarKey[bool]{Name: "profile_has_terminal_capture", Type: "bool"}
+	ReaderFactProfileHasWriteTools            = ReaderScalarKey[bool]{Name: "profile_has_write_tools", Type: "bool"}
+	ReaderFactProfileMutationCapable          = ReaderScalarKey[bool]{Name: "profile_mutation_capable", Type: "bool"}
+	ReaderFactProfileProducesVisual           = ReaderScalarKey[bool]{Name: "profile_produces_visual", Type: "bool"}
+	ReaderFactProgramLocalListen              = ReaderScalarKey[bool]{Name: "program_local_listen", Type: "bool"}
+	ReaderFactProgramLoopbackConnect          = ReaderScalarKey[bool]{Name: "program_loopback_connect", Type: "bool"}
+	ReaderFactProgressGatedTools              = ReaderScalarKey[[]string]{Name: "progress_gated_tools", Type: "[]string"}
+	ReaderFactProgressUngatedLifecycleTools   = ReaderScalarKey[[]string]{Name: "progress_ungated_lifecycle_tools", Type: "[]string"}
+	ReaderFactPythonResolvesSecrets           = ReaderScalarKey[bool]{Name: "python_resolves_secrets", Type: "bool"}
+	ReaderFactReadGlobs                       = ReaderScalarKey[[]string]{Name: "read_globs", Type: "[]string"}
+	ReaderFactRecallMayWiden                  = ReaderScalarKey[bool]{Name: "recall_may_widen", Type: "bool"}
+	ReaderFactRejectCodes                     = ReaderScalarKey[[]map[string]any]{Name: "reject_codes", Type: "[]map[string]any"}
+	ReaderFactRequestableCapabilities         = ReaderScalarKey[[]string]{Name: "requestable_capabilities", Type: "[]string"}
+	ReaderFactReviewsConfinedWrites           = ReaderScalarKey[bool]{Name: "reviews_confined_writes", Type: "bool"}
+	ReaderFactRootCount                       = ReaderScalarKey[int]{Name: "root_count", Type: "int"}
+	ReaderFactRunnerCapabilityRequestTools    = ReaderScalarKey[[]string]{Name: "runner_capability_request_tools", Type: "[]string"}
+	ReaderFactRunnerDirectIPTools             = ReaderScalarKey[[]string]{Name: "runner_direct_ip_tools", Type: "[]string"}
+	ReaderFactRunnerHostResourcesTools        = ReaderScalarKey[[]string]{Name: "runner_host_resources_tools", Type: "[]string"}
+	ReaderFactRunnerInlineWaitSeconds         = ReaderScalarKey[int]{Name: "runner_inline_wait_seconds", Type: "int"}
+	ReaderFactRunnerLocalListenTools          = ReaderScalarKey[[]string]{Name: "runner_local_listen_tools", Type: "[]string"}
+	ReaderFactRunnerLoopbackConnectTools      = ReaderScalarKey[[]string]{Name: "runner_loopback_connect_tools", Type: "[]string"}
+	ReaderFactRunnerParkSeconds               = ReaderScalarKey[int]{Name: "runner_park_seconds", Type: "int"}
+	ReaderFactRunnerSecretUseTools            = ReaderScalarKey[[]string]{Name: "runner_secret_use_tools", Type: "[]string"}
+	ReaderFactRunnerSecretVariableTools       = ReaderScalarKey[[]string]{Name: "runner_secret_variable_tools", Type: "[]string"}
+	ReaderFactRunnerSocketTools               = ReaderScalarKey[[]string]{Name: "runner_socket_tools", Type: "[]string"}
+	ReaderFactRunnerSocksProxyTools           = ReaderScalarKey[[]string]{Name: "runner_socks_proxy_tools", Type: "[]string"}
+	ReaderFactRunnerWriteRootTools            = ReaderScalarKey[[]string]{Name: "runner_write_root_tools", Type: "[]string"}
+	ReaderFactSecretProcessEnvAdmitted        = ReaderScalarKey[bool]{Name: "secret_process_env_admitted", Type: "bool"}
+	ReaderFactSessionMode                     = ReaderScalarKey[string]{Name: "session_mode", Type: "string"}
+	ReaderFactSessionRecords                  = ReaderScalarKey[string]{Name: "session_records", Type: "string"}
+	ReaderFactSessionScratchDir               = ReaderScalarKey[string]{Name: "session_scratch_dir", Type: "string"}
+	ReaderFactSurfaceCardLabel                = ReaderScalarKey[string]{Name: "surface_card_label", Type: "string"}
+	ReaderFactSurfaceCardRule                 = ReaderScalarKey[string]{Name: "surface_card_rule", Type: "string"}
+	ReaderFactSurfaceID                       = ReaderScalarKey[string]{Name: "surface_id", Type: "string"}
+	ReaderFactSurfacePublishesText            = ReaderScalarKey[bool]{Name: "surface_publishes_text", Type: "bool"}
+	ReaderFactTokenSessionOwnedProcessControl = ReaderScalarKey[bool]{Name: "token_session_owned_process_control", Type: "bool"}
+	ReaderFactToolCheckScanDrilldownTools     = ReaderScalarKey[[]string]{Name: "tool_check_scan_drilldown_tools", Type: "[]string"}
+	ReaderFactToolCheckSurveyTools            = ReaderScalarKey[[]string]{Name: "tool_check_survey_tools", Type: "[]string"}
+	ReaderFactToolCheckVerifyTools            = ReaderScalarKey[[]string]{Name: "tool_check_verify_tools", Type: "[]string"}
+	ReaderFactToolCheckWriteTools             = ReaderScalarKey[[]string]{Name: "tool_check_write_tools", Type: "[]string"}
+	ReaderFactToolProfile                     = ReaderScalarKey[string]{Name: "tool_profile", Type: "string"}
+	ReaderFactVisualReviewCadence             = ReaderScalarKey[string]{Name: "visual_review_cadence", Type: "string"}
+	ReaderFactVisualShowAvailable             = ReaderScalarKey[bool]{Name: "visual_show_available", Type: "bool"}
+	ReaderFactVisualShowNeedsRequest          = ReaderScalarKey[bool]{Name: "visual_show_needs_request", Type: "bool"}
+	ReaderFactVisualShowPage                  = ReaderScalarKey[bool]{Name: "visual_show_page", Type: "bool"}
+	ReaderFactVisualShowTerminal              = ReaderScalarKey[bool]{Name: "visual_show_terminal", Type: "bool"}
+	ReaderFactVisualShowTerminalNeedsRequest  = ReaderScalarKey[bool]{Name: "visual_show_terminal_needs_request", Type: "bool"}
+	ReaderFactWebSearchEnabled                = ReaderScalarKey[bool]{Name: "web_search_enabled", Type: "bool"}
+	ReaderFactWorkerCheckIns                  = ReaderScalarKey[[]map[string]any]{Name: "worker_check_ins", Type: "[]map[string]any"}
+	ReaderFactWriteGlobs                      = ReaderScalarKey[[]string]{Name: "write_globs", Type: "[]string"}
 )
 
 // Typed family member accessors generated from platform/host/reader-facts.yaml.

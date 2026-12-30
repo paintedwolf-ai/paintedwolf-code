@@ -11,7 +11,7 @@ var compiledContracts = map[string]Contract{
 	"code_rewrite":                   {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true},
 	"command":                        {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, AskAllowed: true, SecretReferenceSurface: SecretSurfaceCommand},
 	"command_output":                 {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
-	"command_stop":                   {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
+	"command_stop":                   {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
 	"complete_leg":                   {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"copy":                           {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"delete":                         {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
@@ -320,7 +320,6 @@ var compiledClasses = map[string]Class{
 	"plan_from_blueprint": ClassDelegation,
 	"preview_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
 	"process_list":        ClassProcessControl,
-	"process_signal":      ClassProcessControl,
 	"promote_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
 	"python":              ClassPythonExecution,
 	"read":                ClassNextActionTarget | ClassSurveyTool | ClassTargetedInspection,
@@ -363,7 +362,7 @@ var compiledClassMembers = map[Class][]string{
 	ClassPageView:                {"capture_page", "page_open"},
 	ClassPartialFileChange:       {"edit", "replace_lines", "jq_edit", "code_rewrite"},
 	ClassPollsWork:               {"command_output", "terminal_read", "terminal_snapshot", "held_result", "wait"},
-	ClassProcessControl:          {"process_list", "process_signal"},
+	ClassProcessControl:          {"process_list"},
 	ClassProducesVisual:          {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
 	ClassProgramExecution:        {"command", "verify"},
 	ClassPythonExecution:         {"python"},
@@ -381,7 +380,6 @@ var compiledClassMembers = map[Class][]string{
 var compiledFamilies = map[string][]string{
 	"command_job": {
 		"command_output",
-		"command_stop",
 	},
 	"held_call": {
 		"held_result",
@@ -395,6 +393,7 @@ var compiledFamilies = map[string][]string{
 	"processes": {
 		"process_list",
 		"process_signal",
+		"command_stop",
 	},
 	"terminal": {
 		"terminal_send",
@@ -468,7 +467,6 @@ var compiledRootlessCallArgs = map[string][]string{
 var compiledResourceImplied = map[string][]string{
 	"command_jobs": {
 		"command_output",
-		"command_stop",
 		"wait",
 	},
 	"held_calls": {
@@ -631,6 +629,7 @@ var compiledRetiredToContent = map[string]string{
 var compiledRetirements = map[string]Retirement{
 	"chmod":                       {Successors: []string{"command"}},
 	"chown":                       {Successors: []string{"command"}},
+	"command_stop":                {Successors: []string{"command"}},
 	"copy":                        {Successors: []string{"command"}},
 	"decline_worker_budget":       {Successors: []string{"worker_cancel"}},
 	"delegate_decompose":          {Successors: []string{"plan_from_blueprint", "fanout_plan"}},
