@@ -91,7 +91,7 @@ func TestEvaluationProcessAggregatesMembersExcludesUnrelatedAndHandlesLeaderExit
 		},
 	}
 
-	proc, err := newEvaluationProcessWithOps(nil, ops)
+	proc, err := newEvaluationProcessWithOps(&exec.Cmd{}, ops)
 	if err != nil {
 		t.Fatalf("newEvaluationProcessWithOps: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestEvaluationProcessLeaderExitMidObservationEnrollsNothingAndReportsNoSamp
 		},
 	}
 
-	proc, err := newEvaluationProcessWithOps(nil, ops)
+	proc, err := newEvaluationProcessWithOps(&exec.Cmd{}, ops)
 	if err != nil {
 		t.Fatalf("newEvaluationProcessWithOps: %v", err)
 	}

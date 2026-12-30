@@ -30,14 +30,6 @@ func aggregateGroupMemory(group int, entries []groupProcessMemory) processMemory
 	return sample
 }
 
-func processGroupMemory(group int) (processMemorySample, error) {
-	entries, err := processGroupEntries(group)
-	if err != nil {
-		return processMemorySample{}, err
-	}
-	return aggregateGroupMemory(group, entries), nil
-}
-
 type sessionIdentityOps struct {
 	incarnationOf func(int) (osprocess.Incarnation, bool)
 	leaderAlive   func(osprocess.Incarnation) bool
@@ -74,10 +66,8 @@ func newEvaluationProcess(cmd *exec.Cmd) (*evaluationProcess, error) {
 
 func newEvaluationProcessWithOps(cmd *exec.Cmd, ops sessionIdentityOps) (*evaluationProcess, error) {
 	process := &evaluationProcess{cmd: cmd, ops: ops}
-	if cmd != nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		cmd.Cancel = func() error { process.kill(); return nil }
-	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Cancel = func() error { process.kill(); return nil }
 	return process, nil
 }
 
@@ -97,7 +87,7 @@ func (p *evaluationProcess) close() {}
 
 func (p *evaluationProcess) kill() {
 	p.mu.Lock()
-	if p.leader.PID <= 0 && p.cmd != nil && p.cmd.Process != nil {
+	if p.leader.PID <= 0 && p.cmd.Process != nil {
 		if inc, ok := p.ops.incarnationOf(p.cmd.Process.Pid); ok {
 			p.leader = inc
 		}
