@@ -294,7 +294,7 @@ type stubWorkspace struct{ path string }
 
 func (w stubWorkspace) ActivePath(context.Context, *api.Session) (string, error) { return w.path, nil }
 func (w stubWorkspace) SettingsPath(context.Context, *api.Session) string        { return w.path }
-func (w stubWorkspace) RootCount(context.Context, *api.Session) int              { return 1 }
+func (w stubWorkspace) RootCount(context.Context, *api.Session) (int, error)     { return 1, nil }
 func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) []string     { return []string{w.path} }
 
 func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {

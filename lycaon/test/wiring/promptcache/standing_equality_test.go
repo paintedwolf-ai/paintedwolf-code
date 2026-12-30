@@ -54,9 +54,9 @@ func newStandingEqAssemblyEngine(t *testing.T, loaded func(string) map[string]bo
 		t.Fatal("configlayout.FindModuleRoot returned empty")
 	}
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
-	rootsFn := func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+	rootsFn := func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 		if sess == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
-			return nil, 0, "", 0
+			return nil, 0, "", 0, nil
 		}
 		path := sess.WorkspacePath
 		return []map[string]any{{
@@ -64,7 +64,7 @@ func newStandingEqAssemblyEngine(t *testing.T, loaded func(string) map[string]bo
 			"path":       path,
 			"is_primary": true,
 			"is_active":  true,
-		}}, 1, path, 0
+		}}, 1, path, 0, nil
 	}
 	fixture := turnreadertest.Fixture{
 		Lister: prompttest.CoordinatorTools,

@@ -56,11 +56,11 @@ func (s *advancingTurnFrameSource) BuildCoordinatorTurnFrame(_ context.Context, 
 
 type advancingBoard struct{}
 
-func (advancingBoard) PrependBoardIfChanged(_ context.Context, _ *api.Session, _ prompts.Reader, run api.CoordinatorRunContext) (string, bool) {
-	return "board phase=" + run.CurrentPhase, true
+func (advancingBoard) PrependBoardIfChanged(_ context.Context, _ *api.Session, _ prompts.Reader, run api.CoordinatorRunContext) (string, bool, error) {
+	return "board phase=" + run.CurrentPhase, true, nil
 }
-func (advancingBoard) WorkerBoard(context.Context, *api.Session, prompts.Reader) (string, bool) {
-	return "", false
+func (advancingBoard) WorkerBoard(context.Context, *api.Session, prompts.Reader) (string, bool, error) {
+	return "", false, nil
 }
 func (advancingBoard) BoardInjectHash(string) string { return "board-v1" }
 func (advancingBoard) InvalidateOrientation(string)  {}
@@ -422,10 +422,10 @@ func projectCommandJobsTarget(
 	pDeps := promptloop.ContextDeps{
 		Policy: toolpolicy.NewEngine(toolpolicy.EngineDeps{
 			ToolLister:       fixtureToolLister{sess: sess, list: promptLister},
-			ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 		}),
 		ImplementSessionState: implState,
-		ProjectRootCount:      func(context.Context, *api.Session) int { return rootCount },
+		ProjectRootCount:      func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 		LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 			return toolcontract.ResourcePresence{CommandJobs: true}
 		},
@@ -572,13 +572,13 @@ func runCommandJobsAxisCase(
 	}
 
 	rootCount, wsPath := 1, nonGitDir
-	rootsFn := func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
-		return []map[string]any{{"id": "r1", "label": "root", "path": nonGitDir, "is_primary": true, "is_active": true}}, 1, nonGitDir, 0
+	rootsFn := func(context.Context, *api.Session) ([]map[string]any, int, string, int, error) {
+		return []map[string]any{{"id": "r1", "label": "root", "path": nonGitDir, "is_primary": true, "is_active": true}}, 1, nonGitDir, 0, nil
 	}
 	if tc.zeroRoots {
 		rootCount, wsPath = 0, ""
-		rootsFn = func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
-			return nil, 0, "", 0
+		rootsFn = func(context.Context, *api.Session) ([]map[string]any, int, string, int, error) {
+			return nil, 0, "", 0, nil
 		}
 	}
 

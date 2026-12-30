@@ -37,9 +37,9 @@ type frameCheckingToolPolicy struct {
 	eval rules.EvalContext
 }
 
-func (p *frameCheckingToolPolicy) ListForPrompt(ctx context.Context, sess *api.Session, _ string) []tools.ToolMeta {
+func (p *frameCheckingToolPolicy) ListForPrompt(ctx context.Context, sess *api.Session, _ string) ([]tools.ToolMeta, error) {
 	p.eval, _ = toolpolicy.BuildEvalContext(ctx, toolpolicy.EngineDeps{}, sess, "read", nil)
-	return promptLoopFixtureTools()
+	return promptLoopFixtureTools(), nil
 }
 
 func (*frameCheckingToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -63,9 +63,9 @@ func (s staticCoordinatorFrameSource) BuildCoordinatorTurnFrame(context.Context,
 	return s.frame, nil
 }
 
-func (p *recordingToolPolicy) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta {
+func (p *recordingToolPolicy) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error) {
 	p.listCalls = append(p.listCalls, profileID)
-	return promptLoopFixtureTools()
+	return promptLoopFixtureTools(), nil
 }
 
 func (p *recordingToolPolicy) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {

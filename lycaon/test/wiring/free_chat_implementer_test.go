@@ -95,7 +95,11 @@ func TestFreeChatImplementerChildIncludesCommandInSchema(t *testing.T) {
 	testutil.FailErr(t, "agents.Get", err)
 	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
 	hasCommand := false
-	for _, meta := range policy.ListForPrompt(ctx, child, prof.ToolProfile) {
+	listedMetas, listErr := policy.ListForPrompt(ctx, child, prof.ToolProfile)
+	if listErr != nil {
+		t.Fatalf("ListForPrompt: %v", listErr)
+	}
+	for _, meta := range listedMetas {
 		if meta.Name == "command" {
 			hasCommand = true
 		}

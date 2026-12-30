@@ -157,8 +157,8 @@ func TestRouteChangesRecordUnderTheirVisibleTurn(t *testing.T) {
 	history = append(history, person, watchPrompt)
 	wake := promptinput.Input{HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake}}
 	recoverTurn := promptinput.Input{Recovery: &api.PromptRecovery{Action: "retry"}}
-	if got := svc.Begin(ctx, sess, watchRun, nil, nil, "", "coordinator", watchPrompt.ID); got != nil {
-		t.Fatal("a visible host signal caused a ranking")
+	if got, err := svc.Begin(ctx, sess, watchRun, nil, nil, "", "coordinator", watchPrompt.ID); err != nil || got != nil {
+		t.Fatalf("a visible host signal caused a ranking or error: got=%v err=%v", got, err)
 	}
 	failover(watchPrompt.ID)
 	if !svc.HasRequest(ctx, sess, history) {
@@ -167,8 +167,8 @@ func TestRouteChangesRecordUnderTheirVisibleTurn(t *testing.T) {
 	for _, in := range []promptinput.Input{wake, recoverTurn} {
 		// Fitting can remove the watch and leave the previous instruction.
 		svc.Ledger = turnload.NewLedger()
-		if got := svc.Begin(ctx, sess, in, history, history[:len(history)-1], "", "coordinator", ""); got != nil {
-			t.Fatal("continuing the watch ranked a previous instruction")
+		if got, err := svc.Begin(ctx, sess, in, history, history[:len(history)-1], "", "coordinator", ""); err != nil || got != nil {
+			t.Fatalf("continuing the watch ranked a previous instruction or errored: got=%v err=%v", got, err)
 		}
 		failover(watchPrompt.ID)
 	}

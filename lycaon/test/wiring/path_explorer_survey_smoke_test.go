@@ -32,7 +32,11 @@ func TestPathExplorerChildSchemaUsesNativeCommandSurvey(t *testing.T) {
 	testutil.FailErr(t, "agents.Get", err)
 	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
 	var schema []string
-	for _, meta := range policy.ListForPrompt(ctx, child, prof.ToolProfile) {
+	listedMetas, listErr := policy.ListForPrompt(ctx, child, prof.ToolProfile)
+	if listErr != nil {
+		t.Fatalf("ListForPrompt: %v", listErr)
+	}
+	for _, meta := range listedMetas {
 		schema = append(schema, meta.Name)
 	}
 	for _, forbidden := range []string{"edit", "replace_lines", "code_rewrite", "restore_version", "chmod", "chown", "read", "find", "grep"} {

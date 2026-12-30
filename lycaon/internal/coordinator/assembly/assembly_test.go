@@ -67,9 +67,9 @@ func TestMergeEffectivePromptSurfacePrefersMachine(t *testing.T) {
 	called := false
 	engine := &AssemblyEngine{}
 	engine.SetDeps(withTestTurnReader(AssemblyDeps{
-		EffectivePromptSurface: func(context.Context, *api.Session) prompts.AgentPromptSurface {
+		EffectivePromptSurface: func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
 			called = true
-			return prompts.AgentPromptSurface{Fingerprint: "callback"}
+			return prompts.AgentPromptSurface{Fingerprint: "callback"}, nil
 		},
 	}))
 	vars := map[string]any{}
