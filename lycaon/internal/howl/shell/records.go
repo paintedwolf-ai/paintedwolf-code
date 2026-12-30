@@ -13,10 +13,6 @@ import (
 	"modernc.org/sqlite"
 )
 
-// ErrReviewDenied marks a denial by a person or by policy. A failure of the
-// approval service must not carry it.
-var ErrReviewDenied = errors.New("request approval denied")
-
 // RecordRequestHost makes record relations writable for one session.
 type RecordRequestHost struct {
 	Store     *recordcommits.Store
@@ -181,8 +177,6 @@ func approvalFailure(err error) error {
 	switch {
 	case err == nil, recordcommits.Refused(err), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
-	case errors.Is(err, ErrReviewDenied), Kind(err) == ReviewDenied:
-		return classify(ReviewDenied, err)
 	default:
 		return classify(Admission, err)
 	}

@@ -2,12 +2,14 @@ package shell
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"maps"
 	"math"
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )

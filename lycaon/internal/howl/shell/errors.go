@@ -153,6 +153,9 @@ func decidedKind(err error) ErrorKind {
 	if err == nil {
 		return ""
 	}
+	if errors.Is(err, recordcommits.ErrUncertain) {
+		return Uncertain
+	}
 	kind := causeKind(err)
 	var limit *hardening.Limit
 	switch {
