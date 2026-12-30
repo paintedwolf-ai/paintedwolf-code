@@ -120,7 +120,6 @@ type Prepared struct {
 	Operation string
 	Mode      string
 	Argv      commandprogram.BoundArgv
-	operands  queryOperands
 	Review    commandprogram.ArgvReview
 	owners    *Owners
 	program   Program
@@ -140,8 +139,8 @@ func queryMode(spec toolcontract.CommandSpecification, bound commandprogram.Boun
 }
 
 // Prepare binds a reached command through the catalog option grammar. It
-// resolves ambiguous operands without opening their contents.
-func (o *Owners) Prepare(ctx context.Context, program Program, request commandprogram.OperationRequest) (Prepared, error) {
+// reads and writes nothing.
+func (o *Owners) Prepare(program Program, request commandprogram.OperationRequest) (Prepared, error) {
 	if err := request.Validate(); err != nil {
 		return Prepared{}, err
 	}
@@ -155,19 +154,15 @@ func (o *Owners) Prepare(ctx context.Context, program Program, request commandpr
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 	if err != nil {
-		return Prepared{}, projectpaths.RefuseArgv(err, spec)
+		return Prepared{}, nativeutility.ArgvRejection(err, spec)
 	}
 	mode := queryMode(spec, bound)
 	review := bound.Review(o.ops[command])
 	if command == "jq-edit" {
 		review.PairSinks = map[string]string{"--arg": editVarsSlot}
 	}
-	operands, err := readOperands(ctx, bound, program.Paths)
-	if err != nil {
-		return Prepared{}, err
-	}
-	review.PathTargets = queryPathTargets(bound, operands)
-	return Prepared{Operation: o.ops[command], Mode: mode, Argv: bound, operands: operands, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
+	review.PathTargets = queryPathTargets(bound, program.Paths)
+	return Prepared{Operation: o.ops[command], Mode: mode, Argv: bound, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
 }
 
 // InvokeOwner runs the bound utility once and settles its producer outcome.
@@ -185,13 +180,17 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if err == nil {
 		err = ctx.Err()
 	}
+	if streams.Input != nil {
+		_ = streams.Input.Close()
+	}
 	return inv.settle(err)
 }
 
 // Invoke prepares and runs one request, settling a binding refusal as the
 // producer outcome.
 func (o *Owners) Invoke(ctx context.Context, tc tools.ToolContext, program Program, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-	prepared, err := o.Prepare(ctx, program, request)
+	//nolint:contextcheck // Query target preparation uses the bound ProgramPaths frame context.
+	prepared, err := o.Prepare(program, request)
 	if err != nil {
 		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 		if reject := toolrejection.AsToolReject(err); reject != nil {

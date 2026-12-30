@@ -26,6 +26,21 @@ func ReadOnlyLanguageV1() (LanguageCatalog, error) {
 	return operationLanguage()
 }
 
+// CatalogCommand returns the frozen catalog's declaration of a command, which
+// callers must treat as immutable.
+func CatalogCommand(name string) (CommandSpecification, error) {
+	catalog, err := operationLanguage()
+	if err != nil {
+		return CommandSpecification{}, err
+	}
+	for _, command := range catalog.Commands {
+		if command.Name == name {
+			return command, nil
+		}
+	}
+	return CommandSpecification{}, fmt.Errorf("the command catalog declares no %q", name)
+}
+
 var languageDigest = sync.OnceValue(func() string {
 	sum := sha256.Sum256([]byte(languageV1JSON))
 	return hex.EncodeToString(sum[:])

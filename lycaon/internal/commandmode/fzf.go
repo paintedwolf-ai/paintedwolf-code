@@ -6,8 +6,7 @@ import (
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // FzfMode classifies the effect tier of an fzf invocation.
@@ -15,7 +14,7 @@ type FzfMode string
 
 const (
 	// FzfModeReadOnly covers pure non-interactive filtering and static
-	// help/version/man/shell-integration output with no external side effects.
+	// help/version/shell-integration output with no external side effects.
 	FzfModeReadOnly FzfMode = "read-only"
 	// FzfModeInteractive covers PTY selection without external command,
 	// history, listener, walker, or multiplexer side effects.
@@ -52,7 +51,7 @@ func ClassifyFzfInvocation(argv []string, invocationEnv map[string]string, optio
 	// argv alone to see if it already proves effect-capable mode; otherwise
 	// conservatively withhold a read-only guarantee.
 	if invocationEnv == nil || (invocationEnv["FZF_DEFAULT_OPTS_FILE"] != "" && !optionFileKnown) || !optionFileKnown {
-		explicitOpts, err := fzf.ParseHostOptions(args, nil, nil, false)
+		explicitOpts, err := parseFzf(args, nil, nil)
 		if err != nil {
 			return FzfClassification{}, err
 		}
@@ -71,7 +70,7 @@ func ClassifyFzfInvocation(argv []string, invocationEnv map[string]string, optio
 		}, nil
 	}
 
-	opts, err := fzf.ParseHostOptions(args, invocationEnv, optionFileSnapshot, false)
+	opts, err := parseFzf(args, invocationEnv, optionFileSnapshot)
 	if err != nil {
 		return FzfClassification{}, err
 	}
@@ -86,9 +85,9 @@ func ClassifyFzfInvocation(argv []string, invocationEnv map[string]string, optio
 		classification.OptionFileRevision = hex.EncodeToString(sum[:])
 	}
 
-	// Static exiting modes (--help, --version, --man, shell integration) emit
+	// Static exiting modes (--help, --version, shell integration) emit
 	// static text and exit immediately.
-	if opts.Help || opts.Version || opts.Man || opts.Bash || opts.Zsh || opts.Fish || opts.Nushell {
+	if opts.Help || opts.Version || opts.Bash || opts.Zsh || opts.Fish || opts.Nushell {
 		classification.Mode = FzfModeReadOnly
 		return classification, nil
 	}
@@ -97,7 +96,7 @@ func ClassifyFzfInvocation(argv []string, invocationEnv map[string]string, optio
 	// options (preview, bind, listen, tmux, walker), except --history which
 	// upstream opens during option processing.
 	if opts.Filter != nil {
-		if opts.HistoryPath != "" {
+		if FzfKeepsHistory(opts) {
 			classification.Mode = FzfModeEffect
 			classification.Reasons = []string{"--history"}
 			return classification, nil
@@ -116,6 +115,22 @@ func ClassifyFzfInvocation(argv []string, invocationEnv map[string]string, optio
 	return classification, nil
 }
 
+// parseFzf reads the options with fzf's own parser and refuses by name one
+// this host does not carry out, wherever it was given.
+func parseFzf(args []string, env map[string]string, optionFile []byte) (*fzf.HostOptions, error) {
+	opts, err := fzf.ParseHostOptions(args, env, optionFile, false)
+	if err != nil {
+		return nil, err
+	}
+	return opts, commandprogram.RefuseUndeclaredFzf(opts)
+}
+
+// FzfKeepsHistory reports whether the invocation writes a history file. The
+// null device keeps nothing, as for a redirect to it.
+func FzfKeepsHistory(opts *fzf.HostOptions) bool {
+	return opts != nil && opts.HistoryPath != "" && !fspath.HostOperandNames().Null(opts.HistoryPath)
+}
+
 func stripCommandName(argv []string) []string {
 	if len(argv) > 0 && argv[0] == "fzf" {
 		return argv[1:]
@@ -128,7 +143,7 @@ func fzfEffectTriggers(opts *fzf.HostOptions, includeDefaultCommand bool) []stri
 		return nil
 	}
 	var reasons []string
-	if opts.HistoryPath != "" {
+	if FzfKeepsHistory(opts) {
 		reasons = append(reasons, "--history")
 	}
 	if opts.Filter == nil {
@@ -165,53 +180,9 @@ func FzfModeFromBound(bound commandprogram.BoundArgv) (string, bool) {
 	if bound.Command != "fzf" {
 		return "", false
 	}
-	words := make([]string, 0, len(bound.Items)+1)
-	words = append(words, "fzf")
-	for _, item := range bound.Items {
-		if item.Operand != nil {
-			words = append(words, item.Operand.Value)
-		} else if item.Option != nil {
-			words = append(words, item.Option.Key)
-			for _, v := range item.Option.Values {
-				words = append(words, v.Value)
-			}
-		}
-	}
-	classified, err := ClassifyFzfInvocation(words, nil, nil, false)
+	classified, err := ClassifyFzfInvocation(commandprogram.FzfWords(bound), nil, nil, false)
 	if err != nil || !classified.Known || classified.Mode == "" {
 		return "", false
 	}
 	return string(classified.Mode), true
-}
-
-func bindFzfArgv(argv commandprogram.Fields) (commandprogram.BoundArgv, error) {
-	raw := make([]string, 0, max(0, len(argv)-1))
-	for i := 1; i < len(argv); i++ {
-		raw = append(raw, argv[i].Value)
-	}
-	opts, err := fzf.ParseHostOptions(raw, nil, nil, false)
-	if err != nil {
-		word := ""
-		var span toolcontract.SourceSpan
-		if len(argv) > 1 {
-			word = argv[1].Value
-			span = argv[1].Span
-		}
-		return commandprogram.BoundArgv{Command: "fzf"}, &commandprogram.ArgvError{
-			Code:     policycode.CommandOperandInvalid,
-			Word:     word,
-			Expected: err.Error(),
-			Span:     span,
-		}
-	}
-	items := make([]commandprogram.BoundItem, 0, len(raw))
-	for i := 1; i < len(argv); i++ {
-		field := argv[i]
-		items = append(items, commandprogram.BoundItem{Operand: &field})
-	}
-	return commandprogram.BoundArgv{
-		Command: "fzf",
-		Items:   items,
-		Help:    opts.Help,
-	}, nil
 }

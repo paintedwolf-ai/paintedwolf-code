@@ -7,9 +7,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/fzfprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -49,8 +51,28 @@ type OpenResult struct {
 	Receipt *surveyreceipt.Receipt `json:"receipt,omitempty"`
 }
 
-// OpenHandler builds the terminal_open handler.
-func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
+type openConfig struct {
+	boundary *sandbox.Boundary
+}
+
+// OpenOption configures optional host dependencies for terminal_open.
+type OpenOption func(*openConfig)
+
+// WithBoundary attaches the host sandbox boundary to terminal_open.
+func WithBoundary(b *sandbox.Boundary) OpenOption {
+	return func(c *openConfig) {
+		c.boundary = b
+	}
+}
+
+// OpenHandler builds the terminal_open handler with its host options.
+func OpenHandler(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
+	var cfg openConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		in, err := parseTerminalOpenArgs(args)
 		if err != nil {
@@ -150,6 +172,16 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			drafts, err = tools.SaveLaunchDrafts(ctx, tctx)
 			return hostcmd.SourceIdentity{}, err
 		}
+		if stages[0].Name == "fzf" {
+			if err := validateFzfTerminalArgs(stages[0].Args); err != nil {
+				egressLease.Close(ctx)
+				return "", err
+			}
+			if req.Stages[0].Name, req.Stages[0].Args, err = fzfprogram.Command(stages[0].Args); err != nil {
+				egressLease.Close(ctx)
+				return "", err
+			}
+		}
 		handle, err := bg.Terminal.StartPTY(
 			ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID, tctx.Identity.ProjectID,
 			req, hostRunner, in.WinSize, facts,
@@ -193,6 +225,39 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		out, _ := literaljson.Marshal(outPayload)
 		return string(out), nil
 	}
+}
+
+func validateFzfTerminalArgs(args []string) error {
+	catalog, err := toolcontract.LanguageV1()
+	if err != nil {
+		return err
+	}
+	var spec toolcontract.CommandSpecification
+	for _, cmd := range catalog.Commands {
+		if cmd.Name == "fzf" {
+			spec = cmd
+			break
+		}
+	}
+	if spec.Name == "" {
+		return nil
+	}
+	fields := make(commandprogram.Fields, 0, len(args)+1)
+	fields = append(fields, commandprogram.Field{Value: "fzf"})
+	for _, a := range args {
+		fields = append(fields, commandprogram.Field{Value: a})
+	}
+	if _, err := (commandprogram.CatalogBinder{}).Bind(spec, fields); err != nil {
+		var bindErr *commandprogram.ArgvError
+		if errors.As(err, &bindErr) {
+			return &toolrejection.ToolReject{
+				Code: bindErr.Code,
+				Data: bindErr.Facts(spec),
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 // canonicalCommandEcho returns the reference-bearing command line.

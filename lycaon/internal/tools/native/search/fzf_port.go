@@ -4,16 +4,15 @@ import (
 	"context"
 	"errors"
 
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
 )
 
-// HostFzfEffectPort implements FzfEffectPort for portable command fzf
-// invocations that carry host effects (such as --history in filter mode) while
-// preserving no-terminal refusal for interactive-only effect modes.
+// HostFzfEffectPort implements FzfEffectPort for an fzf filter that keeps a
+// history file.
 // All file and permission checks delegate to fzfhost.HostAuthority backed by
 // the invocation's real ToolContext and ProgramPaths (no default booleans),
 // and filter execution delegates to IS04's single runFzfFilter implementation.
@@ -37,23 +36,6 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 		cwd = req.ToolContext.ActiveRootPath()
 	}
 
-	// Non-filter effect-capable modes require an interactive terminal surface.
-	if req.Options.Filter == nil {
-		res := toolcontract.ProducerResult{
-			Status:          2,
-			Terminal:        toolcontract.ProducerFailed,
-			EffectCertainty: toolcontract.EffectNone,
-		}
-		rej := &toolrejection.ToolReject{
-			Code: policycode.FzfTerminalRequired,
-			Data: map[string]any{
-				"reason":  "interactive_effect_requires_terminal",
-				"reasons": req.Classification.Reasons,
-			},
-		}
-		return res, rej
-	}
-
 	hostAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
 		ToolContext:  req.ToolContext,
 		Paths:        req.Paths,
@@ -63,7 +45,7 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 	})
 
 	effectCertainty := toolcontract.EffectNone
-	if req.Options.HistoryPath != "" {
+	if commandmode.FzfKeepsHistory(req.Options) {
 		created, err := hostAuth.EnsureHistoryFile(ctx, req.Options.HistoryPath)
 		if err != nil {
 			var ref *fzfhost.RefusalError

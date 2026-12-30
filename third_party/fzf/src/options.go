@@ -602,6 +602,7 @@ type Options struct {
 	FreezeRight       int
 	WithNth           func(Delimiter) func([]Token, int32) string
 	WithNthExpr       string
+	algoV1            bool
 	AcceptNth         func(Delimiter) func([]Token, int32) string
 	Delimiter         Delimiter
 	Sort              int
@@ -2532,6 +2533,17 @@ type hostParseState struct {
 	algoV1        bool
 	historyPath   string
 	hasWalkerFlag bool
+	words         []HostOptionWord
+	wordsDone     bool
+	unknown       bool
+}
+
+// HostOptionWord is one option as the parser read it. Its separate values are
+// the words up to the next option.
+type HostOptionWord struct {
+	Index    int
+	Name     string
+	Attached *string
 }
 
 func parseOptions(index *int, opts *Options, allArgs []string) error {
@@ -2683,6 +2695,9 @@ func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hos
 			arg = tokens[0]
 			val = &tokens[1]
 		}
+		if host != nil {
+			host.words = append(host.words, HostOptionWord{Index: i, Name: arg, Attached: val})
+		}
 		switch arg {
 		case "--man":
 			clearExitingOpts()
@@ -2771,6 +2786,7 @@ func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hos
 			if host != nil {
 				host.algoV1 = str == "v1"
 			}
+			opts.algoV1 = str == "v1"
 		case "--scheme":
 			str, err := nextString("scoring scheme required (default|path|history)")
 			if err != nil {
@@ -3535,6 +3551,9 @@ func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hos
 					return err
 				}
 			} else {
+				if host != nil {
+					host.unknown = true
+				}
 				return errors.New("unknown option: " + arg)
 			}
 		}
@@ -3544,6 +3563,9 @@ func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hos
 		}
 	}
 	*index += len(allArgs)
+	if host != nil {
+		host.wordsDone = true
+	}
 
 	if opts.HeaderLines < 0 {
 		return errors.New("header lines must be a non-negative integer")

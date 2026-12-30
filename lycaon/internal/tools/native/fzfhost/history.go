@@ -18,10 +18,6 @@ import (
 // historyFileMode is the mode fzf gives a history file it creates.
 const historyFileMode os.FileMode = 0o600
 
-// historyWriteAttempts bounds re-reads when another writer moves the history
-// file between its read and the commit.
-const historyWriteAttempts = 3
-
 // ErrHistoryChanged reports that the history file no longer holds its read base.
 var ErrHistoryChanged = errors.New("fzf history changed before commit")
 
@@ -128,48 +124,6 @@ func (h *HostAuthority) EnsureHistoryFile(ctx context.Context, path string) (cre
 		return false, nil
 	}
 	return err == nil, err
-}
-
-// AppendHistoryLine appends entry as fzf does: the newest maxSize lines, each
-// newline-terminated, replace the file atomically through the host write door.
-// A concurrent change re-reads the file so no other writer's entry is lost.
-// The write lands after the accepting call returns, so a refusal is recorded
-// as a history receipt.
-func (h *HostAuthority) AppendHistoryLine(ctx context.Context, path string, entry string, maxSize int) error {
-	if entry == "" {
-		return nil
-	}
-	err := h.appendHistoryLine(ctx, path, entry, maxSize)
-	if err != nil {
-		code, reason := structuredReceiptOutcome(err)
-		h.recordReceipt(ChildReceipt{Kind: "history", Refused: true, RefusalCode: code, Reason: reason})
-	}
-	return err
-}
-
-func (h *HostAuthority) appendHistoryLine(ctx context.Context, path string, entry string, maxSize int) error {
-	read, write, err := h.bindHistoryReadWrite(ctx, path)
-	if err != nil {
-		return err
-	}
-	for range historyWriteAttempts {
-		lines, base, err := h.readHistory(read)
-		if err != nil {
-			return err
-		}
-		lines = append(lines, entry)
-		if maxSize > 0 && len(lines) > maxSize {
-			lines = lines[len(lines)-maxSize:]
-		}
-		content := strings.Join(lines, "\n") + "\n"
-		if int64(len(content)) > h.cfg.MaxHistoryBytes {
-			return &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "history_budget_exceeded"}
-		}
-		if err := h.publishHistory(ctx, write, base, []byte(content)); !errors.Is(err, ErrHistoryChanged) {
-			return err
-		}
-	}
-	return &RefusalError{Code: policycode.FzfHistoryRefused, Effect: "history", Reason: "history_changed"}
 }
 
 func (h *HostAuthority) publishHistory(ctx context.Context, bound projectpaths.BoundPath, base string, content []byte) error {

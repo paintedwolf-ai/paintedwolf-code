@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -83,10 +84,8 @@ type Owners struct {
 	// OnPipelinePlan observes which typed or generic pipeline plan ran.
 	OnPipelinePlan        func(commandprogram.TypedPipePlan)
 	OnBeforePreloadAccept func()
-	// FzfTerminal and FzfEffect are typed ports for interactive and
-	// effect-capable fzf execution (IS09).
-	FzfTerminal FzfTerminalPort
-	FzfEffect   FzfEffectPort
+	// FzfEffect runs fzf invocations that carry host effects.
+	FzfEffect FzfEffectPort
 
 	// overrides replaces catalog limits in fixtures that cannot reach them.
 	overrides map[string]int64
@@ -231,7 +230,7 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 	var bindErr *commandprogram.ArgvError
 	if err != nil {
 		if !errors.As(err, &bindErr) || bindErr.Code != policycode.CommandOperandInvalid {
-			return Prepared{}, projectpaths.RefuseArgv(err, spec)
+			return Prepared{}, nativeutility.ArgvRejection(err, spec)
 		}
 	}
 	review := bound.Review(o.ops[spec.Name])
@@ -246,11 +245,8 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 	if spec.ModeSelector == toolcontract.ModeSelectorFzfInvocation && bindErr == nil {
 		plan, planMode, planErr := o.prepareFzf(ctx, paths, request, &review)
 		if planErr != nil {
-			var argvErr *commandprogram.ArgvError
-			if errors.As(planErr, &argvErr) && argvErr.Code == policycode.CommandOperandInvalid {
-				bindErr = argvErr
-			} else {
-				return Prepared{}, planErr
+			if !errors.As(planErr, &bindErr) || bindErr.Code != policycode.CommandOperandInvalid {
+				return Prepared{}, nativeutility.ArgvRejection(planErr, spec)
 			}
 		} else {
 			fzfPlan = plan
@@ -265,6 +261,10 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 // filesystem authority.
 func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
+	if bound.Command == "fzf" {
+		// prepareFzf names fzf's files: its defaults can name them as well.
+		return targets
+	}
 	for _, item := range bound.Items {
 		if item.Option != nil && item.Option.ValueRole == "path" {
 			for _, value := range item.Option.Values {
@@ -272,7 +272,7 @@ func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarg
 			}
 		}
 	}
-	if bound.Command == "fzf" || bound.Command == "readtags" {
+	if bound.Command == "readtags" {
 		return targets
 	}
 	paths, write := bound.Operands(), false
@@ -298,7 +298,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if p.run == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("search invocation is not prepared")
 	}
-	if p.Argv.Help && p.spec.Name != "rg" && p.spec.Name != "fzf" && p.spec.Name != "readtags" {
+	if p.Argv.Help && p.spec.Name != "rg" && p.spec.Name != "readtags" {
 		if streams.Input != nil {
 			_ = streams.Input.Close()
 		}

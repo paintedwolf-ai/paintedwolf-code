@@ -81,21 +81,29 @@ func (o *Owners) prepareFzf(ctx context.Context, paths *projectpaths.ProgramPath
 
 	classified, err := commandmode.ClassifyFzfInvocation(rawArgs, env, optFileBytes, optionFileKnown)
 	if err != nil {
-		word := ""
-		var span toolcontract.SourceSpan
-		if len(request.Argv) > 1 {
-			word = request.Argv[1].Value
-			span = request.Argv[1].Span
+		var refused *commandprogram.ArgvError
+		if errors.As(err, &refused) {
+			refused.Span = request.Argv[0].Span
+			return nil, "", refused
 		}
+		// The words bound on their own, so the refusal is about the defaults
+		// they were read with.
 		return nil, "", &commandprogram.ArgvError{
 			Code:     policycode.CommandOperandInvalid,
-			Word:     word,
+			Command:  request.Argv[0].Value,
+			Word:     request.Argv[0].Value,
 			Expected: err.Error(),
-			Span:     span,
+			Span:     request.Argv[0].Span,
 		}
 	}
 
-	if classified.Options != nil && classified.Options.HistoryPath != "" {
+	// A selection is made on a screen, which a command has none of, so nobody
+	// is asked to approve what it would start.
+	if classified.Known && classified.Mode != commandmode.FzfModeReadOnly && classified.Options.Filter == nil {
+		return nil, "", fzfTerminalRequired(classified.Reasons)
+	}
+
+	if commandmode.FzfKeepsHistory(classified.Options) {
 		review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: classified.Options.HistoryPath, Write: true})
 	}
 
@@ -135,7 +143,7 @@ func runFzf(inv *invocation) error {
 
 	opts := plan.classified.Options
 	if opts.Help {
-		_, err := inv.out.WriteString(fzf.HostUsageText())
+		_, err := inv.out.WriteString(inv.spec.Help() + "\n")
 		return err
 	}
 	if opts.Version {
@@ -158,40 +166,20 @@ func runFzf(inv *invocation) error {
 		_, err := inv.out.WriteString(fzfassets.NushellScript())
 		return err
 	}
-	if opts.Man {
-		_, err := inv.out.Write(fzfassets.ManPage())
-		return err
-	}
 
-	switch plan.classified.Mode {
-	case commandmode.FzfModeInteractive:
-		return runFzfInteractive(inv, plan.classified)
-	case commandmode.FzfModeEffect:
+	if plan.classified.Mode == commandmode.FzfModeEffect {
 		return runFzfEffect(inv, plan.classified)
-	case commandmode.FzfModeReadOnly:
-	}
-
-	if opts.Filter == nil {
-		return runFzfInteractive(inv, plan.classified)
 	}
 	return runFzfFilter(inv, opts)
 }
 
-func runFzfInteractive(inv *invocation, classified commandmode.FzfClassification) error {
-	if inv.owners.FzfTerminal == nil {
-		return nativeutility.Unsupported(inv.spec, inv.request.Argv[0], "interactive fzf requires an admitted terminal port (use -f/--filter for non-interactive filtering)")
+// fzfTerminalRequired refuses a selection a person or an agent would have to
+// make on a screen: a command has none.
+func fzfTerminalRequired(reasons []string) error {
+	return &toolrejection.ToolReject{
+		Code: policycode.FzfTerminalRequired,
+		Data: map[string]any{"command": "fzf", "reasons": reasons},
 	}
-	res, err := inv.owners.FzfTerminal.RunInteractive(inv.ctx, FzfTerminalRequest{
-		Options:        classified.Options,
-		Classification: classified,
-		Streams: commandprogram.Streams{
-			Input:  io.NopCloser(inv.input),
-			Output: inv.out,
-			Error:  inv.stderr,
-		},
-		ToolContext: inv.tc,
-	})
-	return applyFzfPortResult(inv, res, err)
 }
 
 func runFzfEffect(inv *invocation, classified commandmode.FzfClassification) error {

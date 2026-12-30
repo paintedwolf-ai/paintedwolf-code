@@ -31,8 +31,10 @@ func TestUnresolvedModesAreDeclaredAndTaken(t *testing.T) {
 		if _, ok := h.owners.spec(command.Name); !ok {
 			continue
 		}
-		argv := append([]string{command.Name}, command.Unsupported.Words...)
+		// Without an environment the defaults of the command are not known.
+		argv := []string{command.Name, "-f", "alpha"}
 		req := requestFor(h, argv...)
+		req.Environment = nil
 		if mode, ok := h.owners.SelectMode(req.Argv); ok {
 			t.Fatalf("%v settles to %q; want an unsettled invocation", argv, mode)
 		}
