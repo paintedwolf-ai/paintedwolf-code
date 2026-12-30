@@ -994,7 +994,7 @@ func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
 	}
 }
 
-func (h *roundsOutcomeBridgeHarness) ReadTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+func (h *roundsOutcomeBridgeHarness) TaskByID(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok, err := h.queue.reads.ReadTask(ctx, jobID)
 	if err != nil || !ok || task == nil {
 		return workeroutcomes.SummaryInput{}, false, err

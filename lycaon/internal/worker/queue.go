@@ -134,28 +134,6 @@ func captureWorkerSubject(tctx tools.ToolContext, queue subjectQueue, id string)
 	}
 }
 
-// filterLiveOverlays keeps the write overlays promote or reject can still
-// target: in-flight write workers, and ended ones that kept a workspace and
-// still have an in-flight merge status.
-func filterLiveOverlays(tasks []api.WorkerTask) []api.WorkerTask {
-	out := make([]api.WorkerTask, 0, len(tasks))
-	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() {
-			continue
-		}
-		if !task.Status.IsTerminal() {
-			if task.MergeStatus == "" || task.MergeStatus.IsInFlight() {
-				out = append(out, task)
-			}
-			continue
-		}
-		if strings.TrimSpace(task.WorkspaceRoot) != "" && task.MergeStatus.IsInFlight() {
-			out = append(out, task)
-		}
-	}
-	return out
-}
-
 // ExecuteFailureRenderer renders Den-facing worker execute failure copy.
 type ExecuteFailureRenderer interface {
 	RenderExecuteFailure(err error) api.WorkerFailure

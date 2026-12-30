@@ -707,7 +707,7 @@ type overlayOutcomeTracker struct {
 	onProject   func()
 }
 
-func (o *overlayOutcomeTracker) ReadTask(ctx context.Context, id string) (workeroutcomes.SummaryInput, bool, error) {
+func (o *overlayOutcomeTracker) TaskByID(ctx context.Context, id string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok, err := o.queue.reads.ReadTask(ctx, id)
 	if err != nil || !ok || task == nil {
 		return workeroutcomes.SummaryInput{}, false, err
