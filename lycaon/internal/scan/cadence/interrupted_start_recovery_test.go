@@ -3,6 +3,7 @@ package cadence
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -245,16 +246,19 @@ func TestCorruptStoredPassTargetsReleaseHungSeriesRows(t *testing.T) {
 	cases := []struct {
 		name      string
 		rootsJSON func(canonical string) string
+		wantErr   string
 	}{
 		{
 			name:      "non_array_json",
 			rootsJSON: func(string) string { return `{"corrupt":true}` },
+			wantErr:   "required_roots_json: json: cannot unmarshal object",
 		},
 		{
 			name: "empty_root_id",
 			rootsJSON: func(canonical string) string {
-				return `[{"root_id":"","canonical_path":` + `"` + canonical + `"` + `}]`
+				return `[{"root_id":"","canonical_path":` + `"` + canonical + `"` + `,"scanners":["lycaon-sast"]}]`
 			},
+			wantErr: "empty root_id",
 		},
 	}
 	for _, tc := range cases {
@@ -284,6 +288,9 @@ func TestCorruptStoredPassTargetsReleaseHungSeriesRows(t *testing.T) {
 			foundCorrupt := false
 			for _, p := range owed {
 				if p.ID == corruptPass.ID && p.CorruptErr != nil {
+					if !strings.Contains(p.CorruptErr.Error(), tc.wantErr) {
+						t.Fatalf("corrupt pass %s err = %v, want substring %q", corruptPass.ID, p.CorruptErr, tc.wantErr)
+					}
 					foundCorrupt = true
 				}
 			}

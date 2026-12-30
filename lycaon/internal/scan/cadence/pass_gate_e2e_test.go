@@ -222,15 +222,31 @@ func TestPassWithoutFrozenRootsStaysIncomplete(t *testing.T) {
 }
 
 func TestUnreadableFrozenRootsFailPassListing(t *testing.T) {
-	for _, tc := range []struct{ name, roots string }{
-		{"wrong shape", `{"not":"an-array"}`},
-		{"contradictory incarnations", `[{"root_id":"root-app","incarnation":"inc-1"},{"root_id":"root-app","incarnation":"inc-2"}]`},
+	for _, tc := range []struct {
+		name    string
+		roots   func(canonical string) string
+		wantErr string
+	}{
+		{
+			name:    "wrong shape",
+			roots:   func(string) string { return `{"not":"an-array"}` },
+			wantErr: "required_roots_json: json: cannot unmarshal object",
+		},
+		{
+			name: "contradictory incarnations",
+			roots: func(canonical string) string {
+				return `[{"root_id":"root-app","incarnation":"inc-1","canonical_path":"` + canonical + `","scanners":["lycaon-sast"]},{"root_id":"root-app","incarnation":"inc-2","canonical_path":"` + canonical + `","scanners":["lycaon-sast"]}]`
+			},
+			wantErr: "contradictory incarnations",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newGatedPassFixture(t)
-			f.insertHistoricalPass(t, tc.roots)
-			if _, err := f.store.FullPasses.ListAllPasses(t.Context()); !errors.Is(err, scanbase.ErrCorruptPassRoots) {
-				t.Fatalf("required roots %s: err = %v, want ErrCorruptPassRoots", tc.roots, err)
+			roots := tc.roots(f.canonical)
+			f.insertHistoricalPass(t, roots)
+			_, err := f.store.FullPasses.ListAllPasses(t.Context())
+			if !errors.Is(err, scanbase.ErrCorruptPassRoots) || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("required roots %s: err = %v, want ErrCorruptPassRoots containing %q", roots, err, tc.wantErr)
 			}
 		})
 	}

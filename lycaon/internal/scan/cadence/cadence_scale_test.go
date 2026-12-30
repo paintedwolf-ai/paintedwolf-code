@@ -44,6 +44,10 @@ func TestCadenceDispatchRequeuesWhenCallerDeadlineExpires(t *testing.T) {
 }
 
 func TestCadenceHeartbeatKeepsALiveClaimFromBeingRecovered(t *testing.T) {
+	origHeartbeat := dispatchHeartbeatEvery
+	dispatchHeartbeatEvery = 10 * time.Millisecond
+	t.Cleanup(func() { dispatchHeartbeatEvery = origHeartbeat })
+
 	clock := newTestClock()
 	cadence, store, coord := newBlockingCadence(t, clock)
 	dir := t.TempDir()
@@ -60,15 +64,24 @@ func TestCadenceHeartbeatKeepsALiveClaimFromBeingRecovered(t *testing.T) {
 		defer coord.mu.Unlock()
 		return coord.waited > 0
 	})
-	// Heartbeats retain the claim while publication waits beyond its TTL.
+	// The automatic claim heartbeat must refresh ClaimHeartbeatAt while publication
+	// waits beyond its TTL, keeping Tick from recovering the live claim.
 	clock.Advance(scanbase.DispatchClaimTTL + time.Minute)
-	rows, err := store.Series.ListSeriesForPath(context.Background(), canonical)
-	testutil.FailErr(t, "ListSeriesForPath", err)
-	for i := range rows {
-		testutil.FailErr(t, "heartbeat", store.Series.HeartbeatClaim(context.Background(), rows[i], clock.Now()))
-	}
+	wantAt := clock.Now()
+	testutil.WaitFor(t, "automatic heartbeat refreshes all live claims", func() bool {
+		rows, err := store.Series.ListSeriesForPath(context.Background(), canonical)
+		if err != nil || len(rows) == 0 {
+			return false
+		}
+		for _, row := range rows {
+			if row.DispatchToken == "" || row.ClaimHeartbeatAt.Before(wantAt) {
+				return false
+			}
+		}
+		return true
+	})
 	cadence.Tick(context.Background())
-	rows, err = store.Series.ListSeriesForPath(context.Background(), canonical)
+	rows, err := store.Series.ListSeriesForPath(context.Background(), canonical)
 	testutil.FailErr(t, "ListSeriesForPath after tick", err)
 	for _, row := range rows {
 		if row.DispatchToken == "" {

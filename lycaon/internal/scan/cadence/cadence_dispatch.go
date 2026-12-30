@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const dispatchHeartbeatEvery = scanbase.DispatchClaimTTL / 4
+var dispatchHeartbeatEvery = scanbase.DispatchClaimTTL / 4
 
 const dispatchCleanupTimeout = 5 * time.Second
 
