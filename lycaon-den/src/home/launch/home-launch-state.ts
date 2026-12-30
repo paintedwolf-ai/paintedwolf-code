@@ -44,8 +44,8 @@ type State = {
 };
 
 type PendingCompositionWrite =
-  | { kind: "save"; composition: CompositionRecord }
-  | { kind: "clear"; id?: string; maxRevision?: number };
+  | { kind: "save"; composition: CompositionRecord; base?: Pick<CompositionRecord, "text" | "mode" | "chips"> }
+  | { kind: "clear"; id?: string; maxRevision?: number; expected?: Pick<CompositionRecord, "text" | "mode" | "chips"> };
 
 const [state, setState] = createStore<State>({ loaded: false, records: {}, runtime: {} });
 
@@ -55,6 +55,8 @@ export const launchStore = {
   /** Launches removed in this window; persistence drops them from the shared manifest. */
   removedHere: new Set<string>(),
   pendingSubmissions: new Map<string, Promise<void>>(),
+  submittedContent: new Map<string, Pick<CompositionRecord, "text" | "mode" | "chips">>(),
+  failedStateFields: new Set<string>(),
   heldBytes: new Map<string, Blob>(),
   compositionToSave: undefined as PendingCompositionWrite | undefined,
   writeChain: Promise.resolve(),
