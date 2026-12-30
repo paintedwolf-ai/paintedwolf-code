@@ -35,6 +35,7 @@ func TestDependabotSeparatesMajorsAndPreservesHolds(t *testing.T) {
 		}},
 		rows: []row{
 			{dependency: "held", judgement: judgement{Updates: updatesHold}},
+			{dependency: "patches-only", judgement: judgement{Updates: updatesPatchOnly}},
 			{dependency: "pinned-major", judgement: judgement{Updates: updatesNoMajor}},
 		},
 	}}
@@ -54,7 +55,8 @@ func TestDependabotSeparatesMajorsAndPreservesHolds(t *testing.T) {
 				UpdateTypes []string `yaml:"update-types"`
 			} `yaml:"groups"`
 			Ignore []struct {
-				Name string `yaml:"dependency-name"`
+				Name        string   `yaml:"dependency-name"`
+				UpdateTypes []string `yaml:"update-types"`
 			} `yaml:"ignore"`
 		} `yaml:"updates"`
 	}
@@ -78,8 +80,17 @@ func TestDependabotSeparatesMajorsAndPreservesHolds(t *testing.T) {
 		!reflect.DeepEqual(g.UpdateTypes, []string{"minor", "patch"}) {
 		t.Errorf("routine group includes unintended updates: %+v", g)
 	}
-	if len(u.Ignore) != 2 || u.Ignore[0].Name != "held" || u.Ignore[1].Name != "pinned-major" {
-		t.Errorf("ignored dependencies = %+v", u.Ignore)
+	if len(u.Ignore) != 3 {
+		t.Fatalf("ignored dependencies = %+v, want 3 entries", u.Ignore)
+	}
+	if u.Ignore[0].Name != "held" || len(u.Ignore[0].UpdateTypes) != 0 {
+		t.Errorf("held ignore entry = %+v, want no update-types restriction", u.Ignore[0])
+	}
+	if u.Ignore[1].Name != "patches-only" || !reflect.DeepEqual(u.Ignore[1].UpdateTypes, []string{"version-update:semver-major", "version-update:semver-minor"}) {
+		t.Errorf("patches-only ignore entry = %+v, want major+minor update-types", u.Ignore[1])
+	}
+	if u.Ignore[2].Name != "pinned-major" || !reflect.DeepEqual(u.Ignore[2].UpdateTypes, []string{"version-update:semver-major"}) {
+		t.Errorf("pinned-major ignore entry = %+v, want major update-types", u.Ignore[2])
 	}
 }
 
