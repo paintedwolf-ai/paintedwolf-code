@@ -173,8 +173,8 @@ func TestCheckpointTwoFailedWritesInARowRetriesIncompleteMarkOnNextCapture(t *te
 
 	manifest, err := store.Load(t.Context(), "session", "anchor")
 	testutil.FailErr(t, "load after double failure", err)
-	if manifest.Truncated {
-		t.Fatal("manifest unexpectedly marked truncated while writes were failing")
+	if !manifest.Truncated {
+		t.Fatal("manifest must stay marked truncated via durable fallback while reference writes are failing")
 	}
 
 	// Next capture retries MarkTruncated (now succeeding) and refuses to capture second.go.
@@ -242,5 +242,28 @@ func TestCheckpointTwoFailedWritesThenNewCheckpointMarksOldIncomplete(t *testing
 	}
 	if _, ok := newManifest.Paths["second.go"]; !ok {
 		t.Fatalf("new checkpoint did not capture second.go: %+v", newManifest.Paths)
+	}
+}
+
+func TestCheckpointIncompleteMarkSurvivesRestartAfterWriteFailure(t *testing.T) {
+	t.Parallel()
+	baseStore, dir := newTestCheckpointStore(t)
+	refs := &failNPutRefs{References: baseStore.references}
+	store := New(baseStore.stateRoot, dir, refs)
+
+	writeProjectFile(t, dir, "first.go", "one")
+	var capture Capture
+	testutil.FailErr(t, "open anchor", capture.Open(t.Context(), store, "session", "anchor"))
+
+	// Both CapturePreImage AND its MarkTruncated fallback fail against the DB reference store.
+	refs.remainingFails = 2
+	capture.RecordPath(t.Context(), store, "session", "", "first.go")
+
+	// Simulate a process restart: a fresh Store with no in-memory Capture state loads the anchor.
+	restartedStore := New(baseStore.stateRoot, dir, baseStore.references)
+	manifest, err := restartedStore.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "load after restart", err)
+	if !manifest.Truncated {
+		t.Fatal("incomplete checkpoint lost its truncated mark across restart")
 	}
 }

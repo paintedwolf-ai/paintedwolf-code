@@ -309,20 +309,78 @@ func (s *Store) CaptureBlueprintBinding(ctx context.Context, sessionID, anchorMe
 	return s.write(ctx, man)
 }
 
+const truncatedMarkerFile = "truncated"
+
+func (s *Store) truncatedMarkerPath(sessionID, anchorMessageID string) (string, bool) {
+	dir, ok := s.anchorDir(sessionID, anchorMessageID)
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(dir, truncatedMarkerFile), true
+}
+
+func (s *Store) persistTruncatedMarker(sessionID, anchorMessageID string) {
+	if s == nil {
+		return
+	}
+	path, ok := s.truncatedMarkerPath(sessionID, anchorMessageID)
+	if !ok {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), checkpointDirPerm)
+	_ = os.WriteFile(path, []byte("1\n"), 0o600)
+}
+
+func (s *Store) hasTruncatedMarker(sessionID, anchorMessageID string) bool {
+	if s == nil {
+		return false
+	}
+	path, ok := s.truncatedMarkerPath(sessionID, anchorMessageID)
+	if !ok {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func (s *Store) clearTruncatedMarker(sessionID, anchorMessageID string) {
+	if s == nil {
+		return
+	}
+	path, ok := s.truncatedMarkerPath(sessionID, anchorMessageID)
+	if !ok {
+		return
+	}
+	_ = os.Remove(path)
+}
+
 // MarkTruncated records incomplete path coverage.
 func (s *Store) MarkTruncated(ctx context.Context, sessionID, anchorMessageID string) error {
 	if s == nil {
 		return nil
 	}
-	man, err := s.Load(ctx, sessionID, anchorMessageID)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if man.Truncated {
+	man, err := s.Load(ctx, sessionID, anchorMessageID)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.persistTruncatedMarker(sessionID, anchorMessageID)
+		}
+		return err
+	}
+	if man.Truncated && !s.hasTruncatedMarker(sessionID, anchorMessageID) {
 		return nil
 	}
 	man.Truncated = true
-	return s.write(ctx, man)
+	if err := s.write(ctx, man); err != nil {
+		if ctx.Err() == nil {
+			s.persistTruncatedMarker(sessionID, anchorMessageID)
+		}
+		return err
+	}
+	s.clearTruncatedMarker(sessionID, anchorMessageID)
+	return nil
 }
 
 func (s *Store) write(ctx context.Context, man *Manifest) error {
@@ -445,6 +503,9 @@ func (s *Store) Load(ctx context.Context, sessionID, anchorMessageID string) (*M
 	}
 	if man.Version != ManifestVersion {
 		return nil, fmt.Errorf("checkpoint manifest version %d unsupported", man.Version)
+	}
+	if !man.Truncated && s.hasTruncatedMarker(sessionID, anchorMessageID) {
+		man.Truncated = true
 	}
 	man.ProjectDir = s.projectDir
 	return &man, nil
