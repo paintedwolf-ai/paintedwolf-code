@@ -106,6 +106,9 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	txn.journal.Checkpoint = &journalCheckpoint{StoreDir: storeDir, ID: m.CheckpointID, WorkerID: m.WorkerID}
 	refStatus := EffectSkipped
 	if req.ImportGitRefs && m.PrivateGit.HasRefs() {
+		if err := pr.cfg.Store.bindPriorRefs(&m, txn.journal.Roots, pr.cfg.PrimaryRoot); err != nil {
+			return nil, err
+		}
 		refStatus = EffectCompleted
 		if txn.journal.Refs, err = txn.prepareRefs(m, pr.cfg.TargetRoots, pr.cfg.PrimaryRoot); err != nil {
 			return nil, err
