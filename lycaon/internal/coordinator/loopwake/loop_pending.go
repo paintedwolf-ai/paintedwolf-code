@@ -45,6 +45,10 @@ type pendingLoopWake struct {
 	settlementContinuation bool
 	workflowRelease        bool
 	recoverOwedOnRetry     bool
+	retryTimerSettle       bool
+	leaseLookupFailed      bool
+	timerReason            string
+	timerUntil             time.Time
 	retryEpisode           uint64
 	dedupKey               wakeDedupKey
 }

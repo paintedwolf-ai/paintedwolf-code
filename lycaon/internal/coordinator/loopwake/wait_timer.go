@@ -18,9 +18,13 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 	}
 	defer finish()
 	leaseID := strings.TrimSpace(arm.leaseID)
+	leaseLookupFailed := false
 	if leaseID == "" {
 		if store := l.Subscriptions.durableWaitStore(); store != nil {
-			if lease, active, err := store.ForSession(ctx, sessionID); err == nil && active {
+			lease, active, err := store.ForSession(ctx, sessionID)
+			if err != nil {
+				leaseLookupFailed = true
+			} else if active {
 				leaseID = strings.TrimSpace(lease.ID)
 			}
 		}
@@ -75,7 +79,7 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 		reason:     st.reason,
 		until:      st.until,
 	})
-	l.armSleepTimerLocked(st, wakeCtx, sessionID, arm.reason)
+	l.armSleepTimerLocked(st, wakeCtx, sessionID, arm.reason, leaseLookupFailed)
 	st.mu.Unlock()
 	l.sleep.mu.Unlock()
 
@@ -86,7 +90,7 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 		l.publishWaitLease(ctx, opened)
 	}
 }
-func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, sessionID, reason string) {
+func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, sessionID, reason string, leaseLookupFailed bool) {
 	if _, ok := waitTriggerSet(st.waitTriggers)[WaitTriggerTimer]; !ok {
 		st.timer = nil
 		return
@@ -121,36 +125,82 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 		// The deadline also retires the activity lease.
 		expired, hadLease := closeWaitLeaseLocked(st, sessionID)
 		st.mu.Unlock()
-		if armedLeaseID != "" {
-			// Only interrupt a parked program or settle a durable lease owned by this timer.
-			_, _ = l.Subscriptions.interruptParkedProgramForLease(wakeCtx, sessionID, armedLeaseID, true)
-			if store := l.Subscriptions.durableWaitStore(); store != nil {
-				winner := awaitstore.Condition{Kind: string(WaitTriggerTimer), Outcome: awaitstore.OutcomeTimedOut}
-				lease, active, readErr := store.ForSession(wakeCtx, sessionID)
-				if readErr != nil || !active || lease.ID != armedLeaseID {
-					if hadLease {
-						l.publishWaitLease(wakeCtx, expired)
-					}
-					return
-				}
-				won, settleErr := store.SettleLease(wakeCtx, lease.ID, "timed_out", winner)
-				if settleErr != nil || !won {
-					if hadLease {
-						l.publishWaitLease(wakeCtx, expired)
-					}
-					return
-				}
-				l.Subscriptions.settleRefreshLease(lease)
-				l.Deliveries.rememberWaitWinner(wakeCtx, sessionID, lease.ProjectID, lease.ID, winner)
-			}
-		}
 		if hadLease {
 			l.publishWaitLease(wakeCtx, expired)
 		}
-		if wakeCtx.Err() != nil {
+		shouldWake, settleErr := l.settleExpiredTimer(wakeCtx, sessionID, armedLeaseID, leaseLookupFailed)
+		if settleErr != nil {
+			if l.Nudges != nil {
+				pending := pendingLoopWake{
+					wake:              anchor.WaitTimerFired,
+					inform:            anchor.WaitTimerFired,
+					leaseID:           armedLeaseID,
+					retryTimerSettle:  true,
+					leaseLookupFailed: leaseLookupFailed,
+					timerReason:       reason,
+					timerUntil:        until,
+				}
+				if armedLeaseID != "" {
+					pending.dedupKey = buildWakeDedupKey(sessionID, "", anchor.WaitTimerFired, "", "", armedLeaseID, anchor.Envelope{})
+				}
+				l.Nudges.deferForReadRetry(wakeCtx, sessionID, pending, settleErr)
+			}
+			return
+		}
+		if !shouldWake || wakeCtx.Err() != nil {
 			return
 		}
 		loopLogSleep(sessionID, "timer_fire", reason, until)
 		_ = l.Nudges.Nudge(wakeCtx, sessionID, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
 	})
+}
+
+func (l *Waits) settleExpiredTimer(ctx context.Context, sessionID, armedLeaseID string, leaseLookupFailed bool) (bool, error) {
+	armedLeaseID = strings.TrimSpace(armedLeaseID)
+	store := l.Subscriptions.durableWaitStore()
+	if armedLeaseID == "" {
+		if !leaseLookupFailed || store == nil {
+			return true, nil
+		}
+		lease, active, readErr := store.ForSession(ctx, sessionID)
+		if readErr != nil {
+			return false, readErr
+		}
+		if !active {
+			return true, nil
+		}
+		armedLeaseID = strings.TrimSpace(lease.ID)
+		if armedLeaseID == "" {
+			return true, nil
+		}
+	}
+	// Only interrupt a parked program or settle a durable lease owned by this timer.
+	interrupted, intErr := l.Subscriptions.interruptParkedProgramForLease(ctx, sessionID, armedLeaseID, true)
+	if intErr != nil {
+		return false, intErr
+	}
+	if interrupted {
+		return true, nil
+	}
+	if store == nil {
+		return true, nil
+	}
+	lease, active, readErr := store.ForSession(ctx, sessionID)
+	if readErr != nil {
+		return false, readErr
+	}
+	if !active || strings.TrimSpace(lease.ID) != armedLeaseID {
+		return false, nil
+	}
+	winner := awaitstore.Condition{Kind: string(WaitTriggerTimer), Outcome: awaitstore.OutcomeTimedOut}
+	won, settleErr := store.SettleLease(ctx, lease.ID, "timed_out", winner)
+	if settleErr != nil {
+		return false, settleErr
+	}
+	if !won {
+		return false, nil
+	}
+	l.Subscriptions.settleRefreshLease(lease)
+	l.Deliveries.rememberWaitWinner(ctx, sessionID, lease.ProjectID, lease.ID, winner)
+	return true, nil
 }
