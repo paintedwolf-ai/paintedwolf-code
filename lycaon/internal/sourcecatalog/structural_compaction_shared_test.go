@@ -364,12 +364,48 @@ func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 		seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
 		store.mu.Unlock()
 
-		// Install an in-flight private candidate that will finish over the
-		// segment budget while caller B waits in compactHead.
-		candFlight := &compactionFlight{done: make(chan struct{}), cancel: func() {}}
-		store.compaction.mu.Lock()
-		store.compaction.active = candFlight
-		store.compaction.mu.Unlock()
+		pin, err := store.retainGeneration(headGeneration, true)
+		testutil.FailErr(t, "retain head", err)
+		defer pin.Release()
+
+		// Exhaust all Catalog descriptor slots so caller A's real compactCandidate
+		// fails at the capacity limit, while holding store.mu until caller B joins.
+		var held []*descriptors.Lease
+		for {
+			lease, ok := descriptors.Process().TryAcquire(descriptors.Catalog, descriptors.PrimaryConnectionSlots)
+			if !ok {
+				break
+			}
+			held = append(held, lease)
+		}
+		released := false
+		releaseAll := func() {
+			if released {
+				return
+			}
+			released = true
+			for _, lease := range held {
+				lease.Release()
+			}
+		}
+		defer releaseAll()
+
+		store.mu.Lock()
+		candDone := make(chan error, 1)
+		go func() {
+			packed, cerr := store.compaction.compactCandidate(t.Context(), store, pin.value)
+			if packed != nil {
+				packed.close()
+			}
+			candDone <- cerr
+		}()
+
+		testutil.WaitFor(t, "real compactCandidate registers active flight", func() bool {
+			store.compaction.mu.Lock()
+			active := store.compaction.active != nil
+			store.compaction.mu.Unlock()
+			return active
+		})
 
 		pubDone := make(chan error, 1)
 		go func() {
@@ -377,19 +413,114 @@ func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 			pubDone <- perr
 		}()
 
-		// Give B a moment to enter compactHead and wait on candFlight, then end
-		// the private candidate with ErrBudget.
-		time.Sleep(25 * time.Millisecond)
-		store.compaction.mu.Lock()
-		candFlight.err = pagedview.ErrBudget
-		if store.compaction.active == candFlight {
-			store.compaction.active = nil
+		time.Sleep(20 * time.Millisecond)
+		store.mu.Unlock()
+
+		if cerr := <-candDone; !errors.Is(cerr, descriptors.ErrCapacity) {
+			t.Fatalf("real compactCandidate err = %v, want descriptors.ErrCapacity", cerr)
 		}
-		close(candFlight.done)
-		store.compaction.mu.Unlock()
+		releaseAll()
 
 		if perr := <-pubDone; perr != nil {
-			t.Fatalf("waiter B publication err = %v, want nil after caller A candidate hit budget", perr)
+			t.Fatalf("waiter B publication err = %v, want nil after caller A candidate hit limit", perr)
+		}
+
+		nav, err := catalog.Directories.OpenNavigation(t.Context(), "project", root)
+		testutil.FailErr(t, "open navigation", err)
+		defer func() { _ = nav.Close() }()
+		entry, err := nav.Entry(t.Context(), "dir-b/marker.txt")
+		testutil.FailErr(t, "read dir-b marker", err)
+		if entry.Path != "dir-b/marker.txt" {
+			t.Fatalf("entry = %+v", entry)
+		}
+	})
+
+	t.Run("checkpoint_failure_does_not_fail_publisher", func(t *testing.T) {
+		t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+		rootPath := t.TempDir()
+		testutil.FailErr(t, "create dir-b", os.Mkdir(filepath.Join(rootPath, "dir-b"), 0o700))
+		testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(rootPath, "dir-b", "marker.txt"), []byte("ok"), 0o600))
+
+		catalog := New()
+		t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+		root := Root{ID: "root", Path: rootPath}
+		_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+		testutil.FailErr(t, "observe root", err)
+
+		store, err := catalog.Trees.indexStore(t.Context(), "project", root)
+		testutil.FailErr(t, "resolve index store", err)
+		store.mu.Lock()
+		seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
+		store.mu.Unlock()
+
+		pin, err := store.retainGeneration(headGeneration, true)
+		testutil.FailErr(t, "retain head", err)
+		defer pin.Release()
+
+		var held []*descriptors.Lease
+		for {
+			lease, ok := descriptors.Process().TryAcquire(descriptors.Catalog, descriptors.PrimaryConnectionSlots)
+			if !ok {
+				break
+			}
+			held = append(held, lease)
+		}
+		released := false
+		releaseAll := func() {
+			if released {
+				return
+			}
+			released = true
+			for _, lease := range held {
+				lease.Release()
+			}
+		}
+		defer releaseAll()
+
+		// Freeze publication so checkpoint compaction starts and blocks before
+		// attempting to open its workspace, allowing the publisher to join it.
+		thaw, err := store.freezeStructurePublication(t.Context())
+		testutil.FailErr(t, "freeze publication", err)
+		thawed := false
+		defer func() {
+			if !thawed {
+				thaw()
+			}
+		}()
+
+		cpDone := make(chan error, 1)
+		go func() {
+			retPin, cpErr := store.compaction.compact(t.Context(), store, pin, false)
+			if retPin != nil {
+				retPin.Release()
+			}
+			cpDone <- cpErr
+		}()
+
+		testutil.WaitFor(t, "checkpoint flight registers active", func() bool {
+			store.compaction.mu.Lock()
+			active := store.compaction.active != nil
+			store.compaction.mu.Unlock()
+			return active
+		})
+
+		pubDone := make(chan error, 1)
+		go func() {
+			_, perr := catalog.Directories.ObserveDirectory(t.Context(), "project", root, "dir-b", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+			pubDone <- perr
+		}()
+
+		time.Sleep(25 * time.Millisecond)
+		thawed = true
+		thaw()
+
+		if cpErr := <-cpDone; !errors.Is(cpErr, descriptors.ErrCapacity) {
+			t.Fatalf("checkpoint compaction err = %v, want descriptors.ErrCapacity", cpErr)
+		}
+		releaseAll()
+
+		if perr := <-pubDone; perr != nil {
+			t.Fatalf("publisher err = %v, want nil after checkpoint compaction failed", perr)
 		}
 
 		nav, err := catalog.Directories.OpenNavigation(t.Context(), "project", root)
@@ -422,7 +553,7 @@ func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 
 		var c sharedCompaction
 		c.mu.Lock()
-		flight := c.startLocked(t.Context(), store, pin, false)
+		flight := c.startLocked(t.Context(), store, pin, false, compactionHead)
 		c.mu.Unlock()
 
 		errs := make(chan error, 2)
@@ -461,7 +592,7 @@ func TestSharedCompactionStartPanicClosesFlight(t *testing.T) {
 
 	var c sharedCompaction
 	c.mu.Lock()
-	flight := c.startLocked(t.Context(), nil, pin, false)
+	flight := c.startLocked(t.Context(), nil, pin, false, compactionHead)
 	c.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
