@@ -61,13 +61,24 @@ func TestAwkRefusesUnsafeAndRE2OnlyConstructsBeforeReading(t *testing.T) {
 		`awk '/(?i)a/'`,
 		`awk '/a+?/'`,
 	} {
-		h.run(source, "never read\n").expectRefusal(t, source, "COMMAND_NATIVE_FORM_UNSUPPORTED")
+		r := h.run(source, "never read\n")
+		r.expectRefusal(t, source, "COMMAND_NATIVE_FORM_UNSUPPORTED")
+		if r.stdinReads != 0 {
+			t.Fatalf("%s: read stdin %d times before refusal", source, r.stdinReads)
+		}
 	}
 	for _, source := range []string{`awk '{print'`, `awk -v 1x=2 '{}'`, `awk -v novalue '{}'`, "awk"} {
-		h.run(source, "").expectRefusal(t, source, "COMMAND_OPERAND_INVALID")
+		r := h.run(source, "never read\n")
+		r.expectRefusal(t, source, "COMMAND_OPERAND_INVALID")
+		if r.stdinReads != 0 {
+			t.Fatalf("%s: read stdin %d times before refusal", source, r.stdinReads)
+		}
 	}
 	r := h.run(`awk '{print 1/0}'`, "a\n")
 	r.expectOutput(t, "runtime error", "", 2)
+	if r.stdinReads == 0 {
+		t.Fatal("runtime error control did not read stdin")
+	}
 	if !strings.Contains(r.stderr, "division by zero") {
 		t.Fatalf("stderr %q", r.stderr)
 	}
