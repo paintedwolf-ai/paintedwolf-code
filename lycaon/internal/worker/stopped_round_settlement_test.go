@@ -254,7 +254,7 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 func TestStopBetweenQueueingAndAdmissionBeginsNoRound(t *testing.T) {
 	for name, stop := range map[string]func(*settlementFixture) error{
 		"requested": func(f *settlementFixture) error {
-			_, err := f.q.RequestCancellation(t.Context(), "job-1", askedByPerson())
+			_, err := f.q.RequestCancellation(t.Context(), "job-1", workerrecords.NewStop(workerrecords.StopByPerson, ""))
 			return err
 		},
 		"settled": func(f *settlementFixture) error { return f.q.Cancel(t.Context(), "job-1", nil) },
@@ -638,7 +638,7 @@ func TestLateStopEndsAtSettlementGap(t *testing.T) {
 		t.Run(timing, func(t *testing.T) {
 			f := newSettlementFixture(t, 4)
 			first, next := f.claimContinuation(t)
-			stop := askedByPerson()
+			stop := workerrecords.NewStop(workerrecords.StopByPerson, "")
 			if timing == "before stop" {
 				f.openUnrelatedRound(t, next)
 			} else {
@@ -700,6 +700,6 @@ func TestLateStopReportsMissingContinuation(t *testing.T) {
 	f := newSettlementFixture(t, 4)
 	first, next := f.claimContinuation(t)
 	svc := CancelService{Queue: f.q, Tasks: missingJob{WorkerTasks: f.q.reads, id: next.ID}}
-	_, err := svc.cancelImmediate(t.Context(), first, "coord", askedByPerson())
+	_, err := svc.cancelImmediate(t.Context(), first, "coord", workerrecords.NewStop(workerrecords.StopByPerson, ""))
 	roundsAssertRejectCode(t, err, policycode.WorkerCancelNotFound.String())
 }
