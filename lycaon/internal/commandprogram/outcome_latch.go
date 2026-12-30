@@ -57,7 +57,7 @@ func (l *OutcomeLatch) Stream() *OutcomeLatch { return &OutcomeLatch{parent: l} 
 func (l *OutcomeLatch) Contained() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.stop != nil && l.stop.Kind == StopInterrupted && l.stop.Cause == InterruptConsumerClosed
+	return l.parent != nil && l.stop != nil && l.stop.Kind == StopInterrupted && l.stop.Cause == InterruptConsumerClosed
 }
 
 func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerResult, requiredInputComplete bool) error {
