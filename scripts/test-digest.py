@@ -405,12 +405,8 @@ def main(argv: list[str]) -> int:
     for pkg, test in failed_tests:
         by_pkg[pkg].append(test)
 
-    seen_normalized = {_normalize_pkg(p) for p in packages_seen}
-    selected_build_fails = {p for p in build_failed_pkgs if _normalize_pkg(p) in seen_normalized}
-    effective_build_fails = selected_build_fails if (failed_pkgs or selected_build_fails) else build_failed_pkgs
-
-    all_failed_pkgs = set(by_pkg) | failed_pkgs | effective_build_fails
-    pkg_only_failures = (failed_pkgs | effective_build_fails | (packages_seen - packages_finished)) - set(by_pkg)
+    all_failed_pkgs = set(by_pkg) | failed_pkgs | build_failed_pkgs
+    pkg_only_failures = (failed_pkgs | build_failed_pkgs | (packages_seen - packages_finished)) - set(by_pkg)
     replay_failures, open_failed_tests, open_failed_pkgs = (
         _check_replay_honesty(args.replay_manifest, passed_tests, skipped_reasons, passed_pkgs)
         if args.replay_manifest
