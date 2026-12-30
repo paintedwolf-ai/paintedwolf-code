@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	lyexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/chats"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -123,9 +121,7 @@ func TestAScreenedMessageIsRecordedAsACut(t *testing.T) {
 
 			decision, err := history.ValidateHistoryContinuityFromSnapshot(&sent, read(), "renderer", now, 0)
 			testutil.FailErr(t, "compare with what was sent", err)
-			recorded := slices.ContainsFunc(decision.Receipts, func(r modelcall.PromptChangeReceipt) bool {
-				return r.OrdFrom <= rows[1].Ord && rows[1].Ord <= r.OrdThrough
-			})
+			recorded := decision.AffectedOrdFrom <= rows[1].Ord && rows[1].Ord <= decision.AffectedOrdThrough
 			if !decision.ReprojectCanonical || !recorded {
 				t.Fatalf("the screened row is in no recorded cut: %+v", decision)
 			}

@@ -532,7 +532,7 @@ func TestPromoteOverlayReturnsCodedRejectionOnStalePreview(t *testing.T) {
 	ctx := t.Context()
 	fixture := newPublishedCheckpointWorker(t)
 	q, primary, jobID := fixture.queue, fixture.primary, fixture.jobID
-	svc := &MergeService{Queue: q, Branches: q.Branches, Store: fixture.promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: fixture.promotions, DataDir: t.TempDir()}
 
 	_, err := svc.PreviewForSession(ctx, "parent-cp", jobID, "summary", nil)
 	testutil.FailErr(t, "PreviewForSession", err)

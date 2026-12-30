@@ -14,7 +14,8 @@ const checkpointDir = "internal/layeredfs/checkpoint"
 // checkpoint.Error and is explicitly handled in classifyCheckpointError rather
 // than falling through to default or escaping as bare text.
 var checkpointErrorsRule = invariants.Invariant{
-	Name: "checkpoint-sentinel-errors-are-typed-and-classified",
+	Name:  "checkpoint-sentinel-errors-are-typed-and-classified",
+	Claim: "Every exported Err* sentinel in internal/layeredfs/checkpoint has type checkpoint.Error and is explicitly handled in classifyCheckpointError.",
 	Anchors: []invariants.Anchor{
 		invariants.Package(checkpointDir),
 		invariants.Decl(checkpointDir, "Error"),
@@ -39,10 +40,10 @@ func checkCheckpointSentinelErrors(r *invariants.Run) {
 		switch obj := scope.Lookup(name).(type) {
 		case *types.Const:
 			if !types.Identical(obj.Type(), errType) {
-				r.ReportAt(obj.Pos(), "checkpoint.%s must have type checkpoint.Error so landing boundaries can classify it by type", name)
+				r.ReportAt(obj.Pos(), name, "checkpoint.%s must have type checkpoint.Error so landing boundaries can classify it by type", name)
 			}
 		case *types.Var:
-			r.ReportAt(obj.Pos(), "checkpoint.%s must be a const of type checkpoint.Error so landing boundaries can classify it by type", name)
+			r.ReportAt(obj.Pos(), name, "checkpoint.%s must be a const of type checkpoint.Error so landing boundaries can classify it by type", name)
 		}
 	}
 
