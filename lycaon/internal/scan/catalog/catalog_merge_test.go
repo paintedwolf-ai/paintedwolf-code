@@ -353,10 +353,18 @@ func TestCreateUserExternalScannerAlwaysStartsDisabled(t *testing.T) {
 
 	cfg, err := scancatalog.LoadMergedScannerConfig(root, "", home)
 	testutil.FailErr(t, "LoadMergedScannerConfig", err)
+	found := false
 	for _, candidate := range cfg.Scanners {
-		if candidate.ID == "custom-sca" && candidate.EnabledOrDefault() {
-			t.Fatal("new user scanner bypassed slot selection")
+		if candidate.ID != "custom-sca" {
+			continue
 		}
+		found = true
+		if candidate.Enabled == nil || *candidate.Enabled || candidate.EnabledOrDefault() {
+			t.Fatalf("new user scanner bypassed slot selection: enabled=%v", candidate.Enabled)
+		}
+	}
+	if !found {
+		t.Fatal("created user scanner custom-sca missing from merged scanner config")
 	}
 }
 
