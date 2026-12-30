@@ -211,27 +211,129 @@ var userText = []invariants.Invariant{{
 	Claim:   "A string probe of the user's text never feeds a behavior sink.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/workflow")},
 	Check: func(r *invariants.Run) {
-		for _, f := range r.GoFiles(invariants.Production, coordinatorScanRoots...) {
-			f.Funcs(func(fn *ast.FuncDecl) {
-				params := map[string]bool{}
-				for _, field := range fn.Type.Params.List {
-					for _, name := range field.Names {
-						if slices.Contains(userTextParams, name.Name) {
-							params[name.Name] = true
+		for _, pkg := range r.TypedPackages(coordinatorScanRoots...) {
+			for _, f := range pkg.Files {
+				f.Funcs(func(fn *ast.FuncDecl) {
+					if fn.Body == nil {
+						return
+					}
+					textObjs := map[types.Object]bool{}
+					if fn.Type.Params != nil {
+						for _, field := range fn.Type.Params.List {
+							for _, name := range field.Names {
+								if slices.Contains(userTextParams, name.Name) {
+									if obj := pkg.Info.Defs[name]; obj != nil {
+										textObjs[obj] = true
+									}
+								}
+							}
 						}
 					}
-				}
-				probes, sinks := false, false
-				invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
-					name := invariants.CalleeName(call)
-					probes = probes || slices.Contains(userTextProbes, name) && len(call.Args) > 0 &&
-						isUserText(r, f, call.Args[0], params) && !probesNewline(name, call)
-					sinks = sinks || deliversGuidance(r, f, call)
+					// Track locals assigned from user text (by parameter name or api.Message.Content).
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						switch s := n.(type) {
+						case *ast.AssignStmt:
+							for i, rhs := range s.Rhs {
+								if i < len(s.Lhs) && isTypedUserText(r, pkg.Info, f, rhs, textObjs) {
+									if id, ok := s.Lhs[i].(*ast.Ident); ok {
+										if obj := pkg.Info.ObjectOf(id); obj != nil {
+											textObjs[obj] = true
+										}
+									}
+								}
+							}
+						case *ast.ValueSpec:
+							for i, rhs := range s.Values {
+								if i < len(s.Names) && isTypedUserText(r, pkg.Info, f, rhs, textObjs) {
+									if obj := pkg.Info.ObjectOf(s.Names[i]); obj != nil {
+										textObjs[obj] = true
+									}
+								}
+							}
+						}
+						return true
+					})
+					probeFlags := map[types.Object]bool{}
+					exprProbesUserText := func(expr ast.Expr) bool {
+						found := false
+						ast.Inspect(expr, func(n ast.Node) bool {
+							if found {
+								return false
+							}
+							switch node := n.(type) {
+							case *ast.CallExpr:
+								name := invariants.CalleeName(node)
+								if slices.Contains(userTextProbes, name) && len(node.Args) > 0 &&
+									isTypedUserText(r, pkg.Info, f, node.Args[0], textObjs) && !probesNewline(name, node) {
+									found = true
+									return false
+								}
+							case *ast.Ident:
+								if probeFlags[pkg.Info.ObjectOf(node)] {
+									found = true
+									return false
+								}
+							}
+							return true
+						})
+						return found
+					}
+					bodyDeliversGuidance := func(node ast.Node) bool {
+						if node == nil {
+							return false
+						}
+						found := false
+						invariants.CallExprs(node, func(call *ast.CallExpr) {
+							if deliversGuidance(r, f, call) {
+								found = true
+							}
+						})
+						return found
+					}
+					reported := false
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						if reported {
+							return false
+						}
+						switch node := n.(type) {
+						case *ast.AssignStmt:
+							for i, rhs := range node.Rhs {
+								if i < len(node.Lhs) && exprProbesUserText(rhs) {
+									if id, ok := node.Lhs[i].(*ast.Ident); ok {
+										if obj := pkg.Info.ObjectOf(id); obj != nil {
+											probeFlags[obj] = true
+										}
+									}
+								}
+							}
+						case *ast.IfStmt:
+							if exprProbesUserText(node.Cond) && (bodyDeliversGuidance(node.Body) || bodyDeliversGuidance(node.Else)) {
+								r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
+								reported = true
+								return false
+							}
+						case *ast.SwitchStmt:
+							if node.Tag != nil && exprProbesUserText(node.Tag) && bodyDeliversGuidance(node.Body) {
+								r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
+								reported = true
+								return false
+							}
+							for _, stmt := range node.Body.List {
+								if cc, ok := stmt.(*ast.CaseClause); ok {
+									for _, ce := range cc.List {
+										if exprProbesUserText(ce) && bodyDeliversGuidance(cc) {
+											r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
+											reported = true
+											return false
+										}
+									}
+								}
+							}
+						}
+						return true
+					})
 				})
-				if probes && sinks {
-					r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
-				}
-			})
+			}
 		}
 	},
 }}
@@ -267,20 +369,26 @@ func probesNewline(name string, call *ast.CallExpr) bool {
 	return value == "\n"
 }
 
-func isUserText(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, params map[string]bool) bool {
-	switch e := expr.(type) {
+func isTypedUserText(r *invariants.Run, info *types.Info, f *invariants.GoFile, expr ast.Expr, textObjs map[types.Object]bool) bool {
+	switch e := ast.Unparen(expr).(type) {
 	case *ast.Ident:
-		return params[e.Name] || slices.Contains(userTextParams, e.Name)
+		return textObjs[info.ObjectOf(e)] || slices.Contains(userTextParams, e.Name)
 	case *ast.CallExpr:
 		if res := r.ResolveCall(f, e); res.IsResolved() && res.Object.Recv == "" && res.Object.Pkg == "strings" {
 			switch res.Object.Name {
 			case "TrimSpace", "ToLower", "ToUpper":
-				return len(e.Args) > 0 && isUserText(r, f, e.Args[0], params)
+				return len(e.Args) > 0 && isTypedUserText(r, info, f, e.Args[0], textObjs)
 			}
 		}
 	case *ast.SelectorExpr:
+		if sel := info.Selections[e]; sel != nil && sel.Kind() == types.FieldVal && sel.Obj().Name() == "Content" {
+			if named, ok := pointee(sel.Recv()).(*types.Named); ok && named.Obj().Pkg() != nil &&
+				named.Obj().Pkg().Path() == "github.com/lycaon/lycaon/pkg/api" && named.Obj().Name() == "Message" {
+				return true
+			}
+		}
 		if id, ok := e.X.(*ast.Ident); ok {
-			return params[id.Name] || slices.Contains(userTextParams, id.Name)
+			return textObjs[info.ObjectOf(id)] || slices.Contains(userTextParams, id.Name)
 		}
 	}
 	return false
