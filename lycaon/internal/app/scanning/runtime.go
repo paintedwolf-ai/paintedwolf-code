@@ -192,6 +192,30 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	obligation.Triggers = triggers
 	obligation.Full = cadence
 
+	wireTerminalHandlers(runner, cadence, deps)
+
+	scanProvider := scan.NewGuidanceProvider(coord, gatesCfg.Gates.AgentBudget)
+	scanProvider.SetInjectRenderer(deps.InjectRenderer)
+	guidance := &scan.SessionGuidanceAdapter{
+		Provider: scanProvider,
+	}
+
+	return &Runtime{
+		Store:       store,
+		Coordinator: coord,
+		Cadence:     cadence,
+		Closeout:    closeout,
+		Obligation:  obligation,
+		Guidance:    guidance,
+		Registry:    scannerReg,
+		Runner:      runner,
+		Triggers:    triggers,
+		GatesCfg:    gatesCfg,
+		Scopes:      scopes,
+	}, nil
+}
+
+func wireTerminalHandlers(runner *scanexecution.Runner, cadence *scancadence.Service, deps Dependencies) {
 	var pendingBindMu sync.Mutex
 	var bindRetryMu sync.Mutex
 	// pendingBinds is in-memory only; failed bind retries are lost on restart.
@@ -254,26 +278,6 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		}
 		return errors.Join(errs...)
 	}
-
-	scanProvider := scan.NewGuidanceProvider(coord, gatesCfg.Gates.AgentBudget)
-	scanProvider.SetInjectRenderer(deps.InjectRenderer)
-	guidance := &scan.SessionGuidanceAdapter{
-		Provider: scanProvider,
-	}
-
-	return &Runtime{
-		Store:       store,
-		Coordinator: coord,
-		Cadence:     cadence,
-		Closeout:    closeout,
-		Obligation:  obligation,
-		Guidance:    guidance,
-		Registry:    scannerReg,
-		Runner:      runner,
-		Triggers:    triggers,
-		GatesCfg:    gatesCfg,
-		Scopes:      scopes,
-	}, nil
 }
 
 func loadSourceScope(dataDir string, appliesPath func(context.Context, string) bool, snapshots *sourcesnapshot.Store, resources ResourceTracker) (*sourcescope.Provider, error) {

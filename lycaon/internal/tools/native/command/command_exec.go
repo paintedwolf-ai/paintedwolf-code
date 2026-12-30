@@ -265,6 +265,26 @@ func runCommandForeground(
 	if confinement != nil {
 		out.NetworkPosture = commandNetworkPosture(tctx, toolName, cmdKey)
 	}
+	if err := settleForegroundCommand(ctx, registry, ft, tctx, bound, networkLife, failureAttempt, handle, finished, snap, &out); err != nil {
+		return RunOutcome{}, err
+	}
+	tools.CaptureExternalAccess(tctx, out.Network, directIPApplied)
+	return out, nil
+}
+
+func settleForegroundCommand(
+	ctx context.Context,
+	registry *bgprocess.Registry,
+	ft *CommandFailureTracker,
+	tctx tools.ToolContext,
+	bound commandForegroundConfine,
+	networkLife *commandNetworkLifecycle,
+	failureAttempt *commandFailureAttempt,
+	handle string,
+	finished bool,
+	snap bgprocess.Snapshot,
+	out *RunOutcome,
+) error {
 	if finished {
 		out.Network = networkLife.complete(ctx)
 		out.Refusals = bound.lease.SettledRefusals(ctx)
@@ -274,17 +294,16 @@ func runCommandForeground(
 		ft.record(failureAttempt, out.Snapshot.ExitCode == 0)
 		out.IndexWatch = registry.Lifecycle.TakeIndexWatch(tctx.Identity.SessionID, handle)
 		registry.Lifecycle.Discard(tctx.Identity.SessionID, handle)
-	} else {
-		// The running result shows these; only later refusals send a notice.
-		out.Refusals = bound.lease.Refusals()
-		registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(out.Refusals.Refusals))
-		// Promoted commands retain egress attribution after the tool call.
-		if err := registry.Output.Promote(ctx, tctx.Identity.SessionID, handle); err != nil {
-			return RunOutcome{}, errors.Join(err, stopAwaitedCommand(ctx, registry, tctx.Identity.SessionID, handle))
-		}
+		return nil
 	}
-	tools.CaptureExternalAccess(tctx, out.Network, directIPApplied)
-	return out, nil
+	// The running result shows these; only later refusals send a notice.
+	out.Refusals = bound.lease.Refusals()
+	registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(out.Refusals.Refusals))
+	// Promoted commands retain egress attribution after the tool call.
+	if err := registry.Output.Promote(ctx, tctx.Identity.SessionID, handle); err != nil {
+		return errors.Join(err, stopAwaitedCommand(ctx, registry, tctx.Identity.SessionID, handle))
+	}
+	return nil
 }
 
 // spillCommandOutput persists the whole screened output when the tail dropped
