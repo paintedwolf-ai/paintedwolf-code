@@ -173,11 +173,18 @@ func TestGitDiffSpillsOnlyScreenedHunks(t *testing.T) {
 		t.Fatalf("screened diff rejected: %+v", got.reject)
 	}
 	exposure.Absent(t, got.content, storageBoundarySecret)
-	for _, rel := range tooloutput.SpillPaths(got.content) {
+	spillPaths := tooloutput.SpillPaths(got.content)
+	if len(spillPaths) == 0 {
+		t.Fatalf("expected at least one spill path in truncated git diff: %q", got.content)
+	}
+	for _, rel := range spillPaths {
 		stored, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(dir, sess.ProjectID), rel))
 		testutil.FailErr(t, "read screened spill", err)
 		body, err := zstdcodec.Decompress(stored)
 		testutil.FailErr(t, "decode screened spill", err)
+		if !strings.Contains(string(body), "+unchanged") {
+			t.Fatalf("spill %q missing retained hunks: %q", rel, string(body))
+		}
 		assertNoSecretFragment(t, "retained Git observation", string(body))
 	}
 }

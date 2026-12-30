@@ -103,7 +103,7 @@ func capPropertyViolation(tool, content string, got toolResultProjection, hostDi
 		return "delivered past the cap without a receipt"
 	case !code.IsZero() && len(got.content) > limit:
 		return code.String() + " delivered " + strconv.Itoa(len(got.content)) + " bytes past the cap (including truncation notice)"
-	case code == policycode.ToolOutputTruncated && !spillHolds(hostDir, content):
+	case code == policycode.ToolOutputTruncated && !spillHolds(hostDir, got.content, content):
 		return "truncated without spilling the whole result; spill files: " + spillFiles(hostDir)
 	}
 	return ""
@@ -131,25 +131,26 @@ func spillFiles(hostDir string) string {
 	return strings.Join(out, ", ")
 }
 
-// spillHolds reports whether a spill file under hostDir holds content whole,
-// as written or in the line-addressable rendering the spill prefers.
-func spillHolds(hostDir, content string) bool {
+// spillHolds reports whether a spill file named in resultContent under hostDir
+// holds content whole, as written or in the line-addressable rendering the spill prefers.
+func spillHolds(hostDir, resultContent, content string) bool {
 	rendered := tooloutput.LineAddressableToolJSON(content)
-	found := false
-	_ = filepath.WalkDir(hostDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || found {
-			return nil
-		}
-		raw, readErr := os.ReadFile(path)
+	paths := tooloutput.SpillPaths(resultContent)
+	if len(paths) == 0 {
+		return false
+	}
+	for _, rel := range paths {
+		raw, readErr := os.ReadFile(tooloutput.DiskPath(hostDir, rel))
 		if readErr != nil {
-			return nil
+			continue
 		}
 		// Spills are stored compressed.
 		data, decodeErr := zstdcodec.Decompress(raw)
-		found = decodeErr == nil && (string(data) == content || string(data) == rendered)
-		return nil
-	})
-	return found
+		if decodeErr == nil && (string(data) == content || string(data) == rendered) {
+			return true
+		}
+	}
+	return false
 }
 
 func assertValidClosedDatamarkFrame(t *testing.T, framed string) {
@@ -239,7 +240,7 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 					t.Fatalf("emitted framed content len=%d exceeds cap=%d (overhead=%d)", len(msg.Content), maxCap, overhead)
 				}
 				assertValidClosedDatamarkFrame(t, msg.Content)
-				if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), raw) {
+				if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), msg.Content, raw) {
 					t.Fatalf("full raw payload was not preserved in spill artifact")
 				}
 			})
@@ -267,7 +268,7 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 			t.Fatalf("reframed emitted content len=%d exceeds cap=%d", len(msg.Content), maxCap)
 		}
 		assertValidClosedDatamarkFrame(t, msg.Content)
-		if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), inner) {
+		if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), msg.Content, inner) {
 			t.Fatalf("unwrapped inner payload was not preserved in spill artifact")
 		}
 	})

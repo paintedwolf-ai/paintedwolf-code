@@ -158,12 +158,32 @@ func TestPromptObservationAcknowledgesOnlyDeliveredFrames(t *testing.T) {
 					deps.Model.LLM = &immediateFailingStreamLLM{err: errors.New("model unavailable")}
 				}
 				captures, acknowledgements := 0, 0
+				outputSettled := false
+				origAppend := deps.Projection.AppendMessages
+				deps.Projection.AppendMessages = func(ctx context.Context, sessionID string, msgs ...api.Message) error {
+					for _, m := range msgs {
+						if m.Role == api.MessageRoleAssistant && m.Content == "done" {
+							outputSettled = true
+						}
+					}
+					return origAppend(ctx, sessionID, msgs...)
+				}
+				origUpdate := deps.Projection.UpdateMessage
+				deps.Projection.UpdateMessage = func(ctx context.Context, sessionID, msgID string, msg api.Message) error {
+					if msg.Role == api.MessageRoleAssistant && msg.Content == "done" {
+						outputSettled = true
+					}
+					return origUpdate(ctx, sessionID, msgID, msg)
+				}
 				deps.Context.ObservePrompt = func(context.Context, string) func(inject.CoordinatorTurnFrame) error {
 					captures++
 					if source.calls != captures-1 {
 						t.Errorf("capture happened after workflow read: reads=%d captures=%d", source.calls, captures)
 					}
 					return func(frame inject.CoordinatorTurnFrame) error {
+						if !outputSettled {
+							t.Errorf("observed prompt frame before canonical assistant output settled")
+						}
 						acknowledgements++
 						if frame.WorkflowRevision != int64(acknowledgements) {
 							t.Errorf("acknowledged frame=%+v", frame)

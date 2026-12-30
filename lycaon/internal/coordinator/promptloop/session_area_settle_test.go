@@ -214,6 +214,27 @@ func TestOverflowRecoveryPreservesSessionAndDeliveredWorkerAreas(t *testing.T) {
 	}
 }
 
+type workerAreaOverflowStreamLLM struct {
+	reply    string
+	attempts int
+}
+
+func (l *workerAreaOverflowStreamLLM) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	return &modelcall.Completion{Content: l.reply}, nil
+}
+
+func (l *workerAreaOverflowStreamLLM) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	l.attempts++
+	if l.attempts == 1 {
+		return nil, &failure.ProviderContextTooSmallError{MaxContext: 2048}
+	}
+	req.CaptureSources()
+	ch := make(chan modelcall.StreamChunk, 1)
+	ch <- modelcall.StreamChunk{Content: l.reply, Done: true}
+	close(ch)
+	return ch, nil
+}
+
 func TestCompleteStreamWithOverflowRetryPreservesDeliveredWorkerAreas(t *testing.T) {
 	parentAreas := projectroot.SessionAreas{Scratch: "/state/scratch/parent-s"}
 	workerAreas := projectroot.SessionAreas{Scratch: "/state/scratch/worker-s"}
@@ -222,10 +243,11 @@ func TestCompleteStreamWithOverflowRetryPreservesDeliveredWorkerAreas(t *testing
 	parentTarget := api.NavigationTarget{ProjectID: "p1", RootID: "outside", Path: parentRel, EntryKind: api.NavigationEntryKindFile, FileID: "fid-parent"}
 	workerTarget := api.NavigationTarget{ProjectID: "p1", RootID: "outside", Path: workerRel, EntryKind: api.NavigationEntryKindFile, FileID: "fid-worker"}
 
+	llmClient := &workerAreaOverflowStreamLLM{reply: "See $scratch/parent.json and /state/scratch/worker-s/worker.json."}
 	lookedUp := map[string]int{}
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Model: ModelDeps{
-			LLM: capturingStreamLLM{reply: "See $scratch/parent.json and /state/scratch/worker-s/worker.json."},
+			LLM: llmClient,
 			SessionAreasFor: func(_ context.Context, id string) projectroot.SessionAreas {
 				lookedUp[id]++
 				switch id {
@@ -264,10 +286,23 @@ func TestCompleteStreamWithOverflowRetryPreservesDeliveredWorkerAreas(t *testing
 		t.Context(), sess, sess.ID, history, "coordinator", 0, 3, false, &promptLoopTurnState{}, nil, false,
 	)
 	testutil.FailErr(t, "completeStreamWithOverflowRetry", err)
+	if llmClient.attempts != 2 {
+		t.Fatalf("LLM attempts = %d, want 2 (initial overflow + retry)", llmClient.attempts)
+	}
 	if comp.SourceContext == nil || len(comp.SourceContext.Locations) != 2 {
 		t.Fatalf("completion SourceContext = %+v, want both parent and worker targets", comp.SourceContext)
 	}
-	if lookedUp["parent"] != 1 || lookedUp["worker-1"] != 1 {
-		t.Fatalf("SessionAreasFor calls = %+v, want 1 each for parent and worker-1", lookedUp)
+	gotByFileID := map[string]api.NavigationTarget{}
+	for _, loc := range comp.SourceContext.Locations {
+		gotByFileID[loc.FileID] = loc
+	}
+	if gotByFileID[parentTarget.FileID].Path != parentTarget.Path {
+		t.Fatalf("parent target = %+v, want %+v", gotByFileID[parentTarget.FileID], parentTarget)
+	}
+	if gotByFileID[workerTarget.FileID].Path != workerTarget.Path {
+		t.Fatalf("worker target = %+v, want %+v", gotByFileID[workerTarget.FileID], workerTarget)
+	}
+	if lookedUp["parent"] == 0 || lookedUp["worker-1"] == 0 {
+		t.Fatalf("SessionAreasFor calls = %+v, want lookups for both parent and worker-1", lookedUp)
 	}
 }
