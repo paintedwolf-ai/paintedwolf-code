@@ -29,7 +29,7 @@ func (r TreeRemoval) Remove(loc Location, expected string) error {
 	if err := r.removeAt(parent.fd, parent.name, ".", expected); err != nil {
 		return treeWalkError(err)
 	}
-	return fsyncFD(parent.fd)
+	return syncParentFD(parent.fd)
 }
 
 func (r *TreeRemoval) removeAt(parent int, name, rel, expected string) (result error) {
@@ -115,7 +115,7 @@ func (r *TreeRemoval) removeAt(parent int, name, rel, expected string) (result e
 	if kept != nil {
 		return kept
 	}
-	if err := fsyncFD(fd); err != nil {
+	if err := syncParentFD(fd); err != nil {
 		return err
 	}
 	if err := r.beforeUnlink(); err != nil {

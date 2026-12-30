@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
@@ -82,7 +83,7 @@ func (in *inputs) openStream(operand commandprogram.Field) {
 }
 
 func (in *inputs) openFailure(operand string, err error) {
-	if reason, ok := ordinary(err); ok {
+	if reason, ok := projectpaths.UtilityFailure(in.inv.tc.Effects.Out, operand, err); ok {
 		in.inv.fail("Could not open file %s: %s", operand, reason)
 		in.openErrors = true
 		return

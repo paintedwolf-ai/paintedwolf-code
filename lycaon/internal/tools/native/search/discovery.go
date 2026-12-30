@@ -173,7 +173,7 @@ func (w *walker) indexedChildren(dir entry, follow bool, opened *projectpaths.Bo
 		}
 		child, bindErr := opened.BindChild(item.Name)
 		if bindErr != nil {
-			if _, ok := ordinary(bindErr); ok {
+			if _, ok := projectpaths.UtilityFailure(w.inv.tc.Effects.Out, joinDisplay(dir.display, item.Name), bindErr); ok {
 				continue
 			}
 			return nil, true, bindErr
@@ -189,7 +189,7 @@ func (w *walker) indexedChildren(dir entry, follow bool, opened *projectpaths.Bo
 			var stat fseffect.EntryStat
 			child, stat, err = opened.StatChild(item.Name)
 			if err != nil {
-				if _, ok := ordinary(err); ok {
+				if _, ok := projectpaths.UtilityFailure(w.inv.tc.Effects.Out, e.display, err); ok {
 					continue
 				}
 				return nil, true, err

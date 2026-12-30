@@ -340,10 +340,18 @@ func TestDownloadNeverReplacesAFileSavedAtTheLastMoment(t *testing.T) {
 
 // Whatever stands at the destination is reported with its path, whatever failed.
 func TestDownloadReportsAFileThatIsInPlace(t *testing.T) {
-	for _, reached := range []fseffect.PublicationState{
-		fseffect.PublicationNotCommitted, fseffect.PublicationReplaced, fseffect.PublicationDurable, fseffect.PublicationVerified,
-		fseffect.PublicationIncomplete,
+	for _, tc := range []struct {
+		state    fseffect.PublicationState
+		verified bool
+	}{
+		{fseffect.PublicationNotCommitted, false},
+		{fseffect.PublicationReplaced, false},
+		{fseffect.PublicationReplaced, true},
+		{fseffect.PublicationDurable, false},
+		{fseffect.PublicationDurable, true},
+		{fseffect.PublicationIncomplete, false},
 	} {
+		reached := tc.state
 		shortDownloadWaits(t)
 		dir := t.TempDir()
 		replace := func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
@@ -352,8 +360,8 @@ func TestDownloadReportsAFileThatIsInPlace(t *testing.T) {
 			}
 			result, err := fseffect.Replace(req)
 			testutil.FailErr(t, "publish download", err)
-			result.Publication = reached
-			if reached != fseffect.PublicationVerified {
+			result.Publication, result.Verified = reached, tc.verified
+			if !tc.verified {
 				err = os.ErrPermission
 			}
 			return result, err
@@ -374,7 +382,7 @@ func TestDownloadReportsAFileThatIsInPlace(t *testing.T) {
 		if !reached.Committed() {
 			want.Failure = os.ErrPermission
 		}
-		if len(got) != 1 || !errors.Is(got[0].Failure, want.Failure) {
+		if len(got) != 1 || got[0].Publication != reached || got[0].Verified != tc.verified || !errors.Is(got[0].Failure, want.Failure) {
 			t.Fatalf("downloads = %+v", got)
 		}
 		if saved := entries(t, dir); (len(saved) != 0) != (reached != fseffect.PublicationNotCommitted) {

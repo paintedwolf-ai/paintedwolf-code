@@ -304,7 +304,11 @@ func (e *Capabilities) awaitDirectIPCapability(
 	title := "Run once with direct network access"
 	if approval == nil || approval.Decision == nil || approval.Decision.Reuse().Offered() {
 		ladder = capabilitygrants.DirectIPExecutionGrantOffers(action, lease)
-		grantOffers = append(append(grantOffers, ladder...), e.Approvals.absorbedGrantOffers(action, approval)...)
+		absorbed, err := e.Approvals.absorbedGrantOffers(action, approval)
+		if err != nil {
+			return err
+		}
+		grantOffers = append(append(grantOffers, ladder...), absorbed...)
 		title = "Run with direct network access"
 	}
 	leaseForPermit := lease

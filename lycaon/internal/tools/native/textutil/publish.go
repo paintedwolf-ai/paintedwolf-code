@@ -63,7 +63,7 @@ func captureExisting(inv *invocation, paths *projectpaths.ProgramPaths, operand 
 	if err == nil {
 		return reader, nil
 	}
-	if reason, ok := ordinary(err); ok {
+	if reason, ok := projectpaths.UtilityFailure(inv.ports.ToolContext.Effects.Out, operand.Value, err); ok {
 		inv.fail(2, operand.Value, reason)
 		return nil, nil
 	}

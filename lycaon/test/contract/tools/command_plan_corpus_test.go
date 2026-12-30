@@ -129,12 +129,12 @@ func (g *recordingGate) reset() {
 	g.actions = nil
 }
 
-func (*recordingGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*recordingGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
-func (*recordingGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*recordingGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 func (*recordingGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)         { return false, nil }
 func (*recordingGate) GrantCovers(hitl.ProposedAction) bool                { return false }

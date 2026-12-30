@@ -53,6 +53,8 @@ func refusalsDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedConnectPorts) }),
 		bindScalar(KeyRefusedListenPorts, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedListenPorts) }),
+		bindScalar(KeyRefusedListenAnyPort, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Refusals.RefusedListenAnyPort }),
 		bindScalar(KeyRefusedSignals, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedSignals) }),
 		bindScalar(KeyUnsandboxedRefusals, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -69,6 +71,8 @@ func refusalsDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) []string { return strList(gc.Refusals.PendingWritePaths) }),
 		bindScalar(KeyPendingReadPaths, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.PendingReadPaths) }),
+		bindScalar(KeyRefusedNestedSandboxProcesses, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedNestedSandboxProcesses) }),
 		bindScalar(KeyRefusedCapabilityFamilies, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Refusals.capabilityFamilyCount() }),
 	}

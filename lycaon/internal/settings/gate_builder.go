@@ -78,18 +78,18 @@ func (d *DeferredGate) ReadHolds(ctx context.Context, action hitl.ProposedAction
 }
 
 // An unsealed gate has no policy facts to support grant offers.
-func (d *DeferredGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+func (d *DeferredGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
 	inner := d.inner()
 	if inner == nil {
-		return nil
+		return nil, nil
 	}
 	return inner.GrantOffers(action, result)
 }
 
-func (d *DeferredGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+func (d *DeferredGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
 	inner := d.inner()
 	if inner == nil {
-		return nil
+		return nil, nil
 	}
 	return inner.AbsorbedGrantOffers(action, result)
 }

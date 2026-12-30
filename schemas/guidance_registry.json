@@ -2701,7 +2701,7 @@
     "SANDBOX_TRY_CAPABILITIES": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox refused more than one capability{% if paintedwolf.process_running %} while the job runs{% endif %}."
+      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`), and {% endif %}the sandbox refused more than one capability{% if paintedwolf.process_running %} while the job runs{% endif %}."
     },
     "SANDBOX_TRY_CREDENTIAL_STORE": {
       "category": "recoverable",
@@ -2711,12 +2711,12 @@
     "SANDBOX_TRY_HOST_EXECUTION": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% if paintedwolf.process_running %}, and the job is still running{% endif %}."
+      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`){% if paintedwolf.unsandboxed_refusals %}, and the sandbox also refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% else %}the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% if paintedwolf.process_running %}, and the job is still running{% endif %}."
     },
     "SANDBOX_TRY_LOCAL_NETWORK": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox withheld{% if paintedwolf.refused_listen_ports %} a listener on port {{ paintedwolf.refused_listen_ports }}{% if paintedwolf.refused_connect_ports %} and{% endif %}{% endif %}{% if paintedwolf.refused_connect_ports %} a direct connection to port {{ paintedwolf.refused_connect_ports }}{% endif %}."
+      "summary": "In `{{ tool }}`, the sandbox withheld{% if paintedwolf.refused_listen_ports %}{% if paintedwolf.refused_listen_any_port %} listeners on port {{ paintedwolf.refused_listen_ports }} and on any free port{% else %} a listener on port {{ paintedwolf.refused_listen_ports }}{% endif %}{% else %}{% if paintedwolf.refused_listen_any_port %} a listener on any free port{% endif %}{% endif %}{% if paintedwolf.refused_connect_ports %}{% if paintedwolf.refused_listen_ports %} and{% else %}{% if paintedwolf.refused_listen_any_port %} and{% endif %}{% endif %} a direct connection to port {{ paintedwolf.refused_connect_ports }}{% endif %}."
     },
     "SANDBOX_TRY_LOOPBACK_CONNECT": {
       "category": "recoverable",
@@ -3443,6 +3443,16 @@
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
       "summary": "Synthesis cited {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report."
+    },
+    "SYSTEM_PATH_REFUSED": {
+      "category": "recoverable",
+      "emit": "guard:system_path_refused",
+      "summary": "The operating system refused an operation on `{{ paintedwolf.path }}`."
+    },
+    "SYSTEM_PATH_UNAVAILABLE": {
+      "category": "recoverable",
+      "emit": "guard:sandbox_approval",
+      "summary": "{% if paintedwolf.creation_required %}No access was granted to create an entry in `{{ paintedwolf.path }}`.{% else %}The operating system refused access to `{{ paintedwolf.path }}` during wildcard expansion.{% endif %}"
     },
     "TASK_REVIEW_FRESH_WORKSPACE_REQUIRED": {
       "branch_instruction": "Start a new reviewer worker with the registered work identity; retain earlier reviews as evidence.",

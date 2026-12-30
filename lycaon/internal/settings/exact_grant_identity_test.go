@@ -181,7 +181,9 @@ func TestWorkerWriteGrantCoversReadAtTheSamePhysicalTarget(t *testing.T) {
 		t.Fatal("unapproved write did not ask")
 	}
 	var installed bool
-	for _, offer := range approvals.GrantOffers(action, first) {
+	offers, offerErr := approvals.GrantOffers(action, first)
+	testutil.FailErr(t, "build approval offers", offerErr)
+	for _, offer := range offers {
 		if offer.Scope == hitl.ApprovalGrantScopeChat && offer.Grant.Predicate.Category == hitl.ApprovalGrantCategoryPath {
 			installed, err = approvals.ApplyGrant(offer.Grant)
 			testutil.FailErr(t, "install path grant", err)

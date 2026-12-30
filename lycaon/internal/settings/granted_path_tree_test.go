@@ -67,7 +67,8 @@ func TestDirectoryReadGrantsThatDirectory(t *testing.T) {
 	}
 	target := gate.FileTarget{Path: dir, Mode: gate.ModeRead}
 	decision := &gate.Decision{Primary: api.GateOutsideRootsRead}
-	offers := settings.GrantedPathOffers(action, target, decision, nil)
+	offers, offerErr := settings.GrantedPathOffers(action, target, decision, nil)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) == 0 {
 		t.Fatal("expected granted-path offers")
 	}
@@ -92,7 +93,8 @@ func TestHomeFileReadOffersHomeAndAncestors(t *testing.T) {
 	}
 	target := gate.FileTarget{Path: file, Mode: gate.ModeRead}
 	decision := &gate.Decision{Primary: api.GateOutsideRootsRead}
-	offers := settings.GrantedPathOffers(action, target, decision, nil)
+	offers, offerErr := settings.GrantedPathOffers(action, target, decision, nil)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(offers) == 0 {
 		t.Fatal("expected granted-path offers")
 	}
@@ -144,7 +146,8 @@ func TestTaskReadGrantSilencesLaterReadsInTheFolder(t *testing.T) {
 	if !res.Required() || res.Decision == nil || res.Decision.Primary != api.GateOutsideRootsRead {
 		t.Fatalf("first outside read must ask outside_roots_read, got %+v", res)
 	}
-	offers := g.GrantOffers(firstAction, res)
+	offers, offerErr := g.GrantOffers(firstAction, res)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	var task hitl.ApprovalGrant
 	for _, offer := range offers {
 		if offer.Rung == hitl.ApprovalRungChat {
@@ -296,7 +299,8 @@ func TestTreeGrantDoesNotCoverSensitiveChildren(t *testing.T) {
 	}
 	res, err := g.Evaluate(context.Background(), action)
 	testutil.FailErr(t, "evaluate ordinary", err)
-	offers := g.GrantOffers(action, res)
+	offers, offerErr := g.GrantOffers(action, res)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	var task hitl.ApprovalGrant
 	for _, offer := range offers {
 		if offer.Rung == hitl.ApprovalRungChat {
@@ -331,7 +335,7 @@ func TestTreeGrantDoesNotCoverSensitiveChildren(t *testing.T) {
 }
 
 func TestOrdinaryOutsideWriteStartsExactAndCanWiden(t *testing.T) {
-	dir := filepath.Join(filepath.VolumeName(os.TempDir())+string(filepath.Separator), "unattached", t.Name())
+	dir := filepath.Join(outsideScratchDir(t), "unattached")
 	file := filepath.Join(dir, "out.txt")
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
@@ -393,7 +397,8 @@ func TestDurableTreeGrantSurvivesReloadAndSilencesReads(t *testing.T) {
 	}
 	res, err := g.Evaluate(context.Background(), action)
 	testutil.FailErr(t, "evaluate first read", err)
-	offers := g.GrantOffers(action, res)
+	offers, offerErr := g.GrantOffers(action, res)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	var project hitl.ApprovalGrant
 	for _, offer := range offers {
 		// The durable slot is device-scoped for a filesystem crossing.

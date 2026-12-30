@@ -161,21 +161,26 @@ func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAct
 	}
 	// Reserve a rationale placeholder only when a rationale will be requested.
 	rationaleComing := e.aiRationale != nil && e.aiRationale.Enabled()
+	offers, err := e.grantOffers(action, approvalResult)
+	if err != nil {
+		return nil, err
+	}
 	review := toolApprovalRaise{
-		Action:             action,
-		Title:              title,
-		ToolCallID:         tc.Identity.ToolCallID,
-		ProjectID:          tc.Identity.ProjectID,
-		ApprovalMatches:    approvalMatches,
-		Explanation:        explanation,
-		Decision:           decision,
-		Detection:          detection,
-		AIRationalePending: rationaleComing,
-		AttachRationale:    rationaleComing,
-		Rationale:          toolapproval.AIRationaleAttachRequest{ToolContext: tc, Tool: tool, Args: args},
-		GrantOffers:        e.grantOffers(action, approvalResult),
-		GrantDelta:         grantDelta,
-		Presence:           tc.Effects.Presence,
+		Action:                 action,
+		Title:                  title,
+		ToolCallID:             tc.Identity.ToolCallID,
+		ProjectID:              tc.Identity.ProjectID,
+		ApprovalMatches:        approvalMatches,
+		Explanation:            explanation,
+		Decision:               decision,
+		Detection:              detection,
+		AIRationalePending:     rationaleComing,
+		AttachRationale:        rationaleComing,
+		Rationale:              toolapproval.AIRationaleAttachRequest{ToolContext: tc, Tool: tool, Args: args},
+		GrantOffers:            offers,
+		SkipGrantOfferAutofill: true,
+		GrantDelta:             grantDelta,
+		Presence:               tc.Effects.Presence,
 	}
 	permission, err := e.Secrets.composeToolSecretReview(ctx, &review, tc)
 	if err != nil {

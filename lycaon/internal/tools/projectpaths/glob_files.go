@@ -10,8 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // GlobFiles is pathname expansion's view of one invocation's logical paths.
@@ -59,19 +61,19 @@ func (g GlobFiles) ListDir(ctx context.Context, dir string, maximum int) ([]comm
 	}
 	bound, err := g.Paths.Bind(ctx, globOperand(dir), false)
 	if err != nil || bound.Null {
-		return nil, globRefusal(err)
+		return nil, globRefusal(dir, err)
 	}
 	file, err := bound.Open()
 	if err != nil {
-		return nil, globRefusal(err)
+		return nil, globRefusal(dir, err)
 	}
 	defer func() { _ = file.Close() }()
 	if info, err := file.Stat(); err != nil || !info.IsDir() {
-		return nil, globRefusal(err)
+		return nil, globRefusal(dir, err)
 	}
 	listed, err := file.ReadDir(maximum + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, globRefusal(err)
+		return nil, globRefusal(dir, err)
 	}
 	entries := make([]commandsurface.GlobEntry, 0, len(listed))
 	for _, entry := range listed {
@@ -101,10 +103,7 @@ func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobE
 	}
 	bound, err := g.Paths.Bind(ctx, globOperand(path), false)
 	if err != nil {
-		if refusal := globRefusal(err); refusal != nil {
-			return commandsurface.GlobEntry{}, false, refusal
-		}
-		return commandsurface.GlobEntry{Dir: true}, true, nil
+		return commandsurface.GlobEntry{}, false, globRefusal(path, err)
 	}
 	if bound.Null {
 		return commandsurface.GlobEntry{}, false, nil
@@ -114,7 +113,7 @@ func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobE
 	}
 	stat, err := bound.Stat(false)
 	if err != nil {
-		return commandsurface.GlobEntry{}, false, globRefusal(err)
+		return commandsurface.GlobEntry{}, false, globRefusal(path, err)
 	}
 	link := stat.Mode&os.ModeSymlink != 0
 	return commandsurface.GlobEntry{Dir: stat.Mode.IsDir() && !link, Link: link}, true, nil
@@ -137,10 +136,10 @@ func (g GlobFiles) Admit(ctx context.Context, path string) (bool, error) {
 		return false, nil
 	}
 	if err == nil {
-		_, err = ResolveRead(ctx, g.Paths.boundary, g.Paths.context, filepath.Join(bound.Resolved.Root.Path, bound.exactRelative))
+		_, err = bound.Stat(false)
 	}
 	if err != nil {
-		return false, globRefusal(err)
+		return false, globRefusal(path, err)
 	}
 	return true, nil
 }
@@ -180,11 +179,17 @@ func globOperand(path string) string {
 	return path
 }
 
-// globRefusal keeps cancellation and resource limits; any other refusal means
-// the walk observes nothing at that path, and the literal word reaches the
-// operation's own path authority.
-func globRefusal(err error) error {
+type globRefusalError struct{ err error }
+
+func (e globRefusalError) Error() string    { return e.err.Error() }
+func (e globRefusalError) Unwrap() error    { return e.err }
+func (globRefusalError) GlobRefusal() bool { return true }
+
+// Only path refusals may yield to a permitted sibling. Resource limits and
+// cancellation stop the walk, and a missing path is simply not a match.
+func globRefusal(path string, err error) error {
 	var pathErr *PathError
+	var reject *toolrejection.ToolReject
 	switch {
 	case err == nil:
 		return nil
@@ -192,6 +197,16 @@ func globRefusal(err error) error {
 		return err
 	case errors.As(err, &pathErr) && pathErr.Code == policycode.CommandLimitExceeded:
 		return err
+	case errors.As(err, &reject):
+		if reject.Code == policycode.CommandLimitExceeded {
+			return err
+		}
+		return globRefusalError{err: err}
+	}
+	if ref, ok := osrefusal.Classify(err, globOperand(path)); ok {
+		data := ref.Facts()
+		data["creation_required"] = false
+		return globRefusalError{err: toolrejection.Restate(err, &toolrejection.ToolReject{Code: policycode.SystemPathUnavailable, Data: data})}
 	}
 	return nil
 }

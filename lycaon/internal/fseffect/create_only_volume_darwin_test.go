@@ -37,7 +37,7 @@ func TestCreateOnlyOnVolumesWithoutExclusiveRenames(t *testing.T) {
 				}
 			}
 			result, err := save("document.txt", "first", nil)
-			if err != nil || result.Publication != PublicationVerified {
+			if err != nil || !result.Publication.Committed() || !result.Verified {
 				t.Fatalf("new file = %v, %v", result.Publication, err)
 			}
 			result, err = save("document.txt", "second", nil)

@@ -248,7 +248,8 @@ func TestNativePathOfferCreatesNestedParentsAndFile(t *testing.T) {
 		Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{fileF}},
 		Scope:      hitl.ActionScope{SessionID: "chat", ProjectID: "proj", ProjectDir: t.TempDir()},
 	}
-	offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: fileF, Mode: gate.ModeWrite, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsWrite}, nil)
+	offers, offerErr := settings.GrantedPathOffers(action, gate.FileTarget{Path: fileF, Mode: gate.ModeWrite, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsWrite}, nil)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	var chosen *hitl.ApprovalGrantOffer
 	for i := range offers {
 		if offers[i].Rung == hitl.ApprovalRungChat && offers[i].Grant.Predicate.Path != nil && offers[i].Grant.Predicate.Path.Path == fileF {

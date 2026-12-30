@@ -505,7 +505,7 @@ func (p *ProgramPaths) nativePath(ctx context.Context, operand string, nul bool)
 		return "", invalidOperand(operand, OperandNullDevice)
 	}
 	if bound.Resolved.Root.ID == hostDataRootID {
-		if err := holdConvertedSpill(p.context.Host.HostDataDir, bound); err != nil {
+		if err := p.holdConvertedSpill(bound); err != nil {
 			return "", err
 		}
 	}

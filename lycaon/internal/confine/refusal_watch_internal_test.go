@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -452,4 +453,86 @@ func (w *refusalWatchT) currentState() watchState {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.state
+}
+
+func TestParseKernelRefusalAcceptsUntaggedNestedSandboxReinit(t *testing.T) {
+	got, ok := parseKernelRefusal("Sandbox: Helper(4242) deny(1) forbidden-sandbox-reinit")
+	if !ok {
+		t.Fatal("expected untagged forbidden-sandbox-reinit to parse")
+	}
+	if got.Operation != forbiddenSandboxReinitOp || got.Process != "Helper" || got.PID != 4242 || got.Tag != "" {
+		t.Fatalf("parsed = %+v", got)
+	}
+	if _, ok := parseKernelRefusal("Sandbox: cat(4242) deny(1) file-read-data /etc/passwd"); ok {
+		t.Fatal("unexpectedly parsed untagged non-reinit denial")
+	}
+}
+
+func TestNestedSandboxReinitRoutesByLineageAndDropsUnrelated(t *testing.T) {
+	testutil.RequireLineage(t, lineage.Supported())
+	startChild := func(label string) (*lineage.Lineage, int) {
+		line, err := lineage.Open(label, "session-"+label)
+		testutil.FailErr(t, "open lineage "+label, err)
+		t.Cleanup(func() { line.Close() })
+		marker, err := line.SpawnFile()
+		testutil.FailErr(t, "spawn file "+label, err)
+		t.Cleanup(func() { _ = marker.Close() })
+		cmd := exec.CommandContext(t.Context(), "cat")
+		cmd.ExtraFiles = []*os.File{marker}
+		stdin, err := cmd.StdinPipe()
+		testutil.FailErr(t, "stdin pipe "+label, err)
+		testutil.FailErr(t, "start child "+label, cmd.Start())
+		t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Wait() })
+		return line, cmd.Process.Pid
+	}
+
+	lineA, pidA := startChild("action-a")
+	lineB, _ := startChild("action-b")
+
+	w := &refusalWatchT{
+		feeds:    map[string]*refusalFeed{},
+		lineages: map[string]*refusalFeed{},
+		probes:   map[string]*refusalProbe{},
+		state:    watchLive,
+	}
+	feedA := w.register("pwc1-a", FilesystemRules{})
+	feedB := w.register("pwc1-b", FilesystemRules{})
+	w.bindLineage("pwc1-a", string(lineA.ID()))
+	w.bindLineage("pwc1-b", string(lineB.ID()))
+
+	// Untagged nested-sandbox refusal from action A reaches only action A.
+	w.deliver(streamLine{refusal: kernelRefusal{
+		PID:       pidA,
+		Process:   "Helper",
+		Operation: forbiddenSandboxReinitOp,
+		Count:     1,
+	}})
+	snapA := feedA.snapshot()
+	if len(snapA.Refusals) != 1 || snapA.Refusals[0].Recovery != RecoverNestedSandbox || snapA.Refusals[0].Process != "Helper" {
+		t.Fatalf("feedA refusals = %+v, want single RecoverNestedSandbox for Helper", snapA.Refusals)
+	}
+	snapB := feedB.snapshot()
+	if len(snapB.Refusals) != 0 || snapB.Witness != WitnessKernel {
+		t.Fatalf("feedB = %+v, want empty kernel witness", snapB)
+	}
+
+	// Untagged nested-sandbox refusal from an unrelated process is dropped without degrading active feeds.
+	unrelated := exec.CommandContext(t.Context(), "cat")
+	unrelatedIn, err := unrelated.StdinPipe()
+	testutil.FailErr(t, "unrelated stdin", err)
+	testutil.FailErr(t, "start unrelated", unrelated.Start())
+	t.Cleanup(func() { _ = unrelatedIn.Close(); _ = unrelated.Wait() })
+
+	w.deliver(streamLine{refusal: kernelRefusal{
+		PID:       unrelated.Process.Pid,
+		Process:   "OtherApp",
+		Operation: forbiddenSandboxReinitOp,
+		Count:     1,
+	}})
+	if got := feedA.snapshot(); len(got.Refusals) != 1 || got.Witness != WitnessKernel {
+		t.Fatalf("feedA after unrelated reinit = %+v, want unchanged kernel witness", got)
+	}
+	if got := feedB.snapshot(); len(got.Refusals) != 0 || got.Witness != WitnessKernel {
+		t.Fatalf("feedB after unrelated reinit = %+v, want empty kernel witness", got)
+	}
 }

@@ -117,7 +117,7 @@ func capturedDownloads(ctx context.Context, downloads []browser.DownloadRecord) 
 					"path": download.Path, "detail": download.Failure.Error(),
 				})
 			}
-		} else if published := download.Publication; published.Committed() && published != fseffect.PublicationVerified {
+		} else if published := download.Publication; published.Committed() && !download.Verified {
 			out[i].Hint = bundledhint.Message(ctx, policycode.CaptureDownloadUnconfirmed.String(), map[string]any{
 				"path": download.Path, "synced": published == fseffect.PublicationDurable,
 			})

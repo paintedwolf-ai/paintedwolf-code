@@ -63,6 +63,10 @@ const (
 	RecoverOutboundPort RefusalRecovery = "loopback_connect_or_direct_ip"
 	// RecoverHostExecution is an operation no sandbox capability admits.
 	RecoverHostExecution RefusalRecovery = "host_execution"
+	// RecoverNestedSandbox is a process attempting to initialize its own
+	// sandbox inside the host sandbox (forbidden-sandbox-reinit); no sandbox
+	// permission opens it.
+	RecoverNestedSandbox RefusalRecovery = "nested_sandbox"
 	// RecoverNone is a floor no approval opens.
 	RecoverNone RefusalRecovery = "none"
 )
@@ -316,7 +320,7 @@ func routeRefusal(rules FilesystemRules, operation, target string, truncated boo
 		switch r.Recovery {
 		case RecoverWriteRoot, RecoverReadPath, RecoverCredentialStore, RecoverSocketPath:
 			r.Recovery, r.Grant, r.Layer, r.ControlPlaneSubject = RecoverNone, "", "", ""
-		case RecoverLocalListen, RecoverProcessControl, RecoverOutboundPort, RecoverHostExecution, RecoverNone:
+		case RecoverLocalListen, RecoverProcessControl, RecoverOutboundPort, RecoverHostExecution, RecoverNestedSandbox, RecoverNone:
 			// These recoveries do not grant a path from the truncated target.
 		}
 	}
@@ -333,6 +337,8 @@ func routeOperation(rules FilesystemRules, operation, target string) SandboxRefu
 		return routeFilesystemRefusal(rules, r, access)
 	}
 	switch {
+	case operation == forbiddenSandboxReinitOp:
+		r.Recovery = RecoverNestedSandbox
 	case operation == "network-outbound" && strings.HasPrefix(target, "/") && isSessionDBusSocketTarget(target):
 		r.Recovery, r.Grant = RecoverCredentialStore, target
 	case operation == "network-outbound" && strings.HasPrefix(target, "/"):

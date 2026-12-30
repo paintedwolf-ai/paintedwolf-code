@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -110,5 +111,40 @@ func TestReleaseCachedParentsPreservesConcurrentCallerRef(t *testing.T) {
 	held.close()
 	if err := unix.Fstat(heldFD, &st); !errors.Is(err, unix.EBADF) {
 		t.Fatalf("caller fd after close fstat err = %v, want EBADF", err)
+	}
+}
+
+func TestReplacementVerifiesBytesWithoutDirectoryReadPermission(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "traversable")
+	testutil.FailErr(t, "mkdir parent", os.Mkdir(folder, 0o311))
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	target := filepath.Join(folder, "written")
+	for _, corrupt := range []bool{false, true} {
+		result, err := replace(ReplaceRequest{
+			Location: Location{Root: root, Rel: "traversable/written"},
+			Source:   strings.NewReader("before"),
+			Mode:     0o600,
+		}, func(at stage) error {
+			if corrupt && at == stageRenamed {
+				return os.WriteFile(target, []byte("edited"), 0o600)
+			}
+			return nil
+		})
+		if corrupt {
+			if !errors.Is(err, ErrPostcondition) || result.Verified {
+				t.Fatalf("edited destination gave %+v, %v", result, err)
+			}
+		} else {
+			testutil.FailErr(t, "replace without listing", err)
+			got, readErr := os.ReadFile(target)
+			testutil.FailErr(t, "read published bytes", readErr)
+			if !result.Verified || string(got) != "before" {
+				t.Fatalf("replacement gave %+v and %q", result, got)
+			}
+		}
+		if result.Publication != PublicationReplaced {
+			t.Fatalf("publication in unreadable parent = %v", result.Publication)
+		}
 	}
 }

@@ -227,3 +227,61 @@ func TestObserveConfinePublishesSettledProcesses(t *testing.T) {
 		t.Fatalf("unapplied SettledProcesses = %d, want 0", unapplied.Execution.SettledProcesses)
 	}
 }
+
+func TestObserveConfineSplitsNamedListenPortsFromAnyPort(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		targets   []string
+		wantAny   bool
+		wantPorts []string
+	}{
+		{name: "any port only", targets: []string{"local:127.0.0.1:0"}, wantAny: true},
+		{name: "named port only", targets: []string{"local:127.0.0.1:8080"}, wantPorts: []string{"8080"}},
+		{name: "named and any port", targets: []string{"local:127.0.0.1:0", "local:127.0.0.1:8080"}, wantAny: true, wantPorts: []string{"8080"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var refusals []confine.SandboxRefusal
+			for _, target := range tc.targets {
+				refusals = append(refusals, confine.SandboxRefusal{
+					Operation: "network-bind",
+					Target:    target,
+					Recovery:  confine.RecoverLocalListen,
+				})
+			}
+			gc := oar.NewGuardContext()
+			ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{Refusals: refusals}})
+			if gc.Refusals.RefusedListenAnyPort != tc.wantAny {
+				t.Fatalf("RefusedListenAnyPort = %v, want %v", gc.Refusals.RefusedListenAnyPort, tc.wantAny)
+			}
+			if !slices.Equal(gc.Refusals.RefusedListenPorts, tc.wantPorts) {
+				t.Fatalf("RefusedListenPorts = %v, want %v", gc.Refusals.RefusedListenPorts, tc.wantPorts)
+			}
+			act, err := oar.ProjectActivation(gc)
+			testutil.FailErr(t, "ProjectActivation", err)
+			if got := act["paintedwolf.refused_capability_families"]; got != int64(1) {
+				t.Fatalf("refused_capability_families = %v, want 1", got)
+			}
+		})
+	}
+}
+
+func TestObserveConfineRecordsNestedSandboxProcesses(t *testing.T) {
+	gc := oar.NewGuardContext()
+	ObserveConfine(gc, confine.Observation{Applied: true, Refusals: confine.SandboxRefusals{
+		Witness: confine.WitnessKernel,
+		Refusals: []confine.SandboxRefusal{
+			{Operation: "forbidden-sandbox-reinit", Process: "Helper", Recovery: confine.RecoverNestedSandbox},
+			{Operation: "forbidden-sandbox-reinit", Process: "Helper", Recovery: confine.RecoverNestedSandbox},
+			{Operation: "file-write-data", Target: "/work/out.txt", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Grant: "/work"},
+		},
+	}})
+	want := []string{"Helper"}
+	if !slices.Equal(gc.Refusals.RefusedNestedSandboxProcesses, want) {
+		t.Fatalf("RefusedNestedSandboxProcesses = %v, want %v", gc.Refusals.RefusedNestedSandboxProcesses, want)
+	}
+	act, err := oar.ProjectActivation(gc)
+	testutil.FailErr(t, "ProjectActivation", err)
+	if got := act["paintedwolf.refused_capability_families"]; got != int64(2) {
+		t.Fatalf("refused_capability_families = %v, want 2", got)
+	}
+}

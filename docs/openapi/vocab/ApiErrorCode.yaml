@@ -38,6 +38,10 @@ values:
     status: 422
     comment: >-
       Approval authority exceeds the bounded decision capacity.
+  - id: approval_setup_failed
+    status: 422
+    comment: >-
+      Approved filesystem setup could not be applied; nothing was allowed or run and the checkpoint remains pending.
   - id: source_view_not_found
     status: 404
     comment: >-

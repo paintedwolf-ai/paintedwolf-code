@@ -41,6 +41,7 @@ type DownloadRecord struct {
 	// Publication is how far saving a completed attachment got. Its file is in
 	// place even when a later step failed.
 	Publication fseffect.PublicationState `json:"-"`
+	Verified    bool                      `json:"-"`
 	// Failure explains why a download could not be saved in full.
 	Failure error `json:"-"`
 }
@@ -209,11 +210,12 @@ func (t *takenDownloads) publish(ctx context.Context, replace publishAttachment)
 			case refusal != nil:
 				record.State, record.Path, record.Refusal = DownloadDenied, files[n].Path, refusal
 			default:
-				published, err := saveDownload(t.dir, folder, t.files[i], files[n], replace)
+				result, err := saveDownload(t.dir, folder, t.files[i], files[n], replace)
+				published := result.Publication
 				switch {
 				case published.Committed():
 					record.Path, record.Bytes, record.SHA256 = files[n].Path, files[n].Bytes, files[n].SHA256
-					record.Publication = published
+					record.Publication, record.Verified = published, result.Verified
 				case published == fseffect.PublicationIncomplete:
 					record.Path, record.Publication = files[n].Path, published
 					record.incomplete(err)
@@ -302,13 +304,13 @@ func describeDownload(heldPath string, room int) (DownloadCandidate, error) {
 
 // saveDownload writes the reviewed bytes at the reviewed path, in the folder that
 // was reviewed. It never replaces a file: a taken name returns os.ErrExist.
-func saveDownload(dir, folder, heldPath string, reviewed DownloadCandidate, replace publishAttachment) (fseffect.PublicationState, error) {
+func saveDownload(dir, folder, heldPath string, reviewed DownloadCandidate, replace publishAttachment) (fseffect.Result, error) {
 	file, err := os.Open(heldPath)
 	if err != nil {
-		return fseffect.PublicationNotCommitted, err
+		return fseffect.Result{}, err
 	}
 	defer func() { _ = file.Close() }()
-	result, err := replace(fseffect.ReplaceRequest{
+	return replace(fseffect.ReplaceRequest{
 		Location:               fseffect.Location{Root: dir, Rel: filepath.Base(reviewed.Path)},
 		ExpectedParentIdentity: folder,
 		Source:                 file,
@@ -321,7 +323,6 @@ func saveDownload(dir, folder, heldPath string, reviewed DownloadCandidate, repl
 			return nil
 		},
 	})
-	return result.Publication, err
 }
 
 func safeDownloadName(name string) string {
