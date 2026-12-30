@@ -106,11 +106,11 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 	}
 	for i, raw := range paths {
-		path := strings.TrimSpace(raw)
 		// Worker-branch paths are an OAR reject.
-		if path == "" || enginepaths.IsWorkerBranchPath(path) {
+		if strings.TrimSpace(raw) == "" || enginepaths.IsWorkerBranchPath(raw) {
 			continue
 		}
+		path := raw
 		mode := gate.ModeRead
 		catalogMode := sensitivepath.ModeRead
 		pathWrite := write
@@ -128,7 +128,9 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 			// The card names the resolved spelling and, for reads, whether the
 			// target exists; both come from the host's own resolution and probe.
 			if len(action.Invocation.ResolvedFiles) == len(paths) {
-				target.ResolvedPath = strings.TrimSpace(action.Invocation.ResolvedFiles[i])
+				if strings.TrimSpace(action.Invocation.ResolvedFiles[i]) != "" {
+					target.ResolvedPath = action.Invocation.ResolvedFiles[i]
+				}
 			}
 			if mode == gate.ModeRead {
 				probe := target.ResolvedPath
