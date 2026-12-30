@@ -95,9 +95,9 @@ function disk(operation: Operation, target: string, unknownCheckout = false) {
   return { client, files, current, before, comparisons, mutations, moveReview: () => { reviewCheckout = "b"; } };
 }
 
-async function fixture(start: Start | "review", operation: Operation, ledger = false, tree = "a", unknownCheckout = false) {
+async function fixture(start: Start | "review", operation: Operation, ledger = false, tree = "a", unknownCheckout = false, sourceChat?: string) {
   const target = start === "editor" ? "b" : "a";
-  const d = disk(operation, target, unknownCheckout);
+  const d = disk(operation, ledger ? "a" : target, unknownCheckout);
   const { client } = d;
   setSidebarScope(PROJECT, { kind: ledger ? "new" : "commit" });
   const subject = ledger || start === "review" ? { sessionId: "review-chat", title: "Review", sessionScoped: true } : null;
@@ -106,7 +106,7 @@ async function fixture(start: Start | "review", operation: Operation, ledger = f
   adoptFilesWorkspaceRoots(PROJECT, workspace(tree));
   const f = filesControllerFixture(PROJECT);
   const key = openFilesBuffer(PROJECT, { rootId, path, rootLabel: "repo", branchId: "worktree:b", worktreeId: "b", intent: "permanent" });
-  let chat = ledger ? "linked-chat" : "project-chat";
+  let chat = sourceChat ?? (ledger ? "linked-chat" : "project-chat");
   const scope = { ...f.scope, client: () => client, activeBuffer: () => f.state().byKey[key] ?? null,
     sourceSessionId: () => chat, aimedKey: () => key, versionForBuffer: () => null, setSaveError: vi.fn() };
   const refreshScopeMarks = vi.fn(async () => undefined);
@@ -176,6 +176,15 @@ it.each(["tree", "editor"] as const)("refuses a recorded comparison from another
   expect(f.mutations).toEqual([]);
   expect(f.files.get("a")).toBe(f.current);
   expect(f.files.get("b")).toBe(f.current);
+});
+
+it("keeps the identical open file when the review records a creation in another checkout", async () => {
+  const f = await fixture("editor", "delete", true, "b", false, "review-chat");
+  expect(f.files.get("b")).toBe("same bytes");
+  expect(f.files.get("a")).toBe("same bytes");
+  expect(f.mutations).toEqual([]);
+  expect(f.comparisons).toEqual([]);
+  expect(f.error).toHaveBeenCalledOnce();
 });
 
 it("refuses a recorded file when its review checkout cannot be established", async () => {
