@@ -142,7 +142,9 @@ func (m *recordingCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID 
 		return nil, fmt.Errorf("no affirmative option in plan %s", plan.ID)
 	}
 	m.lastChosenRung = chosen.Rung
-	m.installAuthority(req, plan, chosen)
+	if err := m.installAuthority(req, plan, chosen); err != nil {
+		return nil, err
+	}
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
 		Status:       api.CheckpointStatusApproved,
@@ -173,13 +175,16 @@ func (m *recordingCheckpointMgr) pickOption(plan *hitl.ApprovalPlan) (hitl.Appro
 	return hitl.ApprovalOption{}, false
 }
 
-func (m *recordingCheckpointMgr) installAuthority(_ hitl.CheckpointRequest, _ *hitl.ApprovalPlan, option hitl.ApprovalOption) {
+func (m *recordingCheckpointMgr) installAuthority(_ hitl.CheckpointRequest, _ *hitl.ApprovalPlan, option hitl.ApprovalOption) error {
 	for _, delta := range option.Authority {
 		m.installedDelt = append(m.installedDelt, delta.Kind)
 		if delta.Kind == hitl.AuthorityGrant && m.gate != nil && delta.Grant != nil {
-			_, _ = m.gate.ApplyGrant(*delta.Grant)
+			if _, err := m.gate.ApplyGrant(*delta.Grant); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
 }
 
 func (m *recordingCheckpointMgr) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
@@ -423,6 +428,7 @@ func TestDeclaredCapabilitiesRaiseOneCardPerCall(t *testing.T) {
 			args             map[string]any
 			inRunHopURLs     []string
 			readDenyPaths    []string
+			writeRoots       []string
 		)
 
 		if iter == 0 {
@@ -444,6 +450,38 @@ func TestDeclaredCapabilitiesRaiseOneCardPerCall(t *testing.T) {
 						"declared_destinations": []any{"www.gutenberg.org"},
 					},
 				},
+			}
+		} else if iter == 1 {
+			// Fixed second draw: two write roots, two read paths, chat rung, and top-level command ask.
+			withToolPolicy = true
+			isHTTP = false
+			numWriteRoots = 2
+			numReadPaths = 2
+			withDirectIP = false
+			withKnownHost = false
+			withHostExec = false
+			withPkgInstall = false
+			chooseRung = hitl.ApprovalRungChat
+			toolName = "command"
+			policyIdentities = []string{"command"}
+			args = map[string]any{"command": "echo two-roots-check"}
+			roots := make([]any, 0, numWriteRoots)
+			for i := 0; i < numWriteRoots; i++ {
+				dir := filepath.Join(t.TempDir(), fmt.Sprintf("w-det-%d", i))
+				testutil.FailErr(t, "mkdir deterministic write root", os.MkdirAll(dir, 0700))
+				roots = append(roots, dir)
+				writeRoots = append(writeRoots, dir)
+			}
+			paths := make([]any, 0, numReadPaths)
+			for i := 0; i < numReadPaths; i++ {
+				file := filepath.Join(t.TempDir(), fmt.Sprintf("r-det-%d.txt", i))
+				testutil.FailErr(t, "write deterministic read file", os.WriteFile(file, []byte("x"), 0600))
+				paths = append(paths, file)
+				readDenyPaths = append(readDenyPaths, file)
+			}
+			args["capability_request"] = map[string]any{
+				"write_root": roots,
+				"read_path":  paths,
 			}
 		} else {
 			withToolPolicy = rng.Intn(2) == 1
@@ -537,6 +575,7 @@ func TestDeclaredCapabilitiesRaiseOneCardPerCall(t *testing.T) {
 					dir := filepath.Join(t.TempDir(), fmt.Sprintf("w-%d-%d", iter, i))
 					testutil.FailErr(t, "mkdir write root", os.MkdirAll(dir, 0700))
 					roots = append(roots, dir)
+					writeRoots = append(writeRoots, dir)
 				}
 				capReq["write_root"] = roots
 			}
@@ -629,12 +668,49 @@ func TestDeclaredCapabilitiesRaiseOneCardPerCall(t *testing.T) {
 			t.Fatalf("one-card violation seed=%d iter=%d tool=%s (write=%d read=%d directIP=%v host=%v hostExec=%v pkg=%v policy=%v): raised %d cards before run, want <= 1",
 				seed, iter, toolName, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, withPkgInstall, withToolPolicy, cards)
 		}
+		hasTopLevelAsk := slices.ContainsFunc(rules, func(r settings.ApprovalRule) bool {
+			return r.Category == settings.ApprovalCategoryTool && r.Pattern == toolName && r.Effect == settings.ApprovalEffectAsk
+		})
+		if (iter == 1 || hasTopLevelAsk) && cards != 1 {
+			t.Fatalf("seed=%d iter=%d tool=%s: explicit top-level ask raised %d cards, want 1", seed, iter, toolName, cards)
+		}
 		if h.mgr.lastChosenRung == hitl.ApprovalRungChat && !isHTTP && !withHostExec {
-			if numWriteRoots > 0 && len(h.writeRootRT.SessionWriteRoots("sess-ua06", "proj-ua06")) == 0 {
-				t.Fatalf("seed=%d iter=%d: write_root grant was not installed after chat approval", seed, iter)
+			gotPathGrants := h.gate.PathGrants("sess-ua06", "proj-ua06")
+			if len(writeRoots) > 0 {
+				gotWriteRoots := h.writeRootRT.SessionWriteRoots("sess-ua06", "proj-ua06")
+				for _, wantRoot := range writeRoots {
+					canon := pathgrant.Canonical(wantRoot)
+					if !slices.Contains(gotWriteRoots, canon) {
+						t.Fatalf("seed=%d iter=%d: write_root %q missing from SessionWriteRoots %v", seed, iter, canon, gotWriteRoots)
+					}
+					if !slices.ContainsFunc(gotPathGrants, func(p pathgrant.Path) bool {
+						return p.Path == canon && p.Access == pathgrant.AccessWrite
+					}) {
+						t.Fatalf("seed=%d iter=%d: write_root %q (access=write) missing from PathGrants %+v", seed, iter, canon, gotPathGrants)
+					}
+				}
 			}
-			if numReadPaths > 0 && len(h.readPathRT.SessionWriteRoots("sess-ua06", "proj-ua06")) == 0 {
-				t.Fatalf("seed=%d iter=%d: read_path grant was not installed after chat approval", seed, iter)
+			if len(readDenyPaths) > 0 {
+				gotReadPaths := h.readPathRT.SessionWriteRoots("sess-ua06", "proj-ua06")
+				for _, wantPath := range readDenyPaths {
+					canon := pathgrant.Canonical(wantPath)
+					if !slices.Contains(gotReadPaths, canon) {
+						t.Fatalf("seed=%d iter=%d: read_path %q missing from SessionWriteRoots %v", seed, iter, canon, gotReadPaths)
+					}
+					if !slices.ContainsFunc(gotPathGrants, func(p pathgrant.Path) bool {
+						return p.Path == canon && p.Access == pathgrant.AccessRead
+					}) {
+						t.Fatalf("seed=%d iter=%d: read_path %q (access=read) missing from PathGrants %+v", seed, iter, canon, gotPathGrants)
+					}
+				}
+			}
+			if len(writeRoots) > 0 || len(readDenyPaths) > 0 {
+				if leaked := h.gate.PathGrants("other-sess", "proj-ua06"); len(leaked) != 0 {
+					t.Fatalf("seed=%d iter=%d: chat path grants leaked to other session: %+v", seed, iter, leaked)
+				}
+				if leaked := h.gate.PathGrants("sess-ua06", "other-proj"); len(leaked) != 0 {
+					t.Fatalf("seed=%d iter=%d: chat path grants leaked to other project: %+v", seed, iter, leaked)
+				}
 			}
 		}
 		if iter == 0 {
