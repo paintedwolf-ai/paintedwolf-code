@@ -86,13 +86,21 @@ func supervisorLaunch(cmd *exec.Cmd) (served int, end func() error, err error) {
 func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) error {
 	defer s.close()
 	left := supervisorLeft(reports)
-	if left == nil {
-		return nil
+	if left != nil {
+		if cmd.Process != nil {
+			trackReaperMembers(cmd.Process.Pid, leftPrograms(left))
+		}
+		_, _ = s.lifetime.Write([]byte{1}) // one that is gone needs no answer
 	}
-	if cmd.Process != nil {
-		trackReaperMembers(cmd.Process.Pid, leftPrograms(left))
+	if relayedCommand(cmd) {
+		var delivered bool
+		if err := reports.Decode(&delivered); err != nil || !delivered {
+			if left == nil {
+				return ErrBrokerExitUnknown
+			}
+			return errors.Join(left, ErrBrokerExitUnknown)
+		}
 	}
-	_, _ = s.lifetime.Write([]byte{1}) // one that is gone needs no answer
 	return left
 }
 

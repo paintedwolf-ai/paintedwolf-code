@@ -373,6 +373,10 @@ func (s *sequenceRun) terminate() {
 	terminateWired(wired)
 }
 
+// ErrBrokerExitUnknown means a brokered launch ended without the broker
+// reporting the target's exit. The relay's own status is not the target's.
+var ErrBrokerExitUnknown = errors.New("the launch broker did not report the program's exit")
+
 // ErrStageNotLaunched marks a sequenced stage whose process never started.
 var ErrStageNotLaunched = errors.New("stage did not launch")
 
@@ -421,7 +425,7 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 	// A stage that never started has no exit status to explain the failure.
 	var launchErr error
 	for _, err := range s.waitErrs {
-		if errors.Is(err, ErrStageNotLaunched) {
+		if errors.Is(err, ErrStageNotLaunched) || errors.Is(err, ErrBrokerExitUnknown) {
 			launchErr = err
 			break
 		}

@@ -289,7 +289,13 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	supervisorEnd := g.supervisorEnd
 	g.mu.Unlock()
 	if supervisorEnd != nil {
-		stopErr = errors.Join(stopErr, supervisorEnd())
+		endErr := supervisorEnd()
+		if errors.Is(endErr, ErrBrokerExitUnknown) {
+			waitErr = ErrBrokerExitUnknown
+		}
+		if endErr != ErrBrokerExitUnknown {
+			stopErr = errors.Join(stopErr, endErr)
+		}
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

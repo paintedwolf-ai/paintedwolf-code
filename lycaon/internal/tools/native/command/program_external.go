@@ -184,6 +184,9 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if run == nil {
 		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, waitErr
 	}
+	if errors.Is(waitErr, lycexec.ErrBrokerExitUnknown) {
+		return ownerFailure(waitErr), waitErr
+	}
 	var socketErr *confine.SocketResolveError
 	if errors.As(waitErr, &socketErr) {
 		reject := capabilityrequest.SocketResolveReject(socketErr)
