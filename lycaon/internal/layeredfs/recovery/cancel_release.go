@@ -96,7 +96,9 @@ func cancelAndRelease(ctx context.Context, c *Coordinator, req CancelReleaseRequ
 	}
 
 	if c.cfg.GitManager != nil {
-		_ = c.cfg.GitManager.ReleaseView(viewID)
+		if err := c.cfg.GitManager.ReleaseView(viewID); err != nil {
+			return nil, err
+		}
 	}
 	if err := errors.Join(c.ReleaseClaim("claim-view-"+viewID), forgetSettledView(c, req.WorkerID, viewID)); err != nil {
 		return result, err

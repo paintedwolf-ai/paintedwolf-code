@@ -145,7 +145,7 @@ func TestMountedWorkerWorkflowCheckpointCrashRecoveryAndStackedPromotion(t *test
 	views.requireAbsent(t, parentConnections)
 	coord = onBoot("boot-2")
 
-	// 3. RecoverWorkerView onto a fresh mount and verify cp-nfs-A is reconstructed.
+	// 3. RecoverWorkerView onto a fresh mount and verify cp-nfs-A is reconstructed and interrupted work is preserved.
 	recRes, err := coord.RecoverWorkerView(t.Context(), recovery.RecoverRequest{
 		WorkerID:           parentWorkerID,
 		ExpectedTaskID:     "task-nfs",
@@ -160,6 +160,13 @@ func TestMountedWorkerWorkflowCheckpointCrashRecoveryAndStackedPromotion(t *test
 		t.Fatalf("RecoverWorkerView over the mounted adapter: %v", err)
 	}
 	recConnections := views.track(t, recRes.PreparedView)
+	t.Cleanup(func() {
+		_, _ = adp.Release(context.Background(), recRes.ViewID)
+		views.requireAbsent(t, recConnections)
+	})
+	if recRes.QuarantinedWork == nil {
+		t.Fatalf("expected unsealed edits after cp-nfs-A to be preserved in QuarantinedWork")
+	}
 	recDir, finishRec, managed, err := privategit.PrepareViewGitOperation(t.Context(), recRes.PreparedView.PrimaryWorkPath, parentWorkerID)
 	if err != nil || !managed || recDir != recRes.PreparedView.PrimaryWorkPath {
 		t.Fatalf("the recovered worker's Git: dir=%q managed=%t err=%v", recDir, managed, err)

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -58,7 +59,7 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 	if err != nil {
 		t.Fatalf("CaptureCheckpointGitState primary: %v", err)
 	}
-	cpSecGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, secViewID, "cp-multi-git-second")
+	cpSecGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, secViewID, "cp-multi-git")
 	if err != nil {
 		t.Fatalf("CaptureCheckpointGitState second: %v", err)
 	}
@@ -72,6 +73,11 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 		SelectedRoots: []layeredfs.RootSpec{
 			{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true},
 			{ID: "second", Label: "second", TrunkPath: trunkSecond, IsPrimary: false},
+		},
+		Callbacks: checkpoint.BarrierCallbacks{
+			CommitRetention: func(cCtx context.Context, cpID string, blobs, gitObjs []string) error {
+				return fx.coord.CommitCheckpointRetention(cCtx, workerID, cpID, blobs, gitObjs, nil)
+			},
 		},
 	})
 	testutil.FailErr(t, "checkpoint.NewPublisher failed", err)
@@ -92,6 +98,22 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 	if err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
+	testutil.FailErr(t, "save worker journal", fx.coord.SaveWorkerJournal(recovery.WorkerLifecycleJournal{
+		FormatVersion:             recovery.FormatVersion,
+		WorkerID:                  workerID,
+		ViewID:                    viewA.ViewID,
+		TaskID:                    "task-multi-git",
+		ProjectID:                 "proj-multi-git",
+		AdapterID:                 fx.mountedAdp.ID(),
+		LastPublishedCheckpointID: "cp-multi-git",
+	}))
+	// Release the source view and run garbage collection before restoring to prove one checkpoint
+	// retains every captured repository across collection.
+	_, err = fx.mountedAdp.Release(ctx, viewA.ViewID)
+	testutil.FailErr(t, "release viewA", err)
+	testutil.FailErr(t, "release git viewA", fx.gitMgr.ReleaseView(viewA.ViewID))
+	_, err = fx.coord.CollectGarbage(ctx)
+	testutil.FailErr(t, "CollectGarbage after multi-root publish", err)
 
 	// Prepare a fresh view without any pre-initialized private git repos and restore the checkpoint into it.
 	viewRec, err := fx.mountedAdp.Prepare(ctx, multiPrepareReq("view-multi-rec", workerID+"-rec", fx.gitMgr))

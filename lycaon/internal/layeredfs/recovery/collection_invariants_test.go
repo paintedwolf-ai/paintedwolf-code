@@ -1,6 +1,7 @@
 package recovery_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -137,6 +138,11 @@ func TestCollectionLeavesExactlyWhatIsReferenced(t *testing.T) {
 							wantBlobs[sha] = true
 						}
 					}
+					for _, cand := range entry.CandidateBases {
+						if cand.SHA256 != "" {
+							wantBlobs[cand.SHA256] = true
+						}
+					}
 				}
 			}
 
@@ -174,6 +180,65 @@ func TestCollectionLeavesExactlyWhatIsReferenced(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("preserves_candidate_base_blobs_while_referenced", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		ctx := t.Context()
+		candBytes := []byte("candidate-base-payload-for-gc\n")
+		candSHA, _, err := fx.cpStore.WriteBlobBytes(candBytes)
+		testutil.FailErr(t, "WriteBlobBytes candidate", err)
+		candSize := int64(len(candBytes))
+
+		view, err := fx.mountedAdp.Prepare(ctx, fx.prepareRequest("view-cand"))
+		testutil.FailErr(t, "prepare view-cand", err)
+		defer func() { _, _ = fx.mountedAdp.Release(ctx, view.ViewID) }()
+		qp := layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}
+		_, err = view.Core.WriteFile(qp, []byte("package main // with-cand\n"), 0o644)
+		testutil.FailErr(t, "write app.go", err)
+
+		pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+			Core:             view.Core,
+			Store:            fx.cpStore,
+			WorkerID:         "worker-cand",
+			TaskID:           "t-cand",
+			ProjectID:        "p-cand",
+			SourceGeneration: "g-cand",
+			SelectedRoots:    []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+			Callbacks: checkpoint.BarrierCallbacks{
+				CommitRetention: func(cCtx context.Context, cpID string, blobs, gitObjs []string) error {
+					return fx.coord.CommitCheckpointRetention(cCtx, "worker-cand", cpID, blobs, gitObjs, nil)
+				},
+			},
+		})
+		testutil.FailErr(t, "NewPublisher", err)
+		_, err = pub.Publish(ctx, checkpoint.PublishRequest{
+			CheckpointID: "cp-cand",
+			CandidateBases: map[layeredfs.QualifiedPath][]layeredfs.BaseCapture{
+				qp: {{Kind: layeredfs.EntryRegular, SHA256: candSHA, Size: candSize}},
+			},
+		})
+		testutil.FailErr(t, "Publish cp-cand", err)
+		testutil.FailErr(t, "save journal", fx.coord.SaveWorkerJournal(recovery.WorkerLifecycleJournal{
+			FormatVersion: recovery.FormatVersion, WorkerID: "worker-cand", ViewID: view.ViewID,
+			TaskID: "t-cand", ProjectID: "p-cand", AdapterID: fx.mountedAdp.ID(), LastPublishedCheckpointID: "cp-cand",
+		}))
+
+		// While cp-cand is referenced, GC must preserve its candidate base blob.
+		_, err = fx.coord.CollectGarbage(ctx)
+		testutil.FailErr(t, "CollectGarbage while referenced", err)
+		if _, err := fx.cpStore.VerifyBlob(candSHA, candSize); err != nil {
+			t.Fatalf("candidate base blob %s missing while cp-cand referenced: %v", candSHA, err)
+		}
+
+		// Once worker-cand is released, GC must collect the unreferenced candidate base blob.
+		testutil.FailErr(t, "release worker-cand", releaseWorker(t, fx.coord, "worker-cand"))
+		rep, err := fx.coord.CollectGarbage(ctx)
+		testutil.FailErr(t, "CollectGarbage after release", err)
+		if !slices.Contains(rep.CollectedBlobs, candSHA) {
+			t.Fatalf("expected candidate base blob %s collected after release, got %v", candSHA, rep.CollectedBlobs)
+		}
+	})
 }
 
 func inventoriedCheckpoints(t *testing.T, fx *recoveryFixture) []string {
@@ -391,6 +456,24 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 		for _, w := range collectedWorkers() {
 			publishCollectedWorker(t, fx, w)
 		}
+		apartManifest, err := fx.cpStore.LoadManifest("cp-apart")
+		testutil.FailErr(t, "load cp-apart manifest", err)
+		var apartOnlySHA string
+		for _, e := range apartManifest.Entries {
+			if e.Final.SHA256 != "" {
+				apartOnlySHA = e.Final.SHA256
+				break
+			}
+		}
+		if apartOnlySHA == "" {
+			t.Fatal("expected cp-apart to reference a blob")
+		}
+		firstManifest, err := fx.cpStore.LoadManifest("cp-first")
+		testutil.FailErr(t, "load cp-first manifest", err)
+		firstEntry := firstManifest.Entries[0]
+		wantFirstBytes, err := fx.cpStore.ReadEntryContent("cp-first", firstEntry.Path)
+		testutil.FailErr(t, "read cp-first entry before GC", err)
+
 		testutil.FailErr(t, "release apart", releaseWorker(t, fx.coord, "apart"))
 		blobsDir := filepath.Join(fx.cpStore.RootDir(), "blobs")
 		recordsDir := filepath.Join(fx.baseDir, "recovery")
@@ -406,9 +489,20 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 		testutil.FailErr(t, "restore blobs permissions", os.Chmod(blobsDir, 0o700))
 		cpStore2, _, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
 		testutil.FailErr(t, "reopen stores", err)
-		_, err = coord2.CollectGarbage(t.Context())
+		rep, err := coord2.CollectGarbage(t.Context())
 		testutil.FailErr(t, "collect after restoring blobs permissions", err)
 		assertDiskAndInventoryMatch(t, cpStore2, coord2, recordsDir, kept)
+		if !slices.Contains(rep.CollectedBlobs, apartOnlySHA) {
+			t.Fatalf("expected orphan blob %s collected on retry, got %v", apartOnlySHA, rep.CollectedBlobs)
+		}
+		if _, err := os.Stat(filepath.Join(blobsDir, apartOnlySHA)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected orphan blob file %s removed on disk, got err=%v", apartOnlySHA, err)
+		}
+		gotFirstBytes, err := cpStore2.ReadEntryContent("cp-first", firstEntry.Path)
+		testutil.FailErr(t, "read cp-first entry after retry GC", err)
+		if !bytes.Equal(gotFirstBytes, wantFirstBytes) {
+			t.Fatalf("cp-first content after retry GC = %q, want %q", string(gotFirstBytes), string(wantFirstBytes))
+		}
 	})
 
 	t.Run("landing_receipt", func(t *testing.T) {

@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -96,7 +97,7 @@ func recoverWorkerView(ctx context.Context, c *Coordinator, req RecoverRequest) 
 	if view, resumed, err := resumeWorkingView(ctx, c, req, j, prevViewID, prevBacking); err != nil {
 		return nil, err
 	} else if resumed {
-		result, err := finishRecovery(c, req, j, view, checkpoint.Manifest{}, nil, procReceipt, mountReceipt)
+		result, err := finishRecovery(ctx, c, req, j, view, checkpoint.Manifest{}, nil, procReceipt, mountReceipt)
 		if err != nil {
 			return nil, err
 		}
@@ -128,12 +129,14 @@ func recoverWorkerView(ctx context.Context, c *Coordinator, req RecoverRequest) 
 	if err != nil {
 		return nil, err
 	}
-	return finishRecovery(c, req, j, view, manifest, quarantined, procReceipt, mountReceipt)
+	return finishRecovery(ctx, c, req, j, view, manifest, quarantined, procReceipt, mountReceipt)
 }
 
-// finishRecovery records the worker's new view as committed.
+// finishRecovery records the worker's new view as committed. If recording fails for a freshly
+// reconstructed view, that view is released so it is not left without an owner; a resumed view
+// holds the only copy of its working state and is not deleted.
 func finishRecovery(
-	c *Coordinator, req RecoverRequest, j WorkerLifecycleJournal, view *adapter.PreparedView, manifest checkpoint.Manifest,
+	ctx context.Context, c *Coordinator, req RecoverRequest, j WorkerLifecycleJournal, view *adapter.PreparedView, manifest checkpoint.Manifest,
 	quarantined *InterruptedWorkingRecord, procReceipt ProcessSettlementReceipt, mountReceipt MountSettlementReceipt,
 ) (*RecoveryResult, error) {
 	j.ViewID = view.ViewID
@@ -147,11 +150,18 @@ func finishRecovery(
 	j.ActiveOperation = ""
 	j.ActivePaths = nil
 	j.ActiveUnknownScope = false
+	releaseUnowned := func(cause error) (*RecoveryResult, error) {
+		if view.Resumed != nil || req.Adapter == nil {
+			return nil, cause
+		}
+		_, relErr := req.Adapter.Release(ctx, view.ViewID)
+		return nil, errors.Join(cause, relErr)
+	}
 	if err := c.SaveWorkerJournal(j); err != nil {
-		return nil, err
+		return releaseUnowned(err)
 	}
 	if err := c.RecordTransition(req.WorkerID, view.ViewID, PhasePreparation, StateCommitted, manifest.CheckpointID, "recover_worker_view", nil, false); err != nil {
-		return nil, err
+		return releaseUnowned(err)
 	}
 	return &RecoveryResult{
 		WorkerID:            req.WorkerID,

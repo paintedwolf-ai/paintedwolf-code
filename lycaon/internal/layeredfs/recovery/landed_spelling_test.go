@@ -3,6 +3,7 @@
 package recovery_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -403,6 +404,77 @@ func runStackedAncestorEvidenceLinkAndDetachCases(t *testing.T) {
 		testutil.FailErr(t, "plan with detached folder", err)
 		if !slices.Equal(plan.LandedAncestors, []string{"parent"}) {
 			t.Fatalf("detached folder landed = %v, want [parent]", plan.LandedAncestors)
+		}
+	})
+
+	t.Run("combined_landing_evidence_dropped_paths_precedence", func(t *testing.T) {
+		qpA := layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}
+		for _, tc := range []struct {
+			name                  string
+			includesDirectLanding bool
+			receiptDropped        []layeredfs.QualifiedPath
+			promoDropped          []layeredfs.QualifiedPath
+			wantLanded            []string
+		}{
+			{
+				// Without IncludesDirectLanding, applied promotion record's DroppedPaths takes precedence:
+				// a.txt is dropped by promoRec (so base on disk still counts parent as landed).
+				name:                  "promo_record_wins_without_direct_landing",
+				includesDirectLanding: false,
+				receiptDropped:        nil,
+				promoDropped:          []layeredfs.QualifiedPath{qpA},
+				wantLanded:            []string{"parent"},
+			},
+			{
+				// With IncludesDirectLanding=true, receipt's DroppedPaths takes precedence over promoRec:
+				// receipt did not drop a.txt and disk is still at base, so parent is folded back in.
+				name:                  "receipt_wins_with_direct_landing",
+				includesDirectLanding: true,
+				receiptDropped:        nil,
+				promoDropped:          []layeredfs.QualifiedPath{qpA},
+				wantLanded:            nil,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fx, project, promoter := setupStackedAncestorEvidenceFixture(t,
+					func(project string) {
+						testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(project, "a.txt"), []byte("base\n"), 0o644))
+					},
+					func(c *layeredfs.Core) error {
+						_, err := c.WriteFile(qpA, []byte("parent\n"), 0o644)
+						return err
+					},
+					func(c *layeredfs.Core) error {
+						_, err := c.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "b.txt"}, []byte("child\n"), 0o644)
+						return err
+					},
+				)
+				promDir := filepath.Join(fx.cpStore.RootDir(), "promotions")
+				testutil.FailErr(t, "mkdir promotions", os.MkdirAll(promDir, 0o700))
+				promRaw, err := json.Marshal(checkpoint.PromotionJournalRecord{
+					TransactionID: "tx-parent",
+					CheckpointID:  "parent",
+					State:         checkpoint.PromotionStateApplied,
+					DroppedPaths:  tc.promoDropped,
+				})
+				testutil.FailErr(t, "marshal promotion record", err)
+				testutil.FailErr(t, "write applied promotion record", os.WriteFile(filepath.Join(promDir, "tx-parent.json"), promRaw, 0o600))
+				testutil.FailErr(t, "record landing receipt", fx.coord.RecordCheckpointLanded(recovery.LandingReceipt{
+					CheckpointID:          "parent",
+					TransactionID:         "tx-parent",
+					WorkerID:              "worker-parent",
+					ProjectID:             "project",
+					DroppedPaths:          tc.receiptDropped,
+					IncludesDirectLanding: tc.includesDirectLanding,
+				}))
+				plan, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
+					ChildCheckpointID: "child", TargetRoots: map[string]string{"primary": project}, Promoter: promoter,
+				})
+				testutil.FailErr(t, "ResolveStackedPromotionPlan", err)
+				if !slices.Equal(plan.LandedAncestors, tc.wantLanded) {
+					t.Fatalf("%s: LandedAncestors = %v, want %v", tc.name, plan.LandedAncestors, tc.wantLanded)
+				}
+			})
 		}
 	})
 }
