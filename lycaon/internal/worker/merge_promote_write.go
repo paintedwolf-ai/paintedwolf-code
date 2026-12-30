@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -373,10 +372,6 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 			primary = readPromotePrimary(promote, task, rel)
 		}
 		pc := convertCheckpointConflict(store, primary, conf, rel)
-		if svc != nil {
-			pc.OverlapJobIDs = svc.overlapJobsForPath(ctx, chat, rel, task.ID)
-			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, pc.OverlapJobIDs)
-		}
 		out.Conflicts = append(out.Conflicts, pc)
 	}
 	for _, raw := range mergePaths {
@@ -386,7 +381,11 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 			out.CleanPaths = append(out.CleanPaths, rel)
 		}
 	}
-	enrichAssessmentPromoteOrders(ctx, svc, chat, task, &out)
+	if promote, err := OpenPromoteResult(ctx, task, roots); err == nil {
+		if err := enrichAssessmentPromoteOrders(ctx, svc, chat.SessionID, promote, &out, nil); err != nil {
+			return PromoteAssessment{}, true, err
+		}
+	}
 	return out, true, nil
 }
 

@@ -316,6 +316,7 @@ type promoteWork struct {
 	effectiveManifest *checkpoint.Manifest
 	changedEntries    []workercompletion.ChangedEntry
 	review            *checkpoint.PromotionPreview
+	shownFiles        map[string]reviewedFileObservations
 	roots             []projectroot.RootRef
 	paths             []string
 	targets           map[string]promoteTarget
@@ -352,6 +353,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	}
 	roots := s.taskRootRefs(ctx, task)
 	review := s.reviews.get(overlayID)
+	shownFiles := s.reviews.shownFiles(overlayID)
 	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, review); err != nil {
 		lease.Release()
 		return promoteWork{}, err
@@ -368,7 +370,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	}
 	work := promoteWork{
 		sessionID: sessionID, overlayID: overlayID, chat: chat,
-		task: task, roots: roots, checkpointID: checkpointID, review: review, lease: lease,
+		task: task, roots: roots, checkpointID: checkpointID, review: review, shownFiles: shownFiles, lease: lease,
 	}
 	if composed.hasCheckpoint {
 		manifest := composed.manifest

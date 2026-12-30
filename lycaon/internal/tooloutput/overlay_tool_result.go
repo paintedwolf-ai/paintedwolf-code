@@ -35,4 +35,6 @@ type OverlayToolResult struct {
 
 	ReadyResolutions        []api.WorkerReadyResolution `json:"ready_resolutions,omitempty"`
 	ReadyResolutionsOmitted int                         `json:"ready_resolutions_omitted,omitempty"`
+
+	api.ResultWorkerState
 }
