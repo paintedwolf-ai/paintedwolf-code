@@ -504,3 +504,72 @@ func TestPromoteOverlayReturnsCodedRejectionOnStalePreview(t *testing.T) {
 		t.Fatalf("RefusalFromError = (%+v, %v), want %q", ref, ok, policycode.OverlayPromotePreviewStale)
 	}
 }
+
+type interruptAfterWrite struct {
+	MergeSessionLister
+	interrupt func(context.Context)
+}
+
+func (l interruptAfterWrite) ListLiveOverlaysForSession(ctx context.Context, _ string) ([]api.WorkerTask, error) {
+	l.interrupt(ctx)
+	return nil, nil
+}
+
+func TestInterruptedPromotionReturnsToPendingOnlyAfterRestoration(t *testing.T) {
+	for _, stop := range []string{"panic", "rollback blocked"} {
+		t.Run(stop, func(t *testing.T) {
+			ctx := t.Context()
+			f := overlayNewSQLFixture(t, map[string][]byte{"a": []byte("old")})
+			id := "interrupted"
+			branch, _ := f.seedPendingWorker(t, id, []string{"a", "b"}, map[string][]byte{"a": []byte("new")}, nil)
+			primary := filepath.Join(f.primary, "a")
+			check := func(want string) {
+				t.Helper()
+				b, err := os.ReadFile(primary)
+				testutil.FailErr(t, "read project", err)
+				if string(b) != want {
+					t.Fatalf("project %q, want %q", b, want)
+				}
+			}
+			var claim context.Context
+			f.merge.Sessions = interruptAfterWrite{MergeSessionLister: f.svcs.Tasks, interrupt: func(c context.Context) {
+				claim = c
+				check("new")
+				if stop == "panic" {
+					panic(errPromoteCrash)
+				}
+				testutil.FailErr(t, "make rollback unsafe", os.WriteFile(primary, []byte("outside"), 0644))
+				testutil.FailErr(t, "leave new work", os.WriteFile(filepath.Join(branch, "b"), []byte("later"), 0644))
+			}}
+			land := func() {
+				if _, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{}); err == nil {
+					t.Fatal("interrupted promotion succeeded")
+				}
+			}
+			if stop == "panic" {
+				crashDuring(t, land)
+			} else {
+				land()
+			}
+			if claim == nil || claim.Err() == nil {
+				t.Fatal("claim renewal did not end with the writer")
+			}
+			if stop != "panic" {
+				check("outside")
+				testutil.FailErr(t, "restore the claimed postimage", os.WriteFile(primary, []byte("new"), 0644))
+			}
+			f.reopen(t)
+			task, ok := f.svcs.Tasks.Get(id)
+			if !ok || task.MergeStatus != api.WorkerMergeStatusApplying {
+				t.Fatalf("no recovery owner after restart: %+v", task)
+			}
+			_, err := f.sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?", id)
+			testutil.FailErr(t, "expire abandoned claim", err)
+			testutil.FailErr(t, "recover", f.merge.recoverInterruptedPromote(ctx, task, id))
+			check("old")
+			if task, ok := f.svcs.Tasks.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+				t.Fatalf("after recovery: %+v", task)
+			}
+		})
+	}
+}

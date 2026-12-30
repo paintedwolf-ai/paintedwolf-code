@@ -80,3 +80,32 @@ func TestPromoteRejectsUnknownSingleRootIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestPromotePairsDoNotReadThroughLinks(t *testing.T) {
+	for _, side := range []string{"project", "worker"} {
+		for _, link := range []string{"file", "folder"} {
+			t.Run(side+"/"+link, func(t *testing.T) {
+				task := &api.WorkerTask{WorkspacePath: t.TempDir(), WorkerFolders: testbaseline.Folders(t, t.TempDir()), WorkspaceRootID: "primary"}
+				root := task.WorkspacePath
+				if side == "worker" {
+					root = task.WorkspaceRoot
+				}
+				testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, "private"), []byte("not selected"), 0600))
+				path := "visible"
+				dest := "private"
+				if link == "folder" {
+					path = "visible/private"
+					dest = "."
+				}
+				testutil.FailErr(t, "link", os.Symlink(dest, filepath.Join(root, "visible")))
+				testbaseline.RecordBranch(t, "primary", task.WorkspacePath, task.WorkspaceRoot)
+				result, err := OpenPromoteResult(t.Context(), task, []projectroot.RootRef{{ID: "primary", Path: task.WorkspacePath, IsPrimary: true}})
+				testutil.FailErr(t, "open worker result", err)
+				before, after, _, err := result.ReadPairBytesAt(t.Context(), "primary", path)
+				if err == nil || before != nil || after != nil {
+					t.Fatalf("read linked pair %q %q, error %v", before, after, err)
+				}
+			})
+		}
+	}
+}
