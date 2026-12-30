@@ -109,4 +109,26 @@ func TestProjectToolMetaForModelWalksByPositionAndPreservesLiteralValues(t *test
 	if defaultObj["title"] != "raw-default-title" || defaultObj["description"] != "raw-default-desc" {
 		t.Fatalf("default object literal mutated: %#v", defaultObj)
 	}
+
+	// Mutating projected nested literal maps must leave the original untouched.
+	exVal["title"] = "mutated-example"
+	enumObj["title"] = "mutated-enum"
+	constObj["title"] = "mutated-const"
+	defaultObj["title"] = "mutated-default"
+
+	origProps := raw.ArgsSchema["properties"].(map[string]any)
+	origEx := origProps["examples"].(map[string]any)["examples"].([]any)[0].(map[string]any)
+	if origEx["title"] != "literal-example-title" {
+		t.Fatalf("original examples literal mutated via projection: %#v", origEx)
+	}
+	origPreset := origProps["preset"].(map[string]any)
+	if origPreset["enum"].([]any)[0].(map[string]any)["title"] != "raw-enum-title" {
+		t.Fatalf("original enum literal mutated via projection")
+	}
+	if origPreset["const"].(map[string]any)["title"] != "raw-const-title" {
+		t.Fatalf("original const literal mutated via projection")
+	}
+	if origPreset["default"].(map[string]any)["title"] != "raw-default-title" {
+		t.Fatalf("original default literal mutated via projection")
+	}
 }
