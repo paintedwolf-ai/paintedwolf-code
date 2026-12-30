@@ -309,7 +309,11 @@ func preparePreRunEgress(
 		if !needsAsk {
 			continue
 		}
-		_, err := e.Approvals.raiseAndWaitToolApproval(prepCtx, e.Network.egressToolApprovalRaise(raise))
+		in, err := e.Network.egressToolApprovalRaise(raise)
+		if err != nil {
+			return nil, nil, err
+		}
+		_, err = e.Approvals.raiseAndWaitToolApproval(prepCtx, in)
 		if err == nil {
 			continue
 		}

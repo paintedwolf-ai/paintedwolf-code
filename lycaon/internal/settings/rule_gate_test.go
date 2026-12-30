@@ -525,7 +525,8 @@ func TestRuleApprovalGateSubstrateInvariant(t *testing.T) {
 		if res.Decision == nil || res.Decision.Primary != api.GateOutsideRootsWrite {
 			t.Fatalf("primary gate = %v, want outside_roots_write", res.Decision)
 		}
-		offers := approvalGate.GrantOffers(action, res)
+		offers, offerErr := approvalGate.GrantOffers(action, res)
+		testutil.FailErr(t, "build approval offers", offerErr)
 		if len(offers) == 0 {
 			t.Fatal("outside_roots_write ask must offer granted-path rungs")
 		}

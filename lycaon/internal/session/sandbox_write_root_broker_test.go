@@ -950,7 +950,8 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 			Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{outsideFile}},
 			Scope:      hitl.ActionScope{ProjectID: "proj-i8", ProjectDir: t.TempDir(), SessionID: chatID},
 		}
-		offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: outsideFile, Mode: gate.ModeWrite, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsWrite}, nil)
+		offers, offerErr := settings.GrantedPathOffers(action, gate.FileTarget{Path: outsideFile, Mode: gate.ModeWrite, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsWrite}, nil)
+		testutil.FailErr(t, "build approval offers", offerErr)
 		if len(offers) == 0 {
 			t.Fatal("expected native path offers")
 		}
