@@ -166,7 +166,7 @@ func (s *Store) CheckpointFolderSource(ctx context.Context, checkpointID string)
 	var src FolderSource
 	err := s.handle.QueryRowContext(ctx, `
 		SELECT r.job_id,
-		       COALESCE(r.result_id, ''),
+		       COALESCE(res.id, ''),
 		       COALESCE(j.workspace_roots_json, ''),
 		       COALESCE(j.workspace_relpath, ''),
 		       COALESCE((
@@ -178,6 +178,7 @@ func (s *Store) CheckpointFolderSource(ctx context.Context, checkpointID string)
 		       ), '')
 		FROM worker_rounds r
 		LEFT JOIN worker_jobs j ON j.id = r.job_id
+		LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 		WHERE r.checkpoint_id = ?
 		ORDER BY r.ordinal DESC
 		LIMIT 1`, checkpointID,
@@ -202,7 +203,7 @@ func (s *Store) JobFolderSource(ctx context.Context, jobID string) (FolderSource
 	var src FolderSource
 	err := s.handle.QueryRowContext(ctx, `
 		SELECT j.id,
-		       COALESCE(r.result_id, ''),
+		       COALESCE(res.id, ''),
 		       COALESCE(j.workspace_roots_json, ''),
 		       COALESCE(j.workspace_relpath, ''),
 		       COALESCE((
@@ -214,6 +215,7 @@ func (s *Store) JobFolderSource(ctx context.Context, jobID string) (FolderSource
 		       ), '')
 		FROM worker_jobs j
 		LEFT JOIN worker_rounds r ON r.job_id = j.id
+		LEFT JOIN worker_results res ON res.worker_job_id = j.id
 		WHERE j.id = ?
 		LIMIT 1`, jobID,
 	).Scan(&src.JobID, &src.ResultID, &src.RootsJSON, &src.WorkspaceRel, &src.PreparationRef)

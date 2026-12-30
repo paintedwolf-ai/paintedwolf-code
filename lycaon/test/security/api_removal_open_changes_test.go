@@ -182,7 +182,7 @@ func (w *openChangeWorld) writeInterruptedMerge(dir string) {
 	testutil.FailErr(w.t, "write the merge", txn.ApplyChanges(w.t.Context(), map[string]string{"folder": dir}, []checkpoint.PlannedChange{{
 		Path:   layeredfs.QualifiedPath{RootID: "folder", Rel: "note.txt"},
 		Action: checkpoint.ActionWriteRegular, Mode: 0o600, MergedBytes: []byte(noteMerged),
-	}}))
+	}}, nil))
 }
 
 // mergeRecord is where the merge of the change keeps its transaction.

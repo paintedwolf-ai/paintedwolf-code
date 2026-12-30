@@ -309,7 +309,7 @@ func checkWorkerSave(t *testing.T, f *layeredWorkerFixture, task *api.WorkerTask
 		if done.WorkspaceOverlayPath == "" {
 			t.Fatal("missing sealed overlay")
 		}
-		_, err = publishCapture(ctx, done, survey.Roots, f.queue.store.getTask, f.manager)
+		_, err = publishCapture(ctx, done, survey.Roots, nil, f.queue.store.getTask, f.manager)
 		testutil.FailErr(t, "publish sealed overlay", err)
 	}
 	_, manifest, published, err := session.OpenTaskCheckpointStore(ctx, done, "")

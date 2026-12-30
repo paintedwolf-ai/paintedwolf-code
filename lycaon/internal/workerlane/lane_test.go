@@ -363,7 +363,7 @@ func TestRejectedBaseAfterResetRefreshesAcrossThreeRoundsAndRetry(t *testing.T) 
 	if b2.Action != workerlane.ActionReset || ws.created[1].parent != "cp-a1" {
 		t.Fatalf("B2 = %+v created=%+v, want reset on cp-a1", b2, ws.created)
 	}
-	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:05:00Z' WHERE job_id = 'job-b2'`)
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:05:00Z', checkpoint_id = '' WHERE job_id = 'job-b2'`)
 	testutil.FailErr(t, "settle B2 with no changes", err)
 
 	// Base A is now rejected.
@@ -542,8 +542,8 @@ func TestUpgradedV10StackedStoreOpenParentAndChild(t *testing.T) {
 				testutil.FailErr(t, "admit parent", err)
 				_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-p', 'job-p', 'complete', '2026-01-01T00:01:00Z')`)
 				testutil.FailErr(t, "insert res-p", err)
-				// Upgraded v1.0 parent round has settled_at but empty checkpoint_id.
-				_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:01:00Z', checkpoint_id = '' WHERE job_id = 'job-p'`)
+				// Upgraded v1.0 parent round has settled_at with unknown checkpoint.
+				_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:01:00Z', checkpoint_id = NULL, legacy_folder_holders = 1 WHERE job_id = 'job-p'`)
 				testutil.FailErr(t, "settle parent without checkpoint", err)
 
 				wC, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "wc"}, workerrecords.WorkerSpec{Name: "child", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: "res-p"})
@@ -628,11 +628,17 @@ func TestResultUnchangedProofAndContradictions(t *testing.T) {
 			testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
 			records := workerrecords.New(sqlDB)
 			_, err := sqlDB.ExecContext(ctx, `
-				INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, scope_json, merge_status, workspace_overlay_id, result_json, prompt, brief, created_at)
-				VALUES ('job-u', ?, 'coord', 'implementer', ?, '{"mode":"write"}', ?, ?, ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
-				testdbseed.DefaultProjectID, tc.status, tc.merge, tc.overlayID, tc.resultJSON,
+				INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, scope_json, merge_status, result_json, prompt, brief, created_at)
+				VALUES ('job-u', ?, 'coord', 'implementer', ?, '{"mode":"write"}', ?, ?, 'p', 'b', '2026-01-01T00:00:00Z')`,
+				testdbseed.DefaultProjectID, tc.status, tc.merge, tc.resultJSON,
 			)
 			testutil.FailErr(t, "seed job-u", err)
+			if tc.overlayID != "" {
+				_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_baselines (id, job_id, created_at) VALUES (?, 'job-u', '2026-01-01T00:00:00Z')`, tc.overlayID)
+				testutil.FailErr(t, "seed baseline "+tc.overlayID, err)
+				_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET workspace_overlay_id = ? WHERE id = 'job-u'`, tc.overlayID)
+				testutil.FailErr(t, "attach overlay "+tc.overlayID, err)
+			}
 			got, err := records.ResultUnchanged(ctx, "job-u")
 			if tc.wantErr {
 				if err == nil {

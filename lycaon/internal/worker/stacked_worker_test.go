@@ -57,7 +57,7 @@ func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (stri
 		}
 		if names, ok, _ := records.NamesByJob(ctx, baseID); ok && names.Handle != "" {
 			baseHandle = names.Handle
-		} else if baseTask, ok := f.queue.Get(baseID); ok && baseTask != nil {
+		} else if baseTask, ok := f.queue.reads.Get(baseID); ok && baseTask != nil {
 			bw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "base-w-" + baseID}, workerrecords.WorkerSpec{
 				AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
 			})
@@ -1237,7 +1237,7 @@ func TestOpenLiveOverlayPredicateMatchesFilterLiveOverlays(t *testing.T) {
 
 func TestFinishedChildWithUnknownBaseRefusesPromoteAndOffersWorkingWayOut(t *testing.T) {
 	ctx := t.Context()
-	fixture := newLayeredWorkerFixture(t, materializedSelector())
+	fixture := newLayeredWorkerFixture(t, nil)
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
 
 	// Create a completed write worker with a real change, then simulate an upgraded
@@ -1252,18 +1252,12 @@ func TestFinishedChildWithUnknownBaseRefusesPromoteAndOffersWorkingWayOut(t *tes
 	_, err := fixture.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json = '{"mode":"write","base_overlay_id":"missing-base-job"}' WHERE id = ?`, childDone.ID)
 	testutil.FailErr(t, "set unknown base_overlay_id", err)
 
-	svc := &MergeService{
-		Queue:     fixture.queue,
-		Branches:  fixture.queue.Branches,
-		Store:     fixture.promotions,
-		Lanes:     &WorkerLanes{Records: fixture.records},
-		DataDir:   t.TempDir(),
-		Workspace: fixture.manager,
-	}
+	svc := newMergeServiceForFixture(t, fixture)
+	svc.Lanes = &WorkerLanes{Records: workerrecords.New(fixture.db)}
 
 	// Preview stays readable so the coordinator/person can inspect the child's changes.
-	preview, err := svc.PreviewOverlay(ctx, childDone.ParentSessionID, childDone.ID, api.PreviewOverlayInput{})
-	testutil.FailErr(t, "PreviewOverlay on unknown-base child", err)
+	preview, err := svc.PreviewForSession(ctx, childDone.ParentSessionID, childDone.ID, "", nil)
+	testutil.FailErr(t, "PreviewForSession on unknown-base child", err)
 	if len(preview.Paths) == 0 {
 		t.Fatalf("expected readable preview paths, got %+v", preview)
 	}

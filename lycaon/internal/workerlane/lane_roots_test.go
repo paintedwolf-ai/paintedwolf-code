@@ -381,7 +381,11 @@ func TestBaseStatesCarriedThroughSecondWriteRoundSameAndOtherFolder(t *testing.T
 			testutil.FailErr(t, "admit parent", err)
 			_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-p', 'job-p', 'complete', '2026-01-01T00:01:00Z')`)
 			testutil.FailErr(t, "insert res-p", err)
-			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:01:00Z', checkpoint_id = ? WHERE job_id = 'job-p'`, tc.baseCheckpoint)
+			if tc.baseCheckpoint == "" {
+				_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:01:00Z', checkpoint_id = NULL, legacy_folder_holders = 1 WHERE job_id = 'job-p'`)
+			} else {
+				_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:01:00Z', checkpoint_id = ? WHERE job_id = 'job-p'`, tc.baseCheckpoint)
+			}
 			testutil.FailErr(t, "settle parent", err)
 			switch tc.baseDisp {
 			case workerrecords.ChangeShelved:
