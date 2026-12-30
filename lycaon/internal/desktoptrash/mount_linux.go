@@ -178,14 +178,10 @@ func isWithinMount(top, dir string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// relocateLinuxEntry moves an entry within its mount. Linux btrfs returns EXDEV
-// from renameat2 across subvolumes even when both directories share the same
-// STATX_MNT_ID mount; in that case we relocate into the destination on the
+// relocateLinuxEntryWithOps moves an entry within its mount. Linux btrfs returns
+// EXDEV from renameat2 across subvolumes even when both directories share the
+// same STATX_MNT_ID mount; in that case we relocate into the destination on the
 // same mount and remove the guarded source without crossing mounts.
-func relocateLinuxEntry(from, to fseffect.Location, identity string) error {
-	return relocateLinuxEntryWithOps(from, to, identity, subvolumeRelocateOps{})
-}
-
 func relocateLinuxEntryWithOps(from, to fseffect.Location, identity string, ops subvolumeRelocateOps) error {
 	err := ops.relocateEntry(from, to, identity)
 	if !errors.Is(err, unix.EXDEV) {
@@ -257,10 +253,6 @@ func cleanupProvenDestination(loc fseffect.Location, expectedID string, entries 
 		return
 	}
 	_ = (fseffect.TreeRemoval{Entries: entries}).Remove(loc, expectedID)
-}
-
-func relocateSameMountSubvolume(from, to fseffect.Location, identity string) error {
-	return relocateSameMountSubvolumeWithOps(from, to, identity, subvolumeRelocateOps{})
 }
 
 func relocateSameMountSubvolumeWithOps(from, to fseffect.Location, identity string, ops subvolumeRelocateOps) error {

@@ -470,7 +470,7 @@ func testSubvolumeRelocateExistingFileChangedAfterCopy(t *testing.T) {
 func testSubvolumeRelocateUnchangedTree(t *testing.T) {
 	_, dstRoot, treeDir, from, to, identity := setupSameMountSubvolumeFixture(t)
 
-	if err := relocateSameMountSubvolume(from, to, identity); err != nil {
+	if err := relocateSameMountSubvolumeWithOps(from, to, identity, subvolumeRelocateOps{}); err != nil {
 		t.Fatalf("relocateSameMountSubvolume on unchanged tree = %v, want nil", err)
 	}
 	if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {
@@ -498,7 +498,7 @@ func testSubvolumeRelocateReadOnlyFolder(t *testing.T) {
 		_ = os.Chmod(filepath.Join(dstRoot, "tree", "readonly"), 0o700)
 	})
 
-	if err := relocateSameMountSubvolume(from, to, identity); err != nil {
+	if err := relocateSameMountSubvolumeWithOps(from, to, identity, subvolumeRelocateOps{}); err != nil {
 		t.Fatalf("relocateSameMountSubvolume with 0555 folder = %v, want nil", err)
 	}
 	if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {
@@ -516,7 +516,7 @@ func testSubvolumeRelocateHardLinks(t *testing.T) {
 	testutil.FailErr(t, "write first hard link", os.WriteFile(first, []byte("shared-inode"), 0o600))
 	testutil.FailErr(t, "create second hard link", os.Link(first, second))
 
-	if err := relocateSameMountSubvolume(from, to, identity); err != nil {
+	if err := relocateSameMountSubvolumeWithOps(from, to, identity, subvolumeRelocateOps{}); err != nil {
 		t.Fatalf("relocateSameMountSubvolume with hard links = %v, want nil", err)
 	}
 	if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {

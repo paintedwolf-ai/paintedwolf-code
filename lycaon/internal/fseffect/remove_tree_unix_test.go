@@ -133,6 +133,29 @@ func TestFileRemovalRestoresPipeWithoutAWriter(t *testing.T) {
 	}
 }
 
+func TestPlannedRegularRemovalRestoresPipeWithoutAWriter(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "result")
+	testutil.FailErr(t, "create replacement pipe", unix.Mkfifo(path, 0600))
+	before, err := os.Lstat(path)
+	testutil.FailErr(t, "observe pipe", err)
+	dir, err := os.Open(root)
+	testutil.FailErr(t, "open parent", err)
+	defer func() { _ = dir.Close() }()
+
+	var removal TreeRemoval
+	entry := TreeEntry{Rel: "result", Kind: "file", Mode: 0o600}
+	err = removal.removePlannedRegular(&openedParent{fd: int(dir.Fd()), name: "result"}, "", "result", entry)
+	if !errors.Is(err, ErrPostcondition) {
+		t.Fatalf("removePlannedRegular on pipe = %v, want ErrPostcondition", err)
+	}
+	after, err := os.Lstat(path)
+	testutil.FailErr(t, "inspect restored pipe", err)
+	if !os.SameFile(before, after) {
+		t.Fatal("replacement pipe changed")
+	}
+}
+
 func TestTreeRemovalBeforeFirstUnlinkWithoutEntries(t *testing.T) {
 	t.Run("directory with child file", func(t *testing.T) {
 		dir := t.TempDir()
