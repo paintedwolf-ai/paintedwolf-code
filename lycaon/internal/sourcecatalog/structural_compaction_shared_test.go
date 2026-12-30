@@ -275,59 +275,111 @@ func TestOversizedBuilderTerminatesInsteadOfLooping(t *testing.T) {
 	}
 }
 
+type compactionPublication struct {
+	catalog *Catalog
+	root    Root
+	store   *indexStore
+	pin     *GenerationPin
+}
+
+func newCompactionPublication(t *testing.T) compactionPublication {
+	t.Helper()
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	rootPath := t.TempDir()
+	testutil.FailErr(t, "create dir-b", os.Mkdir(filepath.Join(rootPath, "dir-b"), 0o700))
+	testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(rootPath, "dir-b", "marker.txt"), []byte("ok"), 0o600))
+
+	catalog := New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+	root := Root{ID: "root", Path: rootPath}
+	_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	testutil.FailErr(t, "observe root", err)
+
+	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
+	testutil.FailErr(t, "resolve index store", err)
+	store.mu.Lock()
+	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
+	store.mu.Unlock()
+
+	pin, err := store.retainGeneration(headGeneration, true)
+	testutil.FailErr(t, "retain head", err)
+	return compactionPublication{catalog: catalog, root: root, store: store, pin: pin}
+}
+
+func (p compactionPublication) startCandidate(ctx context.Context) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		packed, err := p.store.compaction.compactCandidate(ctx, p.store, p.pin.value)
+		if packed != nil {
+			packed.close()
+		}
+		done <- err
+	}()
+	return done
+}
+
+func (p compactionPublication) startPublisher(t *testing.T) <-chan error {
+	t.Helper()
+	testutil.WaitFor(t, "compaction flight registers before publication", func() bool {
+		p.store.compaction.mu.Lock()
+		defer p.store.compaction.mu.Unlock()
+		return p.store.compaction.active != nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.catalog.Directories.ObserveDirectory(t.Context(), "project", p.root, "dir-b", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+		done <- err
+	}()
+	return done
+}
+
+func (p compactionPublication) requirePublishedMarker(t *testing.T) {
+	t.Helper()
+	nav, err := p.catalog.Directories.OpenNavigation(t.Context(), "project", p.root)
+	testutil.FailErr(t, "open navigation", err)
+	defer func() { _ = nav.Close() }()
+	entry, err := nav.Entry(t.Context(), "dir-b/marker.txt")
+	testutil.FailErr(t, "read dir-b marker", err)
+	if entry.Path != "dir-b/marker.txt" {
+		t.Fatalf("entry = %+v", entry)
+	}
+}
+
+func exhaustCatalogConnections() func() {
+	var held []*descriptors.Lease
+	for {
+		lease, ok := descriptors.Process().TryAcquire(descriptors.Catalog, descriptors.PrimaryConnectionSlots)
+		if !ok {
+			break
+		}
+		held = append(held, lease)
+	}
+	released := false
+	return func() {
+		if released {
+			return
+		}
+		released = true
+		for _, lease := range held {
+			lease.Release()
+		}
+	}
+}
+
 func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 	t.Run("candidate_cancel_does_not_fail_waiter_publication", func(t *testing.T) {
-		t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
-		rootPath := t.TempDir()
-		testutil.FailErr(t, "create dir-b", os.Mkdir(filepath.Join(rootPath, "dir-b"), 0o700))
-		testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(rootPath, "dir-b", "marker.txt"), []byte("ok"), 0o600))
+		publication := newCompactionPublication(t)
+		defer publication.pin.Release()
 
-		catalog := New()
-		t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
-		root := Root{ID: "root", Path: rootPath}
-		_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
-		testutil.FailErr(t, "observe root", err)
-
-		store, err := catalog.Trees.indexStore(t.Context(), "project", root)
-		testutil.FailErr(t, "resolve index store", err)
-		store.mu.Lock()
-		seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
-		store.mu.Unlock()
-
-		pin, err := store.retainGeneration(headGeneration, true)
-		testutil.FailErr(t, "retain head", err)
-		defer pin.Release()
-
-		// Hold store.mu so caller A registers its candidate flight and pauses
-		// before newStructuralCompaction while caller B enters compactHead.
-		store.mu.Lock()
+		// The candidate registers before acquiring the store lock to start copying.
+		publication.store.mu.Lock()
 		candCtx, candCancel := context.WithCancel(t.Context())
 		defer candCancel()
-		candDone := make(chan error, 1)
-		go func() {
-			packed, cerr := store.compaction.compactCandidate(candCtx, store, pin.value)
-			if packed != nil {
-				packed.close()
-			}
-			candDone <- cerr
-		}()
+		candDone := publication.startCandidate(candCtx)
+		pubDone := publication.startPublisher(t)
 
-		testutil.WaitFor(t, "compactCandidate registers active flight", func() bool {
-			store.compaction.mu.Lock()
-			active := store.compaction.active != nil
-			store.compaction.mu.Unlock()
-			return active
-		})
-
-		pubDone := make(chan error, 1)
-		go func() {
-			_, perr := catalog.Directories.ObserveDirectory(t.Context(), "project", root, "dir-b", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
-			pubDone <- perr
-		}()
-
-		// Cancel caller A's private candidate flight and release store.mu.
 		candCancel()
-		store.mu.Unlock()
+		publication.store.mu.Unlock()
 
 		if cerr := <-candDone; !errors.Is(cerr, context.Canceled) {
 			t.Fatalf("compactCandidate err = %v, want context.Canceled", cerr)
@@ -335,86 +387,21 @@ func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 		if perr := <-pubDone; perr != nil {
 			t.Fatalf("waiter B publication err = %v, want nil after caller A canceled candidate", perr)
 		}
-
-		nav, err := catalog.Directories.OpenNavigation(t.Context(), "project", root)
-		testutil.FailErr(t, "open navigation", err)
-		defer func() { _ = nav.Close() }()
-		entry, err := nav.Entry(t.Context(), "dir-b/marker.txt")
-		testutil.FailErr(t, "read dir-b marker", err)
-		if entry.Path != "dir-b/marker.txt" {
-			t.Fatalf("entry = %+v", entry)
-		}
+		publication.requirePublishedMarker(t)
 	})
 
 	t.Run("candidate_over_limit_does_not_fail_waiter_publication", func(t *testing.T) {
-		t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
-		rootPath := t.TempDir()
-		testutil.FailErr(t, "create dir-b", os.Mkdir(filepath.Join(rootPath, "dir-b"), 0o700))
-		testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(rootPath, "dir-b", "marker.txt"), []byte("ok"), 0o600))
-
-		catalog := New()
-		t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
-		root := Root{ID: "root", Path: rootPath}
-		_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
-		testutil.FailErr(t, "observe root", err)
-
-		store, err := catalog.Trees.indexStore(t.Context(), "project", root)
-		testutil.FailErr(t, "resolve index store", err)
-		store.mu.Lock()
-		seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
-		store.mu.Unlock()
-
-		pin, err := store.retainGeneration(headGeneration, true)
-		testutil.FailErr(t, "retain head", err)
-		defer pin.Release()
-
-		// Exhaust all Catalog descriptor slots so caller A's real compactCandidate
-		// fails at the capacity limit, while holding store.mu until caller B joins.
-		var held []*descriptors.Lease
-		for {
-			lease, ok := descriptors.Process().TryAcquire(descriptors.Catalog, descriptors.PrimaryConnectionSlots)
-			if !ok {
-				break
-			}
-			held = append(held, lease)
-		}
-		released := false
-		releaseAll := func() {
-			if released {
-				return
-			}
-			released = true
-			for _, lease := range held {
-				lease.Release()
-			}
-		}
+		publication := newCompactionPublication(t)
+		defer publication.pin.Release()
+		releaseAll := exhaustCatalogConnections()
 		defer releaseAll()
 
-		store.mu.Lock()
-		candDone := make(chan error, 1)
-		go func() {
-			packed, cerr := store.compaction.compactCandidate(t.Context(), store, pin.value)
-			if packed != nil {
-				packed.close()
-			}
-			candDone <- cerr
-		}()
-
-		testutil.WaitFor(t, "real compactCandidate registers active flight", func() bool {
-			store.compaction.mu.Lock()
-			active := store.compaction.active != nil
-			store.compaction.mu.Unlock()
-			return active
-		})
-
-		pubDone := make(chan error, 1)
-		go func() {
-			_, perr := catalog.Directories.ObserveDirectory(t.Context(), "project", root, "dir-b", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
-			pubDone <- perr
-		}()
+		publication.store.mu.Lock()
+		candDone := publication.startCandidate(t.Context())
+		pubDone := publication.startPublisher(t)
 
 		time.Sleep(20 * time.Millisecond)
-		store.mu.Unlock()
+		publication.store.mu.Unlock()
 
 		if cerr := <-candDone; !errors.Is(cerr, descriptors.ErrCapacity) {
 			t.Fatalf("real compactCandidate err = %v, want descriptors.ErrCapacity", cerr)
@@ -424,59 +411,16 @@ func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 		if perr := <-pubDone; perr != nil {
 			t.Fatalf("waiter B publication err = %v, want nil after caller A candidate hit limit", perr)
 		}
-
-		nav, err := catalog.Directories.OpenNavigation(t.Context(), "project", root)
-		testutil.FailErr(t, "open navigation", err)
-		defer func() { _ = nav.Close() }()
-		entry, err := nav.Entry(t.Context(), "dir-b/marker.txt")
-		testutil.FailErr(t, "read dir-b marker", err)
-		if entry.Path != "dir-b/marker.txt" {
-			t.Fatalf("entry = %+v", entry)
-		}
+		publication.requirePublishedMarker(t)
 	})
 
 	t.Run("checkpoint_failure_does_not_fail_publisher", func(t *testing.T) {
-		t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
-		rootPath := t.TempDir()
-		testutil.FailErr(t, "create dir-b", os.Mkdir(filepath.Join(rootPath, "dir-b"), 0o700))
-		testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(rootPath, "dir-b", "marker.txt"), []byte("ok"), 0o600))
-
-		catalog := New()
-		t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
-		root := Root{ID: "root", Path: rootPath}
-		_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
-		testutil.FailErr(t, "observe root", err)
-
-		store, err := catalog.Trees.indexStore(t.Context(), "project", root)
-		testutil.FailErr(t, "resolve index store", err)
-		store.mu.Lock()
-		seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
-		store.mu.Unlock()
-
-		pin, err := store.retainGeneration(headGeneration, true)
-		testutil.FailErr(t, "retain head", err)
-		defer pin.Release()
-
-		var held []*descriptors.Lease
-		for {
-			lease, ok := descriptors.Process().TryAcquire(descriptors.Catalog, descriptors.PrimaryConnectionSlots)
-			if !ok {
-				break
-			}
-			held = append(held, lease)
-		}
-		released := false
-		releaseAll := func() {
-			if released {
-				return
-			}
-			released = true
-			for _, lease := range held {
-				lease.Release()
-			}
-		}
+		publication := newCompactionPublication(t)
+		defer publication.pin.Release()
+		releaseAll := exhaustCatalogConnections()
 		defer releaseAll()
 
+		store := publication.store
 		// Freeze publication so checkpoint compaction starts and blocks before
 		// attempting to open its workspace, allowing the publisher to join it.
 		thaw, err := store.freezeStructurePublication(t.Context())
@@ -490,25 +434,13 @@ func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 
 		cpDone := make(chan error, 1)
 		go func() {
-			retPin, cpErr := store.compaction.compact(t.Context(), store, pin, false)
+			retPin, cpErr := store.compaction.compact(t.Context(), store, publication.pin, false)
 			if retPin != nil {
 				retPin.Release()
 			}
 			cpDone <- cpErr
 		}()
-
-		testutil.WaitFor(t, "checkpoint flight registers active", func() bool {
-			store.compaction.mu.Lock()
-			active := store.compaction.active != nil
-			store.compaction.mu.Unlock()
-			return active
-		})
-
-		pubDone := make(chan error, 1)
-		go func() {
-			_, perr := catalog.Directories.ObserveDirectory(t.Context(), "project", root, "dir-b", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
-			pubDone <- perr
-		}()
+		pubDone := publication.startPublisher(t)
 
 		time.Sleep(25 * time.Millisecond)
 		thawed = true
@@ -522,15 +454,7 @@ func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
 		if perr := <-pubDone; perr != nil {
 			t.Fatalf("publisher err = %v, want nil after checkpoint compaction failed", perr)
 		}
-
-		nav, err := catalog.Directories.OpenNavigation(t.Context(), "project", root)
-		testutil.FailErr(t, "open navigation", err)
-		defer func() { _ = nav.Close() }()
-		entry, err := nav.Entry(t.Context(), "dir-b/marker.txt")
-		testutil.FailErr(t, "read dir-b marker", err)
-		if entry.Path != "dir-b/marker.txt" {
-			t.Fatalf("entry = %+v", entry)
-		}
+		publication.requirePublishedMarker(t)
 	})
 
 	t.Run("shared_head_compaction_failure_reaches_all_waiters", func(t *testing.T) {
