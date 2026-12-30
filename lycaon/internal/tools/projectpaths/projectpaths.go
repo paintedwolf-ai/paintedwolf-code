@@ -112,7 +112,6 @@ func ResolveWriteRootRelative(
 	}
 	resolveEntry := func(entryRel string) (Resolved, error) {
 		parentRel := filepath.ToSlash(filepath.Dir(entryRel))
-		baseName := filepath.Base(entryRel)
 		parentAbs := writeRoot
 		if parentRel != "." {
 			parentAbs = filepath.Join(writeRoot, filepath.FromSlash(parentRel))
@@ -121,7 +120,7 @@ func ResolveWriteRootRelative(
 		if err != nil {
 			return Resolved{}, err
 		}
-		child := appendUnfollowedChild(tctx, parentResolved, baseName)
+		child := appendUnfollowedChild(tctx, writeRoot, parentResolved, entryRel)
 		if strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" && len(tctx.Source.Roots) > 1 && projectroot.IsRootScopedBranchRel(child.ScopeRel) {
 			if _, ok := projectroot.RootForBranchRel(tctx.Source.Roots, child.ScopeRel); !ok {
 				return Resolved{}, rootResolveErr(tctx, fmt.Errorf("%w: branch location %q does not match an attached root", projectroot.ErrUnknownRootLabel, relPath), relPath)
@@ -161,19 +160,19 @@ func ResolveWriteRootRelative(
 		if ancestorErr != nil {
 			return Resolved{}, ancestorErr
 		}
-		rel := strings.TrimPrefix(cleanRel, ancestor+"/")
-		return appendUnfollowedChild(tctx, ancestorResolved, rel), nil
+		return appendUnfollowedChild(tctx, writeRoot, ancestorResolved, cleanRel), nil
 	}
 	return Resolved{}, err
 }
 
-func appendUnfollowedChild(tctx tools.ToolContext, parent Resolved, rel string) Resolved {
-	cleanRel := filepath.ToSlash(filepath.Clean(rel))
-	abs := filepath.Join(parent.Abs, filepath.FromSlash(cleanRel))
-	scopeRel := cleanRel
-	if parent.ScopeRel != "" && parent.ScopeRel != "." {
-		scopeRel = filepath.ToSlash(filepath.Join(parent.ScopeRel, filepath.FromSlash(cleanRel)))
+func appendUnfollowedChild(tctx tools.ToolContext, writeRoot string, parent Resolved, writtenRel string) Resolved {
+	cleanRel := filepath.ToSlash(filepath.Clean(writtenRel))
+	baseRoot := writeRoot
+	if evalRoot, err := filepath.EvalSymlinks(writeRoot); err == nil {
+		baseRoot = evalRoot
 	}
+	abs := filepath.Join(baseRoot, filepath.FromSlash(cleanRel))
+	scopeRel := cleanRel
 	display := QualifyAbs(tctx, parent.Root, abs)
 	if strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" {
 		display = workerBranchDisplayPath(tctx, scopeRel)

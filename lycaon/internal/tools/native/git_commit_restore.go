@@ -27,10 +27,18 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 	gitPaths := make([]string, 0, len(opts.Paths))
 	restored := make([]string, 0, len(opts.Paths))
 	for _, relPath := range opts.Paths {
-		if err := assertGitRestorePath(ctx, m.Boundary, tctx, relPath, tctx.ProfileID()); err != nil {
-			return nil, err
+		var resolved projectpaths.Resolved
+		var err error
+		if filepath.Clean(relPath) == "." {
+			if err := assertGitRestorePath(ctx, m.Boundary, tctx, relPath, tctx.ProfileID()); err != nil {
+				return nil, err
+			}
+			resolved, err = projectpaths.ResolveWrite(ctx, m.Boundary, tctx, relPath)
+		} else {
+			resolved, err = resolveGitWriteTarget(ctx, tctx, m.Boundary, "git_restore", relPath, false, func(path string) error {
+				return &toolrejection.ToolReject{Code: policycode.GitRestorePathDenied, Data: map[string]any{"path": filepath.ToSlash(path)}}
+			})
 		}
-		resolved, err := projectpaths.ResolveWrite(ctx, m.Boundary, tctx, relPath)
 		if err != nil {
 			return nil, err
 		}
@@ -39,7 +47,7 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 			return nil, &toolrejection.ToolReject{Code: policycode.GitRestorePathDenied, Data: map[string]any{"path": relPath}}
 		}
 		gitPaths = append(gitPaths, gitPath)
-		restored = append(restored, filepath.ToSlash(relPath))
+		restored = append(restored, gitPath)
 	}
 	opts.Paths = gitPaths
 	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
