@@ -16,6 +16,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -47,7 +48,7 @@ func TestRecordWorkerTerminalProofReentersBuildPhase(t *testing.T) {
 	run, err := mgr.Ambient.StartAmbient(ctx, sess.ID, ref.ID, ref.Version)
 	testutil.FailErr(t, "StartAmbient", err)
 	run.CurrentPhase = "work"
-	testutil.FailErr(t, "Update", wfStore.State.Update(ctx, run))
+	testutil.FailErr(t, "Update", runstatetest.Save(ctx, wfStore, run))
 	vars, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	testutil.FailErr(t, "UpdateVars", wfStore.State.UpdateVars(ctx, run, dir, vars))

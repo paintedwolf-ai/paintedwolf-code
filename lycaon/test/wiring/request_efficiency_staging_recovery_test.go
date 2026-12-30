@@ -132,7 +132,6 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 	// adoption and Pass 2 stages durably into pending.
 	_, err = histSvc.Load(ownerCtx, reloadedSess)
 	testutil.FailErr(t, "hold active prefix before enrichment", err)
-	histSvc.Wait()
 	testutil.FailErr(t, "wait after held load", histSvc.Runner.WaitContext(ownerCtx))
 
 	var obsGen int
@@ -168,7 +167,6 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 		reloadedSess, err = h.Store.Sessions.Get(ownerCtx, sessID)
 		testutil.FailErr(t, "reload session before schedule", err)
 		histSvc.Schedule(ownerCtx, reloadedSess)
-		histSvc.Wait()
 		testutil.FailErr(t, fmt.Sprintf("wait pre-reopen pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
 	}
 	t.Fatalf("expected durable pending enrichment to be staged before reopen (gen=%d reason=%q summary=%d through=%d hasPending=%v)",
@@ -212,7 +210,6 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 			break
 		}
 		reopenHist.Schedule(reopenCtx, reopenSess)
-		reopenHist.Wait()
 		testutil.FailErr(t, fmt.Sprintf("wait reopen pass %d", pass), reopenHist.Runner.WaitContext(reopenCtx))
 	}
 
@@ -223,7 +220,6 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 		t.Fatal("reopen skipped remaining synthesis for ongoing staged work")
 	}
 	reopenHist.Schedule(reopenCtx, reopenSess)
-	reopenHist.Wait()
 	testutil.FailErr(t, "wait quiet pass after reopen", reopenHist.Runner.WaitContext(reopenCtx))
 	if got := reopenSynth.synthCalls.Load(); got != callsAfterSettle {
 		t.Fatalf("quiet same-generation replay after reopen spent %d extra calls, want 0", got-callsAfterSettle)

@@ -240,3 +240,46 @@ func TestTrackerUsesDecisionTimePendingCountAfterIntermediateChange(t *testing.T
 		}
 	})
 }
+
+func TestLatePassingCheckFromEarlierIntentDoesNotClobberCurrentCheck(t *testing.T) {
+	ctx := t.Context()
+	store := &memStore{}
+	tracker := completioncue.NewTracker(store)
+
+	const sessID = "sess-late"
+	const intent1 = "intent-1"
+	const intent2 = "intent-2"
+
+	// Record a passing check for the current request intent-2.
+	tracker.RecordPassingCheck(completioncue.CheckFact{
+		CheckID:   "chk-current",
+		SessionID: sessID,
+		IntentID:  intent2,
+	})
+
+	// A late passing check from the earlier request intent-1 arrives afterward.
+	tracker.RecordPassingCheck(completioncue.CheckFact{
+		CheckID:   "chk-late",
+		SessionID: sessID,
+		IntentID:  intent1,
+	})
+
+	// Selecting for intent-2 must still see chk-current instead of losing it to chk-late.
+	var confirmedID string
+	b := tracker.SelectForDecision(ctx, completioncue.SelectInput{
+		SessionID:        sessID,
+		IntentID:         intent2,
+		OrdinaryDecision: true,
+		PendingCount:     func(context.Context) (int, bool) { return 1, true },
+		ConfirmCheckCurrent: func(_ context.Context, check completioncue.CheckFact) bool {
+			confirmedID = check.CheckID
+			return true
+		},
+	})
+	if confirmedID != "chk-current" {
+		t.Fatalf("confirmed check = %q, want chk-current", confirmedID)
+	}
+	if b.Code != policycode.PlanFinalItemCoverage.String() {
+		t.Fatalf("selected cue = %q, want %q", b.Code, policycode.PlanFinalItemCoverage)
+	}
+}

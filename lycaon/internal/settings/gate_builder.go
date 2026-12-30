@@ -264,12 +264,6 @@ func (d *DeferredGate) ConsumeOnceGrant(key string, check func(hitl.ApprovalGran
 	return store.ConsumeOnceGrant(key, check)
 }
 
-// RevokeOnceGrantByKey delegates to the sealed inner gate and returns false before the seal.
-func (d *DeferredGate) RevokeOnceGrantByKey(key string) bool {
-	store := d.capabilityStore()
-	return store != nil && store.RevokeOnceGrantByKey(key)
-}
-
 // ControlPlanePermit delegates to the sealed inner gate and returns nil before the seal.
 func (d *DeferredGate) ControlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit {
 	store := d.capabilityStore()

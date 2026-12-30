@@ -109,7 +109,7 @@ export function Crossbar(props: CrossbarProps) {
   const [recentActionIds, setRecentActionIds] = createSignal<string[]>([]);
   const [dialogEl, setDialogEl] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
   const [matchPrefs, setMatchPrefs] = createSignal<SearchMatchPrefs>(loadSearchMatchPrefs());
-  const [flowCommand, setFlowCommand] = createSignal<ContributionCommand | null>(null);
+  const [flowCommand, setFlowCommand] = createSignal<{ command: ContributionCommand; frameRevision: string | undefined } | null>(null);
   const [flowInitialAnswers, setFlowInitialAnswers] = createSignal<Record<string, unknown> | undefined>();
   const [flowAutoSubmit, setFlowAutoSubmit] = createSignal(false);
   const [awaitingActivation, setAwaitingActivation] = createSignal(false);
@@ -224,20 +224,24 @@ export function Crossbar(props: CrossbarProps) {
       setFlowAutoSubmit(false);
       setAwaitingActivation(false);
       resetActiveSelection();
-      const { seed, initialMode, command } = untrack(() => ({
-        seed: props.seed?.trim() ?? "",
-        initialMode: props.initialMode ?? "everything",
-        command: props.initialCommandId
-          ? contributionFrame()?.commands.find((row) => row.id === props.initialCommandId)
-          : undefined,
-      }), false);
+      const { seed, initialMode, command, frameRevision } = untrack(() => {
+        const frame = props.initialCommandId ? contributionFrame() : null;
+        return {
+          seed: props.seed?.trim() ?? "",
+          initialMode: props.initialMode ?? "everything",
+          command: props.initialCommandId
+            ? frame?.commands.find((row) => row.id === props.initialCommandId)
+            : undefined,
+          frameRevision: frame?.frame_revision,
+        };
+      }, false);
       setQuery(seed);
       setMode(initialMode);
       resetSearchState();
       setMatchPrefs(loadSearchMatchPrefs());
       setRecentQueries(listRecentQueries().map((r) => r.query));
       setRecentActionIds(listRecentActionIds());
-      if (command) setFlowCommand(command);
+      if (command) setFlowCommand({ command, frameRevision });
       if (seed) scheduleSearch(seed);
     },
   );
@@ -362,6 +366,7 @@ export function Crossbar(props: CrossbarProps) {
   const runAction = (command: ContributionCommand) => {
     if (!contributionCommandEnabled(command)) return;
     recordRecentAction(command.id);
+    const frameRevision = contributionFrame()?.frame_revision;
     if (!(command.input?.length || command.interaction || command.result_treatment === CONTRIBUTION_RESULT_TREATMENT.OUTPUT)) {
       props.onClose();
       // Report failures after the panel closes.
@@ -370,12 +375,13 @@ export function Crossbar(props: CrossbarProps) {
         client: getLycaonClient(),
         projectId: pid,
         sessionId: props.originSessionId ?? null,
+        ...(frameRevision !== undefined ? { expectedFrameRevision: frameRevision } : {}),
       }).then((result) => reportDispatchFailure(result, pid, command.title));
       return;
     }
     setFlowInitialAnswers(undefined);
     setFlowAutoSubmit(false);
-    setFlowCommand(command);
+    setFlowCommand({ command, frameRevision });
   };
 
   const activateSourceResult = (
@@ -387,19 +393,21 @@ export function Crossbar(props: CrossbarProps) {
       ? searchSources().find((item) => item.prefix === prefix) ?? null
       : null;
     const sourceQuery = sourceQueryText(latestQuery);
+    const frame = contributionFrame();
     if (
+      !frame ||
       !currentSource ||
       currentSource.id !== source.id ||
-      !sourceResultsMatch(source.id, sourceQuery)
+      !sourceResultsMatch(source.id, sourceQuery, frame.frame_revision)
     ) {
       return false;
     }
-    const command = contributionFrame()?.commands.find((row) => row.id === source.activation_command);
+    const command = frame.commands.find((row) => row.id === source.activation_command);
     if (!command || !contributionCommandEnabled(command)) return false;
     recordRecentAction(command.id);
     setFlowInitialAnswers((result.arguments ?? {}) as Record<string, unknown>);
     setFlowAutoSubmit(true);
-    setFlowCommand(command);
+    setFlowCommand({ command, frameRevision: frame.frame_revision });
     return true;
   };
 
@@ -600,9 +608,10 @@ export function Crossbar(props: CrossbarProps) {
             when={!flowCommand()}
             fallback={
               <Show when={flowCommand()} keyed>
-                {(command) => (
+                {(flow) => (
                   <ContributionCommandFlow
-                    command={command}
+                    command={flow.command}
+                    frameRevision={flow.frameRevision}
                     deps={{
                       client: getLycaonClient(),
                       projectId: projectId() || null,

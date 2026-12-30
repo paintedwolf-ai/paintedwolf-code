@@ -52,7 +52,7 @@ function mountOverlays() {
     closeLauncher: () => setLauncherOpen(false), routeToSearch: (open: () => void) => open(), searchIsSplitCompanion: () => false,
   } as never);
   const routes = { openProject: vi.fn(), newProject: vi.fn(), goHome: vi.fn(), setHomeSection: vi.fn(),
-    navigateFromCrossbarGoto: vi.fn(), navigateFromSearch: vi.fn(async () => undefined),
+    navigateFromCrossbarGoto: vi.fn(), navigateFromSearch: vi.fn(async () => true),
     proposeFolderAsProject: vi.fn(async () => undefined), openKeyboardSettings: vi.fn() };
   type OverlayProps = ComponentProps<typeof WorkspaceOverlays>;
   const crossbarActions = createMemo<ReturnType<OverlayProps["crossbarActions"]>>(() => ({ phase: "ready", commands: [] }));

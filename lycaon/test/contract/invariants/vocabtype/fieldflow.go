@@ -71,7 +71,7 @@ func checkFieldProducersMeetConsumers(r *invariants.Run) {
 					continue
 				}
 				key := fieldKey(field, owners) + "=" + production.member
-				r.ReportAt(production.pos, key, "%s receives %s %q, which the fail-closed %s at %s refuses",
+				r.ReportAt(production.pos, invariants.ID{Call: "check", Finding: "violation", Key: key}, "%s receives %s %q, which the fail-closed %s at %s refuses",
 					fieldKey(field, owners), flow.vt.Name, production.member, consumer.what, r.Go().Position(consumer.pos))
 			}
 		}

@@ -36,6 +36,10 @@ func (r *workerCheckReads) GetWorkerJobMessages(context.Context, string, string)
 	return r.history, r.jobErr
 }
 
+func (r *workerCheckReads) GetMessages(context.Context, string) ([]api.Message, error) {
+	return r.history, nil
+}
+
 func TestSettledChecksRequireReadableRecordsAndComparableChecks(t *testing.T) {
 	task := &api.WorkerTask{ID: "job", ChildSessionID: "child"}
 	invocation := &api.InvocationReceipt{
@@ -188,5 +192,79 @@ func TestUnreadableVerificationCannotOpenTheGateOrStartRepair(t *testing.T) {
 	}
 	if runs, err := m.WorkerSourceRuns(ctx, child.ID); !errors.Is(err, io.ErrUnexpectedEOF) || len(runs) != 0 {
 		t.Fatalf("worker returned partial evidence: %+v, %v", runs, err)
+	}
+}
+
+func TestUnidentifiedSourceAndUnreadableRootKeepGateClosed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	reads := &workerCheckReads{}
+	m := New(reads, reads, nil, transcript.New(nil, reads, nil, nil, nil))
+	m.SetDataDir(t.TempDir())
+	m.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+	m.SetWorkflow(phaseVerification{required: true})
+	child, err := reads.Get(ctx, "child")
+	testutil.FailErr(t, "load worker", err)
+
+	m.SetRevisionSource(func(context.Context, string) (string, string) { return "revision", "digest" })
+	m.RecordSourceRunEvidence(workercontext.WithJob(ctx, "job-1"), child.ID, child, ProducerVerify, tools.SourceRunCapture{
+		CheckID: "check-1", Command: "make check", Cwd: ".", IsCheck: true, Verdict: api.SourceVerdictPassed,
+		SourceRevision: "revision", SourceRootDigest: "digest",
+	})
+
+	// Unidentified source with a check on record must return an error and keep all gate flags false.
+	m.SetRevisionSource(func(context.Context, string) (string, string) { return "", "" })
+	passed, repair, unverified, err := m.GateState(ctx, child, nil)
+	if !errors.Is(err, errSourceUnidentified) {
+		t.Fatalf("unidentified source error = %v, want %v", err, errSourceUnidentified)
+	}
+	if passed || repair || unverified {
+		t.Fatalf("unidentified source leaked gate flags: passed=%t repair=%t unverified=%t", passed, repair, unverified)
+	}
+	required, wfPassed, wfRepair, wfUnverified := m.WorkflowGateState(ctx, child, nil)
+	if !required || wfPassed || wfRepair || wfUnverified {
+		t.Fatalf("unidentified source WorkflowGateState = required=%t passed=%t repair=%t unverified=%t", required, wfPassed, wfRepair, wfUnverified)
+	}
+	eval, evalErr := m.EvaluateSourceGate(ctx, child, nil)
+	if !errors.Is(evalErr, errSourceUnidentified) || !eval.Required || eval.Passed || eval.Repair || eval.Exhausted {
+		t.Fatalf("unidentified source EvaluateSourceGate = %+v, %v", eval, evalErr)
+	}
+
+	// Unreadable parent chain must surface the ancestry error instead of falling back to a guessed session.
+	m.SetRevisionSource(func(context.Context, string) (string, string) { return "revision", "digest" })
+	reads.parentErr = errors.New("unavailable parent")
+	passed, repair, unverified, err = m.GateState(ctx, child, nil)
+	if !errors.Is(err, reads.parentErr) {
+		t.Fatalf("unreadable parent error = %v, want %v", err, reads.parentErr)
+	}
+	if passed || repair || unverified {
+		t.Fatalf("unreadable parent leaked gate flags: passed=%t repair=%t unverified=%t", passed, repair, unverified)
+	}
+	required, wfPassed, wfRepair, wfUnverified = m.WorkflowGateState(ctx, child, nil)
+	if !required || wfPassed || wfRepair || wfUnverified {
+		t.Fatalf("unreadable parent WorkflowGateState = required=%t passed=%t repair=%t unverified=%t", required, wfPassed, wfRepair, wfUnverified)
+	}
+	eval, evalErr = m.EvaluateSourceGate(ctx, child, nil)
+	if !errors.Is(evalErr, reads.parentErr) || !eval.Required || eval.Passed || eval.Repair || eval.Exhausted {
+		t.Fatalf("unreadable parent EvaluateSourceGate = %+v, %v", eval, evalErr)
+	}
+	reads.parentErr = nil
+
+	// Control: genuinely exhausted attempts against an identified source still set unverified=true with nil error.
+	exhaustedReads := &workerCheckReads{}
+	exhaustedSvc := New(exhaustedReads, exhaustedReads, nil, transcript.New(nil, exhaustedReads, nil, nil, nil))
+	exhaustedSvc.SetDataDir(t.TempDir())
+	exhaustedSvc.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+	exhaustedSvc.SetWorkflow(phaseVerification{required: true})
+	exhaustedSvc.SetRevisionSource(func(context.Context, string) (string, string) { return "revision", "digest" })
+	for i := range MaxAttemptsPerRun {
+		exhaustedSvc.RecordSourceRunEvidence(workercontext.WithJob(ctx, "job-fail"), child.ID, child, ProducerVerify, tools.SourceRunCapture{
+			CheckID: "fail-" + string(rune('a'+i)), Command: "make check", Cwd: ".", IsCheck: true, Verdict: api.SourceVerdictFailed,
+			SourceRevision: "revision", SourceRootDigest: "digest",
+		})
+	}
+	passed, repair, unverified, err = exhaustedSvc.GateState(ctx, child, nil)
+	if err != nil || passed || repair || !unverified {
+		t.Fatalf("exhausted control GateState = passed=%t repair=%t unverified=%t err=%v", passed, repair, unverified, err)
 	}
 }

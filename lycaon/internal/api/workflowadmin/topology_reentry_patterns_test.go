@@ -205,7 +205,7 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
 	wfMgr.SetConditionRegistry(condReg)
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureOrchestrate}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 
 	sqlDB := f.sessions.DB()
@@ -444,7 +444,7 @@ pack:
 	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
 	wfMgr.SetConditionRegistry(condReg)
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureOrchestrate}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 
 	sqlDB := f.sessions.DB()
@@ -557,7 +557,7 @@ controls:
 				testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
 				wfMgr.SetConditionRegistry(condReg)
 
-				sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+				sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureOrchestrate}, f.project.ID)
 				testutil.FailErr(t, "CreateForProject", err)
 
 				sqlDB := f.sessions.DB()

@@ -551,7 +551,7 @@
     "COMMAND_RECORDS_FILTER_REQUIRED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} read {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} without {% if paintedwolf.records_required %}a value for {{ paintedwolf.records_required }}{% else %}a value it requires{% endif %} and did not run."
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} {% if paintedwolf.records_wrong_type %}passed the wrong type for {% if paintedwolf.records_required %}{{ paintedwolf.records_required }}{% else %}an argument{% endif %} of {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %}{% else %}read {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} without {% if paintedwolf.records_required %}a value for {{ paintedwolf.records_required }}{% else %}a value it requires{% endif %}{% endif %} and did not run."
     },
     "COMMAND_RECORDS_NOT_AVAILABLE": {
       "category": "recoverable",
@@ -868,7 +868,7 @@
       "branch_instruction": "Record the absence as the finding it is and move on: {% if paintedwolf.worker_leg %}note it in your report and continue the leg, or finish with `leg_status: partial` if it was the leg's last open question.{% else %}state it in your next action and continue.{% endif %} Ask a different question only when you have a reason to believe a different name exists.",
       "category": "expected_behavior",
       "emit": "guard:doom_loop",
-      "summary": "{{ paintedwolf.fruitless_search_run }} consecutive {{ tool }} searches for `{{ paintedwolf.pattern }}` returned nothing — if the scope was searched and the pattern was literal, that is the answer: the name is not there"
+      "summary": "{{ paintedwolf.fruitless_search_run }} consecutive {{ tool }} searches for `{{ paintedwolf.pattern }}` returned nothing — if the scope was searched, that is the answer: nothing matched"
     },
     "DOOM_LOOP_REPEAT": {
       "branch_instruction": "{% if paintedwolf.handle %}Wait on handle `{{ paintedwolf.handle }}`; after wake, continue from its terminal envelope or the last returned `next_cursor`. {% else %}{% if paintedwolf.worker_leg %}A partial leg with cited evidence is a result; more calls against this block are not.{% else %}Resume the current next action. {% if paintedwolf.code %}Correct the arguments or complete the named prerequisite before retrying.{% else %}Reuse the completed result. If all work is complete, send the final answer with no tool calls.{% endif %} {% endif %}{% endif %}",
@@ -1086,6 +1086,12 @@
       "emit": "guard:git_bisect_dirty_tree",
       "summary": "git bisect start needs a working tree without tracked changes."
     },
+    "GIT_CHANGE_NOT_IN_HISTORY": {
+      "branch_instruction": "Do not repeat {{ paintedwolf.detail }} for the missing history entry",
+      "category": "advisory",
+      "emit": "guard:git_change_unrecorded",
+      "summary": "{{ paintedwolf.detail }} succeeded and changed the repository. The source history could not record this chat as its author."
+    },
     "GIT_COMMIT_BULK_DENIED": {
       "branch_instruction": "Resolve staging scope and commit intent before retrying",
       "category": "recoverable",
@@ -1144,13 +1150,19 @@
       "branch_instruction": "Keep the current repository state until the precondition is resolved.",
       "category": "recoverable",
       "emit": "guard:git_operation_precondition",
-      "summary": "{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}"
+      "summary": "{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GIT_PATH_DENIED": {
       "branch_instruction": "Branch on Code; fix args and retry once",
       "category": "recoverable",
       "emit": "guard:tool",
       "summary": "{{ tool }} refused path {{ paintedwolf.path }} outside the allowed git scope."
+    },
+    "GIT_PULL_NOTHING_TAKEN": {
+      "branch_instruction": "Do not repeat the same command",
+      "category": "recoverable",
+      "emit": "guard:git_pull_nothing_taken",
+      "summary": "{% if paintedwolf.git_pull_branch %}The fetch finished. {{ paintedwolf.git_pull_branch }} and its files are unchanged.{% else %}The fetch finished. The checked-out commit and its files are unchanged.{% endif %}"
     },
     "GIT_REMOTE_CHANGED": {
       "branch_instruction": "Do not reach the remote through another network client or an external git",
@@ -1211,6 +1223,12 @@
       "category": "recoverable",
       "emit": "guard:command_git_remote",
       "summary": "Painted Wolf Code could not mediate the SSH connection{% if paintedwolf.git_transport_command %} for `{{ paintedwolf.git_transport_command }}`{% endif %}{% if paintedwolf.git_transport_destination %} to `{{ paintedwolf.git_transport_destination }}`{% endif %} (exit {{ paintedwolf.git_transport_exit_code }})."
+    },
+    "GIT_STASH_UNFINISHED": {
+      "branch_instruction": "{% if paintedwolf.git_stash_applied %}Do not apply the stash again{% else %}Do not repeat the command unchanged{% endif %}",
+      "category": "informational",
+      "emit": "guard:git_stash_unfinished",
+      "summary": "{% if paintedwolf.git_stash_drop %}{% if paintedwolf.git_stash_dropped %}The stash entry was dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}It is not known whether the stash entry was dropped.{% else %}The stash entry was not dropped.{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.git_stash_in_part %}The stash was not applied completely, and files may have changed. Its entry was not dropped.{% else %}{% if not paintedwolf.git_stash_applied %}The stash was not applied. Its entry was not dropped.{% else %}{% if paintedwolf.git_stash_dropped %}The stash was applied and its entry dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash was applied, and its entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}The stash was applied. It is not known whether its entry was dropped.{% else %}{% if paintedwolf.git_stash_pop %}The stash was applied. Its entry was not dropped.{% else %}The stash was applied, but a later step failed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GREP_MATCH_BUDGET": {
       "branch_instruction": "{% if paintedwolf.grep_pattern_literal %}Search a narrower range of the input.{% else %}Use a fixed-string search (-F) when regular expressions are unnecessary.{% endif %}",
@@ -2080,7 +2098,7 @@
       "summary": "This tool-free response would end the turn with {{ paintedwolf.progress_open_items }} progress {% if paintedwolf.progress_has_one_open_item %}step{% else %}steps{% endif %} still pending."
     },
     "PROGRESS_PENDING_AFTER_OPTIONAL": {
-      "branch_instruction": "{% if paintedwolf.can_update_progress %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows and retry update_progress{% else %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows{% endif %}",
+      "branch_instruction": "{% if paintedwolf.can_update_progress %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows and retry `update_progress`{% else %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows{% endif %}",
       "category": "recoverable",
       "emit": "guard:update_progress",
       "summary": "Pending row \"{{ paintedwolf.label }}\" appears after a `state: \"optional\"` row."
@@ -2793,10 +2811,10 @@
       "summary": "scan_pack categories {{ paintedwolf.categories }} match no host scanner at {{ paintedwolf.project_dir }}."
     },
     "SCAN_PASS_NOT_FOUND": {
-      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; {% if paintedwolf.database_query %}reuse the recorded pass_id unchanged.{% else %}reuse the pack receipt's pass_id unchanged.{% endif %}",
+      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; {% if paintedwolf.database_query %}reuse the recorded pass_id unchanged.{% else %}verify recorded scans or reuse a valid receipt pass_id unchanged.{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_drilldown",
-      "summary": "{% if paintedwolf.database_query %}pass_id does not match a scan pass recorded in this root database.{% else %}pass_id does not match a full pass the host recorded.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}pass_id does not match a scan pass recorded in this root database.{% else %}pass_id does not match a readable full pass snapshot in the host store.{% endif %}"
     },
     "SCAN_PROJECT_DIR_HOST": {
       "branch_instruction": "Omit project_dir — host binds scan tools to the session folder",
@@ -3704,7 +3722,7 @@
       "summary": "Cannot set repeat=true when every condition alternative is terminal and cannot recur."
     },
     "WATCH_TERMINAL": {
-      "branch_instruction": "Do not call set_delivery on an ended watch",
+      "branch_instruction": "Do not call `watch_control` with `operation=\"set_delivery\"` on an ended watch",
       "category": "recoverable",
       "emit": "guard:watch",
       "summary": "Cannot change delivery on {{ paintedwolf.handle }} because the watch is already in a terminal state."

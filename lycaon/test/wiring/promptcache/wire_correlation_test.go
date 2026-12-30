@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
@@ -359,7 +360,7 @@ func (c *screenedLoopbackClient) RegisterEager(t *testing.T, h *wiring.Harness, 
 	compCfg := compaction.DefaultCompactionConfig()
 	compCfg.WindowSource = windowSource
 	compCfg.ModelContextWindow = win
-	h.Sessions.Manager.Limits.SetMaxIterations(maxIterations)
+	h.Sessions.Manager.Limits.SetProvider(limitstest.Iterations(maxIterations))
 	if windowSource == compaction.WindowSourceExplicit {
 		h.Sessions.Manager.Limits.SetModelSources(nil, reg)
 		h.Sessions.Manager.Limits.SetFallback(staticCompactionSource{cfg: compCfg})

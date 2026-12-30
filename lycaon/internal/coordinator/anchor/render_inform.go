@@ -139,26 +139,3 @@ func RenderInformWithReader(
 	}
 	return inj.RenderWithReader(ctx, reader, stem, occurrence)
 }
-
-// SetInjectRenderer installs synchronous inject rendering.
-func (b *Bus) SetInjectRenderer(r *prompts.InjectRenderer) {
-	if b != nil {
-		b.inject = r
-	}
-}
-
-// RenderInform renders a reader-free inform through this bus.
-func (b *Bus) RenderInform(ctx context.Context, id ID, match MatchContext, vars map[string]any) (string, error) {
-	if b == nil {
-		return "", fmt.Errorf("anchor: nil bus")
-	}
-	return RenderInform(ctx, id, match, b.inject, vars)
-}
-
-// RenderInformWithReader renders a reader-bound inform through this bus.
-func (b *Bus) RenderInformWithReader(ctx context.Context, id ID, match MatchContext, reader prompts.Reader, occurrence map[string]any) (string, error) {
-	if b == nil {
-		return "", fmt.Errorf("anchor: nil bus")
-	}
-	return RenderInformWithReader(ctx, id, match, b.inject, reader, occurrence)
-}

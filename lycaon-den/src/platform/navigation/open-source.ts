@@ -49,6 +49,8 @@ export type OpenSourceLocationArgs = {
   repoId?: string;
   /** Verified registered checkout containing the path. */
   worktreeId?: string;
+  /** Durable branch identity for a linked checkout ("worktree:<uuid>"). */
+  branchId?: string;
   /** Selects the target checkout in window inspection state before opening. */
   selectCheckout?: boolean;
   /** Buffer lifetime for internal opens. */
@@ -72,6 +74,7 @@ export type OpenSourceRequest = {
   expectedIncarnation?: string;
   repoId?: string;
   worktreeId?: string;
+  branchId?: string;
   selectCheckout?: boolean;
   intent: OpenSourceBufferIntent;
   /** Keyboard attention moves to the opened editor. */
@@ -254,6 +257,7 @@ export function resolveSourceRequest(
       ...(args.expectedIncarnation?.trim() ? { expectedIncarnation: args.expectedIncarnation.trim() } : {}),
       ...(args.repoId?.trim() ? { repoId: args.repoId.trim() } : {}),
       ...(args.worktreeId?.trim() ? { worktreeId: args.worktreeId.trim() } : {}),
+      ...(args.branchId !== undefined ? { branchId: args.branchId } : {}),
       ...(args.selectCheckout ? { selectCheckout: true } : {}),
       ...(args.focus ? { focus: true } : {}),
     },

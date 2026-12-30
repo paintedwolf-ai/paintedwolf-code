@@ -53,3 +53,36 @@ func parseCommitStatus(raw []byte) (CommitStatus, error) {
 	}
 	return p.finish()
 }
+
+func TestOperationStatusIgnoresUnchangedPreexistingConflictsOnFailure(t *testing.T) {
+	t.Parallel()
+	before := RepositoryState{
+		Head:      "aaa",
+		Index:     "idx1",
+		Conflicts: []string{"old.txt"},
+	}
+	after := RepositoryState{
+		Head:      "aaa",
+		Index:     "idx1",
+		Conflicts: []string{"old.txt"},
+	}
+	if got := operationStatus(before, after, 128, nil); got != OperationFailed {
+		t.Fatalf("operationStatus with unchanged preexisting conflict and exit 128 = %v, want %v", got, OperationFailed)
+	}
+	// A new conflict in the same file with changed conflict entries must report OperationConflicts.
+	beforeSame := RepositoryState{
+		Head:            "aaa",
+		Index:           "idx1",
+		Conflicts:       []string{"same.txt"},
+		ConflictEntries: []string{"100644 1111 1\tsame.txt"},
+	}
+	afterSame := RepositoryState{
+		Head:            "aaa",
+		Index:           "idx2",
+		Conflicts:       []string{"same.txt"},
+		ConflictEntries: []string{"100644 2222 1\tsame.txt"},
+	}
+	if got := operationStatus(beforeSame, afterSame, 0, nil); got != OperationConflicts {
+		t.Fatalf("operationStatus with changed conflict entry in same file = %v, want %v", got, OperationConflicts)
+	}
+}

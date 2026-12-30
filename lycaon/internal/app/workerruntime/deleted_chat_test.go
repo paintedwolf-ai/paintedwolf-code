@@ -50,7 +50,7 @@ func TestPublishedCopyAfterChatDeletion(t *testing.T) {
 			if err != nil || journal.LastPublishedCheckpointID == "" {
 				t.Fatalf("missing publication: %+v, %v", journal, err)
 			}
-			service := chats.New(store.NewSQL(f.database).Sessions, nil, &promptstate.MutexRegistry{}, nil, nil, chats.Lifecycle{})
+			service := chats.New(store.NewSQL(f.database).Sessions, &promptstate.MutexRegistry{}, nil, nil, chats.Lifecycle{})
 			service.SetWorkers(f.engine.Cancel)
 			testutil.FailErr(t, "delete chat", service.Delete(ctx, "parent"))
 			engine := f.boot()

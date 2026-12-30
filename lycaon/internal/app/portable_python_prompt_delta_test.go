@@ -141,7 +141,7 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 			}
 
 			testdbseed.InsertProjectRootWithID(t, appInst.DB, testdbseed.DefaultProjectID, "matched-project-folder", wsDir)
-			sess, err := appInst.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+			sess, err := appInst.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session "+variant, err)
 			_, err = appInst.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Summarize repository layout.")
 			testutil.FailErr(t, "submit matched prompt "+variant, err)

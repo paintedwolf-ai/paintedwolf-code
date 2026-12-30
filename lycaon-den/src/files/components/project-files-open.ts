@@ -25,7 +25,7 @@ export function openSourceInFilesStage(args: {
   const jobId = request.jobId?.trim() || undefined;
 
   leaveWalk(projectId);
-  const requestBranchId = request.worktreeId ? branchIdForWorktree(projectId, request.rootId, request.worktreeId) : undefined;
+  const requestBranchId = request.branchId ?? (request.worktreeId ? branchIdForWorktree(projectId, request.rootId, request.worktreeId) : undefined);
   if (request.fileId && !isWorkerFileBuffer(request) && !linkedCheckoutWorktreeId({ branchId: requestBranchId })) {
     const key = fileBufferKey(request.rootId, request.path, undefined, request.fileId);
     const current = projectFilesState(projectId).byKey[key];
@@ -46,6 +46,7 @@ export function openSourceInFilesStage(args: {
     workerLabel: request.workerLabel,
     incarnation: request.expectedIncarnation,
     worktreeId: request.worktreeId,
+    branchId: request.branchId,
     checkoutLabel,
     revealLine: request.line,
     revealColumn: request.column,

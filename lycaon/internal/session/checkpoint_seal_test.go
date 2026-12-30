@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -59,9 +60,9 @@ func newCheckpointTestSession(t *testing.T) (*Host, string, string, *sessionstor
 	ledger := sourceledger.New(database, filepath.Join(mgr.Workspace.DataDir, "source-content"), sourceledger.Timing{})
 	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
 	mgr.SetSourceLedger(ledger, ledger, tools.SourceHistory{Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git, Authorship: ledger.Walk}, ledger.Commands, ledger.Git, ledger.Checkpoints, ledger.Inventory)
-	mutations := projectsource.NewSourceMutationService(database, ledger)
-	mgr.ToolContext.SetSourceMutations(mutations)
-	mgr.Chats.Rewinds.SetSourceRewinds(&sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations})
+	rewinds := checkpointSourceRewinds(mgr, database)
+	mgr.ToolContext.SetSourceMutations(rewinds.Mutations)
+	mgr.Chats.Rewinds.SetSourceRewinds(rewinds)
 	ctx := context.Background()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -69,6 +70,11 @@ func newCheckpointTestSession(t *testing.T) (*Host, string, string, *sessionstor
 		s.WorkspacePath = dir
 	}))
 	return mgr, sess.ID, dir, st
+}
+
+func checkpointSourceRewinds(mgr *Host, database db.Handle) *sourcerewind.Service {
+	ledger := mgr.ToolContext.SourceLedger.(*sourceledger.Store)
+	return &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: projectsource.NewSourceMutationService(database, ledger)}
 }
 
 func visibleUserMessageIDs(t *testing.T, mgr *Host, sessionID string) []string {

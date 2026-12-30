@@ -438,28 +438,6 @@ func (e *AssemblyEngine) EndPromptTurn(sessionID string) {
 	e.cache.EndTurn(sessionID)
 }
 
-// ReleasePendingWatches releases any uncommitted watch batch reserved for sessionID.
-func (e *AssemblyEngine) ReleasePendingWatches(ctx context.Context, sessionID string) error {
-	if e == nil {
-		return nil
-	}
-	deps := e.deps()
-	turn := e.cache.LoadTurn(sessionID)
-	if turn.PendingWatches.DeliveryID == "" || deps.Deliveries.Watches == nil {
-		return nil
-	}
-	err := deps.Deliveries.Watches.ReleaseWatches(context.WithoutCancel(ctx), sessionID, turn.PendingWatches)
-	turn.PendingWatches = inject.WatchDelivery{}
-	return err
-}
-
-// PushModeTransitionCause records an explicit execution-mode entry for the active turn.
-func (e *AssemblyEngine) PushModeTransitionCause(sessionID string, cause surface.ModeTransitionCause) {
-	if e != nil {
-		e.cache.PushModeTransitionCause(sessionID, cause)
-	}
-}
-
 // SetTurnSurfaceID records the coordinator surface for the active prompt turn.
 func (e *AssemblyEngine) SetTurnSurfaceID(sessionID, surfaceID string) {
 	if e != nil {

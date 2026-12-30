@@ -24,6 +24,7 @@ import (
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -94,7 +95,7 @@ func TestPlanResearchObligationsInInject(t *testing.T) {
 	run, err = wfMgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "reload run after rejected advance", err)
 	run.CurrentPhase = "research"
-	testutil.FailErr(t, "CommitState", wfMgr.Store.State.CommitState(ctx, run, "", vars))
+	testutil.FailErr(t, "CommitState", runstatetest.SaveVars(ctx, wfMgr.Store, run, "", vars))
 
 	frame, _ = renderWorkflowFrame(t, ctx, frameLoader, "sess-posture", nil)
 	if slices.Contains(frame.RunContext.FailedLeaves, "research_satisfied") {

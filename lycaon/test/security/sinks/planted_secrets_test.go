@@ -154,7 +154,7 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
 	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
-	testutil.FailErr(t, "set agent type", h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 	h.SeedProgress(t, t.Context(), sess.ID)
 	storeManagedSecret(t, h, sess.ProjectID, managed)
 

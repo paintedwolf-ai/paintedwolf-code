@@ -158,7 +158,7 @@ func TestObligationEntryIdentityAndNoOpPendingReconcile(t *testing.T) {
 		},
 	})
 
-	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+	sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 	testutil.FailErr(t, "CreateForProject", err)
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "obligation-entry-reconcile-flow", WorkflowVersion: "1.0.0", Request: "verify",
@@ -350,7 +350,7 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 			},
 		})
 
-		sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+		sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 		testutil.FailErr(t, "CreateForProject", err)
 		run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 			WorkflowID: flowID, WorkflowVersion: "1.0.0", Request: "verify",
@@ -781,7 +781,7 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 			},
 		})
 
-		sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+		sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 		testutil.FailErr(t, "CreateForProject", err)
 		parent, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 			WorkflowID: parentFlowID, WorkflowVersion: "1.0.0", Request: "parent",
@@ -803,7 +803,7 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 		wfMgr := f.handler.RunControl.Workflows
 
 		// Unrelated session control: must not block while sessionA holds its session admission lock.
-		otherSess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+		otherSess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 		testutil.FailErr(t, "CreateForProject unrelated", err)
 		otherParent, err := wfMgr.Starts.StartHuman(ctx, otherSess.ID, wire.StartWorkflowRunRequest{
 			WorkflowID: "child-tree-sync-parent", WorkflowVersion: "1.0.0", Request: "other",
@@ -1211,7 +1211,7 @@ func TestSessionLockRevalidationForReplacementAndCancel(t *testing.T) {
 			},
 		})
 
-		sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+		sess, err := f.sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureBuild}, f.project.ID)
 		testutil.FailErr(t, "CreateForProject", err)
 		run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 			WorkflowID:      flowID,

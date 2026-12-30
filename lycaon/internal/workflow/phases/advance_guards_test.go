@@ -10,6 +10,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,7 +27,7 @@ func TestCoordinatorAndHostCannotAdvancePausedRun(t *testing.T) {
 	route := transitionRoute{manifest: manifest, phase: manifest.PhaseDefs[0], target: "done"}
 	run := h.start(t, route)
 	run.Status = api.WorkflowRunStatusPaused
-	testutil.FailErr(t, "pause run", h.mgr.Store.State.Update(t.Context(), run))
+	testutil.FailErr(t, "pause run", runstatetest.Save(t.Context(), h.mgr.Store, run))
 	paused, _ := h.stored(t, run.ID)
 
 	for _, req := range []workflowphases.TransitionRequest{
@@ -107,7 +108,7 @@ func TestPauseBetweenTopologyStageSettleAndAdvanceHoldsRun(t *testing.T) {
 			stored, getErr := baseRuns.Get(t.Context(), run.ID)
 			testutil.FailErr(t, "read run before pause", getErr)
 			stored.Status = api.WorkflowRunStatusPaused
-			testutil.FailErr(t, "pause between settle and advance", h.mgr.Store.State.Update(t.Context(), stored))
+			testutil.FailErr(t, "pause between settle and advance", runstatetest.Save(t.Context(), h.mgr.Store, stored))
 		},
 	}
 	h.mgr.Phases.Runs = hooked
@@ -154,7 +155,7 @@ func TestPhaseChangeBetweenTopologyStageSettleAndAdvanceHoldsNewPhase(t *testing
 			stored, getErr := baseRuns.Get(t.Context(), run.ID)
 			testutil.FailErr(t, "read run before phase move", getErr)
 			stored.CurrentPhase = "review"
-			testutil.FailErr(t, "move run to review before locked read", h.mgr.Store.State.Update(t.Context(), stored))
+			testutil.FailErr(t, "move run to review before locked read", runstatetest.Save(t.Context(), h.mgr.Store, stored))
 		},
 	}
 	h.mgr.Phases.Runs = hooked
@@ -440,7 +441,7 @@ func TestChoicePresentationMatchesFireTransitionMatrix(t *testing.T) {
 			name: "run_paused",
 			setup: func(t *testing.T, h *transitionHarness, run *api.WorkflowRun) *api.WorkflowRun {
 				run.Status = api.WorkflowRunStatusPaused
-				testutil.FailErr(t, "pause run", h.mgr.Store.State.Update(t.Context(), run))
+				testutil.FailErr(t, "pause run", runstatetest.Save(t.Context(), h.mgr.Store, run))
 				paused, _ := h.stored(t, run.ID)
 				return paused
 			},

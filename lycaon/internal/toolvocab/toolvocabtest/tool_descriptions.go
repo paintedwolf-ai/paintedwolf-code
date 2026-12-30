@@ -120,6 +120,11 @@ func sortedMapKeys(m map[string]any) []string {
 	return keys
 }
 
+var (
+	schemaMapKeywords    = []string{"properties", "patternProperties", "$defs", "definitions"}
+	schemaSingleKeywords = []string{"additionalProperties", "not", "if", "then", "else"}
+)
+
 func walkSchemaDescriptions(tool, path string, node map[string]any, origin DescriptionOrigin, out *[]ToolDescription) {
 	if len(node) == 0 {
 		return
@@ -141,7 +146,7 @@ func walkSchemaDescriptions(tool, path string, node map[string]any, origin Descr
 		}
 	}
 
-	for _, mapKey := range []string{"properties", "patternProperties", "$defs", "definitions"} {
+	for _, mapKey := range schemaMapKeywords {
 		subMap, ok := node[mapKey].(map[string]any)
 		if !ok || len(subMap) == 0 {
 			continue
@@ -170,7 +175,7 @@ func walkSchemaDescriptions(tool, path string, node map[string]any, origin Descr
 		}
 	}
 
-	for _, singleKey := range []string{"additionalProperties", "not", "if", "then", "else"} {
+	for _, singleKey := range schemaSingleKeywords {
 		if subNode, ok := node[singleKey].(map[string]any); ok {
 			walkSchemaDescriptions(tool, joinSchemaPath(path, singleKey), subNode, origin, out)
 		}

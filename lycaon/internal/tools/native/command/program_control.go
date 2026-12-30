@@ -206,7 +206,7 @@ func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation,
 		decision := reject.Clone()
 		decision.Data["reason"] = host.Body
 		writeShellRefusal(stderr.w, bound.Command(), "", code.String(), map[string]string{"cause": host.Body}, nil)
-		return restate(cause, d.shared.note(bound, decision, record))
+		return toolrejection.Restate(cause, d.shared.note(bound, decision, record))
 	}
 	// An external process cannot report a host check of its socket binding.
 	if !stderr.wrote || toolcontract.IsExternalLaunchForm(bound.Command()) {

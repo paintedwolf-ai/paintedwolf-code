@@ -183,3 +183,36 @@ func TestSourceLoadPreparesOnlyUncachedParsersInsidePreparation(t *testing.T) {
 		t.Fatalf("canceled PrepareParsers prepared %d languages (%v), want 1 (stopped between parsers)", len(got), got)
 	}
 }
+
+func TestSourceLoadPreparesParsersForNewRelationUnderSamePrefix(t *testing.T) {
+	c := NewCacheWithBudget(nil)
+	p := &preparingParser{}
+	l := &multiLangLease{fixture(map[string]string{
+		"py/a.py": "def alpha(): pass\n",
+		"go/b.go": "package b\nfunc Beta() {}\n",
+	})}
+	s := NewSourceWithBudget(c, l, p, c.memory.external)
+	defer func() { _ = s.Close(); c.Revoke(l.id.RootID) }()
+
+	// Populate s.compact so s.trimmable() is false.
+	if _, err := s.Load(t.Context(), []string{"definitions"}); err != nil {
+		t.Fatalf("load definitions: %v", err)
+	}
+	// Populate s.live for prefix py/ with relation nodes.
+	if _, err := s.LoadPrefix(t.Context(), []string{"nodes"}, "py/"); err != nil {
+		t.Fatalf("load prefix nodes: %v", err)
+	}
+	p.resetPrepared()
+	// Evict cached syntax so a cold parse would need parser preparation.
+	c.mu.Lock()
+	clear(c.byKey)
+	c.mu.Unlock()
+
+	// Request a new relation (calls) under the same prefix py/ while s.trimmable() is false.
+	if _, err := s.LoadPrefix(t.Context(), []string{"calls"}, "py/"); err != nil {
+		t.Fatalf("load prefix calls: %v", err)
+	}
+	if got := p.resetPrepared(); !slices.Equal(got, []string{"python"}) {
+		t.Fatalf("new relation under same prefix prepared %v, want [python]", got)
+	}
+}

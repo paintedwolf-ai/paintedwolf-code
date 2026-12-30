@@ -80,7 +80,7 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 		Deliveries: assembly.Deliveries{Watches: adapter},
 		AgentsMD: assembly.AgentsMD{Policies: func(ctx context.Context, sess *api.Session, _ []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 			var hErr error
-			presenceDuringRender, hErr = adapter.HasActionableWatches(ctx, sess)
+			presenceDuringRender, hErr = HasActionableWatches(ctx, store, owner)
 			if hErr != nil {
 				return assembly.AgentsMDPolicyDelivery{}, hErr
 			}
@@ -94,7 +94,7 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 	// Preview renders never reserve or consume matches.
 	_, err = eng.BuildCompletionMessages(t.Context(), coordSess, history, nil)
 	testutil.FailErr(t, "preview render", err)
-	actionableAfterPreview, err := adapter.HasActionableWatches(t.Context(), coordSess)
+	actionableAfterPreview, err := HasActionableWatches(t.Context(), store, owner)
 	testutil.FailErr(t, "actionable after preview", err)
 	if !actionableAfterPreview {
 		t.Fatal("preview render consumed pending one-shot match")
@@ -109,7 +109,7 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 	if presenceDuringRender {
 		t.Fatal("expected one-shot covered by reservation to be excluded from actionable presence during render")
 	}
-	restored, err := adapter.HasActionableWatches(t.Context(), coordSess)
+	restored, err := HasActionableWatches(t.Context(), store, owner)
 	testutil.FailErr(t, "actionable after failed render", err)
 	if !restored {
 		t.Fatal("failed render did not release reservation and restore visibility")

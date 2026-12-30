@@ -150,7 +150,7 @@ func probeToplevel(ctx context.Context, rootPath string) (top string, ok, settle
 	if code != 0 {
 		return "", false, true
 	}
-	top = strings.TrimSpace(string(out))
+	top = gitLine(out)
 	if top == "" {
 		return "", false, true
 	}

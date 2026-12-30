@@ -135,17 +135,16 @@ export function resolveProjectFile(
     return { error: "no_roots" };
   }
 
-  const raw = relPath.trim();
-  if (!raw) {
+  if (relPath.trim() === "") {
     return { error: "empty_path" };
   }
 
   let candidate: string;
-  if (isAbsolutePath(raw, platform)) {
-    candidate = normalizePathForJail(raw, platform);
+  if (isAbsolutePath(relPath, platform)) {
+    candidate = normalizePathForJail(relPath, platform);
   } else {
-    const rel = normalizeRepoRelativePath(raw);
-    if (!rel) {
+    const rel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (rel.trim() === "") {
       return { error: "empty_path" };
     }
     const qualified = splitQualifiedRootPath(rel);

@@ -78,17 +78,21 @@ func CanonicalPathOrMissing(path string) (string, bool) {
 	if path == "" || strings.ContainsRune(path, 0) {
 		return "", false
 	}
+	if _, err := os.Stat(path); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", false
+		}
+		if filepath.IsAbs(path) && hasDotDotSegment(path) {
+			return canonicalAbsOrMissingWithDotDot(path)
+		}
+		resolved := CanonicalPath(path)
+		return resolved, resolved != ""
+	}
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		out := CanonicalPath(resolved)
 		return out, out != ""
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", false
 	}
-	if filepath.IsAbs(path) && hasDotDotSegment(path) {
-		return canonicalAbsOrMissingWithDotDot(path)
-	}
-	resolved := CanonicalPath(path)
-	return resolved, resolved != ""
+	return "", false
 }
 
 func hasDotDotSegment(path string) bool {

@@ -44,7 +44,9 @@ func TestCoordinatorTurnIncludesChainOnWritePath(t *testing.T) {
 	asm := &assembly.AssemblyEngine{}
 	asm.SetDeps(deps)
 	sess := &api.Session{ID: "sess-chain", ProjectID: "project", WorkspaceRootID: "root", WorkspacePath: root}
-	policies.Warm(context.Background(), sess)
+	testutil.WaitFor(t, "the AGENTS.md index is published", func() bool {
+		return policies.Index(t.Context(), sess, true).Message.Content != ""
+	})
 	history := []api.Message{
 		{Role: api.MessageRoleUser, Content: "edit backend"},
 		{Role: api.MessageRoleTool, Origin: api.MessageOriginTool,

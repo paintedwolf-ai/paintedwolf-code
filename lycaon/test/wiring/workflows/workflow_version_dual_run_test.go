@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,7 +39,7 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run100, dirA, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run100, dirA, map[string]any{})
 	testutil.FailErr(t, "create state for 1.0.0 run", err)
 
 	// Session B: runs 2.0.0
@@ -57,7 +58,7 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 		UpdatedAt:       now,
 		Revision:        1,
 	}
-	err = h.Workflows.Manager.Store.State.CreateState(ctx, run200, dirB, map[string]any{})
+	err = runstatetest.Start(ctx, h.Workflows.Manager.Store, run200, dirB, map[string]any{})
 	testutil.FailErr(t, "create state for 2.0.0 run", err)
 
 	// Verify both runs query anchors without interference

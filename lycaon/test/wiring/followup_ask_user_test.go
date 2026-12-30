@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -46,7 +47,7 @@ func TestFollowUpAfterCompletedWorkflowCanAskAndReceiveAnswer(t *testing.T) {
 	original.Status = api.WorkflowRunStatusComplete
 	completedAt := time.Now().UTC()
 	original.CompletedAt = &completedAt
-	testutil.FailErr(t, "complete original workflow", h.Workflows.Manager.Store.State.Update(ctx, original))
+	testutil.FailErr(t, "complete original workflow", runstatetest.Save(ctx, h.Workflows.Manager.Store, original))
 	active, err := h.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sess.ID)
 	testutil.FailErr(t, "check workflow gap", err)
 	if active != nil {

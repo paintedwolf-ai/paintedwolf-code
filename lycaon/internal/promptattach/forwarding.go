@@ -78,22 +78,25 @@ func ForwardedAttachmentsFromParts(parts []api.MessageContentPart) []ForwardedAt
 func ForwardedAttachmentFromPart(part api.MessageContentPart) (ForwardedAttachment, bool) {
 	switch part.Origin {
 	case api.MessageOriginAttachment:
+		if strings.TrimSpace(part.Source) == "" || strings.TrimSpace(part.Path) == "" {
+			return ForwardedAttachment{}, false
+		}
 		h := ForwardedAttachment{
-			Filename:  strings.TrimSpace(part.Source),
+			Filename:  part.Source,
 			MIME:      strings.TrimSpace(part.MediaType),
-			Path:      strings.TrimSpace(part.Path),
+			Path:      part.Path,
 			SizeBytes: part.SizeBytes,
 			Kind:      ForwardedPayload,
 		}
-		return h, h.Filename != "" && h.MIME != "" && h.Path != "" && h.SizeBytes > 0
+		return h, h.MIME != "" && h.SizeBytes > 0
 	case api.MessageOriginRetrieval:
 		switch part.ReferenceKind {
 		case api.MessageReferenceKindPathFile, api.MessageReferenceKindPathFolder,
 			api.MessageReferenceKindExternalFile, api.MessageReferenceKindExternalFolder:
-			loc := strings.TrimSpace(part.Path)
-			if loc == "" {
+			if strings.TrimSpace(part.Path) == "" {
 				return ForwardedAttachment{}, false
 			}
+			loc := part.Path
 			kind := ForwardedPathFile
 			switch part.ReferenceKind {
 			case api.MessageReferenceKindPathFolder:

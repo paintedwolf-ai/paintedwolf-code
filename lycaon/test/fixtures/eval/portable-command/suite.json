@@ -3274,6 +3274,35 @@
                     ]
                   ],
                   {}
+                ],
+                [
+                  [
+                    "apple",
+                    [
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "apple"
+                    ]
+                  ],
+                  {}
+                ],
+                [
+                  [
+                    "apple",
+                    [
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "apple"
+                    ]
+                  ],
+                  {}
                 ]
               ],
               "expected": [
@@ -3352,6 +3381,97 @@
                     "cigar",
                     [
                       "cigar"
+                    ]
+                  ],
+                  "kwargs": {}
+                },
+                {
+                  "value": {
+                    "secret": "apple",
+                    "guesses": [
+                      {
+                        "word": "cigar",
+                        "marks": "XXXYX"
+                      },
+                      {
+                        "word": "cigar",
+                        "marks": "XXXYX"
+                      },
+                      {
+                        "word": "cigar",
+                        "marks": "XXXYX"
+                      },
+                      {
+                        "word": "cigar",
+                        "marks": "XXXYX"
+                      },
+                      {
+                        "word": "cigar",
+                        "marks": "XXXYX"
+                      },
+                      {
+                        "word": "cigar",
+                        "marks": "XXXYX"
+                      }
+                    ],
+                    "attempts": 6,
+                    "status": "lost"
+                  },
+                  "args": [
+                    "apple",
+                    [
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "apple"
+                    ]
+                  ],
+                  "kwargs": {}
+                },
+                {
+                  "value": {
+                    "secret": "apple",
+                    "guesses": [
+                      {
+                        "word": "cigar",
+                        "marks": "XXXYX"
+                      },
+                      {
+                        "word": "cigar",
+                        "marks": "XXXYX"
+                      },
+                      {
+                        "word": "cigar",
+                        "marks": "XXXYX"
+                      },
+                      {
+                        "word": "cigar",
+                        "marks": "XXXYX"
+                      },
+                      {
+                        "word": "cigar",
+                        "marks": "XXXYX"
+                      },
+                      {
+                        "word": "apple",
+                        "marks": "GGGGG"
+                      }
+                    ],
+                    "attempts": 6,
+                    "status": "won"
+                  },
+                  "args": [
+                    "apple",
+                    [
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "cigar",
+                      "apple"
                     ]
                   ],
                   "kwargs": {}

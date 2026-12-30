@@ -19,15 +19,6 @@ type cachedPostureOverlay struct {
 	registry    *PostureRegistry
 }
 
-// WarmPostureOverlay validates and caches a posture overlay.
-func (m *Service) WarmPostureOverlay(projectDir string) error {
-	if m == nil || m.postures == nil {
-		return nil
-	}
-	_, err := m.loadPostureOverlays([]string{projectDir})
-	return err
-}
-
 // WarmPostureOverlayForProject warms an admitted posture overlay.
 func (m *Service) WarmPostureOverlayForProject(p *project.Project, projectDir string) error {
 	if m == nil || m.postures == nil {

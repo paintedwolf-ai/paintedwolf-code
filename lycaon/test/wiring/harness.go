@@ -3,6 +3,7 @@ package wiring
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -153,6 +154,11 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	}
 	if !o.productionCostPricer {
 		cfg.TestCostPricer = testCostPricer{}
+	} else {
+		cfg.TestPricingGetBytes = func(_ context.Context, rawURL string) ([]byte, error) {
+			t.Errorf("unexpected live pricing feed fetch: %s", rawURL)
+			return nil, fmt.Errorf("pricing feed network fetch disabled in wiring test: %s", rawURL)
+		}
 	}
 	if o.modelFeedFixture {
 		cfg.TestModelFeedDocument = filepath.Join(configlayout.FindModuleRoot(), "internal", "pricing", "testdata", "models-dev", "api.json")
@@ -284,6 +290,14 @@ func (h *Harness) CreateHarnessSession(t *testing.T, req wire.CreateSessionReque
 		req.ProjectID = testdbseed.DefaultProjectID
 	}
 	return h.Store.Sessions.Create(t.Context(), req, testdbseed.DefaultProjectID)
+}
+
+// SetAgentType makes a stored session run as the named agent.
+func (h *Harness) SetAgentType(t *testing.T, sessionID, agentType string) {
+	t.Helper()
+	testutil.FailErr(t, "set agent type", h.Store.Sessions.UpdateSession(t.Context(), sessionID, func(sess *wire.Session) {
+		sess.AgentType = agentType
+	}))
 }
 
 // OwnerCtx binds the harness host owner to ctx as the deciding caller.

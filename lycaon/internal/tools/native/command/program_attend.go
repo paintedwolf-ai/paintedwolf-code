@@ -565,6 +565,7 @@ func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resol
 		CheckID: tc.Identity.ToolCallID, ProgramID: outcome.ProgramID, IsCheck: tc.Execution.VerificationCheck,
 		Command: source, ExitCode: outcome.Status, Verdict: verdict, Cwd: cwd.DisplayPath,
 		UserIntentID: tc.Turn.UserIntentID, WorkflowRunID: tc.Turn.WorkflowRunID,
+		VerificationStart: verification.startSnapshot(),
 	}
 	run.SourceRevision, run.SourceRootDigest = identity.Revision, identity.Root
 	tc.Effects.Out.SourceRun = run

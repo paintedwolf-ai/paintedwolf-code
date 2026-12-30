@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -120,7 +121,7 @@ func TestCustomDesignDocWorkflowLiveGolden(t *testing.T) {
 		child.Status = api.WorkflowRunStatusComplete
 		child.CompletedAt = &now
 		child.UpdatedAt = now
-		err = h.Workflows.Manager.Store.State.Update(ctx, child)
+		err = runstatetest.Save(ctx, h.Workflows.Manager.Store, child)
 		if !errors.Is(err, runstate.ErrRevisionConflict) {
 			break
 		}

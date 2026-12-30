@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/report/reporttest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/visual"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -144,7 +145,7 @@ func TestGetWorkflowRunReport_NotAvailable(t *testing.T) {
 	running := h.CreateCompletedRun(t, "run_still_running", "security-survey", "done", now)
 	running.Status = wire.WorkflowRunStatusRunning
 	running.CompletedAt = nil
-	testutil.FailErr(t, "update running run", h.RunStore.State.Update(t.Context(), running))
+	testutil.FailErr(t, "update running run", runstatetest.Save(t.Context(), h.RunStore, running))
 	h.SeedRunReport(t, running)
 	rec = h.GetReport(t, running.ID)
 	if rec.Code != http.StatusNotFound {
@@ -279,7 +280,7 @@ func TestBlockedReviewServesItsRetainedSnapshot(t *testing.T) {
 		current, err := h.RunStore.Runs.Get(t.Context(), run.ID)
 		testutil.FailErr(t, "get run", err)
 		current.Status, current.PauseReason, current.CurrentPhase, current.CompletedAt = wire.WorkflowRunStatusPaused, reason, "claims", nil
-		testutil.FailErr(t, "pause run", h.RunStore.State.Update(t.Context(), current))
+		testutil.FailErr(t, "pause run", runstatetest.Save(t.Context(), h.RunStore, current))
 	}
 
 	reports := h.Srv.Admin.Workflow.Reports

@@ -66,7 +66,7 @@ func (Prepared) keepFacts(cause privategit.KeepCause, kind privategit.EntryKind)
 			result := invariants.Evaluate(corpus, rule)
 			invariantstest.Expect(t, result, tc.want, 0)
 			if tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "internal/layeredfs/privategit/causes.go", 6, "CauseNew")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/layeredfs/privategit/causes.go", 6, 7, invariants.ID{Call: "check", Finding: "violation", Key: "CauseNew"})
 			}
 		})
 	}

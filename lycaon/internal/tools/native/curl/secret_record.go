@@ -233,7 +233,7 @@ func (inv *invocation) reviewPassphrase(ctx context.Context) error {
 		reject := &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied, Data: map[string]any{
 			"surface": "http_request", "rule_id": matches[0].RuleID, "host": label, "shape": passphraseShape,
 		}}
-		toolrejection.AttachUserGuidance(reject, decision.Guidance)
+		reject = toolrejection.WithUserGuidance(reject, decision.Guidance)
 		return reject
 	}
 	return nil

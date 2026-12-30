@@ -90,6 +90,7 @@ type Directory struct {
 	info, stored os.FileInfo
 	ledger       *Ledger
 	syntax       *graph.Cache
+	digests      *DigestCache
 	holds        int
 	closed       bool
 	releaseErr   error
@@ -333,6 +334,10 @@ func (d *Directory) Retire() error {
 // that result for later retirement and clear barriers, including release
 // triggered asynchronously by the final holder.
 func (d *Directory) releaseLocked() {
+	if d.digests != nil {
+		d.digests.Close()
+		d.digests = nil
+	}
 	if d.syntax != nil {
 		d.releaseErr = d.syntax.Close()
 		d.syntax = nil
@@ -471,6 +476,25 @@ func (f *Frame) SyntaxCache(retained relation.Budget) (*graph.Cache, error) {
 		d.syntax = graph.NewCacheWithBudget(retained)
 	}
 	return d.syntax, nil
+}
+
+// DigestCache retains file observations and digests across commands in the same
+// session, charged to the same retained account as syntax. Closing the directory
+// drains it.
+func (f *Frame) DigestCache(retained relation.Budget) (*DigestCache, error) {
+	if f == nil || f.area == nil || f.area.directory == nil || retained == nil {
+		return nil, ErrUnavailable
+	}
+	d := f.area.directory
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return nil, errClosed
+	}
+	if d.digests == nil {
+		d.digests = NewDigestCache(retained)
+	}
+	return d.digests, nil
 }
 
 // Protects classifies backing paths without exposing their identity to the

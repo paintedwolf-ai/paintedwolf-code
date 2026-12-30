@@ -32,6 +32,7 @@ type moduleSummary struct {
 	file       File
 	module     string
 	nodes      int
+	need       int64
 	defs       []namedPoint
 	calls      []invocation
 	unresolved int
@@ -131,6 +132,10 @@ func (s *Source) readSummary(ctx context.Context, k key, mi moduleIndex) (*entry
 		e.refs++
 		c.stats.ModuleHits++
 		c.mu.Unlock()
+		if err := c.admitResident(ctx, k.root, e.module.need, s.transient); err != nil {
+			c.unpin(e)
+			return nil, err
+		}
 		return e, nil
 	}
 	c.mu.Unlock()
@@ -139,7 +144,8 @@ func (s *Source) readSummary(ctx context.Context, k key, mi moduleIndex) (*entry
 		return nil, err
 	}
 	defer c.unpin(body)
-	free, err := c.reserveTransient(ctx, k.root, demand{"calls": true}.estimate(body.data), s.transient)
+	summaryNeed := demand{"calls": true}.estimate(body.data)
+	free, err := c.reserveTransient(ctx, k.root, summaryNeed, s.transient)
 	if err != nil {
 		return nil, err
 	}
@@ -148,6 +154,7 @@ func (s *Source) readSummary(ctx context.Context, k key, mi moduleIndex) (*entry
 	if err != nil {
 		return nil, err
 	}
+	m.need = max(body.data.scratch, summaryNeed)
 	nodes, size := m.nodes, m.file.Size
 	if nodes < 0 || size < 0 {
 		return nil, ErrLimit

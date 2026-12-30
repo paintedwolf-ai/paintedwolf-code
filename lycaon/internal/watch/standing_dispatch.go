@@ -227,24 +227,6 @@ func (e *StandingEngine) LinkRunSessionTx(ctx context.Context, tx *sql.Tx, runID
 	return publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, sessionID, sw.WatchID, runID, sw.Revision)
 }
 
-func (e *StandingEngine) MarkWaitingForOwner(ctx context.Context, sessionID string) error {
-	if e == nil || !e.store.Configured() || strings.TrimSpace(sessionID) == "" {
-		return nil
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	var runID string
-	err := e.store.db.QueryRowContext(ctx,
-		`SELECT run_id FROM watch_runs WHERE session_id = ? AND status = 'running' LIMIT 1`,
-		sessionID).Scan(&runID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return e.MarkWaitingForOwnerByID(ctx, runID, sessionID, "")
-}
-
 func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, sessionID, checkpointID string) error {
 	if e == nil || !e.store.Configured() || strings.TrimSpace(runID) == "" {
 		return nil
@@ -285,10 +267,6 @@ func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, ses
 	e.notifyRunCapacity(run.ProjectID)
 	_ = dispatchStandingOrRetry(ctx, e, run.ProjectID)
 	return nil
-}
-
-func (e *StandingEngine) MarkResumed(ctx context.Context, sessionID string) error {
-	return e.resumeRun(ctx, "", sessionID)
 }
 
 func (e *StandingEngine) resumeRun(ctx context.Context, expected, sessionID string) error {

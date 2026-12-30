@@ -375,7 +375,7 @@ func TestParkedPromotionSerializesAnInterruptionOrProgramEnd(t *testing.T) {
 				case "end":
 					call.parked.Settle(t.Context(), "complete result", nil)
 				}
-				f.loop.Subscriptions.InterruptSession(t.Context(), parkSession)
+				f.loop.Subscriptions.interruptUnownedLeases(t.Context(), parkSession, "canceled", "session closed")
 				status, winner := f.lease(t, call.parked.LeaseID())
 				close(release)
 				err := <-finished

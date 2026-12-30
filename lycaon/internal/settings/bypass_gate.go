@@ -86,8 +86,6 @@ func (BypassApprovalGate) ConsumeOnceGrant(string, func(hitl.ApprovalGrant) erro
 	return hitl.ApprovalGrant{}, false, nil
 }
 
-func (BypassApprovalGate) RevokeOnceGrantByKey(string) bool { return false }
-
 func (BypassApprovalGate) ControlPlanePermit(confine.ControlPlaneInvocation, confine.ControlPlaneAccessBinding, string) *confine.ControlPlanePermit {
 	return nil
 }

@@ -179,9 +179,24 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				l.Nudges.deferForReadRetry(ctx, sessionID, pending, readErr)
 				return true, true
 			}
-			if _, parksProgram := leaseProgram(lease); parksProgram && l.interruptParkedProgram(ctx, sessionID, true) {
-				// The wake proceeds; its turn receives the interrupted program's result.
-				return false, false
+			if _, parksProgram := leaseProgram(lease); parksProgram {
+				skipIn := HostWakeActionableInput{
+					SessionID:       sessionID,
+					Wake:            wake,
+					Inform:          pending.inform,
+					CompletingJobID: completingJobID,
+					Env:             env,
+				}
+				if phaseAdvancedWake(skipIn) && l.Policy != nil {
+					if reason, skip := l.Policy.hostWakeSkipReason(ctx, skipIn); skip {
+						pending.recordPolicySkip(reason)
+						return true, true
+					}
+				}
+				if l.interruptParkedProgram(ctx, sessionID, true) {
+					// The wake proceeds; its turn receives the interrupted program's result.
+					return false, false
+				}
 			}
 			// An unrelated wake may be non-actionable, deferred or refused. Keep
 			// the original durable deadline and its timer until an actual new

@@ -55,9 +55,13 @@ func use(plan promoteMutation, report repochange.WorktreeChange, row coordinatio
 		})
 		result := invariants.Evaluate(fixture, rule)
 		invariantstest.Expect(t, result, want, len(fields))
-		for _, field := range fields {
+		for i, field := range fields {
 			const file = "internal/worker/file.go"
-			invariantstest.ExpectSite(t, result.Violations, file, 19, file+":use:"+field)
+			col := result.Violations[i].Column
+			if col <= 0 {
+				t.Fatalf("expected non-zero column for %s:19", file)
+			}
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 19, col, invariants.ID{Call: "check", Finding: "violation", Key: file + ":use:" + field})
 		}
 	}
 	check("names.TrimSpace(q.RootID) + names.TrimSpace(other.Rel) + q.Rel", invariantstest.Passes)

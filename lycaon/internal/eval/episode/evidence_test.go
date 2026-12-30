@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -85,7 +86,7 @@ func TestWorkflowHistoryIncludesEveryPage(t *testing.T) {
 	store := workflowpersistence.New(database)
 	for i := range 103 {
 		run := api.WorkflowRun{ID: fmt.Sprintf("run-%03d", i), SessionID: "root", ProjectID: "project", WorkflowID: "release", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusComplete, CurrentPhase: "done", CompletedAt: new(time.Now().UTC())}
-		testutil.FailErr(t, "create completed workflow", store.State.CreateState(t.Context(), &run, "", nil))
+		testutil.FailErr(t, "create completed workflow", runstatetest.Start(t.Context(), store, &run, "", nil))
 	}
 	_, err := database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	testutil.FailErr(t, "checkpoint workflow history", err)

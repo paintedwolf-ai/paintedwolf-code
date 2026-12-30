@@ -36,7 +36,7 @@ var planWalkRules = []invariants.Invariant{{
 			read := fieldsReadFrom(pkg, name)
 			for _, holder := range holders {
 				if !read[holder.field] {
-					r.ReportAt(holder.field.Pos(), name+":"+holder.place(), "%s never enters %s, which can hold a command", name, holder.place())
+					r.ReportAt(holder.field.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name + ":" + holder.place()}, "%s never enters %s, which can hold a command", name, holder.place())
 				}
 			}
 		}
@@ -58,7 +58,7 @@ var planWalkRules = []invariants.Invariant{{
 		r.Expect(len(holders), "plan fields that can hold a variable reference")
 		for _, holder := range holders {
 			if place := holder.place(); !reached[place] {
-				r.ReportAt(holder.field.Pos(), place, "no reference form puts a variable into %s", place)
+				r.ReportAt(holder.field.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: place}, "no reference form puts a variable into %s", place)
 			}
 		}
 	},

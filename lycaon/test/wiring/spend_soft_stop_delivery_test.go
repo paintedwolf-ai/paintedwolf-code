@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -91,10 +92,7 @@ func (s *spendSoftStopNoopStreams) CacheComposing(string, string, int) {}
 
 func (s *spendSoftStopNoopStreams) CacheLive(string, string, string, []string, int) {}
 func (s *spendSoftStopNoopStreams) CacheReplay(string, string, []string)            {}
-func (s *spendSoftStopNoopStreams) Finish(context.Context, string)                  {}
-func (s *spendSoftStopNoopStreams) Project(ctx context.Context, sessionID string, msg api.Message) error {
-	return s.repos.Transcript.PatchLiveProjection(ctx, sessionID, msg.ID, msg.Content, msg.ToolCalls)
-}
+func (s *spendSoftStopNoopStreams) Finish(string)                                   {}
 
 type spendSoftStopEmptyEvidence struct{}
 
@@ -354,16 +352,14 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 		}
 		loop, sess, executed := newSpendSoftStopLoopFixture(t, forcedEngine, client)
 
-		bundled := anchor.RegistryFor(t.Context(), sess.ID)
-		templated := &anchor.Registry{}
-		templated.SetRules(bundled.Rules())
-		for _, binding := range bundled.AllInform() {
-			copy := *binding
-			if copy.On == anchor.TurnSpendSoftStop {
-				copy.HintCode = ""
-			}
-			templated.IndexBinding(&copy)
-		}
+		templated, err := anchor.LoadRegistryFromConfigRootWithCatalog(extpackstest.WithUnit(extpackstest.StockCatalog(t), "host/bindings/spend-soft-stop", `
+on: turn.spend.soft_stop
+selector: {surface: coordinator}
+effect: inform
+render: coordinator-spend-soft-stop
+tier: builtin
+`))
+		testutil.FailErr(t, "load the template binding", err)
 		t.Cleanup(anchor.SetAnchorsFor(func(_ context.Context, sessionID string) *anchor.Registry {
 			if sessionID == sess.ID {
 				return templated

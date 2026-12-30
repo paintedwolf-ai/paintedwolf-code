@@ -28,7 +28,7 @@ var watchCoverage = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, fn := range epochFuncs(r) {
 			if fn.trusts.IsValid() && !fn.covered {
-				r.ReportAt(fn.trusts, fn.key, "%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key)
+				r.ReportAt(fn.trusts, invariants.ID{Call: "check", Finding: "violation", Key: fn.key}, "%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key)
 			}
 		}
 	},
@@ -220,20 +220,20 @@ func propagateWatchCoverage(funcs []*epochFunc) {
 
 // epochTrustExemptions document checks whose callers own watch freshness.
 var epochTrustExemptions = []invariants.Exemption{
-	{Key: "internal/repochange/debounce.go:debouncer.NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/debounce.go:debouncer.NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/opening_provenance.go:Event.PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/epoch_continuity.go:Event.ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
-	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.recordEnumerateCoverage", Reason: "records coverage only if the proof did not change during the scan; Catalog builds that proof after repochange.Coverage and hands it over through Query.WatchState"},
-	{Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.revalidateCoverage", Reason: "asks for a new proof and compares it with the one the answer used; Catalog builds both after repochange.Coverage and hands them over through Query.WatchState"},
-	{Key: "internal/sourcecatalog/declindex/invalidation.go:Store.matchesCoverage", Reason: "requires a valid proof before it compares; Catalog makes a watch proof valid only after repochange.Coverage and hands it over through Query.WatchState"},
-	{Key: "internal/sourcecatalog/refresh.go:sameCatalogMaterial", Reason: "compares a catalog with the one just rebuilt to keep its revision number; the entries must be equal too, and the new catalog is used either way"},
-	{Key: "internal/sourcecatalog/store_core.go:storeCore.settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
-	{Key: "internal/sourcecatalog/store_core.go:storeCore.sweptThrough", Reason: "deduplicates invalidations covered by a full sweep of this root; openStore separately checks watch coverage before reuse"},
-	{Key: "internal/sourcecatalog/structural_directory_workspace.go:structuralDirectoryWorkspace.Set", Reason: "skips writing a directory record identical to the stored one; it reuses no listing"},
-	{Key: "internal/sourcecatalog/structural_publication.go:structuralBuilder.rebase", Reason: "detects a directory that another reader listed during a bulk scan so the scan does not overwrite it; every such directory stays marked for repair"},
-	{Key: "internal/sourcecatalog/structural_publication.go:structuralBuilder.foregroundEdgeRetired", Reason: "detects a parent that another reader listed during a bulk scan and looks the child up in that listing; an equal observation retires nothing"},
-	{Key: "internal/sourcecatalog/structural_publication_diff.go:diffDirectoryItems", Reason: "lists the directory records that differ between two generations; it does not decide whether either is current"},
-	{Key: "internal/sourceledger/inventory.go:Inventory.InventoryState", Reason: "reports whether the completed inventory matches the requested one; the decision to refresh belongs to EnsureInventory, which consults coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/debounce.go:debouncer.NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/debounce.go:debouncer.NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/opening_provenance.go:Event.PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/epoch_continuity.go:Event.ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.recordEnumerateCoverage", Reason: "records coverage only if the proof did not change during the scan; Catalog builds that proof after repochange.Coverage and hands it over through Query.WatchState"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.revalidateCoverage", Reason: "asks for a new proof and compares it with the one the answer used; Catalog builds both after repochange.Coverage and hands them over through Query.WatchState"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/declindex/invalidation.go:Store.matchesCoverage", Reason: "requires a valid proof before it compares; Catalog makes a watch proof valid only after repochange.Coverage and hands it over through Query.WatchState"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/refresh.go:sameCatalogMaterial", Reason: "compares a catalog with the one just rebuilt to keep its revision number; the entries must be equal too, and the new catalog is used either way"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/store_core.go:storeCore.settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/store_core.go:storeCore.sweptThrough", Reason: "deduplicates invalidations covered by a full sweep of this root; openStore separately checks watch coverage before reuse"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/structural_directory_workspace.go:structuralDirectoryWorkspace.Set", Reason: "skips writing a directory record identical to the stored one; it reuses no listing"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/structural_publication.go:structuralBuilder.rebase", Reason: "detects a directory that another reader listed during a bulk scan so the scan does not overwrite it; every such directory stays marked for repair"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/structural_publication.go:structuralBuilder.foregroundEdgeRetired", Reason: "detects a parent that another reader listed during a bulk scan and looks the child up in that listing; an equal observation retires nothing"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/structural_publication_diff.go:diffDirectoryItems", Reason: "lists the directory records that differ between two generations; it does not decide whether either is current"},
+	{Call: "check", Finding: "violation", Key: "internal/sourceledger/inventory.go:Inventory.InventoryState", Reason: "reports whether the completed inventory matches the requested one; the decision to refresh belongs to EnsureInventory, which consults coverage"},
 }

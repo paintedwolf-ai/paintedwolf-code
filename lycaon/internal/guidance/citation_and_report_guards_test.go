@@ -102,6 +102,50 @@ func TestBindLooseCitationRequiresLineMatchOrUniqueReanchor(t *testing.T) {
 		if res.Verdict == evidence.VerdictBound || res.Verdict == evidence.VerdictMatched {
 			t.Fatalf("duplicate quote on wrong line must not bind as grounded: %+v", res)
 		}
+		if res.Verdict != evidence.VerdictAmbiguous {
+			t.Fatalf("duplicate quote in single record = %q, want %q", res.Verdict, evidence.VerdictAmbiguous)
+		}
+	})
+
+	t.Run("duplicate quote in one record plus single match in another is ambiguous", func(t *testing.T) {
+		ev := evidence.InitLedger()
+		ev.Handles["read#1"] = evidence.Record{
+			Handle:     "read#1",
+			Kind:       "file_region",
+			Path:       "pkg/service.go",
+			LineRanges: []evidence.LineRange{{Start: 1, End: 12}},
+			Body: []string{
+				"1: package service",
+				"5: return errRepeatedAcrossHandles",
+				"10: return errRepeatedAcrossHandles",
+			},
+		}
+		ev.Handles["read#2"] = evidence.Record{
+			Handle:     "read#2",
+			Kind:       "file_region",
+			Path:       "pkg/service.go",
+			LineRanges: []evidence.LineRange{{Start: 20, End: 30}},
+			Body: []string{
+				"20: func other() error {",
+				"25: return errRepeatedAcrossHandles",
+			},
+		}
+		ev.ByPath["pkg/service.go"] = []string{"read#1", "read#2"}
+
+		finding := WorkerFindingInput{
+			Path:     "pkg/service.go",
+			Line:     1,
+			Excerpt:  "return errRepeatedAcrossHandles",
+			Evidence: "read#99",
+		}
+		res := bindLooseCitation("", finding, ev, evidence.Resolution{
+			Path:    "pkg/service.go",
+			Line:    1,
+			Verdict: evidence.VerdictUnverifiable,
+		})
+		if res.Verdict != evidence.VerdictAmbiguous {
+			t.Fatalf("ambiguous quote across records = %+v, want VerdictAmbiguous", res)
+		}
 	})
 }
 

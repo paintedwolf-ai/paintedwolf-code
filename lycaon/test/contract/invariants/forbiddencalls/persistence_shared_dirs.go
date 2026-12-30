@@ -15,9 +15,9 @@ var persistenceSharedDirs = []invariants.Invariant{{
 		invariants.Func("internal/blobstore", "Store.Maintain"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/blobstore/blobstore.go:removeBlob", Reason: "removes a staged blob after release under a maintenance lease"},
-		{Key: "internal/blobstore/blobstore.go:releaseRetentionMarker", Reason: "removes the empty marker directory after releasing its last marker"},
-		{Key: "internal/blobstore/blobstore.go:hasRetentions", Reason: "removes an empty per-blob marker directory after the grace test"},
+		{Call: "check", Finding: "violation", Key: "internal/blobstore/blobstore.go:Store.removeBlob", Reason: "removes a staged blob after release under a maintenance lease"},
+		{Call: "check", Finding: "violation", Key: "internal/blobstore/blobstore.go:Store.releaseRetentionMarker", Reason: "removes the empty marker directory after releasing its last marker"},
+		{Call: "check", Finding: "violation", Key: "internal/blobstore/blobstore.go:Store.hasRetentions", Reason: "removes an empty per-blob marker directory after the grace test"},
 	},
 	Check: func(r *invariants.Run) {
 		files := r.GoFiles(invariants.Production,
@@ -37,7 +37,7 @@ var persistenceSharedDirs = []invariants.Invariant{{
 					if id.Name == "Remove" && !dirs.contains(r, f, r.Argument(call, 0)) {
 						return
 					}
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "os.%s removes a shared directory outside designated pruners", id.Name)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "os.%s removes a shared directory outside designated pruners", id.Name)
 				}, removeTargets...)
 			})
 		}
@@ -47,12 +47,12 @@ var persistenceSharedDirs = []invariants.Invariant{{
 	Claim:   "Only verified promotion cleanup and project storage teardown remove project trees.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/project")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/project/promotion_removal.go:remove", Reason: "binds the inspected entries and root identity to conditional removal"},
+		{Call: "check", Finding: "violation", Key: "internal/project/promotion_removal.go:(*PromotionEngine).remove", Reason: "binds the inspected entries and root identity to conditional removal"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/project") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "project tree removal outside verified cleanup")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "project tree removal outside verified cleanup")
 			},
 				invariants.Identity{Pkg: "os", Name: "RemoveAll"},
 				invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"},

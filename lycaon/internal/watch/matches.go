@@ -411,19 +411,19 @@ func boundInlineEvidence(input MatchInput) ([]byte, string, error) {
 		"retained_ref": retainedRef,
 	}
 	if reason, ok := payload["reason"].(string); ok && reason != "" {
-		summary["reason"] = runeclamp.ClampBytes(reason, 256)
+		summary["reason"] = runeclamp.FitBytes(reason, 256)
 	}
 	if code, ok := payload["code"]; ok && code != nil {
 		if s, isStr := code.(string); isStr {
 			if s != "" {
-				summary["code"] = runeclamp.ClampBytes(s, 256)
+				summary["code"] = runeclamp.FitBytes(s, 256)
 			}
 		} else {
 			summary["code"] = code
 		}
 	}
 	if method, ok := payload["method"].(string); ok && method != "" {
-		summary["method"] = runeclamp.ClampBytes(method, 32)
+		summary["method"] = runeclamp.FitBytes(method, 32)
 	}
 	if port, ok := payload["port"]; ok && port != nil {
 		summary["port"] = port
@@ -431,11 +431,11 @@ func boundInlineEvidence(input MatchInput) ([]byte, string, error) {
 	const maxAddressBytes = 256
 	for _, key := range []string{"url", "host", "address"} {
 		if addr, ok := payload[key].(string); ok && addr != "" {
-			summary[key] = runeclamp.ClampBytes(addr, maxAddressBytes)
+			summary[key] = runeclamp.FitBytes(addr, maxAddressBytes)
 		}
 	}
 	if report, ok := payload["report"].(string); ok && report != "" {
-		summary["excerpt"] = runeclamp.ClampBytes(report, 1024)
+		summary["excerpt"] = runeclamp.FitBytes(report, 1024)
 	}
 	clamped, err := json.Marshal(summary)
 	if err != nil {
@@ -452,7 +452,7 @@ func boundInlineEvidence(input MatchInput) ([]byte, string, error) {
 				break
 			}
 			if len(v) > excess {
-				summary[key] = runeclamp.ClampBytes(v, len(v)-excess)
+				summary[key] = runeclamp.FitBytes(v, len(v)-excess)
 			} else {
 				delete(summary, key)
 			}

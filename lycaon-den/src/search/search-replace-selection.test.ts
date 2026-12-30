@@ -282,4 +282,34 @@ describe("reconcileReplaceSelection", () => {
       { root_id: "root-1", path: "src/shared.ts", sha256: "sha-1", hunks: [2] },
     ]);
   });
+
+  it("keeps an excluded match unchecked after a truncated preview hides it and a wider preview restores it", () => {
+    const full = [
+      makePreview("a.ts", [
+        { before: "const x = foo;", after: "const x = bar;", line: 1 },
+        { before: "const y = foo;", after: "const y = bar;", line: 5 },
+        { before: "const z = foo;", after: "const z = bar;", line: 9 },
+      ]),
+    ];
+    let sel = initReplaceSelection(full);
+    sel = toggleReplaceHunk(sel, 0, 2, false);
+
+    // Preview is truncated to the first two hunks (hunk at line 9 is temporarily cut off).
+    const truncated = [
+      makePreview("a.ts", [
+        { before: "const x = foo;", after: "const x = bar;", line: 1 },
+        { before: "const y = foo;", after: "const y = bar;", line: 5 },
+      ]),
+    ];
+    const afterTruncate = reconcileReplaceSelection(sel, full, truncated);
+    expect(afterTruncate.files[0]?.hunks).toEqual([true, true]);
+
+    // Preview widens back to include the third hunk; the prior exclusion must still hold.
+    const afterWiden = reconcileReplaceSelection(afterTruncate, truncated, full);
+    expect(afterWiden.files[0]?.hunks).toEqual([true, true, false]);
+
+    // Changing the search scope clears remembered exclusions.
+    const afterScopeChange = reconcileReplaceSelection(afterTruncate, truncated, full, { scopeChanged: true });
+    expect(afterScopeChange.files[0]?.hunks).toEqual([true, true, true]);
+  });
 });

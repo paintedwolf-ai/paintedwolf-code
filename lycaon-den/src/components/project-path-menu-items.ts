@@ -2,7 +2,7 @@ import { openSourceLocation } from "../platform/navigation/open-source.ts";
 import type { ContextActionHandler } from "./context-actions.ts";
 import type { ContextMenuItem } from "./ContextMenu.tsx";
 import { pathMenuItems } from "./path-menu-items.ts";
-import { copyTextToClipboard } from "../utils/clipboard.ts";
+import { copyToClipboard } from "../utils/clipboard.ts";
 import {
   basenameOfPath,
   exactRootAddress,
@@ -36,10 +36,10 @@ export function projectPathChatRef(
   opts: ProjectPathMenuItemsOptions,
 ): ChatAttachmentRef | null {
   if (opts.chatDestination === null || opts.jobId) return null;
-  const abs = opts.absolutePath.trim();
+  const abs = opts.absolutePath;
   const projectId = opts.projectId.trim();
   const refs = opts.rootId ? opts.rootRefs.filter((root) => root.id === opts.rootId) : opts.rootRefs;
-  if (!projectId || refs.length === 0 || !abs) return null;
+  if (!projectId || refs.length === 0 || !abs.trim()) return null;
   const root = longestMatchingRoot(abs, refs);
   const path = root ? relativeUnderRoot(abs, root.path) : null;
   if (!root || path == null) return null;
@@ -52,7 +52,7 @@ export function projectPathChatRef(
 export function projectPathMenuItems(
   opts: ProjectPathMenuItemsOptions,
 ): ContextMenuItem[] {
-  const abs = opts.absolutePath.trim();
+  const abs = opts.absolutePath.trim() ? opts.absolutePath : "";
   const rootPaths = opts.rootRefs.map((root) => root.path);
   const unavailable = {
     disabled: true as const,
@@ -81,8 +81,8 @@ export function projectPathMenuItems(
     } : undefined,
     openIn: { absolutePath: abs, projectId: opts.projectId, projectRoots: rootPaths, entryKind: opts.entryKind, line: opts.line,
       unavailable: opts.jobId ? unavailable.description : undefined },
-    copyAbsolute: abs ? opts.jobId ? unavailable : () => copyTextToClipboard(abs) : null,
-    copyRelative: rel ? () => copyTextToClipboard(rel) : null,
+    copyAbsolute: abs ? opts.jobId ? unavailable : () => copyToClipboard(abs) : null,
+    copyRelative: rel ? () => copyToClipboard(rel) : null,
     absoluteTestId: "path-menu-copy-path",
     relativeTestId: "path-menu-copy-relative-path",
     addToChat: chatRef ? {

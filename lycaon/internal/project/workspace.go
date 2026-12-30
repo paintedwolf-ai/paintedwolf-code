@@ -60,9 +60,13 @@ func WithWorktree(p *Project, binding Binding) *Project {
 	out.Roots = make([]Root, 0, len(p.Roots))
 	out.RootBranches = make(map[string]sourcebranch.ID, len(p.Roots))
 	for _, root := range p.Roots {
+		projected, outcome := binding.projectRoot(rootRefFrom(root))
+		if outcome == rootProjectionUnavailable {
+			continue
+		}
 		copied := root
 		out.RootBranches[root.ID] = p.BranchForRoot(root.ID)
-		if projected, ok := binding.projectRoot(rootRefFrom(root)); ok {
+		if outcome == rootProjectionMoved {
 			copied.Path = projected
 			out.RootBranches[root.ID] = branch
 		}

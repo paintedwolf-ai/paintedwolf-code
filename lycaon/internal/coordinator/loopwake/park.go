@@ -286,7 +286,13 @@ func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 		return won, nil
 	}
 	if store != nil {
-		_, _ = store.SettleLease(event.ctx, lease.ID, "interrupted", event.winner)
+		if _, err := store.SettleLease(event.ctx, lease.ID, "interrupted", event.winner); err != nil {
+			slog.Warn("parked program's interrupted wait not settled", "session", p.sessionID, "lease", lease.ID, "error", err)
+			p.armed.Lock()
+			p.unsettled, p.closing = &event.winner, false
+			p.armed.Unlock()
+			return false, err
+		}
 	}
 	p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
 	if event.deliver {

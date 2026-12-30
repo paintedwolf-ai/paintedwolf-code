@@ -95,14 +95,6 @@ func (k *KickEngine) config() kickEngineConfig {
 	return kickEngineConfig{}
 }
 
-// QueuePendingText queues rendered guidance for the next prompt.
-func (k *KickEngine) QueuePendingText(sessionID, text, kickID string) {
-	if k == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(text) == "" || strings.TrimSpace(kickID) == "" {
-		return
-	}
-	k.sessionKickQueue(sessionID).push(kickQueueItem{kickID: strings.TrimSpace(kickID), nudge: strings.TrimSpace(text)})
-}
-
 // QueueDeferred queues a template for prompt-time rendering.
 func (k *KickEngine) QueueDeferred(sessionID, templateID string, opts ...KickOption) {
 	if k == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(templateID) == "" {

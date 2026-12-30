@@ -567,6 +567,7 @@ relations:
       - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
       - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
       - { field: toolapi.ScanGroupsQueryResult.groups, column: group_id }
+      - { field: toolapi.ScanGroupsQueryResult.fixed_findings, drop: related }
       - { field: toolapi.ScanGroupsQueryResult.total_match, drop: derived }
       - { field: toolapi.ScanGroupsQueryResult.offset, drop: paging }
       - { field: toolapi.ScanGroupsQueryResult.next_offset, drop: paging }

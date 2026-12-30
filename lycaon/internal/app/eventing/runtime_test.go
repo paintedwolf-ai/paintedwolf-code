@@ -34,7 +34,7 @@ func TestBuildWiresTheOutboxIntoStoresOnlyWithADatabase(t *testing.T) {
 		if err == nil || runtime != nil {
 			t.Fatalf("Build without a database = (%v, %v), want refusal", runtime, err)
 		}
-		if sessions.MutationEventsOutboxed() || projects.MutationEventsOutboxed() {
+		if sessions.Transcript.MessageEventsOutboxed() || projects.MutationEventsOutboxed() {
 			t.Fatal("refused build wired an outbox into a store")
 		}
 		if len(resources.closers) != 0 {
@@ -48,7 +48,7 @@ func TestBuildWiresTheOutboxIntoStoresOnlyWithADatabase(t *testing.T) {
 		runtime, err := Build(t.Context(), database, sessions, projects, nil, nil, nil, nil, resources, nil)
 		testutil.FailErr(t, "build event runtime", err)
 		t.Cleanup(func() { resources.close(t) })
-		if runtime.Outbox == nil || !sessions.MutationEventsOutboxed() || !projects.MutationEventsOutboxed() {
+		if runtime.Outbox == nil || !sessions.Transcript.MessageEventsOutboxed() || !projects.MutationEventsOutboxed() {
 			t.Fatal("built runtime did not wire its outbox into both stores")
 		}
 	})

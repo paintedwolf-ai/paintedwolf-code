@@ -5,9 +5,9 @@ import "github.com/lycaon/lycaon/test/contract/invariants"
 func scannerChoices() []invariants.Exemption {
 	const gate = "lycaon/config/runtime/scanners/gates.yaml"
 	return []invariants.Exemption{
-		{Key: copyIdentity(gate, "/gates/proactive_categories", "sequence", "ScanCategory", []string{"secret", "security"}), Reason: "Proactive gate policy is configurable independently of an empty interactive request."},
-		{Key: copyIdentity(gate, "/gates/agent_budget/prioritize", "sequence", "ScanGuidanceSeverity", []string{"error", "warning"}), Reason: "The configured order determines which hints survive the budget, independently of the severity vocabulary."},
-		{Key: copyIdentity("lycaon/internal/conditions/scan_domain.go", "proactiveCategories", "slice", "ScanCategory", []string{"secret", "security"}), Reason: "The condition fallback applies only when the host has no proactive gate configuration."},
+		{Call: "check", Finding: "violation", Key: copyIdentity(gate, "/gates/proactive_categories", "sequence", "ScanCategory", []string{"secret", "security"}), Reason: "Proactive gate policy is configurable independently of an empty interactive request."},
+		{Call: "check", Finding: "violation", Key: copyIdentity(gate, "/gates/agent_budget/prioritize", "sequence", "ScanGuidanceSeverity", []string{"error", "warning"}), Reason: "The configured order determines which hints survive the budget, independently of the severity vocabulary."},
+		{Call: "check", Finding: "violation", Key: copyIdentity("lycaon/internal/conditions/scan_domain.go", "proactiveCategories", "slice", "ScanCategory", []string{"secret", "security"}), Reason: "The condition fallback applies only when the host has no proactive gate configuration."},
 	}
 }
 
@@ -26,7 +26,7 @@ func formatterPriorities() []invariants.Exemption {
 		{"SOLIDITY_FORMATTERS", []string{"foundry", "prettier"}},
 		{"TOML_FORMATTERS", []string{"dprint", "taplo"}},
 	} {
-		choices = append(choices, invariants.Exemption{Key: copyIdentity(file, row.name, "array", "FormatTool", row.members), Reason: "Language-specific line-width precedence selects among configured formatters. The language catalog independently verifies tie breaking and nearer overrides."})
+		choices = append(choices, invariants.Exemption{Call: "check", Finding: "violation", Key: copyIdentity(file, row.name, "array", "FormatTool", row.members), Reason: "Language-specific line-width precedence selects among configured formatters. The language catalog independently verifies tie breaking and nearer overrides."})
 	}
 	return choices
 }
@@ -38,7 +38,7 @@ func independentConfiguration() []invariants.Exemption {
 	const platform = root + "platform/"
 	var rows []invariants.Exemption
 	add := func(file, location, domain, reason string, members ...string) {
-		rows = append(rows, invariants.Exemption{Key: copyIdentity(file, location, "sequence", domain, invariants.SortedMembers(members)), Reason: reason})
+		rows = append(rows, invariants.Exemption{Call: "check", Finding: "violation", Key: copyIdentity(file, location, "sequence", domain, invariants.SortedMembers(members)), Reason: reason})
 	}
 	add("lycaon/config/oar-portable-pack/read-outside-scope.yaml", "/selector/tools", "evidence-kinds", "The portable example limits attempts by tool name independently of host evidence types.", "read", "grep")
 	add(platform+"shared/intake/change_size/question.yaml", "/options", "CompletionReportAskEffort", "Intake asks for the size of a change, independent of the estimated effort to act on a completion report.", "small", "medium", "large")

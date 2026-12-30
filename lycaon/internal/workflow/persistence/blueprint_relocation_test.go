@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,7 +35,7 @@ func TestBlueprintRelocationAnnouncesEveryCommittedRevision(t *testing.T) {
 		}
 		run.ProjectID = testdbseed.DefaultProjectID
 		run.WorkflowID, run.WorkflowVersion, run.CurrentPhase = "plan", "1.0.0", "research"
-		testutil.FailErr(t, "create run", store.State.CreateState(ctx, run, "", nil))
+		testutil.FailErr(t, "create run", runstatetest.Start(ctx, store, run, "", nil))
 		_, err := db.ExecContext(ctx, "UPDATE workflow_runs SET review_revision = 7 WHERE id = ?", run.ID)
 		testutil.FailErr(t, "seed review acceptance epoch", err)
 	}
@@ -99,7 +100,7 @@ func TestBlueprintRelocationRollsBackWhenEventCannotCommit(t *testing.T) {
 	testdbseed.InsertSessionWithRoot(t, db, "session", testdbseed.DefaultProjectID, t.TempDir())
 	store := persistence.New(db)
 	run := &api.WorkflowRun{SessionID: "session", ProjectID: testdbseed.DefaultProjectID, WorkflowID: "plan", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", BlueprintPath: "blueprints/old.md"}
-	testutil.FailErr(t, "create run", store.State.CreateState(t.Context(), run, "", nil))
+	testutil.FailErr(t, "create run", runstatetest.Start(t.Context(), store, run, "", nil))
 	store.Transactions.SetEventOutbox(eventoutbox.New(db, nil))
 	_, err := db.ExecContext(t.Context(), "CREATE TRIGGER reject_relocation_event BEFORE INSERT ON event_outbox BEGIN SELECT RAISE(ABORT, 'fixture event failure'); END")
 	testutil.FailErr(t, "install event failure", err)

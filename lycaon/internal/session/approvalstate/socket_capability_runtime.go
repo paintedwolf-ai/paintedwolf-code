@@ -37,16 +37,6 @@ func NewSocketCapabilityRuntime(stores ...hitl.CapabilityGrantStore) *SocketCapa
 	return &SocketCapabilityRuntime{store: store}
 }
 
-// SetGrantStore attaches this view to the shared gate grant store.
-func (r *SocketCapabilityRuntime) SetGrantStore(store hitl.CapabilityGrantStore) {
-	if r == nil || store == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.store = store
-}
-
 func (r *SocketCapabilityRuntime) grantStore() hitl.CapabilityGrantStore {
 	if r == nil {
 		return nil
@@ -112,17 +102,6 @@ func (r *SocketCapabilityRuntime) IssuePermit(rootSessionID string, identity hit
 		ApprovedPath: g.ApprovedPath, ResolvedPath: g.ResolvedPath, Binding: g.Binding,
 	}})
 	_, _ = store.ApplyGrant(*delta.Grant)
-}
-
-// RevokePermit removes an unconsumed socket once-grant during approval rollback.
-func (r *SocketCapabilityRuntime) RevokePermit(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) {
-	store := r.grantStore()
-	if store == nil || !identity.Valid() {
-		return
-	}
-	if key, err := hitl.SocketOncePermitKey(identity, strings.TrimSpace(actionDigest), normalizeSocketGrant(g)); err == nil {
-		store.RevokeOnceGrantByKey(key.String())
-	}
 }
 
 // ConsumePermit atomically consumes a scope=once socket grant for the invocation.

@@ -47,7 +47,7 @@ var producerConsumers = []invariants.Invariant{{
 						if summarizer && hasPurpose {
 							consumers++
 							if !purposes[purpose] {
-								r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "summarizer purpose %q is not a registered producer purpose", purpose)
+								r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "summarizer purpose %q is not a registered producer purpose", purpose)
 							}
 						}
 						return true
@@ -59,11 +59,11 @@ var producerConsumers = []invariants.Invariant{{
 					consumers++
 					want, ok := registered[name]
 					if !ok {
-						r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "producer %s is not registered", name)
+						r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "producer %s is not registered", name)
 						return true
 					}
 					if hasPurpose && purpose != want {
-						r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "purpose %q beside producer %s, whose registered purpose is %q", purpose, name, want)
+						r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "purpose %q beside producer %s, whose registered purpose is %q", purpose, name, want)
 					}
 					return true
 				})
@@ -121,11 +121,11 @@ func registeredProducers(r *invariants.Run, constants map[string]string) (map[st
 			return true
 		}
 		if _, declared := constants[id.Name]; !declared {
-			r.ReportAt(id.Pos(), id.Name, "registered producer %s is not a SessionProducerKind constant", id.Name)
+			r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: id.Name}, "registered producer %s is not a SessionProducerKind constant", id.Name)
 			return true
 		}
 		if !hasPurpose {
-			r.ReportAt(lit.Pos(), id.Name, "registered producer %s declares no constant purpose", id.Name)
+			r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: id.Name}, "registered producer %s declares no constant purpose", id.Name)
 			return true
 		}
 		kinds[id.Name] = purpose

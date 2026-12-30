@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import wirePathCases from "../../../shared/wire-path-cases.json";
 import { promptPartsFromPendingAttachments } from "./prompt-parts.ts";
 import type { ComposerPendingAttachment } from "./composer-attachments.ts";
 
@@ -105,5 +106,28 @@ describe("promptPartsFromPendingAttachments", () => {
       references: [],
       secrets: [],
     });
+  });
+
+  it("encodes root-relative wire paths according to the shared case table", () => {
+    for (const [rawRel, wantEncoded] of wirePathCases as [string, string][]) {
+      const result = promptPartsFromPendingAttachments([
+        {
+          id: "1",
+          kind: "path-file",
+          name: rawRel,
+          projectId: "p",
+          rootId: "r",
+          path: rawRel,
+        },
+      ]);
+      expect(result.references, `rawRel=${JSON.stringify(rawRel)}`).toEqual([
+        {
+          kind: "path-file",
+          project_id: "p",
+          root_id: "r",
+          path: wantEncoded,
+        },
+      ]);
+    }
   });
 });

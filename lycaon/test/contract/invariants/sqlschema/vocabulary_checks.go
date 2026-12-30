@@ -7,6 +7,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -28,7 +29,7 @@ func enumColumnsMatchGo(r *invariants.Run) {
 	text := r.Text(invariants.SchemaPath)
 	marks := valuesSource.FindAllStringSubmatchIndex(text, -1)
 	r.Expect(len(marks), "schema value lists marked with their Go vocabulary")
-	for _, m := range marks {
+	for i, m := range marks {
 		name := text[m[2]:m[3]] + "." + text[m[4]:m[5]]
 		listed := snib.Side{Name: "schema list values:" + name}
 		for _, q := range quotedValue.FindAllStringSubmatchIndex(text[m[6]:m[7]], -1) {
@@ -37,10 +38,10 @@ func enumColumnsMatchGo(r *invariants.Run) {
 		}
 		declared := stringConstants(r, text[m[2]:m[3]], text[m[4]:m[5]])
 		if len(declared) == 0 {
-			r.ReportInput(invariants.TextSite(invariants.SchemaPath, text, m[0], name), "values:%s names no string type with constants", name)
+			r.ReportInput(invariants.TextSite(invariants.SchemaPath, text, m[0], name), invariants.ID{Call: "check", Finding: "violation", Key: name}, "values:%s names no string type with constants", name)
 			continue
 		}
-		r.Agree(snib.Side{Name: name, Items: declared}, listed)
+		r.ExactCoverage("values_"+strconv.Itoa(i), snib.Side{Name: name, Items: declared}, listed)
 	}
 }
 
@@ -84,7 +85,7 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 	const message = "compares %s with a literal list (%s); declare it in a vocabulary and render it in a codegen region"
 	sqlFile := func(rel, text string, allowMarked bool) {
 		for _, list := range literalLists(text, allowMarked) {
-			r.ReportInput(invariants.TextSite(rel, text, list.offset, rel+":"+list.column), message, list.column, strings.Join(list.values, ", "))
+			r.ReportInput(invariants.TextSite(rel, text, list.offset, rel+":"+list.column), invariants.ID{Call: "check", Finding: "violation", Key: rel + ":" + list.column}, message, list.column, strings.Join(list.values, ", "))
 		}
 	}
 	sqlFile(invariants.SchemaPath, r.Text(invariants.SchemaPath), true)
@@ -104,7 +105,7 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 	for _, f := range r.GoFiles(statements, invariants.Source...) {
 		invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, text string) {
 			for _, list := range literalLists(text, false) {
-				r.ReportAt(lit.Pos(), f.Site(lit.Pos())+":"+list.column, message, list.column, strings.Join(list.values, ", "))
+				r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos()) + ":" + list.column}, message, list.column, strings.Join(list.values, ", "))
 			}
 		})
 	}

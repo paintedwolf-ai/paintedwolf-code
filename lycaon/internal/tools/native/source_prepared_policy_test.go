@@ -22,7 +22,7 @@ func TestPreparedMutationClassesRefuseStalePolicyWithoutEffects(t *testing.T) {
 			return renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), testMutationTarget(filepath.Join(root, "destination")), deleteTreeSummary{}, nil)
 		},
 		"directory create": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			_, err := mkdirAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "destination")), 0o755)
+			_, err := mkdirAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "destination")), nil)
 			return err
 		},
 		"file remove": func(ctx context.Context, tc tools.ToolContext, root string) error {

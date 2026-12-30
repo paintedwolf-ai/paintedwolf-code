@@ -59,7 +59,8 @@ func reanchorLooseCitation(projectDir string, finding WorkerFindingInput, ev evi
 	if line <= 0 || excerpt == "" || !evidence.ExcerptMeaningful(excerpt) {
 		return looseReanchorMatch{}, 0
 	}
-	var matches []looseReanchorMatch
+	var match looseReanchorMatch
+	totalMatches := 0
 	for _, handle := range evidence.HandlesSorted(ev) {
 		rec, ok := evidence.ResolveHandle(ev, handle)
 		if !ok || rec.IsGate() || rec.SupersededBy != "" || ev.BodyUnavailable(handle) {
@@ -68,21 +69,24 @@ func reanchorLooseCitation(projectDir string, finding WorkerFindingInput, ev evi
 		if normPath != "" && filepath.ToSlash(strings.TrimSpace(rec.Path)) != normPath {
 			continue
 		}
-		anchor, ok := evidence.ReanchorExcerptInHandle(ev, handle, rec.Path, excerpt)
-		if !ok {
+		anchor, count := evidence.ReanchorExcerptInHandle(ev, handle, rec.Path, excerpt)
+		if count == 0 {
 			continue
 		}
-		matches = append(matches, looseReanchorMatch{
-			handle:     handle,
-			path:       rec.Path,
-			citedLine:  line,
-			anchorLine: anchor,
-		})
+		totalMatches += count
+		if totalMatches == 1 {
+			match = looseReanchorMatch{
+				handle:     handle,
+				path:       rec.Path,
+				citedLine:  line,
+				anchorLine: anchor,
+			}
+		}
 	}
-	if len(matches) != 1 {
-		return looseReanchorMatch{}, len(matches)
+	if totalMatches != 1 {
+		return looseReanchorMatch{}, totalMatches
 	}
-	return matches[0], 1
+	return match, 1
 }
 
 // ledgerRecordsMatching returns handles of ledger records satisfying all supplied finding fields.

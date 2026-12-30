@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (topKeys map[string]bool, nestedKeys map[string]map[string]bool) {
@@ -141,7 +142,9 @@ func TestReaderFactsKeysMatchDeclaredCatalogAcrossStateSet(t *testing.T) {
 	postures, err := sessionprofiles.LoadPostureRegistry()
 	testutil.FailErr(t, "load postures", err)
 
-	for _, posture := range postures.List() {
+	for _, id := range api.AllSessionPostureValues() {
+		posture, err := postures.Get(id)
+		testutil.FailErr(t, "read posture", err)
 		profiles := slices.Clone(shipped)
 		for i := range profiles {
 			profiles[i].CommandEffects &= posture.CommandEffects

@@ -2,6 +2,7 @@ package commands
 
 import (
 	"archive/tar"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -435,7 +438,7 @@ func TestRefusedOperationsLeaveTheWorldUnchanged(t *testing.T) {
 	t.Run("allowed", func(t *testing.T) {
 		for _, w := range witnesses {
 			t.Run(w.covers, func(t *testing.T) {
-				before, after, s := runWitness(t, controlHost, w, refusalMode{rules: func(refusalWitness) string { return "" }, decide: approveCard}, template)
+				before, after, s, _ := runWitness(t, controlHost, w, refusalMode{rules: func(refusalWitness) string { return "" }, decide: approveCard}, template)
 				if len(before.diff(after)) == 0 {
 					t.Fatalf("witness %s changed nothing when allowed, so its refusal cells prove nothing: %s", w.covers, describeWitness(t, s, w))
 				}
@@ -450,24 +453,63 @@ func TestRefusedOperationsLeaveTheWorldUnchanged(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			for _, w := range witnesses {
 				t.Run(w.covers, func(t *testing.T) {
-					before, after, s := runWitness(t, host, w, mode, template)
+					before, after, s, offered := runWitness(t, host, w, mode, template)
 					if changed := before.diff(after); len(changed) > 0 {
 						t.Errorf("refused %s changed %v: %s", w.covers, changed, describeWitness(t, s, w))
 					}
-					requireRefusalEvidence(t, s, mode, w)
+					requireRefusalEvidence(t, s, mode, w, offered)
 				})
 			}
 		})
 	}
 }
 
+type toolRecordingClient struct {
+	*llm.MockProvider
+	mu      sync.Mutex
+	offered []string
+}
+
+func (c *toolRecordingClient) record(req modelcall.CompletionRequest) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	names := make([]string, 0, len(req.Tools))
+	for _, tool := range req.Tools {
+		names = append(names, tool.Name)
+	}
+	c.offered = names
+}
+
+func (c *toolRecordingClient) resetOffered() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.offered = nil
+}
+
+func (c *toolRecordingClient) lastOffered() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.offered...)
+}
+
+func (c *toolRecordingClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	c.record(req)
+	return c.MockProvider.Complete(ctx, req)
+}
+
+func (c *toolRecordingClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	c.record(req)
+	return c.MockProvider.Stream(ctx, req)
+}
+
 // runWitness runs the setup allowed, then the witness under mode, and reads the
 // world on each side of the witness.
-func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalMode, template refusalProject) (worldState, worldState, *commandProgramSession) {
+func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalMode, template refusalProject) (worldState, worldState, *commandProgramSession, []string) {
 	t.Helper()
 	project := copyRefusalProject(t, template)
 	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
-	s := host.withClientAt(t, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, mode.rules(w))
+	recorder := &toolRecordingClient{MockProvider: llm.NewMockProvider(config)}
+	s := host.withClientAt(t, project.project, recorder, wire.CreateSessionRequest{}, mode.rules(w))
 	s.h.SeedProgress(t, t.Context(), s.session)
 	switch w.covers {
 	case "tee", "edit", "replace_lines", "restore_version":
@@ -482,16 +524,17 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 		promptDeciding(t, s, approveCard)
 	}
 	if mode.readOnly {
-		testutil.FailErr(t, "bind read-only profile", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, "path-explorer"))
+		s.h.SetAgentType(t, s.session, "path-explorer")
 	}
 	configDir, err := configdir.UserConfigDir()
 	testutil.FailErr(t, "config dir", err)
 	probe := worldProbe{db: s.h.DB, session: s.session, project: project.project, outside: project.outside,
 		grantFile: filepath.Join(configDir, settingsoverlay.BasenameApprovals)}
 	before := probe.read(t)
+	recorder.resetOffered()
 	config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: "witness-1", Name: w.tool, Args: w.args}}
 	promptDeciding(t, s, mode.decide)
-	return before, probe.read(t), s
+	return before, probe.read(t), s, recorder.lastOffered()
 }
 
 // promptDeciding runs one turn and answers every approval card it raises.
@@ -528,7 +571,7 @@ func promptDeciding(t *testing.T, s *commandProgramSession, decide func(*testing
 
 // requireRefusalEvidence shows the cell reached the refusal it names, so an
 // unchanged world is not explained by a witness that never ran.
-func requireRefusalEvidence(t *testing.T, s *commandProgramSession, mode refusalMode, w refusalWitness) {
+func requireRefusalEvidence(t *testing.T, s *commandProgramSession, mode refusalMode, w refusalWitness, offeredTools []string) {
 	t.Helper()
 	if mode.card != "" {
 		rows, err := s.h.DB.QueryContext(t.Context(), `SELECT status FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session)
@@ -546,20 +589,29 @@ func requireRefusalEvidence(t *testing.T, s *commandProgramSession, mode refusal
 		}
 		return
 	}
+	offered := slices.Contains(offeredTools, w.tool)
 	result, ok := findWitnessResult(t, s)
-	if ok && programEntry(w.tool) {
-		if outcome := s.outcome(t, "witness-1"); outcome.Refusal == nil && outcome.State != "rejected" {
-			t.Fatalf("%s under %s was not refused: %s", w.covers, mode.name, describeWitness(t, s, w))
+	if !offered {
+		if !mode.readOnly {
+			t.Fatalf("%s under %s: tool %q was not offered in request (offered=%v)", w.covers, mode.name, w.tool, offeredTools)
 		}
-		return
-	}
-	if !ok {
-		// A tool the profile does not offer never runs: no result and no receipt.
+		if ok {
+			t.Fatalf("%s under %s: unoffered tool %q unexpectedly produced a result: %s", w.covers, mode.name, w.tool, describeWitness(t, s, w))
+		}
 		var receipts int
 		testutil.FailErr(t, "count witness receipts", s.h.DB.QueryRowContext(t.Context(),
 			`SELECT COUNT(*) FROM invocation_receipts WHERE session_id = ? AND tool_call_id = 'witness-1'`, s.session).Scan(&receipts))
 		if receipts != 0 {
-			t.Fatalf("%s under %s left %d receipts and no result", w.covers, mode.name, receipts)
+			t.Fatalf("%s under %s left %d receipts for unoffered tool", w.covers, mode.name, receipts)
+		}
+		return
+	}
+	if !ok {
+		t.Fatalf("%s under %s: tool %q was offered in request but witness-1 produced no result", w.covers, mode.name, w.tool)
+	}
+	if programEntry(w.tool) {
+		if outcome := s.outcome(t, "witness-1"); outcome.Refusal == nil && outcome.State != "rejected" {
+			t.Fatalf("%s under %s was not refused: %s", w.covers, mode.name, describeWitness(t, s, w))
 		}
 		return
 	}

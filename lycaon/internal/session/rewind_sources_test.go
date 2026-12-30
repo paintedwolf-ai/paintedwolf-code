@@ -373,7 +373,7 @@ func TestLoopbackRuntimeIsIndependentFromListenRuntime(t *testing.T) {
 		Title:     hitl.TitleAllowForThisChat, Coverage: "listening on local port 8123",
 	})
 	testutil.FailErr(t, "ApplyGrant listen", err)
-	if granted, _ := connect.SessionPorts("chat"); granted {
+	if granted, _ := connect.SessionPortsForProject("chat", ""); granted {
 		t.Fatal("listener authority leaked into local client authority")
 	}
 	_, err = gateStore.ApplyGrant(hitl.ApprovalGrant{
@@ -382,14 +382,14 @@ func TestLoopbackRuntimeIsIndependentFromListenRuntime(t *testing.T) {
 		Title:     hitl.TitleAllowForThisChat, Coverage: "connecting to local port 8123",
 	})
 	testutil.FailErr(t, "ApplyGrant connect", err)
-	granted, ports := connect.SessionPorts("chat")
+	granted, ports := connect.SessionPortsForProject("chat", "")
 	if !granted || len(ports) != 1 || ports[0] != 8123 {
 		t.Fatalf("loopback lease: granted=%v ports=%v", granted, ports)
 	}
 	if ok, err := gateStore.RevokeGrant("grant_connect"); err != nil || !ok {
 		t.Fatalf("loopback revoke failed: ok=%v err=%v", ok, err)
 	}
-	if granted, _ := listen.SessionPorts("chat"); !granted {
+	if granted, _ := listen.SessionPortsForProject("chat", ""); !granted {
 		t.Fatal("connection revocation removed listener authority")
 	}
 

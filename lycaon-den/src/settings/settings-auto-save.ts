@@ -17,8 +17,14 @@ export function createSettingsAutoSave(options: Options) {
   let flushAfterSave = false;
 
   const runSave = async () => {
+    if (inFlight) {
+      if (syncDepth === 0 && options.isReady()) {
+        flushAfterSave = true;
+      }
+      return;
+    }
     scheduled = false;
-    if (syncDepth > 0 || !options.isReady() || !options.isDirty() || inFlight) {
+    if (syncDepth > 0 || !options.isReady() || !options.isDirty()) {
       return;
     }
     inFlight = true;
@@ -43,7 +49,7 @@ export function createSettingsAutoSave(options: Options) {
 
   const flush = () => {
     if (inFlight) {
-      if (scheduled || (syncDepth === 0 && options.isReady() && options.isDirty())) {
+      if (scheduled || (syncDepth === 0 && options.isReady())) {
         scheduled = false;
         scheduler.cancel();
         flushAfterSave = true;
@@ -60,9 +66,9 @@ export function createSettingsAutoSave(options: Options) {
 
   return {
     saving,
-    hasPending: () => scheduled,
+    hasPending: () => scheduled || flushAfterSave,
     schedule: () => {
-      if (syncDepth > 0 || !options.isReady() || !options.isDirty()) return;
+      if (syncDepth > 0 || !options.isReady() || (!inFlight && !options.isDirty())) return;
       scheduled = true;
       scheduler.schedule();
     },

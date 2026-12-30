@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -148,7 +149,7 @@ func TestPhaseEntryGateAcrossRequestStatesAndRestarts(t *testing.T) {
 					testutil.FailErr(t, "resolve manifest", err)
 					vars = runstate.SetFeedbackResponse(vars, runstate.WorkflowRequestFeedbackID, answerText)
 					vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusResolved, answerText, "answer", 1, false)
-					testutil.FailErr(t, "commit answered_not_begun vars", h.Workflows.Manager.Store.State.CommitState(ctx, run, dir, vars))
+					testutil.FailErr(t, "commit answered_not_begun vars", runstatetest.SaveVars(ctx, h.Workflows.Manager.Store, run, dir, vars))
 				}
 
 				// First restart and second restart.

@@ -18,7 +18,7 @@ import (
 func TestGitRestoreOutsideScopeSecurity(t *testing.T) {
 	t.Parallel()
 	b := contractcheck.ProdToolBoundary(t)
-	_, err := native.GitMutations{Git: git.NewManager(), Boundary: b}.Restore(context.Background(), tools.ToolContext{
+	_, err := native.GitMutations{Git: git.NewManagerAt(t.TempDir()), Boundary: b}.Restore(context.Background(), tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: t.TempDir(), IsPrimary: true}},
 			ActiveRootID: "r1"},
 		Identity: tools.InvocationIdentity{Agent: "implement"},
@@ -35,7 +35,7 @@ func TestGitRestoreOutsideScopeSecurity(t *testing.T) {
 func TestGitCommitOutsideScopeSecurity(t *testing.T) {
 	t.Parallel()
 	b := contractcheck.ProdToolBoundary(t)
-	_, _, err := native.GitMutations{Git: git.NewManager(), Boundary: b}.Commit(context.Background(), tools.ToolContext{
+	_, _, err := native.GitMutations{Git: git.NewManagerAt(t.TempDir()), Boundary: b}.Commit(context.Background(), tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: t.TempDir(), IsPrimary: true}},
 			ActiveRootID: "r1"},
 		Identity: tools.InvocationIdentity{Agent: "implement"},

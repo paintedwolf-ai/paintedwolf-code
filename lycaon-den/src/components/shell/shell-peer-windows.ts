@@ -66,15 +66,21 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
       contextTitle: stageId ? stageLabelFor(stageId) : null,
       activeFile:
         activeBuf && stageId === CONTEXT_NAV_ITEM_ID.FILES
-          ? {
-              rootId: activeBuf.rootId,
-              path: activeBuf.path,
-              title: activeBuf.name,
-            }
+          ? (() => {
+              const linkedWorktreeId = linkedCheckoutWorktreeId(activeBuf);
+              return {
+                rootId: activeBuf.rootId,
+                path: activeBuf.path,
+                ...(linkedWorktreeId ? { worktreeId: linkedWorktreeId, branchId: activeBuf.branchId } : {}),
+                title: activeBuf.name,
+              };
+            })()
           : itemSubject?.kind === "file"
             ? {
                 rootId: itemSubject.rootId,
                 path: itemSubject.path,
+                ...(itemSubject.worktreeId ? { worktreeId: itemSubject.worktreeId } : {}),
+                ...(itemSubject.branchId ? { branchId: itemSubject.branchId } : {}),
                 title: itemSubject.path.split("/").pop() || "File",
               }
             : null,
@@ -100,6 +106,8 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
         {
           projectId: fileSubject.projectId,
           address: exactRootAddress(fileSubject.rootId, fileSubject.path),
+          ...(fileSubject.worktreeId ? { worktreeId: fileSubject.worktreeId } : {}),
+          ...(fileSubject.branchId ? { branchId: fileSubject.branchId } : {}),
           intent: "permanent",
         },
         () => ({
@@ -277,6 +285,8 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
           projectId: subject.projectId,
           rootId: subject.rootId,
           path: subject.path,
+          ...(subject.worktreeId ? { worktreeId: subject.worktreeId } : {}),
+          ...(subject.branchId ? { branchId: subject.branchId } : {}),
           title: subject.title,
         });
         return;
@@ -290,6 +300,8 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
   const openFileWindow = async (file: {
     rootId: string;
     path: string;
+    worktreeId?: string;
+    branchId?: string;
     title: string;
     position?: ItemWindowDropPosition;
   }) => {
@@ -310,20 +322,22 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
     if (isWorkerFileBuffer(buffer)) {
       throw new Error("Worker overlay files cannot be moved to another window.");
     }
-    if (linkedCheckoutWorktreeId(buffer)) {
-      throw new Error("Linked-worktree files cannot be moved to another window.");
-    }
-    return { projectId, buffer };
+    const linkedWorktreeId = linkedCheckoutWorktreeId(buffer);
+    const checkout = linkedWorktreeId
+      ? { worktreeId: linkedWorktreeId, branchId: buffer.branchId }
+      : {};
+    return { projectId, buffer, checkout };
   };
 
   const openFileInNewWindow = async (
     key: FileBufferKey,
     position?: ItemWindowDropPosition,
   ) => {
-    const { buffer } = resolveTransferableBuffer(key);
+    const { buffer, checkout } = resolveTransferableBuffer(key);
     await openFileWindow({
       rootId: buffer.rootId,
       path: buffer.path,
+      ...checkout,
       title: buffer.name,
       position,
     });
@@ -333,20 +347,27 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
     key: string,
     position: ItemWindowDropPosition,
   ): Promise<string> => {
-    const { projectId, buffer } = resolveTransferableBuffer(key);
+    const { projectId, buffer, checkout } = resolveTransferableBuffer(key);
     return await beginFileItemWindowDrag({
       kind: "file",
       projectId,
       rootId: buffer.rootId,
       path: buffer.path,
+      ...checkout,
       title: buffer.name,
       position,
     });
   };
 
   const transferFileTab = async (key: string): Promise<string> => {
-    const { projectId, buffer } = resolveTransferableBuffer(key);
-    return await beginFileTabTransfer({ projectId, rootId: buffer.rootId, path: buffer.path, title: buffer.name });
+    const { projectId, buffer, checkout } = resolveTransferableBuffer(key);
+    return await beginFileTabTransfer({
+      projectId,
+      rootId: buffer.rootId,
+      path: buffer.path,
+      ...checkout,
+      title: buffer.name,
+    });
   };
 
   const closeStageWindows = (stageId: ContextNavItemId) => {

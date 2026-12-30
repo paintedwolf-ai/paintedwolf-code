@@ -1,7 +1,7 @@
 import type { IgnoreSecretTarget } from "../../components/source/secrets/IgnoreSecretDialog.tsx";
 import { navigateFromStatusChip, statusChipNavigationAvailable } from "../../chat/status/status-navigation-sink.ts";
 import { bindingForHandler } from "../../shortcuts/display-binding-for.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { emphasizeScopePreview } from "../../components/source/editor/codemirror-theme.ts";
 import { beginRenameCard, resolveScopeForView } from "../../components/source/inline-edit/run-editor-action.ts";
 import { prettyCopyAction } from "./files-pretty-copy.ts";
@@ -378,7 +378,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
           ? {
               copyReference: () => {
                 if (!isOriginLive()) return;
-                void copyTextToClipboard(span.reference);
+                void copyToClipboard(span.reference);
               },
             }
           : {}),

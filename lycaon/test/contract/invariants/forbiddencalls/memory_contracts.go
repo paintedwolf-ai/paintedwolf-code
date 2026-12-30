@@ -106,9 +106,9 @@ func checkForcedGCPkg(r *invariants.Run, pkgFiles, candidates []*invariants.GoFi
 			}
 			switch {
 			case fn.Pkg().Path() == "runtime" && fn.Name() == "GC":
-				r.ReportAt(id.Pos(), f.Site(id.Pos()), "explicit runtime.GC outside collector-behavior tests")
+				r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(id.Pos())}, "explicit runtime.GC outside collector-behavior tests")
 			case fn.Pkg().Path() == "runtime/debug" && fn.Name() == "FreeOSMemory":
-				r.ReportAt(id.Pos(), f.Site(id.Pos()), "explicit runtime/debug.FreeOSMemory outside collector-behavior tests")
+				r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(id.Pos())}, "explicit runtime/debug.FreeOSMemory outside collector-behavior tests")
 			}
 			return true
 		})
@@ -419,7 +419,7 @@ func reportMemoWritesOutsideInit(r *invariants.Run, f *invariants.GoFile, idx *p
 			if target != "" && active[activeInitKey{structName: structName, onceField: onceField, targetPath: target}] > 0 {
 				return
 			}
-			r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "writes once-initialized memo field %s.%s outside owning %s.Do",
+			r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(sel.Pos())}, "writes once-initialized memo field %s.%s outside owning %s.Do",
 				structName, sel.Sel.Name, onceField)
 		})
 		ast.Inspect(n, func(child ast.Node) bool {

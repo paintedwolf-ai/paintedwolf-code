@@ -299,7 +299,7 @@ func captureStandingGateBaseline(ctx context.Context, s *Store, projectID string
 	}
 	switch gate.Kind {
 	case "git_ref":
-		oid, exists, err := git.ResolveFullRef(grant.Path, gate.Ref)
+		oid, exists, err := git.ResolveFullRef(ctx, grant.Path, gate.Ref)
 		if err != nil {
 			return persistedGateBaseline{}, &gateReadError{field: "gate.ref", error: err}
 		}

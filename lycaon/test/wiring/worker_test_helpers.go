@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -87,7 +88,7 @@ func MockWorkerCompletionJSON(legStatus, brief string, objectives []string) stri
 	return string(raw)
 }
 
-// PromotePendingWriteOverlays merges completed write workers onto primary for wiring tests.
+// PromotePendingWriteOverlays lands completed write workers as the coordinator does, by their result handles.
 func PromotePendingWriteOverlays(ctx context.Context, h *Harness, projectID, parentSessionID string) error {
 	if h == nil || h.Workers.Queue == nil || h.Sessions.Manager == nil || strings.TrimSpace(parentSessionID) == "" {
 		return nil
@@ -109,10 +110,20 @@ func PromotePendingWriteOverlays(ctx context.Context, h *Harness, projectID, par
 		if strings.TrimSpace(job.WorkspaceRoot) == "" {
 			continue
 		}
-		if _, err := h.Sessions.Manager.ProjectControl.PromoteOverlay(ctx, parentSessionID, job.ID, api.PromoteOverlayInput{Detail: "hunks"}); err != nil {
+		names, ok, err := h.Boards.WorkerRecords.NamesByJob(ctx, job.ID)
+		if err != nil {
+			return err
+		}
+		if !ok || names.Handle == "" {
+			return fmt.Errorf("worker task %s has no result handle", job.ID)
+		}
+		call := WiringToolContext(parentSessionID, job.WorkspacePath)
+		call.Identity.ToolCallID = "promote-" + job.ID
+		if _, err := h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": names.Handle, "detail": "hunks"}, call); err != nil {
 			return err
 		}
 	}
+	h.Sessions.Manager.Coordinator.Batch.Reconcile(ctx, parentSessionID)
 	return nil
 }
 

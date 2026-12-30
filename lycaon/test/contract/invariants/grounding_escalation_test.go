@@ -66,7 +66,7 @@ func TestBlockingEscalationReads(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if name == "seeded violation unregistered caller" {
-				invariantstest.ExpectSite(t, result.Violations, "internal/unregistered/gate.go", 4, "internal/unregistered/gate.go")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/unregistered/gate.go", 4, 37, invariants.ID{Call: "check", Finding: "violation", Key: "internal/unregistered/gate.go"})
 			}
 		})
 	}

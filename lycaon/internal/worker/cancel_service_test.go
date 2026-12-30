@@ -24,8 +24,7 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "README.md"), []byte("base\n"), 0o644))
 	gittest.InitCommit(t, dir, "init")
 
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
-	testutil.FailErr(t, "Create parent", err)
+	parent := createParentSession(t, queue, api.SessionPostureBuild)
 
 	jobID, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		ParentSessionID: parent.ID,

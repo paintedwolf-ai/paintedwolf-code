@@ -238,7 +238,7 @@ function mountProjectConfigStage(
 ) {
   const settingsStore = createSettingsStore({ ...INITIAL_SETTINGS_STATE });
   const callbacks = {
-    navigateFromSearch: vi.fn(async () => undefined),
+    navigateFromSearch: vi.fn(async () => true),
     startEmptySession: vi.fn(async () => true),
     openSettings: vi.fn(),
     openStageWithPlacement: vi.fn(),

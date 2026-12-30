@@ -178,7 +178,7 @@ func TestPortBrokersProvenanceNuances(t *testing.T) {
 		if retry.Authorized {
 			t.Fatalf("retry after a strict denial was authorized: %+v", retry)
 		}
-		if granted, _ := b.loopbackRT.SessionPorts("chat-strict"); granted {
+		if granted, _ := b.loopbackRT.SessionPortsForProject("chat-strict", ""); granted {
 			t.Fatal("a denied strict ask left a connect lease behind")
 		}
 	})
@@ -192,7 +192,7 @@ func TestListenRequestsNeverSupplyConnectAuthority(t *testing.T) {
 
 		b := newPortBrokers(gate.PostureBalanced, fixedProvenance{held: map[uint16]bool{6379: true}})
 		b.listenOn(t, "chat-any")
-		if granted, ports := b.loopbackRT.SessionPorts("chat-any"); granted {
+		if granted, ports := b.loopbackRT.SessionPortsForProject("chat-any", ""); granted {
 			t.Fatalf("listen on any port co-granted connect to %v", ports)
 		}
 		if res := b.connect(t, "chat-any", 6379); res.Authorized {
@@ -248,7 +248,7 @@ func TestAutomaticOwnedLoopbackNeverCreatesAStickyLease(t *testing.T) {
 	if !first.Authorized || !first.RequiresOwnedListener {
 		t.Fatalf("owned observation lost mediated condition: %+v", first)
 	}
-	if granted, ports := brokers.loopbackRT.SessionPorts("fixture-chat"); granted {
+	if granted, ports := brokers.loopbackRT.SessionPortsForProject("fixture-chat", ""); granted {
 		t.Fatalf("ownership observation cached connect ports %v", ports)
 	}
 	delete(owned, 8123)

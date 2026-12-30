@@ -75,7 +75,7 @@ func TestFailedAdmissionPreservesCauseAndSettlesEveryTeardown(t *testing.T) {
 				registry.jobs.sessions[proc.SessionID] = map[string]*Process{proc.Handle: proc}
 				if hidden {
 					registry.jobs.mu.Lock()
-					registry.jobs.beginDrainLocked(proc.SessionID)
+					registry.jobs.beginDrainLocked(proc.SessionID, deletesSessionSequence(reason))
 					registry.jobs.mu.Unlock()
 				}
 				cause := errors.New("launch failed")

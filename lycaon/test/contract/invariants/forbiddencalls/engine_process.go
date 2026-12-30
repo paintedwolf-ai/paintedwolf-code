@@ -11,7 +11,7 @@ import (
 
 const (
 	relayStdout      = "internal/exec/relay_linux.go:runBrokerRelay"
-	supervisorStdout = "internal/exec/supervisor_linux.go:command"
+	supervisorStdout = "internal/exec/supervisor_linux.go:supervisorTarget.command"
 )
 
 var engineProcess = []invariants.Invariant{{
@@ -19,18 +19,18 @@ var engineProcess = []invariants.Invariant{{
 	Claim:   "The shell closes the engine's stdout after startup; a later write can terminate the engine.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/startupprotocol"), invariants.Func("internal/exec", "runBrokerRelay")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/logscli/config.go:editConfig:write", Reason: "connects the configuration editor to the command terminal"},
-		{Key: "internal/logscli/logs.go:listCaptures:write", Reason: "lists debug captures at the command line"},
-		{Key: "internal/logscli/logs.go:colorEnabled:write", Reason: "checks the log viewer terminal for color support"},
-		{Key: "internal/logscli/config.go:runConfig:write", Reason: "configuration command output"},
-		{Key: "internal/logscli/logs.go:Run:write", Reason: "log viewer command output"},
-		{Key: "internal/promptattach/docext/worker.go:runExtractionWorker:write", Reason: "returns the document extraction result"},
-		{Key: "internal/sshproxy/proxycommand.go:RunProxyCommand:write", Reason: "forwards the SSH proxy stream"},
-		{Key: "internal/launchguard/bootstrap_linux.go:RunBootstrap:write", Reason: "passes the bootstrap streams to the protected launcher"},
-		{Key: "internal/launchguard/stage_linux.go:runStage:write", Reason: "passes the inherited streams to the entry process"},
-		{Key: "internal/layeredfs/adapter/flushhelper/flushhelper.go:Serve:write", Reason: "reports the flush helper result"},
-		{Key: relayStdout, Reason: "passes the inherited streams to the launch broker"},
-		{Key: supervisorStdout, Reason: "forwards streams to the supervised command"},
+		{Call: "check", Finding: "violation", Key: "internal/logscli/config.go:editConfig:write", Reason: "connects the configuration editor to the command terminal"},
+		{Call: "check", Finding: "violation", Key: "internal/logscli/logs.go:listCaptures:write", Reason: "lists debug captures at the command line"},
+		{Call: "check", Finding: "violation", Key: "internal/logscli/logs.go:flags.colorEnabled:write", Reason: "checks the log viewer terminal for color support"},
+		{Call: "check", Finding: "violation", Key: "internal/logscli/config.go:runConfig:write", Reason: "configuration command output"},
+		{Call: "check", Finding: "violation", Key: "internal/logscli/logs.go:Run:write", Reason: "log viewer command output"},
+		{Call: "check", Finding: "violation", Key: "internal/promptattach/docext/worker.go:runExtractionWorker:write", Reason: "returns the document extraction result"},
+		{Call: "check", Finding: "violation", Key: "internal/sshproxy/proxycommand.go:RunProxyCommand:write", Reason: "forwards the SSH proxy stream"},
+		{Call: "check", Finding: "violation", Key: "internal/launchguard/bootstrap_linux.go:RunBootstrap:write", Reason: "passes the bootstrap streams to the protected launcher"},
+		{Call: "check", Finding: "violation", Key: "internal/launchguard/stage_linux.go:runStage:write", Reason: "passes the inherited streams to the entry process"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/flushhelper/flushhelper.go:Serve:write", Reason: "reports the flush helper result"},
+		{Call: "check", Finding: "violation", Key: relayStdout, Reason: "passes the inherited streams to the launch broker"},
+		{Call: "check", Finding: "violation", Key: supervisorStdout, Reason: "forwards streams to the supervised command"},
 	},
 	Check: func(r *invariants.Run) {
 		targets := []invariants.Identity{
@@ -47,9 +47,9 @@ var engineProcess = []invariants.Invariant{{
 					if sel, ok := ref.Node.(*ast.SelectorExpr); ok && forwarded[sel] {
 						key = site
 					}
-					r.ReportAt(ref.Pos, key, "writes to os.Stdout; engine stdout belongs to the startup protocol")
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: key}, "writes to os.Stdout; engine stdout belongs to the startup protocol")
 				case ref.Object.Is("github.com/go-chi/chi/v5/middleware", "Logger"):
-					r.ReportAt(ref.Pos, f.Site(ref.Pos)+":logger", "chi middleware.Logger binds os.Stdout; use requestLogger()")
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos) + ":logger"}, "chi middleware.Logger binds os.Stdout; use requestLogger()")
 				}
 			}, targets...)
 		}
@@ -59,8 +59,8 @@ var engineProcess = []invariants.Invariant{{
 	Claim:   "Environment flags are read through configdir.EnvTruthy, one grammar.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/configdir", "EnvTruthy")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/configdir/configdir.go:EnvTruthy", Reason: "defines the shared environment flag grammar"},
-		{Key: "internal/gitexec/signing.go:gitConfigTrue", Reason: "git's own config boolean, matched to git"},
+		{Call: "check", Finding: "violation", Key: "internal/configdir/configdir.go:EnvTruthy", Reason: "defines the shared environment flag grammar"},
+		{Call: "check", Finding: "violation", Key: "internal/gitexec/signing.go:gitConfigTrue", Reason: "git's own config boolean, matched to git"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -71,7 +71,7 @@ var engineProcess = []invariants.Invariant{{
 				lits := map[string]bool{}
 				invariants.StringLits(fn.Body, func(_ *ast.BasicLit, value string) { lits[value] = true })
 				if lits["1"] && lits["true"] {
-					r.ReportAt(fn.Pos(), f.Rel+":"+fn.Name.Name, "%s parses an environment flag; call configdir.EnvTruthy", fn.Name.Name)
+					r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel + ":" + fn.Name.Name}, "%s parses an environment flag; call configdir.EnvTruthy", fn.Name.Name)
 				}
 			})
 		}
@@ -99,7 +99,7 @@ func ChildStdoutForwarding(path string, file *ast.File) map[*ast.SelectorExpr]bo
 		}
 		site := path + ":" + fn.Name.Name
 		relay := site == relayStdout && fn.Recv == nil
-		supervisor := site == supervisorStdout && fn.Recv != nil && len(fn.Recv.List) == 1
+		supervisor := path == "internal/exec/supervisor_linux.go" && fn.Name.Name == "command" && fn.Recv != nil && len(fn.Recv.List) == 1
 		if supervisor {
 			receiver, ok := fn.Recv.List[0].Type.(*ast.Ident)
 			supervisor = ok && receiver.Name == "supervisorTarget"
@@ -150,7 +150,7 @@ var hostBounds = []invariants.Invariant{{
 	Name:    "parses-go-through-the-bounded-seam",
 	Claim:   "Tree-sitter parses go through internal/tsparse, which applies the budget.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/tsparse", "Parse")},
-	Exempt:  []invariants.Exemption{{Key: "internal/tsparse/tsparse.go:ParseWithin", Reason: "sets the parser budget and cancellation handler before parsing"}},
+	Exempt:  []invariants.Exemption{{Call: "check", Finding: "violation", Key: "internal/tsparse/tsparse.go:ParseWithin", Reason: "sets the parser budget and cancellation handler before parsing"}},
 	Check: func(r *invariants.Run) {
 		targets := []invariants.Identity{{Pkg: gotreesitterPkg, Name: "NewParser"}}
 		for _, name := range parsingTaggerMethods {
@@ -161,7 +161,7 @@ var hostBounds = []invariants.Invariant{{
 				continue
 			}
 			r.CallsTo(f, f.Syntax(), invariants.ReportUse("unbounded parser used as a value"), func(call *ast.CallExpr, id invariants.Identity) {
-				r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s parses unbounded, use tsparse.Parse and tag the resulting tree", id)
+				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s parses unbounded, use tsparse.Parse and tag the resulting tree", id)
 			}, targets...)
 		}
 	},
@@ -184,7 +184,7 @@ var hostBounds = []invariants.Invariant{{
 				}
 			}, deadlineTargets...)
 			if !bounded {
-				r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s claims an internal timeout but constructs no deadline", claim.name)
+				r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s claims an internal timeout but constructs no deadline", claim.name)
 			}
 		}
 	},
@@ -196,7 +196,7 @@ var hostBounds = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/browser", "internal/browserengine") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if sel, ok := n.(*ast.SelectorExpr); ok && contains([]string{"Setpgid", "Pdeathsig", "CREATE_NEW_PROCESS_GROUP"}, sel.Sel.Name) {
-					r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "sets %s; chrome stays in its launcher's group", sel.Sel.Name)
+					r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(sel.Pos())}, "sets %s; chrome stays in its launcher's group", sel.Sel.Name)
 				}
 				return true
 			})
@@ -212,12 +212,12 @@ var hostBounds = []invariants.Invariant{{
 			seen := make(map[ast.Node]bool)
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				seen[ref.Node] = true
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "exec.LookPath searches PATH")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "exec.LookPath searches PATH")
 			}, target)
 			// Wrappers can also search PATH under a prefixed name.
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if !seen[call] && strings.HasSuffix(invariants.CalleeName(call), "LookPath") {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s searches PATH", invariants.CalleeName(call))
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s searches PATH", invariants.CalleeName(call))
 				}
 			})
 		}
@@ -246,22 +246,22 @@ var confineHelper = []invariants.Invariant{{
 			f.Funcs(func(fn *ast.FuncDecl) {
 				switch {
 				case fn.Name.Name == "RunHelperIfInvoked":
-					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "RunHelperIfInvoked is exported; dispatch stays inside confine's init")
+					r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "RunHelperIfInvoked is exported; dispatch stays inside confine's init")
 				case fn.Name.Name == "init" && fn.Recv == nil && mentions(fn.Body, "runHelperIfInvoked"):
 					initDispatches = true
 				}
 			})
 		}
 		if !initDispatches {
-			r.ReportAt(r.FuncDecl("internal/confine", "runHelperIfInvoked").Pos(), "runHelperIfInvoked", "no init in internal/confine calls runHelperIfInvoked")
+			r.ReportAt(r.FuncDecl("internal/confine", "runHelperIfInvoked").Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "runHelperIfInvoked"}, "no init in internal/confine calls runHelperIfInvoked")
 		}
 		command := r.FuncDecl("internal/confine/confinetest", "Command")
 		if !mentions(command.Body, "CommandWithLaunchMark") {
-			r.ReportAt(command.Pos(), "confinetest.Command", "the confinement test command must delegate to CommandWithLaunchMark")
+			r.ReportAt(command.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "confinetest.Command"}, "the confinement test command must delegate to CommandWithLaunchMark")
 		}
 		marked := r.FuncDecl("internal/confine", "CommandWithLaunchMark")
 		if !mentions(marked.Body, "IsHelperInvocation") || !mentions(marked.Body, "ErrNestedHelper") {
-			r.ReportAt(marked.Pos(), marked.Name.Name, "CommandWithLaunchMark must refuse IsHelperInvocation with ErrNestedHelper")
+			r.ReportAt(marked.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: marked.Name.Name}, "CommandWithLaunchMark must refuse IsHelperInvocation with ErrNestedHelper")
 		}
 	},
 }, {
@@ -277,7 +277,7 @@ var confineHelper = []invariants.Invariant{{
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if f.IsTest {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "a test enables automatic confinement; confine its command explicitly, as confinetest.Command does")
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "a test enables automatic confinement; confine its command explicitly, as confinetest.Command does")
 				} else {
 					production++
 				}

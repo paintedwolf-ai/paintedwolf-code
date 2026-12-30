@@ -101,9 +101,6 @@ func (e agentEditPlanner) evictReadDocument(ctx context.Context, victim readDocu
 		if _, err := tx.ExecContext(ctx, `DELETE FROM editor_documents WHERE id=?`, victim.id); err != nil {
 			return err
 		}
-		if victim.outside {
-			return db.ReleaseOutsideFiles(ctx, db.New(tx), victim.projectID)
-		}
 		return nil
 	})
 	if err != nil {
@@ -113,11 +110,14 @@ func (e agentEditPlanner) evictReadDocument(ctx context.Context, victim readDocu
 	s.replicas.evict(ctx, victim.id)
 	s.replicas.mu.Unlock()
 	s.agentReads.mu.Lock()
-	defer s.agentReads.mu.Unlock()
 	for key := range s.agentReads.bases {
 		if key.document == victim.id {
 			delete(s.agentReads.bases, key)
 		}
+	}
+	s.agentReads.mu.Unlock()
+	if victim.outside {
+		return db.ReleaseOutsideFilesBatched(ctx, s.store.db, victim.projectID)
 	}
 	return nil
 }

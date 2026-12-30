@@ -11,12 +11,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -165,8 +169,10 @@ func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	ctx := t.Context()
 	var store db.Handle
+	var sessions *sessionstore.Repositories
 	srv, reg := contractfixture.NewProjectOverlayTestServer(t, func(deps *hostapi.Dependencies) {
-		store = deps.Core.Store.DB()
+		sessions = deps.Core.Store
+		store = sessions.DB()
 	})
 	promotion := srv.Admin.Project.Promotion
 	requireSaved := func(id string) {
@@ -182,7 +188,7 @@ func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
 	healthy, _ := queuePromotion(t, srv, reg)
 
 	testutil.FailErr(t, "hold mutation gate", promotion.MutationGate.BeginMutation(gateBusy.ID))
-	session, err := promotion.Sessions.Chats.CreateForProject(ctx, sessionBusy.ID, wire.SessionPostureBuild)
+	session, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: sessionBusy.ID, Posture: wire.SessionPostureBuild}, sessionBusy.ID)
 	testutil.FailErr(t, "create session", err)
 	setStatus := func(status string) {
 		t.Helper()
@@ -635,5 +641,144 @@ func TestPromoteAttachAndRetryRefuseTrailingSpaceFolderAndSymlink(t *testing.T) 
 	afterAttach := readProject(t, srv, p.ID)
 	if len(afterAttach.Roots) != 1 || afterAttach.Roots[0].Path != wantPlain {
 		t.Fatalf("roots after refused attaches = %+v, want only %q", afterAttach.Roots, wantPlain)
+	}
+}
+
+type getHookRegistry struct {
+	project.Registry
+	onGet func(p *project.Project)
+}
+
+func (r *getHookRegistry) Get(ctx context.Context, id string) (*project.Project, error) {
+	p, err := r.Registry.Get(ctx, id)
+	if err == nil && r.onGet != nil {
+		r.onGet(p)
+	}
+	return p, err
+}
+
+func TestPromoteDoesNotAnswerForReplacedDestination(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+	testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte("idea"), 0o600))
+
+	destA := t.TempDir()
+	destB := t.TempDir()
+	wantDestB, err := filepath.EvalSymlinks(destB)
+	testutil.FailErr(t, "eval destB", err)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce sync.Once
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+
+	hook := &getHookRegistry{
+		Registry: reg,
+		onGet: func(got *project.Project) {
+			// Pause on the first Get after PromotionEngine.Create has stored destination A.
+			if got != nil && got.Promotion != nil {
+				triggered := false
+				enterOnce.Do(func() {
+					triggered = true
+					close(entered)
+				})
+				if triggered {
+					<-release
+				}
+			}
+		},
+	}
+	srv.Admin.Project.Promotion.Registry = hook
+
+	codeCh := make(chan int, 1)
+	go func() {
+		codeCh <- requestPromotion(t.Context(), srv, p.ID, destA)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for executeDraftPromote to read promotion A")
+	}
+
+	// Cancel destination A and queue destination B while request A is paused.
+	err = reg.DeletePromotion(t.Context(), p.ID)
+	testutil.FailErr(t, "delete promotion A", err)
+	_, err = project.NewPromotionEngine(reg, nil).Create(t.Context(), p.ID, destB, false)
+	testutil.FailErr(t, "queue promotion B", err)
+
+	releaseOnce.Do(func() { close(release) })
+	code := <-codeCh
+	if code != http.StatusConflict {
+		t.Fatalf("request A status = %d, want 409 Conflict when replaced by destination B", code)
+	}
+	got := readProject(t, srv, p.ID)
+	if !got.IsDraft || got.Promotion == nil || got.Promotion.DestinationPath != wantDestB {
+		t.Fatalf("project after request A conflict = draft:%t promo:%#v, want queued draft for %q", got.IsDraft, got.Promotion, wantDestB)
+	}
+}
+
+func TestPromoteWindowCloseWritesAcceptedStatus(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+	testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte("idea"), 0o600))
+
+	window, cancelWindow := context.WithCancel(t.Context())
+	defer cancelWindow()
+	srv.Admin.Project.Promotion.Registry = writeHookRegistry{Registry: reg, before: func(at string) error {
+		if at == "staged" {
+			cancelWindow()
+		}
+		return nil
+	}}
+	code := requestPromotion(window, srv, p.ID, t.TempDir())
+	if code != http.StatusAccepted {
+		t.Fatalf("canceled-window promote status = %d, want 202 Accepted", code)
+	}
+	testutil.FailErr(t, "wait for background", srv.WaitForBackground(t.Context()))
+}
+
+func TestPromoteTransientWaitingStatePublishesProjectEvent(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+
+	release, err := srv.Admin.Project.Promotion.MutationGate.BeginRuntime(p.ID)
+	testutil.FailErr(t, "begin runtime", err)
+	defer release()
+
+	ch, unsub, err := srv.Admin.Project.Projects.Events.Subscribe(t.Context(), events.Subscription{
+		Project: p.ID,
+		Viewer:  testutil.HostOwner(),
+	})
+	testutil.FailErr(t, "subscribe project events", err)
+	defer unsub()
+
+	if code := requestPromotion(t.Context(), srv, p.ID, t.TempDir()); code != http.StatusAccepted {
+		t.Fatalf("busy promote status = %d, want 202 Accepted", code)
+	}
+
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case env := <-ch:
+			if env.Topic != wire.EventTopicProject {
+				continue
+			}
+			raw, err := json.Marshal(env.Data)
+			testutil.FailErr(t, "marshal event data", err)
+			var ev wire.ProjectEvent
+			testutil.FailErr(t, "unmarshal project event", json.Unmarshal(raw, &ev))
+			if ev.ID == p.ID && ev.Project != nil && ev.Project.Promotion != nil && ev.Project.Promotion.WaitingFor != "" {
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for project event announcing promotion waiting state")
+		}
 	}
 }

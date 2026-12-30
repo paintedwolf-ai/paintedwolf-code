@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -164,15 +165,10 @@ func TestLoopWakeDeniedWhileHostObligationHeld(t *testing.T) {
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "ingest"},
 		}),
 	})
-	allow, reason, err := loop.Admission.ShouldLoopWake(context.Background(), "sess-ob", anchor.PhaseAdvanced)
-	if err != nil {
-		t.Fatalf("ShouldLoopWake: %v", err)
-	}
-	if allow {
-		t.Fatal("a held phase must not allow a spontaneous loop wake")
-	}
-	if reason != "host_obligation_held" {
-		t.Fatalf("reason = %q want host_obligation_held", reason)
+	state, reason, err := loop.Admission.decision(t.Context(), "sess-ob", dispatchWake)
+	testutil.FailErr(t, "decide a wake in a held phase", err)
+	if state != api.WakeStateHeld || reason != api.WakeReasonHostObligationHeld {
+		t.Fatalf("wake in a held phase = %s, %s", state, reason)
 	}
 }
 

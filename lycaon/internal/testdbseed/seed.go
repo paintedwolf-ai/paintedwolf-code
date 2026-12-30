@@ -202,6 +202,18 @@ func OwnerCaller(t testing.TB, ctx context.Context, sqlDB store) context.Context
 	return people.WithCaller(ctx, people.Person{ID: OwnerID(t, sqlDB), Role: api.PersonRoleOwner})
 }
 
+// SetWorkerMergeStatus stores the merge state a settled worker job starts with.
+func SetWorkerMergeStatus(t testing.TB, database store, jobID string, status api.WorkerMergeStatus) {
+	t.Helper()
+	result, err := database.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = NULLIF(?, '') WHERE id = ?`, string(status), jobID)
+	testutil.FailErr(t, "set worker merge status", err)
+	changed, err := result.RowsAffected()
+	testutil.FailErr(t, "count changed worker jobs", err)
+	if changed != 1 {
+		t.Fatalf("set merge status of worker job %s: %d rows changed", jobID, changed)
+	}
+}
+
 // InsertWorkerJob inserts a minimal worker job and, when missing, its child
 // session, for stores keyed by job and child.
 func InsertWorkerJob(t testing.TB, sqlDB store, jobID, childSessionID string) {

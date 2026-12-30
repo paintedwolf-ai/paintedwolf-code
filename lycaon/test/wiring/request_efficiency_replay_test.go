@@ -207,7 +207,7 @@ func forceCompactSettled(t *testing.T, ctx context.Context, h *Harness, sessionI
 	var report compaction.CompactionReport
 	var err error
 	for attempt := 0; attempt < 8; attempt++ {
-		histSvc.Wait()
+		testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 		report, err = histSvc.ForceCompact(ownerCtx, sessionID)
 		if err == nil || !strings.Contains(err.Error(), "compaction source changed") {
 			break
@@ -215,7 +215,7 @@ func forceCompactSettled(t *testing.T, ctx context.Context, h *Harness, sessionI
 		time.Sleep(50 * time.Millisecond)
 	}
 	testutil.FailErr(t, "force compact", err)
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait synthesis", histSvc.Runner.WaitContext(ownerCtx))
 	return report
 }
@@ -356,13 +356,12 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	if !bytes.Contains(ser4.FullJSON, []byte(nestedPolicyNeedle)) {
 		t.Fatal("expected nested sub/AGENTS.md in request 3 after touching sub/work.txt")
 	}
-	manifest4 := h.Sessions.Manager.Coordinator.PolicyIndex.ManifestFor(reqsTurn1[3].Messages)
-	if len(manifest4.Files) != 2 {
-		t.Fatalf("policy manifest files on sub-scope request = %d, want 2 (root + sub)", len(manifest4.Files))
+	if blocks := deliveredPolicyBlocks(h, reqsTurn1[3].Messages); blocks != 2 {
+		t.Fatalf("policy blocks on sub-scope request = %d, want 2 (root + sub)", blocks)
 	}
 
 	// Verify idle BuildKnownPrefix matches BuildCompletionMessages with root policy enabled.
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	reloadedSess, err := h.Store.Sessions.Get(ownerCtx, sess.ID)
 	testutil.FailErr(t, "reload idle session", err)
 	coord := h.Sessions.Manager.Coordinator
@@ -518,7 +517,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 
 	// Background pass 1: ordinary oversized assistant row shrinks; oversized typed continuation survives untouched.
 	histSvc.Schedule(ownerCtx, sess)
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait chunk pass 1", histSvc.Runner.WaitContext(ownerCtx))
 
 	view2, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
@@ -567,7 +566,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			t.Fatalf("enrichment unfinished after %d background passes: %+v", pass-1, settled)
 		}
 		histSvc.Schedule(ownerCtx, sess)
-		histSvc.Wait()
+		testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 		testutil.FailErr(t, fmt.Sprintf("wait enrichment pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
 		next, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
 		testutil.FailErr(t, fmt.Sprintf("get view after enrichment pass %d", pass), err)
@@ -589,7 +588,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	// makes no generic replacement and no model call of either kind.
 	genBeforeQuietPass, chunkBeforeQuietPass := generation, synth.chunkCalls.Load()
 	histSvc.Schedule(ownerCtx, sess)
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait quiet chunk pass", histSvc.Runner.WaitContext(ownerCtx))
 
 	view3, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
@@ -694,9 +693,8 @@ waitPark:
 	if !bytes.Contains(serResumed.FullJSON, []byte(nestedPolicyNeedle)) {
 		t.Fatal("resumed request missing sub/AGENTS.md after command read sub/work.txt")
 	}
-	resumedManifest := h.Sessions.Manager.Coordinator.PolicyIndex.ManifestFor(resumedReq.Messages)
-	if len(resumedManifest.Files) != 2 {
-		t.Fatalf("resumed request policy manifest files = %d, want 2", len(resumedManifest.Files))
+	if blocks := deliveredPolicyBlocks(h, resumedReq.Messages); blocks != 2 {
+		t.Fatalf("resumed request policy blocks = %d, want 2", blocks)
 	}
 
 	var joinedResumed strings.Builder
@@ -731,7 +729,7 @@ waitPark:
 	}
 
 	// Phase 4: Verify durable continuation recovery and view reopen/repair.
-	histSvc.Wait()
+	testutil.FailErr(t, "wait for compaction", histSvc.Runner.WaitContext(t.Context()))
 	validBeforeClose, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
 	testutil.FailErr(t, "read valid view before close", err)
 	if !ok || validBeforeClose.Continuation == nil {
@@ -796,4 +794,15 @@ waitPark:
 		len(reqsAfterResume), len(ser2.SystemJSON), len(ser2.FullJSON), len(ser3.FullJSON), sharedPrefixBytes, rootStart, rootEnd, ser2.StandingMarkerByte, ser2.HistoryMarkerByte, ser3.HistoryMarkerByte, ser2.Breakpoints, ser3.Breakpoints, len(serResumed.FullJSON), continuationTokens, enrichmentPublishes, synthCountAfterEnrich, view1.Continuation.SummaryThroughOrd)
 
 	t.Run("StagedRecoveryUnderCompetingPublication", testRequestEfficiencyStagedRecovery)
+}
+
+// deliveredPolicyBlocks counts the distinct policy files the request still carries as delivered.
+func deliveredPolicyBlocks(h *Harness, messages []wire.Message) int {
+	blocks := map[string]bool{}
+	for _, group := range h.Sessions.Manager.Coordinator.PolicyIndex.PolicyMessageGroups(messages) {
+		for _, message := range group {
+			blocks[message.ID] = true
+		}
+	}
+	return len(blocks)
 }

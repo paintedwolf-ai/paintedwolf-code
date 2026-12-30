@@ -17,7 +17,7 @@ import { pathMenuItems } from "../../components/path-menu-items.ts";
 import { projectPathMenuItems } from "../../components/project-path-menu-items.ts";
 import { chatLocationDisplayPath } from "../../files/source/chat-locations.ts";
 import { isOutsideRoot, outsideHostPath } from "../../files/source/outside-namespace.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import type { ChatDestination } from "../composer/shared-composer-document.ts";
 import {
   parseProsePathCandidate,
@@ -242,7 +242,7 @@ export function markdownProjectPathLinkContextMenu(
     event.stopPropagation();
     return { anchor: { x: event.clientX, y: event.clientY }, items: pathMenuItems({
       absoluteTestId: "path-menu-copy-path", relativeTestId: "path-menu-copy-relative-path",
-      copyAbsolute: hit && outside ? () => copyTextToClipboard(outsideHostPath(hit.address.path)) : undefined,
+      copyAbsolute: hit && outside ? () => copyToClipboard(outsideHostPath(hit.address.path)) : undefined,
       open: { testId: "path-menu-open", onSelect: () => opts.onReferenceAction?.(anchor, referenceId, "open") },
       revealInTree: !anchor.getAttribute("data-den-source-job-id") ? {
         testId: "path-menu-reveal-tree", onSelect: () => opts.onReferenceAction?.(anchor, referenceId, "reveal"),

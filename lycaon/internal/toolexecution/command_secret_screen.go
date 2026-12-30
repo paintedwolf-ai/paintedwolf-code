@@ -245,7 +245,7 @@ func argvSecretReject(
 			"host":    destination,
 		},
 	}
-	toolrejection.AttachUserGuidance(reject, resolution.Guidance)
+	reject = toolrejection.WithUserGuidance(reject, resolution.Guidance)
 	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, nil, reject)
 }
 

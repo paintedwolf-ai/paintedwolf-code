@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
 )
@@ -70,7 +71,9 @@ func TestCoordinatorPromptVariablesStateAdmittedCommandEffects(t *testing.T) {
 	engine := bundledPromptEngine()
 	catalog, err := prompts.UnitCatalogForEngine(engine)
 	contractcheck.FailErr(t, "unit catalog", err)
-	for _, posture := range postures.List() {
+	for _, id := range api.AllSessionPostureValues() {
+		posture, err := postures.Get(id)
+		contractcheck.FailErr(t, "read posture", err)
 		profiles := postureProfiles(shipped, posture.CommandEffects)
 		exec := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(sandbox.NewBoundary(sandboxCfg, profiles)), bootReg, toolprofiles.DefaultToolProfileID)
 		coordinator := profileByID(t, profiles, prompts.CoordinatorProfileID)
@@ -152,7 +155,9 @@ func TestWorkerPromptVariablesStateAdmittedCommandEffects(t *testing.T) {
 	bootReg := toolfixture.ContractServeBootRegistry(t)
 	catalog, err := prompts.UnitCatalogForEngine(bundledPromptEngine())
 	contractcheck.FailErr(t, "unit catalog", err)
-	for _, posture := range postures.List() {
+	for _, id := range api.AllSessionPostureValues() {
+		posture, err := postures.Get(id)
+		contractcheck.FailErr(t, "read posture", err)
 		profiles := postureProfiles(shipped, posture.CommandEffects)
 		exec := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(sandbox.NewBoundary(sandboxCfg, profiles)), bootReg, toolprofiles.DefaultToolProfileID)
 		for _, profile := range profiles {

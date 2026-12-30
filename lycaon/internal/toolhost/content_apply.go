@@ -172,7 +172,7 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, 
 			Code: policycode.ContentApplyRejected,
 			Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path))},
 		}
-		toolrejection.AttachUserGuidance(reject, final.ContentResult.Guidance)
+		reject = toolrejection.WithUserGuidance(reject, final.ContentResult.Guidance)
 		return "", reject
 	case api.ContentApplyApprove, api.ContentApplyApprovePartial:
 		if reviewedPath != "" {

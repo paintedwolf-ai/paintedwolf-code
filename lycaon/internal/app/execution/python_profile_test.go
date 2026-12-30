@@ -144,7 +144,7 @@ func TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall(t *testing.T) {
 		if !out.CleanCompletion || strings.TrimSpace(out.Stdout) != "complete" || !slices.Equal(reviewed, expected) {
 			t.Fatalf("call %d completed=%t reviewed=%v want=%v", i+1, out.CleanCompletion, reviewed, expected)
 		}
-		if granted, _ := ports.SessionPorts(tc.Identity.SessionID); granted {
+		if granted, _ := ports.SessionPortsForProject(tc.Identity.SessionID, ""); granted {
 			t.Fatal("once approval became a chat grant")
 		}
 	}

@@ -70,11 +70,12 @@ export function sourceQueryText(rawQuery: string): string {
 type SourceResultsPage = {
   sourceId: string;
   query: string;
+  frameRevision: string;
   results: ContributionSearchResult[];
 };
 
 const EMPTY_INDEX_PAGE: IndexPage = { query: "", files: [] };
-const EMPTY_SOURCE_RESULTS: SourceResultsPage = { sourceId: "", query: "", results: [] };
+const EMPTY_SOURCE_RESULTS: SourceResultsPage = { sourceId: "", query: "", frameRevision: "", results: [] };
 const EMPTY_REVISIONS: CrossbarRevisions = {
   projectId: "",
   sessionId: undefined,
@@ -124,9 +125,18 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
 
   const activeSourceQuery = () => sourceQueryText(options.query());
 
-  const sourceResultsMatch = (sourceId: string, queryText: string): boolean => {
+  const sourceResultsMatch = (
+    sourceId: string,
+    queryText: string,
+    frameRevision = contributionFrame()?.frame_revision ?? "",
+  ): boolean => {
     const page = sourcePage();
-    return page.sourceId === sourceId && page.query === queryText;
+    return (
+      page.sourceId === sourceId &&
+      page.query === queryText &&
+      frameRevision.length > 0 &&
+      page.frameRevision === frameRevision
+    );
   };
 
   const sourceResultsCurrent = () => {
@@ -172,7 +182,13 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     if (!options.open()) return;
     const source = activeSource();
     if (source) {
-      return { source, sourceQuery: activeSourceQuery(), pid: projectId(), client: getLycaonClient() };
+      return {
+        source,
+        sourceQuery: activeSourceQuery(),
+        frameRevision: contributionFrame()?.frame_revision ?? "",
+        pid: projectId(),
+        client: getLycaonClient(),
+      };
     }
   }, (request) => {
     if (!request) {
@@ -217,12 +233,22 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
         )
         .then((response) => {
           if (!controller.signal.aborted) {
-            setSourcePage({ sourceId: source.id, query: sourceQuery, results: response.results });
+            setSourcePage({
+              sourceId: source.id,
+              query: sourceQuery,
+              frameRevision: response.frame_revision || frame.frame_revision,
+              results: response.results,
+            });
           }
         })
         .catch((cause: unknown) => {
           if (!controller.signal.aborted) {
-            setSourcePage({ sourceId: source.id, query: sourceQuery, results: [] });
+            setSourcePage({
+              sourceId: source.id,
+              query: sourceQuery,
+              frameRevision: frame.frame_revision,
+              results: [],
+            });
             setSourceError(cause instanceof Error ? cause.message : String(cause));
           }
         })

@@ -232,9 +232,27 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     return "Request changes here — approve on the blueprint card";
   };
 
-  // The same relative path in two projects names different blueprints.
-  const blueprintKeyForProject = (targetProjectId: string, blueprintPath: string) =>
-    `${targetProjectId}\0${blueprintPath.trim()}`;
+  const clientTokens = new WeakMap<object, number>();
+  let nextClientToken = 0;
+  const clientIdentity = (client: object | null): number => {
+    if (!client) return 0;
+    let id = clientTokens.get(client);
+    if (id === undefined) {
+      nextClientToken += 1;
+      id = nextClientToken;
+      clientTokens.set(client, id);
+    }
+    return id;
+  };
+
+  // Bind read state to project, path, run, connection client, and observed plan revision.
+  const blueprintKeyForProject = (
+    targetProjectId: string,
+    blueprintPath: string,
+    runId = blueprintRun()?.id ?? "",
+    clientId = clientIdentity(getLycaonClient()),
+    planStamp = deps.catalogRun()?.ui?.plan_revision_at ?? "",
+  ) => `${targetProjectId}\0${blueprintPath.trim()}\0${runId}\0${clientId}\0${planStamp}`;
   const blueprintKey = (blueprintPath: string) => blueprintKeyForProject(projectId(), blueprintPath);
   const readFor = (path: string) => reads().get(blueprintKey(path));
   const name = () => {
@@ -261,12 +279,17 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     const client = getLycaonClient();
     if (!client) return;
     const targetProjectId = explicitProjectId ?? projectId();
-    const key = blueprintKeyForProject(targetProjectId, blueprintPath);
+    const runId = blueprintRun()?.id ?? "";
+    const clientId = clientIdentity(client);
+    const planStamp = deps.catalogRun()?.ui?.plan_revision_at ?? "";
+    const key = blueprintKeyForProject(targetProjectId, blueprintPath, runId, clientId, planStamp);
     const seq = (fetchSeq.get(key) ?? 0) + 1;
     fetchSeq.set(key, seq);
     const cached = reads().get(key)?.value;
     const publish = (read: BlueprintRead) => {
-      if (fetchSeq.get(key) === seq) setReads(prior => new Map(prior).set(key, read));
+      if (fetchSeq.get(key) === seq && getLycaonClient() === client) {
+        setReads(prior => new Map(prior).set(key, read));
+      }
     };
     publish({ status: "loading", value: cached });
     void blueprintAtPath(client, targetProjectId, blueprintPath).then(
@@ -471,7 +494,10 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       let displayedContent: string | null;
       if (hasExplicitReviewedContent) {
         displayedContent = options?.reviewedContent ?? null;
-      } else if (reviewOpen() && openBuffer) {
+      } else if (reviewOpen()) {
+        if (!openBuffer) {
+          throw new Error("The blueprint file is unavailable.");
+        }
         displayedContent = readBufferBaseContent(clickedProjectId, clickedBufferKey);
       } else {
         displayedContent = cachedBlueprint?.content ?? null;

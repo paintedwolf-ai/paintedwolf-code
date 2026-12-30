@@ -48,7 +48,7 @@ func (w *refObserver) arm(register func(string) addOutcome) {
 	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
 		return
 	}
-	surfaces := refSurfaces{gitDir: repo.GitDir, commonDir: repo.CommonDir}
+	surfaces := refSurfaces{gitDir: repo.GitDir, commonDir: repo.CommonDir, worktreesDir: repo.WorktreesDir()}
 	dirs := make([]string, 0, 4)
 	if repo.CommonDir != repo.GitDir {
 		// Parent-first registration lets recursive backends share one stream.
@@ -58,12 +58,12 @@ func (w *refObserver) arm(register func(string) addOutcome) {
 		repo.GitDir,
 		filepath.Join(repo.GitDir, "logs"),
 		filepath.Join(repo.CommonDir, "refs", "heads"),
-		filepath.Join(repo.CommonDir, "worktrees"),
+		repo.WorktreesDir(),
 	)
-	if entries, err := os.ReadDir(filepath.Join(repo.CommonDir, "worktrees")); err == nil {
+	if entries, err := os.ReadDir(repo.WorktreesDir()); err == nil {
 		for _, entry := range entries {
 			if entry.IsDir() {
-				dirs = append(dirs, filepath.Join(repo.CommonDir, "worktrees", entry.Name()))
+				dirs = append(dirs, filepath.Join(repo.WorktreesDir(), entry.Name()))
 			}
 		}
 	}
@@ -105,6 +105,7 @@ func (w *refObserver) discover() (gitrepo.Repo, bool) {
 	repo.Root = w.logical(repo.Root)
 	repo.GitDir = w.logical(repo.GitDir)
 	repo.CommonDir = w.logical(repo.CommonDir)
+	repo.RegistryDir = w.logical(repo.RegistryDir)
 	return repo, true
 }
 
@@ -195,7 +196,7 @@ func (w *refObserver) reconcile(ctx context.Context, register func(string) addOu
 	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
 		return
 	}
-	surfaces := refSurfaces{gitDir: repo.GitDir, commonDir: repo.CommonDir}
+	surfaces := refSurfaces{gitDir: repo.GitDir, commonDir: repo.CommonDir, worktreesDir: repo.WorktreesDir()}
 	index := surfaces.index()
 	if w.refChanged(index) {
 		Notify(ctx, Event{ProjectDir: w.root, Kind: IndexChanged, Source: SourceWatcher})

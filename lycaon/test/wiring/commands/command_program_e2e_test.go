@@ -130,7 +130,7 @@ func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLM
 		ChatSessionID: sess.ID,
 		Key:           string(wire.GateUnobservedChannel) + ":unconfined",
 	}, 0)
-	testutil.FailErr(t, "set agent type", h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 	return &commandProgramSession{h: h, dir: dir, project: projectID, session: sess.ID}
 }
 
@@ -324,7 +324,7 @@ func TestCommandProgramRefusesUnknownCapabilityRequestKeys(t *testing.T) {
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, t.TempDir())
 	testutil.FailErr(t, "create session", err)
-	testutil.FailErr(t, "set agent type", h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "run the program")
 	testutil.FailErr(t, "prompt", err)
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)

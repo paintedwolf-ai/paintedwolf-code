@@ -95,19 +95,19 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	failed, exitCode := true, 128
-	var diagnostics []byte
 	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
 		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
-	fetchArgs := []string{"fetch"}
-	if has(p.Argv, "-q") {
-		fetchArgs = append(fetchArgs, "-q")
+	mut := p.mutations()
+	mode := git.PullMerge
+	if has(p.Argv, "--rebase") {
+		mode = git.PullRebase
+	} else if has(p.Argv, "--ff-only") {
+		mode = git.PullFastForward
 	}
-	fetchArgs = append(fetchArgs, p.Argv.Operands().Values()...)
-	var code int
-	diagnostics, code, err = p.owners.Git.NetworkCommand(ctx, repo.Root, fetchArgs, out)
+	source, diagnostics, code, err := mut.FetchPull(ctx, repo.Root, p.Argv.Operands().Values(), mode, has(p.Argv, "-q"), out)
 	if err == nil {
 		exitCode = code
 	}
@@ -129,21 +129,7 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 		}
 		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectUnknown}, nil
 	}
-	if len(admitted.urls) == 0 {
-		failed = true
-		return settleMutationError(&toolrejection.ToolReject{
-			Code: policycode.GitOperationPrecondition,
-			Data: map[string]any{"reason": "fetch_head_missing", "tool": "git_pull"},
-		}, toolcontract.EffectUnknown)
-	}
-	req := git.OperationRequest{Kind: "merge", Mode: "ff", Ref: "FETCH_HEAD"}
-	if has(p.Argv, "--rebase") {
-		req = git.OperationRequest{Kind: "rebase", Ref: "FETCH_HEAD"}
-	} else if has(p.Argv, "--ff-only") {
-		req.Mode = "ff_only"
-	}
-	mut := p.mutations()
-	res, opErr := mut.Operate(ctx, tc, req)
+	res, opErr := mut.Operate(ctx, tc, source.Operation(mode))
 	result, err := settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), opErr)
 	exitCode = result.Status
 	failed = err != nil || result.Status != 0

@@ -149,8 +149,8 @@ func (e *WorkflowVersionUnavailableError) Error() string {
 
 func (e *WorkflowVersionUnavailableError) Unwrap() error { return workflowdef.ErrUnknownWorkflow }
 
-func (e *WorkflowVersionUnavailableError) RejectionCode() string {
-	return policycode.WorkflowVersionUnavailable.String()
+func (e *WorkflowVersionUnavailableError) RejectionCode() policycode.Code {
+	return policycode.WorkflowVersionUnavailable
 }
 
 func (e *WorkflowVersionUnavailableError) NoticeCode() api.NoticeCode {

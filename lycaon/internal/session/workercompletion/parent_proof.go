@@ -24,12 +24,6 @@ func ParentProofFrom(p WorkerCompletionProof) ParentProof {
 	}
 }
 
-func (p ParentProof) Empty() bool {
-	return (p.Changed == nil || p.Changed.Empty()) && !p.WorkspaceDirty &&
-		len(p.MutationTools) == 0 && len(p.SurveyTools) == 0 &&
-		p.ReceiptCount == 0 && len(p.VisualArtifactIDs) == 0
-}
-
 func (p ParentProof) Proof() WorkerCompletionProof {
 	var changed *api.ChangedPathSummary
 	if p.Changed != nil && !p.Changed.Empty() {

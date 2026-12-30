@@ -13,6 +13,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,7 +50,7 @@ func TestStartBoundaryMessagesPublishMessageSSE(t *testing.T) {
 		Status:          api.WorkflowRunStatusRunning,
 		CurrentPhase:    "stub",
 	}
-	if err := mgr.Store.State.CreateState(ctx, run, "", nil); err != nil {
+	if err := runstatetest.Start(ctx, mgr.Store, run, "", nil); err != nil {
 		testutil.FailErr(t, "create run failed", err)
 	}
 	messages, _ := runstate.StartBoundaryMessages(run, "/plan", "11111111-1111-4111-8111-111111111111")

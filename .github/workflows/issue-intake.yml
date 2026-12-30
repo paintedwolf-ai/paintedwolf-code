@@ -166,6 +166,21 @@ jobs:
               }
             }
 
+            const isBlankAnswer = (value) => {
+              const trimmed = (value || "").trim();
+              return trimmed === "" || trimmed === "_No response_";
+            };
+            if (form) {
+              for (const item of fields(form)) {
+                if (item.type === "checkboxes" || !item.validations?.required) continue;
+                const heading = item.attributes.label;
+                if (heading === "System information" || heading === "Report id" || heading === "Model and provider") continue;
+                if (isBlankAnswer(section(heading))) {
+                  missing.push(`the **${heading}** field`);
+                }
+              }
+            }
+
             // System information is machine-generated with a fixed shape.
             const systemInfo = section("System information");
             if (systemInfo !== null) {
@@ -183,7 +198,7 @@ jobs:
             // Agent-behaviour reports cannot be acted on without the model. The form requires
             // it; this catches a bypassed chooser or a later edit that emptied the field.
             const model = section("Model and provider");
-            if (model !== null && model.length < 2) {
+            if (model !== null && (isBlankAnswer(model) || model.length < 2)) {
               missing.push("the **Model and provider** field");
             }
 

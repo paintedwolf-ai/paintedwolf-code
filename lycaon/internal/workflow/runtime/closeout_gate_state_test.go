@@ -15,6 +15,7 @@ import (
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -86,7 +87,7 @@ func TestActiveCloseoutGateStateClearedByPendingUserInput(t *testing.T) {
 func TestReviewPhaseRequiresStructuredCompletion(t *testing.T) {
 	mgr, sess, run := newCloseoutGateHarness(t)
 	run.CurrentPhase = "review"
-	testutil.FailErr(t, "enter review fixture", mgr.Store.State.Update(t.Context(), run))
+	testutil.FailErr(t, "enter review fixture", runstatetest.Save(t.Context(), mgr.Store, run))
 	var incomplete *workflowfacts.IncompleteCloseoutError
 	if err := mgr.Policy.AssertSessionCompletion(t.Context(), sess.ID); !errors.As(err, &incomplete) {
 		t.Fatalf("review completion=%v", err)
@@ -138,7 +139,7 @@ func TestCompletionStateErrorsNeverAuthorizeCloseout(t *testing.T) {
 				mgr.Policy.Gates = unavailableCloseoutGates{failure: failure}
 			case "phase":
 				run.CurrentPhase = "missing"
-				testutil.FailErr(t, "set unavailable phase", mgr.Store.State.Update(t.Context(), run))
+				testutil.FailErr(t, "set unavailable phase", runstatetest.Save(t.Context(), mgr.Store, run))
 			}
 			err := mgr.Policy.AssertSessionCompletion(t.Context(), sess.ID)
 			if err == nil || at != "phase" && !errors.Is(err, failure) {

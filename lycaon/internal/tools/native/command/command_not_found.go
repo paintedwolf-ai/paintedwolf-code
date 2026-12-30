@@ -39,7 +39,7 @@ func commandNotFoundReject(name string) error {
 // nameCatalogAlternates states the names the host resource catalog declares for
 // the same executable, when any resolve, in place of PATH neighbours.
 func nameCatalogAlternates(err error, alternates func(name string) []string) error {
-	tr := toolrejection.AsToolReject(err)
+	tr, amended := toolrejection.Amend(err)
 	if tr == nil || tr.Code != policycode.CommandNotFound || alternates == nil {
 		return err
 	}
@@ -47,7 +47,7 @@ func nameCatalogAlternates(err error, alternates func(name string) []string) err
 	if known := alternates(name); len(known) > 0 {
 		tr.Data["resolvable"] = strings.Join(known, ", ")
 	}
-	return err
+	return amended
 }
 
 // neighbourLimit bounds the reject.

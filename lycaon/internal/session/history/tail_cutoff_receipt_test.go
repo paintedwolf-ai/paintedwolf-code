@@ -122,7 +122,7 @@ func newServiceOnStore(t *testing.T, data *store.Repositories, cfg compaction.Co
 	m := New(data.Sessions, data.Transcript, data.Compaction, lifecycle.New(data.Sessions), workspace, limits.New(settings.DefaultSessionLimits(), workspace), nil, func(context.Context, *api.Session) bool { return false })
 	m.SetDataDir(t.TempDir())
 	disableBackgroundCompaction(m, cfg)
-	t.Cleanup(m.Wait)
+	t.Cleanup(func() { waitForBaseline(t, m.Runner) })
 	return m
 }
 

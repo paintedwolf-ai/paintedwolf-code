@@ -516,18 +516,6 @@ func (b *WriteRootCheckpointBroker) SessionWriteRoots(ctx context.Context, sessi
 	return b.Runtime.SessionWriteRoots(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
 }
 
-// SessionWriteRootsForProject returns live write grants for the chat session and explicit project.
-func (b *WriteRootCheckpointBroker) SessionWriteRootsForProject(ctx context.Context, sessionID, parentSessionID, projectID string) []string {
-	if b == nil || b.Runtime == nil {
-		return nil
-	}
-	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
-	if strings.TrimSpace(projectID) == "" {
-		projectID = b.sessionProjectID(ctx, rootSessionID)
-	}
-	return b.Runtime.SessionWriteRoots(rootSessionID, projectID)
-}
-
 // projectRoots is the write-jail root set a write-root card is reviewed under.
 func projectRoots(projectDir string) []string {
 	if strings.TrimSpace(projectDir) == "" {

@@ -1,0 +1,17 @@
+[
+  [".paintedwolf/blueprints/weather.md", true],
+  [".paintedwolf/blueprints/spec.MD", true],
+  [".paintedwolf/blueprints/nested/spec.Md", true],
+  [".paintedwolf\\blueprints\\win.md", false],
+  ["", false],
+  ["   ", false],
+  ["plans/weather.md", false],
+  [".paintedwolf.bak/blueprints/weather.md", false],
+  [".paintedwolf/blueprints/../secret.md", false],
+  [".paintedwolf/blueprints//weather.md", false],
+  ["/.paintedwolf/blueprints/weather.md", false],
+  ["C:.paintedwolf/blueprints/weather.md", false],
+  [".paintedwolf/blueprints/weather.txt", false],
+  [".paintedwolf/blueprints/", false],
+  [".paintedwolf/blueprints.md", false]
+]

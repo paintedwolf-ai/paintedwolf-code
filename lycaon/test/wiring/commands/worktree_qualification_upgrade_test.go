@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/git"
@@ -32,15 +33,21 @@ import (
 type instrumentedGitLister struct {
 	mgr             *git.Manager
 	listCalls       atomic.Int64
-	statusCalls     atomic.Int64
 	nonPrimaryCalls atomic.Int64
 	primaryToplevel string
+	entered         chan struct{}
+	release         chan struct{}
+	once            sync.Once
 }
 
 func (l *instrumentedGitLister) ListWorktrees(ctx context.Context, toplevel string) ([]git.WorktreeEntry, error) {
-	l.listCalls.Add(1)
+	n := l.listCalls.Add(1)
 	if gitrepo.CanonicalDir(toplevel) != l.primaryToplevel {
 		l.nonPrimaryCalls.Add(1)
+	}
+	if n == 1 && l.entered != nil {
+		l.once.Do(func() { close(l.entered) })
+		<-l.release
 	}
 	return l.mgr.ListWorktrees(ctx, toplevel)
 }
@@ -73,6 +80,8 @@ func TestWorktreeQualificationRapidEventsWorkCountGate(t *testing.T) {
 	lister := &instrumentedGitLister{
 		mgr:             git.NewManager(),
 		primaryToplevel: gitrepo.CanonicalDir(primaryDir),
+		entered:         make(chan struct{}),
+		release:         make(chan struct{}),
 	}
 	var inspectorCalls atomic.Int64
 	inv := worktrees.New(h.DB, worktrees.Options{
@@ -84,7 +93,15 @@ func TestWorktreeQualificationRapidEventsWorkCountGate(t *testing.T) {
 		},
 	})
 
-	// Fire 50 rapid duplicate change notifications concurrently across the 12 idle siblings.
+	// Hold the first listing, fire all rapid duplicate notifications while it is
+	// in flight, then release so the follow-up coalesces into exactly one rebuild.
+	inv.ScheduleRefresh(t.Context(), spec)
+	select {
+	case <-lister.entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("timed out waiting for first worktree listing to enter")
+	}
+
 	const duplicateEvents = 50
 	var wg sync.WaitGroup
 	for range duplicateEvents {
@@ -95,6 +112,7 @@ func TestWorktreeQualificationRapidEventsWorkCountGate(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	close(lister.release)
 
 	items, err := inv.Read(t.Context(), spec)
 	testutil.FailErr(t, "read coalesced inventory", err)
@@ -102,23 +120,20 @@ func TestWorktreeQualificationRapidEventsWorkCountGate(t *testing.T) {
 		t.Fatalf("inventory items = %d, want %d", len(items), siblingCount+1)
 	}
 
-	// Wait briefly for any trailing background pass already admitted before Read returned.
-	testutil.WaitFor(t, "inspector settles", func() bool {
-		return inspectorCalls.Load() == int64(siblingCount+1)*lister.listCalls.Load()
+	// Wait for the coalesced follow-up build and inspector checks to settle.
+	testutil.WaitFor(t, "coalesced follow-up and inspector settle", func() bool {
+		return lister.listCalls.Load() >= 2 && inspectorCalls.Load() == int64(siblingCount+1)*lister.listCalls.Load()
 	})
 
 	listCalls := lister.listCalls.Load()
-	if listCalls < 1 || listCalls > 2 {
-		t.Fatalf("listCalls = %d across %d rapid events, want 1..2 coalesced builds", listCalls, duplicateEvents)
-	}
-	if got := lister.statusCalls.Load(); got != 0 {
-		t.Fatalf("eager sibling git status calls = %d, want 0", got)
+	if listCalls != 2 {
+		t.Fatalf("listCalls = %d across %d rapid events while first build was held, want exactly 2 coalesced builds", listCalls, duplicateEvents)
 	}
 	if got := lister.nonPrimaryCalls.Load(); got != 0 {
 		t.Fatalf("per-descendant or sibling git launches = %d, want 0", got)
 	}
-	t.Logf("work-count gate: siblings=%d events=%d list_builds=%d status_reads=%d non_primary_git=%d inspector_checks=%d",
-		siblingCount, duplicateEvents, listCalls, lister.statusCalls.Load(), lister.nonPrimaryCalls.Load(), inspectorCalls.Load())
+	t.Logf("work-count gate: siblings=%d events=%d list_builds=%d non_primary_git=%d inspector_checks=%d",
+		siblingCount, duplicateEvents, listCalls, lister.nonPrimaryCalls.Load(), inspectorCalls.Load())
 }
 
 func materializeUpgradeCorpusData(t *testing.T, corpusDir, targetDataDir, dbFileName string) {

@@ -83,7 +83,7 @@ func runAskFirstAndResumedScenario(t *testing.T, oracle *reachOracle) {
 
 	stored, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "reload Ask session", err)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, stored)
+	profiles := sessionToolProfiles(t, ctx, h, stored)
 	var codes []string
 	for i, req := range conversationRequests(rec) {
 		for _, m := range req.Messages {
@@ -247,7 +247,7 @@ func verifyPostUpgradeChildRetentionAndRequests(
 	testutil.FailErr(t, "load upgraded transcript", err)
 	stored, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "reload session", err)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, stored)
+	profiles := sessionToolProfiles(t, ctx, h, stored)
 
 	reqs := conversationRequests(rec)
 	if viols := verifyAskUpgradeInvariants(msgs, reqs, orchestration.ProfileRepoResearcher); len(viols) > 0 {
@@ -324,7 +324,7 @@ func runBetweenTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 	}
 	stored, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "reload session", err)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, stored)
+	profiles := sessionToolProfiles(t, ctx, h, stored)
 	for i, req := range conversationRequests(rec) {
 		if viols := oracle.check(t, req, profiles); len(viols) > 0 {
 			t.Fatalf("between-turn upgrade request %d failed reach check:\n%s", i, strings.Join(viols, "\n"))
@@ -457,7 +457,7 @@ func TestAskModeProjectedRequests(t *testing.T) {
 	}
 	stored, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "reload Ask session", err)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, stored)
+	profiles := sessionToolProfiles(t, ctx, h, stored)
 	for i, req := range reqs {
 		if viols := oracle.check(t, req, profiles); len(viols) > 0 {
 			t.Fatalf("Ask request %d failed reach check:\n%s", i, strings.Join(viols, "\n"))
@@ -510,7 +510,7 @@ func TestCompactionFitRequestNamesOnlyOfferedRecall(t *testing.T) {
 
 	standing := api.Message{ID: "standing", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, Content: "Use only offered tools.", ContextPinned: true, PromptCacheBreakpoint: api.PromptCacheTierStanding}
 	baseMessages := append([]api.Message{standing}, canonical...)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, sess)
+	profiles := sessionToolProfiles(t, ctx, h, sess)
 
 	// recall withheld from the request though the session wires it.
 	withheldReq := modelcall.CompletionRequest{

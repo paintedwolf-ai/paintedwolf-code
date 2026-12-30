@@ -9907,7 +9907,7 @@ export interface components {
         QueueMutateRequest: {
             /** @description Upgrade the session to Agent when sending queued prompts. */
             mode?: components["schemas"]["SessionMode"];
-            op?: components["schemas"]["QueueMutateOp"];
+            op: components["schemas"]["QueueMutateOp"];
             /**
              * Format: int64
              * @description Queue revision the mutation was authored against; stale mutations are rejected atomically.
@@ -10101,9 +10101,9 @@ export interface components {
             base_branch: string;
             /** @description Commits merged; zero when landed is false. */
             commits: number;
-            /** @description Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict. */
+            /** @description Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict, merge_failed, ignored_files_in_the_way. */
             reason: string;
-            /** @description Repo-toplevel-relative conflict paths when reason is conflict. */
+            /** @description Repo-toplevel-relative paths. The conflicts when reason is conflict; the ignored files the merge would replace when reason is ignored_files_in_the_way. */
             conflicts: string[];
         };
         /** @description Creates a worktree for a chat in one project repository. */
@@ -10505,6 +10505,8 @@ export interface components {
             /** @description Opaque id bound to the complete authority and security witness. */
             id: string;
             scope: components["schemas"]["ApprovalGrantScope"];
+            /** @description Host-classified enforcement reach of the lease across chats and projects. Filter, scope label, and device-scope note read only this field. */
+            reach: components["schemas"]["ApprovalGrantReach"];
             category: components["schemas"]["ApprovalGrantCategory"];
             /** @description Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire. */
             subject: components["schemas"]["ApprovalSubject"];
@@ -18157,6 +18159,11 @@ export interface components {
             /** @description What was wrong, for display beside the part. */
             detail: string;
         };
+        /**
+         * @description Real enforcement reach of an approval lease: chat (bound to one chat), project (bound to project_id, including project-bound device leases), or all_projects (device lease valid in every project).
+         * @enum {string}
+         */
+        ApprovalGrantReach: "chat" | "project" | "all_projects";
         /** @enum {string} */
         SocketCapabilityAuthority: "outside_sandbox_daemon";
         /** @description One chat-keyed ask suppression (not authority). Listed beside grants by GET /v1/approval-grants; revoked via the same bulk revoke endpoint using quiet_ ids. */
@@ -36201,6 +36208,7 @@ export type ThinkingOverride = components["schemas"]["ThinkingOverride"];
 export type ApprovalRuleScope = components["schemas"]["ApprovalRuleScope"];
 export type ManagedApprovalRule = components["schemas"]["ManagedApprovalRule"];
 export type ApprovalOverlayRejectedRow = components["schemas"]["ApprovalOverlayRejectedRow"];
+export type ApprovalGrantReach = components["schemas"]["ApprovalGrantReach"];
 export type SocketCapabilityAuthority = components["schemas"]["SocketCapabilityAuthority"];
 export type AskQuiet = components["schemas"]["AskQuiet"];
 export type RevokeApprovalGrantsRequest = components["schemas"]["RevokeApprovalGrantsRequest"];

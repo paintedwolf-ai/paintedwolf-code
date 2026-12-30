@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
 const DefaultRingBufferBytes = 256 << 10
@@ -280,11 +282,7 @@ func safeUTF8Prefix(text string, maxBytes int) string {
 	if !utf8.ValidString(text) {
 		return text[:maxBytes]
 	}
-	cut := maxBytes
-	for cut > 0 && !utf8.RuneStart(text[cut]) {
-		cut--
-	}
-	return text[:cut]
+	return runeclamp.CutBytes(text, maxBytes)
 }
 
 // NextCursor returns the cursor value for the next append.
@@ -326,9 +324,5 @@ func CutTail(text string, maxBytes int) string {
 	if len(text) <= maxBytes {
 		return text
 	}
-	cut := len(text) - maxBytes
-	for cut < len(text) && !utf8.RuneStart(text[cut]) {
-		cut++
-	}
-	return text[cut:]
+	return runeclamp.CutBytesTail(text, maxBytes)
 }

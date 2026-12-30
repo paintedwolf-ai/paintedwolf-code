@@ -3,11 +3,12 @@ package orchestration_test
 import (
 	"context"
 	"errors"
+	"strings"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
-	"strings"
-	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/blueprint"
@@ -72,7 +73,7 @@ func (s *spyWorkflowRuns) AssertWorkerTask(ctx context.Context, task *api.Worker
 	return s.inner.Fanout.AssertWorkerTask(ctx, task)
 }
 
-func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkflowRuns) (*orchestration.OrchestratorImpl, *workflow.RunManager, *session.Host, *workerrecords.Store, db.Handle, string) {
+func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkflowRuns) (*orchestration.OrchestratorImpl, *workflow.RunManager, *session.Host, *workerrecords.Store, *db.Store, string) {
 	t.Helper()
 	mockCfg, err := llm.LoadMockConfig()
 	testutil.FailErr(t, "llm.LoadMockConfig failed", err)
@@ -130,10 +131,10 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	return orch, wfMgr, sessMgr, records, sqlDB, projectDir
 }
 
-func createOrchestrateSession(t *testing.T, sqlDB db.Handle, sessMgr *session.Host, dir string) *api.Session {
+func createOrchestrateSession(t *testing.T, sqlDB *db.Store, dir string) *api.Session {
 	t.Helper()
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
-	sess, err := sessMgr.Chats.CreateForProject(context.Background(), testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+	sess, err := store.NewSQL(sqlDB).Sessions.Create(context.Background(), api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "sessMgr.CreateForProject failed", err)
 	return sess
 }
@@ -165,8 +166,8 @@ func runBugbashToExpand(
 func TestOrchestratorRunCreatesWorkflowRun(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
-	orch, wfMgr, sessMgr, records, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, records, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	result := runBugbashToExpand(t, ctx, orch, wfMgr, sess, dir)
 
@@ -195,8 +196,8 @@ func TestOrchestratorFailureSettlesWorkflowRun(t *testing.T) {
 	ctx := t.Context()
 	rec := &recordingWorkers{order: make([]string, 0, 8), failStage: "hunt_edges"}
 	spy := &spyWorkflowRuns{}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	_, err := orch.Run(ctx, orchestration.RunRequest{
 		SessionID: sess.ID, WorkflowID: "bugbash", WorkflowVersion: "1.1.1",
@@ -219,8 +220,8 @@ func TestOrchestratorMarkStageOnPipelineComplete(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 2)}
 	spy := &spyWorkflowRuns{}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID:      "bugbash",
@@ -273,8 +274,8 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
 	spy := &spyWorkflowRuns{}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID:      "bugbash",
@@ -323,8 +324,8 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 func TestOrchestratorStatusReflectsPhase(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	result := runBugbashToExpand(t, ctx, orch, wfMgr, sess, dir)
 
@@ -341,8 +342,8 @@ func TestOrchestratorStatusReflectsPhase(t *testing.T) {
 func TestCanceledWorkflowRunEndsItsTopologyStatus(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	result := runBugbashToExpand(t, ctx, orch, wfMgr, sess, dir)
 
@@ -377,8 +378,8 @@ func TestBugbashWaveAdvanceFailurePreservesAllHuntStagesAndContinuesToTriage(t *
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
 	injected := errors.New("transient read failure after hunt wave")
 	spy := &spyWorkflowRuns{failNextAdvance: injected}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
@@ -434,8 +435,8 @@ func TestFanOutAdvanceFailurePreservesStageAndAdvancesWithoutRerun(t *testing.T)
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
 	injected := errors.New("transient read failure after fan_out")
 	spy := &spyWorkflowRuns{failNextAdvance: injected}
-	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
-	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+	orch, wfMgr, _, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, dir)
 
 	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID: "options", WorkflowVersion: "1.0.1", Request: "pick an architecture",

@@ -146,16 +146,21 @@ def run_watch_exhaustion_recovery(
 
                 write_watches(low_limit, proc_path=proc_path)
                 lowered = True
-                observations['applied_low_watches'] = read_watches(proc_path)
+                applied_low = read_watches(proc_path)
+                observations['applied_low_watches'] = applied_low
+                if applied_low != low_limit:
+                    raise CaseFailed(f'watch-limit-lower-not-verified: applied={applied_low} expected={low_limit}')
 
-                created = app.request('POST', '/v1/projects', {'name': 'watch-exhaustion-test', 'path': str(ws)})
-                if (
-                    created.get('status') not in {200, 201}
-                    or not isinstance(created.get('body'), dict)
-                    or not created['body'].get('id')
-                ):
+                from .workflow import create_project
+                try:
+                    created_body = create_project(
+                        app, 'watch-exhaustion-test', ws, accepted_statuses={200, 201}
+                    )
+                except ValueError as exc:
+                    raise CaseFailed('project-create-failed-under-watch-exhaustion') from exc
+                if not isinstance(created_body, dict) or not created_body.get('id'):
                     raise CaseFailed('project-create-failed-under-watch-exhaustion')
-                project_id = str(created['body']['id'])
+                project_id = str(created_body['id'])
                 observations['project_id'] = project_id
 
                 under_exhaustion = _poll_watch(
@@ -166,9 +171,14 @@ def run_watch_exhaustion_recovery(
                     raise CaseFailed('watch-exhaustion-not-observed')
 
                 write_watches(orig_watches, proc_path=proc_path)
+                restored_watches = read_watches(proc_path)
+                observations['restored_watches'] = restored_watches
+                observations['watches_restored'] = restored_watches == orig_watches
+                if restored_watches != orig_watches:
+                    raise CaseFailed(
+                        f'watch-limit-restore-not-verified: restored={restored_watches} expected={orig_watches}'
+                    )
                 lowered = False
-                observations['restored_watches'] = read_watches(proc_path)
-                observations['watches_restored'] = observations['restored_watches'] == orig_watches
 
                 (ws / 'dir_000' / 'recovery-trigger.txt').write_text('recovered\n', encoding='utf-8')
                 after_recovery = _poll_watch(
@@ -188,7 +198,9 @@ def run_watch_exhaustion_recovery(
             if lowered:
                 try:
                     write_watches(orig_watches, proc_path=proc_path)
-                    observations['watches_restored'] = True
+                    restored_finally = read_watches(proc_path)
+                    observations['restored_watches'] = restored_finally
+                    observations['watches_restored'] = restored_finally == orig_watches
                 except Exception:
                     observations['watches_restored'] = False
             app.stop()

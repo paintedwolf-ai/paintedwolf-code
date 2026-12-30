@@ -159,10 +159,9 @@ export async function revealTypedPathInFileManager(
     invokeReveal?: (absolutePath: string) => Promise<void>;
   },
 ): Promise<RevealInFileManagerResult> {
-  const trimmed = absolutePath.trim();
-  if (!trimmed) return { status: "rejected", reason: "empty_path" };
+  if (!absolutePath.trim()) return { status: "rejected", reason: "empty_path" };
   const platform = options?.platform !== undefined ? options.platform : tauriPlatform();
-  if (!isAbsolutePath(trimmed, platform)) return { status: "rejected", reason: "not_absolute" };
+  if (!isAbsolutePath(absolutePath, platform)) return { status: "rejected", reason: "not_absolute" };
   const tauri = options?.isTauri !== undefined ? options.isTauri : isTauriRuntime();
   if (!tauri) return { status: "rejected", reason: "desktop_unavailable" };
   const invokeReveal = options?.invokeReveal ?? (async (path: string) => {
@@ -170,7 +169,7 @@ export async function revealTypedPathInFileManager(
     await invoke("reveal_typed_path_in_file_manager", { absolutePath: path });
   });
   try {
-    await invokeReveal(trimmed);
+    await invokeReveal(absolutePath);
     return { status: "revealed" };
   } catch {
     return { status: "rejected", reason: "spawn_failed" };
