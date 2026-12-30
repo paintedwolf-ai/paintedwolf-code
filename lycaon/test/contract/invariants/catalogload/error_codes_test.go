@@ -27,6 +27,7 @@ func respond(s *Responder) {
 	var got *errorCodes
 	probe := invariants.Invariant{
 		Name:    "api-error-code-inventory-probe",
+		Claim:   "API error code scanner collects emissions from nested responder packages and ignores test fixtures.",
 		Anchors: []invariants.Anchor{invariants.Package("internal/api/httpio")},
 		Check: func(r *invariants.Run) {
 			got = errorCodeInventory(r)
