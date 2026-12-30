@@ -43,10 +43,87 @@ func TestBoundDetectionConsumesExactArgvAndChildIdentity(t *testing.T) {
 
 func TestBoundActionUsesSharedDetectionProjectionWithoutInventedReach(t *testing.T) {
 	source := NewGateSource(nil)
-	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", ActionID: "outer", Args: map[string]any{"command": "rm misleading"}, BoundStages: []toolcontract.ExecutionStage{{ExecutionID: "child", Argv: []string{"cat", "input"}, CommandLine: "cat input", PipelineCommandLine: "cat input"}}}, Scope: hitl.ActionScope{SessionID: "session"}}
-	observation := source.observationFor(action)
+	dbCmd := toolcontract.SessionDatabaseCommand()
+	if dbCmd == "" {
+		t.Fatal("expected declared session database command")
+	}
+	catStage := toolcontract.ExecutionStage{
+		ExecutionID:         "cat-child",
+		OperationID:         "read",
+		Argv:                []string{"cat", "input"},
+		CommandLine:         "cat input",
+		PipelineCommandLine: "cat input",
+	}
+	dbArgv := []string{dbCmd, "/@db/session.db", "DELETE FROM invoices"}
+	dbStage := toolcontract.ExecutionStage{
+		ExecutionID:         "db-child",
+		OperationID:         dbCmd,
+		Argv:                dbArgv,
+		CommandLine:         dbCmd + " /@db/session.db 'DELETE FROM invoices'",
+		PipelineCommandLine: dbCmd + " /@db/session.db 'DELETE FROM invoices'",
+		DatabaseBatch:       toolcontract.BoundDatabaseBatch("db-child", dbArgv),
+	}
+
+	// Single non-database bound stage never invents local reach or falls back to args text.
+	single := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{
+			Tool:        "command",
+			ActionID:    "outer",
+			Args:        map[string]any{"command": "rm misleading"},
+			BoundStages: []toolcontract.ExecutionStage{catStage},
+		},
+		Scope: hitl.ActionScope{SessionID: "session"},
+	}
+	observation := source.observationFor(single)
 	event := NewEvent(observation)
-	if event.ActionID != "child" || !reflect.DeepEqual(event.Image, []string{"cat"}) || event.EffectReach != "unproven" {
+	if event.ActionID != "cat-child" || !reflect.DeepEqual(event.Image, []string{"cat"}) || event.EffectReach != EffectReachUnproven {
 		t.Fatalf("bound action used legacy text or invented local proof: %+v", event)
+	}
+
+	// Single session-database bound stage receives local reach.
+	singleDB := single
+	singleDB.Invocation.BoundStages = []toolcontract.ExecutionStage{dbStage}
+	dbObs := source.observationFor(singleDB)
+	dbEvent := NewEvent(dbObs)
+	if dbObs.EffectReach != EffectReachLocal || !reflect.DeepEqual(dbObs.ProcessEffectReach, []string{EffectReachLocal}) || dbEvent.EffectReach != EffectReachLocal {
+		t.Fatalf("single session database stage lost local reach: obs=%+v event=%+v", dbObs, dbEvent)
+	}
+
+	// Two bound stages keep per-stage reach in either order while leaving overall reach unproven.
+	for _, tc := range []struct {
+		name        string
+		stages      []toolcontract.ExecutionStage
+		wantReaches []string
+		wantIDs     []string
+	}{
+		{
+			name:        "database-first",
+			stages:      []toolcontract.ExecutionStage{dbStage, catStage},
+			wantReaches: []string{EffectReachLocal, EffectReachUnproven},
+			wantIDs:     []string{"db-child", "cat-child"},
+		},
+		{
+			name:        "database-second",
+			stages:      []toolcontract.ExecutionStage{catStage, dbStage},
+			wantReaches: []string{EffectReachUnproven, EffectReachLocal},
+			wantIDs:     []string{"cat-child", "db-child"},
+		},
+	} {
+		multi := single
+		multi.Invocation.BoundStages = tc.stages
+		obs := source.observationFor(multi)
+		if obs.EffectReach != EffectReachUnproven || !reflect.DeepEqual(obs.ProcessEffectReach, tc.wantReaches) {
+			t.Fatalf("%s: obs reach=%q process=%v want %q / %v", tc.name, obs.EffectReach, obs.ProcessEffectReach, EffectReachUnproven, tc.wantReaches)
+		}
+		ev := NewEvent(obs)
+		if len(ev.executionGroups) != 2 {
+			t.Fatalf("%s: executionGroups=%d want 2", tc.name, len(ev.executionGroups))
+		}
+		for i, wantReach := range tc.wantReaches {
+			grp := ev.executionGroups[i]
+			if grp.ActionID != tc.wantIDs[i] || grp.EffectReach != wantReach {
+				t.Fatalf("%s stage %d: action=%q reach=%q want %q / %q", tc.name, i, grp.ActionID, grp.EffectReach, tc.wantIDs[i], wantReach)
+			}
+		}
 	}
 }
