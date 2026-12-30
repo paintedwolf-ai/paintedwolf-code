@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -377,13 +378,52 @@ func TestDefinitionRankNearestSameFileFirst(t *testing.T) {
 }
 
 func TestNoIndexGuardContract(t *testing.T) {
-	// Definition lookup stays live and schema-free.
-	schema, err := os.ReadFile(filepath.Join("..", "db", "schema.sql"))
-	testutil.FailErr(t, "read schema", err)
-	lower := strings.ToLower(string(schema))
-	for _, banned := range []string{"symbol_index", "source_definition", "definition_cache"} {
-		if strings.Contains(lower, banned) {
-			t.Fatalf("schema must not contain %q", banned)
+	// Definition lookup stays live across edits without a persisted symbol index.
+	t.Run("live_edit", func(t *testing.T) {
+		dir := t.TempDir()
+		libFile := filepath.Join(dir, "lib", "resolve.go")
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(libFile), 0o755))
+		testutil.FailErr(t, "write lib", os.WriteFile(libFile, []byte("package lib\n\nfunc Resolve() {}\n"), 0o644))
+		testutil.FailErr(t, "write main", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() { Resolve() }\n"), 0o644))
+
+		p := fixtureProject(dir)
+		req := SourceDefinitionRequest{
+			RootID: p.Roots[0].ID,
+			Path:   "main.go",
+			Symbol: "Resolve",
+			Line:   3,
 		}
-	}
+
+		first, err := ResolveProjectSourceDefinitions(context.Background(), p, req, testDeclarationSearch)
+		testutil.FailErr(t, "initial resolve", err)
+		if len(first.Candidates) != 1 || first.Candidates[0].Path != "lib/resolve.go" || first.Candidates[0].Line != 3 {
+			t.Fatalf("initial candidates = %+v, want lib/resolve.go:3", first.Candidates)
+		}
+
+		testutil.FailErr(t, "edit lib", os.WriteFile(libFile, []byte("package lib\n\nfunc Before() {}\n\n\nfunc Resolve() {}\n"), 0o644))
+
+		second, err := ResolveProjectSourceDefinitions(context.Background(), p, req, testDeclarationSearch)
+		testutil.FailErr(t, "resolve after edit", err)
+		if len(second.Candidates) != 1 || second.Candidates[0].Path != "lib/resolve.go" || second.Candidates[0].Line != 6 {
+			t.Fatalf("candidates after edit = %+v, want lib/resolve.go:6", second.Candidates)
+		}
+	})
+
+	t.Run("persisted_schema", func(t *testing.T) {
+		store := testdbfixture.Open(t, "definition-schema.db")
+		rows, err := store.QueryContext(t.Context(), `SELECT name FROM sqlite_master WHERE type IN ('table', 'index')`)
+		testutil.FailErr(t, "query schema objects", err)
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			testutil.FailErr(t, "scan schema object", rows.Scan(&name))
+			lower := strings.ToLower(name)
+			for _, banned := range []string{"symbol_index", "source_definition", "definition_cache"} {
+				if strings.Contains(lower, banned) {
+					t.Fatalf("persisted schema must not contain %q (found %q)", banned, name)
+				}
+			}
+		}
+		testutil.FailErr(t, "iterate schema objects", rows.Err())
+	})
 }
