@@ -285,7 +285,7 @@ describe("workflow-spans", () => {
     expect(isCatalogSpan(after[0]!)).toBe(true);
   });
 
-  it("emits at most one span block per workflow run id", () => {
+  it("keeps consecutive rows of each run together", () => {
     const cancelledAmbient: WorkflowRun = {
       ...ambientRun,
       status: "canceled",
@@ -322,6 +322,75 @@ describe("workflow-spans", () => {
     );
     const runIds = blocks.map((b) => b.runId);
     expect(new Set(runIds).size).toBe(runIds.length);
+  });
+
+  it.each([catalogRun, ambientRun, undefined])(
+    "keeps a resumed stretch after a finished child and anchors its approval once (%o)",
+    (parent) => {
+      const child: WorkflowRun = {
+        ...catalogRun, id: "child", status: "complete", parent_run_id: parent?.id,
+        start_message_id: "middle",
+      };
+      const first: Message = {
+        id: parent?.start_message_id ?? "first", ord: 1, role: "user", origin: "user",
+        authority: "user", trust_tier: "trusted", content: "plan", created_at: "t",
+        workflow_run_id: parent?.id,
+      };
+      const middle: Message = {
+        id: "middle", ord: 2, role: "assistant", origin: "model", authority: "none",
+        trust_tier: "trusted", content: "child result", created_at: "t", workflow_run_id: child.id,
+      };
+      const resumed: Message = {
+        ...middle, id: "resumed", ord: 3, workflow_run_id: parent?.id, content: "deploy",
+        tool_calls: [{ id: "publish", name: "command", args: { command: "git push" } }],
+      };
+      const messages = [resumed, first, middle];
+      const pending: ChatSpanBuildOptions = {
+        sessionId: "s1",
+        pendingCheckpoints: [{
+          checkpointId: "approval", sessionId: "s1", kind: "tool_approval", status: "pending",
+          tool_approval: { ...toolApprovalFixture({ command: "git push" }), tool_call_id: "publish" },
+        }],
+      };
+      const runs = parent ? [parent, child] : [child];
+      const blocks = buildChatTranscriptBlocks(messages, runs, parent, pending);
+      const ids = (rows: typeof blocks) => rows.map((block) => block.items.map((item) => item.key));
+      expect(ids(blocks)).toEqual([[first.id], [middle.id], [resumed.id, "checkpoint:approval"]]);
+      expect(ids(buildChatTranscriptBlocks(messages, [], undefined, pending))).toEqual(ids(blocks));
+      expect(blocks.map((block) => block.runId)).toEqual([parent?.id ?? "", child.id, parent?.id ?? ""]);
+      expect(blocks.map((block) => block.startMessageId)).toEqual([parent?.start_message_id, middle.id, undefined]);
+      const ambient = parent === ambientRun;
+      expect(blocks.map((block) => block.ambientSpan)).toEqual([ambient, false, ambient]);
+      expect(blocks[2]?.items[1]).toMatchObject({
+        kind: "checkpoint", parentMessageId: resumed.id, toolCallId: "publish", meta: { status: "pending" },
+      });
+    },
+  );
+
+  it("pairs a parent tool result across a child without leaving an extra running row", () => {
+    const messages: Message[] = [
+      {
+        id: "call", ord: 1, role: "assistant", origin: "model", authority: "none", trust_tier: "trusted",
+        content: "inspect", created_at: "t", workflow_run_id: ambientRun.id,
+        tool_calls: [{ id: "read-file", name: "read", args: { path: "a.go" } }],
+      },
+      {
+        id: "nested", ord: 2, role: "assistant", origin: "model", authority: "none", trust_tier: "trusted",
+        content: "review", created_at: "t", workflow_run_id: catalogRun.id,
+      },
+      {
+        id: "result", ord: 3, role: "tool", origin: "tool", authority: "none", trust_tier: "untrusted",
+        content: "ok", created_at: "t", workflow_run_id: ambientRun.id,
+        tool_result: {
+          assistant_message_id: "call", tool_call_id: "read-file", tool: "read",
+          outcome: "completed", content: "ok", tool_args: { path: "a.go" },
+        },
+      },
+    ];
+    const blocks = buildChatTranscriptBlocks(messages, [ambientRun, catalogRun], ambientRun, { verboseMode: true });
+    const tools = blocks.flatMap((block) => block.items).filter((item) => item.kind === "tool");
+    expect(tools).toHaveLength(1);
+    expect(tools[0]?.part).toMatchObject({ messageId: "result", assistantMessageId: "call", toolCallId: "read-file" });
   });
 
   it("span membership is identical whether workflowRuns is empty or hydrated (no row changes span as runs arrive)", () => {

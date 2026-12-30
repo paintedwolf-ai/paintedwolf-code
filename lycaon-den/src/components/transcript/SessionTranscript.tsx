@@ -383,7 +383,7 @@ export function SessionTranscript(props: Props) {
       return [{ key: "span-0", rowKeys: virtualRowKeys() }];
     }
     const groups = spans.map((span, index) => ({
-      key: index === 0 ? "span-0" : span.runId || `span-${index}`,
+      key: index === 0 || !span.firstMessageId ? `span-${index}` : `message-${span.firstMessageId}`,
       span,
       index,
       rowKeys: [] as string[],
@@ -594,7 +594,6 @@ export function SessionTranscript(props: Props) {
                     const block = span();
                     return block ? isCatalogSpan(block) : false;
                   };
-                  // Span groups isolate workflow run identity.
                   return (
                     <section
                       class="den-transcript-span-rows"
