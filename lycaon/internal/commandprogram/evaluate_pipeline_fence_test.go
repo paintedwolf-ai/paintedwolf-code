@@ -137,6 +137,22 @@ func TestPipelinePublicationFenceFailureModes(t *testing.T) {
 		}
 	})
 
+	t.Run("ordinary_publish_failure_matches_direct_redirect_and_runs_suffix", func(t *testing.T) {
+		direct := newEvalFixture(t)
+		directOut, directErr := direct.run(t, t.Context(), "echo one > publish-failed; echo after:$?")
+		piped := newEvalFixture(t)
+		pipedOut, pipedErr := piped.run(t, t.Context(), "echo one | cat > publish-failed; echo after:$?")
+		if directErr != nil || directOut.Stop != nil || directOut.Status != 0 {
+			t.Fatalf("direct redirect publish failure: out=%+v err=%v", directOut, directErr)
+		}
+		if pipedErr != nil || pipedOut.Stop != nil || pipedOut.Status != 0 {
+			t.Fatalf("piped redirect publish failure: out=%+v err=%v", pipedOut, pipedErr)
+		}
+		if direct.stdout.String() != "after:1\n" || piped.stdout.String() != direct.stdout.String() {
+			t.Fatalf("stdout mismatch: direct=%q piped=%q, want after:1\\n", direct.stdout.String(), piped.stdout.String())
+		}
+	})
+
 	t.Run("typed_publish_refusal_preserves_earlier_and_stops_program", func(t *testing.T) {
 		f := newEvalFixture(t)
 		refusal := &codedError{policycode.CommandRevisionConflict}
@@ -225,6 +241,124 @@ func TestPipelinePublicationFenceNestedGroupsAndCancellation(t *testing.T) {
 		}
 		if usage := f.ports.Memory.InUse(); usage != (toolcontract.ProgramMemoryUsage{}) {
 			t.Fatalf("cancelled pipeline leaked program memory: %+v", usage)
+		}
+	})
+}
+
+type abandonFailurePublication struct {
+	base   *fakePublication
+	target string
+	err    error
+}
+
+type abandonFailureStage struct {
+	StagedOutput
+	err error
+}
+
+func (p abandonFailurePublication) Open(ctx context.Context, destination OutputDestination) (StagedOutput, error) {
+	staged, err := p.base.Open(ctx, destination)
+	if err != nil {
+		return nil, err
+	}
+	if destination.Target.Value == p.target {
+		return abandonFailureStage{StagedOutput: staged, err: p.err}, nil
+	}
+	return staged, nil
+}
+
+func (s abandonFailureStage) Abandon(ctx context.Context) error {
+	_ = s.StagedOutput.Abandon(ctx)
+	return s.err
+}
+
+func TestPipelineSettlementPreservesRedirectAbandonError(t *testing.T) {
+	f := newEvalFixture(t)
+	f.publication.published = map[string]string{"out": "old\n"}
+	abandonErr := errors.New("staged output cleanup failed")
+	f.log.bindings.Publication = abandonFailurePublication{base: f.publication, target: "out", err: abandonErr}
+	out, err := f.run(t, t.Context(), "fail 1 | cat > out")
+	if !errors.Is(err, abandonErr) {
+		t.Fatalf("fail 1 | cat > out with abandon failure: err = %v (out=%+v), want %v", err, out, abandonErr)
+	}
+	if f.publication.published["out"] != "old\n" {
+		t.Fatalf("out = %q, want old\\n", f.publication.published["out"])
+	}
+}
+
+type twoWriteDispatch struct {
+	Dispatch
+	writeErr *error
+}
+
+func (d *twoWriteDispatch) Fork(ctx context.Context) (Dispatch, func(), error) {
+	child, release, err := d.Dispatch.Fork(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &twoWriteDispatch{Dispatch: child, writeErr: d.writeErr}, release, nil
+}
+
+func (d *twoWriteDispatch) Invoke(ctx context.Context, req OperationRequest, streams Streams) (CallOutcome, error) {
+	if req.OperationID == "echo" && len(req.Argv) == 2 && req.Argv[1].Value == "two-writes" {
+		if _, err := streams.Output.Write([]byte("first\n")); err != nil {
+			*d.writeErr = err
+			return Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
+		}
+		if _, err := streams.Output.Write([]byte("second\n")); err != nil {
+			*d.writeErr = err
+			return Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
+		}
+		return Produced(ordinaryResult(0), nil)
+	}
+	return d.Dispatch.Invoke(ctx, req, streams)
+}
+
+func TestPipelineNativeClosurePublicationCarriesProducerIdentity(t *testing.T) {
+	t.Run("early_consumer_closure_records_producer_id", func(t *testing.T) {
+		f := newEvalFixture(t)
+		var writeErr error
+		disp := &twoWriteDispatch{Dispatch: f.ports.Dispatch, writeErr: &writeErr}
+		f.ports.Dispatch = disp
+		out, err := f.run(t, t.Context(), "echo two-writes | head -n 1 > out")
+		if err != nil || out.Stop != nil || out.Status != 0 {
+			t.Fatalf("outcome = %+v, err = %v", out, err)
+		}
+		if f.publication.published["out"] != "first\n" {
+			t.Fatalf("out = %q, want first\\n", f.publication.published["out"])
+		}
+		if !errors.Is(writeErr, ErrConsumerClosed) {
+			t.Fatalf("second write err = %v, want ErrConsumerClosed", writeErr)
+		}
+		var producerID string
+		var pipeRec *ChildRecord
+		for i := range out.Children {
+			c := &out.Children[i]
+			switch c.Command {
+			case "echo":
+				producerID = c.Identity.ExecutionID
+			case "|":
+				pipeRec = c
+			}
+		}
+		if producerID == "" || pipeRec == nil {
+			t.Fatalf("missing echo (%q) or pipeline (%v) child records", producerID, pipeRec)
+		}
+		if !slices.Contains(pipeRec.ConsumerClosedExecutions, producerID) {
+			t.Fatalf("pipeline ConsumerClosedExecutions = %v, want %q", pipeRec.ConsumerClosedExecutions, producerID)
+		}
+	})
+
+	t.Run("normal_eof_has_no_consumer_closed_id", func(t *testing.T) {
+		f := newEvalFixture(t)
+		out, err := f.run(t, t.Context(), "echo alpha | cat > out")
+		if err != nil || out.Stop != nil || out.Status != 0 {
+			t.Fatalf("outcome = %+v, err = %v", out, err)
+		}
+		for _, c := range out.Children {
+			if c.Command == "|" && len(c.ConsumerClosedExecutions) != 0 {
+				t.Fatalf("normal EOF recorded ConsumerClosedExecutions = %v, want empty", c.ConsumerClosedExecutions)
+			}
 		}
 	})
 }

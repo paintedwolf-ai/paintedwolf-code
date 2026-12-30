@@ -138,6 +138,7 @@ func TestUnrecordedSubstitutionEndsTheProgram(t *testing.T) {
 	t.Parallel()
 	for _, form := range []string{
 		"echo @", "x=@", "x=(@)", "export x=@", "cat <<< @", "(( @ ))", "echo $(( @ ))", "echo ${x:-@}", "echo {@,b}",
+		": | echo @", "echo @ | :",
 		"[[ -n @ ]]", "[[ a == @ ]]", "[[ a =~ @ ]]", "[[ ! ( 1 -eq @ ) ]]", "[[ -f @ ]]", "[[ a || @ ]]; [[ -z a || -n @ ]]",
 		"for x in @; do echo; done", "case @ in a) ;; esac", "case a in @) ;; esac", "if [[ -n @ ]]; then echo; fi",
 		"( [[ -n @ ]] )", "f() { [[ -n @ ]]; }; f", "eval '[[ -n @ ]]'", "echo $([[ -n @ ]])",

@@ -119,6 +119,7 @@ func (f *frame) beginRecorded(ctx context.Context, loc commandsurface.SyntaxLoca
 		return child, err
 	}
 	if err := f.e.ports.Executions.BeginExecution(ctx, child.inv, command); err != nil {
+		f.state.latch.recordingFailed(child.inv.Identity.ExecutionID, err)
 		child.close(ctx)
 		return nil, err
 	}
