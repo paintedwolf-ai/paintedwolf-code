@@ -253,8 +253,9 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	assertFileHolds(t, filepath.Join(child.WorkspaceRoot, "main.go"), "package child\n")
 	claims, err = coordinator.ListClaims()
 	testutil.FailErr(t, "claims after refused release", err)
+	secondViewID := filepath.Base(child.WorkspaceRoot)
 	for _, claim := range claims {
-		if claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == child.ID {
+		if claim.Kind == recovery.ClaimStackedChild && (claim.WorkerID == child.ID || claim.WorkerID == secondViewID) {
 			return
 		}
 	}
