@@ -253,6 +253,7 @@ describe("QueuePopover", () => {
     expect(h.onBeginArrange).toHaveBeenCalledOnce();
     const input = assertNamedControl(screen.getByTestId("queue-edit-input"), "textbox") as HTMLTextAreaElement;
     input.value = "after";
+    fireEvent.input(input);
     for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
       fireEvent.keyDown(input, { key: "Enter", ...composition });
       expect(h.onUpdate).not.toHaveBeenCalled();
@@ -270,6 +271,7 @@ describe("QueuePopover", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input2 = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input2.value = "changed";
+    fireEvent.input(input2);
     fireEvent.keyDown(input2, { key: "Escape" });
     expect(h2.onUpdate).not.toHaveBeenCalled();
     expect(h2.onEndArrange).toHaveBeenCalledOnce();
@@ -282,6 +284,7 @@ describe("QueuePopover", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input3 = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input3.value = "   ";
+    fireEvent.input(input3);
     fireEvent.keyDown(input3, { key: "Enter" });
     expect(h3.onRemove).toHaveBeenCalledWith("a");
     expect(h3.onUpdate).not.toHaveBeenCalled();
@@ -358,6 +361,7 @@ describe("QueuePopover", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input.value = "unsaved edit";
+    fireEvent.input(input);
     fireEvent.keyDown(input, { key: "Enter" });
 
     expect(h.onUpdate).toHaveBeenCalledWith("a", "unsaved edit");
@@ -394,8 +398,10 @@ describe("QueuePopover", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input.value = "first draft";
+    fireEvent.input(input);
     fireEvent.keyDown(input, { key: "Enter" });
     input.value = "first draft with more typing";
+    fireEvent.input(input);
     settleFirst(true);
     await Promise.resolve();
     await Promise.resolve();
@@ -418,18 +424,65 @@ describe("QueuePopover", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input2 = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input2.value = "stale draft";
+    fireEvent.input(input2);
     fireEvent.keyDown(input2, { key: "Enter" });
-    fireEvent.keyDown(input2, { key: "Escape" });
+    flush(() => fireEvent.keyDown(input2, { key: "Escape" }));
     expect(screen.queryByTestId("queue-edit-input")).toBeNull();
     expect(h2.onEndArrange).toHaveBeenCalledOnce();
 
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const reopened = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     reopened.value = "stale draft";
+    fireEvent.input(reopened);
     settleStale(true);
     await Promise.resolve();
     await Promise.resolve();
     expect(screen.getByTestId("queue-edit-input")).toBeTruthy();
     expect(h2.onEndArrange).toHaveBeenCalledOnce();
+  });
+
+  it("keeps focus and draft across store item replacement on hold/save, and releases arrange when the edited item is removed", async () => {
+    let settleSave!: (ok: boolean) => void;
+    const h = handlers();
+    h.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => {
+      settleSave = resolve;
+    }));
+    const [items, setItems] = createSignal([item("a", "before")]);
+    render(() => (
+      <QueuePopover items={items()} running={false} paused={false} {...h} />
+    ));
+
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    await Promise.resolve();
+    const textarea = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    textarea.focus();
+    textarea.value = "typing before hold";
+    fireEvent.input(textarea);
+
+    // 1. Hold response replaces items with new object instances: textarea, focus, and draft survive.
+    flush(() => setItems([item("a", "before")]));
+    const afterHold = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    expect(afterHold).toBe(textarea);
+    expect(document.activeElement).toBe(textarea);
+    expect(afterHold.value).toBe("typing before hold");
+
+    // 2. Save in flight, user keeps typing, store updates item text, save resolves: newer draft survives.
+    fireEvent.keyDown(afterHold, { key: "Enter" });
+    expect(h.onUpdate).toHaveBeenCalledWith("a", "typing before hold");
+    afterHold.value = "typing after save started";
+    fireEvent.input(afterHold);
+    flush(() => setItems([item("a", "typing before hold")]));
+    settleSave(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    const afterSave = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    expect(afterSave).toBe(textarea);
+    expect(afterSave.value).toBe("typing after save started");
+    expect(h.onEndArrange).not.toHaveBeenCalled();
+
+    // 3. Edited message leaves the queue: edit closes and onEndArrange runs once.
+    flush(() => setItems([]));
+    expect(screen.queryByTestId("queue-edit-input")).toBeNull();
+    expect(h.onEndArrange).toHaveBeenCalledOnce();
   });
 });
