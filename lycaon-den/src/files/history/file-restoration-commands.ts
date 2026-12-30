@@ -18,7 +18,7 @@ import {
   workspaceRootCheckout,
 } from "../source/files-checkout-scope.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
-import { scopeBaseline, scopeComparisonTarget, scopeEffectFor, scopeSessionId } from "../tree/scope-resolution.ts";
+import { resolvedScope, scopeBaseline, scopeComparisonTarget, scopeEffectFor, scopeSessionId } from "../tree/scope-resolution.ts";
 import type { FileVersionHistory } from "./file-version.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
@@ -51,12 +51,17 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
     const destination = typeof origin === "string" ? displayed?.worktreeId
       : singleCheckoutWorktreeId(bufferCheckoutWorktreeId(pid, origin));
     const sessionId = scopeSessionId(pid);
+    const original = resolvedScope(pid).reviewRoots?.find(root => root.id === rootId);
     const change = scopeEffectFor(pid, rootId, path);
     const target = scopeComparisonTarget(pid, rootId, path);
     // The review follows its chat. A tree pick or a restored tab can show another checkout.
     const workspace = await c.getSourceWorkspace(pid, sessionId).catch(() => undefined);
     if (client() !== c || projectId() !== pid) return;
     const reviewed = workspace?.roots.find(root => root.id === rootId);
+    if (sessionId && (!original || !reviewed || original.path !== reviewed.path || original.checkout !== reviewed.worktree_id)) {
+      setSaveError("Refresh the comparison before reverting. Its checkout could not be verified.");
+      return;
+    }
     const reviewedId = reviewed?.worktree_id?.trim() || undefined;
     const worktreeId = origin === "review" && baseline === "commit" ? reviewedId : destination;
     const plainFolder = reviewed && displayed && !reviewed.repo_id && !displayed.repoId &&

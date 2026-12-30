@@ -45,6 +45,7 @@ type Operation = "create" | "delete" | "change";
 type Start = "tree" | "editor";
 
 function disk(operation: Operation, target: string, unknownCheckout = false) {
+  let reviewCheckout = "a";
   const current = operation === "create" ? undefined : "same bytes";
   const files = new Map<string, string | undefined>([["a", current], ["b", current]]);
   const before = new Map<string, string | undefined>([["a", "base-a"], ["b", "base-b"]]);
@@ -53,8 +54,10 @@ function disk(operation: Operation, target: string, unknownCheckout = false) {
   const mutations: (string | null)[] = [];
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-    const { pathname, searchParams: query } = new URL(url);
-    const id = query.get("worktree_id") ?? (query.get("session_id") === "linked-chat" ? "b" : "a");
+    const { origin, pathname, searchParams: query } = new URL(url);
+    if (origin !== "http://fixture.invalid") return json({}, 404);
+    const chat = query.get("session_id");
+    const id = query.get("worktree_id") ?? (chat === "linked-chat" ? "b" : chat === "review-chat" ? reviewCheckout : "a");
     const bytes = files.get(id);
     if (pathname.endsWith("/workspace")) {
       const ws = workspace(id);
@@ -74,7 +77,7 @@ function disk(operation: Operation, target: string, unknownCheckout = false) {
     if (pathname.endsWith("/seen")) return json({ files: [] });
     if (pathname.endsWith("/comparison")) {
       comparisons.push(query);
-      if (query.has("expected_head") && query.get("expected_head") !== "head-" + id) return json({}, 409);
+      if (query.has("expected_head") && query.get("expected_head") !== "head-" + (chat === "review-chat" ? "a" : id)) return json({}, 409);
       return json({ in_range: true, truncated: false, location_changed: false, before: side(before.get(id)), after: side(bytes) });
     }
     if (!pathname.endsWith("/source") || !files.has(id)) return json({}, 404);
@@ -89,16 +92,17 @@ function disk(operation: Operation, target: string, unknownCheckout = false) {
     return json({ path, root_id: rootId, ...side(files.get(id)) });
   });
   const client = createLycaonClient({ baseUrl: "http://fixture.invalid", apiToken: "fixture" });
-  return { client, files, current, before, comparisons, mutations };
+  return { client, files, current, before, comparisons, mutations, moveReview: () => { reviewCheckout = "b"; } };
 }
 
-async function fixture(start: Start, operation: Operation, ledger = false, tree = "a", unknownCheckout = false) {
+async function fixture(start: Start | "review", operation: Operation, ledger = false, tree = "a", unknownCheckout = false) {
   const target = start === "editor" ? "b" : "a";
   const d = disk(operation, target, unknownCheckout);
   const { client } = d;
   setSidebarScope(PROJECT, { kind: ledger ? "new" : "commit" });
-  const subject = ledger ? { sessionId: "review-chat", title: "Review", sessionScoped: true } : null;
+  const subject = ledger || start === "review" ? { sessionId: "review-chat", title: "Review", sessionScoped: true } : null;
   expect((await resolveScope(PROJECT, client, subject)).status).toBe("ready");
+  if (start === "review") d.moveReview();
   adoptFilesWorkspaceRoots(PROJECT, workspace(tree));
   const f = filesControllerFixture(PROJECT);
   const key = openFilesBuffer(PROJECT, { rootId, path, rootLabel: "repo", branchId: "worktree:b", worktreeId: "b", intent: "permanent" });
@@ -138,7 +142,7 @@ async function fixture(start: Start, operation: Operation, ledger = false, tree 
       onOpenFileInNewWindow: () => undefined, openFile: vi.fn(), runFileRevert: restoration.runFileRevert,
       revealInTree: vi.fn(), treeReveal: { action: vi.fn() }, editorContextActions: vi.fn(), setCtxMenu: vi.fn(),
     }).ctxActions();
-    required(actions.revertChangedFile)(rootId, path);
+    required(actions.revertChangedFile)(rootId, path, start);
   }
   await vi.waitFor(() => expect(refreshScopeMarks.mock.calls.length + scope.setSaveError.mock.calls.length).toBeGreaterThan(0));
   const undo = async () => {
@@ -226,4 +230,13 @@ it.each([
   await waitFor(() => expect(d.mutations).toEqual(["a", "a"]));
   expect(d.files.get("a")).toBe(d.current);
   expect(d.files.get("b")).toBe(d.current);
+});
+
+it.each([true, false])("refuses a retained review after the chat changes checkout (ledger %s)", async ledger => {
+  const f = await fixture("review", "change", ledger, "b");
+  expect(f.error).toHaveBeenCalledOnce();
+  expect(f.comparisons).toEqual([]);
+  expect(f.mutations).toEqual([]);
+  expect(f.files.get("a")).toBe(f.current);
+  expect(f.files.get("b")).toBe(f.current);
 });

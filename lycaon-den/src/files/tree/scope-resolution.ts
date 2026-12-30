@@ -51,6 +51,8 @@ type ScopeEffect = {
 
 type ResolvedScope = {
   scope: ReviewLensScope;
+  /** Workspace before the walk. A chat can lose its checkout while a row is still visible. */
+  reviewRoots?: readonly { id: string; path: string; checkout?: string }[];
   /** The chat the answer was read for; null when none was selected. */
   subject: ScopeSubject | null;
   /** Identifies what was asked; a refresh of the same request keeps its answer on screen. */
@@ -267,6 +269,7 @@ function sameSubject(a: ScopeSubject | null, b: ScopeSubject | null): boolean {
 function sameContent(a: ResolvedScope, b: ResolvedScope): boolean {
   return (
     a.request === b.request &&
+    JSON.stringify(a.reviewRoots) === JSON.stringify(b.reviewRoots) &&
     a.baseline === b.baseline &&
     a.turn === b.turn &&
     a.settled === b.settled &&
@@ -480,6 +483,17 @@ export async function resolveScope(
         ).catch(() => undefined)
       : null;
 
+  const sessionId = subjectAddress(scope, subject);
+  let reviewRoots: ResolvedScope["reviewRoots"];
+  if (sessionId) {
+    try {
+      const workspace = await client.getSourceWorkspace(id, sessionId);
+      reviewRoots = workspace.roots.map(root => ({ id: root.id, path: root.path, checkout: root.worktree_id }));
+    } catch {
+      // The walk can still be read. Without a workspace its rows cannot authorize a revert.
+    }
+    if (epochs.get(id) !== epoch) return resolvedScope(id);
+  }
   try {
     const comparison = await readReviewPages(
       (baseline, cursor) => client.listProjectSourceWalk(id, {
@@ -487,7 +501,7 @@ export async function resolveScope(
         limit: FILE_LIMIT,
         cursor,
         ...(markUserEdits ? {} : { markUserEdits: false }),
-        sessionId: subjectAddress(scope, subject),
+        sessionId,
       }),
       wanted,
       () => epochs.get(id) === epoch,
@@ -508,6 +522,7 @@ export async function resolveScope(
     const stored = commit(id, {
       scope,
       subject,
+      reviewRoots,
       request,
       baseline,
       turn: scope.kind === "turn" ? baselineTurn(baseline) : null,
