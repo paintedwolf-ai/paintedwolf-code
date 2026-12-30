@@ -489,7 +489,7 @@ else:
                             "PATH": f"{python.parent}{os.pathsep}{self.env['PATH']}"}
         self.assertNotIn("PW_CHANGE_BASE", isolated_env)
         self.assertNotIn("GITHUB_ACTIONS", isolated_env)
-        run = subprocess.run(
+        run = self.run_queued(
             [str(python), str(self.scripts / "test-execution.py"), "task", "--",
              str(self.repo / "task"), str(self.repo), "test:digest", "--", "./good"],
             cwd=self.repo, env=isolated_env, capture_output=True, text=True,
@@ -497,7 +497,7 @@ else:
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         receipt = sorted(self.receipts(), key=lambda r: r.get("finished_at", 0))[-1]
         ref = f"{receipt['batch_id']}/{receipt['request']}"
-        cmp_run = subprocess.run(
+        cmp_run = self.run_queued(
             [str(python), str(self.scripts / "test-execution.py"), "task", "--",
              str(self.repo / "task"), str(self.repo), "test:status", "--", "--compare", ref,
              "test:digest", "--", "./good"],
@@ -506,7 +506,7 @@ else:
         self.assertEqual(cmp_run.returncode, 0, cmp_run.stdout + cmp_run.stderr)
         self.assertEqual(json.loads(cmp_run.stdout)["verdict"], "equivalent")
         # Explicitly passing an unresolvable foreign PW_CHANGE_BASE still reports unverified (2).
-        foreign_cmp = subprocess.run(
+        foreign_cmp = self.run_queued(
             [str(python), str(self.scripts / "test-execution.py"), "task", "--",
              str(self.repo / "task"), str(self.repo), "test:status", "--", "--compare", ref,
              "test:digest", "--", "./good"],
