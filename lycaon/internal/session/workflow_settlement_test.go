@@ -202,7 +202,7 @@ func TestAHeldWorkflowCompletionSettlesOnTheNextEvent(t *testing.T) {
 			mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: source, Approvals: source, Obligations: source})
 			workers := &settlementWorkerQueue{}
 			workers.idle.Store(true)
-			mgr.SetWorkerQueue(workers, nil)
+			mgr.SetWorkerQueue(workers, nil, nil)
 			other, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create other chat", err)
 			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)

@@ -33,3 +33,8 @@ func (m *Service) completedWorkflow(ctx context.Context, sessionID string) (stri
 	}
 	return runID, true, nil
 }
+
+func (m *Service) PendingWorkflow(sessionID string) bool {
+	_, ok := m.deferredWorkflowCompletions.Load(sessionID)
+	return ok
+}
