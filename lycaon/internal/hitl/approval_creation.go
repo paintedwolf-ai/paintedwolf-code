@@ -1,7 +1,6 @@
 package hitl
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -9,9 +8,16 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
+
+// CreationError records the parent that prevented an approval from being prepared.
+type CreationError struct {
+	Parent osrefusal.Refusal
+	Err    error
+}
+
+func (e *CreationError) Error() string { return e.Parent.Path + ": " + e.Err.Error() }
+func (e *CreationError) Unwrap() error { return e.Err }
 
 // ApprovedCreationsForSubject binds each missing Create entry of s (shallowest
 // first) to the reviewed parent identity of the shallowest missing ancestor (D7).
@@ -25,9 +31,7 @@ func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreati
 		if !classified {
 			ref.Path = filepath.Dir(shallowest)
 		}
-		return nil, errors.Join(err, &toolrejection.ToolReject{
-			Code: policycode.ApprovalCreationUnavailable, Data: ref.Facts(), BeforeEffect: true,
-		})
+		return nil, &CreationError{Parent: ref, Err: err}
 	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(shallowest))
 	if err != nil {

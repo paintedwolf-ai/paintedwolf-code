@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/httpevidence"
@@ -336,6 +337,10 @@ func AsToolReject(err error) *ToolReject {
 	var tr *ToolReject
 	if errors.As(err, &tr) && tr != nil {
 		return tr
+	}
+	var creation *hitl.CreationError
+	if errors.As(err, &creation) && creation != nil {
+		return &ToolReject{Code: policycode.ApprovalCreationUnavailable, Data: creation.Parent.Facts(), BeforeEffect: true}
 	}
 	var coded interface{ RejectionCode() policycode.Code }
 	if errors.As(err, &coded) && coded != nil {
