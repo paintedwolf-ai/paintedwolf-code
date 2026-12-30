@@ -399,7 +399,7 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", jobID)
 	testutil.FailErr(t, "MkdirAll overlay", os.MkdirAll(overlay, 0o755))
 	baselinePath := testbaseline.Durable(t, "root", sqlDB, jobID, primary)
-	cpStore := openRecoveryCheckpointStore(t, q.Branches)
+	cpStore := openRecoveryCheckpointStore(t)
 	cpStoreDir := cpStore.RootDir()
 
 	core, err := layeredfs.New(layeredfs.Config{

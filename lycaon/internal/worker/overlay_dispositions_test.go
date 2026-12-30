@@ -377,7 +377,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	}))
 	return &overlayDispositionHarness{
 		overlaySQLFixture: f,
-		checkpoints:       openRecoveryCheckpointStore(t, f.svcs.Queue.Branches),
+		checkpoints:       openRecoveryCheckpointStore(t),
 		rootID:            rootID,
 		records:           records,
 		decisions:         decisions,
@@ -735,10 +735,17 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
 			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan, err := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Inputs{
+			Latest: latest,
+			ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+				return f.merge.ResultFiles(ctx, &task)
+			},
+			Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+		})
+		testutil.FailErr(t, "build overlay plan", err)
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("disjoint overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}
@@ -806,10 +813,17 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
 			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
+		plan, err := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Inputs{
+			Latest: latest,
+			ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+				return f.merge.ResultFiles(ctx, &task)
+			},
+			Preview: func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+				snap, ok := previews[jobID]
+				return snap, ok
+			},
+		})
+		testutil.FailErr(t, "build overlay plan", err)
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
 		}

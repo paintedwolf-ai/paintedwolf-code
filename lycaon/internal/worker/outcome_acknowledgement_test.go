@@ -412,10 +412,10 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 				State:   probe,
 				Closure: probe,
 			}
-			poller := &LocalWorkerPoller{Queue: q, Tasks: q.reads, Outcomes: bridge}
+			delivery := NewOutcomeDelivery(q, q.reads, bridge)
 
 			// First attempt fails on task read: no card, no proof, no wake, outcome stays pending.
-			err := poller.Outcomes.deliver(ctx, task)
+			err := delivery.deliver(ctx, task)
 			if !errors.Is(err, readErr) {
 				t.Fatalf("first deliverOutcome err = %v, want %v", err, readErr)
 			}
@@ -430,7 +430,7 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 			}
 
 			// Second attempt succeeds: one card, one proof, expected wake count, and outcome acknowledged.
-			if err := poller.Outcomes.deliver(ctx, task); err != nil {
+			if err := delivery.deliver(ctx, task); err != nil {
 				t.Fatalf("second deliverOutcome err = %v", err)
 			}
 			wantWakes := int32(1)
