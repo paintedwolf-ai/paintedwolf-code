@@ -398,6 +398,7 @@ func (s *Handler) writeStashFailure(w http.ResponseWriter, r *http.Request, acti
 	details := map[string]any{
 		"action":       action,
 		"stash_step":   string(stash.Step),
+		"observation":  res.Observation(),
 		"put_back":     stash.PutBack,
 		"not_put_back": stash.NotPutBack,
 		"restore":      stash.StoreCommands(),

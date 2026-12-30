@@ -1374,6 +1374,10 @@ host_facts:
    type: bool
    observation: Git dropped the entry of another command, and it could not be listed again.
    diagnostic: true
+ - name: paintedwolf.git_stash_observation
+   type: string
+   observation: A stash operation failed in rehearsal or the final repository state could not be observed.
+   diagnostic: true
  - name: paintedwolf.git_stash_pop
    type: bool
    observation: The stash command is git stash pop.

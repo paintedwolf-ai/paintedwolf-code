@@ -8,6 +8,7 @@ context_schema:
     - completed_step
     - status
     - conflicts
+    - observation
     - stash_step
     - put_back
     - not_put_back
@@ -15,6 +16,10 @@ context_schema:
 title: >-
   {% if reason == "ignored_files_in_the_way" -%}
   Could not stash changes
+  {%- elif observation == "rehearsal" -%}
+  Stash check failed
+  {%- elif observation == "unobserved" -%}
+  Stash outcome unknown
   {%- elif status == "conflicts" -%}
   Stash applied with conflicts
   {%- elif completed_step == "apply" or stash_step == "applied" -%}
@@ -37,6 +42,10 @@ title: >-
 message: >-
   {% if reason == "ignored_files_in_the_way" -%}
   This would replace files that Git ignores: {{ path }}. Nothing was changed.
+  {%- elif observation == "rehearsal" -%}
+  Git could not complete the rehearsal. Nothing changed in your checkout.
+  {%- elif observation == "unobserved" -%}
+  Git attempted the operation but could not read the final state of the repository.
   {%- elif status == "conflicts" -%}
   Git applied the stashed changes with conflicts and kept the stash entry so you can retry if needed.
   {%- else -%}
@@ -73,6 +82,10 @@ message: >-
 suggested_action: >-
   {% if reason == "ignored_files_in_the_way" -%}
   Move them to a place that Git ignores as well, then try again.
+  {%- elif observation == "rehearsal" -%}
+  Review the working tree before trying again.
+  {%- elif observation == "unobserved" -%}
+  Check the working tree and stash list before making any further changes.
   {%- elif status == "conflicts" -%}
   Resolve the conflicts in your working tree, then drop the stash entry once you no longer need it.
   {%- elif restore -%}
@@ -138,3 +151,7 @@ scenarios:
     vars: {action: drop, stash_step: still_listed}
   - id: removed
     vars: {action: drop, stash_step: dropped}
+  - id: rehearsal
+    vars: {action: pop, observation: rehearsal}
+  - id: unobserved
+    vars: {action: pop, observation: unobserved, stash_step: partly_applied}

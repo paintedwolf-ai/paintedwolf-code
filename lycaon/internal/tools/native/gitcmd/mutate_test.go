@@ -496,6 +496,35 @@ func TestStashPopDropsOnlyTheEntryItApplied(t *testing.T) {
 	}
 }
 
+func TestStashFeedbackRespectsTheOperationBoundary(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		result git.OperationResult
+		want   string
+	}{
+		{"failed rehearsal", git.OperationResult{Status: git.OperationFailed, AfterObserved: true}, "rehearsal"},
+		{"failed observation", git.OperationResult{Status: git.OperationFailed, Attempted: true, Stash: git.StashResult{Step: git.StashPartlyApplied}}, "unobserved"},
+		{"live conflict", git.OperationResult{Status: git.OperationConflicts, Attempted: true, AfterObserved: true, Stash: git.StashResult{Step: git.StashPartlyApplied}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.owners.Git = stubOperateBackend{
+				Backend: h.owners.Git,
+				fn: func(context.Context, string, git.OperationRequest) (git.OperationResult, error) {
+					return tc.result, nil
+				},
+			}
+			h.tc.Effects.Out = &tools.ToolInvocationOut{}
+			pop := h.exec("git", "stash", "pop")
+			told := h.tc.Effects.Out.Facts.FeedbackFor(policycode.GitStashUnfinished).Details
+			if pop.result.Status == 0 || told["git_stash_observation"] != tc.want {
+				t.Fatalf("stash pop returned %+v with feedback %+v", pop.result, told)
+			}
+		})
+	}
+}
+
 func TestStashPopReportsAnEntryItCouldNotDrop(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

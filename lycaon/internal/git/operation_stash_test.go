@@ -441,7 +441,7 @@ func TestStashConflictRequiresALiveObservation(t *testing.T) {
 			case "unobserved":
 				result, err = operateWithSteps(t.Context(), t, dir, req, gitStep{before: "stash apply"},
 					gitStep{before: "status --porcelain", act: func() error { return refusal }})
-				if err == nil || !result.Attempted || result.AfterObserved || result.Status != OperationFailed {
+				if err == nil || !result.Attempted || result.AfterObserved || result.Status != OperationFailed || result.Observation() != "unobserved" {
 					t.Fatalf("unobserved apply returned %+v, %v", result, err)
 				}
 			case "applied":

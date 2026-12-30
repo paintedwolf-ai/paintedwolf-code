@@ -93,6 +93,19 @@ type OperationResult struct {
 	Stash StashResult `json:"-"`
 }
 
+// Observation distinguishes an unsuccessful rehearsal from an attempt
+// whose outcome could not be read in the working tree.
+func (r OperationResult) Observation() string {
+	switch {
+	case !r.Attempted && r.AfterObserved:
+		return "rehearsal"
+	case r.Attempted && !r.AfterObserved:
+		return "unobserved"
+	default:
+		return ""
+	}
+}
+
 // Effect reports what is known about whether this operation changed repository state.
 func (r OperationResult) Effect() toolcontract.EffectCertainty {
 	if !r.Attempted {
