@@ -22,9 +22,31 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		return nil, nil, err
 	}
 	filterID, _ := req.Equal["worker_id"].(string)
+	filterOverlay, _ := req.Equal["overlay_id"].(string)
+	filterResult, _ := req.Equal["result_handle"].(string)
 	var out []recordrelations.WorkerRoundsRow
+	excludedByID := false
 	for _, w := range recs {
-		if (filterID != "" && w.ID != filterID) || (d.IsWorker && w.ID != workerID) {
+		if filterID != "" && w.ID != filterID {
+			continue
+		}
+		if d.IsWorker && w.ID != workerID {
+			if filterOverlay == "" && filterResult == "" {
+				if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerRounds, req, w.ID) {
+					excludedByID = true
+				}
+				continue
+			}
+			rounds, _, err := d.Workers.WorkerRounds(ctx, w.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, r := range rounds {
+				if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerRounds, req, w.ID, r.ResultID, r.ResultID) {
+					excludedByID = true
+					break
+				}
+			}
 			continue
 		}
 		rounds, messages, err := d.Workers.WorkerRounds(ctx, w.ID)
@@ -39,7 +61,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 	slices.SortFunc(out, func(a, b recordrelations.WorkerRoundsRow) int {
 		return cmp.Or(cmp.Compare(a.WorkerId, b.WorkerId), compareOrdinal(a.Round, b.Round), compareOrdinal(a.Seq, b.Seq))
 	})
-	return out, nil, nil
+	return out, recordrelations.WithheldWorkerRecord(recordrelations.WorkerRounds, req, excludedByID), nil
 }
 
 func compareOrdinal(a, b *int64) int {

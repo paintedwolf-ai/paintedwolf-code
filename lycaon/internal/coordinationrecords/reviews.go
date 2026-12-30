@@ -82,7 +82,7 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 	if d.ActiveRunErr != nil {
 		return nil, nil, d.ActiveRunErr
 	}
-	if d.IsWorker {
+	if d.IsWorker && !recordrelations.AsksWorkerRecordByID(recordrelations.ReviewSubjects, req) {
 		// Fail closed: worker review projection requires complete worker, job,
 		// active-run, and assignment identities; missing any identity never broadens scope.
 		// Missing WorkerID or ReviewAssignments is reported as withheld by Reach.withholdsRelation;
@@ -103,6 +103,7 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 	out := make([]recordrelations.ReviewSubjectsRow, 0, len(items))
 	hidden := false
 	unreadable := false
+	excludedByID := false
 	for _, s := range items {
 		if strings.TrimSpace(s.RunID) == "" || strings.TrimSpace(s.AssignmentID) == "" {
 			if !d.IsWorker {
@@ -114,8 +115,8 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 			continue
 		}
 		if !d.reviewSubjectPermitted(s) {
-			if d.IsWorker {
-				hidden = true
+			if d.IsWorker && recordrelations.MatchesRequestedWorkerRecordID(recordrelations.ReviewSubjects, req, s.AssignmentID) {
+				excludedByID = true
 			}
 			continue
 		}
@@ -134,7 +135,12 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AssignmentId < out[j].AssignmentId })
-	gaps := d.gap(recordrelations.ReasonWithheld, hidden)
+	var gaps []recordrelations.Incomplete
+	if withheld := recordrelations.WithheldWorkerRecord(recordrelations.ReviewSubjects, req, excludedByID); len(withheld) > 0 {
+		gaps = append(gaps, withheld...)
+	} else {
+		gaps = append(gaps, d.gap(recordrelations.ReasonWithheld, hidden)...)
+	}
 	gaps = append(gaps, d.gap(recordrelations.ReasonUnreadable, unreadable)...)
 	return out, gaps, nil
 }

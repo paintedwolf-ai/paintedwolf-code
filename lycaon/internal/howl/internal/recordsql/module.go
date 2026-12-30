@@ -621,9 +621,17 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			}
 		}
 		if reach := t.m.reach[t.alias]; reach != nil {
-			var filterCov []recordrelations.CoverageEntry
-			rows, filterCov = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
-			t.m.recordCoverage(t.alias, filterCov)
+			// A reader leaves out what its caller may not see and says so. A row
+			// that still has to be dropped here makes the answer incomplete, except
+			// when a worker-narrowed relation is read without an exact id. How many
+			// rows were dropped is not for the caller to know.
+			var withheld bool
+			rows, withheld = reach.FilterReadRows(t.rel.catalog.Name, rows, req, scopeVal)
+			if withheld && t.rel.catalog.Completeness.Allows(recordrelations.ReasonWithheld) {
+				t.m.recordCoverage(t.alias, []recordrelations.CoverageEntry{{
+					Relation: t.rel.catalog.Name, Reason: recordrelations.ReasonWithheld, Subject: string(t.rel.catalog.Name), Count: 1,
+				}})
+			}
 		}
 		if err := t.m.hold(ctx, t.alias, rows); err != nil {
 			return err

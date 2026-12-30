@@ -190,6 +190,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 	}
 
 	var authorizedHandles map[string]bool
+	peerOwners := map[string]string{}
 	if s.isWorker {
 		workerActor := actor
 		if s.childSessionID != "" {
@@ -218,7 +219,16 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 			}
 		}
 		for _, task := range tasks {
-			if strings.TrimSpace(task.WorkerRecordID) != s.workerID && !ownedJobs[strings.TrimSpace(task.ID)] {
+			wid := strings.TrimSpace(task.WorkerRecordID)
+			if wid != s.workerID && !ownedJobs[strings.TrimSpace(task.ID)] {
+				if wid != "" {
+					if h := strings.TrimSpace(task.ResultHandle); h != "" {
+						peerOwners[h] = wid
+					}
+					if ov := strings.TrimSpace(task.OverlayID); ov != "" {
+						peerOwners[ov] = wid
+					}
+				}
 				continue
 			}
 			if h := strings.TrimSpace(task.ResultHandle); h != "" {
@@ -243,10 +253,14 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 		if id == "" || (filterOverlay != "" && id != filterOverlay) {
 			continue
 		}
+		// Prove worker ownership from positive task/round bindings before calling
+		// Result so denied peers never load manifests and only affect completeness
+		// when queried by exact id.
 		if s.isWorker && !authorizedHandles[id] {
-			if filterWorker == "" || filterWorker != s.workerID {
-				hidden = true
-			}
+			out = append(out, coordinationrecords.OverlayPathEntry{
+				OverlayID: id,
+				WorkerID:  peerOwners[id],
+			})
 			continue
 		}
 		ref, err := s.records.Result(ctx, actor, id)
