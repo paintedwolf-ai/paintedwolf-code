@@ -254,24 +254,24 @@ func (r Reader) workerHasOpenWork(ctx context.Context, snap Snapshot, scope Affo
 func workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
 	latest, ok := snap.Latest()
 	if !ok {
-		return false, nil
+		return false
 	}
 	if len(scope.ActiveIntentJobIDs) > 0 {
 		if slices.Contains(scope.ActiveIntentJobIDs, strings.TrimSpace(latest.JobID)) {
-			return true, nil
+			return true
 		}
 		if res, hasRes := snap.LatestResult(); hasRes && slices.Contains(scope.ActiveIntentJobIDs, strings.TrimSpace(res.JobID)) {
-			return true, nil
+			return true
 		}
-		return false, nil
+		return false
 	}
 	if !scope.ActiveIntentSince.IsZero() {
 		if job := snap.LatestJob; job != nil && !job.CreatedAt.IsZero() {
 			return !job.CreatedAt.Before(scope.ActiveIntentSince)
 		}
 		if settledAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(latest.SettledAt)); err == nil {
-			return !settledAt.Before(scope.ActiveIntentSince), nil
+			return !settledAt.Before(scope.ActiveIntentSince)
 		}
 	}
-	return false, nil
+	return false
 }
