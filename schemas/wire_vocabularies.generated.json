@@ -1415,6 +1415,13 @@
         ]
       }
     },
+    "DecisionTransition": {
+      "values": [
+        "opened",
+        "answered",
+        "cleared"
+      ]
+    },
     "DetectionPackRejectCode": {
       "values": [
         "project_unknown_id",
