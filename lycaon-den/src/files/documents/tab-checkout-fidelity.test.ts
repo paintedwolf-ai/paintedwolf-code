@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import "../../test/document-outbox-fixture.ts";
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceWorkspace } from "../../api/types.ts";
+import { createWorktreeChoiceScope, resetWorktreeInventoryForTests } from "../../components/git/worktree-inventory.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { catalogSession, worktreeEntry } from "../../test/worktree-catalog.ts";
 import { at, required } from "../../test/at.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -36,6 +39,7 @@ function workspace(...ids: string[]): SourceWorkspace {
 }
 
 afterEach(() => {
+  resetWorktreeInventoryForTests();
   resetEditorDocumentsForTests();
   resetProjectFilesForTests();
   resetClosedBufferRingForTests();
@@ -122,6 +126,60 @@ it("opens a displayed file with both repositories in the workspace", async () =>
     expect(f.refresh).not.toHaveBeenCalled();
     expect(filesBufferText(f.buffer())).toBe("text in linked");
   } finally { f.dispose(); }
+});
+
+it.each([
+  { own: "linked", refused: "second" },
+  { own: "linked", refused: "linked" },
+  { own: "main", refused: "second" },
+  { own: "main", refused: "main" },
+])("reads the $own tab only if it survives removal of $refused", async ({ own, refused }) => {
+  const shown = workspace(own, "second");
+  const f = fixture(shown);
+  const appStore = createAppStore();
+  const inventory = stubClient({
+    listGitWorktrees: async (_pid: string, repo: string) => {
+      const id = repo === "repo-0" ? own : "second";
+      return { repo_id: repo, worktrees: [worktreeEntry(id, { available: id !== refused,
+        is_project_checkout: id === "main", kind: id === "main" ? "primary" : "linked" })],
+        ...(id === "main" ? { project_checkout_id: "main", bound_worktree_id: "linked" } : {}) };
+    },
+  });
+  const scope = createWorktreeChoiceScope({ appStore, client: () => inventory, activeProjectId: () => null, loadRepos: async () => [] });
+  try {
+    appStore.actions.setCurrentSession(catalogSession("chat", project));
+    appStore.actions.setGitWorktreeTarget(project, "chat", "repo-0", own);
+    appStore.actions.setGitWorktreeTarget(project, "chat", "repo-1", "second");
+    flush();
+    openFilesBuffer(project, address);
+    f.getProjectSource.mockRejectedValueOnce(new LycaonApiError("Checkout removed", 409, "worktree_unavailable"));
+    f.getProjectSource.mockImplementationOnce(async (_pid, requested, opts) => {
+      // Publish the refreshed workspace before its source answer lands.
+      const next = workspace(own, "other-main");
+      at(next.roots, 1).branch_id = "";
+      adoptFilesWorkspaceRoots(project, next);
+      shown.workspace_id = next.workspace_id;
+      const ids = opts?.worktreeId;
+      const selected = typeof ids === "string" ? ids : ids?.[0];
+      return controllerSource("text in " + selected, { path: requested, workspace_id: next.workspace_id, writable: false });
+    });
+    await f.load();
+    const reads = f.getProjectSource.mock.calls.map(call => call[2]?.worktreeId);
+    expect(reads[0]).toEqual([own, "second"]);
+    expect(scope.pickedWorktreeIds(project)).toEqual([refused === own ? "second" : own]);
+    if (refused === own) {
+      expect(reads).toHaveLength(1);
+      expect(f.buffer().loadError).toBeTruthy();
+      expect(filesBufferText(f.buffer())).toBe("");
+    } else {
+      expect(reads.slice(1)).toEqual([[own]]);
+      expect(filesBufferText(f.buffer())).toBe("text in " + own);
+      expect(f.buffer().loadError).toBeNull();
+    }
+  } finally {
+    scope.dispose();
+    f.dispose();
+  }
 });
 
 it.each([["main", "linked"], ["linked", "main"]])("persists a closed %s tab and reopens it over %s", async (id, shown) => {

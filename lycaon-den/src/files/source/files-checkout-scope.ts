@@ -100,24 +100,24 @@ export function isDisplayedRootCheckout(projectId: string, buffer: BufferAddress
   return !buffer.worktreeId || !root.worktreeId || buffer.worktreeId === root.worktreeId;
 }
 
-/** Path reads must reproduce the whole displayed workspace, whose ID covers every root. */
-export function bufferReadWorktrees(projectId: string, buffer: BufferAddress): string | readonly string[] | undefined {
+/** A path read carries the whole displayed workspace, but only the tab's checkout is required on retry. */
+export function bufferReadScope(projectId: string, buffer: BufferAddress) {
   const displayed = isDisplayedRootCheckout(projectId, buffer);
-  const explicit = bufferCheckoutWorktreeId(projectId, buffer);
+  const checkoutId = singleCheckoutWorktreeId(bufferCheckoutWorktreeId(projectId, buffer)) ?? undefined;
   const roots = projectFilesStateIfPresent(projectId)?.rootCheckouts;
-  if (buffer.branchId === "" && !explicit && (!displayed || !roots?.[buffer.rootId])) {
+  if (buffer.branchId === "" && !checkoutId && (!displayed || !roots?.[buffer.rootId])) {
     throw new Error("The project folder checkout is not available yet. Refresh and try again.");
   }
-  if (!displayed) return explicit;
-  if (!roots?.[buffer.rootId]) return explicit ?? activeProjectWorktreeIds(projectId);
+  if (!displayed) return { checkoutId, worktreeIds: checkoutId };
+  if (!roots?.[buffer.rootId]) return { checkoutId, worktreeIds: checkoutId ?? activeProjectWorktreeIds(projectId) };
   const ids = new Set<string>();
-  if (typeof explicit === "string") ids.add(explicit);
+  if (checkoutId) ids.add(checkoutId);
   for (const root of Object.values(roots)) {
     const id = root.worktreeId || linkedCheckoutWorktreeId(root);
     if (id) ids.add(id);
   }
   const selected = [...ids];
-  return selected.length > 1 ? selected : selected[0];
+  return { checkoutId, worktreeIds: selected.length > 1 ? selected : selected[0] };
 }
 
 /**

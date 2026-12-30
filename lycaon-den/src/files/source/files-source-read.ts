@@ -2,7 +2,7 @@ import { isSnapshotBuffer, type FileBufferSource } from "../documents/file-buffe
 import { outsideFileId } from "./outside-namespace.ts";
 import { workerWorkspaceUnavailableError } from "./worker-workspace-unavailable.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
-import { bufferReadWorktrees } from "./files-checkout-scope.ts";
+import { bufferReadScope } from "./files-checkout-scope.ts";
 import { documentResidency, documentResourceKey, documentOpeningReservation, documentAdmissionBytes, type DocumentReservation, type ResidencyPriority } from "../documents/document-residency.ts";
 import { clientIdentity, prepareClientIdentity } from "../../platform/connection/client-identity.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -56,10 +56,11 @@ export async function readFileBufferSource(
 /** Clear refused window picks, but never retry a bound tab in another checkout. */
 function readByPath<T>(projectId: string, buffer: SourceBuffer, read: (ids?: string | readonly string[]) => Promise<T>) {
   if (isWorkerFileBuffer(buffer)) return read();
-  const worktreeIds = bufferReadWorktrees(projectId, buffer);
-  const bound = buffer.branchId !== undefined || !!buffer.worktreeId;
+  const { checkoutId, worktreeIds } = bufferReadScope(projectId, buffer);
   return recoverPickRefusal("read", { projectId, worktreeIds }, (ids) => {
-    if (bound && ids !== worktreeIds) throw new Error("The file’s checkout is no longer available.");
+    if (checkoutId && !(typeof ids === "string" ? ids === checkoutId : ids?.includes(checkoutId))) {
+      throw new Error("The file’s checkout is no longer available.");
+    }
     return read(ids);
   });
 }
