@@ -66,8 +66,9 @@ func TestCadenceDeadlinesIgnoreWorkBlockedByActiveScan(t *testing.T) {
 	cadence.Now = nil
 	root := t.TempDir()
 	testutil.FailErr(t, "insert active scan", store.Runs.Insert(t.Context(), api.CodeScan{
-		ID: "active", CanonicalPath: root, ScannerID: "lycaon-sast", Status: api.CodeScanStatusRunning,
-		Categories: []api.ScanCategory{api.ScanCategorySecurity}, SourceSnapshotID: "snapshot",
+		ScanSource: api.ScanSource{SourceSnapshotID: "snapshot"},
+		ID:         "active", CanonicalPath: root, ScannerID: "lycaon-sast", Status: api.CodeScanStatusRunning,
+		Categories: []api.ScanCategory{api.ScanCategorySecurity},
 	}, nil, ""))
 	testutil.FailErr(t, "record pending successor", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
 		CanonicalPath: root, ScannerID: "lycaon-sast", DueAt: time.Now().Add(-time.Second),
@@ -145,8 +146,9 @@ func TestCadenceDoesNotSpinWhenDueRowCannotStart(t *testing.T) {
 		scannerID := registry.Scanners[0].ID()
 		root := t.TempDir()
 		testutil.FailErr(t, "insert active scan", store.Runs.Insert(t.Context(), api.CodeScan{
-			ID: "active", CanonicalPath: root, ScannerID: scannerID, Status: api.CodeScanStatusRunning,
-			Categories: []api.ScanCategory{api.ScanCategorySecurity}, SourceSnapshotID: "snapshot",
+			ScanSource: api.ScanSource{SourceSnapshotID: "snapshot"},
+			ID:         "active", CanonicalPath: root, ScannerID: scannerID, Status: api.CodeScanStatusRunning,
+			Categories: []api.ScanCategory{api.ScanCategorySecurity},
 		}, nil, ""))
 		testutil.FailErr(t, "record due row", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
 			CanonicalPath: root, ScannerID: scannerID, DueAt: time.Now().Add(-time.Second),

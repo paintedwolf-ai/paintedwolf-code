@@ -40,7 +40,7 @@ func TestSecurityEvidenceRequiresSnapshotMatch(t *testing.T) {
 	ec := conditions.EvalContext{Ctx: context.Background(), SessionID: "sess-1", ProjectDir: "/tmp/p"}
 
 	ledgerFresh := stubScanLedger{
-		latest: &api.CodeScan{ID: "sec-1", Status: api.CodeScanStatusComplete, SourceSnapshotID: "snapshot-1"},
+		latest: &api.CodeScan{ScanSource: api.ScanSource{SourceSnapshotID: "snapshot-1"}, ID: "sec-1", Status: api.CodeScanStatusComplete},
 	}
 	freshEvidence := stubEvidence{
 		"sess-1/scan:sec-1/security": &evidence.Record{
@@ -56,7 +56,7 @@ func TestSecurityEvidenceRequiresSnapshotMatch(t *testing.T) {
 	}
 
 	ledgerStale := stubScanLedger{
-		latest: &api.CodeScan{ID: "sec-1", Status: api.CodeScanStatusComplete, SourceSnapshotID: "snapshot-1"},
+		latest: &api.CodeScan{ScanSource: api.ScanSource{SourceSnapshotID: "snapshot-1"}, ID: "sec-1", Status: api.CodeScanStatusComplete},
 	}
 	staleEvidence := stubEvidence{
 		"sess-1/scan:sec-1/security": &evidence.Record{
@@ -72,7 +72,7 @@ func TestSecurityEvidenceRequiresSnapshotMatch(t *testing.T) {
 	}
 
 	ledgerInflight := stubScanLedger{
-		latest: &api.CodeScan{ID: "run-1", Status: api.CodeScanStatusRunning, SourceSnapshotID: "snapshot-1"},
+		latest: &api.CodeScan{ScanSource: api.ScanSource{SourceSnapshotID: "snapshot-1"}, ID: "run-1", Status: api.CodeScanStatusRunning},
 	}
 	regInflight, err := conditions.NewDefaultRegistry(scanDomainDeps(ledgerInflight, nil))
 	testutil.FailErr(t, "build conditions registry", err)
@@ -134,7 +134,8 @@ func TestShippedScanPredicatesNotAlwaysFalse(t *testing.T) {
 			},
 		},
 		latest: &api.CodeScan{
-			ID: "sec-1", Status: api.CodeScanStatusComplete, SourceSnapshotID: "head-1",
+			ScanSource: api.ScanSource{SourceSnapshotID: "head-1"},
+			ID:         "sec-1", Status: api.CodeScanStatusComplete,
 		},
 	}
 	ev := stubEvidence{

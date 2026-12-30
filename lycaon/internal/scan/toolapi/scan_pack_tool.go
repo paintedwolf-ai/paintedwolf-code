@@ -109,7 +109,7 @@ func (v ResultViews) fullPassReceiptFromSnapshot(ctx context.Context, fallback s
 }
 
 func (folder *scanFolder) selectScanners(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, rawCategories any, rejectFmt *guidance.StaticRejectFormatter) ([]api.ScanCategory, string, error) {
-	source := api.CodeScan{CanonicalPath: folder.root.Path, WorkerSource: folder.worker}
+	source := api.CodeScan{ScanSource: api.ScanSource{WorkerSource: folder.worker}, CanonicalPath: folder.root.Path}
 	selection := scanbase.SelectedScanners(ctx, scannerReg, source.ScanPolicyRoot())
 	var unread *scancatalog.UnreadSelectionError
 	selected := selection.Scanners(func(cause *scancatalog.UnreadSelectionError) {

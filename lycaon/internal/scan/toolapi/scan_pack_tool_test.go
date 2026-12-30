@@ -242,9 +242,9 @@ func TestScanQueryAggregatesPackAcrossEnginesByPackage(t *testing.T) {
 			Advisory: testfixture.AdvisoryWithPackage("CVE-2026-1234", "example/module", "1.2.3", "go"),
 		})
 		record := api.CodeScan{
-			ID: id, CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySCA},
-			ScannerID: []string{"scanner-a", "scanner-b"}[index], Status: api.CodeScanStatusComplete,
-			SourceSnapshotID: "snapshot-1", Trigger: api.ScanTriggerScanPack,
+			ScanSource: api.ScanSource{SourceSnapshotID: "snapshot-1"},
+			ID:         id, CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySCA},
+			ScannerID: []string{"scanner-a", "scanner-b"}[index], Status: api.CodeScanStatusComplete, Trigger: api.ScanTriggerScanPack,
 		}
 		testutil.FailErr(t, "insert pack member", store.Runs.Insert(t.Context(), record, []string{"go.mod"}, ""))
 		testutil.FailErr(t, "save pack ingest", store.Findings.SaveIngest(t.Context(), id, evidence.Record{

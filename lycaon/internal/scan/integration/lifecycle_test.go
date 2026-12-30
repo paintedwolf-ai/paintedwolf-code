@@ -102,13 +102,13 @@ func TestDerivedVisibilityFromCurrentRoots(t *testing.T) {
 	insertComplete := func(path, id string) {
 		t.Helper()
 		if err := store.Runs.Insert(ctx, api.CodeScan{
+			ScanSource:    api.ScanSource{HeadSHA: "head1"},
 			ID:            id,
 			CanonicalPath: path,
 			Categories:    []api.ScanCategory{api.ScanCategorySecurity},
 			ScannerID:     "lycaon-sast",
 			Status:        api.CodeScanStatusComplete,
 			CreatedAt:     time.Now().UTC(),
-			HeadSHA:       "head1",
 		}, nil, ""); err != nil {
 			testutil.FailErr(t, "store.Insert failed", err)
 		}

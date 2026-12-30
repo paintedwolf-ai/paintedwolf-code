@@ -226,10 +226,11 @@ func TestFullPassReceiptRunningAndMissingWithUncovered(t *testing.T) {
 		t0 := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
 
 		runningScan := api.CodeScan{
-			ID: "scan-running", CanonicalPath: dirA, ScannerID: "lycaon-sast",
+			ScanSource: api.ScanSource{SourceSnapshotID: "snap-1"},
+			ID:         "scan-running", CanonicalPath: dirA, ScannerID: "lycaon-sast",
 			Status: api.CodeScanStatusRunning, Trigger: api.ScanTriggerPhaseEnter,
-			TargetKind: api.ScanTargetFull, SourceSnapshotID: "snap-1",
-			StartedAt: &t0,
+			TargetKind: api.ScanTargetFull,
+			StartedAt:  &t0,
 		}
 		testutil.FailErr(t, "insert running scan", store.Runs.Insert(ctx, runningScan, nil, ""))
 		testutil.FailErr(t, "InsertFullPass", store.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{

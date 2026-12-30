@@ -37,13 +37,13 @@ func TestMultiRootScanLifecycleInvariantI12(t *testing.T) {
 	insert := func(path, id, scanner string) {
 		t.Helper()
 		if err := store.Runs.Insert(ctx, api.CodeScan{
+			ScanSource:    api.ScanSource{HeadSHA: "head"},
 			ID:            id,
 			CanonicalPath: path,
 			Categories:    []api.ScanCategory{api.ScanCategorySecurity},
 			ScannerID:     scanner,
 			Status:        api.CodeScanStatusComplete,
 			CreatedAt:     time.Now().UTC(),
-			HeadSHA:       "head",
 		}, nil, ""); err != nil {
 			contractcheck.FailErr(t, "insert scan", err)
 		}

@@ -63,8 +63,8 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 
 	makeScan := func(id, scanner string, at time.Time) api.CodeScan {
 		return api.CodeScan{
-			ID: id, AssessmentID: passID, CanonicalPath: rootPath,
-			SourceSnapshotID: "snap-" + passID, ScannerID: scanner,
+			ScanSource: api.ScanSource{SourceSnapshotID: "snap-" + passID, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+			ID:         id, AssessmentID: passID, CanonicalPath: rootPath, ScannerID: scanner,
 			Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
 			Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
 			ExecutionManifest: &api.ScanExecutionManifest{
@@ -73,7 +73,6 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 	}
@@ -179,8 +178,8 @@ func TestWorkflowObligationFrozenRootReplacementWithRetainedFindingsAndInvalidPr
 
 	makeScan := func(id string, created time.Time) api.CodeScan {
 		return api.CodeScan{
-			ID: id, AssessmentID: passID, CanonicalPath: rootPath,
-			SourceSnapshotID: "snap-replace", ScannerID: "lycaon-sast",
+			ScanSource: api.ScanSource{SourceSnapshotID: "snap-replace", SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+			ID:         id, AssessmentID: passID, CanonicalPath: rootPath, ScannerID: "lycaon-sast",
 			Categories: []api.ScanCategory{api.ScanCategorySAST},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerPhaseEnter,
 			TargetKind: api.ScanTargetFull,
@@ -190,7 +189,6 @@ func TestWorkflowObligationFrozenRootReplacementWithRetainedFindingsAndInvalidPr
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: created,
 		}
 	}

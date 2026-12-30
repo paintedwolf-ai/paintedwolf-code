@@ -296,6 +296,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		},
 	}
 	s1 := api.CodeScan{
+		ScanSource:        api.ScanSource{SourceSnapshotID: "snap-1"},
 		ID:                "scan-1",
 		AssessmentID:      "pass-1",
 		CanonicalPath:     "/repo/a",
@@ -304,7 +305,6 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		CoverageStatus:    api.ScanCoverageComplete,
 		FingerprintScheme: "v1",
 		FindingSetID:      "set-1",
-		SourceSnapshotID:  "snap-1",
 		FindingsCount:     1,
 		FindingsByLevel:   map[string]int{"high": 1},
 		Findings:          []api.SecurityFinding{finding},
@@ -601,17 +601,17 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 	mkScan := func(id, passID, sessID, wfID, fp string) api.CodeScan {
 		return api.CodeScan{
-			ID:               id,
-			AssessmentID:     passID,
-			CanonicalPath:    "/repo/shared",
-			ScannerID:        "opengrep",
-			Status:           api.CodeScanStatusComplete,
-			CoverageStatus:   api.ScanCoverageComplete,
-			SourceSnapshotID: "snap-" + id,
-			SessionID:        sessID,
-			WorkflowRunID:    wfID,
-			FindingsCount:    1,
-			FindingsByLevel:  map[string]int{"high": 1},
+			ScanSource:      api.ScanSource{SourceSnapshotID: "snap-" + id},
+			ID:              id,
+			AssessmentID:    passID,
+			CanonicalPath:   "/repo/shared",
+			ScannerID:       "opengrep",
+			Status:          api.CodeScanStatusComplete,
+			CoverageStatus:  api.ScanCoverageComplete,
+			SessionID:       sessID,
+			WorkflowRunID:   wfID,
+			FindingsCount:   1,
+			FindingsByLevel: map[string]int{"high": 1},
 			Findings: []api.SecurityFinding{{
 				RuleID:       "rule." + id,
 				Level:        api.FindingLevelHigh,
@@ -741,16 +741,16 @@ func TestRootScanReadersParityAcrossForeignPageBoundary(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 	authScan := api.CodeScan{
-		ID:               "scan-auth-old",
-		AssessmentID:     "pass-auth-old",
-		CanonicalPath:    "/repo/shared",
-		ScannerID:        "opengrep",
-		Status:           api.CodeScanStatusComplete,
-		CoverageStatus:   api.ScanCoverageComplete,
-		SourceSnapshotID: "snap-auth-old",
-		SessionID:        "sess-auth",
-		FindingsCount:    1,
-		FindingsByLevel:  map[string]int{"high": 1},
+		ScanSource:      api.ScanSource{SourceSnapshotID: "snap-auth-old"},
+		ID:              "scan-auth-old",
+		AssessmentID:    "pass-auth-old",
+		CanonicalPath:   "/repo/shared",
+		ScannerID:       "opengrep",
+		Status:          api.CodeScanStatusComplete,
+		CoverageStatus:  api.ScanCoverageComplete,
+		SessionID:       "sess-auth",
+		FindingsCount:   1,
+		FindingsByLevel: map[string]int{"high": 1},
 		Findings: []api.SecurityFinding{{
 			RuleID:       "rule.auth.old",
 			Level:        api.FindingLevelHigh,
@@ -766,15 +766,15 @@ func TestRootScanReadersParityAcrossForeignPageBoundary(t *testing.T) {
 	for i := 0; i < 550; i++ {
 		id := "scan-foreign-" + time.Duration(i).String()
 		sc := api.CodeScan{
-			ID:               id,
-			AssessmentID:     "pass-foreign-new",
-			CanonicalPath:    "/repo/shared",
-			ScannerID:        "opengrep",
-			Status:           api.CodeScanStatusComplete,
-			CoverageStatus:   api.ScanCoverageComplete,
-			SourceSnapshotID: "snap-foreign",
-			SessionID:        "sess-foreign",
-			CreatedAt:        now.Add(-time.Duration(i) * time.Second),
+			ScanSource:     api.ScanSource{SourceSnapshotID: "snap-foreign"},
+			ID:             id,
+			AssessmentID:   "pass-foreign-new",
+			CanonicalPath:  "/repo/shared",
+			ScannerID:      "opengrep",
+			Status:         api.CodeScanStatusComplete,
+			CoverageStatus: api.ScanCoverageComplete,
+			SessionID:      "sess-foreign",
+			CreatedAt:      now.Add(-time.Duration(i) * time.Second),
 		}
 		allScans[id] = sc
 		foreignScans = append(foreignScans, sc)
@@ -818,9 +818,9 @@ func TestScanFindingsSeverityNormalizationAndDigestErrorPropagation(t *testing.T
 	ctx := t.Context()
 	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 	s1 := api.CodeScan{
-		ID: "scan-1", AssessmentID: "pass-1", CanonicalPath: "/repo/a", ScannerID: "opengrep",
-		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete,
-		SourceSnapshotID: "snap-1", SessionID: "sess-1", CreatedAt: now,
+		ScanSource: api.ScanSource{SourceSnapshotID: "snap-1"},
+		ID:         "scan-1", AssessmentID: "pass-1", CanonicalPath: "/repo/a", ScannerID: "opengrep",
+		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, SessionID: "sess-1", CreatedAt: now,
 		Findings: []api.SecurityFinding{
 			{Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-err"}, Level: api.FindingLevel("error"), Locations: []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 1}}},
 			{Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-crit"}, Level: api.FindingLevel("CRITICAL"), Locations: []api.SecurityFindingLocation{{URI: "pkg/b.go", StartLine: 2}}},

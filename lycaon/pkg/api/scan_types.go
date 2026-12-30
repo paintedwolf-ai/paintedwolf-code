@@ -127,8 +127,17 @@ const (
 	ScanWarningSourceMoved ScanWarningKind = "source_moved"
 )
 
+// ScanSource groups the source identity and capture facts recorded for a scan.
+type ScanSource struct {
+	SourceSnapshotID     string            `json:"source_snapshot_id,omitempty"`
+	HeadSHA              string            `json:"head_sha,omitempty"`
+	SourceCaptureQuality string            `json:"source_capture_quality,omitempty"`
+	SourceAdmissionMode  string            `json:"source_admission_mode,omitempty"`
+	WorkerSource         *ScanWorkerSource `json:"-"`
+}
+
 type CodeScan struct {
-	WorkerSource   *ScanWorkerSource  `json:"-"`
+	ScanSource
 	DetailPrunedAt string             `json:"detail_pruned_at,omitempty"`
 	ID             string             `json:"id"`
 	CanonicalPath  string             `json:"canonical_path,omitempty"`
@@ -159,8 +168,6 @@ type CodeScan struct {
 	ExecutionFingerprint string                 `json:"execution_fingerprint,omitempty"`
 	FingerprintScheme    string                 `json:"fingerprint_scheme,omitempty"`
 	ExecutionManifest    *ScanExecutionManifest `json:"execution_manifest,omitempty"`
-	SourceCaptureQuality string                 `json:"source_capture_quality,omitempty"`
-	SourceAdmissionMode  string                 `json:"source_admission_mode,omitempty"`
 	FindingsCount        int                    `json:"findings_count"`
 	FindingsStored       *int                   `json:"findings_stored,omitempty"`
 	// FindingsMerged counts rows folded into shared advisories.
@@ -183,8 +190,6 @@ type CodeScan struct {
 	DelegationID          string                 `json:"delegation_id,omitempty"`
 	WorkflowRunID         string                 `json:"workflow_run_id,omitempty"`
 	SessionID             string                 `json:"session_id,omitempty"`
-	HeadSHA               string                 `json:"head_sha,omitempty"`
-	SourceSnapshotID      string                 `json:"source_snapshot_id,omitempty"`
 	ReplacementScanID     string                 `json:"replacement_scan_id,omitempty"`
 	Trigger               ScanTrigger            `json:"trigger,omitempty"`
 	Error                 string                 `json:"error,omitempty"`

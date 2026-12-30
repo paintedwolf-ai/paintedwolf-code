@@ -172,7 +172,7 @@ func TestToolIsScanPack(t *testing.T) {
 
 func TestEvidencePassedSecurityUsesScanLedger(t *testing.T) {
 	ledger := stubScanLedger{
-		latest: &api.CodeScan{ID: "sec-1", Status: api.CodeScanStatusComplete, SourceSnapshotID: "head-1"},
+		latest: &api.CodeScan{ScanSource: api.ScanSource{SourceSnapshotID: "head-1"}, ID: "sec-1", Status: api.CodeScanStatusComplete},
 	}
 	ev := stubEvidence{
 		"sess-1/scan:sec-1/security": {

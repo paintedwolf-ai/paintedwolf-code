@@ -54,8 +54,8 @@ func seedScopedToolScan(
 ) {
 	t.Helper()
 	rec := api.CodeScan{
-		ID: id, AssessmentID: assessID, CanonicalPath: canonicalPath,
-		SourceSnapshotID: "snap-" + assessID, ScannerID: scanner,
+		ScanSource: api.ScanSource{SourceSnapshotID: "snap-" + assessID, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+		ID:         id, AssessmentID: assessID, CanonicalPath: canonicalPath, ScannerID: scanner,
 		Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
 		Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 		TargetKind: api.ScanTargetFull,
@@ -65,7 +65,6 @@ func seedScopedToolScan(
 			FingerprintScheme: api.ScanFingerprintScheme,
 		},
 		ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 		CreatedAt: at,
 	}
 	testutil.FailErr(t, "insert "+id, sqlStore.Runs.Insert(ctx, rec, nil, ""))

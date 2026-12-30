@@ -31,8 +31,9 @@ func metadataWith(ctx context.Context, q *db.Queries, ids []string) ([]api.CodeS
 
 func scanMetadata(row db.ScanMetadataRow) (api.CodeScan, error) {
 	s := api.CodeScan{
-		ID: row.ID, CanonicalPath: row.CanonicalPath, ScannerID: db.StringFromNull(row.ScannerID),
-		Status: api.CodeScanStatus(row.Status), HeadSHA: row.HeadSha, SourceSnapshotID: row.SourceSnapshotID,
+		ScanSource: api.ScanSource{HeadSHA: row.HeadSha, SourceSnapshotID: row.SourceSnapshotID},
+		ID:         row.ID, CanonicalPath: row.CanonicalPath, ScannerID: db.StringFromNull(row.ScannerID),
+		Status:  api.CodeScanStatus(row.Status),
 		Trigger: api.ScanTrigger(row.Trigger), Error: db.StringFromNull(row.Error),
 		AssessmentID: row.AssessmentID, CoverageStatus: api.ScanCoverageStatus(row.CoverageStatus),
 		FindingSetID: row.FindingSetID, ExecutionFingerprint: row.ExecutionFingerprint,

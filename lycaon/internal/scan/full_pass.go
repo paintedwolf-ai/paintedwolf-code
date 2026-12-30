@@ -714,13 +714,12 @@ func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.Cod
 
 func summaryScanFromRow(r db.CodeScans, passID string) api.CodeScan {
 	scan := api.CodeScan{
+		ScanSource:        api.ScanSource{HeadSHA: r.HeadSha, SourceSnapshotID: r.SourceSnapshotID},
 		ID:                r.ID,
 		AssessmentID:      passID,
 		CanonicalPath:     r.CanonicalPath,
 		Status:            api.CodeScanStatus(r.Status),
 		DelegationID:      r.DelegationID,
-		HeadSHA:           r.HeadSha,
-		SourceSnapshotID:  r.SourceSnapshotID,
 		ReplacementScanID: r.ReplacementScanID,
 		ScannerID:         db.StringFromNull(r.ScannerID),
 		ClaimedBy:         db.StringFromNull(r.ClaimedBy),

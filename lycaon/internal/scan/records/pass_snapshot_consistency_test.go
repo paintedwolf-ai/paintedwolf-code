@@ -92,8 +92,8 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 		t0 := time.Date(2026, 4, 2, 12, 0, 0, 0, time.UTC)
 
 		rec := api.CodeScan{
-			ID: scanID, AssessmentID: passID, CanonicalPath: rootPath,
-			SourceSnapshotID: "snap-1", ScannerID: "opengrep",
+			ScanSource: api.ScanSource{SourceSnapshotID: "snap-1", SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+			ID:         scanID, AssessmentID: passID, CanonicalPath: rootPath, ScannerID: "opengrep",
 			Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
 			Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
 			ExecutionManifest: &api.ScanExecutionManifest{
@@ -102,7 +102,6 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: t0,
 		}
 		testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -292,8 +291,8 @@ func TestJoinLatestAttemptWithTotalsSharesOneSnapshot(t *testing.T) {
 
 func snapshotTestScan(id, passID, rootPath, scanner string, at time.Time) api.CodeScan {
 	return api.CodeScan{
-		ID: id, AssessmentID: passID, CanonicalPath: rootPath,
-		SourceSnapshotID: "snap-" + passID, ScannerID: scanner,
+		ScanSource: api.ScanSource{SourceSnapshotID: "snap-" + passID, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+		ID:         id, AssessmentID: passID, CanonicalPath: rootPath, ScannerID: scanner,
 		Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
 		Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
 		ExecutionManifest: &api.ScanExecutionManifest{
@@ -302,7 +301,6 @@ func snapshotTestScan(id, passID, rootPath, scanner string, at time.Time) api.Co
 			FingerprintScheme: api.ScanFingerprintScheme,
 		},
 		ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 		CreatedAt: at,
 	}
 }
