@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -208,11 +207,11 @@ func (r Reader) workerHasOpenWork(ctx context.Context, snap Snapshot, scope Affo
 		// The host asks the coordinator to act on this worker, whatever the
 		// current request is about.
 		if latest, ok := snap.Latest(); ok {
-			fact, err := r.roundFact(ctx, snap.Worker, snap.Dispositions, latest)
+			need, err := r.need(ctx, snap, latest)
 			if err != nil {
 				return false, err
 			}
-			if len(workeroutcomes.WorkersNeedingCoordinator([]workeroutcomes.WorkerRoundFact{fact})) > 0 {
+			if need.NeedsCoordinator {
 				return true, nil
 			}
 		}

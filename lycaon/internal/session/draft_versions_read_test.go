@@ -342,10 +342,6 @@ func TestValidateStackedBaseRebasingAccepts(t *testing.T) {
 	}
 }
 
-func (*stubWorkerCycleLister) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
-}
-
 func TestValidateStackedBaseRefusesARunningWorker(t *testing.T) {
 	lister := &stubWorkerCycleLister{tasks: map[string]*api.WorkerTask{
 		"ov-running": writeTask("ov-running", "sess-1", ""),

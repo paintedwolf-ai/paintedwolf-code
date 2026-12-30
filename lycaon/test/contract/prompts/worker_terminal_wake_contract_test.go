@@ -27,8 +27,8 @@ type wakeCounter struct {
 	closureArm atomic.Int32
 }
 
-func (w *wakeCounter) ReadTask(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
-	return workeroutcomes.SummaryInput{ParentSessionID: "parent-1", LegID: w.legID}, true, nil
+func (w *wakeCounter) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
+	return workeroutcomes.SummaryInput{ParentSessionID: "parent-1", LegID: w.legID}, true
 }
 func (*wakeCounter) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {
 	return r.Status, nil
@@ -44,17 +44,19 @@ func (w *wakeCounter) Terminal(context.Context, string, string) { w.terminals.Ad
 func (w *wakeCounter) AfterTerminal(context.Context, string, string, anchor.Envelope) {
 	w.afterTerm.Add(1)
 }
-func (w *wakeCounter) NudgeLegFinished(context.Context, string, time.Time, string) { w.legWakes.Add(1) }
-func (*wakeCounter) ShouldNudge(context.Context, string, string, string) bool      { return true }
-func (w *wakeCounter) Arm(context.Context, string, string)                         { w.closureArm.Add(1) }
+func (w *wakeCounter) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+	w.legWakes.Add(1)
+}
+func (*wakeCounter) ShouldNudge(context.Context, string, string, string) bool { return true }
+func (w *wakeCounter) Arm(context.Context, string, string)                    { w.closureArm.Add(1) }
 
 func (w *wakeCounter) bridge() *worker.SessionOutcomeBridge {
 	return &worker.SessionOutcomeBridge{Workers: w, Loop: w, Results: w, State: w, Closure: w}
 }
 
 // Every outcome-projection method wakes the parent coordinator once for an
-// outcome the parent must react to, and never for one it initiated or that is
-// still in flight. A delegated leg wakes through the leg channel.
+// outcome the parent must react to, and never for one it initiated. A delegated
+// leg wakes through the leg channel instead, for the same outcomes.
 func TestOutcomeProjectionNudgesOnEveryMethod(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -64,7 +66,7 @@ func TestOutcomeProjectionNudgesOnEveryMethod(t *testing.T) {
 	}
 	for _, status := range statuses {
 		want := int32(1)
-		if status == api.WorkerSummaryStatusCanceled || status == api.WorkerSummaryStatusHeld {
+		if status == api.WorkerSummaryStatusCanceled {
 			want = 0
 		}
 		w := &wakeCounter{}
@@ -74,8 +76,8 @@ func TestOutcomeProjectionNudgesOnEveryMethod(t *testing.T) {
 		}
 		leg := &wakeCounter{legID: "leg-1"}
 		testutil.FailErr(t, "leg OnWorkerComplete "+string(status), leg.bridge().OnWorkerComplete(ctx, "job-1", api.WorkerResult{Status: string(status)}))
-		if leg.legWakes.Load() != 1 || leg.afterTerm.Load() != 0 {
-			t.Errorf("leg OnWorkerComplete(%s) leg wakes %d, coordinator wakes %d; want 1 and 0", status, leg.legWakes.Load(), leg.afterTerm.Load())
+		if leg.legWakes.Load() != want || leg.afterTerm.Load() != 0 {
+			t.Errorf("leg OnWorkerComplete(%s) leg wakes %d, coordinator wakes %d; want %d and 0", status, leg.legWakes.Load(), leg.afterTerm.Load(), want)
 		}
 	}
 	failed := &wakeCounter{}

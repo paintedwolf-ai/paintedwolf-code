@@ -55,13 +55,8 @@ func buildRecordWorkerReading(
 
 	var latestJob *api.WorkerTask
 	if summary.LatestRound != nil {
-		job, err := readJob(ctx, req, summary.LatestRound.JobID)
-		if err != nil {
+		if latestJob, err = readJob(ctx, req, summary.LatestRound.JobID); err != nil {
 			return WorkerReading{}, err
-		}
-		if job != nil {
-			copied := *job
-			latestJob = &copied
 		}
 		roundFacts, err := deriveRoundFacts(ctx, req, w.ChildSessionID, *summary.LatestRound, latestJob)
 		if err != nil {
@@ -92,7 +87,7 @@ func buildRecordWorkerReading(
 		State:            view.State,
 		Reason:           view.Reason,
 		Ops:              append([]workerstate.Operation(nil), view.Ops...),
-		RecoveryRequired: f.Recovery != workerstate.NoRecovery,
+		RecoveryRequired: f.Recovery,
 		Closed:           f.Closed || f.SessionUnusable,
 		Planned:          f.Planned,
 		Reusable:         !f.Closed && !f.SessionUnusable,
@@ -108,8 +103,14 @@ func buildRecordWorkerReading(
 			wr.job = latestJob
 			wr.JobStatus = latestJob.Status
 			wr.ScopeMode = latestJob.EffectiveScope().Mode
+			wr.Isolated = latestJob.EffectiveScope().IsWrite() && strings.TrimSpace(latestJob.WorkspaceRoot) != ""
 			wr.OutcomeStatus = outcomeStatusFromJob(*latestJob)
 		}
+		var disp workerrecords.Disposition
+		if summary.LatestResult != nil && summary.LatestResult.JobID == summary.LatestRound.JobID {
+			disp = summary.LatestResultDisp
+		}
+		wr.Need = NeedOf(f.Closed, *summary.LatestRound, latestJob, disp)
 	}
 
 	if f.Latest != nil {
@@ -149,13 +150,6 @@ func buildRecordWorkerReading(
 	wr.Unaccounted = len(wr.UnaccountedJobs) > 0
 
 	wr.Overlay = resolveOverlayDisposition(f, summary, latestJob, pendingOverlayByJob)
-	wr.markPending(summary.LatestChangedSettled, pendingDeliveryByJob, pendingOverlayByJob)
-	return wr, nil
-}
-
-// markPending adds the jobs whose outcome is undelivered or whose changes wait for a decision: the
-// latest round's, and those of changed, the latest settled round with changes.
-func (wr *WorkerReading) markPending(changed *workerrecords.Round, pendingDeliveryByJob, pendingOverlayByJob map[string]api.WorkerTask) {
 	if wr.Key.JobID != "" {
 		if _, ok := pendingDeliveryByJob[wr.Key.JobID]; ok {
 			wr.DeliveryOutstanding = true
@@ -166,14 +160,24 @@ func (wr *WorkerReading) markPending(changed *workerrecords.Round, pendingDelive
 			wr.Overlay = OverlayPending
 		}
 	}
-	if changed != nil && changed.JobID != "" && changed.JobID != wr.Key.JobID {
-		if _, pending := pendingOverlayByJob[changed.JobID]; pending {
-			wr.PendingOverlayJobs = append(wr.PendingOverlayJobs, changed.JobID)
+	if summary.LatestChangedSettled != nil && summary.LatestChangedSettled.JobID != "" && summary.LatestChangedSettled.JobID != wr.Key.JobID {
+		if _, pending := pendingOverlayByJob[summary.LatestChangedSettled.JobID]; pending {
+			wr.PendingOverlayJobs = append(wr.PendingOverlayJobs, summary.LatestChangedSettled.JobID)
 			wr.Overlay = OverlayPending
 		}
 	}
 	sort.Strings(wr.PendingDeliveryJobs)
 	sort.Strings(wr.PendingOverlayJobs)
+	return wr, nil
+}
+
+// readJob returns a job of the ledger, or nil when there is none by that ID.
+func readJob(ctx context.Context, req ReadParentRequest, jobID string) (*api.WorkerTask, error) {
+	if jobID == "" {
+		return nil, nil
+	}
+	job, _, err := req.Ledger.ReadTask(ctx, jobID)
+	return job, err
 }
 
 // reportHoldingJobs lists a worker's unaccounted results that a final report
@@ -196,11 +200,11 @@ func reportHoldingJobs(ctx context.Context, req ReadParentRequest, summary worke
 			continue
 		}
 		if !(unanswered && id == latestID) {
-			task, err := readJob(ctx, req, id)
+			job, err := readJob(ctx, req, id)
 			if err != nil {
 				return nil, err
 			}
-			if task != nil && TaskResultStanding(task).CarriesOn() {
+			if job != nil && TaskResultStanding(job).CarriesOn() {
 				continue
 			}
 		}
@@ -223,17 +227,12 @@ func deriveRoundFacts(
 		}
 		return out, nil
 	}
-	return activeRoundFacts(ctx, req, childSessionID, latest.JobID, job)
-}
-
-func activeRoundFacts(ctx context.Context, req ReadParentRequest, childSessionID, jobID string, job *api.WorkerTask) (*workerstate.Round, error) {
-	out := &workerstate.Round{}
 	if childSessionID != "" && req.Facts.Decisions != nil {
 		dec, ok, err := req.Facts.Decisions.Get(ctx, childSessionID)
 		if err != nil {
 			return nil, err
 		}
-		out.DecisionPending = ok && dec.WorkerID == jobID
+		out.DecisionPending = ok && dec.WorkerID == latest.JobID
 	}
 	if job != nil {
 		if err := applyRoundJobStatus(ctx, req, job, out); err != nil {
@@ -241,11 +240,7 @@ func activeRoundFacts(ctx context.Context, req ReadParentRequest, childSessionID
 		}
 	}
 	if childSessionID != "" && req.Facts.ApprovalWait != nil {
-		waiting, err := req.Facts.ApprovalWait(ctx, childSessionID)
-		if err != nil {
-			return nil, err
-		}
-		out.ApprovalWait = waiting
+		out.ApprovalWait = req.Facts.ApprovalWait(ctx, childSessionID)
 	}
 	return out, nil
 }
@@ -253,7 +248,7 @@ func activeRoundFacts(ctx context.Context, req ReadParentRequest, childSessionID
 func applyRoundJobStatus(ctx context.Context, req ReadParentRequest, task *api.WorkerTask, round *workerstate.Round) error {
 	switch task.Status {
 	case api.WorkerStatusHeld:
-		round.Hold(workerstate.HoldReason(task.HoldReason))
+		round.Held = !round.DecisionPending
 	case api.WorkerStatusPending:
 		waiting, err := jobPrerequisitePending(ctx, req, *task)
 		if err != nil {
@@ -287,11 +282,17 @@ func buildJobWorkerReading(
 		ChildSessionID: task.ChildSessionID,
 		AgentType:      task.AgentType,
 		ScopeMode:      task.EffectiveScope().Mode,
+		Isolated:       task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceRoot) != "",
 		Role:           workerstate.RoleUnbound,
 		JobStatus:      task.Status,
 		OutcomeStatus:  outcomeStatusFromJob(task),
 		Reusable:       true,
 		job:            &copied,
+	}
+	// A job outside the worker records has no worker to instruct, so it states
+	// its standing and needs nothing.
+	if task.Status.IsTerminal() {
+		wr.Need.Standing = TaskResultStanding(&copied)
 	}
 
 	if _, ok := pendingDeliveryByJob[task.ID]; ok {
@@ -307,9 +308,17 @@ func buildJobWorkerReading(
 	if round.Settled {
 		round.Reported = workercompletion.IsLegStatus(api.WorkerTaskLegStatus(task))
 	} else {
-		var err error
-		round, err = activeRoundFacts(ctx, req, task.ChildSessionID, task.ID, &task)
-		if err != nil {
+		if task.ChildSessionID != "" && req.Facts.Decisions != nil {
+			dec, ok, err := req.Facts.Decisions.Get(ctx, task.ChildSessionID)
+			if err != nil {
+				return WorkerReading{}, err
+			}
+			round.DecisionPending = ok && dec.WorkerID == task.ID
+		}
+		if task.ChildSessionID != "" && req.Facts.ApprovalWait != nil {
+			round.ApprovalWait = req.Facts.ApprovalWait(ctx, task.ChildSessionID)
+		}
+		if err := applyRoundJobStatus(ctx, req, &task, round); err != nil {
 			return WorkerReading{}, err
 		}
 	}
@@ -376,18 +385,6 @@ func resolveOverlayDisposition(
 		}
 	}
 	return OverlayNone
-}
-
-// readJob returns nil when there is no such job.
-func readJob(ctx context.Context, req ReadParentRequest, jobID string) (*api.WorkerTask, error) {
-	if req.Ledger == nil || jobID == "" {
-		return nil, nil
-	}
-	job, found, err := req.Ledger.ReadTask(ctx, jobID)
-	if err != nil || !found {
-		return nil, err
-	}
-	return job, nil
 }
 
 func jobPrerequisitePending(ctx context.Context, req ReadParentRequest, job api.WorkerTask) (bool, error) {

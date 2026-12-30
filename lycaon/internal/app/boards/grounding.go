@@ -304,9 +304,6 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		Readiness:    reader.Readiness,
 		ApprovalWait: reader.ApprovalWait,
 	})
-	if r.deps.Workers != nil && r.deps.Workers.Tasks != nil {
-		r.deps.Sessions.Manager.SetBoundedWorkerLedger(r.deps.Workers.Tasks.ParentReads)
-	}
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
 		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
 	})
@@ -330,12 +327,6 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 			ObservedRounds: aff.ObservedRounds,
 		}, nil
 	})
-	if r.deps.Storage.Database != nil {
-		sqlDB := r.deps.Storage.Database
-		r.deps.Sessions.Manager.SetWorkerRoundFacts(func(ctx context.Context, sessionID string) ([]workeroutcomes.WorkerRoundFact, error) {
-			return workeroutcomes.QuerySessionWorkerRounds(ctx, sqlDB, sessionID)
-		})
-	}
 	if r.deps.Sessions.Manager.Coordinator.ProgressClosure != nil {
 		r.deps.Sessions.Manager.Coordinator.ProgressClosure.SetStoppedWithWorkLeft(roster.Reader.WorkerStoppedWithWorkLeft)
 	}

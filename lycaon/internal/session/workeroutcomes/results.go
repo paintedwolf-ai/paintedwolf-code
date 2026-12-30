@@ -3,7 +3,6 @@ package workeroutcomes
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -36,14 +35,9 @@ type SessionLimits interface {
 
 type WorkerPresentation func(ctx context.Context, sessionID, jobID string) (attempt int, presented bool, err error)
 
-type ResultTasks interface {
-	Get(string) (*api.WorkerTask, bool)
-	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
-}
-
 type Results struct {
 	presentation   WorkerPresentation
-	tasks          ResultTasks
+	tasks          FencedTasks
 	summaries      SummaryProjection
 	cancellations  CancellationProjection
 	proofs         TerminalProofs
@@ -64,7 +58,7 @@ type ResultNotices func(ctx context.Context, jobID string) (notice map[string]an
 
 type ResultPorts struct {
 	Presentation   WorkerPresentation
-	Tasks          ResultTasks
+	Tasks          FencedTasks
 	Summaries      SummaryProjection
 	Cancellations  CancellationProjection
 	Proofs         TerminalProofs
@@ -80,10 +74,11 @@ func NewResults(ports ResultPorts) *Results {
 	return &Results{presentation: ports.Presentation, tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
-func (m *Results) SetWorkers(tasks ResultTasks)             { m.tasks = tasks }
+func (m *Results) SetWorkers(tasks FencedTasks)             { m.tasks = tasks }
 func (m *Results) SetProofs(proofs TerminalProofs)          { m.proofs = proofs }
 func (m *Results) SetDecisions(decisions WorkerDecisions)   { m.decisions = decisions }
 func (m *Results) SetWorkflowSource(source ActiveWorkflow)  { m.workflowSource = source }
+func (m *Results) SetClosure(closure ProgressClosureReader) { m.closure = closure }
 
 // SetWorkerNames names the worker a job's round belongs to in its facts.
 func (m *Results) SetWorkerNames(names workercompletion.WorkerNames) {
@@ -189,22 +184,15 @@ func (m *Results) workerCycleCompletingJobID(ctx context.Context, sessionID stri
 	return strings.TrimSpace(jobID)
 }
 
-// ReadTask returns a worker job snapshot for outcome bridging, propagating read errors.
-func (m *Results) ReadTask(ctx context.Context, jobID string) (SummaryInput, bool, error) {
+// TaskByID returns a worker job snapshot for outcome bridging.
+func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 	if m == nil || m.tasks == nil {
-		return SummaryInput{}, false, nil
+		return SummaryInput{}, false
 	}
-	task, ok, err := m.tasks.ReadTask(ctx, jobID)
-	if err != nil {
-		return SummaryInput{}, false, fmt.Errorf("read worker job %s: %w", jobID, err)
+	task, ok := m.tasks.Get(jobID)
+	if !ok {
+		return SummaryInput{}, false
 	}
-	if !ok || task == nil {
-		return SummaryInput{}, false, nil
-	}
-	return summaryInputFromTask(task), true, nil
-}
-
-func summaryInputFromTask(task *api.WorkerTask) SummaryInput {
 	out := SummaryInput{
 		JobID:           task.ID,
 		Attempt:         task.Attempt,
@@ -220,7 +208,6 @@ func summaryInputFromTask(task *api.WorkerTask) SummaryInput {
 		ProjectID:       task.ProjectID,
 	}
 	if task.Result != nil {
-		out.ChangeReport = task.Result.ChangeReport
 		out.NextRound = task.Result.NextRound
 		out.NextRefused = task.Result.NextRefused
 		out.Provenance = task.Result.Provenance
@@ -229,7 +216,7 @@ func summaryInputFromTask(task *api.WorkerTask) SummaryInput {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
 		out.GroundingOut = task.Result.Grounding
 	}
-	return out
+	return out, true
 }
 
 // ProjectResult projects a committed result to the parent transcript.
@@ -246,7 +233,6 @@ func (m *Results) ProjectResult(ctx context.Context, task SummaryInput, result a
 		return string(api.WorkerSummaryStatusCanceled), err
 	}
 	task.Summary = result.Summary
-	task.ChangeReport = result.ChangeReport
 	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
 	task.Status = result.Status
 	task.HintCode = result.HintCode

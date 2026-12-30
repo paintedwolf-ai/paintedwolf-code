@@ -292,7 +292,7 @@ func (r Reader) StateResultJobIDs(ctx context.Context, actor workerrecords.Actor
 
 // WorkerStoppedWithWorkLeft reports whether the worker that produced resultID
 // is open, has no round running or queued, and whose latest settled round did
-// not complete its assignment (P32).
+// not complete its assignment.
 func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error) {
 	if r.Records == nil || strings.TrimSpace(resultID) == "" {
 		return "", false, nil
@@ -319,39 +319,28 @@ func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecor
 		return "", false, err
 	}
 	latest, ok := snap.Latest()
-	if !ok || latest.SettledAt == "" {
+	if !ok {
 		return w.Name, false, nil
 	}
-	fact, err := r.roundFact(ctx, w, snap.Dispositions, latest)
+	need, err := r.need(ctx, snap, latest)
 	if err != nil {
 		return "", false, err
 	}
-	return w.Name, workeroutcomes.WorkerRoundStoppedWithWorkLeft(fact), nil
+	return w.Name, need.StoppedWithWorkLeft, nil
 }
 
-// roundFact reads one round as the fact worker outcomes derive from.
-func (r Reader) roundFact(ctx context.Context, w workerrecords.Worker, dispositions map[string]workerrecords.Disposition, round workerrecords.Round) (workeroutcomes.WorkerRoundFact, error) {
-	job, _, err := r.readJob(ctx, round.JobID)
+// need is what a worker's latest round asks of the coordinator. It reads the
+// job through ReadTask so a read failure is never mistaken for a missing job.
+func (r Reader) need(ctx context.Context, snap Snapshot, latest workerrecords.Round) (workeroutcomes.CoordinatorNeed, error) {
+	found, ok, err := r.readJob(ctx, latest.JobID)
 	if err != nil {
-		return workeroutcomes.WorkerRoundFact{}, err
+		return workeroutcomes.CoordinatorNeed{}, err
 	}
-	disp := dispositions[round.ResultID]
-	return workeroutcomes.WorkerRoundFact{
-		WorkerRecordID: w.ID,
-		WorkerHandle:   w.Name,
-		WorkerClosed:   w.ClosedAt != "",
-		JobID:          round.JobID,
-		Round:          int(round.Ordinal),
-		Settled:        round.SettledAt != "",
-		JobStatus:      job.Status,
-		ResultID:       round.ResultID,
-		CheckpointID:   round.CheckpointID,
-		Result:         job.Result,
-		NextRound:      int(round.NextRound),
-		NextRefused:    round.NextRefused,
-		Accounted:      disp.AccountedAt != "",
-		ChangeState:    disp.ChangeState,
-	}, nil
+	var job *api.WorkerTask
+	if ok {
+		job = &found
+	}
+	return workeroutcomes.NeedOf(snap.Worker.ClosedAt != "", latest, job, snap.Dispositions[latest.ResultID]), nil
 }
 
 // readJob returns false without an error when there is no such job.

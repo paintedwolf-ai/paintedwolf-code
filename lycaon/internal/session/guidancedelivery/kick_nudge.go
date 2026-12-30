@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -77,14 +76,7 @@ func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
 	workerFinished := anchor.InformRender(anchor.WorkerTaskFinished)
 	return func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.ReviewLoopContinue) || anchor.SameInform(id, anchor.ReviewLoopDecide) {
-			if m.workflows == nil {
-				return false
-			}
-			pending, err := m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
-			if err != nil {
-				slog.WarnContext(ctx, "Read review verdict; its guidance stays queued", "session_id", sessionID, "error", err)
-			}
-			return err == nil && !pending
+			return m.workflows != nil && !m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
 		}
 		if id == roundNotice {
 			return m.rounds != nil && !m.rounds.RoundRunning(subject)
@@ -176,11 +168,9 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		itemRenderCtx := renderCtx
 		isWorkerFinished := anchor.SameInform(kickID, anchor.WorkerTaskFinished)
 		actionGroup := ""
-		workerID := ""
 		var notice *api.WorkerResultRef
 		if isWorkerFinished {
 			subject := strings.TrimSpace(kicks.StagedSubject(sessionID))
-			workerID = subject
 			var subjectObserved workeroutcomes.CompletionObservation
 			if subject != "" && subject == observedSubject {
 				subjectObserved = observed
@@ -205,12 +195,12 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		if !ok {
 			continue
 		}
-		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, workerID, rendered.Text, notice, rendered.Parts...)
+		if isWorkerFinished && actionGroup != "" {
+			seenWorkerActionGroups[actionGroup] = true
+		}
+		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, notice, rendered.Parts...)
 		if err != nil {
 			return err
-		}
-		if isWorkerFinished && actionGroup != "" && msg.ID != "" {
-			seenWorkerActionGroups[actionGroup] = true
 		}
 		subject := kicks.AckPendingNudge(sessionID, lease)
 		if m.onKickAdmitted != nil && msg.ID != "" {
@@ -239,7 +229,7 @@ func workerFinishedActionGroup(observed workeroutcomes.CompletionObservation) st
 
 func (m *Service) appendHostKickMessage(
 	ctx context.Context,
-	sessionID, kickID, workerID, nudge string, notice *api.WorkerResultRef,
+	sessionID, kickID, nudge string, notice *api.WorkerResultRef,
 	parts ...api.MessageContentPart,
 ) (api.Message, error) {
 	nudge = strings.TrimSpace(nudge)
@@ -254,7 +244,7 @@ func (m *Service) appendHostKickMessage(
 	} else if kickID != "" {
 		kind = api.MessageKindCoordinatorGuidance
 	}
-	workerID = strings.TrimSpace(workerID)
+	workerID := ""
 	if notice != nil {
 		workerID = strings.TrimSpace(notice.JobID)
 	}
@@ -311,7 +301,7 @@ func (m *Service) TakePhase(ctx context.Context, sessionID string) ([]api.Messag
 	if !ok {
 		return nil, nil
 	}
-	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, "", text, nil)
+	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -344,25 +334,15 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 		rc.BatchSeq = state.BatchSeq
 		rc.WorkersInFlight = state.WorkersInFlight
 		rc.PendingOverlays = len(state.PendingOverlayIDs)
+		rc.PartialWorkers = len(state.WorkersNeedingCoordinatorNames)
+		rc.PartialWorkerNames = state.WorkersNeedingCoordinatorNames
 	}
 	msgs, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
 		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
 	}
-	if m.state != nil {
-		rounds, _, err := m.state.WorkerRounds(ctx, sessionID)
-		if err != nil {
-			return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load worker rounds: %w", err)
-		}
-		names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
-		rc.PartialWorkers = len(names)
-		rc.PartialWorkerNames = names
-	}
 	if !sess.IsWorkerChild() {
-		paths, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
-		if err != nil {
-			return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load landed worker changes: %w", err)
-		}
+		paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
 		if len(paths) > 0 {
 			rc.PromotedPaths = paths
 		}
@@ -420,35 +400,27 @@ func (m *Service) closureState(ctx context.Context, sessionID string) (open int,
 }
 
 // Only the active phase contributes open workflow obligations.
-func (m *Service) WorkflowObligationsOpen(ctx context.Context, sessionID string) (bool, error) {
+func (m *Service) WorkflowObligationsOpen(ctx context.Context, sessionID string) bool {
 	if m == nil || m.workflows == nil || m.frame == nil {
-		return false, nil
+		return false
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return false, nil
+		return false
 	}
 	run, err := m.workflows.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
-		return false, err
+		return false
 	}
 	sess, err := m.sessionStore.Get(ctx, sessionID)
-	if errors.Is(err, store.ErrSessionNotFound) || err == nil && sess == nil {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
+	if err != nil || sess == nil {
+		return false
 	}
 	frame, err := m.frame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
 	if err != nil {
-		return false, err
+		return false
 	}
-	for _, row := range frame.Runtime.Phases {
-		if row.ID == strings.TrimSpace(frame.RunContext.CurrentPhase) {
-			return slices.ContainsFunc(row.Gates, inject.WorkflowGateState.Blocks), nil
-		}
-	}
-	return len(frame.RunContext.FailedLeaves) > 0, nil
+	return len(unsatisfiedFrameGateLeaves(frame)) > 0
 }
 
 // Persisted failed leaves cover phases without runtime gate rows.
@@ -486,7 +458,6 @@ func (m *Service) GateObligations(ctx context.Context, sessionID string, frame i
 	if frame.Runtime.PhaseExit != nil {
 		extras = feedback.WithReviewAgents(extras, frame.Runtime.PhaseExit.ReviewAgents)
 	}
-	extras = feedback.WithRequireThreatModel(extras, frame.Runtime.PhaseRequireThreatModel)
 	extras = feedback.WithReaderFacts(extras, readerVars)
 	rows := fb.ProjectObligations(ctx, leaves, runCtx.AdvanceWhenGateMet, extras)
 	if len(rows) == 0 {

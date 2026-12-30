@@ -1,8 +1,6 @@
 package session
 
 import (
-	"context"
-
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
 	"github.com/lycaon/lycaon/internal/session/promptsource"
@@ -12,14 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WorkerCycleTasks reads worker jobs for coordinator cycle guards, outcome
 // bridging, project control, workspace admission and database assignment.
 type WorkerCycleTasks interface {
-	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
-	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
+	workeroutcomes.CycleLedger
 	workerworkspace.Tasks
 	projectcontrol.Workers
 	scope.DatabaseWorkers
@@ -151,14 +147,6 @@ func (m *Host) SetWorkerFacts(facts workeroutcomes.WorkerFactsPort) {
 	}
 }
 
-// SetBoundedWorkerLedger sets the parent-scoped unresolved read store for the
-// shared parent worker reading.
-func (m *Host) SetBoundedWorkerLedger(bounded workeroutcomes.BoundedParentLedger) {
-	if m != nil && m.Workers.State != nil {
-		m.Workers.State.SetBoundedLedger(bounded)
-	}
-}
-
 // SetDeliveredWorkers sets how surface selection counts delivered workers.
 func (m *Host) SetDeliveredWorkers(count workeroutcomes.DeliveredWorkers) {
 	if m != nil && m.Workers.State != nil {
@@ -177,14 +165,6 @@ func (m *Host) SetDeliveredWorkerIDs(list workeroutcomes.DeliveredWorkerIDs) {
 func (m *Host) SetWorkerAffordances(fn workeroutcomes.WorkerAffordances) {
 	if m != nil && m.Workers.State != nil {
 		m.Workers.State.SetWorkerAffordances(fn)
-	}
-}
-
-// SetWorkerRoundFacts sets the worker-records reader for per-worker coordinator
-// need and open-change derivation.
-func (m *Host) SetWorkerRoundFacts(read workeroutcomes.WorkerRoundsReader) {
-	if m != nil && m.Workers.State != nil {
-		m.Workers.State.SetWorkerRounds(read)
 	}
 }
 

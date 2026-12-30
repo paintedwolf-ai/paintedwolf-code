@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -68,63 +69,61 @@ func (f IncidentReplayFixture) ImplementSessionState() surface.ImplementSessionS
 		PendingOverlayIDs: append([]string(nil), f.LoopWakeState.PendingOverlayIDs...),
 	}
 	snapshot := progress.NewSnapshot("", f.ProgressRows...)
-	rounds := roundsFromReplayHistory(f.History, f.LoopWakeState.PendingOverlayIDs)
+	reading := ReadingFromHistory(f.History)
 	state.WrapupGatesLoaded = true
-	state.BatchReadyForSynthesis = workeroutcomes.BatchReadyForSynthesis(state, rounds, snapshot, true, true)
-	state.OpenRepairSinceUserIntent = workeroutcomes.OpenRepair(rounds, false)
+	state.BatchReadyForSynthesis = workeroutcomes.BatchReadyForSynthesis(state, reading, snapshot, true, true)
+	state.OpenRepairSinceUserIntent = workeroutcomes.OpenRepair(reading, false)
 	state.ProgressOpenCount = snapshot.OpenStepCount()
 	state.ProgressMissing = snapshot.Missing()
 	return state
 }
 
-func roundsFromReplayHistory(history []api.Message, pendingOverlays []string) []workeroutcomes.WorkerRoundFact {
-	pending := make(map[string]struct{}, len(pendingOverlays))
-	for _, id := range pendingOverlays {
-		pending[id] = struct{}{}
-	}
-	var rounds []workeroutcomes.WorkerRoundFact
+// ReadingFromHistory reads each worker's latest round from replayed summaries.
+func ReadingFromHistory(history []api.Message) workeroutcomes.ParentReading {
+	reading := workeroutcomes.ParentReading{Known: true}
+	at := map[string]int{}
 	for _, msg := range history {
 		ws := msg.WorkerSummary
 		if ws == nil {
 			continue
 		}
-		jobStatus := api.WorkerStatusComplete
-		settled := true
+		job := &api.WorkerTask{ID: ws.WorkerID, Status: api.WorkerStatusComplete, Result: &api.WorkerResult{
+			Status: string(ws.Status), CompletionReport: &api.WorkerCompletionReport{},
+		}}
 		switch ws.Status {
 		case api.WorkerSummaryStatusFailed:
-			jobStatus = api.WorkerStatusFailed
+			job.Status = api.WorkerStatusFailed
 		case api.WorkerSummaryStatusCanceled:
-			jobStatus = api.WorkerStatusCanceled
+			job.Status = api.WorkerStatusCanceled
 		case api.WorkerSummaryStatusNeedsDecision, api.WorkerSummaryStatusHeld:
-			jobStatus = api.WorkerStatusHeld
-			settled = false
+			job.Status = api.WorkerStatusHeld
 		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusOpen:
 		}
-		var legStatus string
 		if env, ok := workercompletion.ParseMessageEnvelope(msg); ok {
-			legStatus = env.Report.LegStatus
+			job.Result.CompletionReport.LegStatus = api.CompletionLegStatus(env.Report.LegStatus)
 		}
-		fact := workeroutcomes.WorkerRoundFact{
-			WorkerRecordID: ws.WorkerRecordID,
-			JobID:          ws.WorkerID,
-			Round:          ws.Round,
-			Settled:        settled,
-			JobStatus:      jobStatus,
-			NextRound:      ws.NextRound,
-			NextRefused:    ws.NextRefused,
-			Result: &api.WorkerResult{
-				Status:           string(ws.Status),
-				NextRound:        ws.NextRound,
-				NextRefused:      ws.NextRefused,
-				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus)},
-			},
+		round := workerrecords.Round{
+			JobID: ws.WorkerID, Ordinal: int64(ws.Round), SettledAt: "2026-01-01T00:00:00Z",
+			NextRound: int64(ws.NextRound), NextRefused: ws.NextRefused,
 		}
-		if _, isPending := pending[ws.WorkerID]; isPending {
-			fact.CheckpointID = "replay-checkpoint"
+		worker := workeroutcomes.WorkerReading{
+			Key:  workeroutcomes.WorkerRoundKey{WorkerID: ws.WorkerRecordID, Ordinal: round.Ordinal, JobID: ws.WorkerID},
+			Need: workeroutcomes.NeedOf(false, round, job, workerrecords.Disposition{}),
 		}
-		rounds = append(rounds, fact)
+		id := ws.WorkerRecordID
+		if id == "" {
+			id = ws.WorkerID
+		}
+		i, seen := at[id]
+		switch {
+		case !seen:
+			at[id] = len(reading.Workers)
+			reading.Workers = append(reading.Workers, worker)
+		case round.Ordinal >= reading.Workers[i].Key.Ordinal:
+			reading.Workers[i] = worker
+		}
 	}
-	return rounds
+	return reading
 }
 
 func fixtureDir(t *testing.T) string {

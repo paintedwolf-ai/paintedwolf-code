@@ -11,15 +11,18 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/turnexecution"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -85,7 +88,7 @@ func evaluateHasCode(t *testing.T, gc *oar.GuardContext, code string, anchors ..
 func TestWorkspaceRootEmptyWithoutBranch(t *testing.T) {
 	task := &api.WorkerTask{
 		WorkspacePath: "/primary",
-		WorkerFolders: api.WorkerFolders{WorkspaceRoot: ""},
+		WorkspaceRoot: "",
 	}
 	if got := strings.TrimSpace(task.WorkspaceRoot); got != "" {
 		t.Fatalf("WorkspaceRoot=%q want empty (not primary)", got)
@@ -268,29 +271,45 @@ var repairOnlyStates = map[string]struct{}{
 	string(api.WorkerSummaryStatusFailed): {},
 }
 
+func envelopeMessageForState(state string) api.Message {
+	jobID := "j-" + state
+	childSessionID := "child-" + state
+	status := api.WorkerSummaryStatus(state)
+	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID:          jobID,
+		ChildSessionID: childSessionID,
+		AgentType:      "implementer",
+		State:          state,
+	})
+	return api.Message{
+		Role: api.MessageRoleAssistant,
+		WorkerSummary: &api.WorkerSummaryMeta{
+			WorkerID:       jobID,
+			ChildSessionID: childSessionID,
+			AgentType:      "implementer",
+			Status:         status,
+			Envelope:       envelope,
+		},
+	}
+}
+
 func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 	for _, state := range knownWorkerEnvelopeStates {
-		fact := workeroutcomes.WorkerRoundFact{
-			WorkerRecordID: "w-" + state,
-			JobID:          "job-" + state,
-			Round:          1,
-			Settled:        state != "needs_decision" && state != "held",
-			JobStatus:      api.WorkerStatusComplete,
-			Result:         &api.WorkerResult{Status: state},
-		}
+		msg := envelopeMessageForState(state)
+		history := []api.Message{{Role: api.MessageRoleUser, Content: "do work"}, msg}
+		since := api.UserIntentBoundary(history)
+
+		job := &api.WorkerTask{Status: api.WorkerStatusComplete, Result: &api.WorkerResult{Status: state}}
 		switch state {
-		case "open":
-			fact.CheckpointID = "cp-open"
 		case "needs_decision", "held":
-			fact.JobStatus = api.WorkerStatusHeld
-		case "failed":
-			fact.JobStatus = api.WorkerStatusFailed
-		case "canceled":
-			fact.JobStatus = api.WorkerStatusCanceled
+			job.Status = api.WorkerStatusHeld
+		case "failed", "canceled":
+			job.Status = api.WorkerStatus(state)
 		}
-		outcomes := workeroutcomes.DeriveWorkerOutcomes([]workeroutcomes.WorkerRoundFact{fact})
-		blocks := len(outcomes) == 1 && (outcomes[0].HasUnsettledRound || outcomes[0].HasOpenChanges)
-		finishedLeg := len(workeroutcomes.FinishedWorkerJobs([]workeroutcomes.WorkerRoundFact{fact})) == 1
+		need := workeroutcomes.NeedOf(false, workerrecords.Round{JobID: "job", SettledAt: "2026-12-21T12:01:00Z"}, job, workerrecords.Disposition{})
+		// An open round holds wrap-up, and so do changes waiting to land.
+		blocks := need == (workeroutcomes.CoordinatorNeed{}) || state == "open"
+		finishedLeg := surface.TerminalWorkerCompletionSince(history, since)
 		_, deliberateStop := deliberateStopStates[state]
 		_, repairOnly := repairOnlyStates[state]
 

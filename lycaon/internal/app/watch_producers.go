@@ -217,37 +217,28 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 	snap.WholeSetInterruptHandles = facts.interruptHandles
 	snap.ParentGeneration = facts.generation
 	snap.HasParentGeneration = facts.hasGeneration
-	if facts.hasWorkers {
+	for _, w := range facts.reading.Workers {
+		if w.Key.JobID == "" {
+			continue
+		}
 		snap.HasWorkerCycle = true
-	}
-
-	if b.storage.Database != nil {
-		rows, err := workeroutcomes.QuerySessionWorkerRoundRows(ctx, b.storage.Database, sessionID)
+		if !w.DecisionPending || b.sessions == nil || b.sessions.Decisions == nil {
+			continue
+		}
+		dec, ok, err := b.sessions.Decisions.Get(ctx, w.ChildSessionID)
 		if err != nil {
 			return snap, err
 		}
-		if snap.OpenDecisions, err = watch.OpenDecisions(ctx, b.storage.Database, sessionID); err != nil {
-			return snap, err
-		}
-		snap.HasWorkerCycle = len(rows) > 0
-		rounds := make([]workeroutcomes.WorkerRoundFact, 0, len(rows))
-		for _, row := range rows {
-			rounds = append(rounds, row.Fact)
-		}
-		for _, settled := range workeroutcomes.LatestSettledWorkerRounds(rounds) {
-			name := settled.WorkerHandle
-			if name == "" {
-				if name, err = workerName(b, ctx, settled.JobID); err != nil {
-					return snap, err
-				}
-			}
-			snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
-				WorkerHandle: name,
-				JobID:        settled.JobID,
-				Status:       settled.Status,
-				Summary:      settled.Summary,
+		if ok && dec.WorkerID == w.Key.JobID {
+			snap.OpenDecisions = append(snap.OpenDecisions, watch.OpenWorkerDecisionFact{
+				WorkerHandle: w.Key.WorkerName, JobID: w.Key.JobID, Request: dec,
 			})
 		}
+	}
+	for _, settled := range facts.reading.SettledWorkers() {
+		snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
+			WorkerHandle: settled.Name, JobID: settled.JobID, Status: settled.Status, Summary: settled.Summary,
+		})
 	}
 	if b.scanning != nil && b.scanning.Store != nil && b.scanning.Store.Reads != nil {
 		scans, err := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
@@ -286,7 +277,7 @@ type coordinatorWatchLevelFacts struct {
 	allIdle          bool
 	overlayPending   bool
 	unknown          bool
-	hasWorkers       bool
+	reading          workeroutcomes.ParentReading
 	interruptReason  workeroutcomes.WaitInterruptReason
 	interruptHandles []string
 	generation       int64
@@ -299,17 +290,19 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 	}
 	loop := b.server.Coordinator.CoordinatorLoop()
 	overlayPending, overlayErr := loop.Waits.Subscriptions.OverlayPromoteDue(ctx, sessionID)
-	proj, hasGen, err := loop.Cycles.WholeSetWait(ctx, sessionID, excludingJobID)
+	reading, hasGen, err := loop.Cycles.ReadParent(ctx, sessionID)
 	if err == nil && overlayErr != nil {
 		return coordinatorWatchLevelFacts{}, overlayErr
 	}
-	if err != nil || !proj.Known {
+	if err != nil {
 		return coordinatorWatchLevelFacts{
+			reading:         reading,
 			overlayPending:  overlayPending,
 			unknown:         true,
 			interruptReason: workeroutcomes.WaitInterruptUnknown,
 		}, err
 	}
+	proj := reading.WholeSetWait(excludingJobID)
 	var handles []string
 	switch proj.InterruptReason {
 	case workeroutcomes.WaitInterruptDecision:
@@ -319,11 +312,10 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 	case workeroutcomes.WaitInterruptNone, workeroutcomes.WaitInterruptUnknown:
 		// No interrupt handles to attach.
 	}
-	hasWorkers := len(proj.OutstandingWorkers) > 0 || len(proj.OutstandingDeliveryJobs) > 0 || len(proj.AskingWorkers) > 0 || len(proj.ActionableDependents) > 0
 	return coordinatorWatchLevelFacts{
 		allIdle:          proj.Satisfied,
 		overlayPending:   overlayPending,
-		hasWorkers:       hasWorkers,
+		reading:          reading,
 		interruptReason:  proj.InterruptReason,
 		interruptHandles: handles,
 		generation:       proj.Generation,

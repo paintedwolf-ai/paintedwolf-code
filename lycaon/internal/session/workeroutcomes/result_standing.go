@@ -100,7 +100,7 @@ func (f resultFacts) standing() ResultStanding {
 	switch {
 	case awaitsDecision && f.jobStatus != api.WorkerStatusCanceled:
 		return StandingNeedsCoordinator
-	case f.nextRound > 0 && f.nextRefused == "":
+	case api.WorkerCarriesOn(f.nextRound, f.nextRefused):
 		return StandingContinues
 	case f.jobStatus == api.WorkerStatusCanceled || (f.jobStatus != api.WorkerStatusFailed && f.status == api.WorkerSummaryStatusCanceled):
 		return StandingStopped
@@ -130,11 +130,6 @@ func TaskResultStanding(task *api.WorkerTask) ResultStanding {
 		return StandingNeedsCoordinator
 	}
 	return factsFromResult(task.Status, task.Result).standing()
-}
-
-// RoundStanding derives the standing of a settled round.
-func RoundStanding(r WorkerRoundFact) ResultStanding {
-	return factsFromResult(r.JobStatus, r.Result).withRound(r.NextRound, r.NextRefused).standing()
 }
 
 // Standing derives the standing of a projected worker outcome.

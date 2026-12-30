@@ -135,8 +135,19 @@ func (l *liveCountsLedger) ListBySession(_ context.Context, projectID, sessionID
 	return selected, nil
 }
 
-func (l *liveCountsLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
+func (l *liveCountsLedger) ListPendingOutcomesForParent(context.Context, string, string) ([]api.WorkerTask, error) {
 	return nil, nil
+}
+
+func (l *liveCountsLedger) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return l.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+}
+
+func (l *liveCountsLedger) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
+func (l *liveCountsLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := l.Get(id)
+	return task, found, nil
 }
 
 func (l *liveCountsLedger) Get(id string) (*api.WorkerTask, bool) {

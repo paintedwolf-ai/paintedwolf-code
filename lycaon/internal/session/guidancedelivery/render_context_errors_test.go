@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -43,9 +42,6 @@ type stubCycleState struct{}
 
 func (stubCycleState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return surface.ImplementSessionState{}
-}
-func (stubCycleState) WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error) {
-	return nil, false, nil
 }
 
 type stubFrameSource struct {
