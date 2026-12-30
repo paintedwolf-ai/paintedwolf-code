@@ -109,7 +109,7 @@ func meterWithClock(ctx context.Context, c *sql.Conn, ticks int32, limit time.Du
 				err = errors.Join(&hardening.Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}, err)
 			} else if e := ctx.Err(); e != nil {
 				err = errors.Join(e, err)
-			} else if sc.timedOut() && ctx.Err() == nil {
+			} else if sc.timedOut() {
 				err = errors.Join(&hardening.Limit{Time: limit}, err)
 			}
 		}
