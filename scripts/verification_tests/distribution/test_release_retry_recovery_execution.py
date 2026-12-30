@@ -837,10 +837,15 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                         )
                         self.assertEqual(s_next["version"], "1.2.4")
                     else:
-                        d_next = self.work / f"eu-next-pacman-{step_index}"
-                        shutil.copytree(d2, d_next)
-                        r_next = {**r2, "version": "0.0.3"}
-                        (d_next / "generation.json").write_bytes(encoded(r_next))
+                        _, raw_next = pacman_repository_fixtures.generation(
+                            "pacman-0.0.3-x86_64", self.work / f"eu-next-pacman-{step_index}-raw"
+                        )
+                        r_next, d_next = self._resign_pacman_fixture(
+                            raw_next, self.work / f"eu-next-pacman-{step_index}"
+                        )
+                        next_db = next(d_next.rglob("*.db")).read_bytes()
+                        halted_db = next(d2.rglob("*.db")).read_bytes()
+                        self.assertNotEqual(next_db, halted_db, "next pacman fixture must have distinct signed .db bytes")
                         s_next = pacman_r2.publish_r2(
                             r_next, d_next, catalog, PREFIX, ORIGIN, active["generation"], True, transport=origin
                         )
@@ -1516,10 +1521,21 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                     origin.put = base_put
 
                     if step_index < trigger_idx:
+                        halted_index_bytes = []
+                        if family == "deb":
+                            for rel in ("dists/preview/InRelease", "dists/preview/Release"):
+                                candidate = offer_dir / rel
+                                if candidate.is_file():
+                                    halted_index_bytes.append(candidate.read_bytes())
+                        elif family == "pacman":
+                            halted_index_bytes.extend(p.read_bytes() for p in offer_dir.rglob("*.db"))
                         for up_key, up_bytes in halt_uploads:
                             if f"{PREFIX}/channels/" in up_key:
                                 self.assertNotIn(halted_gen.encode(), up_bytes,
                                                  f"first-release halt uploaded halted gen to {up_key}")
+                                for forbidden in halted_index_bytes:
+                                    self.assertNotEqual(up_bytes, forbidden,
+                                                        f"first-release halt uploaded halted index bytes to {up_key}")
 
                     active = origin.current(state_key)
                     self.assertEqual(active["generation"], identity(empty))

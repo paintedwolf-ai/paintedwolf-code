@@ -365,6 +365,33 @@ def _commands(step, context):
             yield step, argv
 
 
+def _task_arguments(argv):
+    """Return arguments passed to `./task` or `task` at command position, ignoring wrappers."""
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if "=" in token and not token.startswith(("-", "./", "/")):
+            index += 1
+            continue
+        if token == "env":
+            index += 1
+            while index < len(argv) and (argv[index].startswith("-") or "=" in argv[index]):
+                index += 1
+            continue
+        if token == "sudo":
+            index += 1
+            while index < len(argv) and argv[index].startswith("-"):
+                index += 1
+            continue
+        break
+    if index < len(argv) and argv[index] in {"./task", "task"}:
+        return argv[index + 1:]
+    return None
+
+
+_NON_EXECUTING_TASK_FLAGS = frozenset({"--dry", "-n", "--list", "-l", "--list-all", "-a", "--summary", "--help", "-h", "--version"})
+
+
 class WorktreeInputLaws(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -393,12 +420,11 @@ class WorktreeInputLaws(unittest.TestCase):
                     for names, cli in runs:
                         self.require_inputs(label, provided, guard, names, cli)
                     continue
-                # An env or sudo wrapper can precede the checkout's launcher.
-                if "./task" in argv:
-                    args = argv[argv.index("./task") + 1:]
-                elif argv[0] == "task":
-                    args = argv[1:]
-                else:
+                args = _task_arguments(argv)
+                if args is None:
+                    continue
+                head = args[:args.index("--")] if "--" in args else args
+                if any(flag.split("=", 1)[0] in _NON_EXECUTING_TASK_FLAGS for flag in head):
                     continue
                 names = self.task_names(args)
                 if not names:
@@ -445,6 +471,22 @@ class WorktreeInputLaws(unittest.TestCase):
                         for call in hosted_plan.profile_invocations(lane, profile)]
                 runs.extend(([call[0]], call[2:]) for call in hosted_plan.admission_runs(lane, None))
                 self.check_inputs(job, f"verification.yml::{row['lane']} ({profile})", context, runs)
+
+    def test_non_executing_and_echoed_task_commands_do_not_credit_staging(self):
+        from types import SimpleNamespace
+
+        for fake_cmd in (["echo", "./task", "gitengine:fetch"], ["./task", "--dry", "gitengine:fetch"]):
+            with self.subTest(cmd=fake_cmd):
+                fake_step = SimpleNamespace(
+                    action=lambda: "",
+                    inputs={},
+                    condition="",
+                    raw={},
+                    commands=lambda cmd=fake_cmd: [cmd, ["./task", "test:short"]],
+                )
+                fake_job = SimpleNamespace(steps=[fake_step])
+                with self.assertRaises(AssertionError):
+                    self.check_inputs(fake_job, "synthetic::job", {"runner": {"os": "Linux"}})
 
 
 if __name__ == "__main__":
