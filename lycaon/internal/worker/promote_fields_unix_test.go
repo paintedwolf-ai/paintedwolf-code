@@ -3,6 +3,8 @@
 package worker
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -124,6 +127,92 @@ func BenchmarkLiveTextLanding(b *testing.B) {
 					b.Fatal("did not compare text")
 				}
 			}
+		})
+	}
+}
+
+type inspectBeforeRollback struct {
+	MergeStore
+	inspect func()
+	failure error
+}
+
+func (s inspectBeforeRollback) CommitPromotion(context.Context, string, string, PromotionCommit) error {
+	s.inspect()
+	return s.failure
+}
+
+func TestWorkerPermissionsAcrossLandingAndUndo(t *testing.T) {
+	for _, kind := range []string{"checkpoint", "live"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			before := map[string]os.FileMode{"enable": 0644, "disable": 0755}
+			after := map[string]os.FileMode{"script": 0755, "private": 0600, "enable": 0755, "disable": 0644}
+			for name, mode := range before {
+				path := filepath.Join(dir, name)
+				testutil.FailErr(t, "seed file", os.WriteFile(path, []byte(name), mode))
+				testutil.FailErr(t, "seed mode", os.Chmod(path, mode))
+			}
+			f := layeredWorkerAt(t, nil, dir, workspace.Filesystem{})
+			if kind == "live" {
+				f.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{f.manager})
+			}
+			task := f.claim(t)
+			edit := func() {
+				for name, mode := range after {
+					path := filepath.Join(task.WorkspaceRoot, name)
+					if _, exists := before[name]; !exists {
+						testutil.FailErr(t, "new file", os.WriteFile(path, []byte(name), mode))
+					}
+					testutil.FailErr(t, "worker mode", os.Chmod(path, mode))
+				}
+			}
+			if kind == "live" {
+				edit()
+				f.completeUnsealed(t, task)
+			} else {
+				f.completeWithChange(t, task, edit)
+			}
+			_, _, published, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
+			if err != nil || published != (kind == "checkpoint") {
+				t.Fatalf("published %v for %s, %v", published, kind, err)
+			}
+			check := func(expected map[string]os.FileMode) {
+				t.Helper()
+				for name := range after {
+					path := filepath.Join(dir, name)
+					info, err := os.Lstat(path)
+					mode, exists := expected[name]
+					if !exists {
+						if !errors.Is(err, os.ErrNotExist) {
+							t.Errorf("undo left %s: %v, %v", name, info, err)
+						}
+						continue
+					}
+					if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != mode {
+						t.Errorf("%s: got %v, %v, want %v", name, info, err, mode)
+					}
+					assertFileHolds(t, path, name)
+				}
+			}
+			svc := newMergeServiceForFixture(t, f)
+			preview, err := svc.PreviewForSession(t.Context(), "", task.ID, "", nil)
+			if err != nil || len(preview.CleanPaths) != len(after) || len(preview.Conflicts) != 0 {
+				t.Fatalf("permission preview %+v, %v", preview, err)
+			}
+			failure := errors.New("cannot commit promotion")
+			store := svc.Store
+			svc.Store = inspectBeforeRollback{MergeStore: store, inspect: func() { check(after) }, failure: failure}
+			if _, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{}); !errors.Is(err, failure) {
+				t.Fatalf("commit failure returned %v", err)
+			}
+			check(before)
+			svc.Store = store
+			result, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
+			if err != nil || result.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("landing after undo: %s, %v", result.Status, err)
+			}
+			check(after)
 		})
 	}
 }
