@@ -688,7 +688,7 @@ func startSessionWithSetsidMember(t *testing.T) (*exec.Cmd, string) {
 	self, err := os.Executable()
 	testutil.FailErr(t, "locate test binary", err)
 	memberDir := t.TempDir()
-	script := fmt.Sprintf("%s -test.run=^TestReaperHelperProcess$ -test.v=false & sleep 60", strconv.Quote(self))
+	script := fmt.Sprintf("%s -test.run=^TestReaperHelperProcess$ -test.v=false & wait", strconv.Quote(self))
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", script)
 	cmd.Env = append(os.Environ(), reaperRoleEnv+"=setsid-member:"+memberDir)
 	return cmd, memberDir
@@ -737,11 +737,11 @@ func TestKnownMemberCallingSetsidEndsThroughGuardAndCompanion(t *testing.T) {
 		testutil.FailErr(t, "guard onStarted", ug.onStarted(cmd))
 
 		memberPID := waitForPIDFile(t, filepath.Join(memberDir, "ready.pid"))
-		t.Cleanup(func() { _ = syscall.Kill(memberPID, syscall.SIGKILL) })
 		memberInc, ok := osprocess.IncarnationOf(memberPID)
 		if !ok {
 			t.Fatal("failed to read member incarnation")
 		}
+		t.Cleanup(func() { _ = osprocess.Signal(memberInc, syscall.SIGKILL) })
 
 		// List session members before the child calls setsid.
 		ug.snapshotBeforeReap()
@@ -760,7 +760,7 @@ func TestKnownMemberCallingSetsidEndsThroughGuardAndCompanion(t *testing.T) {
 		if ug.unresolved {
 			t.Fatal("guard left session unresolved after known member called setsid")
 		}
-		waitForProcessGone(t, memberPID)
+		testutil.WaitFor(t, "detached member ended", memberInc.Ended)
 		if memberInc.Alive() {
 			t.Fatal("known member that called setsid survived guard cleanup")
 		}
@@ -781,11 +781,11 @@ func TestKnownMemberCallingSetsidEndsThroughGuardAndCompanion(t *testing.T) {
 		}
 
 		memberPID := waitForPIDFile(t, filepath.Join(memberDir, "ready.pid"))
-		t.Cleanup(func() { _ = syscall.Kill(memberPID, syscall.SIGKILL) })
 		memberInc, ok := osprocess.IncarnationOf(memberPID)
 		if !ok {
 			t.Fatal("failed to read member incarnation")
 		}
+		t.Cleanup(func() { _ = osprocess.Signal(memberInc, syscall.SIGKILL) })
 
 		triggerSetsid(t, memberDir, memberPID)
 		_ = cmd.Process.Kill()

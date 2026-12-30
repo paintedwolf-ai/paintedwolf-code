@@ -114,7 +114,7 @@ func runIgnoreTermChild(dir string) {
 	}
 }
 
-func startEngineLossFixture(t *testing.T, role string) (*exec.Cmd, string, int) {
+func startEngineLossFixture(t *testing.T, role string) (*exec.Cmd, string, osprocess.Incarnation) {
 	t.Helper()
 	dir := t.TempDir()
 	self, err := os.Executable()
@@ -135,13 +135,13 @@ func startEngineLossFixture(t *testing.T, role string) (*exec.Cmd, string, int) 
 		t.Fatal("engine child exited before the stop")
 	}
 	t.Cleanup(func() { _ = osprocess.Signal(child, syscall.SIGKILL) })
-	return engine, dir, childPID
+	return engine, dir, child
 }
 
 // When the app is ended by force, a program that cleans up its lock file on
 // SIGTERM gets the chance to do so before the process tree finishes.
 func TestEngineLossEndsLockHolderGently(t *testing.T) {
-	engine, dir, childPID := startEngineLossFixture(t, "engine-lock")
+	engine, dir, child := startEngineLossFixture(t, "engine-lock")
 	lockPath := filepath.Join(dir, "held.lock")
 	if _, err := os.Stat(lockPath); err != nil {
 		t.Fatalf("lock file missing before engine end: %v", err)
@@ -150,7 +150,7 @@ func TestEngineLossEndsLockHolderGently(t *testing.T) {
 	testutil.FailErr(t, "SIGKILL engine helper", engine.Process.Kill())
 	_ = engine.Wait()
 
-	waitForProcessGone(t, childPID)
+	testutil.WaitFor(t, "engine child ended", child.Ended)
 	if _, err := os.Stat(lockPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("lock file survived forced app end (program did not receive SIGTERM before SIGKILL): stat err=%v", err)
 	}
@@ -159,13 +159,13 @@ func TestEngineLossEndsLockHolderGently(t *testing.T) {
 // A program that ignores SIGTERM still ends after TerminateGrace when the app
 // is ended by force, and is not killed before the grace window.
 func TestEngineLossEscalatesAfterTerminateGrace(t *testing.T) {
-	engine, dir, childPID := startEngineLossFixture(t, "engine-ignore-term")
+	engine, dir, child := startEngineLossFixture(t, "engine-ignore-term")
 
 	killedAt := time.Now()
 	testutil.FailErr(t, "SIGKILL engine helper", engine.Process.Kill())
 	_ = engine.Wait()
 
-	waitForProcessGone(t, childPID)
+	testutil.WaitFor(t, "engine child ended", child.Ended)
 	elapsed := time.Since(killedAt)
 	// Allow slight scheduling tolerance while still proving TerminateGrace elapsed.
 	if minGrace := TerminateGrace - 200*time.Millisecond; elapsed < minGrace {

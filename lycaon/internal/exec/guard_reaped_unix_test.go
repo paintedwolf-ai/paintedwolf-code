@@ -800,3 +800,22 @@ func TestReaperDrainsMarkedChildStartedDuringEscalation(t *testing.T) {
 		t.Fatalf("mark stat %v, child %+v", err, child)
 	}
 }
+
+func TestReaperRetainsWorkWhenOnlyAMovedMemberIsKnown(t *testing.T) {
+	table := &fakeProcessTable{}
+	moved := table.add(101, 101)
+	unidentified := table.add(102, fakeSession)
+	dir := filepath.Join(t.TempDir(), "work")
+	testutil.FailErr(t, "create work directory", os.Mkdir(dir, 0o700))
+	input := fmt.Sprintf("+g%d:%d\n+m%d:%d:%d\n-g%d\n+d%s\n",
+		fakeSession, fakeSession, fakeSession, moved.inc.PID, moved.inc.Start, fakeSession, dir)
+	ops := table.ops()
+	reapWithOps(strings.NewReader(input), reaperOps{
+		processTable: ops.processTable,
+		stopPoll:     ops.stopPoll,
+		ended:        table.ended,
+	})
+	if _, err := os.Stat(dir); err != nil || moved.state != osprocess.StateExited || len(unidentified.signals) != 0 {
+		t.Fatalf("work stat %v, moved %+v, unidentified %+v", err, moved, unidentified)
+	}
+}

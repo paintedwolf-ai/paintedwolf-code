@@ -136,7 +136,9 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 
 			witness, alive := ops.sessionWitness(leader.PID, members)
 			if !alive {
-				settled = allQuiesced && sessionEnded(leader, ops.processTable)
+				if _, moved := aliveWitness(members, ops.incarnationAlive); moved {
+					settled = allQuiesced && sessionEnded(leader, ops.processTable)
+				}
 				break
 			}
 			discovered, outcome := scanSession(leader.PID, witness, ops.processTable)
