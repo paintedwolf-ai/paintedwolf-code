@@ -327,6 +327,12 @@ def execute_low_and_full_disk(binding: dict, root: Path) -> dict:
         post_dbs = _find_sqlite_databases(tmpfs_dir)
         post_checks = _check_sqlite_integrity(post_dbs)
         observations["post_enospc_databases"] = post_checks
+        baseline_rel = {p.relative_to(tmpfs_dir) for p in baseline_dbs}
+        post_rel = {p.relative_to(tmpfs_dir) for p in post_dbs}
+        missing_dbs = sorted(str(p) for p in (baseline_rel - post_rel))
+        if missing_dbs:
+            observations["missing_post_enospc_databases"] = missing_dbs
+            raise CaseFailed(f"sqlite-database-missing-after-enospc: {', '.join(missing_dbs)}")
         if not post_dbs or any(not item["ok"] for item in post_checks):
             raise CaseFailed("sqlite-database-corrupted-after-enospc")
 
@@ -376,6 +382,11 @@ def execute_low_and_full_disk(binding: dict, root: Path) -> dict:
             umount_res = _unmount_bounded_tmpfs(tmpfs_dir, used_sudo=used_sudo)
             observations["tmpfs_unmount"] = umount_res
             unmounted_ok = umount_res.get("returncode") == 0
+            if not unmounted_ok:
+                observations["tmpfs_unmount_failed"] = True
+                if status == "passed":
+                    status = "failed"
+                    observations["reason"] = "bounded-tmpfs-unmount-failed"
         if unmounted_ok:
             shutil.rmtree(tmpfs_dir, ignore_errors=True)
 

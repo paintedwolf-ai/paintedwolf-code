@@ -39,7 +39,14 @@ from .lifecycle import (
 from .profile_observer import invocations as observe_invocations
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable
-from .terminal import INPUT as TERMINAL_INPUT, SCRIPT as TERMINAL_SCRIPT, TOOLS as TERMINAL_TOOLS, TerminalProvider
+from .terminal import (
+    CALL_TOOLS as TERMINAL_CALL_TOOLS,
+    INPUT as TERMINAL_INPUT,
+    SCRIPT as TERMINAL_SCRIPT,
+    TOOLS as TERMINAL_TOOLS,
+    TerminalProvider,
+    transcript_results as terminal_transcript_results,
+)
 from .ui_adapter import GuiToolTurn
 from .workflow import ToolTurn
 
@@ -114,7 +121,7 @@ def _wait_terminal_lifecycle_completed(app: InstalledApp, session_id: str, timeo
     required = set(TERMINAL_TOOLS)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        rows = observe_invocations(app, session_id, TERMINAL_TOOLS)
+        rows = observe_invocations(app, session_id, TERMINAL_TOOLS, include_result=True)
         failed = [r for r in rows if r.get("outcome") != "completed"]
         if failed:
             raise CaseFailed(f"installed terminal tool invocation failed: {failed!r}")
@@ -123,6 +130,38 @@ def _wait_terminal_lifecycle_completed(app: InstalledApp, session_id: str, timeo
             return rows
         time.sleep(0.15)
     raise CaseFailed("installed terminal lifecycle did not complete terminal_open/send/read/close before timeout")
+
+
+def _verify_terminal_transcript(provider: TerminalProvider, results: list[dict], *, via_gui: bool) -> dict[str, str]:
+    """Validate every terminal phase result including terminal_close content and provider completion."""
+    if not via_gui:
+        try:
+            transcript = terminal_transcript_results(results)
+        except ValueError as exc:
+            raise CaseFailed(str(exc)) from exc
+    else:
+        transcript = {}
+        for row in results:
+            identifier = row.get("tool_call_id")
+            tool = row.get("tool")
+            content = row.get("content")
+            if (
+                not isinstance(identifier, str)
+                or identifier in transcript
+                or TERMINAL_CALL_TOOLS.get(identifier) != tool
+                or row.get("outcome") != "completed"
+                or not isinstance(content, str)
+                or not content
+            ):
+                raise CaseFailed("terminal transcript omitted actual unique completed invocations")
+            transcript[identifier] = content
+    try:
+        remaining = provider.step(transcript)
+    except ValueError as exc:
+        raise CaseFailed(str(exc)) from exc
+    if remaining is not None:
+        raise CaseFailed("terminal fixture settled before its full actual lifecycle")
+    return transcript
 
 
 def _spawn_unrelated_sleeper() -> tuple[subprocess.Popen, dict]:
@@ -160,6 +199,7 @@ def terminal_interaction_gui(binding: dict) -> tuple[str, dict, dict]:
                         results = turn.wait(timeout=60.0)
                     observations["turn"] = turn.observations
                     observations["tool_result_count"] = len(results)
+                    _verify_terminal_transcript(provider, results, via_gui=via_gui)
                     witness = _wait_for_json_witness(workspace / "qualification-terminal.json", timeout=15.0)
                     observations["terminal_witness"] = witness
                     if (

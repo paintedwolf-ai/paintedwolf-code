@@ -322,36 +322,56 @@ def _exercise_installed_app_restart_and_store(
     label: str,
     streams: dict[str, bytes],
 ) -> dict:
-    """Verify InstalledApp launch + restart, strict store_revision monotonicity, and store.db integrity."""
-    # Launch 1
-    app1 = InstalledApp(binding)
-    try:
-        with app1:
-            win1 = interactive_window(app1)
-            health1 = app1.request("GET", "/health")
-            if health1.get("status") != 200:
-                raise CaseFailed(f"{label}-launch1-unhealthy: /health={health1.get('status')}")
-    finally:
-        app1.stop()
-        for k, v in app1.streams().items():
-            streams[f"{label}_l1_{k}"] = v
-    _assert_capture_complete(app1, f"{label}-launch1")
-    integrity1 = _check_store_db_integrity(_store_db_path())
+    """Verify InstalledApp launch + restart, volume project persistence, strict store_revision monotonicity, and store.db integrity."""
+    with tempfile.TemporaryDirectory(dir=volume_root, prefix=f"pw-restart-{label}-") as ws_tmp:
+        ws = Path(ws_tmp).resolve()
+        # Launch 1: open a project on volume_root and observe it recorded in store.db.
+        app1 = InstalledApp(binding)
+        try:
+            with app1:
+                win1 = interactive_window(app1)
+                health1 = app1.request("GET", "/health")
+                if health1.get("status") != 200:
+                    raise CaseFailed(f"{label}-launch1-unhealthy: /health={health1.get('status')}")
+                opened = run(binding, "pw", ["open", str(ws)], timeout=30)
+                if opened.get("exit_code") != 0 or opened.get("timed_out") or opened.get("output_limit"):
+                    raise CaseFailed(f"{label}-launch1-pw-open-failed: exit_code={opened.get('exit_code')}")
+                project_before = None
+                proj_deadline = time.monotonic() + 10.0
+                while time.monotonic() < proj_deadline:
+                    project_before = project_for_owned_root(app1, ws)
+                    if project_before is not None:
+                        break
+                    time.sleep(0.25)
+                if project_before is None:
+                    raise CaseFailed(f"{label}-launch1-project-not-recorded-in-store")
+        finally:
+            app1.stop()
+            for k, v in app1.streams().items():
+                streams[f"{label}_l1_{k}"] = v
+        _assert_capture_complete(app1, f"{label}-launch1")
+        integrity1 = _check_store_db_integrity(_store_db_path())
 
-    # Launch 2 (restart persistence)
-    app2 = InstalledApp(binding)
-    try:
-        with app2:
-            win2 = interactive_window(app2)
-            health2 = app2.request("GET", "/health")
-            if health2.get("status") != 200:
-                raise CaseFailed(f"{label}-launch2-unhealthy: /health={health2.get('status')}")
-    finally:
-        app2.stop()
-        for k, v in app2.streams().items():
-            streams[f"{label}_l2_{k}"] = v
-    _assert_capture_complete(app2, f"{label}-launch2")
-    integrity2 = _check_store_db_integrity(_store_db_path())
+        # Launch 2: verify the project on volume_root is still present after restart.
+        app2 = InstalledApp(binding)
+        try:
+            with app2:
+                win2 = interactive_window(app2)
+                health2 = app2.request("GET", "/health")
+                if health2.get("status") != 200:
+                    raise CaseFailed(f"{label}-launch2-unhealthy: /health={health2.get('status')}")
+                project_after = project_for_owned_root(app2, ws)
+                if (
+                    project_after is None
+                    or project_after.get("project_id") != project_before.get("project_id")
+                ):
+                    raise CaseFailed(f"{label}-launch2-volume-project-lost-after-restart")
+        finally:
+            app2.stop()
+            for k, v in app2.streams().items():
+                streams[f"{label}_l2_{k}"] = v
+        _assert_capture_complete(app2, f"{label}-launch2")
+        integrity2 = _check_store_db_integrity(_store_db_path())
 
     rev1 = (health1.get("body") or {}).get("store_revision")
     rev2 = (health2.get("body") or {}).get("store_revision")
@@ -363,6 +383,8 @@ def _exercise_installed_app_restart_and_store(
     return {
         "volume_root": str(volume_root),
         "workspace_fstype": _mount_fstype(volume_root),
+        "project_before_restart": project_before,
+        "project_after_restart": project_after,
         "launch1_window": win1,
         "launch1_health": health1,
         "launch2_window": win2,

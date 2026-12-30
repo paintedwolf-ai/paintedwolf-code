@@ -108,6 +108,15 @@ class _FakeSleeper:
         self._alive = False
 
 
+class _FakeTerminalProvider(_FakeProvider):
+    def __init__(self, command: str):
+        super().__init__([])
+        self._real = dpg.TerminalProvider(command)
+
+    def step(self, results: dict[str, str]):
+        return self._real.step(results)
+
+
 class ProcessesGuiDriverTests(unittest.TestCase):
     # 1. processes/terminal-interaction
     def test_terminal_interaction_gui_passes_and_negative_controls_fail_closed(self):
@@ -119,11 +128,25 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             "seccomp": 2,
             "effective_capabilities": 0,
         }
+        def _env(payload: dict) -> str:
+            return json.dumps({"terminal_session": payload})
+
         all_four_invocations = [
-            {"tool": name, "outcome": "completed", "tool_call_id": f"c-{i}"}
-            for i, name in enumerate(dpg.TERMINAL_TOOLS)
+            {"tool": "terminal_open", "outcome": "completed", "tool_call_id": "terminal-fixture-open",
+             "content": _env({"id": "term-1", "confined": True, "host_execution": False, "running": True})},
+            {"tool": "terminal_send", "outcome": "completed", "tool_call_id": "terminal-fixture-send",
+             "content": _env({"id": "term-1", "confined": True, "host_execution": False, "running": True})},
+            {"tool": "terminal_read", "outcome": "completed", "tool_call_id": "terminal-fixture-read-0",
+             "content": _env({"id": "term-1", "confined": True, "host_execution": False, "running": False, "exit_code": 0})},
+            {"tool": "terminal_close", "outcome": "completed", "tool_call_id": "terminal-fixture-close",
+             "content": _env({"id": "term-1", "confined": True, "host_execution": False, "closed": True, "exit_code": 0})},
         ]
         missing_close_invocations = all_four_invocations[:-1]
+        unclosed_invocations = [
+            *all_four_invocations[:-1],
+            {"tool": "terminal_close", "outcome": "completed", "tool_call_id": "terminal-fixture-close",
+             "content": _env({"id": "term-1", "confined": True, "host_execution": False, "closed": False, "exit_code": 0})},
+        ]
 
         def run_term(
             witness: dict | None,
@@ -147,7 +170,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             with (
                 mock.patch.object(dpg, "InstalledApp", return_value=app),
                 mock.patch.object(dpg, "interactive_window", return_value={"visible": True}),
-                mock.patch.object(dpg, "TerminalProvider", _FakeProvider),
+                mock.patch.object(dpg, "TerminalProvider", _FakeTerminalProvider),
                 mock.patch.object(dpg, "GuiToolTurn", side_effect=lambda a, p, w: _FakeTurn(a, p, w, on_submit=on_submit)),
                 mock.patch.object(dpg, "observe_invocations", return_value=all_four_invocations if invocations_rows is None else invocations_rows),
                 mock.patch.object(dpg.time, "sleep", return_value=None),
@@ -160,12 +183,13 @@ class ProcessesGuiDriverTests(unittest.TestCase):
         self.assertEqual(obs["sub_assertions"]["pty_confined_roundtrip"], "passed")
         self.assertEqual(obs["sub_assertions"]["terminal_close_completed"], "passed")
 
-        # Incomplete evidence and failed terminal operations must be rejected.
+        # Incomplete evidence, unclosed terminal content, and failed operations must be rejected.
         for bad_witness, kwargs in [
             (None, {}),
             ({**good_witness, "stdin_tty": False}, {}),
             ({**good_witness, "no_new_privs": 0}, {}),
             (good_witness, {"invocations_rows": missing_close_invocations}),
+            (good_witness, {"invocations_rows": unclosed_invocations}),
             (good_witness, {"health": 500}),
             (good_witness, {"capture_complete": False}),
         ]:
