@@ -67,4 +67,24 @@ func TestInjectLinesCarryActiveReservations(t *testing.T) {
 	if packboard.ReservationsUnread(snap) || packboard.PulseFingerprint(snap, now) != before {
 		t.Fatal("holds that were read again stay unread")
 	}
+
+	// Under budget pressure, FormatInjectBodyScoped trims trailing reservation lines
+	// and reports didTruncate=true rather than silently dropping held paths.
+	packboard.EnrichSnapshotReservations(&snap, []api.BoardReservationEntry{
+		{Path: "pkg/alpha/very-long-held-file-one.go", JobID: "job-1", LegLabel: "Alpha leg"},
+		{Path: "pkg/beta/very-long-held-file-two.go", JobID: "job-2", LegLabel: "Beta leg"},
+	}, false)
+	fullLines, fullTrunc := packboard.FormatInjectBodyScoped(snap, packboard.InjectScopePulse, false, now, api.MaxBoardInjectChars)
+	if fullTrunc || !slices.ContainsFunc(fullLines, func(l string) bool { return strings.Contains(l, "very-long-held-file-two.go") }) {
+		t.Fatalf("generous budget truncated=%v lines=%q", fullTrunc, fullLines)
+	}
+	fullLen := len(strings.Join(fullLines, "\n"))
+	tightBudget := fullLen - 30
+	trimmedLines, didTrunc := packboard.FormatInjectBodyScoped(snap, packboard.InjectScopePulse, false, now, tightBudget)
+	if !didTrunc {
+		t.Fatalf("tight budget (%d < %d) reported didTruncate=false: %q", tightBudget, fullLen, trimmedLines)
+	}
+	if len(strings.Join(trimmedLines, "\n")) >= fullLen {
+		t.Fatalf("tight budget did not shrink output: %q", trimmedLines)
+	}
 }
