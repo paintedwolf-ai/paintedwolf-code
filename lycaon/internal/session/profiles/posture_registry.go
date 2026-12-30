@@ -82,6 +82,10 @@ func mergePostureOverlay(base *PostureRegistry, projectDir string) (*PostureRegi
 	if err != nil {
 		return nil, err
 	}
+	return mergePostureOverlayBytes(base, data)
+}
+
+func mergePostureOverlayBytes(base *PostureRegistry, data []byte) (*PostureRegistry, error) {
 	decoded, err := sessionposture.DecodeCatalog(data, "project postures")
 	if err != nil {
 		return nil, err

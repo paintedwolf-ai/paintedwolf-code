@@ -61,8 +61,9 @@ func (m *Service) EffectivePostures(ctx context.Context, sess *api.Session) (*Po
 	return m.loadPostureOverlays(projectDirs)
 }
 
-func postureOverlayFingerprint(dirs []string) (string, error) {
+func readPostureOverlayFiles(dirs []string) (string, [][]byte, error) {
 	var b strings.Builder
+	var files [][]byte
 	seen := map[string]struct{}{}
 	for _, dir := range dirs {
 		dir = strings.TrimSpace(dir)
@@ -82,7 +83,7 @@ func postureOverlayFingerprint(dirs []string) (string, error) {
 				b.WriteString("absent\x00")
 				continue
 			}
-			return "", err
+			return "", nil, err
 		}
 		if info.IsDir() {
 			b.WriteString("dir\x00")
@@ -90,12 +91,13 @@ func postureOverlayFingerprint(dirs []string) (string, error) {
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		sum := sha256.Sum256(data)
 		fmt.Fprintf(&b, "%x\x00", sum)
+		files = append(files, data)
 	}
-	return b.String(), nil
+	return b.String(), files, nil
 }
 
 func (m *Service) loadPostureOverlays(dirs []string) (*PostureRegistry, error) {
@@ -106,31 +108,20 @@ func (m *Service) loadPostureOverlays(dirs []string) (*PostureRegistry, error) {
 	if key == "" {
 		return m.postures, nil
 	}
-	fingerprint, err := postureOverlayFingerprint(dirs)
+	fingerprint, files, err := readPostureOverlayFiles(dirs)
 	if err != nil {
 		return nil, err
 	}
 	if cached, ok := m.postureOverlay.Load(key); ok && cached.fingerprint == fingerprint {
 		return cached.registry, nil
 	}
-	const attempts = 3
-	for range attempts {
-		before, err := postureOverlayFingerprint(dirs)
+	merged := m.postures
+	for _, data := range files {
+		merged, err = mergePostureOverlayBytes(merged, data)
 		if err != nil {
 			return nil, err
-		}
-		merged, err := MergePostureOverlays(m.postures, dirs)
-		if err != nil {
-			return nil, err
-		}
-		after, err := postureOverlayFingerprint(dirs)
-		if err != nil {
-			return nil, err
-		}
-		if before == after {
-			m.postureOverlay.Store(key, cachedPostureOverlay{fingerprint: after, registry: merged})
-			return merged, nil
 		}
 	}
-	return nil, fmt.Errorf("project postures changed while loading")
+	m.postureOverlay.Store(key, cachedPostureOverlay{fingerprint: fingerprint, registry: merged})
+	return merged, nil
 }
