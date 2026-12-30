@@ -102,11 +102,11 @@ func scheduleSourceWatchRetry(s *Store, ctx context.Context, reg Registration, e
 		s.sampler.mu.Unlock()
 	}
 	if len(gids) == 0 {
-		return (watchRetry{store: s}).retryDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: reg.WatchID}}, err)
+		return s.deadlines.retryDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: reg.WatchID}}, err)
 	}
 	var errs []error
 	for _, gid := range gids {
-		errs = append(errs, (watchRetry{store: s}).retryDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindSamplerProbe, ID: gid}}, err))
+		errs = append(errs, s.deadlines.retryDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindSamplerProbe, ID: gid}}, err))
 	}
 	return errors.Join(errs...)
 }

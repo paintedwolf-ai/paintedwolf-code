@@ -34,13 +34,6 @@ type LeaseWakeFunc func(ctx context.Context, lease awaitstore.Lease, winner awai
 // when a failed watch retry later discovers the watch is no longer waiting.
 type PlainWorkerWakeFunc func(ctx context.Context, parentSessionID, jobID, status string) error
 
-type pendingWorkerWake struct {
-	parentSessionID string
-	jobID           string
-	status          string
-	occurrenceID    string
-}
-
 // Store manages durable watch registrations, matches, deliveries and wait selections.
 type Store struct {
 	db                    db.Handle
@@ -63,11 +56,7 @@ type Store struct {
 	onProcessObserve      func(sessionID, handle string)
 	matchReceiptMint      MatchReceiptMint
 	diagnostics           diagnosticObserver
-	retryEventsMu         sync.Mutex
-	retryEventSeq         uint64
-	retryEvents           map[string]retryEventEntry
-	pendingWakesMu        sync.Mutex
-	pendingWorkerWakes    map[string][]pendingWorkerWake
+	deadlines             deadlineDispatcher
 }
 
 // NewStore requires the authority checker that rechecks each owner's grants
@@ -84,11 +73,12 @@ func NewStore(database db.Handle, clock Clock, authority AuthorityChecker) *Stor
 		clock:       clock,
 		authority:   authority,
 		heap:        NewDeadlineHeap(),
-		wakes:       newWakeWorkers(),
 		sampler:     newSampler(),
 		manifests:   newManifestStore(),
 		diagnostics: defaultDiagnostics{},
 	}
+	s.wakes = newWakeWorkers(s)
+	s.deadlines.store = s
 	s.standing = newStandingEngine(s)
 	return s
 }
@@ -154,103 +144,6 @@ func (s *Store) SetPlainWorkerWakeHandler(fn PlainWorkerWakeFunc) {
 	s.mu.Unlock()
 }
 
-func (r watchRetry) recordPendingWorkerWake(watchID string, item pendingWorkerWake) {
-	s := r.store
-	if s == nil || strings.TrimSpace(watchID) == "" || strings.TrimSpace(item.parentSessionID) == "" || strings.TrimSpace(item.jobID) == "" {
-		return
-	}
-	s.pendingWakesMu.Lock()
-	if s.pendingWorkerWakes == nil {
-		s.pendingWorkerWakes = make(map[string][]pendingWorkerWake)
-	}
-	for _, existing := range s.pendingWorkerWakes[watchID] {
-		if existing.jobID == item.jobID && existing.occurrenceID == item.occurrenceID {
-			s.pendingWakesMu.Unlock()
-			return
-		}
-	}
-	s.pendingWorkerWakes[watchID] = append(s.pendingWorkerWakes[watchID], item)
-	s.pendingWakesMu.Unlock()
-}
-
-func (r watchRetry) hasPendingWorkerWakes(watchID string) bool {
-	s := r.store
-	if s == nil || watchID == "" {
-		return false
-	}
-	s.pendingWakesMu.Lock()
-	defer s.pendingWakesMu.Unlock()
-	return len(s.pendingWorkerWakes[watchID]) > 0
-}
-
-func (r watchRetry) flushPendingWorkerWakes(ctx context.Context, watchID string) error {
-	s := r.store
-	if !s.Configured() || strings.TrimSpace(watchID) == "" {
-		return nil
-	}
-	s.pendingWakesMu.Lock()
-	items := s.pendingWorkerWakes[watchID]
-	delete(s.pendingWorkerWakes, watchID)
-	s.pendingWakesMu.Unlock()
-	if len(items) == 0 {
-		return nil
-	}
-	s.mu.RLock()
-	wakeFn := s.onPlainWorkerWake
-	s.mu.RUnlock()
-	if wakeFn == nil {
-		return nil
-	}
-	var requeue []pendingWorkerWake
-	var errs []error
-	for _, item := range items {
-		var exists int
-		err := s.db.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, item.parentSessionID).Scan(&exists)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			requeue = append(requeue, item)
-			errs = append(errs, err)
-			continue
-		}
-		stopped, err := s.IsSessionStopped(ctx, item.parentSessionID)
-		if err != nil {
-			requeue = append(requeue, item)
-			errs = append(errs, err)
-			continue
-		}
-		if stopped {
-			continue
-		}
-		var recordedCount int
-		if err := s.db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM watch_matches m JOIN watch_registrations r ON r.watch_id = m.watch_id WHERE r.session_id = ? AND m.source_occurrence_id = ?`,
-			item.parentSessionID, item.occurrenceID).Scan(&recordedCount); err != nil {
-			requeue = append(requeue, item)
-			errs = append(errs, err)
-			continue
-		}
-		if recordedCount > 0 {
-			continue
-		}
-		if err := wakeFn(ctx, item.parentSessionID, item.jobID, item.status); err != nil {
-			requeue = append(requeue, item)
-			errs = append(errs, err)
-			continue
-		}
-	}
-	if len(requeue) > 0 {
-		s.pendingWakesMu.Lock()
-		if s.pendingWorkerWakes == nil {
-			s.pendingWorkerWakes = make(map[string][]pendingWorkerWake)
-		}
-		s.pendingWorkerWakes[watchID] = append(requeue, s.pendingWorkerWakes[watchID]...)
-		s.pendingWakesMu.Unlock()
-	}
-	return errors.Join(errs...)
-}
-
 func lookupCoordinatorState(s *Store, ctx context.Context, sessionID string) (WorkerWatchStateSnapshot, bool, error) {
 	s.mu.RLock()
 	fn := s.coordinatorLookup
@@ -289,7 +182,7 @@ func retireWatchRuntime(s *Store, watchID string) {
 		return
 	}
 	s.heap.Remove(KindWatchExpiry, watchID)
-	if !(watchRetry{store: s}).hasPendingWorkerWakes(watchID) {
+	if !s.deadlines.hasPendingWorkerWakes(watchID) {
 		s.heap.Remove(KindProducerReplay, watchID)
 	}
 	s.heap.Remove(KindWatchTimer, watchID)

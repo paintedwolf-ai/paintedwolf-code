@@ -745,7 +745,7 @@ func TestStopLateSettleLeavesRunBegunAfterStopWithinSameSecondAlone(t *testing.T
 		sw.WatchID, activeOwner.ProjectID, plannedBefore, startedAfter, plannedBefore)
 	testutil.FailErr(t, "insert run-after-subsec", err)
 
-	testutil.FailErr(t, "settleStoppedSessionBefore", settleStoppedSessionBefore(store, ctx, "stopped-subsec", stopTime))
+	testutil.FailErr(t, "settleStoppedSessionBefore", store.Standing().settleStoppedSessionBefore(ctx, "stopped-subsec", stopTime))
 
 	var status string
 	err = database.QueryRowContext(ctx, `SELECT status FROM watch_runs WHERE run_id = 'run-after-subsec'`).Scan(&status)

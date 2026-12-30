@@ -11,14 +11,15 @@ import (
 const wakeConcurrency = 4
 
 type wakeWorkers struct {
+	store     *Store
 	mu        sync.Mutex
 	queue     chan string
 	scheduled map[string]bool
 	running   map[string]bool
 }
 
-func newWakeWorkers() wakeWorkers {
-	return wakeWorkers{queue: make(chan string, 64), scheduled: map[string]bool{}, running: map[string]bool{}}
+func newWakeWorkers(store *Store) wakeWorkers {
+	return wakeWorkers{store: store, queue: make(chan string, 64), scheduled: map[string]bool{}, running: map[string]bool{}}
 }
 
 func (w *wakeWorkers) begin(id string) bool {
@@ -77,7 +78,7 @@ func (s *Store) RunAmbientWakes(ctx context.Context) {
 					if ctx.Err() != nil {
 						return
 					}
-					runWake(s, ctx, id)
+					s.wakes.runWake(ctx, id)
 				}
 			}
 		}()
@@ -85,11 +86,12 @@ func (s *Store) RunAmbientWakes(ctx context.Context) {
 	workers.Wait()
 }
 
-func runWake(s *Store, ctx context.Context, id string) {
+func (w *wakeWorkers) runWake(ctx context.Context, id string) {
+	s := w.store
 	admitted, err := s.TriggerAmbientWake(ctx, id)
-	s.wakes.mu.Lock()
-	delete(s.wakes.scheduled, id)
-	s.wakes.mu.Unlock()
+	w.mu.Lock()
+	delete(w.scheduled, id)
+	w.mu.Unlock()
 	if ctx.Err() != nil {
 		return
 	}

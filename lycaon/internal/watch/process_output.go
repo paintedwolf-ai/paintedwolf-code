@@ -151,7 +151,7 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 	var errs []error
 	for _, reg := range regs {
 		if err := reconcileOutput(ctx, s, reg, handle); err != nil {
-			(watchRetry{store: s}).scheduleWatchReplay(ctx, reg.WatchID, err)
+			s.deadlines.scheduleWatchReplay(ctx, reg.WatchID, err)
 			errs = append(errs, err)
 		}
 	}
