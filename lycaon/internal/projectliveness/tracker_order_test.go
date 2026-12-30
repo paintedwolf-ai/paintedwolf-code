@@ -296,53 +296,24 @@ func TestParkNowAfterCloseReturnsFalseWithoutMutation(t *testing.T) {
 	}
 }
 
-func TestEvictionProtectsActiveSessionClaim(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := newOrderedTestHandler()
-		now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
-		clock := func() time.Time {
-			now = now.Add(time.Second)
-			return now
-		}
-		tr := New(Config{
-			ParkGrace:         time.Hour,
-			MaxActiveProjects: 2,
-			Sessions: stubErrActivityChecker{
-				active: map[string]bool{"p-session": true, "p-idle": false},
-			},
-			Handler: h,
-			Now:     clock,
-		})
-		defer tr.Close()
-
-		// p-session is oldest and has an active session reported by HasActiveProjectSessions.
-		tr.ClaimWorkspace("p-session")()
-
-		// p-idle is newer and has no active claims or sessions.
-		relIdle := tr.ClaimWorkspace("p-idle")
-		relIdle()
-
-		// Claiming p-new exceeds MaxActiveProjects (3 > 2); eviction must
-		// spare p-session and evict p-idle instead.
-		relNew := tr.ClaimWorkspace("p-new")
-		defer relNew()
-		synctest.Wait()
-
-		if tr.IsParked("p-session") {
-			t.Fatal("expected eviction to respect active session on p-session")
-		}
-		if !tr.IsParked("p-idle") {
-			t.Fatal("expected idle project p-idle to be evicted instead of p-session")
-		}
-	})
-}
-
 type stubErrActivityChecker struct {
+	mu     sync.Mutex
 	active map[string]bool
 	errs   map[string]error
 }
 
-func (c stubErrActivityChecker) HasActiveProjectSessions(_ context.Context, projectID string, _ time.Time) (bool, error) {
+func (c *stubErrActivityChecker) setErr(projectID string, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.errs == nil {
+		c.errs = map[string]error{}
+	}
+	c.errs[projectID] = err
+}
+
+func (c *stubErrActivityChecker) HasActiveProjectSessions(_ context.Context, projectID string, _ time.Time) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if err := c.errs[projectID]; err != nil {
 		return false, err
 	}
@@ -361,7 +332,7 @@ func TestEvictionRespectsHasActiveProjectSessionsAndFailsClosedOnError(t *testin
 			tr := New(Config{
 				ParkGrace:         time.Hour,
 				MaxActiveProjects: 2,
-				Sessions: stubErrActivityChecker{
+				Sessions: &stubErrActivityChecker{
 					active: map[string]bool{"p-chat": true, "p-idle": false},
 				},
 				Handler: h,
@@ -398,7 +369,7 @@ func TestEvictionRespectsHasActiveProjectSessionsAndFailsClosedOnError(t *testin
 			tr := New(Config{
 				ParkGrace:         time.Hour,
 				MaxActiveProjects: 2,
-				Sessions: stubErrActivityChecker{
+				Sessions: &stubErrActivityChecker{
 					errs: map[string]error{"p-err": errors.New("db busy")},
 				},
 				Handler: h,
@@ -418,6 +389,35 @@ func TestEvictionRespectsHasActiveProjectSessionsAndFailsClosedOnError(t *testin
 			}
 			if !tr.IsParked("p-idle") {
 				t.Fatal("expected idle project p-idle to be evicted instead of p-err")
+			}
+		})
+	})
+
+	t.Run("checker_error_fails_closed_after_grace", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newOrderedTestHandler()
+			checker := &stubErrActivityChecker{}
+			tr := New(Config{
+				ParkGrace: 5 * time.Second,
+				Sessions:  checker,
+				Handler:   h,
+			})
+			defer tr.Close()
+
+			// Release workspace while checker succeeds so the grace timer is armed.
+			tr.ClaimWorkspace("p-err")()
+			synctest.Wait()
+			if tr.IsParked("p-err") {
+				t.Fatal("expected p-err to wait for grace period before parking")
+			}
+
+			// Fail the active-session check before the grace timer fires.
+			checker.setErr("p-err", errors.New("db busy"))
+			time.Sleep(5 * time.Second)
+			synctest.Wait()
+
+			if tr.IsParked("p-err") {
+				t.Fatal("expected grace-time parking to fail closed when HasActiveProjectSessions errors")
 			}
 		})
 	})

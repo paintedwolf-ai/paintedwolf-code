@@ -21,6 +21,7 @@ type drainingProjectWork struct {
 // fencing epochs for a project watch under watchBindingMu.
 type projectWatchState struct {
 	epoch        uint64
+	parkCount    uint64
 	parked       bool
 	removed      bool
 	suspended    int
@@ -83,15 +84,15 @@ func (s *Watch) activeWatchEpoch(projectID string) (uint64, bool) {
 	return 0, true
 }
 
-func (s *Watch) admitWatchStart(projectID string, reactivate bool) (watchStartAdmission, uint64) {
+func (s *Watch) admitWatchStart(projectID string, reactivate bool) (watchStartAdmission, uint64, uint64) {
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
 	st := s.watchStates[projectID]
 	if st != nil && st.removed {
-		return watchStartRejected, 0
+		return watchStartRejected, 0, 0
 	}
 	if st != nil && st.parked && !reactivate {
-		return watchStartRejected, 0
+		return watchStartRejected, 0, 0
 	}
 	if s.hasDrainingProjectWorkLocked(projectID) || (st != nil && st.suspended > 0) {
 		st = s.watchStateLocked(projectID)
@@ -100,34 +101,39 @@ func (s *Watch) admitWatchStart(projectID string, reactivate bool) (watchStartAd
 			st.epoch++
 		}
 		st.pendingStart = true
-		return watchStartDeferred, st.epoch
+		return watchStartDeferred, st.epoch, st.parkCount
 	}
 	if st == nil {
-		return watchStartAdmitted, 0
+		return watchStartAdmitted, 0, 0
 	}
-	return watchStartAdmitted, st.epoch
+	return watchStartAdmitted, st.epoch, st.parkCount
 }
 
-func (s *Watch) confirmWatchStart(projectID string, attemptEpoch uint64, reactivate bool) (watchStartAdmission, uint64) {
+func (s *Watch) confirmWatchStart(projectID string, attemptEpoch, attemptParkCount uint64, reactivate bool) (watchStartAdmission, uint64, uint64) {
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
 	st := s.watchStates[projectID]
-	if st != nil && (st.removed || (st.parked && (!reactivate || st.epoch != attemptEpoch))) {
-		return watchStartRejected, 0
+	if st != nil && (st.removed || (st.parked && (!reactivate || st.parkCount != attemptParkCount))) {
+		return watchStartRejected, 0, 0
 	}
 	if s.hasDrainingProjectWorkLocked(projectID) || (st != nil && st.suspended > 0) {
 		if st == nil {
 			st = s.watchStateLocked(projectID)
 		}
+		if st.parked {
+			st.parked = false
+			st.epoch++
+		}
 		st.pendingStart = true
-		return watchStartDeferred, st.epoch
+		return watchStartDeferred, st.epoch, st.parkCount
 	}
-	var curEpoch uint64
+	var curEpoch, curParkCount uint64
 	if st != nil {
 		curEpoch = st.epoch
+		curParkCount = st.parkCount
 	}
 	if curEpoch != attemptEpoch {
-		return watchStartEpochChanged, curEpoch
+		return watchStartEpochChanged, curEpoch, curParkCount
 	}
 	// Only a successful lookup can reopen a parked watch. Otherwise an older
 	// job could retry in a new epoch after the explicit restart failed.
@@ -136,7 +142,7 @@ func (s *Watch) confirmWatchStart(projectID string, attemptEpoch uint64, reactiv
 		st.epoch++
 		curEpoch = st.epoch
 	}
-	return watchStartAdmitted, curEpoch
+	return watchStartAdmitted, curEpoch, curParkCount
 }
 
 func (s *Watch) takePendingWatchStartLocked(projectID string) (uint64, bool) {
@@ -245,6 +251,11 @@ func (s *Watch) bindWorkspaceWatchForEpoch(ctx context.Context, p *project.Proje
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
 	if s.watchBlockedForEpochLocked(p.ID, attemptEpoch) {
+		st := s.watchStates[p.ID]
+		if ctx.Err() == nil && (st == nil || (!st.parked && !st.removed)) &&
+			(s.hasDrainingProjectWorkLocked(p.ID) || (st != nil && st.suspended > 0)) {
+			s.watchStateLocked(p.ID).pendingStart = true
+		}
 		return false, watchStartOutcomeParkedOrSuspended, nil, 0
 	}
 	current, err := s.ProjectRegistry.Get(ctx, p.ID)
@@ -392,6 +403,7 @@ func (s *Watch) suspendProjectWatch(ctx context.Context, projectID string, park,
 	st := s.watchStateLocked(projectID)
 	if park {
 		st.parked = true
+		st.parkCount++
 		st.pendingStart = false
 		if retired {
 			st.removed = true
