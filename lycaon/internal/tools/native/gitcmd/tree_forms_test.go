@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -72,9 +73,37 @@ func sortedForms[V any](forms map[string]V) []string {
 func TestEveryGitFormSaysWhetherItReadsTheTree(t *testing.T) {
 	owners, err := NewOwners(&blobFeedbackBackend{})
 	testutil.FailErr(t, "NewOwners failed", err)
-	for _, name := range sortedForms(owners.specs) {
-		if _, runnable := formInvocations[name]; !runnable {
+	allForms := sortedForms(owners.specs)
+	seenArgv := make(map[string]string, len(allForms))
+	for _, name := range allForms {
+		inv, runnable := formInvocations[name]
+		if !runnable {
 			t.Errorf("%s has no invocation in formInvocations", name)
+			continue
+		}
+		wantTokens := strings.Fields(name)
+		if len(inv.argv) < len(wantTokens) || !slices.Equal(inv.argv[:len(wantTokens)], wantTokens) {
+			t.Errorf("%s invocation %v does not start with form tokens %v", name, inv.argv, wantTokens)
+		}
+		// Ensure inv.argv resolves to name itself rather than a more specific form.
+		for _, other := range allForms {
+			if other == name {
+				continue
+			}
+			otherTokens := strings.Fields(other)
+			if len(otherTokens) > len(wantTokens) && len(inv.argv) >= len(otherTokens) && slices.Equal(inv.argv[:len(otherTokens)], otherTokens) {
+				t.Errorf("%s invocation %v actually invokes more specific form %s", name, inv.argv, other)
+			}
+		}
+		key := strings.Join(inv.argv, "\x00")
+		if prev, dup := seenArgv[key]; dup {
+			t.Errorf("%s duplicates argv %v already used by %s", name, inv.argv, prev)
+		}
+		seenArgv[key] = name
+	}
+	for _, name := range sortedForms(formInvocations) {
+		if _, known := owners.specs[name]; !known {
+			t.Errorf("formInvocations has unknown form %s not in owners.specs", name)
 		}
 	}
 	for name := range mutateForms {
