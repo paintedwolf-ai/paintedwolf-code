@@ -36,6 +36,33 @@ func TestLinkPublishesEntryWithoutFollowingReplacedTarget(t *testing.T) {
 	}
 }
 
+func TestLinkNoReplacePreservesOccupantCreatedInBeforeCommit(t *testing.T) {
+	root := t.TempDir()
+	dest := filepath.Join(root, "link")
+	loc := Location{Root: root, Rel: "link"}
+	pub, err := Link(LinkRequest{
+		Location: loc,
+		Target:   "target",
+		Replace:  false,
+		BeforeCommit: func(Target) error {
+			return os.WriteFile(dest, []byte("occupant"), 0o600)
+		},
+	})
+	if !errors.Is(err, os.ErrExist) || pub != PublicationNotCommitted {
+		t.Fatalf("Link with concurrent occupant = (%v, %v), want (not committed, ErrExist)", pub, err)
+	}
+	info, statErr := os.Lstat(dest)
+	testutil.FailErr(t, "stat occupant", statErr)
+	if info.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("occupant regular file was replaced by symlink")
+	}
+	got, readErr := os.ReadFile(dest)
+	testutil.FailErr(t, "read occupant", readErr)
+	if string(got) != "occupant" {
+		t.Fatalf("occupant content = %q, want %q", got, "occupant")
+	}
+}
+
 func TestHardLinkRetainsAndReplacesInodeWithoutFollowingSymlink(t *testing.T) {
 	root, retainRoot := t.TempDir(), t.TempDir()
 	origPath := filepath.Join(root, "a.txt")

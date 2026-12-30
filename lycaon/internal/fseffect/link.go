@@ -83,12 +83,12 @@ func platformLink(req LinkRequest) (PublicationState, error) {
 			return PublicationNotCommitted, err
 		}
 	}
-	if _, err := parent.Lstat(name); err == nil && !req.Replace {
-		return PublicationNotCommitted, os.ErrExist
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return PublicationNotCommitted, err
-	}
-	if err := parent.Rename(tmp, name); err != nil {
+	if !req.Replace {
+		tmpRel := filepath.Join(filepath.Clean(parentRel), tmp)
+		if err := RenameNoReplace(loc.Root, tmpRel, loc.Rel); err != nil {
+			return PublicationNotCommitted, err
+		}
+	} else if err := parent.Rename(tmp, name); err != nil {
 		return PublicationNotCommitted, err
 	}
 	if err := SyncDirectory(root, filepath.Clean(parentRel)); err != nil {

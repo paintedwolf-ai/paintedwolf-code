@@ -204,7 +204,10 @@ func (s *SourceMutationService) recoverAgentEffect(ctx context.Context, row *sou
 			row.Status, row.Error = SourceMutationDiverged, "interrupted batch file effect could not be confirmed"
 			return s.Journal.update(ctx, row)
 		}
-		if effect := row.Plan.AgentEffect; effect != nil && effect.Record.BeforeSHA256 != "" && effect.Record.BeforeSHA256 == effect.Record.AfterSHA256 {
+		if effect := row.Plan.AgentEffect; effect != nil &&
+			effect.Record.Op != api.SourceChangeOpRename &&
+			effect.Record.BeforeSHA256 != "" &&
+			effect.Record.BeforeSHA256 == effect.Record.AfterSHA256 {
 			row.Status, row.Error = SourceMutationDiverged, "interrupted file effect could not be confirmed: unchanged digest"
 			return s.Journal.update(ctx, row)
 		}
