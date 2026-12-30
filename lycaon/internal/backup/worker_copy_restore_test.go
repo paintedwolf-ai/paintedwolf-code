@@ -208,10 +208,22 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 			plan, err := db.PlanUpgrade(ctx, restoredDB)
 			testutil.FailErr(t, "plan upgrade", err)
 			testutil.FailErr(t, "capture upgrade recovery", backup.CaptureUpgradeRecovery(ctx, opts2, plan, "1.0.1"))
+			// Mutate the live tree after capture so restore must put back the saved bytes.
+			strayPath := filepath.Join(tree, "post-capture-stray.txt")
+			testutil.FailErr(t, "write stray file", os.WriteFile(strayPath, []byte("stray\n"), 0o644))
+			for _, relFile := range []string{"a.txt", "added.txt", "first.txt"} {
+				p := filepath.Join(tree, relFile)
+				if _, statErr := os.Lstat(p); statErr == nil {
+					testutil.FailErr(t, "corrupt "+relFile, os.WriteFile(p, []byte("corrupted\n"), 0o644))
+				}
+			}
 			_, err = backup.StageLatestUpgradeRecovery(ctx, backup.StageOpts{ConfigDir: restored, DBPath: restoredDBPath, SQLDB: restoredDB, SchemaVersion: db.SchemaVersion})
 			testutil.FailErr(t, "stage upgrade recovery", err)
 			testutil.FailErr(t, "close restored db", restoredDB.Close())
 			testutil.FailErr(t, "apply upgrade recovery", backup.ApplyPending(ctx, restored))
+			if _, statErr := os.Lstat(strayPath); !os.IsNotExist(statErr) {
+				t.Fatalf("post-capture stray file survived recovery restore: %v", statErr)
+			}
 			assertWorkerChanges(t, restored, tree, want)
 			if verifyRestored != nil {
 				verifyRestored(t, tree)
@@ -248,6 +260,13 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 					t.Errorf("%s symlink target = %q, want ../a.txt", label, target)
 				}
 			}
+			for name, wantBody := range map[string]string{"a.txt": "changed\n", "added.txt": "new\n"} {
+				got, err := os.ReadFile(filepath.Join(tree, name))
+				testutil.FailErr(t, "read restored "+name, err)
+				if string(got) != wantBody {
+					t.Errorf("restored %s = %q, want %q", name, got, wantBody)
+				}
+			}
 		},
 	)
 
@@ -262,6 +281,11 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 			testutil.FailErr(t, "stat restored pristine", err)
 			if !info.IsDir() {
 				t.Fatalf("restored pristine is not a directory")
+			}
+			got, err := os.ReadFile(filepath.Join(tree, "first.txt"))
+			testutil.FailErr(t, "read restored first.txt", err)
+			if string(got) != "created\n" {
+				t.Errorf("restored first.txt = %q, want %q", got, "created\n")
 			}
 		},
 	)
