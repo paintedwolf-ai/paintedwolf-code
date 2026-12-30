@@ -492,7 +492,8 @@ class TierReachTests(unittest.TestCase):
         findings = tier_reach.unreached(self.index, [plain, sibling], set(), set())
         found = {f.split(":", 2)[1] for f in findings if f.startswith("sub/")}
         self.assertIn("TestSubtests/needs a pair", found)
-        # A non-literal subtest name ("line N") is unknown, so a -run filter with a subtest pattern still counts as selecting it.
+        # A non-literal subtest name ("line N") is unknown, so a -run filter
+        # with a subtest pattern still counts as selecting it.
         computed = 1 + next(i for i, line in enumerate(textwrap.dedent(SOURCES["sub/sub_test.go"]).lstrip().splitlines())
                             if "t.Run(name" in line)
         dynamic = run("dynamic", name="^TestSubtests$/^a$", environment={"EXAMPLE_PAIR": "x"})
