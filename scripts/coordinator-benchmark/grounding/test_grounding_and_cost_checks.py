@@ -366,6 +366,17 @@ class GroundingAndCostChecksTests(unittest.TestCase):
                 )
                 self.assertEqual(ranges_tagged, (delivery_log.LineRange(6, 7),))
 
+            # Interior blank lines must be preserved so A\n\nB tagged 1-3 is not misattributed to A\nB at 5-6.
+            with self.subTest("interior_blank_lines_retained"):
+                blank_fixture = Path(tmp) / "blank.txt"
+                blank_fixture.write_text("A\n\nB\nX\nA\nB\n", encoding="utf-8")
+                ranges_blank, _, _ = sidecar_evidence._derive_actual_range_and_numbering(
+                    "[read#1 blank.txt:1-3]\nA\n\nB\n",
+                    delivery_tags=("[read#1 blank.txt:1-3]",),
+                    fixture_file=blank_fixture,
+                )
+                self.assertEqual(ranges_blank, (delivery_log.LineRange(1, 3),))
+
     def test_cost_evidence_null_stage_counted_as_missing_not_attribute_error(self) -> None:
         with TemporaryDirectory() as tmp:
             run = Path(tmp)
