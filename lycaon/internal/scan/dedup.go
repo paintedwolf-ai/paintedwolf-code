@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,8 +22,7 @@ func normalizeCategories(categories []api.ScanCategory) []api.ScanCategory {
 func NormalizeScanPaths(paths []string) []string {
 	seen := make(map[string]struct{}, len(paths))
 	out := make([]string, 0, len(paths))
-	for _, raw := range paths {
-		path := strings.TrimSpace(raw)
+	for _, path := range paths {
 		if path == "" {
 			continue
 		}
