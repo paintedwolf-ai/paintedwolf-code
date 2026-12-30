@@ -145,9 +145,13 @@ func reconcileProjectSpills(ctx context.Context, projectRoot *os.Root, store *SQ
 	return removed, errors.Join(errs...)
 }
 
+// legacyChunkSpillDir is the pre-v2 chunk subdirectory name still accepted
+// during orphan spill cleanup.
+const legacyChunkSpillDir = "chunks"
+
 // isKnownScanSpillSubdir reports whether a subdirectory under scan-results
-// contains only known scan execution artifacts (chunks or base-* staging) and
-// no symlinks or unrelated entries.
+// contains only known scan execution artifact directories (chunks-v2, legacy
+// chunks, or base-* staging) and no symlinks, plain files, or unrelated entries.
 func isKnownScanSpillSubdir(spillRoot *os.Root, name string) bool {
 	sub, err := spillRoot.OpenRoot(name)
 	if err != nil {
@@ -164,11 +168,11 @@ func isKnownScanSpillSubdir(spillRoot *os.Root, name string) bool {
 		return false
 	}
 	for _, e := range entries {
-		if e.Type()&os.ModeSymlink != 0 {
+		if e.Type()&os.ModeSymlink != 0 || !e.IsDir() {
 			return false
 		}
 		n := e.Name()
-		if n != "chunks" && !strings.HasPrefix(n, "base-") {
+		if n != ScanChunkSpillDir && n != legacyChunkSpillDir && !strings.HasPrefix(n, "base-") {
 			return false
 		}
 	}
