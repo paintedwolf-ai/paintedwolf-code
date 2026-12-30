@@ -218,8 +218,8 @@ func TestAHeldWorkflowCompletionSettlesOnTheNextEvent(t *testing.T) {
 				sessions.unread.Store(false)
 				held, err := st.Sessions.Get(ctx, sess.ID)
 				testutil.FailErr(t, "read held chat", err)
-				if held.Status != api.SessionStatusBusy || !mgr.Runner.Settlement.PendingWorkflow(sess.ID) {
-					t.Fatalf("held chat is %s, pending %v", held.Status, mgr.Runner.Settlement.PendingWorkflow(sess.ID))
+				if held.Status != api.SessionStatusBusy {
+					t.Fatalf("held chat is %s before the event", held.Status)
 				}
 			}
 			if event == "the other stop ends" {
@@ -243,8 +243,18 @@ func TestAHeldWorkflowCompletionSettlesOnTheNextEvent(t *testing.T) {
 			}
 			settled, err := st.Sessions.Get(ctx, sess.ID)
 			testutil.FailErr(t, "read settled chat", err)
-			if settled.Status != api.SessionStatusIdle || mgr.Runner.Settlement.PendingWorkflow(sess.ID) {
-				t.Fatalf("chat is %s, pending %v", settled.Status, mgr.Runner.Settlement.PendingWorkflow(sess.ID))
+			if settled.Status != api.SessionStatusIdle {
+				t.Fatalf("chat is %s after the event", settled.Status)
+			}
+
+			// An idle session would hide a second settlement. Begin fresh work
+			// before replaying the wake so a stale completion would end it.
+			testutil.FailErr(t, "start another turn", st.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+			testutil.FailErr(t, "retry settlement", mgr.Runner.Settlement.SettlePending(ctx, sess.ID))
+			next, err := st.Sessions.Get(ctx, sess.ID)
+			testutil.FailErr(t, "read the next turn", err)
+			if next.Status != api.SessionStatusBusy {
+				t.Fatalf("the old completion settled new work: %s", next.Status)
 			}
 		})
 	}
