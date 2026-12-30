@@ -3,16 +3,20 @@ package extensionstate_test
 import (
 	"context"
 	"errors"
-	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 )
@@ -313,6 +317,38 @@ func TestUpdateRejectsInvalidCandidateAndPreservesBody(t *testing.T) {
 	assertNoPackInstallTransactions(t, cfgDir)
 }
 
+// blockDesiredOnBeginJournal blocks desiredPath inside commit right before
+// PublishCacheRoots and writeStateFile(lockPath), so lock publication runs and
+// desired publication fails, exercising real lock and cache rollback.
+type blockDesiredOnBeginJournal struct {
+	desiredPath   string
+	desiredBackup string
+	began         bool
+}
+
+func (j *blockDesiredOnBeginJournal) Begin(_ context.Context, _ extensionstate.Operation) (string, error) {
+	j.began = true
+	if j.desiredBackup != "" {
+		if err := os.Rename(j.desiredPath, j.desiredBackup); err != nil {
+			return "", err
+		}
+	} else {
+		if err := os.MkdirAll(filepath.Dir(j.desiredPath), 0o700); err != nil {
+			return "", err
+		}
+	}
+	if err := os.Mkdir(j.desiredPath, 0o700); err != nil {
+		return "", err
+	}
+	return "test-journal-1", nil
+}
+
+func (j *blockDesiredOnBeginJournal) FilesApplied(context.Context, string) error { return nil }
+func (j *blockDesiredOnBeginJournal) Finish(context.Context, string) error       { return nil }
+func (j *blockDesiredOnBeginJournal) Recover(context.Context, extensionstate.Publisher, extensionstate.Emitter) error {
+	return nil
+}
+
 func TestInstallFailurePreservesSelectedBody(t *testing.T) {
 	owner := testOwner(t)
 	cfgDir := os.Getenv("LYCAON_CONFIG_DIR")
@@ -328,18 +364,33 @@ func TestInstallFailurePreservesSelectedBody(t *testing.T) {
 	revision := currentRevision(t, owner, "")
 	desiredPath := mustDeviceDesiredPath(t)
 	desiredBackup := desiredPath + ".backup"
-	testutil.FailErr(t, "move desired file aside", os.Rename(desiredPath, desiredBackup))
-	testutil.FailErr(t, "block desired file path", os.Mkdir(desiredPath, 0o700))
+	desiredBefore, err := os.ReadFile(desiredPath)
+	testutil.FailErr(t, "read desired before failed reinstall", err)
+	lockBefore, err := os.ReadFile(mustDeviceLockPath(t))
+	testutil.FailErr(t, "read lock before failed reinstall", err)
 
-	_, err := owner.Apply(t.Context(), extensionstate.Intent{
+	journal := &blockDesiredOnBeginJournal{desiredPath: desiredPath, desiredBackup: desiredBackup}
+	owner.Journal = journal
+	_, err = owner.Apply(t.Context(), extensionstate.Intent{
 		Scope:            deviceScope(),
 		ExpectedRevision: revision,
 		Op:               extensionstate.InstallOp{Source: "file://" + repo, Ref: "HEAD"},
 	})
+	owner.Journal = nil
 	if err == nil {
 		t.Fatal("reinstall with an unwritable desired path must fail")
 	}
+	if !journal.began {
+		t.Fatal("reinstall failed before commit began; rollback was not exercised")
+	}
 
+	desiredAfter, err := os.ReadFile(desiredBackup)
+	testutil.FailErr(t, "read preserved desired", err)
+	lockAfter, err := os.ReadFile(mustDeviceLockPath(t))
+	testutil.FailErr(t, "read restored lock", err)
+	if string(desiredAfter) != string(desiredBefore) || string(lockAfter) != string(lockBefore) {
+		t.Fatal("failed reinstall did not restore prior desired and lock files")
+	}
 	meta, err := extpacks.ReadPackageBodyMetadata(old.PackageRoot)
 	testutil.FailErr(t, "read restored pack meta", err)
 	if meta.ResolvedRevision != old.Install.ResolvedRevision {
@@ -376,18 +427,22 @@ func TestInstallFailureDoesNotPublishNewIntent(t *testing.T) {
 
 	revision := currentRevision(t, owner, "")
 	desiredPath := mustDeviceDesiredPath(t)
-	testutil.FailErr(t, "create desired parent", os.MkdirAll(filepath.Dir(desiredPath), 0o700))
-	testutil.FailErr(t, "block desired file path", os.Mkdir(desiredPath, 0o700))
+	journal := &blockDesiredOnBeginJournal{desiredPath: desiredPath}
+	owner.Journal = journal
 	_, err := owner.Apply(t.Context(), extensionstate.Intent{
 		Scope:            deviceScope(),
 		ExpectedRevision: revision,
 		Op:               extensionstate.InstallOp{Source: "file://" + repo, Ref: "HEAD"},
 	})
+	owner.Journal = nil
 	if err == nil {
 		t.Fatal("install with an unwritable desired path must fail")
 	}
+	if !journal.began {
+		t.Fatal("install failed before commit began; lock rollback was not exercised")
+	}
 	if _, statErr := os.Stat(mustDeviceLockPath(t)); !os.IsNotExist(statErr) {
-		t.Fatalf("failed install published a lock: %v", statErr)
+		t.Fatalf("failed install left lock behind after rollback: %v", statErr)
 	}
 	assertNoPackInstallTransactions(t, cfgDir)
 }
@@ -424,24 +479,61 @@ func TestInstallStagingFailurePreservesSelectedBody(t *testing.T) {
 
 func TestInstallCanceledRequestAbortsCloneAndCleansStaging(t *testing.T) {
 	owner := testOwner(t)
+	cfgDir := os.Getenv("LYCAON_CONFIG_DIR")
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("TMP", tmp)
 	t.Setenv("TEMP", tmp)
 
-	repo := filepath.Join(t.TempDir(), "git-pack")
-	extpackstest.WriteMinimalPack(t, repo, "acme/git-pack", 1)
-	extpackstest.GitInitCommit(t, repo)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		startOnce.Do(func() { close(started) })
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
 
 	revision := currentRevision(t, owner, "")
 	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
+	defer cancel()
 
-	_, err := owner.Apply(ctx, extensionstate.Intent{
-		Scope:            deviceScope(),
-		ExpectedRevision: revision,
-		Op:               extensionstate.InstallOp{Source: "file://" + repo, Ref: "HEAD"},
-	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := owner.Apply(ctx, extensionstate.Intent{
+			Scope:            deviceScope(),
+			ExpectedRevision: revision,
+			Op:               extensionstate.InstallOp{Source: srv.URL + "/pack.git", Ref: "HEAD"},
+		})
+		done <- err
+	}()
+
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("install ended before git clone reached remote server: %v", err)
+	case <-time.After(15 * time.Second):
+		cancel()
+		<-done
+		t.Fatal("timed out waiting for git clone to start")
+	}
+
+	during, globErr := filepath.Glob(filepath.Join(tmp, "lycaon-pack-*"))
+	testutil.FailErr(t, "glob staging during clone", globErr)
+	if len(during) == 0 {
+		cancel()
+		<-done
+		t.Fatal("expected staging directory to exist while clone is in flight")
+	}
+
+	cancel()
+	err := <-done
 	if err == nil {
 		t.Fatal("install under a canceled request context must fail, not run the clone to completion")
 	}
@@ -449,12 +541,17 @@ func TestInstallCanceledRequestAbortsCloneAndCleansStaging(t *testing.T) {
 		t.Fatalf("err = %v; want it to wrap context.Canceled", err)
 	}
 	leaked, globErr := filepath.Glob(filepath.Join(tmp, "lycaon-pack-*"))
-	if globErr != nil {
-		t.Fatal(globErr)
-	}
+	testutil.FailErr(t, "glob staging after cancel", globErr)
 	if len(leaked) != 0 {
 		t.Fatalf("staging checkouts left behind after cancellation: %v", leaked)
 	}
+	if _, statErr := os.Stat(mustDeviceLockPath(t)); !os.IsNotExist(statErr) {
+		t.Fatalf("canceled install published lock file: %v", statErr)
+	}
+	if _, statErr := os.Stat(mustDeviceDesiredPath(t)); !os.IsNotExist(statErr) {
+		t.Fatalf("canceled install published desired file: %v", statErr)
+	}
+	assertNoPackInstallTransactions(t, cfgDir)
 }
 
 // Command-executing transports are rejected before process execution.
@@ -576,15 +673,19 @@ func TestRemovePreservesIntentWhenDesiredWriteFails(t *testing.T) {
 	revision := currentRevision(t, owner, "")
 	desiredPath := mustDeviceDesiredPath(t)
 	backupPath := desiredPath + ".backup"
-	testutil.FailErr(t, "move desired state", os.Rename(desiredPath, backupPath))
-	testutil.FailErr(t, "block desired state path", os.Mkdir(desiredPath, 0o700))
+	journal := &blockDesiredOnBeginJournal{desiredPath: desiredPath, desiredBackup: backupPath}
+	owner.Journal = journal
 	_, err = owner.Apply(t.Context(), extensionstate.Intent{
 		Scope:            deviceScope(),
 		ExpectedRevision: revision,
 		Op:               extensionstate.RemoveOp{PackID: "acme/rm"},
 	})
+	owner.Journal = nil
 	if err == nil {
 		t.Fatal("remove with unwritable desired state succeeded")
+	}
+	if !journal.began {
+		t.Fatal("remove failed before commit began; lock rollback was not exercised")
 	}
 	desiredAfter, readErr := os.ReadFile(backupPath)
 	testutil.FailErr(t, "read preserved desired", readErr)
