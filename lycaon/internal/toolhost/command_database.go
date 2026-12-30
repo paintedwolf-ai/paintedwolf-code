@@ -291,12 +291,23 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			return nil, workspace.Unreadable(err)
 		}
 	}
-	reach, err := recordaccess.Reach(parent, tc, boundary)
-	if err != nil {
-		return nil, workspace.ErrUnavailable
+	resolveReach := func(ctx context.Context) (*recordrelations.Reach, error) {
+		reach, err := recordaccess.Reach(ctx, tc, boundary)
+		if errors.Is(err, recordaccess.ErrUnavailable) {
+			return nil, workspace.ErrUnavailable
+		}
+		if err != nil {
+			return nil, err
+		}
+		reach.AdmitAsk = tc.Host.RecordsAdmitAsk
+		reach.Ask = tc.Host.RecordsAskDecision
+		return &reach, nil
+	}
+	if _, err := resolveReach(parent); err != nil {
+		return nil, err
 	}
 	incarnation := strconv.FormatInt(frame.Epoch(), 10)
-	return workspace.BindRecords(base, &reach, func(entry workspace.Entry) *recordrelations.Readers {
+	return workspace.BindRecords(base, resolveReach, func(entry workspace.Entry) *recordrelations.Readers {
 		if entry.Records() {
 			return tc.Host.RecordReaders
 		}

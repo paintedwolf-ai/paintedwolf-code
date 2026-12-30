@@ -20,6 +20,20 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
+// bindRecordsAuthority gives every owner under this executor the one approval
+// gate for host records and the one card that asks for them.
+func (e *Executor) bindRecordsAuthority(tc *tools.ToolContext) {
+	if policy, ok := e.Metadata.policy.(*ApprovalPolicyEngine); ok && tc.Host.RecordsApprovalGate == nil {
+		tc.Host.RecordsApprovalGate = policy.gate
+	}
+	if tc.Host.RecordsAskDecision == nil {
+		tc.Host.RecordsAskDecision = &recordrelations.AskDecision{}
+	}
+	call := *tc
+	tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
+		return e.Approvals.ApproveRecordsKinds(ctx, call, kinds, rels)
+	}
+}
 // applyPreInvokeBoundary prepares and reviews confinement.
 func (e *Executor) applyPreInvokeBoundary(
 	ctx context.Context,
