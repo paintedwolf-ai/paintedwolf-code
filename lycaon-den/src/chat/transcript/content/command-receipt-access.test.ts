@@ -161,4 +161,40 @@ describe("command receipt access", () => {
     const find = limit("/v1/sessions/{id}/program-receipt-document/search");
     expect(within(COMMAND_RECEIPT_VIEWPORT_ROWS, read) && within(COMMAND_RECEIPT_STREAM_ROWS, read) && within(COMMAND_RECEIPT_SEARCH_LIMIT, find)).toBe(true);
   });
+
+  it("preserves a segment read again after refresh began when another segment answers last", async () => {
+    const scopes = Array.from({ length: 65 }, (_, at) => ({ programId: `p${at}` }));
+    const { get, revisions } = host({ p0: 5, p64: 3 }, { settled: false });
+    const access = await open(get, scopes);
+
+    // Refresh starts for both segments; segment 0 answers early with r2 while segment 1 waits.
+    revisions.p0 = "r2".padEnd(64, "0");
+    revisions.p64 = "r2".padEnd(64, "0");
+    let releaseSeg1!: () => void;
+    const seg1Gate = new Promise<void>((resolve) => { releaseSeg1 = resolve; });
+    const baseImpl = get.getMockImplementation()!;
+    let interceptedSeg1 = false;
+    get.mockImplementation(async (session, segScopes, window) => {
+      if (!interceptedSeg1 && segScopes[0] === "p64" && window.revision === undefined) {
+        interceptedSeg1 = true;
+        await seg1Gate;
+      }
+      return baseImpl(session, segScopes, window);
+    });
+
+    const refreshing = access.refresh(signal());
+    await vi.waitFor(() => expect(interceptedSeg1).toBe(true));
+
+    // While segment 1 is still pending, segment 0 advances to r3 and is read again.
+    revisions.p0 = "r3".padEnd(64, "0");
+    const reread = await access.read(0, signal());
+    expect(JSON.parse(reread[0]!.text).revision).toBe("r3");
+    expect(access.revision().split(":")[0]).toBe("r3".padEnd(64, "0"));
+
+    // Segment 1 answers last; refresh completes without reverting segment 0 to r2.
+    releaseSeg1();
+    await refreshing;
+    expect(access.revision()).toBe(`${"r3".padEnd(64, "0")}:${"r2".padEnd(64, "0")}`);
+    expect(JSON.parse(access.peek(0)!.text).revision).toBe("r3");
+  });
 });

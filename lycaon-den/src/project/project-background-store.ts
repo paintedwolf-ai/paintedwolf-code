@@ -734,6 +734,8 @@ async function resyncProjectBackgroundInternal(
     sameClientResyncInFlight && isReconnect && !s.resyncReconnect;
   const { hadPriorRead, fetchedAtPatchSeq } = beginRead(s, client, followUp);
 
+  const startFreshReconnectRead =
+    isReconnect && (followUp || !sameClientResyncInFlight || crossesReconnectBoundary);
   if (followUp) {
     s.resyncClient = client;
     s.resyncReconnect = isReconnect;
@@ -746,7 +748,7 @@ async function resyncProjectBackgroundInternal(
     s.resyncBufferOverflowed = false;
     s.resyncClient = client;
     s.resyncReconnect = isReconnect;
-    s.resyncStartedWithPriorRead = hadPriorRead;
+    s.resyncStartedWithPriorRead = startFreshReconnectRead ? false : hadPriorRead;
   }
   s.resyncInFlight = true;
   s.loading = true;
@@ -759,7 +761,9 @@ async function resyncProjectBackgroundInternal(
     endRead(id, s);
   };
   try {
-    const snapshot = await client.listProjectBackgroundProcesses(id);
+    const snapshot = await (startFreshReconnectRead
+      ? client.listProjectBackgroundProcesses(id, { bypassSharedRead: true })
+      : client.listProjectBackgroundProcesses(id));
     finishRead();
     if (states.get(id) !== s || s.generation !== generation) return;
     if (seq < s.lastCommittedSnapshotSeq) {

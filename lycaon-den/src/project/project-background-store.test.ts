@@ -980,9 +980,9 @@ describe("project-background-store", () => {
       ports: ["127.0.0.1:9000"],
     });
 
-    // Reconnect resync starts while the pre-resync GET is still in flight on the same client.
+    // Reconnect resync starts a fresh GET past the pre-resync read on the same client.
     const resync = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true });
-    expect(fetchCalls).toBe(1);
+    expect(fetchCalls).toBe(2);
 
     resolves[0]?.(
       new Response(
@@ -993,9 +993,8 @@ describe("project-background-store", () => {
         { status: 200, headers: { "content-type": "application/json" } },
       ),
     );
-    await vi.waitFor(() => expect(fetchCalls).toBe(2));
 
-    // Bounded fresh follow-up reflects rev 6 after the prior read retired.
+    // Fresh reconnect GET reflects rev 6.
     resolves[1]?.(
       new Response(
         JSON.stringify({
@@ -1041,7 +1040,7 @@ describe("project-background-store", () => {
     expect(fetchCalls).toBe(1);
 
     const reconnect = resyncProjectBackground(client, "proj_1", { reconnect: true });
-    expect(fetchCalls).toBe(1);
+    expect(fetchCalls).toBe(2);
 
     // Intervening new-epoch event rev 2 arrives while the prior read is still in flight.
     applyProjectBackgroundEvent({
@@ -1160,9 +1159,9 @@ describe("project-background-store", () => {
       ports: ["127.0.0.1:6000"],
     });
 
-    // Reconnect crosses boundary on the same client while GET #1 is still in flight.
+    // Reconnect crosses boundary on the same client and starts a fresh GET immediately.
     const reconnect = resyncProjectBackground(client, "proj_1", { reconnect: true });
-    expect(fetchCalls).toBe(1);
+    expect(fetchCalls).toBe(2);
 
     resolves[0]?.(
       new Response(
@@ -1170,7 +1169,6 @@ describe("project-background-store", () => {
         { status: 200, headers: { "content-type": "application/json" } },
       ),
     );
-    await vi.waitFor(() => expect(fetchCalls).toBe(2));
 
     resolves[1]?.(
       new Response(
@@ -1390,5 +1388,47 @@ describe("project-background-store", () => {
     expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.ports).toEqual([
       "127.0.0.1:1111",
     ]);
+  });
+
+  it("starts a fresh read on reconnect when an older external read is still in flight and shares it with a second reconnect", async () => {
+    const resolvers: Array<(res: Response) => void> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      () => new Promise<Response>((resolve) => { resolvers.push(resolve); }),
+    );
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "test-token",
+    });
+
+    const external = client.listProjectBackgroundProcesses("proj_1");
+    expect(resolvers).toHaveLength(1);
+
+    const r1 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    expect(resolvers).toHaveLength(2);
+
+    const r2 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    expect(resolvers).toHaveLength(2);
+
+    resolvers[1]!(
+      new Response(
+        JSON.stringify({
+          revision: 1,
+          processes: [makeProcess({ process_id: "bg_fresh", command: "fresh-cmd" })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    resolvers[0]!(
+      new Response(
+        JSON.stringify({
+          revision: 50,
+          processes: [makeProcess({ process_id: "bg_stale", command: "stale-cmd" })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    await Promise.all([external, r1, r2]);
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe("bg_fresh");
   });
 });

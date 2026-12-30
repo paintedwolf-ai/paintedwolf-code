@@ -86,7 +86,10 @@ export interface ProjectsClient {
     req?: LaunchBlueprintRequest,
   ): Promise<LaunchBlueprintResponse>;
   getProjectCostReport(projectId: string, query?: { limit?: number; cursor?: string; search?: string; sort?: "cost" | "tokens" | "activity" | "id" }): Promise<ProjectCostReport>;
-  listProjectBackgroundProcesses(projectId: string): Promise<ProjectBackgroundProcessListResponse>;
+  listProjectBackgroundProcesses(
+    projectId: string,
+    opts?: ReadFreshnessOptions,
+  ): Promise<ProjectBackgroundProcessListResponse>;
   stopProjectBackgroundProcess(projectId: string, processId: string): Promise<BackgroundProcessStopResult>;
 }
 
@@ -186,8 +189,11 @@ export function createProjectsClient(j: JsonRequester): ProjectsClient {
       if (opts?.sessionId) query.set("session_id", opts.sessionId);
       return j(`/v1/projects/${projectId}/agent-context?${query.toString()}`);
     },
-    listProjectBackgroundProcesses: (projectId) =>
-      j(`/v1/projects/${encodeURIComponent(projectId)}/background`),
+    listProjectBackgroundProcesses: (projectId, opts) =>
+      j(
+        `/v1/projects/${encodeURIComponent(projectId)}/background`,
+        opts?.bypassSharedRead ? { bypassSharedRead: true } : undefined,
+      ),
     stopProjectBackgroundProcess: (projectId, processId) =>
       j(
         `/v1/projects/${encodeURIComponent(projectId)}/background/${encodeURIComponent(processId)}/stop`,

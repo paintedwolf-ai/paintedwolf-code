@@ -172,13 +172,16 @@ export async function enrichCreatedSession(
   const scope: SessionChatScope | null =
     projectId && sid ? { projectId, sessionId: sid } : null;
   const shouldApply = opts.shouldApply ?? (() => true);
+  let epoch = appStore.state.sessionViewEpoch;
+  const expectedWorkerEventEpoch = appStore.state.workerEventEpochs[sid] ?? 0;
+  const isCurrent = () => appStore.state.sessionViewEpoch === epoch && shouldApply();
 
   // Start created sessions from an empty cache.
   if (scope) dropSessionChatCache(scope);
 
   const snapshotRead = beginSessionSnapshotRead(appStore, sid);
   const initialTurnClock = appStore.state.turnClock;
-  const canApply = () => snapshotRead.isSameBackend() && shouldApply();
+  const canApply = () => snapshotRead.isSameBackend() && isCurrent();
   const matchesCurrentSession = () => {
     const current = appStore.state.currentSession;
     return !current || current.id.trim() === sid;
@@ -207,11 +210,12 @@ export async function enrichCreatedSession(
         (preserveLive || liveTurnClock !== initialTurnClock)
           ? { ...bootstrap, turn_clock: liveTurnClock }
           : bootstrap;
-      installSessionBootstrapChrome(
+      epoch = installSessionBootstrapChrome(
         appStore,
         effectiveBootstrap,
         installedSession,
         continuationFetch,
+        expectedWorkerEventEpoch,
       );
     } finally {
       continuationFetch.finish();
@@ -393,12 +397,15 @@ export async function resumeChatSession(
     }
   }
 
+  let epoch = appStore.state.sessionViewEpoch;
+  const expectedWorkerEventEpoch = appStore.state.workerEventEpochs[sid] ?? 0;
+  const isCurrent = () => appStore.state.sessionViewEpoch === epoch && shouldApply();
   const continuationFetch = beginContinuationSnapshotFetch(sid);
   let bootstrap;
   try {
     bootstrap = await client.getSessionBootstrap(sid, { signal: opts?.signal });
     const { session } = bootstrap;
-    if (!shouldApply()) return;
+    if (!isCurrent()) return;
     const actualSessionId = session.id?.trim();
     if (actualSessionId && actualSessionId !== sid) {
       throw new Error(`bootstrap returned session ${actualSessionId}, expected ${sid}`);
@@ -408,7 +415,13 @@ export async function resumeChatSession(
     if (expectedProjectId && actualProjectId && actualProjectId !== expectedProjectId) {
       throw new Error(`session ${sid} belongs to project ${actualProjectId}, expected ${expectedProjectId}`);
     }
-    installSessionBootstrapChrome(appStore, bootstrap, session, continuationFetch);
+    epoch = installSessionBootstrapChrome(
+      appStore,
+      bootstrap,
+      session,
+      continuationFetch,
+      expectedWorkerEventEpoch,
+    );
   } finally {
     continuationFetch.finish();
   }
@@ -418,7 +431,7 @@ export async function resumeChatSession(
   // Registration preserves recent ordering.
   if (recents) registerRecentTitle(recents, session);
   await yieldUiThreadIfNeeded(transcript.messages);
-  if (!shouldApply()) return;
+  if (!isCurrent()) return;
   await applySessionTranscriptSnapshot(
     appStore,
     client,
@@ -427,7 +440,7 @@ export async function resumeChatSession(
     transcript,
     projects,
   );
-  if (!shouldApply()) return;
+  if (!isCurrent()) return;
   applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
   if (scope) rememberSessionChatFromStore(appStore, scope);
 }

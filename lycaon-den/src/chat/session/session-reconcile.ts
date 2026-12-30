@@ -154,6 +154,7 @@ export async function reconcileActiveScope(
   const request = {};
   bootstrapRequests.set(appStore, request);
   const shouldApply = () => matchesView() && bootstrapRequests.get(appStore) === request;
+  const expectedWorkerEventEpoch = appStore.state.workerEventEpochs[sessionId] ?? 0;
   const continuationFetch = beginContinuationSnapshotFetch(sessionId);
   try {
     const bootstrap = await client.getSessionBootstrap(sessionId, { signal: opts?.signal });
@@ -167,7 +168,13 @@ export async function reconcileActiveScope(
     if (projectId && actualProjectId && actualProjectId !== projectId) {
       throw new Error(`reconcile session ${sessionId} belongs to project ${actualProjectId}, expected ${projectId}`);
     }
-    epoch = installSessionBootstrapChrome(appStore, bootstrap, bootstrap.session, continuationFetch);
+    epoch = installSessionBootstrapChrome(
+      appStore,
+      bootstrap,
+      bootstrap.session,
+      continuationFetch,
+      expectedWorkerEventEpoch,
+    );
     if (opts?.resumeEvents !== false) {
       resumeProjectEventsAfter(bootstrap.event_cursor);
     }

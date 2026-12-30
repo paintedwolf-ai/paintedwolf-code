@@ -474,16 +474,9 @@ export function subscribeEvents(
       if (session.action === SESSION_EVENT_ACTION.DELETED) confirmDeletedSession(connection, session.id);
       snapshotReads.invalidate(session.id);
     }
-    if (envelope.topic === EVENT_TOPIC.PROJECT) {
-      const eventProjectId = envelope.data.id?.trim();
-      evictSharedReads(
-        connection,
-        eventProjectId ? `/v1/projects/${eventProjectId}` : "/v1/projects",
-      );
-    } else if (envelope.topic === EVENT_TOPIC.SESSION) {
-      evictSharedReads(connection, `/v1/sessions/${envelope.data.id}`);
-    } else if (envelope.topic === EVENT_TOPIC.SETTINGS) {
-      evictSharedReads(connection, "/v1/settings");
+    // Turn-clock ticks do not mutate server state; every other event drops running reads.
+    if (envelope.topic !== EVENT_TOPIC.TURN_CLOCK) {
+      evictSharedReads(connection);
     }
     if (envelope.topic === EVENT_TOPIC.GROUNDING) {
       publishGroundingEventNotice(envelope.data, projectId);
@@ -539,7 +532,10 @@ export function subscribeEvents(
           stopFallback();
           attempt = 0;
           options.storeActions?.setSidecarStatus("connected");
-          if (notifyOpen) options.onOpen?.("reconnect");
+          if (notifyOpen) {
+            evictSharedReads(connection);
+            options.onOpen?.("reconnect");
+          }
         }
       }
     },
@@ -601,6 +597,7 @@ export function subscribeEvents(
                 if (!applyRecoveryOpenAttempted) {
                   applyRecoveryOpenAttempted = true;
                   applyRecoveryOpenPending = false;
+                  if (openReason === "reconnect") evictSharedReads(connection);
                   options.onOpen?.(openReason);
                   if (applyFailurePending && !closed) {
                     options.storeActions?.setSidecarStatus(
@@ -617,6 +614,7 @@ export function subscribeEvents(
                 stopFallback();
                 attempt = 0;
                 options.storeActions?.setSidecarStatus("connected");
+                if (openReason === "reconnect") evictSharedReads(connection);
                 options.onOpen?.(openReason);
               }
             }

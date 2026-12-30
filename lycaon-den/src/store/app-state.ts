@@ -207,7 +207,7 @@ export function createAppStore(
     setLoading(isLoading) {
       setState((draft) => { draft.isLoading = isLoading; });
     },
-    installSessionBootstrap(bootstrap, sessionOverride, continuationFetch) {
+    installSessionBootstrap(bootstrap, sessionOverride, continuationFetch, expectedWorkerEventEpoch) {
       const session = sessionOverride ?? bootstrap.session;
       const sid = session.id.trim();
       applyBootstrapContinuations(session.project_id, bootstrap.continuations ?? [], continuationFetch);
@@ -215,13 +215,26 @@ export function createAppStore(
       settleSessionModeIntent(actions, session);
       const queue = rememberQueueDraft(sid, bootstrap.queue);
       setState((draft) => {
+        const sameSession = draft.currentSession?.id?.trim() === sid;
+        const priorEpoch = draft.sessionViewEpoch;
         draft.sessionViewEpoch++;
         draft.currentSession = replaceSessionWithMode(draft.currentSession, session);
+        const keepProgress =
+          sameSession &&
+          progressRevisionEpoch === priorEpoch &&
+          draft.progress != null &&
+          (bootstrap.progress == null || bootstrap.progress.revision < draft.progress.revision);
         progressRevisionEpoch = draft.sessionViewEpoch;
-        findingsRevisionEpoch = draft.sessionViewEpoch;
-        draft.progress = bootstrap.progress;
+        if (!keepProgress) draft.progress = bootstrap.progress;
         draft.turnClock = bootstrap.turn_clock;
-        draft.findings = loaded(bootstrap.findings ?? null);
+        const previousFindings = valueOf(draft.findings);
+        const keepFindings =
+          sameSession &&
+          findingsRevisionEpoch === priorEpoch &&
+          previousFindings != null &&
+          (bootstrap.findings == null || bootstrap.findings.revision < previousFindings.revision);
+        findingsRevisionEpoch = draft.sessionViewEpoch;
+        if (!keepFindings) draft.findings = loaded(bootstrap.findings ?? null);
         draft.queueDraft = queue;
         draft.coordinatorRunContext = bootstrap.coordinator;
         mutateSessionActivity(draft, sid, (entry) => {
@@ -236,12 +249,18 @@ export function createAppStore(
             bootstrap.active_llm_call_epoch,
           );
         });
-        const replaced = draft.workers.filter((worker) => worker.parent_session_id?.trim() === sid);
-        const otherWorkers = draft.workers.filter(
-          (worker) => worker.parent_session_id?.trim() !== sid,
-        );
-        draft.workers = [...otherWorkers, ...bootstrap.workers];
-        dropWorkerTranscripts(draft.workerTranscripts, replaced, bootstrap.workers);
+        const workerEpochMoved =
+          sameSession &&
+          expectedWorkerEventEpoch !== undefined &&
+          (draft.workerEventEpochs[sid] ?? 0) !== expectedWorkerEventEpoch;
+        if (!workerEpochMoved) {
+          const replaced = draft.workers.filter((worker) => worker.parent_session_id?.trim() === sid);
+          const otherWorkers = draft.workers.filter(
+            (worker) => worker.parent_session_id?.trim() !== sid,
+          );
+          draft.workers = [...otherWorkers, ...bootstrap.workers];
+          dropWorkerTranscripts(draft.workerTranscripts, replaced, bootstrap.workers);
+        }
         draft.pendingCheckpoints = bootstrap.checkpoints.map(pendingFromEvent);
       });
       reconcilePendingOnQueueDraft({ state, actions }, sid, queue);

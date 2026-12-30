@@ -208,10 +208,11 @@ describe("connection-scoped shared read freshness", () => {
     expect(res2.roots).toEqual([]);
   });
 
-  it("preserves same-generation coalescing, narrow scope across unrelated writes, abort isolation, and connection isolation", async () => {
+  it("preserves same-generation coalescing and connection isolation while evicting all running reads on any write on the same connection", async () => {
     const p1 = makeProject("p1", [], null, 1);
+    const p1Fresh = makeProject("p1", [makeRoot("r1")], null, 2);
     const p1b = makeProject("p1", [], null, 1);
-    let releaseP1A!: (res: Response) => void;
+    let releaseP1AFirst!: (res: Response) => void;
     let releaseP1B!: (res: Response) => void;
     let getP1ACalls = 0;
     let getP1BCalls = 0;
@@ -219,7 +220,13 @@ describe("connection-scoped shared read freshness", () => {
       const url = String(input);
       if (url === "http://127.0.0.1:8787/v1/projects/p1" && (init?.method ?? "GET") === "GET") {
         getP1ACalls++;
-        return new Promise<Response>((resolve) => { releaseP1A = resolve; });
+        if (getP1ACalls === 1) {
+          return new Promise<Response>((resolve) => { releaseP1AFirst = resolve; });
+        }
+        return new Response(JSON.stringify(p1Fresh), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
       if (url === "http://127.0.0.1:8788/v1/projects/p1" && (init?.method ?? "GET") === "GET") {
         getP1BCalls++;
@@ -240,28 +247,31 @@ describe("connection-scoped shared read freshness", () => {
     const clientA = createLycaonClient(connA);
     const clientB = createLycaonClient(connB);
 
-    // Start GET p1 on connA and connB.
+    // Concurrent reads without an intervening write share one request.
     const readA1 = clientA.getProject("p1");
+    const readA1Coalesced = clientA.getProject("p1");
     const readB1 = clientB.getProject("p1");
-    await vi.waitFor(() => expect(releaseP1A).toBeTypeOf("function"));
+    await vi.waitFor(() => expect(releaseP1AFirst).toBeTypeOf("function"));
     await vi.waitFor(() => expect(releaseP1B).toBeTypeOf("function"));
-
-    // Unrelated write to p2 on connA must NOT evict GET p1 on connA.
-    await clientA.detachProjectRoot("p2", "r2");
-    const readA2 = clientA.getProject("p1");
     expect(getP1ACalls).toBe(1);
 
-    // Write to p1 on connA must NOT evict GET p1 on connB.
+    // Any write on connA evicts all running reads on connA, even across resources.
+    await clientA.detachProjectRoot("p2", "r2");
+    const readA2 = clientA.getProject("p1");
+    expect(getP1ACalls).toBe(2);
+
+    // Writes on connA do not evict running reads on connB.
     await clientA.detachProjectRoot("p1", "r1");
     const readB2 = clientB.getProject("p1");
     expect(getP1BCalls).toBe(1);
 
-    releaseP1A(new Response(JSON.stringify(p1), { status: 200, headers: { "Content-Type": "application/json" } }));
+    releaseP1AFirst(new Response(JSON.stringify(p1), { status: 200, headers: { "Content-Type": "application/json" } }));
     releaseP1B(new Response(JSON.stringify(p1b), { status: 200, headers: { "Content-Type": "application/json" } }));
-    const [a1, a2, b1, b2] = await Promise.all([readA1, readA2, readB1, readB2]);
+    const [a1, a1c, a2, b1, b2] = await Promise.all([readA1, readA1Coalesced, readA2, readB1, readB2]);
     expect(a1.id).toBe("p1");
-    expect(a2.id).toBe("p1");
-    expect(a1).not.toBe(a2);
+    expect(a1c.id).toBe("p1");
+    expect(a1).not.toBe(a1c);
+    expect(a2.roots).toHaveLength(1);
     expect(b1.id).toBe("p1");
     expect(b2.id).toBe("p1");
   });
@@ -474,5 +484,229 @@ describe("connection-scoped shared read freshness", () => {
     }));
     await Promise.all([staleProject, staleDetect]);
     void sub.close();
+  });
+
+  it("evicts running shared reads on non-JSON writes through lycaonFetch", async () => {
+    const before = makeProject("p1", [makeRoot("r1")], null, 1);
+    const after = makeProject("p1", [], null, 2);
+    let releaseFirstGet!: (res: Response) => void;
+    let getCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "http://127.0.0.1:8787/v1/projects/p1" && method === "GET") {
+        getCalls++;
+        if (getCalls === 1) {
+          return new Promise<Response>((resolve) => { releaseFirstGet = resolve; });
+        }
+        return new Response(JSON.stringify(after), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.startsWith("http://127.0.0.1:8787/v1/projects/p1/source?") && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "token" };
+    const client = createLycaonClient(conn);
+
+    const stale = client.getProject("p1");
+    await vi.waitFor(() => expect(releaseFirstGet).toBeTypeOf("function"));
+
+    await client.deleteProjectSource("p1", "src/removed.ts", { operationId: "op-delete-1" });
+    const freshPromise = client.getProject("p1");
+    expect(getCalls).toBe(2);
+    const fresh = await freshPromise;
+    expect(fresh.roots).toEqual([]);
+
+    releaseFirstGet(new Response(JSON.stringify(before), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    await stale;
+  });
+
+  it("evicts running shared reads on any changed-data event topic", async () => {
+    const before = makeProject("p1", [makeRoot("r1")], null, 1);
+    const after = makeProject("p1", [], null, 2);
+    let releaseFirstGet!: (res: Response) => void;
+    let getCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "http://127.0.0.1:8787/v1/projects/p1" && method === "GET") {
+        getCalls++;
+        if (getCalls === 1) {
+          return new Promise<Response>((resolve) => { releaseFirstGet = resolve; });
+        }
+        return new Response(JSON.stringify(after), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "token" };
+    const client = createLycaonClient(conn);
+
+    const stale = client.getProject("p1");
+    await vi.waitFor(() => expect(releaseFirstGet).toBeTypeOf("function"));
+
+    const providerEvent = {
+      v: 1,
+      event_id: "evt-providers-1",
+      cursor: "cur-providers-1",
+      topic: "providers",
+      published_at: "2026-12-26T00:00:01Z",
+      scope: { kind: "device" },
+      data: { provider_id: "prov-1", action: "updated" },
+    };
+    let received = false;
+    const sub = subscribeEvents(
+      conn,
+      "p1",
+      {
+        providers: () => { received = true; },
+      },
+      {
+        connect: async function* (_c, _p, signal) {
+          yield { comment: "connected" };
+          yield { data: JSON.stringify(providerEvent) };
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+      },
+    );
+    await vi.waitFor(() => expect(received).toBe(true));
+
+    const freshPromise = client.getProject("p1");
+    expect(getCalls).toBe(2);
+    const fresh = await freshPromise;
+    expect(fresh.roots).toEqual([]);
+
+    releaseFirstGet(new Response(JSON.stringify(before), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    await stale;
+    void sub.close();
+  });
+
+  it("evicts running shared reads before onOpen reconnect fires", async () => {
+    const before = makeProject("p1", [makeRoot("r1")], null, 1);
+    const after = makeProject("p1", [], null, 2);
+    let releaseFirstGet!: (res: Response) => void;
+    let getCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "http://127.0.0.1:8787/v1/projects/p1" && method === "GET") {
+        getCalls++;
+        if (getCalls === 1) {
+          return new Promise<Response>((resolve) => { releaseFirstGet = resolve; });
+        }
+        return new Response(JSON.stringify(after), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "token" };
+    const client = createLycaonClient(conn);
+
+    const stale = client.getProject("p1");
+    await vi.waitFor(() => expect(releaseFirstGet).toBeTypeOf("function"));
+
+    let reconnectResult: Promise<Project> | undefined;
+    let streamCount = 0;
+    const sub = subscribeEvents(
+      conn,
+      "p1",
+      {},
+      {
+        onOpen: (reason) => {
+          if (reason === "reconnect") {
+            reconnectResult = client.getProject("p1");
+          }
+        },
+        connect: async function* (_c, _p, signal) {
+          streamCount++;
+          yield { comment: "connected" };
+          if (streamCount === 1) {
+            return;
+          }
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+      },
+    );
+    await vi.waitFor(() => expect(reconnectResult).toBeDefined(), { timeout: 5_000 });
+    expect(getCalls).toBe(2);
+    const fresh = await reconnectResult!;
+    expect(fresh.roots).toEqual([]);
+
+    releaseFirstGet(new Response(JSON.stringify(before), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    await stale;
+    void sub.close();
+  });
+
+  it("registers a fresh read in the shared table so later readers join it", async () => {
+    const staleProject = makeProject("p1", [makeRoot("r1")], null, 1);
+    const freshProject = makeProject("p1", [], null, 2);
+    let releaseFirst!: (res: Response) => void;
+    let releaseFresh!: (res: Response) => void;
+    let getCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "http://127.0.0.1:8787/v1/projects/p1" && method === "GET") {
+        getCalls++;
+        if (getCalls === 1) {
+          return new Promise<Response>((resolve) => { releaseFirst = resolve; });
+        }
+        return new Promise<Response>((resolve) => { releaseFresh = resolve; });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "token" };
+    const stale = lycaonJson<Project>(conn, "/v1/projects/p1");
+    await vi.waitFor(() => expect(releaseFirst).toBeTypeOf("function"));
+
+    const fresh1 = lycaonJson<Project>(conn, "/v1/projects/p1", { bypassSharedRead: true });
+    await vi.waitFor(() => expect(releaseFresh).toBeTypeOf("function"));
+    const fresh2 = lycaonJson<Project>(conn, "/v1/projects/p1");
+    expect(getCalls).toBe(2);
+
+    releaseFirst(new Response(JSON.stringify(staleProject), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    releaseFresh(new Response(JSON.stringify(freshProject), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    const [rStale, rFresh1, rFresh2] = await Promise.all([stale, fresh1, fresh2]);
+    expect(rStale.roots).toHaveLength(1);
+    expect(rFresh1.roots).toEqual([]);
+    expect(rFresh2.roots).toEqual([]);
+    expect(rFresh1).not.toBe(rFresh2);
   });
 });
