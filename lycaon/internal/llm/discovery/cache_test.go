@@ -127,7 +127,7 @@ func TestDiscoveryCloseCancelsAndDrainsRefresh(t *testing.T) {
 			close(release)
 		}
 	})
-	testutil.Receive(t, "Close cancels in-flight refresh", canceled)
+	testutil.AwaitClosed(t, "Close cancels in-flight refresh", canceled)
 	select {
 	case err := <-closeDone:
 		t.Fatalf("Close returned (%v) before in-flight refresh ended", err)
