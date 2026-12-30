@@ -387,7 +387,7 @@ func (m *Service) ProjectDependents(ctx context.Context, projectID string) (Root
 				continue
 			}
 			projectSessionIDs[sess.ID] = struct{}{}
-			if sess.Status != api.SessionStatusBusy && sess.Status != api.SessionStatusPreparing {
+			if !sess.Status.IsWorking() {
 				continue
 			}
 			out.Sessions = append(out.Sessions, RootDependentSession{
@@ -480,7 +480,7 @@ func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detac
 				continue
 			}
 			projectSessionIDs[sess.ID] = struct{}{}
-			if sess.Status != api.SessionStatusBusy && sess.Status != api.SessionStatusPreparing {
+			if !sess.Status.IsWorking() {
 				continue
 			}
 			out.Sessions = append(out.Sessions, RootDependentSession{
