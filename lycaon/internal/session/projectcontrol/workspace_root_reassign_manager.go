@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,16 +18,6 @@ func (m *Service) ReassignSessionsAfterRootDetach(ctx context.Context, projectID
 	detachedRootID = strings.TrimSpace(detachedRootID)
 	if projectID == "" || detachedRootID == "" {
 		return
-	}
-	if m.processes != nil && m.projects != nil {
-		sessionIDs := m.projectSessionIDs(ctx, projectID)
-		if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
-			if detached, ok := projectroot.RootRefByID(p.SourceRoots(), detachedRootID); ok && strings.TrimSpace(detached.Path) != "" {
-				if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, detached.Path, nil, bgprocess.TerminationRootDetached); err != nil {
-					slog.WarnContext(ctx, "stop background commands under detached root", "project_id", projectID, "root_id", detachedRootID, "path", detached.Path, "err", err)
-				}
-			}
-		}
 	}
 	replacement := ""
 	if r, err := projectroot.PrimaryRoot(after); err == nil {

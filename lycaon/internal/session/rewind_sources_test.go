@@ -486,9 +486,11 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 
 	testutil.FailErr(t, "ForceCancelForRootDetach",
 		mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, rootA.Path))
-	mgr.ProjectControl.ReassignSessionsAfterRootDetach(ctx, p.ID, rootA.ID, []projectroot.RootRef{
-		{ID: rootB.ID, Path: rootB.Path, IsPrimary: true},
-	})
+	change, err := reg.DetachRoot(project.WithForcedLifecycle(ctx), p.ID, rootA.ID)
+	testutil.FailErr(t, "DetachRoot", err)
+	afterRoots := change.After.SourceRoots()
+	mgr.ProjectControl.ReassignSessionsAfterRootDetach(ctx, p.ID, rootA.ID, afterRoots)
+	mgr.ProjectControl.EnqueueRootsChangedKick(ctx, p.ID, change.Before.SourceRoots(), afterRoots)
 
 	for _, h := range []string{handleA, promotedA} {
 		snap, err := bgReg.Snapshot(ctx, sess.ID, h, 0)
@@ -567,9 +569,14 @@ func TestReassignAfterRemovingLastRootLeavesOutsideFolderCommandRunning(t *testi
 		t.Fatalf("RootDependents = %+v, want only %s", deps.BackgroundProcesses, handleUnderRoot)
 	}
 
-	// Removing the last root must stop only work under the removed root, never an outside-folder
+	// Removing the last root in production order (DetachRoot -> ReassignSessionsAfterRootDetach ->
+	// EnqueueRootsChangedKick) must stop only work under the removed root, never an outside-folder
 	// background command that was not shown to the user in RootDependents.
-	mgr.ProjectControl.ReassignSessionsAfterRootDetach(ctx, p.ID, rootA.ID, nil)
+	change, err := reg.DetachRoot(project.WithForcedLifecycle(ctx), p.ID, rootA.ID)
+	testutil.FailErr(t, "DetachRoot", err)
+	afterRoots := change.After.SourceRoots()
+	mgr.ProjectControl.ReassignSessionsAfterRootDetach(ctx, p.ID, rootA.ID, afterRoots)
+	mgr.ProjectControl.EnqueueRootsChangedKick(ctx, p.ID, change.Before.SourceRoots(), afterRoots)
 
 	snapRoot, err := bgReg.Snapshot(ctx, sess.ID, handleUnderRoot, 0)
 	testutil.FailErr(t, "snapshot handleUnderRoot", err)
