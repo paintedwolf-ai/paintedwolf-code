@@ -3751,10 +3751,10 @@
       "summary": "Nothing is being watched, because the answer of the query could not be read ({{ paintedwolf.rejection_reason }})."
     },
     "WATCH_QUERY_UNWATCHABLE": {
-      "branch_instruction": "Do not retry the same refused query unchanged",
+      "branch_instruction": "Do not repeat the same refused query unchanged",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "Nothing is being watched, because the host cannot tell when the answer of this query changes ({{ paintedwolf.rejection_reason }})."
+      "summary": "The host refused this query before starting a watch."
     },
     "WATCH_REPEAT_UNSUPPORTED": {
       "branch_instruction": "Do not mark one-shot completion conditions as repeating",
