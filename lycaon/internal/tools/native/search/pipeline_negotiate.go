@@ -508,9 +508,9 @@ func tryReadtagsPreloadTypedPipeline(
 	plan := commandprogram.TypedPipePlan{
 		Mode:                "indexed_readtags_fzf",
 		Reason:              "warm_declarations_index_prefix_pushdown",
-		LogicalBytes:        snap.LogicalBytes,
+		LogicalBytes:        materializedBytes,
 		MaterializedBytes:   materializedBytes,
-		TotalLogicalRecords: snap.TotalRows,
+		TotalLogicalRecords: int64(len(res.Rows)),
 		CandidateRecords:    int64(len(candidates)),
 	}
 	if acceptErr := sender.Accept(plan); acceptErr != nil {
