@@ -40,11 +40,11 @@ func newQuestionReadersBinder(database db.Handle) func(*recordrelations.Reach, *
 				release = func() { _ = tx.Rollback() }
 			}
 			return questionrelations.ReaderContext{
-				Tx:          tx,
-				Reach:       *reach,
-				Guards:      guards,
-				Clock: questionrelations.ClockFrom(ctx),
-				Release:     release,
+				Tx:      tx,
+				Reach:   *reach,
+				Guards:  guards,
+				Clock:   questionrelations.ClockFrom(ctx),
+				Release: release,
 			}, nil
 		})
 	}

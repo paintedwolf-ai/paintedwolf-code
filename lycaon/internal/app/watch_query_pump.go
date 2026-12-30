@@ -39,10 +39,10 @@ type watchQueries struct {
 	wake       chan struct{}
 	sequence   int64
 	running    sync.WaitGroup
-	projects  func(context.Context) ([]project.Project, error)
-	follow    func(ctx context.Context, projectID string) (release func())
-	followed  map[string]func()
-	drafts    map[string]draftState
+	projects   func(context.Context) ([]project.Project, error)
+	follow     func(ctx context.Context, projectID string) (release func())
+	followed   map[string]func()
+	drafts     map[string]draftState
 
 	mu      sync.Mutex
 	commits []workspace.Commit

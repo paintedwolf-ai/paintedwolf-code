@@ -1,15 +1,15 @@
 package app
 
 import (
-	"context"
 	"cmp"
-	"github.com/lycaon/lycaon/internal/watch"
-	"github.com/lycaon/lycaon/internal/hostzone"
-	"github.com/lycaon/lycaon/internal/questionrelations"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/hostzone"
+	"github.com/lycaon/lycaon/internal/questionrelations"
+	"github.com/lycaon/lycaon/internal/watch"
 	"slices"
 	"strings"
 	"sync"
@@ -17,14 +17,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/pathnotice"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
 
 type appWatchEvaluatorConfig struct {
-	clock watch.Clock
+	clock       watch.Clock
 	hostDB      *db.Store
 	catalog     sqlshape.CatalogView
 	open        func(ctx context.Context, route queryengine.RouteContext) (*watchSource, error)
@@ -265,8 +265,8 @@ type occurrenceSource struct {
 	schema          string
 	name            recordrelations.Name
 	sequence, epoch string
-	zone *time.Location
-	open *sqlshape.SinceOpenSpec
+	zone            *time.Location
+	open            *sqlshape.SinceOpenSpec
 }
 
 func (e *appWatchQueryEvaluator) occurrenceSource(analysis *sqlshape.Analysis, epoch string) (occurrenceSource, error) {
@@ -281,7 +281,9 @@ func (e *appWatchQueryEvaluator) occurrenceSource(analysis *sqlshape.Analysis, e
 	source := occurrenceSource{schema: strings.ToLower(schema), name: recordrelations.Name(spec.Name), sequence: spec.OccurrenceKey, epoch: spec.EpochColumn, open: spec.SinceOpen}
 	if spec.Generated {
 		loc, err := time.LoadLocation(hostzone.Resolve(cmp.Or(analysis.GeneratedZone, epoch)))
-		if err != nil { return occurrenceSource{}, err }
+		if err != nil {
+			return occurrenceSource{}, err
+		}
 		source.zone = loc
 	}
 	return source, nil
@@ -323,7 +325,9 @@ func (e *appWatchQueryEvaluator) OpenWatermark(ctx context.Context, route querye
 			return nil, err
 		}
 	}
-	if req.Since != sqlshape.SinceOpen { mark.source.open = nil }
+	if req.Since != sqlshape.SinceOpen {
+		mark.source.open = nil
+	}
 	if mark.reader, err = e.openReader(ctx, route, req); err != nil {
 		return nil, watchReadError(ctx, err)
 	}
@@ -336,7 +340,9 @@ func (m *watchWatermark) Read(ctx context.Context) (queryengine.PositionVector, 
 		return pos, queryengine.OccurrenceWatermark{}, err
 	}
 	mark, err := m.reader.occurrenceWatermark(m.source, m.evaluator.clock.Now())
-	if err == nil && m.source.open != nil { mark.OpenSeqs, err = m.reader.openOccurrences(m.source) }
+	if err == nil && m.source.open != nil {
+		mark.OpenSeqs, err = m.reader.openOccurrences(m.source)
+	}
 	return pos, mark, err
 }
 
@@ -506,7 +512,9 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(answer.rows) == queryengine.OccurrencePageSize
 	snap.Rows = watchRows(answer.columns, answer.rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
 	if occurrence.zone != nil {
-		if err := nextGenerated(reader, clock, prepared, args, occurrence, sub.ExpiresAt, &snap); err != nil { return snap, err }
+		if err := nextGenerated(reader, clock, prepared, args, occurrence, sub.ExpiresAt, &snap); err != nil {
+			return snap, err
+		}
 	}
 	// A write only adds later rows to the occurrences of one epoch.
 	snap.Stands = sub.Analysis.Mode == sqlshape.ModeOccurrence &&
@@ -670,7 +678,7 @@ func anyToParamValue(v any) sqlshape.ParamValue {
 
 func (r *watchReader) openOccurrences(source occurrenceSource) ([]int64, error) {
 	open := source.open
-	prepared, err := r.Prepare("SELECT " + quoteSQLIdent(source.sequence) + " FROM " + quoteSQLIdent(source.schema)+"."+quoteSQLIdent(string(source.name)) +
+	prepared, err := r.Prepare("SELECT " + quoteSQLIdent(source.sequence) + " FROM " + quoteSQLIdent(source.schema) + "." + quoteSQLIdent(string(source.name)) +
 		" WHERE kind = ? AND " + quoteSQLIdent(open.StateKey) + " IN (SELECT id FROM " + quoteSQLIdent(open.StateRelation) + " WHERE state = ?)")
 	if err != nil {
 		return nil, err

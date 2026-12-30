@@ -1,13 +1,13 @@
 package watch
 
 import (
-	"github.com/lycaon/lycaon/internal/hostzone"
 	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"slices"
 	"strings"
 	"time"

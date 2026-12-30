@@ -216,9 +216,9 @@ func (e steppedEvaluator) Evaluate(_ context.Context, route RouteContext, sub *S
 	e.j.at("read the revision")
 	snap := EvalSnapshot{VisibilityFingerprint: route.VisibilityFingerprint, Columns: []string{"id"}, Complete: !e.j.incomplete, RowsHold: sub.Analysis.RowsHold, Position: e.j.position(), WallClock: e.j.clock.Now()}
 	if e.j.elapsed > 0 {
- snap.ClockValues = []ClockValue{{Relation:"elapsed", Column:"ms", Ms:snap.WallClock.Sub(sub.AnchorTime).Milliseconds()}}
- }
- after, owed := sub.OccurrencesToRead("epoch")
+		snap.ClockValues = []ClockValue{{Relation: "elapsed", Column: "ms", Ms: snap.WallClock.Sub(sub.AnchorTime).Milliseconds()}}
+	}
+	after, owed := sub.OccurrencesToRead("epoch")
 	rows := e.j.rows
 	latest := int64(rows)
 	e.j.at("read the rows")

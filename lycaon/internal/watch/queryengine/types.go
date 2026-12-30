@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	MaxGeneratedDays = 400
+	MaxGeneratedDays  = 400
 	MaxEvaluationRows = 10_000
 	// OccurrencePageSize is how many occurrences one evaluation reads.
 	OccurrencePageSize    = 1_000
@@ -36,7 +36,7 @@ var retryDelays = [...]time.Duration{250 * time.Millisecond, 500 * time.Millisec
 
 // StoreKey uniquely identifies one entry in a subscription's position vector.
 type StoreKey struct {
-	Root string `json:"root,omitempty"`
+	Root     string `json:"root,omitempty"`
 	Database string `json:"database,omitempty"`
 	Store    string `json:"store"`
 	Table    string `json:"table,omitempty"`
@@ -116,14 +116,14 @@ const (
 type TerminalReason string
 
 const (
-	TerminalCompleted       TerminalReason = "completed"
-	TerminalExpired         TerminalReason = "expired"
-	TerminalCanceled        TerminalReason = "canceled"
-	TerminalAuthorityLost   TerminalReason = "authority_lost"
+	TerminalCompleted         TerminalReason = "completed"
+	TerminalExpired           TerminalReason = "expired"
+	TerminalCanceled          TerminalReason = "canceled"
+	TerminalAuthorityLost     TerminalReason = "authority_lost"
 	TerminalDefinitionChanged TerminalReason = "definition_changed"
-	TerminalRelationRemoved TerminalReason = "relation_removed"
-	TerminalBudget          TerminalReason = "budget"
-	TerminalSQLError        TerminalReason = "sql_error"
+	TerminalRelationRemoved   TerminalReason = "relation_removed"
+	TerminalBudget            TerminalReason = "budget"
+	TerminalSQLError          TerminalReason = "sql_error"
 	// TerminalSessionStopped is the end that a person's stop of the session gives.
 	TerminalSessionStopped TerminalReason = "session_stopped"
 	// TerminalUnreadable ends a subscription whose stored state does not decode.

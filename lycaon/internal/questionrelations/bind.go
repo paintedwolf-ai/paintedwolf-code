@@ -47,7 +47,7 @@ type ReaderContext struct {
 	Tx     *sql.Tx
 	Reach  recordrelations.Reach
 	Guards GuardFacts
-	Clock Clock
+	Clock  Clock
 	// Release, when non-nil, is invoked by BindReaders after the relation read.
 	// It does nothing while Tx belongs to the statement.
 	Release func()

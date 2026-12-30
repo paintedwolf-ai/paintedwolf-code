@@ -96,7 +96,7 @@ type Relation struct {
 	Persistable         bool
 	Completeness        Completeness
 	Requires            []Require
-	Pattern string
+	Pattern             string
 	ReadsFrom           string
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
@@ -143,7 +143,7 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Patterns []Pattern
-	Equal map[string]any
+	Equal    map[string]any
 	// Above holds a lower bound per integer column: the statement keeps only
 	// rows whose value is greater. SQLite still filters, so a reader uses it
 	// only to tell whether rows it lost were asked for.

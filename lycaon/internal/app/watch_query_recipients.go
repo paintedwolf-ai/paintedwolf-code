@@ -32,12 +32,12 @@ import (
 // watchRecipients reads who the recipient of a watch is and what it may see now.
 // An authority that is nil is an outage: nothing is disclosed without it.
 type watchRecipients struct {
-	sessions  sessionstore.SessionRepository
-	projects  *project.SQLRegistry
-	agents    profiles.AgentProfileResolver
-	matcher   *secretmatch.Matcher
-	boundary  *sandbox.Boundary
-	manager   *session.Host
+	sessions sessionstore.SessionRepository
+	projects *project.SQLRegistry
+	agents   profiles.AgentProfileResolver
+	matcher  *secretmatch.Matcher
+	boundary *sandbox.Boundary
+	manager  *session.Host
 }
 
 func newWatchRecipients(storage *persistence.Runtime, sessions *appsessions.Runtime, host execution.Runtime, screening *security.Runtime, agents profiles.AgentProfileResolver) *watchRecipients {

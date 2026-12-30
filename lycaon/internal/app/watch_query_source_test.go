@@ -1,7 +1,6 @@
 package app
 
 import (
-	"time"
 	"context"
 	"database/sql"
 	"errors"
@@ -11,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitrelations"
@@ -43,7 +43,7 @@ func (c *steppedClock) Now() time.Time      { return c.now }
 func (c *steppedClock) Mono() time.Duration { return time.Duration(c.now.UnixNano()) }
 
 type watchReadFixture struct {
-	clock *steppedClock
+	clock     *steppedClock
 	store     *db.Store
 	boundary  *sandbox.Boundary
 	tools     tools.ToolContext
@@ -122,7 +122,7 @@ func boundaryReading(kinds ...recordrelations.Kind) *sandbox.Boundary {
 
 func (f *watchReadFixture) newEvaluator() *appWatchQueryEvaluator {
 	return newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
-		hostDB: f.store, catalog: f.catalog, clock:f.clock,
+		hostDB: f.store, catalog: f.catalog, clock: f.clock,
 		open: func(ctx context.Context, _ queryengine.RouteContext) (*watchSource, error) {
 			return newWatchSource(ctx, f.tools, f.boundary)
 		},
@@ -544,7 +544,9 @@ func TestWatchRevisionInputsNameHostTables(t *testing.T) {
 				}
 			case recordrelations.WatchContractObserved:
 				// Named files are followed one by one, without events.
-				if input.Store != namedFilesStore && !slices.ContainsFunc(wire.AllEventTopicValues(), func(topic wire.EventTopic) bool { return slices.Contains(observedStoresForEvent(wire.EventEnvelope{Topic: topic}), input.Store) }) {
+				if input.Store != namedFilesStore && !slices.ContainsFunc(wire.AllEventTopicValues(), func(topic wire.EventTopic) bool {
+					return slices.Contains(observedStoresForEvent(wire.EventEnvelope{Topic: topic}), input.Store)
+				}) {
 					t.Errorf("%s: no event advances %s", relation.Name, input.Store)
 				}
 			}

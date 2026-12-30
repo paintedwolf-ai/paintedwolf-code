@@ -39,11 +39,11 @@ type WakeHintEntry struct {
 // WakeWorkRow is one durable row in watch_wake_work awaiting scheduler drain.
 type WakeWorkRow struct {
 	ProjectID, Folder string
-	ID        int64
-	Store     string
-	Table     string
-	Revision  int64
-	CreatedAt string
+	ID                int64
+	Store             string
+	Table             string
+	Revision          int64
+	CreatedAt         string
 }
 
 type revisionTracker struct {

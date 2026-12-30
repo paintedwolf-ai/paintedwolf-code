@@ -129,8 +129,8 @@ func KickFixture() map[string]any {
 		"scan_categories":                   "sast, secret",
 		"scan_findings_count":               7,
 		"failed_leaves":                     []string{"hitl_consulted:intake"},
-		"watch_handle":         "w_fixture",
-		"watch_unread":         2,
+		"watch_handle":                      "w_fixture",
+		"watch_unread":                      2,
 		"gate_obligations": []map[string]any{{
 			"id":      "hitl_consulted:intake",
 			"purpose": "Plan intake is freeform must-consult.",

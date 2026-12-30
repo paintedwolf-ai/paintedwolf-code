@@ -1,10 +1,10 @@
 package app
 
 import (
-	"github.com/lycaon/lycaon/internal/sqlshape"
-	"github.com/lycaon/lycaon/internal/questionledgers"
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/sqlshape"
 	"slices"
 	"sync"
 	"time"

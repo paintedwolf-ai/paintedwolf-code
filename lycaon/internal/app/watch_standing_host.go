@@ -1,9 +1,9 @@
 package app
 
 import (
-	"github.com/lycaon/lycaon/internal/hostzone"
 	"context"
 	"database/sql"
+	"github.com/lycaon/lycaon/internal/hostzone"
 
 	"github.com/google/uuid"
 

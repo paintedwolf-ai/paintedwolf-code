@@ -14,7 +14,7 @@ type CatalogAdapterOptions struct {
 	// Relations overrides recordrelations.All() when non-nil (useful for tests
 	// or custom catalog snapshots).
 	Relations []recordrelations.Relation
-	Kinds map[recordrelations.Name][]sqlshape.KindSpec
+	Kinds     map[recordrelations.Name][]sqlshape.KindSpec
 }
 
 // RecordRelationsCatalog adapts recordrelations into sqlshape.CatalogView
@@ -106,7 +106,7 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 		}
 		if inp.Contract == recordrelations.WatchContractClock && inp.ClockColumn != "" {
 			spec.ClockColumns = append(spec.ClockColumns, sqlshape.ClockColumnSpec{
-				Column:              inp.ClockColumn,
+				Column: inp.ClockColumn,
 			})
 		}
 	}

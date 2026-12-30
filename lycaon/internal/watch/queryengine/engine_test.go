@@ -3,7 +3,7 @@ package queryengine
 import (
 	"context"
 	"reflect"
- "slices"
+	"slices"
 	"sync"
 	"testing"
 	"time"

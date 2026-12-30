@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"math"
 	"modernc.org/sqlite/vtab"
 )
 
@@ -17,12 +17,12 @@ const costMissing = 1e12
 // arguments, the lower bounds or the limit and offset that follow them, and the
 // order.
 type readPlan struct {
-	Patterns []bool `json:"p,omitempty"`
-	Equal  []int   `json:"e,omitempty"`
-	Above  []bound `json:"a,omitempty"`
-	Limit  bool    `json:"l,omitempty"`
-	Offset bool    `json:"o,omitempty"`
-	Order  []order `json:"b,omitempty"`
+	Patterns []bool  `json:"p,omitempty"`
+	Equal    []int   `json:"e,omitempty"`
+	Above    []bound `json:"a,omitempty"`
+	Limit    bool    `json:"l,omitempty"`
+	Offset   bool    `json:"o,omitempty"`
+	Order    []order `json:"b,omitempty"`
 }
 
 // bound is a lower bound on a visible integer column.

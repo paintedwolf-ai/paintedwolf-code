@@ -1,8 +1,8 @@
 package watch
 
 import (
-	"github.com/lycaon/lycaon/internal/hostzone"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"net"
 	"net/url"
 

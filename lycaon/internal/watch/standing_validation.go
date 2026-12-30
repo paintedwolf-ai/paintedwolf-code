@@ -1,10 +1,10 @@
 package watch
 
 import (
-	"github.com/lycaon/lycaon/internal/hostzone"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/hostzone"
 
 	"fmt"
 	"math"

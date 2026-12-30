@@ -160,7 +160,9 @@ func (s *Subscription) takeBaseline(key []byte, snap EvalSnapshot) {
 func (s *Subscription) updateDueTime(snap EvalSnapshot, awaited bool) {
 	// A rearming read used zero elapsed time. Count the next interval from
 	// the fire, including time that passed while the result was being sent.
-	if awaited { snap.WallClock = s.AnchorTime }
+	if awaited {
+		snap.WallClock = s.AnchorTime
+	}
 	s.DueAt = nil
 	if dueAt, ok := ComputeDueTime(s.Analysis.ClockComparisons, snap); ok {
 		s.DueAt = &dueAt

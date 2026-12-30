@@ -45,16 +45,16 @@ func testCatalog() *stubCatalog {
 				},
 			},
 			"events": {
-				Name:              "events",
-				Watchable:         true,
-				Kind:              RelationOccurrence,
-				RevisionScope:     ScopeSession,
-				OccurrenceKey:     "seq",
-				EpochColumn:       "epoch",
-				SinceOpen: &SinceOpenSpec{},
-				QuestionRelation:  true,
-				Columns:           []string{"seq", "epoch", "kind", "task_id", "requirement_id"},
-				RevisionInputs:    []RevisionInput{{Store: "main", Table: "event_log", Contract: ContractTransactional}},
+				Name:             "events",
+				Watchable:        true,
+				Kind:             RelationOccurrence,
+				RevisionScope:    ScopeSession,
+				OccurrenceKey:    "seq",
+				EpochColumn:      "epoch",
+				SinceOpen:        &SinceOpenSpec{},
+				QuestionRelation: true,
+				Columns:          []string{"seq", "epoch", "kind", "task_id", "requirement_id"},
+				RevisionInputs:   []RevisionInput{{Store: "main", Table: "event_log", Contract: ContractTransactional}},
 				Kinds: map[string]KindSpec{
 					"decision_opened": {Kind: "decision_opened", RevisionInputs: []RevisionInput{{Store: "main", Table: "event_log", Contract: ContractTransactional}}},
 					"notice":          {Kind: "notice", RevisionInputs: []RevisionInput{{Store: "main", Table: "event_log", Contract: ContractTransactional}}},
@@ -80,13 +80,13 @@ func testCatalog() *stubCatalog {
 				RevisionInputs: []RevisionInput{{Store: "graph", Table: "calls", Contract: ContractObserved}},
 			},
 			"elapsed": {
-				Name:               "elapsed",
-				Watchable:          true,
-				Kind:               RelationState,
-				RevisionScope:      ScopeSession,
-				
-				Columns:            []string{"ms"},
-				ClockColumns:       []ClockColumnSpec{{Column: "ms"}},
+				Name:          "elapsed",
+				Watchable:     true,
+				Kind:          RelationState,
+				RevisionScope: ScopeSession,
+
+				Columns:      []string{"ms"},
+				ClockColumns: []ClockColumnSpec{{Column: "ms"}},
 			},
 			"process_details": {
 				Name:          "process_details",
@@ -481,7 +481,6 @@ func TestRowsHoldOnlyWhenMoreRecordsCannotTakeThemAway(t *testing.T) {
 		}
 	}
 }
-
 
 // A saved object keeps its own meaning when it shares a catalog relation's
 // name, and a catalog relation is recognized through any alias.

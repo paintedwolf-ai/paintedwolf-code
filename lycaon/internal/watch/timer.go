@@ -1,11 +1,11 @@
 package watch
 
 import (
-	"github.com/lycaon/lycaon/internal/hostzone"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"sort"
 	"strconv"
 	"strings"

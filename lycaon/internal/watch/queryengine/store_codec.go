@@ -13,7 +13,7 @@ import (
 )
 
 type persistedPositionEntry struct {
-	Root string `json:"root,omitempty"`
+	Root     string `json:"root,omitempty"`
 	Database string `json:"database,omitempty"`
 	Store    string `json:"store"`
 	Table    string `json:"table,omitempty"`
@@ -29,7 +29,7 @@ type serializedSubFields struct {
 	includedResultsJSON                        string
 	paramsJSON, attachedJSON, onJSON, keysJSON string
 	posJSON, msJSON, keyedJSON, pendingJSON    string
-	expiresAt, normalized, now, savedJSON                 string
+	expiresAt, normalized, now, savedJSON      string
 }
 
 // countsWithinOneBoot reports whether key is a store in memory. Its revision

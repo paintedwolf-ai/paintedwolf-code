@@ -1,10 +1,10 @@
 package app
 
 import (
-	"github.com/lycaon/lycaon/internal/db"
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/db"
 	"slices"
 	"testing"
 	"time"
@@ -37,7 +37,7 @@ func newWatchEngineFixture(t *testing.T) *watchEngineFixture {
 		Kinds: kinds, Topology: recordrelations.Topology{SessionID: f.route.SessionID, RootSessionID: f.route.SessionID},
 	}, f.tools.Host.RecordReaders)
 	f.engine = queryengine.NewEngine(queryengine.Config{
-		Clock: f.clock, Catalog: f.catalog, Evaluator: f.evaluator, KeyProvider: &watchKeys{directory:t.TempDir()},
+		Clock: f.clock, Catalog: f.catalog, Evaluator: f.evaluator, KeyProvider: &watchKeys{directory: t.TempDir()},
 		Arbiter: f,
 	})
 	return f
@@ -253,10 +253,12 @@ func (f *watchEngineFixture) Present(_ context.Context, _ string, env queryengin
 	return nil
 }
 
-func (f *watchEngineFixture) Hold(context.Context, queryengine.DeliveryEnvelope) (func(), bool) { return func() {}, true }
+func (f *watchEngineFixture) Hold(context.Context, queryengine.DeliveryEnvelope) (func(), bool) {
+	return func() {}, true
+}
 func (f *watchEngineFixture) ForgetWithdrawn(context.Context, string) {}
-func (f *watchEngineFixture) LookAgain(string) {}
-func (f *watchEngineFixture) OnRelease(func(string)) {}
+func (f *watchEngineFixture) LookAgain(string)                        {}
+func (f *watchEngineFixture) OnRelease(func(string))                  {}
 
 func questions(t *testing.T, store *db.Store, write func(*sql.Tx) error) {
 	t.Helper()

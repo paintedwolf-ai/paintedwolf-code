@@ -66,7 +66,6 @@ const (
 	ContractClock         SourceContract = "clock"
 )
 
-
 // RevisionScope is the visibility/ordering scope of a watchable relation.
 type RevisionScope string
 
@@ -131,8 +130,8 @@ const (
 	RefusalColumnNotApplicable   RefusalReason = "column_not_applicable"
 	RefusalSnapshotScopedID      RefusalReason = "snapshot_scoped_id"
 	RefusalClockDependent        RefusalReason = "clock_dependent"
-	RefusalTargetUnbound RefusalReason = "target_unbound"
-	RefusalNeverDue RefusalReason = "never_due"
+	RefusalTargetUnbound         RefusalReason = "target_unbound"
+	RefusalNeverDue              RefusalReason = "never_due"
 	RefusalTimeShape             RefusalReason = "time_shape"
 	RefusalOccurrenceSource      RefusalReason = "occurrence_source"
 	RefusalOccurrenceShape       RefusalReason = "occurrence_shape"
@@ -192,7 +191,7 @@ func RefusalRank(r RefusalReason) int {
 // Refusal is a structured admission refusal carrying WATCH_QUERY_UNWATCHABLE.
 // It carries typed facts only; packs own all user- and model-facing prose.
 type Refusal struct {
-	HorizonDays int `json:"horizon_days,omitempty"`
+	HorizonDays    int                `json:"horizon_days,omitempty"`
 	Reason         RefusalReason      `json:"reason"`
 	Relation       string             `json:"relation,omitempty"`
 	CatalogReason  NonWatchableReason `json:"catalog_reason,omitempty"`
@@ -232,9 +231,7 @@ type RevisionInput struct {
 
 // ClockColumnSpec declares a column whose value is computed from the host clock.
 type ClockColumnSpec struct {
-	Column              string    `json:"column"`
-
-
+	Column string `json:"column"`
 }
 
 // KeySpec declares one unique key on a relation.
@@ -246,7 +243,7 @@ type KeySpec struct {
 
 // KindSpec describes one kind value of a question relation (tasks, events, requirements).
 type KindSpec struct {
-	Kind                string          `json:"kind"`
+	Kind string `json:"kind"`
 
 	RevisionInputs      []RevisionInput `json:"revision_inputs,omitempty"`
 	ApplicableColumns   map[string]bool `json:"applicable_columns,omitempty"`
@@ -267,17 +264,17 @@ type RelationSpec struct {
 	RevisionInputs     []RevisionInput
 	Generated          bool
 
-	CoalesceNewest     bool
-	OccurrenceKey      string
-	EpochColumn        string
-	SinceOpen *SinceOpenSpec
-	Keys               []KeySpec
-	SnapshotScoped     []string
-	ClockColumns       []ClockColumnSpec
-	IntegerColumns     []string
-	QuestionRelation   bool
-	Kinds              map[string]KindSpec
-	Columns            []string
+	CoalesceNewest   bool
+	OccurrenceKey    string
+	EpochColumn      string
+	SinceOpen        *SinceOpenSpec
+	Keys             []KeySpec
+	SnapshotScoped   []string
+	ClockColumns     []ClockColumnSpec
+	IntegerColumns   []string
+	QuestionRelation bool
+	Kinds            map[string]KindSpec
+	Columns          []string
 }
 
 // DeliveryEffect identifies a relation (and optional kind) written by a delivery.
@@ -320,7 +317,7 @@ func IDKey(relation string, id ParamValue) string { return relation + ":" + Form
 // AuthorizerFacts holds the structured facts SQLite's authorizer reported while
 // preparing the statement (judgment 1: May it run?).
 type AuthorizerFacts struct {
-	IDKinds map[string]string
+	IDKinds  map[string]string
 	Compiled bool
 	// Stopped marks a statement whose compilation ended at a read or a function
 	// that Withheld or Functions names, so the rest of its reads is not known.
@@ -334,7 +331,7 @@ type AuthorizerFacts struct {
 	// Unserved are the relations read that no owner serves at the moment. That
 	// says nothing about whether the recipient may read them.
 	Unserved []string
-	Removed      []string
+	Removed  []string
 	// Redefined names saved views whose definition differs from the one the
 	// statement was admitted with.
 	Redefined []string
@@ -380,12 +377,10 @@ type AuthorizerRead struct {
 
 // ClockComparison is one admitted clock comparison recorded by the analyzer.
 type ClockComparison struct {
-	Relation            string     `json:"relation"`
-	Column              string     `json:"column"`
-	Op                  string     `json:"op"`
-	Value               ParamValue `json:"value"`
-
-
+	Relation string     `json:"relation"`
+	Column   string     `json:"column"`
+	Op       string     `json:"op"`
+	Value    ParamValue `json:"value"`
 }
 
 // AnalyzeRequest is the complete input to Analyze.
@@ -408,7 +403,7 @@ type AnalyzeRequest struct {
 
 // Analysis is the typed result of an admitted subscription statement.
 type Analysis struct {
-	SinceOptions []Since
+	SinceOptions     []Since
 	NormalizedSQL    string
 	EvaluatedSQL     string // augmented with seq, epoch for occurrence mode when omitted
 	Mode             Mode
@@ -425,9 +420,9 @@ type Analysis struct {
 	Transitions      []Transition
 	// RowsHold says that each row found in a part of the records is also a row of
 	// the whole answer, so it may be told although others could not be read.
-	RowsHold           bool
-	OrderByColumns     []string
-	ProjectedColumns   []string
-	Generated string
-	GeneratedZone string
+	RowsHold         bool
+	OrderByColumns   []string
+	ProjectedColumns []string
+	Generated        string
+	GeneratedZone    string
 }

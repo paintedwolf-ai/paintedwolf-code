@@ -305,9 +305,9 @@ func (e *Engine) ForgetSession(sessionID string) { e.live.forgetSession(sessionI
 // SignalHostAdvance signals one durable advance of a table in the host store.
 func (e *Engine) SignalHostAdvance(row db.WakeWorkRow) {
 	e.SignalAdvance(AdvanceEvent{
-		Kind:  AdvanceData,
+		Kind:      AdvanceData,
 		ProjectID: row.ProjectID,
-		Store: StoreKey{Database: HostStoreDatabase, Store: row.Store, Table: row.Table},
+		Store:     StoreKey{Database: HostStoreDatabase, Store: row.Store, Table: row.Table},
 	})
 }
 

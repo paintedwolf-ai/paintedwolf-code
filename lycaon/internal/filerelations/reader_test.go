@@ -101,7 +101,7 @@ func TestColumnsDescribeTheEntry(t *testing.T) {
 func TestUnreadableFoldersAreReported(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "closed/a.txt", "x")
-	for name, target := range map[string]string{"checkout": filepath.Join(dir, "gone"), "file": filepath.Join(dir,"closed","a.txt")} {
+	for name, target := range map[string]string{"checkout": filepath.Join(dir, "gone"), "file": filepath.Join(dir, "closed", "a.txt")} {
 		_, gaps, err := bind(target, everything).ObservedFiles(t.Context(), recordrelations.Request{})
 		testutil.FailErr(t, name, err)
 		if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonFileUnreadable {
