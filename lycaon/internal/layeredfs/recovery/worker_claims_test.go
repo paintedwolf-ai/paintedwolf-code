@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -16,6 +17,13 @@ func TestClaimDamageStaysWithItsWorker(t *testing.T) {
 	ctx := t.Context()
 	for _, worker := range []string{"held", "independent"} {
 		publishCollectedWorker(t, fx, collectedWorker{name: worker, files: map[string]string{"app.go": worker}})
+	}
+	journal, err := fx.coord.LoadWorkerJournal("independent")
+	testutil.FailErr(t, "read independent journal", err)
+	journal.BackingDir = fx.prepareRequest(journal.ViewID).BackingDir
+	testutil.FailErr(t, "keep disconnected storage", fx.coord.SaveWorkerJournal(journal))
+	if changes, _, err := layeredfs.ReadWorkingChanges(journal.BackingDir); err != nil || len(changes) != 1 {
+		t.Fatalf("disconnected view = %v, %v", changes, err)
 	}
 	path := filepath.Join(fx.baseDir, "recovery", "retention", "claim-cp-cp-held.json")
 	raw, err := os.ReadFile(path)

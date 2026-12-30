@@ -266,7 +266,20 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 		return nil
 	}
 	// Write unsealed mutation: EvictDisposableWorkingMaterial must refuse.
-	_, _ = view.Core.WriteFile(qpApp, []byte("package main // evict-v2-unsealed\n"), 0o644)
+	unsealed := []byte("package main // evict-v2-unsealed\n")
+	_, err = view.Core.WriteFile(qpApp, unsealed, 0o644)
+	testutil.FailErr(t, "write after publication", err)
+	working := filepath.Join(view.BackingDir, "working")
+	testutil.FailErr(t, "refuse listing", os.Chmod(working, 0o100))
+	t.Cleanup(func() { _ = os.Chmod(working, 0o700) })
+	if err := releaseWorker(t, fx.coord, "worker-evict"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("release after failed listing = %v", err)
+	}
+	testutil.FailErr(t, "allow listing", os.Chmod(working, 0o700))
+	data, err := view.Core.ReadFile(qpApp)
+	if err != nil || !bytes.Equal(data, unsealed) {
+		t.Fatalf("working bytes after failed listing = %q, %v", data, err)
+	}
 	if _, err := fx.coord.ProveWorkerRelease(ctx, "worker-evict", nil); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 		t.Fatalf("expected ErrEvictUnsealedWorkRefused for unsealed mutation, got %v", err)
 	}
@@ -281,6 +294,15 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	testutil.FailErr(t, "disconnect before eviction", err)
 	proof, err := fx.coord.ProveWorkerRelease(ctx, "worker-evict", nil)
 	testutil.FailErr(t, "inspect disconnected view", err)
+	testutil.FailErr(t, "refuse eviction listing", os.Chmod(working, 0o100))
+	_, err = fx.coord.EvictDisposableWorkingMaterial(ctx, proof, func(checkpoint.Manifest) error {
+		t.Fatal("cleared a tree before accounting for inaccessible storage")
+		return nil
+	})
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("eviction after failed listing = %v", err)
+	}
+	testutil.FailErr(t, "restore eviction listing", os.Chmod(working, 0o700))
 	evRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, proof, verify)
 	if err != nil || evRep.ReclaimedBytes <= 0 {
 		t.Fatalf("expected EvictDisposableWorkingMaterial to reclaim bytes, got %+v err=%v", evRep, err)
