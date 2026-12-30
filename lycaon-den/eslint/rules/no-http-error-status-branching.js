@@ -35,10 +35,12 @@ export default {
   create(context) {
     const services = context.sourceCode.parserServices;
     // A raw HTTP response selects transport behavior before a domain error exists.
+    const isNullishType = (part) =>
+      part.intrinsicName === "undefined" || part.intrinsicName === "null" || ((part.flags ?? 0) & (32768 | 65536)) !== 0;
     const isTransportResponse = (receiver) => {
       const type = services.getTypeAtLocation(receiver);
-      const parts = type.isUnion() ? type.types : [type];
-      return parts.every((part) => {
+      const parts = (type.isUnion() ? type.types : [type]).filter((part) => !isNullishType(part));
+      return parts.length > 0 && parts.every((part) => {
         const symbol = part.getSymbol();
         return symbol?.name === "Response"
           && symbol.declarations?.some((declaration) =>
@@ -75,6 +77,7 @@ export default {
 const DECLARATIONS = `
   declare const err: { status: number; code: string };
   declare const response: Response;
+  declare const maybeResponse: Response | undefined;
   declare const task: { status: string };
 `;
 
@@ -87,6 +90,7 @@ export const cases = [
   { code: "if (new Set([429]).has(err.status)) {}", errors: 1 },
   { code: "if (err.status === 204) {}", errors: 0 },
   { code: "if (response.status === 404) {}", errors: 0 },
+  { code: "if (maybeResponse?.status === 404) {}", errors: 0 },
   { code: "switch (response.status) { case 409: break; }", errors: 0 },
   { code: 'if (task.status === "failed") {}', errors: 0 },
   { code: 'if (err.code === "session_not_found") {}', errors: 0 },
