@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/internal/workerops/observation"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -216,7 +215,7 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 	if err != nil {
 		return Snapshot{}, err
 	}
-	reader := observation.Reader{CarriesOn: func(job *api.WorkerTask) bool { return workeroutcomes.TaskResultStanding(job).CarriesOn() }, Jobs: r.Jobs, Decisions: r.Decisions, ApprovalWait: r.ApprovalWait, Readiness: r.Readiness}
+	reader := workeroutcomes.StateReader{Jobs: r.Jobs, Decisions: r.Decisions, ApprovalWait: r.ApprovalWait, Readiness: r.Readiness}
 	state, err := reader.Observe(ctx, actor, w, summary, nil)
 	if err != nil {
 		return Snapshot{}, err

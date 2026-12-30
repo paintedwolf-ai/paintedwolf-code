@@ -1,5 +1,4 @@
-// Package observation reads the facts shared by worker operations and parent waits.
-package observation
+package workeroutcomes
 
 import (
 	"context"
@@ -11,8 +10,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Reader supplies the live state that supplements a durable round summary.
-type Reader struct {
+// StateReader supplies the live state that supplements a durable round summary.
+type StateReader struct {
 	Jobs interface {
 		ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 	}
@@ -20,12 +19,11 @@ type Reader struct {
 		Get(context.Context, string) (api.WorkerDecisionRequest, bool, error)
 	}
 	Readiness    func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error)
-	CarriesOn    func(*api.WorkerTask) bool
 	ApprovalWait func(context.Context, string) (bool, error)
 }
 
-// State keeps the job and derived view together so callers need not read again.
-type State struct {
+// Observation keeps the job and derived view together so callers need not read again.
+type Observation struct {
 	OpenDecision    *api.WorkerDecisionRequest
 	LatestJob       *api.WorkerTask
 	LatestResultJob *api.WorkerTask
@@ -36,9 +34,9 @@ type State struct {
 // Observe derives the worker's state from the same bounded summary for the
 // roster, operations and parent waits. A job without a worker record supplies
 // the round directly, with its terminal status defining settlement.
-func (r Reader) Observe(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, summary workerrecords.StateSummary, standalone *api.WorkerTask) (State, error) {
+func (r StateReader) Observe(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, summary workerrecords.StateSummary, standalone *api.WorkerTask) (Observation, error) {
 	var err error
-	var snap State
+	var snap Observation
 	if standalone != nil {
 		summary.LatestRound = &workerrecords.Round{JobID: standalone.ID}
 		summary.HasRounds = true
@@ -47,7 +45,7 @@ func (r Reader) Observe(ctx context.Context, actor workerrecords.Actor, w worker
 	} else if summary.LatestRound != nil {
 		snap.LatestJob, err = r.readJob(ctx, summary.LatestRound.JobID)
 		if err != nil {
-			return State{}, err
+			return Observation{}, err
 		}
 	}
 	if summary.LatestResult != nil {
@@ -56,7 +54,7 @@ func (r Reader) Observe(ctx context.Context, actor workerrecords.Actor, w worker
 		} else {
 			snap.LatestResultJob, err = r.readJob(ctx, summary.LatestResult.JobID)
 			if err != nil {
-				return State{}, err
+				return Observation{}, err
 			}
 		}
 	}
@@ -79,13 +77,13 @@ func (r Reader) Observe(ctx context.Context, actor workerrecords.Actor, w worker
 		if summary.LatestResult == nil || summary.LatestResult.JobID != jobID {
 			job, err = r.readJob(ctx, jobID)
 			if err != nil {
-				return State{}, err
+				return Observation{}, err
 			}
 		}
 		if job == nil {
 			continue
 		}
-		if api.WorkerTaskLegStatus(*job) == string(api.CompletionLegStatusComplete) && (r.CarriesOn == nil || !r.CarriesOn(job)) {
+		if api.WorkerTaskLegStatus(*job) == string(api.CompletionLegStatusComplete) && !TaskResultStanding(job).CarriesOn() {
 			f.UnaccountedComplete = true
 			break
 		}
@@ -99,7 +97,7 @@ func (r Reader) Observe(ctx context.Context, actor workerrecords.Actor, w worker
 		settled := latest.SettledAt != "" || standalone != nil && standalone.Status.IsTerminal()
 		f.Latest, err = r.round(ctx, w.ChildSessionID, latest.JobID, snap.LatestJob, settled, &snap.OpenDecision)
 		if err != nil {
-			return State{}, err
+			return Observation{}, err
 		}
 	}
 	if f.Latest != nil && f.Latest.Settled && summary.LatestRound.ResultID != "" {
@@ -107,7 +105,7 @@ func (r Reader) Observe(ctx context.Context, actor workerrecords.Actor, w worker
 	}
 	if standalone == nil && r.Readiness != nil && !f.Closed {
 		if f.Recovery, err = r.Readiness(ctx, actor, w.ID); err != nil {
-			return State{}, err
+			return Observation{}, err
 		}
 	}
 	snap.Facts = f
@@ -115,7 +113,7 @@ func (r Reader) Observe(ctx context.Context, actor workerrecords.Actor, w worker
 	return snap, nil
 }
 
-func (r Reader) readJob(ctx context.Context, jobID string) (*api.WorkerTask, error) {
+func (r StateReader) readJob(ctx context.Context, jobID string) (*api.WorkerTask, error) {
 	if r.Jobs == nil {
 		return nil, nil
 	}
@@ -126,7 +124,7 @@ func (r Reader) readJob(ctx context.Context, jobID string) (*api.WorkerTask, err
 	return job, nil
 }
 
-func (r Reader) round(ctx context.Context, child, jobID string, job *api.WorkerTask, settled bool, decision **api.WorkerDecisionRequest) (*workerstate.Round, error) {
+func (r StateReader) round(ctx context.Context, child, jobID string, job *api.WorkerTask, settled bool, decision **api.WorkerDecisionRequest) (*workerstate.Round, error) {
 	out := &workerstate.Round{Settled: settled}
 	if settled {
 		out.Reported = job != nil && slices.Contains(api.AllCompletionLegStatusValues(), api.CompletionLegStatus(api.WorkerTaskLegStatus(*job)))

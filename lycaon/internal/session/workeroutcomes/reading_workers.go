@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/workerops/observation"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -137,8 +136,8 @@ func reportHoldingJobs(ctx context.Context, req ReadParentRequest, summary worke
 	return out, nil
 }
 
-func stateReader(req ReadParentRequest) observation.Reader {
-	return observation.Reader{CarriesOn: func(job *api.WorkerTask) bool { return TaskResultStanding(job).CarriesOn() }, Jobs: req.Ledger, Decisions: req.Facts.Decisions, ApprovalWait: req.Facts.ApprovalWait, Readiness: req.Facts.Readiness}
+func stateReader(req ReadParentRequest) StateReader {
+	return StateReader{Jobs: req.Ledger, Decisions: req.Facts.Decisions, ApprovalWait: req.Facts.ApprovalWait, Readiness: req.Facts.Readiness}
 }
 
 func buildJobWorkerReading(
@@ -184,7 +183,7 @@ func buildJobWorkerReading(
 	return wr, nil
 }
 
-func (wr *WorkerReading) applyState(s observation.State) {
+func (wr *WorkerReading) applyState(s Observation) {
 	wr.Role = s.Facts.Role
 	wr.State, wr.Reason, wr.Ops = s.View.State, s.View.Reason, s.View.Ops
 	wr.Closed = wr.State == workerstate.Closed

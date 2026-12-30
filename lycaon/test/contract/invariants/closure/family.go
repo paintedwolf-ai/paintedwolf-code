@@ -24,7 +24,7 @@ import (
 // Family is the closure rule table.
 var Family = invariants.Family{Name: "closure", Invariants: slices.Concat(planWalkRules, []invariants.Invariant{
 	{Name: "unsettled-worker-wakes-reach-waits", Claim: "Worker wakes identify unsettled jobs and reach subscribed waits.", Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/loopwake", "Nudges.Nudge")}, Check: unsettledWorkerWakesReachWaits},
-	{Name: "worker-facts-have-one-reader", Claim: "Operations and waits derive worker facts through the same reader.", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Facts"), invariants.Func("internal/workerops/observation", "Reader.Observe")}, Check: workerFactsHaveOneReader},
+	{Name: "worker-facts-have-one-reader", Claim: "Operations and waits derive worker facts through the same reader.", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Facts"), invariants.Func("internal/session/workeroutcomes", "StateReader.Observe")}, Check: workerFactsHaveOneReader},
 	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Every evidence producer has a matching fingerprint branch so its records can be identified.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
 	{Name: "summarize-caps-are-read", Claim: "Production code reads each active summary cap so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
@@ -306,16 +306,16 @@ func workerFactsHaveOneReader(r *invariants.Run) {
 				if !ok || !types.Identical(pkg.Info.TypeOf(lit), facts) {
 					return true
 				}
-				if fn := file.EnclosingFunc(lit.Pos()); file.Dir == "internal/workerops/observation" && fn != nil && invariants.FuncName(fn) == "Reader.Observe" {
+				if fn := file.EnclosingFunc(lit.Pos()); file.Dir == "internal/session/workeroutcomes" && fn != nil && invariants.FuncName(fn) == "StateReader.Observe" {
 					owned++
 				} else {
-					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: file.Site(lit.Pos())}, "derive worker facts through observation.Reader.Observe")
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: file.Site(lit.Pos())}, "derive worker facts through workeroutcomes.StateReader.Observe")
 				}
 				return true
 			})
 		}
 	}
-	r.Expect(owned, "worker facts built by Reader.Observe")
+	r.Expect(owned, "worker facts built by StateReader.Observe")
 }
 
 // Worker anchors sent through Nudge carry an unsettled job. Settlement

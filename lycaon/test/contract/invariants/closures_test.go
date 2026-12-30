@@ -191,10 +191,10 @@ func TestWorkerFactsHaveOneReader(t *testing.T) {
 	rule := invariantstest.Rule(t, closure.Family, "worker-facts-have-one-reader")
 	base := map[string]string{
 		"lycaon/internal/workerstate/state.go": "package workerstate\ntype Facts struct{}\n",
-		"lycaon/internal/workerops/observation/state.go": `package observation
+		"lycaon/internal/session/workeroutcomes/state.go": `package workeroutcomes
 import state "github.com/lycaon/lycaon/internal/workerstate"
-type Reader struct{}
-func (Reader) Observe() state.Facts { return state.Facts{} }
+type StateReader struct{}
+func (StateReader) Observe() state.Facts { return state.Facts{} }
 `,
 		"lycaon/internal/wait/other.go": "package wait\ntype Facts struct{}\nvar _ = Facts{}\n",
 	}
