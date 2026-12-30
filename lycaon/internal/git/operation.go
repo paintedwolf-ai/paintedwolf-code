@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,8 +48,9 @@ type RepositoryState struct {
 	Head      string   `json:"head"`
 	Index     string   `json:"index"`
 	MergeHead string   `json:"merge_head,omitempty"`
-	Conflicts []string `json:"conflicts"`
-	Dirty     bool     `json:"dirty"`
+	Conflicts       []string `json:"conflicts"`
+	ConflictEntries []string `json:"-"`
+	Dirty           bool     `json:"dirty"`
 	Stash     string   `json:"stash_oid,omitempty"`
 	StashLog  string   `json:"stash_log,omitempty"`
 }
@@ -212,7 +214,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 }
 
 func operationStatus(before, after RepositoryState, code int, err error) OperationStatus {
-	if len(after.Conflicts) > 0 {
+	if len(after.Conflicts) > 0 && hasNewOrChangedConflict(before, after) {
 		return OperationConflicts
 	}
 	if err != nil || code != 0 {
@@ -222,6 +224,23 @@ func operationStatus(before, after RepositoryState, code int, err error) Operati
 		return OperationNoOp
 	}
 	return OperationCompleted
+}
+
+func hasNewOrChangedConflict(before, after RepositoryState) bool {
+	if len(after.ConflictEntries) > 0 {
+		for _, entry := range after.ConflictEntries {
+			if !slices.Contains(before.ConflictEntries, entry) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, path := range after.Conflicts {
+		if !slices.Contains(before.Conflicts, path) {
+			return true
+		}
+	}
+	return false
 }
 
 func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, error) {
@@ -311,6 +330,9 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 	for _, entry := range entries {
 		if entry.status[0] == 'U' || entry.status[1] == 'U' || entry.status == "AA" || entry.status == "DD" {
 			state.Conflicts, err = gitPaths(ctx, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--")
+			if err == nil {
+				state.ConflictEntries, err = gitPaths(ctx, dir, "ls-files", "-u", "-z", "--")
+			}
 			break
 		}
 	}
