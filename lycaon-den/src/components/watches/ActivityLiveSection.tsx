@@ -14,7 +14,7 @@ import { formatRelativeTime } from "../../time/time-copy.ts";
 import {
   cancelSessionWatchAction,
 } from "../../watches/watches-actions.ts";
-import { formatWatchRunStatus } from "../../watches/watch-format.ts";
+import { formatFirstPromptLine, formatWatchRunStatus } from "../../watches/watch-format.ts";
 import { createWatchProposal } from "./watch-proposal.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
@@ -118,6 +118,16 @@ export function ActivityLiveSection(props: Props) {
                 <DenButton type="button" variant="link" onClick={() => proposal?.retry()}>Retry</DenButton>
               </Show>
             </span>
+            <Show when={draft?.prompt?.trim()} keyed>
+              {(prompt) => (
+                <span
+                  class="text-den-caption text-den-text-secondary"
+                  data-testid={`activity-proposal-prompt-${w.handle}`}
+                >
+                  {formatFirstPromptLine(prompt)}
+                </span>
+              )}
+            </Show>
           </div>
 
           <div class="flex flex-wrap items-center gap-den-2">
