@@ -18,8 +18,7 @@ import (
 func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, files []git.RestoreFile) error {
 	changes := make([]tools.FileChange, 0, len(files))
 	for _, file := range files {
-		absolute := filepath.Join(tools.HostWriteRoot(tc), file.Path)
-		resolvedAbs, resolvedLoc, err := resolveGitReviewTarget(ctx, tc, boundary, tool, file)
+		resolved, err := resolveGitReviewTarget(ctx, tc, boundary, tool, file)
 		if err != nil {
 			return err
 		}
@@ -30,9 +29,9 @@ func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox
 		if !file.After.Exists {
 			op = api.SourceChangeOpDelete
 		}
-		mutation := agentMutation{Op: op, AbsPath: resolvedAbs, Before: file.Before.Bytes, After: file.After.Bytes,
+		mutation := agentMutation{Op: op, AbsPath: resolved.Abs, Before: file.Before.Bytes, After: file.After.Bytes,
 			BeforeSize: file.Before.Size, AfterSize: file.After.Size, BeforeSHA256: file.Before.SHA256, AfterSHA256: file.After.SHA256}
-		preview := agentMutationPreview(tc, mutation, resolvedLoc, fseffect.Location{})
+		preview := agentMutationPreview(tc, mutation, resolved.EffectLocation(), fseffect.Location{})
 		switch {
 		case file.After.Mode&os.ModeSymlink != 0:
 			preview.Operation = "restore symbolic link"
@@ -53,47 +52,42 @@ func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox
 		if file.Before.Exists && file.After.Exists && file.Before.SHA256 == file.After.SHA256 && file.Before.Mode != file.After.Mode {
 			preview.PreviewNote = fmt.Sprintf("File mode changes from %s to %s.", file.Before.Mode, file.After.Mode)
 		}
-		changes = append(changes, tools.FileChange{Path: absolute, Preview: preview})
+		changes = append(changes, tools.FileChange{Path: resolved.Abs, Preview: preview})
 	}
 	return tc.ReviewFileChanges(ctx, changes...)
 }
 
-func resolveGitReviewTarget(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, file git.RestoreFile) (string, fseffect.Location, error) {
-	root := tools.HostWriteRoot(tc)
-	absolute := filepath.Join(root, file.Path)
-	if err := assertGitOperationPath(ctx, boundary, tc, absolute, tool); err == nil {
-		resolved, err := projectpaths.ResolveWrite(ctx, boundary, tc, absolute)
-		if err != nil {
-			return "", fseffect.Location{}, err
-		}
-		return resolved.Abs, resolved.EffectLocation(), nil
-	} else if !file.IndexOnly || file.After.Exists || sandbox.HasParentTraversal(file.Path) {
-		return "", fseffect.Location{}, err
+func resolveGitReviewTarget(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, file git.RestoreFile) (projectpaths.Resolved, error) {
+	resolved, err := assertGitOperationPath(ctx, boundary, tc, gitReviewModelPath(file.Path), tool)
+	if err == nil {
+		return resolved, nil
+	}
+	if !file.IndexOnly || file.After.Exists || sandbox.HasParentTraversal(file.Path) {
+		return projectpaths.Resolved{}, err
 	}
 	// A vanished index record below a path that is now a regular file on disk
 	// cannot resolve through that file as a directory. Verify the blocking
-	// regular-file ancestor so the vanished index record is shown for approval.
+	// regular-file ancestor through projectpaths so the vanished index record
+	// is shown for approval under the same resolved root.
 	cleanRel := filepath.ToSlash(filepath.Clean(file.Path))
 	for ancestor := filepath.Dir(cleanRel); ancestor != "." && ancestor != "/" && ancestor != ""; ancestor = filepath.Dir(ancestor) {
-		ancestorAbs := filepath.Join(root, filepath.FromSlash(ancestor))
-		info, lerr := os.Lstat(ancestorAbs)
+		ancestorResolved, ancestorErr := assertGitOperationPath(ctx, boundary, tc, gitReviewModelPath(ancestor), tool)
+		if ancestorErr != nil {
+			continue
+		}
+		info, lerr := os.Lstat(ancestorResolved.Abs)
 		if lerr != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
 			continue
 		}
-		if err := assertGitOperationPath(ctx, boundary, tc, ancestorAbs, tool); err != nil {
-			return "", fseffect.Location{}, err
-		}
-		resolved, err := projectpaths.ResolveWrite(ctx, boundary, tc, ancestorAbs)
-		if err != nil {
-			return "", fseffect.Location{}, err
-		}
 		rel := strings.TrimPrefix(cleanRel, ancestor+"/")
-		abs := filepath.Join(resolved.Abs, filepath.FromSlash(rel))
-		loc := fseffect.Location{
-			Root: resolved.EffectLocation().Root,
-			Rel:  filepath.ToSlash(filepath.Join(resolved.EffectLocation().Rel, filepath.FromSlash(rel))),
-		}
-		return abs, loc, nil
+		return projectpaths.ChildResolved(tc, ancestorResolved, filepath.FromSlash(rel)), nil
 	}
-	return "", fseffect.Location{}, assertGitOperationPath(ctx, boundary, tc, absolute, tool)
+	return projectpaths.Resolved{}, err
+}
+
+func gitReviewModelPath(relPath string) string {
+	if strings.HasPrefix(relPath, "@") {
+		return "./" + relPath
+	}
+	return relPath
 }

@@ -91,9 +91,8 @@ func workerGitPrecondition(tc tools.ToolContext, managed bool) error {
 	return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
 }
 
-func assertGitOperationPath(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, path, tool string) error {
-	_, err := assertWritePath(ctx, boundary, tc, path, tc.ProfileID(), tool, func(path string) error {
+func assertGitOperationPath(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, path, tool string) (projectpaths.Resolved, error) {
+	return assertWritePath(ctx, boundary, tc, path, tc.ProfileID(), tool, func(path string) error {
 		return &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}
 	})
-	return err
 }
