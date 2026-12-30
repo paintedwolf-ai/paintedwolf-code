@@ -1152,8 +1152,8 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		testutil.FailErr(t, "settle round", err)
 
 		ops := &workerops.Service{
-			Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
-			Agents:     prompts.AgentMutationCapable,
+			Reader:           workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
+			Agents:           prompts.AgentMutationCapable,
 			ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 		}
 		reg := tools.NewDefaultRegistry()
