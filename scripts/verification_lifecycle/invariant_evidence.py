@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_EXPECTED_SUITES = ("invariants", "promptrender")
 LIMITATIONS = [
     "Structural invariant evidence is reported separately from runtime Go statement coverage and carries no new percentage gate.",

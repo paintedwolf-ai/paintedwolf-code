@@ -281,7 +281,7 @@ jobs:
           if [[ -n "$CHANGE_BASE" ]]; then
             args+=(--change-base "$CHANGE_BASE")
           fi
-          python3 scripts/invariant_evidence.py reconcile "${args[@]}"
+          python3 scripts/verification_lifecycle/invariant_evidence.py reconcile "${args[@]}"
       - name: Upload combined invariant evidence report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

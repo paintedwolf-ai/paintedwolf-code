@@ -30,7 +30,7 @@ from change_report import Finding
 from ci_policy.impact import matched_areas, script_change
 import coverage_policy
 import python_coverage
-import snib_coverage
+from verification_lifecycle import snib_coverage
 from toolchain import python_tools
 import verification_plan
 

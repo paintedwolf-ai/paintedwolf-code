@@ -18,7 +18,7 @@ echo "Running go test -short -covermode=atomic -coverprofile on ./internal/..."
 bash "$ROOT/scripts/go-test-digest.sh" --name check:coverage -- -covermode=atomic -coverprofile="${baseline}" ./internal/...
 
 echo "Measuring linked Snib invariant binaries into internal/* profile"
-python3 "$ROOT/scripts/snib_coverage.py" measure-internal --baseline "${baseline}" --output "${profile}" --name check:coverage
+python3 "$ROOT/scripts/verification_lifecycle/snib_coverage.py" measure-internal --baseline "${baseline}" --output "${profile}" --name check:coverage
 
 COVERAGE_PROFILE="$profile" bash "$ROOT/scripts/coverage-packages.sh"
 

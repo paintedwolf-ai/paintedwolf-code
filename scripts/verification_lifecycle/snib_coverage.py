@@ -10,10 +10,14 @@ import subprocess
 import sys
 import tempfile
 
+ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS_DIR = str(ROOT / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
 from artifact_paths import artifact_root
 import verification_plan
 
-ROOT = Path(__file__).resolve().parent.parent
 GO_DIR = ROOT / "lycaon"
 SNIB_MODULE = "github.com/paintedwolf-ai/snib"
 PROFILE_HEADER = re.compile(r"^mode:\s*(set|count|atomic)\s*$")

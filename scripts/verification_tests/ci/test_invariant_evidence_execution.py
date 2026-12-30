@@ -11,7 +11,7 @@ SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import invariant_evidence
+from verification_lifecycle import invariant_evidence
 
 
 def _suite_payload(suite, *, filtered=False, active_filters=None, exit_code=0, enrolled=False, shard="",
