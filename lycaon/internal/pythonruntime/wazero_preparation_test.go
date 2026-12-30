@@ -3,6 +3,7 @@ package pythonruntime
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func (c cancelledCompiler) CompileModule(ctx context.Context, _ []byte) (wazero.
 		return nil, errors.New("compiler inherited the guest deadline")
 	}
 	c.cancel()
-	return nil, ctx.Err()
+	return nil, c.parent.Err()
 }
 
 func TestWazeroRuntimeCancellationDuringPreparation(t *testing.T) {
@@ -163,6 +164,144 @@ func TestWazeroRuntimePrepareRespectsContextWhileWaitingAndCompiling(t *testing.
 	}
 
 	close(blocker.release)
+	testutil.WaitFor(t, "blocking compile flight finishes", func() bool {
+		rt.slotMu.Lock()
+		active := rt.compileFlights[0]
+		rt.slotMu.Unlock()
+		return active == nil
+	})
 	rt.rt = base
 	testutil.FailErr(t, "subsequent live Prepare", rt.Prepare(t.Context(), false))
+}
+
+type controlledCompiler struct {
+	wazero.Runtime
+	entered chan struct{}
+	release chan struct{}
+	calls   atomic.Int32
+	panicOn bool
+}
+
+func (c *controlledCompiler) CompileModule(ctx context.Context, wasm []byte) (wazero.CompiledModule, error) {
+	c.calls.Add(1)
+	if c.entered != nil {
+		select {
+		case <-c.entered:
+		default:
+			close(c.entered)
+		}
+	}
+	if c.release != nil {
+		<-c.release
+	}
+	if c.panicOn {
+		panic("boom in compile")
+	}
+	return c.Runtime.CompileModule(ctx, wasm)
+}
+
+func TestWazeroRuntimePrepareSharedRuntimeFlight(t *testing.T) {
+	t.Run("caller_leaves_compile_finishes_and_is_reused_once", func(t *testing.T) {
+		rt, err := NewWazeroRuntime(t.Context(), RuntimeConfig{WasmBytes: wasmCountedLoopModule(5)})
+		testutil.FailErr(t, "construct runtime", err)
+		defer func() { _ = rt.Close(context.Background()) }()
+
+		ctrl := &controlledCompiler{
+			Runtime: rt.rt,
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		rt.rt = ctrl
+
+		ctxA, cancelA := context.WithCancel(t.Context())
+		doneA := make(chan error, 1)
+		go func() { doneA <- rt.Prepare(ctxA, false) }()
+		<-ctrl.entered
+		cancelA()
+		testutil.FailErr(t, "caller A leaves during compile", <-doneA)
+
+		// Caller B joins the still-running runtime compile, then compile finishes.
+		doneB := make(chan error, 1)
+		go func() { doneB <- rt.Prepare(t.Context(), false) }()
+		time.Sleep(20 * time.Millisecond)
+		close(ctrl.release)
+		testutil.FailErr(t, "caller B gets finished module", <-doneB)
+
+		if got := ctrl.calls.Load(); got != 1 {
+			t.Fatalf("CompileModule called %d times, want 1", got)
+		}
+	})
+
+	t.Run("concurrent_callers_share_single_compile", func(t *testing.T) {
+		rt, err := NewWazeroRuntime(t.Context(), RuntimeConfig{WasmBytes: wasmCountedLoopModule(5)})
+		testutil.FailErr(t, "construct runtime", err)
+		defer func() { _ = rt.Close(context.Background()) }()
+
+		ctrl := &controlledCompiler{
+			Runtime: rt.rt,
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		rt.rt = ctrl
+
+		doneA := make(chan error, 1)
+		doneB := make(chan error, 1)
+		go func() { doneA <- rt.Prepare(t.Context(), false) }()
+		<-ctrl.entered
+		go func() { doneB <- rt.Prepare(t.Context(), false) }()
+		time.Sleep(20 * time.Millisecond)
+		close(ctrl.release)
+
+		testutil.FailErr(t, "caller A Prepare", <-doneA)
+		testutil.FailErr(t, "caller B Prepare", <-doneB)
+		if got := ctrl.calls.Load(); got != 1 {
+			t.Fatalf("CompileModule called %d times, want 1", got)
+		}
+	})
+
+	t.Run("panic_in_compile_recovers_for_waiters_and_releases_slot", func(t *testing.T) {
+		rt, err := NewWazeroRuntime(t.Context(), RuntimeConfig{WasmBytes: wasmCountedLoopModule(5)})
+		testutil.FailErr(t, "construct runtime", err)
+		defer func() { _ = rt.Close(context.Background()) }()
+
+		base := rt.rt
+		ctrl := &controlledCompiler{
+			Runtime: base,
+			panicOn: true,
+		}
+		rt.rt = ctrl
+
+		err = rt.Prepare(t.Context(), false)
+		if err == nil {
+			t.Fatal("Prepare after compile panic = nil, want error")
+		}
+		rt.rt = base
+		testutil.FailErr(t, "subsequent Prepare after panic", rt.Prepare(t.Context(), false))
+	})
+
+	t.Run("close_during_compile_ends_waiter_with_ErrRuntimeClosed", func(t *testing.T) {
+		rt, err := NewWazeroRuntime(t.Context(), RuntimeConfig{WasmBytes: wasmCountedLoopModule(5)})
+		testutil.FailErr(t, "construct runtime", err)
+
+		ctrl := &controlledCompiler{
+			Runtime: rt.rt,
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		rt.rt = ctrl
+
+		doneA := make(chan error, 1)
+		go func() { doneA <- rt.Prepare(t.Context(), false) }()
+		<-ctrl.entered
+
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- rt.Close(t.Context()) }()
+
+		if err := <-doneA; !errors.Is(err, ErrRuntimeClosed) {
+			close(ctrl.release)
+			t.Fatalf("Prepare during Close err = %v, want ErrRuntimeClosed", err)
+		}
+		close(ctrl.release)
+		testutil.FailErr(t, "Close after compile released", <-closeDone)
+	})
 }

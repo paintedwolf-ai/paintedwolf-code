@@ -42,6 +42,9 @@ func (r *WazeroRuntime) Close(ctx context.Context) error {
 		active := r.active
 		r.active = nil
 		close(r.closing)
+		if r.compileCancel != nil {
+			r.compileCancel()
+		}
 		go r.finishClose(context.WithoutCancel(ctx), active)
 	}
 	r.mu.Unlock()

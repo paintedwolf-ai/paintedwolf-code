@@ -43,6 +43,9 @@ func classifyViewError(ctx context.Context, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
+	if errors.Is(err, errCapturedFileTooLarge) {
+		return graph.ErrRevoked
+	}
 	if errors.Is(err, graph.ErrLimit) {
 		return err
 	}
