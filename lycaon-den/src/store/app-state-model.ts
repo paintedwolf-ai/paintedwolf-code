@@ -211,7 +211,6 @@ export type AppStoreActions = {
     bootstrap: SessionBootstrap,
     session?: Session,
     continuationFetch?: import("../notices/continuation-notices.ts").ContinuationSnapshotFetch,
-    expectedWorkerEventEpoch?: number,
   ) => void;
   /** Install a live-tail baseline while retaining newer local rows. */
   installTranscriptBaseline: (

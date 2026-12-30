@@ -207,6 +207,13 @@ export function attachKnownBackend(
     }
     markSidecarConnected(appStore);
     resubscribeForegroundProjectEvents(appStore);
+    if (appStore.state.currentSession?.id) {
+      void reconcileActiveScope(appStore, client, projectsRegistry(), {
+        onSessionGone: handleSessionGone,
+        resumeVisible: true,
+        shouldApply: () => generation === host.generation && host.client === client,
+      }).catch(() => undefined);
+    }
     return true;
   }).catch(() => {
     if (generation === host.generation && host.client === client) {

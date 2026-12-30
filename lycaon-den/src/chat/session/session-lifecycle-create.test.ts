@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAppStore } from "../../store/app-state.ts";
 import { valueOf } from "../../store/load-state.ts";
-import type { Message, Session } from "../../api/types.ts";
+import type { Message, Session, WorkerTask } from "../../api/types.ts";
 import { emptyProjects } from "../../test/projects-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { RecentsStore } from "../../store/recents-store.ts";
@@ -108,7 +108,7 @@ function bootstrapClient(opts: {
       coordinator: {},
       background_outputs: [],
       previews: [],
-      workers: [],
+      workers: [] as WorkerTask[],
       checkpoints: [],
     })),
     listWorkers: vi.fn().mockResolvedValue([]),
@@ -161,7 +161,7 @@ describe("enrichCreatedSession", () => {
     resumeProjectEventsAfter.mockClear();
   });
 
-  it("does not restart project SSE from the bootstrap cursor", async () => {
+  it("resumes project SSE from the bootstrap cursor after transcript hydration", async () => {
     const appStore = createAppStore();
     const session = idleSession();
     bindCreatedSession(appStore, preparingSession());
@@ -179,7 +179,7 @@ describe("enrichCreatedSession", () => {
       { projectId: session.project_id },
     );
 
-    expect(resumeProjectEventsAfter).not.toHaveBeenCalled();
+    expect(resumeProjectEventsAfter).toHaveBeenCalledWith("cursor-early");
     expect(appStore.state.currentSession?.status).toBe("idle");
     expect(appStore.state.messages).toHaveLength(1);
     expect(appStore.state.transcriptWatermark).toBe(1);
@@ -208,7 +208,7 @@ describe("enrichCreatedSession", () => {
       { projectId: session.project_id },
     );
 
-    expect(resumeProjectEventsAfter).not.toHaveBeenCalled();
+    expect(resumeProjectEventsAfter).toHaveBeenCalledWith("cursor-early");
     expect(appStore.state.transcriptWatermark).toBe(2);
     expect(appStore.state.messages.map((m) => m.id)).toEqual([
       "msg-boundary",
@@ -333,7 +333,7 @@ describe("enrichCreatedSession", () => {
       coordinator: {},
       background_outputs: [],
       previews: [],
-      workers: [],
+      workers: [] as WorkerTask[],
       checkpoints: [],
     });
     await enriching;
@@ -343,15 +343,46 @@ describe("enrichCreatedSession", () => {
     expect(appStore.state.progress?.steps[0]?.label).toBe("Current step");
   });
 
-  it("keeps newer live progress, findings, and worker state when an older bootstrap resolves", async () => {
+  it("replaces cleared progress and ended workers as one coherent state and replays events after the bootstrap cursor", async () => {
     const appStore = createAppStore();
     const session = idleSession();
     bindCreatedSession(appStore, preparingSession());
+    const epoch = appStore.state.sessionViewEpoch;
+    // Prior state has progress and a worker that ended while disconnected.
+    appStore.actions.setProgress(session.id, epoch, {
+      revision: 4,
+      steps: [{ state: "done", label: "Removed step" }],
+    });
+    appStore.actions.updateWorker({
+      worker_id: "worker-ended-offline",
+      parent_session_id: session.id,
+      project_id: session.project_id,
+      label: "Ended offline",
+      status: "running",
+      round: 1,
+    });
+
     let releaseBootstrap!: (value: ReturnType<typeof bootstrapClient>["getSessionBootstrap"] extends (...args: never[]) => Promise<infer R> ? R : never) => void;
     const baseClient = bootstrapClient({ session, messages: [boundaryMessage()] });
     baseClient.getSessionBootstrap.mockImplementation(
       () => new Promise((resolve) => { releaseBootstrap = resolve; }),
     );
+
+    // Replay live events after cursor-snap once transcript hydration finishes.
+    let transcriptWasHydratedAtResume = false;
+    resumeProjectEventsAfter.mockImplementationOnce(() => {
+      transcriptWasHydratedAtResume = appStore.state.messages.length === 1;
+      appStore.actions.updateWorker({
+        worker_id: "worker-live-during-read",
+        parent_session_id: session.id,
+        project_id: session.project_id,
+        label: "Live during read",
+        status: "running",
+        round: 1,
+      });
+      appStore.actions.mergeSession({ ...session, status: "busy" });
+      appStore.actions.upsertMessage(userMessage());
+    });
 
     const enriching = enrichCreatedSession(
       appStore,
@@ -362,44 +393,52 @@ describe("enrichCreatedSession", () => {
     );
     await vi.waitFor(() => expect(releaseBootstrap).toBeTypeOf("function"));
 
-    const epoch = appStore.state.sessionViewEpoch;
-    appStore.actions.setProgress(session.id, epoch, {
-      revision: 4,
-      steps: [{ state: "done", label: "Live step" }],
-    });
-    appStore.actions.setFindings(session.id, epoch, {
-      revision: 4,
-      findings: [],
-    });
+    // A worker event arrives while bootstrap is in flight.
     appStore.actions.updateWorker({
-      worker_id: "worker-live-1",
+      worker_id: "worker-live-during-read",
       parent_session_id: session.id,
       project_id: session.project_id,
-      label: "Live worker",
+      label: "Live during read",
       status: "running",
       round: 1,
     });
 
+    // Bootstrap reflects host truth: progress was removed, worker-ended-offline is gone, worker-from-bootstrap exists.
     releaseBootstrap({
-      event_cursor: "cursor-stale",
+      event_cursor: "cursor-snap",
       session,
       transcript: { messages: [boundaryMessage()], watermark: 1, turn_clocks: {}, turn_loads: {} },
-      progress: { steps: [], revision: 1 },
+      progress: undefined as never,
       turn_clock: { session_id: session.id, active_ms: 0, work_ms: 0, running: false },
-      findings: { findings: [], revision: 1 },
+      findings: undefined as never,
       queue: { queue_items: [], hold: false, sending: false, revision: 0 },
       coordinator: {},
       background_outputs: [],
       previews: [],
-      workers: [],
+      workers: [{
+        id: "worker-from-bootstrap",
+        parent_session_id: session.id,
+        project_id: session.project_id,
+        label: "From bootstrap",
+        agent_type: "worker",
+        status: "running",
+        round: 1,
+        created_at: "2025-01-01T00:00:00Z",
+      }],
       checkpoints: [],
     });
     await enriching;
 
-    expect(appStore.state.progress?.revision).toBe(4);
-    expect(appStore.state.progress?.steps[0]?.label).toBe("Live step");
-    expect(valueOf(appStore.state.findings)?.revision).toBe(4);
-    expect(appStore.state.workers.map((w) => w.id)).toEqual(["worker-live-1"]);
+    expect(resumeProjectEventsAfter).toHaveBeenCalledWith("cursor-snap");
+    expect(transcriptWasHydratedAtResume).toBe(true);
+    expect(appStore.state.progress).toBeUndefined();
+    expect(valueOf(appStore.state.findings)).toBeNull();
+    expect(appStore.state.workers.map((w) => w.id).sort()).toEqual([
+      "worker-from-bootstrap",
+      "worker-live-during-read",
+    ]);
+    expect(appStore.state.currentSession?.status).toBe("busy");
+    expect(appStore.state.messages.map((m) => m.id)).toEqual(["msg-boundary", "msg-user"]);
   });
 });
 

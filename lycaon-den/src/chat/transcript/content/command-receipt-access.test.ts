@@ -197,4 +197,38 @@ describe("command receipt access", () => {
     expect(access.revision()).toBe(`${"r3".padEnd(64, "0")}:${"r2".padEnd(64, "0")}`);
     expect(JSON.parse(access.peek(0)!.text).revision).toBe("r3");
   });
+
+  it("does not let a page asked for before refresh overwrite the newer refresh when its retry arrives later", async () => {
+    const { get, revisions } = host({ p1: 5 }, { settled: false });
+    const access = await open(get);
+
+    // A read is asked for BEFORE refresh begins; its pinned read gets 409 and its unpinned retry (r2) pauses.
+    revisions.p1 = "r2".padEnd(64, "0");
+    let releaseStaleUnpinned!: () => void;
+    const staleUnpinnedGate = new Promise<void>((resolve) => { releaseStaleUnpinned = resolve; });
+    const baseImpl = get.getMockImplementation()!;
+    let pausedOldRead = false;
+    get.mockImplementation(async (session, segScopes, window) => {
+      if (!pausedOldRead && window.revision === undefined) {
+        pausedOldRead = true;
+        const result = await baseImpl(session, segScopes, window);
+        await staleUnpinnedGate;
+        return result;
+      }
+      return baseImpl(session, segScopes, window);
+    });
+
+    const oldRead = access.read(0, signal());
+    await vi.waitFor(() => expect(pausedOldRead).toBe(true));
+
+    // Refresh starts AFTER the read was asked for and observes newer revision r3.
+    revisions.p1 = "r3".padEnd(64, "0");
+    await access.refresh(signal());
+    expect(access.revision()).toBe("r3".padEnd(64, "0"));
+
+    // The earlier-asked read's unpinned retry (r2) arrives last and must NOT overwrite r3.
+    releaseStaleUnpinned();
+    await oldRead;
+    expect(access.revision()).toBe("r3".padEnd(64, "0"));
+  });
 });

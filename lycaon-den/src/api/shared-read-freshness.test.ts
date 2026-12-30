@@ -3,6 +3,9 @@ import { createLycaonClient } from "./client-impl.ts";
 import { subscribeEvents } from "./events.ts";
 import { lycaonJson } from "./http.ts";
 import { wireProject } from "./mocks/project-fixture.ts";
+import { createAppStore } from "../store/app-state.ts";
+import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
+import { noticeScopeKey } from "../notices/notice-scope.ts";
 import { createProjectsStore } from "../store/projects-store.ts";
 import type { FolderDetect, Project, ProjectEvent } from "./types.ts";
 
@@ -77,13 +80,13 @@ describe("connection-scoped shared read freshness", () => {
     const refreshing = store.refreshProject("p1");
 
     await refreshing;
+    expect(getCalls).toBe(2);
     releaseFirstGet(new Response(JSON.stringify(before), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     }));
     await preDetachGet;
 
-    expect(getCalls).toBe(2);
     expect(store.byId("p1")?.roots).toEqual([]);
   });
 
@@ -136,13 +139,13 @@ describe("connection-scoped shared read freshness", () => {
     const refreshing = store.refreshProject("p1");
 
     await refreshing;
+    expect(getCalls).toBe(2);
     releaseFirstGet(new Response(JSON.stringify(waiting), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     }));
     await preCancelGet;
 
-    expect(getCalls).toBe(2);
     expect(store.byId("p1")?.promotion).toBeNull();
   });
 
@@ -165,7 +168,13 @@ describe("connection-scoped shared read freshness", () => {
         if (getCalls === 1) {
           return new Promise<Response>((resolve) => { releaseDuringGet = resolve; });
         }
-        return new Promise<Response>((resolve) => { releaseReplacementGet = resolve; });
+        if (getCalls === 2) {
+          return new Promise<Response>((resolve) => { releaseReplacementGet = resolve; });
+        }
+        return new Response(JSON.stringify(after), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
       throw new Error(`unexpected ${init?.method ?? "GET"} ${url}`);
     });
@@ -198,12 +207,12 @@ describe("connection-scoped shared read freshness", () => {
 
     // A second concurrent post-mutation GET must still coalesce onto replacement flight #2!
     const postGet2 = client.getProject("p1");
+    expect(getCalls).toBe(3);
     releaseReplacementGet(new Response(JSON.stringify(after), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     }));
     const [res1, res2] = await Promise.all([postGet1, postGet2]);
-    expect(getCalls).toBe(2);
     expect(res1.roots).toEqual([]);
     expect(res2.roots).toEqual([]);
   });
@@ -708,5 +717,171 @@ describe("connection-scoped shared read freshness", () => {
     expect(rFresh1.roots).toEqual([]);
     expect(rFresh2.roots).toEqual([]);
     expect(rFresh1).not.toBe(rFresh2);
+  });
+
+  it("repeats a waiting shared read overtaken by a write of this page so waiting callers observe fresh state, bounded to at most two retries", async () => {
+    const before = makeProject("p1", [makeRoot("r1")], null, 1);
+    const after = makeProject("p1", [], null, 2);
+    let releaseFirstGet!: (res: Response) => void;
+    let getCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "http://127.0.0.1:8787/v1/projects/p1" && method === "GET") {
+        getCalls++;
+        if (getCalls === 1) {
+          return new Promise<Response>((resolve) => { releaseFirstGet = resolve; });
+        }
+        return new Response(JSON.stringify(after), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "http://127.0.0.1:8787/v1/projects/p1/roots/r1" && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "token" };
+    const client = createLycaonClient(conn);
+
+    // Starter and joiner are already waiting before the write runs.
+    const waiter1 = client.getProject("p1");
+    const waiter2 = client.getProject("p1");
+    await vi.waitFor(() => expect(releaseFirstGet).toBeTypeOf("function"));
+    expect(getCalls).toBe(1);
+
+    await client.detachProjectRoot("p1", "r1");
+
+    // Pre-write response arrives; lycaonJson repeats the read before answering waiters.
+    releaseFirstGet(new Response(JSON.stringify(before), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    const [res1, res2] = await Promise.all([waiter1, waiter2]);
+    expect(getCalls).toBe(2);
+    expect(res1.roots).toEqual([]);
+    expect(res2.roots).toEqual([]);
+
+    // Bounded to at most 2 retries even if writes overtake every attempt.
+    let boundedCalls = 0;
+    const boundedResolvers: Array<(res: Response) => void> = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "http://127.0.0.1:8787/v1/projects/p2" && method === "GET") {
+        boundedCalls++;
+        return new Promise<Response>((resolve) => { boundedResolvers.push(resolve); });
+      }
+      if (url === "http://127.0.0.1:8787/v1/projects/p2/roots/r1" && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+
+    const boundedRead = client.getProject("p2");
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await vi.waitFor(() => expect(boundedResolvers).toHaveLength(attempt));
+      await client.detachProjectRoot("p2", "r1");
+      boundedResolvers[attempt - 1]!(new Response(
+        JSON.stringify(makeProject("p2", [], null, attempt)),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ));
+    }
+    const finalResult = await boundedRead;
+    expect(boundedCalls).toBe(3);
+    expect(finalResult.roots_generation).toBe(3);
+  });
+
+  it("re-applies replayed events after resumeAfter(cursor) while firing notices only once", async () => {
+    const appStore = createAppStore();
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    try {
+      const sessionId = "sess-replay-1";
+      appStore.actions.setCurrentSession({
+        mode: "agent",
+        started: true,
+        root_session_id: sessionId,
+        id: sessionId,
+        owner_person_id: "00000000-0000-4000-8000-000000000002",
+        project_id: "p1",
+        posture: "build",
+        status: "busy",
+        created_at: "2026-12-26T00:00:00Z",
+        activity_at: "2026-12-26T00:00:00Z",
+        updated_at: "2026-12-26T00:00:00Z",
+      });
+
+      const sessionEvent = {
+        v: 1,
+        event_id: "evt-sess-idle-err-1",
+        cursor: "cur-2",
+        entity_revision: 5,
+        topic: "session",
+        published_at: "2026-12-26T00:00:02Z",
+        scope: { kind: "session", project_id: "p1", session_id: sessionId },
+        data: {
+          id: sessionId,
+          project_id: "p1",
+          action: "updated",
+          status: "idle",
+          host_error: {
+            code: "provider_error",
+            message: "Upstream timeout",
+            retryable: true,
+          },
+        },
+      };
+
+      let connectCalls = 0;
+      const cursorsSeen: Array<string | undefined> = [];
+      const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "token" };
+      const sub = subscribeEvents(
+        conn,
+        "p1",
+        {},
+        {
+          appStore,
+          storeActions: appStore.actions,
+          connect: async function* (_c, _p, signal, after) {
+            connectCalls++;
+            cursorsSeen.push(after);
+            yield { comment: "connected" };
+            yield { data: JSON.stringify(sessionEvent) };
+            await new Promise<void>((resolve) => {
+              if (signal.aborted) resolve();
+              else signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+          },
+        },
+      );
+
+      // First delivery sets status to idle and publishes the host error notice once.
+      await vi.waitFor(() => expect(appStore.state.currentSession?.status).toBe("idle"));
+      const noticeKey = noticeScopeKey({ kind: "session", projectId: "p1", sessionId });
+      expect(notices.index().get(noticeKey)).toHaveLength(1);
+      expect(notices.index().get(noticeKey)?.[0]?.repeats ?? 1).toBe(1);
+
+      // Simulate an older bootstrap overwriting status back to busy, then resuming at cur-1.
+      appStore.actions.mergeSession({
+        ...appStore.state.currentSession!,
+        status: "busy",
+      });
+      expect(appStore.state.currentSession?.status).toBe("busy");
+
+      sub.resumeAfter("cur-1");
+      await vi.waitFor(() => expect(connectCalls).toBe(2));
+      await vi.waitFor(() => expect(appStore.state.currentSession?.status).toBe("idle"));
+
+      expect(cursorsSeen[1]).toBe("cur-1");
+      expect(notices.index().get(noticeKey)).toHaveLength(1);
+      expect(notices.index().get(noticeKey)?.[0]?.repeats ?? 1).toBe(1);
+      await sub.close();
+    } finally {
+      registerNoticePublisher(null);
+    }
   });
 });

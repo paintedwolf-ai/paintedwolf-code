@@ -122,7 +122,7 @@ export async function lycaonFetch(
   const isWrite = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
   if (import.meta.env.DEV) assertOperationQuery(path, method);
   else assertOperationRequest(path, method);
-  if (isWrite) evictSharedReads(connection);
+  if (isWrite) noteConnectionWrite(connection);
   try {
     const session = sessionRequest(connection, path, method);
     if (session && !session.deleting) {
@@ -172,7 +172,7 @@ export async function lycaonFetch(
     if (session?.deleting && response.status === 204) confirmDeletedSession(connection, session.id);
     return response;
   } finally {
-    if (isWrite) evictSharedReads(connection);
+    if (isWrite) noteConnectionWrite(connection);
   }
 }
 
@@ -333,6 +333,16 @@ async function readJson<T>(
 }
 
 const sharedReads = new WeakMap<BackendConnection, Map<string, Promise<unknown>>>();
+const connectionWriteGenerations = new WeakMap<BackendConnection, number>();
+const MAX_SHARED_READ_WRITE_RETRIES = 2;
+
+function noteConnectionWrite(connection: BackendConnection): void {
+  connectionWriteGenerations.set(
+    connection,
+    (connectionWriteGenerations.get(connection) ?? 0) + 1,
+  );
+  evictSharedReads(connection);
+}
 
 function abortReason(signal: AbortSignal): Error {
   return signal.reason instanceof Error
@@ -387,7 +397,19 @@ export async function lycaonJson<T>(
     if (pending) return structuredClone(await pending) as T;
   }
 
-  const request = fetchJson<unknown>(connection, path, fetchInit);
+  const runRead = async (): Promise<unknown> => {
+    for (let retries = 0; ; retries++) {
+      const writeGeneration = connectionWriteGenerations.get(connection) ?? 0;
+      const result = await fetchJson<unknown>(connection, path, fetchInit);
+      if (
+        retries >= MAX_SHARED_READ_WRITE_RETRIES ||
+        (connectionWriteGenerations.get(connection) ?? 0) === writeGeneration
+      ) {
+        return result;
+      }
+    }
+  };
+  const request = runRead();
   inFlightJson.set(path, request);
   try {
     return structuredClone(await request) as T;
