@@ -146,6 +146,7 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 	if err != nil {
 		return "", err
 	}
+	var counts scanfindings.ScanCounts
 	if scope.Enforced {
 		folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, rec)
 		if err != nil {
@@ -157,8 +158,9 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 				Data: map[string]any{"scan_id": scanID},
 			}, rejectFmt)
 		}
-		narrowed, _, _ := scope.NarrowScan(*rec, folder)
+		narrowed, scopedCounts, _ := scope.NarrowScan(*rec, folder)
 		rec = &narrowed
+		counts = scopedCounts
 		tctx.SetDisplaySubject(scanDisplaySubject(ctx, tctx, coord, scanIDs))
 	}
 	if rec == nil {
@@ -168,14 +170,16 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 		}, rejectFmt)
 	}
 	if !scope.Enforced {
-		counts := (scanfindings.InventoryScope{}).Counts(*rec)
+		counts = (scanfindings.InventoryScope{}).Counts(*rec)
 		if counts.Unchecked || (rec.Status == api.CodeScanStatusComplete && !counts.Known) {
 			copied := *rec
 			copied.DetailsUnavailable = true
 			rec = &copied
 		}
 	}
-	stateFindings(tctx, *rec)
+	if counts.Known {
+		stateFindings(tctx, *rec)
+	}
 	if trimmed := scanbase.ApplyScanView(rec, view); trimmed != nil {
 		rec = trimmed
 	}
@@ -185,7 +189,7 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 // stateFindings puts a completed scan's findings by severity on the call's
 // action card. Critical findings count as high.
 func stateFindings(tctx tools.ToolContext, scan api.CodeScan) {
-	if scan.Status != api.CodeScanStatusComplete || scan.DetailsUnavailable {
+	if scan.Status != api.CodeScanStatusComplete {
 		return
 	}
 	levels := scan.FindingsByLevel
