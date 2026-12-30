@@ -62,7 +62,17 @@ func TestBoundedSourceWalkKeepsFingerprintAndManifestBytes(t *testing.T) {
 			}
 		}
 		expected = append(expected, saved)
-		return writeSourceTreeEntry(&framing, saved)
+		_, _ = fmt.Fprintf(&framing, "%s\x00%d\x00", saved.Path, saved.Mode)
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			digest := sha256.Sum256([]byte(saved.Link))
+			framing.Write(digest[:])
+		case info.Mode().IsRegular():
+			digest, err := hex.DecodeString(saved.SHA)
+			testutil.FailErr(t, "decode expected sha", err)
+			framing.Write(digest)
+		}
+		return nil
 	}))
 	want := sha256.Sum256(framing.Bytes())
 	memory := testSourceOperationMemory(t)
@@ -83,6 +93,84 @@ func TestBoundedSourceWalkKeepsFingerprintAndManifestBytes(t *testing.T) {
 	}
 	if use := memory.InUse(); use.Working != 0 || use.State != 0 {
 		t.Fatalf("walk leaked memory: %+v", use)
+	}
+}
+
+func TestOlderFolderRecordStaysRestorable(t *testing.T) {
+	// Fixed historical folder record with an empty folder, a regular file, and a symlink.
+	const (
+		olderFileBody    = "older-body\n"
+		olderFileSHA     = "e2e223f7a81dc7d7738ae8de223a5c9721ea1c8b3f94fdd34070c30756d55ca8"
+		olderTreeSHA     = "c2e05de319174eb0adaf612890282f583abbd2039befef323a98f70d87e6cc3b"
+		olderEntriesJSON = `[` +
+			`{"Path":".","Mode":2147484136,"SHA":"","Link":""},` +
+			`{"Path":"empty","Mode":2147484136,"SHA":"","Link":""},` +
+			`{"Path":"file.txt","Mode":416,"SHA":"` + olderFileSHA + `","Link":""},` +
+			`{"Path":"link","Mode":134218239,"SHA":"","Link":"file.txt"}` +
+			`]`
+	)
+
+	var entries []sourceledger.RecoveryEntry
+	testutil.FailErr(t, "decode older record", json.Unmarshal([]byte(olderEntriesJSON), &entries))
+
+	digest := newSourceTreeDigest()
+	for _, entry := range entries {
+		testutil.FailErr(t, "digest older entry", digest.append(entry))
+	}
+	if got := digest.sum(); got != olderTreeSHA {
+		t.Fatalf("older record digest = %s, want %s", got, olderTreeSHA)
+	}
+
+	service := NewSourceMutationService(nil, nil)
+	service.recovery.recoveryEntries["older"] = entries
+	service.recovery.recoveryBytes[olderFileSHA] = []byte(olderFileBody)
+
+	outDir := t.TempDir()
+	scope, err := os.OpenRoot(outDir)
+	testutil.FailErr(t, "open restore root", err)
+	defer func() { _ = scope.Close() }()
+
+	plan := sourceMutationPlan{
+		Kind:     "delete",
+		RootPath: outDir,
+		sourceMutationAttribution: sourceMutationAttribution{
+			ProjectID: "project",
+		},
+		sourceMutationRecovery: sourceMutationRecovery{
+			RecoveryID:    "older",
+			RecoveryCount: len(entries),
+			TreeSHA:       olderTreeSHA,
+		},
+	}
+	testutil.FailErr(t, "restore older folder record", service.recovery.restoreRecoveryManifest(t.Context(), &plan, scope, "restored"))
+
+	restored := filepath.Join(outDir, "restored")
+	emptyInfo, err := os.Lstat(filepath.Join(restored, "empty"))
+	testutil.FailErr(t, "stat restored empty dir", err)
+	if !emptyInfo.IsDir() {
+		t.Fatalf("restored empty entry is not a directory: %v", emptyInfo.Mode())
+	}
+	emptyEntries, err := os.ReadDir(filepath.Join(restored, "empty"))
+	testutil.FailErr(t, "read restored empty dir", err)
+	if len(emptyEntries) != 0 {
+		t.Fatalf("restored empty dir has %d entries, want 0", len(emptyEntries))
+	}
+
+	gotBody, err := os.ReadFile(filepath.Join(restored, "file.txt"))
+	testutil.FailErr(t, "read restored file", err)
+	if string(gotBody) != olderFileBody {
+		t.Fatalf("restored file body = %q, want %q", gotBody, olderFileBody)
+	}
+
+	linkInfo, err := os.Lstat(filepath.Join(restored, "link"))
+	testutil.FailErr(t, "stat restored symlink", err)
+	if linkInfo.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("restored link is not a symlink: %v", linkInfo.Mode())
+	}
+	linkTarget, err := os.Readlink(filepath.Join(restored, "link"))
+	testutil.FailErr(t, "read restored symlink", err)
+	if linkTarget != "file.txt" {
+		t.Fatalf("restored link target = %q, want file.txt", linkTarget)
 	}
 }
 
