@@ -172,6 +172,7 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 
 			var once sync.Once
 			var hookFired atomic.Bool
+			var finWon bool
 			var finErr error
 			hook.onBeginRead = func(call int) {
 				if call != 1 {
@@ -182,7 +183,7 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 					done := make(chan struct{})
 					go func() {
 						defer close(done)
-						_, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
+						finWon, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
 					}()
 					<-done
 				})
@@ -194,8 +195,14 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 			if !hookFired.Load() {
 				t.Fatalf("%s: snapshot read hook never fired", tc.name)
 			}
+			if !finWon {
+				t.Fatalf("%s: concurrent finalize lost (won=false)", tc.name)
+			}
 			if got.ID != scanID {
 				t.Fatalf("%s did not return %s", tc.name, scanID)
+			}
+			if got.Status != api.CodeScanStatusRunning {
+				t.Fatalf("%s: pinned snapshot status = %q, want %q", tc.name, got.Status, api.CodeScanStatusRunning)
 			}
 			assertScanSnapshotConsistent(t, tc.name, got)
 			after, err := sqlStore.Reads.Get(ctx, scanID)

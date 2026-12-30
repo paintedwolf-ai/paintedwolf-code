@@ -1,34 +1,55 @@
-package registry_test
+package registry
 
 import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/scan/drivers/libraryworker"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"github.com/lycaon/lycaon/internal/scan/registry"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type recordingScanner struct {
+	id         string
+	categories []api.ScanCategory
+	calls      int
+}
+
+func (s *recordingScanner) ID() string                     { return s.id }
+func (s *recordingScanner) Categories() []api.ScanCategory { return s.categories }
+func (s *recordingScanner) Check() error                   { return nil }
+func (s *recordingScanner) Run(_ context.Context, _ scan.ScanRequest) (*scanoutput.Result, error) {
+	s.calls++
+	return &scanoutput.Result{Categories: s.categories}, nil
+}
+
 func TestRunBestSelectsScalibrForSCA(t *testing.T) {
 	root := configlayout.FindModuleRoot()
-	reg, err := registry.New(t.Context(), registry.Options{ModuleRoot: root})
+	reg, err := New(t.Context(), Options{ModuleRoot: root, HomeDir: t.TempDir()})
 	testutil.FailErr(t, "registry.New failed", err)
 	candidates := reg.List(api.ScanCategorySCA)
-	if len(candidates) == 0 {
-		t.Fatal("expected sca scanner")
+	if len(candidates) == 0 || candidates[0].ID != "lycaon-sca" {
+		t.Fatalf("sca candidates = %+v, want lycaon-sca first", candidates)
 	}
-	if candidates[0].ID != "lycaon-sca" {
-		t.Fatalf("sca scanner = %q", candidates[0].ID)
+	scaRec := &recordingScanner{id: "lycaon-sca", categories: []api.ScanCategory{api.ScanCategorySCA}}
+	sastRec := &recordingScanner{id: "lycaon-sast", categories: []api.ScanCategory{api.ScanCategorySAST}}
+	reg.scanners = catalogruntime.NewRegistry[scan.CodeScanner]()
+	testutil.FailErr(t, "register recording sca scanner", reg.Register(scaRec))
+	testutil.FailErr(t, "register recording sast scanner", reg.Register(sastRec))
+	_, err = reg.RunBest(t.Context(), []api.ScanCategory{api.ScanCategorySCA}, scan.ScanRequest{ProjectDir: t.TempDir()})
+	testutil.FailErr(t, "RunBest(SCA)", err)
+	if scaRec.calls != 1 || sastRec.calls != 0 {
+		t.Fatalf("recording calls sca=%d sast=%d, want 1 and 0", scaRec.calls, sastRec.calls)
 	}
 }
 
 func TestLibraryScannerUsesManagedWorker(t *testing.T) {
-	reg, err := registry.New(t.Context(), registry.Options{ModuleRoot: configlayout.FindModuleRoot()})
+	reg, err := New(t.Context(), Options{ModuleRoot: configlayout.FindModuleRoot(), HomeDir: t.TempDir()})
 	testutil.FailErr(t, "registry.New", err)
 	scanner, err := reg.Get("lycaon-sca")
 	testutil.FailErr(t, "get SCA scanner", err)
@@ -39,7 +60,7 @@ func TestLibraryScannerUsesManagedWorker(t *testing.T) {
 
 func TestRunBestSelectsOpenGrepForSAST(t *testing.T) {
 	root := configlayout.FindModuleRoot()
-	reg, err := registry.New(t.Context(), registry.Options{ModuleRoot: root})
+	reg, err := New(t.Context(), Options{ModuleRoot: root, HomeDir: t.TempDir()})
 	testutil.FailErr(t, "registry.New failed", err)
 	candidates := reg.List(api.ScanCategorySAST)
 	found := false
@@ -51,11 +72,21 @@ func TestRunBestSelectsOpenGrepForSAST(t *testing.T) {
 	if !found {
 		t.Fatal("expected lycaon-sast in sast list")
 	}
+	scaRec := &recordingScanner{id: "lycaon-sca", categories: []api.ScanCategory{api.ScanCategorySCA}}
+	sastRec := &recordingScanner{id: "lycaon-sast", categories: []api.ScanCategory{api.ScanCategorySAST}}
+	reg.scanners = catalogruntime.NewRegistry[scan.CodeScanner]()
+	testutil.FailErr(t, "register recording sca scanner", reg.Register(scaRec))
+	testutil.FailErr(t, "register recording sast scanner", reg.Register(sastRec))
+	_, err = reg.RunBest(t.Context(), []api.ScanCategory{api.ScanCategorySAST}, scan.ScanRequest{ProjectDir: t.TempDir()})
+	testutil.FailErr(t, "RunBest(SAST)", err)
+	if sastRec.calls != 1 || scaRec.calls != 0 {
+		t.Fatalf("recording calls sast=%d sca=%d, want 1 and 0", sastRec.calls, scaRec.calls)
+	}
 }
 
 func TestRunBestRequiresProjectDir(t *testing.T) {
 	root := configlayout.FindModuleRoot()
-	reg, err := registry.New(t.Context(), registry.Options{ModuleRoot: root})
+	reg, err := New(t.Context(), Options{ModuleRoot: root, HomeDir: t.TempDir()})
 	testutil.FailErr(t, "registry.New failed", err)
 	_, err = reg.RunBest(context.Background(), []api.ScanCategory{api.ScanCategorySecret}, scan.ScanRequest{})
 	if err == nil {
@@ -66,7 +97,7 @@ func TestRunBestRequiresProjectDir(t *testing.T) {
 func TestReloadMakesDeviceSlotReplacementImmediatelyRunnable(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	home := t.TempDir()
-	reg, err := registry.New(t.Context(), registry.Options{ModuleRoot: root, HomeDir: home})
+	reg, err := New(t.Context(), Options{ModuleRoot: root, HomeDir: home})
 	testutil.FailErr(t, "registry.New", err)
 	store := scancatalog.NewCatalogStore(root, home, nil)
 
@@ -101,7 +132,7 @@ func TestListForProjectAppliesSlotOverrideWithoutChangingDeviceSelection(t *test
 	err = store.SetProjectScannerEnabled(t.Context(), projectDir, "custom-sca", true)
 	testutil.FailErr(t, "SetProjectScannerEnabled", err)
 
-	reg, err := registry.New(t.Context(), registry.Options{
+	reg, err := New(t.Context(), Options{
 		ModuleRoot: root,
 		HomeDir:    home,
 		ProjectTierApplies: func(context.Context, string) bool {
