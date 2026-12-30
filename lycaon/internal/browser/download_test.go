@@ -323,9 +323,9 @@ func TestDownloadNeverReplacesAFileSavedAtTheLastMoment(t *testing.T) {
 		return make([]error, len(files))
 	})
 	completeDownload(t, d, "g1", "a.txt", []byte("bytes"))
-	taken := d.take()
-	defer taken.close()
-	got := taken.publish(t.Context(), replace)
+	attachments := d.take()
+	defer attachments.close()
+	got := attachments.publish(t.Context(), replace)
 	if other, err := os.ReadFile(taken); err != nil || string(other) != "other" {
 		t.Errorf("the other program's file = %q, %v", other, err)
 	}

@@ -18,8 +18,12 @@ func (assessment *PromoteAssessment) refuseSharedTargets(promote PromoteRoots, t
 		return err
 	}
 	// Non-live no-ops do not enter the transaction, but still claim their target.
+	planned := make(map[string]bool, len(plans))
+	for _, plan := range plans {
+		planned[plan.path] = true
+	}
 	for _, path := range assessment.CleanPaths {
-		if held := assessment.primary[path]; assessment.live[path] == nil && held.exists && !slices.ContainsFunc(plans, func(plan promoteMutation) bool { return plan.path == path }) {
+		if held := assessment.primary[path]; assessment.live[path] == nil && held.exists && !planned[path] {
 			plans = append(plans, promoteMutation{path: path, noop: true, original: held.content, originalExists: true, originalMode: held.mode, originalSHA256: held.sha256, originalSize: held.size})
 		}
 	}

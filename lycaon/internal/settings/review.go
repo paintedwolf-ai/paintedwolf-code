@@ -147,14 +147,6 @@ func (s *ReviewStore) ProjectRejected(projectDir string) []ProjectRejection {
 	return rejections(rejected)
 }
 
-// MergedFrom reports which layers contributed.
-func (s *ReviewStore) MergedFrom(scope llm.SettingsScope, projectDir string) []string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	snap, _ := s.layersLocked(scope, projectDir)
-	return snap.MergedFrom
-}
-
 func (s *ReviewStore) PutGlobal(cfg ReviewConfig) error {
 	return s.PutScoped(llm.SettingsScopeGlobal, "", cfg, "")
 }
