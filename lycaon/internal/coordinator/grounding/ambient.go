@@ -314,12 +314,8 @@ func (g *AmbientGroundingCoordinator) applyOARAmbientGrounding(ctx context.Conte
 		return err
 	}
 	state := g.State.Get(key)
-	grounding.ApplyUngroundedWarning(
-		&state,
-		g.Config.CircuitBreaker.MaxUngroundedWarnings,
-		g.Config.CircuitBreaker.MaxConsecutiveUngrounded,
-		g.Config.CircuitBreaker.Blocks(),
-	)
+	state.ConsecutiveWarnings++
+	state.TotalWarnings++
 	if store := g.Pipeline.Counters(); store != nil {
 		if n := int(store.Get(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker)); n > state.ConsecutiveWarnings {
 			state.ConsecutiveWarnings = n

@@ -80,28 +80,33 @@ func TestLastAssistantAuditSkipsAgentNotes(t *testing.T) {
 }
 
 func TestAmbientGroundingDeliversOnceWithoutBlockingAndResetsCounters(t *testing.T) {
-	cfg := grounding.DefaultGroundingConfig()
-	coord := NewAmbientGroundingCoordinator(nil, nil, cfg, nil, nil)
-	coord.Pipeline = groundingTestPipeline(t)
-	const sessionID = "ambient-lifecycle"
-	var notices []*oar.Decision
-	coord.Pipeline.SetAdvisorySink(func(_ context.Context, _ string, anchor string, d *oar.Decision) error {
-		if anchor != oar.AnchorCoordinatorPostTurn || d.Effect != oarcore.EffectNudge {
-			t.Fatalf("ambient decision changed boundary or effect: %s %+v", anchor, d)
-		}
-		notices = append(notices, d)
-		return nil
-	})
-	in := AmbientGroundingInput{SessionID: sessionID, Jobs: []api.WorkerTask{{ID: "finished-job", Status: api.WorkerStatusComplete}}}
-	for range 8 {
-		testutil.FailErr(t, "ambient advisory", coord.applyOARAmbientGrounding(t.Context(), sessionID, ambientStateKey(sessionID), in, grounding.GroundingVerdict{Code: policycode.AmbientUngroundedCompletion.String()}))
-	}
-	if len(notices) != 8 || coord.IsEscalated(sessionID) {
-		t.Fatalf("ambient delivery count=%d blocked=%v", len(notices), coord.IsEscalated(sessionID))
-	}
-	testutil.FailErr(t, "task resets counters", coord.AfterPrompt(t.Context(), sessionID, []string{"task"}))
-	if coord.Pipeline.Counters().Get(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker) != 0 || grounding.Flagged(coord.State.Get(ambientStateKey(sessionID)), cfg) {
-		t.Fatal("grounded task retained advisory counters")
+	for _, mode := range []string{"flag", "block"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := grounding.DefaultGroundingConfig()
+			cfg.CircuitBreaker.EscalateMode = mode
+			coord := NewAmbientGroundingCoordinator(nil, nil, cfg, nil, nil)
+			coord.Pipeline = groundingTestPipeline(t)
+			const sessionID = "ambient-lifecycle"
+			var notices []*oar.Decision
+			coord.Pipeline.SetAdvisorySink(func(_ context.Context, _ string, anchor string, d *oar.Decision) error {
+				if anchor != oar.AnchorCoordinatorPostTurn || d.Effect != oarcore.EffectNudge {
+					t.Fatalf("ambient decision changed boundary or effect: %s %+v", anchor, d)
+				}
+				notices = append(notices, d)
+				return nil
+			})
+			in := AmbientGroundingInput{SessionID: sessionID, Jobs: []api.WorkerTask{{ID: "finished-job", Status: api.WorkerStatusComplete}}}
+			for range 8 {
+				testutil.FailErr(t, "ambient advisory", coord.applyOARAmbientGrounding(t.Context(), sessionID, ambientStateKey(sessionID), in, grounding.GroundingVerdict{Code: policycode.AmbientUngroundedCompletion.String()}))
+			}
+			if len(notices) != 8 || coord.IsTripped(sessionID) || coord.IsEscalated(sessionID) {
+				t.Fatalf("ambient delivery count=%d tripped=%v blocked=%v", len(notices), coord.IsTripped(sessionID), coord.IsEscalated(sessionID))
+			}
+			testutil.FailErr(t, "task resets counters", coord.AfterPrompt(t.Context(), sessionID, []string{"task"}))
+			if coord.Pipeline.Counters().Get(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker) != 0 || grounding.Flagged(coord.State.Get(ambientStateKey(sessionID)), cfg) {
+				t.Fatal("grounded task retained advisory counters")
+			}
+		})
 	}
 }
 
