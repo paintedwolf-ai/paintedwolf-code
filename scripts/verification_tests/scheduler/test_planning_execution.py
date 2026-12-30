@@ -76,6 +76,16 @@ class PlanningTests(unittest.TestCase):
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 planning.validate_selection(["den:test:rust"], arguments)
 
+    def test_named_tests_rejects_extra_run_flag_and_repeated_selection(self):
+        ref = "test:digest/release-candidate-corpus"
+        for arguments in (
+            ["--named-tests", ref, "-run=^TestOther$"],
+            ["-run=^TestOther$", "--named-tests", ref],
+            ["--named-tests", ref, "--named-tests", ref],
+        ):
+            with self.subTest(arguments=arguments), self.assertRaises(ValueError):
+                planning.go_selection(arguments, "test:digest")
+
     def test_harness_filters_use_bounded_resources_and_reject_unsupported_flags(self):
         args = ["den:harness:test", "--", "boot.spec.ts", "--grep", "sidecar",
                 "--retries=0"]
