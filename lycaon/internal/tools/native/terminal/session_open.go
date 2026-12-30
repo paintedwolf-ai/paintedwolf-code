@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fzfprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -52,28 +51,8 @@ type OpenResult struct {
 	Receipt *surveyreceipt.Receipt `json:"receipt,omitempty"`
 }
 
-type openConfig struct {
-	boundary *sandbox.Boundary
-}
-
-// OpenOption configures optional host dependencies for terminal_open.
-type OpenOption func(*openConfig)
-
-// WithBoundary attaches the host sandbox boundary to terminal_open.
-func WithBoundary(b *sandbox.Boundary) OpenOption {
-	return func(c *openConfig) {
-		c.boundary = b
-	}
-}
-
-// OpenHandler builds the terminal_open handler with its host options.
-func OpenHandler(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
-	var cfg openConfig
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
+// OpenHandler builds the terminal_open handler.
+func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		in, err := parseTerminalOpenArgs(args)
 		if err != nil {

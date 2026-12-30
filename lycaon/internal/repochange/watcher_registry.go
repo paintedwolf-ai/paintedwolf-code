@@ -151,9 +151,6 @@ func (c WatchCoverage) SameContinuity(other WatchCoverage) bool {
 	return c.Incarnation != 0 && c.Incarnation == other.Incarnation && c.Overflows == other.Overflows && !c.Faulted && !other.Faulted
 }
 
-// TryCoverage reads watch coverage without blocking on registry or watcher locks.
-func TryCoverage(root string) (WatchCoverage, bool) { return watcherLifetimes.tryCoverage(root) }
-
 // Coverage reports one root's watch registration state.
 func Coverage(root string) WatchCoverage { return processWatchers().Coverage(root) }
 

@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/socketref"
-	"github.com/lycaon/lycaon/internal/watchers"
 )
 
 // sessionGrants stores explicit chat leases and one-use permits until the chat is disposed.
@@ -28,8 +27,6 @@ type sessionGrants struct {
 	socketLeases map[string][]*socketref.Lease
 	expiry       *time.Timer
 	closed       bool
-	// portGrantsEnded is announced without mu held.
-	portGrantsEnded watchers.Set
 }
 
 func newSessionGrants() *sessionGrants { return &sessionGrants{} }
@@ -75,8 +72,8 @@ func (s *sessionGrants) put(grant hitl.ApprovalGrant) bool {
 			}
 		}
 	}
-	if len(leases) > 0 || grant.Predicate.LocalPort != nil {
-		s.scheduleExpiryLocked()
+	if len(leases) > 0 {
+		s.scheduleSocketExpiryLocked()
 	}
 	return true
 }
@@ -146,10 +143,6 @@ func (s *sessionGrants) liveLocked(sessionID string, set map[string]hitl.Approva
 				out = append(out, copySecretGrant(grant))
 				continue
 			}
-			if grant.Predicate.LocalPort != nil {
-				// expire drops it, so the end is always announced.
-				continue
-			}
 			delete(set, id)
 			delete(s.byID, id)
 			continue
@@ -197,14 +190,6 @@ func (s *sessionGrants) revoke(id string) bool {
 }
 
 func (s *sessionGrants) revokeInstalledBy(id, operationID string) bool {
-	if !s.removeInstalledBy(id, operationID) {
-		return false
-	}
-	s.portGrantsEnded.Announce()
-	return true
-}
-
-func (s *sessionGrants) removeInstalledBy(id, operationID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sessionID, ok := s.byID[id]
@@ -222,7 +207,7 @@ func (s *sessionGrants) removeInstalledBy(id, operationID string) bool {
 	}
 	delete(s.byID, id)
 	s.closeSocketLeasesLocked(id)
-	s.scheduleExpiryLocked()
+	s.scheduleSocketExpiryLocked()
 	return true
 }
 
@@ -230,7 +215,6 @@ func (s *sessionGrants) forget(sessionID string) {
 	if sessionID == "" {
 		return
 	}
-	defer s.portGrantsEnded.Announce()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if set, ok := s.bySession.Load(sessionID); ok {
@@ -240,7 +224,7 @@ func (s *sessionGrants) forget(sessionID string) {
 		}
 	}
 	s.bySession.Delete(sessionID)
-	s.scheduleExpiryLocked()
+	s.scheduleSocketExpiryLocked()
 	s.releaseOnceLocked(sessionID, "")
 }
 

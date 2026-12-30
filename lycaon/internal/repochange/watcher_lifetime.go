@@ -2,7 +2,6 @@ package repochange
 
 import (
 	"context"
-	"path/filepath"
 	"sync"
 )
 
@@ -29,34 +28,6 @@ func (l *streamLifetimes) registryLocked() *watcherRegistry {
 		l.current = newWatcherRegistryWithAttachments(&l.attachments)
 	}
 	return l.current
-}
-
-func (l *streamLifetimes) tryCoverage(root string) (WatchCoverage, bool) {
-	if !filepath.IsAbs(root) || !l.TryLock() {
-		return WatchCoverage{}, false
-	}
-	defer l.Unlock()
-	abs := filepath.Clean(root)
-	r := l.current
-	if l.retired || r == nil {
-		return WatchCoverage{Root: abs}, true
-	}
-	if !r.mu.TryLock() {
-		return WatchCoverage{}, false
-	}
-	defer r.mu.Unlock()
-	if r.closed {
-		return WatchCoverage{}, false
-	}
-	w := r.byDir[abs]
-	if w == nil {
-		return WatchCoverage{Root: abs}, true
-	}
-	if !w.mu.TryLock() {
-		return WatchCoverage{}, false
-	}
-	defer w.mu.Unlock()
-	return w.coverageLocked(), true
 }
 
 // AcquireWatcherLifetime shares streams until the final engine retires their delivery.

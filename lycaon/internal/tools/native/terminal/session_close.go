@@ -18,10 +18,10 @@ type terminalCloseArgs struct {
 }
 
 type terminalCloseResult struct {
-	ID                     string                      `json:"id"`
-	Running                bool                        `json:"running,omitempty"`
-	Liveness               api.JobLiveness             `json:"liveness,omitempty"`
-	ExitCode               *int                        `json:"exit_code,omitempty"`
+	ID       string          `json:"id"`
+	Running  bool            `json:"running,omitempty"`
+	Liveness api.JobLiveness `json:"liveness,omitempty"`
+	ExitCode *int            `json:"exit_code,omitempty"`
 	Closed   bool            `json:"closed"`
 	confine.Report
 }
@@ -43,8 +43,7 @@ func CloseHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
 		stateClosed(tctx.Effects.Out)
-		payload := terminalClosePayload(tctx, in.ID, res)
-		out, _ := literaljson.Marshal(payload)
+		out, _ := literaljson.Marshal(terminalClosePayload(tctx, in.ID, res))
 		return string(out), nil
 	}
 }

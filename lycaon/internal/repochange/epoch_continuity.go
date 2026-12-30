@@ -6,21 +6,6 @@ import (
 	"strings"
 )
 
-// EpochProbe holds the pre-resolved key for non-blocking epoch snapshots.
-type EpochProbe struct{ physical string }
-
-// CaptureEpoch records the identity used by CurrentEpoch for a background open.
-func CaptureEpoch(root string) (Epoch, EpochProbe) {
-	key := physicalDir(root)
-	return CurrentEpochByKey(key), EpochProbe{physical: key}
-}
-
-// TryEpochSnapshot reads the counter only. Matching values do not establish
-// watch coverage. Missing keys and publications in progress have no snapshot.
-func TryEpochSnapshot(p EpochProbe) (Epoch, bool) {
-	return sharedBus.epochs.trySnapshot(p.physical)
-}
-
 // ContiguousAfter reports whether ev covers every generation after prior without a gap.
 func (ev Event) ContiguousAfter(prior Epoch) bool {
 	if prior.BootID == "" || ev.EpochBootID != prior.BootID || ev.WorktreeEpoch <= prior.Value {

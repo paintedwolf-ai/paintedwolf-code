@@ -48,7 +48,7 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 
 [`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines the syntax subset, each utility's grammar, effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go).
 
-`grep`, `rg`, `find`, `tree`, `fzf`, and `readtags` read the source catalog in-process ([search utilities](search.md#search-utilities-in-programs)).
+[Search utilities](search.md#search-utilities-in-programs) share the source catalog.
 
 ### HTTP actions
 

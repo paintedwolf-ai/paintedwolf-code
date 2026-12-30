@@ -362,7 +362,7 @@ func (s *sessionGrants) retireSocketGrant(sessionID, grantID, bindingKey string)
 	grant.Unavailable = true
 	set[grantID] = grant
 	s.bySession.Store(sessionID, set)
-	s.scheduleExpiryLocked()
+	s.scheduleSocketExpiryLocked()
 }
 
 func (s *sessionGrants) closeSocketLeasesLocked(grantID string) {
@@ -375,19 +375,26 @@ func (s *sessionGrants) closeSocketLeasesLocked(grantID string) {
 	delete(s.socketLeases, grantID)
 }
 
-// scheduleExpiryLocked arms one timer for the first grant whose end the store
-// must act on: a socket lease to release or a local port to announce.
-func (s *sessionGrants) scheduleExpiryLocked() {
+func (s *sessionGrants) scheduleSocketExpiryLocked() {
 	if s.expiry != nil {
 		s.expiry.Stop()
 		s.expiry = nil
 	}
+	if len(s.socketLeases) == 0 {
+		return
+	}
 	var next time.Time
-	for id, sessionID := range s.byID {
-		set, _ := s.bySession.Load(sessionID)
+	for id := range s.socketLeases {
+		sessionID, ok := s.byID[id]
+		if !ok {
+			continue
+		}
+		set, ok := s.bySession.Load(sessionID)
+		if !ok {
+			continue
+		}
 		grant, exists := set[id]
-		_, leased := s.socketLeases[id]
-		if !exists || grant.ExpiresAt == nil || !leased && grant.Predicate.LocalPort == nil {
+		if !exists || grant.ExpiresAt == nil {
 			continue
 		}
 		if next.IsZero() || grant.ExpiresAt.Before(next) {
@@ -395,26 +402,7 @@ func (s *sessionGrants) scheduleExpiryLocked() {
 		}
 	}
 	if !next.IsZero() {
-		s.expiry = time.AfterFunc(time.Until(next), func() { s.expire(time.Now()) })
-	}
-}
-
-func (s *sessionGrants) expire(now time.Time) {
-	s.dropExpiredLocalPorts(now)
-	s.expireSocketLeases(now)
-	s.portGrantsEnded.Announce()
-}
-
-func (s *sessionGrants) dropExpiredLocalPorts(now time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, sessionID := range s.byID {
-		set, _ := s.bySession.Load(sessionID)
-		grant, exists := set[id]
-		if exists && grant.Predicate.LocalPort != nil && grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
-			delete(set, id)
-			delete(s.byID, id)
-		}
+		s.expiry = time.AfterFunc(time.Until(next), func() { s.expireSocketLeases(time.Now()) })
 	}
 }
 
@@ -445,11 +433,10 @@ func (s *sessionGrants) expireSocketLeases(now time.Time) {
 			}
 		}
 	}
-	s.scheduleExpiryLocked()
+	s.scheduleSocketExpiryLocked()
 }
 
 func (s *sessionGrants) close() {
-	defer s.portGrantsEnded.Announce()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
