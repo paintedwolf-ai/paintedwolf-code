@@ -77,6 +77,8 @@ def identity(value):
 
 def declared_variable(name, declaration):
     return (name in declaration["names"] or name in declaration.get("comparable_names", ())
+            or name in declaration.get("requirement_switches", ())
+            or name in declaration.get("requirement_tools", ())
             or name.startswith(tuple(declaration["prefixes"])))
 
 
@@ -190,12 +192,16 @@ def catalog():
         if not isinstance(recipe.get("report_all_failures", False), bool):
             raise ValueError(f"verification {name} declares report_all_failures as a boolean")
     environment = value["environment"]
+    env_groups = [
+        set(environment.get(group, ()))
+        for group in ("names", "comparable_names", "requirement_switches", "requirement_tools")
+    ]
     if (not isinstance(environment, dict) or not {"names", "prefixes"}.issubset(environment)
-            or set(environment) - {"names", "prefixes", "comparable_names"}
+            or set(environment) - {"names", "prefixes", "comparable_names", "requirement_switches", "requirement_tools"}
             or not all(isinstance(items, list) and all(isinstance(item, str) and item for item in items)
                        for items in environment.values())
-            or not set(environment["names"]).isdisjoint(environment.get("comparable_names", ()))):
-        raise ValueError("the verification environment declares disjoint names, comparable_names, and prefixes")
+            or sum(len(group) for group in env_groups) != len(set().union(*env_groups))):
+        raise ValueError("the verification environment declares disjoint names, comparable_names, requirement_switches, requirement_tools, and prefixes")
     if not valid_fuzz(value["fuzz"]):
         raise ValueError("the fuzz section declares tags, smoke_seconds and seconds per ./package target")
     not_run = value["not_run"]
