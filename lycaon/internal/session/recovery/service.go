@@ -20,7 +20,7 @@ type Transcript interface {
 }
 
 type Submissions interface {
-	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
+	TurnReceipts(ctx context.Context, id string) ([]store.PromptSubmission, error)
 }
 type Service struct {
 	sessionStore    Sessions
@@ -123,11 +123,11 @@ func (m *Service) Prepare(ctx context.Context, sessionID string, in promptinput.
 				return in, staleRecovery(RetryHasProgress, "The interrupted turn already made progress; use Keep going instead of Retry")
 			}
 		}
-		original, err := m.submissionStore.GetPromptSubmission(ctx, history[boundary-1].ID)
+		receipts, err := m.submissionStore.TurnReceipts(ctx, history[boundary-1].ID)
 		if err != nil {
 			return in, err
 		}
-		if err := in.ReadJournal(original.InputJSON); err != nil {
+		if in, err = askedInput(receipts); err != nil {
 			return in, fmt.Errorf("decode interrupted request: %w", err)
 		}
 		in.TurnKind, in.Recovery = turnkind.Recovery, action
@@ -136,4 +136,23 @@ func (m *Service) Prepare(ctx context.Context, sessionID string, in promptinput.
 	}
 	in.Continuation = true
 	return in, nil
+}
+
+// askedInput restores what one turn asked, linked prompts as the one message
+// they were sent as.
+func askedInput(receipts []store.PromptSubmission) (promptinput.Input, error) {
+	if len(receipts) == 1 {
+		var in promptinput.Input
+		err := in.ReadJournal(receipts[0].InputJSON)
+		return in, err
+	}
+	linked := make([]promptinput.Input, len(receipts))
+	for i := range receipts {
+		in, err := promptinput.FromSubmission(&receipts[i])
+		if err != nil {
+			return promptinput.Input{}, err
+		}
+		linked[i] = in
+	}
+	return promptinput.Coalesce(linked), nil
 }
