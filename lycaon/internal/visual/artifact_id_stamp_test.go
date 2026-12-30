@@ -21,6 +21,14 @@ func TestStampArtifactID_jsonLeadingKey(t *testing.T) {
 	if root["artifact_id"] != "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" || root["mime"] != "image/png" {
 		t.Fatalf("root = %#v", root)
 	}
+
+	large := StampArtifactID(`{"mime":"image/png","seq":9007199254740993}`+"\n>>> tail", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+	if !strings.Contains(large, `"seq":9007199254740993`) {
+		t.Fatalf("large integer corrupted by stamping: %s", large)
+	}
+	if !strings.HasSuffix(large, "\n>>> tail") {
+		t.Fatalf("suffix lost on large integer stamp: %q", large)
+	}
 }
 
 func TestStampArtifactID_afterHandlePrefix(t *testing.T) {
