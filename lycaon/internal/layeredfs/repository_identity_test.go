@@ -185,3 +185,40 @@ func TestAnObjectStaysItselfWhenTheHostTakesTheRepositoryOver(t *testing.T) {
 		})
 	}
 }
+
+func TestReplacedOpenGitFileKeepsNewFileDirtyOnClose(t *testing.T) {
+	f := newLogFixture(t, map[string]string{".git/seed": ""})
+	c := f.withGitInPlace(f.open(t))
+	t.Cleanup(func() { _ = c.ReleaseView() })
+
+	src, dst := primary(".git/index.lock"), primary(".git/index")
+	_, err := c.WriteFile(dst, []byte("old-index"), 0o644)
+	testutil.FailErr(t, "write old index", err)
+	_, err = c.WriteFile(src, []byte("new-index"), 0o644)
+	testutil.FailErr(t, "write new index", err)
+
+	oldHandle, _, err := c.Open(dst, OpenReadOnly, 0)
+	testutil.FailErr(t, "open old index", err)
+
+	testutil.FailErr(t, "replace open index by rename", c.Rename(src, dst))
+
+	buf := make([]byte, 32)
+	n, err := c.ReadHandle(oldHandle, buf, 0)
+	testutil.FailErr(t, "read old handle after rename", err)
+	if string(buf[:n]) != "old-index" {
+		t.Fatalf("old handle read %q, want %q", buf[:n], "old-index")
+	}
+
+	testutil.FailErr(t, "close old handle", c.CloseHandle(oldHandle))
+
+	dstHost := filepath.Join(f.trunk, dst.Rel)
+	c.mu.Lock()
+	_, dirty := c.state.dirtyBackingFiles[dstHost]
+	c.mu.Unlock()
+	if !dirty {
+		t.Fatalf("new file %q was removed from dirtyBackingFiles when replaced handle closed", dstHost)
+	}
+	if raw, err := c.ReadFile(dst); err != nil || string(raw) != "new-index" {
+		t.Fatalf("read new index = %q, %v, want %q", raw, err, "new-index")
+	}
+}

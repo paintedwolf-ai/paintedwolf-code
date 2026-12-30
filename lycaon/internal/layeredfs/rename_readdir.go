@@ -194,6 +194,10 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 		replacedNode.ctime = time.Now()
 		if len(replacedNode.paths) == 0 {
 			replacedNode.flags.unlinked = true
+			if isGitFileRename {
+				replacedNode.flags.gitHostPath = ""
+				replacedNode.flags.backingPath = ""
+			}
 			if !hasOpenHandlesForNodeLocked(c, replacedNode.id) {
 				c.state.orphanBacking(replacedNode)
 				reclaimNodeLocked(c, replacedNode)
