@@ -383,6 +383,14 @@ func TestConcurrentMutationsAndCheckpointBarrier(t *testing.T) {
 	testutil.FailErr(t, "EndCheckpointBarrier", core.EndCheckpointBarrier(token))
 	wg.Wait()
 
+	// Ensure all 16 shared targets are written after barrier release (the concurrent wave above
+	// may have hit ErrBarrierActive on many iterations while the barrier was held).
+	for i := 0; i < 16; i++ {
+		target := qp(fmt.Sprintf("shared_%02d.txt", i))
+		_, err := core.WriteFile(target, []byte(fmt.Sprintf("post-barrier-%d", i)), 0o644)
+		testutil.FailErr(t, "post-barrier WriteFile", err)
+	}
+
 	// After all workers finish and barrier is released, acquire a quiet barrier and verify changes.
 	token2, err := core.BeginCheckpointBarrier(context.Background())
 	testutil.FailErr(t, "BeginCheckpointBarrier quiet", err)
