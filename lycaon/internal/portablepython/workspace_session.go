@@ -177,7 +177,9 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	}
 	data, fits := reply.encode(s.replyLimit())
 	if !fits {
-		s.usage.Refused++
+		if !isError {
+			s.usage.Refused++
+		}
 		_ = s.closeReader()
 		return []byte(`{"error":"limit"}`), nil, true
 	}
