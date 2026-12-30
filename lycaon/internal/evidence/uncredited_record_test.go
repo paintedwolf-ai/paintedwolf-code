@@ -46,7 +46,7 @@ func TestResolveUncreditedCitationScopingAndReach(t *testing.T) {
 	}
 
 	// Later successful credited delivery clears the earlier uncredited read.
-	RecordCreditedRecord(sess, RecordKey{Relation: "messages", RecordID: "m1"})
+	RecordCreditedRecord(sess, RecordKey{Relation: "messages", RecordID: "m2"})
 	if got, ok := ResolveUncreditedCitation(sess, 1, []string{"command#4"}, func(string, string) bool { return true }); ok {
 		t.Fatalf("credited messages should clear prior uncredited read, got %+v", got)
 	}

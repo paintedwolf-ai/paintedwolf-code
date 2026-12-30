@@ -34,7 +34,7 @@ func (reachRecordsBroker) Guard(_ context.Context, _ []string, fn func() error) 
 
 func (reachRecordsBroker) Publish(_ context.Context, _ []string, fn func() error) error { return fn() }
 
-func queryRowsAndWithheld(t *testing.T, deps Deps, reach *recordrelations.Reach, sqlText string) (rowCount int, withheldCount int) {
+func queryRowsAndWithheld(t *testing.T, deps Deps, reach *recordrelations.Reach, sqlText string) (rowCount int, withheldCount int, execErr error) {
 	t.Helper()
 	readers := &recordrelations.Readers{}
 	Bind(readers, deps)
@@ -50,7 +50,7 @@ func queryRowsAndWithheld(t *testing.T, deps Deps, reach *recordrelations.Reach,
 
 	cur, err := conn.Execute(sqlText, shell.Parameters{})
 	if err != nil {
-		t.Fatalf("execute %q: %v", sqlText, err)
+		return 0, 0, err
 	}
 	for {
 		row, err := cur.Next()
@@ -84,7 +84,7 @@ func queryRowsAndWithheld(t *testing.T, deps Deps, reach *recordrelations.Reach,
 			t.Fatalf("withheld coverage count = %#v, want int64(1)", row[2])
 		}
 	}
-	return rowCount, withheldCount
+	return rowCount, withheldCount, nil
 }
 
 func buildWithheldSQLSources(includeHiddenRoot bool) (Deps, *stubWorkerSource, *stubOverlaySource, *stubReviewSource) {
@@ -158,6 +158,7 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 		sql          string
 		wantRows     int
 		wantWithheld int
+		wantDenied   bool
 	}
 
 	coordReach := &recordrelations.Reach{
@@ -231,50 +232,54 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 		{name: "coord/review_subjects", deps: withAllRoots(nil), reach: coordReach, sql: "SELECT * FROM review_subjects", wantRows: 2, wantWithheld: 0},
 		{name: "coord/workflows", deps: withAllRoots(nil), reach: coordReach, sql: "SELECT * FROM workflows", wantRows: 1, wantWithheld: 0},
 
-		// Worker: unfiltered gets own rows + 1 withheld; filtered to self gets 0;
-		// hidden folder stays 1 withheld.
-		{name: "worker/workers/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 1},
+		// Worker: unfiltered worker-narrowed relations return own rows with zero withheld;
+		// exact peer ID reports withheld; hidden folder stays 1 withheld; coordinator/reviewer-only
+		// relations refuse with records_not_available.
+		{name: "worker/workers/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 0},
 		{name: "worker/workers/self", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workers WHERE worker_id = 'w-1'", wantRows: 1, wantWithheld: 0},
-		{name: "worker/worker_paths/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 1},
+		{name: "worker/workers/peer", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workers WHERE worker_id = 'w-2'", wantRows: 0, wantWithheld: 1},
+		{name: "worker/worker_paths/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 0},
 		{name: "worker/worker_paths/self", deps: asWorker, reach: workerReach, sql: "SELECT * FROM worker_paths WHERE task_id = 'job-1'", wantRows: 1, wantWithheld: 0},
 		{name: "worker/worker_paths/all_with_hidden_root", includeHid: true, deps: asWorker, reach: workerReach, sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 1},
-		{name: "worker/overlay_paths/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 1},
+		{name: "worker/overlay_paths/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 0},
 		{name: "worker/overlay_paths/self", deps: asWorker, reach: workerReach, sql: "SELECT * FROM overlay_paths WHERE worker_id = 'w-1'", wantRows: 1, wantWithheld: 0},
 		{name: "worker/overlay_paths/all_with_hidden_root", includeHid: true, deps: asWorker, reach: workerReach, sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 1},
-		{name: "worker/review_subjects/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
-		{name: "worker/workflows/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workflows", wantRows: 0, wantWithheld: 1},
+		{name: "worker/review_subjects/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM review_subjects", wantDenied: true},
+		{name: "worker/workflows/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workflows", wantDenied: true},
 
-		// Reviewer: unfiltered review_subjects gets own assignment + 1 withheld;
-		// filtered to own assignment gets 0; hidden folder stays 1 withheld.
-		{name: "reviewer/review_subjects/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 1},
+		// Reviewer: unfiltered worker-narrowed relations return own rows with zero withheld;
+		// hidden folder stays 1 withheld; workflows refuses with records_not_available.
+		{name: "reviewer/review_subjects/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 0},
 		{name: "reviewer/review_subjects/self", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects WHERE assignment_id = 'assign-1'", wantRows: 1, wantWithheld: 0},
+		{name: "reviewer/review_subjects/peer", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects WHERE assignment_id = 'assign-2'", wantRows: 0, wantWithheld: 1},
 		{name: "reviewer/review_subjects/all_with_hidden_root", includeHid: true, deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 1},
 		{name: "reviewer/review_subjects/no_active_run", deps: func(d Deps) Deps {
 			d = asReviewer(d)
 			d.ActiveRunID = ""
 			return d
-		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
+		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 0},
 		{name: "reviewer/review_subjects/different_active_run", deps: func(d Deps) Deps {
 			d = asReviewer(d)
 			d.ActiveRunID = "run-other"
 			return d
-		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
+		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 0},
 		{name: "reviewer/review_subjects/missing_job_id", deps: func(d Deps) Deps {
 			d = asReviewer(d)
 			d.WorkerJobID = ""
 			return d
-		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
-		{name: "reviewer/workers/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 1},
-		{name: "reviewer/worker_paths/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 1},
-		{name: "reviewer/overlay_paths/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 1},
-		{name: "reviewer/workflows/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM workflows", wantRows: 0, wantWithheld: 1},
+		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 0},
+		{name: "reviewer/workers/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 0},
+		{name: "reviewer/worker_paths/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 0},
+		{name: "reviewer/overlay_paths/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 0},
+		{name: "reviewer/workflows/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM workflows", wantDenied: true},
 
-		// Worker without identity: 0 rows and exact 1 withheld on all five relations.
-		{name: "anon/workers", deps: asAnon, reach: anonReach, sql: "SELECT * FROM workers", wantRows: 0, wantWithheld: 1},
-		{name: "anon/worker_paths", deps: asAnon, reach: anonReach, sql: "SELECT * FROM worker_paths", wantRows: 0, wantWithheld: 1},
-		{name: "anon/overlay_paths", deps: asAnon, reach: anonReach, sql: "SELECT * FROM overlay_paths", wantRows: 0, wantWithheld: 1},
-		{name: "anon/review_subjects", deps: asAnon, reach: anonReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
-		{name: "anon/workflows", deps: asAnon, reach: anonReach, sql: "SELECT * FROM workflows", wantRows: 0, wantWithheld: 1},
+		// Worker without identity: 0 rows with zero withheld on unfiltered worker-narrowed
+		// relations; reviewer/coordinator-only relations refuse with records_not_available.
+		{name: "anon/workers", deps: asAnon, reach: anonReach, sql: "SELECT * FROM workers", wantRows: 0, wantWithheld: 0},
+		{name: "anon/worker_paths", deps: asAnon, reach: anonReach, sql: "SELECT * FROM worker_paths", wantRows: 0, wantWithheld: 0},
+		{name: "anon/overlay_paths", deps: asAnon, reach: anonReach, sql: "SELECT * FROM overlay_paths", wantRows: 0, wantWithheld: 0},
+		{name: "anon/review_subjects", deps: asAnon, reach: anonReach, sql: "SELECT * FROM review_subjects", wantDenied: true},
+		{name: "anon/workflows", deps: asAnon, reach: anonReach, sql: "SELECT * FROM workflows", wantDenied: true},
 	}
 
 	for _, tc := range cases {
@@ -283,7 +288,16 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 			if tc.deps != nil {
 				deps = tc.deps(deps)
 			}
-			gotRows, gotWithheld := queryRowsAndWithheld(t, deps, tc.reach, tc.sql)
+			gotRows, gotWithheld, err := queryRowsAndWithheld(t, deps, tc.reach, tc.sql)
+			if tc.wantDenied {
+				if shell.Kind(err) != shell.RecordsNotAvailable {
+					t.Fatalf("%s (%s): err=%v, want RecordsNotAvailable", tc.name, tc.sql, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("execute %q: %v", tc.sql, err)
+			}
 			if gotRows != tc.wantRows || gotWithheld != tc.wantWithheld {
 				t.Fatalf("%s (%s): got rows=%d withheld=%d, want rows=%d withheld=%d", tc.name, tc.sql, gotRows, gotWithheld, tc.wantRows, tc.wantWithheld)
 			}

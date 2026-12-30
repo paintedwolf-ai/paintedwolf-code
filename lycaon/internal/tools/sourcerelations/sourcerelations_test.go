@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -22,6 +23,12 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type allowAllApprovalGate struct{}
+
+func (allowAllApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	return nil, nil
+}
 
 func newLedgerFixture(t *testing.T) (*sourceledger.Store, db.Handle, string, tools.ToolContext) {
 	t.Helper()
@@ -146,6 +153,7 @@ func newVersionFixture(t *testing.T) *versionFixture {
 	}))
 
 	f := &versionFixture{outputDir: outputDir, tctx: tctx, readers: &recordrelations.Readers{}}
+	f.tctx.Host.RecordsApprovalGate = allowAllApprovalGate{}
 	sourcerelations.BindRoot(f.readers, sourcerelations.RootConfig{
 		ProjectID: "p1",
 		SessionID: "s1",

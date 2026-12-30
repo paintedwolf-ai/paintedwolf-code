@@ -177,6 +177,27 @@ func (m *Module) BindReach(alias string, r *recordrelations.Reach) {
 	}
 }
 
+// Reach returns the pinned Reach for alias, or nil when unbound.
+func (m *Module) Reach(alias string) *recordrelations.Reach {
+	if m == nil {
+		return nil
+	}
+	return m.reach[alias]
+}
+
+// HasAnyAsk reports whether any bound schema alias has active ask approval rules.
+func (m *Module) HasAnyAsk() bool {
+	if m == nil {
+		return false
+	}
+	for _, r := range m.reach {
+		if r != nil && len(r.AskKinds) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // SetOrigin binds the host root and optional versioned snapshot identity for
 // one schema alias. When snapshot is empty, reads synthesize a statement-scoped
 // identity so distinct unversioned Git or service reads do not collide on a
@@ -582,6 +603,9 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if reach := t.m.reach[t.alias]; reach != nil {
 		if denyErr := reach.CheckWidening(t.rel.catalog.Name, scopeVal); denyErr != nil {
 			return denyErr
+		}
+		if askErr := reach.RequireApproval(t.rel.catalog.Kind, t.rel.catalog.Name, recordrelations.ApprovalRequired); askErr != nil {
+			return askErr
 		}
 	}
 	if idxNum == 1 {

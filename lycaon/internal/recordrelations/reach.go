@@ -146,6 +146,9 @@ func (r Reach) ReaderRole() string {
 
 // AllowedKind reports whether k is within this actor's effective kind set.
 func (r Reach) AllowedKind(k Kind) bool {
+	if r.DeniedKinds[k] {
+		return false
+	}
 	if r.Kinds == nil {
 		return ValidKind(k)
 	}
@@ -514,6 +517,9 @@ func (r Reach) FilterReadRows(rel Name, rows []ReadRow, req Request, scopeVal st
 	meta, ok := Lookup(string(rel))
 	if !ok {
 		return rows, false
+	}
+	if r.Topology.withoutRows(meta) != "" {
+		return nil, false
 	}
 	cols := authorityColumns{
 		session:    slices.Index(meta.Columns, "session_id"),
