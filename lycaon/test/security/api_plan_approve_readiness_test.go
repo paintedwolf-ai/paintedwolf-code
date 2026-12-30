@@ -22,6 +22,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -274,7 +275,7 @@ func planAtApprovalHTTP(t *testing.T, h *wiring.Harness, sess wire.Session) wire
 	vars = runstate.SetHostVar(vars, "phase_skipped.review", true)
 	vars = runstate.StampHumanApprovalPhase(vars, phase.HumanApproval, current.BlueprintPath)
 	current.CurrentPhase = phase.ID
-	testutil.FailErr(t, "enter the approval phase", h.Workflows.Manager.Store.State.CommitState(t.Context(), current, sess.WorkspacePath, vars))
+	testutil.FailErr(t, "enter the approval phase", runstatetest.SaveVars(t.Context(), h.Workflows.Manager.Store, current, sess.WorkspacePath, vars))
 	return *current
 }
 

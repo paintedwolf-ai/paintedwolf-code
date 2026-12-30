@@ -55,9 +55,7 @@ func TestCommandApprovalWildcardDenyE2E(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create session", err)
-	if err := h.Sessions.Manager.Chats.SetAgentType(ctx, sess.ID, "implementer"); err != nil {
-		testutil.FailErr(t, "SetAgentType", err)
-	}
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "remove stale container"); err != nil {
 		testutil.FailErr(t, "Prompt", err)
@@ -98,9 +96,7 @@ func TestCommandApprovalWildcardAskSSEMetadataE2E(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create session", err)
-	if err := h.Sessions.Manager.Chats.SetAgentType(ctx, sess.ID, "implementer"); err != nil {
-		testutil.FailErr(t, "SetAgentType", err)
-	}
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	// Checkpoint events use the project ID as their routing key.
 	ch, unsub, err := h.MemoryHub().Subscribe(ctx, events.Subscription{Project: sess.ProjectID, Viewer: testutil.HostOwner()})

@@ -18,7 +18,7 @@ var processLifetime = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal/llm") {
 			channels += len(streamChunkChannels(f.Syntax()))
 			for _, send := range bareStreamSends(f.Syntax()) {
-				r.ReportAt(send.Pos(), f.Site(send.Pos()), "bare send on a stream-chunk channel; select on ctx.Done()")
+				r.ReportAt(send.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(send.Pos())}, "bare send on a stream-chunk channel; select on ctx.Done()")
 			}
 		}
 		r.Expect(channels, "stream-chunk channels in internal/llm")
@@ -28,11 +28,11 @@ var processLifetime = []invariants.Invariant{{
 	Claim:   "Program lookups use the engine's resolved PATH: a GUI-launched engine inherits a minimal process PATH that misses tools every child can run.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "LookPath"), invariants.Func("internal/exec", "EffectivePathValue")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/exec/resolved_path.go:EffectivePathValue", Reason: "process fallback when no engine path is configured"},
-		{Key: "internal/exec/resolved_path.go:<package>", Reason: "binds the executable lookup for the shared resolver"},
-		{Key: "internal/exec/protected_launch_linux.go:init", Reason: "resolves protected launch helpers before startup"},
-		{Key: "internal/exec/protected_launch_linux.go:resolveRelayedProgram", Reason: "resolves the program in the relay environment"},
-		{Key: "internal/confine/helper.go:runHelper", Reason: "resolves the target after entering confinement"},
+		{Call: "check", Finding: "violation", Key: "internal/exec/resolved_path.go:EffectivePathValue", Reason: "process fallback when no engine path is configured"},
+		{Call: "check", Finding: "violation", Key: "internal/exec/resolved_path.go:<package>", Reason: "binds the executable lookup for the shared resolver"},
+		{Call: "check", Finding: "violation", Key: "internal/exec/protected_launch_linux.go:init", Reason: "resolves protected launch helpers before startup"},
+		{Call: "check", Finding: "violation", Key: "internal/exec/protected_launch_linux.go:resolveRelayedProgram", Reason: "resolves the program in the relay environment"},
+		{Call: "check", Finding: "violation", Key: "internal/confine/helper.go:runHelper", Reason: "resolves the target after entering confinement"},
 	},
 	Check: func(r *invariants.Run) {
 		lookPath := invariants.Identity{Pkg: "os/exec", Name: "LookPath"}
@@ -42,12 +42,12 @@ var processLifetime = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "os/exec.LookPath searches the process PATH; use internal/exec")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "os/exec.LookPath searches the process PATH; use internal/exec")
 			}, lookPath)
 			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("an injected lookup does not select an environment key"), func(call *ast.CallExpr, id invariants.Identity) {
 				key, status := r.StringValue(f, r.Argument(call, 0), invariants.AcceptUse("runtime keys do not hardcode PATH"))
 				if status == invariants.StringConstant && key == "PATH" {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "os.%s(\"PATH\") reads the process PATH, use exec.EffectivePathValue", id.Name)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "os.%s(\"PATH\") reads the process PATH, use exec.EffectivePathValue", id.Name)
 				}
 			}, envTargets...)
 		}
@@ -171,7 +171,7 @@ var workerViews = []invariants.Invariant{{
 	Claim:   "Job and lane claims create their branch and save its source snapshot through one guarded publication.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workerlane", "Preparation.Publish")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/workerlane/preparation.go:Publish", Reason: "holds the view until the caller records its binding"},
+		{Call: "check", Finding: "violation", Key: "internal/workerlane/preparation.go:Preparation.Publish", Reason: "holds the view until the caller records its binding"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/worker", "internal/workerlane") {
@@ -179,7 +179,7 @@ var workerViews = []invariants.Invariant{{
 				if sel, ok := n.(*ast.SelectorExpr); ok {
 					switch sel.Sel.Name {
 					case "CreateWorkerBranch", "CreateStackedWorkerBranch", "SaveBranchSourceSnapshot":
-						r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "%s bypasses workspace publication", sel.Sel.Name)
+						r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(sel.Pos())}, "%s bypasses workspace publication", sel.Sel.Name)
 					}
 				}
 				return true
@@ -193,15 +193,15 @@ var workerViews = []invariants.Invariant{{
 	Claim:   "Worker view processes use the launch helper to avoid entering an in-process mount before exec.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/exec", "ExecOpts.Dir")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/exec/pipeline.go", Reason: "records the requested directory on a scratch command that is never started; the launch pins it for the helper"},
-		{Key: "internal/confine/process_pin_binding.go", Reason: "clears Dir on the helper command, which is what makes entry happen after exec"},
-		{Key: "internal/confine/process_attributes_unix.go", Reason: "starts a limit probe at the filesystem root, which is never a view"},
+		{Call: "check", Finding: "violation", Key: "internal/exec/pipeline.go", Reason: "records the requested directory on a scratch command that is never started; the launch pins it for the helper"},
+		{Call: "check", Finding: "violation", Key: "internal/confine/process_pin_binding.go", Reason: "clears Dir on the helper command, which is what makes entry happen after exec"},
+		{Call: "check", Finding: "violation", Key: "internal/confine/process_attributes_unix.go", Reason: "starts a limit probe at the filesystem root, which is never a view"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if setsCommandDir(n) {
-					r.ReportAt(n.Pos(), f.Rel, "sets a raw working directory; start through internal/exec with ExecOpts.Dir")
+					r.ReportAt(n.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "sets a raw working directory; start through internal/exec with ExecOpts.Dir")
 				}
 				return true
 			})
@@ -219,7 +219,7 @@ var workerViews = []invariants.Invariant{{
 			// carrying these methods are caught alongside os.File and syscall/unix.
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if name := invariants.CalleeName(call); name == "Sync" && len(call.Args) == 0 || name == "Mmap" {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s on a view path consumer; flush through internal/fssync and map nothing", name)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s on a view path consumer; flush through internal/fssync and map nothing", name)
 				}
 			})
 		}
@@ -234,9 +234,9 @@ var workerViews = []invariants.Invariant{{
 		invariants.Decl("pkg/api", "Message.WorkerSummary"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "github.com/lycaon/lycaon/internal/llm/compaction.ContextMessageToAPI", Reason: "compaction round-trip projection copies existing WorkerSummary onto in-memory api.Message"},
-		{Key: "github.com/lycaon/lycaon/internal/messageview.projectMessages", Reason: "read-only transcript view projection attaches latest persisted summary onto in-memory api.Message before wire conversion"},
-		{Key: "internal/session/workerresults/cards.go:<package>:Append", Reason: "after it stores a tool result, Append adds the effects held for that result; a worker card has no tool result"},
+		{Call: "check", Finding: "violation", Key: "github.com/lycaon/lycaon/internal/llm/compaction.ContextMessageToAPI", Reason: "compaction round-trip projection copies existing WorkerSummary onto in-memory api.Message"},
+		{Call: "check", Finding: "violation", Key: "github.com/lycaon/lycaon/internal/messageview.projectMessages", Reason: "read-only transcript view projection attaches latest persisted summary onto in-memory api.Message before wire conversion"},
+		{Call: "check", Finding: "violation", Key: "internal/session/workerresults/cards.go:<package>:Append", Reason: "after it stores a tool result, Append adds the effects held for that result; a worker card has no tool result"},
 	},
 	Check: func(r *invariants.Run) {
 		const writerSymbol = workerResultsPath + ".workerCompletionMessage"
@@ -251,7 +251,7 @@ var workerViews = []invariants.Invariant{{
 				inspectWorkerSummaryWrites(pkg.Info, file, func(pos token.Pos, caller string) {
 					writes++
 					if caller != writerSymbol {
-						r.ReportAt(pos, caller, "%s writes api.Message.WorkerSummary outside workerCompletionMessage", caller)
+						r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: caller}, "%s writes api.Message.WorkerSummary outside workerCompletionMessage", caller)
 					}
 				})
 			}

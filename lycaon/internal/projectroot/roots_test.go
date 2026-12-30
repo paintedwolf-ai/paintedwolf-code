@@ -1,6 +1,7 @@
 package projectroot
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -79,6 +80,36 @@ func TestDisplayPathKeysOnActiveRoot(t *testing.T) {
 	for _, tc := range cases {
 		if got := DisplayPath(roots, tc.activeRootID, tc.rootID, tc.rel); got != tc.want {
 			t.Fatalf("DisplayPath(active=%q, root=%q, rel=%q) = %q want %q", tc.activeRootID, tc.rootID, tc.rel, got, tc.want)
+		}
+	}
+}
+
+func TestDisplayPathMatchesSharedWirePathCases(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "lycaon-den", "shared", "wire-path-cases.json"))
+	testutil.FailErr(t, "read shared wire path cases", err)
+	var rows [][]string
+	testutil.FailErr(t, "decode shared wire path cases", json.Unmarshal(raw, &rows))
+	if len(rows) == 0 {
+		t.Fatal("shared wire path cases must not be empty")
+	}
+	primary := t.TempDir()
+	roots := []RootRef{
+		{ID: "p", Label: "lycaon", Path: primary, IsPrimary: true},
+		{ID: "d", Label: "lycaon-den", Path: t.TempDir(), IsPrimary: false},
+	}
+	for i, row := range rows {
+		if len(row) != 2 {
+			t.Fatalf("row %d: expected [rawRel, encoded], got %v", i, row)
+		}
+		rawRel, want := row[0], row[1]
+		if got := DisplayPath(roots, "p", "p", rawRel); got != want {
+			t.Errorf("DisplayPath(%q) = %q, want %q", rawRel, got, want)
+		}
+		abs, root, err := ResolveAbs(roots, "p", want)
+		testutil.FailErr(t, "ResolveAbs "+want, err)
+		wantAbs := filepath.Join(primary, filepath.FromSlash(rawRel))
+		if abs != wantAbs || root.ID != "p" {
+			t.Errorf("ResolveAbs(%q) = (%q, %q), want (%q, %q)", want, abs, root.ID, wantAbs, "p")
 		}
 	}
 }

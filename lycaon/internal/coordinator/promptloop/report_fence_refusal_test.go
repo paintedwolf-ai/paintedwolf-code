@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -252,5 +253,139 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	laterData := obsLaterTurn.facts.RejectData[policycode.InvestHandleNotObserved.String()]
 	if _, hasReason := laterData["citation_uncredited_reason"]; hasReason {
 		t.Fatalf("later turn should omit prior turn citation_uncredited_reason: %+v", laterData)
+	}
+}
+
+func TestUncreditedCitationPolicyScenariosAndRenderedRecovery(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	hints := loadCoordinatorTestHintConfig(t)
+	formatter := guidance.NewStaticRejectFormatter(hints)
+
+	codes := []policycode.Code{
+		policycode.SynthCitationUnverifiable,
+		policycode.SubmitVerdictCitationUngrounded,
+		policycode.SynthHandleNotInLegs,
+		policycode.InvestCitationUnverifiable,
+		policycode.InvestHandleNotObserved,
+		policycode.MidTurnNoteHandleUnground,
+		policycode.WorkerEvidenceHandleUnknown,
+	}
+	for _, code := range codes {
+		rule, ok := hints.HintCodes[code.String()]
+		if !ok {
+			t.Fatalf("missing policy rule %s", code)
+		}
+		var hasWithQuery, hasWithoutQuery bool
+		for _, sc := range rule.Scenarios {
+			reason, _ := sc.Vars["citation_uncredited_reason"].(string)
+			if reason == "" {
+				continue
+			}
+			sampleStr, _ := sc.Vars["offenders_sample"].(string)
+			if sampleStr == "recall#1" {
+				t.Fatalf("%s scenario %s uses recall#1 which cannot produce uncredited attribution", code, sc.ID)
+			}
+			if list, ok := sc.Vars["review_ungrounded_sample"].([]any); ok {
+				for _, item := range list {
+					if s, _ := item.(string); s == "recall#1" {
+						t.Fatalf("%s scenario %s uses recall#1 which cannot produce uncredited attribution", code, sc.ID)
+					}
+				}
+			}
+			vars := make(map[string]any, len(sc.Vars)+1)
+			for k, v := range sc.Vars {
+				vars[k] = v
+			}
+			if _, ok := vars["next_steps"]; !ok {
+				vars["next_steps"] = ""
+			}
+			rendered, err := formatter.Format(code.String(), vars)
+			testutil.FailErr(t, fmt.Sprintf("format %s scenario %s", code, sc.ID), err)
+			if !strings.Contains(rendered, reason) {
+				t.Fatalf("%s scenario %s rendered recovery omitted reason %q: %s", code, sc.ID, reason, rendered)
+			}
+			q, _ := sc.Vars["citation_uncredited_query"].(string)
+			if q != "" {
+				hasWithQuery = true
+				if !strings.Contains(rendered, "Run: "+q) {
+					t.Fatalf("%s scenario %s rendered recovery with authorized query omitted %q: %s", code, sc.ID, q, rendered)
+				}
+			} else {
+				hasWithoutQuery = true
+				if strings.Contains(rendered, "Run:") {
+					t.Fatalf("%s scenario %s rendered recovery without query unexpectedly included Run: %s", code, sc.ID, rendered)
+				}
+			}
+		}
+		if !hasWithQuery || !hasWithoutQuery {
+			t.Fatalf("%s scenarios must cover both with-query (%v) and without-query (%v) uncredited cases", code, hasWithQuery, hasWithoutQuery)
+		}
+	}
+}
+
+func TestPublishMidTurnTextScopesUncreditedCitationFacts(t *testing.T) {
+	const sessID = "midturn-uncredited-scope"
+	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	evidence.ClearUncreditedRecords(sessID)
+	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
+	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		Reason:       "aggregated",
+		DirectQuery:  directQuery,
+		ProgramID:    "prog-mid-1",
+		Turn:         1,
+	})
+	evidence.BindUncreditedCommandHandle(sessID, "prog-mid-1", "command#1")
+
+	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	authPrograms := basePrograms.WithRecordRelations(func(string, string) bool { return true })
+	narrowedPrograms := basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" })
+
+	runCase := func(t *testing.T, turn int, programs *toolreach.ProgramTable) map[string]any {
+		t.Helper()
+		var gotData map[string]any
+		var gotCode string
+		loop := NewPromptLoopForTest(PromptLoopDeps{
+			Closeout: CloseoutDeps{
+				EvaluateMidTurnNote: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) error {
+					for code, data := range gc.RejectData {
+						gotCode = code
+						gotData = data
+					}
+					return nil
+				},
+			},
+		})
+		sess := &api.Session{ID: sessID, CurrentTurn: turn}
+		history := []api.Message{
+			{ID: "carrier-1", Role: api.MessageRoleAssistant, Content: "Checked [command#1] before continuing."},
+		}
+		st := &promptLoopTurnState{offeredToolNames: []string{"command"}, turnPrograms: programs}
+		batch := &toolBatch{Context: loop.Context, Closeout: loop.Closeout}
+		_, err := batch.publishMidTurnText(t.Context(), sess, sessID, history, "carrier-1", "implement_investigate", nil, nil, st)
+		testutil.FailErr(t, "publishMidTurnText", err)
+		if gotCode != policycode.MidTurnNoteHandleUnground.String() {
+			t.Fatalf("withheld code = %q, want %q", gotCode, policycode.MidTurnNoteHandleUnground.String())
+		}
+		return gotData
+	}
+
+	// Matching turn + authorized reach attaches both reason and direct query.
+	matched := runCase(t, 1, authPrograms)
+	if matched["citation_uncredited_reason"] != "aggregated" || matched["citation_uncredited_query"] != directQuery {
+		t.Fatalf("matched mid-turn data = %+v, want aggregated + directQuery", matched)
+	}
+
+	// Unavailable relation reach keeps reason only and omits direct query.
+	narrowed := runCase(t, 1, narrowedPrograms)
+	if narrowed["citation_uncredited_reason"] != "aggregated" || narrowed["citation_uncredited_query"] != nil {
+		t.Fatalf("narrowed mid-turn data = %+v, want reason only without query", narrowed)
+	}
+
+	// Foreign turn omits prior turn's uncredited reason.
+	foreign := runCase(t, 2, authPrograms)
+	if _, hasReason := foreign["citation_uncredited_reason"]; hasReason {
+		t.Fatalf("foreign turn mid-turn data should omit citation_uncredited_reason: %+v", foreign)
 	}
 }

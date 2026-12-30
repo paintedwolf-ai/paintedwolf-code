@@ -44,7 +44,6 @@ type MergeStore interface {
 	// MergeApplyLapsed reports whether the job's merge lost its owner.
 	MergeApplyLapsed(ctx context.Context, jobID string) (bool, error)
 	ListMergeApplying(ctx context.Context) ([]string, error)
-	SetMergeStatus(ctx context.Context, jobID string, status api.WorkerMergeStatus) error
 	SetMergeStatuses(ctx context.Context, updates []MergeStatusUpdate) error
 	// LaterRounds reports the worker's later rounds carrying this job's
 	// changes: those whose changes are pending, and whether one still runs.

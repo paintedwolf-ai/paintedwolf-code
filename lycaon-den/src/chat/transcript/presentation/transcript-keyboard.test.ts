@@ -167,3 +167,41 @@ it("releases message navigation and pending focus when the transcript deactivate
   expect(arrow(rows[0]).defaultPrevented).toBe(false);
   expect(reveal).not.toHaveBeenCalled();
 });
+
+it("drops a pending chat.lastMessage focus when the shared navigation sequence advances", async () => {
+  let resolveLoad!: () => void;
+  let navSeq = 1;
+  const viewport = document.createElement("div");
+  viewport.tabIndex = 0;
+  const row = document.createElement("div");
+  row.className = "transcript-viewport-row";
+  row.dataset.msgId = "last";
+  viewport.append(row);
+  document.body.append(viewport);
+  const reveal = vi.fn();
+  createRoot(stop => {
+    dispose = stop;
+    const keyboard = createTranscriptKeyboard({
+      active: () => true,
+      rows: () => [{ key: "last", kind: "assistant" }],
+      root: () => viewport,
+      viewport: () => viewport,
+      reveal,
+      loadEarlier: async () => {},
+      loadLater: () => new Promise<void>(r => { resolveLoad = r; }),
+      navigationSequence: () => navSeq,
+      reportError: error => { throw error; },
+    });
+    keyboard.rowRef("last")(row);
+  });
+  flush();
+  viewport.focus();
+  invokeCommand("chat.lastMessage");
+  // Another jump advances the shared navigation sequence while loadLater is still pending.
+  navSeq += 1;
+  resolveLoad();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(reveal).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(viewport);
+});

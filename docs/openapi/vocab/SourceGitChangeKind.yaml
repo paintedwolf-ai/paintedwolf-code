@@ -30,7 +30,7 @@ values:
   - id: repo_appeared
     comment: A root that had no repository now has one.
   - id: repo_gone
-    comment: A root's repository was removed or became unreadable.
+    comment: A root's repository was removed.
   - id: other
     comment: A reflog action outside the closed set; detail carries the raw action.
   - id: unknown

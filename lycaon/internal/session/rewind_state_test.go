@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -33,7 +34,7 @@ func TestRewindClearsTheNextTurnQueue(t *testing.T) {
 	testutil.FailErr(t, "prompt", err)
 	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
 
-	mgr.Resources.Queue.AppendOrdered(sessionID, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{}, nil)
+	mgr.RewindRuntime.Queue.AppendOrdered(sessionID, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{}, nil)
 	if got := mgr.Chats.Drafts.Snapshot(sessionID); len(got.QueueItems) != 1 {
 		t.Fatalf("queue setup failed: %d items", len(got.QueueItems))
 	}
@@ -219,9 +220,9 @@ func TestHostRewindRefusesPreviewAndApplyWhenWorkerStateReadFails(t *testing.T) 
 	}
 	testutil.FailErr(t, "append anchor", repos.Transcript.AppendMessages(ctx, sessionID, anchor))
 
-	// Enable worker tracking with an unreadable worker ledger so
+	// Wire an unreadable worker ledger through the production worker port so
 	// workerState.ForSession returns WorkersInFlight==0 with WorkerReadUnknown==true.
-	mgr.Workers.State.SetWorkerEnabled(true)
+	mgr.Workers.State.SetWorkers(unreadableWorkerLedger{})
 
 	if _, err := mgr.Chats.Rewinds.PreviewRewind(ctx, sessionID, anchor.ID); !errors.Is(err, checkpointcontrol.ErrSessionNotIdle) {
 		t.Fatalf("PreviewRewind with unreadable worker list = %v, want ErrSessionNotIdle", err)
@@ -229,4 +230,20 @@ func TestHostRewindRefusesPreviewAndApplyWhenWorkerStateReadFails(t *testing.T) 
 	if _, err := mgr.Chats.Rewinds.RewindToPrompt(ctx, uuid.NewString(), sessionID, anchor.ID, "dummy-digest"); !errors.Is(err, checkpointcontrol.ErrSessionNotIdle) {
 		t.Fatalf("RewindToPrompt with unreadable worker list = %v, want ErrSessionNotIdle", err)
 	}
+}
+
+type unreadableWorkerLedger struct{}
+
+var _ workeroutcomes.CycleLedger = unreadableWorkerLedger{}
+
+func (unreadableWorkerLedger) ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return nil, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
+	return nil, errors.New("worker ledger unreadable")
+}
+
+func (unreadableWorkerLedger) Get(string) (*api.WorkerTask, bool) {
+	return nil, false
 }

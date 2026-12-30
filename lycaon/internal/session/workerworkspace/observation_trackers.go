@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -67,6 +68,13 @@ func (r *WorkspaceTrackerRegistry) EnsureTracker(
 			ViewID: viewID,
 			Facts:  facts,
 			Roots:  rootSpecs,
+			WatchEpoch: func(_, trunkPath string) observation.WatchEpoch {
+				if strings.TrimSpace(trunkPath) == "" {
+					return observation.WatchEpoch{}
+				}
+				ep := repochange.CurrentEpoch(trunkPath)
+				return observation.WatchEpoch{BootID: ep.BootID, Value: ep.Value}
+			},
 		})
 		if err != nil {
 			return nil

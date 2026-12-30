@@ -170,6 +170,12 @@ async function fetchTranscriptRequest(
       const next = transcriptPageRequest(appStore.state.transcript, request.edge);
       advanced = !next || transcriptPageRequestKey(next) !== transcriptPageRequestKey(request);
     }
+  } else if (!applied && request.edge !== "seek" && request.edge !== "start") {
+    // Another concurrent jump already applied this page and advanced the cursor.
+    const next = transcriptPageRequest(appStore.state.transcript, request.edge);
+    advanced = Boolean(
+      next && transcriptPageRequestKey(next) !== transcriptPageRequestKey(request),
+    );
   }
   traceTranscriptPageApply({
     request,

@@ -822,3 +822,151 @@ func TestCommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 		})
 	}
 }
+
+// Refused record queries must target the database that actually failed (direct
+// records.db, attached records.db, direct folder DB, or another attached folder
+// DB), and a wrong-type optional argument must report a type error naming the
+// column rather than a missing-value error with an example that omits it.
+func TestRecordsRecoveryTargetsFailedDatabaseAndWrongTypeArgument(t *testing.T) {
+	f, _, frame, _ := recordsFixture(t, []string{"alpha", "beta"})
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{
+			ID:             "fixture",
+			Tools:          map[string]bool{"command": true},
+			CommandEffects: toolcontract.AllCommandEffects(),
+			Records:        []recordrelations.Kind{"session", "root"},
+		}}
+	})
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
+	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "write": true}})
+	ctx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "command").WithProgramTable(programs))
+	wireRecordsRecovery(t, f)
+	var observed []oar.ResolvedSteps
+	obsKey := t.Name() + "/filter"
+	oar.ActiveNextStepObservers.Store(obsKey, oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
+		if r.ID == policycode.CommandRecordsFilterRequired.String() {
+			observed = append(observed, steps)
+		}
+	}))
+	t.Cleanup(func() { oar.ActiveNextStepObservers.Delete(obsKey) })
+	var alphaEntry, betaEntry workspace.Entry
+	for _, e := range frame.Entries() {
+		switch e.Label {
+		case "alpha":
+			alphaEntry = e
+		case "beta":
+			betaEntry = e
+		}
+	}
+	if alphaEntry.Name == "" || betaEntry.Name == "" {
+		t.Fatalf("missing alpha/beta entries in frame: %+v", frame.Entries())
+	}
+	alphaOp := `"$db/` + alphaEntry.Name + `"`
+	betaOp := `"$db/` + betaEntry.Name + `"`
+	recordsOp := `"$db/` + workspace.RecordsName + `"`
+
+	for _, tc := range []struct {
+		name          string
+		script        string
+		wantDiscovery string
+		wantRelation  string
+		wantRequired  string
+		wantWrongType bool
+		wantExample   bool
+	}{
+		{
+			name:          "direct records.db",
+			script:        `sqlite3 ` + recordsOp + ` "SELECT * FROM observation_lines"`,
+			wantDiscovery: recordsOp,
+			wantRelation:  "observation_lines",
+			wantRequired:  "handle_id",
+			wantExample:   true,
+		},
+		{
+			name:          "attached records.db from folder db",
+			script:        `sqlite3 -readonly ` + alphaOp + ` "ATTACH '$db/` + workspace.RecordsName + `' AS rec; SELECT * FROM rec.observation_lines"`,
+			wantDiscovery: recordsOp,
+			wantRelation:  "observation_lines",
+			wantRequired:  "handle_id",
+			wantExample:   true,
+		},
+		{
+			name:          "direct folder db",
+			script:        `sqlite3 -readonly ` + alphaOp + ` "SELECT * FROM source_diff"`,
+			wantDiscovery: alphaOp,
+			wantRelation:  "source_diff",
+			wantRequired:  "path",
+			wantExample:   true,
+		},
+		{
+			name:          "attached second folder db from first folder db",
+			script:        `sqlite3 -readonly ` + alphaOp + ` "ATTACH '$db/` + betaEntry.Name + `' AS other; SELECT * FROM other.source_diff"`,
+			wantDiscovery: betaOp,
+			wantRelation:  "source_diff",
+			wantRequired:  "path",
+			wantExample:   true,
+		},
+		{
+			name:          "wrong-type optional argument",
+			script:        `sqlite3 -readonly ` + alphaOp + ` "SELECT * FROM scan_comparison('scan-1', 7)"`,
+			wantDiscovery: alphaOp,
+			wantRelation:  "scan_comparison",
+			wantRequired:  "old_scan_id",
+			wantWrongType: true,
+			wantExample:   false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			observed = nil
+			raw, err := f.Call(t, ctx, tc.script)
+			testutil.FailErr(t, tc.name+" call", err)
+			var out command.ProgramOutcome
+			testutil.FailErr(t, tc.name+" decode", json.Unmarshal([]byte(raw), &out))
+			if out.Status == 0 || out.Refusal == nil {
+				t.Fatalf("%s: expected refusal, got outcome=%+v", tc.name, out)
+			}
+			if out.Refusal.Code != policycode.CommandRecordsFilterRequired.String() {
+				t.Fatalf("%s: refusal code = %q, want %q (refusal=%+v)", tc.name, out.Refusal.Code, policycode.CommandRecordsFilterRequired, out.Refusal)
+			}
+			if gotReq, _ := out.Refusal.Details["records_required"].(string); gotReq != tc.wantRequired {
+				t.Fatalf("%s: records_required = %q, want %q", tc.name, gotReq, tc.wantRequired)
+			}
+			gotWrongType, _ := out.Refusal.Details["records_wrong_type"].(bool)
+			if gotWrongType != tc.wantWrongType {
+				t.Fatalf("%s: records_wrong_type = %v, want %v (details=%+v)", tc.name, gotWrongType, tc.wantWrongType, out.Refusal.Details)
+			}
+			gotExample, _ := out.Refusal.Details["records_example"].(string)
+			if (gotExample != "") != tc.wantExample {
+				t.Fatalf("%s: records_example = %q, want non-empty=%v", tc.name, gotExample, tc.wantExample)
+			}
+			if tc.wantWrongType {
+				if !strings.Contains(out.Refusal.Feedback, "wrong type") || !strings.Contains(out.Refusal.Feedback, tc.wantRequired) {
+					t.Fatalf("%s: refusal Feedback = %q, want wrong type mentioning %q", tc.name, out.Refusal.Feedback, tc.wantRequired)
+				}
+				if len(observed) > 0 && len(observed[0].Calls) != 0 {
+					t.Fatalf("%s: wrong-type optional argument offered next-step calls %+v, want none", tc.name, observed[0].Calls)
+				}
+				return
+			}
+			if len(observed) != 1 || len(observed[0].Calls) != 1 {
+				t.Fatalf("%s: observed next steps = %+v, want 1 command", tc.name, observed)
+			}
+			cmd, _ := observed[0].Calls[0].Args["command"].(string)
+			if !strings.Contains(cmd, tc.wantDiscovery) || !strings.Contains(cmd, tc.wantRelation) {
+				t.Fatalf("%s: recovery command = %q, want discovery %q and relation %q", tc.name, cmd, tc.wantDiscovery, tc.wantRelation)
+			}
+		})
+	}
+
+	t.Run("unknown failed database offers no command", func(t *testing.T) {
+		var missingEntry workspace.Entry
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
+			Host:     tools.InvocationHost{Databases: frame},
+		}
+		if _, ok := projectpaths.DatabaseRecovery(tc, f.Boundary, &missingEntry, "source_diff")(t.Context(), f.Session, "fixture"); ok {
+			t.Fatal("expected DatabaseRecovery to return ok=false (no command) when failed database entry is unknown")
+		}
+	})
+}

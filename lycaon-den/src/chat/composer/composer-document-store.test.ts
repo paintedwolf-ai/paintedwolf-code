@@ -13,6 +13,7 @@ import {
 } from "./composer-drafts.ts";
 import {
   acquireComposerDocumentLease,
+  clearComposerDocumentAttachments,
   consumeComposerDocument,
   ensureComposerDocument,
   flushComposerDocumentsToDisk,
@@ -47,9 +48,11 @@ function seedUploadHost(): void {
 
 const sharedComposerBehavior = vi.hoisted(() => ({
   failPublish: false,
+  failClear: false,
   nextMutation: undefined as Promise<void> | undefined,
   nextLeaseClaim: undefined as Promise<void> | undefined,
   nextProtectSelection: undefined as Promise<void> | undefined,
+  nextClear: undefined as Promise<void> | undefined,
   onPublishDraft: undefined as
     | ((destination: { projectId: string; sessionId: string }, draft: string) => void | Promise<void>)
     | undefined,
@@ -72,6 +75,15 @@ vi.mock("./shared-composer-document.ts", async (importOriginal) => {
       sharedComposerBehavior.nextMutation = undefined;
       if (wait) await wait;
       return actual.applySharedComposerMutation(...args);
+    },
+    clearSharedComposerDocument: async (...args: Parameters<typeof actual.clearSharedComposerDocument>) => {
+      const wait = sharedComposerBehavior.nextClear;
+      sharedComposerBehavior.nextClear = undefined;
+      if (wait) await wait;
+      if (sharedComposerBehavior.failClear) {
+        throw new Error("clear failed");
+      }
+      return actual.clearSharedComposerDocument(...args);
     },
     protectSharedComposerSelection: async (
       ...args: Parameters<typeof actual.protectSharedComposerSelection>
@@ -107,9 +119,11 @@ beforeEach(() => {
   resetAppStateSnapshotForTests();
   seedUploadHost();
   sharedComposerBehavior.failPublish = false;
+  sharedComposerBehavior.failClear = false;
   sharedComposerBehavior.nextMutation = undefined;
   sharedComposerBehavior.nextLeaseClaim = undefined;
   sharedComposerBehavior.nextProtectSelection = undefined;
+  sharedComposerBehavior.nextClear = undefined;
   sharedComposerBehavior.onPublishDraft = undefined;
   resetComposerAttachmentsForTests();
   resetComposerDraftsForTests();
@@ -687,6 +701,55 @@ describe("shared composer mutation boundary", () => {
     expect(composerDraftForSession(gone.sessionId)).toBe("");
     expect(pendingAttachmentsForSession(gone.sessionId)).toEqual([]);
     expect(sharedComposerDocument(gone)).toBeUndefined();
+  });
+
+  it("returns false when a chat is retired while clearing attachments", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-clear-retired" };
+    const attachment = {
+      id: "att-clear-retired",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "src/e.ts",
+      name: "e.ts",
+    };
+    expect(await stageComposerMutation(destination, [attachment], "Draft before delete")).toEqual({
+      ok: true,
+      draftPrefillApplied: true,
+    });
+
+    let resolveClear!: () => void;
+    sharedComposerBehavior.nextClear = new Promise<void>((resolve) => { resolveClear = resolve; });
+    const clearing = clearComposerDocumentAttachments(destination);
+    await Promise.resolve();
+
+    retireComposerDocumentForSession(destination);
+    resolveClear();
+
+    expect(await clearing).toBe(false);
+    expect(pendingAttachmentsForSession(destination.sessionId)).toEqual([]);
+    expect(composerDraftForSession(destination.sessionId)).toBe("");
+  });
+
+  it("returns true from clearComposerDocumentAttachments only after the save succeeds", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-clear-save" };
+    const attachment = {
+      id: "att-clear-save",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "src/f.ts",
+      name: "f.ts",
+    };
+    expect(await stageComposerMutation(destination, [attachment])).toEqual({ ok: true });
+
+    sharedComposerBehavior.failClear = true;
+    expect(await clearComposerDocumentAttachments(destination)).toBe(false);
+    expect(pendingAttachmentsForSession(destination.sessionId)).toEqual([attachment]);
+
+    sharedComposerBehavior.failClear = false;
+    expect(await clearComposerDocumentAttachments(destination)).toBe(true);
+    expect(pendingAttachmentsForSession(destination.sessionId)).toEqual([]);
   });
 });
 

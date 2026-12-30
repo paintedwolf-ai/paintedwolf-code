@@ -75,7 +75,7 @@ counts still apply.
 Never add ad-hoc reject/nudge/kick prose in Go. Use the registry + pongo pipeline:
 
 1. Register `SCREAMING_SNAKE` in `config/packs/painted-wolf/<pack>/policy/<CODE>.yaml` (include scenarios). Optionally `./task codegen:guidance-registry` (stock pack union → `schemas/guidance_registry.json`).
-2. Host kicks → template in `config/packs/painted-wolf/platform/guidance/` + `KickEngine`, not a raw `QueuePendingText` call.
+2. Host kicks → template in `config/packs/painted-wolf/platform/guidance/` + `KickEngine`, not a `QueuePendingGuidance` call outside `internal/session/guidancedelivery`.
 3. Guards return `ErrGroundingNudge`; wire via `guidance.FormatCoordinatorNudge` / `StaticRejectFormatter.Format`.
 4. Extend `test/contract/architecture/guidance_emission_contract_test.go` — CI rejects inline prose.
 

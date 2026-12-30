@@ -220,7 +220,7 @@ func WorkerJobIDPrefix(id string) string {
 	if id == "" {
 		return "????"
 	}
-	return runeclamp.ClampBytes(id, shortIDBytes)
+	return runeclamp.Clamp(id, shortIDBytes)
 }
 
 // FormatScansLines renders compact inject or full per-kind scan summaries.

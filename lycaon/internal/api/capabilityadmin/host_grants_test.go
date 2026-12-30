@@ -156,3 +156,70 @@ func TestHostResourceGrantsReportTheirConnectionEffects(t *testing.T) {
 		t.Fatalf("elevated records = %v (total %d), want only the grants naming a local service", ids, summary.Total)
 	}
 }
+
+func TestDeviceHostGrantWithoutProjectCoversChatsInProjects(t *testing.T) {
+	s, chat, _ := elevatedTestHandler(t)
+	projectDir := t.TempDir()
+
+	// Create a device-scoped host grant with no project_id, matching RecentAsksStrip.
+	rec := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
+		Category:    wire.ApprovalGrantCategoryHost,
+		Scope:       wire.ApprovalGrantScopeDevice,
+		HostPattern: "api.example.com",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create device host grant answered %d %s", rec.Code, rec.Body.String())
+	}
+	var created wire.ApprovalGrant
+	testutil.FailErr(t, "decode created device grant", json.Unmarshal(rec.Body.Bytes(), &created))
+	if created.Reach != wire.ApprovalGrantReachAllProjects {
+		t.Fatalf("device host grant without project_id reach = %q, want %q", created.Reach, wire.ApprovalGrantReachAllProjects)
+	}
+
+	egressAction := func(projectID, host string) hitl.ProposedAction {
+		return hitl.ProposedAction{
+			Scope: hitl.ActionScope{
+				SessionID:  chat.ID,
+				ProjectID:  projectID,
+				ProjectDir: projectDir,
+			},
+			Invocation: hitl.ActionInvocation{
+				Tool: hitl.NetworkEgressTool,
+				Args: map[string]any{"host": host, "port": 443},
+			},
+			Execution: hitl.ActionExecution{
+				Contained: hitl.Contained{
+					FSJailed: true,
+					Egress:   hitl.ContainedEgressProxy,
+					Roots:    []string{projectDir},
+				},
+			},
+		}
+	}
+
+	if !s.Access.Gate.GrantCovers(egressAction(chat.ProjectID, "api.example.com")) {
+		t.Fatalf("device host grant without project_id did not cover egress in project %q", chat.ProjectID)
+	}
+	if !s.Access.Gate.GrantCovers(egressAction("other-project", "api.example.com")) {
+		t.Fatalf("device host grant without project_id did not cover egress in another project")
+	}
+
+	// Control: a device-scoped host grant WITH project_id stays bound to that project.
+	recBound := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
+		Category:    wire.ApprovalGrantCategoryHost,
+		Scope:       wire.ApprovalGrantScopeDevice,
+		ProjectID:   chat.ProjectID,
+		HostPattern: "scoped.example.net",
+	})
+	if recBound.Code != http.StatusCreated {
+		t.Fatalf("create project-bound device host grant answered %d %s", recBound.Code, recBound.Body.String())
+	}
+	var bound wire.ApprovalGrant
+	testutil.FailErr(t, "decode bound device grant", json.Unmarshal(recBound.Body.Bytes(), &bound))
+	if bound.Reach != wire.ApprovalGrantReachProject {
+		t.Fatalf("device host grant with project_id reach = %q, want %q", bound.Reach, wire.ApprovalGrantReachProject)
+	}
+	if s.Access.Gate.GrantCovers(egressAction("other-project", "scoped.example.net")) {
+		t.Fatalf("project-bound device host grant leaked into other-project")
+	}
+}

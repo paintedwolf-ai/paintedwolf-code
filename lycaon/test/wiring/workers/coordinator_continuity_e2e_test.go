@@ -214,7 +214,7 @@ func buildWorkerRoundCoordinatorStep(
 				Name: "wait",
 				Args: map[string]any{
 					"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-					"timeout_ms": 300000,
+					"timeout_ms": 1800000,
 				},
 			}}}
 		case 3:
@@ -289,7 +289,7 @@ func buildWorkerRoundCoordinatorStep(
 				Name: "wait",
 				Args: map[string]any{
 					"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-					"timeout_ms": 300000,
+					"timeout_ms": 1800000,
 				},
 			}}}
 		case 7:

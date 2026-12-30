@@ -86,7 +86,7 @@ func (s *stubSummaryResolver) GetWorkerJobMessages(ctx context.Context, sessionI
 }
 
 func (s *stubSummaryResolver) Streams() *stream.State {
-	streams := stream.New(nil)
+	streams := stream.New()
 	for id, content := range s.streamByMsg {
 		streams.CacheReplay(id, content, nil)
 	}

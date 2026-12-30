@@ -38,7 +38,7 @@ func recordReadersCanReportGaps(r *invariants.Run) {
 		}
 		checked++
 		if !returnsIncompleteSlice(sig, incSlice) {
-			r.ReportAt(field.Pos(), "internal/recordrelations.Readers."+field.Name(), "recordrelations.Readers.%s must return ([]Row, []Incomplete, error)", field.Name())
+			r.ReportAt(field.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "internal/recordrelations.Readers." + field.Name()}, "recordrelations.Readers.%s must return ([]Row, []Incomplete, error)", field.Name())
 		}
 	}
 
@@ -59,7 +59,7 @@ func recordReadersCanReportGaps(r *invariants.Run) {
 		}
 		checked++
 		if !returnsIncompleteSlice(sig, incSlice) {
-			r.ReportAt(fn.Pos(), coordinationRecordsDir+":Deps."+fn.Name(), "%s.Deps.%s must return ([]Row, []recordrelations.Incomplete, error)", coordinationRecordsDir, fn.Name())
+			r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: coordinationRecordsDir + ":Deps." + fn.Name()}, "%s.Deps.%s must return ([]Row, []recordrelations.Incomplete, error)", coordinationRecordsDir, fn.Name())
 		}
 	}
 	r.Expect(checked, "record reader signatures checked")

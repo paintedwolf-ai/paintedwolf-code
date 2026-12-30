@@ -177,3 +177,60 @@ func TestShedAcrossGenerationChange(t *testing.T) {
 		}
 	}
 }
+
+func TestShedLoadFallsBackToLimitedAndCompactsHugeOmissions(t *testing.T) {
+	// Build a LoadLimited snapshot with 200 per-file omissions whose image cost
+	// exceeds the tight budget, while the collapsed root-level omission fits.
+	manyCov := make([][]any, 0, 200)
+	manyDiag := make([][]any, 0, 200)
+	for i := range 200 {
+		p := "dir/f" + string(rune('a'+i%26)) + string(rune('a'+(i/26)%26)) + ".go"
+		manyCov = append(manyCov, []any{p, "definitions", int64(0), int64(0), nil})
+		manyDiag = append(manyDiag, []any{"resource_limit", "parse", "definitions", "go", p, nil, nil, nil, nil})
+	}
+	hugeLimited := relation.Snapshot{
+		ID: "g1",
+		Tables: map[string][][]any{
+			"snapshot":    {{int64(relation.SchemaVersion), "g1", "Draft", nil, nil}},
+			"definitions": nil,
+			"coverage":    manyCov,
+			"diagnostics": manyDiag,
+		},
+	}
+
+	probe, _ := setup(t, &shedding{limit: 1 << 40})
+	manyCost, err := probe.imageCost(t.Context(), hugeLimited)
+	testutil.FailErr(t, "measure huge limited cost", err)
+	compactCost, err := probe.imageCost(t.Context(), collapseLimitedSnapshot(hugeLimited))
+	testutil.FailErr(t, "measure compact limited cost", err)
+	if !(manyCost > compactCost && compactCost > 0) {
+		t.Fatalf("expected manyCost (%d) > compactCost (%d) > 0", manyCost, compactCost)
+	}
+
+	// Source whose Load fails directly with graph.ErrLimit (e.g. moduleInventory).
+	s := &shedding{
+		answers: []answer{{hugeLimited, manyCost * 10}},
+		limited: hugeLimited,
+		limit:   manyCost - 1, // too small for 200 per-file omissions, plenty for root-level omission
+	}
+	m, c := setup(t, s)
+	m.Begin(t.Context())
+	defer m.End()
+
+	snap, err := m.Load("main", []string{"definitions"}, evidence.Scope{})
+	testutil.FailErr(t, "Load should fall back to compact LoadLimited instead of stopping", err)
+	if len(snap.Tables["coverage"]) != 1 || snap.Tables["coverage"][0][0] != "" || snap.Tables["coverage"][0][1] != "definitions" {
+		t.Fatalf("compact coverage = %v, want single root-level definitions gap", snap.Tables["coverage"])
+	}
+	if len(snap.Tables["diagnostics"]) != 1 || snap.Tables["diagnostics"][0][0] != "resource_limit" {
+		t.Fatalf("compact diagnostics = %v, want single resource_limit diagnostic", snap.Tables["diagnostics"])
+	}
+	var count int
+	testutil.FailErr(t, "query definitions count", c.QueryRowContext(t.Context(), "SELECT count(*) FROM definitions").Scan(&count))
+	if count != 0 {
+		t.Fatalf("count = %d, want 0", count)
+	}
+	if s.fallback != 1 || m.Work().Limited != 1 {
+		t.Fatalf("fallback=%d limited=%d, want 1/1", s.fallback, m.Work().Limited)
+	}
+}

@@ -3,12 +3,14 @@ package worker_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -37,6 +39,77 @@ func TestBranchDeltaEmptyWhenIdentical(t *testing.T) {
 	if got := worker.BranchDelta("same\n", "same\n"); got != "" {
 		t.Fatalf("delta=%q want empty", got)
 	}
+}
+
+func TestBranchDeltaLineOperationsAndSizeBounds(t *testing.T) {
+	t.Run("line removed with surrounding context", func(t *testing.T) {
+		got := worker.BranchDelta("keep1\nremoved\nkeep2\nkeep3\n", "keep1\nkeep2\nkeep3\n")
+		if got != "- removed" {
+			t.Fatalf("removed line delta = %q, want %q", got, "- removed")
+		}
+	})
+
+	t.Run("line added with surrounding context", func(t *testing.T) {
+		got := worker.BranchDelta("keep1\nkeep2\nkeep3\n", "keep1\nadded\nkeep2\nkeep3\n")
+		if got != "+ added" {
+			t.Fatalf("added line delta = %q, want %q", got, "+ added")
+		}
+	})
+
+	t.Run("line replaced with surrounding context", func(t *testing.T) {
+		got := worker.BranchDelta("keep1\nold\nkeep2\n", "keep1\nnew\nkeep2\n")
+		if got != "- old\n+ new" {
+			t.Fatalf("replaced line delta = %q, want %q", got, "- old\n+ new")
+		}
+	})
+
+	t.Run("single long utf8 line clamped on whole character boundary", func(t *testing.T) {
+		longLine := strings.Repeat("é", 3000) + "\n"
+		got := worker.BranchDelta("", longLine)
+		if !utf8.ValidString(got) {
+			t.Fatalf("clamped delta is not valid UTF-8")
+		}
+		if !strings.HasPrefix(got, "+ é") || !strings.HasSuffix(got, "\n…") {
+			t.Fatalf("long line delta missing prefix/ellipsis: len=%d suffix=%q", len(got), got[max(0, len(got)-16):])
+		}
+		if len(got) > 4096+len("\n…") {
+			t.Fatalf("long line delta len = %d, want <= %d", len(got), 4096+len("\n…"))
+		}
+	})
+
+	t.Run("long appended tail bounded by max size", func(t *testing.T) {
+		var sb strings.Builder
+		sb.WriteString("keep\n")
+		for i := range 400 {
+			fmt.Fprintf(&sb, "appended-line-%04d-with-extra-text\n", i)
+		}
+		got := worker.BranchDelta("keep\n", sb.String())
+		if !strings.HasPrefix(got, "+ appended-line-0000") || !strings.HasSuffix(got, "\n…") {
+			t.Fatalf("long tail delta missing prefix/ellipsis: len=%d", len(got))
+		}
+		if len(got) > 4096+len("\n…") {
+			t.Fatalf("long tail delta len = %d, want <= %d", len(got), 4096+len("\n…"))
+		}
+	})
+
+	t.Run("diff exceeding max cells reports single summary line without unchanged lines", func(t *testing.T) {
+		sharedHeader := "unchanged-top-1\nunchanged-top-2\n"
+		primary := sharedHeader + strings.Repeat("old-only\n", 6000)
+		branch := sharedHeader + strings.Repeat("new-only\n", 6000)
+		got := worker.BranchDelta(primary, branch)
+		if got == "" {
+			t.Fatal("oversized delta returned empty string")
+		}
+		if strings.Contains(got, "\n") {
+			t.Fatalf("oversized delta should be one line, got %q", got)
+		}
+		if strings.HasPrefix(got, "+") || strings.HasPrefix(got, "-") {
+			t.Fatalf("oversized delta must not have +/- prefix, got %q", got)
+		}
+		if strings.Contains(got, "unchanged-top-1") || strings.Contains(got, "unchanged-top-2") {
+			t.Fatalf("oversized delta must not list unchanged top lines, got %q", got)
+		}
+	})
 }
 
 func TestExecuteFailureCodeLLMTimeout(t *testing.T) {
