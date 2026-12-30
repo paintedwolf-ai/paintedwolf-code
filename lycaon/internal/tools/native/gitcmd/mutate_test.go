@@ -518,7 +518,7 @@ func TestStashFeedbackRespectsTheOperationBoundary(t *testing.T) {
 			h.tc.Effects.Out = &tools.ToolInvocationOut{}
 			pop := h.exec("git", "stash", "pop")
 			told := h.tc.Effects.Out.Facts.FeedbackFor(policycode.GitStashUnfinished).Details
-			if pop.result.Status == 0 || told["git_stash_observation"] != tc.want {
+			if pop.result.Status == 0 || told["git_stash_rehearsal"] != (tc.want == "rehearsal") || told["git_stash_unobserved"] != (tc.want == "unobserved") {
 				t.Fatalf("stash pop returned %+v with feedback %+v", pop.result, told)
 			}
 		})

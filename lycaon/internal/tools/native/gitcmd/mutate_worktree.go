@@ -74,7 +74,8 @@ func stateStash(tc tools.ToolContext, action string, result git.OperationResult)
 	}
 	out.Facts = out.Facts.WithFeedback(policycode.GitStashUnfinished, map[string]any{
 		"git_stash_unfinished":   true,
-		"git_stash_observation":  result.Observation(),
+		"git_stash_rehearsal":    result.Observation() == "rehearsal",
+		"git_stash_unobserved":   result.Observation() == "unobserved",
 		"git_stash_pop":          action == "pop",
 		"git_stash_drop":         action == "drop",
 		"git_stash_in_part":      done.Step == git.StashPartlyApplied,
