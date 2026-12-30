@@ -1,9 +1,10 @@
 package tools_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolexecution"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -240,7 +242,7 @@ func TestAskSecretScreenUsesAttributionAndNeverStoresValue(t *testing.T) {
 		DestinationID: "web_search", DestinationLabel: "web search providers",
 		RuleID: match.RuleID, RuleTitle: match.Title, GenericShape: match.GenericShape,
 		Occurrences: 1, SourceKind: secretmatch.SourceToolArgument, SourceTool: "web_search", SourcePath: "query",
-		OriginKind: secretmatch.OriginField,
+		OriginKind: secretmatch.OriginField, ReviewValue: planted,
 	})
 	testutil.FailErr(t, "ask secret screen", askErr)
 	if decision.Decision != secretmatch.SendUnchanged {
@@ -250,15 +252,10 @@ func TestAskSecretScreenUsesAttributionAndNeverStoresValue(t *testing.T) {
 		t.Fatal("missing proposed action")
 	}
 	args := mgr.req.ProposedAction.Invocation.Args
-	blob := strings.Join([]string{
-		mgr.req.Title,
-		stringifyAny(args["surface"]),
-		stringifyAny(args["rule_id"]),
-		stringifyAny(args["destination_id"]),
-		stringifyAny(args["shape"]),
-	}, " ")
-	if strings.Contains(blob, planted) {
-		t.Fatalf("value in checkpoint payload: %s", blob)
+	encodedReq, err := json.Marshal(mgr.req)
+	testutil.FailErr(t, "marshal checkpoint request", err)
+	if bytes.Contains(encodedReq, []byte(planted)) {
+		t.Fatalf("planted secret appeared in checkpoint request: %s", encodedReq)
 	}
 	if shape := stringifyAny(args["shape"]); shape != match.GenericShape {
 		t.Fatalf("checkpoint shape = %q, want %q", shape, match.GenericShape)
