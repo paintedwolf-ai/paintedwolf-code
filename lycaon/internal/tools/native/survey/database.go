@@ -116,10 +116,15 @@ func (v *DatabaseView) Validate(ctx context.Context) error {
 	if err := v.Tools.Host.Databases.Guard(ctx, []string{v.IdentityValue.RootID}, func() error { return nil }); err != nil {
 		return err
 	}
-	if v.files == nil {
-		return ctx.Err()
+	// Revalidate at the graph's delivery barriers, never once per file.
+	// A new draft must invalidate a previously disk-only pin as well.
+	if v.draftsAtPin != nil {
+		current, err := v.drafts(ctx)
+		if err != nil || !maps.Equal(current, v.draftsAtPin) {
+			return graph.ErrRevoked
+		}
 	}
-	return v.confirmFacts(ctx)
+	return ctx.Err()
 }
 
 func (v *DatabaseView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
