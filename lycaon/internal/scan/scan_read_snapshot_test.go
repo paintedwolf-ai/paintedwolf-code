@@ -41,31 +41,31 @@ func (h *snapshotTestHandle) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
 	return tx, nil
 }
 
-func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
-	assertConsistent := func(t *testing.T, label string, got api.CodeScan) {
-		t.Helper()
-		switch got.Status {
-		case api.CodeScanStatusRunning:
-			if got.CompletedAt != nil {
-				t.Errorf("%s: running scan has CompletedAt=%v", label, got.CompletedAt)
-			}
-			if got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID != "" || (got.FindingsStored != nil && *got.FindingsStored > 0) || len(got.Findings) > 0 {
-				t.Errorf("%s: mixed running row with complete facts: coverage=%q findingSet=%q stored=%v findings=%d",
-					label, got.CoverageStatus, got.FindingSetID, got.FindingsStored, len(got.Findings))
-			}
-		case api.CodeScanStatusComplete:
-			if got.CompletedAt == nil {
-				t.Errorf("%s: complete scan missing CompletedAt", label)
-			}
-			if !got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID == "" || got.FindingsStored == nil || *got.FindingsStored != 2 {
-				t.Errorf("%s: incomplete complete row: coverage=%q findingSet=%q stored=%v",
-					label, got.CoverageStatus, got.FindingSetID, got.FindingsStored)
-			}
-		default:
-			t.Errorf("%s: unexpected status %q", label, got.Status)
+func assertScanSnapshotConsistent(t *testing.T, label string, got api.CodeScan) {
+	t.Helper()
+	switch got.Status {
+	case api.CodeScanStatusRunning:
+		if got.CompletedAt != nil {
+			t.Errorf("%s: running scan has CompletedAt=%v", label, got.CompletedAt)
 		}
+		if got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID != "" || (got.FindingsStored != nil && *got.FindingsStored > 0) || len(got.Findings) > 0 {
+			t.Errorf("%s: mixed running row with complete facts: coverage=%q findingSet=%q stored=%v findings=%d",
+				label, got.CoverageStatus, got.FindingSetID, got.FindingsStored, len(got.Findings))
+		}
+	case api.CodeScanStatusComplete:
+		if got.CompletedAt == nil {
+			t.Errorf("%s: complete scan missing CompletedAt", label)
+		}
+		if !got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID == "" || got.FindingsStored == nil || *got.FindingsStored != 2 {
+			t.Errorf("%s: incomplete complete row: coverage=%q findingSet=%q stored=%v",
+				label, got.CoverageStatus, got.FindingSetID, got.FindingsStored)
+		}
+	default:
+		t.Errorf("%s: unexpected status %q", label, got.Status)
 	}
+}
 
+func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 	cases := []struct {
 		name string
 		read func(ctx context.Context, s *SQLStore, passID, scanID, canonicalPath string) (api.CodeScan, error)
@@ -197,7 +197,7 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 			if got.ID != scanID {
 				t.Fatalf("%s did not return %s", tc.name, scanID)
 			}
-			assertConsistent(t, tc.name, got)
+			assertScanSnapshotConsistent(t, tc.name, got)
 			after, err := sqlStore.Reads.Get(ctx, scanID)
 			testutil.FailErr(t, "read finalized scan after snapshot", err)
 			if after == nil || after.Status != api.CodeScanStatusComplete {

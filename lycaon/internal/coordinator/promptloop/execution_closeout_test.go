@@ -591,6 +591,37 @@ func runRealLoopCheckScenario(
 	return window
 }
 
+func findInvocationReceipt(t *testing.T, history []api.Message, callID string) *api.InvocationReceipt {
+	t.Helper()
+	for i := range history {
+		if history[i].ToolResult != nil && history[i].ToolResult.ToolCallID == callID && history[i].ToolResult.Invocation != nil {
+			return history[i].ToolResult.Invocation
+		}
+	}
+	t.Fatalf("missing invocation receipt for tool call %q", callID)
+	return nil
+}
+
+func makeFailThenPassCheckHandler(rootFail, revFail, rootPass, revPass string) func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	var verifyCalls atomic.Int32
+	return func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+		if verifyCalls.Add(1) == 1 {
+			tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
+				SourceRevision:   revFail,
+				SourceRootDigest: rootFail,
+				Verdict:          api.SourceVerdictFailed,
+			}
+			return "FAIL", nil
+		}
+		tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
+			SourceRevision:   revPass,
+			SourceRootDigest: rootPass,
+			Verdict:          api.SourceVerdictPassed,
+		}
+		return "PASS", nil
+	}
+}
+
 func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 	const (
 		rootDigestA = "root-digest-a"
@@ -602,19 +633,7 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 	t.Cleanup(anchor.SetAnchorsFor(func(context.Context, string) *anchor.Registry { return anchorReg }))
 	renderer := promptstest.InjectRenderer(t)
 
-	findReceipt := func(t *testing.T, history []api.Message, callID string) *api.InvocationReceipt {
-		t.Helper()
-		for i := range history {
-			if history[i].ToolResult != nil && history[i].ToolResult.ToolCallID == callID && history[i].ToolResult.Invocation != nil {
-				return history[i].ToolResult.Invocation
-			}
-		}
-		t.Fatalf("missing invocation receipt for tool call %q", callID)
-		return nil
-	}
-
 	t.Run("fails_edit_passes_is_cleared", func(t *testing.T) {
-		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
@@ -622,41 +641,22 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
-			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-				if verifyCalls.Add(1) == 1 {
-					tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-						SourceRevision:   "sha256:content-fail-1",
-						SourceRootDigest: rootDigestA,
-						Verdict:          api.SourceVerdictFailed,
-					}
-					return "FAIL", nil
-				}
-				tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-					SourceRevision:   "sha256:content-pass-2",
-					SourceRootDigest: rootDigestA,
-					Verdict:          api.SourceVerdictPassed,
-				}
-				return "PASS", nil
-			},
-			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-				return "edited", nil
-			},
+			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail-1", rootDigestA, "sha256:content-pass-2"),
+			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) { return "edited", nil },
 			nil,
 		)
-		if r := findReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed {
+		if r := findInvocationReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed {
 			t.Fatalf("c-fail verdict = %q, want failed", r.SourceVerdict)
 		}
-		if r := findReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
+		if r := findInvocationReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
 			t.Fatalf("c-pass verdict = %q, want passed", r.SourceVerdict)
 		}
-		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
-		if msg.Content != "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content != "" {
 			t.Fatalf("expected failed check cleared after edit and passing rerun, got reminder:\n%s", msg.Content)
 		}
 	})
 
 	t.Run("fails_read_passes_is_cleared", func(t *testing.T) {
-		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
@@ -664,82 +664,47 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
-			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-				if verifyCalls.Add(1) == 1 {
-					tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-						SourceRevision:   "sha256:content-fail-1",
-						SourceRootDigest: rootDigestA,
-						Verdict:          api.SourceVerdictFailed,
-					}
-					return "FAIL", nil
-				}
-				tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-					SourceRevision:   "sha256:content-pass-1",
-					SourceRootDigest: rootDigestA,
-					Verdict:          api.SourceVerdictPassed,
-				}
-				return "PASS", nil
-			},
+			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail-1", rootDigestA, "sha256:content-pass-1"),
 			nil,
 			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 				return "file contents", nil
 			},
 		)
-		if r := findReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed {
+		if r := findInvocationReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed {
 			t.Fatalf("c-fail verdict = %q, want failed", r.SourceVerdict)
 		}
-		if r := findReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
+		if r := findInvocationReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
 			t.Fatalf("c-pass verdict = %q, want passed", r.SourceVerdict)
 		}
-		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
-		if msg.Content != "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content != "" {
 			t.Fatalf("expected failed check cleared after read and passing rerun, got reminder:\n%s", msg.Content)
 		}
 	})
 
 	t.Run("pass_started_before_failed_run_settled_is_not_cleared", func(t *testing.T) {
-		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
 				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
-			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-				if verifyCalls.Add(1) == 1 {
-					tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-						SourceRevision:   "sha256:content-fail",
-						SourceRootDigest: rootDigestA,
-						Verdict:          api.SourceVerdictFailed,
-					}
-					return "FAIL", nil
-				}
-				tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-					SourceRevision:   "sha256:content-pass",
-					SourceRootDigest: rootDigestA,
-					Verdict:          api.SourceVerdictPassed,
-				}
-				return "PASS", nil
-			},
+			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail", rootDigestA, "sha256:content-pass"),
 			nil,
 			nil,
 		)
-		failReceipt := findReceipt(t, history, "c-fail")
-		passReceipt := findReceipt(t, history, "c-pass")
+		failReceipt := findInvocationReceipt(t, history, "c-fail")
+		passReceipt := findInvocationReceipt(t, history, "c-pass")
 		if failReceipt.SettledAt == nil {
 			t.Fatal("real-loop failed check receipt missing settled_at")
 		}
 		// Simulate an overlapping pass that started before the failed run settled.
 		passReceipt.StartedAt = failReceipt.SettledAt.Add(-time.Second)
-
-		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
-		if msg.Content == "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content == "" {
 			t.Fatal("expected pass started before failed check settled to keep failure reminder live")
 		}
 	})
 
 	t.Run("pass_started_before_edit_settled_is_not_cleared", func(t *testing.T) {
-		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
@@ -747,30 +712,13 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
-			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-				if verifyCalls.Add(1) == 1 {
-					tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-						SourceRevision:   "sha256:content-fail",
-						SourceRootDigest: rootDigestA,
-						Verdict:          api.SourceVerdictFailed,
-					}
-					return "FAIL", nil
-				}
-				tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-					SourceRevision:   "sha256:content-pass",
-					SourceRootDigest: rootDigestA,
-					Verdict:          api.SourceVerdictPassed,
-				}
-				return "PASS", nil
-			},
-			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-				return "edited", nil
-			},
+			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail", rootDigestA, "sha256:content-pass"),
+			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) { return "edited", nil },
 			nil,
 		)
-		failReceipt := findReceipt(t, history, "c-fail")
-		editReceipt := findReceipt(t, history, "c-edit")
-		passReceipt := findReceipt(t, history, "c-pass")
+		failReceipt := findInvocationReceipt(t, history, "c-fail")
+		editReceipt := findInvocationReceipt(t, history, "c-edit")
+		passReceipt := findInvocationReceipt(t, history, "c-pass")
 		if failReceipt.SettledAt == nil || editReceipt.SettledAt == nil {
 			t.Fatal("real-loop fail/edit receipt missing settled_at")
 		}
@@ -779,42 +727,23 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		editSettled := failReceipt.SettledAt.Add(2 * time.Second)
 		editReceipt.SettledAt = &editSettled
 		passReceipt.StartedAt = failReceipt.SettledAt.Add(time.Second)
-
-		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
-		if msg.Content == "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content == "" {
 			t.Fatal("expected pass started before edit settled to keep failure reminder live")
 		}
 	})
 
 	t.Run("another_root_is_not_cleared", func(t *testing.T) {
-		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
 				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
-			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-				if verifyCalls.Add(1) == 1 {
-					tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-						SourceRevision:   "sha256:content-fail",
-						SourceRootDigest: rootDigestA,
-						Verdict:          api.SourceVerdictFailed,
-					}
-					return "FAIL", nil
-				}
-				tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
-					SourceRevision:   "sha256:content-pass",
-					SourceRootDigest: rootDigestB,
-					Verdict:          api.SourceVerdictPassed,
-				}
-				return "PASS", nil
-			},
+			makeFailThenPassCheckHandler(rootDigestA, "sha256:content-fail", rootDigestB, "sha256:content-pass"),
 			nil,
 			nil,
 		)
-		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
-		if msg.Content == "" {
+		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content == "" {
 			t.Fatal("expected pass on another root to keep failure reminder live")
 		}
 	})
