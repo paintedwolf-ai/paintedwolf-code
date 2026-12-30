@@ -20,7 +20,14 @@ func TestMaterialize_readBodyLines(t *testing.T) {
 		Path:       "pkg/main.go",
 		LineRanges: []evidence.LineRange{{Start: 1, End: 1}},
 	})
-	if len(lines) != 1 || lines[0] == "" {
-		t.Fatalf("materialize = %#v", lines)
+	if len(lines) != 1 || lines[0] != "1| package main" {
+		t.Fatalf("materialize line 1 = %#v, want [\"1| package main\"]", lines)
+	}
+	lines2 := evidence.Materialize(ev, evidence.Span{
+		Path:       "pkg/main.go",
+		LineRanges: []evidence.LineRange{{Start: 2, End: 2}},
+	})
+	if len(lines2) != 1 || lines2[0] != "2| func main() {}" {
+		t.Fatalf("materialize line 2 = %#v, want [\"2| func main() {}\"]", lines2)
 	}
 }
