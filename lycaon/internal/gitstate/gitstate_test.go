@@ -149,3 +149,48 @@ func TestClassifyUnrecognizedActionIsOtherWithDetail(t *testing.T) {
 		t.Fatalf("detail = %q", got[0].Detail)
 	}
 }
+
+func TestClassifyIgnoresReflogEntriesNewerThanNext(t *testing.T) {
+	reflog := []RefLogEntry{
+		{Commit: "ccc", Subject: "commit: Third"},
+		{Commit: "bbb", Subject: "commit: Second"},
+		{Commit: "aaa", Subject: "commit: First"},
+	}
+
+	first := Classify(repoAt("aaa", "main"), repoAt("bbb", "main"), reflog)
+	if len(first) != 1 || first[0].Kind != api.SourceGitChangeCommit ||
+		first[0].FromCommit != "aaa" || first[0].ToCommit != "bbb" || first[0].Detail != "Second" {
+		t.Fatalf("first observation with reflog ahead = %+v, want only aaa->bbb", first)
+	}
+
+	second := Classify(repoAt("bbb", "main"), repoAt("ccc", "main"), reflog)
+	if len(second) != 1 || second[0].Kind != api.SourceGitChangeCommit ||
+		second[0].FromCommit != "bbb" || second[0].ToCommit != "ccc" || second[0].Detail != "Third" {
+		t.Fatalf("second observation = %+v, want only bbb->ccc", second)
+	}
+
+	chain := append(append([]Transition(nil), first...), second...)
+	if len(chain) != 2 || chain[0].ToCommit != "bbb" || chain[1].FromCommit != "bbb" || chain[1].ToCommit != "ccc" {
+		t.Fatalf("full chain = %+v, want [aaa->bbb, bbb->ccc]", chain)
+	}
+
+	// If next's commit is not in the reflog at all, record one unknown move.
+	missingNext := Classify(repoAt("aaa", "main"), repoAt("bbb", "main"), []RefLogEntry{
+		{Commit: "ccc", Subject: "commit: Third"},
+		{Commit: "aaa", Subject: "commit: First"},
+	})
+	if len(missingNext) != 1 || missingNext[0].Kind != api.SourceGitChangeUnknown ||
+		missingNext[0].FromCommit != "aaa" || missingNext[0].ToCommit != "bbb" {
+		t.Fatalf("missing next commit = %+v, want one unknown aaa->bbb transition", missingNext)
+	}
+
+	// Ref-only change with a newer commit ahead in the reflog still reads next's row.
+	refOnly := Classify(repoAt("aaa", "main"), repoAt("aaa", "work"), []RefLogEntry{
+		{Commit: "bbb", Subject: "commit: newer"},
+		{Commit: "aaa", Subject: "checkout: moving from main to work"},
+	})
+	if len(refOnly) != 1 || refOnly[0].Kind != api.SourceGitChangeCheckout ||
+		refOnly[0].FromRef != "main" || refOnly[0].ToRef != "work" {
+		t.Fatalf("ref-only change with reflog ahead = %+v, want checkout main->work", refOnly)
+	}
+}
