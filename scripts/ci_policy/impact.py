@@ -85,7 +85,12 @@ def change() -> ChangeScope:
 
 
 def prose(path):
-    return path in PROSE or path.startswith("docs/") and path.endswith(".md") and not path.startswith(SHARED)
+    return path in PROSE
+
+
+def docs_markdown(path):
+    """Documentation under docs/ outside shared specs; Go navigation contracts read these files."""
+    return path.startswith("docs/") and path.endswith(".md") and not path.startswith(SHARED)
 
 
 def machinery(directory):
@@ -155,7 +160,7 @@ def broad_scope(paths):
         ordinary = (module_tree(path)
                     or path.startswith("lycaon-den/src/") and path.endswith((".ts", ".tsx", ".css"))
                     or path.startswith(DEN_TESTS) and not matched_areas([path], {"dependencies"})
-                    or prose(path) or native_dependencies(path) is not None)
+                    or prose(path) or docs_markdown(path) or native_dependencies(path) is not None)
         if path.startswith(SHARED) or not ordinary:
             reasons.append(path)
     return bool(reasons), reasons
@@ -195,7 +200,7 @@ def change_areas(scope):
         if not paths:
             return every
         return every - paths_only_areas() | path_areas(paths)
-    paths = [path for path in scope["paths"] if not prose(path) and not tooling(path)]
+    paths = [path for path in scope["paths"] if not prose(path) and not docs_markdown(path) and not tooling(path)]
     native = [native_dependencies(path) for path in paths if native_dependencies(path) is not None]
     ordinary = [path for path in paths if native_dependencies(path) is None]
     # Repository contracts read source outside the package/import graph, so some lanes always run.
