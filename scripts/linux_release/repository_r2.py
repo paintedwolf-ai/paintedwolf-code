@@ -67,8 +67,8 @@ def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: st
             retained_key = storage_prefix + "/generations/" + selected + "/generation.json"
             if read(retained_key, work) != receipt:
                 raise ValueError("R2 recovery or withdrawal requires the exact retained healthy generation")
-        # Immutable generation contents precede every mutable channel object.
-        for source in sorted(generation.rglob("*")):
+        # Immutable generation contents precede every mutable channel object, and generation.json goes last.
+        for source in sorted(generation.rglob("*"), key=lambda path: (path.name == "generation.json", path.as_posix())):
             if source.is_file():
                 relative = source.relative_to(work / "origin").as_posix()
                 upload(storage_prefix + "/" + relative, source)

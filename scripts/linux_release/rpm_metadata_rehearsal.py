@@ -40,8 +40,13 @@ def rehearse(work):
         if len(packages) != 1:
             raise ValueError("construction did not produce exactly one RPM")
         lint = run(["rpmlint", "--config", str(ROOT / "packaging/linux/rpm/rpmlint.toml"), str(packages[0])])
-        if (lint.returncode == 0) != (name == "current"):
-            raise ValueError("production metadata must pass and a misspelled summary must fail")
+        if name == "current":
+            if lint.returncode != 0:
+                raise ValueError("production metadata must pass rpmlint")
+        else:
+            combined = (lint.stdout or "") + "\n" + (lint.stderr or "")
+            if lint.returncode == 0 or "spelling-error" not in combined or "securty" not in combined:
+                raise ValueError("misspelled summary must fail with the expected rpmlint spelling-error diagnostic")
         outcomes[name] = {"rpmlint_exit_code": lint.returncode,
                           "rpm_sha256": hashlib.sha256(packages[0].read_bytes()).hexdigest(),
                           "specification_sha256": hashlib.sha256(specification.read_bytes()).hexdigest()}
