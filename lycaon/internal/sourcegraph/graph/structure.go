@@ -315,7 +315,7 @@ func (p *pointerBuilder) pointer(d *document, i int) string {
 func (d *document) messageImports() {
 	for i, n := range d.unit.nodes {
 		if n.Kind == "import" {
-			d.bound = append(d.bound, boundImport{node: i, module: d.unit.name(d.unit.field(i, "path"))})
+			d.links.bound = append(d.links.bound, boundImport{node: i, module: d.unit.name(d.unit.field(i, "path"))})
 		}
 	}
 }
@@ -323,7 +323,7 @@ func (d *document) messageImports() {
 func (idx *structuralIndex) linkMessageTypes(d *document) {
 	visible := map[*document]bool{d: true}
 	d.messageImports()
-	for _, imp := range d.bound {
+	for _, imp := range d.links.bound {
 		i, file, n := imp.node, imp.module, d.unit.nodes[imp.node]
 		target := idx.byPath[file]
 		if target == nil {

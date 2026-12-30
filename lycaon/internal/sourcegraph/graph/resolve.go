@@ -34,11 +34,11 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 			if d.unit.file.Lang == "circom" && d.unit.nodes[i].Kind == "signal_declaration_statement" {
 				d.circuit.signal(i)
 			}
-			d.formImport(i)
-			d.loadImport(i)
+			formImport(d, i)
+			loadImport(d, i)
 			d.slots(i)
 		}
-		a.writes.include(a.layout, d.unit.file, d.modifiedModules())
+		a.writes.include(a.layout, d.unit.file, modifiedModules(d))
 		d.finalizeExports()
 	}
 	for _, d := range a.docs {
@@ -79,14 +79,14 @@ func (d *document) callSite(i int) bool {
 }
 func (u *unit) target(i int) string {
 	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
-		return u.dartTarget(i)
+		return dartTarget(u, i)
 	}
 
 	j := u.callee(i)
 	target := strings.TrimPrefix(u.name(j), "new ")
 	if u.nodes[i].Kind == "macrocall_expression" {
 		target = strings.TrimPrefix(target, "@")
-		if _, module := u.macroCallee(i); module > 0 {
+		if _, module := macroCallee(u, i); module > 0 {
 			target = u.name(module) + "." + target
 		}
 	}
@@ -153,7 +153,7 @@ func (u *unit) callee(i int) int {
 		return -1
 	}
 	if u.nodes[i].Kind == "macrocall_expression" {
-		j, _ := u.macroCallee(i)
+		j, _ := macroCallee(u, i)
 		return j
 	}
 	j := u.field(i, "function", "name", "command", "callee", "method", "target", "command_name", "constructor", "type", "macro")
@@ -208,7 +208,7 @@ func (d *document) lookup(i int, target string, c *callReference) ([]decl, relat
 		}
 		local := f.declared(head)
 		if web {
-			local = slices.DeleteFunc(slices.Clone(local), func(b binding) bool { return b.kind == "tag" || !d.unit.webVisible(b.index, i) })
+			local = slices.DeleteFunc(slices.Clone(local), func(b binding) bool { return b.kind == "tag" || !webVisible(d.unit, b.index, i) })
 		}
 		if !qualified {
 			local = d.visible(i, runs, local)
@@ -241,8 +241,8 @@ func (d *document) lookup(i int, target string, c *callReference) ([]decl, relat
 		}
 		if len(local) > 0 {
 			if qualified {
-				if d.unit.declaresFile(local[0].index) {
-					return d.lookupWritten(i, target, c)
+				if declaresFile(d.unit, local[0].index) {
+					return lookupCratePath(d, i, target, c)
 				}
 				if len(local) != 1 || !local[0].container() {
 					return nil, relation.ReasonDynamicReceiver
@@ -256,12 +256,12 @@ func (d *document) lookup(i int, target string, c *callReference) ([]decl, relat
 			return declsFor(d, local), relation.ReasonLexicalBinding
 		}
 	}
-	if d.unit.file.Lang == "go" && qualified && len(d.goImports) > 0 {
+	if d.unit.file.Lang == "go" && qualified && len(d.links.goImports) > 0 {
 		c.deferred = deferredRef{kind: deferGoImport, lang: "go", pkg: head, name: suffix}
 		return nil, relation.ReasonImportBinding
 	}
 	if qualified && d.usesModulePaths() {
-		return d.lookupWritten(i, target, c)
+		return lookupCratePath(d, i, target, c)
 	}
 	if runs != callform.Function {
 		c.deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, module: d.module, name: target}
@@ -274,7 +274,7 @@ func (d *document) lookup(i int, target string, c *callReference) ([]decl, relat
 }
 
 func (d *document) caller() caller {
-	return caller{path: d.unit.file.Path, module: d.module, goImports: d.goImports}
+	return caller{path: d.unit.file.Path, module: d.module, goImports: d.links.goImports}
 }
 
 func declsFor(d *document, list []binding) []decl {
@@ -305,13 +305,13 @@ func (d *document) lookupImport(imp imported, i int, suffix string, qualified bo
 		}
 		return nil, relation.ReasonImportBinding
 	}
-	if imp.counted && d.unit.elixirArity(i, d.unit.args(i)) != imp.arity {
+	if imp.counted && elixirArity(d.unit, i, d.unit.args(i)) != imp.arity {
 		return nil, relation.ReasonImportBinding
 	}
 	name := imp.name
 	if qualified {
 		if name != "" && !d.usesModulePaths() {
-			return d.lookupChild(imp, i, suffix, c)
+			return lookupPythonChild(d, imp, i, suffix, c)
 		}
 		name = suffix
 	}
@@ -324,7 +324,7 @@ func (d *document) lookupImport(imp imported, i int, suffix string, qualified bo
 		}
 		return nil, relation.ReasonImportBinding
 	}
-	c.deferred = deferredRef{kind: deferImport, runs: d.runs(i), lang: d.importLang(), module: imp.module, name: name}
+	c.deferred = deferredRef{kind: deferImport, runs: d.runs(i), lang: importLang(d), module: imp.module, name: name}
 	return nil, relation.ReasonImportBinding
 }
 
@@ -347,7 +347,7 @@ func (d *document) lookupPath(imp imported, runs, name string, qualified bool, c
 		}
 		ref.module, ref.name = full[:cut], full[cut+1:]
 	}
-	matched := d.localModule(ref.module)
+	matched := localModule(d, ref.module)
 	if matched == nil {
 		c.deferred = ref
 		return nil, relation.ReasonImportBinding
@@ -478,10 +478,10 @@ func (d *document) reached(site callReference) (through int, qualifier, member s
 		return site.through, "", site.member
 	}
 	member = firstSegment(site.deferred.name)
-	if i := d.goImportNamed(site.deferred.pkg); i >= 0 {
+	if i := goImportNamed(d, site.deferred.pkg); i >= 0 {
 		return i, "", member
 	}
-	if d.goPackageDeclares(site.deferred.pkg) {
+	if goPackageDeclares(d, site.deferred.pkg) {
 		return -1, "", ""
 	}
 	return -1, site.deferred.pkg, member
@@ -597,10 +597,10 @@ func (f frame) shadowed(name string, site int) bool {
 		return false
 	}
 	if d.unit.file.Lang == "go" {
-		return d.unit.goShadowed(masks, site)
+		return goShadowed(d.unit, masks, site)
 	}
 	if has(webLanguages, d.unit.file.Lang) {
-		return d.unit.webShadowed(masks, site)
+		return webShadowed(d.unit, masks, site)
 	}
 	if d.unit.file.Lang != "lua" {
 		return masks[0] <= site || d.unit.file.Lang == "python"

@@ -34,9 +34,9 @@ func (u *unit) args(i int) []int {
 func (d *document) slots(i int) {
 	switch d.unit.file.Lang {
 	case "python":
-		d.pythonWrite(i)
+		pythonWrite(d, i)
 	case "go":
-		d.goLocals(i)
+		goLocals(d, i)
 	}
 	n := d.unit.nodes[i]
 	enclosing := d.owner[i]
@@ -51,7 +51,7 @@ func (d *document) slots(i int) {
 					}
 				}
 				if name != "" && d.unit.file.Lang != "go" {
-					d.mask(p, name)
+					d.links.mask(d.scope[p], p, name)
 				}
 				d.analysis.emit("parameters", d.ids[p], d.ids[i], int64(position), nullable(name))
 			}
@@ -81,27 +81,27 @@ func (d *document) slots(i int) {
 	// A jsonnet local without parameters binds a value.
 	if d.unit.file.Lang == "jsonnet" && n.Kind == "bind" && d.unit.field(i, "function") < 0 {
 		if j := d.unit.first[i]; j > 0 && d.unit.nodes[j].Kind == "id" {
-			d.mask(j, d.unit.name(j))
+			d.links.mask(d.scope[j], j, d.unit.name(j))
 		}
 	}
 	if d.unit.file.Lang == "lua" && n.Kind == "variable_list" {
 		for j := d.unit.first[i]; j > 0; j = d.unit.next[j] {
 			if isName(d.unit.nodes[j].Kind) {
-				d.mask(j, d.unit.name(j))
+				d.links.mask(d.scope[j], j, d.unit.name(j))
 			}
 		}
 	}
-	if d.unit.file.Lang != "go" && assignment(n.Kind) && !d.unit.webRequires(i) {
+	if d.unit.file.Lang != "go" && assignment(n.Kind) && !webRequires(d.unit, i) {
 		j := d.unit.field(i, "left", "name", "pattern")
 		if j < 0 {
 			return
 		}
 		if isName(d.unit.nodes[j].Kind) {
-			d.mask(j, d.unit.name(j))
+			d.links.mask(d.scope[j], j, d.unit.name(j))
 		} else if has("expression_list pattern_list tuple_pattern", d.unit.nodes[j].Kind) {
 			for c := d.unit.first[j]; c > 0; c = d.unit.next[c] {
 				if isName(d.unit.nodes[c].Kind) {
-					d.mask(c, d.unit.name(c))
+					d.links.mask(d.scope[c], c, d.unit.name(c))
 				}
 			}
 		}

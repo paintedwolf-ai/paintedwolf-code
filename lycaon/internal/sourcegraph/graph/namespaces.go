@@ -87,7 +87,7 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 	if has("kotlin scala php clojure hack scheme commonlisp", d.unit.file.Lang) {
 		add(pkg, 0)
 	}
-	d.namedExports(add)
+	namedExports(d, add)
 	for i := 1; i < len(d.unit.nodes); i++ {
 		b, ok := d.definitions[i]
 		if !ok || !b.container() || d.scope[i] != 0 {
@@ -133,11 +133,11 @@ func (a *analysis) namespaces() {
 
 // importOrigins finds what an import of module refers to, and the requirement
 // that decides it. The module is named as its package names it.
-func (d *document) importOrigins(module string) ([]decl, certainty, importTarget) {
+func importOrigins(d *document, module string) ([]decl, certainty, importTarget) {
 	if module == "" {
 		return nil, certain, importTarget{}
 	}
-	if local := d.localModule(module); local != nil {
+	if local := localModule(d, module); local != nil {
 		return local, certain, importTarget{}
 	}
 	if d.analysis.alone {
@@ -145,7 +145,7 @@ func (d *document) importOrigins(module string) ([]decl, certainty, importTarget
 	}
 	to := importTarget{place: placeHere, name: module}
 	if has(webLanguages+" "+crateLanguages+" dart", d.unit.file.Lang) {
-		to = d.analysis.origins.locate(d.importLang(), d.unit.file.Path, module)
+		to = d.analysis.origins.locate(importLang(d), d.unit.file.Path, module)
 		if to.place != placeHere {
 			return nil, certain, to
 		}
@@ -154,12 +154,12 @@ func (d *document) importOrigins(module string) ([]decl, certainty, importTarget
 	if d.provider.module.declared() {
 		lookup = d.analysis.origins.packageOrigins
 	}
-	matched, cert, _ := lookup(d.importLang(), to.name, "")
+	matched, cert, _ := lookup(importLang(d), to.name, "")
 	return matched, cert, to
 }
 
 // importLang is the language whose modules this file's imports name.
-func (d *document) importLang() string {
+func importLang(d *document) string {
 	if d.unit.file.Lang == "vue" {
 		return "javascript"
 	}
@@ -174,7 +174,7 @@ func namesModule(matched []decl, cert certainty, leftOut string) bool {
 }
 
 // localModule is the module of that name written inline in this file.
-func (d *document) localModule(module string) []decl {
+func localModule(d *document, module string) []decl {
 	if !d.usesModulePaths() {
 		return nil
 	}
@@ -196,7 +196,7 @@ func loadLanguageImport(d *document, i int) bool {
 		}
 		key := d.unit.field(i, "name")
 		if key > 0 && d.unit.next[key] > 0 {
-			d.bind(i, d.unit.name(d.unit.next[key]), "", d.unit.name(key))
+			bindNamed(d, i, -1, d.unit.name(d.unit.next[key]), "", d.unit.name(key))
 		}
 	case "import_specification":
 		if d.unit.file.Lang != "dart" {
@@ -210,7 +210,7 @@ func loadLanguageImport(d *document, i int) bool {
 		module := dartModule(d.unit.file.Path, d.unit.name(children[0]))
 		switch c := children[1]; {
 		case d.unit.nodes[c].Kind == "identifier":
-			d.bind(i, module, "", d.unit.name(c))
+			bindNamed(d, i, -1, module, "", d.unit.name(c))
 		case d.unit.nodes[c].Kind == "combinator" && strings.HasPrefix(d.unit.raw(c), "show"):
 			// show names the only members the import binds.
 			for _, n := range d.unit.children(c) {
@@ -223,7 +223,7 @@ func loadLanguageImport(d *document, i int) bool {
 		if d.unit.file.Lang != "dart" {
 			return false
 		}
-		d.dartExport(i)
+		dartExport(d, i)
 	case "arrow_renamed_identifier":
 		if d.unit.file.Lang != "scala" {
 			return false
@@ -545,7 +545,7 @@ func lispDesignator(u *unit, i int) (string, int) {
 	return strings.ToLower(strings.TrimLeft(u.name(i), ":#'")), i
 }
 
-func (u *unit) isStatic(i int) bool {
+func isStatic(u *unit, i int) bool {
 	switch u.file.Lang {
 	case "java", "groovy", "c_sharp", "hack", "apex":
 		for j := u.first[i]; j > 0; j = u.next[j] {

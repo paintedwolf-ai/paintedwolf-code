@@ -296,7 +296,7 @@ func (q *useSearch) settled(d *document) ([]string, []bool) {
 	u := d.unit
 	names := slices.Clone(q.names)
 	settled := make([]bool, len(u.nodes))
-	for _, table := range []map[symbol]imported{d.imports, d.reexports} {
+	for _, table := range []map[symbol]imported{d.links.imports, d.links.reexports} {
 		for k, imp := range table {
 			if slices.Contains(q.names, lastSegment(imp.name)) && !slices.Contains(names, k.name) {
 				names = append(names, k.name)

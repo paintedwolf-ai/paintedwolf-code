@@ -18,23 +18,14 @@ type document struct {
 	py            pythonModule
 	directProof   bool
 	directImports bool
-	// goImports holds the paths of the imports that are written without a name.
-	goImports []string
-	// goImportNodes holds the node of each of them.
-	goImportNodes []int
-	reexports     map[symbol]imported
-	// stars holds the modules this one exports with export *.
-	stars       []string
-	packageName string
-	aliases     map[string]string
-	unit        *unit
-	circuit     circuit
-	analysis    *analysis
-	provider    descriptor
-	module      string
-	// bound lists the imports of a file that is analyzed alone, and those of
-	// a Protocol Buffers file.
-	bound []boundImport
+	links         moduleBindings
+	packageName   string
+	aliases       map[string]string
+	unit          *unit
+	circuit       circuit
+	analysis      *analysis
+	provider      descriptor
+	module        string
 	ids   []string
 	// owner is the declaration that a node belongs to, scope the innermost scope
 	// that it stands in, and part the part of that scope in front of its body.
@@ -53,8 +44,6 @@ type document struct {
 	definitions map[int]binding
 	decls       map[int]decl
 	symbols     map[symbol][]binding
-	imports     map[symbol]imported
-	masks       map[symbol][]int
 	parameters  map[int][]int
 	returns     map[int][]int
 }
@@ -123,9 +112,9 @@ func dotted(f File, p string) string {
 
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
-	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n), scope: make([]int, n), part: make([]int, n),
+	d := &document{py: classifyPythonModule(u), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n), scope: make([]int, n), part: make([]int, n),
 		unnamed: map[int]string{}, following: map[int]int{}, globs: map[int]bool{},
-		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
+		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, links: newModuleBindings(), parameters: map[int][]int{}, returns: map[int][]int{}}
 	d.circuit.doc = d
 	a.docs = append(a.docs, d)
 	a.docByPath[u.file.Path] = d
@@ -175,7 +164,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			d.ids[i] = nodeID(prefix, i, v)
 		}
 		if d.unit.file.Lang == "dart" && has("function_signature method_signature", v.Kind) && d.unit.next[i] > 0 && d.unit.nodes[d.unit.next[i]].Kind == "function_body" {
-			dartBodies[d.unit.next[i]] = d.unit.dartSignature(i)
+			dartBodies[d.unit.next[i]] = dartSignature(d.unit, i)
 		}
 		if signature := dartBodies[i]; signature != 0 {
 			d.within(i, signature, 0)
@@ -225,7 +214,7 @@ func (d *document) edge(from, to int, kind, certainty string) {
 }
 func (d *document) gap(i int, rel, reason string) {
 	if d.analysis.alone && rel == "imports" {
-		d.bound = append(d.bound, boundImport{node: i, problem: reason})
+		d.links.bound = append(d.links.bound, boundImport{node: i, problem: reason})
 		return
 	}
 	n := d.unit.nodes[i]
@@ -242,7 +231,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 	if d.analysis.request["nodes"] && isName(v.Kind) {
 		d.names[i] = d.unit.name(i)
 	}
-	if d.unit.fault(i) || d.unit.dartSignature(i) != i || d.unit.unnamed(i) {
+	if d.unit.fault(i) || dartSignature(d.unit, i) != i || d.unit.unnamed(i) {
 		return false
 	}
 	// A function whose header is broken still holds what is inside it. Its name
@@ -331,7 +320,7 @@ func (d *document) define(i int, kind, name, qualified string, at place) {
 		name:      name,
 		qualified: qualified,
 		exported:  d.unit.staticExported(i, name),
-		static:    d.unit.isStatic(i),
+		static:    isStatic(d.unit, i),
 		direct:    childFunction(v, kind),
 		params:    d.unit.paramShape(i, kind),
 	}
@@ -345,7 +334,7 @@ func (d *document) define(i int, kind, name, qualified string, at place) {
 
 // dartSignature is the node that declares a Dart method. A method signature only
 // wraps the signature of a function.
-func (u *unit) dartSignature(i int) int {
+func dartSignature(u *unit, i int) int {
 	if u.file.Lang == "dart" && u.nodes[i].Kind == "method_signature" {
 		for j := u.first[i]; j != 0; j = u.next[j] {
 			if u.nodes[j].Kind == "function_signature" {

@@ -10,32 +10,31 @@ import (
 
 // goImport reads one import spec. An import written without a name is known
 // by the package clause of the files it names, so its binding waits for them.
-func (d *document) goImport(i int) {
+func goImport(d *document, i int) {
 	importPath := d.unit.name(d.unit.field(i, "path"))
 	name := d.unit.name(d.unit.field(i, "name"))
 	key := symbol{0, name}
-	switch _, taken := d.imports[key]; {
+	switch _, taken := d.links.imports[key]; {
 	case importPath == "":
 		d.gap(i, "imports", "unsupported_import")
 		return
 	case name == "":
-		d.goImports = append(d.goImports, importPath)
-		d.goImportNodes = append(d.goImportNodes, i)
+		d.links.goImports = append(d.links.goImports, implicitGoImport{path: importPath, node: i})
 	case name == "_" || name == ".":
 	default:
 		if taken {
 			d.gap(i, "imports", "duplicate_binding")
 		}
-		d.imports[key] = imported{node: i, nameNode: -1, invalid: taken, module: importPath}
+		d.links.imports[key] = imported{node: i, nameNode: -1, invalid: taken, module: importPath}
 	}
 	if d.analysis.request["imports"] || d.analysis.request["edges"] {
-		d.goImportRow(i, importPath, name)
+		goImportRow(d, i, importPath, name)
 	}
 }
 
 // goImportRow records which package an import names: the directory whose
 // files share it.
-func (d *document) goImportRow(i int, importPath, name string) {
+func goImportRow(d *document, i int, importPath, name string) {
 	o := d.analysis.origins
 	var target any
 	resolution, gap := "unresolved", "unresolved_import"
@@ -78,11 +77,12 @@ func (d *document) goImportRow(i int, importPath, name string) {
 func bindGoImport(o origins, noteLeftOut func(lang, set string), from caller, ref deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	paths := from.goImports
 	if ref.module != "" {
-		paths = []string{ref.module}
+		paths = []implicitGoImport{{path: ref.module}}
 	}
 	basis := relation.ReasonUnresolvedTarget
 	leftOut := ""
-	for _, importPath := range paths {
+	for _, imp := range paths {
+		importPath := imp.path
 		to := o.locate("go", from.path, importPath)
 		if to.place == placeUnread {
 			leftOut = to.name
@@ -143,14 +143,14 @@ const (
 )
 
 // goLocals masks the names that a node declares for part of a function.
-func (d *document) goLocals(i int) {
+func goLocals(d *document, i int) {
 	u := d.unit
 	list := -1
 	switch u.nodes[i].Kind {
 	case "parameter_declaration", "variadic_parameter_declaration", "var_spec", "const_spec":
 		for c := u.first[i]; c != 0; c = u.next[c] {
 			if u.nodes[c].Field == "name" && isName(u.nodes[c].Kind) {
-				d.mask(c, u.name(c))
+				d.links.mask(d.scope[c], c, u.name(c))
 			}
 		}
 	case "short_var_declaration", "range_clause", "receive_statement":
@@ -162,11 +162,11 @@ func (d *document) goLocals(i int) {
 		return
 	}
 	if isName(u.nodes[list].Kind) {
-		d.mask(list, u.name(list))
+		d.links.mask(d.scope[list], list, u.name(list))
 	}
 	for c := u.first[list]; c != 0; c = u.next[c] {
 		if isName(u.nodes[c].Kind) {
-			d.mask(c, u.name(c))
+			d.links.mask(d.scope[c], c, u.name(c))
 		}
 	}
 }
@@ -174,7 +174,7 @@ func (d *document) goLocals(i int) {
 // goShadowed reports whether a masked name is in scope at site: from the end
 // of its declaration to the end of the enclosing block, or anywhere in the file
 // for a name of the package.
-func (u *unit) goShadowed(masks []int, site int) bool {
+func goShadowed(u *unit, masks []int, site int) bool {
 	return slices.ContainsFunc(masks, func(mask int) bool {
 		decl := u.ancestor(mask, "parameter_declaration variadic_parameter_declaration short_var_declaration range_clause receive_statement type_switch_statement var_spec const_spec")
 		if decl < 0 {
@@ -202,23 +202,23 @@ func (u *unit) goShadowed(masks []int, site int) bool {
 // goImportNamed is the import without a name of its own whose files carry the
 // package clause pkg, or -1. For a package outside the inventory only its own
 // project knows the clause.
-func (d *document) goImportNamed(pkg string) int {
+func goImportNamed(d *document, pkg string) int {
 	o := d.analysis.origins
-	for k, importPath := range d.goImports {
-		to := o.locate("go", d.unit.file.Path, importPath)
+	for _, imp := range d.links.goImports {
+		to := o.locate("go", d.unit.file.Path, imp.path)
 		if to.place != placeHere {
 			continue
 		}
 		files, _, _ := o.goPackage(to.name)
 		if clause, ok := goImportable(files); ok && clause == pkg {
-			return d.goImportNodes[k]
+			return imp.node
 		}
 	}
 	return -1
 }
 
 // goPackageDeclares reports whether a file of the same package declares name.
-func (d *document) goPackageDeclares(name string) bool {
+func goPackageDeclares(d *document, name string) bool {
 	return slices.ContainsFunc(d.analysis.goFiles[path.Dir(d.unit.file.Path)], func(f goFile) bool {
 		return f.pkg == d.packageName && len(d.analysis.docByPath[f.path].symbols[symbol{0, name}]) > 0
 	})

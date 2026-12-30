@@ -177,7 +177,7 @@ func (f frame) imported(name string) (imported, bool) {
 	if f.part != 0 || f.sealed {
 		return imported{}, false
 	}
-	imp, ok := f.doc.imports[symbol{f.owner, name}]
+	imp, ok := f.doc.links.imports[symbol{f.owner, name}]
 	return imp, ok
 }
 
@@ -190,7 +190,7 @@ func (f frame) open() bool {
 // writes lists the parameters and variables of a name that the use can mean
 // here, in the order of the text.
 func (f frame) writes(name string) []int {
-	list := f.doc.masks[symbol{f.owner, name}]
+	list := f.doc.links.masks[symbol{f.owner, name}]
 	if f.part == 0 {
 		return list
 	}
@@ -208,6 +208,6 @@ func (f frame) unsettled(name string) bool {
 		return false
 	}
 	key := symbol{f.owner, name}
-	_, brought := f.doc.imports[key]
-	return brought || len(f.doc.symbols[key]) > 0 || len(f.doc.masks[key]) > len(f.writes(name))
+	_, brought := f.doc.links.imports[key]
+	return brought || len(f.doc.symbols[key]) > 0 || len(f.doc.links.masks[key]) > len(f.writes(name))
 }

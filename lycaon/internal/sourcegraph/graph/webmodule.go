@@ -11,26 +11,26 @@ const webLanguages = "javascript typescript tsx vue"
 // webDefault is the name that a default export has in its module.
 const webDefault = "default"
 
-func (d *document) webImport(i int) {
+func webImport(d *document, i int) {
 	u := d.unit
 	if source := u.field(i, "source"); source >= 0 {
-		d.webNames(i, u.name(source))
+		webNames(d, i, u.name(source))
 		return
 	}
 	if u.nodes[i].Kind == "export_statement" {
-		d.webExport(i)
+		webExport(d, i)
 		return
 	}
 	// import name = require("module")
 	for c := u.first[i]; c != 0; c = u.next[c] {
 		if source := u.field(c, "source"); source >= 0 {
-			d.bind(c, u.name(source), "", u.name(u.firstName(c)))
+			bindNamed(d, c, -1, u.name(source), "", u.name(u.firstName(c)))
 		}
 	}
 }
 
 // webNames binds what an import or a re-export takes from a module.
-func (d *document) webNames(i int, module string) {
+func webNames(d *document, i int, module string) {
 	u := d.unit
 	text := strings.TrimSpace(u.raw(i))
 	typeOnly := strings.HasPrefix(text, "export type ") || strings.HasPrefix(text, "import type ")
@@ -40,7 +40,7 @@ func (d *document) webNames(i int, module string) {
 		nameNode := -1
 		switch u.nodes[j].Kind {
 		case "import_specifier", "export_specifier":
-			symbol, alias = d.importName(j)
+			symbol, alias = importName(d, j)
 			nameNode = lastNamedLeaf(u, j, symbol)
 		case "namespace_import", "namespace_export":
 			// The module itself is bound; a member call resolves through
@@ -59,8 +59,8 @@ func (d *document) webNames(i int, module string) {
 		}
 		named = true
 		if typeOnly || strings.HasPrefix(u.raw(j), "type ") {
-			d.importRow(j, module, symbol, alias)
-			d.mask(j, alias)
+			importRow(d, j, module, symbol, alias)
+			d.links.mask(d.scope[j], j, alias)
 			continue
 		}
 		bindNamed(d, j, nameNode, module, symbol, alias)
@@ -68,26 +68,26 @@ func (d *document) webNames(i int, module string) {
 	if named {
 		return
 	}
-	d.importRow(i, module, "", "")
+	importRow(d, i, module, "", "")
 	if u.nodes[i].Kind == "export_statement" {
-		d.stars = append(d.stars, module)
+		d.links.stars = append(d.links.stars, module)
 	}
 }
 
 // webExport records the names under which a statement exports declarations of
 // its own file. An export of the declaration it contains needs no record.
-func (d *document) webExport(i int) {
+func webExport(d *document, i int) {
 	u := d.unit
 	if clause := u.first[i]; clause > 0 && u.nodes[clause].Kind == "export_clause" {
 		for j := u.first[clause]; j != 0; j = u.next[j] {
 			if u.nodes[j].Kind == "export_specifier" {
-				name, alias := d.importName(j)
-				d.forward(j, alias, imported{node: j, nameNode: -1, name: name})
+				name, alias := importName(d, j)
+				d.links.forward(d.owner[j], alias, imported{node: j, nameNode: -1, name: name})
 			}
 		}
 		return
 	}
-	if !u.exportsDefault(i) {
+	if !exportsDefault(u, i) {
 		return
 	}
 	name := ""
@@ -97,40 +97,30 @@ func (d *document) webExport(i int) {
 		name = u.name(u.field(j, "name"))
 	}
 	if name != "" {
-		d.forward(i, webDefault, imported{node: i, nameNode: -1, name: name})
+		d.links.forward(d.owner[i], webDefault, imported{node: i, nameNode: -1, name: name})
 	}
 }
 
-func (d *document) forward(i int, alias string, to imported) {
-	if d.reexports == nil {
-		d.reexports = map[symbol]imported{}
-	}
-	key := symbol{d.owner[i], alias}
-	_, taken := d.reexports[key]
-	to.invalid = to.invalid || taken
-	d.reexports[key] = to
-}
-
-func (u *unit) exportsDefault(i int) bool {
+func exportsDefault(u *unit, i int) bool {
 	return strings.HasPrefix(u.raw(i), "export default")
 }
 
 // finalizeWebExports follows exported names to the imports they were taken
 // from, and drops those whose function is replaced by an assignment.
-func (d *document) finalizeWebExports() {
+func finalizeWebExports(d *document) {
 	replaced := func(k symbol) bool {
-		return slices.ContainsFunc(d.masks[k], func(m int) bool { return d.unit.constFunction(m) < 0 })
+		return slices.ContainsFunc(d.links.masks[k], func(m int) bool { return constFunction(d.unit, m) < 0 })
 	}
-	for k, to := range d.reexports {
+	for k, to := range d.links.reexports {
 		if to.module != "" || to.invalid {
 			continue
 		}
 		local := symbol{k.scope, to.name}
-		if imp, ok := d.imports[local]; ok {
+		if imp, ok := d.links.imports[local]; ok {
 			to.module, to.name, to.invalid = imp.module, imp.name, imp.invalid
-			d.reexports[k] = to
+			d.links.reexports[k] = to
 		} else if replaced(local) {
-			delete(d.reexports, k)
+			delete(d.links.reexports, k)
 		}
 	}
 	for i, dec := range d.decls {
@@ -145,18 +135,18 @@ func (d *document) finalizeWebExports() {
 // const, or what exports it, which is a statement, an assignment to
 // module.exports or a member of the object assigned to it. It is -1 for every
 // other function.
-func (u *unit) webNaming(i int) int {
+func webNaming(u *unit, i int) int {
 	if !has(webLanguages, u.file.Lang) || !has("arrow_function function_expression", u.nodes[i].Kind) || !has("value right", u.nodes[i].Field) {
 		return -1
 	}
 	p := u.nodes[i].Parent
 	switch u.nodes[p].Kind {
 	case "assignment_expression":
-		if u.commonExport(p) != "" {
+		if commonExport(u, p) != "" {
 			return p
 		}
 	case "pair":
-		if u.commonObject(u.nodes[p].Parent) && u.nodes[u.field(p, "key")].Kind != "computed_property_name" {
+		if commonObject(u, u.nodes[p].Parent) && u.nodes[u.field(p, "key")].Kind != "computed_property_name" {
 			return p
 		}
 	case "export_statement":
@@ -171,12 +161,12 @@ func (u *unit) webNaming(i int) int {
 }
 
 // constFunction is the function held by the const that name declares, or -1.
-func (u *unit) constFunction(name int) int {
+func constFunction(u *unit, name int) int {
 	p := u.nodes[name].Parent
 	if p < 0 || u.nodes[p].Kind != "variable_declarator" || u.nodes[name].Field != "name" {
 		return -1
 	}
-	if fn := u.field(p, "value"); fn >= 0 && u.webNaming(fn) == p {
+	if fn := u.field(p, "value"); fn >= 0 && webNaming(u, fn) == p {
 		return fn
 	}
 	return -1
@@ -184,25 +174,25 @@ func (u *unit) constFunction(name int) int {
 
 // webDefinition gives a function value the name it is bound to. The statement
 // around it then declares nothing more by that name.
-func (u *unit) webDefinition(i int, tag Declaration) (Declaration, bool) {
+func webDefinition(u *unit, i int, tag Declaration) (Declaration, bool) {
 	switch u.nodes[i].Kind {
 	case "arrow_function", "function_expression":
-		switch p := u.webNaming(i); {
+		switch p := webNaming(u, i); {
 		case p < 0:
 		case u.nodes[p].Kind == "export_statement":
 			return Declaration{Name: webDefault, Kind: "function"}, true
 		case u.nodes[p].Kind == "assignment_expression":
-			return Declaration{Name: u.commonExport(p), Kind: "function"}, true
+			return Declaration{Name: commonExport(u, p), Kind: "function"}, true
 		case u.nodes[p].Kind == "pair":
 			return Declaration{Name: u.name(u.field(p, "key")), Kind: "function"}, true
 		default:
 			return Declaration{Name: u.name(u.field(p, "name")), Kind: "function"}, true
 		}
 	case "variable_declarator":
-		return tag, u.constFunction(u.first[i]) < 0 && !u.webRequires(i)
+		return tag, constFunction(u, u.first[i]) < 0 && !webRequires(u, i)
 	case "lexical_declaration":
 		for c := u.first[i]; c != 0; c = u.next[c] {
-			if name := u.first[c]; name > 0 && u.name(name) == tag.Name && (u.constFunction(name) >= 0 || u.webRequires(c)) {
+			if name := u.first[c]; name > 0 && u.name(name) == tag.Name && (constFunction(u, name) >= 0 || webRequires(u, c)) {
 				return tag, false
 			}
 		}
@@ -210,39 +200,39 @@ func (u *unit) webDefinition(i int, tag Declaration) (Declaration, bool) {
 	return tag, true
 }
 
-func (u *unit) webExported(i int) bool {
+func webExported(u *unit, i int) bool {
 	p := u.nodes[i].Parent
-	if naming := u.webNaming(i); naming >= 0 {
+	if naming := webNaming(u, i); naming >= 0 {
 		if p = naming; u.nodes[p].Kind == "variable_declarator" {
 			p = u.nodes[u.nodes[p].Parent].Parent
 		}
 		return has("export_statement assignment_expression pair", u.nodes[p].Kind)
 	}
 	if u.nodes[i].Kind == "method_definition" && p >= 0 {
-		return u.commonObject(p)
+		return commonObject(u, p)
 	}
 	if u.nodes[i].Kind == "variable_declarator" && p >= 0 {
 		p = u.nodes[p].Parent
 	}
-	return p >= 0 && u.nodes[p].Kind == "export_statement" && !u.exportsDefault(p)
+	return p >= 0 && u.nodes[p].Kind == "export_statement" && !exportsDefault(u, p)
 }
 
 // webShadowed reports a name that holds another value by the time of site.
-func (u *unit) webShadowed(masks []int, site int) bool {
-	return slices.ContainsFunc(masks, func(m int) bool { return m <= site && u.constFunction(m) < 0 })
+func webShadowed(u *unit, masks []int, site int) bool {
+	return slices.ContainsFunc(masks, func(m int) bool { return m <= site && constFunction(u, m) < 0 })
 }
 
 // webBlocks are the statements that end the scope of a declaration in them.
 const webBlocks = "statement_block switch_case switch_default for_statement for_in_statement"
 
 // webVisible reports whether a bare name at site can mean declaration i.
-func (u *unit) webVisible(i, site int) bool {
+func webVisible(u *unit, i, site int) bool {
 	statement := i
 	switch u.nodes[i].Kind {
 	case "method_definition":
 		return false
 	case "arrow_function", "function_expression":
-		naming := u.webNaming(i)
+		naming := webNaming(u, i)
 		if naming < 0 {
 			return withinNode(u, site, i)
 		}

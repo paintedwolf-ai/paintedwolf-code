@@ -204,7 +204,7 @@ func (u *unit) namedLeaf(root int, name string, last bool) int {
 // importedAt returns the import whose name stands at an offset in the leaf i.
 func (d *document) importedAt(i, offset int) (imported, bool) {
 	name := lastSegment(d.unit.wordAt(i, offset))
-	for _, table := range []map[symbol]imported{d.imports, d.reexports} {
+	for _, table := range []map[symbol]imported{d.links.imports, d.links.reexports} {
 		for key, imp := range table {
 			n := d.unit.nodes[imp.node]
 			if leaf := d.unit.nodes[i]; leaf.Start < n.Start || leaf.End > n.End {
@@ -408,8 +408,8 @@ func bindAlone(ctx context.Context, u *unit, layout sourceLayout) (*document, er
 		if u.fault(i) {
 			continue
 		}
-		d.formImport(i)
-		d.loadImport(i)
+		formImport(d, i)
+		loadImport(d, i)
 		d.slots(i)
 	}
 	d.finalizeExports()

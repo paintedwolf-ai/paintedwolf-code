@@ -89,7 +89,7 @@ func (d *document) formDefinition(i int, tag Declaration) (Declaration, bool) {
 			return Declaration{Name: d.unit.name(d.unit.first[i]), Kind: "function"}, true
 		}
 	case "javascript", "typescript", "vue":
-		return d.unit.webDefinition(i, tag)
+		return webDefinition(d.unit, i, tag)
 	case "clojure":
 		if n.Kind == "list_lit" && (forms(d.unit).quoted(i) || d.unit.raw(d.unit.first[i]) == "ns") {
 			return Declaration{}, false
@@ -180,7 +180,7 @@ func (d *document) formLookup(i int, target string) (string, bool) {
 	return target, true
 }
 
-func (d *document) formImport(i int) {
+func formImport(d *document, i int) {
 	n := d.unit.nodes[i]
 	switch d.unit.file.Lang {
 	case "ocaml":
@@ -206,7 +206,7 @@ func (d *document) formImport(i int) {
 		for k := 1; k+1 < len(elems); k += 2 {
 			switch v := elems[k+1]; d.unit.raw(elems[k]) {
 			case ":as":
-				d.bind(i, module, "", d.unit.name(v))
+				bindNamed(d, i, -1, module, "", d.unit.name(v))
 			case ":refer":
 				if d.unit.nodes[v].Kind != "vec_lit" {
 					continue
@@ -227,10 +227,10 @@ func (d *document) formImport(i int) {
 				name := strings.TrimSuffix(strings.TrimSpace(d.unit.raw(keyNode)), ":")
 				bindNamed(d, p, keyNode, mod, name, name)
 				key := symbol{d.scope[p], name}
-				imp := d.imports[key]
+				imp := d.links.imports[key]
 				arity, err := strconv.Atoi(d.unit.raw(d.unit.field(p, "value")))
 				imp.arity, imp.counted, imp.invalid = arity, true, imp.invalid || err != nil
-				d.imports[key] = imp
+				d.links.imports[key] = imp
 			}
 			return
 		}
@@ -248,7 +248,7 @@ func (d *document) formImport(i int) {
 				alias = d.unit.name(d.unit.field(j, "value"))
 			}
 		}
-		d.bind(i, mod, "", alias)
+		bindNamed(d, i, -1, mod, "", alias)
 	case "scheme":
 		if n.Kind != "list" || forms(d.unit).quoted(i) || d.unit.first[i] == 0 || d.unit.raw(d.unit.first[i]) != "import" {
 			return

@@ -57,7 +57,7 @@ func (from bases) brings(scope, at int, name string, seen map[int]bool) bool {
 	}
 	return slices.ContainsFunc(parts, func(part int) bool {
 		key := symbol{part, name}
-		return !seen[part] && (len(d.symbols[key]) > 0 || len(d.masks[key]) > 0 || from.brings(part, 0, name, seen))
+		return !seen[part] && (len(d.symbols[key]) > 0 || len(d.links.masks[key]) > 0 || from.brings(part, 0, name, seen))
 	})
 }
 

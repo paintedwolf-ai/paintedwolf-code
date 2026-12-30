@@ -117,18 +117,7 @@ Source history, the logical-file model behind Walk, lives in [Files live layer](
 
 ### Questions about source
 
-The files are the authority. Two readers answer questions about them, and both report incomplete answers.
-
-- **What is declared where:** ask [`sourcecatalog`](../lycaon/internal/sourcecatalog/). Its `declindex` keeps the declaration inventory and decides whether it is current ([Search](search.md#symbol-leg)).
-- **What calls, uses or changed what:** ask a [chat database](chat-databases.md) in SQL. Under [`howl`](../lycaon/internal/howl/), `workspace` decides which database a name means and who can use it, and `shell` runs SQL and decides what commits. [`sourcegraph`](../lycaon/internal/sourcegraph/) decides what a call or reference resolves to and which evidence is missing, from the syntax facts [`sourceparse`](../lycaon/internal/sourceparse/) extracts.
-
-### What a name in source refers to
-
-The [source graph](../lycaon/internal/sourcegraph) answers that question for every reader. Den's go to definition asks it about one place in a file; the code tables of the workspace database ask it about whole folders. Each reader passes its own view of a folder: the person's view holds the files that the person can read, the agent's view those that its session may read, and both hold the unsaved text of open documents.
-
-The graph parses a file once for all readers. The source catalog keeps the parsed files by content under one memory limit, and a view must read a file before it can use the parse. So a right to read never follows from another reader's work.
-
-For one place the graph reads only the files that can decide the name. When the source does not decide it, go to definition lists the declarations with exactly that name, nearest first. The order never decides what a name refers to.
+[Search](search.md#symbol-leg) gets declarations and their freshness from [the catalog](../lycaon/internal/sourcecatalog/). Den’s go to definition and the [chat database](chat-databases.md) resolve names through the same [source graph](../lycaon/internal/sourcegraph/). Both include unsaved edits and report gaps. Each reader must have access to the source before reusing a cached parse. When a name is ambiguous, proximity orders suggestions without deciding the binding.
 
 ### Host fact contract
 

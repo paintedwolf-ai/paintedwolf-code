@@ -8,6 +8,26 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
+// moduleBindings holds the names a file brings into scope or exposes to
+// other modules. Unnamed Go imports bind only after reading the package.
+type moduleBindings struct {
+	imports   map[symbol]imported
+	masks     map[symbol][]int
+	reexports map[symbol]imported
+	stars     []string
+	bound     []boundImport
+	goImports []implicitGoImport
+}
+
+type implicitGoImport struct {
+	path string
+	node int
+}
+
+func newModuleBindings() moduleBindings {
+	return moduleBindings{imports: map[symbol]imported{}, masks: map[symbol][]int{}}
+}
+
 type imported struct {
 	node, nameNode int
 	invalid        bool
@@ -29,7 +49,7 @@ type boundImport struct {
 	problem        string
 }
 
-func (d *document) loadImport(i int) {
+func loadImport(d *document, i int) {
 	if loadLanguageImport(d, i) {
 		return
 	}
@@ -44,38 +64,38 @@ func (d *document) loadImport(i int) {
 			if j == module {
 				continue
 			}
-			name, alias := d.importName(j)
-			d.bind(j, d.relative(d.unit.name(module)), name, alias)
+			name, alias := importName(d, j)
+			bindNamed(d, j, -1, relativeImport(d, d.unit.name(module)), name, alias)
 		}
 	case "export_statement":
 		if has(webLanguages, d.unit.file.Lang) {
-			d.webImport(i)
+			webImport(d, i)
 		}
 	case "import_statement":
 		if d.unit.file.Lang == "python" {
 			for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
-				name, alias := d.importName(j)
-				d.bind(j, name, "", alias)
+				name, alias := importName(d, j)
+				bindNamed(d, j, -1, name, "", alias)
 			}
 		} else if has(webLanguages, d.unit.file.Lang) {
-			d.webImport(i)
+			webImport(d, i)
 		}
 	case "call_expression", "variable_declarator":
 		if has(webLanguages, d.unit.file.Lang) {
-			d.webLoad(i)
+			webLoad(d, i)
 		}
 	case "assignment_expression":
 		if has(webLanguages, d.unit.file.Lang) {
-			d.commonExports(i)
+			commonExports(d, i)
 		}
 	case "import_spec":
-		d.goImport(i)
+		goImport(d, i)
 	case "use_declaration":
 		if !has(crateLanguages, d.unit.file.Lang) {
 			return
 		}
 		if j := d.unit.field(i, "argument"); j >= 0 {
-			d.useTree(i, j, "")
+			useCrateTree(d, i, j, "")
 		} else {
 			d.gap(i, "imports", "unsupported_import")
 		}
@@ -104,7 +124,7 @@ func (d *document) loadImport(i int) {
 	}
 }
 
-func (d *document) importName(j int) (string, string) {
+func importName(d *document, j int) (string, string) {
 	alias := d.unit.name(d.unit.field(j, "alias"))
 	name := d.unit.name(d.unit.field(j, "name", "path"))
 	if name == "" {
@@ -116,7 +136,7 @@ func (d *document) importName(j int) (string, string) {
 	return name, alias
 }
 
-func (d *document) relative(m string) string {
+func relativeImport(d *document, m string) string {
 	if !strings.HasPrefix(m, ".") {
 		return m
 	}
@@ -148,14 +168,10 @@ func (d *document) relative(m string) string {
 	return pkg + "." + rest
 }
 
-func (d *document) bind(i int, module, name, alias string) {
-	bindNamed(d, i, -1, module, name, alias)
-}
-
 func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 	var matched []decl
 	if !d.analysis.alone {
-		matched = d.importRow(i, module, name, alias)
+		matched = importRow(d, i, module, name, alias)
 	}
 	invalid := module == "" || alias == "" || alias == "*"
 	if invalid {
@@ -163,27 +179,27 @@ func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 	}
 	imp := imported{node: i, nameNode: nameNode, invalid: invalid, module: module, name: name, origins: matched}
 	if has("export_specifier namespace_export", d.unit.nodes[i].Kind) {
-		d.forward(i, alias, imp)
+		d.links.forward(d.owner[i], alias, imp)
 		return
 	}
-	if d.unit.file.Lang == "rust" && d.unit.reexports(i) {
-		d.forward(i, alias, imp)
+	if d.unit.file.Lang == "rust" && crateReexports(d.unit, i) {
+		d.links.forward(d.owner[i], alias, imp)
 	}
 	key := symbol{d.scope[i], alias}
-	if _, ok := d.imports[key]; ok {
+	if _, ok := d.links.imports[key]; ok {
 		imp.invalid, imp.origins = true, nil
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	d.imports[key] = imp
+	d.links.imports[key] = imp
 	if d.analysis.alone {
-		d.bound = append(d.bound, boundImport{node: i, module: module, name: name, alias: alias, invalid: invalid, local: len(matched) > 0})
+		d.links.bound = append(d.links.bound, boundImport{node: i, module: module, name: name, alias: alias, invalid: invalid, local: len(matched) > 0})
 	}
 }
 
 // importRow reports an import of a module, or of the member name in it, and
 // returns the module's origins.
-func (d *document) importRow(i int, module, name, alias string) []decl {
-	matched, cert, to := d.importOrigins(module)
+func importRow(d *document, i int, module, name, alias string) []decl {
+	matched, cert, to := importOrigins(d, module)
 	var target any
 	resolution := "unresolved"
 	if cert == certain && len(matched) == 1 {
@@ -200,12 +216,22 @@ func (d *document) importRow(i int, module, name, alias string) []decl {
 	return matched
 }
 
-func (d *document) mask(i int, name string) {
+func (m *moduleBindings) forward(owner int, alias string, to imported) {
+	if m.reexports == nil {
+		m.reexports = map[symbol]imported{}
+	}
+	key := symbol{owner, alias}
+	_, taken := m.reexports[key]
+	to.invalid = to.invalid || taken
+	m.reexports[key] = to
+}
+
+func (m *moduleBindings) mask(scope, node int, name string) {
 	if name == "" {
 		return
 	}
-	key := symbol{d.scope[i], name}
-	d.masks[key] = append(d.masks[key], i)
+	key := symbol{scope, name}
+	m.masks[key] = append(m.masks[key], node)
 }
 
 func lastNamedLeaf(u *unit, root int, want string) int {

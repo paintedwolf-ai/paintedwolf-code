@@ -311,7 +311,7 @@ func (l sourceLayout) crateDirectory(dir string) bool {
 
 // useTree binds what a use declaration, or a part of one in braces, brings in.
 // The path before it is given by prefix.
-func (d *document) useTree(i, j int, prefix string) {
+func useCrateTree(d *document, i, j int, prefix string) {
 	u := d.unit
 	join := func(name string) string {
 		if prefix == "" {
@@ -322,12 +322,12 @@ func (d *document) useTree(i, j int, prefix string) {
 	alias := ""
 	switch u.nodes[j].Kind {
 	case "use_wildcard":
-		if d.owner[i] != 0 || !u.reexports(i) {
+		if d.owner[i] != 0 || !crateReexports(u, i) {
 			// The names that it brings into this file alone are not looked for.
 			return
 		}
-		if module := d.crateRelative(i, join(u.name(u.first[j]))); module != "" {
-			d.stars = append(d.stars, module)
+		if module := crateRelative(d, i, join(u.name(u.first[j]))); module != "" {
+			d.links.stars = append(d.links.stars, module)
 		}
 		return
 	case "scoped_use_list":
@@ -335,12 +335,12 @@ func (d *document) useTree(i, j int, prefix string) {
 			prefix = join(u.name(at))
 		}
 		if list := u.field(j, "list"); list >= 0 {
-			d.useTree(i, list, prefix)
+			useCrateTree(d, i, list, prefix)
 		}
 		return
 	case "use_list":
 		for c := u.first[j]; c != 0; c = u.next[c] {
-			d.useTree(c, c, prefix)
+			useCrateTree(d, c, c, prefix)
 		}
 		return
 	case "use_as_clause":
@@ -361,10 +361,10 @@ func (d *document) useTree(i, j int, prefix string) {
 			return
 		}
 		// use name; binds a crate under the name it already has.
-		d.bind(i, written, "", written)
+		bindNamed(d, i, -1, written, "", written)
 		return
 	}
-	full := d.crateRelative(i, written)
+	full := crateRelative(d, i, written)
 	if full == "" {
 		return
 	}
@@ -373,8 +373,8 @@ func (d *document) useTree(i, j int, prefix string) {
 	if alias == "" {
 		alias = last
 	}
-	if matched, _, _ := d.importOrigins(full); len(matched) > 0 || cut < 0 {
-		d.bind(i, full, "", alias)
+	if matched, _, _ := importOrigins(d, full); len(matched) > 0 || cut < 0 {
+		bindNamed(d, i, -1, full, "", alias)
 		return
 	}
 	nameNode := j
@@ -385,7 +385,7 @@ func (d *document) useTree(i, j int, prefix string) {
 }
 
 // reexports reports a use declaration whose names other modules can import.
-func (u *unit) reexports(i int) bool {
+func crateReexports(u *unit, i int) bool {
 	use := i
 	if u.nodes[use].Kind != "use_declaration" {
 		use = u.ancestor(i, "use_declaration")
@@ -395,7 +395,7 @@ func (u *unit) reexports(i int) bool {
 
 // crateRelative writes a path from the crate, if it starts there or at the
 // module around i. It is empty for a path that leaves the crate.
-func (d *document) crateRelative(i int, written string) string {
+func crateRelative(d *document, i int, written string) string {
 	segs := strings.Split(strings.TrimPrefix(written, "::"), "::")
 	if !has("self super", segs[0]) {
 		return strings.Join(segs, ".")
@@ -426,14 +426,14 @@ func (d *document) crateRelative(i int, written string) string {
 }
 
 // lookupWritten binds a call that spells out the path of its function.
-func (d *document) lookupWritten(i int, target string, c *callReference) ([]decl, relation.UnresolvedCallReason) {
-	full := d.crateRelative(i, strings.ReplaceAll(target, ".", "::"))
+func lookupCratePath(d *document, i int, target string, c *callReference) ([]decl, relation.UnresolvedCallReason) {
+	full := crateRelative(d, i, strings.ReplaceAll(target, ".", "::"))
 	cut := strings.LastIndexByte(full, '.')
 	if cut < 0 {
 		return nil, relation.ReasonUnresolvedTarget
 	}
 	module, name := full[:cut], full[cut+1:]
-	if matched := d.localModule(module); matched != nil {
+	if matched := localModule(d, module); matched != nil {
 		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, "rust", d.runs(i), matched, certain, "", name)
 	}
 	c.deferred = deferredRef{kind: deferModulePath, runs: d.runs(i), lang: d.unit.file.Lang, module: module, name: name, written: true}
@@ -441,6 +441,6 @@ func (d *document) lookupWritten(i int, target string, c *callReference) ([]decl
 }
 
 // declaresFile reports a module item whose contents are in another file.
-func (u *unit) declaresFile(i int) bool {
+func declaresFile(u *unit, i int) bool {
 	return has(crateLanguages, u.file.Lang) && u.nodes[i].Kind == "mod_item" && u.field(i, "body") < 0
 }

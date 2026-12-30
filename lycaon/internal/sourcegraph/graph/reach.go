@@ -223,8 +223,8 @@ func (r *reach) indexFile(f File) error {
 		if d.unit.fault(i) {
 			continue
 		}
-		d.formImport(i)
-		d.loadImport(i)
+		formImport(d, i)
+		loadImport(d, i)
 	}
 	d.finalizeExports()
 	return nil

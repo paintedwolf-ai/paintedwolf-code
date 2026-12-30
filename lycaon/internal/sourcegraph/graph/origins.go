@@ -399,7 +399,7 @@ func (a *analysis) originReexport(origin decl, name string) (reexport, bool) {
 	if d == nil {
 		return reexport{}, false
 	}
-	imp, ok := d.reexports[symbol{origin.index, name}]
+	imp, ok := d.links.reexports[symbol{origin.index, name}]
 	if !ok {
 		return reexport{}, false
 	}
@@ -408,7 +408,7 @@ func (a *analysis) originReexport(origin decl, name string) (reexport, bool) {
 
 func (a *analysis) originStars(origin decl) []string {
 	if d := a.docByPath[origin.file]; d != nil {
-		return d.stars
+		return d.links.stars
 	}
 	return nil
 }

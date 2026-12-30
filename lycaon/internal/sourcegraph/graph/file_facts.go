@@ -89,7 +89,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 			out.Open[openReason(site)]++
 		}
 	}
-	for _, imp := range d.bound {
+	for _, imp := range d.links.bound {
 		out.Imports = append(out.Imports, filefacts.Import{Node: nodeFacts(imp.node, u.nodes[imp.node]), Module: filefacts.Module{Name: imp.module}, Name: imp.name, Alias: imp.alias, Invalid: imp.invalid, Local: imp.local, Problem: imp.problem})
 	}
 	for _, r := range m.exports.reexports {

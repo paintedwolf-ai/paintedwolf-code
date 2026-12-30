@@ -22,12 +22,12 @@ func (u *unit) staticExported(i int, name string) bool {
 		return false
 	case "rust":
 		if u.nodes[i].Kind == "macro_definition" {
-			return u.rustMacroExported(i, name)
+			return rustMacroExported(u, i, name)
 		}
 		text := strings.TrimSpace(u.raw(i))
 		return strings.HasPrefix(text, "pub ") || strings.HasPrefix(text, "pub(") && !strings.HasPrefix(text, "pub(self)")
 	case "typescript", "tsx", "javascript":
-		return u.webExported(i)
+		return webExported(u, i)
 	}
 	return true
 }
@@ -39,7 +39,7 @@ func (d *document) finalizeExports() {
 	case "python":
 		d.finalizePythonExports()
 	case "javascript", "typescript":
-		d.finalizeWebExports()
+		finalizeWebExports(d)
 	}
 }
 
@@ -49,18 +49,18 @@ func (d *document) finalizePythonExports() {
 			continue
 		}
 		k := symbol{d.scope[i], dec.name}
-		_, competing := d.imports[k]
-		_, wildcard := d.imports[symbol{k.scope, "*"}]
-		dec.exported = !competing && !wildcard && !d.pyWrites[k] && len(d.masks[k]) == 0
+		_, competing := d.links.imports[k]
+		_, wildcard := d.links.imports[symbol{k.scope, "*"}]
+		dec.exported = !competing && !wildcard && !d.pyWrites[k] && len(d.links.masks[k]) == 0
 		d.decls[i] = dec
 	}
 	// A name that a module imports can be imported from it in turn.
-	for k, imp := range d.imports {
+	for k, imp := range d.links.imports {
 		if k.scope != 0 || imp.name == "" || k.name == "*" {
 			continue
 		}
-		imp.invalid = imp.invalid || len(d.symbols[k]) > 0 || d.pyWrites[k] || len(d.masks[k]) > 0
-		d.forward(imp.node, k.name, imp)
+		imp.invalid = imp.invalid || len(d.symbols[k]) > 0 || d.pyWrites[k] || len(d.links.masks[k]) > 0
+		d.links.forward(d.owner[imp.node], k.name, imp)
 	}
 }
 

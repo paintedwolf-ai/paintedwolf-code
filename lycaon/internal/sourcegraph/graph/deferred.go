@@ -50,7 +50,7 @@ func (u *unit) argShape(i int, args []int) argShape {
 	shape := argShape{count: len(args)}
 	switch u.file.Lang {
 	case "elixir":
-		shape.count = u.elixirArity(i, args)
+		shape.count = elixirArity(u, i, args)
 	case "swift":
 		if len(args) > 0 {
 			shape.labels = make([]string, len(args))
@@ -166,7 +166,7 @@ func narrowCPPLiteral(options []decl, args argShape) []decl {
 // caller is what the file of a deferred reference says beside the reference.
 type caller struct {
 	path, module string
-	goImports    []string
+	goImports    []implicitGoImport
 }
 
 // bindDeferred resolves a deferred reference against any origins store using

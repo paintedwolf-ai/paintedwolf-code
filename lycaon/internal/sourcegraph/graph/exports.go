@@ -157,7 +157,7 @@ func (a *analysis) crateExports(r packageRow, lang string) {
 			if d.unit.nodes[dec.index].Kind != "mod_item" {
 				continue
 			}
-			if !d.unit.declaresFile(dec.index) {
+			if !declaresFile(d.unit, dec.index) {
 				todo = append(todo, module{m.name + "." + dec.name, dec})
 				continue
 			}
@@ -210,7 +210,7 @@ func (a *analysis) namesOf(lang string, origin decl, names map[string]decl, pass
 			add(dec.name, i)
 		}
 	}
-	for k, to := range d.reexports {
+	for k, to := range d.links.reexports {
 		if k.scope == origin.index && d.unit.published(to.node) {
 			add(k.name, to.node)
 		}
@@ -218,7 +218,7 @@ func (a *analysis) namesOf(lang string, origin decl, names map[string]decl, pass
 	if origin.index != 0 {
 		return
 	}
-	for _, specifier := range d.stars {
+	for _, specifier := range d.links.stars {
 		to := a.origins.locate(lang, origin.file, specifier)
 		if to.place != placeHere {
 			continue

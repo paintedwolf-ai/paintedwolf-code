@@ -62,7 +62,7 @@ func (u *unit) params(i int) []int {
 		}
 	case "elixir":
 		// def f(x) declares its parameters in the first argument call.
-		if head := u.elixirHeader(i); head > 0 && u.nodes[head].Kind == "call" {
+		if head := elixirHeader(u, i); head > 0 && u.nodes[head].Kind == "call" {
 			return u.argumentNodes(head, "arguments")
 		}
 		return nil
@@ -139,7 +139,7 @@ func (u *unit) paramShape(i int, kind string) paramShape {
 	case "cpp":
 		shape.literal, shape.exact = u.cppLiteralParams(i)
 	case "elixir":
-		head := u.elixirHeader(i)
+		head := elixirHeader(u, i)
 		shape.exact = head > 0 && has("call identifier", u.nodes[head].Kind)
 		for _, p := range params {
 			if u.nodes[p].Kind == "binary_operator" && u.operator(p) == `\\` {
@@ -151,7 +151,7 @@ func (u *unit) paramShape(i int, kind string) paramShape {
 }
 
 // elixirHeader is the name and parameters of a definition, without its guard.
-func (u *unit) elixirHeader(i int) int {
+func elixirHeader(u *unit, i int) int {
 	if u.nodes[i].Kind != "call" || u.first[i] == 0 {
 		return -1
 	}
@@ -177,7 +177,7 @@ func (u *unit) operator(i int) string {
 
 // elixirArity counts what a call passes: its arguments, a value piped into it
 // and a block.
-func (u *unit) elixirArity(i int, args []int) int {
+func elixirArity(u *unit, i int, args []int) int {
 	count := len(args)
 	for c := u.first[i]; c != 0; c = u.next[c] {
 		if u.nodes[c].Kind == "do_block" {
@@ -200,7 +200,7 @@ func (d *document) narrow(i int, options []decl, args []int) []decl {
 
 // A Dart invocation is a suffix in a sequence of assignable selectors.
 // Only a literal head and plain member selectors have a static spelling.
-func (u *unit) dartTarget(i int) string {
+func dartTarget(u *unit, i int) string {
 	p := u.nodes[i].Parent
 	var target strings.Builder
 	for j := u.first[p]; j != 0 && j != i; j = u.next[j] {

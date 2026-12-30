@@ -119,16 +119,16 @@ func (l dartLayout) directory(at, name string) (string, bool) {
 }
 
 // dartExport passes on what an export directive names.
-func (d *document) dartExport(i int) {
+func dartExport(d *document, i int) {
 	u := d.unit
 	children := u.children(i)
 	if len(children) == 0 {
 		return
 	}
 	module := dartModule(u.file.Path, u.name(children[0]))
-	d.importRow(i, module, "", "")
+	importRow(d, i, module, "", "")
 	if len(children) == 1 {
-		d.stars = append(d.stars, module)
+		d.links.stars = append(d.links.stars, module)
 		return
 	}
 	for _, c := range children[1:] {
@@ -137,7 +137,7 @@ func (d *document) dartExport(i int) {
 			return
 		}
 		for _, n := range u.children(c) {
-			d.forward(n, u.name(n), imported{node: n, nameNode: n, module: module, name: u.name(n)})
+			d.links.forward(d.owner[n], u.name(n), imported{node: n, nameNode: n, module: module, name: u.name(n)})
 		}
 	}
 }

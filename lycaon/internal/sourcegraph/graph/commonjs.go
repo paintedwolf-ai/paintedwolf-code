@@ -4,12 +4,12 @@ import "strings"
 
 // webRequire is the module that a require call with a literal argument loads,
 // and the member taken from it at once, if any.
-func (u *unit) webRequire(i int) (module, member string) {
+func webRequire(u *unit, i int) (module, member string) {
 	if i < 0 {
 		return "", ""
 	}
 	if u.nodes[i].Kind == "member_expression" {
-		module, inner := u.webRequire(u.field(i, "object"))
+		module, inner := webRequire(u, u.field(i, "object"))
 		if module == "" || inner != "" {
 			return "", ""
 		}
@@ -18,10 +18,10 @@ func (u *unit) webRequire(i int) (module, member string) {
 	if u.nodes[i].Kind != "call_expression" || u.raw(u.first[i]) != "require" {
 		return "", ""
 	}
-	return u.webLiteralArgument(i), ""
+	return webLiteralArgument(u, i), ""
 }
 
-func (u *unit) webLiteralArgument(call int) string {
+func webLiteralArgument(u *unit, call int) string {
 	list := u.field(call, "arguments")
 	if list < 0 {
 		return ""
@@ -35,29 +35,29 @@ func (u *unit) webLiteralArgument(call int) string {
 
 // webLoad reports the module that a call of require or import loads. A
 // declaration that names what it takes from a module binds those names.
-func (d *document) webLoad(i int) {
+func webLoad(d *document, i int) {
 	u := d.unit
 	if u.nodes[i].Kind == "call_expression" {
 		if !has("require import", u.raw(u.first[i])) {
 			return
 		}
-		module := u.webLiteralArgument(i)
+		module := webLiteralArgument(u, i)
 		at := u.nodes[i].Parent
 		if at > 0 && u.nodes[at].Kind == "member_expression" {
 			at = u.nodes[at].Parent
 		}
-		if module != "" && (at < 0 || !u.webRequires(at)) {
-			d.importRow(i, module, "", "")
+		if module != "" && (at < 0 || !webRequires(u, at)) {
+			importRow(d, i, module, "", "")
 		}
 		return
 	}
-	if !u.webRequires(i) {
+	if !webRequires(u, i) {
 		return
 	}
-	module, member := u.webRequire(u.field(i, "value"))
+	module, member := webRequire(u, u.field(i, "value"))
 	name := u.field(i, "name")
 	if u.nodes[name].Kind == "identifier" {
-		d.bind(i, module, member, u.name(name))
+		bindNamed(d, i, -1, module, member, u.name(name))
 		return
 	}
 	for c := u.first[name]; c != 0; c = u.next[c] {
@@ -74,11 +74,11 @@ func (d *document) webLoad(i int) {
 }
 
 // webRequires reports a declaration whose names are imports.
-func (u *unit) webRequires(i int) bool {
+func webRequires(u *unit, i int) bool {
 	if !has(webLanguages, u.file.Lang) || u.nodes[i].Kind != "variable_declarator" {
 		return false
 	}
-	module, member := u.webRequire(u.field(i, "value"))
+	module, member := webRequire(u, u.field(i, "value"))
 	name := u.field(i, "name")
 	return module != "" && name >= 0 && (u.nodes[name].Kind == "identifier" || member == "" && u.nodes[name].Kind == "object_pattern")
 }
@@ -86,7 +86,7 @@ func (u *unit) webRequires(i int) bool {
 // commonExport is the name under which an assignment at the top of a file
 // exports its value. The value of module.exports itself is what an import of
 // the default gets.
-func (u *unit) commonExport(i int) string {
+func commonExport(u *unit, i int) string {
 	if u.nodes[i].Kind != "assignment_expression" || u.nodes[u.nodes[i].Parent].Kind != "expression_statement" || u.nodes[u.nodes[i].Parent].Parent != 0 {
 		return ""
 	}
@@ -102,51 +102,51 @@ func (u *unit) commonExport(i int) string {
 }
 
 // commonObject reports the object literal whose members a file exports.
-func (u *unit) commonObject(i int) bool {
-	return i > 0 && u.nodes[i].Kind == "object" && u.nodes[i].Field == "right" && u.commonExport(u.nodes[i].Parent) == webDefault
+func commonObject(u *unit, i int) bool {
+	return i > 0 && u.nodes[i].Kind == "object" && u.nodes[i].Field == "right" && commonExport(u, u.nodes[i].Parent) == webDefault
 }
 
 // commonExports records what an assignment to module.exports or to a member of
 // it exports. A function written there is a definition with that name.
-func (d *document) commonExports(i int) {
+func commonExports(d *document, i int) {
 	u := d.unit
-	name := u.commonExport(i)
+	name := commonExport(u, i)
 	if name == "" {
 		return
 	}
 	value := u.field(i, "right")
-	d.commonForward(i, name, value)
+	commonForward(d, i, name, value)
 	if name != webDefault || value < 0 {
 		return
 	}
-	if module, member := u.webRequire(value); module != "" && member == "" {
-		d.stars = append(d.stars, module)
+	if module, member := webRequire(u, value); module != "" && member == "" {
+		d.links.stars = append(d.links.stars, module)
 	}
-	if !u.commonObject(value) {
+	if !commonObject(u, value) {
 		return
 	}
 	for c := u.first[value]; c != 0; c = u.next[c] {
 		switch u.nodes[c].Kind {
 		case "shorthand_property_identifier":
-			d.forward(c, u.name(c), imported{node: c, nameNode: -1, name: u.name(c)})
+			d.links.forward(d.owner[c], u.name(c), imported{node: c, nameNode: -1, name: u.name(c)})
 		case "pair":
 			if key := u.field(c, "key"); u.nodes[key].Kind != "computed_property_name" {
-				d.commonForward(c, u.name(key), u.field(c, "value"))
+				commonForward(d, c, u.name(key), u.field(c, "value"))
 			}
 		case "spread_element":
-			if module, member := u.webRequire(u.first[c]); module != "" && member == "" {
-				d.stars = append(d.stars, module)
+			if module, member := webRequire(u, u.first[c]); module != "" && member == "" {
+				d.links.stars = append(d.links.stars, module)
 			}
 		}
 	}
 }
 
-func (d *document) commonForward(i int, alias string, value int) {
+func commonForward(d *document, i int, alias string, value int) {
 	if value < 0 {
 		return
 	}
 	to := imported{node: i, nameNode: -1}
-	if module, member := d.unit.webRequire(value); module != "" {
+	if module, member := webRequire(d.unit, value); module != "" {
 		if to.module, to.name = module, member; member == "" {
 			to.name = webDefault
 		}
@@ -155,5 +155,5 @@ func (d *document) commonForward(i int, alias string, value int) {
 	} else {
 		return
 	}
-	d.forward(i, alias, to)
+	d.links.forward(d.owner[i], alias, to)
 }

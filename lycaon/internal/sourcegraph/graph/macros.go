@@ -186,7 +186,7 @@ func rustModuleFiles(file, name string) []string {
 
 // namedExports are the macros, events and modules of a file that others find
 // by name.
-func (d *document) namedExports(add func(name string, index int)) {
+func namedExports(d *document, add func(name string, index int)) {
 	lang := d.unit.file.Lang
 	for i := 1; i < len(d.unit.nodes); i++ {
 		b, ok := d.definitions[i]
@@ -204,14 +204,14 @@ func (d *document) namedExports(add func(name string, index int)) {
 				add(moduleKeyword+module, i)
 			}
 		}
-		if d.unit.attribute(i, "macro_use") {
+		if hasAttribute(d.unit, i, "macro_use") {
 			add(macroUseKeyword+d.unit.file.Path, i)
 		}
 	}
 }
 
 // attribute reports a Rust attribute written before an item.
-func (u *unit) attribute(i int, name string) bool {
+func hasAttribute(u *unit, i int, name string) bool {
 	for p := u.previous(i); p > 0 && u.nodes[p].Kind == "attribute_item"; p = u.previous(p) {
 		if strings.Trim(u.raw(p), "#[] \t\n") == name {
 			return true
@@ -222,7 +222,7 @@ func (u *unit) attribute(i int, name string) bool {
 
 // rustMacroExported reports a macro that a use declaration beside it gives a
 // path.
-func (u *unit) rustMacroExported(i int, name string) bool {
+func rustMacroExported(u *unit, i int, name string) bool {
 	for j := u.next[i]; j != 0; j = u.next[j] {
 		if u.nodes[j].Kind == "use_declaration" && strings.HasPrefix(u.raw(j), "pub") && u.name(u.field(j, "argument")) == name {
 			return true
@@ -233,14 +233,14 @@ func (u *unit) rustMacroExported(i int, name string) bool {
 
 // macroCallee is the name of a Julia macro call, and the module written before
 // it or -1.
-func (u *unit) macroCallee(i int) (name, module int) {
+func macroCallee(u *unit, i int) (name, module int) {
 	module = -1
 	for j := u.first[i]; j != 0; j = u.next[j] {
 		switch u.nodes[j].Kind {
 		case "macro_identifier":
 			return j, module
 		case "field_expression":
-			return u.macroCallee(j)
+			return macroCallee(u, j)
 		}
 		module = j
 	}

@@ -19,7 +19,7 @@ const (
 	pythonInert
 )
 
-func (u *unit) pythonModule() pythonModule {
+func classifyPythonModule(u *unit) pythonModule {
 	if u.file.Lang != "python" || !strings.HasSuffix(u.file.Path, ".py") ||
 		strings.Contains(strings.TrimSuffix(u.file.Path, ".py"), ".") {
 		return pythonUnknown
@@ -86,8 +86,8 @@ func childFunction(n Node, kind string) bool {
 	return n.Parent == 0 && n.Kind == "function_definition" && kind == "function"
 }
 
-func (d *document) lookupChild(imp imported, i int, suffix string, c *callReference) ([]decl, relation.UnresolvedCallReason) {
-	child, valid := d.fromChild(imp, i, suffix)
+func lookupPythonChild(d *document, imp imported, i int, suffix string, c *callReference) ([]decl, relation.UnresolvedCallReason) {
+	child, valid := fromPythonChild(d, imp, i, suffix)
 	if !valid {
 		return nil, relation.ReasonDynamicReceiver
 	}
@@ -95,7 +95,7 @@ func (d *document) lookupChild(imp imported, i int, suffix string, c *callRefere
 	return nil, relation.ReasonImportBinding
 }
 
-func (d *document) fromChild(imp imported, i int, suffix string) (deferredRef, bool) {
+func fromPythonChild(d *document, imp imported, i int, suffix string) (deferredRef, bool) {
 	u := d.unit
 	if u.file.Lang != "python" || d.py == pythonUnknown || imp.invalid || imp.node >= i || strings.Contains(imp.name, ".") || strings.Contains(suffix, ".") || suffix == "" {
 		return deferredRef{}, false
@@ -119,7 +119,7 @@ func (d *document) fromChild(imp imported, i int, suffix string) (deferredRef, b
 
 // Cover Python targets beyond plain assignments and parameters. A receiver
 // write can replace the selected member even when the alias is never assigned.
-func (d *document) pythonWrite(i int) {
+func pythonWrite(d *document, i int) {
 	u := d.unit
 	n := u.nodes[i]
 	if d.owner[i] == 0 && d.definitions[i].name == "__getattr__" {
@@ -132,18 +132,18 @@ func (d *document) pythonWrite(i int) {
 	if d.owner[i] == 0 && has("__path__ __getattr__ globals exec", name) {
 		d.py = pythonUnknown
 	}
-	if u.mutatorArgument(i) || u.nodes[n.Parent].Kind == "attribute" && u.pythonTarget(i) {
+	if mutatorArgument(u, i) || u.nodes[n.Parent].Kind == "attribute" && pythonTarget(u, i) {
 		if d.receivers == nil {
 			d.receivers = map[string]bool{}
 		}
 		d.receivers[name] = true
 		return
 	}
-	if !u.pythonTarget(i) {
+	if !pythonTarget(u, i) {
 		return
 	}
 	k := symbol{d.scope[i], name}
-	if len(d.masks[k]) > 0 {
+	if len(d.links.masks[k]) > 0 {
 		return
 	}
 	if d.pyWrites == nil {
@@ -153,7 +153,7 @@ func (d *document) pythonWrite(i int) {
 }
 
 // These are possible writes, not unconditional value-flow edges.
-func (u *unit) pythonTarget(i int) bool {
+func pythonTarget(u *unit, i int) bool {
 	child := i
 	for range MaxCandidates {
 		p := u.nodes[child].Parent
@@ -214,7 +214,7 @@ func (p *pythonMutations) include(l sourceLayout, f File, modules []moduleRef) {
 	}
 }
 
-func (u *unit) mutatorArgument(i int) bool {
+func mutatorArgument(u *unit, i int) bool {
 	p := u.nodes[i].Parent
 	if u.nodes[p].Kind != "argument_list" || u.first[p] != i {
 		return false
@@ -223,12 +223,12 @@ func (u *unit) mutatorArgument(i int) bool {
 	return call >= 0 && has("setattr delattr builtins.setattr builtins.delattr", u.name(u.field(call, "function")))
 }
 
-func (d *document) modifiedModules() []moduleRef {
+func modifiedModules(d *document) []moduleRef {
 	if len(d.receivers) == 0 {
 		return nil
 	}
 	var refs []moduleRef
-	for k, imp := range d.imports {
+	for k, imp := range d.links.imports {
 		if d.receivers[k.name] && imp.module != "" {
 			refs = append(refs, moduleRef{name: joinDots(imp.module, imp.name)})
 		}

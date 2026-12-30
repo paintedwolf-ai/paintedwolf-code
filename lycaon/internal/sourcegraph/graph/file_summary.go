@@ -142,15 +142,15 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 		if d.unit.fault(i) {
 			continue
 		}
-		d.formImport(i)
-		d.loadImport(i)
+		formImport(d, i)
+		loadImport(d, i)
 		d.slots(i)
 	}
 	if d.unit.file.Lang == "proto" && !d.unit.malformed {
 		d.messageImports()
 	}
 	m.exports.py = d.py
-	for _, ref := range d.modifiedModules() {
+	for _, ref := range modifiedModules(d) {
 		ref.name = strings.Clone(ref.name)
 		m.exports.modified = append(m.exports.modified, ref)
 	}
@@ -190,7 +190,7 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 			})
 		}
 	}
-	for k, imp := range d.reexports {
+	for k, imp := range d.links.reexports {
 		m.exports.reexports = append(m.exports.reexports, reexportEntry{
 			scope:   k.scope,
 			alias:   strings.Clone(k.name),
