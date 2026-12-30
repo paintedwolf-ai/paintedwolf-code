@@ -366,7 +366,7 @@ func encodingConflict(rel string, primary, branch promoteText) PromoteConflict {
 
 func promoteReadConflict(rel string, err error) promotePathVerdict {
 	if errors.Is(err, errNotRegular) {
-		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonArtifact}}
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonArtifact, omitted: readyChoiceUnread}}
 	}
 	return unreadableMerge(rel)
 }
