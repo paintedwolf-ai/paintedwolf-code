@@ -5,12 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -162,6 +163,28 @@ func (s *SQLStore) MarkOutcomeDeliveredFor(ctx context.Context, jobID string, ki
 	default:
 		return false, fmt.Errorf("mark outcome delivered for %s: unknown outcome kind %q", jobID, kind)
 	}
+}
+
+// readTaskForStop reads a task for stopping or finishing as a StoppableTask
+// without a scope, preserving the distinction between an absent row and an
+// unreadable store while unwrapping DamagedError into its readable identity,
+// state, claim, and workspace.
+func readTaskForStop(ctx context.Context, tasks WorkerTasks, jobID string) (*jobstate.StoppableTask, bool, error) {
+	task, ok, err := tasks.ReadTask(ctx, jobID)
+	if err == nil {
+		if !ok {
+			return nil, false, nil
+		}
+		return jobstate.StoppableFromTask(task), true, nil
+	}
+	readable, damaged, readErr := jobstate.ReadableForStop(nil, err)
+	if readErr != nil {
+		return nil, false, readErr
+	}
+	if damaged {
+		return readable, true, nil
+	}
+	return nil, false, nil
 }
 
 type workerListScope struct {

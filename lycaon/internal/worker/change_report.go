@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -29,7 +30,42 @@ func copyCanceledResult(task *api.WorkerTask, result *api.WorkerResult) bool {
 	return true
 }
 
-func hostCancellationResult(ctx context.Context, task api.WorkerTask, deps ChangeReportDeps) api.WorkerResult {
+func hostCancellationResultForStop(ctx context.Context, task *jobstate.StoppableTask, reason string, deps ChangeReportDeps) api.WorkerResult {
+	return hostCancellationResult(ctx, *stoppableTaskView(task), reason, deps)
+}
+
+func stoppableTaskView(task *jobstate.StoppableTask) *api.WorkerTask {
+	if task == nil {
+		return nil
+	}
+	return &api.WorkerTask{
+		ID:                    task.ID,
+		ProjectID:             task.ProjectID,
+		ParentSessionID:       task.ParentSessionID,
+		ChildSessionID:        task.ChildSessionID,
+		AgentType:             task.AgentType,
+		WorkflowRunID:         task.WorkflowRunID,
+		WorkflowPhase:         task.WorkflowPhase,
+		WorkflowWorkID:        task.WorkflowWorkID,
+		WorkerRecordID:        task.WorkerRecordID,
+		ExecutionTarget:       task.ExecutionTarget,
+		Status:                task.Status,
+		ClaimedBy:             task.ClaimedBy,
+		ClaimToken:            task.ClaimToken,
+		Attempt:               task.Attempt,
+		WorkspacePath:         task.WorkspacePath,
+		WorkspaceRootID:       task.WorkspaceRootID,
+		WorkspaceRoot:         task.WorkspaceRoot,
+		WorkspaceBaselinePath: task.WorkspaceBaselinePath,
+		WorkspaceOverlayPath:  task.WorkspaceOverlayPath,
+		OverlayID:             task.OverlayID,
+		Files:                 task.Files,
+		Result:                task.Result,
+		Error:                 task.Error,
+	}
+}
+
+func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason string, deps ChangeReportDeps) api.WorkerResult {
 	var result api.WorkerResult
 	if copyCanceledResult(&task, &result) {
 		return result
@@ -46,7 +82,10 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, deps Chang
 	} else {
 		report = BuildChangeReport(ctx, task, deps)
 	}
-	return api.WorkerResult{Status: "canceled", Response: "canceled", ChangeReport: &report}
+	return api.WorkerResult{
+		Status: "canceled", Response: "canceled",
+		Summary: cancellationSummary(task, reason, report), ChangeReport: &report,
+	}
 }
 
 // reportedPaths are the paths a worker was given, which its change summary groups by.
@@ -54,8 +93,7 @@ func reportedPaths(task *api.WorkerTask) []string {
 	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
 		return paths
 	}
-	result := hostCancellationResult(ctx, *task, stop.Reason, deps)
-	return &result, nil
+	return task.Files
 }
 
 func (deps ChangeReportDeps) messages(ctx context.Context, sessionID string) []api.Message {

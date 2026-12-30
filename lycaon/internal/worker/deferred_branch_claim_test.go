@@ -385,7 +385,7 @@ func testDamagedRound(t *testing.T, damage string) {
 					t.Fatal("completed with invalid scope")
 				}
 			case "report":
-				result := hostCancellationResult(t.Context(), *task, ChangeReportDeps{})
+				result := hostCancellationResult(t.Context(), *task, "", ChangeReportDeps{})
 				requireUnknownRound(t, result.ChangeReport)
 			case "retention":
 				kept := q.Branches.keepChanges(t.Context(), task, true)
