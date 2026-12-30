@@ -90,7 +90,7 @@ func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 			sess := OpenAPIPostJSON[wire.Session](t, httpSrv.URL, "/v1/sessions", nil,
 				`{"project_id":"`+project.ID+`","posture":"build"}`, http.StatusAccepted)
 			jobID := "job-" + string(status)
-			_, err := h.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
+			task := wire.WorkerTask{
 				Prompt:          "fixture",
 				Brief:           "fixture",
 				ID:              jobID,
@@ -100,7 +100,11 @@ func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 				WorkspacePath:   dir,
 				AgentType:       "implementer",
 				Status:          status,
-			})
+			}
+			if status == wire.WorkerStatusHeld {
+				task.HoldReason = "waiting"
+			}
+			_, err := h.Workers.Queue.Enqueue(t.Context(), task)
 			testutil.FailErr(t, "enqueue", err)
 			detach := func(force bool) wire.ProjectRemovalResult {
 				return contractfixture.RemoveRoot(t, h.Server, project.ID, project.Roots[0].ID, force)
