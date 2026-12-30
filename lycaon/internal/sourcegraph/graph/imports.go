@@ -2,7 +2,6 @@ package graph
 
 import (
 	"cmp"
-	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -65,7 +64,7 @@ func loadImport(d *document, i int) {
 				continue
 			}
 			name, alias := importName(d, j)
-			bindNamed(d, j, -1, relativeImport(d, d.unit.name(module)), name, alias)
+			bindNamed(d, j, -1, d.unit.name(module), name, alias)
 		}
 	case "export_statement":
 		if has(webLanguages, d.unit.file.Lang) {
@@ -134,38 +133,6 @@ func importName(d *document, j int) (string, string) {
 		alias = name
 	}
 	return name, alias
-}
-
-func relativeImport(d *document, m string) string {
-	if !strings.HasPrefix(m, ".") {
-		return m
-	}
-	pkg := d.module
-	if pkg == "" {
-		pkg = moduleName(d.unit.file)
-	}
-	if path.Base(d.unit.file.Path) != "__init__.py" {
-		if k := strings.LastIndexByte(pkg, '.'); k >= 0 {
-			pkg = pkg[:k]
-		} else {
-			pkg = ""
-		}
-	}
-	rest := strings.TrimLeft(m, ".")
-	for range len(m) - len(rest) - 1 {
-		if k := strings.LastIndexByte(pkg, '.'); k >= 0 {
-			pkg = pkg[:k]
-		} else {
-			pkg = ""
-		}
-	}
-	if pkg == "" {
-		return ""
-	}
-	if rest == "" {
-		return pkg
-	}
-	return pkg + "." + rest
 }
 
 func bindNamed(d *document, i, nameNode int, module, name, alias string) {

@@ -219,7 +219,8 @@ func (l sourceLayout) locateCrate(lang, from, written string) importTarget {
 	segs := strings.Split(written, ".")
 	root := l.crateRoot(f)
 	if segs[0] == "crate" {
-		return importTarget{place: placeHere, name: l.crateModule(f, root, segs[1:])}
+		name := l.crateModule(f, root, segs[1:])
+		return importTarget{place: placeHere, name: name, module: name}
 	}
 	at, ok := l.crates.nearest(lang, path.Dir(from))
 	if ok && l.crates.packages[at] == nil {
@@ -373,7 +374,7 @@ func useCrateTree(d *document, i, j int, prefix string) {
 	if alias == "" {
 		alias = last
 	}
-	if matched, _, _ := importOrigins(d, full); len(matched) > 0 || cut < 0 {
+	if cut < 0 || localModule(d, full) != nil || !d.analysis.alone && namesModuleAt(d.analysis.origins, u.file, full) {
 		bindNamed(d, i, -1, full, "", alias)
 		return
 	}

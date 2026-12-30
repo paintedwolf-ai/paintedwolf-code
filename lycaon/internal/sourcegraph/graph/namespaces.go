@@ -171,6 +171,11 @@ func importLang(file File) string {
 	return file.Lang
 }
 
+func namesModuleAt(o origins, f File, written string) bool {
+	to := o.locate(f.Lang, f.Path, written)
+	return to.place == placeHere && namesModule(o.moduleOrigins(f.Lang, to.name, ""))
+}
+
 // namesModule reports whether a lookup found that a path names a module, even
 // when it cannot tell which file that is. The set that a lookup left out is "*"
 // when nothing is known of the module.

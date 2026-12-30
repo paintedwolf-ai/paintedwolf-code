@@ -3,6 +3,7 @@ package graph
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"strconv"
 )
 
@@ -40,6 +41,8 @@ const (
 // locate finds what an import written in the file from refers to.
 func (l sourceLayout) locate(lang, from, written string) importTarget {
 	switch {
+	case lang == "python" && strings.HasPrefix(written, "."):
+		return l.relativePython(from, written)
 	case lang == "go":
 		return l.golang.locate(from, written)
 	case has(crateLanguages, lang):

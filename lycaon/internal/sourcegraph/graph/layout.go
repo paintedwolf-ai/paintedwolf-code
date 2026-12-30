@@ -160,7 +160,12 @@ func (l sourceLayout) moduleKeys(f File) []string {
 	if l.stubs[f.Path] {
 		return nil
 	}
-	return l.moduleNames(f)
+	keys := l.moduleNames(f)
+	if f.Lang == "python" {
+		base := strings.TrimSuffix(f.Path, path.Ext(f.Path))
+		keys = append(keys, "/"+strings.TrimSuffix(base, "/__init__"))
+	}
+	return keys
 }
 
 // crateRoot is the directory, as path segments, that crate:: names for a Rust

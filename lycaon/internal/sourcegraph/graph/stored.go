@@ -553,7 +553,7 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 	case deferGoPackage:
 		key.dir = ref.dir
 	case deferPythonChild:
-		key.caller = file.module
+		key.caller = file.Path
 	case deferImport, deferModulePath, deferGoImport:
 		key.caller = file.Path
 	}
@@ -626,7 +626,7 @@ func (s *Stored) importTarget(file *storedFile, imp filefacts.Import) importResu
 	}
 	if has(crateLanguages, file.Lang) && imp.Name != "" {
 		full := joinDots(module, imp.Name)
-		if found, _, _ := locateImport(s, file.File, full); len(found) > 0 {
+		if namesModuleAt(s, file.File, full) {
 			module, imp.Name = full, ""
 		}
 	}

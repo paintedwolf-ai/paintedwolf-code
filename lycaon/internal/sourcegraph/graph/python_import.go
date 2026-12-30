@@ -111,7 +111,7 @@ func fromPythonChild(d *document, imp imported, i int, suffix string) (deferredR
 	return deferredRef{
 		kind:     deferPythonChild,
 		lang:     "python",
-		module:   joinDots(imp.module, imp.name),
+		module:   pythonMember(imp.module, imp.name),
 		name:     suffix,
 		relative: rel,
 	}, true
@@ -210,7 +210,13 @@ func (p *pythonMutations) include(l sourceLayout, f File, modules []moduleRef) {
 		if *p == nil {
 			*p = pythonMutations{}
 		}
-		(*p)[name] = true
+		to := l.locate("python", f.Path, name)
+		if to.place == placeHere {
+			(*p)[to.name] = true
+			if to.module != "" {
+				(*p)[to.module] = true
+			}
+		}
 	}
 }
 
@@ -230,8 +236,32 @@ func modifiedModules(d *document) []moduleRef {
 	var refs []moduleRef
 	for k, imp := range d.links.imports {
 		if d.receivers[k.name] && imp.module != "" {
-			refs = append(refs, moduleRef{name: joinDots(imp.module, imp.name)})
+			refs = append(refs, moduleRef{name: pythonMember(imp.module, imp.name)})
 		}
 	}
 	return refs
+}
+
+func pythonMember(module, name string) string {
+	if strings.HasSuffix(module, ".") {
+		return module + name
+	}
+	return joinDots(module, name)
+}
+
+// Resolve the written dots after reading package markers. Two import roots
+// can expose the same logical package, but only one contains this caller.
+func (l sourceLayout) relativePython(from, written string) importTarget {
+	root := l.pythonRoot(File{Path: from, Lang: "python"})
+	dir := path.Dir(from)
+	rest := strings.TrimLeft(written, ".")
+	for range len(written) - len(rest) - 1 {
+		dir = path.Dir(dir)
+	}
+	if dir == "." || root != "" && !strings.HasPrefix(dir, root+"/") {
+		return importTarget{}
+	}
+	base := path.Join(dir, strings.ReplaceAll(rest, ".", "/"))
+	logical := strings.TrimPrefix(base, root+"/")
+	return importTarget{place: placeHere, name: "/" + base, module: strings.ReplaceAll(logical, "/", ".")}
 }

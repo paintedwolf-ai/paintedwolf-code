@@ -66,7 +66,13 @@ func (w webLayout) locate(from, specifier string) importTarget {
 	dir := path.Dir(from)
 	var target importTarget
 	target.name, target.place = w.module(dir, specifier)
-	if target.place == placeUnread || webRelative(specifier) {
+	if webRelative(specifier) {
+		if name, ok := within(dir, specifier); ok {
+			target.module = strings.ReplaceAll(webStem(name), "/", ".")
+		}
+		return target
+	}
+	if target.place == placeUnread {
 		return target
 	}
 	// As Node.js looks for an installed package: from the file upwards.
@@ -86,6 +92,9 @@ func (w webLayout) module(dir, specifier string) (string, importPlace) {
 		target, ok := within(dir, specifier)
 		if !ok {
 			return "", placeElsewhere
+		}
+		if strings.HasSuffix(specifier, "/") || has(". ..", path.Base(specifier)) {
+			return w.directory(target), placeHere
 		}
 		if found := w.file(target); found != "" {
 			return found, placeHere
@@ -267,6 +276,10 @@ func (w webLayout) file(name string) string {
 	if stem := webStem(name); w.files[stem] {
 		return stem
 	}
+	return w.directory(name)
+}
+
+func (w webLayout) directory(name string) string {
 	if w.packages[name] != nil && len(w.packages[name].mains) > 0 {
 		if found, place := w.only(name, w.packages[name].mains); place == placeHere {
 			return found
