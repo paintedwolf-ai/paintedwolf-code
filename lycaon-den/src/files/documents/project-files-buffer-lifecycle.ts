@@ -57,6 +57,7 @@ import { clearWorkerWorkspacesForTests } from "../source/worker-workspaces.ts";
 import { documentResidency, documentResourceKey } from "./document-residency.ts";
 import {
   branchIdForWorktree,
+  linkedCheckoutWorktreeId,
   workspaceRootCheckout,
   worktreeIdFromBranchId,
 } from "../source/files-checkout-scope.ts";
@@ -443,7 +444,7 @@ export function retargetFilesBufferStoreUnderPath(
       for (const key of state.order) {
         const buf = state.byKey[key];
         if (!buf || buf.rootId !== rootId) continue;
-        if (scopedWorktree ? buf.worktreeId !== scopedWorktree : Boolean(buf.worktreeId)) continue;
+        if (linkedCheckoutWorktreeId(buf) !== scopedWorktree) continue;
         if (buf.source || isWorkerFileBuffer(buf)) continue; // Scoped and worker views retain their address.
         const nextPath = retargetPathUnderPath(buf.path, fromPath, toPath);
         if (nextPath == null) continue;
