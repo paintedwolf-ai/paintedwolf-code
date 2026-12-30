@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +144,25 @@ func TestCaptureIntakeLeaseReportsEpochChangeWhenTopologyMovesDuringFailure(t *t
 
 func TestMountIDReadsDescriptorIdentityFromFdinfo(t *testing.T) {
 	dir := t.TempDir()
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	testutil.FailErr(t, "resolve temp dir", err)
+	_, entries, err := readCurrentMountTopology()
+	testutil.FailErr(t, "read mount topology", err)
+	var expected mountEntry
+	bestLen := -1
+	for _, entry := range entries {
+		mp := entry.mountPoint
+		if mp == resolvedDir || mp == "/" || (strings.HasPrefix(resolvedDir, mp+"/") && len(mp) > bestLen) {
+			if len(mp) > bestLen {
+				bestLen = len(mp)
+				expected = entry
+			}
+		}
+	}
+	if bestLen < 0 || expected.id <= 0 {
+		t.Fatalf("could not locate mount entry for %q in topology", resolvedDir)
+	}
+
 	fd, err := openMountPoint(dir)
 	testutil.FailErr(t, "open temp dir", err)
 	defer func() { _ = unix.Close(fd) }()
@@ -149,8 +170,8 @@ func TestMountIDReadsDescriptorIdentityFromFdinfo(t *testing.T) {
 	testutil.FailErr(t, "read mount ID from fdinfo", err)
 	want, _, err := mountDescriptorIdentity(fd)
 	testutil.FailErr(t, "read descriptor identity", err)
-	if id == 0 || id != want {
-		t.Fatalf("mountID = %d, want %d", id, want)
+	if id == 0 || id != want || id != uint64(expected.id) {
+		t.Fatalf("mountID = %d, descriptor identity = %d, topology mount %q id = %d", id, want, expected.mountPoint, expected.id)
 	}
 	if _, err := mountID(-1); !errors.Is(err, unix.EBADF) {
 		t.Fatalf("mountID(-1) = %v, want EBADF", err)
@@ -266,8 +287,12 @@ func TestSettleUnlistedAndStructuralResolvedPaths(t *testing.T) {
 	if settled, err := (&mountedVolume{tree: fd, mountID: uint64(entries[0].id)}).settleUnlisted(); err != nil || settled {
 		t.Fatalf("a listed volume was settled: %v %v", settled, err)
 	}
-	_, _ = (&mountedVolume{tree: fd, mountID: ^uint64(0) >> 1}).settleUnlisted()
-	_, _ = readConsistentMountInfo(-1)
+	if settled, err := (&mountedVolume{tree: fd, mountID: ^uint64(0) >> 1}).settleUnlisted(); !settled || (err != nil && !errors.Is(err, unix.EPERM)) {
+		t.Fatalf("unlisted volume settlement = (%v, %v), want settled=true with nil or EPERM", settled, err)
+	}
+	if _, err := readConsistentMountInfo(-1); !errors.Is(err, unix.EBADF) {
+		t.Fatalf("readConsistentMountInfo(-1) = %v, want EBADF", err)
+	}
 
 	self, err := os.Open("/proc/self/exe")
 	testutil.FailErr(t, "open self exe", err)
@@ -283,8 +308,35 @@ func TestSettleUnlistedAndStructuralResolvedPaths(t *testing.T) {
 	if _, err := structuralResolvedPaths(GenerationPolicy{LogicalInstallRoot: "/opt/pw"}, bad); err == nil {
 		t.Fatal("non-ELF image accepted by structuralResolvedPaths")
 	}
-	_ = (&handoffExitError{err: errors.New("eof"), status: unix.WaitStatus(unix.SIGKILL)}).Error()
-	_ = (&handoffExitError{err: errors.New("eof"), status: unix.WaitStatus(2 << 8)}).Error()
-	_ = (&handoffExitError{err: errors.New("eof")}).Unwrap()
-	_ = acceptVanishedMounts(entries, entries, map[int]bool{entries[0].id: true}, map[int]bool{entries[0].id: true})
+
+	cause := errors.New("eof")
+	sigMsg := (&handoffExitError{err: cause, status: unix.WaitStatus(unix.SIGKILL)}).Error()
+	exitMsg := (&handoffExitError{err: cause, status: unix.WaitStatus(2 << 8)}).Error()
+	if sigMsg == exitMsg || !strings.Contains(sigMsg, "signal 9") || !strings.Contains(exitMsg, "status 2") {
+		t.Fatalf("handoffExitError messages did not distinguish signal vs exit: sig=%q exit=%q", sigMsg, exitMsg)
+	}
+	if !errors.Is(&handoffExitError{err: cause}, cause) {
+		t.Fatal("handoffExitError.Unwrap did not preserve underlying cause")
+	}
+
+	removedPresent := map[int]bool{entries[0].id: true}
+	if acceptVanishedMounts(entries, entries, removedPresent, map[int]bool{entries[0].id: true}) {
+		t.Fatal("acceptVanishedMounts accepted a mount marked removed that is still present")
+	}
+	if len(removedPresent) != 1 || !removedPresent[entries[0].id] {
+		t.Fatalf("rejected acceptVanishedMounts mutated removed set: %v", removedPresent)
+	}
+	highest := 0
+	for _, entry := range entries {
+		highest = max(highest, entry.id)
+	}
+	vanished := mountEntry{id: highest + 10, parent: entries[0].id, device: "0:30", root: "/", mountPoint: "/tmp/vanished-nonstructural", filesystem: "fuse.fixture"}
+	staging := append(append([]mountEntry(nil), entries...), vanished)
+	removedValid := map[int]bool{}
+	if !acceptVanishedMounts(staging, entries, removedValid, map[int]bool{entries[0].id: true}) {
+		t.Fatal("acceptVanishedMounts rejected a vanished non-structural mount")
+	}
+	if !removedValid[vanished.id] {
+		t.Fatalf("acceptVanishedMounts did not record vanished mount %d in removed set: %v", vanished.id, removedValid)
+	}
 }
