@@ -202,6 +202,13 @@ describe("detachProjectRoot", () => {
     await expect(client.detachProjectRoot("p1", "r1", { force: false })).resolves.toBeUndefined();
     await expect(client.detachProjectRoot("p1", "r1", { force: true })).resolves.toBeUndefined();
 
+    await expect(
+      client.detachProjectRoot("p1", "r1", {
+        force: true,
+        dependentsDigest: "abc123",
+      }),
+    ).resolves.toBeUndefined();
+
     expect(
       fetchMock.mock.calls.map(([url, init]) => [
         url,
@@ -211,6 +218,10 @@ describe("detachProjectRoot", () => {
       ["http://127.0.0.1:8787/v1/projects/p1/roots/r1", "DELETE"],
       ["http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=false", "DELETE"],
       ["http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=true", "DELETE"],
+      [
+        "http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=true&dependents_digest=abc123",
+        "DELETE",
+      ],
     ]);
   });
 });
