@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -546,4 +548,45 @@ func TestAStackedLaneNeedsAFinishedBase(t *testing.T) {
 	if err != nil || string(got) != "from base" {
 		t.Fatalf("stacked lane contains %q, %v", got, err)
 	}
+}
+
+func TestRejectionReleasesTouchesOfExactlyTheRefusedJobs(t *testing.T) {
+	h := newLineageHistory(t, 0)
+	coord := workerworkspace.New(nil, nil, nil)
+	t.Cleanup(coord.Close)
+	h.merge.Coord = coord
+	start := func(name string) string {
+		h.start(t, name)
+		id := h.latest[name]
+		coord.Touches.BeginJob(id)
+		coord.Touches.RecordTouch(id, layeredfs.QualifiedPath{RootID: "root-id", Rel: id + ".txt"}, h.roots, "root-id")
+		return id
+	}
+	check := func(id string, kept bool) {
+		t.Helper()
+		paths, complete := coord.Touches.Lookup(id)
+		if complete != kept || (len(paths) != 0) != kept {
+			t.Fatalf("touches of %s: paths=%v complete=%v want kept=%v", id, paths, complete, kept)
+		}
+	}
+	first := h.hire(t, "")
+	base := start(first)
+	h.finish(t, first)
+	stacked := h.hire(t, base)
+	child := start(stacked)
+	h.finish(t, stacked)
+	separate := h.hire(t, "")
+	independent := start(separate)
+	h.finish(t, separate)
+	later := start(first)
+	h.reject(t, base)
+	for _, id := range []string{base, child, independent, later} {
+		check(id, true)
+	}
+	h.finish(t, first)
+	h.reject(t, base)
+	for _, id := range []string{base, child, later} {
+		check(id, false)
+	}
+	check(independent, true)
 }
