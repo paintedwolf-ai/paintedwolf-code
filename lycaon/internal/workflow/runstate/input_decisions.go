@@ -102,6 +102,7 @@ func ComposeChoiceAnswer(choices []string, comment string) string {
 }
 
 func SetDecisionPending(vars map[string]any, phaseID, prompt string, options []string) map[string]any {
+	clearFeedbackAnnouncement(vars, phaseID)
 	bucket, _ := vars["user_decision"].(map[string]any)
 	if bucket == nil {
 		bucket = map[string]any{}

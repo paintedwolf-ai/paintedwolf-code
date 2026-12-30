@@ -101,3 +101,220 @@ func TestResolveSingleChoiceRejectsUnknownWithoutAllowOther(t *testing.T) {
 		t.Fatal("expected single_choice to reject multiple selections")
 	}
 }
+
+type interceptRunsRepo struct {
+	runstate.RunsRepository
+	afterGet func()
+}
+
+func (r *interceptRunsRepo) Get(ctx context.Context, id string) (*api.WorkflowRun, error) {
+	run, err := r.RunsRepository.Get(ctx, id)
+	if err == nil && r.afterGet != nil {
+		fn := r.afterGet
+		r.afterGet = nil
+		fn()
+	}
+	return run, err
+}
+
+func sharedKeyIntakeManifest() workflowdef.Manifest {
+	return workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "shared-intake-phases",
+		Version: "1.0.0",
+		Controls: workflowdef.ManifestControls{
+			PhaseAdvance: workflowdef.PhaseAdvanceHost,
+		},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:           "phase-a",
+				Intake:       []string{"change_size"},
+				CompleteWhen: "user_feedback_received:skip-a",
+				Next:         "phase-b",
+			},
+			{
+				ID:                 "phase-b",
+				Intake:             []string{"change_size"},
+				CompleteWhen:       "user_decision_received:change_size",
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
+				Next:               "done",
+			},
+			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
+		},
+	})
+}
+
+func TestPhaseAnswerRejectedForStalePhaseAndBindsCardMessage(t *testing.T) {
+	mgr, store, _, _ := testManager(t)
+	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	mgr.SetConditionRegistry(reg)
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		"shared-intake-phases@1.0.0": sharedKeyIntakeManifest(),
+	})
+	ctx := workflowCaller(t, store)
+	run, err := startRun(ctx, mgr, "sess-1", "shared-intake-phases", "1.0.0")
+	testutil.FailErr(t, "startRun", err)
+	if run.CurrentPhase != "phase-a" {
+		t.Fatalf("phase = %q, want phase-a", run.CurrentPhase)
+	}
+
+	// Move from phase-a to phase-b while the same intake question key remains open.
+	// Entering phase-b posts a second card for "change_size" with its own message ID.
+	_, err = mgr.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		return runstate.SetFeedbackResponse(vars, "skip-a", "advance"), true, nil
+	})
+	testutil.FailErr(t, "satisfy phase-a gate", err)
+	run, err = mgr.Phases.Advance(ctx, run.ID)
+	testutil.FailErr(t, "advance phase-a to phase-b", err)
+	if run.CurrentPhase != "phase-b" {
+		t.Fatalf("phase = %q, want phase-b", run.CurrentPhase)
+	}
+
+	msgsBefore, err := store.Transcript.GetMessages(ctx, "sess-1")
+	testutil.FailErr(t, "GetMessages before", err)
+	fbBefore := feedbackMessages(msgsBefore)
+	if len(fbBefore) != 2 {
+		t.Fatalf("feedback cards = %d, want 2", len(fbBefore))
+	}
+	cardA, cardB := fbBefore[0], fbBefore[1]
+	if cardA.ID == cardB.ID {
+		t.Fatalf("distinct phase cards reused message ID %q", cardA.ID)
+	}
+
+	revB := run.Revision
+	// Answering phase-a with phase-b's revision must be refused without mutating phase-b.
+	if _, err := mgr.Feedback.ResolveUserFeedback(runstate.WithExpectedRevision(ctx, revB), "sess-1", run.ID, "phase-a", "large"); !errors.Is(err, runstate.ErrFeedbackNotPending) {
+		t.Fatalf("stale phase-a answer err = %v, want ErrFeedbackNotPending", err)
+	}
+	stillB, err := mgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "get run after stale phase-a", err)
+	if stillB.CurrentPhase != "phase-b" || stillB.Revision != revB {
+		t.Fatalf("run mutated by stale phase-a answer: phase=%q rev=%d want phase-b rev=%d", stillB.CurrentPhase, stillB.Revision, revB)
+	}
+	varsAfterRefusal, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "vars after refusal", err)
+	if !runstate.DecisionPending(varsAfterRefusal, "change_size") {
+		t.Fatal("phase-b question is no longer pending after refused phase-a answer")
+	}
+
+	// Answering the current phase (phase-b) with revB succeeds and stamps only cardB.
+	run, err = mgr.Feedback.ResolveUserFeedback(runstate.WithExpectedRevision(ctx, revB), "sess-1", run.ID, "phase-b", "medium")
+	testutil.FailErr(t, "resolve phase-b", err)
+	if run.CurrentPhase != "done" {
+		t.Fatalf("phase = %q, want done", run.CurrentPhase)
+	}
+	msgsAfter, err := store.Transcript.GetMessages(ctx, "sess-1")
+	testutil.FailErr(t, "GetMessages after", err)
+	fbAfter := feedbackMessages(msgsAfter)
+	if len(fbAfter) != 2 {
+		t.Fatalf("feedback cards after = %d, want 2", len(fbAfter))
+	}
+	if fbAfter[0].ID != cardA.ID || fbAfter[0].WorkflowFeedback.Answer != "" {
+		t.Fatalf("cardA was modified: id=%q answer=%q", fbAfter[0].ID, fbAfter[0].WorkflowFeedback.Answer)
+	}
+	if fbAfter[1].ID != cardB.ID || fbAfter[1].WorkflowFeedback.Answer != "medium" {
+		t.Fatalf("cardB not stamped: id=%q answer=%q want medium", fbAfter[1].ID, fbAfter[1].WorkflowFeedback.Answer)
+	}
+}
+
+func TestAnswerRefusesConcurrentRevisionChangeBetweenReadAndLock(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		decision bool
+	}{
+		{"text_feedback", false},
+		{"choice_decision", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, store, _, _ := testManager(t)
+			reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+			testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+			mgr.SetConditionRegistry(reg)
+			prompt := &workflowdef.UserFeedbackPrompt{Prompt: "Answer now"}
+			gate := "user_feedback_received:ask"
+			if tc.decision {
+				prompt.ResponseType = api.FeedbackResponseSingleChoice
+				prompt.Options = []string{"alpha", "beta"}
+				gate = "user_decision_received:ask"
+			}
+			manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+				ID:      "race-flow",
+				Version: "1.0.0",
+				PhaseDefs: []workflowdef.PhaseDef{
+					{
+						ID:                 "ask",
+						CompleteWhen:       gate,
+						AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
+						OnEnter:            workflowdef.PhaseOnEnter{RequestUserFeedback: prompt},
+						Next:               "done",
+					},
+					{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
+				},
+			})
+			mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"race-flow@1.0.0": manifest})
+			ctx := workflowCaller(t, store)
+			run, err := startRun(ctx, mgr, "sess-1", "race-flow", "1.0.0")
+			testutil.FailErr(t, "startRun", err)
+			readRev := run.Revision
+
+			// Inject a real revision bump after Runs.Get reads readRev, before Vars.Stamp acquires the lock.
+			origRuns := mgr.Feedback.Runs
+			mgr.Feedback.Runs = &interceptRunsRepo{
+				RunsRepository: origRuns,
+				afterGet: func() {
+					_, stampErr := mgr.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+						return runstate.SetHostVar(vars, "concurrent.marker", "written"), true, nil
+					})
+					testutil.FailErr(t, "concurrent revision bump", stampErr)
+				},
+			}
+
+			revCtx := runstate.WithExpectedRevision(ctx, readRev)
+			if tc.decision {
+				_, err = mgr.Feedback.ResolveUserDecision(revCtx, "sess-1", run.ID, "ask", []string{"alpha"}, "")
+			} else {
+				_, err = mgr.Feedback.ResolveUserFeedback(revCtx, "sess-1", run.ID, "ask", "hello")
+			}
+			if !errors.Is(err, runstate.ErrRevisionConflict) {
+				t.Fatalf("err = %v, want ErrRevisionConflict", err)
+			}
+			after, err := origRuns.Get(ctx, run.ID)
+			testutil.FailErr(t, "get run after conflict", err)
+			if after.CurrentPhase != "ask" || after.Revision != readRev+1 {
+				t.Fatalf("run changed unexpectedly: phase=%q rev=%d want ask rev=%d", after.CurrentPhase, after.Revision, readRev+1)
+			}
+		})
+	}
+}
+
+func TestChatAnswerWithoutRevisionStillResolves(t *testing.T) {
+	mgr, store, _, _ := testManager(t)
+	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	mgr.SetConditionRegistry(reg)
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		"shared-intake-phases@1.0.0": sharedKeyIntakeManifest(),
+	})
+	ctx := workflowCaller(t, store)
+	run, err := startRun(ctx, mgr, "sess-1", "shared-intake-phases", "1.0.0")
+	testutil.FailErr(t, "startRun", err)
+	_, err = mgr.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		return runstate.SetFeedbackResponse(vars, "skip-a", "advance"), true, nil
+	})
+	testutil.FailErr(t, "satisfy phase-a gate", err)
+	run, err = mgr.Phases.Advance(ctx, run.ID)
+	testutil.FailErr(t, "advance to phase-b", err)
+	if run.CurrentPhase != "phase-b" {
+		t.Fatalf("phase = %q, want phase-b", run.CurrentPhase)
+	}
+
+	// Chat reply has no expected revision in context and must still resolve the active intake question.
+	if err := mgr.Feedback.TryResolveUserFeedback(context.Background(), "sess-1", "chat-msg-1", testutil.HostOwner().ID, "small"); err != nil {
+		testutil.FailErr(t, "TryResolveUserFeedback without revision", err)
+	}
+	after, err := mgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "get run after chat reply", err)
+	if after.CurrentPhase != "done" {
+		t.Fatalf("phase = %q, want done", after.CurrentPhase)
+	}
+}
