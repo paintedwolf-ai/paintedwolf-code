@@ -4,15 +4,18 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -160,6 +163,19 @@ type SubjectViolation struct {
 
 var historicalHandleRe = regexp.MustCompile(`\[([a-z][a-z0-9_]*)#[0-9Nn]+\]`)
 
+var historicalRecordFields = func() map[string]map[string]bool {
+	fields := func(types ...reflect.Type) map[string]bool {
+		out := map[string]bool{}
+		collectStructTagNames(out, types...)
+		return out
+	}
+	return map[string]map[string]bool{
+		"receipt":     fields(reflect.TypeFor[surveyreceipt.Receipt](), reflect.TypeFor[workercompletion.WorkerInvocationReceipt]()),
+		"proof_json":  fields(reflect.TypeFor[workercompletion.WorkerCompletionProof]()),
+		"report_json": fields(reflect.TypeFor[api.WorkerResult]()),
+	}
+}()
+
 // EvaluateClaimBlock evaluates a ClaimBlock against the authority of its ClaimSubject.
 func EvaluateClaimBlock(evalCtx ClaimEvaluationContext, block ClaimBlock) []SubjectViolation {
 	cat := evalCtx.Catalog
@@ -218,7 +234,18 @@ func evaluateHistoricalBlock(vocab *BacktickVocab, block ClaimBlock) []SubjectVi
 	}
 	for _, bs := range spans {
 		head, field, hasDot := strings.Cut(normalizeSchemaPath(bs.Span), ".")
-		if hasDot && (head == "receipt" || head == "proof_json" || head == "report_json") && !vocab.catalogIDs[field] && !vocab.schemaItems[field] {
+		allowed, tracked := historicalRecordFields[head]
+		if !hasDot || !tracked {
+			continue
+		}
+		valid := field != ""
+		for _, part := range strings.Split(field, ".") {
+			if !allowed[part] {
+				valid = false
+				break
+			}
+		}
+		if !valid {
 			out = append(out, SubjectViolation{
 				Label: block.Label, Subject: block.Subject, Claim: bs.Span, Line: bs.Line,
 				Reason: fmt.Sprintf("historical observation cites undeclared receipt field %q", bs.Span),
