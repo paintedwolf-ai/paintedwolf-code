@@ -100,3 +100,51 @@ def wording_invariance(slot_results: Sequence[Mapping[str, Any]], *, compare_fin
             }
         )
     return invariance_rows
+
+
+def select_validated_values(
+    values: Sequence[str] | None,
+    *,
+    allowed: Sequence[str],
+    label: str,
+    default_all: bool = True,
+) -> tuple[str, ...]:
+    """Validate a family/wording selection against an allowed list with no duplicates."""
+    allowed_tuple = tuple(allowed)
+    if not values:
+        if default_all:
+            return allowed_tuple
+        raise ValueError(f"Empty {label} list")
+    selected = tuple(values)
+    if len(set(selected)) != len(selected):
+        raise ValueError(f"Duplicate {label}: {selected!r}")
+    unknown = [v for v in selected if v not in allowed_tuple]
+    if unknown:
+        raise ValueError(f"Unknown {label}: {unknown!r}; expected subset of {allowed_tuple}")
+    return selected
+
+
+def evaluate_run_result(
+    *,
+    slot_count: int,
+    passed_count: int | None = None,
+    divergence_count: int = 0,
+    unavailable_count: int = 0,
+    wording_invariance_failures: int = 0,
+    inprocess: Mapping[str, Any] | None = None,
+    dry_run: bool = False,
+) -> tuple[bool, int]:
+    """Compute (passed, exit_code) for a benchmark runner summary."""
+    inprocess_ok = True if inprocess is None else bool(inprocess.get("passed") is True)
+    if dry_run:
+        passed = inprocess_ok
+    else:
+        passed = (
+            slot_count > 0
+            and unavailable_count == 0
+            and divergence_count == 0
+            and wording_invariance_failures == 0
+            and (passed_count is None or passed_count == slot_count)
+            and inprocess_ok
+        )
+    return passed, (0 if passed else 1)
