@@ -785,7 +785,7 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	testutil.FailErr(t, "encode create request", err)
 	ctx, cancel := context.WithTimeout(t.Context(), security.BackgroundSettleBudget)
 	defer cancel()
-	req := security.AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/source", bytes.NewReader(body)).WithContext(ctx)
+	req := security.AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/source?checkout_target=project", bytes.NewReader(body)).WithContext(ctx)
 	expired := make(chan struct{})
 	close(expired)
 	h.Server.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return expired }

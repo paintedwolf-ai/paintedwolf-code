@@ -298,7 +298,7 @@ func TestWorktreeEditorSaveRacesRemovalAndPathReuse(t *testing.T) {
 		"/v1/projects/"+proj.ID+"/source?root_id="+url.QueryEscape(primaryRootID)+"&path=pkg/app.go",
 		nil, http.StatusOK,
 	)
-	_ = callJSON[wire.ProjectSourceWriteResponse](t, srv, http.MethodPut, "/v1/projects/"+proj.ID+"/source", wire.PutProjectSourceRequest{
+	_ = callJSON[wire.ProjectSourceWriteResponse](t, srv, http.MethodPut, "/v1/projects/"+proj.ID+"/source?checkout_target=project", wire.PutProjectSourceRequest{
 		OperationID: uuid.NewString(),
 		RootID:      primaryRootID,
 		Path:        "pkg/app.go",

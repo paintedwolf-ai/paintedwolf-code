@@ -65,7 +65,7 @@ func TestSourceContentRoundTripAtSupportedLimits(t *testing.T) {
 				t.Fatal("reopened document differs from saved draft")
 			}
 			// The direct full-replacement endpoint accepts the same supported content.
-			w = contractfixture.SourceJSONRequest(t, f.Server, http.MethodPut, f.Url+"/source", wire.PutProjectSourceRequest{
+			w = contractfixture.SourceJSONRequest(t, f.Server, http.MethodPut, f.Url+"/source?checkout_target=project", wire.PutProjectSourceRequest{
 				OperationID: uuid.NewString(), Path: "content.txt", RootID: f.Project.Roots[0].ID,
 				Content: serialized, Encoding: wire.SourceEncoding(tc.encoding), BaseSHA256: textfile.SHA256(got),
 			})
