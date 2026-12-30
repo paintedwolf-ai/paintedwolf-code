@@ -141,6 +141,10 @@ func (s *SQLStore) settleWorkerRoundTx(
 		return settlementOutcome{}, err
 	}
 
+	withdrawal, err := stop.Withdrawal(ctx, q, w, jobID)
+	if err != nil {
+		return settlementOutcome{}, err
+	}
 	var opening workerrecords.OutstandingPage
 	var postStopCount int
 	if s.records != nil {
@@ -164,7 +168,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 		LegStatus:               legStatus,
 		OutstandingInstructions: len(opening.Messages),
 		PostStopInstructions:    postStopCount,
-		WorkerClosed:            w.ClosedAt.Valid,
+		WorkerClosed:            w.ClosedAt.Valid || withdrawal != nil,
 		StopRequested:           stop != nil,
 		ChangedFiles:            changedFiles,
 		ResultSealed:            resultSealed,
@@ -199,6 +203,9 @@ func (s *SQLStore) settleWorkerRoundTx(
 			NextRefused:  string(decision.Refused),
 			JobID:        jobID,
 		}); err != nil {
+			return settlementOutcome{}, err
+		}
+		if err := withdrawal.Settle(ctx, q, completedAt); err != nil {
 			return settlementOutcome{}, err
 		}
 		// The coordinator knows how a round it stopped itself ended. A refused
