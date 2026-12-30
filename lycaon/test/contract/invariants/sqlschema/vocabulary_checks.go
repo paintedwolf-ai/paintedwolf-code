@@ -16,12 +16,14 @@ import (
 
 // valuesSource marks a schema value list whose vocabulary is a Go string type:
 //
-//	-- values:<module-relative dir>.<Type>
-//	'a', 'b'
+//	IN (
+//	    -- values:<module-relative dir>.<Type>
+//	    'a', 'b'
+//	)
 //
 // Lists of vocabularies with a YAML definition sit between -- codegen:
 // markers instead, and codegen-wire-enums writes them.
-var valuesSource = regexp.MustCompile(`--\s*values:(\S+)\.(\w+)[ \t]*\n\s*((?:'[^']*'\s*,\s*)*'[^']*')`)
+var valuesSource = regexp.MustCompile(`(?is)\bIN\s*\(([^)]*--\s*values:(\S+)\.(\w+)[^)]*)\)`)
 
 // Each schema value list marked with a Go vocabulary admits exactly the
 // constants that type declares.
@@ -30,19 +32,35 @@ func enumColumnsMatchGo(r *invariants.Run) {
 	marks := valuesSource.FindAllStringSubmatchIndex(text, -1)
 	r.Expect(len(marks), "schema value lists marked with their Go vocabulary")
 	for i, m := range marks {
-		name := text[m[2]:m[3]] + "." + text[m[4]:m[5]]
+		name := text[m[4]:m[5]] + "." + text[m[6]:m[7]]
 		listed := snib.Side{Name: "schema list values:" + name}
-		for _, q := range quotedValue.FindAllStringSubmatchIndex(text[m[6]:m[7]], -1) {
-			at := m[6] + q[2]
-			listed.Items = append(listed.Items, snib.InputItem(invariants.TextSite(invariants.SchemaPath, text, at, text[at:m[6]+q[3]])))
+		body := text[m[2]:m[3]]
+		// Strip SQL line comments while preserving offsets by blanking comment bytes.
+		clean := blankLineComments(body)
+		for _, q := range quotedValue.FindAllStringSubmatchIndex(clean, -1) {
+			at := m[2] + q[2]
+			listed.Items = append(listed.Items, snib.InputItem(invariants.TextSite(invariants.SchemaPath, text, at, text[at:m[2]+q[3]])))
 		}
-		declared := stringConstants(r, text[m[2]:m[3]], text[m[4]:m[5]])
+		declared := stringConstants(r, text[m[4]:m[5]], text[m[6]:m[7]])
 		if len(declared) == 0 {
 			r.ReportInput(invariants.TextSite(invariants.SchemaPath, text, m[0], name), invariants.ID{Call: "check", Finding: "violation", Key: name}, "values:%s names no string type with constants", name)
 			continue
 		}
 		r.ExactCoverage("values_"+strconv.Itoa(i), snib.Side{Name: name, Items: declared}, listed)
 	}
+}
+
+func blankLineComments(s string) string {
+	b := []byte(s)
+	for i := 0; i < len(b); i++ {
+		if b[i] == '-' && i+1 < len(b) && b[i+1] == '-' {
+			for i < len(b) && b[i] != '\n' {
+				b[i] = ' '
+				i++
+			}
+		}
+	}
+	return string(b)
 }
 
 var quotedValue = regexp.MustCompile(`'([^']*)'`)
