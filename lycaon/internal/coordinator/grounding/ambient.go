@@ -284,6 +284,14 @@ func (g *AmbientGroundingCoordinator) checkCloseoutEscalation(ctx context.Contex
 
 func (g *AmbientGroundingCoordinator) applyOARAmbientGrounding(ctx context.Context, sessionID, key string, in AmbientGroundingInput, verdict grounding.GroundingVerdict) error {
 	if verdict.OK {
+		if g.State != nil {
+			state := g.State.Get(key)
+			grounding.ResetUngroundedStreak(&state)
+			g.State.Set(key, state)
+		}
+		if g.Pipeline != nil && g.Pipeline.Counters() != nil {
+			g.Pipeline.Counters().Reset(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker)
+		}
 		return nil
 	}
 	gc := oar.NewGuardContext()
@@ -306,12 +314,21 @@ func (g *AmbientGroundingCoordinator) applyOARAmbientGrounding(ctx context.Conte
 		return err
 	}
 	state := g.State.Get(key)
+	grounding.ApplyUngroundedWarning(
+		&state,
+		g.Config.CircuitBreaker.MaxUngroundedWarnings,
+		g.Config.CircuitBreaker.MaxConsecutiveUngrounded,
+		g.Config.CircuitBreaker.Blocks(),
+	)
 	if store := g.Pipeline.Counters(); store != nil {
-		n := store.Get(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker)
-		state.ConsecutiveWarnings = int(n)
-		state.TotalWarnings = int(n)
-		g.State.Set(key, state)
+		if n := int(store.Get(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker)); n > state.ConsecutiveWarnings {
+			state.ConsecutiveWarnings = n
+		}
+		if state.TotalWarnings < state.ConsecutiveWarnings {
+			state.TotalWarnings = state.ConsecutiveWarnings
+		}
 	}
+	g.State.Set(key, state)
 	flagged := grounding.Flagged(state, g.Config)
 	if g.Events != nil {
 		code := verdict.Code
