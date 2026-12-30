@@ -89,6 +89,7 @@
     "ApiErrorCode": {
       "values": [
         "approval_capacity_exceeded",
+        "approval_setup_failed",
         "source_view_not_found",
         "source_view_revision_changed",
         "source_view_capacity",

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/fssync"
 
 	"golang.org/x/sys/unix"
 )
@@ -176,7 +177,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageModeSet); err != nil {
 			return result, err
 		}
-		if err := fsyncFD(tmpFD); err != nil {
+		if err := fssync.FD(tmpFD); err != nil {
 			return result, fmt.Errorf("sync replacement: %w", err)
 		}
 		if err := injectAt(inject, stageFileSynced); err != nil {
@@ -199,13 +200,8 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if stagedStatOK {
 			var currentStat unix.Stat_t
 			if err := unix.Fstatat(parent.fd, tmpName, &currentStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
-				stagingUnchanged = currentStat.Dev == stagedStat.Dev &&
-					currentStat.Ino == stagedStat.Ino &&
-					currentStat.Mode == stagedStat.Mode &&
-					currentStat.Nlink == 1 &&
-					currentStat.Size == result.Bytes &&
-					currentStat.Mtim == stagedStat.Mtim &&
-					currentStat.Ctim == stagedStat.Ctim
+				stagingUnchanged = matchesStagedContent(&currentStat, &stagedStat, result.Bytes) &&
+					currentStat.Nlink == 1 && currentStat.Ctim == stagedStat.Ctim
 			}
 		}
 		if req.ReviewStaged != nil && !stagingUnchanged {
@@ -223,22 +219,21 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageRenamed); err != nil {
 			return result, err
 		}
-		if err := fsyncFD(parent.fd); err != nil {
+		synced, err := fsyncFD(parent.fd)
+		if err != nil {
 			return result, fmt.Errorf("sync replacement directory: %w", err)
 		}
-		result.Publication = PublicationDurable
-		if err := injectAt(inject, stageDirSynced); err != nil {
-			return result, err
+		if synced {
+			result.Publication = PublicationDurable
+			if err := injectAt(inject, stageDirSynced); err != nil {
+				return result, err
+			}
 		}
 		verifiedFast := false
 		if stagingUnchanged {
 			var postStat unix.Stat_t
 			if err := unix.Fstatat(parent.fd, parent.name, &postStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
-				verifiedFast = postStat.Dev == stagedStat.Dev &&
-					postStat.Ino == stagedStat.Ino &&
-					postStat.Mode == stagedStat.Mode &&
-					postStat.Size == result.Bytes &&
-					postStat.Mtim == stagedStat.Mtim
+				verifiedFast = matchesStagedContent(&postStat, &stagedStat, result.Bytes)
 			}
 		}
 		if !verifiedFast {
@@ -246,10 +241,17 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, err
 			}
 		}
-		result.Publication = PublicationVerified
+		result.Verified = true
 		return result, injectAt(inject, stageVerified)
 	}
 	return staged, result, nil
+}
+
+// The rename itself can change ctime. Check it and the link count separately
+// while the staged name is still held.
+func matchesStagedContent(current, staged *unix.Stat_t, size int64) bool {
+	return current.Dev == staged.Dev && current.Ino == staged.Ino &&
+		current.Mode == staged.Mode && current.Size == size && current.Mtim == staged.Mtim
 }
 
 func commitStagedFile(parent *openedParent, tmpName string, noReplace bool) error {
@@ -503,11 +505,11 @@ func relocateEntry(source, destination Location, replace, syncParents bool, expe
 	if !syncParents {
 		return nil
 	}
-	if err := fsyncFD(from.fd); err != nil {
+	if err := syncParentFD(from.fd); err != nil {
 		return afterRename(err)
 	}
 	if from.fd != to.fd {
-		return afterRename(fsyncFD(to.fd))
+		return afterRename(syncParentFD(to.fd))
 	}
 	return nil
 }

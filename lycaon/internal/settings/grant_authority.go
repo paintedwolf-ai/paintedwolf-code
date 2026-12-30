@@ -17,27 +17,27 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (g *RuleApprovalGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+func (g *RuleApprovalGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
 	return g.offersForCard(action, result, true)
 }
 
 // AbsorbedGrantOffers omits the time rung supplied by the capability card.
-func (g *RuleApprovalGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+func (g *RuleApprovalGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
 	return g.offersForCard(action, result, false)
 }
 
-func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool) []hitl.ApprovalGrantOffer {
+func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool) ([]hitl.ApprovalGrantOffer, error) {
 	if g == nil || g.store == nil || !result.Required() {
-		return nil
+		return nil, nil
 	}
 	reuse := result.Decision.Reuse()
 	if !reuse.Offered() {
-		return nil
+		return nil, nil
 	}
 	// Secret release uses exact fingerprint authority.
 	for _, fired := range result.Decision.Gates() {
 		if fired == api.GateSecretOutbound {
-			return nil
+			return nil, nil
 		}
 	}
 	group := ""
@@ -45,38 +45,41 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		group = hitl.GroupAlsoAllow
 	}
 	if executionCapabilityDecision(result) {
-		return g.executionCapabilityOffers(action, result, ownsCard, group)
+		return g.executionCapabilityOffers(action, result, ownsCard, group), nil
 	}
 	if action.Execution.PackageExecution != nil && (slices.Contains(result.Decision.Gates(), api.GateRemotePackageExecution) || slices.Contains(result.Decision.Gates(), api.GateRemotePackageExecutionKnown)) {
 		offers := withinReuse(g.packageCoordinateOffers(action, reuse, ownsCard, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	predicate := GrantPredicateForAction(action)
 	if action.Invocation.Tool == "write_root" && predicate.Pattern != "" {
 		offers := withinReuse(g.writeRootOffers(action, predicate.Pattern, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	// Exact-action reuse takes precedence over family ladders.
 	if reuse.Shape == gate.ReuseExactAction {
 		offers := withinReuse(exactActionGrantOffers(action, reuse, ownsCard, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	if slices.Contains(result.Decision.Gates(), api.GateAgentPolicyChange) {
 		predicate := agentPolicyPredicate(action, result.Decision.Posture)
 		offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	if action.Invocation.Tool == hitl.NetworkEgressTool && opaqueEgressAction(action.Invocation.Args) && predicate.Pattern != "" {
 		offers := withinReuse(g.opaqueEgressOffers(action, predicate, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	if gate.IsFilesystem(result.Decision.Primary) {
 		target := result.Decision.File
 		if target == nil {
-			return g.hostResourceGroupOffers(action, false)
+			return g.hostResourceGroupOffers(action, false), nil
 		}
-		offers := GrantedPathOffers(action, *target, result.Decision, g.sources.Locations)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
+		offers, err := GrantedPathOffers(action, *target, result.Decision, g.sources.Locations)
+		if err != nil {
+			return nil, err
+		}
+		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	matchedHostResource := false
 	matchedOrdinaryRule := false
@@ -93,10 +96,10 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 	}
 	if ownsCard && (predicate.Category == ApprovalCategoryCommand || predicate.Pattern == "") {
 		offers := withinReuse(exactActionGrantOffers(action, reuse, true, ""), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...)
+		return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...), nil
 	}
 	offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
-	return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...)
+	return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...), nil
 }
 
 // hostResourceGroupOffers is the Host resources ladder. Reuse is predicate ×

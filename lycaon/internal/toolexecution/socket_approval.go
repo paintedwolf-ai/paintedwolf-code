@@ -57,7 +57,10 @@ func (e *Capabilities) awaitSocketCapabilities(
 	if approval != nil && approval.Decision != nil && approval.Decision.Reuse().Offered() {
 		axisOffers = capabilitygrants.SocketExecutionGrantOffers(action, grants)
 	}
-	absorbed := e.Approvals.absorbedGrantOffers(action, approval)
+	absorbed, err := e.Approvals.absorbedGrantOffers(action, approval)
+	if err != nil {
+		return err
+	}
 	grantOffers := append(append([]hitl.ApprovalGrantOffer(nil), axisOffers...), absorbed...)
 	permit := socketPermitDelta(action, actionDigest, tc, authorityTargets)
 	options := socketCapabilityOptions(permit, axisOffers, absorbed)

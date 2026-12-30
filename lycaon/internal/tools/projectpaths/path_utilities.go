@@ -86,7 +86,7 @@ func (p *ProgramPaths) realpathOutput(ctx context.Context, bound commandprogram.
 	mode, lexical := canonicalModeOf(bound), hasOption(bound, "-s")
 	relative, err := p.relativeTo(ctx, bound, mode, lexical)
 	if err != nil {
-		return 0, utilityPathError(firstOption(bound, "--relative-to", "--relative-base"), err)
+		return 0, p.utilityPathError(firstOption(bound, "--relative-to", "--relative-base"), err)
 	}
 	terminator := "\n"
 	if hasOption(bound, "-z") {
@@ -97,7 +97,7 @@ func (p *ProgramPaths) realpathOutput(ctx context.Context, bound commandprogram.
 		path, err := p.resolveCanonical(ctx, arg, mode, lexical)
 		if err != nil {
 			var utility *UtilityError
-			if !errors.As(utilityPathError(arg, err), &utility) {
+			if !errors.As(p.utilityPathError(arg, err), &utility) {
 				return status, err
 			}
 			if !hasOption(bound, "-q") {
@@ -134,7 +134,7 @@ func (p *ProgramPaths) readlinkOutput(ctx context.Context, bound commandprogram.
 		}
 		if err != nil {
 			var utility *UtilityError
-			if !errors.As(utilityPathError(arg, err), &utility) && !errors.Is(err, syscall.EINVAL) {
+			if !errors.As(p.utilityPathError(arg, err), &utility) && !errors.Is(err, syscall.EINVAL) {
 				return status, err
 			}
 			status = 1

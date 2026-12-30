@@ -334,12 +334,31 @@ host_facts:
  - name: paintedwolf.refused_listen_ports
    type: list<string>
    observation: Ports the kernel refused the invocation's processes a listener on; empty when none.
+ - name: paintedwolf.refused_listen_any_port
+   type: bool
+   observation: True when the kernel refused a listener on port 0 (any free port), which local_listen with no ports admits.
  - name: paintedwolf.refused_signals
    type: list<string>
    observation: Signal deliveries the kernel refused the invocation's processes to processes outside their boundary; empty when none.
  - name: paintedwolf.unsandboxed_refusals
    type: list<string>
    observation: Operations the kernel refused the invocation's processes that no sandbox capability admits, as operation, target, and process; empty when none.
+ - name: paintedwolf.creation_required
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.refused_by_file_permissions
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.refused_by_system_protection
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.system_refusal_kind
+   type: string
+   observation: Operating system refusal of a filesystem operation, classified by errno and filesystem metadata.
+   diagnostic: true
+ - name: paintedwolf.refused_nested_sandbox_processes
+   type: list<string>
+   observation: Process names whose attempt to initialize a sandbox inside the host sandbox was refused by the kernel (forbidden-sandbox-reinit); empty when none.
  - name: paintedwolf.refused_capability_families
    type: int
    observation: How many capability families the sandbox refused on this call (read grants, write grants, the credential store, unsandboxed execution, ports, signals, sockets); each family has its own capability request.

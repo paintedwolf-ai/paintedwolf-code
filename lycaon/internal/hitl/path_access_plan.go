@@ -150,6 +150,13 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 			"exact":  s.Exact,
 		}
 		if len(s.Create) > 0 {
+			if len(cfg.creations[s.Path]) == 0 {
+				entries, err := ApprovedCreationsForSubject(s)
+				if err != nil {
+					return nil, err
+				}
+				WithPathCreations(s.Path, entries)(&cfg)
+			}
 			details["create"] = append([]string(nil), s.Create...)
 		}
 		if s.Access == pathgrant.AccessWrite {

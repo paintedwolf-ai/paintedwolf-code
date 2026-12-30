@@ -14,38 +14,30 @@ import (
 // GrantedPathOffers builds the duration ladder for a filesystem crossing via
 // hitl.PathAccessPlan. One option per duration is returned, each carrying an
 // authority template bound to the subject's access (D9).
-func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, _ *sensitivepath.Catalog) []hitl.ApprovalGrantOffer {
+func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, _ *sensitivepath.Catalog) ([]hitl.ApprovalGrantOffer, error) {
 	if decision == nil {
-		return nil
+		return nil, nil
 	}
 	ceiling := decision.Reuse().Scope
 	if ceiling == gate.ScopeNone || strings.TrimSpace(target.Path) == "" {
-		return nil
+		return nil, nil
 	}
 	for _, fired := range decision.Gates() {
 		if fired == api.GateSecretOutbound {
-			return nil
+			return nil, nil
 		}
 	}
 	abs := filepath.Clean(strings.TrimSpace(target.Path))
 	if !filepath.IsAbs(abs) {
-		return nil
+		return nil, nil
 	}
 	subject, ok := hitl.SelectedFileSubject(action, target)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	var creations []hitl.ApprovedWriteRootCreation
-	if len(subject.Create) > 0 {
-		var err error
-		if creations, err = hitl.ApprovedCreationsForSubject(subject); err != nil {
-			return nil
-		}
-	}
-	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subject}, action,
-		hitl.WithPathDecision(decision), hitl.WithPathCreations(subject.Path, creations))
+	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subject}, action, hitl.WithPathDecision(decision))
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	offers := make([]hitl.ApprovalGrantOffer, 0, len(plan.Options))
 	for _, opt := range plan.Options {
@@ -71,5 +63,5 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 		}
 		offers = append(offers, offer)
 	}
-	return offers
+	return offers, nil
 }

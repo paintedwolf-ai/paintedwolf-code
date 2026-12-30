@@ -74,9 +74,9 @@ func (r *ApprovalResult) Gate() api.ApprovalGate {
 type ApprovalGate interface {
 	Evaluate(ctx context.Context, action ProposedAction) (*ApprovalResult, error)
 	// GrantOffers returns reusable choices for the gated action.
-	GrantOffers(action ProposedAction, result *ApprovalResult) []ApprovalGrantOffer
+	GrantOffers(action ProposedAction, result *ApprovalResult) ([]ApprovalGrantOffer, error)
 	// AbsorbedGrantOffers omits the time rung already supplied by the card.
-	AbsorbedGrantOffers(action ProposedAction, result *ApprovalResult) []ApprovalGrantOffer
+	AbsorbedGrantOffers(action ProposedAction, result *ApprovalResult) ([]ApprovalGrantOffer, error)
 	// ApplyGrant activates a checkpoint grant.
 	ApplyGrant(grant ApprovalGrant) (created bool, err error)
 	// GrantCovers is true only for an explicit chat or durable lease.

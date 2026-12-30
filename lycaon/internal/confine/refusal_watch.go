@@ -250,7 +250,9 @@ func (w *refusalWatchT) deliver(line streamLine) (becameLive bool) {
 		if line.refusal.Tag == "" {
 			var known bool
 			if feed, known = w.feedOfProcess(line.refusal.PID); !known {
-				w.loseUnattributed(line.refusal.PID)
+				if line.refusal.Operation != forbiddenSandboxReinitOp {
+					w.loseUnattributed(line.refusal.PID)
+				}
 			}
 		}
 		if feed != nil {

@@ -72,7 +72,7 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 			ask.CreateDirectory = refusal.ReviewsDirectoryCreation()
 			_, _ = b.authorizeWriteRoot(ctx, ask, reviews.prepare)
 		case confine.RecoverCredentialStore, confine.RecoverSocketPath, confine.RecoverLocalListen,
-			confine.RecoverProcessControl, confine.RecoverOutboundPort, confine.RecoverHostExecution, confine.RecoverNone:
+			confine.RecoverProcessControl, confine.RecoverOutboundPort, confine.RecoverHostExecution, confine.RecoverNestedSandbox, confine.RecoverNone:
 			continue
 		}
 		if len(reviews) == before {

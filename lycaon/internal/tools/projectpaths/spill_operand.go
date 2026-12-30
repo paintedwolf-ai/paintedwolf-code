@@ -40,12 +40,12 @@ func spillExists(abs string) bool {
 
 // holdConvertedSpill refuses a converted spill no authorized read could open,
 // and keeps a live one past reclamation's grace for the read that follows.
-func holdConvertedSpill(host string, bound BoundPath) error {
+func (p *ProgramPaths) holdConvertedSpill(bound BoundPath) error {
 	if _, err := bound.Stat(true); err != nil {
-		return utilityPathError(bound.Resolved.DisplayPath, err)
+		return p.utilityPathError(bound.Resolved.DisplayPath, err)
 	}
 	// Reference counts still govern retention; a store that refuses the
 	// timestamp leaves the converted path as valid as it was.
-	_ = tooloutput.RenewSpillGrace(host, bound.Resolved.ScopeRel, time.Now())
+	_ = tooloutput.RenewSpillGrace(p.context.Host.HostDataDir, bound.Resolved.ScopeRel, time.Now())
 	return nil
 }

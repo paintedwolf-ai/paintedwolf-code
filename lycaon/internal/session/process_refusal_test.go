@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -448,5 +450,28 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 				t.Fatalf("unexpected terminal recovery: %s", result)
 			}
 		})
+	}
+}
+
+func TestSystemRefusalSurvivesCommandFeedbackDelivery(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	for _, errno := range []syscall.Errno{syscall.EACCES, syscall.EROFS, syscall.EPERM, syscall.ENOENT} {
+		stage, call := &tools.ToolInvocationOut{}, &tools.ToolInvocationOut{}
+		path := "dir/file"
+		msg, ok := projectpaths.UtilityFailure(stage, path, errno)
+		if !ok {
+			t.Fatalf("ordinary error was not a command diagnostic: %v", errno)
+		}
+		call.MergeChild(t.Context(), stage, tools.MergeStageFailed)
+		delivered, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: t.Name()}, "command", nil, msg, 1, call.Facts)
+		if !strings.Contains(delivered, msg) || facts.HasCode(policycode.SystemPathRefused) != (errno != syscall.ENOENT) {
+			t.Fatalf("%v delivered %q with %+v", errno, delivered, facts)
+		}
+		if ref := call.Facts.SystemRefusal; ref != nil {
+			details := facts.FeedbackFor(policycode.SystemPathRefused).Details
+			if details["path"] != path || details["system_refusal_kind"] != string(ref.Kind) {
+				t.Fatalf("%v feedback lost path or classification: %+v", errno, details)
+			}
+		}
 	}
 }

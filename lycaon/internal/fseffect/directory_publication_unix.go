@@ -62,7 +62,7 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 	for _, component := range strings.Split(filepath.ToSlash(clean.Rel), "/") {
 		created := false
 		next, openErr := unix.Openat(currentFD, component,
-			unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+			metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 		if errors.Is(openErr, unix.ENOENT) {
 			mkdirErr := unix.Mkdirat(currentFD, component, uint32(mode.Perm()))
 			if mkdirErr == nil {
@@ -72,7 +72,7 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 				return createdCount, mkdirErr
 			}
 			next, openErr = unix.Openat(currentFD, component,
-				unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+				metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 		}
 		if openErr != nil {
 			if errors.Is(openErr, unix.ELOOP) || errors.Is(openErr, unix.ENOTDIR) {
@@ -82,7 +82,7 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 		}
 		if created {
 			anyCreated = true
-			if err := fsyncFD(currentFD); err != nil {
+			if err := syncParentFD(currentFD); err != nil {
 				_ = unix.Close(next)
 				return createdCount, err
 			}
@@ -96,10 +96,10 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 	if !anyCreated {
 		return createdCount, nil
 	}
-	return createdCount, fsyncFD(currentFD)
+	return createdCount, syncParentFD(currentFD)
 }
 
-func platformHardLink(req HardLinkRequest) error { return hardLinkWithSync(req, fsyncFD) }
+func platformHardLink(req HardLinkRequest) error { return hardLinkWithSync(req, syncParentFD) }
 
 func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 	src, err := cleanLocation(req.Source)

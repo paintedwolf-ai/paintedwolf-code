@@ -250,11 +250,11 @@ func (g *secretReleaseGateStub) SecretRedactionStanding(string, []string) bool {
 func (*secretReleaseGateStub) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &hitl.ApprovalResult{}, nil
 }
-func (*secretReleaseGateStub) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*secretReleaseGateStub) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
-func (*secretReleaseGateStub) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*secretReleaseGateStub) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 func (*secretReleaseGateStub) ApplyGrant(hitl.ApprovalGrant) (bool, error) { return false, nil }
 func (*secretReleaseGateStub) GrantCovers(hitl.ProposedAction) bool        { return false }

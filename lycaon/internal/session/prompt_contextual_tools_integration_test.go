@@ -23,6 +23,12 @@ import (
 )
 
 func TestMockLLMReceivesWorkflowFilteredTools(t *testing.T) {
+	t.Run("default", func(t *testing.T) { checkWorkflowFilteredTools(t, false) })
+	t.Run("with ledger", func(t *testing.T) { checkWorkflowFilteredTools(t, true) })
+}
+
+func checkWorkflowFilteredTools(t *testing.T, withLedger bool) {
+	t.Helper()
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
 	specFix := setupContextualToolsFixtureWithLLM(t, api.SessionPostureSpec, rec)
 	workflows, err := workflowdef.RegistryFromDirs("")
@@ -34,6 +40,9 @@ func TestMockLLMReceivesWorkflowFilteredTools(t *testing.T) {
 	}
 	_, err = specFix.Workflow.Starts.StartHuman(t.Context(), specFix.Sess.ID, api.StartWorkflowRunRequest{WorkflowID: plan.Manifest.ID, WorkflowVersion: plan.Manifest.Version})
 	testutil.FailErr(t, "start spec workflow", err)
+	if withLedger {
+		specFix.Mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
+	}
 	specFix.Mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	if _, err := specFix.Mgr.Submissions.Prompt(context.Background(), specFix.Sess.ID, "hello"); err != nil {
 		testutil.FailErr(t, "specFix.Mgr.Prompt failed", err)
@@ -50,7 +59,9 @@ func TestMockLLMReceivesWorkflowFilteredTools(t *testing.T) {
 
 	buildRec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
 	buildFix := setupContextualToolsFixtureWithLLM(t, api.SessionPostureSpec, buildRec)
-	buildFix.Mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
+	if withLedger {
+		buildFix.Mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
+	}
 	buildFix.Mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	if _, err := buildFix.Mgr.Submissions.Prompt(context.Background(), buildFix.Sess.ID, "hello"); err != nil {
 		testutil.FailErr(t, "buildFix.Mgr.Prompt failed", err)
@@ -65,7 +76,6 @@ func TestMockLLMReceivesWorkflowFilteredTools(t *testing.T) {
 	if run == nil || !runstate.IsAmbientRun(run) {
 		t.Fatalf("prompt did not attach its default workflow: %+v", run)
 	}
-	// An absent selector exposes permitted deferred schemas immediately.
 	buildReq := buildRec.LastRequest()
 	if !hasTool(buildReq.Tools, "task") || !hasTool(buildReq.Tools, "request_tools") {
 		t.Fatalf("build prompt must reach task (ambient implement dispatch primitive): tools=%v", toolNames(buildReq.Tools))
@@ -120,22 +130,6 @@ func TestMockLLMInvestigateCoordinatorReceivesEndToEndHostContract(t *testing.T)
 
 	if _, ok := firstSystemMessage(req.Messages); !ok {
 		t.Fatal("Investigate request must include a system prompt")
-	}
-}
-
-func TestPromptLoopParitySpecPosture(t *testing.T) {
-	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
-		Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}},
-	}))
-	fix := setupContextualToolsFixtureWithLLM(t, api.SessionPostureSpec, rec)
-	ctx := context.Background()
-	if _, err := fix.Mgr.Submissions.Prompt(ctx, fix.Sess.ID, "hello"); err != nil {
-		testutil.FailErr(t, "fix.Mgr.Prompt failed", err)
-	}
-	for _, tool := range rec.LastRequest().Tools {
-		if tool.Name == "task" {
-			t.Fatalf("spec prompt must omit task, got %d tools", len(rec.LastRequest().Tools))
-		}
 	}
 }
 

@@ -18,7 +18,7 @@ var replaceStages = []struct {
 }{
 	{stageCreated, false, PublicationNotCommitted}, {stageWritten, false, PublicationNotCommitted}, {stageModeSet, false, PublicationNotCommitted},
 	{stageFileSynced, false, PublicationNotCommitted}, {stageFileClosed, false, PublicationNotCommitted}, {stageValidated, false, PublicationNotCommitted},
-	{stageRenamed, true, PublicationReplaced}, {stageDirSynced, true, PublicationDurable}, {stageVerified, true, PublicationVerified},
+	{stageRenamed, true, PublicationReplaced}, {stageDirSynced, true, PublicationDurable}, {stageVerified, true, PublicationDurable},
 }
 
 func TestReplaceFaultMatrixNeverLeavesPartialDestination(t *testing.T) {
@@ -43,7 +43,7 @@ func TestReplaceFaultMatrixNeverLeavesPartialDestination(t *testing.T) {
 			if err == nil {
 				t.Fatal("injected fault unexpectedly succeeded")
 			}
-			if result.Publication != failure.Publication || result.Publication.Committed() != failure.Committed {
+			if result.Verified != (failure.At == stageVerified) || result.Publication != failure.Publication || result.Publication.Committed() != failure.Committed {
 				t.Fatalf("publication = %v, want %v", result.Publication, failure.Publication)
 			}
 			got, readErr := os.ReadFile(target)
@@ -74,7 +74,7 @@ func TestReplaceDetectsPostcommitByteMismatch(t *testing.T) {
 		}
 		return nil
 	})
-	if result.Publication != PublicationDurable {
+	if result.Publication != PublicationDurable || result.Verified {
 		t.Fatalf("publication = %v, want durable without verified bytes", result.Publication)
 	}
 	if !errors.Is(err, ErrPostcondition) {

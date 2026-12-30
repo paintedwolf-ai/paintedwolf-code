@@ -148,6 +148,7 @@ implement_investigate:
     - source_history
     - skills_read
     - update_progress
+    - task
     - watch
     - ask_user
     - request_tools
@@ -190,7 +191,6 @@ implement_investigate:
     - scan_list
     - scan_compare
     # workers
-    - task
     - pack_board
     - read_findings
     - worker_cancel

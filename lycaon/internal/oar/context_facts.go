@@ -204,11 +204,13 @@ type RefusalsFacts struct {
 	OwnSocketReferences         []string
 	OwnSocketReferenceAvailable bool
 	// RefusedSocketHostResources are available resources whose local service a refused socket is.
-	RefusedSocketHostResources []string
-	RefusedConnectPorts        []string
-	RefusedListenPorts         []string
-	RefusedSignals             []string
-	UnsandboxedRefusals        []string
+	RefusedSocketHostResources    []string
+	RefusedConnectPorts           []string
+	RefusedListenPorts            []string
+	RefusedListenAnyPort          bool
+	RefusedSignals                []string
+	UnsandboxedRefusals           []string
+	RefusedNestedSandboxProcesses []string
 }
 
 // capabilityFamilyCount counts the capability families the sandbox
@@ -221,8 +223,8 @@ func (r RefusalsFacts) capabilityFamilyCount() int64 {
 		len(r.RefusedReadGrants) > 0,
 		len(r.OrdinaryWriteGrants) > 0,
 		len(r.RefusedCredentialStorePaths) > 0,
-		len(r.UnsandboxedRefusals) > 0,
-		len(r.RefusedListenPorts) > 0 || len(r.RefusedConnectPorts) > 0,
+		len(r.UnsandboxedRefusals) > 0 || len(r.RefusedNestedSandboxProcesses) > 0,
+		len(r.RefusedListenPorts) > 0 || r.RefusedListenAnyPort || len(r.RefusedConnectPorts) > 0,
 		len(r.RefusedSignals) > 0,
 		len(r.RefusedSocketPaths) > 0 || r.OwnSocketReferenceAvailable,
 	} {

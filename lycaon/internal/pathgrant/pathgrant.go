@@ -47,6 +47,14 @@ type Path struct {
 // symlinks and preserving any missing suffix components.
 // Non-absolute, empty, or unresolvable paths return "".
 func Canonical(path string) string {
+	resolved, ok := fspath.CanonicalPathOrMissing(absoluteSpelling(path))
+	if !ok {
+		return ""
+	}
+	return resolved
+}
+
+func absoluteSpelling(path string) string {
 	path = strings.TrimSpace(path)
 	if path == "" || strings.ContainsRune(path, 0) {
 		return ""
@@ -65,11 +73,7 @@ func Canonical(path string) string {
 	if !filepath.IsAbs(path) {
 		return ""
 	}
-	resolved, ok := fspath.CanonicalPathOrMissing(path)
-	if !ok {
-		return ""
-	}
-	return resolved
+	return path
 }
 
 // Covers reports whether grant permits access to target. Both grant.Path and

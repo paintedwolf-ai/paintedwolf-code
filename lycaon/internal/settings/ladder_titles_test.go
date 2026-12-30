@@ -54,7 +54,9 @@ func TestPlanOptionTitlesAreFrozen(t *testing.T) {
 	}
 
 	result := &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateUserRule}}
-	checkOffers("host", approvals.GrantOffers(action, result))
+	hostOffers, offerErr := approvals.GrantOffers(action, result)
+	testutil.FailErr(t, "build approval offers", offerErr)
+	checkOffers("host", hostOffers)
 
 	pathAction := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
@@ -67,9 +69,11 @@ func TestPlanOptionTitlesAreFrozen(t *testing.T) {
 			ProjectDir: "/tmp/proj",
 		},
 	}
-	checkOffers("path", settings.GrantedPathOffers(pathAction, gate.FileTarget{
+	pathOffers, offerErr := settings.GrantedPathOffers(pathAction, gate.FileTarget{
 		Path: "/tmp/proj/a.txt", Mode: gate.ModeWrite,
-	}, &gate.Decision{Primary: api.GateSensitiveLocation}, nil))
+	}, &gate.Decision{Primary: api.GateSensitiveLocation}, nil)
+	testutil.FailErr(t, "build approval offers", offerErr)
+	checkOffers("path", pathOffers)
 
 	cmd := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
@@ -85,9 +89,11 @@ func TestPlanOptionTitlesAreFrozen(t *testing.T) {
 			ProjectDir: "/tmp/proj",
 		},
 	}
-	checkOffers("exact action", approvals.GrantOffers(cmd, &hitl.ApprovalResult{
+	exactOffers, offerErr := approvals.GrantOffers(cmd, &hitl.ApprovalResult{
 		Decision: &gate.Decision{Primary: api.GateExplicitApprovalRequest},
-	}))
+	})
+	testutil.FailErr(t, "build approval offers", offerErr)
+	checkOffers("exact action", exactOffers)
 
 	checkOffers("socket", capabilitygrants.SocketExecutionGrantOffers(cmd, []confine.SocketGrant{{
 		ApprovedPath: "/tmp/svc.sock", ResolvedPath: "/private/tmp/svc.sock",
@@ -100,9 +106,11 @@ func TestPlanOptionTitlesAreFrozen(t *testing.T) {
 
 	hr := action
 	hr.Resources.HostResources = []string{"camera"}
-	checkOffers("host resource card", approvals.GrantOffers(hr, &hitl.ApprovalResult{
+	resourceOffers, offerErr := approvals.GrantOffers(hr, &hitl.ApprovalResult{
 		Decision: &gate.Decision{Primary: api.GateUserRule}, HostResourceApproval: true,
-	}))
+	})
+	testutil.FailErr(t, "build approval offers", offerErr)
+	checkOffers("host resource card", resourceOffers)
 
 	quiet := hitl.QuietOptions(cmd, &gate.Decision{
 		Primary:   api.GateAuthorityMisuse,
@@ -137,7 +145,8 @@ func TestTwoSubjectCardsCarryGroups(t *testing.T) {
 	}
 	result := &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateUserRule}, HostResourceApproval: true}
 
-	offered := approvals.GrantOffers(action, result)
+	offered, offerErr := approvals.GrantOffers(action, result)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	var sawHostResources bool
 	for _, offer := range offered {
 		if offer.Group == hitl.GroupHostResources {
@@ -148,7 +157,8 @@ func TestTwoSubjectCardsCarryGroups(t *testing.T) {
 		t.Fatal("host-resource-riding card must tag the second ladder Host resources")
 	}
 
-	absorbed := approvals.AbsorbedGrantOffers(action, result)
+	absorbed, offerErr := approvals.AbsorbedGrantOffers(action, result)
+	testutil.FailErr(t, "build approval offers", offerErr)
 	if len(absorbed) == 0 {
 		t.Fatal("absorbed ladder empty")
 	}
