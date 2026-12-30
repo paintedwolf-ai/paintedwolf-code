@@ -78,7 +78,7 @@ export function createFilesTabTransfers({ projectId, closeBuffer, onFileTabMoved
     // Only a clean release completes the transfer; restored or superseded (reopened) tabs must not notify moved-out.
     if (outcome !== "released" || !isActiveProject(originProjectId)) return;
     scheduleSessionFidelityPersist();
-    void onFileTabMovedOut()?.(key);
+    await onFileTabMovedOut()?.(key);
   };
 
   const settle = ({ token, outcome }: FileTabTransferSettled) => {
@@ -90,7 +90,8 @@ export function createFilesTabTransfers({ projectId, closeBuffer, onFileTabMoved
     }
     outgoing.delete(token);
     if (outcome === "committed") {
-      void releaseCommittedSource(entry.key, entry.originProjectId, entry.originOpening);
+      void releaseCommittedSource(entry.key, entry.originProjectId, entry.originOpening)
+        .catch((err) => console.debug("[item-window] release transferred tab failed", err));
     }
   };
 

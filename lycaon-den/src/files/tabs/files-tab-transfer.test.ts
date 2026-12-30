@@ -152,6 +152,52 @@ function coordinateDrag(f: ReturnType<typeof fixture>, controller: FileTabWindow
 }
 
 describe("coordinate tab handoff", () => {
+  it.each(["window", "coordinate", "compositor"])("retains the draft if release rejects after a %s handoff", async mode => {
+    const f = fixture();
+    const failure = new Error("release failed");
+    const debug = vi.spyOn(console, "debug");
+    const controller = {
+      begin: vi.fn(async () => "window"), move: vi.fn(async () => true),
+      finish: vi.fn(async () => true), cancel: vi.fn(async () => true),
+    };
+    f.close.mockRejectedValueOnce(failure);
+    const stop = await f.transfers.observe();
+    try {
+      if (mode === "compositor") {
+        f.transfers.start(async () => "transfer", f.key);
+        await vi.waitFor(() => expect(shell.ready).toHaveBeenCalledWith("transfer"));
+        shell.settle({ token: "transfer", outcome: "committed" });
+      } else if (mode === "coordinate") {
+        coordinateDrag(f, controller)();
+      } else {
+        const open = vi.fn(async () => undefined);
+        const drag = createFilesTabDrag({
+          projectId: () => PROJECT, state: () => projectFilesState(PROJECT), filesRoots: () => [],
+          tabsElement: () => undefined, scrollerElement: () => undefined, closeBuffer: f.close,
+          fileTabWindowDrag: () => undefined, openInNewWindow: () => open, onFileTabMovedOut: () => f.moved,
+        });
+        drag.pullOffWithoutNativeDrag(f.key);
+        await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+        expect(effects.publish).toHaveBeenCalledBefore(open);
+      }
+      await vi.waitFor(() => expect(debug.mock.calls.some(args => args.includes(failure))).toBe(true));
+      expect(f.close).toHaveBeenCalledExactlyOnceWith(f.key);
+      expect(effects.publish).toHaveBeenCalledBefore(f.close);
+      if (mode === "coordinate") {
+        expect(controller.finish).toHaveBeenCalledBefore(f.close);
+        expect(controller.cancel).not.toHaveBeenCalled();
+      }
+      const source = required(projectFilesState(PROJECT).byKey[f.key]);
+      expect(source.dirty).toBe(true);
+      expect(filesBufferText(source)).toBe("latest draft");
+      expect(effects.persist).not.toHaveBeenCalled();
+      expect(f.moved).not.toHaveBeenCalled();
+    } finally {
+      debug.mockRestore();
+      stop();
+    }
+  });
+
   it("waits for publication and outstanding movement before committing and releasing", async () => {
     const f = fixture();
     const publication = deferred<boolean>();
