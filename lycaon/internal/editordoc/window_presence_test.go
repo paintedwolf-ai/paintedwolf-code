@@ -205,6 +205,20 @@ func TestAgentInsertionBetweenLinesKeepsTypingOnTheNeighbouringLine(t *testing.T
 	}
 }
 
+type applyErrorEngine struct {
+	replicaEngine
+	nextApplyErr error
+}
+
+func (e *applyErrorEngine) Call(ctx context.Context, req documentcore.Request) (documentcore.Snapshot, error) {
+	if req.Action == "apply" && req.Client != 0 && e.nextApplyErr != nil {
+		err := e.nextApplyErr
+		e.nextApplyErr = nil
+		return documentcore.Snapshot{}, err
+	}
+	return e.replicaEngine.Call(ctx, req)
+}
+
 // A document whose history no longer fits its budget starts a new epoch: the
 // text and the unsaved draft carry over, replicas of the old epoch must
 // synchronize again, and outside imports keep merging against the saved base.
@@ -218,14 +232,42 @@ func TestHistoryCapacityStartsANewEpochWithTheDraftIntact(t *testing.T) {
 		t.Fatalf("draft = %q", accepted.Document.Draft)
 	}
 
-	unlock := f.service.docLocks.lock(documentLockKey(d.ID))
-	err = f.service.rebaseEpoch(t.Context(), d.ID)
-	unlock()
-	testutil.FailErr(t, "start a new epoch", err)
+	f.service.replicas.mu.Lock()
+	wrapped := &applyErrorEngine{replicaEngine: f.service.replicas.engine}
+	f.service.replicas.engine = wrapped
+	f.service.replicas.mu.Unlock()
+
+	// An ordinary apply rejection returns the error without starting a new epoch.
+	ordinaryErr := &documentcore.Rejected{Code: "invalid_update"}
+	wrapped.nextApplyErr = ordinaryErr
+	ordinarySub := peerEdit(t, peer, joined, "window", documentcore.Edit{Index: 11, Insert: "ignored\n"})
+	if _, err := f.service.SubmitReplica(t.Context(), f.project.ID, d.ID, ordinarySub); !errors.Is(err, ordinaryErr) {
+		t.Fatalf("ordinary apply rejection = %v, want %v", err, ordinaryErr)
+	}
+	if wrapped.nextApplyErr != nil {
+		t.Fatal("ordinary apply error was not reached")
+	}
+	head, err := f.store.replicaHead(t.Context(), d.ID)
+	testutil.FailErr(t, "reload head after ordinary rejection", err)
+	if head.Epoch != 1 {
+		t.Fatalf("ordinary rejection changed epoch to %d, want 1", head.Epoch)
+	}
+
+	// A typed history capacity rejection through SubmitReplica returns the
+	// original rejection and triggers epoch recovery with the prior draft intact.
+	capacityErr := &documentcore.Rejected{Code: historyCapacityCode}
+	wrapped.nextApplyErr = capacityErr
+	capacitySub := peerEdit(t, peer, joined, "window", documentcore.Edit{Index: 11, Insert: "overflow\n"})
+	if _, err := f.service.SubmitReplica(t.Context(), f.project.ID, d.ID, capacitySub); !errors.Is(err, capacityErr) {
+		t.Fatalf("capacity apply rejection = %v, want %v", err, capacityErr)
+	}
+	if wrapped.nextApplyErr != nil {
+		t.Fatal("capacity apply error was not reached")
+	}
 
 	rebased, err := f.store.Get(t.Context(), d.ID)
 	testutil.FailErr(t, "reload", err)
-	head, err := f.store.replicaHead(t.Context(), d.ID)
+	head, err = f.store.replicaHead(t.Context(), d.ID)
 	testutil.FailErr(t, "reload head", err)
 	if head.Epoch != 2 || rebased.Draft != "base\ndraft\n" || rebased.BaseContent != "base\n" || !rebased.Dirty {
 		t.Fatalf("epoch rebase changed the text: epoch=%d %+v", head.Epoch, rebased)
