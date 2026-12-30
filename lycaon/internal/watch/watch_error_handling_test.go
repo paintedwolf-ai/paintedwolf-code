@@ -2,6 +2,8 @@ package watch
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -596,6 +598,89 @@ func TestDeliverOrRetryPreservesNewerEntryAndRetriesOnDispatchDeferred(t *testin
 	}
 	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: "same-key"}] == nil {
 		t.Fatal("newer failed entry was wiped from deadline heap when older retry succeeded")
+	}
+}
+
+func TestRecordWorkerNoticeRetriesUntilRecordedOrExpired(t *testing.T) {
+	t.Parallel()
+	store, clock, database, owner := openTestWatchStore(t)
+	ctx := t.Context()
+
+	rec, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Delivery:   DeliveryCollect,
+		Repeat:     true,
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"worker-notice"}}},
+	})
+	testutil.FailErr(t, "Register notice watch", err)
+
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_notice_match
+		BEFORE INSERT ON watch_matches
+		WHEN NEW.watch_id = '`+rec.WatchID+`'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected notice match failure');
+		END`)
+	testutil.FailErr(t, "create fail_notice_match trigger", err)
+
+	claimed := store.DeliverWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+		Kind:         watchkind.WorkerEventNotice,
+		WorkerHandle: "worker-notice",
+		JobID:        "job-notice",
+		Outcome:      string(awaitstore.OutcomeSatisfied),
+		OccurrenceID: "notice-1",
+		Summary:      "halfway",
+	})
+	if !claimed {
+		t.Fatal("DeliverWorkerEvent returned claimed = false for matching notice watch")
+	}
+
+	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_notice_match`)
+	testutil.FailErr(t, "drop fail_notice_match trigger", err)
+	clock.Advance(2 * time.Second)
+	testutil.FailErr(t, "AdvanceDue notice retry", store.AdvanceDue(ctx))
+	view, err := store.Inspect(ctx, owner, rec.Handle)
+	testutil.FailErr(t, "Inspect notice watch after retry", err)
+	if view.LatestMatch == nil || view.LatestMatch.OccurrenceID != "notice-1" {
+		t.Fatalf("notice watch LatestMatch = %+v, want occurrence notice-1", view.LatestMatch)
+	}
+
+	// Re-arm trigger and verify an unrecoverable message retry expires after 1 hour.
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_msg_expire
+		BEFORE INSERT ON watch_matches
+		WHEN NEW.watch_id = '`+rec.WatchID+`'
+		BEGIN
+			SELECT RAISE(ABORT, 'persistent message match failure');
+		END`)
+	testutil.FailErr(t, "create fail_msg_expire trigger", err)
+	store.DeliverWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+		Kind:         watchkind.WorkerEventMessage,
+		WorkerHandle: "worker-notice",
+		JobID:        "job-notice",
+		Outcome:      string(awaitstore.OutcomeSatisfied),
+		OccurrenceID: "msg-expire",
+		Summary:      "need answer",
+	})
+	key := "worker_notice:" + rec.WatchID + ":msg-expire"
+	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: key}] == nil {
+		t.Fatalf("expected retry entry %q on deadline heap", key)
+	}
+	clock.Advance(61 * time.Minute)
+	testutil.FailErr(t, "AdvanceDue expired message retry", store.AdvanceDue(ctx))
+	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: key}] != nil {
+		t.Fatalf("expired message retry %q still on deadline heap after 1 hour", key)
+	}
+}
+
+func TestIsNonRetryableErrorRequiresAllJoinedPartsAndAllowsTransientValidation(t *testing.T) {
+	t.Parallel()
+	if isNonRetryableError(errors.Join(ErrNonRetryable, context.DeadlineExceeded)) {
+		t.Fatal("joined permanent + transient error reported as non-retryable")
+	}
+	if isNonRetryableError(&ValidationError{Field: "root"}) {
+		t.Fatal("ValidationError without ErrNonRetryable reported as non-retryable")
+	}
+	if !isNonRetryableError(errors.Join(ErrNonRetryable, fmt.Errorf("wrapped: %w", ErrNonRetryable))) {
+		t.Fatal("joined all-permanent errors reported as retryable")
 	}
 }
 

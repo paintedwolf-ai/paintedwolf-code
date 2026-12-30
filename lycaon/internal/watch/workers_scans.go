@@ -3,12 +3,14 @@ package watch
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -404,16 +406,12 @@ func recordWorkerDecisionClosed(ctx context.Context, s *Store, parentSessionID, 
 }
 
 // DeliverWorkerEvent delivers a worker watch event, scheduling per-watch
-// KindProducerReplay on any failure and returning whether any watch claimed it.
-// If no watch claimed a terminal worker event, the caller wakes the parent via
-// the plain path and replay skips re-delivering that job's terminal fact.
+// replay (or bounded retry for transient notices/messages) on failure and
+// returning whether any live watch waits for this event.
 func (s *Store) DeliverWorkerEvent(ctx context.Context, parentSessionID string, ev WorkerWatchEvent) bool {
 	claimed, err := s.RecordWorkerEvent(ctx, parentSessionID, ev)
 	if err != nil && isNonRetryableError(err) {
 		slog.WarnContext(ctx, "watch worker event dropped on non-retryable error", "session_id", parentSessionID, "error", err)
-	}
-	if !claimed && ev.Kind == watchkind.WorkerEventTerminal {
-		s.markPlainWokenJob(ev.JobID)
 	}
 	return claimed
 }
@@ -451,7 +449,8 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 						errs = append(errs, fmt.Errorf("%w: watch: worker event outcome required for %s", ErrNonRetryable, occ))
 						continue
 					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+					claimed = true
+					input := MatchInput{
 						SourceKind:   "next_worker_done",
 						OccurrenceID: occ,
 						Outcome:      outcome,
@@ -463,20 +462,25 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"status":  ev.Status,
 							"summary": ev.Summary,
 						},
-					}); err != nil {
-						regErr = errors.Join(regErr, err)
-					} else if ok {
-						claimed = true
+					}
+					if _, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, input); err != nil {
+						if ev.Kind == watchkind.WorkerEventNotice || ev.Kind == watchkind.WorkerEventMessage {
+							s.scheduleWorkerNoticeRetry(ctx, reg.WatchID, handle, ev.JobID, input, err)
+							errs = append(errs, err)
+						} else {
+							regErr = errors.Join(regErr, err)
+						}
 					}
 				}
 			case "worker_failed":
 				if ev.Kind.ReportsFailure() && (awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || api.WorkerSummaryStatus(ev.Status) == api.WorkerSummaryStatusFailed) &&
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
+					claimed = true
 					failOcc := occ
 					if failOcc == "" {
 						failOcc = "worker_failed:" + ev.JobID
 					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+					if _, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 						SourceKind:   "worker_failed",
 						OccurrenceID: failOcc,
 						Outcome:      awaitstore.OutcomeFailed,
@@ -488,8 +492,6 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 						},
 					}); err != nil {
 						regErr = errors.Join(regErr, err)
-					} else if ok {
-						claimed = true
 					}
 				}
 			case "all_workers_idle":
@@ -518,6 +520,30 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 		}
 	}
 	return claimed, errors.Join(errs...)
+}
+
+const workerNoticeRetryTTL = time.Hour
+
+func (s *Store) scheduleWorkerNoticeRetry(ctx context.Context, watchID, workerHandle, jobID string, input MatchInput, err error) {
+	deadline := s.clock.Now().Add(workerNoticeRetryTTL)
+	key := "worker_notice:" + watchID + ":" + input.OccurrenceID
+	s.scheduleEventRetry(ctx, key, err, func(retryCtx context.Context) error {
+		var state string
+		qErr := s.db.QueryRowContext(retryCtx, `SELECT state FROM watch_registrations WHERE watch_id = ?`, watchID).Scan(&state)
+		if errors.Is(qErr, sql.ErrNoRows) || (qErr == nil && state != string(StateLive)) {
+			return nil
+		}
+		if qErr != nil {
+			return qErr
+		}
+		if s.clock.Now().After(deadline) {
+			slog.WarnContext(retryCtx, "dropping expired worker notice/message retry",
+				"watch_id", watchID, "worker", workerHandle, "job_id", jobID, "occurrence_id", input.OccurrenceID)
+			return nil
+		}
+		_, rErr := claimAndRecordSessionWatch(s, retryCtx, watchID, input)
+		return rErr
+	})
 }
 
 func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, altIdx int, kind string, satisfied bool) (bool, error) {

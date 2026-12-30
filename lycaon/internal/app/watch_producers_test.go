@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -671,7 +672,7 @@ func TestOutcomeBridgeOneFailingOneGoodWatchWakesOnce(t *testing.T) {
 }
 
 func TestOutcomeBridgeOnlyFailingWatchWakesOnceTotal(t *testing.T) {
-	database, clock, ws, bridge, workers, owner, ambientWakes := newOutcomeBridgeFixture(t, "bridge_only_fail.db", "job-only-fail")
+	database, clock, ws, bridge, workers, owner, _ := newOutcomeBridgeFixture(t, "bridge_only_fail.db", "job-only-fail")
 	ctx := t.Context()
 
 	failing, err := ws.Register(ctx, watch.RegisterRequest{
@@ -689,21 +690,87 @@ func TestOutcomeBridgeOnlyFailingWatchWakesOnceTotal(t *testing.T) {
 	testutil.FailErr(t, "create trigger fail_match_only", err)
 
 	testutil.FailErr(t, "OnWorkerComplete", bridge.OnWorkerComplete(ctx, "job-only-fail", api.WorkerResult{Summary: "done"}))
-	if workers.wakes != 1 {
-		t.Fatalf("plain parent wakes = %d, want 1 when no watch claimed", workers.wakes)
+	if workers.wakes != 0 {
+		t.Fatalf("plain parent wakes = %d, want 0 when matching watch claimed the worker end", workers.wakes)
 	}
 
 	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_match_only`)
 	testutil.FailErr(t, "drop trigger fail_match_only", err)
 	clock.Advance(2 * time.Second)
-	testutil.FailErr(t, "AdvanceDue after plain wake", ws.AdvanceDue(ctx))
+	testutil.FailErr(t, "AdvanceDue after failing watch", ws.AdvanceDue(ctx))
 	failView, err := ws.Inspect(ctx, owner, failing.Handle)
-	testutil.FailErr(t, "inspect failing watch after plain wake replay", err)
-	if failView.LatestMatch != nil {
-		t.Fatalf("failing watch recorded match on replay after plain parent wake: %+v", failView.LatestMatch)
+	testutil.FailErr(t, "inspect failing watch after replay", err)
+	if failView.LatestMatch == nil {
+		t.Fatal("failing watch was not satisfied on replay")
 	}
-	if total := workers.wakes + *ambientWakes; total != 1 {
-		t.Fatalf("total wakes = %d (plain=%d, ambient=%d), want 1 (replay must not double-wake)", total, workers.wakes, *ambientWakes)
+	if workers.wakes != 0 {
+		t.Fatalf("plain parent wakes = %d, want 0 (parent wakes through watch only)", workers.wakes)
+	}
+}
+
+func TestOutcomeBridgeFailedRecordRecoversAfterRestartAndWakesOnce(t *testing.T) {
+	database, clock, ws, bridge, workers, owner, _ := newOutcomeBridgeFixture(t, "bridge_restart.db", "job-restart")
+	ctx := t.Context()
+
+	failing, err := ws.Register(ctx, watch.RegisterRequest{
+		Owner: owner, Delivery: watch.DeliveryWake,
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"job-restart"}}},
+	})
+	testutil.FailErr(t, "register failing watch", err)
+
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_match_restart
+		BEFORE INSERT ON watch_matches
+		WHEN NEW.watch_id = '`+failing.WatchID+`'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected failing watch match before restart');
+		END`)
+	testutil.FailErr(t, "create trigger fail_match_restart", err)
+
+	testutil.FailErr(t, "OnWorkerComplete", bridge.OnWorkerComplete(ctx, "job-restart", api.WorkerResult{Summary: "done"}))
+	if workers.wakes != 0 {
+		t.Fatalf("plain parent wakes = %d, want 0 when watch claimed before restart", workers.wakes)
+	}
+
+	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_match_restart`)
+	testutil.FailErr(t, "drop trigger fail_match_restart", err)
+
+	// Simulate host restart with a fresh watch.Store against the same database.
+	restarted := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
+	restarted.SetCoordinatorStateLookup(func(lookupCtx context.Context, sessionID string) (watch.WorkerWatchStateSnapshot, error) {
+		return lookupCoordinatorWatchState(&serveBuilder{storage: persistence.Runtime{Database: database}}, lookupCtx, sessionID)
+	})
+	wakeCh := make(chan struct{}, 4)
+	restarted.SetAmbientWakeGate(watch.AmbientWakeGate{
+		SessionEligible: func(context.Context, string) (bool, bool) { return true, false },
+		DispatchTurn: func(context.Context, string, string, string, *sessionstore.SubmissionAdmission) error {
+			wakeCh <- struct{}{}
+			return nil
+		},
+	})
+	wakeCtx, stopWakes := context.WithCancel(ctx)
+	doneWakes := make(chan struct{})
+	go func() {
+		defer close(doneWakes)
+		restarted.RunAmbientWakes(wakeCtx)
+	}()
+	defer func() {
+		stopWakes()
+		<-doneWakes
+	}()
+
+	testutil.FailErr(t, "Recover after restart", restarted.Recover(ctx))
+	view, err := restarted.Inspect(ctx, owner, failing.Handle)
+	testutil.FailErr(t, "inspect watch after restart recovery", err)
+	if view.LatestMatch == nil {
+		t.Fatal("watch was not satisfied after host restart recovery")
+	}
+	select {
+	case <-wakeCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for watch ambient wake after restart recovery")
+	}
+	if workers.wakes != 0 {
+		t.Fatalf("plain parent wakes = %d, want 0", workers.wakes)
 	}
 }
 
@@ -721,5 +788,9 @@ func TestRuntimeResourcesClosesResourceImmediatelyWhenTrackFails(t *testing.T) {
 	}
 	if res.Err() == nil {
 		t.Fatal("res.Err() = nil after failed Track; want error")
+	}
+	res.setHTTPServer(&http.Server{})
+	if res.httpServer != nil {
+		t.Fatal("setHTTPServer stored a resource whose Track failed")
 	}
 }
