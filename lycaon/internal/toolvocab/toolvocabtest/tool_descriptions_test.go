@@ -67,10 +67,10 @@ func TestExtractToolDescriptionsDistinguishesProvenanceAndWalksSchemas(t *testin
 		t.Fatalf("full command projection missing top description (%v) or capability_request (%v)", foundTopDesc, foundCapReq)
 	}
 
-	mcpMeta := tools.ToolMeta{
+	mcpOnlyMeta := tools.ToolMeta{
 		Name:              "mcp_github_issue_read",
 		Source:            tools.ToolSourceMCP,
-		UntrustedMetadata: true,
+		UntrustedMetadata: false,
 		Description:       "External MCP description naming `nonexistent_tool`.",
 		ArgsSchema: map[string]any{
 			"type": "object",
@@ -91,15 +91,27 @@ func TestExtractToolDescriptionsDistinguishesProvenanceAndWalksSchemas(t *testin
 			},
 		},
 	}
+	untrustedOnlyMeta := tools.ToolMeta{
+		Name:              "external_untrusted_tool",
+		UntrustedMetadata: true,
+		Description:       "Untrusted non-MCP description.",
+		ArgsSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{"type": "string", "description": "Untrusted query."},
+			},
+		},
+	}
 
-	combined := toolvocabtest.ExtractToolDescriptions([]tools.ToolMeta{readOnlyMeta, mcpMeta})
+	combined := toolvocabtest.ExtractToolDescriptions([]tools.ToolMeta{readOnlyMeta, mcpOnlyMeta, untrustedOnlyMeta})
 	sawExternalTop := false
 	sawNestedItem := false
 	sawAnyOf := false
+	sawUntrustedTop := false
 	for _, entry := range combined {
 		if entry.Tool == "mcp_github_issue_read" {
 			if entry.HostAuthored() {
-				t.Fatalf("MCP tool entry marked host-authored: %+v", entry)
+				t.Fatalf("MCP-only tool entry marked host-authored: %+v", entry)
 			}
 			switch entry.FieldPath {
 			case "":
@@ -110,14 +122,22 @@ func TestExtractToolDescriptionsDistinguishesProvenanceAndWalksSchemas(t *testin
 				sawAnyOf = true
 			}
 		}
+		if entry.Tool == "external_untrusted_tool" {
+			if entry.HostAuthored() {
+				t.Fatalf("UntrustedMetadata-only tool entry marked host-authored: %+v", entry)
+			}
+			if entry.FieldPath == "" {
+				sawUntrustedTop = true
+			}
+		}
 	}
-	if !sawExternalTop || !sawNestedItem || !sawAnyOf {
-		t.Fatalf("missing expected recursive MCP schema descriptions: top=%v nested=%v anyOf=%v", sawExternalTop, sawNestedItem, sawAnyOf)
+	if !sawExternalTop || !sawNestedItem || !sawAnyOf || !sawUntrustedTop {
+		t.Fatalf("missing expected external schema descriptions: top=%v nested=%v anyOf=%v untrusted=%v", sawExternalTop, sawNestedItem, sawAnyOf, sawUntrustedTop)
 	}
 
-	hostOnly := toolvocabtest.HostAuthoredToolDescriptions([]tools.ToolMeta{readOnlyMeta, mcpMeta})
+	hostOnly := toolvocabtest.HostAuthoredToolDescriptions([]tools.ToolMeta{readOnlyMeta, mcpOnlyMeta, untrustedOnlyMeta})
 	for _, entry := range hostOnly {
-		if entry.Tool == "mcp_github_issue_read" || !entry.HostAuthored() {
+		if entry.Tool == "mcp_github_issue_read" || entry.Tool == "external_untrusted_tool" || !entry.HostAuthored() {
 			t.Fatalf("HostAuthoredToolDescriptions included external entry: %+v", entry)
 		}
 	}
