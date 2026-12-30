@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -23,6 +24,15 @@ type npmPackage struct {
 
 const npmFolder = "node_modules/"
 
+func npmLocation(folder string) (string, bool) {
+	p := "/" + folder
+	i := strings.LastIndex(p, "/"+npmFolder)
+	if i < 0 {
+		return "", false
+	}
+	return p[i+1+len(npmFolder):], true
+}
+
 // readNPM reads the packages map of lockfileVersion 2 and 3. Its keys are
 // install folders; a key outside node_modules is a package of the project.
 func readNPM(text []byte) (*Graph, error) {
@@ -37,28 +47,29 @@ func readNPM(text []byte) (*Graph, error) {
 	}
 	g := newGraph()
 	for folder, p := range lock.Packages {
-		if k := strings.LastIndex(folder, npmFolder); k >= 0 && !p.Link {
-			name := p.Name
-			if name == "" {
-				name = folder[k+len(npmFolder):]
-			}
-			g.add(folder, Package{name, p.Version})
+		if name, installed := npmLocation(folder); installed && !p.Link {
+			g.add(folder, Package{cmp.Or(p.Name, name), p.Version})
 		}
 	}
 	for folder, p := range lock.Packages {
-		installed := strings.Contains(folder, npmFolder)
+		_, installed := g.nodes[folder]
 		if p.Link {
 			continue
 		}
-		groups := []map[string]string{p.Dependencies, p.OptionalDependencies, p.PeerDependencies}
+		groups := []map[string]string{p.Dependencies}
 		if !installed {
 			groups = append(groups, p.DevDependencies)
 		}
-		for _, group := range groups {
+		required := len(groups)
+		groups = append(groups, p.OptionalDependencies, p.PeerDependencies)
+		for i, group := range groups {
 			for name := range group {
 				// npm leaves out optional and peer packages it did not install.
 				to, ok := npmResolve(lock.Packages, folder, name)
 				if !ok {
+					if _, optional := p.OptionalDependencies[name]; i < required && !optional {
+						return nil, unknown(folder, name)
+					}
 					continue
 				}
 				if installed {
@@ -75,18 +86,19 @@ func readNPM(text []byte) (*Graph, error) {
 // npmResolve looks a name up as Node does, from the folder outwards.
 func npmResolve(packages map[string]npmPackage, folder, name string) (string, bool) {
 	for {
-		at := npmFolder + name
-		if folder != "" {
-			at = folder + "/" + at
-		}
-		if _, ok := packages[at]; ok {
-			return at, true
+		if folder != "node_modules" && !strings.HasSuffix(folder, "/node_modules") {
+			at := npmFolder + name
+			if folder != "" {
+				at = folder + "/" + at
+			}
+			if _, ok := packages[at]; ok {
+				return at, true
+			}
 		}
 		if folder == "" {
 			return "", false
 		}
-		k := strings.LastIndex(folder, "/"+npmFolder)
-		folder = folder[:max(k, 0)]
+		folder = folder[:max(strings.LastIndexByte(folder, '/'), 0)]
 	}
 }
 
@@ -123,13 +135,14 @@ func readPNPM(text []byte) (*Graph, error) {
 		if !strings.HasPrefix(lock.LockfileVersion, "9.") {
 			return nil, ErrFormat
 		}
-		if err := g.addPNPM(lock); err != nil {
+		if err := g.addPNPM(lock, documents); err != nil {
 			return nil, err
 		}
 	}
 }
 
-func (g *Graph) addPNPM(lock pnpmLock) error {
+func (g *Graph) addPNPM(lock pnpmLock, document int) error {
+	prefix := strconv.Itoa(document) + ":"
 	for id := range lock.Snapshots {
 		p, ok := pnpmPackage(id)
 		if !ok {
@@ -137,16 +150,18 @@ func (g *Graph) addPNPM(lock pnpmLock) error {
 		}
 		key, _, _ := strings.Cut(id, "(")
 		stated := lock.Packages[key]
-		g.add(id, Package{cmp.Or(stated.Name, p.Name), cmp.Or(stated.Version, p.Version)})
+		g.add(prefix+id, Package{cmp.Or(stated.Name, p.Name), cmp.Or(stated.Version, p.Version)})
 	}
 	// A value is a version, or the whole package for one under another name.
 	// pnpm locks every package but those of the project's own workspace, whose
 	// requirements are listed under importers.
 	resolve := func(name, value string) (string, bool) {
-		if id := name + "@" + value; g.nodes[id] != (Package{}) {
-			return id, true
+		id := name + "@" + value
+		if _, ok := lock.Snapshots[id]; ok {
+			return prefix + id, true
 		}
-		return value, g.nodes[value] != Package{}
+		_, ok := lock.Snapshots[value]
+		return prefix + value, ok
 	}
 	for _, importer := range lock.Importers {
 		for _, group := range []map[string]pnpmRequirement{importer.Dependencies, importer.DevDependencies, importer.OptionalDependencies} {
@@ -161,7 +176,7 @@ func (g *Graph) addPNPM(lock pnpmLock) error {
 		for _, group := range []map[string]string{s.Dependencies, s.OptionalDependencies} {
 			for name, value := range group {
 				if to, ok := resolve(name, value); ok {
-					g.link(from, to)
+					g.link(prefix+from, to)
 				}
 			}
 		}

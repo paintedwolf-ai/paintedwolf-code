@@ -282,3 +282,49 @@ snapshots:
 		})
 	}
 }
+
+func TestLockPathsStayWithinTheInstallation(t *testing.T) {
+	for file, text := range map[string]string{
+		"package-lock.json": `{"lockfileVersion":3,"packages":{
+ "packages/app":{"dependencies":{"left":"1"}},
+ "packages/node_modules/left":{"version":"1","dependencies":{"leaf":"1"}},
+ "packages/node_modules/leaf":{"version":"1"},
+ "node_modules/left":{"version":"2","dependencies":{"leaf":"2"}},
+ "node_modules/leaf":{"version":"2"}}}`,
+		"pnpm-lock.yaml": `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      left: {version: '1'}
+snapshots:
+  left@1:
+    dependencies: { leaf: '1' }
+  leaf@1: {}
+---
+lockfileVersion: '9.0'
+snapshots:
+  left@1:
+    dependencies: { leaf: '2' }
+  leaf@2: {}`,
+	} {
+		t.Run(file, func(t *testing.T) {
+			graph, err := Parse(file, []byte(text))
+			testutil.FailErr(t, "parse", err)
+			for version, want := range map[string][]Package{"1": {{"left", "1"}}, "2": {}} {
+				got, locked := graph.BroughtInBy(Package{"leaf", version})
+				if !locked || !slices.Equal(got, want) {
+					t.Errorf("leaf %s: got %v, want %v", version, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestMissingMandatoryDependencyLeavesTheLockIncomplete(t *testing.T) {
+	for _, field := range []string{"dependencies", "devDependencies"} {
+		_, err := Parse("package-lock.json", []byte(`{"lockfileVersion":3,"packages":{"":{"`+field+`":{"missing":"1"}}}}`))
+		if err == nil {
+			t.Errorf("missing %s entry treated as optional", field)
+		}
+	}
+}

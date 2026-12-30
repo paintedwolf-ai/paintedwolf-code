@@ -16,7 +16,7 @@ WHERE f.scan_id = '<scan_id>' AND f.artifact_current = 1
 ORDER BY 1, 5, 7, 8, 10, 14;
 ```
 
-- **Different names.** A requirement can be an alias of the affected package or bring it in through a dependency. Check the manifest before tracing calls. Use of the requirement alone does not prove a call to the affected code.
+- **Different names.** A requirement can be an alias of the affected package or bring it in through a dependency. A finding without a source matches every installation of that name and version. Check the manifest and source before tracing calls. Use of the requirement alone does not prove a call to the affected code.
 - **Calls that are candidates.** A row with a `qualifier` is a Go call whose package is not settled. In the manifest's folder, `GOPROXY=off go list -json=Name <module>` prints the package's real name from the module cache or the `vendor` folder. Keep the calls whose `qualifier` is that name. If it prints none, the import is the answer and the calls stay candidates.
 - **Imports without a call** prove the import only. Read the file to see how it uses the package.
 
