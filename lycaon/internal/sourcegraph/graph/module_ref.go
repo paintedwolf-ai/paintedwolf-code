@@ -79,13 +79,6 @@ func (l sourceLayout) place(f File, m moduleRef) (string, bool) {
 	return m.name, m != moduleRef{}
 }
 
-// placed is a reference in f whose module is the name it is looked up by.
-func (l sourceLayout) placed(f File, ref deferredRef) deferredRef {
-	name, _ := l.place(f, ref.module)
-	ref.module = moduleRef{name: name}
-	return ref
-}
-
 // qualify names a declaration of a module. The first declaration of a file is
 // the module itself, which a file without a module name calls by its path.
 func qualify(f File, module string, index int, own string) string {

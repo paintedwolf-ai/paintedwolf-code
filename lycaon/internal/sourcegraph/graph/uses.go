@@ -137,18 +137,11 @@ func (q *useSearch) declaration(at Place) error {
 	}
 	q.target = files[0]
 	q.need(files)
-	if q.err != nil || q.byPath[at.Path] == nil {
+	if q.err != nil || q.docByPath[at.Path] == nil {
 		return q.err
 	}
-	e, err := q.source.readSummaryPass(q.ctx, key{q.source.version, q.target}, q.layout, false)
-	if unreadable(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer q.source.cache.unpin(e)
-	for _, d := range e.module.exports.decls {
+	doc := q.docByPath[at.Path]
+	for _, d := range doc.decls {
 		if d.index != 0 && d.node.Line == at.Line && d.node.Column == at.Column {
 			q.index, q.names = d.index, []string{strings.Clone(lastSegment(d.name))}
 			break
@@ -179,17 +172,17 @@ func (q *useSearch) candidates() ([]File, bool) {
 		q.need(fresh)
 		out = append(out, fresh...)
 		for _, f := range fresh {
-			ef := q.byPath[f.Path]
+			ef := q.docByPath[f.Path]
 			if ef == nil {
 				continue
 			}
-			for _, again := range ef.reexports {
+			for sym, again := range ef.reexports {
 				if !slices.Contains(q.names, again.name) {
 					continue
 				}
 				origins = append(origins, f)
-				if !slices.Contains(q.names, again.alias) {
-					q.names = append(q.names, again.alias)
+				if !slices.Contains(q.names, sym.name) {
+					q.names = append(q.names, sym.name)
 				}
 			}
 		}
@@ -383,7 +376,7 @@ func saysWord(text, name string) bool {
 // with one of its names.
 func (q *useSearch) callUse(d *document, c callReference, named bool) (UseKind, bool) {
 	if c.deferred.kind != deferNone && named {
-		c.options, c.basis = bindDeferred(q, func(string, string) {}, d.module, c.deferred)
+		c.options, c.basis = bindDeferred(q, func(string, string) {}, d.caller(), c.deferred)
 	}
 	target := slices.ContainsFunc(c.options, func(dec decl) bool {
 		return q.index != 0 && dec.file == q.target.Path && dec.index == q.index

@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,6 +48,7 @@ const (
 	ReasonNotRegular             IncompleteReason = "symlink_or_nonregular"
 	ReasonConcurrentModification IncompleteReason = "concurrent_modification"
 	ReasonFileOversized          IncompleteReason = "file_oversized"
+	ReasonDraftParseError        IncompleteReason = "draft_parse_error"
 	ReasonUncoveredFile          IncompleteReason = "uncovered_file"
 	ReasonParseOrReadError       IncompleteReason = "parse_or_read_error"
 	ReasonPartlyRead             IncompleteReason = "partly_read"
@@ -456,9 +459,11 @@ func matchesFilter(row DeclarationRow, req Query) bool {
 	}
 	if req.Subseq != "" {
 		if req.FoldCase {
-			return runeSubseqMatch(row.FoldKey, strings.ToLower(req.Subseq))
+			ok, _ := runeSubseqMatchSteps(row.FoldKey, strings.ToLower(req.Subseq))
+			return ok
 		}
-		return runeSubseqMatch(row.Name, req.Subseq)
+		ok, _ := runeSubseqMatchSteps(row.Name, req.Subseq)
+		return ok
 	}
 	return true
 }

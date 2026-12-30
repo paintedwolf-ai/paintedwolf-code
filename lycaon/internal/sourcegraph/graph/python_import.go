@@ -111,7 +111,7 @@ func (d *document) fromChild(imp imported, i int, suffix string) (deferredRef, b
 	return deferredRef{
 		kind:     deferPythonChild,
 		lang:     "python",
-		module:   imp.module.member(imp.name),
+		module:   joinDots(imp.module, imp.name),
 		name:     suffix,
 		relative: rel,
 	}, true
@@ -229,8 +229,8 @@ func (d *document) modifiedModules() []moduleRef {
 	}
 	var refs []moduleRef
 	for k, imp := range d.imports {
-		if d.receivers[k.name] && imp.module.name != "" {
-			refs = append(refs, imp.module.member(imp.name))
+		if d.receivers[k.name] && imp.module != "" {
+			refs = append(refs, moduleRef{name: joinDots(imp.module, imp.name)})
 		}
 	}
 	return refs

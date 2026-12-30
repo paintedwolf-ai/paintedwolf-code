@@ -57,7 +57,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		site := d.siteFacts(call.index, d.readReference(call.index).target)
 		site.Target = call.target
 		if ref := call.deferred; ref.kind != deferNone {
-			stored := filefacts.Reference{Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: ref.module.facts(), Relative: ref.relative}
+			stored := filefacts.Reference{Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: filefacts.Module{Name: ref.module}, Relative: ref.relative}
 			if has(narrowedByArguments, f.Lang) {
 				stored.Arguments = shapeFacts(paramShape{count: ref.args.count, labels: ref.args.labels, literal: ref.args.literal, exact: ref.args.exact})
 			}
@@ -90,7 +90,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		}
 	}
 	for _, imp := range d.bound {
-		out.Imports = append(out.Imports, filefacts.Import{Node: nodeFacts(imp.node, u.nodes[imp.node]), Module: imp.module.facts(), Name: imp.name, Alias: imp.alias, Invalid: imp.invalid, Local: imp.local, Problem: imp.problem})
+		out.Imports = append(out.Imports, filefacts.Import{Node: nodeFacts(imp.node, u.nodes[imp.node]), Module: filefacts.Module{Name: imp.module}, Name: imp.name, Alias: imp.alias, Invalid: imp.invalid, Local: imp.local, Problem: imp.problem})
 	}
 	for _, r := range m.exports.reexports {
 		out.Forwards = append(out.Forwards, filefacts.Forward{Scope: r.scope, Alias: r.alias, Module: r.module, Name: r.name, Invalid: r.invalid})

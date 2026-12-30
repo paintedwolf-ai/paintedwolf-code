@@ -229,7 +229,6 @@ func DefinitionKinds(entry grammars.LangEntry) ([]string, error) {
 		}
 	}
 	return kinds, nil
->>>>>>> a59c49b29fe60bda3d19d67069aacd8eb8529e38
 }
 
 func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {

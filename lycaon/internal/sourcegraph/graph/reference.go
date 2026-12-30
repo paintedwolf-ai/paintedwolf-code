@@ -161,7 +161,7 @@ func (d *document) refersTo(o origins, i, offset int) []decl {
 // declared is what a reference binds to, across files where it leads there.
 func (d *document) declared(o origins, c callReference) []decl {
 	if c.deferred.kind != deferNone {
-		c.options, c.basis = bindDeferred(o, func(string, string) {}, d.module, c.deferred)
+		c.options, c.basis = bindDeferred(o, func(string, string) {}, d.caller(), c.deferred)
 	}
 	if len(c.options) > MaxCandidates || namedOnly(c.basis) {
 		return nil

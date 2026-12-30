@@ -195,7 +195,7 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 			scope:   k.scope,
 			alias:   strings.Clone(k.name),
 			invalid: imp.invalid,
-			module:  strings.Clone(imp.module.name),
+			module:  strings.Clone(imp.module),
 			name:    strings.Clone(imp.name),
 		})
 	}
@@ -212,7 +212,7 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 		site := invocation{point: point{i, n}, owner: slots[d.owner[i]], target: -1, deferred: ref.deferred}
 		if site.deferred.kind != deferNone {
 			site.deferred.lang = strings.Clone(site.deferred.lang)
-			site.deferred.module.name = strings.Clone(site.deferred.module.name)
+			site.deferred.module = strings.Clone(site.deferred.module)
 			site.deferred.name = strings.Clone(site.deferred.name)
 			site.deferred.dir = strings.Clone(site.deferred.dir)
 			site.deferred.pkg = strings.Clone(site.deferred.pkg)

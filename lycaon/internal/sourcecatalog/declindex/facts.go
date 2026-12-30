@@ -64,7 +64,7 @@ func (q Query) keepsFailures() bool {
 // asked for are read as well.
 func (m *Manager) ReadFacts(ctx context.Context, key string, req Query, facts FactQuery, read func(FactSnapshot) error) (DeclarationResult, error) {
 	facts.read = read
-	req.facts, req.Boundary = facts, nil
+	req.facts, req.Boundary = facts, Boundary{}
 	if facts.Unwatched {
 		req.OpenCleanIndex, req.WatchState = nil, nil
 	}

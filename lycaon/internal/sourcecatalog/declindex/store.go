@@ -432,7 +432,6 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 	for _, done := range pending {
 		<-done
 	}
-	var errs []error
 	for _, e := range entries {
 		e.store.drainAndCloseDB()
 		var storeErr error
@@ -918,12 +917,7 @@ func (s *Store) hasCoverage(parser string) bool {
 	if s.retired {
 		return false
 	}
-	for _, ws := range s.coverage {
-		if ws.parserVersion == parser {
-			return true
-		}
-	}
-	return false
+	return s.coverage != nil && s.coverage.parserVersion == parser
 }
 
 // bindDatabaseFile runs during an exclusive switch with no live DB leases.

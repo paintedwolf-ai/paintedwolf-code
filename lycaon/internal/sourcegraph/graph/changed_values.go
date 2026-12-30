@@ -38,7 +38,7 @@ func seeds(a *analysis) map[string]*seedSet {
 			}
 		}
 		for i, n := range d.unit.nodes {
-			enclosing := d.enclosing[i]
+			enclosing := d.owner[i]
 			switch {
 			case assignment(n.Kind):
 				add(enclosing, d.unit.field(i, "right", "value"), "write")
@@ -115,8 +115,8 @@ func seedChanges(out rows, old, current *analysis) bool {
 			continue
 		}
 		if c[changeKind] == "modified" && left != nil {
-			if span, ok := commentEdit(left.owner, right.owner); ok {
-				out.add("diagnostics", "documentation_only", "comparison", "changes", right.owner.doc.unit.file.Lang, c[changePath], int64(span.Line), int64(span.Column), c[changeID], "Only existing line-comment prose changed within the compared span", int64(1))
+			if span, ok := commentEdit(left.enclosing, right.enclosing); ok {
+				out.add("diagnostics", "documentation_only", "comparison", "changes", right.enclosing.doc.unit.file.Lang, c[changePath], int64(span.Line), int64(span.Column), c[changeID], "Only existing line-comment prose changed within the compared span", int64(1))
 				continue
 			}
 		}

@@ -33,8 +33,6 @@ func (w *exportSearch) find(from, specifier, name string, hops int) ([]decl, rel
 	case placeUnread:
 		w.noteLeftOut(w.lang, to.name)
 		return nil, relation.ReasonOriginLeftOut
-	case placeOutsideScope:
-		return nil, relation.ReasonOutsideScope
 	default:
 		return nil, w.missing()
 	}
@@ -43,8 +41,6 @@ func (w *exportSearch) find(from, specifier, name string, hops int) ([]decl, rel
 	case cert == uncertainLeftOut:
 		w.noteLeftOut(w.lang, leftOutSet)
 		return nil, relation.ReasonOriginLeftOut
-	case cert == uncertainOutsideScope:
-		return nil, relation.ReasonOutsideScope
 	case cert != certain || len(matched) > 1:
 		return nil, w.ambiguous()
 	case len(matched) == 0:

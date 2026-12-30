@@ -252,7 +252,7 @@ func signatures(groups map[string][]binding, kind string, paired map[string]bool
 		}
 		b := groups[k][0]
 		d := b.doc
-		enclosing := d.enclosing[b.index]
+		enclosing := d.owner[b.index]
 		if b.kind != "function" || enclosing != 0 && (kind != "renamed" || !paired[d.ids[enclosing]]) {
 			continue
 		}

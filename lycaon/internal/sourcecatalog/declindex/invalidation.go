@@ -137,6 +137,15 @@ func (s *Store) markPathsDeleted(paths []string, verifiedSeq uint64) {
 // settleAbsentPaths prunes dirtyPathSeq and verifiedPathSeq entries for paths
 // absent from a complete whole-folder scan up to verifiedSeq, preserving newer
 // invalidations (> verifiedSeq) and unsettled/unreadable paths.
+func pathUnsettled(rel string, unsettled []DeclarationFileError) bool {
+	for _, e := range unsettled {
+		if PathInSubtree(rel, e.Path) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Store) settleAbsentPaths(present map[string]struct{}, unsettled []DeclarationFileError, verifiedSeq uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

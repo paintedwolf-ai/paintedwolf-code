@@ -112,7 +112,7 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 	}); err != nil {
 		return nil, err
 	}
-	s.leftOut.init(partial, visible)
+	s.leftOut.init(partial, visible, s.layout.unread)
 	if partial {
 		s.omitted = append(s.omitted, omission{reason: "inventory_partial"})
 	}
@@ -292,6 +292,30 @@ func (*Stored) inPathOrder(found []decl) {
 	slices.SortStableFunc(found, func(a, b decl) int { return cmp.Compare(a.file, b.file) })
 }
 
+func (s *Stored) locate(lang, from, written string) importTarget {
+	return s.leftOut.certainPlace(lang, s.layout.locate(lang, from, written))
+}
+
+func (s *Stored) goPackage(dir string) ([]goFile, certainty, string) {
+	if set, leftOut := s.leftOut.goDirLeftOut(dir, goClause); leftOut {
+		return nil, uncertainLeftOut, set
+	}
+	var out []goFile
+	for _, file := range s.files {
+		if file.Lang != "go" || path.Dir(file.Path) != dir || file.problem != "" {
+			continue
+		}
+		if file.head.Header != "" {
+			out = append(out, goFile{path: file.Path, pkg: file.head.Header})
+		}
+	}
+	return out, certain, ""
+}
+
+func (s *Stored) originStars(origin decl) []string {
+	return nil
+}
+
 func (s *Stored) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
 	if set, leftOut := s.leftOut.goDirLeftOut(dir, name); leftOut {
 		return nil, uncertainLeftOut, set
@@ -369,7 +393,7 @@ func (s *Stored) pythonModuleKind(module string) (pythonModule, certainty, strin
 
 func (file *storedFile) deferred(ref *filefacts.Reference) deferredRef {
 	return deferredRef{
-		kind: deferredKind(ref.Kind), runs: ref.Runs, lang: file.Lang, module: moduleOf(ref.Module), name: ref.Name, dir: path.Dir(file.Path), pkg: ref.Package,
+		kind: deferredKind(ref.Kind), runs: ref.Runs, lang: file.Lang, module: ref.Module.Name, name: ref.Name, dir: path.Dir(file.Path), pkg: ref.Package,
 		relative: ref.Relative, args: argShape{count: ref.Arguments.Count, labels: ref.Arguments.Labels, literal: ref.Arguments.Literal, exact: ref.Arguments.Exact},
 	}
 }
@@ -512,8 +536,8 @@ type boundReference struct {
 const maxBound = 1 << 16
 
 func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference) boundReference {
-	ref := s.layout.placed(file.File, file.deferred(&stored))
-	key := boundKey{kind: ref.kind, relative: ref.relative, runs: ref.runs, lang: ref.lang, module: ref.module.name, name: ref.name, pkg: ref.pkg}
+	ref := file.deferred(&stored)
+	key := boundKey{kind: ref.kind, relative: ref.relative, runs: ref.runs, lang: ref.lang, module: ref.module, name: ref.name, pkg: ref.pkg}
 	switch ref.kind {
 	case deferGoPackage:
 		key.dir = ref.dir
@@ -525,7 +549,7 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 	}
 	found, ok := s.bound[key]
 	if !ok {
-		found.options, found.basis = bindDeferred(s, a.noteLeftOut, file.module, ref)
+		found.options, found.basis = bindDeferred(s, a.noteLeftOut, caller{path: file.Path, module: file.module}, ref)
 		if len(s.bound) >= maxBound {
 			clear(s.bound)
 		}
@@ -567,7 +591,7 @@ func (s *Stored) imports(a *analysis, file *storedFile, q *storedQuestion) {
 			resolution = "unresolved"
 			gap(reason)
 		}
-		a.emit("imports", id, file.Path, int64(n.Line), module, nullable(imp.Alias), nullable(target), resolution)
+		a.emit("imports", id, file.Path, int64(n.Line), module, imp.Name, nullable(imp.Alias), nullable(target), nil, resolution)
 	}
 }
 

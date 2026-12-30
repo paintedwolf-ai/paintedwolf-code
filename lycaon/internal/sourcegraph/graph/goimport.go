@@ -100,9 +100,6 @@ func bindGoImport(o origins, noteLeftOut func(lang, set string), from caller, re
 		case uncertainLeftOut:
 			leftOut = set
 			continue
-		case uncertainOutsideScope:
-			basis = relation.ReasonOutsideScope
-			continue
 		default:
 		}
 		clause, ok := goImportable(files)
