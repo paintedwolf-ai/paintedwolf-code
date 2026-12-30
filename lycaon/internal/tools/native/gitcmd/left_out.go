@@ -38,6 +38,7 @@ type leavingRead struct {
 	dir, root string
 	args      []string
 	files     sandbox.LeftOutFiles
+	places    objectPlaces
 }
 
 // leavesOut returns what a read under ctx leaves out, or nil when that is
@@ -55,8 +56,8 @@ func holding(files sandbox.LeftOutFiles) sandbox.LeftOutFiles {
 
 // read streams the output of a read form, whose revisions args pins, and
 // returns Git's diagnostics and status.
-func (p Prepared) read(ctx context.Context, dir, root string, args []string, out io.Writer) ([]byte, int, error) {
-	r := leavingRead{p: p, dir: dir, root: root, args: args, files: leavesOut(ctx)}
+func (p Prepared) read(ctx context.Context, dir, root string, args []string, places objectPlaces, out io.Writer) ([]byte, int, error) {
+	r := leavingRead{p: p, dir: dir, root: root, args: args, files: leavesOut(ctx), places: places}
 	if r.files == nil {
 		return r.run(ctx, args, nil, out)
 	}
@@ -249,7 +250,9 @@ func (r leavingRead) listTree(ctx context.Context, out io.Writer) ([]byte, int, 
 	if named, ok := revisionPath(r.p.command.beforeDash[0]); ok {
 		base = revisionFile(r.dir, r.root, named)
 	}
-	lines, err := r.treeLines(ctx, nameListings["ls-tree"].of(r.args), base, r.files, out)
+	index := slices.IndexFunc(r.args[1:], func(word string) bool { return !strings.HasPrefix(word, "-") })
+	folders := r.places.folders(r.args[index+1], base)
+	lines, err := r.treeLines(ctx, nameListings["ls-tree"].of(r.args), folders, r.files, out)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -267,7 +270,7 @@ func (r leavingRead) catFile(ctx context.Context, out io.Writer) ([]byte, int, e
 			return nil, 0, err
 		}
 		if files := holding(r.files.ForNames()); shown.tree != "" && files != nil {
-			lines, err := r.treeLines(ctx, shown.listing(), shown.base, files, out)
+			lines, err := r.treeLines(ctx, shown.listing(), r.places.folders(shown.tree, shown.base), files, out)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -361,7 +364,7 @@ func (r leavingRead) showSection(ctx context.Context, options []string, section 
 	}
 	if section[0].tree != "" {
 		if files := holding(r.files.ForNames()); files != nil {
-			lines, err := r.treeLines(ctx, section[0].listing(), section[0].base, files, out)
+			lines, err := r.treeLines(ctx, section[0].listing(), r.places.folders(section[0].tree, section[0].base), files, out)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -420,9 +423,9 @@ func (r leavingRead) shownObjects(ctx context.Context) (options []string, object
 	return options, objects, paths, nil
 }
 
-// treeLines filters the printed entries of a tree in base by the names that args
+// treeLines filters the printed entries of a tree by the names that args
 // lists in the same order.
-func (r leavingRead) treeLines(ctx context.Context, args []string, base string, files sandbox.LeftOutFiles, out io.Writer) (*keptLines, error) {
+func (r leavingRead) treeLines(ctx context.Context, args []string, folders []string, files sandbox.LeftOutFiles, out io.Writer) (*keptLines, error) {
 	lines := &keptLines{out: out, end: '\n'}
 	var names bytes.Buffer
 	if _, status, err := r.list(ctx, args, &names); err != nil || status != 0 {
@@ -430,7 +433,7 @@ func (r leavingRead) treeLines(ctx context.Context, args []string, base string, 
 		return lines, err
 	}
 	for _, name := range strings.Split(strings.TrimSuffix(names.String(), "\x00"), "\x00") {
-		lines.keep = append(lines.keep, !files.Leave(filepath.Join(base, filepath.FromSlash(name))))
+		lines.keep = append(lines.keep, !leaveTreeEntry(files, folders, name))
 	}
 	return lines, nil
 }

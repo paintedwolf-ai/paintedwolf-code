@@ -44,11 +44,10 @@ func grepOperands(spec toolcontract.CommandSpecification, bound commandprogram.B
 // grepSource is one searched object set: a revision or tree, the index, or
 // the tracked working tree.
 type grepSource struct {
-	label  string
-	tree   string
-	prefix bool
-	// base is the folder that holds the searched files.
-	base string
+	label   string
+	tree    string
+	prefix  bool
+	folders []string
 }
 
 type grepFile struct {
@@ -176,7 +175,7 @@ func grepWords(argv commandprogram.BoundArgv, parsed *command) (patterns, before
 func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 	patterns, before, after := grepWords(g.p.Argv, g.p.command)
 	var sources []grepSource
-	var paths, unplaced []string
+	var paths, objects []string
 	var repoRoot *os.Root
 	defer func() {
 		if repoRoot != nil {
@@ -196,9 +195,9 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 					base = revisionFile(dir, g.root, named)
 				} else if object == tree {
 					// A tree on its own does not say where its files lie.
-					unplaced = append(unplaced, tree)
+					objects = append(objects, tree)
 				}
-				sources = append(sources, grepSource{label: word + ":", tree: tree, prefix: !inRevision, base: base})
+				sources = append(sources, grepSource{label: word + ":", tree: tree, prefix: !inRevision, folders: []string{base}})
 				continue
 			}
 		}
@@ -222,8 +221,14 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 		}
 		paths = append(paths, word)
 	}
-	if err := g.p.reviewUnplaced(g.ctx, g.tc, g.root, unplaced); err != nil {
+	places, err := g.p.reviewObjects(g.ctx, g.tc, g.root, objects)
+	if err != nil {
 		return nil, nil, 0, err
+	}
+	for i := range sources {
+		if folders := places[sources[i].tree]; len(folders) > 0 {
+			sources[i].folders = folders
+		}
 	}
 	paths = append(paths, after...)
 	rels, err := repoRelPaths(g.ctx, g.p, dir, g.root, paths)
@@ -239,7 +244,7 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 		if has(g.p.Argv, "--cached") {
 			label = "index"
 		}
-		sources = []grepSource{{tree: label, prefix: true, base: g.root}}
+		sources = []grepSource{{tree: label, prefix: true, folders: []string{g.root}}}
 	}
 	return sources, patterns, 0, nil
 }
@@ -312,7 +317,7 @@ func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
 		} else {
 			oid = fields[2]
 		}
-		if mode == "160000" || leftOut != nil && leftOut.Leave(filepath.Join(source.base, filepath.FromSlash(name))) {
+		if mode == "160000" || leaveTreeEntry(leftOut, source.folders, name) {
 			return nil
 		}
 		files = append(files, grepFile{path: name, oid: oid})

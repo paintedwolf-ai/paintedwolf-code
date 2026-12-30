@@ -307,10 +307,11 @@ func (p Prepared) run(ctx context.Context, tc tools.ToolContext, streams command
 	if err != nil {
 		return 0, err
 	}
-	if err := p.reviewUnplaced(ctx, tc, repo.Root, read.unplaced); err != nil {
+	places, err := p.reviewObjects(ctx, tc, repo.Root, read.objects)
+	if err != nil {
 		return 0, err
 	}
-	diagnostics, status, err := p.read(ctx, dir, repo.Root, read.args, out)
+	diagnostics, status, err := p.read(ctx, dir, repo.Root, read.args, places, out)
 	if out.err != nil {
 		return 0, out.err
 	}
