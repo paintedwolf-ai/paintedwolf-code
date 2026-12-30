@@ -167,7 +167,8 @@ func TestHeldDescriptorAndWorkingDirectorySurviveLeavingTheHandleTable(t *testin
 	for i := range 200 {
 		seed[fmt.Sprintf("many/f%03d", i)] = "x"
 	}
-	v := prepareRealMount(t, nfsdarwin.Config{MaxHandles: 32}, seed)
+	const maxHandles = 32
+	v := prepareRealMount(t, nfsdarwin.Config{MaxHandles: maxHandles}, seed)
 	f, err := os.Open(filepath.Join(v.mnt, "held.txt"))
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -184,20 +185,29 @@ func TestHeldDescriptorAndWorkingDirectorySurviveLeavingTheHandleTable(t *testin
 	if err := holder.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	v.shell(t, `sleep 0; for f in many/*; do cat "$f" > /dev/null; done; ls -l many > /dev/null`)
-	if _, err := f.Stat(); err != nil {
+	walkOut := v.shell(t, `count=0; for f in many/*; do cat "$f" > /dev/null; count=$((count+1)); done; ls -l many > /dev/null; echo "$count"`)
+	if got := strings.TrimSpace(walkOut); got != "200" {
+		t.Fatalf("expected walk to read all 200 files (> MaxHandles=%d), got %q", maxHandles, got)
+	}
+	info, err := f.Stat()
+	if err != nil {
 		t.Fatalf("fstat after walk: %v", err)
 	}
-	buf := make([]byte, 4)
-	if _, err := f.ReadAt(buf, 0); err != nil {
-		t.Fatalf("read after walk: %v", err)
+	const wantHeld = "held content"
+	if info.Size() != int64(len(wantHeld)) {
+		t.Fatalf("fstat size after walk = %d, want %d", info.Size(), len(wantHeld))
+	}
+	buf := make([]byte, len(wantHeld))
+	n, err := f.ReadAt(buf, 0)
+	if err != nil || string(buf[:n]) != wantHeld {
+		t.Fatalf("read after walk = %q (n=%d, err=%v), want %q", string(buf[:n]), n, err, wantHeld)
 	}
 	_, _ = io.WriteString(stdin, "go\n")
 	_ = stdin.Close()
 	if err := holder.Wait(); err != nil {
 		t.Fatalf("working directory after walk: %v (%s)", err, out.String())
 	}
-	if !strings.Contains(out.String(), "inner.txt") {
+	if !strings.Contains(out.String(), "inner.txt") || !strings.Contains(out.String(), "/cwd") {
 		t.Fatalf("working directory after walk: %s", out.String())
 	}
 }
