@@ -140,6 +140,9 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 	t.Setenv("LYCAON_LOG_LEVEL", "debug")
 	t.Setenv("LYCAON_LLM_DEBUG", "1")
 	plants := catalogPlants(t)
+	if len(plants) == 0 {
+		t.Fatal("detector catalog yielded no recognised examples to plant")
+	}
 	managed := "pw-canary-managed-7f3c19e2b84d5a60"
 	plants = append(plants, plant{rule: "managed secret", text: managed, value: managed})
 
@@ -175,10 +178,22 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 			leaks[sink] = append(leaks[sink], owner[value])
 		}
 	}
+	seenWitness := map[string]bool{}
 	for i, req := range h.Recording.AllRequests() {
 		raw, err := json.Marshal(req)
 		testutil.FailErr(t, "encode request", err)
-		note(fmt.Sprintf("model request %d", i), scanner.Found(string(raw)))
+		body := string(raw)
+		for _, w := range placementWitnesses {
+			if strings.Contains(body, w) {
+				seenWitness[w] = true
+			}
+		}
+		note(fmt.Sprintf("model request %d", i), scanner.Found(body))
+	}
+	for _, w := range placementWitnesses {
+		if !seenWitness[w] {
+			t.Errorf("harmless witness %q never reached model requests", w)
+		}
 	}
 	for i, env := range envelopes {
 		note(fmt.Sprintf("event %d (%s)", i, env.Topic), scanner.Found(env.raw))
@@ -233,12 +248,22 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 // plantChunk bounds how many values one file or command carries.
 const plantChunk = 50
 
+// placementWitnesses are harmless tokens planted once per placement (env file,
+// source file, script) so the test proves all three placements ran and reached
+// model requests even if secrets are redacted.
+var placementWitnesses = [3]string{
+	"planted-sink-witness-env",
+	"planted-sink-witness-source",
+	"planted-sink-witness-script",
+}
+
 // plantFiles writes the plants in chunks, rotating each chunk through an env
 // file, a source file and a script that prints it, and returns the calls that
 // read them all. Each value is screened once; every placement is exercised.
 func plantFiles(t *testing.T, project string, plants []plant) []llm.MockToolCall {
 	t.Helper()
 	var calls []llm.MockToolCall
+	var placed [3]bool
 	for start := 0; start < len(plants); start += plantChunk {
 		chunk := plants[start:min(start+plantChunk, len(plants))]
 		n := start / plantChunk
@@ -247,11 +272,23 @@ func plantFiles(t *testing.T, project string, plants []plant) []llm.MockToolCall
 		switch n % 3 {
 		case 0:
 			name, command = fmt.Sprintf(".env.%02d", n), fmt.Sprintf("cat .env.%02d", n)
+			if !placed[0] {
+				fmt.Fprintf(&body, "WITNESS_ENV=%s\n", placementWitnesses[0])
+				placed[0] = true
+			}
 		case 1:
 			name, command = fmt.Sprintf("config_%02d.py", n), fmt.Sprintf("cat config_%02d.py", n)
+			if !placed[1] {
+				fmt.Fprintf(&body, "# %s\n", placementWitnesses[1])
+				placed[1] = true
+			}
 		default:
 			name, command = fmt.Sprintf("emit_%02d.sh", n), fmt.Sprintf("sh emit_%02d.sh", n)
 			body.WriteString("#!/bin/sh\n")
+			if !placed[2] {
+				fmt.Fprintf(&body, "printf '%%s\\n' %s\n", shellQuote(placementWitnesses[2]))
+				placed[2] = true
+			}
 		}
 		for i, p := range chunk {
 			// Each rule sees its whole example: some need the words around the secret.
@@ -266,6 +303,9 @@ func plantFiles(t *testing.T, project string, plants []plant) []llm.MockToolCall
 		}
 		testutil.FailErr(t, "plant "+name, os.WriteFile(filepath.Join(project, name), []byte(body.String()), 0o644))
 		calls = append(calls, llm.MockToolCall{ID: fmt.Sprintf("read-%02d", n), Name: "command", Args: map[string]any{"command": command}})
+	}
+	if !placed[0] || !placed[1] || !placed[2] {
+		t.Fatalf("expected all three placements (env, source, script) to be exercised, got %v", placed)
 	}
 	return calls
 }
@@ -293,12 +333,27 @@ func promptAnsweringCards(t *testing.T, h *wiring.Harness, sess *wire.Session, p
 	}()
 	var out []envelope
 	answered := map[string]bool{}
+	endEventID := uuid.NewString()
+	draining := false
 	for {
 		select {
 		case err := <-done:
 			testutil.FailErr(t, "prompt", err)
-			return out
-		case env := <-stream:
+			done = nil
+			draining = true
+			testutil.FailErr(t, "publish end sentinel", h.Events.Publish(t.Context(), wire.EventTopicActivity, events.PublishKey{
+				Project: sess.ProjectID,
+				Session: sess.ID,
+				EventID: endEventID,
+				Facet:   endEventID,
+			}, map[string]string{"marker": endEventID}))
+		case env, ok := <-stream:
+			if !ok {
+				t.Fatal("event stream closed before end sentinel arrived")
+			}
+			if draining && env.EventID == endEventID {
+				return out
+			}
 			raw, err := json.Marshal(env)
 			testutil.FailErr(t, "encode event", err)
 			out = append(out, envelope{Topic: env.Topic, raw: string(raw)})
