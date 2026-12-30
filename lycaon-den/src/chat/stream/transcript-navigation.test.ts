@@ -39,7 +39,7 @@ describe("transcript viewport reveal", () => {
     await expect(controller.revealAnchor(
       { chicklet: "tool", anchorId: "chosen" },
       { align: "start", element: () => row },
-    )).resolves.toBe(true);
+    )).resolves.toBe("revealed");
     expect(scrollToIndex).not.toHaveBeenCalled();
     expect(scrollToOffset).toHaveBeenCalledWith(220, { glide: false });
     expect(controller.following()).toBe(false);
@@ -63,8 +63,28 @@ describe("transcript viewport reveal", () => {
     abort.abort();
     await controller.revealAnchor({ chicklet: "message", anchorId: "new" });
     finishLoad();
-    await expect(oldReveal).resolves.toBe(false);
+    await expect(oldReveal).resolves.toBe("superseded");
     expect(scrollToIndex.mock.calls).toEqual([[1, { align: "start" }]]);
+  });
+
+  it("retains the cause of a load failure only for the current jump", async () => {
+    const controller = createTranscriptViewportController({ sessionId: () => "s1" });
+    const failure = new Error("history unavailable");
+    const scrollToIndex = vi.fn();
+    controller.attachVirtualWindow(virtualWindow({
+      items: () => [userItem("new")],
+      scrollToIndex,
+      ensureAnchorLoaded: async (anchor) => {
+        if (anchor.anchorId === "old") throw failure;
+      },
+    }));
+    const old = { chicklet: "message", anchorId: "old" } as const;
+    const previous = controller.revealAnchor(old);
+    const next = controller.revealAnchor({ chicklet: "message", anchorId: "new" });
+    await expect(previous).resolves.toBe("superseded");
+    await expect(next).resolves.toBe("revealed");
+    await expect(controller.revealAnchor(old)).rejects.toBe(failure);
+    expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(0, { align: "start" });
   });
 
   it("finds later writes inside a folded diff", async () => {
@@ -83,8 +103,8 @@ describe("transcript viewport reveal", () => {
       }],
       scrollToIndex,
     }));
-    await expect(controller.revealAnchor({ chicklet: "tool", anchorId: "call-second" })).resolves.toBe(true);
-    await expect(controller.revealAnchor({ chicklet: "message", anchorId: "second-write" })).resolves.toBe(true);
+    await expect(controller.revealAnchor({ chicklet: "tool", anchorId: "call-second" })).resolves.toBe("revealed");
+    await expect(controller.revealAnchor({ chicklet: "message", anchorId: "second-write" })).resolves.toBe("revealed");
     expect(scrollToIndex.mock.calls).toEqual([[1, { align: "start" }], [1, { align: "start" }]]);
   });
 
@@ -110,7 +130,7 @@ describe("transcript viewport reveal", () => {
     controller.activateSession("s2", "s1");
     finishLoad?.();
 
-    await expect(revealing).resolves.toBe(false);
+    await expect(revealing).resolves.toBe("superseded");
     expect(scrollToIndex).not.toHaveBeenCalled();
   });
 
@@ -130,7 +150,7 @@ describe("transcript viewport reveal", () => {
           chicklet: "tool",
           anchorId: "call-9",
         }),
-      ).resolves.toBe(true);
+      ).resolves.toBe("revealed");
       expect(ensureAnchorLoaded).toHaveBeenCalledOnce();
       expect(scrollToIndex).toHaveBeenCalledWith(1, { align: "start" });
     } finally {
@@ -147,7 +167,7 @@ describe("transcript viewport reveal", () => {
     const revealing = controller.revealAnchor({ chicklet: "tool", anchorId: "call-late" });
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     items = [userItem("a"), toolItem("b", "call-late")];
-    await expect(revealing).resolves.toBe(true);
+    await expect(revealing).resolves.toBe("revealed");
     expect(scrollToIndex).toHaveBeenCalledWith(1, { align: "start" });
   });
 

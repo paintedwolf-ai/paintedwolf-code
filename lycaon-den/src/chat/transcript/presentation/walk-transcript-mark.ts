@@ -101,8 +101,8 @@ export function installWalkTranscriptMark(): () => void {
             return target?.querySelector<HTMLElement>(":scope > .den-transcript-disclosure-header") ?? target;
           },
         },
-      ).then((revealed) => {
-        if (revealed && epoch === revealEpoch) paint();
+      ).then((result) => {
+        if (result === "revealed" && epoch === revealEpoch) paint();
       }).catch(() => undefined);
     };
     paint();
