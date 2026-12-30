@@ -411,10 +411,6 @@ func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask,
 	return s.Workspace.DestroyWorkerWorkspace(cleanupCtx, &workspace.Binding{
 		ID:   task.ID,
 		Root: task.WorkspaceRoot,
-		Removal: func(ctx context.Context) (workspace.RemovalGrounds, error) {
-			held, err := s.Lanes.Holds(ctx, task)
-			return workspace.RemovalGrounds{InUse: held, DecidedCheckpoint: decided}, err
-		},
 	})
 }
 

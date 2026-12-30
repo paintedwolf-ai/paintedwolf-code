@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -12,6 +13,110 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// DamagedError is a job that was read but holds a value the host cannot use. Another read gives
+// the same answer. Task carries what is readable: enough to show the worker and to stop it, not
+// to decide anything about its result.
+type DamagedError struct {
+	Task *api.WorkerTask
+	Err  error
+}
+
+func (e *DamagedError) Error() string {
+	return fmt.Sprintf("worker job %s is damaged: %v", e.Task.ID, e.Err)
+}
+func (e *DamagedError) Unwrap() error { return e.Err }
+
+// Is reports the job as a damaged stored value, whichever of its values it is.
+func (e *DamagedError) Is(target error) bool { return target == db.ErrDamaged }
+
+// StoppableTask carries the readable identity, state, claim, and workspace of a
+// worker job — including a damaged one — without its scope, so stop and
+// settlement paths cannot infer a scope from an unreadable job.
+type StoppableTask struct {
+	ID                    string
+	ProjectID             string
+	ParentSessionID       string
+	ChildSessionID        string
+	AgentType             string
+	WorkflowRunID         string
+	WorkflowPhase         string
+	WorkflowWorkID        string
+	WorkerRecordID        string
+	ExecutionTarget       api.ExecutionTarget
+	Status                api.WorkerStatus
+	ClaimedBy             string
+	ClaimToken            string
+	Attempt               int
+	WorkspacePath         string
+	WorkspaceRootID       string
+	WorkspaceRoot         string
+	WorkspaceBaselinePath string
+	WorkspaceOverlayPath  string
+	OverlayID             string
+	Files                 []string
+	Result                *api.WorkerResult
+	Error                 string
+}
+
+// StoppableFromTask projects a healthy WorkerTask into a StoppableTask without scope.
+func StoppableFromTask(task *api.WorkerTask) *StoppableTask {
+	if task == nil {
+		return nil
+	}
+	return &StoppableTask{
+		ID:                    task.ID,
+		ProjectID:             task.ProjectID,
+		ParentSessionID:       task.ParentSessionID,
+		ChildSessionID:        task.ChildSessionID,
+		AgentType:             task.AgentType,
+		WorkflowRunID:         task.WorkflowRunID,
+		WorkflowPhase:         task.WorkflowPhase,
+		WorkflowWorkID:        task.WorkflowWorkID,
+		WorkerRecordID:        task.WorkerRecordID,
+		ExecutionTarget:       task.ExecutionTarget,
+		Status:                task.Status,
+		ClaimedBy:             task.ClaimedBy,
+		ClaimToken:            task.ClaimToken,
+		Attempt:               task.Attempt,
+		WorkspacePath:         task.WorkspacePath,
+		WorkspaceRootID:       task.WorkspaceRootID,
+		WorkspaceRoot:         task.WorkspaceRoot,
+		WorkspaceBaselinePath: task.WorkspaceBaselinePath,
+		WorkspaceOverlayPath:  task.WorkspaceOverlayPath,
+		OverlayID:             task.OverlayID,
+		Files:                 slices.Clone(task.Files),
+		Result:                task.Result,
+		Error:                 task.Error,
+	}
+}
+
+// ReadableForStop unwraps a healthy task or DamagedError into a StoppableTask
+// without exposing any Scope field to stop or cleanup paths.
+func ReadableForStop(task *api.WorkerTask, err error) (*StoppableTask, bool, error) {
+	if err == nil {
+		return StoppableFromTask(task), false, nil
+	}
+	var damaged *DamagedError
+	if errors.As(err, &damaged) && damaged.Task != nil {
+		return StoppableFromTask(damaged.Task), true, nil
+	}
+	return nil, false, err
+}
+
+// ReadableTask unwraps a DamagedError into its readable task projection so
+// callers that display, stop, or settle a job can proceed without guessing the
+// unreadable fields. Non-damage read errors are returned unchanged.
+func ReadableTask(task *api.WorkerTask, err error) (*api.WorkerTask, bool, error) {
+	if err == nil {
+		return task, false, nil
+	}
+	var damaged *DamagedError
+	if errors.As(err, &damaged) && damaged.Task != nil {
+		return damaged.Task, true, nil
+	}
+	return nil, false, err
+}
 
 // FromRow maps a generated worker_jobs row onto the wire type.
 func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {
