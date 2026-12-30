@@ -89,6 +89,18 @@ class ProtectedGuiConversationTests(unittest.TestCase):
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}):
             self.assertEqual(conversation_gui.chat_and_workflow_protected_gui({})[0], 'failed')
 
+        # Negative control 4: workflow check fails -> failed
+        workflow.return_value = (False, {'reason': 'workflow failed'})
+        with patch.object(conversation_gui, 'InstalledApp', return_value=_fake_app()), \
+                patch.object(conversation_gui, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
+                patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
+                patch.object(conversation_gui.profile_observer, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'idle'}]):
+            st_wf, obs_wf, _ = conversation_gui.chat_and_workflow_protected_gui({})
+        self.assertEqual(st_wf, 'failed')
+        self.assertFalse(obs_wf['sub_assertions']['multi_step_workflow_behavior_observed'])
+        workflow.return_value = (True, {'finished': {'phase': 'work'}})
+
         # Timeout polling idle returns (False, 'busy')
         with patch.object(conversation_gui.profile_observer, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'busy'}]), \
                 patch.object(conversation_gui.profile_observer.time, 'monotonic', side_effect=[0.0, 0.5, 31.0]), \

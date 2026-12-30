@@ -93,7 +93,29 @@ class NativeInputMailboxTests(unittest.TestCase):
                     patch.object(mailbox.sys, 'stdout', output):
                 mailbox.serve(self.execution, 'owned-fedora')
             self.assertEqual(mailbox.decode(output.buffer.getvalue()), {'state': 'waiting'})
-            with patch.object(mailbox.sys, 'stdin', Pipe(b'{"operation":"exec","command":"foreign"}\n')):
+
+            # Exercise ack branch: stores ack.json once and refuses replay.
+            selected.write('request.json', {'id': 'req-1'})
+            ack_out = Pipe()
+            ack_cmd = b'{"operation":"ack","acknowledgment":{"ok":true}}\n'
+            with patch.object(mailbox, 'Mailbox', return_value=selected), \
+                    patch.object(protocol, 'request', return_value=None), \
+                    patch.object(protocol, 'acknowledgment', return_value=None), \
+                    patch.object(mailbox.sys, 'stdin', Pipe(ack_cmd + b'{"operation":"close"}\n')), \
+                    patch.object(mailbox.sys, 'stdout', ack_out):
+                mailbox.serve(self.execution, 'owned-fedora')
+            self.assertEqual(mailbox.decode(ack_out.buffer.getvalue()), {'state': 'acknowledged'})
+            self.assertEqual(selected.read('ack.json'), {'ok': True})
+            with patch.object(mailbox, 'Mailbox', return_value=selected), \
+                    patch.object(protocol, 'request', return_value=None), \
+                    patch.object(protocol, 'acknowledgment', return_value=None), \
+                    patch.object(mailbox.sys, 'stdin', Pipe(ack_cmd)), \
+                    patch.object(mailbox.sys, 'stdout', Pipe()):
+                with self.assertRaisesRegex(ValueError, 'replayed'):
+                    mailbox.serve(self.execution, 'owned-fedora')
+
+            with patch.object(mailbox, 'Mailbox', return_value=selected), \
+                    patch.object(mailbox.sys, 'stdin', Pipe(b'{"operation":"exec","command":"foreign"}\n')):
                 with self.assertRaises(ValueError):
                     mailbox.serve(self.execution, 'owned-fedora')
 

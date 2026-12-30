@@ -377,7 +377,9 @@ class InstalledPerformanceTests(unittest.TestCase):
             def streams(self):
                 return {'app-stdout': b'out', 'app-stderr': b'err'}
 
-        with patch.object(performance, 'InstalledApp', _FakeApp), \
+        with tempfile.TemporaryDirectory() as fake_home, \
+                patch.dict(os.environ, {'HOME': fake_home, 'XDG_CONFIG_HOME': str(Path(fake_home) / '.config')}), \
+                patch.object(performance, 'InstalledApp', _FakeApp), \
                 patch.object(performance, 'probe_gpu_and_session', side_effect=CaseFailed('software-renderer-detected')):
             with self.assertRaises(CaseFailed) as ctx:
                 performance.resource_samples({'artifact': {'architecture': 'amd64'}})
