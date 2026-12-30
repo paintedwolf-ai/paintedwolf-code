@@ -265,7 +265,7 @@ func (layout evidenceLayout) body(content string, origin api.MessageOrigin) (str
 }
 
 // tagToolHandleOnCommit persists the evidence record and stamps the host handle on the tool result.
-func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, msg *api.Message, eligible bool, layout) error {
+func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, msg *api.Message, eligible bool, layout evidenceLayout) error {
 	if msg == nil {
 		return nil
 	}
