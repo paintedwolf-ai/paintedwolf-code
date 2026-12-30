@@ -3,6 +3,7 @@ package projectadmin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"log/slog"
 	"net/http"
@@ -81,15 +82,19 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	}
 	defer resumeCatalog()
 	if force && dependents.HasAny() {
-		if err := s.Sessions.ProjectControl.ForceCancelForRootDetach(r.Context(), id, rootID, dependents, detachedPath); err != nil {
+		hooks := projectcontrol.ForceCancelHooks{
+			ReadDocuments: func(readCtx context.Context) ([]projectcontrol.RootDependentDocument, error) {
+				withDocs, docErr := s.withEditorDocumentDependents(readCtx, projectcontrol.RootDependents{}, id, rootID)
+				if docErr != nil {
+					return nil, docErr
+				}
+				return withDocs.Documents, nil
+			},
+		}
+		if err := s.Sessions.ProjectControl.ForceCancelForRootDetach(r.Context(), id, rootID, dependents, detachedPath, hooks); err != nil {
 			var changed *projectcontrol.DependentsChangedError
 			if errors.As(err, &changed) {
-				refreshed, docErr := s.withEditorDocumentDependents(r.Context(), changed.Dependents, id, rootID)
-				if docErr != nil {
-					s.responses.InternalError(w, r, docErr)
-					return
-				}
-				s.Projects.writeRootBusy(w, refreshed)
+				s.Projects.writeRootBusy(w, changed.Dependents)
 				return
 			}
 			var stopErr *projectcontrol.ForceStopError
@@ -103,7 +108,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	}
 	if force {
 		if err := waitForDrain(r.Context()); err != nil {
-			s.responses.InternalError(w, r, err)
+			s.responses.Fail(w, wire.ApiErrorCodeProjectBusy, fmt.Sprintf("could not wait for project work to finish: %v", err))
 			return
 		}
 	} else if !s.MutationGate.MutationDrained(id) {

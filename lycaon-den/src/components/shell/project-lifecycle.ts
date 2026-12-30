@@ -380,7 +380,7 @@ export function createWorkspaceProjectRemoval(
     },
     report: (error) => noticeReporterFor(APP_SCOPE).reportError(error),
     notify: (notice) => noticeReporterFor(APP_SCOPE).publish(notice),
-    progress: (projectId, progress) => {
+    progress: (projectId, progress, cancel) => {
       if (!progress) {
         withdrawNotice("project_removal_running");
         return;
@@ -397,6 +397,21 @@ export function createWorkspaceProjectRemoval(
         title: CLIENT_NOTICES.project_removal_running.title,
         message: `${props.projects.summary(projectId)?.displayName ?? "Project"}: ${phase}. You can keep using other projects.`,
         severity: "info",
+        interaction: cancel
+          ? {
+              actions: [
+                {
+                  id: "cancel-project-removal",
+                  label: "Cancel deletion",
+                  variant: "secondary",
+                  dismiss: false,
+                  run: () => {
+                    void cancel();
+                  },
+                },
+              ],
+            }
+          : undefined,
       });
     },
     extensionsChanged: () => { void invalidateContributionFrame(); },

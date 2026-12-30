@@ -13,30 +13,55 @@ func (o *Owner) live(projectID, operationID string) (wire.ProjectRemovalResult, 
 	return result, ok && result.ProjectID == projectID
 }
 
-func (o *Owner) liveCancel(projectID, operationID string) (wire.ProjectRemovalResult, context.CancelFunc, bool) {
+type cancelStatus int
+
+const (
+	cancelStatusNotLive cancelStatus = iota
+	cancelStatusActive
+	cancelStatusCommitted
+)
+
+func (o *Owner) liveCancel(projectID, operationID string) (wire.ProjectRemovalResult, context.CancelCauseFunc, cancelStatus) {
 	o.activeMu.Lock()
 	defer o.activeMu.Unlock()
 	result, ok := o.active[operationID]
 	if !ok || result.ProjectID != projectID {
-		return wire.ProjectRemovalResult{}, nil, false
+		return wire.ProjectRemovalResult{}, nil, cancelStatusNotLive
+	}
+	if o.committed[operationID] {
+		return wire.ProjectRemovalResult{}, nil, cancelStatusCommitted
 	}
 	if o.canceled == nil {
 		o.canceled = make(map[string]bool)
 	}
 	o.canceled[operationID] = true
-	return result, o.cancels[operationID], true
+	return result, o.cancels[operationID], cancelStatusActive
 }
 
-func (o *Owner) setCancel(operationID string, cancel context.CancelFunc) {
+func (o *Owner) setCancel(operationID string, cancel context.CancelCauseFunc) {
 	o.activeMu.Lock()
 	defer o.activeMu.Unlock()
 	if o.cancels == nil {
-		o.cancels = make(map[string]context.CancelFunc)
+		o.cancels = make(map[string]context.CancelCauseFunc)
 	}
 	o.cancels[operationID] = cancel
 	if o.canceled[operationID] && cancel != nil {
-		cancel()
+		cancel(errUserCanceled)
 	}
+}
+
+func (o *Owner) commitOperation(operationID string, commitCtx context.Context) (context.Context, error) {
+	o.activeMu.Lock()
+	defer o.activeMu.Unlock()
+	if o.canceled[operationID] {
+		return nil, errUserCanceled
+	}
+	if o.committed == nil {
+		o.committed = make(map[string]bool)
+	}
+	o.committed[operationID] = true
+	delete(o.cancels, operationID)
+	return commitCtx, nil
 }
 
 // liveForProject reports whether any accepted operation for the project is still running.
@@ -78,4 +103,5 @@ func (o *Owner) forget(operationID string) {
 	delete(o.active, operationID)
 	delete(o.cancels, operationID)
 	delete(o.canceled, operationID)
+	delete(o.committed, operationID)
 }

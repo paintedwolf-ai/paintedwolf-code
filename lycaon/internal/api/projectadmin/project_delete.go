@@ -14,9 +14,25 @@ import (
 )
 
 func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expectedDigest string, report func(wire.ProjectRemovalProgress)) error {
+	gate := projectremoval.CancelGateFromContext(ctx)
+	cancelFailure := func() error {
+		return &projectremoval.Failure{
+			Code:    projectremoval.FailureCodeProjectRemovalCanceled,
+			Message: gate.CanceledMessage(),
+		}
+	}
+	wrapPreCommitErr := func(err error) error {
+		if err != nil && gate.IsUserCanceled(ctx) {
+			return cancelFailure()
+		}
+		return err
+	}
+	if gate.IsUserCanceled(ctx) {
+		return cancelFailure()
+	}
 	release, waitForDrain, err := s.acquireProjectDeletion(ctx, id)
 	if err != nil {
-		return err
+		return wrapPreCommitErr(err)
 	}
 	var resumeWatch func()
 	deleted := false
@@ -31,18 +47,18 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	}()
 	p, err := project.GetForRemoval(ctx, s.Registry, id)
 	if err != nil {
-		return err
+		return wrapPreCommitErr(err)
 	}
 	unfenceBg := s.Sessions.ProjectControl.FenceProjectBackground(id)
 	defer unfenceBg()
 	removedRootPaths := rootPathsOf(p)
 	dependents, err := s.Sessions.ProjectControl.ProjectDependents(ctx, id)
 	if err != nil {
-		return err
+		return wrapPreCommitErr(err)
 	}
 	dependents, err = s.Roots.withEditorDocumentDependents(ctx, dependents, id, "")
 	if err != nil {
-		return err
+		return wrapPreCommitErr(err)
 	}
 	liveDigest, err := dependents.Digest()
 	if err != nil {
@@ -57,22 +73,32 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	}
 	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(ctx, id, removedRootPaths)
 	if err != nil {
-		return err
+		return wrapPreCommitErr(err)
 	}
 	defer resumeCatalog()
 	if force && dependents.HasAny() {
-		if err := s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, id, dependents); err != nil {
+		hooks := projectcontrol.ForceCancelHooks{
+			ReadDocuments: func(readCtx context.Context) ([]projectcontrol.RootDependentDocument, error) {
+				withDocs, docErr := s.Roots.withEditorDocumentDependents(readCtx, projectcontrol.RootDependents{}, id, "")
+				if docErr != nil {
+					return nil, docErr
+				}
+				return withDocs.Documents, nil
+			},
+			OnWorkStopped:      gate.RecordWorkStopped,
+			OnOverlayDiscarded: gate.RecordOverlayDiscarded,
+		}
+		if err := s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, id, dependents, hooks); err != nil {
+			if gate.IsUserCanceled(ctx) {
+				return cancelFailure()
+			}
 			var changed *projectcontrol.DependentsChangedError
 			if errors.As(err, &changed) {
-				refreshed, docErr := s.Roots.withEditorDocumentDependents(ctx, changed.Dependents, id, "")
-				if docErr != nil {
-					return docErr
-				}
-				refreshedDigest, digestErr := refreshed.Digest()
+				refreshedDigest, digestErr := changed.Dependents.Digest()
 				if digestErr != nil {
 					return digestErr
 				}
-				return projectRemovalBusyFailure(id, refreshed, refreshedDigest, "The project has in-flight dependents.")
+				return projectRemovalBusyFailure(id, changed.Dependents, refreshedDigest, "The project has in-flight dependents.")
 			}
 			return &projectremoval.Failure{
 				Code:    projectremoval.FailureCodeProjectRemovalFailed,
@@ -81,37 +107,36 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 		}
 	}
 	if err := s.Sessions.ProjectControl.StopProjectBackground(ctx, id); err != nil {
-		return err
+		return wrapPreCommitErr(err)
 	}
 	if force {
 		if err := waitForDrain(ctx); err != nil {
-			if errors.Is(err, context.Canceled) {
-				return &projectremoval.Failure{
-					Code:    projectremoval.FailureCodeProjectRemovalFailed,
-					Message: "Project deletion was canceled.",
-				}
-			}
-			return err
+			return wrapPreCommitErr(err)
 		}
 	} else if !s.MutationGate.MutationDrained(id) {
 		return projectRemovalBusyFailure(id, dependents, liveDigest, "The project has in-flight work.")
 	}
 	resumeWatch, err = s.sourceWatch.SuspendProjectWatch(ctx, id)
 	if err != nil {
-		return err
+		return wrapPreCommitErr(err)
+	}
+	// Point of no return: atomically lock out user cancel before retiring any chat.
+	commitCtx, err := gate.EnterPointOfNoReturn(ctx)
+	if err != nil {
+		return cancelFailure()
 	}
 	// Retiring a chat takes its lock, which a turn waiting for this project holds.
 	s.MutationGate.RefuseTurns(id)
-	if err := s.Sessions.Chats.RetireForProjectDelete(ctx, id, func(completed, total int) {
+	if err := s.Sessions.Chats.RetireForProjectDelete(commitCtx, id, func(completed, total int) {
 		report(wire.ProjectRemovalProgress{Phase: "chats", Completed: completed, Total: total})
 	}); err != nil {
 		return err
 	}
-	mutationCtx := ctx
+	mutationCtx := commitCtx
 	if force {
 		mutationCtx = project.WithForcedLifecycle(mutationCtx)
 	}
-	removeSecretValues, err := s.ManagedSecrets.ProjectRemoval(ctx, id)
+	removeSecretValues, err := s.ManagedSecrets.ProjectRemoval(commitCtx, id)
 	if err != nil {
 		return err
 	}
@@ -121,17 +146,17 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	}
 	deleted = true
 	if files := s.Sessions.ToolContext.CredentialFiles; files != nil {
-		if err := files.ForgetProject(context.WithoutCancel(ctx), id); err != nil {
-			slog.WarnContext(ctx, "remove credential-file evidence after project delete", "project_id", id, "error", err)
+		if err := files.ForgetProject(context.WithoutCancel(commitCtx), id); err != nil {
+			slog.WarnContext(commitCtx, "remove credential-file evidence after project delete", "project_id", id, "error", err)
 		}
 	}
 	if removeSecretValues != nil {
 		if err := removeSecretValues(); err != nil {
-			slog.WarnContext(ctx, "remove managed secrets after project delete", "project_id", id, "err", err)
+			slog.WarnContext(commitCtx, "remove managed secrets after project delete", "project_id", id, "err", err)
 		}
 	}
 	report(wire.ProjectRemovalProgress{Phase: "files"})
-	s.finishProjectDeletion(ctx, p, dependents, removedRootPaths)
+	s.finishProjectDeletion(commitCtx, p, dependents, removedRootPaths)
 	return nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -343,10 +344,15 @@ func TestHandleDetachProjectRootFailedStopReturnsStructuredErrorNot500(t *testin
 	testutil.FailErr(t, "decode root_busy", json.Unmarshal(w1.Body.Bytes(), &busy))
 	digest, _ := busy.Details["dependents_digest"].(string)
 
-	// Forced detach with valid digest when chat stop fails returns structured 409 (not 500).
+	// Forced detach with valid digest when chat stop fails returns structured 409 (not 500) with code and chat name.
 	w2 := httptest.NewRecorder()
 	router.ServeHTTP(w2, httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/projects/"+created.ID+"/roots/"+rootID+"?force=true&dependents_digest="+digest, nil))
 	if w2.Code != http.StatusConflict {
 		t.Fatalf("failed forced detach status = %d, want 409 structured error; body=%s", w2.Code, w2.Body.String())
+	}
+	var stopErrResp wire.ErrorResponse
+	testutil.FailErr(t, "decode stop failure", json.Unmarshal(w2.Body.Bytes(), &stopErrResp))
+	if stopErrResp.Code != wire.ApiErrorCodeProjectBusy || !strings.Contains(stopErrResp.Message, "Stuck Chat") {
+		t.Fatalf("failed forced detach response = %+v, want project_busy naming Stuck Chat", stopErrResp)
 	}
 }

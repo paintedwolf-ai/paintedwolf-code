@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -78,53 +77,6 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelSessionMismatch, map[string]any{"job_id": jobID})
 	}
 	return s.cancelTask(ctx, task, sessionID, reason, CancelGraceful)
-}
-
-// AbortWorkersForRoot immediately aborts in-flight jobs whose sandbox includes rootID.
-func (s *CancelService) AbortWorkersForRoot(ctx context.Context, projectID, rootID string, projectRoots []projectroot.RootRef, reason string) error {
-	if s == nil || s.Queue == nil || s.Tasks == nil {
-		return nil
-	}
-	projectID = strings.TrimSpace(projectID)
-	rootID = strings.TrimSpace(rootID)
-	if projectID == "" || rootID == "" {
-		return nil
-	}
-	detached, ok := projectroot.RootRefByID(projectRoots, rootID)
-	if !ok {
-		return nil
-	}
-	fenceCtx, cancel := cancellationFenceContext(ctx)
-	defer cancel()
-	tasks, err := s.Tasks.List(fenceCtx, projectID, api.WorkerStatusUnsettledValues()...)
-	if err != nil {
-		return err
-	}
-	var selected []api.WorkerTask
-	for _, task := range tasks {
-		if projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {
-			selected = append(selected, task)
-		}
-	}
-	return s.abortTasks(ctx, selected, reason)
-}
-
-// AbortWorkersForProject immediately aborts every unsettled job belonging to projectID.
-func (s *CancelService) AbortWorkersForProject(ctx context.Context, projectID, reason string) error {
-	if s == nil || s.Queue == nil || s.Tasks == nil {
-		return nil
-	}
-	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
-		return nil
-	}
-	fenceCtx, cancel := cancellationFenceContext(ctx)
-	defer cancel()
-	tasks, err := s.Tasks.List(fenceCtx, projectID, api.WorkerStatusUnsettledValues()...)
-	if err != nil {
-		return err
-	}
-	return s.abortTasks(ctx, tasks, reason)
 }
 
 // AbortWorkerJobs immediately aborts only the specified unsettled jobs belonging to projectID.

@@ -10,7 +10,7 @@ const assessment: ProjectRemovalAssessment = {project_id:"p", assessment_token:"
 const result: ProjectRemovalResult = {operation_id:"op",project_id:"p",project_state:"deleted",cleanup_state:"removed",extensions:["acme/one"],reason:"",failure_code:"",documents:0,sessions:0,workers:0,overlays:0};
 function setup() {
   let id = 0;
-  const client = {assessProjectRemoval:vi.fn(async(_id: string)=>assessment),createProjectRemoval:vi.fn(async(_id: string, _request: ProjectRemovalRequest)=>result),getProjectRemoval:vi.fn(async(_id: string, _operationId: string)=>result),listProjectBackgroundProcesses:vi.fn(async(_id: string)=>({processes:[] as ProjectBackgroundProcess[],revision:1}))};
+  const client = {assessProjectRemoval:vi.fn(async(_id: string)=>assessment),createProjectRemoval:vi.fn(async(_id: string, _request: ProjectRemovalRequest)=>result),getProjectRemoval:vi.fn(async(_id: string, _operationId: string)=>result),cancelProjectRemoval:vi.fn(async(_id: string, _operationId: string)=>result),listProjectBackgroundProcesses:vi.fn(async(_id: string)=>({processes:[] as ProjectBackgroundProcess[],revision:1}))};
   const confirm = vi.fn(async(_request: import("../../platform/interaction/confirm-dialog.ts").ConfirmDestructiveRequest)=>true);
   const review = vi.fn(async (_assessment: ProjectRemovalAssessment | null): Promise<string[] | null> => ["acme/one"]);
   const prepare = vi.fn(async()=>{});

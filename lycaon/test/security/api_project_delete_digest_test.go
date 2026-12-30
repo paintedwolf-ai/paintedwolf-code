@@ -569,7 +569,14 @@ func TestProjectDeleteCoversPreparingChatFolderlessProjectAndMutationGateBusy(t 
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if settled.ProjectState != "retained" || settled.FailureCode != "project_removal_failed" {
-		t.Fatalf("canceled waiting removal = %+v, want retained + project_removal_failed", settled)
+	if settled.ProjectState != "retained" || settled.FailureCode != "project_removal_canceled" {
+		t.Fatalf("canceled waiting removal = %+v, want retained + project_removal_canceled", settled)
+	}
+
+	// 4. Canceling an already-finished operation returns 409, not 200.
+	delAgainW := httptest.NewRecorder()
+	h.Server.ServeHTTP(delAgainW, AuthedRequest(t, http.MethodDelete, "/v1/projects/"+busyProj.ID+"/removals/"+waitOpID, nil))
+	if delAgainW.Code != http.StatusConflict {
+		t.Fatalf("DELETE already-finished removal status = %d, want 409; body=%s", delAgainW.Code, delAgainW.Body.String())
 	}
 }

@@ -15,14 +15,14 @@ const seams = vi.hoisted(() => ({
   client: null as ReturnType<typeof createLycaonClient> | null,
   prepare: vi.fn(async () => undefined), retire: vi.fn(), thumbnail: vi.fn(), invalidate: vi.fn(async () => undefined),
   report: vi.fn(), notify: vi.fn((_notice: import("../../notices/notice-model.ts").NoticeInput) => {}), assess: vi.fn(), remove: vi.fn(), lookup: vi.fn(),
-  detachRoot: vi.fn(), listBg: vi.fn(async (): Promise<{ processes: unknown[]; revision?: number }> => ({ processes: [], revision: 1 })), confirm: vi.fn(),
+  cancel: vi.fn(), detachRoot: vi.fn(), listBg: vi.fn(async (): Promise<{ processes: unknown[]; revision?: number }> => ({ processes: [], revision: 1 })), confirm: vi.fn(),
 }));
 vi.mock("../../files/documents/project-files-buffer-lifecycle.ts", () => ({ prepareFilesRootDetach: seams.prepare, dropFilesBuffersForRoot: vi.fn() }));
 vi.mock("../../home/thumbnail-store.ts", () => ({ forgetProjectThumbnail: seams.thumbnail }));
 vi.mock("../../contributions/contribution-store.ts", () => ({ invalidateContributionFrame: seams.invalidate }));
 vi.mock("../../platform/interaction/confirm-dialog.ts", () => ({ confirmDestructive: (...args: unknown[]) => seams.confirm(...args) }));
 vi.mock("../../platform/connection/app-connection.ts", () => ({ getEntityRetire: () => ({ project: seams.retire }),
-  getLycaonClient: () => seams.client ?? ({ assessProjectRemoval: seams.assess, createProjectRemoval: seams.remove, getProjectRemoval: seams.lookup, detachProjectRoot: seams.detachRoot, listProjectBackgroundProcesses: seams.listBg }),
+  getLycaonClient: () => seams.client ?? ({ assessProjectRemoval: seams.assess, createProjectRemoval: seams.remove, getProjectRemoval: seams.lookup, cancelProjectRemoval: seams.cancel, detachProjectRoot: seams.detachRoot, listProjectBackgroundProcesses: seams.listBg }),
   noticeReporterFor: () => ({ reportError: seams.report, publish: seams.notify }) }));
 
 describe("workspace project retirement", () => {
@@ -82,6 +82,59 @@ it("updates one existing app notice with host progress and withdraws it at settl
   expect(selectAppNotices(notices.index())).toHaveLength(0);
   expect(seams.retire).toHaveBeenCalledWith("project");
   expect(seams.report).not.toHaveBeenCalled();
+});
+
+it("offers Cancel deletion during preparing, hides it once chats begin, and reports 409 reason", async () => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  const notices = createNoticeStore();
+  registerNoticePublisher(notices);
+  onTestFinished(() => { registerNoticePublisher(null); vi.useRealTimers(); });
+  seams.notify.mockImplementation((notice) => notices.publish(notice, APP_SCOPE));
+  seams.cancel.mockRejectedValueOnce(
+    new LycaonApiError("Project deletion has already started and can no longer be canceled.", 409, "project_busy"),
+  );
+  seams.assess.mockResolvedValue({ assessment_token: "assessment", extensions: [] });
+  seams.remove.mockResolvedValue({
+    operation_id: "op-cancel-1",
+    project_state: "unknown",
+    progress: { phase: "preparing", completed: 0, total: 0 },
+  });
+  seams.lookup
+    .mockResolvedValueOnce({
+      operation_id: "op-cancel-1",
+      project_state: "unknown",
+      progress: { phase: "chats", completed: 1, total: 2 },
+    })
+    .mockResolvedValueOnce({ project_state: "deleted", cleanup_state: "removed" });
+
+  const controller = createRoot((dispose) => {
+    onTestFinished(dispose);
+    return createWorkspaceProjectRemoval({ shell: createShellStore("connected"), projects: {
+      byId: () => ({ roots: [] }), summary: () => ({ displayName: "Garden" }), drop: vi.fn(),
+    } as never, recents: { removeRecentsForProject: vi.fn() } as never });
+  });
+  const done = controller.deleteProject("project", { confirmed: true });
+  await vi.advanceTimersByTimeAsync(0);
+
+  const preparingRows = selectAppNotices(notices.index());
+  expect(preparingRows).toHaveLength(1);
+  const cancelAction = preparingRows[0]?.interaction?.actions?.find((a) => a.label === "Cancel deletion");
+  expect(cancelAction).toBeDefined();
+  cancelAction?.run?.();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(seams.cancel).toHaveBeenCalledTimes(1);
+  expect(seams.report).toHaveBeenCalledWith(
+    expect.objectContaining({ status: 409, message: expect.stringContaining("already started") }),
+  );
+
+  await vi.advanceTimersByTimeAsync(1000);
+  const chatsRows = selectAppNotices(notices.index());
+  expect(chatsRows).toHaveLength(1);
+  expect(chatsRows[0]?.interaction).toBeUndefined();
+
+  await vi.advanceTimersByTimeAsync(1000);
+  await done;
 });
 
 describe("workspace root detach running commands", () => {

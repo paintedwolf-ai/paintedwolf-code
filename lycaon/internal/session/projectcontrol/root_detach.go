@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -12,7 +13,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const rootDetachCancelReason = "folder removed"
+const (
+	rootDetachCancelReason = "folder removed"
+	forceStopSettleTimeout = 30 * time.Second
+	forceStopPollInterval  = 100 * time.Millisecond
+)
+
+// ForceCancelHooks lets callers supply live document checks and record
+// already-applied side effects for cancellation reporting.
+type ForceCancelHooks struct {
+	ReadDocuments      func(context.Context) ([]RootDependentDocument, error)
+	OnWorkStopped      func()
+	OnOverlayDiscarded func()
+}
 
 // DependentsChangedError reports that new dependents appeared after the caller's
 // confirmed list, so the caller should re-confirm the refreshed set.
@@ -34,12 +47,8 @@ type ForceStopError struct {
 func (e *ForceStopError) Error() string { return e.Message }
 func (e *ForceStopError) Unwrap() error { return e.Err }
 
-type workerJobAborter interface {
-	AbortWorkerJobs(ctx context.Context, projectID string, jobIDs []string, reason string) error
-}
-
 // ForceCancelForRootDetach cleanly stops every dependent before the root row is removed.
-func (m *Service) ForceCancelForRootDetach(ctx context.Context, projectID, rootID string, dependents RootDependents, detachedPath string) error {
+func (m *Service) ForceCancelForRootDetach(ctx context.Context, projectID, rootID string, dependents RootDependents, detachedPath string, hooks ...ForceCancelHooks) error {
 	if m == nil {
 		return fmt.Errorf("session manager not configured")
 	}
@@ -53,11 +62,15 @@ func (m *Service) ForceCancelForRootDetach(ctx context.Context, projectID, rootI
 		reason = fmt.Sprintf("%s: %s", rootDetachCancelReason, path)
 	}
 	ctx = bgprocess.WithTerminationReason(ctx, bgprocess.TerminationRootDetached)
-	return m.forceCancelDependents(ctx, projectID, rootID, dependents, reason, detachedPath)
+	var h ForceCancelHooks
+	if len(hooks) > 0 {
+		h = hooks[0]
+	}
+	return m.forceCancelDependents(ctx, projectID, rootID, dependents, reason, detachedPath, h)
 }
 
 // ForceCancelForProjectDelete stops dependents across every root before project delete.
-func (m *Service) ForceCancelForProjectDelete(ctx context.Context, projectID string, dependents RootDependents) error {
+func (m *Service) ForceCancelForProjectDelete(ctx context.Context, projectID string, dependents RootDependents, hooks ...ForceCancelHooks) error {
 	if m == nil {
 		return fmt.Errorf("session manager not configured")
 	}
@@ -66,10 +79,14 @@ func (m *Service) ForceCancelForProjectDelete(ctx context.Context, projectID str
 		return fmt.Errorf("project_id required")
 	}
 	ctx = bgprocess.WithTerminationReason(ctx, bgprocess.TerminationProjectDeleted)
-	return m.forceCancelDependents(ctx, projectID, "", dependents, "project deleted", "")
+	var h ForceCancelHooks
+	if len(hooks) > 0 {
+		h = hooks[0]
+	}
+	return m.forceCancelDependents(ctx, projectID, "", dependents, "project deleted", "", h)
 }
 
-func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID string, dependents RootDependents, reason, detachedPath string) error {
+func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID string, dependents RootDependents, reason, detachedPath string, hooks ForceCancelHooks) error {
 	var roots []projectroot.RootRef
 	if m.projects != nil {
 		if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
@@ -86,9 +103,10 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 		}
 	}
 
-	// Phase 1: stop all running items (commands, chats, workers), continuing
-	// past errors and leaving unmerged overlays untouched.
+	// Phase 1: stop all running items (commands, confirmed workers, chats),
+	// continuing past errors and leaving unmerged overlays untouched.
 	var stopErrs []error
+	stoppedAny := false
 	if m.processes != nil && len(dependents.BackgroundProcesses) > 0 {
 		stopReason := bgprocess.TerminationRootDetached
 		if rootID == "" {
@@ -104,6 +122,23 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 		}
 		if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, m.projectSessionIDs(ctx, projectID), detachedPath, handles, stopReason); err != nil {
 			stopErrs = append(stopErrs, err)
+		} else {
+			stoppedAny = true
+		}
+	}
+	if m.workerAbort != nil && len(dependents.Workers) > 0 {
+		jobIDs := make([]string, 0, len(dependents.Workers))
+		for _, w := range dependents.Workers {
+			if id := strings.TrimSpace(w.JobID); id != "" {
+				jobIDs = append(jobIDs, id)
+			}
+		}
+		if len(jobIDs) > 0 {
+			if err := m.workerAbort.AbortWorkerJobs(ctx, projectID, jobIDs, reason); err != nil {
+				stopErrs = append(stopErrs, err)
+			} else {
+				stoppedAny = true
+			}
 		}
 	}
 	for _, sess := range dependents.Sessions {
@@ -115,58 +150,65 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 			stopErrs = append(stopErrs, fmt.Errorf("abort session %s: %w", sessionID, err))
 			continue
 		}
+		stoppedAny = true
 		m.status.PublishIdle(ctx, sessionID, api.SessionIdleDispositionTurnError)
 	}
-	if m.workerAbort != nil && len(dependents.Workers) > 0 {
-		jobIDs := make([]string, 0, len(dependents.Workers))
-		for _, w := range dependents.Workers {
-			if id := strings.TrimSpace(w.JobID); id != "" {
-				jobIDs = append(jobIDs, id)
-			}
-		}
-		if aborter, ok := m.workerAbort.(workerJobAborter); ok {
-			if err := aborter.AbortWorkerJobs(ctx, projectID, jobIDs, reason); err != nil {
-				stopErrs = append(stopErrs, err)
-			}
-		} else if rootID != "" {
-			if err := m.workerAbort.AbortWorkersForRoot(ctx, projectID, rootID, roots, reason); err != nil {
-				stopErrs = append(stopErrs, fmt.Errorf("abort workers for folder %s: %w", rootID, err))
-			}
-		} else {
-			if err := m.workerAbort.AbortWorkersForProject(ctx, projectID, reason); err != nil {
-				stopErrs = append(stopErrs, fmt.Errorf("abort workers for project %s: %w", projectID, err))
-			}
-		}
+	if stoppedAny && hooks.OnWorkStopped != nil {
+		hooks.OnWorkStopped()
 	}
 
-	// Phase 2: re-read the live dependents list. The live list decides: items
-	// already gone are done, new items require re-confirmation, and any
-	// still-running item ends with a failure before any overlay is discarded.
-	live, err := m.recheckDependents(ctx, projectID, rootID)
-	if err != nil {
-		return err
-	}
-	if hasUnconfirmedDependents(dependents, live) {
-		return &DependentsChangedError{Dependents: live}
-	}
-	if names := stillRunningDependentNames(live); len(names) > 0 {
-		joined := errors.Join(stopErrs...)
-		msg := fmt.Sprintf("could not stop %s", strings.Join(names, ", "))
-		if joined != nil {
-			msg = fmt.Sprintf("%s: %v", msg, joined)
+	// Phase 2: poll the live dependents list until everything confirmed is gone
+	// (up to 30 seconds, cancellable). Items already gone are done, new or
+	// changed items (including open documents) require re-confirmation, and any
+	// item still running after the deadline fails with its name before any
+	// overlay is discarded.
+	var live RootDependents
+	deadline := time.Now().Add(forceStopSettleTimeout)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		return &ForceStopError{Message: msg, Err: joined}
+		var err error
+		live, err = m.recheckDependents(ctx, projectID, rootID, hooks.ReadDocuments)
+		if err != nil {
+			return err
+		}
+		if hasUnconfirmedDependents(dependents, live) {
+			return &DependentsChangedError{Dependents: live}
+		}
+		names := stillRunningDependentNames(live)
+		if len(names) == 0 {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			joined := errors.Join(stopErrs...)
+			msg := fmt.Sprintf("could not stop %s", strings.Join(names, ", "))
+			if joined != nil {
+				msg = fmt.Sprintf("%s: %v", msg, joined)
+			}
+			return &ForceStopError{Message: msg, Err: joined}
+		}
+		timer := time.NewTimer(forceStopPollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
 
 	// Phase 3: discard unmerged overlays last, only after all running items are gone.
 	for _, overlay := range live.Overlays {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		sessionID := strings.TrimSpace(overlay.SessionID)
 		overlayID := strings.TrimSpace(overlay.OverlayID)
 		if sessionID == "" || overlayID == "" {
 			continue
 		}
 		if _, err := m.RejectOverlay(ctx, sessionID, overlayID, reason); err != nil {
-			after, recheckErr := m.recheckDependents(ctx, projectID, rootID)
+			after, recheckErr := m.recheckDependents(ctx, projectID, rootID, hooks.ReadDocuments)
 			if recheckErr != nil {
 				return recheckErr
 			}
@@ -176,17 +218,37 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 					Err:     err,
 				}
 			}
+			continue
+		}
+		if hooks.OnOverlayDiscarded != nil {
+			hooks.OnOverlayDiscarded()
 		}
 	}
 	m.enqueueRootDetachCanceledKick(ctx, projectID, rootID, detachedLabel, dependents)
 	return nil
 }
 
-func (m *Service) recheckDependents(ctx context.Context, projectID, rootID string) (RootDependents, error) {
+func (m *Service) recheckDependents(ctx context.Context, projectID, rootID string, readDocuments func(context.Context) ([]RootDependentDocument, error)) (RootDependents, error) {
+	var (
+		live RootDependents
+		err  error
+	)
 	if rootID != "" {
-		return m.RootDependents(ctx, projectID, rootID)
+		live, err = m.RootDependents(ctx, projectID, rootID)
+	} else {
+		live, err = m.ProjectDependents(ctx, projectID)
 	}
-	return m.ProjectDependents(ctx, projectID)
+	if err != nil {
+		return RootDependents{}, err
+	}
+	if readDocuments != nil {
+		docs, docErr := readDocuments(ctx)
+		if docErr != nil {
+			return RootDependents{}, docErr
+		}
+		live.Documents = docs
+	}
+	return live, nil
 }
 
 func hasUnconfirmedDependents(confirmed, live RootDependents) bool {
@@ -223,6 +285,15 @@ func hasUnconfirmedDependents(confirmed, live RootDependents) bool {
 	}
 	for _, o := range live.Overlays {
 		if _, ok := overlays[o.OverlayID]; !ok {
+			return true
+		}
+	}
+	docs := make(map[string]struct{}, len(confirmed.Documents))
+	for _, d := range confirmed.Documents {
+		docs[d.DocumentID+"\x00"+d.Path] = struct{}{}
+	}
+	for _, d := range live.Documents {
+		if _, ok := docs[d.DocumentID+"\x00"+d.Path]; !ok {
 			return true
 		}
 	}
