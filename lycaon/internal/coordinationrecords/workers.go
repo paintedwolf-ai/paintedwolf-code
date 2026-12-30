@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-
 func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
 	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
 		return nil, nil, nil
