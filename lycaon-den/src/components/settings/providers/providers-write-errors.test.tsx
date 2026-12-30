@@ -57,8 +57,8 @@ describe("Provider settings failed writes report after unmount", () => {
     });
 
     const { unmount } = render(() => <WebResearchSettingsPanel client={client} />);
-    const checkboxes = await screen.findAllByRole("checkbox");
-    fireEvent.click(checkboxes[0]);
+    const toggle = await screen.findByTestId("web-research-enabled-toggle");
+    fireEvent.click(toggle);
 
     unmount();
     pending.reject(new Error("web research write failed"));
@@ -83,8 +83,7 @@ describe("Provider settings failed writes report after unmount", () => {
       updateWebResearchSettings: vi.fn().mockRejectedValue(new Error("web research inline failure")),
     });
     render(() => <WebResearchSettingsPanel client={clientOpen} />);
-    const openBoxes = await screen.findAllByRole("checkbox");
-    fireEvent.click(openBoxes[0]);
+    fireEvent.click(await screen.findByTestId("web-research-enabled-toggle"));
 
     await waitFor(() => {
       expect(screen.getByText("web research inline failure")).toBeTruthy();

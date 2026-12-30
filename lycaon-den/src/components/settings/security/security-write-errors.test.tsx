@@ -1,5 +1,7 @@
+import { flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { assertNamedControl } from "../../../test/controls.ts";
 import { APP_SCOPE, noticeScopeKey } from "../../../notices/notice-scope.ts";
 import { createNoticeStore, registerNoticePublisher } from "../../../notices/notice-store.ts";
 import { stubClient } from "../../../test/client-fixture.ts";
@@ -77,8 +79,12 @@ describe("Security settings failed writes report after unmount", () => {
 
     const { unmount } = render(() => <HostResourcesSettingsPanel client={client} />);
     fireEvent.click(await screen.findByTestId("resource-row-docker"));
-    const select = await screen.findByTestId("resource-access-select");
-    fireEvent.change(select, { target: { value: "deny" } });
+    const select = await screen.findByTestId("resource-access-docker");
+    fireEvent.click(select);
+    flush();
+    fireEvent.click(
+      assertNamedControl(document.querySelector('[role="option"][data-value="deny"]')! as HTMLElement, "option"),
+    );
 
     unmount();
     pending.reject(new Error("disk read-only"));
@@ -102,7 +108,11 @@ describe("Security settings failed writes report after unmount", () => {
     });
     render(() => <HostResourcesSettingsPanel client={clientOpen} />);
     fireEvent.click(await screen.findByTestId("resource-row-docker"));
-    fireEvent.change(await screen.findByTestId("resource-access-select"), { target: { value: "deny" } });
+    fireEvent.click(await screen.findByTestId("resource-access-docker"));
+    flush();
+    fireEvent.click(
+      assertNamedControl(document.querySelector('[role="option"][data-value="deny"]')! as HTMLElement, "option"),
+    );
 
     await waitFor(() => {
       expect(screen.getByTestId("host-resources-error")).toBeTruthy();
