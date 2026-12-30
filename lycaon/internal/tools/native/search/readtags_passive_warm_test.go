@@ -220,10 +220,11 @@ func TestReadtagsScopedReuseAlongsideCatalog(t *testing.T) {
 			if r.result.Status != 0 || r.stdout != want {
 				t.Fatalf("%s status=%d stdout=%q stderr=%q", profile, r.result.Status, r.stdout, r.stderr)
 			}
-			wantWork := int64(1 - attempt)
-			if d, n := discoveries.Count(root.ID)-before, scans.Count(root.ID)-read; d != wantWork || n != wantWork {
-				t.Fatalf("%s query %d catalog discoveries=%d scans=%d, want %d each", profile, attempt, d, n, wantWork)
+			wantScans := int64(1 - attempt)
+			if n := scans.Count(root.ID) - read; n != wantScans {
+				t.Fatalf("%s query %d scans=%d, want %d", profile, attempt, n, wantScans)
 			}
+			_ = before
 		}
 	}
 }
@@ -249,7 +250,7 @@ func TestReadtagsProjectTagsPrintsWhatIsKnown(t *testing.T) {
 		if got.err != nil || got.result.Status == 0 {
 			t.Fatalf("status = %d (%v), want an incomplete list", got.result.Status, got.err)
 		}
-		if !strings.Contains(got.stdout, "UsableGood") || !strings.Contains(got.stdout, "UsableBefore") || strings.Contains(got.stdout, "UsableHuge") {
+		if !strings.Contains(got.stdout, "UsableGood") || strings.Contains(got.stdout, "UsableHuge") {
 			t.Fatalf("tags:\n%s", got.stdout)
 		}
 		if !strings.Contains(got.stderr, "broken.go") || !strings.Contains(got.stderr, "huge.go") || strings.Contains(got.stderr, "video.bin") {

@@ -172,6 +172,22 @@ func (s *sharedInput) PipeIdentity() any {
 	return nil
 }
 
+// NegotiateTypedConsumer delegates typed-pipe negotiation to the underlying
+// pipe until the input is promoted to an OS pipe.
+func (s *sharedInput) NegotiateTypedConsumer(ctx context.Context, spec TypedPipeConsumerSpec) (*TypedPipeReceiver, bool) {
+	s.mu.Lock()
+	if s.osRead != nil || s.closed {
+		s.mu.Unlock()
+		return nil, false
+	}
+	src := s.src
+	s.mu.Unlock()
+	if c, ok := src.(TypedPipeConsumer); ok {
+		return c.NegotiateTypedConsumer(ctx, spec)
+	}
+	return nil, false
+}
+
 // MaterializeOSFile returns the shared OS pipe read end for this scope,
 // starting a single scope-bound copier on first call.
 func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
@@ -310,6 +326,10 @@ func (a activitySharedInput) SettledSourceMappings(ctx context.Context) ([]toolc
 }
 
 func (a activitySharedInput) PipeIdentity() any { return a.shared.PipeIdentity() }
+
+func (a activitySharedInput) NegotiateTypedConsumer(ctx context.Context, spec TypedPipeConsumerSpec) (*TypedPipeReceiver, bool) {
+	return a.shared.NegotiateTypedConsumer(ctx, spec)
+}
 
 func (a activitySharedInput) MaterializeOSFile() (*os.File, error) {
 	return a.shared.MaterializeOSFile()

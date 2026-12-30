@@ -345,7 +345,7 @@ func TestToolhostFzfCancellationAndSpillFailure(t *testing.T) {
 			prepared.Invoke = func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				streams.Input = &fzfCancelOnSecondReadReader{
 					ctx:       ctx,
-					inner:     streams.Input,
+					inner:     io.NopCloser(streams.Input),
 					onStarted: func() { startOnce.Do(func() { close(started) }) },
 				}
 				return origInvoke(ctx, admitted, streams)

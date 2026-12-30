@@ -321,43 +321,39 @@ func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
 		t.Fatalf("leaked ProgramMemory working bytes: %d", mem.InUse().Working)
 	}
 
-	// 2. Managed SpillStorage k-way merge sort when sort_memory_bytes is small.
+	// 2. Small sort_memory_bytes still sorts the held selection in place without spilling.
 	baseSpills := &textutil.Spills{}
 	t.Cleanup(func() { _ = baseSpills.Close() })
 	rec := &recordingSpillStorage{inner: baseSpills}
 	h.owners.Spills = rec
 	h.owners.overrides = map[string]int64{"sort_memory_bytes": 2048}
 
-	spillRun := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
-	if spillRun.err != nil || spillRun.result.Status != 0 {
-		t.Fatalf("spill sort failed: status=%d err=%v stderr=%q", spillRun.result.Status, spillRun.err, spillRun.stderr)
+	smallLimitRun := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
+	if smallLimitRun.err != nil || smallLimitRun.result.Status != 0 {
+		t.Fatalf("small-limit sort failed: status=%d err=%v stderr=%q", smallLimitRun.result.Status, smallLimitRun.err, smallLimitRun.stderr)
 	}
-	if spillRun.stdout != inMemRun.stdout {
-		t.Fatalf("spill sort output differs from in-memory stable sort:\nspill:\n%s\ninmem:\n%s", spillRun.stdout, inMemRun.stdout)
+	if smallLimitRun.stdout != inMemRun.stdout {
+		t.Fatalf("small-limit sort output differs from in-memory stable sort:\nsmall:\n%s\ninmem:\n%s", smallLimitRun.stdout, inMemRun.stdout)
 	}
-	if rec.created < 2 {
-		t.Fatalf("expected >= 2 spill runs, got %d", rec.created)
+	if rec.created != 0 {
+		t.Fatalf("expected 0 spill runs for in-place readtags sort, got %d", rec.created)
 	}
-	if rec.removed != rec.created {
-		t.Fatalf("spill runs leaked: created=%d removed=%d", rec.created, rec.removed)
+	if !strings.Contains(smallLimitRun.stdout, "key<&>") {
+		t.Fatalf("expected literal output containing key<&>")
 	}
 	if mem.InUse().Working != 0 {
-		t.Fatalf("leaked ProgramMemory after spill sort: %d", mem.InUse().Working)
+		t.Fatalf("leaked ProgramMemory after sort: %d", mem.InUse().Working)
 	}
 
-	if rec.records != 60 || !strings.Contains(spillRun.stdout, "key<&>") {
-		t.Fatalf("expected all 60 spilled tag records and literal output, got %d", rec.records)
-	}
-	// The spill budget counts the bytes actually written, including record framing.
-	required := rec.framedBytes
-	h.owners.overrides["spill_bytes"] = required
-	exact := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
-	if exact.err != nil || exact.result.Status != 0 || exact.stdout != inMemRun.stdout {
-		t.Fatalf("spill at %d bytes failed: status=%d err=%v stderr=%q", required, exact.result.Status, exact.err, exact.stderr)
-	}
-	h.owners.overrides["spill_bytes"] = required - 1
+	// 3. Working memory below selection+scratch refuses cleanly without leaking.
+	tiny, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 128, State: 8 << 20})
+	testutil.FailErr(t, "tiny program memory", err)
+	h.owners.Revisions.Memory = tiny
 	below := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
-	below.refused(t, "one byte below framed spill size", "COMMAND_LIMIT_EXCEEDED")
+	below.refused(t, "working memory below readtags sort requirement", "COMMAND_LIMIT_EXCEEDED")
+	if tiny.InUse().Working != 0 {
+		t.Fatalf("leaked tiny ProgramMemory on refusal: %d", tiny.InUse().Working)
+	}
 	delete(h.owners.overrides, "spill_bytes")
 	if rec.created != rec.removed || mem.InUse().Working != 0 {
 		t.Fatal("spill budget check leaked runs or working memory")
