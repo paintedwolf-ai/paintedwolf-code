@@ -427,8 +427,7 @@ describe("SearchHitDetail", () => {
       expect.objectContaining({
         intent: "permanent",
         projectId: "proj-a",
-        rootId: "root-b",
-        path: "src/app.ts",
+        address: { kind: "exact", rootId: "root-b", path: "src/app.ts" },
         line: 9,
       }),
     );
