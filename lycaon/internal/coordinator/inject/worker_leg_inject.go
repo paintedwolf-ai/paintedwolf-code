@@ -17,7 +17,9 @@ func RenderWorkerLegInject(ctx context.Context, renderer *prompts.InjectRenderer
 	}
 	data := BuildWorkerLegInjectData(legCtx)
 	vars := WorkerLegInjectToMap(data)
-	if reader.CanReadRecordRelation(recordrelations.SharedFindings) {
+	vars["can_write_path_reservations"] = reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormInsert, "path") &&
+		reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormDelete)
+	if vars["can_write_path_reservations"] == true || reader.CanReadRecordRelation(recordrelations.SharedFindings) {
 		vars["records_operand"] = prompts.RecordsOperand(reader)
 	}
 	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerLeg, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, reader, vars)

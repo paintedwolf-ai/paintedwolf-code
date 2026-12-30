@@ -234,7 +234,7 @@ func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testi
 	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}}
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
-	ctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job", HandoffSessionID: "parent", HandoffAgentID: "job"}}
+	ctx := tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", WorkerJobID: "job", HandoffSessionID: "parent", HandoffAgentID: "job"}}
 	testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, "folder/../item.txt"))
 	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, []string{"item.txt"}) || len(service.Touches.Paths("job")) != 0 {
 		t.Fatalf("reservation=%+v touches=%v", calls, service.Touches.Paths("job"))

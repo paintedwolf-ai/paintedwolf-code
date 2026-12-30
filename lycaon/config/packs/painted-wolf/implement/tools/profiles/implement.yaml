@@ -1,6 +1,7 @@
 id: implement
 description: Implementer — product edits and command execution via command
 command_effects: [read_only, mutation, external_exec, network_egress]
+record_write_operations: [path_reservations.reserve, path_reservations.release]
 tools:
   code_rewrite: sticky
   survey_repo: sticky
@@ -20,9 +21,6 @@ tools:
   message_coordinator: sticky
   web_search: true
   fetch_url: true
-  handoff_reserve: true
-  handoff_release: true
-  handoff_release_all: true
   source_history: sticky
   command: sticky
   python: sticky
