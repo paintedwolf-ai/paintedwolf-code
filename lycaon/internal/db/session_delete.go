@@ -156,6 +156,11 @@ func ReclaimDeletedSessionsForProject(ctx context.Context, database Handle, proj
 // calls this on every pass so interrupted post-commit reclamation resumes
 // automatically across restarts without retrying Delete.
 func ReclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, error) {
+	deleted, _, err := reclaimDeletedSessionsStep(ctx, database)
+	return deleted, err
+}
+
+func reclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, bool, error) {
 	var (
 		sessionID string
 		projectID string
@@ -164,18 +169,18 @@ func ReclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, er
 		SELECT session_id, project_id FROM session_delete_reclamations
 		ORDER BY session_id LIMIT 1`).Scan(&sessionID, &projectID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("read pending session delete reclamation: %w", err)
+		return 0, false, fmt.Errorf("read pending session delete reclamation: %w", err)
 	}
 	// Step 1: drain one bounded batch of detached source_chat_files for sessionID.
 	deletedChatFiles, err := deleteSessionChatFilesBatch(ctx, database, sessionID)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if deletedChatFiles > 0 {
-		return deletedChatFiles, nil
+		return deletedChatFiles, true, nil
 	}
 	// Step 2: drain one bounded batch of unreferenced outside files for projectID.
 	var (
@@ -184,23 +189,23 @@ func ReclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, er
 	)
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	_, deletedOutsideFiles, progressed, err = releaseOutsideFilesBatchStep(ctx, tx, projectID, outsideFileCursor{}, false)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if !progressed {
 		// Step 3: no detached chat files and no unreferenced outside files remain.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM session_delete_reclamations WHERE session_id = ?`, sessionID); err != nil {
-			return 0, fmt.Errorf("complete session delete reclamation: %w", err)
+			return 0, false, fmt.Errorf("complete session delete reclamation: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return deletedOutsideFiles, nil
+	return deletedOutsideFiles, true, nil
 }
 
 // ReleaseOutsideFilesBatched deletes the history of outside files nothing holds
