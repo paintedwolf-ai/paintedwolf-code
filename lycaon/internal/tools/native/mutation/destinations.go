@@ -52,15 +52,9 @@ func (d *Destinations) Publish(ctx context.Context, destination Destination, dat
 	if destination.null {
 		return nil
 	}
-	change := evidence.FileChange{Kind: evidence.FileWritten, Path: destination.target.abs, HasURLs: true, External: content.Held, URLs: content.URLs}
-	record, err := evidence.BeginFileChanges(ctx, change)
-	if err != nil {
-		return err
-	}
-	result, err := d.owners.publish(ctx, d.tools, destination.target, data)
-	if result.Accepted {
-		record(change)
-	}
+	_, err := d.owners.publish(ctx, d.tools, destination.target, data, evidence.FileChange{
+		Kind: evidence.FileWritten, HasURLs: true, External: content.Held, URLs: content.URLs,
+	})
 	return err
 }
 
