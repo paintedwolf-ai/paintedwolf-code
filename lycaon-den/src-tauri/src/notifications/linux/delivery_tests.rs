@@ -35,7 +35,7 @@ struct Fixture {
     server: gio::DBusConnection,
     stopped: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
-    requests: Arc<Mutex<Vec<(u32, String)>>>,
+    requests: Arc<Mutex<Vec<(u32, String, Vec<String>)>>>,
     closed: Arc<Mutex<Vec<u32>>>,
     fail_closes_remaining: Arc<AtomicUsize>,
     inhibited: Arc<AtomicBool>,
@@ -202,8 +202,10 @@ impl Fixture {
                                     let replacement =
                                         parameters.child_value(1).get::<u32>().unwrap();
                                     let body = parameters.child_value(4).get::<String>().unwrap();
+                                    let actions =
+                                        parameters.child_value(5).get::<Vec<String>>().unwrap();
                                     let mut recorded = recorded.lock().unwrap();
-                                    recorded.push((replacement, body));
+                                    recorded.push((replacement, body, actions));
                                     let id = if replacement == 0 {
                                         recorded.len() as u32
                                     } else {
@@ -404,22 +406,30 @@ fn native_service_replaces_cancels_and_routes_only_owned_notifications() {
                 Outcome::Inhibited
             );
             fixture.inhibited.store(false, Ordering::Release);
+            let expected_actions = vec!["default".to_string(), "Open chat".to_string()];
             assert_eq!(
                 *fixture.requests.lock().unwrap(),
                 vec![
-                    (0, "&lt;private&gt; &amp; text".into()),
-                    (1, "Replacement".into())
+                    (0, "&lt;private&gt; &amp; text".into(), expected_actions.clone()),
+                    (1, "Replacement".into(), expected_actions)
                 ]
             );
+            // Drive ActionInvoked from the action key actually advertised in Notify.
+            let advertised_key = fixture.requests.lock().unwrap()[0].2[0].clone();
             fixture.signal("ActivationToken", (1u32, "native-token").to_variant());
-            fixture.signal("ActionInvoked", (99u32, "default").to_variant());
+            fixture.signal("ActionInvoked", (99u32, advertised_key.as_str()).to_variant());
             fixture.signal("ActionInvoked", (1u32, "foreign").to_variant());
-            fixture.signal("ActionInvoked", (1u32, "default").to_variant());
+            fixture.signal("ActionInvoked", (1u32, advertised_key.as_str()).to_variant());
             pump(&context, || !activations.borrow().is_empty());
             assert_eq!(
                 *activations.borrow(),
                 vec![(Some("chat-a".into()), Some("native-token".into()))]
             );
+            // Closing a live notification from the service side stops later clicks from routing.
+            fixture.signal("NotificationClosed", (1u32, 2u32).to_variant());
+            fixture.signal("ActionInvoked", (1u32, advertised_key.as_str()).to_variant());
+            settle(&context, &connection, &[]);
+            assert_eq!(activations.borrow().len(), 1);
             delivery
                 .send(
                     "Title".into(),
@@ -537,7 +547,7 @@ fn native_service_without_actions_preserves_delivery_and_clearing() {
                     deadline(),
                 )
                 .unwrap();
-            assert_eq!(*fixture.requests.lock().unwrap(), vec![(0, "Body".into())]);
+            assert_eq!(*fixture.requests.lock().unwrap(), vec![(0, "Body".into(), Vec::new())]);
             fixture.signal("ActionInvoked", (1u32, "default").to_variant());
             settle(&context, &connection, &[]);
             assert_eq!(*activations.borrow(), 0);
@@ -588,7 +598,7 @@ fn native_service_starts_from_its_service_file_or_reports_absence() {
         })
         .unwrap();
     owned.join().unwrap();
-    assert_eq!(*fixture.requests.lock().unwrap(), vec![(0, "Body".into())]);
+    assert_eq!(*fixture.requests.lock().unwrap(), vec![(0, "Body".into(), Vec::new())]);
 }
 
 #[test]

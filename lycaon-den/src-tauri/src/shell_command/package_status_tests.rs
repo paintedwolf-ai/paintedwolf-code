@@ -44,9 +44,24 @@ fn status_accepts_exact_package_wrappers_without_bundle_links() {
 
 #[test]
 fn directories_nonexecutables_foreign_links_and_missing_helpers_are_not_installed() {
-    for condition in ["directory", "nonexecutable", "foreign-link", "dangling-link", "missing-helper", "changed-wrapper", "manifest", "v1-manifest-without-payload", "v1-manifest-with-payload", "v2-manifest-without-payload", "future-v3-manifest"] {
+    for condition in [
+        "directory",
+        "nonexecutable",
+        "foreign-link",
+        "dangling-link",
+        "missing-helper",
+        "missing-logs-helper",
+        "changed-wrapper-same-size",
+        "changed-logs-wrapper-same-size",
+        "manifest",
+        "v1-manifest-without-payload",
+        "v1-manifest-with-payload",
+        "v2-manifest-without-payload",
+        "future-v3-manifest",
+    ] {
         let (directory, location) = stage();
         let path = location.bin_dir.join(ENGINE_NAME);
+        let logs_path = location.bin_dir.join(LOGS_NAME);
         match condition {
             "directory" => { fs::remove_file(&path).unwrap(); fs::create_dir(&path).unwrap(); }
             "nonexecutable" => fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap(),
@@ -62,7 +77,18 @@ fn directories_nonexecutables_foreign_links_and_missing_helpers_are_not_installe
                 let InstallationMode::Package { root } = &location.mode else { unreachable!() };
                 fs::remove_file(root.join("bin/pw")).unwrap();
             }
-            "changed-wrapper" => fs::write(&path, b"#!/bin/sh\nexit 42\n").unwrap(),
+            "missing-logs-helper" => {
+                let InstallationMode::Package { root } = &location.mode else { unreachable!() };
+                fs::remove_file(root.join("bin/pw-logs")).unwrap();
+            }
+            "changed-wrapper-same-size" | "changed-logs-wrapper-same-size" => {
+                // Flip a byte in-place keeping the exact same file length to isolate SHA-256 verification.
+                let target = if condition == "changed-wrapper-same-size" { &path } else { &logs_path };
+                let mut bytes = fs::read(target).unwrap();
+                let last = bytes.len() - 1;
+                bytes[last] = if bytes[last] == b'X' { b'Y' } else { b'X' };
+                fs::write(target, &bytes).unwrap();
+            }
             "manifest" => {
                 let InstallationMode::Package { root } = &location.mode else { unreachable!() };
                 fs::write(root.join("manifest.json"), b"{}").unwrap();
@@ -84,7 +110,8 @@ fn directories_nonexecutables_foreign_links_and_missing_helpers_are_not_installe
             }
             _ => unreachable!(),
         }
-        let before = fs::symlink_metadata(&path).unwrap().file_type();
+        let inspected = if condition == "changed-logs-wrapper-same-size" { &logs_path } else { &path };
+        let before = fs::symlink_metadata(inspected).unwrap().file_type();
         let status = status_with(&location, Err("no bundle".into()));
         assert!(!status.installed, "{condition}");
         assert!(status.managed_by_package);
@@ -92,6 +119,6 @@ fn directories_nonexecutables_foreign_links_and_missing_helpers_are_not_installe
             status.unavailable_reason.as_deref(),
             Some(PACKAGE_REPAIR_REASON)
         );
-        assert_eq!(fs::symlink_metadata(&path).unwrap().file_type(), before);
+        assert_eq!(fs::symlink_metadata(inspected).unwrap().file_type(), before);
     }
 }
