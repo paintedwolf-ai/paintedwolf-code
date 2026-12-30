@@ -11,6 +11,7 @@ import { getFilesEditorView } from "../editor/files-editor-host.ts";
 import type { DiffLineHunk } from "../review/line-diff.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { type FileBuffer } from "../documents/files-buffer-state.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import {
   activeProjectWorktreeIds,
   bufferCheckoutWorktreeId,
@@ -200,7 +201,8 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
   /** Brings back the retained state a deletion removed. */
   const runDeletedFileRestore = async (buffer: FileBuffer, versionId: string) => {
     const c = client();
-    if (!c || restoringVersion()) return;
+    const pid = projectId();
+    if (!c || restoringVersion() || isOutsideRoot(pid, buffer.rootId)) return;
     setRestoringVersion(true);
     setSaveError(null);
     const result = await restoreRetainedVersion({

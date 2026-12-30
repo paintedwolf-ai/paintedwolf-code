@@ -14,6 +14,7 @@ import { foldCondensedContext } from "../history/file-version-condense.ts";
 import type { FileVersionHistory, FileVersionView } from "../history/file-version.ts";
 import { shownVersionComparison } from "../history/files-version-selection.ts";
 import { createLastDeletion } from "../history/last-deletion.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { getDeletedLines, subscribeDeletedLines } from "../review/review-pane.ts";
 import {
   scopeChangeKindFor,
@@ -167,6 +168,7 @@ export function useFilesEditorHistoryState(options: {
   });
 
   const deletionRestore = () => {
+    if (isOutsideRoot(options.projectId(), options.buffer().rootId)) return null;
     const deletion = lastDeletion();
     const restore = deletion.kind === "deleted" ? deletion.restore : null;
     if (restore?.kind === "version") return options.onRestoreDeleted() ? restore : null;

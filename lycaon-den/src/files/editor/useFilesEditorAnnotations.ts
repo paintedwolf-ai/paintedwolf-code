@@ -60,6 +60,7 @@ export function useFilesEditorAnnotations(
   // Finding records preserve underline columns omitted by gutter marks.
   const [findingRecords, setFindingRecords] = createSignal<SecurityFinding[]>([]);
   const [findingsScanId, setFindingsScanId] = createSignal("");
+  const [findingsTruncated, setFindingsTruncated] = createSignal(false);
 
   const lineFacts = createEditorLineFacts({
     ...options,
@@ -186,6 +187,7 @@ export function useFilesEditorAnnotations(
     setFindingMarks,
     setFindingRecords,
     setFindingsScanId,
+    setFindingsTruncated,
     findingDiagnosticHandlers: lineFacts.findingDiagnosticHandlers,
   });
 
@@ -227,6 +229,7 @@ export function useFilesEditorAnnotations(
     attrMarks,
     findingMarks,
     findingRecords,
+    findingsTruncated,
     lineFacts,
     symbolNavigation,
     symbolMenuOpen,
