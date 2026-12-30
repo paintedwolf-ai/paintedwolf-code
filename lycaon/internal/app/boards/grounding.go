@@ -209,12 +209,11 @@ func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
 	matcher, _ := r.deps.Security.LoadMatcher(ctx, r.deps.TestSecretMatcher)
 	screen := visualscreen.NewGate(visualscreen.NewScanner(nil).WithRenderedReferences(browser.RenderLoadsReference), matcher, r.deps.Security.Ask(r.deps.Execution.Host.Executor.Secrets, r.deps.Execution.Host.Authority.ApprovalsDisabled))
 	if err := native.RegisterViewImageTool(r.deps.Execution.Host.Registry, page.ViewImageDeps{
-		Boundary:      r.deps.Execution.Host.Boundary,
-		Raster:        r.BrowserRaster,
-		HandleStore:   handleStore,
-		VisualStore:   r.Visual,
-		Screen:        screen,
-		RootSessionID: r.rootSessionKey,
+		Boundary:    r.deps.Execution.Host.Boundary,
+		Raster:      r.BrowserRaster,
+		HandleStore: handleStore,
+		VisualStore: r.Visual,
+		Screen:      screen,
 	}); err != nil {
 		return fmt.Errorf("view_image tool: %w", err)
 	}
@@ -245,9 +244,8 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		Shown:     shown,
 	}
 	if err := native.RegisterRequestDecisionTool(r.deps.Execution.Host.Registry, workertools.RequestDecisionDeps{
-		Recorder:      r.deps.Sessions.Decisions,
-		Artifacts:     r.Visual,
-		RootSessionID: r.rootSessionKey,
+		Recorder:  r.deps.Sessions.Decisions,
+		Artifacts: r.Visual,
 	}); err != nil {
 		return fmt.Errorf("request_decision tool: %w", err)
 	}

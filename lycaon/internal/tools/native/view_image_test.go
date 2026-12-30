@@ -331,15 +331,10 @@ func TestViewImageHandleResolvesThroughRootSession(t *testing.T) {
 	testutil.FailErr(t, "RegisterViewImageTool", RegisterViewImageTool(reg, page.ViewImageDeps{
 		Boundary:    nativefixture.Boundary(t),
 		VisualStore: store,
-		RootSessionID: func(_ context.Context, sessionID string) string {
-			if sessionID == "worker-session" {
-				return "root-session"
-			}
-			return sessionID
-		},
 	}))
 	tctx := nativefixture.Context(t.TempDir())
 	tctx.Identity.SessionID = "worker-session"
+	tctx.Identity.RootSessionID = "root-session"
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
 	out, err := reg.Run(context.Background(), page.ViewImageToolName, map[string]any{"handle": art.ID}, tctx)
 	testutil.FailErr(t, "view artifact from worker", err)
@@ -375,6 +370,7 @@ func TestViewImageHandleScreensUnperceivedArtifacts(t *testing.T) {
 	}))
 	for _, id := range []string{perceived, unperceived} {
 		tctx := nativefixture.Context(t.TempDir())
+		tctx.Identity.RootSessionID = "test-session"
 		tctx.Effects.Out = &tools.ToolInvocationOut{}
 		_, err := reg.Run(context.Background(), page.ViewImageToolName, map[string]any{"handle": id}, tctx)
 		testutil.FailErr(t, "view artifact", err)
