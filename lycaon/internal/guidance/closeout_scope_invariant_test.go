@@ -75,6 +75,9 @@ func assertCloseoutScoped(
 		}
 	}
 	if g == nil {
+		if len(allowedHandles) > 0 {
+			t.Fatalf("%s: expected non-nil grounding when allowed handles %v are present", label, allowedHandles)
+		}
 		return
 	}
 	for _, ref := range g.CitedEvidence {
@@ -170,6 +173,47 @@ func assertCloseoutHostAttached(
 	}
 	if fileReadCount > 0 && len(g.EvidenceRecords) == 0 {
 		t.Fatalf("%s: expected non-empty evidence_records when current turn has %d file read(s)", label, fileReadCount)
+	}
+}
+
+func assertCloseoutExplicitCitationsPreserved(
+	t *testing.T,
+	label string,
+	g *api.CitationGrounding,
+	citedHandles []string,
+	recordByHandle map[string]evidence.Record,
+) {
+	t.Helper()
+	if len(citedHandles) == 0 {
+		return
+	}
+	if g == nil {
+		t.Fatalf("%s: expected grounding for %d explicitly cited handle(s)", label, len(citedHandles))
+	}
+	citedByHandle := make(map[string]api.CitationGroundingCitedEvidence, len(g.CitedEvidence))
+	for _, ref := range g.CitedEvidence {
+		citedByHandle[ref.Handle] = ref
+	}
+	recordsByHandle := make(map[string]api.CitationGroundingEvidenceRecord, len(g.EvidenceRecords))
+	for _, rec := range g.EvidenceRecords {
+		recordsByHandle[rec.Handle] = rec
+	}
+	for _, h := range citedHandles {
+		wantRec := recordByHandle[h]
+		gotRef, ok := citedByHandle[h]
+		if !ok {
+			t.Fatalf("%s: explicitly cited handle %q missing from grounding cited_evidence (%+v)", label, h, g.CitedEvidence)
+		}
+		if gotRef.Path != wantRec.Path {
+			t.Fatalf("%s: grounding cited_evidence[%q].Path = %q, want %q", label, h, gotRef.Path, wantRec.Path)
+		}
+		gotRec, ok := recordsByHandle[h]
+		if !ok {
+			t.Fatalf("%s: explicitly cited handle %q missing from grounding evidence_records (%+v)", label, h, g.EvidenceRecords)
+		}
+		if gotRec.Path != wantRec.Path {
+			t.Fatalf("%s: grounding evidence_records[%q].Path = %q, want %q", label, h, gotRec.Path, wantRec.Path)
+		}
 	}
 }
 
@@ -347,6 +391,18 @@ func runCloseoutScopeLockfileScenario(t *testing.T) {
 	)
 	assertCloseoutScoped(t, "retained_fallback", retainedGrounding, retainedReport, curOnlyHandles, curOnlyPaths, emptyURLs)
 	assertCloseoutHostAttached(t, "retained_fallback", retainedGrounding, retainedReport, curOnlyHandles, curRecords)
+
+	// Explicitly citing the earlier lockfile must preserve it in grounding.
+	explicitReport := guidance.CoordinatorCompletionReport{
+		Synthesis:     "Walkthrough referencing earlier lockfile.",
+		CitedEvidence: []guidance.CoordinatorCitedEvidence{{Evidence: "read#1", Path: "deps.lock", Line: 1}},
+	}
+	explicitEval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{}, "implement_synthesis", explicitReport, ev)
+	explicitGrounding := guidance.BuildCloseoutCitationGrounding(evidence.CitationRoots{}, "implement_synthesis", explicitReport, ev, explicitEval)
+	allRecords := map[string]evidence.Record{"read#1": lockRec, "read#2": curRec}
+	explicitHandles, explicitPaths, explicitURLs := closeoutScopeAllowed(curOnlyHandles, allRecords, []string{"read#1"})
+	assertCloseoutScoped(t, "explicit_prior_citation", explicitGrounding, explicitReport, explicitHandles, explicitPaths, explicitURLs)
+	assertCloseoutExplicitCitationsPreserved(t, "explicit_prior_citation", explicitGrounding, []string{"read#1"}, allRecords)
 }
 
 func runCloseoutScopeGeneratedTrial(t *testing.T, trial int) {
@@ -394,6 +450,7 @@ func runCloseoutScopeGeneratedTrial(t *testing.T, trial int) {
 	grounding := guidance.BuildCloseoutCitationGrounding(evidence.CitationRoots{}, "implement_synthesis", report, ev, eval)
 	allHandles, allPaths, allURLs := closeoutScopeAllowed(tc.currentHandles, tc.recordByHandle, citedHandles)
 	assertCloseoutScoped(t, "BuildCloseoutCitationGrounding", grounding, report, allHandles, allPaths, allURLs)
+	assertCloseoutExplicitCitationsPreserved(t, "BuildCloseoutCitationGrounding", grounding, citedHandles, tc.recordByHandle)
 
 	// 3. Retained closeout fallback with an unresolved citation: attaches only current turn.
 	draft := guidance.ParseCloseoutDraft("Fallback answer [read#9999:1].", guidance.DraftParseOptions(evidence.CitationRoots{}, ev.Ledger))

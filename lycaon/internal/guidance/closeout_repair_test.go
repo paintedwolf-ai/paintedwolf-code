@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -141,23 +142,24 @@ func TestRepairsReportDocumentFollowsTheCycleCodes(t *testing.T) {
 // A presentation refusal asks for the answer back, so its retry replaces the pinned
 // narrative, which any other refusal keeps. Citations in it are read fresh.
 func TestPresentationRepairReplacesThePinnedBody(t *testing.T) {
-	const artifact = "33333333-3333-3333-3333-333333333333"
+	const origArtifact = "33333333-3333-3333-3333-333333333333"
+	const retryArtifact = "44444444-4444-4444-4444-444444444444"
 	ev := CloseoutEvidence{Ledger: evidence.AssembleLedger([]evidence.Record{{Handle: "command#1", Kind: "command", Shape: evidence.ShapeCommand}})}
 	opts := DraftParseOptions(evidence.CitationRoots{}, ev.Ledger)
-	first, _ := repairDraft(t, "![x](https://placeholder.example/1.png)\n\nOriginal [command#1].\n[artifact:"+artifact+"]", ev)
+	first, _ := repairDraft(t, "![x](https://placeholder.example/1.png)\n\nOriginal [command#1].\n[artifact:"+origArtifact+"]", ev)
 	first.Document = &WorkflowRunReportDocument{Headline: "Original headline"}
 	for _, tc := range []struct {
-		name, reply string
-		bodyRepair  bool
-		want        string
-		reason      RepairDefectReason
-		artifacts   int
+		name, reply   string
+		bodyRepair    bool
+		want          string
+		reason        RepairDefectReason
+		wantArtifacts []string
 	}{
 		{name: "the retry replaces the body", reply: "Described instead [command#1].", bodyRepair: true, want: "Described instead [command#1]"},
-		{name: "artifacts are the retry's own", reply: "Described.\n[artifact:" + artifact + "]", bodyRepair: true, want: "Described.", artifacts: 1},
-		{name: "a stray repair directive is refused", reply: "Described.\n[cite: c1 => command#1]", bodyRepair: true, want: "Original [command#1]", reason: RepairOutsideCycle, artifacts: 1},
-		{name: "nothing to read keeps the refused body", reply: "[artifact:" + artifact + "]", bodyRepair: true, want: "Original [command#1]", artifacts: 1},
-		{name: "narrative_changed still holds on any other refusal", reply: "Described instead.", want: "Original [command#1]", reason: RepairNarrativeChange, artifacts: 1},
+		{name: "artifacts are the retry's own", reply: "Described.\n[artifact:" + retryArtifact + "]", bodyRepair: true, want: "Described.", wantArtifacts: []string{retryArtifact}},
+		{name: "a stray repair directive is refused", reply: "Described.\n[cite: c1 => command#1]", bodyRepair: true, want: "Original [command#1]", reason: RepairOutsideCycle, wantArtifacts: []string{origArtifact}},
+		{name: "nothing to read keeps the refused body", reply: "[artifact:" + retryArtifact + "]", bodyRepair: true, want: "Original [command#1]", wantArtifacts: []string{origArtifact}},
+		{name: "narrative_changed still holds on any other refusal", reply: "Described instead.", want: "Original [command#1]", reason: RepairNarrativeChange, wantArtifacts: []string{origArtifact}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			retained := RetainedCloseout{Active: true, BodyRepair: tc.bodyRepair}
@@ -172,8 +174,8 @@ func TestPresentationRepairReplacesThePinnedBody(t *testing.T) {
 			if tc.reason != "" && (len(read.RepairDefects) == 0 || read.RepairDefects[0].Reason != tc.reason) {
 				t.Fatalf("defects = %+v, want %s", read.RepairDefects, tc.reason)
 			}
-			if len(read.Draft.ArtifactIDs) != tc.artifacts {
-				t.Fatalf("artifacts = %v, want %d", read.Draft.ArtifactIDs, tc.artifacts)
+			if !slices.Equal(read.Draft.ArtifactIDs, tc.wantArtifacts) {
+				t.Fatalf("artifacts = %v, want %v", read.Draft.ArtifactIDs, tc.wantArtifacts)
 			}
 			if read.Draft.Document == nil || read.Draft.Document.Headline != "Original headline" {
 				t.Fatalf("a body repair must keep the document: %+v", read.Draft.Document)
