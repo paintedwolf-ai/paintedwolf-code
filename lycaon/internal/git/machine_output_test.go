@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	lyexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitlease"
@@ -59,16 +60,52 @@ func TestRepositoryMutationLeaseSpansLinkedWorktrees(t *testing.T) {
 
 	release, err := gitlease.Repository(t.Context(), dir)
 	testutil.FailErr(t, "acquire primary lease", err)
-	defer release()
+	released := false
+	defer func() {
+		if !released {
+			release()
+		}
+	}()
 
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	secondRelease, err := gitlease.Repository(ctx, linked)
-	if secondRelease != nil {
-		secondRelease()
+	type leaseResult struct {
+		release func()
+		err     error
 	}
-	if err == nil {
-		t.Fatal("linked worktree acquired a repository lease while primary held it")
+	acquired := make(chan leaseResult, 1)
+	go func() {
+		r, rErr := gitlease.Repository(t.Context(), linked)
+		acquired <- leaseResult{release: r, err: rErr}
+	}()
+
+	// A separate repository does not contend with the held primary lease.
+	otherDir := t.TempDir()
+	initGitRepo(t, otherDir)
+	otherRelease, err := gitlease.Repository(t.Context(), otherDir)
+	testutil.FailErr(t, "acquire unrelated repository lease", err)
+	otherRelease()
+
+	// The linked worktree must still be waiting while primary holds the lease.
+	select {
+	case got := <-acquired:
+		if got.release != nil {
+			got.release()
+		}
+		t.Fatalf("linked worktree acquired lease while primary held it (err=%v)", got.err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	release()
+	released = true
+
+	select {
+	case got := <-acquired:
+		testutil.FailErr(t, "acquire linked worktree lease after release", got.err)
+		if got.release == nil {
+			t.Fatal("linked worktree lease returned nil release")
+		}
+		got.release()
+	case <-time.After(5 * time.Second):
+		t.Fatal("linked worktree did not acquire lease after primary released it")
 	}
 }
 
