@@ -28,8 +28,9 @@ class Subtest:
     """A function literal that runs as a subtest, read like the function that starts it. Its lines, too, count
     from the declaration."""
 
-    def __init__(self, parent, name, line, body, bindings):
+    def __init__(self, parent, name, line, body, bindings, conditions=()):
         self.file, self.line, self.body, self.bindings = parent.file, parent.line, body, bindings
+        self.conditions = list(conditions)
         self.name = f"{parent.name}/{name or f'line {parent.line + line}'}"
         following = list(zip(body, body[1:]))
         self.calls = {first.text for first, second in following if first.kind == "ident" and second.text == "("}
@@ -256,7 +257,7 @@ class Walker:
                 while brace < len(items) and items[brace].text != "{":
                     brace += 1
                 if [t.text for t in items[index + 3:close]] == ["*", "testing", ".", "T"] and brace < len(items):
-                    self.subtest(items, index, brace)
+                    self.subtest(items, index, brace, conditions)
                 index = matching(items, brace, "{", "}") + 1 if brace < len(items) else brace
                 continue
             following = items[index + 1].text if index + 1 < len(items) else ""
@@ -274,7 +275,7 @@ class Walker:
                 self.sites.append(Site("call", conditions, token.line, None, token.text, dict(self.bindings)))
             index += 1
 
-    def subtest(self, items, index, brace):
+    def subtest(self, items, index, brace, conditions):
         """Record `x.Run(name, func(t *testing.T) {...})` when items[index] is its literal."""
         opening, depth = index, 0
         while opening > 0 and depth <= 0:
@@ -284,7 +285,7 @@ class Walker:
             return
         name = items[opening + 1:index - 1]
         self.subtests.append(Subtest(self.function, name[0].value if len(name) == 1 else None, items[brace].line,
-                                     items[brace + 1:matching(items, brace, "{", "}")], dict(self.bindings)))
+                                     items[brace + 1:matching(items, brace, "{", "}")], dict(self.bindings), conditions))
 
     def bind(self, items):
         if items and items[0].text == "var":

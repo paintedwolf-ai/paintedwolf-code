@@ -10,8 +10,8 @@ TOKEN = re.compile(r"\s*(?:(?P<text>'(?:[^']|'')*')|(?P<number>-?\d+(?:\.\d+)?)|
                    r"|(?P<name>[A-Za-z_][\w.*-]*))")
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 OUTPUT_FILE = re.compile(r"\$\{?GITHUB_OUTPUT\b")
-# A line whose text says which outputs it writes: `echo "a=1" >> "$GITHUB_OUTPUT"`, or the end of a `{ ...; }` group.
-WRITTEN_OUT = re.compile(r"\s*(?:echo|printf|\})\s")
+# A line whose text names a static output key (`echo "a=1" >> "$GITHUB_OUTPUT"`), or the end of a `{ ...; }` group.
+WRITTEN_OUT = re.compile(r"""\s*(?:(?:echo|printf)\s+(?:-n\s+)?['"]?[A-Za-z_][\w-]*(?:=|<<)|\})\s""")
 
 
 def written(value):
@@ -82,8 +82,7 @@ class Values:
             raise ValueError(f"unreadable workflow expression: {source}")
         return found
 
-    # `a && b` is a when a is false and b otherwise; `a || b` the reverse. An unknown side decides nothing,
-    # except that an unknown value and a false one are false together.
+    # `a && b` is a when a is false and b otherwise; `a || b` the reverse. An unknown left side decides nothing.
     def either(self, tokens):
         left = self.both(tokens)
         while self.take(tokens, "||"):
@@ -95,10 +94,7 @@ class Values:
         left = self.compared(tokens)
         while self.take(tokens, "&&"):
             right = self.compared(tokens)
-            if left is None:
-                left = None if right is None or right else right
-            else:
-                left = left and right
+            left = None if left is None else left and right
         return left
 
     def compared(self, tokens):
