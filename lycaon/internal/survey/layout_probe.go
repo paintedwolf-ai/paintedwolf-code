@@ -22,9 +22,11 @@ const layoutCatalogJoinBudget = 150 * time.Millisecond
 
 // ProbeCoverage reports probe resolution and inventory state.
 type ProbeCoverage struct {
-	Altitude         string
-	Resolution       string
-	InventoryState   string
+	Altitude       string
+	Resolution     string
+	InventoryState string
+	// InventoryError says why an inventory in the state failed has no list.
+	InventoryError   string
 	EntriesExamined  int
 	InventoryEntries int
 	Groups           int
@@ -103,21 +105,27 @@ func runLayoutProbe(
 	if settled && layoutSnapshotCovers(snapshot, root.ID, base) {
 		return layoutRecordsFromSnapshot(ctx, probe.Label, snapshot, root.ID, base, displayBase, readFilter, groupCap, scope.LayoutDepth)
 	}
-	return shallowLayoutRecords(probe.Label, resolved.Abs, base, displayBase, state, readFilter, groupCap)
+	records, total, coverage, err := shallowLayoutRecords(probe.Label, resolved.Abs, base, displayBase, state, readFilter, groupCap)
+	coverage.InventoryError = snapshot.Error
+	return records, total, coverage, err
 }
 
 // layoutInventoryStale names an inventory the disk has overtaken and that no
 // build can bring up to date yet, as during the delivery of a change.
 const layoutInventoryStale = "stale"
 
-// layoutInventoryState is the inventory state an observation supports. A first
-// build that failed is an error of the probe.
+// layoutInventoryState is the inventory state an observation supports. What the
+// snapshot says of itself comes before what this wait ran into: a list that
+// failed is not warming because its next build is still running. A build that
+// failed during this wait is an error of the probe.
 func layoutInventoryState(snapshot sourcecatalog.Snapshot, settled bool, observeErr error) (string, error) {
 	switch {
 	case settled:
 		return string(sourcecatalog.StateReady), nil
 	case observeErr != nil && !errors.Is(observeErr, context.DeadlineExceeded) && !errors.Is(observeErr, sourcecatalog.ErrRefreshUnresolved):
 		return "", observeErr
+	case snapshot.State == sourcecatalog.StateFailed:
+		return string(sourcecatalog.StateFailed), nil
 	case observeErr != nil || snapshot.Refreshing:
 		return string(sourcecatalog.StateWarming), nil //nolint:nilerr // The state says that the build still runs.
 	default:

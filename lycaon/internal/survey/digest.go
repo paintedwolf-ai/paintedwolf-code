@@ -51,6 +51,9 @@ func buildDigest(bundle Bundle, rootPath string, summaries []ProbeSummary, ledge
 		if coverage.GroupsFolded > 0 {
 			fmt.Fprintf(&b, " groups_folded=%d", coverage.GroupsFolded)
 		}
+		if coverage.InventoryError != "" {
+			fmt.Fprintf(&b, " inventory_error=%q", coverage.InventoryError)
+		}
 		b.WriteString("\n")
 	}
 
