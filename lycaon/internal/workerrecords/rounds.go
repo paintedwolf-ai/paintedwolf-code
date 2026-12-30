@@ -581,6 +581,17 @@ func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Rou
 	return actorRounds(ctx, s.q, actor, workerID)
 }
 
+// AdmissionRefused reports an admission the records turned down, so the round
+// was not recorded and its job has none. A storage error does not say that.
+func AdmissionRefused(err error) bool {
+	var moved *RoundMovedError
+	if errors.As(err, &moved) {
+		return true
+	}
+	return runstate.RunCannotContinue(err) || errors.Is(err, runstate.ErrNotFound) || errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
+		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound) || errors.Is(err, ErrWorkerNotFound) || errors.Is(err, ErrJobBinding)
+}
+
 func actorRounds(ctx context.Context, q *db.Queries, actor Actor, workerID string) ([]Round, error) {
 	if err := actor.check(); err != nil {
 		return nil, err

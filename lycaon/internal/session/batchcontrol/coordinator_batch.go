@@ -99,9 +99,9 @@ func (m *Service) IntegrateComplete(ctx context.Context, sess *api.Session, sess
 	if m == nil || sess == nil {
 		return
 	}
-	paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workerQueue, sess.ProjectID, sess.ID)
+	paths, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workerQueue, sess.ProjectID, sess.ID)
 	env := anchor.Envelope{}
-	if len(paths) > 0 {
+	if err == nil && len(paths) > 0 {
 		env.PromotedPaths = paths
 	}
 	m.guidance.Emit(ctx, sessionID, anchor.OverlayPromoteComplete, env)
