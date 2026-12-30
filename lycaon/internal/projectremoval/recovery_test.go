@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -146,5 +147,58 @@ func TestRecoverRemovesOnlyTheFilesOfTheRecordedProject(t *testing.T) {
 		if _, err := os.Stat(work(dir, other)); err != nil {
 			t.Errorf("%s of an unlisted project: %v", dir, err)
 		}
+	}
+}
+
+func TestRemovalKeepsSavedOrReplacedDraftWorkspace(t *testing.T) {
+	for _, scenario := range []string{"saved", "replaced before receipt", "replaced before cleanup"} {
+		t.Run(scenario, func(t *testing.T) {
+			o, reg, id := fixture(t)
+			base := t.TempDir()
+			m := ManagedFiles{DataDir: base}
+			o.Managed = m
+			draft := filepath.Join(base, "drafts", id)
+			save := func(body string) {
+				testutil.FailErr(t, "create workspace", os.MkdirAll(draft, 0o700))
+				testutil.FailErr(t, "save work", os.WriteFile(filepath.Join(draft, "work"), []byte(body), 0o600))
+			}
+			row := reg.rows[id]
+			row.Roots = []project.Root{{Path: draft, IsPrimary: true, Kind: project.RootKindAttached}}
+			if scenario != "saved" {
+				row.IsDraft = true
+				row.Roots[0].Kind = project.RootKindDraft
+			}
+			save("original")
+			req := review(t, o, id)
+			var result wire.ProjectRemovalResult
+			var err error
+			want := "original"
+			if scenario == "saved" {
+				result, err = o.Remove(t.Context(), id, req)
+				testutil.FailErr(t, "remove saved project", err)
+			} else {
+				result = wire.ProjectRemovalResult{OperationID: req.OperationID, ProjectID: id, ProjectState: "unknown", ManagedFilesState: wire.ManagedFilesStatePending}
+				testutil.FailErr(t, "start removal", o.Store.begin(t.Context(), record{ProjectID: id, Request: "{}", Result: result}))
+				testutil.FailErr(t, "prepare removal", m.Prepare(t.Context(), id, req.OperationID))
+				delete(reg.rows, id)
+				if scenario == "replaced before receipt" {
+					state, err := m.Remove(t.Context(), id, req.OperationID, true)
+					if _, statErr := os.Stat(draft); err != nil || state != wire.ManagedFilesStateRemoved || !errors.Is(statErr, os.ErrNotExist) {
+						t.Fatalf("original cleanup %v, state %v, stat %v", err, state, statErr)
+					}
+				} else {
+					testutil.FailErr(t, "move draft", os.Rename(draft, draft+".old"))
+				}
+				want = "replacement"
+				save(want)
+				testutil.FailErr(t, "resume removal", o.Recover(t.Context()))
+				result, err = o.Result(t.Context(), id, req.OperationID)
+				testutil.FailErr(t, "load receipt", err)
+			}
+			got, err := os.ReadFile(filepath.Join(draft, "work"))
+			if err != nil || string(got) != want || result.ManagedFilesState != wire.ManagedFilesStateRetained {
+				t.Fatalf("work %q (%v), want %q retained, got %+v", got, err, want, result)
+			}
+		})
 	}
 }
