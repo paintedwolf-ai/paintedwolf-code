@@ -59,7 +59,7 @@ func TestBareRunWithOptionsUsesNonTerminalDestination(t *testing.T) {
 	appendLine(t, filepath.Join(dir, "sessions.jsonl"), `{"ts":"2026-12-28T10:00:00Z","session_id":"s1","agent_type":"coordinator","event":"start"}`+"\n")
 
 	var buf bytes.Buffer
-	if err := runWithOptions(&buf, nil, "pw-logs", []string{"--dir", dir, "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&buf, followHooks{}, "pw-logs", []string{"--dir", dir, "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions bare invocation to buffer: %v", err)
 	}
 	if !strings.Contains(buf.String(), "coordinator") {
@@ -71,7 +71,7 @@ func TestBareRunWithOptionsUsesNonTerminalDestination(t *testing.T) {
 		t.Fatalf("create output file: %v", err)
 	}
 	defer func() { _ = outFile.Close() }()
-	if err := runWithOptions(outFile, nil, "pw-logs", []string{"--dir", dir, "--no-color"}); err != nil {
+	if err := runWithFollowHooks(outFile, followHooks{}, "pw-logs", []string{"--dir", dir, "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions bare invocation to file: %v", err)
 	}
 	got, err := os.ReadFile(outFile.Name())
