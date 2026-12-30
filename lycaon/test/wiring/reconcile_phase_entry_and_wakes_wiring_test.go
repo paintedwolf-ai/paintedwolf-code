@@ -991,12 +991,17 @@ func testReplayWakeFireTransition(t *testing.T) {
 		t.Fatalf("wakes after failed obligation read = %+v, want 0", got)
 	}
 
+	entryRev, bumpedRev := bumpRunRevisionWithLaterWrite(t, h, ctx, run.ID, dir)
+
 	replayed, err := h.Workflows.Manager.Phases.FireTransition(cmdCtx, run.ID, "to_review", workflowdef.TransitionActorHuman)
 	testutil.FailErr(t, "repeat FireTransition", err)
+	if replayed.Revision != bumpedRev {
+		t.Fatalf("replay FireTransition revision = %d, want %d (later write after entry %d)", replayed.Revision, bumpedRev, entryRev)
+	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.RunID != run.ID || wakes[0].PhaseEntryPrompt.PhaseID != "review" || wakes[0].PhaseEntryPrompt.EntryID != replayed.Revision {
-		t.Fatalf("replay FireTransition wakes = %+v, want 1 entry wake with PhaseEntryPrompt for review rev %d", wakes, replayed.Revision)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.RunID != run.ID || wakes[0].PhaseEntryPrompt.PhaseID != "review" || wakes[0].PhaseEntryPrompt.EntryID != entryRev {
+		t.Fatalf("replay FireTransition wakes = %+v, want 1 entry wake with PhaseEntryPrompt for review entry rev %d (current rev %d)", wakes, entryRev, replayed.Revision)
 	}
 
 	// Repeat after success must emit 0 additional wakes.
@@ -1045,12 +1050,17 @@ func testReplayWakeAdvance(t *testing.T) {
 	if _, err := h.Workflows.Manager.Phases.Advance(cmdCtx, run.ID); !errors.Is(err, readErr) {
 		t.Fatalf("first Advance err = %v, want %v", err, readErr)
 	}
+	entryRev, bumpedRev := bumpRunRevisionWithLaterWrite(t, h, ctx, run.ID, dir)
+
 	replayed, err := h.Workflows.Manager.Phases.Advance(cmdCtx, run.ID)
 	testutil.FailErr(t, "repeat Advance", err)
+	if replayed.Revision != bumpedRev {
+		t.Fatalf("replay Advance revision = %d, want %d (later write after entry %d)", replayed.Revision, bumpedRev, entryRev)
+	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "next_phase" || wakes[0].PhaseEntryPrompt.EntryID != replayed.Revision {
-		t.Fatalf("replay Advance wakes = %+v, want 1 entry wake with PhaseEntryPrompt for next_phase", wakes)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "next_phase" || wakes[0].PhaseEntryPrompt.EntryID != entryRev {
+		t.Fatalf("replay Advance wakes = %+v, want 1 entry wake with PhaseEntryPrompt for next_phase entry rev %d (current rev %d)", wakes, entryRev, replayed.Revision)
 	}
 	_, err = h.Workflows.Manager.Phases.Advance(cmdCtx, run.ID)
 	testutil.FailErr(t, "second repeat Advance", err)
@@ -1140,10 +1150,14 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	failObligation.Store(false)
+	entryRev, bumpedRev := bumpRunRevisionWithLaterWrite(t, h, ctx, run.ID, dir)
 
 	// Repeat ApprovePlan recovers with the committed PhaseEntryPrompt AND AfterApprovalCancel.
 	approved, err := h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, run.Revision, digest)
 	testutil.FailErr(t, "repeat ApprovePlan", err)
+	if approved.Revision != bumpedRev {
+		t.Fatalf("replay ApprovePlan revision = %d, want %d (later write after entry %d)", approved.Revision, bumpedRev, entryRev)
+	}
 	_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 1)
 	if err != nil {
 		t.Fatalf("post-approval turn did not start on replay: %v (wakes=%+v)", err, wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore))
@@ -1151,8 +1165,8 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	release()
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "execute" || wakes[0].PhaseEntryPrompt.EntryID != approved.Revision {
-		t.Fatalf("replay ApprovePlan wakes = %+v, want 1 entry wake with PhaseEntryPrompt for execute", wakes)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "execute" || wakes[0].PhaseEntryPrompt.EntryID != entryRev {
+		t.Fatalf("replay ApprovePlan wakes = %+v, want 1 entry wake with PhaseEntryPrompt for execute entry rev %d (current rev %d)", wakes, entryRev, approved.Revision)
 	}
 
 	// Repeat after success emits 0 additional wakes.
@@ -1175,6 +1189,21 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	if len(resumeWakes) != 1 || resumeWakes[0].State != api.WakeStateDropped || resumeWakes[0].Reason != api.WakeReasonUserStopped || resumeWakes[0].PhaseEntryPrompt != nil {
 		t.Fatalf("resume after stop wakes = %+v, want dropped user_stopped without PhaseEntryPrompt", resumeWakes)
 	}
+}
+
+func bumpRunRevisionWithLaterWrite(t *testing.T, h *Harness, ctx context.Context, runID, dir string) (entryRev, bumpedRev int64) {
+	t.Helper()
+	entered, err := h.Workflows.Manager.Store.Runs.Get(ctx, runID)
+	testutil.FailErr(t, "get entered run", err)
+	entryRev = entered.Revision
+	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, runID)
+	testutil.FailErr(t, "get entered vars", err)
+	vars["later_write"] = true
+	testutil.FailErr(t, "later write UpdateVars", h.Workflows.Manager.Store.State.UpdateVars(ctx, entered, dir, vars))
+	if entered.Revision <= entryRev {
+		t.Fatalf("later write revision = %d, want > %d", entered.Revision, entryRev)
+	}
+	return entryRev, entered.Revision
 }
 
 func testReplayWakeSelfReenter(t *testing.T) {
