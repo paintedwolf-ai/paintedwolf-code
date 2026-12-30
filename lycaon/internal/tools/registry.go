@@ -7,7 +7,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
@@ -811,7 +810,7 @@ type ToolRegistry interface {
 	List() []ToolMeta
 }
 
-type ProcessReviewer func(context.Context, string, []hostprocess.Process) error
+type ProcessReviewer func(context.Context) error
 
 // SetDisplaySubject retains the readable target for durable screening and presentation.
 func (c ToolContext) SetDisplaySubject(subject string) {

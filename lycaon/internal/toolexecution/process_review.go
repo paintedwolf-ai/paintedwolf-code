@@ -5,7 +5,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -13,12 +12,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ProcessReviewer reviews host-resolved process identities before observation or mutation.
-
+// processReviewer reviews host process listing before disclosing holders outside the session.
 func (e *ProcessAuthority) processReviewer(tool string, args map[string]any, tc tools.ToolContext) tools.ProcessReviewer {
-	review := func(ctx context.Context, operation string, listed bool) (bool, error) {
+	review := func(ctx context.Context, listed bool) (bool, error) {
 		action := e.executionCapabilityAction(ctx, tool, args, tc)
-		action.Execution.ProcessAccess = gate.ProcessAccess(operation)
+		action.Execution.ProcessAccess = gate.ProcessAccessList
 		action.Execution.ExecutionBoundaryDigest = ""
 		if tc.ObservesHostProcesses() {
 			action.Execution.AuthorizedExecutionCapabilities = append(action.Execution.AuthorizedExecutionCapabilities, string(hitl.ExecutionCapabilityProcessControl))
@@ -43,9 +41,9 @@ func (e *ProcessAuthority) processReviewer(tool string, args map[string]any, tc 
 		}
 		return false, ctx.Err()
 	}
-	return func(ctx context.Context, operation string, _ []hostprocess.Process) error {
+	return func(ctx context.Context) error {
 		return tc.Execution.HostListing.Review(ctx, func(listed bool) (bool, error) {
-			return review(ctx, operation, listed)
+			return review(ctx, listed)
 		})
 	}
 }

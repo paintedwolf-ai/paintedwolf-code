@@ -28,7 +28,7 @@ func (p programEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string)
 	return ctx, p.effects, nil
 }
 
-func (programEffectPolicy) ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool) {
+func (programEffectPolicy) PinnedRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool) {
 	return recordrelations.Reach{}, true
 }
 
@@ -227,13 +227,19 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load stock profiles", err)
-	profiles = append(profiles, sandbox.ToolProfile{
-		ID:             "git_without_config",
-		DenyTools:      []string{"git config"},
-		CommandEffects: profiles[0].CommandEffects | 1,
-	})
 	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	profiles[len(profiles)-1].CommandEffects = readOnly
+	profiles = append(profiles,
+		sandbox.ToolProfile{
+			ID:             "git_without_config",
+			DenyTools:      []string{"git config"},
+			CommandEffects: readOnly,
+		},
+		sandbox.ToolProfile{
+			ID:             "no_records",
+			Records:        []recordrelations.Kind{},
+			CommandEffects: readOnly,
+		},
+	)
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
 	executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), nil), tools.NewDefaultRegistry(), "implement")
 
@@ -255,13 +261,22 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 		t.Fatal("git_without_config must allow generic git/git status while denying git config")
 	}
 
-	// Without a composed records-reach authority on the policy boundary,
-	// ProgramTable fails closed on RecordRelation even while sqlite3 is offered.
+	// Unbinding record relations on a ProgramTable fails closed on RecordRelation
+	// even while sqlite3 is offered.
 	table, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
 	testutil.FailErr(t, "ProgramTable explore_readonly", err)
 	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(table.WithRecordRelations(nil))
 	if !unbound.ProgramMode("sqlite3", "query") || unbound.RecordRelation("messages", "", nil) {
 		t.Fatal("unbound records authority must fail closed even when sqlite3 query is offered")
+	}
+
+	// A profile without record kinds yields a ProgramTable without records even
+	// while sqlite3 is offered.
+	noRecordsTable, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "no_records"})
+	testutil.FailErr(t, "ProgramTable no_records", err)
+	noRecords := toolreach.Offered([]string{"command"}).WithProgramTable(noRecordsTable)
+	if !noRecords.ProgramMode("sqlite3", "query") || noRecords.RecordRelation("messages", "", nil) {
+		t.Fatal("profile without record kinds must yield a table without records even when sqlite3 query is offered")
 	}
 }
 

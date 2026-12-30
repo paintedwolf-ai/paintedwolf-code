@@ -86,7 +86,7 @@ func (o listenerInspection) inspect(ctx context.Context, review tools.ProcessRev
 	case query.Port == 0:
 		uninspected = "lsof: only this session's listeners are listed; name a port with -i :PORT to include other processes\n"
 	default:
-		err := review(ctx, "list", nil)
+		err := review(ctx)
 		if err == nil {
 			shown = holders
 			break
