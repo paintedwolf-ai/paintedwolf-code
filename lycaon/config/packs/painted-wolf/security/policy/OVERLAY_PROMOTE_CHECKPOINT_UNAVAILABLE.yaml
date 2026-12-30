@@ -12,7 +12,7 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot be landed because its saved checkpoint is not usable{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has an unusable checkpoint'
-cause: 'The checkpoint is missing, damaged, failed integrity checks, belongs to a different owner or source generation, or could not be published cleanly.'
+cause: 'The checkpoint is missing, damaged, failed integrity checks, or belongs to a different worker, task, project, or source generation.'
 why: 'Landing from a missing, mismatched, or damaged checkpoint would risk partial or corrupted project writes.'
 fix: 'Discard this result and re-dispatch the work if it is still needed. {{ paintedwolf.next_steps }}'
 instead: 'Reject the unusable result and run a fresh worker round instead of retrying landing.'

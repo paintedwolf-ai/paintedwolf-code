@@ -1,0 +1,34 @@
+spec_version: "1.0"
+id: OVERLAY_PROMOTE_BLOCKED
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: overlay_promote}
+requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.worker]
+when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_BLOCKED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is kept, but cannot be landed right now{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}'
+what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is kept, but destination state blocked landing'
+cause: 'The saved result is intact, but landing cannot proceed yet: an earlier landing transaction has not finished recovery, two destination path spellings cannot be distinguished, or the destination Git history does not support the worker commits.'
+why: 'Landing while recovery is unfinished, destination paths are ambiguous, or destination Git history is incompatible would risk inconsistent project writes, while the saved result itself remains valid.'
+fix: 'Keep this result and do not discard or repeat the work. Wait for recovery to finish, resolve what stands in the way, or ask the user to intervene, then land again. {{ paintedwolf.next_steps }}'
+instead: 'Keep the saved result, clear what stands in the way, and land it again instead of discarding or repeating the work.'
+x-paintedwolf-scenarios:
+  - id: transaction_unfinished
+    vars:
+      overlay_id: result-recovery
+      worker: parser-fix
+      reason: transaction_unfinished
+  - id: unknown_spelling
+    vars:
+      overlay_id: result-spelling
+      worker: parser-fix
+      reason: unknown_spelling
+  - id: git_boundary
+    vars:
+      overlay_id: result-git-boundary
+      worker: parser-fix
+      reason: git_boundary

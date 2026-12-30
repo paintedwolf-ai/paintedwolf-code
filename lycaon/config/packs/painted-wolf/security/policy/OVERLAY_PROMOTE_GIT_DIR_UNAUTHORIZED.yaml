@@ -14,7 +14,7 @@ message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{%
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} references an unauthorized Git directory'
 cause: 'A `.git` directory or common Git directory resolved outside the project roots authorized for this session.'
 why: 'Landing Git changes outside authorized roots would cross the project boundary.'
-fix: 'Discard this result or ask the user to attach the required repository root. {{ paintedwolf.next_steps }}'
+fix: 'Ask the user to attach the required repository root, or discard this result if it is no longer needed. {{ paintedwolf.next_steps }}'
 instead: 'Do not retry landing against an unauthorized Git directory.'
 x-paintedwolf-scenarios:
   - id: default

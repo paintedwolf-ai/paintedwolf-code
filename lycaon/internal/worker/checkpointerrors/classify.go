@@ -43,22 +43,20 @@ func Classify(err error) (code policycode.Code, reason string, ok bool) {
 		return policycode.OverlayPromoteCheckpointUnavailable, "ownership_mismatch", true
 	case checkpoint.ErrGenerationMismatch:
 		return policycode.OverlayPromoteCheckpointUnavailable, "generation_mismatch", true
-	case checkpoint.ErrOverlayFileLimitExceeded:
-		return policycode.OverlayPromoteCheckpointUnavailable, "overlay_file_limit_exceeded", true
-	case checkpoint.ErrOverlayByteLimitExceeded:
-		return policycode.OverlayPromoteCheckpointUnavailable, "overlay_byte_limit_exceeded", true
-	case checkpoint.ErrContentChanged:
-		return policycode.OverlayPromoteCheckpointUnavailable, "content_changed", true
-	case checkpoint.ErrRetentionFailed:
-		return policycode.OverlayPromoteCheckpointUnavailable, "retention_failed", true
 	case checkpoint.ErrCheckpointGitBoundary:
-		return policycode.OverlayPromoteCheckpointUnavailable, "git_boundary", true
+		return policycode.OverlayPromoteBlocked, "git_boundary", true
 	case checkpoint.ErrUnknownSpelling:
-		return policycode.OverlayPromoteCheckpointUnavailable, "unknown_spelling", true
+		return policycode.OverlayPromoteBlocked, "unknown_spelling", true
 	case checkpoint.ErrTransactionUnfinished:
-		return policycode.OverlayPromoteCheckpointUnavailable, "transaction_unfinished", true
+		return policycode.OverlayPromoteBlocked, "transaction_unfinished", true
+	case checkpoint.ErrOverlayFileLimitExceeded,
+		checkpoint.ErrOverlayByteLimitExceeded,
+		checkpoint.ErrContentChanged,
+		checkpoint.ErrRetentionFailed:
+		// Capture and publication errors do not arise from preview or landing.
+		return policycode.Code{}, "", false
 	default:
-		return policycode.OverlayPromoteCheckpointUnavailable, "", true
+		return policycode.Code{}, "", false
 	}
 }
 

@@ -1,5 +1,8 @@
 steps:
+  - tool: "ask_user"
+    say: "Ask the user to attach the required repository root with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    otherwise: "Ask the user in your reply to attach the required repository root."
   - tool: "reject_overlay"
     args:
       overlay_id: "{{ paintedwolf.overlay_id }}"
-    say: "Discard the result with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    say: "Or discard the result with {% if load %}{{ load }}, then {% endif %}{{ call }}."
