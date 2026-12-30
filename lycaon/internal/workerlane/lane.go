@@ -344,15 +344,16 @@ func (s *Service) CheckNextRoundWorkspace(
 // CheckResultWorkspace verifies that the job producing a base result belongs
 // to the same workspace folders as requested. Unknown or unreadable folder
 // metadata is refused rather than treated as a match.
-func (s *Service) CheckResultWorkspace(
+func CheckResultWorkspace(
 	ctx context.Context,
+	records *workerrecords.Store,
 	jobID, resultID string,
 	requested []projectroot.RootRef,
 ) error {
 	if len(requested) == 0 || strings.TrimSpace(jobID) == "" {
 		return nil
 	}
-	src, ok, err := s.records.JobFolderSource(ctx, jobID)
+	src, ok, err := records.JobFolderSource(ctx, jobID)
 	if err != nil {
 		return err
 	}

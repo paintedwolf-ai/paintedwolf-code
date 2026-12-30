@@ -319,7 +319,7 @@ func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 			return nil, err
 		}
 		if len(tctx.Source.Roots) > 0 {
-			if err := workerlane.New(nil, deps.WorkerRecords).CheckResultWorkspace(ctx, ref.JobID, ref.ResultID, tctx.Source.Roots); err != nil {
+			if err := workerlane.CheckResultWorkspace(ctx, deps.WorkerRecords, ref.JobID, ref.ResultID, tctx.Source.Roots); err != nil {
 				return nil, workerToolReject("task", "", "", err, handle)
 			}
 		}

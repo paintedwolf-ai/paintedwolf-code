@@ -374,20 +374,23 @@ func checkLaneWorkspaceForNextRound(
 	w workerrecords.Worker,
 	roots []projectroot.RootRef,
 ) error {
-	if deps.Ops == nil || deps.Ops.Reader.Records == nil || len(roots) == 0 {
+	if len(roots) == 0 {
 		return nil
 	}
-	var state workerlane.LaneState
-	var checkpoints workerlane.Checkpoints
 	if q, ok := deps.Queue.(*SQLQueue); ok && q != nil && q.Branches != nil {
 		q.Branches.mu.Lock()
 		lanes := q.Branches.lanes
 		q.Branches.mu.Unlock()
-		if lanes != nil {
-			state, checkpoints = lanes.State, lanes.Checkpoints
+		if lanes != nil && lanes.Lanes != nil {
+			return lanes.Lanes.CheckNextRoundWorkspace(ctx, lanes.State, lanes.Checkpoints, actor, w.ID, roots)
 		}
 	}
-	return workerlane.New(nil, deps.Ops.Reader.Records).CheckNextRoundWorkspace(ctx, state, checkpoints, actor, w.ID, roots)
+	// A queue without a workspace service can only admit an unprepared worker.
+	_, prepared, err := deps.Ops.Reader.Records.LatestPreparation(ctx, actor, w.ID)
+	if err != nil || !prepared {
+		return err
+	}
+	return fmt.Errorf("worker lane unavailable for %s", w.ID)
 }
 
 // workerToolReject maps operation errors to typed rejections. Unmapped errors
