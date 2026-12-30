@@ -299,6 +299,11 @@ func TestChangingStashCannotProveRelease(t *testing.T) {
 	layout := seedMinimalGitLayout(t, false)
 	stash := filepath.Join(layout.commonDir, "logs", "refs", "stash")
 	testutil.FailErr(t, "seed stash history", os.WriteFile(stash, []byte("old\n"), 0o600))
+	stableOK, err := tryCaptureSourceMetadataOnce(t.Context(), layout, t.TempDir(), CopiedWorktree, requireComplete, 0, nil)
+	testutil.FailErr(t, "inspect stable stash", err)
+	if !stableOK {
+		t.Fatal("refused repository with stable stash history")
+	}
 	ok, err := tryCaptureSourceMetadataOnce(t.Context(), layout, t.TempDir(), CopiedWorktree, requireComplete, 0, func(string, int) {
 		testutil.FailErr(t, "replace history", os.WriteFile(stash, []byte("new\n"), 0o600))
 	})
