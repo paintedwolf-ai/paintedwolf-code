@@ -462,13 +462,13 @@ def run_slot_c08(
         def _delivery_matches_watch(delivery: dict[str, Any], handle: str, watch_id: str) -> bool:
             if watch_id:
                 raw_ids = delivery.get("watch_ids_json")
-                if isinstance(raw_ids, str) and raw_ids.strip():
-                    try:
-                        parsed_ids = json.loads(raw_ids)
-                    except ValueError:
-                        parsed_ids = None
-                    if isinstance(parsed_ids, list) and watch_id in parsed_ids:
-                        return True
+                if not isinstance(raw_ids, str) or not raw_ids.strip():
+                    return False
+                try:
+                    parsed_ids = json.loads(raw_ids)
+                except ValueError:
+                    return False
+                return isinstance(parsed_ids, list) and watch_id in parsed_ids
             if handle:
                 raw_payload = delivery.get("payload_json")
                 if isinstance(raw_payload, str) and raw_payload.strip():
