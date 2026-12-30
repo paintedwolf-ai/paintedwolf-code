@@ -2,6 +2,7 @@ package verification
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,10 +89,10 @@ func TestGateStateWatcherLag(t *testing.T) {
 	repochange.NotifyWorktreeDebounced(ctx, root, []string{"gate.go"}, repochange.SourceWatcher)
 	repochangetest.AwaitDeliveryHeld(t, entered, release)
 
-	// 3. While watcher delivery is held back, the source is not known, so the gate says so and never passes.
-	lagPassed, lagRepair, lagUnverified, _ := m.GateState(ctx, sess, history)
-	if lagPassed || lagRepair || !lagUnverified {
-		t.Fatalf("GateState during watcher lag = (passed=%v repair=%v unverified=%v), want (false, false, true)", lagPassed, lagRepair, lagUnverified)
+	// 3. While watcher delivery is held back, the source is not known, so the gate returns an error and stays closed.
+	lagPassed, lagRepair, lagUnverified, lagErr := m.GateState(ctx, sess, history)
+	if lagPassed || lagRepair || lagUnverified || !errors.Is(lagErr, errSourceUnidentified) {
+		t.Fatalf("GateState during watcher lag = (passed=%v repair=%v unverified=%v err=%v), want (false, false, false, errSourceUnidentified)", lagPassed, lagRepair, lagUnverified, lagErr)
 	}
 	if wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID); err == nil || wfPassed {
 		t.Fatalf("WorkflowSourceVerifyPassed during watcher lag = (%v, %v), want false and an error", wfPassed, err)

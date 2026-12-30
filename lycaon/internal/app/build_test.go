@@ -209,12 +209,12 @@ func TestBuildPreservesExplicitSessionLimits(t *testing.T) {
 	testutil.FailErr(t, "build with explicit session limits", err)
 	t.Cleanup(func() { _ = app.Close() })
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
-	sess, err := app.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session with explicit limits", err)
-	allowed, reason, err := app.CoordinatorRuntime.CoordinatorLoop().Admission.ShouldLoopWake(t.Context(), sess.ID, anchor.PhaseAdvanced)
-	testutil.FailErr(t, "evaluate workflow phase wake", err)
-	if allowed || reason != "feature_disabled" {
-		t.Fatalf("workflow wake allowed=%v reason=%q; explicit disabled loop was replaced by live settings", allowed, reason)
+	wake, err := app.CoordinatorRuntime.CoordinatorLoop().Nudges.Nudge(t.Context(), sess.ID, anchor.LegFinished, anchor.LegFinished, "leg", anchor.Envelope{}).Await(t.Context())
+	testutil.FailErr(t, "await leg wake", err)
+	if wake.State != wire.WakeStateDenied || wake.Reason != wire.WakeReasonLoopDisabled {
+		t.Fatalf("leg wake = %+v; explicit disabled loop was replaced by live settings", wake)
 	}
 }
 
@@ -749,11 +749,6 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 			ID: "msg-1", Role: wire.MessageRoleUser, Content: "EDITED prompt while parked",
 		})
 		testutil.FailErr(t, "edit transcript message", uErr)
-	})
-	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-patch-live", req, &refreshSends, "PatchLiveProjection while parked (no compaction view)", func() {
-		testutil.FailErr(t, "patch live projection with no compaction view", st.Transcript.PatchLiveProjection(
-			t.Context(), sess.ID, "msg-1", "PATCHED live projection while parked", nil,
-		))
 	})
 	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-compaction", req, &refreshSends, "compaction generation change while parked", func() {
 		testutil.FailErr(t, "bump compaction generation", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {

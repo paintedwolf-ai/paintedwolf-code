@@ -3,12 +3,13 @@ package wiring
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/agentdef"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/agentdef"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
@@ -461,7 +462,7 @@ func runReachScenario(t *testing.T, oracle *reachOracle, sc reachScenario) reach
 
 	stored, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "read the session", err)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, stored)
+	profiles := sessionToolProfiles(t, ctx, h, stored)
 	out := reachResult{counts: map[reachCell]int{}}
 	allRecorded := rec.AllRequests()
 	for uIdx, uReq := range allRecorded {
@@ -605,4 +606,11 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sessionToolProfiles returns the chat's tool profiles as its posture and mode narrow them.
+func sessionToolProfiles(t *testing.T, ctx context.Context, h *Harness, sess *api.Session) []sandbox.ToolProfile {
+	t.Helper()
+	profiles := h.Sessions.Manager.Catalog.ViewForSession(ctx, sess).ToolProfiles
+	return h.Sessions.Manager.Profiles.ConstrainCommandProfiles(ctx, sess.ID, profiles)
 }

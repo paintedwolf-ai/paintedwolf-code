@@ -94,6 +94,34 @@ func fixture(t *testing.T) {
             fixture.write_text("package corpus\n\nfunc fixture() {\n\tt.Fatal(err)\n}\n")
             self.assertEqual(self.check(root), 0)
 
+    def test_bare_failures_ignore_block_comments_escaped_strings_and_runes_while_keeping_line_numbers(self):
+        source = (
+            "package worker\n"
+            "\n"
+            "func fixture() {\n"
+            "\t/*\n"
+            "\tt.Fatal(err)\n"
+            "\t*/\n"
+            '\tmsg := "escaped \\" t.Fatal(err) \\" quote"\n'
+            "\tquote := '\\''\n"
+            "\tplain := 'x'\n"
+            "\t_, _ = quote, plain\n"
+            "\tt.Fatal(err)\n"
+            "}\n"
+        )
+        self.assertEqual(rewrite.bare_failures(source), [11])
+
+        clean = (
+            "package worker\n"
+            "func ok() {\n"
+            "\t/* t.Fatal(err) */\n"
+            '\t_ = "line \\"t.Fatal(err)\\""\n'
+            "\t_ = '\\''\n"
+            "\t_ = 'a'\n"
+            "}\n"
+        )
+        self.assertEqual(rewrite.bare_failures(clean), [])
+
     def test_rewrite_labels_bare_failures_from_the_enclosing_check(self):
         sources = {
             "multi-statement body on a fixture receiver": (

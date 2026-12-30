@@ -108,7 +108,7 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			reject := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink}
-			annotateOtherResolvingReferences(reject, tc.source, tc.span, catalog)
+			reject = annotateOtherResolvingReferences(reject, tc.source, tc.span, catalog)
 			got, _ := reject.Data["secret_other_references_resolve"].(bool)
 			if got != tc.wantMark {
 				t.Fatalf("secret_other_references_resolve = %v, want %v", got, tc.wantMark)
@@ -147,7 +147,7 @@ func TestAnnotateLiveSecretVariables(t *testing.T) {
 		},
 	}
 	reject := &toolrejection.ToolReject{Code: policycode.SecretVariableUnset}
-	annotateLiveSecretVariables(t.Context(), reject, run)
+	reject = annotateLiveSecretVariables(t.Context(), reject, run)
 	names, ok := reject.Data["secret_variables"].([]string)
 	if !ok || len(names) != 1 || names[0] != "GRAFANA_PASS" {
 		t.Fatalf("secret_variables = %#v, want [GRAFANA_PASS]", reject.Data["secret_variables"])

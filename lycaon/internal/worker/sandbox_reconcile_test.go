@@ -142,7 +142,7 @@ func TestRejectClearedWorker(t *testing.T) {
 					t.Fatal("worker not placed with project")
 				}
 				if scenario == "offline after rejection" {
-					testutil.FailErr(t, "persist rejection", f.promotions.SetMergeStatus(ctx, task.ID, api.WorkerMergeStatusRejected))
+					testutil.FailErr(t, "persist rejection", f.promotions.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: task.ID, Status: api.WorkerMergeStatusRejected}}))
 				}
 				volume.Eject(t)
 			}

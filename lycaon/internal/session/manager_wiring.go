@@ -161,10 +161,3 @@ type GroundingHook interface {
 	AfterPrompt(ctx context.Context, sessionID string, lastTools []string) error
 	Reset(sessionID string)
 }
-
-// OverlayPromoter lands or closes an overlay and rebases or orphans its stacked children.
-type OverlayPromoter interface {
-	PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error)
-	RejectOverlay(ctx context.Context, sessionID, overlayID, reason string) (api.OverlayRejectOutcome, error)
-	RebaseChildren(ctx context.Context, sessionID, parentOverlayID string) ([]api.OverlayRebaseOutcome, error)
-}

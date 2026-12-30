@@ -63,12 +63,14 @@ func text(s string) referenceuserland.Entry {
 type GitSeed map[string]referenceuserland.Entry
 
 // gitSeedProgram makes the repository in the GNU userland and writes its .git as a tar stream.
-const gitSeedProgram = `export GIT_AUTHOR_DATE=2025-01-01T00:00:00Z GIT_COMMITTER_DATE=2025-01-01T00:00:00Z
+const gitSeedProgram = `set -euo pipefail
+export GIT_AUTHOR_DATE=2025-01-01T00:00:00Z GIT_COMMITTER_DATE=2025-01-01T00:00:00Z
 git init -q -b main
 git config user.name 'Painted Wolf test'
 git config user.email test@paintedwolf.dev
 git add sub/a.txt sub/b.txt notes.txt
 git commit -q -m 'initial fixture commit'
+git rev-parse --verify HEAD >/dev/null
 rm -rf .git/hooks
 tar --sort=name -cf - .git | base64 -w 0`
 

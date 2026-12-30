@@ -62,6 +62,7 @@ func (s *SourceMutationService) PrepareEffects(ctx context.Context, memory sourc
 			return nil, err
 		}
 		pending.row.memory = memory
+		pending.row.Plan.BatchPrepared = true
 		batch.pending = append(batch.pending, pending)
 	}
 	planJSONs := make([]string, len(batch.pending))
@@ -209,22 +210,21 @@ func (b *agentEffectBatch) Record(ctx context.Context, completions []sourceeffec
 	applied := make([]*sourceMutationRow, 0, len(completions))
 	for i, completion := range completions {
 		row := b.pending[i].row
-		if appliedID == "" && completion.Attempted && completion.Result.Publication.Committed() {
+		pub := completion.Result.Publication
+		published := agentEffectPublished(completion.Attempted, &pub, completion.Err, row.Plan.AgentEffect)
+		if appliedID == "" && published {
 			appliedID = row.ID
 		}
 		row.Error = ""
 		if completion.Err != nil {
 			row.Error = completion.Err.Error()
 		}
-		switch {
-		case !completion.Attempted || !completion.Result.Publication.Committed():
-			row.Status = SourceMutationFailed
-		case completion.Err != nil && observeAgentEffect(row.Plan.AgentEffect) != nil:
-			row.Status = SourceMutationDiverged
-		default:
+		if published {
 			row.Status = SourceMutationFileApplied
 			row.Error = ""
 			applied = append(applied, row)
+		} else {
+			row.Status = SourceMutationFailed
 		}
 	}
 	tx, err := b.service.Journal.db.BeginTx(ctx, nil)

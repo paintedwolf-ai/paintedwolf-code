@@ -32,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
@@ -222,7 +223,7 @@ func registerHost48Route(
 	compCfg := compaction.DefaultCompactionConfig()
 	compCfg.WindowSource = winSpec.WindowSource
 	compCfg.ModelContextWindow = winSpec.WindowTokens
-	h.Sessions.Manager.Limits.SetMaxIterations(maxIterations)
+	h.Sessions.Manager.Limits.SetProvider(limitstest.Iterations(maxIterations))
 	if winSpec.WindowSource == compaction.WindowSourceExplicit {
 		h.Sessions.Manager.Limits.SetModelSources(nil, reg)
 		h.Sessions.Manager.Limits.SetFallback(staticCompactionSource{cfg: compCfg})
@@ -1213,6 +1214,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 							Name: "wait",
 							Args: map[string]any{
 								"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
+								"timeout_ms": 1800000,
 							},
 						},
 					}, "")

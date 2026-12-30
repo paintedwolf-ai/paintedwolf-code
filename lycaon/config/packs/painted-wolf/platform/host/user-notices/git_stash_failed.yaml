@@ -2,12 +2,16 @@ surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
 context_schema:
   optional:
+    - reason
+    - path
     - action
     - completed_step
     - status
     - conflicts
 title: >-
-  {% if action == "pop" and status == "conflicts" -%}
+  {% if reason == "ignored_files_in_the_way" -%}
+  Could not stash changes
+  {%- elif action == "pop" and status == "conflicts" -%}
   Stash applied with conflicts
   {%- elif action == "pop" and completed_step == "apply" -%}
   Stash applied, but entry was not removed
@@ -21,7 +25,9 @@ title: >-
   Could not stash changes
   {%- endif %}
 message: >-
-  {% if action == "pop" and status == "conflicts" -%}
+  {% if reason == "ignored_files_in_the_way" -%}
+  This would replace files that Git ignores: {{ path }}. Nothing was changed.
+  {%- elif action == "pop" and status == "conflicts" -%}
   Git applied the stashed changes with conflicts and kept the stash entry so you can retry if needed.
   {%- elif action == "pop" and completed_step == "apply" -%}
   Git applied the stashed changes to your working tree, then could not remove the stash entry. Do not pop it again or the changes will be applied twice.
@@ -35,7 +41,9 @@ message: >-
   Git could not save the working changes in a stash. Check for unresolved conflicts and repository access.
   {%- endif %}
 suggested_action: >-
-  {% if action == "pop" and status == "conflicts" -%}
+  {% if reason == "ignored_files_in_the_way" -%}
+  Move them to a place that Git ignores as well, then try again.
+  {%- elif action == "pop" and status == "conflicts" -%}
   Resolve the conflicts in your working tree, then drop the stash entry once you no longer need it.
   {%- elif action == "pop" and completed_step == "apply" -%}
   Review the working tree changes and drop the stash entry once repository access is restored.
@@ -47,6 +55,10 @@ suggested_action: >-
   Review the files and resolve repository errors before retrying.
   {%- endif %}
 scenarios:
+  - id: ignored_files_in_the_way
+    vars:
+      reason: ignored_files_in_the_way
+      path: .env
   - id: default
     vars: {}
   - id: push

@@ -91,7 +91,7 @@ func TestDomainAuthorities(t *testing.T) {
 			"worker-summary-cards-append-through-cards-project", "internal/session/workerresults/cards.go",
 			"package workerresults\nimport (\"" + module + "internal/session/store\"; \"" + module + "pkg/api\")\ntype Cards struct{ rows store.TranscriptRepository }\nfunc (c Cards) ProjectOccurrence() { c.rows.$() }\ntype TranscriptWriter interface{ Append() }\nfunc workerCompletionMessage() api.Message { return api.Message{WorkerSummary: \"done\"} }\n",
 			"RewriteMessage", "AppendMessage", 4, transcriptPackages,
-		}, "internal/session/workerresults/cards.go:ProjectOccurrence:RewriteMessage"},
+		}, "internal/session/workerresults/cards.go:Cards.ProjectOccurrence:RewriteMessage"},
 		{argumentCase{
 			"worker-summary-cards-append-through-cards-project", "internal/session/workerresults/cards.go",
 			"package workerresults\nimport \"" + module + "pkg/api\"\ntype Cards struct{}\nfunc (Cards) ProjectOccurrence() {}\ntype TranscriptWriter interface{ Append(); $() }\nfunc workerCompletionMessage() api.Message { return api.Message{WorkerSummary: \"done\"} }\n",
@@ -130,7 +130,7 @@ func TestStatementsThatUpdateMessages(t *testing.T) {
 			"RewriteMessage", "AppendMessage", 4, invariantstest.With(transcriptPackages, map[string]string{
 				"lycaon/internal/db/queries/messages.sql": "-- name: ReplaceMessage :exec\n" + sql + ";\n\n-- name: InsertMessage :exec\n-- DELETE FROM messages is another query.\nINSERT INTO messages (id) VALUES (?);\n",
 			}),
-		}.runKey(t, sql, "internal/session/workerresults/cards.go:probe:RewriteMessage")
+		}.runKey(t, sql, "internal/session/workerresults/cards.go:Cards.probe:RewriteMessage")
 	}
 }
 

@@ -71,9 +71,7 @@ func newApprovalHITLHarness(t *testing.T) *approvalHITLHarness {
 	forceWriteAsk(t, projectDir)
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, projectDir)
 	testutil.FailErr(t, "create session in store", err)
-	if err := h.Sessions.Manager.Chats.SetAgentType(ctx, sess.ID, "implementer"); err != nil {
-		testutil.FailErr(t, "h.Sessions.Manager.Chats.SetAgentType failed", err)
-	}
+	h.SetAgentType(t, sess.ID, "implementer")
 	sess.AgentType = "implementer"
 	// Progress lets write reach the approval gate.
 	h.SeedProgress(t, ctx, sess.ID)

@@ -59,16 +59,26 @@ pub(crate) fn validate_reveal_for_project(
     project_id: &str,
     worktree_id: Option<&str>,
 ) -> Result<PathBuf, String> {
-    let trimmed = absolute_path.trim();
-    if trimmed.is_empty() {
+    if absolute_path.trim().is_empty() {
         return Err("path is required".to_string());
     }
-    let path = PathBuf::from(trimmed);
+    let path = PathBuf::from(absolute_path);
     if !path.is_absolute() {
         return Err("path must be absolute".to_string());
     }
     let project_roots = cache.roots_for_project(sidecar, project_id, worktree_id)?;
-    if !path_under_roots(&path, &project_roots) {
+    validate_reveal_path(absolute_path, &project_roots)
+}
+
+fn validate_reveal_path(absolute_path: &str, project_roots: &[String]) -> Result<PathBuf, String> {
+    if absolute_path.trim().is_empty() {
+        return Err("path is required".to_string());
+    }
+    let path = PathBuf::from(absolute_path);
+    if !path.is_absolute() {
+        return Err("path must be absolute".to_string());
+    }
+    if !path_under_roots(&path, project_roots) {
         return Err("path is outside attached project roots".to_string());
     }
     Ok(path)
@@ -89,11 +99,10 @@ pub async fn reveal_typed_path_in_file_manager(
 }
 
 fn typed_reveal_target(absolute_path: &str) -> Result<PathBuf, String> {
-    let trimmed = absolute_path.trim();
-    if trimmed.is_empty() {
+    if absolute_path.trim().is_empty() {
         return Err("path is required".to_string());
     }
-    let path = PathBuf::from(trimmed);
+    let path = PathBuf::from(absolute_path);
     if !path.is_absolute() {
         return Err("path must be absolute".to_string());
     }
@@ -107,11 +116,10 @@ fn typed_reveal_target(absolute_path: &str) -> Result<PathBuf, String> {
 pub(crate) fn path_under_roots(path: &Path, roots: &[String]) -> bool {
     let candidate = normalize_for_jail(path);
     for root_raw in roots {
-        let root_trim = root_raw.trim();
-        if root_trim.is_empty() {
+        if root_raw.trim().is_empty() {
             continue;
         }
-        let root_path = PathBuf::from(root_trim);
+        let root_path = PathBuf::from(root_raw);
         if !root_path.is_absolute() {
             continue;
         }
@@ -272,5 +280,55 @@ mod tests {
     fn lexical_normalize_drops_dot_dot() {
         let n = lexical_normalize(Path::new("/proj/./src/../src/a.go"));
         assert_eq!(n, PathBuf::from("/proj/src/a.go"));
+    }
+
+    #[test]
+    fn reveal_validation_preserves_trailing_whitespace_without_substituting_trimmed_siblings() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "pw-reveal-identity-{}-{}",
+            std::process::id(),
+            stamp
+        ));
+        let plain_root = base.join("proj");
+        let space_root = base.join("proj ");
+        std::fs::create_dir_all(&plain_root).expect("create plain root");
+        std::fs::create_dir_all(&space_root).expect("create space root");
+        let plain_file = plain_root.join("notes");
+        let space_file = plain_root.join("notes ");
+        let space_root_file = space_root.join("secret.txt");
+        let only_trimmed = plain_root.join("only");
+        let missing_trailing = plain_root.join("only ");
+        std::fs::write(&plain_file, b"plain").expect("write plain");
+        std::fs::write(&space_file, b"space").expect("write space");
+        std::fs::write(&space_root_file, b"root-space").expect("write space root file");
+        std::fs::write(&only_trimmed, b"only").expect("write only");
+
+        let roots = vec![plain_root.to_string_lossy().to_string()];
+        assert_eq!(
+            validate_reveal_path(&space_file.to_string_lossy(), &roots),
+            Ok(space_file.clone())
+        );
+        assert!(validate_reveal_path("   ", &roots).is_err());
+        assert!(validate_reveal_path(&space_root_file.to_string_lossy(), &roots).is_err());
+
+        let space_roots = vec![space_root.to_string_lossy().to_string()];
+        assert_eq!(
+            validate_reveal_path(&space_root_file.to_string_lossy(), &space_roots),
+            Ok(space_root_file.clone())
+        );
+        assert!(validate_reveal_path(&plain_file.to_string_lossy(), &space_roots).is_err());
+
+        assert_eq!(
+            typed_reveal_target(&space_file.to_string_lossy()),
+            Ok(space_file.clone())
+        );
+        assert!(typed_reveal_target("   ").is_err());
+        assert!(typed_reveal_target(&missing_trailing.to_string_lossy()).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

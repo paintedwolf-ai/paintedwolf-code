@@ -55,7 +55,7 @@ func reviewClientIdentity(ctx context.Context, deps Deps, spec requestSpec, tc t
 		reject := &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied, Data: map[string]any{
 			"surface": "http_request", "rule_id": secretmatch.ManagedRuleID, "host": destinationLabel, "shape": clientIdentityShape,
 		}}
-		toolrejection.AttachUserGuidance(reject, resolution.Guidance)
+		reject = toolrejection.WithUserGuidance(reject, resolution.Guidance)
 		return reject
 	}
 	return nil

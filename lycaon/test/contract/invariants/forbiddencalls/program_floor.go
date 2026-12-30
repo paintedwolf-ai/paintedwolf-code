@@ -29,11 +29,11 @@ func checkProgramNameFloor(r *invariants.Run, dirs ...string) {
 			switch node := n.(type) {
 			case *ast.CompositeLit:
 				if isProgramNameBoolMap(node) {
-					r.ReportAt(node.Pos(), f.Site(node.Pos()), "a map[string]bool of program names is a command-name floor")
+					r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(node.Pos())}, "a map[string]bool of program names is a command-name floor")
 				}
 			case *ast.SwitchStmt:
 				if switchOnFilepathBase(node.Tag, locals) && switchHasProgramNameCases(node) {
-					r.ReportAt(node.Pos(), f.Site(node.Pos()), "switches on a program name from filepath.Base")
+					r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(node.Pos())}, "switches on a program name from filepath.Base")
 				}
 			}
 			return true
@@ -216,21 +216,21 @@ var templates = []invariants.Invariant{{
 	Claim:   "Pongo templates compile and execute under the host resource limits in pongoplain.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pongoplain", "Compile"), invariants.Func("internal/pongoplain", "Execute")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/pongoplain/conditions.go:compile:Compile", Reason: "compiles a parsed atom for condition replay"},
-		{Key: "internal/pongoplain/conditions.go:observe:ExecuteWriterUnbuffered", Reason: "replays a compiled atom under the observation scope"},
-		{Key: "internal/pongoplain/execute.go:executeWithHook:ExecuteWriterUnbuffered", Reason: "runs the bounded render with the execution state and writer"},
-		{Key: "internal/pongoplain/expr_pongo_oracle_test.go:TestParserRefusesFormsPongoRefuses:Compile", Reason: "checks malformed expressions against the template parser"},
-		{Key: "internal/pongoplain/pongoplain.go:NewSet:BanFilter", Reason: "builds the restricted template set and installs the profile bans"},
-		{Key: "internal/pongoplain/pongoplain.go:NewSet:BanTag", Reason: "builds the restricted template set and installs the profile bans"},
-		{Key: "internal/pongoplain/pongoplain.go:NewSet:NewSet", Reason: "builds the restricted template set and installs the profile bans"},
-		{Key: "internal/pongoplain/pongoplain.go:init:SetAutoescape", Reason: "sets the plain text escaping policy"},
-		{Key: "internal/pongoplain/tracked_aux_tags.go:Execute:ApplyFilter", Reason: "applies the escape filter to firstof output"},
-		{Key: "internal/pongoplain/tracked_bindings.go:Execute:NewChildExecutionContext", Reason: "creates the local context of a with block"},
-		{Key: "internal/pongoplain/tracked_include.go:Execute:ExecuteWriterUnbuffered", Reason: "renders the captured include with its inherited budget"},
-		{Key: "internal/pongoplain/tracked_render_test.go:TestIncludeBindsItsContextAndRefusesUnsafeComposition:NewSet", Reason: "constructs a raw set to test refusal of unsafe composition"},
-		{Key: "internal/pongoplain/tracked_render_test.go:TestTrackedTagsRefuseToRenderOutsideExecute:Execute", Reason: "proves tracked tags reject a direct render"},
-		{Key: "internal/pongoplain/tracked_tags.go:Execute:NewChildExecutionContext", Reason: "creates the loop context"},
-		{Key: "internal/pongoplain/tracked_tags.go:installTrackedControlTags:ReplaceTag", Reason: "installs the host implementations of control tags"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/conditions.go:(*conditionArm).compile:Compile", Reason: "compiles a parsed atom for condition replay"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/conditions.go:(*conditionArm).observe:ExecuteWriterUnbuffered", Reason: "replays a compiled atom under the observation scope"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/execute.go:executeWithHook:ExecuteWriterUnbuffered", Reason: "runs the bounded render with the execution state and writer"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/expr_pongo_oracle_test.go:TestParserRefusesFormsPongoRefuses:Compile", Reason: "checks malformed expressions against the template parser"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/pongoplain.go:NewSet:BanFilter", Reason: "builds the restricted template set and installs the profile bans"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/pongoplain.go:NewSet:BanTag", Reason: "builds the restricted template set and installs the profile bans"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/pongoplain.go:NewSet:NewSet", Reason: "builds the restricted template set and installs the profile bans"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/pongoplain.go:init:SetAutoescape", Reason: "sets the plain text escaping policy"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/tracked_aux_tags.go:(*trackedFirstofNode).Execute:ApplyFilter", Reason: "applies the escape filter to firstof output"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/tracked_bindings.go:(*trackedWithNode).Execute:NewChildExecutionContext", Reason: "creates the local context of a with block"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/tracked_include.go:(*trackedIncludeNode).Execute:ExecuteWriterUnbuffered", Reason: "renders the captured include with its inherited budget"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/tracked_render_test.go:TestIncludeBindsItsContextAndRefusesUnsafeComposition:NewSet", Reason: "constructs a raw set to test refusal of unsafe composition"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/tracked_render_test.go:TestTrackedTagsRefuseToRenderOutsideExecute:Execute", Reason: "proves tracked tags reject a direct render"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/tracked_tags.go:(*trackedForNode).Execute:NewChildExecutionContext", Reason: "creates the loop context"},
+		{Call: "check", Finding: "violation", Key: "internal/pongoplain/tracked_tags.go:installTrackedControlTags:ReplaceTag", Reason: "installs the host implementations of control tags"},
 	},
 	Check: func(r *invariants.Run) {
 		render, pongo := pongoTemplateMethods(r)
@@ -252,7 +252,7 @@ var templates = []invariants.Invariant{{
 					continue
 				}
 				if pkg, ok := invariants.LiteralString(imp.Path); ok && (pkg == pongoPkg || pkg == pongoplainPkg) {
-					r.ReportAt(imp.Pos(), f.Site(imp.Pos())+":"+pkg, "dot-imports %s", pkg)
+					r.ReportAt(imp.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(imp.Pos()) + ":" + pkg}, "dot-imports %s", pkg)
 				}
 			}
 			if f.DotImports(pongoPkg) {
@@ -260,7 +260,7 @@ var templates = []invariants.Invariant{{
 			}
 			r.CallsTo(f, f.Syntax(), invariants.ReportUse("pongoplain.Compile used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if len(call.Args) == 1 && isAssembledSource(r, f, call.Args[0]) {
-					r.ReportAt(call.Pos(), f.Site(call.Pos())+":Compile", "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos()) + ":Compile"}, "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
 				}
 			}, compileTarget)
 			if !hasPongo {
@@ -274,15 +274,15 @@ var templates = []invariants.Invariant{{
 				case *types.TypeName, *types.Const:
 					return
 				}
-				r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "pongo2.%s bypasses the template ceiling", ref.Object.Name)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos) + ":" + ref.Object.Name}, "pongo2.%s bypasses the template ceiling", ref.Object.Name)
 			})
 			r.CallsTo(f, f.Syntax(), invariants.ReportUse("template method used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, id invariants.Identity) {
 				key := f.Site(call.Pos()) + ":" + id.Name
 				switch id.Recv {
 				case "Template":
-					r.ReportAt(call.Pos(), key, ".%s renders outside pongoplain.Execute", id.Name)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: key}, ".%s renders outside pongoplain.Execute", id.Name)
 				case "TemplateSet":
-					r.ReportAt(call.Pos(), key, ".%s re-opens a template set after pongoplain built its ceiling", id.Name)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: key}, ".%s re-opens a template set after pongoplain built its ceiling", id.Name)
 				}
 			}, pongoMethodTargets...)
 		}

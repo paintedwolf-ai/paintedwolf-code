@@ -1,12 +1,18 @@
 package blueprint
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestSlugTitleTruncatesUnicodeOnRuneBoundary(t *testing.T) {
@@ -75,5 +81,60 @@ func TestIsProvisionalPath(t *testing.T) {
 		if got := IsProvisionalPath(tc.path); got != tc.want {
 			t.Errorf("IsProvisionalPath(%q) = %v want %v", tc.path, got, tc.want)
 		}
+	}
+}
+
+func TestValidateConventionPathMatchesSharedCases(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "lycaon-den", "shared", "blueprint-path-cases.json"))
+	if err != nil {
+		t.Fatalf("read shared blueprint path cases: %v", err)
+	}
+	var rows [][]any
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatalf("decode shared blueprint path cases: %v", err)
+	}
+	if len(rows) == 0 {
+		t.Fatal("shared blueprint path cases must not be empty")
+	}
+	for i, row := range rows {
+		if len(row) != 2 {
+			t.Fatalf("row %d: expected [path, valid], got %v", i, row)
+		}
+		pathStr, ok1 := row[0].(string)
+		wantValid, ok2 := row[1].(bool)
+		if !ok1 || !ok2 {
+			t.Fatalf("row %d: invalid types %v", i, row)
+		}
+		err := ValidateConventionPath(pathStr)
+		if wantValid && err != nil {
+			t.Errorf("ValidateConventionPath(%q) unexpected error: %v", pathStr, err)
+		}
+		if !wantValid && err == nil {
+			t.Errorf("ValidateConventionPath(%q) = nil, want error", pathStr)
+		}
+	}
+}
+
+func TestFileStoreCreateRejectsBackslashPathWithoutWriting(t *testing.T) {
+	root := t.TempDir()
+	store := NewFileStore(func(context.Context, string) (string, error) {
+		return root, nil
+	})
+	bp := &api.Blueprint{
+		ProjectID: "proj-1",
+		Path:      `.paintedwolf\blueprints\win.md`,
+		Title:     "Win",
+		Content:   "# Win\n",
+	}
+	err := store.Create(context.Background(), bp)
+	if !errors.Is(err, ErrInvalidBlueprintPath) {
+		t.Fatalf("Create(%q) error = %v, want %v", bp.Path, err, ErrInvalidBlueprintPath)
+	}
+	entries, readErr := os.ReadDir(root)
+	if readErr != nil {
+		t.Fatalf("read project root: %v", readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected no files written into project root, found %d entries", len(entries))
 	}
 }

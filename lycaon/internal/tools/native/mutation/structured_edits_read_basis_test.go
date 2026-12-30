@@ -452,3 +452,218 @@ func TestCodeRewriteRecorderFailureAbortsBeforeEffect(t *testing.T) {
 		t.Fatalf("editor document mutated despite recorder refusal: rev=%d (want %d) draft=%q", afterDoc.Revision, doc.Revision, afterDoc.Draft)
 	}
 }
+
+func TestStructuredEditAndReplaceLinesRecordSourceRevisionPin(t *testing.T) {
+	initial := "alpha\nbeta\n"
+	wantSHA := textfile.StringSHA256(initial)
+
+	for _, tc := range []struct {
+		name string
+		argv []string
+		want string
+	}{
+		{
+			name: "edit",
+			argv: []string{"edit", "--path", "input.txt", "--old-string", "beta", "--new-string", "gamma"},
+			want: "alpha\ngamma\n",
+		},
+		{
+			name: "replace-lines",
+			argv: []string{"replace-lines", "--path", "input.txt", "--start", "2", "--end", "2", "--content", "gamma"},
+			want: "alpha\ngamma\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, map[string]string{"input.txt": initial})
+			r := h.run("", tc.argv...)
+			if r.err != nil || r.result.Status != 0 {
+				t.Fatalf("%s failed: err=%v result=%+v", tc.name, r.err, r.result)
+			}
+			if got := h.read("input.txt"); got != tc.want {
+				t.Fatalf("disk content = %q, want %q", got, tc.want)
+			}
+			var recorded []toolcontract.ExecutionRevision
+			for _, pins := range h.pins.pins {
+				recorded = append(recorded, pins...)
+			}
+			if len(recorded) != 1 {
+				t.Fatalf("%s recorded %d revision pins, want 1", tc.name, len(recorded))
+			}
+			pin := recorded[0]
+			if pin.Role != toolcontract.SourceRevision {
+				t.Fatalf("%s pin role = %q, want %q", tc.name, pin.Role, toolcontract.SourceRevision)
+			}
+			if pin.Path != "input.txt" || pin.RootID != h.project.Roots[0].ID {
+				t.Fatalf("%s pin identity = (root=%q path=%q), want (root=%q path=%q)",
+					tc.name, pin.RootID, pin.Path, h.project.Roots[0].ID, "input.txt")
+			}
+			if pin.ContentSHA256 != wantSHA || pin.ContentBytes != int64(len(initial)) {
+				t.Fatalf("%s pin digest = (sha=%s bytes=%d), want (sha=%s bytes=%d)",
+					tc.name, pin.ContentSHA256, pin.ContentBytes, wantSHA, len(initial))
+			}
+		})
+	}
+}
+
+func TestStructuredEditsPinAgentReadBasisWhenDocumentMoved(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		path    string
+		initial string
+		moved   string
+		argv    []string
+		want    string
+	}{
+		{
+			name:    "edit",
+			path:    "doc.txt",
+			initial: "L1_alpha\nL2_beta\nL3_gamma\nL4_delta\nL5_epsilon\n",
+			moved:   "L1_PERSON_MOVED\nL2_beta\nL3_gamma\nL4_delta\nL5_epsilon\n",
+			argv:    []string{"edit", "--path", "doc.txt", "--old-string", "L5_epsilon", "--new-string", "L5_AGENT"},
+			want:    "L1_PERSON_MOVED\nL2_beta\nL3_gamma\nL4_delta\nL5_AGENT\n",
+		},
+		{
+			name:    "replace-lines",
+			path:    "doc.txt",
+			initial: "L1_alpha\nL2_beta\nL3_gamma\nL4_delta\nL5_epsilon\n",
+			moved:   "L1_PERSON_MOVED\nL2_beta\nL3_gamma\nL4_delta\nL5_epsilon\n",
+			argv:    []string{"replace-lines", "--path", "doc.txt", "--start", "5", "--end", "5", "--content", "L5_AGENT"},
+			want:    "L1_PERSON_MOVED\nL2_beta\nL3_gamma\nL4_delta\nL5_AGENT\n",
+		},
+		{
+			name:    "code-rewrite",
+			path:    "main.go",
+			initial: "package main\n\n// header v1\nfunc calc() int {\n\treturn 1 + 2\n}\n",
+			moved:   "package main\n\n// header v2 moved\nfunc calc() int {\n\treturn 1 + 2\n}\n",
+			argv:    []string{"code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"},
+			want:    "package main\n\n// header v2 moved\nfunc calc() int {\n\treturn 3\n}\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, map[string]string{tc.path: tc.initial})
+			svc, _ := wireRealEditorDocs(t, h)
+			doc, ok, err := svc.OpenText(t.Context(), h.project.ID, sourcebranch.Trunk, h.project.Roots[0].ID, tc.path)
+			testutil.FailErr(t, "open "+tc.path, err)
+			if !ok {
+				t.Fatalf("expected %s", tc.path)
+			}
+			svc.RememberAgentRead(h.project.ID, h.tc.Identity.SessionID, doc.ID, doc.Revision)
+
+			updated, err := svc.ReplaceSnapshot(t.Context(), doc.ID, h.project.ID, editordoc.SnapshotReplacement{
+				DocumentCommand: editordoc.DocumentCommand{ClientID: "window-1", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision},
+				Content:         tc.moved,
+				EOL:             "lf",
+			})
+			testutil.FailErr(t, "move open document", err)
+			if updated.Revision == doc.Revision {
+				t.Fatalf("expected moved document revision to advance beyond %d", doc.Revision)
+			}
+
+			r := h.run("", tc.argv...)
+			if r.err != nil || r.result.Status != 0 {
+				t.Fatalf("%s failed: err=%v result=%+v", tc.name, r.err, r.result)
+			}
+			if got := h.read(tc.path); got != tc.want {
+				t.Fatalf("disk content = %q, want %q", got, tc.want)
+			}
+			var recorded []toolcontract.ExecutionRevision
+			for _, pins := range h.pins.pins {
+				recorded = append(recorded, pins...)
+			}
+			if len(recorded) != 1 {
+				t.Fatalf("%s recorded %d revision pins, want 1", tc.name, len(recorded))
+			}
+			wantPin := toolcontract.ExecutionRevision{
+				Role:             toolcontract.SourceRevision,
+				Mode:             toolcontract.AcceptedDocumentRevision,
+				Basis:            toolcontract.CapturedRevision,
+				RootID:           h.project.Roots[0].ID,
+				Path:             tc.path,
+				DocumentID:       doc.ID,
+				DocumentRevision: doc.Revision,
+				DiskSHA256:       doc.BaseSHA256,
+				Representation:   toolcontract.LogicalUTF8LF,
+				ContentSHA256:    textfile.StringSHA256(tc.initial),
+				ContentBytes:     int64(len(tc.initial)),
+			}
+			if recorded[0] != wantPin {
+				t.Fatalf("%s pin = %+v, want %+v", tc.name, recorded[0], wantPin)
+			}
+		})
+	}
+}
+
+func TestStructuredEditsSucceedAboveCommandReadCaptureLimitWithinMutationLimit(t *testing.T) {
+	pad := strings.Repeat("// padding line for size check\n", 300)
+	textInitial := pad + "target_before\n"
+	textWant := pad + "target_after\n"
+	goInitial := "package main\n\n" + pad + "func calc() int {\n\treturn 1 + 2\n}\n"
+	goWant := "package main\n\n" + pad + "func calc() int {\n\treturn 3\n}\n"
+
+	for _, tc := range []struct {
+		name    string
+		path    string
+		initial string
+		argv    []string
+		want    string
+	}{
+		{
+			name:    "edit",
+			path:    "large.txt",
+			initial: textInitial,
+			argv:    []string{"edit", "--path", "large.txt", "--old-string", "target_before", "--new-string", "target_after"},
+			want:    textWant,
+		},
+		{
+			name:    "replace-lines",
+			path:    "large.txt",
+			initial: textInitial,
+			argv:    []string{"replace-lines", "--path", "large.txt", "--start", "301", "--end", "301", "--content", "target_after"},
+			want:    textWant,
+		},
+		{
+			name:    "code-rewrite",
+			path:    "large.go",
+			initial: goInitial,
+			argv:    []string{"code-rewrite", "--path", "large.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"},
+			want:    goWant,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, map[string]string{tc.path: tc.initial})
+			tightMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1024, State: 1024})
+			testutil.FailErr(t, "create tight program memory", err)
+			h.owners.Revisions.Memory = tightMem
+
+			r := h.run("", tc.argv...)
+			if r.err != nil || r.result.Status != 0 {
+				t.Fatalf("%s failed: err=%v result=%+v", tc.name, r.err, r.result)
+			}
+			if got := h.read(tc.path); got != tc.want {
+				t.Fatalf("disk content mismatch (len=%d want=%d)", len(got), len(tc.want))
+			}
+			var recorded []toolcontract.ExecutionRevision
+			for _, pins := range h.pins.pins {
+				recorded = append(recorded, pins...)
+			}
+			if len(recorded) != 1 {
+				t.Fatalf("%s recorded %d revision pins, want 1", tc.name, len(recorded))
+			}
+			wantSHA := textfile.StringSHA256(tc.initial)
+			wantPin := toolcontract.ExecutionRevision{
+				Role:           toolcontract.SourceRevision,
+				Mode:           toolcontract.PublishedDiskRevision,
+				Basis:          toolcontract.CapturedRevision,
+				RootID:         h.project.Roots[0].ID,
+				Path:           tc.path,
+				DiskSHA256:     textfile.SHA256([]byte(tc.initial)),
+				Representation: toolcontract.UTF8SourceBytes,
+				ContentSHA256:  wantSHA,
+				ContentBytes:   int64(len(tc.initial)),
+			}
+			if recorded[0] != wantPin {
+				t.Fatalf("%s pin = %+v, want %+v", tc.name, recorded[0], wantPin)
+			}
+		})
+	}
+}

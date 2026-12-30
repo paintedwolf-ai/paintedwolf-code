@@ -24,6 +24,7 @@ components:
           pattern: '^[a-z0-9_-]+$'
     UpdateBlueprintRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       description: >
         Partial update — supply content and/or title (at least one). Title writes

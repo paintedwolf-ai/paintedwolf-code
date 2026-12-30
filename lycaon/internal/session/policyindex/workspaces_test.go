@@ -22,7 +22,7 @@ func TestPolicyUsesTheInvokedWorkerWorkspaceForEverySurface(t *testing.T) {
 	bound := append([]projectroot.RootRef(nil), roots.roots...)
 	bound[0].Path = branch
 	m.SetWorkspaceRoots(func(context.Context, *api.Session) ([]projectroot.RootRef, error) { return bound, nil })
-	m.Warm(t.Context(), sess)
+	warmIndex(m, sess)
 	index := m.Index(t.Context(), sess, true)
 	if !strings.Contains(index.Message.Content, "worker-only/AGENTS.md") || index.RootOnly {
 		t.Fatal("policy index did not follow the execution workspace")
@@ -36,7 +36,7 @@ func TestPolicyUsesTheInvokedWorkerWorkspaceForEverySurface(t *testing.T) {
 	testutil.FailErr(t, "worker policy binding", err)
 	testutil.FailErr(t, "worker root write", check(t.Context(), []agentpolicy.Target{{RootID: root.ID, Path: filepath.Join(branch, "new.go"), Mutation: true}}))
 	policyReject(t, check(t.Context(), []agentpolicy.Target{{RootID: root.ID, Path: filepath.Join(branch, "worker-only/new.go"), Mutation: true}}), "POLICY_CONTEXT_CHANGED")
-	chain, err := m.Chain(t.Context(), sess, "worker-only/new.go")
+	chain, err := m.forPaths(t.Context(), sess, []string{"worker-only/new.go"})
 	testutil.FailErr(t, "worker path policy", err)
 	if !strings.Contains(chain.Content, "Worker nested policy") {
 		t.Fatal("path policy lookup did not follow worker workspace")
