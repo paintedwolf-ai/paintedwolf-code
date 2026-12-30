@@ -197,16 +197,31 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 		}
 	}
 
-	b := &Boundary{}
+	newExecutor := func(t *testing.T, toolName string, handler tools.ToolHandler) *Executor {
+		t.Helper()
+		reg := tools.NewDefaultRegistry()
+		contract, _ := toolcontract.Lookup(toolName)
+		testutil.FailErr(t, "register "+toolName, reg.RegisterDefinition(tools.Definition{
+			Meta:     tools.ToolMeta{Name: toolName, ArgsSchema: map[string]any{"type": "object"}},
+			Contract: contract,
+			Handler:  handler,
+		}))
+		return NewExecutor(nil, reg, "coordinator")
+	}
+
 	for _, toolName := range []string{"command", "verify", "terminal_open"} {
 		t.Run(toolName+"/compound", func(t *testing.T) {
 			tc := makeTC()
 			cmdStr := "touch " + marker + ` && cat "$my_app/config.json"`
 			orig := map[string]any{"command": cmdStr}
 			handlerRan := false
-			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
-			if err == nil {
+			executor := newExecutor(t, toolName, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 				handlerRan = true
+				_ = os.WriteFile(marker, []byte("ran"), 0o600)
+				return "ran", nil
+			})
+			_, err := executor.Invoke(context.Background(), toolName, orig, tc)
+			if err == nil {
 				t.Fatalf("%s compound retired-variable command was not refused", toolName)
 			}
 			var rej *toolrejection.ToolReject
@@ -239,13 +254,22 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 			orig := map[string]any{
 				"pipeline": []any{"touch " + marker, `cat "$my_app/config.json"`},
 			}
-			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
+			handlerRan := false
+			executor := newExecutor(t, toolName, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				handlerRan = true
+				_ = os.WriteFile(marker, []byte("ran"), 0o600)
+				return "ran", nil
+			})
+			_, err := executor.Invoke(context.Background(), toolName, orig, tc)
 			var rej *toolrejection.ToolReject
 			if !errors.As(err, &rej) || rej.Code != policycode.RootNotAttached {
 				t.Fatalf("%s pipeline err = %v; want ToolReject %s", toolName, err, policycode.RootNotAttached)
 			}
 			if inCmd, _ := rej.Data["address_in_command"].(bool); !inCmd {
 				t.Fatalf("%s pipeline address_in_command = %v; want true", toolName, rej.Data["address_in_command"])
+			}
+			if handlerRan {
+				t.Fatal("handler must not run for pipeline stages")
 			}
 			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
 				t.Fatalf("%s pipeline marker file was created before refusal!", toolName)
@@ -256,10 +280,19 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 			tc := makeTC()
 			cmdStr := "touch " + marker + ` && unset my_app && echo "$my_app"`
 			orig := map[string]any{"command": cmdStr}
-			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
+			handlerRan := false
+			executor := newExecutor(t, toolName, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				handlerRan = true
+				_ = os.WriteFile(marker, []byte("ran"), 0o600)
+				return "ran", nil
+			})
+			_, err := executor.Invoke(context.Background(), toolName, orig, tc)
 			var rej *toolrejection.ToolReject
 			if !errors.As(err, &rej) || rej.Code != policycode.RootNotAttached {
 				t.Fatalf("%s unset+expand err = %v; want ToolReject %s", toolName, err, policycode.RootNotAttached)
+			}
+			if handlerRan {
+				t.Fatal("handler must not run for compound unset")
 			}
 			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
 				t.Fatalf("%s marker file was created before refusal!", toolName)
@@ -269,12 +302,21 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 		t.Run(toolName+"/active_neighbor_allowed", func(t *testing.T) {
 			tc := makeTC()
 			orig := map[string]any{"command": `cat "$my_app_2/config.json"`}
-			got, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
-			if err != nil {
+			var gotCmd any
+			handlerRan := false
+			executor := newExecutor(t, toolName, func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+				handlerRan = true
+				gotCmd = args["command"]
+				return "ok", nil
+			})
+			if _, err := executor.Invoke(context.Background(), toolName, orig, tc); err != nil {
 				t.Fatalf("%s active neighbor $my_app_2 was refused: %v", toolName, err)
 			}
-			if got["command"] != `cat "$my_app_2/config.json"` {
-				t.Fatalf("%s command = %q", toolName, got["command"])
+			if !handlerRan {
+				t.Fatalf("%s active neighbor $my_app_2 did not reach handler", toolName)
+			}
+			if gotCmd != `cat "$my_app_2/config.json"` {
+				t.Fatalf("%s command = %q", toolName, gotCmd)
 			}
 		})
 	}
