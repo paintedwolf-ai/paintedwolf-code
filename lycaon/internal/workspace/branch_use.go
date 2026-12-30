@@ -243,7 +243,11 @@ func BranchTreePresent(branchRoot string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return meta.folderState().finished(), nil
+	state := meta.folderState()
+	if state == folderUnknown {
+		return false, ErrBranchRetained
+	}
+	return state.finished(), nil
 }
 
 // HoldBranchAddress excludes both eviction and provisioning, even when

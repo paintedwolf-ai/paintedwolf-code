@@ -442,7 +442,7 @@ func TestARetriedFailureKeepsWhatItsFirstEndCouldNotPublish(t *testing.T) {
 				assertNamesRecoveryFolder(t, got)
 				return
 			}
-			_, manifest, ok, err := session.OpenTaskCheckpointStore(got, "")
+			_, manifest, ok, err := session.OpenTaskCheckpointStore(t.Context(), got, "")
 			testutil.FailErr(t, "open the round's checkpoint", err)
 			if !ok || got.MergeStatus != api.WorkerMergeStatusPending || len(manifest.Entries) != 1 || manifest.Entries[0].Path.Rel != "app.txt" {
 				t.Fatalf("the round with merge status %q has checkpoint %+v", got.MergeStatus, manifest)
