@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -211,6 +212,32 @@ func TestCacheIdentity(t *testing.T) {
 	for i := 1; i < len(pointers); i++ {
 		if pointers[i] != pointers[0] {
 			t.Fatal("concurrent For must share one view")
+		}
+	}
+}
+
+func TestCommittedCacheTracksListSettings(t *testing.T) {
+	const packID = "acme/reviewer"
+	content, desired, root := cacheFixtureCatalog(t)
+	content = append(content, fixturePack(t, packID, map[string]string{
+		"contributions/configuration/labels.yaml": "id: acme/reviewer:labels\ntype: string_list\ndescription: Review labels\ndefault: [fallback]\n",
+	}))
+	desired.Packs = append(desired.Packs, extpacks.DesiredPack{ID: packID})
+	cache := catalogview.NewCache(root, nil)
+
+	for _, labels := range []any{
+		[]any{}, []any{""}, []any{"a"},
+		[]string{"a\x1fb", "c"}, []string{"a", "b\x1fc"},
+	} {
+		desired.Configuration = map[string]map[string]any{packID: {"labels": labels}}
+		eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{Packs: content, Desired: desired})
+		view, committed, err := cache.ForCommitted(t.Context(), eff)
+		testutil.FailErr(t, "compile committed settings", err)
+		if !committed.PackContributed(packID) {
+			t.Fatalf("pack omitted for labels %q: %v", labels, committed.Diagnostics)
+		}
+		if got := view.Contributions.SettingsForPack(packID)["labels"]; !reflect.DeepEqual(got, labels) {
+			t.Errorf("cached labels = %#v, want %#v", got, labels)
 		}
 	}
 }
