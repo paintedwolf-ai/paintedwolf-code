@@ -214,15 +214,15 @@ var gitChanges = []invariants.Invariant{{
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
 					begins = true
 					if pos := requestUsedAfter(fn, ref); pos.IsValid() {
-						r.ReportAt(pos, "uses the request's context after the change has begun; use its effect")
+						r.ReportAt(pos, f.Site(pos), "uses the request's context after the change has begun; use its effect")
 					}
 				}, begin)
 				exempt := (leased.IsValid() && !begins || rehearsed.IsValid()) && r.Exempt(f.Dir+":"+invariants.FuncName(fn))
 				if leased.IsValid() && !begins && !exempt {
-					r.ReportAt(leased, "leases a repository without beginning its change through gitstate.BeginMutation")
+					r.ReportAt(leased, f.Site(leased), "leases a repository without beginning its change through gitstate.BeginMutation")
 				}
 				if rehearsed.IsValid() && !exempt {
-					r.ReportAt(rehearsed, "takes a rehearsal's effect; a change to a repository begins through gitstate.BeginMutation")
+					r.ReportAt(rehearsed, f.Site(rehearsed), "takes a rehearsal's effect; a change to a repository begins through gitstate.BeginMutation")
 				}
 				for door, first := range gitReadDoors {
 					r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
@@ -231,7 +231,7 @@ var gitChanges = []invariants.Invariant{{
 							return
 						}
 						if words := argvWords(fn, call.Args[first:]); len(words) > 0 && !readsOnly(words) {
-							r.ReportAt(ref.Pos, "runs git %s as a read; a change takes its effect through gitexec.Change", words[0])
+							r.ReportAt(ref.Pos, f.Site(ref.Pos), "runs git %s as a read; a change takes its effect through gitexec.Change", words[0])
 						}
 					}, door)
 				}
@@ -270,7 +270,7 @@ var gitChanges = []invariants.Invariant{{
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) { begun = ref.Pos }, begin)
 				r.RefsTo(f, fn.Body, func(invariants.Reference) { asks = true }, ask)
 				if begun.IsValid() && !asks && mayWriteFolder(functions, fn.Name.Name) && !r.Exempt(f.Dir+":"+invariants.FuncName(fn)) {
-					r.ReportAt(begun, "begins a change that can write files in the folder without refuseReplacingIgnored")
+					r.ReportAt(begun, f.Site(begun), "begins a change that can write files in the folder without refuseReplacingIgnored")
 				}
 			})
 		}
@@ -414,12 +414,21 @@ func argvWords(fn *ast.FuncDecl, args []ast.Expr) []string {
 	}
 	var words []string
 	for _, arg := range args {
-		word, ok := invariants.StringLit(arg)
+		word, ok := stringLit(arg)
 		if ok && (len(words) > 0 || !strings.HasPrefix(word, "-")) {
 			words = append(words, word)
 		}
 	}
 	return words
+}
+
+func stringLit(expr ast.Expr) (string, bool) {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	value, err := strconv.Unquote(lit.Value)
+	return value, err == nil
 }
 
 // requestUsedAfter finds the context a change was begun with in what follows.

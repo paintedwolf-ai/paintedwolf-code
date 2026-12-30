@@ -150,7 +150,7 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 	if err != nil {
 		return hash, staging, err
 	}
-	return hash, staging, finish()
+	return hash, staging, nil
 }
 
 func assertGitCommitPath(
