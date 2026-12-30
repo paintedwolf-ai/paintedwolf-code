@@ -61,12 +61,14 @@ func TestOpenSchemaMatchesEmbeddedSchemaSQL(t *testing.T) {
 
 func TestOpenSurfacesSchemaExecError(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "broken.db")
-	_, err := openDBWithSchemaSQL(dbPath, "CREATE TABLE bad (id); INVALID SQL STATEMENT;")
-	if err == nil {
-		t.Fatal("expected schema exec error")
-	}
-	if !strings.Contains(err.Error(), "exec schema") {
-		t.Fatalf("error = %q want exec schema wrapper", err)
+	sqlDB, err := sql.Open("sqlite", fileDSN(dbPath, writerDSNQuery))
+	testutil.FailErr(t, "open raw db", err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB.SetMaxOpenConns(1)
+	_, err = sqlDB.ExecContext(t.Context(), `PRAGMA query_only = ON`)
+	testutil.FailErr(t, "enable query_only", err)
+	if err := execFreshSchema(t.Context(), sqlDB); err == nil {
+		t.Fatal("execFreshSchema succeeded on read-only connection, want error")
 	}
 }
 
