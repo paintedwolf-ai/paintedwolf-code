@@ -14,6 +14,8 @@ import (
 	"github.com/paintedwolf-ai/snib/snibtest"
 )
 
+var promptRenderEvidence = invariants.NewEvidenceRecorder("promptrender", "github.com/lycaon/lycaon/test/contract/invariants/promptrender", promptrender.Family)
+
 func TestMain(m *testing.M) {
 	// Generated worktree cases run the pinned Git.
 	gittestsetup.Enable()
@@ -29,11 +31,17 @@ func TestMain(m *testing.M) {
 	// installs; no rule may depend on another installing it first.
 	guidancetestsetup.Install()
 	code := snibtest.Run(m, promptrender.Family)
+	closeErr := false
 	if corpus, err := invariants.Shared(); err == nil {
 		if err := corpus.Close(); err != nil {
 			println("promptrender:", err.Error())
+			closeErr = true
 			code = 1
 		}
+	}
+	if err := promptRenderEvidence.WriteIfEnabled(code, closeErr); err != nil {
+		println("promptrender: write invariant evidence:", err.Error())
+		code = 1
 	}
 	os.Exit(code)
 }
