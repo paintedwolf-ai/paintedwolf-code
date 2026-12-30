@@ -179,7 +179,7 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 // EvidenceVersion must see the journal, staged writes and committed sequence
 // together. A commit between reads could otherwise hide a pending write.
 func (ev *sqlEvidence) EvidenceVersion(ctx context.Context, sessionID string) (evidence.CustodyVersion, error) {
-	tx, err := ev.core.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := ev.core.db.BeginReadTx(ctx)
 	if err != nil {
 		return evidence.CustodyVersion{}, err
 	}
@@ -235,7 +235,7 @@ func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, sessionID, p
 // settled; otherwise the publication transitions to abandoned.
 func (ev *sqlEvidence) AbandonProgramPublication(ctx context.Context, sessionID, programID string) error {
 	s := ev.core
-	rtx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	rtx, err := s.db.BeginReadTx(ctx)
 	if err != nil {
 		return err
 	}

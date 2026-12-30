@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -11,7 +10,7 @@ import (
 // Read the journal, staged publications and committed rows at the same
 // snapshot. Otherwise a transition between them can hide both records.
 func (ev *sqlEvidence) readOrigins(ctx context.Context, sessionID, projectDir, excludeWrite string) (evidence.LedgerOrigins, error) {
-	tx, err := ev.core.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := ev.core.db.BeginReadTx(ctx)
 	if err != nil {
 		return evidence.LedgerOrigins{}, err
 	}
