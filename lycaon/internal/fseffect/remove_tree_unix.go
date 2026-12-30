@@ -261,7 +261,7 @@ func (r *TreeRemoval) removePlannedRegular(parent *openedParent, quarantine, rel
 		return restore(ErrPostcondition)
 	}
 	if err := unix.Unlinkat(parentFD, quarantine, 0); err != nil {
-		return fmt.Errorf("commit removal: %w", err)
+		return restore(fmt.Errorf("commit removal: %w", err))
 	}
 	// Detect late writes through an already-open descriptor during unlink.
 	var afterSt unix.Stat_t

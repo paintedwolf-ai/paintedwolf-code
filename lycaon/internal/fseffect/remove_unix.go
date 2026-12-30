@@ -126,7 +126,11 @@ func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*op
 		return err
 	}
 	if err := unix.Unlinkat(parentFD, quarantine, 0); err != nil {
-		return fmt.Errorf("commit removal: %w", err)
+		commitErr := fmt.Errorf("commit removal: %w", err)
+		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
+			return errors.Join(commitErr, restoreErr)
+		}
+		return commitErr
 	}
 	return fsyncFD(parentFD)
 }
