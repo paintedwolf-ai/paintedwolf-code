@@ -226,19 +226,19 @@ func TestMovedAsideReclamationByHistoryAgeAndAcrossRestart(t *testing.T) {
 		t.Fatalf("expected ErrSourceTrashUnavailable after history-age reclamation, got %v", err)
 	}
 
-	// Verify history-age reclamation across a restart when a slot was not yet deleted before shutdown.
+	// 2. Verify history-age reclamation across a restart without a quota setter,
+	// explicit rescheduling on a subsequent Recover after a first pass drained,
+	// and budget reclamation across a restart.
 	testutil.FailErr(t, "seed aged-restart file", os.WriteFile(filepath.Join(root, "aged-restart.txt"), []byte("aged-restart"), 0o600))
 	agedRestartID, err := service.RemoveEntry(t.Context(), agentRemoval(t, project, "aged-restart.txt", ""))
 	testutil.FailErr(t, "remove aged-restart file", err)
-	testutil.FailErr(t, "wait aged-restart measurement", service.WaitReclamation(t.Context()))
 	agedRestartSlot := filepath.Join(settingsoverlay.RecoveryDir(root), recoverySlotName(agedRestartID))
-	if _, err := os.Stat(agedRestartSlot); err != nil {
-		t.Fatalf("expected aged-restart slot before history eviction: %v", err)
-	}
-	_, err = service.History.db.ExecContext(t.Context(), `DELETE FROM source_history_entries WHERE id=?`, agedRestartID)
-	testutil.FailErr(t, "simulate history-age eviction before restart", err)
 
-	// 2. Verify both history-age and budget reclamation survive restart and report unavailable on Undo.
+	testutil.FailErr(t, "seed aged-reschedule file", os.WriteFile(filepath.Join(root, "aged-reschedule.txt"), []byte("aged-reschedule"), 0o600))
+	agedRescheduleID, err := service.RemoveEntry(t.Context(), agentRemoval(t, project, "aged-reschedule.txt", ""))
+	testutil.FailErr(t, "remove aged-reschedule file", err)
+	agedRescheduleSlot := filepath.Join(settingsoverlay.RecoveryDir(root), recoverySlotName(agedRescheduleID))
+
 	testutil.FailErr(t, "seed restart tree", os.Mkdir(filepath.Join(root, "restart-tree"), 0o750))
 	testutil.FailErr(t, "seed restart file", os.WriteFile(filepath.Join(root, "restart-tree", "f.txt"), []byte("restart"), 0o600))
 	restartID, err := service.RemoveEntry(t.Context(), func() sourceeffect.Removal {
@@ -249,24 +249,65 @@ func TestMovedAsideReclamationByHistoryAgeAndAcrossRestart(t *testing.T) {
 	testutil.FailErr(t, "remove restart tree", err)
 	testutil.FailErr(t, "wait initial measurement", service.WaitReclamation(t.Context()))
 	restartSlot := filepath.Join(settingsoverlay.RecoveryDir(root), recoverySlotName(restartID))
-	if _, err := os.Stat(restartSlot); err != nil {
-		t.Fatalf("expected restart slot before quota tightening: %v", err)
-	}
+
 	testutil.FailErr(t, "close initial service before restart", service.Close())
+
+	// Delete history offline after shutdown so the slot is still on disk before fresh Recover.
+	_, err = service.History.db.ExecContext(t.Context(), `DELETE FROM source_history_entries WHERE id=?`, agedRestartID)
+	testutil.FailErr(t, "simulate history-age eviction offline before restart", err)
+	for label, slot := range map[string]string{
+		"aged-restart":    agedRestartSlot,
+		"aged-reschedule": agedRescheduleSlot,
+		"budget-restart":  restartSlot,
+	} {
+		if _, err := os.Stat(slot); err != nil {
+			t.Fatalf("expected %s slot to remain on disk before Recover: %v", label, err)
+		}
+	}
+
 	restarted := NewSourceMutationService(service.Journal.db, ledger)
 	t.Cleanup(func() { testutil.FailErr(t, "close restarted service", restarted.Close()) })
-	restarted.History.SetRecoveryQuotaBytes(1)
-	testutil.FailErr(t, "recover restarted service", restarted.Recover(t.Context()))
-	for label, slot := range map[string]string{"aged-restart": agedRestartSlot, "budget-restart": restartSlot} {
-		if _, err := os.Stat(slot); !os.IsNotExist(err) {
-			t.Fatalf("expected %s slot to be reclaimed on Recover, stat err=%v", label, err)
-		}
+	testutil.FailErr(t, "recover restarted service without quota setter", restarted.Recover(t.Context()))
+	if _, err := os.Stat(agedRestartSlot); !os.IsNotExist(err) {
+		t.Fatalf("expected aged-restart slot to be reclaimed on fresh Recover, stat err=%v", err)
 	}
-	for label, id := range map[string]string{"aged-restart": agedRestartID, "budget-restart": restartID} {
-		_, err = restarted.Undo(t.Context(), "undo-"+label, project, SourceHistoryMutationRequest{ExpectedEntryID: id})
-		if !errors.Is(err, ErrSourceTrashUnavailable) {
-			t.Fatalf("expected ErrSourceTrashUnavailable for %s after restart reclamation, got %v", label, err)
-		}
+	_, err = restarted.Undo(t.Context(), "undo-aged-restart", project, SourceHistoryMutationRequest{ExpectedEntryID: agedRestartID})
+	if !errors.Is(err, ErrSourceTrashUnavailable) {
+		t.Fatalf("expected ErrSourceTrashUnavailable for aged-restart after restart reclamation, got %v", err)
+	}
+	if _, err := os.Stat(agedRescheduleSlot); err != nil {
+		t.Fatalf("expected aged-reschedule slot to remain before offline eviction: %v", err)
+	}
+
+	// After a first pass has already drained, Recover must explicitly schedule a new pass.
+	_, err = restarted.History.db.ExecContext(t.Context(), `DELETE FROM source_history_entries WHERE id=?`, agedRescheduleID)
+	testutil.FailErr(t, "simulate history-age eviction after first pass", err)
+	if _, err := os.Stat(agedRescheduleSlot); err != nil {
+		t.Fatalf("expected aged-reschedule slot to remain before second Recover: %v", err)
+	}
+	testutil.FailErr(t, "recover restarted service after offline eviction", restarted.Recover(t.Context()))
+	if _, err := os.Stat(agedRescheduleSlot); !os.IsNotExist(err) {
+		t.Fatalf("expected aged-reschedule slot to be reclaimed on rescheduled Recover, stat err=%v", err)
+	}
+	_, err = restarted.Undo(t.Context(), "undo-aged-reschedule", project, SourceHistoryMutationRequest{ExpectedEntryID: agedRescheduleID})
+	if !errors.Is(err, ErrSourceTrashUnavailable) {
+		t.Fatalf("expected ErrSourceTrashUnavailable for aged-reschedule after rescheduled reclamation, got %v", err)
+	}
+	if _, err := os.Stat(restartSlot); err != nil {
+		t.Fatalf("expected restart slot to remain before quota tightening: %v", err)
+	}
+	testutil.FailErr(t, "close restarted service before budget check", restarted.Close())
+
+	restartedBudget := NewSourceMutationService(service.Journal.db, ledger)
+	t.Cleanup(func() { testutil.FailErr(t, "close restarted budget service", restartedBudget.Close()) })
+	restartedBudget.History.SetRecoveryQuotaBytes(1)
+	testutil.FailErr(t, "recover restarted budget service", restartedBudget.Recover(t.Context()))
+	if _, err := os.Stat(restartSlot); !os.IsNotExist(err) {
+		t.Fatalf("expected budget-restart slot to be reclaimed on Recover, stat err=%v", err)
+	}
+	_, err = restartedBudget.Undo(t.Context(), "undo-budget-restart", project, SourceHistoryMutationRequest{ExpectedEntryID: restartID})
+	if !errors.Is(err, ErrSourceTrashUnavailable) {
+		t.Fatalf("expected ErrSourceTrashUnavailable for budget-restart after restart reclamation, got %v", err)
 	}
 
 	// 3. Directory names never affect reclamation order: node_modules and src are treated identically (oldest first).
