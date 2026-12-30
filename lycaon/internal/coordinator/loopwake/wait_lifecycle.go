@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/workscope"
@@ -347,7 +346,7 @@ func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 	if l == nil || !l.IsSleeping(sessionID) {
 		return false
 	}
-	if conditions := l.activeConditions(sessionID); len(conditions) > 0 {
+	if conditions := l.sleep.activeConditions(sessionID); len(conditions) > 0 {
 		return conditionsMatchHandle(conditions, WaitTriggerProcessDone, handle)
 	}
 	triggers := l.Triggers(sessionID)
@@ -388,12 +387,6 @@ func (l *Waits) ActiveProcessHandles(sessionID string) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return append([]string(nil), st.processHandles...)
-}
-func (l *Waits) activeConditions(sessionID string) []awaitstore.Condition {
-	st := l.sleep.state(sessionID)
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return cloneConditions(st.conditions)
 }
 func (l *Waits) activeWorkerHandles(sessionID string) []string {
 	st := l.sleep.state(sessionID)
