@@ -116,8 +116,8 @@ type supervision struct {
 	reap  func()
 }
 
-// settle terminates the tree once the primary finishes or the engine asks,
-// escalating to SIGKILL on request, on engine loss, or after the grace period.
+// settle terminates the tree once the primary finishes, the engine asks, or the
+// engine disappears, escalating to SIGKILL on hard stop or after the grace period.
 func (s supervision) settle() error {
 	var result error
 	hard, settled := false, false
@@ -128,7 +128,7 @@ func (s supervision) settle() error {
 	case sig := <-s.events:
 		hard = sig == syscall.SIGUSR2
 	case <-gone:
-		hard, gone = true, nil
+		gone = nil
 	}
 	// Wait owns only the primary child; adopted children are reaped after it settles.
 	deadline := time.Now().Add(s.grace)
@@ -155,7 +155,7 @@ func (s supervision) settle() error {
 		case sig := <-s.events:
 			hard = hard || sig == syscall.SIGUSR2
 		case <-gone:
-			hard, gone = true, nil
+			gone = nil
 		case <-time.After(10 * time.Millisecond):
 		}
 	}

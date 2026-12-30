@@ -151,8 +151,9 @@ func sendReaper(op, kind byte, payload string) bool {
 const reaperDrainTimeout = 5 * time.Second
 
 // RunReaper is the companion's main loop. It records what the engine tracks and,
-// once the engine is gone, kills each entry whose process or session member
-// matches its registered incarnation, then removes each directory still tracked.
+// once the engine is gone, ends each entry whose process or session member
+// matches its registered incarnation (SIGTERM, TerminateGrace, then SIGKILL for
+// survivors), then removes each directory and mark still tracked.
 func RunReaper(in io.Reader) int {
 	// Only the engine's exit ends reaping, so stray signals are ignored.
 	signal.Ignore(syscall.SIGINT, syscall.SIGHUP, syscall.SIGTERM)
@@ -161,15 +162,21 @@ func RunReaper(in io.Reader) int {
 	return 0
 }
 
-// reap blocks until in closes, then kills what is still tracked and removes
-// tracked directories once the killed processes are gone.
+// reap blocks until in closes, then ends what is still tracked and removes
+// tracked directories and marks once the processes are gone.
 func reap(in io.Reader) {
 	reapWithOps(in, defaultReaperOps())
 }
 
+type trackedReaperGroup struct {
+	entry   *reaperEntry
+	members []osprocess.Incarnation
+}
+
 func reapWithOps(in io.Reader, ops reaperOps) {
 	entries := readReaperEntriesWithOps(in, ops)
-	var killed []osprocess.Incarnation
+	var targets, supervisors []osprocess.Incarnation
+	var groups []trackedReaperGroup
 	var dirs, marks []string
 	unaccounted := false
 	for _, entry := range entries {
@@ -181,22 +188,46 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 			marked, err := ops.markedProcesses(entry.path)
 			unaccounted = unaccounted || err != nil
 			for _, inc := range marked {
-				if ops.signalProcess(inc, syscall.SIGKILL) == nil {
-					killed = appendIncarnation(killed, inc)
+				if ops.signalProcess(inc, syscall.SIGTERM) == nil {
+					targets = appendIncarnation(targets, inc)
 				}
 			}
 		case reaperSupervisor:
-			if ops.incarnationAlive(entry.leader) && signalSupervisor(entry.leader.PID, entry.leader.Start, true) {
-				killed = appendIncarnation(killed, entry.leader)
+			if ops.incarnationAlive(entry.leader) && signalSupervisor(entry.leader.PID, entry.leader.Start, false) {
+				supervisors = appendIncarnation(supervisors, entry.leader)
+				targets = appendIncarnation(targets, entry.leader)
 			}
 		case reaperProcess:
-			if ops.signalProcess(entry.leader, syscall.SIGKILL) == nil {
-				killed = appendIncarnation(killed, entry.leader)
+			if ops.signalProcess(entry.leader, syscall.SIGTERM) == nil {
+				targets = appendIncarnation(targets, entry.leader)
 			}
 		case reaperGroup:
-			var complete bool
-			killed, complete = reapGroupEntry(entry, ops, killed)
+			members, complete := groupSurvivors(entry, ops)
 			unaccounted = unaccounted || !complete
+			targets = signalGroupEntry(entry, members, ops, syscall.SIGTERM, targets)
+			groups = append(groups, trackedReaperGroup{entry: entry, members: members})
+		}
+	}
+	if len(targets) > 0 && ops.grace > 0 {
+		awaitSignalledGone(targets, ops.incarnationAlive, ops.grace)
+	}
+	var escalated []osprocess.Incarnation
+	for _, sup := range supervisors {
+		if ops.incarnationAlive(sup) && signalSupervisor(sup.PID, sup.Start, true) {
+			escalated = appendIncarnation(escalated, sup)
+		}
+	}
+	for _, g := range groups {
+		if groupAlive(g.entry, g.members, ops.incarnationAlive) {
+			escalated = signalGroupEntry(g.entry, g.members, ops, syscall.SIGKILL, escalated)
+		}
+	}
+	for _, inc := range targets {
+		if slices.Contains(supervisors, inc) || slices.Contains(escalated, inc) || !ops.incarnationAlive(inc) {
+			continue
+		}
+		if ops.signalProcess(inc, syscall.SIGKILL) == nil {
+			escalated = appendIncarnation(escalated, inc)
 		}
 	}
 	// A process nobody could identify may still use any of them. What stays is
@@ -204,7 +235,7 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	if unaccounted || (len(dirs) == 0 && len(marks) == 0) {
 		return
 	}
-	awaitSignalledGone(killed, ops.incarnationAlive, reaperDrainTimeout)
+	awaitSignalledGone(escalated, ops.incarnationAlive, reaperDrainTimeout)
 	for _, dir := range dirs {
 		_ = os.RemoveAll(dir)
 	}
@@ -249,26 +280,38 @@ func groupSurvivors(entry *reaperEntry, ops reaperOps) ([]osprocess.Incarnation,
 	return survivors, false
 }
 
-// reapGroupEntry kills a group and reports whether it knew every member.
-func reapGroupEntry(entry *reaperEntry, ops reaperOps, killed []osprocess.Incarnation) ([]osprocess.Incarnation, bool) {
-	targets, complete := groupSurvivors(entry, ops)
+// signalGroupEntry delivers sig to a group's leader and known members,
+// returning the updated list of signalled incarnations.
+func signalGroupEntry(entry *reaperEntry, members []osprocess.Incarnation, ops reaperOps, sig syscall.Signal, signalled []osprocess.Incarnation) []osprocess.Incarnation {
 	if ops.incarnationAlive(entry.leader) {
-		if ops.signalGroup(entry.leader, syscall.SIGKILL) == nil {
-			killed = appendIncarnation(killed, entry.leader)
+		if ops.signalGroup(entry.leader, sig) == nil {
+			signalled = appendIncarnation(signalled, entry.leader)
 		}
-		if ops.signalProcess(entry.leader, syscall.SIGKILL) == nil {
-			killed = appendIncarnation(killed, entry.leader)
-		}
-	}
-	for _, member := range targets {
-		if ops.signalProcess(member, syscall.SIGKILL) == nil {
-			killed = appendIncarnation(killed, member)
+		if ops.signalProcess(entry.leader, sig) == nil {
+			signalled = appendIncarnation(signalled, entry.leader)
 		}
 	}
-	return killed, complete
+	for _, member := range members {
+		if ops.signalProcess(member, sig) == nil {
+			signalled = appendIncarnation(signalled, member)
+		}
+	}
+	return signalled
 }
 
-// awaitSignalledGone waits, within one shared bound, until no killed process
+func groupAlive(entry *reaperEntry, members []osprocess.Incarnation, alive func(osprocess.Incarnation) bool) bool {
+	if alive(entry.leader) {
+		return true
+	}
+	for _, member := range members {
+		if alive(member) {
+			return true
+		}
+	}
+	return false
+}
+
+// awaitSignalledGone waits, within one shared bound, until no signalled process
 // incarnation remains alive.
 func awaitSignalledGone(targets []osprocess.Incarnation, alive func(osprocess.Incarnation) bool, within time.Duration) {
 	deadline := time.Now().Add(within)
