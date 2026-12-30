@@ -79,6 +79,13 @@ func (src *Source) NewStored(ctx context.Context, facts *filefacts.Reader, files
 	if err != nil {
 		return nil, err
 	}
+	// Layout reads manifests independently of syntax. An unread manifest
+	// cannot supply a stale digest to that read.
+	for _, f := range files {
+		if IsManifest(f.Path) && facts.Unread.Has(f.Path) {
+			facts.Unread.Read(f.Path)
+		}
+	}
 	files = sources(files)
 	id, version, visible := src.id, src.version, src.visible()
 	s := &Stored{
@@ -658,7 +665,7 @@ func (s *Stored) imports(a *analysis, file *storedFile, q *storedQuestion) {
 			gap(imp.Problem)
 			continue
 		}
-		s.asks = q.imports(imp)
+		s.asks = q.imports(imp) || has(webLanguages, file.Lang) && s.layout.web.locate(file.Path, imp.Module.Name).module == q.Module
 		row := s.importTarget(file, imp)
 		if q.Module == "" || row.module == q.Module {
 			row.emit(a, file.File, id, n, gap)

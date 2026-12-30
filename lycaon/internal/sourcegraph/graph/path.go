@@ -70,31 +70,20 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 		}
 	}
 	var files []File
-	var partial bool
-	if narrow {
-		// Keep positive evidence if the narrower read cannot decide, but
-		// release the full listing before charging the path query.
-		var pinned File
-		if i, ok := slices.BinarySearchFunc(s.inventory, path, func(f File, path string) int { return strings.Compare(f.Path, path) }); ok {
-			pinned = s.inventory[i]
-		}
-		s.dropInventory()
+	partial := s.partial
+	if i, ok := slices.BinarySearchFunc(s.inventory, path, func(f File, path string) int { return strings.Compare(f.Path, path) }); ok {
+		files = []File{s.inventory[i]}
+		partial = false
+	} else if narrow {
+		// A named file can be outside the ordinary listing or beyond its cap.
 		var err error
 		files, err = view.FilesAt(ctx, ReadsPath, path)
 		if err != nil && !errors.Is(err, ErrInventoryPartial) {
 			return relation.Snapshot{}, err
 		}
 		partial = err != nil
-		if partial && len(files) == 0 && pinned.Path != "" {
-			files, partial = []File{pinned}, false
-		}
 		if len(files) > 1 || len(files) == 1 && files[0].Path != path {
 			return relation.Snapshot{}, ErrRevoked
-		}
-	} else {
-		partial = s.partial
-		if i, ok := slices.BinarySearchFunc(s.inventory, path, func(f File, path string) int { return strings.Compare(f.Path, path) }); ok {
-			files = s.inventory[i : i+1]
 		}
 	}
 	naming, known, err := s.namingFiles(ctx, files, false)
@@ -142,6 +131,11 @@ func (s *Source) loadSubset(ctx context.Context, key, prefix string, tables []st
 			return relation.Snapshot{}, err
 		}
 		subset.named = &layout
+	}
+	if _, narrow := s.view.(PathInventory); narrow && prefix == "" {
+		// The exact path has its own layout now, including cached package
+		// markers. Its parse budget must not depend on an earlier listing.
+		s.dropInventory()
 	}
 	result, err := subset.Load(ctx, tables)
 	if err != nil {
@@ -282,7 +276,15 @@ func (s *Source) loadBound(ctx context.Context, view PrefixInventory, key string
 // when some of those could not be looked up.
 func (s *Source) namingFiles(ctx context.Context, files []File, bindings bool) ([]File, bool, error) {
 	if s.loaded && !s.partial {
-		return s.listed, true, nil
+		naming := slices.Clone(files)
+		for _, file := range files {
+			for _, marker := range markersAbove(file, bindings) {
+				if i, ok := slices.BinarySearchFunc(s.listed, marker, func(f File, name string) int { return strings.Compare(f.Path, name) }); ok {
+					naming = append(naming, s.listed[i])
+				}
+			}
+		}
+		return naming, true, nil
 	}
 	view, ok := s.view.(PathInventory)
 	if !ok {

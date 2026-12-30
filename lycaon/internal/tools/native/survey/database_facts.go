@@ -193,6 +193,13 @@ func (v *DatabaseView) storedFiles(ctx context.Context, s declindex.FactSnapshot
 	defer func() { _ = root.Close() }()
 	partial = s.Partial
 	for _, f := range s.Files {
+		taken, err := v.takes(ctx, scanSelection{}, f.Path)
+		if err != nil {
+			return nil, false, err
+		}
+		if !taken {
+			continue
+		}
 		file := graph.File{Path: f.Path, Digest: f.Digest}
 		switch head := stored[f.Path]; {
 		case graph.IsManifest(f.Path):

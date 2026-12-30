@@ -575,11 +575,10 @@ func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
 		if _, err := v.Files(ctx, graph.ReadsPath); !errors.Is(err, graph.ErrRevoked) {
 			t.Fatalf("Files() after base.go mutation = %v, want ErrRevoked", err)
 		}
-		// Already-pinned base.go bytes remain intact on the view.
-		raw, err := v.Read(ctx, gotA[0])
-		testutil.FailErr(t, "Read original pin", err)
-		if string(raw) != baseV1 {
-			t.Fatalf("pinned base.go = %q, want %q", raw, baseV1)
+		// Expansion cannot replace the original pin or authorize stale bytes.
+		testutil.FailErr(t, "original pin", v.ValidateCapture(ctx, gotA[0]))
+		if raw, err := v.Read(ctx, gotA[0]); !errors.Is(err, graph.ErrRevoked) || raw != nil {
+			t.Fatalf("read after replacement = %q, %v", raw, err)
 		}
 	})
 
@@ -917,9 +916,9 @@ func TestDatabaseInventorySeesAdditionsAfterCatalogSnapshot(t *testing.T) {
 // a new one refuses a view that has listed the project without it.
 func TestLateReportsRefuseNothing(t *testing.T) {
 	statements := map[string]func(context.Context, *DatabaseView) error{
-		"a path":    func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, nil, "a.go"); return err },
-		"a hidden":  func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, nil, ".hidden.go"); return err },
-		"a listing": func(ctx context.Context, v *DatabaseView) error { _, err := v.Files(ctx, nil); return err },
+		"a path":    func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, graph.ReadsPath, "a.go"); return err },
+		"a hidden":  func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, graph.ReadsPath, ".hidden.go"); return err },
+		"a listing": func(ctx context.Context, v *DatabaseView) error { _, err := v.Files(ctx, graph.ReadsPath); return err },
 	}
 	for _, notify := range []bool{false, true} {
 		for _, reported := range []string{"first statement", "between statements", "later statement"} {

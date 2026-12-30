@@ -87,7 +87,7 @@ func webExport(d *document, i int) {
 		}
 		return
 	}
-	if !exportsDefault(u, i) {
+	if !u.nodes[i].DefaultExport {
 		return
 	}
 	name := ""
@@ -99,10 +99,6 @@ func webExport(d *document, i int) {
 	if name != "" {
 		d.links.forward(d.owner[i], webDefault, imported{node: i, nameNode: -1, name: name})
 	}
-}
-
-func exportsDefault(u *unit, i int) bool {
-	return strings.HasPrefix(u.raw(i), "export default")
 }
 
 // finalizeWebExports follows exported names to the imports they were taken
@@ -214,7 +210,7 @@ func webExported(u *unit, i int) bool {
 	if u.nodes[i].Kind == "variable_declarator" && p >= 0 {
 		p = u.nodes[p].Parent
 	}
-	return p >= 0 && u.nodes[p].Kind == "export_statement" && !exportsDefault(u, p)
+	return p >= 0 && u.nodes[p].Kind == "export_statement" && !u.nodes[p].DefaultExport
 }
 
 // webShadowed reports a name that holds another value by the time of site.
