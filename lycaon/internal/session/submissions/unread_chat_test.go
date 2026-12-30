@@ -42,7 +42,7 @@ func TestAWaitingPromptBeginsWithoutReadingItsChat(t *testing.T) {
 			svc := newAuthorshipService(t, st, sess.OwnerPersonID)
 			chats = &unreadableChats{Reader: st.Sessions}
 			svc.Gate = lifecycle.New(chats)
-			svc.execute = func(ctx context.Context, id string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+			svc.execute = func(ctx context.Context, _ lifecycle.Turn, id string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 				defer lock.Unlock()
 				_, err := svc.Gate.Capture(ctx, id)
 				return &promptresult.Result{}, err
