@@ -23,6 +23,8 @@ type findNode struct {
 	left, right *findNode
 	test        func(*findRun, entry) (bool, error)
 	structural  bool
+	key         string
+	value       string
 }
 
 func (n *findNode) eval(r *findRun, e entry) (bool, error) {
@@ -180,7 +182,7 @@ func (r *findRun) primary(option commandprogram.BoundOption) (*findNode, error) 
 		value = option.Values[0].Value
 	}
 	test := func(f func(*findRun, entry) (bool, error)) (*findNode, error) {
-		return &findNode{op: "primary", test: f, structural: structuralPrimary(option.Key)}, nil
+		return &findNode{op: "primary", test: f, structural: structuralPrimary(option.Key), key: option.Key, value: value}, nil
 	}
 	switch option.Key {
 	case "-name", "-iname", "-path", "-ipath":

@@ -106,12 +106,13 @@ type indexStore struct {
 	overlays int
 	// holders counts open views that keep this root resident between reads;
 	// guarded by mu. Eviction passes over a held store.
-	holders         int
-	work            atomicWorkCounters
-	diagCancel      context.CancelFunc
-	diagDone        chan struct{}
-	diagHook        func()
-	diagBeforeAdmit func()
+	holders                int
+	work                   atomicWorkCounters
+	diagCancel             context.CancelFunc
+	diagDone               chan struct{}
+	diagHook               func()
+	diagBeforeAdmit        func()
+	walkBeforePublishFinal func()
 }
 
 // walkPolicy snapshots the latest policy without taking the store's lifecycle lock.
@@ -127,7 +128,7 @@ func (s *indexStore) schema() string { return indexSchema }
 // Frontier batches are readable before discovery completes.
 func (s *indexStore) partial() bool { return true }
 
-func (s *indexStore) workKey() string { return s.projectID + ":" + s.root.ID + ":index" }
+func (s *indexStore) workKey() string { return rootWorkKey(s.projectID, s.root, "index") }
 
 func (s *indexStore) contentBuilds() []*contentBuild {
 	out := make([]*contentBuild, 0, len(s.content))
@@ -256,6 +257,8 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 	}}
 	s.invalidateObservationsLocked(nil)
 	s.invalidation.initial = s.invalidation.full
+	s.pollWatchLocked()
+	s.invalidateListingsOnGap = func() { s.invalidateObservationsLocked(nil) }
 	c.trees[key] = s
 	return s, storeAdmission{release: c.evictTreeStores(key)}, nil
 }
@@ -299,13 +302,17 @@ func admitStore[S any](ctx context.Context, c *TreeStores, admit func(createdDir
 
 // IndexReader pins one read transaction over a published file index generation.
 type IndexReader struct {
-	db     *sql.DB
-	tx     *sql.Tx
-	Status TreeStatus
-	// RowsRead counts rows this reader returned across its queries.
-	RowsRead int
+	db       *sql.DB
+	tx       *sql.Tx
+	Status   TreeStatus
+	rowsRead atomic.Int64
 	cleanup  func() error
 	store    *indexStore
+}
+
+// RowsRead counts rows read across all queries sharing this pinned generation.
+func (r *IndexReader) RowsRead() int {
+	return int(r.rowsRead.Load())
 }
 
 // Close releases the pinned generation.
@@ -328,6 +335,34 @@ func (c *TreeStores) IndexStatus(ctx context.Context, projectID string, root Roo
 		return TreeStatus{}, err
 	}
 	return openStore(ctx, s, 0, c)
+}
+
+// PeekIndexStatus observes the current in-memory generation without admitting
+// a store, joining a gate, or waiting for a publisher. An empty status with ok
+// means there is no store. A busy or fenced catalog cannot certify a generation.
+func (c *TreeStores) PeekIndexStatus(ctx context.Context, projectID string, root Root) (TreeStatus, bool) {
+	roots, err := cleanRoots([]Root{root})
+	if err != nil || ctx.Err() != nil || !c.treeLifecycle.TryRLock() {
+		return TreeStatus{}, false
+	}
+	defer c.treeLifecycle.RUnlock()
+	root = roots[0]
+	if c.fenced[rootBinding{projectID, root.Path}] > 0 || !c.mu.TryLock() {
+		return TreeStatus{}, false
+	}
+	s, _ := c.trees["index\x00"+rootKey(projectID, root)].(*indexStore)
+	c.mu.Unlock()
+	if s == nil {
+		return TreeStatus{}, true
+	}
+	if !s.mu.TryLock() {
+		return TreeStatus{}, false
+	}
+	defer s.mu.Unlock()
+	if s.retired || s.pins.drained || s.root.watchRoot() != root.watchRoot() {
+		return TreeStatus{}, false
+	}
+	return s.peekBoardLocked(root)
 }
 
 // RootFiles is what a root's index knows about its file population.
@@ -502,7 +537,7 @@ func (r *IndexReader) FilePage(ctx context.Context, scope FileScope, after strin
 	rowsRead := 0
 	defer func() {
 		if rowsRead > 0 {
-			r.RowsRead += rowsRead
+			r.rowsRead.Add(int64(rowsRead))
 			if r.store != nil {
 				r.store.work.rowsRead.Add(int64(rowsRead))
 			}
@@ -638,7 +673,7 @@ func (r *IndexReader) filePaths(ctx context.Context, scope FileScope, index, cla
 	rowsRead := 0
 	defer func() {
 		if rowsRead > 0 {
-			r.RowsRead += rowsRead
+			r.rowsRead.Add(int64(rowsRead))
 			if r.store != nil {
 				r.store.work.rowsRead.Add(int64(rowsRead))
 			}
@@ -660,7 +695,7 @@ func (r *IndexReader) filePaths(ctx context.Context, scope FileScope, index, cla
 func (r *IndexReader) FileCount(ctx context.Context, scope FileScope) (int, error) {
 	var count int
 	err := r.tx.QueryRowContext(ctx, "SELECT "+scope.countColumn()+" FROM totals WHERE id=1").Scan(&count)
-	r.RowsRead++
+	r.rowsRead.Add(1)
 	if r.store != nil {
 		r.store.work.rowsRead.Add(1)
 	}

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -295,21 +296,32 @@ func (w *structuralDirectoryWorkspace) ClearFlags(ctx context.Context, mask uint
 	return err
 }
 
-// The fixed prefix holds ten 64-bit scalars followed by the completion byte.
-const directoryWorkScalars = 10
+// The fixed prefix holds thirteen 64-bit scalars followed by the flag byte.
+const (
+	directoryWorkScalars       = 13
+	directoryWorkComplete byte = 1
+	directoryWorkSettled  byte = 2
+	directoryWorkStamped  byte = 4
+)
 
 // Scratch records omit the path already stored in SQLite's primary key.
 func encodeDirectoryWorkRecord(record structuralDirectory) ([]byte, error) {
 	observation := record.observation
 	body := make([]byte, 0, directoryWorkScalars*8+16+len(observation.Failure)+len(observation.Epoch.BootID))
-	for _, value := range []uint64{record.page, directoryWorkIntBits(observation.Sequence), directoryWorkIntBits(observation.FirstListed), directoryWorkIntBits(int64(observation.Entries)), observation.Invalidation, observation.Epoch.Value, directoryWorkIntBits(observation.Observed.Unix()), directoryWorkIntBits(int64(observation.Observed.Nanosecond())), directoryWorkIntBits(observation.Stamp.Modified), directoryWorkIntBits(observation.Stamp.Changed)} {
+	for _, value := range []uint64{record.page, directoryWorkIntBits(observation.Sequence), directoryWorkIntBits(observation.FirstListed), directoryWorkIntBits(int64(observation.Entries)), observation.Invalidation, observation.Epoch.Value, directoryWorkIntBits(observation.Observed.Unix()), directoryWorkIntBits(int64(observation.Observed.Nanosecond())), observation.Stamp.Identity.Device, observation.Stamp.Identity.Inode, directoryWorkIntBits(observation.Stamp.Changed), directoryWorkIntBits(observation.Stamp.Size), observation.Stamp.Links} {
 		body = binary.LittleEndian.AppendUint64(body, value)
 	}
-	complete := byte(0)
+	flags := byte(0)
 	if observation.Complete {
-		complete = 1
+		flags |= directoryWorkComplete
 	}
-	body = append(body, complete)
+	if observation.Settled {
+		flags |= directoryWorkSettled
+	}
+	if observation.Stamp.Known {
+		flags |= directoryWorkStamped
+	}
+	body = append(body, flags)
 	body = binary.AppendUvarint(body, uint64(len(observation.Failure)))
 	body = append(body, observation.Failure...)
 	body = append(body, observation.Epoch.BootID...)
@@ -319,16 +331,16 @@ func encodeDirectoryWorkRecord(record structuralDirectory) ([]byte, error) {
 	return body, nil
 }
 func decodeDirectoryWorkRecord(key string, body []byte) (structuralDirectory, error) {
-	const completeAt = directoryWorkScalars * 8
-	if len(body) < completeAt+2 || len(body) > structuralDirectoryRecordLimit {
+	const flagsAt = directoryWorkScalars * 8
+	if len(body) < flagsAt+2 || len(body) > structuralDirectoryRecordLimit {
 		return structuralDirectory{}, pagedview.ErrFrameSize
 	}
 	number := func(at int) uint64 { return binary.LittleEndian.Uint64(body[at*8 : at*8+8]) }
-	failureLength, n := binary.Uvarint(body[completeAt+1:])
-	if n <= 0 || body[completeAt] > 1 {
+	failureLength, n := binary.Uvarint(body[flagsAt+1:])
+	if n <= 0 || body[flagsAt]&^(directoryWorkComplete|directoryWorkSettled|directoryWorkStamped) != 0 {
 		return structuralDirectory{}, errors.New("invalid scratch directory record")
 	}
-	remaining := len(body) - completeAt - 1 - n
+	remaining := len(body) - flagsAt - 1 - n
 	if remaining < 0 {
 		return structuralDirectory{}, errors.New("invalid scratch directory length")
 	}
@@ -340,11 +352,14 @@ func decodeDirectoryWorkRecord(key string, body []byte) (structuralDirectory, er
 	if entries < 0 || entries > math.MaxInt || nanoseconds < 0 || nanoseconds >= 1e9 || failureLength > math.MaxInt {
 		return structuralDirectory{}, errors.New("invalid scratch directory scalar")
 	}
-	start := completeAt + 1 + n
+	start := flagsAt + 1 + n
 	return structuralDirectory{page: number(0), observation: DirectoryObservation{
 		Path: key, Sequence: directoryWorkSignedBits(number(1)), FirstListed: directoryWorkSignedBits(number(2)), Entries: int(entries), Invalidation: number(4),
-		Complete: body[completeAt] != 0, Observed: time.Unix(directoryWorkSignedBits(number(6)), nanoseconds).UTC(),
-		Stamp:   DirectoryStamp{Modified: directoryWorkSignedBits(number(8)), Changed: directoryWorkSignedBits(number(9))},
+		Complete: body[flagsAt]&directoryWorkComplete != 0, Settled: body[flagsAt]&directoryWorkSettled != 0, Observed: time.Unix(directoryWorkSignedBits(number(6)), nanoseconds).UTC(),
+		Stamp: fspath.FileObservation{
+			Identity: fspath.AllocationIdentity{Device: number(8), Inode: number(9)}, Changed: directoryWorkSignedBits(number(10)),
+			Size: directoryWorkSignedBits(number(11)), Links: number(12), Known: body[flagsAt]&directoryWorkStamped != 0,
+		},
 		Failure: string(body[start : start+int(failureLength)]),
 		Epoch:   repochange.Epoch{Value: number(5), BootID: string(body[start+int(failureLength):])},
 	}}, nil

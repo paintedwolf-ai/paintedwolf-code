@@ -73,16 +73,29 @@ func openCodeGeneration(ctx context.Context, catalog *sourcecatalog.Catalog, roo
 const completeCatalogFreshnessWait = 4 * repochange.DefaultDebounce
 
 func resolveSearchCodeGeneration(ctx context.Context, catalog *sourcecatalog.Catalog, root CodeRoot, wallEnd time.Time, budget SearchBudget, selection codeIndexSelection) (codeGeneration, error) {
+	return resolveSearchCodeGenerationWith(ctx, catalog, root, wallEnd, budget, selection, repochange.SettleRootStatus, repochange.Coverage)
+}
+
+func resolveSearchCodeGenerationWith(
+	ctx context.Context,
+	catalog *sourcecatalog.Catalog,
+	root CodeRoot,
+	wallEnd time.Time,
+	budget SearchBudget,
+	selection codeIndexSelection,
+	settleFn func(context.Context, string, time.Duration) repochange.SettleStatus,
+	coverageFn func(string) repochange.WatchCoverage,
+) (codeGeneration, error) {
 	path := strings.TrimSpace(root.Path)
-	if budget.normalize() == BudgetInteractive || selection.include || len(selection.paths) != 0 || !repochange.Coverage(path).Watching {
+	if budget.normalize() == BudgetInteractive || selection.include || len(selection.paths) != 0 || !coverageFn(path).Watching {
 		return resolveRequestedCodeGeneration(ctx, catalog, root, wallEnd, selection.include, selection.paths...)
 	}
 	workcount.Waited(ctx, workcount.WaitWatcherSettle)
-	settled := repochange.SettleRootStatus(ctx, path, completeCatalogFreshnessWait)
+	settled := settleFn(ctx, path, completeCatalogFreshnessWait)
 	if err := ctx.Err(); err != nil {
 		return codeGeneration{}, err
 	}
-	if settled != repochange.SettleQuiet || !repochange.Coverage(path).Complete {
+	if settled != repochange.SettleQuiet || !coverageFn(path).Complete {
 		catalog.InvalidateRoot(path) //nolint:contextcheck // The catalog owns refresh after the search stops waiting.
 	}
 	// A spent watcher budget can force a refresh even while the search has time left.

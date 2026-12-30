@@ -28,6 +28,7 @@ func Run(m interface{ Run() int }, budget Budget) int {
 	handles := CaptureHandles()
 	var before descriptors.Observation
 	if budget.NativeHandles != nil {
+		warmNativePoller()
 		before = descriptors.ObserveNative()
 	}
 	goroutines := runtime.NumGoroutine()

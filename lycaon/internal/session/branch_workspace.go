@@ -3,10 +3,11 @@ package session
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/branchgen"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -14,17 +15,23 @@ import (
 )
 
 type branchWorkspace struct {
-	branchRoot string
+	branchRoot   string
+	incarnations *branchgen.Registry
 }
 
 var _ tools.BranchWorkspace = (*branchWorkspace)(nil)
 
-func newBranchWorkspace(branchRoot string) (tools.BranchWorkspace, error) {
+func newBranchWorkspace(branchRoot string, incarnations *branchgen.Registry) (tools.BranchWorkspace, error) {
 	branchRoot = strings.TrimSpace(branchRoot)
 	if branchRoot == "" || !filepath.IsAbs(branchRoot) {
 		return nil, fmt.Errorf("absolute worker branch root required")
 	}
-	return &branchWorkspace{branchRoot: filepath.Clean(branchRoot)}, nil
+	return &branchWorkspace{branchRoot: filepath.Clean(branchRoot), incarnations: incarnations}, nil
+}
+
+// Watch follows every branch: ValidateMeta decides whether this one ended.
+func (b *branchWorkspace) Watch(changed func()) func() {
+	return b.incarnations.Subscribe(func(string) { changed() })
 }
 
 func (b *branchWorkspace) ValidateMeta(ctx context.Context) error {

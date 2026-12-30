@@ -146,11 +146,11 @@ func TestSilentPTYCaptureUsesAwaitedCapOnly(t *testing.T) {
 		Stages:     []lycexec.Stage{{Name: "sh", Args: []string{"-c", "sleep 30"}}},
 	}
 
-	sealed, err := reg.Terminal.startPTY(t.Context(), "s1", "", "p1", req, runner, lycexec.WinSize{}, confine.SpawnFacts{}, true)
+	sealed, err := reg.Terminal.startPTY(t.Context(), "s1", "", "p1", req, runner, lycexec.WinSize{}, confine.SpawnFacts{}, true, nil)
 	testutil.FailErr(t, "start sealed PTY", err)
 	defer func() { _, _ = reg.Terminal.ClosePTY("s1", sealed) }()
 
-	if _, err := reg.Terminal.startPTY(t.Context(), "s1", "", "p1", req, runner, lycexec.WinSize{}, confine.SpawnFacts{}, true); !errors.Is(err, ErrAwaitedCapReached) {
+	if _, err := reg.Terminal.startPTY(t.Context(), "s1", "", "p1", req, runner, lycexec.WinSize{}, confine.SpawnFacts{}, true, nil); !errors.Is(err, ErrAwaitedCapReached) {
 		t.Fatalf("second sealed PTY error = %v want %v", err, ErrAwaitedCapReached)
 	}
 	visible, err := reg.Terminal.StartPTY(t.Context(), "s1", "", "p1", req, runner, lycexec.WinSize{}, confine.SpawnFacts{})

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -138,7 +139,7 @@ func TestUnwatchedDirectoryWithEqualStampsVerifiesNamesAndKinds(t *testing.T) {
 			info, err := os.Stat(root.Path)
 			testutil.FailErr(t, "stat renamed namespace", err)
 			// Model a filesystem that gave the old and new namespaces the same stamp.
-			cached.Stamp = directoryStampOf(info)
+			cached.Stamp = fspath.ObserveFile(info)
 			var names []string
 			result, reused, err := collectDirectoryObservation(t.Context(), reader.store, ".", cached, nil, func() int { return len(tc.names) + 1 }, func(batch directoryDiscovery) error {
 				for _, node := range batch.nodes {
@@ -198,10 +199,12 @@ func TestDirectoryMembershipComparisonRejectsDuplicateOrIncompleteBatches(t *tes
 func TestWatchedFourDirectoryMembershipReads(t *testing.T) {
 	catalog, root := indexFixture(t)
 	dirs := []string{".", "src", "pkg", ".hidden"}
+	deliveries := watchCatalogRoot(t, root.Path)
+	setup := deliveries.Begin()
 	for _, dir := range dirs[1:] {
-		writeIndexFile(t, root.Path, dir+"/target.go", "source")
+		setup.Write(t, dir+"/target.go", []byte("source"))
 	}
-	watchCatalogRoot(t, root.Path)
+	setup.Await(t)
 	read := func(changed string, wantReads int64) {
 		t.Helper()
 		reader := catalog.Directories.NewDirectoryReader("p", root)
@@ -224,7 +227,9 @@ func TestWatchedFourDirectoryMembershipReads(t *testing.T) {
 	read("", 4)
 	read("", 4)
 	for i, name := range []string{"added.go", "second.go"} {
-		writeIndexFile(t, root.Path, "src/"+name, "changed")
+		change := deliveries.Begin()
+		change.Write(t, "src/"+name, []byte("changed"))
+		change.Await(t)
 		catalog.InvalidateRoot(root.Path, "src/"+name)
 		read(name, int64(5+i))
 	}

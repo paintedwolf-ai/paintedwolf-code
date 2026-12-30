@@ -228,6 +228,7 @@ type testNoopBranchWorkspace struct{}
 
 func (testNoopBranchWorkspace) ValidateMeta(context.Context) error          { return nil }
 func (testNoopBranchWorkspace) EnsureParents(context.Context, string) error { return nil }
+func (testNoopBranchWorkspace) Watch(func()) func()                         { return func() {} }
 
 func TestPythonRootScopeFollowsEachFrozenInvocation(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())

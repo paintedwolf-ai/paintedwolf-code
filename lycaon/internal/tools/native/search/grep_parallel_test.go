@@ -18,7 +18,7 @@ import (
 
 func parallelFixture(t *testing.T, h *harness, ctx context.Context, output io.Writer) *grepRun {
 	t.Helper()
-	prepared, err := h.owners.Prepare(mustPaths(t, h), h.dispatch, requestFor(h, "grep", "needle"))
+	prepared, err := h.owners.Prepare(t.Context(), mustPaths(t, h), h.dispatch, requestFor(h, "grep", "needle"))
 	testutil.FailErr(t, "prepare grep", err)
 	inv := newInvocation(ctx, prepared, h.tc, commandprogram.Streams{Output: output})
 	matcher, err := textsearch.Compile(ctx, textsearch.Spec{Dialect: textsearch.Fixed, Patterns: []string{"needle"}}, h.owners.regex)

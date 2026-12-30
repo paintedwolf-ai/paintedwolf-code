@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
@@ -442,6 +443,9 @@ func TestCodeExecutorIndexNarrowsCandidatesBeforeOpening(t *testing.T) {
 	root := t.TempDir()
 	testutil.FailErr(t, "write hit", os.WriteFile(filepath.Join(root, "hit.txt"), []byte("unique_needle_token\n"), 0o644))
 	testutil.FailErr(t, "write miss", os.WriteFile(filepath.Join(root, "miss.txt"), []byte("nothing interesting\n"), 0o644))
+	// Late delivery of the setup writes would invalidate the warm literal index.
+	repochangetest.Watch(t, root)
+	repochangetest.SettleWatch(t, root)
 	catalog := sourcecatalog.Process()
 	testutil.FailErr(t, "await source index", catalogtest.AwaitIndex(t.Context(), catalog, "p1", sourcecatalog.Root{ID: "root", Path: root}))
 	reader, status, err := catalog.Trees.OpenIndex(t.Context(), "p1", sourcecatalog.Root{ID: "root", Path: root}, 0)

@@ -54,6 +54,7 @@ type writeLegBranch struct{}
 func (writeLegBranch) ValidateMeta(context.Context) error { return nil }
 
 func (writeLegBranch) EnsureParents(context.Context, string) error { return nil }
+func (writeLegBranch) Watch(func()) func()                         { return func() {} }
 
 // watchNoRepository installs the program's shared record on the harness.
 func watchNoRepository(h *harness) *atomic.Bool {

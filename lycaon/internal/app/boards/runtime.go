@@ -2,6 +2,8 @@ package boards
 
 import (
 	"context"
+
+	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 
 	"github.com/lycaon/lycaon/internal/board"
@@ -19,6 +21,7 @@ import (
 // ResourceTracker registers closers for lifecycle management.
 type ResourceTracker interface {
 	Track(name string, priority int, closeFn func(context.Context) error)
+	TrackDependent(name string, priority int, closeFn func(context.Context) error, dependsOn ...resourcelifecycle.Dependency)
 }
 
 // Runtime holds the board snapshot, findings, progress, visual, and research runtimes.

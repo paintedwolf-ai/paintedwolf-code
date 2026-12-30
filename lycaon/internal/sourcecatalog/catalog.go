@@ -265,8 +265,7 @@ const declarationStoreDirName = "declarations-v1"
 // FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode:dev:ino)
 // for a live os.FileInfo so callers can verify cached declaration freshness.
 func FileRevisionKey(info os.FileInfo) string {
-	stamp := directoryStampOf(info)
-	return declindex.FormatRevisionKey(info, declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed})
+	return declindex.FormatRevisionKey(info, declindex.FileStampOf(info))
 }
 
 // DeclarationQuery selects declarations from a root's declaration inventory.
@@ -320,10 +319,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 				}, c.volumesBelow(rootPath), rootPath)
 			},
-			StampOf: func(info os.FileInfo) declindex.FileStamp {
-				stamp := directoryStampOf(info)
-				return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
-			},
+			YieldBackground: yieldProactiveBatch,
 			PathAllowed: func(rel string, scope declindex.Scope) bool {
 				if skippedIndexPath(rel) {
 					return false
@@ -425,6 +421,15 @@ func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]d
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Path < out[b].Path })
 	return out, nil
+}
+
+// Foreground marks one user-visible query until release, so background
+// declaration warming starts no batch beyond the broker's proactive share.
+func (c *TreeStores) Foreground() func() {
+	if c == nil || c.broker == nil {
+		return func() {}
+	}
+	return c.broker.Foreground(backgroundwork.ResourceCPU)
 }
 
 // WarmDeclarations starts or coalesces a lazy background declaration scan for
@@ -566,11 +571,11 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
-	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
-		return treeChangesForRoot(rootPath, storeRootPath, paths)
+	c.declManager().Invalidate(func(storeRootPath string) bool {
+		_, affected := treeChangesForRoot(rootPath, storeRootPath, paths)
+		return affected
 	})
 }
-
 func (c *TreeStores) drainDeclarations(ctx context.Context) error {
 	return c.declManager().Drain(ctx)
 }

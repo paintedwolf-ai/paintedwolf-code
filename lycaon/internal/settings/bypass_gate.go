@@ -46,6 +46,9 @@ func (BypassApprovalGate) PathGrants(string, string) []pathgrant.Path { return n
 // PortGrants returns nothing under bypass.
 func (BypassApprovalGate) PortGrants(string, string) []hitl.LocalPort { return nil }
 
+// WatchPortGrants never calls back: no grant can end under bypass.
+func (BypassApprovalGate) WatchPortGrants(func()) func() { return func() {} }
+
 func (BypassApprovalGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
 	return false
 }

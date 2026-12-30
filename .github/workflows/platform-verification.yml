@@ -388,10 +388,12 @@ jobs:
             ./internal/repochange \
             ./internal/session/approvalstate \
             ./internal/socketref \
+            ./internal/sourcecatalog/declindex \
             ./internal/systemproxy \
             ./internal/testvolume \
             ./internal/toolhost \
             ./internal/tools/native/command \
+            ./internal/tools/native/fzfhost \
             ./internal/workspace \
             ./test/smoke \
             ./test/smoke/internal/databasejourney

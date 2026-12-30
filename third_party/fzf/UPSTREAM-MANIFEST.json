@@ -1,0 +1,764 @@
+{
+  "module": "github.com/junegunn/fzf",
+  "version": "v0.73.1",
+  "commit": "ce4bef75954bebd87e0886435bcf8c6904328ab0",
+  "tag_object": "d3be1c9bfd547be77995536f0d374dcdfe9929dd",
+  "sum": "h1:Ni9jaVMxsehcx9IwJ4ZAL/sr2c4dOEg1DHIAwPUVlyo=",
+  "files": [
+    {
+      "path": ".editorconfig",
+      "sha256": "59be9bdab1b4e4ce3aeee95f572b9d8752faed9d4366b8351b7f5c2a4788d70d",
+      "included": false
+    },
+    {
+      "path": ".github/CODEOWNERS",
+      "sha256": "c81beb46e00d29bcf2664c81826124d868f9eb5843d531ed903ff4381f2f41ea",
+      "included": false
+    },
+    {
+      "path": ".github/FUNDING.yml",
+      "sha256": "5cd956436e17592fa4330f47268a2c73d7c1e2e4c85fc71ff500979b62f63b02",
+      "included": false
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/issue_template.yml",
+      "sha256": "1be295abdbb2f7795558f4e279669906d248ff155a4ae2d3e7e599b1f918eb51",
+      "included": false
+    },
+    {
+      "path": ".github/PULL_REQUEST_TEMPLATE.md",
+      "sha256": "0d977f170249524b50482a7b8dca6863048fbde1c4cec34655b81a24729897fc",
+      "included": false
+    },
+    {
+      "path": ".github/dependabot.yml",
+      "sha256": "519bbd6e7b249bb65b2385483111a2db7cac72420939afd9a4b8d51dc0c7d6d0",
+      "included": false
+    },
+    {
+      "path": ".github/labeler.yml",
+      "sha256": "3de870294b6cbbc1461b08bf70536fdd242093f6237e27ab4434621cbe584c0f",
+      "included": false
+    },
+    {
+      "path": ".github/workflows/codeql-analysis.yml",
+      "sha256": "44a1969dac13f27e551b26b799cef2187c9e308e252998d556f4227613c0f46d",
+      "included": false
+    },
+    {
+      "path": ".github/workflows/depsreview.yaml",
+      "sha256": "0cf1f4a187c93eb692e978326e4909354a40052bd33d24906a3e2210c90dbb2b",
+      "included": false
+    },
+    {
+      "path": ".github/workflows/labeler.yml",
+      "sha256": "cef812f50106d39881050941dfa657c83b3351d93aa8e01cb5220be97848bb70",
+      "included": false
+    },
+    {
+      "path": ".github/workflows/linux.yml",
+      "sha256": "c514dfc31672cd7f2ba81085775cd03ba82d5e3effb96e839f8f8114c1e0d660",
+      "included": false
+    },
+    {
+      "path": ".github/workflows/macos.yml",
+      "sha256": "4cf5fa1a1ac77c7b4ce1e58ac9c57561c2475abd1af16541f71707b798d246de",
+      "included": false
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "sha256": "bdd7be9666e5985497e9ebb5d09a3ac40dae9629f089e8a9698cd15e3b7124e7",
+      "included": false
+    },
+    {
+      "path": ".github/workflows/typos.yml",
+      "sha256": "2e286ffe61b01f4711ed6018ca0f9a6217f905d8b4368b279d57b80fabf63901",
+      "included": false
+    },
+    {
+      "path": ".github/workflows/winget.yml",
+      "sha256": "494a19aa74463d1ff4ba3f23abd00fdb268eb6a67e94480e212709865f8c756f",
+      "included": false
+    },
+    {
+      "path": ".gitignore",
+      "sha256": "06bc054f7cad0af84efb55bd95291f75fbfa132444ec205ae0a48a7e2a526694",
+      "included": false
+    },
+    {
+      "path": ".goreleaser.yml",
+      "sha256": "9bb4fd99b389a240cb88bb46d747bb7cfbbef2e094864e7758cb3ac7a24b5f9d",
+      "included": false
+    },
+    {
+      "path": ".rubocop.yml",
+      "sha256": "b6a9fc82fa112f65b2b7a3ee6b68f6df859c31cb443b9ce869fa204fcd46ed71",
+      "included": false
+    },
+    {
+      "path": ".tool-versions",
+      "sha256": "b20528dbc271fe6e7e825f5c4fa38e7a1e563754b6d25322e8a67920402badfa",
+      "included": false
+    },
+    {
+      "path": "ADVANCED.md",
+      "sha256": "2130ea59c603683450c6021c7bdde553f83f533a868d7f8998c1d471245917e3",
+      "included": false
+    },
+    {
+      "path": "BUILD.md",
+      "sha256": "280972f1464e5ac3f251cb12602ef7c3e03b8d430e84ec9f77d97cd49078c4e6",
+      "included": false
+    },
+    {
+      "path": "CHANGELOG.md",
+      "sha256": "f67a3a51d131e9a1213531a5516fc9eab5da80043afdaee3f6917f00e56f8b74",
+      "included": false
+    },
+    {
+      "path": "Dockerfile",
+      "sha256": "284f6f370a4d893e73eb0a52975d2831d18b98ca4aeca003c688f29bcdfdfec5",
+      "included": false
+    },
+    {
+      "path": "Gemfile",
+      "sha256": "1550de3a39ed2476b3ba0cd59a2f751f580d7f4fd00928cdb7210e9d066e71bc",
+      "included": false
+    },
+    {
+      "path": "Gemfile.lock",
+      "sha256": "b87009ad0ba3a3f2ba30190514a22a05773bf0b8c353aaf7356633385e3f0e3d",
+      "included": false
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "a296f423c0d30ce3581435e78e7e36c5fe73984a882d8720c72e713b4593588b",
+      "included": true
+    },
+    {
+      "path": "Makefile",
+      "sha256": "63ed64d2a2d3a02f440927806c087ff98d0deb8346a362939075fa448cfe06ab",
+      "included": false
+    },
+    {
+      "path": "README-VIM.md",
+      "sha256": "c72053dc09011b4e30a6a66daf9067f125f81ec6df4060c06ef42d87904bb718",
+      "included": false
+    },
+    {
+      "path": "README.md",
+      "sha256": "3b939aeb8714732222f9e6b4f1a27ca096795fc26f719a87414c2a174fde4177",
+      "included": false
+    },
+    {
+      "path": "RELEASE.md",
+      "sha256": "808c1b2b79793e676860d381fbeaf8ec0f2797997cea9bf7f89fac896d54f827",
+      "included": false
+    },
+    {
+      "path": "SECURITY.md",
+      "sha256": "009018f58ff72254ebc93f7d55cbe86b98345dabf0fbbac41ac0e818fa1ba8d3",
+      "included": false
+    },
+    {
+      "path": "bin/fzf-preview.sh",
+      "sha256": "5181e2638181bce97ba44e55dab19aa91a76a9e86a98c1e04e1c4eb503baca84",
+      "included": false
+    },
+    {
+      "path": "bin/fzf-tmux",
+      "sha256": "ea14943d739fc81952d5071a642591df25ed8dac166040a6d6036b3be197cecd",
+      "included": false
+    },
+    {
+      "path": "doc/fzf.txt",
+      "sha256": "314e70085a9adda744a43acab9b6ef9c564657b0f8c1552b872a3cfa8a311a75",
+      "included": false
+    },
+    {
+      "path": "go.mod",
+      "sha256": "3c36c9e774e59ef74962134b9af27425bdd255242b454a1a36ec437c4030d529",
+      "included": true
+    },
+    {
+      "path": "go.sum",
+      "sha256": "7ef8a84ee71a4e458777a7c0c4c4ea8525f2eb1d80dacd73db0eaced3176b97f",
+      "included": true
+    },
+    {
+      "path": "install",
+      "sha256": "25a5f36d189325eb2c7c9c3bb71af6fd17647ce4c6c0d673fcf16b8943621015",
+      "included": false
+    },
+    {
+      "path": "install.ps1",
+      "sha256": "5fb22e987860c4909ce53e2a0078cebe8f5d5df33242d8da2c3d8bc2b22b4eb0",
+      "included": false
+    },
+    {
+      "path": "main.go",
+      "sha256": "1364a7fe8cdf4a22d7f7c84c9fc730b1d96b1957027cfa9204ba40414ac23b32",
+      "included": false
+    },
+    {
+      "path": "man/man1/fzf-tmux.1",
+      "sha256": "9164648bb5c7b0c2e81bdffe9c5b0c4dd1997b4f3d08a4c9d94cfc81fc9de7bf",
+      "included": false
+    },
+    {
+      "path": "man/man1/fzf.1",
+      "sha256": "78e69a7c384d5222cea8d93df7e91b5c225d51c913c44539beb895e799b38000",
+      "included": true
+    },
+    {
+      "path": "plugin/fzf.vim",
+      "sha256": "8bf2e1aa6865fdcbe7e3882e13722722c10960e3be04741b8101e19ea2dece8a",
+      "included": false
+    },
+    {
+      "path": "shell/common.sh",
+      "sha256": "cc9b9c5741abe7b05959527950bef8941c6f59df905f2aa27dd4d45ed3a84b6a",
+      "included": false
+    },
+    {
+      "path": "shell/completion-examples.nu",
+      "sha256": "35d64482fdb5636e730283bb1182fba7f7b3781c899273754db1415b35bd5def",
+      "included": true
+    },
+    {
+      "path": "shell/completion.bash",
+      "sha256": "263f7c4e602c002747175c69efa507bd3fb663633bb2419efda2e7641ffb6912",
+      "included": true
+    },
+    {
+      "path": "shell/completion.fish",
+      "sha256": "f17442a20cfb4c43b1fab47ab2d244e9b317f730ad1b6dc81afad0c33fbc411b",
+      "included": true
+    },
+    {
+      "path": "shell/completion.nu",
+      "sha256": "be63fcadfc5ae1fc38d85d40ffbcea2407a5affcdb643051f050324d374bf09b",
+      "included": true
+    },
+    {
+      "path": "shell/completion.zsh",
+      "sha256": "ae8cae867f9534557c0d8e1c21b795be2b199cb77487ddcd55ebdb8523a00c4c",
+      "included": true
+    },
+    {
+      "path": "shell/key-bindings.bash",
+      "sha256": "89103adb2e29816b0ed8f36814ce4c95945a5f1c7dcd3b0620d2973ea2dbd6ea",
+      "included": true
+    },
+    {
+      "path": "shell/key-bindings.fish",
+      "sha256": "739df26921aba9a67c7f174403615e8e436258e4d53ce8aed5598299bffa4893",
+      "included": true
+    },
+    {
+      "path": "shell/key-bindings.nu",
+      "sha256": "483c81787cc55c11923412080580c012091f39ede9c7df5931f08abfae978493",
+      "included": true
+    },
+    {
+      "path": "shell/key-bindings.zsh",
+      "sha256": "a60ce8c33c7a5c91f8b9c1c6c00400b3fa10fd5df2e965d9370e476dfaf3f65c",
+      "included": true
+    },
+    {
+      "path": "shell/update.sh",
+      "sha256": "54b9a68b0550b775d83cc129ba1e828e7c05eeac2bb26576d761bb79658e5ad4",
+      "included": false
+    },
+    {
+      "path": "src/LICENSE",
+      "sha256": "a296f423c0d30ce3581435e78e7e36c5fe73984a882d8720c72e713b4593588b",
+      "included": true
+    },
+    {
+      "path": "src/actiontype_string.go",
+      "sha256": "bfa417b07dca43c55a49d44f3a13eaf13dc5fb09dd4a700fd2344ce44e4ea4f4",
+      "included": true
+    },
+    {
+      "path": "src/algo/SIMD.md",
+      "sha256": "2fbc25c552c95972051dc5df9d013a83b17c8d23a7060f1a24e2129b5855205f",
+      "included": true
+    },
+    {
+      "path": "src/algo/algo.go",
+      "sha256": "e3afa9f459769bbdefdbb1f0941162fa2b1f586646eaed7f8cab4088d2bfb50d",
+      "included": true
+    },
+    {
+      "path": "src/algo/algo_test.go",
+      "sha256": "f09b2eef02640750e28da2ff52340d7b66703543b882b68968cac5d41b5e9178",
+      "included": true
+    },
+    {
+      "path": "src/algo/indexbyte2_amd64.go",
+      "sha256": "d00db0e34112bb1aaf07f31c51bf610bb2ef78d005372b16dc861e99125bbdcb",
+      "included": true
+    },
+    {
+      "path": "src/algo/indexbyte2_amd64.s",
+      "sha256": "89f966b1d0a2e04274d5b264e21e689dc284e902668ffb7b13b09c135fcd5135",
+      "included": true
+    },
+    {
+      "path": "src/algo/indexbyte2_arm64.go",
+      "sha256": "59db8dd426103b508e9e1bd9a9c5c4179c8b2d4c5ed4a6bed89e9cb9bbbff83e",
+      "included": true
+    },
+    {
+      "path": "src/algo/indexbyte2_arm64.s",
+      "sha256": "4ea097eea4673acc403eaa7f1b8cfcf155a96d4bcfa965fb970d753393c56a27",
+      "included": true
+    },
+    {
+      "path": "src/algo/indexbyte2_other.go",
+      "sha256": "924682ff03dbcf54396343e5fdb0a62d4c8dbacd9e2142dca57b9cfc59c27783",
+      "included": true
+    },
+    {
+      "path": "src/algo/indexbyte2_test.go",
+      "sha256": "af2275492e737ddc07f56516acc20870cabb8c963f6ef63b236d335ba81fbf61",
+      "included": true
+    },
+    {
+      "path": "src/algo/normalize.go",
+      "sha256": "72c8968169a45092cc682c0e9be534822387ed300fee51a411d8bdd1bff2c220",
+      "included": true
+    },
+    {
+      "path": "src/ansi.go",
+      "sha256": "3ae917240b6c4e9c6ca0ff536585ff2ccbe02b67b83fab6739317a921880f127",
+      "included": true
+    },
+    {
+      "path": "src/ansi_test.go",
+      "sha256": "a9b47c40a44c4dba36d2954dda50f316ab212d938ae0629a2dbd79bc99614d87",
+      "included": true
+    },
+    {
+      "path": "src/cache.go",
+      "sha256": "88740fe2cfe44d5f63bbeb36c8d95fca841c2f31c09bcf0901340c610408d073",
+      "included": true
+    },
+    {
+      "path": "src/cache_test.go",
+      "sha256": "b75b49cedebfd6a858ec89123e68ca3ad8ba432ed08d8de7b7640d4ab984db6a",
+      "included": true
+    },
+    {
+      "path": "src/chunklist.go",
+      "sha256": "602860020baacb15ee567fcb1867e77b7b4448c121c26c40556e4eaf1d4f82ac",
+      "included": true
+    },
+    {
+      "path": "src/chunklist_test.go",
+      "sha256": "f517c84855ee3201d3d0dad36fa4a963226ab7194a024c4a52f8a4a3d7de53b9",
+      "included": true
+    },
+    {
+      "path": "src/constants.go",
+      "sha256": "372e48ddae5c4598a4c6f83f32719e39fc98a5ab91f127475a55ce857f654142",
+      "included": true
+    },
+    {
+      "path": "src/core.go",
+      "sha256": "11825c39271a445ead1b3132be6d990d46f945f1a96f59026c646359f3e0ddd9",
+      "included": true
+    },
+    {
+      "path": "src/functions.go",
+      "sha256": "a58c0783331a03aad985879fb1edba1147d541696c625a48716426fb2064cd0e",
+      "included": true
+    },
+    {
+      "path": "src/history.go",
+      "sha256": "2677024ed4a523bb0e4638ca6c87380ddcb27303d236a0ccf868ccd49c613413",
+      "included": true
+    },
+    {
+      "path": "src/history_test.go",
+      "sha256": "afc1e8811de2317d9ac13facae761f1be67fcbcea92f4d6ca0fb74b71e759855",
+      "included": true
+    },
+    {
+      "path": "src/item.go",
+      "sha256": "d6b3a3b6a9fd04a72e2f9400f6269c36c350f418dd79ef903dbf73c1fbf43430",
+      "included": true
+    },
+    {
+      "path": "src/item_test.go",
+      "sha256": "7bc2c63bada26900a4b26a105c0e89447004936f617844bb3c55fcec9e43b46f",
+      "included": true
+    },
+    {
+      "path": "src/matcher.go",
+      "sha256": "e3de19187afbab4e5ce8769dce0f85436aeb2cf99f85555c68eb1817b4cd3295",
+      "included": true
+    },
+    {
+      "path": "src/merger.go",
+      "sha256": "9a39eae409a62da9d3767fc2fc6d8aedcff20b25644cbd5f028c191b20578b2a",
+      "included": true
+    },
+    {
+      "path": "src/merger_test.go",
+      "sha256": "bc64784ec6561f419c84d9c81fed5362a4e0b59e8c57f2089e147bd422b843f1",
+      "included": true
+    },
+    {
+      "path": "src/options.go",
+      "sha256": "52051e03878f403afb7340ed6f283c93694d8558912facc10a8e4e5233fcd560",
+      "included": true
+    },
+    {
+      "path": "src/options_no_pprof.go",
+      "sha256": "95aa0ba40494b5b2145b467b7337342788d22639e4fae99000168b9e09499fde",
+      "included": true
+    },
+    {
+      "path": "src/options_pprof.go",
+      "sha256": "151909b02da70207945d32e624d69abb4ac99b912c3f0e114a5cd9b785b79981",
+      "included": true
+    },
+    {
+      "path": "src/options_pprof_test.go",
+      "sha256": "272bd808781bfeb24dd2732cb7ca4263def71762f28b1d1a433c0bd802e84956",
+      "included": true
+    },
+    {
+      "path": "src/options_test.go",
+      "sha256": "b106c0ef12dd87d9cbafc0c597c3c62633f9249c445831419c67cd2b5fc30614",
+      "included": true
+    },
+    {
+      "path": "src/pattern.go",
+      "sha256": "68f5eae58d775122c353f88a575fba5e5ed7bbe0a27899ad48998cb6c580fb4d",
+      "included": true
+    },
+    {
+      "path": "src/pattern_test.go",
+      "sha256": "a23b2e95a8599766fa69ed84e051c60d067b2ca4e0f3c01d7b22e52ca5afefff",
+      "included": true
+    },
+    {
+      "path": "src/protector/protector.go",
+      "sha256": "955dbaa50e31edfb6789bd9b18248e9562b8512b8d341c2879414d1d05af9fd4",
+      "included": true
+    },
+    {
+      "path": "src/protector/protector_openbsd.go",
+      "sha256": "2e79e27d0959c3d6949d05981a7c65922c08f037da74520b2b09c4f470621015",
+      "included": true
+    },
+    {
+      "path": "src/proxy.go",
+      "sha256": "82e632be291ebef68de1485ce59bd13e09c67de8a193a0056e114bc55fcd4554",
+      "included": true
+    },
+    {
+      "path": "src/proxy_unix.go",
+      "sha256": "7d89ae1e1ac15c1257f1cbb01102e186b772d4a0df5cf4888e05ec3fa5307c4c",
+      "included": true
+    },
+    {
+      "path": "src/proxy_windows.go",
+      "sha256": "30574721a2213f2f9514c858983883cf888bbdb17e46bc5a92e3ea7e4b639585",
+      "included": true
+    },
+    {
+      "path": "src/reader.go",
+      "sha256": "d404c5f4be199c40e73ac886255cbab69c6cf691c57591fb269d4cffea251b4c",
+      "included": true
+    },
+    {
+      "path": "src/reader_test.go",
+      "sha256": "21ce9f8cdf45c093479317c4abcf84a0b931a4a6d1e6ba0dca22689254e75120",
+      "included": true
+    },
+    {
+      "path": "src/result.go",
+      "sha256": "57a2ebd9d8fa7bba391b106c4b9fe69fe8e62d53a0891ed5c2b05224ce870893",
+      "included": true
+    },
+    {
+      "path": "src/result_others.go",
+      "sha256": "b6cf7cfc0d9434aaa4af6a039c758b2f10d2845c1add2c1f9652b4021ac83424",
+      "included": true
+    },
+    {
+      "path": "src/result_test.go",
+      "sha256": "66a298bf46c2c3d9e2b875d9af690bce8e00312cf64474e474785df8cf2d201e",
+      "included": true
+    },
+    {
+      "path": "src/result_x86.go",
+      "sha256": "81c0cdae9d85e447ec74f453c0cc2a65ed1642796b0916418d9deb5e8d8a8aff",
+      "included": true
+    },
+    {
+      "path": "src/server.go",
+      "sha256": "eacd2ec3dbc4c7195e2fa25768a371b9dc9ece085eae2021fae4bdd649bbec83",
+      "included": true
+    },
+    {
+      "path": "src/terminal.go",
+      "sha256": "6ae3d0c9e02536a6b5688ae4b44d4520c9e041a543bbff0e24805ef016324442",
+      "included": true
+    },
+    {
+      "path": "src/terminal_test.go",
+      "sha256": "1397dcabba6f03048b8697c8460ade1348f356e37f1c6a29c7dbfadb7fb00270",
+      "included": true
+    },
+    {
+      "path": "src/terminal_unix.go",
+      "sha256": "ed3d96bcf7c0fd716fd1bf1e8f7fff3b0b87e483c4ce6e80ee0e7bbd4c01e6c3",
+      "included": true
+    },
+    {
+      "path": "src/terminal_windows.go",
+      "sha256": "d04291d16f7f496900aad22a9a4c8c2d2d7d63aceb520766c8f5d5f6735ac8a9",
+      "included": true
+    },
+    {
+      "path": "src/tmux.go",
+      "sha256": "ee420ec89c2b15c59324fcb2cdb979a084c3177a7b9e75eb9628ac7cd2d97835",
+      "included": true
+    },
+    {
+      "path": "src/tokenizer.go",
+      "sha256": "b20f6a18aa76d4e2f501c5f5d643243a7dee90db0735fc0802a2409ba5512592",
+      "included": true
+    },
+    {
+      "path": "src/tokenizer_test.go",
+      "sha256": "3655a9ba7c22c63e8a763fa6d09b84695a6cd435d368b768918664d1f3fbb44c",
+      "included": true
+    },
+    {
+      "path": "src/tui/dummy.go",
+      "sha256": "0fbc7c459d0f36cd0080689318dbe09b868e0457d427ac241f855a049946946a",
+      "included": true
+    },
+    {
+      "path": "src/tui/eventtype_string.go",
+      "sha256": "f602aa17327d36cf7d6d7bcda646502c3736b5bb819e03a1d87bf2fcdd801d67",
+      "included": true
+    },
+    {
+      "path": "src/tui/light.go",
+      "sha256": "e92e6829de98289aee920c20789eb622216d9c8c0da586645d75a8564c9cf92b",
+      "included": true
+    },
+    {
+      "path": "src/tui/light_test.go",
+      "sha256": "113f4dce380eaf5d698b2523dbd911f00639d1c98fc93a7a4c122c1ab5416d16",
+      "included": true
+    },
+    {
+      "path": "src/tui/light_unix.go",
+      "sha256": "88b73c511de67580a2a923b065067ac2f7c49f83a9f7653d6f42229fc4a07660",
+      "included": true
+    },
+    {
+      "path": "src/tui/light_windows.go",
+      "sha256": "149590033bdc0ceb06f9ec10d3ac6a39618e3f72ee67d3ef66bdc7e41fc37ad2",
+      "included": true
+    },
+    {
+      "path": "src/tui/tcell.go",
+      "sha256": "fa3fe4a7ac3a764636e59a32c2b353c02fe34db7dc7820fdff350fa3df1df857",
+      "included": true
+    },
+    {
+      "path": "src/tui/tcell_test.go",
+      "sha256": "b593bd625d2513063e7b4b24ba4d5618420b55df0026738259574da6d206a339",
+      "included": true
+    },
+    {
+      "path": "src/tui/ttyname_unix.go",
+      "sha256": "718e04527c008bf07b5a71178e10dbbad2b769e7dcc304df7c7ec6c4a82875ec",
+      "included": true
+    },
+    {
+      "path": "src/tui/ttyname_windows.go",
+      "sha256": "be226e55b8283f4c9e178188f533739350894070ffdb8ebc71b5a205fc1e96e9",
+      "included": true
+    },
+    {
+      "path": "src/tui/tui.go",
+      "sha256": "f1fe77a95b20ce73ce7127bbf8d2de52f956d504996e98a68a0f3637ea5fa0fc",
+      "included": true
+    },
+    {
+      "path": "src/tui/tui_test.go",
+      "sha256": "0191a816f9b8e5626489dca565f37be60694ff4672c6c2fad75a52b8d6311af5",
+      "included": true
+    },
+    {
+      "path": "src/util/atexit.go",
+      "sha256": "cc991bc937eadc74c643bd53f20dd1fc84473d215bc9b09f8dfa4d620bdf2794",
+      "included": true
+    },
+    {
+      "path": "src/util/atexit_test.go",
+      "sha256": "f797928b531b7d8f22b8904392e81b7d372f30853165ecc4d9b54ba5f1d6be8b",
+      "included": true
+    },
+    {
+      "path": "src/util/atomicbool.go",
+      "sha256": "6a3cb13eda99760e04a6030c252c02a7b5807afd03726c6a8dae14b1946b0ed6",
+      "included": true
+    },
+    {
+      "path": "src/util/atomicbool_test.go",
+      "sha256": "50800ee12c4f96b2345c533e6671737e6fe9b8e492daf84675b07efbd7a84365",
+      "included": true
+    },
+    {
+      "path": "src/util/chars.go",
+      "sha256": "280538a4b11434a455bbd76c5c820715d7046407ef1e23520ff01f407f29034a",
+      "included": true
+    },
+    {
+      "path": "src/util/chars_test.go",
+      "sha256": "82ad5f4e5b52bfe2ccad294c49ab49270a018f90f46b25212bc201d4137131d6",
+      "included": true
+    },
+    {
+      "path": "src/util/concurrent_set.go",
+      "sha256": "7a2047af0e39d5fbf3d8e64e4ab4eeb5e0f540b1bc2011684f080f72e7a85416",
+      "included": true
+    },
+    {
+      "path": "src/util/eventbox.go",
+      "sha256": "40a286302eab90a68cc444110e8f03282ef4317fb782a3d9a42fe20c1a83423c",
+      "included": true
+    },
+    {
+      "path": "src/util/eventbox_test.go",
+      "sha256": "c48eb3efe0b80ea4088a60e17e8203547e9dc24325599c9334c42f808258bd3d",
+      "included": true
+    },
+    {
+      "path": "src/util/slab.go",
+      "sha256": "62a04236d865c9544ee68f81373c1f0b80a95ab813d743267cbb8e6bd31df7e4",
+      "included": true
+    },
+    {
+      "path": "src/util/util.go",
+      "sha256": "cc472c956416a93f45c9110966fdd0cbdfe99d3f06a53357e3afc82ffd3971ff",
+      "included": true
+    },
+    {
+      "path": "src/util/util_test.go",
+      "sha256": "8aa65440832ce00ba807691065c799ffd3966321e5f797d25528315cf43c8d9b",
+      "included": true
+    },
+    {
+      "path": "src/util/util_unix.go",
+      "sha256": "dd1784cd6fe62dae50973e79ba0b87e2e7b712d0a109342e2d12cd4080788f76",
+      "included": true
+    },
+    {
+      "path": "src/util/util_windows.go",
+      "sha256": "aea0707a61a0aa9fc0bf7b2148c4143eddce273bdcffa318fd1ecda5cd28fbc5",
+      "included": true
+    },
+    {
+      "path": "src/winpty.go",
+      "sha256": "cdb117c29f869312f4349318e0a368b18ba8e0311e2586ed4676942e56d33f97",
+      "included": true
+    },
+    {
+      "path": "src/winpty_windows.go",
+      "sha256": "10dc5808e7a67961ac80764a96f8c81b2ff9ce95eb98e2c20d4c51ef7e53e923",
+      "included": true
+    },
+    {
+      "path": "src/zellij.go",
+      "sha256": "f546c91406155562e3ada232db4db028b19ef87ee657189d2090cb4c7ad19699",
+      "included": true
+    },
+    {
+      "path": "test/lib/common.fish",
+      "sha256": "ddce8492c390a6e5d37bdcacc8bf603d19394b4709df62e2be167b5e06c54f47",
+      "included": false
+    },
+    {
+      "path": "test/lib/common.rb",
+      "sha256": "9c90e74eeb72787f4758572b76c036b4acd1d10a560f11ba55ad540768325b4a",
+      "included": false
+    },
+    {
+      "path": "test/lib/common.sh",
+      "sha256": "127a8a0becf04ea7c6fcd55a2447533609eff2c48ac8820fa64c6885cb9febe6",
+      "included": false
+    },
+    {
+      "path": "test/runner.rb",
+      "sha256": "6fb49cb23c0193fb91aa9b730128addb0d8fa30a8430b28c7cb5422df45e6085",
+      "included": false
+    },
+    {
+      "path": "test/test_core.rb",
+      "sha256": "7c10fc77b5e5f803a208884524d32d7401bd8d07dda655dba3dab6230a683860",
+      "included": false
+    },
+    {
+      "path": "test/test_exec.rb",
+      "sha256": "0d3c3c92f7a3b88695f86047abba5ab3575a004e61feeca2e6961c1ed642eb24",
+      "included": false
+    },
+    {
+      "path": "test/test_filter.rb",
+      "sha256": "3f29adac86f55af587e2deb0ce0881150428767fefb8ac22376005b04c71b1e3",
+      "included": false
+    },
+    {
+      "path": "test/test_layout.rb",
+      "sha256": "a2be786bb4f5659892575fd729e92ba0a3634100c2a721c4140d6b0806316b69",
+      "included": false
+    },
+    {
+      "path": "test/test_preview.rb",
+      "sha256": "6c2624c504799802f9c7cb32d6341c853d3fec79235074db5475757fa39766cb",
+      "included": false
+    },
+    {
+      "path": "test/test_raw.rb",
+      "sha256": "f95272759bc3897df783055590fbfdb910ceeec38bce5f23ce6634fbb7215d6b",
+      "included": false
+    },
+    {
+      "path": "test/test_server.rb",
+      "sha256": "a717bdca24de029b9d3915fd28d18fd7cf5a4b4b6e48e53e80f39f95d804baf6",
+      "included": false
+    },
+    {
+      "path": "test/test_shell_integration.rb",
+      "sha256": "13aef2123c3ee46dfe8274657c5db16dd6df7fd121a2d29e44f9d5fa0737295e",
+      "included": false
+    },
+    {
+      "path": "test/vim/fzf.vader",
+      "sha256": "788747be81b9158db8a9028b3f85c73143b35425ad0df461f62203d37ca2a77d",
+      "included": false
+    },
+    {
+      "path": "typos.toml",
+      "sha256": "b60950ffed42777290b48b8408a3f053593a295bd9cf9b30ce10525b597c58e7",
+      "included": false
+    },
+    {
+      "path": "uninstall",
+      "sha256": "8a1fa86ea7789d024ad46bf0d163a73da9a0af0c9d1af98ce9d3e9107946d5e1",
+      "included": false
+    }
+  ]
+}

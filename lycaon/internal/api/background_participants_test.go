@@ -253,6 +253,10 @@ func (b *blockingRepoCatalog) OpenIndex(context.Context, string, sourcecatalog.R
 	return nil, sourcecatalog.TreeStatus{}, context.Canceled
 }
 
+func (*blockingRepoCatalog) PeekIndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, bool) {
+	return sourcecatalog.TreeStatus{}, false
+}
+
 func (*blockingRepoCatalog) IndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, error) {
 	return sourcecatalog.TreeStatus{}, nil
 }
@@ -272,6 +276,7 @@ func TestWaitForBackgroundRepeatsWhenRepoProviderAdmitsAfterWait(t *testing.T) {
 			return repoinfo.CatalogRoot{ProjectID: "p1", RootID: "r1"}, true, nil
 		},
 		t.TempDir(),
+		nil,
 	)
 	t.Cleanup(func() { _ = provider.Close() })
 

@@ -13,7 +13,7 @@ import (
 func TestCatalogDiscoveryUsesTheHeldDirectoryAfterPathReplacement(t *testing.T) {
 	h := newHarness(t, map[string]string{"dir/original.txt": "original"})
 	h.owners.Catalog = discoveryCatalog(t)
-	prepared, err := h.owners.Prepare(mustPaths(t, h), h.dispatch, requestFor(h, "find", "dir"))
+	prepared, err := h.owners.Prepare(t.Context(), mustPaths(t, h), h.dispatch, requestFor(h, "find", "dir"))
 	testutil.FailErr(t, "prepare find", err)
 	inv := newInvocation(t.Context(), prepared, h.tc, streamsFor())
 	w := newWalker(inv)

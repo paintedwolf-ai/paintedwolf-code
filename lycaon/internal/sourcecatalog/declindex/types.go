@@ -97,10 +97,28 @@ type DeclarationRow struct {
 	FromDraft   bool
 }
 
+// DeclarationFileGapKind describes how a file's state leaves its declarations
+// incomplete or missing.
+type DeclarationFileGapKind string
+
+const (
+	DeclarationFileGapNone    DeclarationFileGapKind = ""
+	DeclarationFileGapPartial DeclarationFileGapKind = "partial"
+	DeclarationFileGapMissing DeclarationFileGapKind = "missing"
+)
+
 // DeclarationFileError reports a read, parse, or discovery error for an admitted file or directory.
 type DeclarationFileError struct {
 	Path  string
 	Error string
+}
+
+// GapSummary classifies the error and formats a concise diagnostic summary.
+func (e DeclarationFileError) GapSummary() (DeclarationFileGapKind, string) {
+	if e.Error == "" {
+		return DeclarationFileGapNone, ""
+	}
+	return DeclarationFileGapMissing, fmt.Sprintf("%s: no declarations: %s", e.Path, e.Error)
 }
 
 // DeclarationResult is the output of Enumerate.

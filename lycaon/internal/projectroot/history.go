@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/watchers"
 )
 
 // historyLimit bounds the retired roots one project remembers.
@@ -87,6 +88,7 @@ type History struct {
 type projectHistory struct {
 	generation int
 	retired    []Retired
+	watchers   watchers.Set
 }
 
 // HistoryView is one project's generation and retired spellings at capture.
@@ -106,15 +108,7 @@ func (h *History) Record(projectID string, before, after []RootRef) (RootChange,
 		return change, changed
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.projects == nil {
-		h.projects = map[string]*projectHistory{}
-	}
-	project := h.projects[projectID]
-	if project == nil {
-		project = &projectHistory{}
-		h.projects[projectID] = project
-	}
+	project := h.projectLocked(projectID)
 	project.generation++
 	change.Generation = project.generation
 	for i := range change.Retired {
@@ -124,7 +118,23 @@ func (h *History) Record(projectID string, before, after []RootRef) (RootChange,
 	if extra := len(project.retired) - historyLimit; extra > 0 {
 		project.retired = append([]Retired(nil), project.retired[extra:]...)
 	}
+	h.mu.Unlock()
+	if len(change.Retired) > 0 {
+		project.watchers.Announce()
+	}
 	return change, true
+}
+
+func (h *History) projectLocked(projectID string) *projectHistory {
+	if h.projects == nil {
+		h.projects = map[string]*projectHistory{}
+	}
+	project := h.projects[projectID]
+	if project == nil {
+		project = &projectHistory{}
+		h.projects[projectID] = project
+	}
+	return project
 }
 
 // View captures projectID's current generation.
@@ -139,6 +149,18 @@ func (h *History) View(projectID string) HistoryView {
 		view.Generation = project.generation
 	}
 	return view
+}
+
+// Watch calls fn whenever a root of this view's project is retired, before the
+// change that retires it returns.
+func (v HistoryView) Watch(fn func()) (stop func()) {
+	if v.history == nil || strings.TrimSpace(v.projectID) == "" {
+		return func() {}
+	}
+	v.history.mu.Lock()
+	project := v.history.projectLocked(v.projectID)
+	v.history.mu.Unlock()
+	return project.watchers.Watch(fn)
 }
 
 // retired returns the retirements recorded after generation since.

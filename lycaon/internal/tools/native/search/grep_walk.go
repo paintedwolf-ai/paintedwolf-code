@@ -105,7 +105,7 @@ func (r *grepRun) searchOperand(field commandprogram.Field, implicit, multiple b
 		}
 		if r.mode == modeFileList {
 			_ = reader.Close()
-			return inv.out.text(operand, "\n")
+			return inv.out.text(operand, r.nameEnd("\n"))
 		}
 		data, err := inv.readAll(reader)
 		_ = reader.Close()
@@ -147,6 +147,18 @@ func (r *grepRun) searchOperand(field commandprogram.Field, implicit, multiple b
 	}
 	if implicit {
 		e.display = ""
+	}
+	if r.rg && r.mode == modeFileList {
+		if !multiple {
+			handled, err := r.tryRgFilesTypedPipeline(e)
+			if err != nil || handled {
+				return err
+			}
+		}
+		handled, err := r.newIndexedRgTraversal().run(e)
+		if err != nil || handled {
+			return err
+		}
 	}
 	return r.walk(e, map[[2]uint64]bool{})
 }
@@ -243,7 +255,7 @@ func (r *grepRun) noMatchIsSilent() bool {
 
 func (r *grepRun) searchFileLive(e entry, names, walked bool) error {
 	if r.mode == modeFileList {
-		return r.inv.out.text(e.display, "\n")
+		return r.inv.out.text(e.display, r.nameEnd("\n"))
 	}
 	if r.index.canPrune(r.inv, e) {
 		return r.searchNoMatch(e.display, names)

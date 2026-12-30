@@ -27,6 +27,7 @@ type programBranch struct{}
 func (programBranch) ValidateMeta(context.Context) error { return nil }
 
 func (programBranch) EnsureParents(context.Context, string) error { return nil }
+func (programBranch) Watch(func()) func()                         { return func() {} }
 
 type gitProgramFixture struct {
 	*programtest.Fixture

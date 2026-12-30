@@ -119,6 +119,18 @@ func (s *ptyScreen) Write(p []byte) {
 	_, _ = s.emu.Write(p)
 }
 
+func (s *ptyScreen) Resize(cols, rows int) {
+	if s == nil || s.emu == nil || cols <= 0 || rows <= 0 {
+		return
+	}
+	s.emuMu.Lock()
+	defer s.emuMu.Unlock()
+	if s.closing.Load() {
+		return
+	}
+	s.emu.Resize(cols, rows)
+}
+
 func (s *ptyScreen) snapshot() ScreenSnapshot {
 	if s == nil || s.emu == nil {
 		return ScreenSnapshot{}

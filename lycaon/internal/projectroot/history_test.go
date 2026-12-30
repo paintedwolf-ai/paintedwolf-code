@@ -130,3 +130,36 @@ func TestHistoryBoundsRetiredSpellings(t *testing.T) {
 		t.Fatal("a nil history reported a generation")
 	}
 }
+
+func TestHistoryTellsWatchersAboutRetiredRootsOnly(t *testing.T) {
+	api := RootRef{ID: "a", Label: "api", Path: "/abs/api", IsPrimary: true}
+	web := RootRef{ID: "w", Label: "web", Path: "/abs/web"}
+	moved := web
+	moved.Path = "/abs/site"
+	for name, tc := range map[string]struct {
+		before, after []RootRef
+		want          int
+	}{
+		"attached": {before: []RootRef{api}, after: []RootRef{api, web}},
+		"detached": {before: []RootRef{api, web}, after: []RootRef{api}, want: 1},
+		"moved":    {before: []RootRef{api, web}, after: []RootRef{api, moved}, want: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var history History
+			view, told := history.View("p"), 0
+			stop := view.Watch(func() {
+				told++
+				if _, retired := view.RetiredSince(web); !retired {
+					t.Error("watcher ran before the retirement was readable")
+				}
+			})
+			history.Record("other", tc.before, tc.after)
+			history.Record("p", tc.before, tc.after)
+			stop()
+			history.Record("p", tc.before, tc.after)
+			if told != tc.want {
+				t.Fatalf("told %d times, want %d", told, tc.want)
+			}
+		})
+	}
+}
