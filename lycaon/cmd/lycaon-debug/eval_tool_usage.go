@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/eval/toolusage"
 	"github.com/lycaon/lycaon/internal/harnessfixture"
+	"github.com/lycaon/lycaon/internal/logview"
 )
 
 func runEvalToolUsage(args []string) error {
@@ -106,7 +107,7 @@ func runEvalToolUsage(args []string) error {
 
 	if flags.table {
 		profile.RenderTable(os.Stdout)
-	} else if flags.json || !isTTY() {
+	} else if flags.json || !logview.IsTerminalWriter(os.Stdout) {
 		if err := profile.EncodeJSON(os.Stdout); err != nil {
 			return err
 		}

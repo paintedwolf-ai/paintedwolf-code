@@ -133,7 +133,7 @@ func runWithFollowHooks(stdout io.Writer, hooks followHooks, prog string, args [
 		return listCaptures()
 	}
 
-	d := f.display(cfg)
+	d := f.display(cfg, stdout)
 	out := bufio.NewWriter(stdout)
 	defer func() { _ = out.Flush() }()
 
@@ -535,8 +535,7 @@ func writeJSONL[T any](out *bufio.Writer, recs []T) error {
 }
 
 func isTerminalWriter(w io.Writer) bool {
-	file, ok := w.(*os.File)
-	return ok && file != nil && logview.IsTTY(file)
+	return logview.IsTerminalWriter(w)
 }
 
 type followHooks struct {
@@ -809,8 +808,8 @@ func listCaptures() error {
 }
 
 // display builds the render context from config with flag overrides applied.
-func (f flags) display(cfg logview.Config) logview.Display {
-	d := logview.NewDisplay(cfg, f.colorEnabled(cfg))
+func (f flags) display(cfg logview.Config, out io.Writer) logview.Display {
+	d := logview.NewDisplay(cfg, f.colorEnabled(cfg, out))
 	if f.unescape {
 		d.UnescapeHTML = true
 	}
@@ -828,7 +827,7 @@ func (f flags) tuiConfig(cfg logview.Config) logview.Config {
 	return cfg
 }
 
-func (f flags) colorEnabled(cfg logview.Config) bool {
+func (f flags) colorEnabled(cfg logview.Config, out io.Writer) bool {
 	mode := cfg.Color
 	if f.color != "" {
 		mode = f.color
@@ -842,7 +841,7 @@ func (f flags) colorEnabled(cfg logview.Config) bool {
 	case "never":
 		return false
 	default:
-		return logview.IsTTY(os.Stdout)
+		return logview.IsTerminalWriter(out)
 	}
 }
 
