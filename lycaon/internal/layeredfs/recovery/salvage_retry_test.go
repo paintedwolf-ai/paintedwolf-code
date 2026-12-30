@@ -17,7 +17,7 @@ func TestInterruptedWorkSurvivesUnreadableRecordAndRetry(t *testing.T) {
 	path := filepath.Join(source, "unsealed")
 	save := func(c *recovery.Coordinator) *recovery.InterruptedWorkingRecord {
 		t.Helper()
-		rec, err := c.PreserveInterruptedWorkingStorage("worker", "view", "base", source, recovery.PhaseActiveMutation, "", nil, true, "stopped")
+		rec, err := c.PreserveInterruptedWorkingStorage("worker", "round", "view", "base", source, recovery.PhaseActiveMutation, "", nil, true, "stopped")
 		testutil.FailErr(t, "save interrupted bytes", err)
 		return rec
 	}
@@ -55,7 +55,7 @@ func TestWholeTreeCannotClaimToHaveCopiedASocket(t *testing.T) {
 	listener, err := net.Listen("unix", "socket")
 	testutil.FailErr(t, "listen", err)
 	defer listener.Close()
-	rec, err := fx.coord.PreserveWholeWorkingTree("worker", "view", "interrupted", dir)
+	rec, err := fx.coord.PreserveWholeWorkingTree("worker", "round", "view", "interrupted", dir)
 	if rec != nil || !errors.Is(err, recovery.ErrWorkingEntryUnsupported) {
 		t.Fatalf("reported captured special entry: %+v %v", rec, err)
 	}

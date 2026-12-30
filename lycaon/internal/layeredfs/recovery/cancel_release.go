@@ -172,7 +172,7 @@ func captureOrPreserveBeforeRelease(
 			backingDir = ""
 		}
 		rec, qErr := c.PreserveInterruptedWorkingStorage(
-			req.WorkerID, viewID, j.LastPublishedCheckpointID, backingDir,
+			WorkspaceID(req.WorkerID), j.ActiveRoundID, viewID, j.LastPublishedCheckpointID, backingDir,
 			PhaseRelease, "cancel_preserve_unsealed", inspection.paths, false,
 			"unsealed working data preserved on cancellation",
 		)

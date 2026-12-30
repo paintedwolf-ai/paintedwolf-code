@@ -28,12 +28,12 @@ type ChangedWorkingFile struct {
 // PreserveChangedWorkingFiles retains the changed paths of a materialized worker's tree in
 // its view's quarantine, under the same record and inventory as interrupted mounted work.
 // Nothing else holds a materialized worker's unpromoted bytes once its tree is deleted.
-func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string, changed []ChangedWorkingFile) (*InterruptedWorkingRecord, error) {
+func (c *Coordinator) PreserveChangedWorkingFiles(workspace WorkspaceID, round RoundID, viewID, diag string, changed []ChangedWorkingFile) (*InterruptedWorkingRecord, error) {
 	if len(changed) == 0 {
 		return nil, nil
 	}
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
-		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
+		WorkerID: string(workspace), RoundID: round, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
 		work := salvagedWork{op: treeRemovalOp, paths: make([]layeredfs.QualifiedPath, 0, len(changed))}
 		for _, file := range changed {
@@ -75,9 +75,9 @@ func changedFilePlace(path layeredfs.QualifiedPath) (string, error) {
 
 // PreserveWholeWorkingTree retains a tree whose changes cannot be listed, so nothing
 // can say which paths matter. The record says the scope is unknown.
-func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree string) (*InterruptedWorkingRecord, error) {
+func (c *Coordinator) PreserveWholeWorkingTree(workspace WorkspaceID, round RoundID, viewID, diag, tree string) (*InterruptedWorkingRecord, error) {
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
-		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
+		WorkerID: string(workspace), RoundID: round, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
 		entries, opened, err := listTree(tree, wholeTreeDirName)
 		return salvagedWork{op: treeRemovalOp, unknownScope: true, entries: entries, openedDirs: opened}, err

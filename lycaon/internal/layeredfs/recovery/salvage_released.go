@@ -39,7 +39,7 @@ func (c *Coordinator) PreserveReleasedCheckpoint(ctx context.Context, workerID, 
 		return nil, nil
 	}
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
-		WorkerID: workerID, ViewID: j.ViewID, BaseCheckpointID: last, InterruptedPhase: PhaseRelease, Diagnostic: diag,
+		WorkerID: workerID, RoundID: j.ActiveRoundID, ViewID: j.ViewID, BaseCheckpointID: last, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
 		work := salvagedWork{op: treeRemovalOp, paths: make([]layeredfs.QualifiedPath, 0, len(entries))}
 		for path, entry := range entries {
