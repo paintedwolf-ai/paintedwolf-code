@@ -17,7 +17,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from .records import launch_observation
+from .records import capture_complete, launch_observation
 from . import conversation_workflow
 from .app import InstalledApp
 from .conversation_reconnect import ReconnectProvider, reconnect_during_turn
@@ -124,6 +124,8 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
             app2.stop()
         streams2 = app2.streams()
 
+    first_capture_ok = capture_complete(app1)
+    second_capture_ok = capture_complete(app2)
     process_restarted = (
         h1.get('status') == 200 and h2.get('status') == 200
         and type(rev1) is int and type(rev2) is int and rev2 >= rev1
@@ -135,6 +137,8 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
         'via': 'protected_gui_atspi',
         'first_launch': launch_observation(h1, rev1, pid1),
         'second_launch': launch_observation(h2, rev2, pid2),
+        'first_capture_complete': first_capture_ok,
+        'second_capture_complete': second_capture_ok,
         'project_id': project_id,
         'pre_restart_session_id': session_id,
         'process_restarted': process_restarted,
@@ -149,8 +153,13 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
     }
     streams = {**{'first-' + k: v for k, v in streams1.items()}, **{'second-' + k: v for k, v in streams2.items()}}
     if not (process_restarted and turn_ok and transcript_retained
+            and first_capture_ok and second_capture_ok
             and reconnect.get('live_stream_reopened_before_completion') is True):
-        observations['reason'] = 'protected-gui-restart-continuity-failed'
+        observations['reason'] = (
+            'protected-gui-restart-capture-incomplete'
+            if not (first_capture_ok and second_capture_ok)
+            else 'protected-gui-restart-continuity-failed'
+        )
         return 'failed', observations, streams
     return 'passed', observations, streams
 

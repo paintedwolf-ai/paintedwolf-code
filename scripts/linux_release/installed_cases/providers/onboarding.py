@@ -7,7 +7,7 @@ from ..profile_observer import wait_session_idle
 from ..desktop_ui import interactive_window
 from ..profile_observer import default_model_policy, sessions_for_project
 from ..provider import MODEL
-from ..records import CaseFailed
+from ..records import CaseFailed, require_complete_capture
 from ..ui_adapter import (GuiToolTurn, add_litellm_provider_via_ui, remove_provider_via_ui,
                           select_discovered_model_via_ui)
 
@@ -64,4 +64,5 @@ def reconnect_credential_turn(binding, provider, first):
             removed = remove_provider_via_ui(app, first['provider_label'])
         if not removed:
             raise CaseFailed('installed app UI failed to remove credential provider during cleanup')
-        return result, app.streams()
+    streams = require_complete_capture(app, 'restarted installed app lost its bounded process capture')
+    return result, streams

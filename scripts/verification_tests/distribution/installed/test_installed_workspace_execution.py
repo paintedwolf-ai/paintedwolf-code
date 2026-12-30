@@ -246,6 +246,16 @@ class InstalledWorkspaceTests(unittest.TestCase):
                 with self.assertRaises(workspace.CaseFailed):
                     workspace.execute({}, 'files', 'edit-search-review', root)
             retain.assert_not_called()
+            app.observations['capture_complete'] = True
+            app.observations['output_limit'] = True
+            with patch.object(workspace, 'InstalledApp', return_value=app), \
+                    patch.object(workspace, 'edit_and_find', return_value=({}, {})), \
+                    patch.object(workspace, 'verify_search_and_review'), \
+                    patch.object(workspace, 'retain') as retain:
+                with self.assertRaises(workspace.CaseFailed) as ctx:
+                    workspace.execute({}, 'files', 'edit-search-review', root)
+            self.assertTrue(getattr(ctx.exception, 'observations', {}).get('output_limit'))
+            retain.assert_not_called()
 
     def test_x11_find_uses_the_owned_native_entry_after_the_edit_is_saved(self):
         app, ui, actor = SimpleNamespace(binding={}), MagicMock(), Mock()

@@ -139,6 +139,42 @@ class InstalledCasesHardeningTests(unittest.TestCase):
             with self.assertRaises(CaseFailed):
                 onboarding.reconnect_credential_turn({}, fake_provider, first)
 
+    def test_reconnect_credential_turn_reads_streams_after_exit_and_checks_capture(self):
+        first = {"engine_pid": 100, "provider_id": "p1", "provider_label": "lbl",
+                 "turn": {"session_id": "s1", "project_id": "proj1"}}
+        fake_provider = mock.MagicMock()
+
+        def run_with_flags(*, capture_complete: bool, output_limit: bool):
+            buf = bytearray(b"before-")
+            fake_app = mock.MagicMock()
+            fake_app.observations = {"private_api_available": False, "engine_identity": {"pid": 200}}
+            fake_app.__enter__.return_value = fake_app
+
+            def _exit(*_args):
+                buf.extend(b"during-stop")
+                fake_app.observations["capture_complete"] = capture_complete
+                fake_app.observations["output_limit"] = output_limit
+                return False
+
+            fake_app.__exit__.side_effect = _exit
+            fake_app.streams.side_effect = lambda: {"stderr": bytes(buf)}
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(onboarding, "InstalledApp", return_value=fake_app))
+                stack.enter_context(mock.patch.object(onboarding, "interactive_window", return_value={"visible": True}))
+                stack.enter_context(mock.patch.object(onboarding, "default_model_policy",
+                                                      return_value={"provider_id": "p1", "model": onboarding.MODEL}))
+                stack.enter_context(mock.patch.object(onboarding, "credential_turn",
+                                                      return_value={"session_id": "s2", "project_id": "proj2"}))
+                stack.enter_context(mock.patch.object(onboarding, "remove_provider_via_ui", return_value=True))
+                return onboarding.reconnect_credential_turn({}, fake_provider, first)
+
+        _, streams = run_with_flags(capture_complete=True, output_limit=False)
+        self.assertEqual(streams["stderr"], b"before-during-stop")
+        with self.assertRaises(CaseFailed):
+            run_with_flags(capture_complete=False, output_limit=False)
+        with self.assertRaises(CaseFailed):
+            run_with_flags(capture_complete=True, output_limit=True)
+
     def test_flatpak_failed_editor_stop_fails_and_still_unexports_document(self):
         fake_app = mock.MagicMock()
         fake_app.observations = {"session": {}}
