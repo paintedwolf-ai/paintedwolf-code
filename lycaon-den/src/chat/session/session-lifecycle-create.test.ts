@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAppStore } from "../../store/app-state.ts";
+import { valueOf } from "../../store/load-state.ts";
 import type { Message, Session } from "../../api/types.ts";
 import { emptyProjects } from "../../test/projects-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -291,6 +292,114 @@ describe("enrichCreatedSession", () => {
       title: "Triage",
     });
     expect(appStore.state.messages.map((m) => m.id)).toEqual(["msg-boundary", "msg-user"]);
+  });
+
+  it("drops a stale bootstrap answer when the session view epoch moved while it was in flight", async () => {
+    const appStore = createAppStore();
+    const session = idleSession();
+    bindCreatedSession(appStore, preparingSession());
+    let releaseBootstrap!: (value: ReturnType<typeof bootstrapClient>["getSessionBootstrap"] extends (...args: never[]) => Promise<infer R> ? R : never) => void;
+    const baseClient = bootstrapClient({ session: { ...session, title: "Old Title" }, messages: [boundaryMessage()] });
+    baseClient.getSessionBootstrap.mockImplementation(
+      () => new Promise((resolve) => { releaseBootstrap = resolve; }),
+    );
+
+    const enriching = enrichCreatedSession(
+      appStore,
+      baseClient as never,
+      session.id,
+      emptyProjects,
+      { projectId: session.project_id },
+    );
+    await vi.waitFor(() => expect(releaseBootstrap).toBeTypeOf("function"));
+
+    // A reconnect invalidates in-flight view requests and newer state is installed.
+    appStore.actions.invalidateSessionViewRequests();
+    const newerEpoch = appStore.state.sessionViewEpoch;
+    appStore.actions.mergeSession({ ...session, title: "Newer Title" });
+    appStore.actions.setProgress(session.id, newerEpoch, {
+      revision: 3,
+      steps: [{ state: "done", label: "Current step" }],
+    });
+
+    releaseBootstrap({
+      event_cursor: "cursor-stale",
+      session: { ...session, title: "Old Title" },
+      transcript: { messages: [boundaryMessage()], watermark: 1, turn_clocks: {}, turn_loads: {} },
+      progress: { steps: [], revision: 0 },
+      turn_clock: { session_id: session.id, active_ms: 0, work_ms: 0, running: false },
+      findings: { findings: [], revision: 0 },
+      queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+      coordinator: {},
+      background_outputs: [],
+      previews: [],
+      workers: [],
+      checkpoints: [],
+    });
+    await enriching;
+
+    expect(appStore.state.currentSession?.title).toBe("Newer Title");
+    expect(appStore.state.progress?.revision).toBe(3);
+    expect(appStore.state.progress?.steps[0]?.label).toBe("Current step");
+  });
+
+  it("keeps newer live progress, findings, and worker state when an older bootstrap resolves", async () => {
+    const appStore = createAppStore();
+    const session = idleSession();
+    bindCreatedSession(appStore, preparingSession());
+    let releaseBootstrap!: (value: ReturnType<typeof bootstrapClient>["getSessionBootstrap"] extends (...args: never[]) => Promise<infer R> ? R : never) => void;
+    const baseClient = bootstrapClient({ session, messages: [boundaryMessage()] });
+    baseClient.getSessionBootstrap.mockImplementation(
+      () => new Promise((resolve) => { releaseBootstrap = resolve; }),
+    );
+
+    const enriching = enrichCreatedSession(
+      appStore,
+      baseClient as never,
+      session.id,
+      emptyProjects,
+      { projectId: session.project_id },
+    );
+    await vi.waitFor(() => expect(releaseBootstrap).toBeTypeOf("function"));
+
+    const epoch = appStore.state.sessionViewEpoch;
+    appStore.actions.setProgress(session.id, epoch, {
+      revision: 4,
+      steps: [{ state: "done", label: "Live step" }],
+    });
+    appStore.actions.setFindings(session.id, epoch, {
+      revision: 4,
+      findings: [],
+    });
+    appStore.actions.updateWorker({
+      worker_id: "worker-live-1",
+      parent_session_id: session.id,
+      project_id: session.project_id,
+      label: "Live worker",
+      status: "running",
+      round: 1,
+    });
+
+    releaseBootstrap({
+      event_cursor: "cursor-stale",
+      session,
+      transcript: { messages: [boundaryMessage()], watermark: 1, turn_clocks: {}, turn_loads: {} },
+      progress: { steps: [], revision: 1 },
+      turn_clock: { session_id: session.id, active_ms: 0, work_ms: 0, running: false },
+      findings: { findings: [], revision: 1 },
+      queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+      coordinator: {},
+      background_outputs: [],
+      previews: [],
+      workers: [],
+      checkpoints: [],
+    });
+    await enriching;
+
+    expect(appStore.state.progress?.revision).toBe(4);
+    expect(appStore.state.progress?.steps[0]?.label).toBe("Live step");
+    expect(valueOf(appStore.state.findings)?.revision).toBe(4);
+    expect(appStore.state.workers.map((w) => w.id)).toEqual(["worker-live-1"]);
   });
 });
 

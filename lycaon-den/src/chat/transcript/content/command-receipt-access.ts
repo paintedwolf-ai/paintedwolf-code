@@ -75,9 +75,12 @@ export async function openCommandReceiptAccess(options: {
     return segment;
   }));
   const [segments, setSegments] = createSignal<readonly Segment[]>(await bootstrap(options.signal));
+  let updateOrder = 0;
+  const segmentUpdatedAt = groups.map(() => 0);
   const adopt = (at: number, page: CommandReceiptDocumentPage) => {
     const segment: Segment = { scopes: groups[at]!, revision: page.revision, total: page.total_rows, settled: page.settled };
     remember(segment, page);
+    segmentUpdatedAt[at] = ++updateOrder;
     setSegments(current => current.map((value, index) => index === at ? segment : value));
     return segment;
   };
@@ -95,7 +98,15 @@ export async function openCommandReceiptAccess(options: {
   };
   const rows = () => segments().reduce((sum, segment) => sum + segment.total, 0);
   const revision = () => segments().map(segment => segment.revision).join(":");
-  const refresh = async (signal: AbortSignal) => { setSegments(await bootstrap(signal)); };
+  const refresh = async (signal: AbortSignal) => {
+    const startedAt = ++updateOrder;
+    const next = await bootstrap(signal);
+    setSegments(current => current.map((value, index) => {
+      if (segmentUpdatedAt[index]! > startedAt) return value;
+      segmentUpdatedAt[index] = startedAt;
+      return next[index]!;
+    }));
+  };
   /** Runs a whole-document read on one revision, restarting once if the receipt changes. */
   const consistent = async <T,>(run: () => Promise<T>, signal: AbortSignal): Promise<T> => {
     try {

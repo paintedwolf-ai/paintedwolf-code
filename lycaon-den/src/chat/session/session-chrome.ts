@@ -69,10 +69,11 @@ export function installSessionBootstrapChrome(
   bootstrap: SessionBootstrap,
   session = bootstrap.session,
   continuationFetch?: ContinuationSnapshotFetch,
+  expectedWorkerEventEpoch?: number,
 ): number {
   hydrationForEpoch(appStore, session.id, appStore.state.sessionViewEpoch + 1).hydrated = true;
   applyCachedSessionMode(session.id, session);
-  appStore.actions.installSessionBootstrap(bootstrap, session, continuationFetch);
+  appStore.actions.installSessionBootstrap(bootstrap, session, continuationFetch, expectedWorkerEventEpoch);
   hydrationFor(appStore, session.id).hydrated = true;
   return appStore.state.sessionViewEpoch;
 }
