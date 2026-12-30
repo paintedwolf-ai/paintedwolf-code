@@ -1,4 +1,4 @@
-import { createContext, onCleanup, useContext } from "solid-js";
+import { createContext, getOwner, onCleanup, useContext } from "solid-js";
 import { APP_SCOPE } from "../../notices/notice-scope.ts";
 import { publishNotice } from "../../notices/notice-store.ts";
 
@@ -16,9 +16,11 @@ export const SettingsErrorHostContext = createContext<SettingsErrorHost | null>(
 /** Tracks whether the owning component/computation is still mounted. */
 export function createMountedGuard(): () => boolean {
   let mounted = true;
-  onCleanup(() => {
-    mounted = false;
-  });
+  if (getOwner()) {
+    onCleanup(() => {
+      mounted = false;
+    });
+  }
   return () => mounted;
 }
 
@@ -28,7 +30,7 @@ export function createMountedGuard(): () => boolean {
  * standalone panel mounts without a stage, falls back to the panel lifetime.
  */
 export function useSettingsErrorVisible(panelMounted?: () => boolean): () => boolean {
-  const host = useContext(SettingsErrorHostContext);
+  const host = getOwner() ? useContext(SettingsErrorHostContext) : null;
   if (host) return host.isMounted;
   return panelMounted ?? createMountedGuard();
 }

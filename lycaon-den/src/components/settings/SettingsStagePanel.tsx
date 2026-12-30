@@ -61,7 +61,7 @@ export function SettingsStagePanel(props: Props) {
   const bootAttrs = () => surfaceRevealDom(boot);
 
   return (
-    <SettingsErrorHostContext.Provider value={{ isMounted: stageMounted }}>
+    <SettingsErrorHostContext value={{ isMounted: stageMounted }}>
     <div
       class={["den-settings-panel", bootAttrs().classList]}
       tabindex="-1"
@@ -102,6 +102,6 @@ export function SettingsStagePanel(props: Props) {
         }
       </Show>
     </div>
-    </SettingsErrorHostContext.Provider>
+    </SettingsErrorHostContext>
   );
 }
