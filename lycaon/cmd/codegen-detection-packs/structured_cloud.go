@@ -258,7 +258,7 @@ func verifyOwnedGeneratedPackDir(packDir string, allowedFiles map[string]bool) e
 			return nil
 		}
 		if !allowedFiles[relSlash] {
-			return fmt.Errorf("refusing to remove unexpected file %q outside planned generated outputs", path)
+			return fmt.Errorf("refusing to remove unexpected file %q outside planned generated outputs; delete the old file manually before regenerating", path)
 		}
 		body, readErr := os.ReadFile(path) // #nosec G304 -- validated destination path
 		if readErr != nil {
