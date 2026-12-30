@@ -3,6 +3,7 @@ package guidance_test
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -32,10 +33,21 @@ func oracleLedger() evidence.Ledger {
 	})
 }
 
+func oracleLedgerURLs(ev evidence.Ledger) []string {
+	var urls []string
+	for _, rec := range ev.Handles {
+		if rec.URL != "" {
+			urls = append(urls, rec.URL)
+		}
+	}
+	slices.Sort(urls)
+	return slices.Compact(urls)
+}
+
 // The corpus pins what accepted speech presents. The frontend suite runs each present
 // through the real Markdown and sanitizer path and requires every live href to be in
 // the validated set, so a new way to reach an unvalidated link fails one suite or
-// the other. Setting LIVE_LINK_ORACLE_WRITE rewrites the presents after a deliberate
+// the other. Setting LIVE_LINK_ORACLE_WRITE=1 rewrites the presents after a deliberate
 // change; the frontend suite then judges the result.
 func TestLiveLinkOracleCorpus(t *testing.T) {
 	t.Parallel()
@@ -48,7 +60,13 @@ func TestLiveLinkOracleCorpus(t *testing.T) {
 	}
 	roots := evidence.CitationRoots{}
 	ev := oracleLedger()
-	rewrite := os.Getenv("LIVE_LINK_ORACLE_WRITE") != ""
+	wantValidated := oracleLedgerURLs(ev)
+	gotValidated := slices.Clone(corpus.Validated)
+	slices.Sort(gotValidated)
+	if !slices.Equal(gotValidated, wantValidated) {
+		t.Fatalf("corpus validated URLs = %v, want exact oracleLedger URLs %v", corpus.Validated, wantValidated)
+	}
+	rewrite := os.Getenv("LIVE_LINK_ORACLE_WRITE") == "1"
 	for i, tc := range corpus.Cases {
 		draft := guidance.ParseCloseoutDraft(tc.Source, guidance.DraftParseOptions(roots, ev))
 		resolved := guidance.ResolveDraftCitations(roots, "implement_synthesis", draft, guidance.CloseoutEvidence{Ledger: ev}, nil)
