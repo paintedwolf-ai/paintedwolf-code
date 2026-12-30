@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -83,8 +84,7 @@ func TestPlanImplementLegLoopWakesCoordinator(t *testing.T) {
 			break
 		}
 		if t.Context().Err() != nil || hasDeadline && time.Now().After(deadline) {
-			_, reason, admissionErr := mgr.Coordinator.Runtime.CoordinatorLoop().Admission.ShouldLoopWake(diagnosticCtx, sess.ID, anchor.LegFinished)
-			facts := collectCoordinatorWakeFacts(diagnosticCtx, h, sess.ID, accepted.OperationID, reason, admissionErr)
+			facts := collectCoordinatorWakeFacts(diagnosticCtx, h, sess.ID, accepted.OperationID)
 			t.Fatalf("prompt did not complete: receipt=%t assistants=%d initial=%d facts=%s", seenReceipt, assistants, initialAssistants, facts)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -103,24 +103,6 @@ func TestPlanImplementLegLoopWakesCoordinator(t *testing.T) {
 	}); err != nil {
 		testutil.FailErr(t, "append worker summary", err)
 	}
-	var allowed bool
-	var reason string
-	deadline, hasDeadline = waitDeadline()
-	for {
-		var err error
-		allowed, reason, err = mgr.Coordinator.Runtime.CoordinatorLoop().Admission.ShouldLoopWake(ctx, sess.ID, anchor.LegFinished)
-		if err == nil && allowed {
-			break
-		}
-		if err != nil || reason != "session_busy" || t.Context().Err() != nil || hasDeadline && time.Now().After(deadline) {
-			facts := collectCoordinatorWakeFacts(diagnosticCtx, h, sess.ID, accepted.OperationID, reason, err)
-			t.Fatalf("completed leg did not become eligible to wake coordinator: reason=%q error=%v facts=%s", reason, err, facts)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if !allowed {
-		t.Fatalf("completed leg cannot wake coordinator: %s", reason)
-	}
 	previous := map[string]bool{}
 	for _, msg := range listMessagesHTTP(t, srv, sess.ID) {
 		previous[msg.ID] = true
@@ -130,7 +112,7 @@ func TestPlanImplementLegLoopWakesCoordinator(t *testing.T) {
 	wake, err := ticket.Await(t.Context())
 	testutil.FailErr(t, "await leg wake", err)
 	if wake.State != wire.WakeStateDelivered || wake.TurnID == "" {
-		t.Fatalf("leg wake: %+v", wake)
+		t.Fatalf("leg wake: %+v facts=%s", wake, collectCoordinatorWakeFacts(diagnosticCtx, h, sess.ID, accepted.OperationID))
 	}
 	turn, err := loop.Outcomes.For(sess.ID).Turns.Await(t.Context(), wake.TurnID)
 	testutil.FailErr(t, "await leg turn", err)
@@ -161,8 +143,6 @@ func TestPlanImplementLegLoopWakesCoordinator(t *testing.T) {
 }
 
 type coordinatorWakeFacts struct {
-	Reason                string                        `json:"reason"`
-	AdmissionError        string                        `json:"admission_error"`
 	SessionStatus         *wire.SessionStatus           `json:"session_status"`
 	SubmissionID          string                        `json:"submission_id"`
 	SubmissionStatus      *store.PromptSubmissionStatus `json:"submission_status"`
@@ -207,16 +187,13 @@ func (facts coordinatorWakeFacts) String() string {
 	return string(data)
 }
 
-func collectCoordinatorWakeFacts(ctx context.Context, h *wiring.Harness, sessionID, submissionID, reason string, admissionErr error) coordinatorWakeFacts {
-	facts := coordinatorWakeFacts{Reason: reason, SubmissionID: submissionID, ReadErrors: map[string]string{}}
+func collectCoordinatorWakeFacts(ctx context.Context, h *wiring.Harness, sessionID, submissionID string) coordinatorWakeFacts {
+	facts := coordinatorWakeFacts{SubmissionID: submissionID, ReadErrors: map[string]string{}}
 	readOK := func(source string, err error) bool {
 		if err != nil {
 			facts.ReadErrors[source] = err.Error()
 		}
 		return err == nil
-	}
-	if admissionErr != nil {
-		facts.AdmissionError = admissionErr.Error()
 	}
 	sess, err := h.Store.Sessions.Get(ctx, sessionID)
 	if readOK("session", err) && sess != nil {
@@ -320,7 +297,7 @@ func TestCoordinatorWakeFacts(t *testing.T) {
 	run := &wire.WorkflowRun{ID: uuid.NewString(), SessionID: sess.ID, ProjectID: sess.ProjectID,
 		WorkflowID: "plan", WorkflowVersion: "1.0.0", Status: wire.WorkflowRunStatusRunning, CurrentPhase: "research"}
 	vars := map[string]any{"user_feedback": map[string]any{"research": map[string]any{"pending": true}}, "private": "private diagnostic input"}
-	testutil.FailErr(t, "create workflow", h.Workflows.Store.State.CreateState(ctx, run, sess.WorkspacePath, vars))
+	testutil.FailErr(t, "create workflow", runstatetest.Start(ctx, h.Workflows.Store, run, sess.WorkspacePath, vars))
 	groundingState := grounding.NewStateStore()
 	groundingState.Set(sess.ID, grounding.UngroundedCounter{Escalated: true})
 	h.Sessions.Manager.Coordinator.Loop.Grounding = groundingState
@@ -346,8 +323,8 @@ func TestCoordinatorWakeFacts(t *testing.T) {
 		{Role: wire.MessageRoleAssistant, ToolCalls: []string{"read"}},
 		{Role: wire.MessageRoleTool, ResultTool: "read"},
 	}
-	facts := collectCoordinatorWakeFacts(ctx, h, sess.ID, receipt.ID, "execution_failed", nil)
-	if facts.Reason != "execution_failed" || facts.SessionStatus == nil || *facts.SessionStatus != wire.SessionStatusIdle ||
+	facts := collectCoordinatorWakeFacts(ctx, h, sess.ID, receipt.ID)
+	if facts.SessionStatus == nil || *facts.SessionStatus != wire.SessionStatusIdle ||
 		facts.SubmissionID != receipt.ID || facts.TurnID != execution.Turn.ID || facts.TurnStatus == nil || *facts.TurnStatus != store.TurnStatusInterrupted ||
 		facts.SubmissionStatus == nil || *facts.SubmissionStatus != store.PromptSubmissionFailed || facts.SubmissionErrorCode != "fixture_failed" ||
 		facts.RunID != run.ID || facts.RunStatus == nil || *facts.RunStatus != wire.WorkflowRunStatusRunning || facts.RunPhase != "research" ||
@@ -370,15 +347,14 @@ func TestCoordinatorWakeFacts(t *testing.T) {
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	facts = collectCoordinatorWakeFacts(canceled, h, sess.ID, receipt.ID, "", context.Canceled)
+	facts = collectCoordinatorWakeFacts(canceled, h, sess.ID, receipt.ID)
 	for _, source := range []string{"session", "submission", "turn", "workflow", "runs", "human_approval", "host_obligation", "transcript"} {
 		if facts.ReadErrors[source] == "" {
 			t.Errorf("missing %s read error: %s", source, facts)
 		}
 	}
 	if facts.SessionStatus != nil || facts.SubmissionStatus != nil || facts.TurnStatus != nil || facts.RunStatus != nil ||
-		facts.PendingUserInput != nil || facts.HumanApprovalAwaiting != nil || facts.HostObligationHeld != nil || facts.TranscriptRoles != nil || facts.Runs != nil || facts.Messages != nil ||
-		facts.AdmissionError != context.Canceled.Error() {
+		facts.PendingUserInput != nil || facts.HumanApprovalAwaiting != nil || facts.HostObligationHeld != nil || facts.TranscriptRoles != nil || facts.Runs != nil || facts.Messages != nil {
 		t.Fatalf("unreadable facts reported as known: %s", facts)
 	}
 }

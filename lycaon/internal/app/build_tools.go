@@ -75,7 +75,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		wireWatchProducers(b, watchStore)
 		wireStandingWatchHost(b, watchStore)
 	}
-	workerKnownFn := waitWorkerKnown(b.boards.WorkerRecords, b.workerRuntime.Tasks)
+	workerKnownFn := loopwake.WaitWorkerKnown(b.boards.WorkerRecords, b.workerRuntime.Tasks)
 	if err := loopwake.RegisterWaitTool(b.execution.Host.Registry, subscriptions, loopwake.WaitToolDeps{
 		Store: waitStore, Watches: watchStore, ProfileConditions: waitConditions,
 		SecretMatcher: b.security.Matcher, RuntimeContext: b.startup.ctx,

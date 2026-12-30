@@ -3,10 +3,8 @@ package sourcecatalog
 import (
 	"context"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -281,11 +279,12 @@ func scopedRoots(roots []Root) bool {
 }
 
 func treeStoreEvictableLocked(store projectionStore) bool {
-	if store.core().retired || store.core().building {
+	core := store.core()
+	if core.retired || core.building || core.loading != nil || core.holders > 0 {
 		return false
 	}
 	if index, ok := store.(*indexStore); ok {
-		if index.holders > 0 || index.navigation.Active() || len(index.pins.held) > 0 || index.checkpoint.Active() || index.overlays > 0 {
+		if index.navigation.Active() || len(index.pins.held) > 0 || index.checkpoint.Active() || index.overlays > 0 {
 			return false
 		}
 	}
@@ -330,32 +329,9 @@ func retireTreeStoreLocked(store projectionStore) (bool, func()) {
 // store under it; explicit root release and drain still retire a held store.
 // The returned release is idempotent.
 func (c *TreeStores) HoldRoot(ctx context.Context, projectID string, root Root) (func(), error) {
-	var retired *indexStore
-	for {
-		store, err := c.indexStore(ctx, projectID, root)
-		if err != nil {
-			return nil, err
-		}
-		store.mu.Lock()
-		if store.retired {
-			store.mu.Unlock()
-			// Eviction removes what it retires, so the next lookup opens a
-			// successor; a drained catalog keeps answering the retired store.
-			if store == retired {
-				return nil, pagedview.ErrExpired
-			}
-			retired = store
-			continue
-		}
-		store.holders++
-		store.mu.Unlock()
-		var once sync.Once
-		return func() {
-			once.Do(func() {
-				store.mu.Lock()
-				store.holders--
-				store.mu.Unlock()
-			})
-		}, nil
+	_, release, err := c.acquireIndexStore(ctx, projectID, root)
+	if err != nil {
+		return nil, err
 	}
+	return release, nil
 }

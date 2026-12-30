@@ -15,7 +15,6 @@ import (
 type SessionRepository interface {
 	scratch.Names
 	DB() db.Handle
-	SessionEventsOutboxed() bool
 	AdmitModeInTx(ctx context.Context, tx *sql.Tx, id string, mode *api.SessionMode, validate func(api.SessionMode) error) error
 	Create(ctx context.Context, req api.CreateSessionRequest, projectID string) (*api.Session, error)
 	CreateChild(ctx context.Context, parent *api.Session, req api.SpawnChildRequest) (*api.Session, error)

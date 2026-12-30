@@ -33,7 +33,7 @@ func TestEventsOutsideTheTreeWalkNoProject(t *testing.T) {
 		testutil.FailErr(t, "read source index", err)
 		testutil.FailErr(t, "close source index", index.Close())
 	}
-	walks := []string{"credential_index_passes", "catalog_walks_started"}
+	walks := []string{"catalog_walks_started"}
 	work := func(event func()) map[string]int64 {
 		done := make(map[string]int64, len(walks))
 		for _, name := range walks {

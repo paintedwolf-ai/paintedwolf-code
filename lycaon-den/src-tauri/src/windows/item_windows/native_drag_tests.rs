@@ -19,6 +19,8 @@ fn sample_file_view(name: &str) -> ItemWindowView {
         session_id: None,
         root_id: Some("root-1".into()),
         path: Some(name.into()),
+        worktree_id: None,
+        branch_id: None,
         stage_id: None,
     }
 }
@@ -540,6 +542,8 @@ fn carried_tear_off_registers_pending_window_view_instead_of_drag_start_view() {
         session_id: None,
         root_id: Some("root-1".into()),
         path: Some("pending.rs".into()),
+        worktree_id: None,
+        branch_id: None,
         stage_id: None,
     };
 

@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -394,20 +394,7 @@ func layoutOverviewRecord(label, base string, groups []layoutGroup, folded int) 
 }
 
 func compactLayoutSample(value string) string {
-	if len(value) <= layoutSampleMaxBytes {
-		return value
-	}
-	const marker = "..."
-	head := (layoutSampleMaxBytes - len(marker)) / 2
-	tail := layoutSampleMaxBytes - len(marker) - head
-	for head > 0 && !utf8.RuneStart(value[head]) {
-		head--
-	}
-	tailStart := len(value) - tail
-	for tailStart < len(value) && !utf8.RuneStart(value[tailStart]) {
-		tailStart++
-	}
-	return value[:head] + marker + value[tailStart:]
+	return runeclamp.FitBytesMiddleWithMarker(value, layoutSampleMaxBytes, "...")
 }
 
 func topLayoutExtensions(counts map[string]int, limit int) string {

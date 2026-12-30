@@ -64,8 +64,7 @@ func TestPostureOverlayWarmOnCreateSession(t *testing.T) {
 	if got := effectiveSpecLabel(t, h, sess.ID); got != "Audit" {
 		t.Fatalf("spec posture label = %q, want the overlay's Audit", got)
 	}
-	got, err := h.Sessions.Manager.Profiles.ResolvePromptToolProfile(t.Context(), sess.ID)
-	testutil.FailErr(t, "mgr.Profiles.ResolvePromptToolProfile failed", err)
+	got := promptToolProfile(t, h, sess.ID)
 	if got != "coordinator" {
 		t.Fatalf("root coordinator profile = %q want coordinator (a posture overlay selects no profile)", got)
 	}
@@ -118,8 +117,9 @@ postures:
 	})
 }
 
-// The overlay cache is keyed by root, so a session created after the file
-// changes still sees the overlay POST /v1/projects loaded.
+// Project posture overlays revalidate against file content fingerprints, so a
+// new session sees the warmed overlay when unchanged and picks up edits
+// without restart.
 func TestCreateProjectWarmsPostureOverlay(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	projectDir := t.TempDir()
@@ -136,9 +136,14 @@ func TestCreateProjectWarmsPostureOverlay(t *testing.T) {
 	var proj wire.Project
 	testutil.FailErr(t, "decode project", json.Unmarshal(w.Body.Bytes(), &proj))
 
+	unchanged := createSessionForProjectHandlerHTTP(t, h.Server, proj.ID, wire.SessionPostureSpec)
+	if got := effectiveSpecLabel(t, h, unchanged.ID); got != "Audit" {
+		t.Fatalf("spec posture label without edit = %q, want Audit", got)
+	}
+
 	writePostureLabel(t, projectDir, "Rewritten")
-	sess := createSessionForProjectHandlerHTTP(t, h.Server, proj.ID, wire.SessionPostureSpec)
-	if got := effectiveSpecLabel(t, h, sess.ID); got != "Audit" {
-		t.Fatalf("spec posture label = %q, want Audit warmed by project create", got)
+	rewritten := createSessionForProjectHandlerHTTP(t, h.Server, proj.ID, wire.SessionPostureSpec)
+	if got := effectiveSpecLabel(t, h, rewritten.ID); got != "Rewritten" {
+		t.Fatalf("spec posture label after edit = %q, want Rewritten", got)
 	}
 }

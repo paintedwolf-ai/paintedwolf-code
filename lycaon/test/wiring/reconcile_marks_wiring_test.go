@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -172,7 +173,7 @@ func TestTopologyStartedInsideReconcileStartsPhaseChild(t *testing.T) {
 		CurrentPhase:    "gate",
 		Status:          api.WorkflowRunStatusPaused,
 	}
-	testutil.FailErr(t, "seed paused run", h.Workflows.Manager.Store.State.CreateState(ctx, run, dir, map[string]any{
+	testutil.FailErr(t, "seed paused run", runstatetest.Start(ctx, h.Workflows.Manager.Store, run, dir, map[string]any{
 		"workflow_request": map[string]any{"status": "resolved", "text": "test child spawn"},
 	}))
 
@@ -258,7 +259,7 @@ func TestTopologyStartedInsideReconcileCompletesChildAndResumesParent(t *testing
 		CurrentPhase:    "wait_child",
 		Status:          api.WorkflowRunStatusPausedOnChild,
 	}
-	testutil.FailErr(t, "seed parent", h.Workflows.Manager.Store.State.CreateState(ctx, parent, dir, map[string]any{
+	testutil.FailErr(t, "seed parent", runstatetest.Start(ctx, h.Workflows.Manager.Store, parent, dir, map[string]any{
 		"child_run": map[string]any{"id": childID},
 	}))
 	child := &api.WorkflowRun{
@@ -271,7 +272,7 @@ func TestTopologyStartedInsideReconcileCompletesChildAndResumesParent(t *testing
 		CurrentPhase:    "gate",
 		Status:          api.WorkflowRunStatusPaused,
 	}
-	testutil.FailErr(t, "seed paused child", h.Workflows.Manager.Store.State.CreateState(ctx, child, dir, map[string]any{
+	testutil.FailErr(t, "seed paused child", runstatetest.Start(ctx, h.Workflows.Manager.Store, child, dir, map[string]any{
 		"workflow_request": map[string]any{"status": "resolved", "text": "test parent resume"},
 	}))
 

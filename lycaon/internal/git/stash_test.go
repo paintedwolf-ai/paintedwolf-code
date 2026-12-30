@@ -159,11 +159,11 @@ func TestGitManagerPushPullAheadBehind(t *testing.T) {
 			kinds = append(kinds, ev.Kind)
 		}
 	}))
-	requireReported := func(step string, want repochange.Kind) {
+	requireReported := func(step string, want ...repochange.Kind) {
 		t.Helper()
 		mu.Lock()
 		defer mu.Unlock()
-		if !slices.Equal(kinds, []repochange.Kind{want}) {
+		if !slices.Equal(kinds, want) {
 			t.Fatalf("%s reported %v, want %v", step, kinds, want)
 		}
 		kinds = nil
@@ -197,7 +197,7 @@ func TestGitManagerPushPullAheadBehind(t *testing.T) {
 		t.Fatalf("expected behind 1 after fetch, got %d", st.Behind)
 	}
 	testutil.FailErr(t, "Pull", mgr.Pull(ctx, a))
-	requireReported("pull", repochange.HeadMoved)
+	requireReported("pull", repochange.RefsChanged, repochange.HeadMoved)
 	st, err = mgr.Status(ctx, a)
 	testutil.FailErr(t, "status after pull", err)
 	if st.Behind != 0 {

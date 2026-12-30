@@ -179,10 +179,10 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 		}
 		spy.writeFacts = nil
 	}
-	_, err := mkdirAgentPath(t.Context(), tc, target("a/b"), 0o755)
+	_, err := mkdirAgentPath(t.Context(), tc, target("a/b"), nil)
 	testutil.FailErr(t, "nested directories", err)
 	check("a/b")
-	_, err = mkdirAgentPath(t.Context(), tc, target("a/c"), 0o755)
+	_, err = mkdirAgentPath(t.Context(), tc, target("a/c"), nil)
 	testutil.FailErr(t, "existing parent", err)
 	check("a/c")
 	testutil.FailErr(t, "text", applyAgentFile(t.Context(), tc, target("a/file"), []byte("data"), nil, ""))

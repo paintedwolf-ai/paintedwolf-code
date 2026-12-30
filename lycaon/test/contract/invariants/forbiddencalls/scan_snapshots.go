@@ -23,7 +23,7 @@ var scanSnapshotFixtures = []invariants.Invariant{{
 					owned++
 					return
 				}
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "use the host snapshot store or snapshottest.Open in tests")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "use the host snapshot store or snapshottest.Open in tests")
 			}, constructor)
 		}
 		r.Expect(owned, "snapshot stores opened by the scan fixture")

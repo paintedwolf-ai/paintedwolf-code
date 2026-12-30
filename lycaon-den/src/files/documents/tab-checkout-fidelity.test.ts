@@ -5,7 +5,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceWorkspace } from "../../api/types.ts";
-import { createWorktreeChoiceScope, resetWorktreeInventoryForTests } from "../../components/git/worktree-inventory.ts";
+import { createWorktreeChoiceScope, loadWorktreeInventory, resetWorktreeInventoryForTests } from "../../components/git/worktree-inventory.ts";
+import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
+import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { catalogSession, worktreeEntry } from "../../test/worktree-catalog.ts";
 import { at, required } from "../../test/at.ts";
@@ -39,6 +41,7 @@ function workspace(...ids: string[]): SourceWorkspace {
 }
 
 afterEach(() => {
+  registerNoticePublisher(null);
   resetWorktreeInventoryForTests();
   resetEditorDocumentsForTests();
   resetProjectFilesForTests();
@@ -78,9 +81,10 @@ function fixture(shown: SourceWorkspace, stale = false, host?: DocumentFixture) 
       dropFileVersionState: vi.fn(), loadVersionHistory: vi.fn(), setSaveError: vi.fn(), refreshProjectWorkspace: refresh,
     }),
   }));
+  const setSaveError = vi.fn();
   const tabs = createFilesTabCommands({
     ...f.scope, aimedKey: () => null, stripOrder: () => f.state().order, tabsElement: () => undefined,
-    setSaveError: vi.fn(), dropFileVersionState: vi.fn(), loadBuffer: loader.loadBuffer,
+    setSaveError, dropFileVersionState: vi.fn(), loadBuffer: loader.loadBuffer,
     setBulkClose: vi.fn(), setConfirm: vi.fn(),
   });
   const buffer = () => at(Object.values(f.state().byKey), 0);
@@ -88,7 +92,7 @@ function fixture(shown: SourceWorkspace, stale = false, host?: DocumentFixture) 
     loader.loadBuffer(buffer());
     await vi.waitFor(() => expect(!buffer().loading || refresh.mock.calls.length > 0).toBe(true));
   };
-  return { buffer, load, tabs, refresh, openEditorDocument, getProjectSource, dispose: () => {
+  return { buffer, state: f.state, load, tabs, setSaveError, refresh, openEditorDocument, getProjectSource, dispose: () => {
     disconnect?.();
     dispose();
     host?.doc.destroy();
@@ -185,10 +189,21 @@ it.each([
 it.each([["main", "linked"], ["linked", "main"]])("persists a closed %s tab and reopens it over %s", async (id, shown) => {
   const f = fixture(workspace(shown));
   try {
+    await loadWorktreeInventory(stubClient({
+      listGitWorktrees: async () => ({
+        repo_id: "repo-0",
+        project_checkout_id: "main",
+        worktrees: [
+          worktreeEntry("main", { available: true, is_project_checkout: true, kind: "primary" }),
+          worktreeEntry("linked", { available: true, is_project_checkout: false, kind: "linked" }),
+        ],
+      }),
+    }), project, "", "repo-0");
     const key = openFilesBuffer(project, { ...address, branchId: branch(id), worktreeId: id, pinned: true,
       checkoutLabel: "Checkout " + id, decodeAs: "utf-16le" });
     await f.tabs.closeBuffer(key);
     const saved = JSON.stringify(toClosedBufferRingStore());
+    expect(saved).not.toContain("worktreeId");
     resetClosedBufferRingForTests();
     loadClosedBufferRingStore(parseClosedBufferRing(JSON.parse(saved)));
     f.tabs.reopenClosedTab();
@@ -196,6 +211,34 @@ it.each([["main", "linked"], ["linked", "main"]])("persists a closed %s tab and 
       checkoutLabel: "Checkout " + id, encoding: "utf-16le" });
     await f.load();
     expect(filesBufferText(f.buffer())).toBe("text in " + id);
+  } finally { f.dispose(); }
+});
+
+it.each(["unavailable", "removed"] as const)("refuses to reopen a closed linked-worktree tab when its checkout is %s instead of opening main", async mode => {
+  const notices = createNoticeStore();
+  registerNoticePublisher(notices);
+  const f = fixture(workspace("main"));
+  try {
+    await loadWorktreeInventory(stubClient({
+      listGitWorktrees: async () => ({
+        repo_id: "repo-0",
+        project_checkout_id: "main",
+        worktrees: [
+          worktreeEntry("main", { available: true, is_project_checkout: true, kind: "primary" }),
+          ...(mode === "unavailable"
+            ? [worktreeEntry("linked", { available: false, is_project_checkout: false, kind: "linked" })]
+            : []),
+        ],
+      }),
+    }), project, "", "repo-0");
+    loadClosedBufferRingStore({ byProject: { [project]: [{
+      key: "linked", rootId: "root", path, branchId: "worktree:linked",
+    }] } });
+    f.tabs.reopenClosedTab();
+    expect(Object.keys(f.state().byKey)).toEqual([]);
+    expect(f.setSaveError).toHaveBeenCalledWith("That checkout is no longer available.");
+    const projectNotices = selectProjectNoticeGroups(notices.index()).find(g => g.projectId === project)?.notices ?? [];
+    expect(projectNotices).toMatchObject([{ code: "files_reopen_checkout_unavailable", message: "That checkout is no longer available." }]);
   } finally { f.dispose(); }
 });
 

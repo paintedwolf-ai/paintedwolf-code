@@ -116,7 +116,13 @@ var handled = []any{api.Accepted, api.Kept, api.Finished, api.Passed}
 			}
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, tc.key)
+			id := invariants.ID{Call: "check", Finding: "violation", Key: tc.key}
+			if tc.rule == "provider-discovery-strategies-have-rationale" {
+				id = invariants.ID{Call: "agree_1", Finding: "only_in_declared", Key: tc.key}
+			} else if tc.rule == "extension-diagnostics-are-registered-and-graded" {
+				id = invariants.ID{Call: "diagnostics_diagnosticseverity", Finding: "only_in_declared", Key: tc.key}
+			}
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+tc.file, tc.line, 7, id)
 			path := "lycaon/" + tc.change
 			files[path] = strings.Replace(files[path], tc.bad, tc.good, 1)
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Passes, 0)

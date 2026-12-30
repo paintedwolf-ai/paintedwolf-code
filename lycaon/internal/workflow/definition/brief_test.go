@@ -105,7 +105,7 @@ func TestBrief_RateDecidesFromTheWorstFinding(t *testing.T) {
 		{"reachable": "reachable", "outcome": "degraded", "attacker": "anyone_remote"},
 	}
 	r := b.Rate(items)
-	if b.Levels[r.Worst].Label != "Moderate" || !r.Settled() || r.Decider != 1 || r.Rated != 3 {
+	if b.Levels[r.Worst].Label != "Moderate" || r.Worst != r.Best || r.Decider != 1 || r.Rated != 3 {
 		t.Fatalf("rating = %+v, want settled Moderate decided by finding 1", r)
 	}
 	if got := b.BasisPhrase(items[r.Decider]); got != "only someone already in control of the app could use it" {

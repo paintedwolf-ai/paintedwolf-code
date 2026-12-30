@@ -1079,4 +1079,38 @@ describe("the chat a comparison reads", () => {
     expect(resolvedScope(PROJECT).seen.map((f) => f.path)).toEqual(["b.ts"]);
     expect(resolvedScope(PROJECT).seenMore).toBe(true);
   });
+
+  it("continues seen pagination across a short page while next_cursor advances and stops on a repeated cursor", async () => {
+    setSidebarScope(PROJECT, { kind: "new" });
+    const seenRow = (id: string, path: string) => ({
+      file_id: id,
+      root_id: "r1",
+      path,
+      through_ordinal: 1,
+      seen_at: "2026-01-01T00:00:00Z",
+      tip: { state: "content" as const, sha256: `sha-${id}` },
+      effects: [{ id: `e-${id}`, ordinal: 1, op: "write" as const, origin: "agent" as const, at: "2026-01-01T00:00:00Z" }],
+    });
+
+    const listProjectSourceSeen = vi.fn(async (_projectId: string, opts?: { cursor?: string }) => {
+      if (!opts?.cursor) {
+        // Short page (1 file < pageLimit) with a valid cursor because host filtered directories.
+        return { files: [seenRow("f1", "a.ts")], next_cursor: "cursor-1" };
+      }
+      if (opts.cursor === "cursor-1") {
+        return { files: [seenRow("f2", "b.ts")], next_cursor: "cursor-2" };
+      }
+      // Repeated cursor must terminate pagination cleanly without infinite loop.
+      return { files: [seenRow("f3", "c.ts")], next_cursor: "cursor-1" };
+    });
+
+    const client = stubClient({
+      listProjectSourceWalk: walk(() => ok([])),
+      listProjectSourceSeen,
+    });
+    await resolveScope(PROJECT, client, SUBJECT);
+
+    expect(listProjectSourceSeen).toHaveBeenCalledTimes(3);
+    expect(resolvedScope(PROJECT).seen.map((f) => f.path)).toEqual(["a.ts", "b.ts", "c.ts"]);
+  });
 });

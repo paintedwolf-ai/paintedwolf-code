@@ -12,8 +12,13 @@ import (
 type sessionDrain struct {
 	procs map[string]*Process
 	// forgetting holds the notices about dropped jobs that were under way or that this drain started.
-	forgetting map[*Process]<-chan struct{}
-	done       chan struct{}
+	forgetting     map[*Process]<-chan struct{}
+	forgetSequence bool
+	done           chan struct{}
+}
+
+func deletesSessionSequence(reason TerminationReason) bool {
+	return reason == TerminationChatDeleted || reason == TerminationProjectDeleted
 }
 
 func (d *sessionDrain) inProject(projectID string) bool {
@@ -58,8 +63,11 @@ func (r *processTable) noticeForgottenLocked(proc *Process) {
 	}()
 }
 
-func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
+func (r *processTable) beginDrainLocked(sessionID string, forgetSequence bool) *sessionDrain {
 	if drain := r.drains[sessionID]; drain != nil {
+		if forgetSequence {
+			drain.forgetSequence = true
+		}
 		return drain
 	}
 	procs := r.sessions[sessionID]
@@ -73,7 +81,7 @@ func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
 		proc.discarded = true
 		r.noticeForgottenLocked(proc)
 	}
-	drain := &sessionDrain{procs: procs, forgetting: maps.Clone(r.forgetting[sessionID]), done: make(chan struct{})}
+	drain := &sessionDrain{procs: procs, forgetting: maps.Clone(r.forgetting[sessionID]), forgetSequence: forgetSequence, done: make(chan struct{})}
 	if r.drains == nil {
 		r.drains = make(map[string]*sessionDrain)
 	}
@@ -85,6 +93,11 @@ func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
 func (r *processTable) finishDrain(sessionID string, drain *sessionDrain) {
 	for _, proc := range drain.procs {
 		<-proc.done
+	}
+	for handle, proc := range drain.procs {
+		if proc.buffer != nil {
+			proc.buffer.forget(handle)
+		}
 	}
 	r.mu.Lock()
 	owned := make([]completionResources, 0, len(drain.procs))
@@ -102,6 +115,9 @@ func (r *processTable) finishDrain(sessionID string, drain *sessionDrain) {
 	defer r.mu.Unlock()
 	if r.drains[sessionID] == drain {
 		delete(r.drains, sessionID)
+		if drain.forgetSequence {
+			delete(r.sequences, sessionID)
+		}
 	}
 	close(drain.done)
 }
@@ -133,14 +149,19 @@ func (r *ProcessLifecycle) DisposeSession(ctx context.Context, sessionID string,
 	if r == nil {
 		return nil
 	}
+	if reason == "" {
+		reason = TerminationReasonFromContext(ctx, TerminationChatDeleted)
+	}
+	forgetSeq := deletesSessionSequence(reason)
+	trimmed := strings.TrimSpace(sessionID)
 	r.jobs.mu.Lock()
-	drain := r.jobs.beginDrainLocked(strings.TrimSpace(sessionID))
+	drain := r.jobs.beginDrainLocked(trimmed, forgetSeq)
+	if drain == nil && forgetSeq {
+		delete(r.jobs.sequences, trimmed)
+	}
 	r.jobs.mu.Unlock()
 	if drain == nil {
 		return nil
-	}
-	if reason == "" {
-		reason = TerminationReasonFromContext(ctx, TerminationChatDeleted)
 	}
 	err := r.settleDrains(ctx, []*sessionDrain{drain}, reason)
 	r.sweeper.onJobEnded()
@@ -157,10 +178,10 @@ func (r *ProcessLifecycle) Close(ctx context.Context) error {
 	r.jobs.mu.Lock()
 	r.jobs.closed = true
 	for sessionID := range r.jobs.sessions {
-		r.jobs.beginDrainLocked(sessionID)
+		r.jobs.beginDrainLocked(sessionID, true)
 	}
 	for sessionID := range r.jobs.forgetting {
-		r.jobs.beginDrainLocked(sessionID)
+		r.jobs.beginDrainLocked(sessionID, true)
 	}
 	drains := make([]*sessionDrain, 0, len(r.jobs.drains))
 	for _, drain := range r.jobs.drains {

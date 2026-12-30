@@ -514,6 +514,7 @@ func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBloc
 		}
 	}
 	polSvc := policyindex.New(nil, incidentPolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}, listIndex)
+	t.Cleanup(func() { stopPolicyIndex(polSvc) })
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 
 	// Real production source catalog inventory on the same project root.
@@ -559,7 +560,7 @@ func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBloc
 			BuildMessages: func(ctx context.Context, s *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				_, _ = catalog.CurrentSettled(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 				if holdKind == "policy_metadata" {
-					polSvc.Warm(ctx, s)
+					_ = polSvc.Index(ctx, s, true)
 				}
 				return h, nil
 			},
@@ -678,7 +679,7 @@ func TestCredentialCoordinatorDependencyHolds(t *testing.T) {
 	}{
 		{"source_inventory", false},
 		{"title_utility", false},
-		{"policy_metadata", true},
+		{"policy_metadata", false},
 		{"credential_capture", true},
 		{"history_fit", true},
 	} {

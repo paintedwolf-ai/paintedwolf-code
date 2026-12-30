@@ -36,6 +36,14 @@ def wait_settled(app, session_id: str):
     raise ValueError('installed fixture session did not settle within its bounded interval')
 
 
+def create_project(app, name: str, path: str | Path, *, accepted_statuses: set[int] | None = None) -> dict:
+    """Create a project via POST /v1/projects using the CreateProjectRequest schema."""
+    return accepted(app, 'POST', '/v1/projects', {
+        'name': name,
+        'roots': [{'path': str(path), 'is_primary': True}],
+    }, accepted_statuses or {201})
+
+
 class ToolTurn:
     def __init__(self, app, provider, project: Path, *, vision: bool = False):
         if type(vision) is not bool:
@@ -56,8 +64,7 @@ class ToolTurn:
                             'sources': ['installed-fixture']} for name in
                             ('chat', 'streaming', 'tools', 'vision', 'reasoning',
                              'structured_output', 'prompt_caching')}}]}, {201})
-        project = accepted(self.app, 'POST', '/v1/projects', {
-            'name': 'Installed qualification', 'roots': [{'path': str(self.project), 'is_primary': True}]}, {201})
+        project = create_project(self.app, 'Installed qualification', self.project)
         project_id = identity(project)
         session = accepted(self.app, 'POST', '/v1/sessions', {
             'project_id': project_id, 'posture': 'build', 'provider_id': provider_id, 'model': MODEL}, {202})

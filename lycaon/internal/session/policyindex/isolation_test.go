@@ -67,7 +67,7 @@ func TestPolicyIndexNonBlockingAndConservativePrefixPromotion(t *testing.T) {
 
 	// Once the listing publishes a root-only index, overlay promotion is allowed.
 	releaseOnce()
-	m.Warm(t.Context(), sess)
+	warmIndex(m, sess)
 	if published := m.Index(t.Context(), sess, true); published.Message.Content == "" || !published.RootOnly {
 		t.Fatalf("published index = %+v, want the rendered root-only index", published)
 	}
@@ -119,19 +119,20 @@ func TestPolicyIndexForgetReAdmissionAndLateOldCompletion(t *testing.T) {
 		return []governance.ResolvedAgentsMD{{Path: "FRESH_NEW.md"}}, nil
 	}
 
-	oldBuild, _ := m.startOrJoinBuild(t.Context(), sess.ID, rootPath)
+	m.scheduleWarm(t.Context(), sess.ID, rootPath)
 	testutil.AwaitClosed(t, "old build entered", oldEntered)
 
 	// Forget while old build is in flight, then immediately re-admit the same session ID.
 	m.Forget(sess.ID)
-	m.Warm(t.Context(), sess)
+	m.scheduleWarm(t.Context(), sess.ID, rootPath)
+	testutil.WaitFor(t, "new build published", func() bool {
+		_, ok := m.publishedState(sess.ID, rootPath)
+		return ok
+	})
 
 	// Now let the old canceled build finish late.
 	oldReleaseOnce()
-	<-oldBuild.done
-	if oldBuild.err == nil || oldBuild.state.Indexed() {
-		t.Fatalf("canceled old build reported success: err=%v indexed=%v", oldBuild.err, oldBuild.state.Indexed())
-	}
+	m.bgWG.Wait()
 
 	published, ok := m.publishedState(sess.ID, rootPath)
 	if !ok {
@@ -190,11 +191,8 @@ func TestPolicyIndexConcurrentAdmissionAndStopDrainsBeforeReturn(t *testing.T) {
 
 	// No new starts may occur after Stop.
 	before := starts.Load()
-	b, _ := m.startOrJoinBuild(t.Context(), sess.ID, rootPath)
-	<-b.done
-	if b.err == nil {
-		t.Fatal("build admitted after Stop unexpectedly succeeded")
-	}
+	m.scheduleWarm(t.Context(), sess.ID, rootPath)
+	m.bgWG.Wait()
 	if starts.Load() != before {
 		t.Fatalf("worker started after Stop: before=%d after=%d", before, starts.Load())
 	}
@@ -366,15 +364,15 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 				}
 			}
 
-			// 3. Within-assembly coherence: join the detached build via Warm after
-			// unblocking (keeping the released lister), then publish via Warm after
+			// 3. Within-assembly coherence: wait for the detached build after
+			// unblocking (keeping the released lister), then publish after
 			// Index returns cold but before assembly calls ProjectRoot/ResolveCurrent.
 			unblockSurvey()
-			m.Warm(t.Context(), sess)
+			warmIndex(m, sess)
 			midPublishIndex := func(ctx context.Context, s *api.Session, warm bool) IndexSnapshot {
 				snapshot := m.Index(ctx, s, warm)
 				if snapshot.Message.Content == "" {
-					m.Warm(context.Background(), s)
+					warmIndex(m, s)
 				}
 				return snapshot
 			}

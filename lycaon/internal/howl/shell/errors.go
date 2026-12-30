@@ -303,6 +303,29 @@ func Discovery(err error) (string, bool) {
 	return e.relation, true
 }
 
+// DatabaseTarget identifies the database whose record read failed.
+type DatabaseTarget struct {
+	Records bool
+	RootID  string
+}
+
+type failedDatabaseError struct {
+	cause  error
+	target DatabaseTarget
+}
+
+func (e *failedDatabaseError) Error() string { return e.cause.Error() }
+func (e *failedDatabaseError) Unwrap() error { return e.cause }
+
+// RecoveryDatabase returns the database that failed a record read when known.
+func RecoveryDatabase(err error) (DatabaseTarget, bool) {
+	var failed *failedDatabaseError
+	if errors.As(err, &failed) {
+		return failed.target, true
+	}
+	return DatabaseTarget{}, false
+}
+
 // RecoveryTarget extracts the public relation name, if any, that recovery
 // should target for this stop error, and reports whether recovery may be
 // attached for this stop kind.

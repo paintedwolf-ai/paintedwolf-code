@@ -60,7 +60,7 @@ func runAgentsMDWriteApproval(t *testing.T, call llm.MockToolCall, kind wire.Che
 		`{"project_id":"`+project.ID+`","posture":"build"}`, http.StatusAccepted)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	testutil.FailErr(t, "set implementer profile", h.Sessions.Manager.Chats.SetAgentType(ctx, sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 	// A checklist lets the write reach the approval gate.
 	h.SeedProgress(t, ctx, sess.ID)
 	done := make(chan error, 1)

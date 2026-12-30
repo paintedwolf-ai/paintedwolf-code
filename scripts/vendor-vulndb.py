@@ -183,8 +183,12 @@ def refresh() -> int:
     _close_thread_connection()
 
     VENDOR.parent.mkdir(parents=True, exist_ok=True)
+    PROVENANCE.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".vulndb-staging-", dir=VENDOR.parent))
     backup = VENDOR.parent / f".vulndb-backup-{os.getpid()}"
+    tmp_prov = PROVENANCE.parent / f".{PROVENANCE.name}.tmp-{os.getpid()}"
+    had_existing = False
+    vendor_swapped = False
     try:
         write_json(staging / "index" / "modules.json", kept)
         write_json(staging / "index" / "db.json", db)
@@ -192,27 +196,6 @@ def refresh() -> int:
         for vuln_id, entry in entries.items():
             write_json(staging / "ID" / f"{vuln_id}.json", entry)
         digest = tree_digest(staging)
-
-        if backup.exists():
-            shutil.rmtree(backup)
-        had_existing = VENDOR.exists()
-        if had_existing:
-            VENDOR.rename(backup)
-        try:
-            staging.rename(VENDOR)
-        except Exception:
-            if had_existing and backup.exists() and not VENDOR.exists():
-                backup.rename(VENDOR)
-            raise
-        if had_existing and backup.exists():
-            shutil.rmtree(backup)
-    except Exception:
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
-        raise
-
-    tmp_prov = PROVENANCE.parent / f".{PROVENANCE.name}.tmp-{os.getpid()}"
-    try:
         write_json(
             tmp_prov,
             {
@@ -224,10 +207,29 @@ def refresh() -> int:
                 "tree_sha256": digest,
             },
         )
+
+        if backup.exists():
+            shutil.rmtree(backup)
+        had_existing = VENDOR.exists()
+        if had_existing:
+            VENDOR.rename(backup)
+        staging.rename(VENDOR)
+        vendor_swapped = True
         os.replace(tmp_prov, PROVENANCE)
     except Exception:
+        if vendor_swapped:
+            if VENDOR.exists():
+                shutil.rmtree(VENDOR, ignore_errors=True)
+            if had_existing and backup.exists():
+                backup.rename(VENDOR)
+        elif had_existing and backup.exists() and not VENDOR.exists():
+            backup.rename(VENDOR)
         tmp_prov.unlink(missing_ok=True)
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
         raise
+    if had_existing and backup.exists():
+        shutil.rmtree(backup)
     print(
         f"vendor-vulndb: {len(ids)} entries ({len(to_fetch)} fetched, {reused} unchanged) "
         f"covering all {len(kept)} indexed modules (database modified {db.get('modified', 'unknown')})",

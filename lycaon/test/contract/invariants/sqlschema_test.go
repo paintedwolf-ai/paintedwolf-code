@@ -1,10 +1,11 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
 )
 
@@ -129,7 +130,12 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, tc.site.File, tc.site.Line, tc.site.Key)
+				file, col := tc.site.File, 0
+				if !strings.HasPrefix(file, "lycaon/") {
+					file = "lycaon/" + file
+					col = 11
+				}
+				invariantstest.ExpectSite(t, result.Violations, file, tc.site.Line, col, invariants.ID{Call: "check", Finding: "violation", Key: tc.site.Key})
 			}
 		})
 	}
