@@ -197,9 +197,14 @@ func TestThreeRootMountedClaimOperationCountIdentical1kVs2MAndZeroLowerReadDir(t
 
 	stats1k, ops1k := runTrial(t, "1k", 1000, 1_000)
 	stats2M, ops2M := runTrial(t, "2M", 100, 2_000_000)
-	if stats1k != stats2M || ops1k != ops2M {
-		t.Fatalf("expected identical O(selected roots) operation counts for 1k vs 2M roots: stats1k=%+v stats2M=%+v ops1k=%d ops2M=%d",
-			stats1k, stats2M, ops1k, ops2M)
+	const wantSelectedRoots = 3
+	if ops1k != wantSelectedRoots || ops2M != wantSelectedRoots {
+		t.Fatalf("expected exactly %d mounted-root operations per claim, got ops1k=%d ops2M=%d",
+			wantSelectedRoots, ops1k, ops2M)
+	}
+	if stats1k != stats2M {
+		t.Fatalf("expected identical O(selected roots) operation counts for 1k vs 2M roots: stats1k=%+v stats2M=%+v",
+			stats1k, stats2M)
 	}
 }
 
