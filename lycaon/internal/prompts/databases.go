@@ -106,7 +106,7 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 // notice repeats the current inventory and the discovery command only.
 func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[string]any {
 	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	visible := queriesDatabases(reader)
+	visible := reader.view.queriesDatabases()
 	writable := visible && reader.Effects().Allows(save) && reader.view.Facts["session_mode"] != "ask"
 	out := make([]map[string]any, len(rows))
 	python := reader.Valid() && reader.view.PythonRuntime && slices.Contains(reader.view.Offered, "python") &&
@@ -149,16 +149,16 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 	return out
 }
 
-func queriesDatabases(reader Reader) bool {
+func (v readerView) queriesDatabases() bool {
 	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	return reader.Valid() && reader.CanReachProgram(toolcontract.SessionDatabaseCommand()) && reader.Effects().Allows(query) &&
-		toolschema.SchemaAcceptsField(reader.ProjectedSchema("command"), "command")
+	return toolcontract.CommandLanguageReachable(toolcontract.SessionDatabaseCommand(), v.Held) && v.Effects.Allows(query) &&
+		toolschema.SchemaAcceptsField(v.Schemas.byTool["command"], "command")
 }
 
 // recordsClaim is the row of the session records, or nil for a reader who can
 // query none of them. folders are the projected rows shown above it.
 func recordsClaim(reader Reader, folders []map[string]any) *RecordsClaim {
-	if !queriesDatabases(reader) || reader.view.RecordsDatabase == "" {
+	if reader.view.RecordsDatabase == "" {
 		return nil
 	}
 	subjects := recordrelations.Subjects(reader.view.ReadableTables)
@@ -189,7 +189,7 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 	}
 	delete(out, "records_database")
 	delete(out, "records_unreadable")
-	if reader.view.RecordsUnreadable && queriesDatabases(reader) {
+	if reader.view.RecordsUnreadable && reader.view.queriesDatabases() {
 		out["records_unreadable"] = true
 	}
 	if claim := recordsClaim(reader, projected); claim != nil {

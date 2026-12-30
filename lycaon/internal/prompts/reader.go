@@ -215,20 +215,10 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if len(requestable) > 0 {
 		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
 	}
-	var readable []string
-	if toolcontract.CommandLanguageReachable(toolcontract.SessionDatabaseCommand(), held) {
-		reach := sandbox.ProfileReach(profile, nil,
-			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker, ReviewAssignments: host.ReviewAssignments})
-		readable = readableTables(reach, map[recordrelations.Database]bool{
-			recordrelations.RootDatabase:    host.FolderDatabase,
-			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
-		})
-	}
 	mode := surfacecatalog.ExecutionMode(surfaceID)
-	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, readable)
-	if err != nil {
-		return Reader{}, err
-	}
+	loadNativeToolFamilies()
+	command := commandEffectFlags(held["command"], effects)
+	catalogSchemas, effectiveSchemas := resolveReaderToolSchemas(host, resolved, profile, offered, host.Catalog, command.externalExec)
 	role := ReaderRoleWorker
 	if hostKind == promptunit.HostCoordinator {
 		role = ReaderRoleCoordinator
@@ -241,26 +231,35 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		return Reader{}, err
 	}
 	view := readerView{
-		Catalog:         catalogRevisionKey(host.Catalog),
-		ProfileID:       profileID,
-		SurfaceID:       surfaceID,
-		Host:            hostKind,
-		Mode:            mode,
-		Offered:         offered,
-		Requestable:     requestable,
-		Effects:         effects,
-		ReadableTables:  readable,
-		RecordsDatabase: host.RecordsDatabase,
-
+		Catalog:           catalogRevisionKey(host.Catalog),
+		ProfileID:         profileID,
+		SurfaceID:         surfaceID,
+		Host:              hostKind,
+		Mode:              mode,
+		Offered:           offered,
+		Requestable:       requestable,
+		Effects:           effects,
+		RecordsDatabase:   host.RecordsDatabase,
 		RecordsUnreadable: host.RecordsUnreadable,
 		PythonRuntime:     host.PythonServices.Runtime,
 		Held:              held,
 		Reachable:         reachable,
 		Mints:             evidenceMints(held),
-		Facts:             facts,
-		FactTools:         factTools,
 		Schemas:           schemas,
 	}
+	if view.queriesDatabases() {
+		reach := sandbox.ProfileReach(profile, nil,
+			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker, ReviewAssignments: host.ReviewAssignments})
+		view.ReadableTables = readableTables(reach, map[recordrelations.Database]bool{
+			recordrelations.RootDatabase:    host.FolderDatabase,
+			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
+		})
+	}
+	facts, factTools, readerBindings, err := buildReaderFacts(host, resolved, profile, view, commandOnFloor, command, catalogSchemas)
+	if err != nil {
+		return Reader{}, err
+	}
+	view.Facts, view.FactTools = facts, factTools
 	fingerprint, err := view.fingerprint()
 	if err != nil {
 		return Reader{}, err

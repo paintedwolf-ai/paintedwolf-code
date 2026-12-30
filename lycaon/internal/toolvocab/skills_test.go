@@ -819,6 +819,7 @@ func TestProjectSkillAdmissionFollowsDeclaredNeeds(t *testing.T) {
 		offered []string
 	}{
 		{"queries messages", reader("command", command), []string{"about-nothing", "about-tables"}},
+		{"no command field", reader("command", nil), []string{"about-nothing"}},
 		{"messages denied", reader("command", command, recordrelations.SandboxKind), []string{"about-nothing"}},
 		{"holds a named tool", reader("verify", nil), []string{"about-nothing", "about-tools"}},
 		{"can ask for resources", reader("verify", resources), []string{"about-nothing", "about-resources", "about-tools"}},

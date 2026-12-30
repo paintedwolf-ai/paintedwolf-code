@@ -256,13 +256,13 @@ func buildReaderFacts(
 	host HostFacts,
 	turn TurnProjection,
 	profile sandbox.ToolProfile,
-	mode string,
-	offered, requestable []string,
+	view readerView,
 	commandOnFloor bool,
-	effects toolcontract.CommandEffects,
-	readable []string,
-) (map[string]any, map[string][]string, map[string]map[string]any, *ReaderBindingSet, error) {
-	loadNativeToolFamilies()
+	command commandFlags,
+	schemas *toolschema.Config,
+) (map[string]any, map[string][]string, *ReaderBindingSet, error) {
+	offered, requestable := view.Offered, view.Requestable
+	effectiveSchemas := view.Schemas.byTool
 	profileID, surfaceID := turn.ProfileID, turn.SurfaceID
 	isCoordinator := surfaceID != "" || profileID == CoordinatorProfileID
 	role := ReaderRoleWorker
@@ -273,52 +273,49 @@ func buildReaderFacts(
 	catalog := host.Catalog
 	readerBindings, err := HostReaderBindings(catalog)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("reader bindings: %w", err)
+		return nil, nil, nil, fmt.Errorf("reader bindings: %w", err)
 	}
 	pub, err := readerBindings.NewPublisher(role)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	offeredSet := toolNameSet(offered)
 	pub.allowOfferedTools(offeredSet)
 	deps := newFactToolRecorder(offeredSet)
-	command := commandEffectFlags(offeredSet["command"], effects)
-	reachHeld := readerProfileHeldSet(profile, offeredSet, effects, host.CommandExternalHidden)
 	rawCanRequest := requestableToolSet(offered, requestable)
-	schemas, effectiveSchemas := resolveReaderToolSchemas(host, turn, profile, offered, catalog, command.externalExec)
 
 	sessionPub, err := pub.ForSource(readerSourceSessionDerive)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	hasAnyGit := host.HasGit || host.HasAnyGitRoot
 	if err := publishSessionScalars(sessionPub, host, hasAnyGit); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	visionPub, err := pub.ForSource(readerSourceVision)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := PublishReaderScalar(visionPub, ReaderFactCapsVision, false); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	buildPub, err := pub.ForSource(readerSourceBuildFacts)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
-	if err := publishTurnReaderScalars(buildPub, host, turn, profile, mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, effects, command, reachHeld, effectiveSchemas, catalog, readable, deps); err != nil {
-		return nil, nil, nil, nil, err
+	if err := publishTurnReaderScalars(buildPub, host, turn, profile, view.Mode, isCoordinator, offered, requestable, offeredSet, rawCanRequest, commandOnFloor, view.Effects, command, view.Held, effectiveSchemas, catalog, view.ReadableTables, deps); err != nil {
+		return nil, nil, nil, err
 	}
 
 	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, command, schemas, effectiveSchemas, turn.ProjectedSchemas != nil, catalog, deps); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
-	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, reachHeld, readable, deps); err != nil {
-		return nil, nil, nil, nil, err
+	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.ReadableTables, deps); err != nil {
+		return nil, nil, nil, err
 	}
-	return pub.Project(), deps.deps, effectiveSchemas, readerBindings, nil
+	return pub.Project(), deps.deps, readerBindings, nil
 }
 
 func resolveReaderToolSchemas(
