@@ -6,6 +6,7 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {argument: scan_ids}
+    - {argument: completion}
 requires_facts: [paintedwolf.database_discovery, paintedwolf.database_query, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_NOT_FOUND"
 effect: block
