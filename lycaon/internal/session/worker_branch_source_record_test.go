@@ -135,7 +135,7 @@ func TestWorkerBranchEditRecordsAgainstWorkerBranch(t *testing.T) {
 			manager := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 			binding, _, err := manager.CreateWorkerBranch(ctx, roots, "primary", jobID)
 			testutil.FailErr(t, "create worker branch", err)
-			branch, err := newBranchWorkspace(binding.Root, nil)
+			branch, err := newBranchWorkspace(binding.Root)
 			testutil.FailErr(t, "new branch workspace", err)
 			tctx, err := preparedWorkerService(t, manager).EnsureBranch(ctx, tools.ToolContext{Source: tools.InvocationSource{WorkerBranchRoot: binding.Root, BranchWorkspace: branch}})
 			testutil.FailErr(t, "ensure worker branch", err)

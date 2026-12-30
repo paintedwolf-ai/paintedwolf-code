@@ -56,7 +56,11 @@ func boardInjectManager(t *testing.T) (*session.Host, *llmtest.RecordingClient, 
 
 func materializeRepoBrief(t *testing.T, p repoinfo.Provider, dir string) {
 	t.Helper()
-	repotest.AwaitBrief(t, p, dir)
+	p.Warm(dir)
+	ctx := t.Context()
+	if _, err := repotest.AwaitBrief(ctx, p, dir); err != nil {
+		testutil.FailErr(t, "AwaitBrief", err)
+	}
 }
 
 func packBoardMessages(msgs []api.Message) []api.Message {
