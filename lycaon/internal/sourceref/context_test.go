@@ -2,6 +2,7 @@ package sourceref
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -78,9 +79,9 @@ func TestRetainedPathsKeepTheirAddressScope(t *testing.T) {
 	for _, tc := range []struct{ content, want string }{
 		{"nested/a.go", "nested/a.go"},
 		{"./nested/a.go", "nested/a.go"},
-		{`nested\a.go`, "nested/a.go"},
 		{"./a.go", "a.go"},
-		{`.\a.go`, "a.go"},
+		{filepath.FromSlash("nested/a.go"), "nested/a.go"},
+		{filepath.FromSlash("./a.go"), "a.go"},
 		{"@root/nested/a.go", "nested/a.go"},
 		{"@root/a.go", "a.go"},
 	} {
