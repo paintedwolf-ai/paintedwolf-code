@@ -449,4 +449,42 @@ describe("mergeIntoTail", () => {
       "patched-gap-page",
     );
   });
+
+  it("retains and rekeys the non-overlapping prefix when a refreshed tail partially overlaps an older page", () => {
+    let tw = tailAt(101, 200);
+    tw = applyTranscriptPage(tw, transcriptPageRequest(tw, "older")!, page(rows(51, 100), false, true))!;
+    expect(tw.hasMoreBefore).toBe(false);
+
+    tw = mergeIntoTail(tw, page(rows(76, 175), true), 175);
+    expect(tw.hasMoreBefore).toBe(false);
+    expect(tw.pages["51:75"]?.map((m) => m.ord)).toEqual(rows(51, 75).map((m) => m.ord));
+    expect(ids(tw)).toEqual(rows(51, 200).map((m) => m.ord));
+  });
+
+  it("keeps retained pages contiguous instead of evicting an interior page under the hard cap", () => {
+    // Build pages covering 1..1919 plus a tail that rolls a new page 1920..2020 (exceeding 2000 hard cap)
+    // while keepOrds protects the oldest page 1..100.
+    let tw = tailAt(1920, 2120);
+    const pages: Record<string, Message[]> = {};
+    for (let start = 1; start <= 1801; start += 100) {
+      const slice = rows(start, start + 99);
+      pages[`${start}:${start + 99}`] = slice;
+    }
+    pages["1901:1919"] = rows(1901, 1919);
+    tw = { ...tw, pages, hasMoreBefore: false, hasTailGap: false };
+
+    // Roll a new page 1920..2020 via mergeIntoTail while protecting 1..100.
+    tw = mergeIntoTail(tw, page(rows(2021, 2120), true), 2120, {
+      keepOrds: { firstOrd: 1, lastOrd: 100 },
+    });
+    const pageOrds = Object.values(tw.pages)
+      .flat()
+      .map((m) => m.ord!)
+      .sort((a, b) => a - b);
+    expect(pageOrds.length).toBeGreaterThan(0);
+    for (let i = 1; i < pageOrds.length; i++) {
+      expect(pageOrds[i]).toBe(pageOrds[i - 1]! + 1);
+    }
+    expect(tw.hasMoreBefore).toBe(true);
+  });
 });
