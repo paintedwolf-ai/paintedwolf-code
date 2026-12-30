@@ -56,6 +56,25 @@ function isErrorTyped(services, node) {
   }
 }
 
+function isUnknownOrAnyType(type) {
+  const parts = type.isUnion?.() ? type.types : [type];
+  // TypeScript TypeFlags.Any = 1, TypeFlags.Unknown = 2.
+  return parts.some(
+    (part) => ((part.flags ?? 0) & (1 | 2)) !== 0 || part.intrinsicName === "any" || part.intrinsicName === "unknown",
+  );
+}
+
+function isKnownNonErrorType(services, node) {
+  if (!services?.program || !services.getTypeAtLocation) return false;
+  try {
+    const type = services.getTypeAtLocation(node);
+    if (isUnknownOrAnyType(type)) return false;
+    return !isErrorTyped(services, node);
+  } catch {
+    return false;
+  }
+}
+
 export default {
   meta: {
     type: "problem",
@@ -82,18 +101,13 @@ export default {
       if (target.type === "Identifier") {
         const variable = resolveVariable(context.sourceCode, target, target.name);
         if (variable && catchVars.has(variable)) return true;
-        if (variable && variable.defs.length > 0) {
-          // A bound non-catch variable with an explicit non-Error type (e.g. shadowed parameter `e: { message: string }`)
-          // must not match purely by name heuristic.
-          if (isErrorTyped(services, target)) return true;
-          if (services?.program && services.getTypeAtLocation) return false;
+        if (isErrorTyped(services, target)) return true;
+        if (variable && variable.defs.length > 0 && isKnownNonErrorType(services, target)) {
+          return false;
         }
-      }
-      if (isErrorTyped(services, target)) return true;
-      if (target.type === "Identifier") {
         return /^(?:err|error|cause|[a-z][A-Za-z0-9]*Error|[a-z][A-Za-z0-9]*Err)$/.test(target.name);
       }
-      return false;
+      return isErrorTyped(services, target);
     };
 
     const isErrorTextExpr = (node) => {
@@ -227,6 +241,8 @@ export const cases = [
   { code: 'export function f() { try { work(); } catch (e) { if (String(e) === "missing") return 1; } return 0; }', errors: 1 },
   { code: 'export function f() { try { work(); } catch (e) { const inner = () => String(e) === "missing"; return inner() ? 1 : 0; } return 0; }', errors: 1 },
   { code: 'export function f() { const msg = err.message; const check = () => msg.includes("timeout"); return check() ? 1 : 0; }', errors: 1 },
+  { code: 'export function f(err: unknown) { return String(err) === "x"; }', errors: 1 },
+  { code: 'export function f(err: unknown) { return (err as { message: string }).message === "x"; }', errors: 1 },
   { code: 'export function f() { try { work(); } catch (e) { const inner = (e: { message: string }) => e.message === "ready"; return inner(notice) ? 1 : 0; } return 0; }', errors: 0 },
   { code: 'export function f() { const msg = err.message; const inner = () => { const msg = notice.message; return msg === "ready"; }; return inner() ? 1 : 0; }', errors: 0 },
   { code: 'export function f() { if (err.message !== "") return 1; return 0; }', errors: 0 },
