@@ -99,10 +99,6 @@ func Run(prog string, args []string) error {
 	return runWithFollowHooks(os.Stdout, defaultFollowHooks(), prog, args)
 }
 
-func runWithOptions(stdout io.Writer, wait func() bool, prog string, args []string) error {
-	return runWithFollowHooks(stdout, followHooks{waitIdle: wait}, prog, args)
-}
-
 func runWithFollowHooks(stdout io.Writer, hooks followHooks, prog string, args []string) error {
 	hooks = hooks.withDefaults()
 	u := usage(prog)

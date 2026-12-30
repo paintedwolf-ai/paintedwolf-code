@@ -106,7 +106,7 @@ func TestFollowHTTPPreservesBoundarySplitLineAndHonorsFiltersAndJSON(t *testing.
 	)
 
 	var buf bytes.Buffer
-	if err := runWithOptions(&buf, wait, "pw-logs", []string{"http", "--dir", dir, "--follow", "--errors", "--json", "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&buf, followHooks{waitIdle: wait}, "pw-logs", []string{"http", "--dir", dir, "--follow", "--errors", "--json", "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions http follow: %v", err)
 	}
 	got := decodeJSONLLines[logview.HTTPRecord](t, buf.String())
@@ -122,7 +122,7 @@ func TestFollowHTTPPreservesBoundarySplitLineAndHonorsFiltersAndJSON(t *testing.
 
 	// Non-follow ordinary JSON and human paths remain intact.
 	var nonFollowBuf bytes.Buffer
-	if err := runWithOptions(&nonFollowBuf, nil, "pw-logs", []string{"http", "--dir", dir, "--errors", "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&nonFollowBuf, followHooks{}, "pw-logs", []string{"http", "--dir", dir, "--errors", "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions http non-follow: %v", err)
 	}
 	if !strings.Contains(nonFollowBuf.String(), "/err-init") || strings.Contains(nonFollowBuf.String(), "/ok-init") {
@@ -143,7 +143,7 @@ func TestFollowSSELLMAndDenPerfHonorFiltersAndJSON(t *testing.T) {
 		appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:03Z","topic":"settings","session_id":"s2"}`+"\n")
 	})
 	var sseBuf bytes.Buffer
-	if err := runWithOptions(&sseBuf, sseWait, "pw-logs", []string{"sse", "--dir", dir, "--follow", "--topic", "settings", "--json", "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&sseBuf, followHooks{waitIdle: sseWait}, "pw-logs", []string{"sse", "--dir", dir, "--follow", "--topic", "settings", "--json", "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions sse follow: %v", err)
 	}
 	sseGot := decodeJSONLLines[logview.SSERecord](t, sseBuf.String())
@@ -161,7 +161,7 @@ func TestFollowSSELLMAndDenPerfHonorFiltersAndJSON(t *testing.T) {
 		appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:03Z","session_id":"s2","agent_type":"coordinator","model":"m2"}`+"\n")
 	})
 	var llmBuf bytes.Buffer
-	if err := runWithOptions(&llmBuf, llmWait, "pw-logs", []string{"llm", "--dir", dir, "--follow", "--agent", "coordinator", "--json", "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&llmBuf, followHooks{waitIdle: llmWait}, "pw-logs", []string{"llm", "--dir", dir, "--follow", "--agent", "coordinator", "--json", "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions llm follow: %v", err)
 	}
 	llmGot := decodeJSONLLines[logview.LLMRecord](t, llmBuf.String())
@@ -177,7 +177,7 @@ func TestFollowSSELLMAndDenPerfHonorFiltersAndJSON(t *testing.T) {
 		appendLine(t, perfPath, `{"ts":"2026-12-28T10:00:01Z","event":"loop-stall","detail":{"lag_ms":748,"recent":"thumbnail.capture:start"}}`+"\n")
 	})
 	var perfBuf bytes.Buffer
-	if err := runWithOptions(&perfBuf, perfWait, "pw-logs", []string{"den-perf", "--dir", dir, "--follow", "--json", "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&perfBuf, followHooks{waitIdle: perfWait}, "pw-logs", []string{"den-perf", "--dir", dir, "--follow", "--json", "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions den-perf follow: %v", err)
 	}
 	perfGot := decodeJSONLLines[logview.DenPerfRecord](t, perfBuf.String())
@@ -204,11 +204,11 @@ func TestFollowLLMListAndPromptAgreeOnGlobalDecodedIndex(t *testing.T) {
 	})
 
 	var followBuf bytes.Buffer
-	if err := runWithOptions(&followBuf, wait, "pw-logs", []string{"llm", "--dir", dir, "--follow", "--agent", "coordinator", "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&followBuf, followHooks{waitIdle: wait}, "pw-logs", []string{"llm", "--dir", dir, "--follow", "--agent", "coordinator", "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions llm follow: %v", err)
 	}
 	var listBuf bytes.Buffer
-	if err := runWithOptions(&listBuf, nil, "pw-logs", []string{"llm", "--dir", dir, "--agent", "coordinator", "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&listBuf, followHooks{}, "pw-logs", []string{"llm", "--dir", dir, "--agent", "coordinator", "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions llm list: %v", err)
 	}
 	if followBuf.String() != listBuf.String() {
@@ -234,7 +234,7 @@ func TestFollowLLMListAndPromptAgreeOnGlobalDecodedIndex(t *testing.T) {
 		{index: "4", prompt: "prompt-delta"},
 	} {
 		var promptBuf bytes.Buffer
-		if err := runWithOptions(&promptBuf, nil, "pw-logs", []string{"prompt", tc.index, "--dir", dir, "--no-color"}); err != nil {
+		if err := runWithFollowHooks(&promptBuf, followHooks{}, "pw-logs", []string{"prompt", tc.index, "--dir", dir, "--no-color"}); err != nil {
 			t.Fatalf("runWithOptions prompt %s: %v", tc.index, err)
 		}
 		if !strings.Contains(promptBuf.String(), tc.prompt) {
@@ -272,7 +272,7 @@ func TestFollowLLMHonorsInitialLimitAndResetsIndexOnRotation(t *testing.T) {
 	)
 
 	var buf bytes.Buffer
-	if err := runWithOptions(&buf, wait, "pw-logs", []string{"llm", "--dir", dir, "--follow", "-n", "1", "--agent", "coordinator", "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&buf, followHooks{waitIdle: wait}, "pw-logs", []string{"llm", "--dir", dir, "--follow", "-n", "1", "--agent", "coordinator", "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions llm follow -n 1 + rotation: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
@@ -312,7 +312,7 @@ func TestFollowReturnsFlushFailureBeforeWaiting(t *testing.T) {
 				waitCalls++
 				return false
 			}
-			err := runWithOptions(failingWriter{err: wantErr}, wait, "pw-logs", tc.args)
+			err := runWithFollowHooks(failingWriter{err: wantErr}, followHooks{waitIdle: wait}, "pw-logs", tc.args)
 			if !errors.Is(err, wantErr) {
 				t.Fatalf("runWithOptions error = %v, want %v", err, wantErr)
 			}
@@ -338,7 +338,7 @@ func TestFollowToleratesInitiallyMissingFile(t *testing.T) {
 		appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:05Z","method":"GET","path":"/appeared","status":500,"duration_ms":9}`+"\n")
 	})
 	var buf bytes.Buffer
-	if err := runWithOptions(&buf, wait, "pw-logs", []string{"http", "--dir", dir, "--follow", "--errors", "--json", "--no-color"}); err != nil {
+	if err := runWithFollowHooks(&buf, followHooks{waitIdle: wait}, "pw-logs", []string{"http", "--dir", dir, "--follow", "--errors", "--json", "--no-color"}); err != nil {
 		t.Fatalf("runWithOptions missing-file follow: %v", err)
 	}
 	got := decodeJSONLLines[logview.HTTPRecord](t, buf.String())
@@ -384,7 +384,7 @@ func TestFollowBacklogBoundaryWithPartialLineAndAppendWhileDraining(t *testing.T
 			return waits < 3
 		}
 		var buf bytes.Buffer
-		if err := runWithOptions(&buf, wait, "pw-logs", []string{"llm", "--dir", dir, "--follow", "-n", "1", "--no-color"}); err != nil {
+		if err := runWithFollowHooks(&buf, followHooks{waitIdle: wait}, "pw-logs", []string{"llm", "--dir", dir, "--follow", "-n", "1", "--no-color"}); err != nil {
 			t.Fatalf("runWithOptions llm follow: %v", err)
 		}
 		if !appended {
@@ -428,7 +428,7 @@ func TestFollowBacklogBoundaryWithPartialLineAndAppendWhileDraining(t *testing.T
 			return waits < 3
 		}
 		var buf bytes.Buffer
-		if err := runWithOptions(&buf, wait, "pw-logs", []string{"http", "--dir", dir, "--follow", "-n", "1", "--json", "--no-color"}); err != nil {
+		if err := runWithFollowHooks(&buf, followHooks{waitIdle: wait}, "pw-logs", []string{"http", "--dir", dir, "--follow", "-n", "1", "--json", "--no-color"}); err != nil {
 			t.Fatalf("runWithOptions http follow: %v", err)
 		}
 		if !appended {
