@@ -200,6 +200,8 @@ class CachePublicationTests(unittest.TestCase):
         self.store.created["recent.nar.xz"] = dt.datetime.now(dt.timezone.utc)
         garbage = collect(request, dt.datetime(2021, 1, 1, tzinfo=dt.timezone.utc), authorize=lambda *args: True, backend_factory=self.factory)
         self.assertEqual(garbage, ["nar/orphan.nar.xz"])
+        self.assertIsNone(self.store.read("nar/orphan.nar.xz"))
+        self.assertIsNotNone(self.store.read("nar/recent.nar.xz"))
         self.assertIsNotNone(self.store.read("nar/content.nar.xz"))
         with self.assertRaises(ValueError):
             self.publish()

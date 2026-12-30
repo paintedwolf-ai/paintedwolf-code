@@ -53,7 +53,15 @@ def rehearse(work: Path, r2_origin: str | None = None):
 
 
 def _rehearse_with_prefix(work: Path, r2_origin: str | None, storage_prefix: str):
-    os.environ.pop("LINUX_PACKAGE_SIGNING_KEY", None)
+    previous_signing_key = os.environ.pop("LINUX_PACKAGE_SIGNING_KEY", None)
+    try:
+        return _run_rehearsal_with_prefix(work, r2_origin, storage_prefix)
+    finally:
+        if previous_signing_key is not None:
+            os.environ["LINUX_PACKAGE_SIGNING_KEY"] = previous_signing_key
+
+
+def _run_rehearsal_with_prefix(work: Path, r2_origin: str | None, storage_prefix: str):
     architecture = platform.machine()
     catalog = ephemeral(work / "key")
     wrong = ephemeral(work / "wrong")

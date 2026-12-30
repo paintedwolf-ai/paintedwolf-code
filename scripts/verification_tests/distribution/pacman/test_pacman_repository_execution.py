@@ -165,8 +165,14 @@ class PacmanValidationTests(unittest.TestCase):
     def test_database_signatures_and_aliases_bind_the_selected_archive(self):
         self.replace(DATABASE + ".db.tar.gz")
         self.refuses("gpgv failed")
+        self.receipt, self.directory = generation("pacman-0.0.1-x86_64", self.work / "db-sig")
+        self.replace(DATABASE + ".db.tar.gz.sig")
+        self.refuses("gpgv failed")
         self.receipt, self.directory = generation("pacman-0.0.1-x86_64", self.work / "alias")
         (self.directory / (DATABASE + ".db")).write_bytes((TESTDATA / "pacman-0.0.2-x86_64" / (DATABASE + ".db")).read_bytes())
+        self.refuses("alias differs from its signed archive")
+        self.receipt, self.directory = generation("pacman-0.0.1-x86_64", self.work / "sig-alias")
+        (self.directory / (DATABASE + ".db.sig")).write_bytes((TESTDATA / "pacman-0.0.2-x86_64" / (DATABASE + ".db.sig")).read_bytes())
         self.refuses("alias differs from its signed archive")
 
     def test_validly_signed_database_for_another_generation_references_unselected_packages(self):
