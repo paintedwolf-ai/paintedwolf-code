@@ -26,6 +26,15 @@ def _decode_stream(data):
     return data.decode("utf-8", errors="replace") if isinstance(data, bytes) else data
 
 
+def clean_git_environment(extra=None):
+    """Process environment with inherited GIT_* variables stripped and system/global Git config disabled."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    if extra:
+        env.update(extra)
+    return env
+
+
 def _has_open_pipes(process):
     return any(stream is not None and not stream.closed for stream in (process.stdout, process.stderr))
 

@@ -445,59 +445,52 @@ class ReleaseProgressionTests(unittest.TestCase):
             release_baseline.check_progression("1.0.2+another", [], None, "source")
 
     def test_dry_runs_and_same_commit_reruns_preserve_progression_safety(self):
+        from unittest.mock import patch
+        from verification_tests.support import clean_git_environment
+
         published = [self.release("1.0.1"), self.release("1.0.2")]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            env = {
-                k: v for k, v in os.environ.items()
-                if k not in {
-                    "GIT_DIR",
-                    "GIT_WORK_TREE",
-                    "GIT_INDEX_FILE",
-                    "GIT_OBJECT_DIRECTORY",
-                    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-                    "GIT_COMMON_DIR",
-                }
-            }
-            env.update({
+            env = clean_git_environment({
                 "GIT_AUTHOR_NAME": "Test",
                 "GIT_AUTHOR_EMAIL": "test@example.com",
                 "GIT_COMMITTER_NAME": "Test",
                 "GIT_COMMITTER_EMAIL": "test@example.com",
             })
-            def git(*args):
-                return subprocess.check_output(["git", *args], cwd=root, env=env, text=True).strip()
+            with patch.dict(os.environ, env, clear=True):
+                def git(*args):
+                    return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
 
-            git("init", "-q")
-            (root / "RELEASE_BUILD").write_text("19\n")
-            git("add", "RELEASE_BUILD")
-            git("commit", "-q", "-m", "v1.0.1")
-            git("tag", "v1.0.1")
-            (root / "RELEASE_BUILD").write_text("20\n")
-            git("add", "RELEASE_BUILD")
-            git("commit", "-q", "-m", "v1.0.2")
-            v102_sha = git("rev-parse", "HEAD")
-            git("tag", "-a", "v1.0.2", "-m", "release 1.0.2")
-            (root / "README.md").write_text("next\n")
-            git("add", "README.md")
-            git("commit", "-q", "-m", "after v1.0.2")
-            next_sha = git("rev-parse", "HEAD")
+                git("init", "-q")
+                (root / "RELEASE_BUILD").write_text("19\n")
+                git("add", "RELEASE_BUILD")
+                git("commit", "-q", "-m", "v1.0.1")
+                git("tag", "v1.0.1")
+                (root / "RELEASE_BUILD").write_text("20\n")
+                git("add", "RELEASE_BUILD")
+                git("commit", "-q", "-m", "v1.0.2")
+                v102_sha = git("rev-parse", "HEAD")
+                git("tag", "-a", "v1.0.2", "-m", "release 1.0.2")
+                (root / "README.md").write_text("next\n")
+                git("add", "README.md")
+                git("commit", "-q", "-m", "after v1.0.2")
+                next_sha = git("rev-parse", "HEAD")
 
-            original_cwd = os.getcwd()
-            os.chdir(root)
-            try:
-                self.assertTrue(release_baseline.same_release_commit(v102_sha, "v1.0.2"))
-                self.assertTrue(release_baseline.same_release_commit("v1.0.1", "v1.0.1"))
-                self.assertFalse(release_baseline.same_release_commit(next_sha, "v1.0.2"))
-                self.assertFalse(release_baseline.same_release_commit(v102_sha, "v9.9.9"))
+                original_cwd = os.getcwd()
+                os.chdir(root)
+                try:
+                    self.assertTrue(release_baseline.same_release_commit(v102_sha, "v1.0.2"))
+                    self.assertTrue(release_baseline.same_release_commit("v1.0.1", "v1.0.1"))
+                    self.assertFalse(release_baseline.same_release_commit(next_sha, "v1.0.2"))
+                    self.assertFalse(release_baseline.same_release_commit(v102_sha, "v9.9.9"))
 
-                release_baseline.check_progression("1.0.2", published, published[1], v102_sha, publish=True)
-                release_baseline.check_progression("1.0.2", published, published[1], v102_sha, publish=False)
-                release_baseline.check_progression("1.0.2", published, published[1], next_sha, publish=False)
-                with self.assertRaisesRegex(ValueError, "newer than the last publication"):
-                    release_baseline.check_progression("1.0.2", published, published[1], next_sha, publish=True)
-            finally:
-                os.chdir(original_cwd)
+                    release_baseline.check_progression("1.0.2", published, published[1], v102_sha, publish=True)
+                    release_baseline.check_progression("1.0.2", published, published[1], v102_sha, publish=False)
+                    release_baseline.check_progression("1.0.2", published, published[1], next_sha, publish=False)
+                    with self.assertRaisesRegex(ValueError, "newer than the last publication"):
+                        release_baseline.check_progression("1.0.2", published, published[1], next_sha, publish=True)
+                finally:
+                    os.chdir(original_cwd)
 
 
 class SourceVersionTests(unittest.TestCase):

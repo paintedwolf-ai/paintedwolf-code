@@ -30,7 +30,9 @@ PLAN = {
 
 
 def _git(cwd, *args):
-    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    from verification_tests.support import clean_git_environment
+
+    result = subprocess.run(["git", *args], cwd=cwd, env=clean_git_environment(), capture_output=True, text=True)
     if result.returncode != 0:
         raise AssertionError(f"git {' '.join(args)} in {cwd} failed:\n{result.stdout}\n{result.stderr}")
     return result.stdout.strip()
