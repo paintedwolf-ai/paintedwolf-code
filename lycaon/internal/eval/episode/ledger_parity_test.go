@@ -171,7 +171,7 @@ func assertEvidenceParity(t *testing.T, f parityFixture, goFacts, pyFacts Eviden
 	}
 	if len(pyRoot.Messages) != len(goRoot.Messages) || len(pyRoot.Messages) != 2 || len(pyRoot.Messages[0].ToolCalls) != 1 ||
 		len(pyRoot.Invocations) != len(goRoot.Invocations) || len(pyRoot.Invocations) != 1 ||
-		pyRoot.Invocations[0].ToolCallID != "c1" || pyRoot.Invocations[0].ToolName != "read" {
+		pyRoot.Invocations[0].ToolCallID != "c1" || pyRoot.Invocations[0].Tool != "read" {
 		t.Fatalf("root session mismatch: py=%+v go=%+v", pyRoot, goRoot)
 	}
 	if !pyFacts.Snapshots[f.exactSnapID].MatchesDelivered || !goFacts.Snapshots[f.exactSnapID].MatchesDelivered {

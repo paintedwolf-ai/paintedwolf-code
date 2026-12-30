@@ -143,7 +143,7 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 		})
 		testutil.FailErr(t, "statement-binding", err)
 		assertStructuredGap(t, "statement-binding", res, "rootA", recordrelations.GitCommits, recordrelations.ReasonShallowHistory)
-		if len(res.Coverage) != 1 || res.Coverage[0].Relation != string(recordrelations.GitCommits) {
+		if len(res.Coverage) != 1 || res.Coverage[0].Relation != recordrelations.GitCommits {
 			t.Fatalf("statement-binding coverage = %+v, want single git_commits gap", res.Coverage)
 		}
 	})
