@@ -214,7 +214,7 @@ function projectOutputRead(
   jobs: ReadonlyMap<string, ToolPartView>,
 ): ToolPartView | null | undefined {
   const handle = part.process?.handle
-    ?? (typeof part.args?.process_id === "string" ? part.args.process_id : state.output?.handle);
+    ?? (typeof part.args?.process_id === "string" ? part.args.process_id : undefined);
   if (!handle) return undefined;
   const remembered = state.output?.handle === handle ? state.output : undefined;
   const target = remembered ? rows.get(remembered.rowKey) : !hasOwnRow ? jobs.get(handle) : undefined;
