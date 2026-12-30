@@ -54,8 +54,6 @@ type Store struct {
 	retryEventsMu         sync.Mutex
 	retryEventSeq         uint64
 	retryEvents           map[string]retryEventEntry
-	plainWokenJobsMu      sync.Mutex
-	plainWokenJobs        map[string]struct{}
 }
 
 // NewStore requires the authority checker that rechecks each owner's grants

@@ -86,6 +86,16 @@ func (b *serveBuilder) watchStore() *watch.Store {
 	return b.server.Coordinator.CoordinatorLoop().Waits.Subscriptions.WatchStore()
 }
 
+func (b *serveBuilder) deliverOrRetry(ctx context.Context, key string, fn func(context.Context) error) {
+	if ws := b.watchStore(); ws != nil {
+		ws.DeliverOrRetry(ctx, key, fn)
+		return
+	}
+	if err := fn(ctx); err != nil {
+		slog.WarnContext(ctx, "deferred watch retry unavailable", "key", key, "error", err)
+	}
+}
+
 func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 	if b == nil || watchStore == nil || watchStore.Standing() == nil {
 		return

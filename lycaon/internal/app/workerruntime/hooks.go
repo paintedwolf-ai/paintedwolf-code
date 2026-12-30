@@ -324,7 +324,15 @@ func (r *Runtime) OnPlanCloseout(ctx context.Context, sessionID, workflowRunID s
 	if strings.TrimSpace(workflowRunID) == "" {
 		return
 	}
-	if _, err := r.deps.Workflows.Manager.Phases.TryAutoAdvance(ctx, workflowRunID); err != nil {
+	advance := func(retryCtx context.Context) error {
+		_, err := r.deps.Workflows.Manager.Phases.TryAutoAdvance(retryCtx, workflowRunID)
+		return err
+	}
+	if r.deps.Retry != nil {
+		r.deps.Retry(ctx, "plan_closeout_advance:"+workflowRunID, advance)
+		return
+	}
+	if err := advance(ctx); err != nil {
 		slog.WarnContext(ctx, "auto-advance workflow after plan closeout failed", "workflow_run_id", workflowRunID, "error", err)
 	}
 }

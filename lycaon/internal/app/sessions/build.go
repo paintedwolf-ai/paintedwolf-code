@@ -235,7 +235,8 @@ func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResou
 			}
 			sess, err := mgr.Chats.Get(ctx, tctx.Identity.SessionID)
 			if err != nil {
-				slog.WarnContext(ctx, "read session for skills catalog failed", "session_id", tctx.Identity.SessionID, "error", err)
+				slog.WarnContext(ctx, "read session for skills catalog failed; returning no skills", "session_id", tctx.Identity.SessionID, "error", err)
+				return nil
 			}
 			loaded, _ := mgr.Profiles.EffectiveSkillsForProfile(ctx, sess, tctx.Identity.Agent, roots)
 			reader := tctx.Turn.Reader

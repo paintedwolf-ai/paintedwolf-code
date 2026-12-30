@@ -90,9 +90,20 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 		OnScanDone: func(ctx context.Context, completed api.CodeScan) {
 			b.sessions.Manager.Coordinator.Scans.Finished(ctx, completed)
 		},
-		OnScanCloseout: b.workerRuntime.OnScanCloseout,
+		OnScanCloseout: func(ctx context.Context, completed api.CodeScan) error {
+			b.deliverOrRetry(ctx, "scan_closeout:"+completed.ID, func(retryCtx context.Context) error {
+				return b.workerRuntime.OnScanCloseout(retryCtx, completed)
+			})
+			return nil
+		},
 		WorkflowTerminals: func(ctx context.Context, scanID string) error {
-			return scanning.ReconcileTerminals(ctx, b.scanning.Store, scanID, b.workflows.Manager.Obligations.RecordObligationTerminal)
+			if scanID == "" {
+				return scanning.ReconcileTerminals(ctx, b.scanning.Store, "", b.workflows.Manager.Obligations.RecordObligationTerminal)
+			}
+			b.deliverOrRetry(ctx, "scan_workflow_terminals:"+scanID, func(retryCtx context.Context) error {
+				return scanning.ReconcileTerminals(retryCtx, b.scanning.Store, scanID, b.workflows.Manager.Obligations.RecordObligationTerminal)
+			})
+			return nil
 		},
 		BindMovedFiles: func(ctx context.Context, completed api.CodeScan) error {
 			runs, lErr := b.workflows.Store.Runs.ListRunning(ctx)

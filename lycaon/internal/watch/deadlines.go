@@ -121,11 +121,19 @@ func isNonRetryableError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, ErrNonRetryable) {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		parts := joined.Unwrap()
+		if len(parts) == 0 {
+			return false
+		}
+		for _, part := range parts {
+			if !isNonRetryableError(part) {
+				return false
+			}
+		}
 		return true
 	}
-	var validation *ValidationError
-	return errors.As(err, &validation)
+	return errors.Is(err, ErrNonRetryable)
 }
 
 type retryEventEntry struct {
@@ -142,6 +150,13 @@ func (s *Store) DeliverOrRetry(ctx context.Context, key string, fn func(context.
 	}
 	err := fn(ctx)
 	if err == nil {
+		return
+	}
+	s.scheduleEventRetry(ctx, key, err, fn)
+}
+
+func (s *Store) scheduleEventRetry(ctx context.Context, key string, err error, fn func(context.Context) error) {
+	if !s.Configured() || fn == nil || err == nil {
 		return
 	}
 	if isNonRetryableError(err) {

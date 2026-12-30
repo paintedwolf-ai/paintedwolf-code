@@ -61,30 +61,6 @@ func retrySessionProducerFacts(ctx context.Context, s *Store, sessionID string) 
 	return nil
 }
 
-func (s *Store) markPlainWokenJob(jobID string) {
-	jobID = strings.TrimSpace(jobID)
-	if jobID == "" {
-		return
-	}
-	s.plainWokenJobsMu.Lock()
-	if s.plainWokenJobs == nil {
-		s.plainWokenJobs = make(map[string]struct{})
-	}
-	s.plainWokenJobs[jobID] = struct{}{}
-	s.plainWokenJobsMu.Unlock()
-}
-
-func (s *Store) isPlainWokenJob(jobID string) bool {
-	jobID = strings.TrimSpace(jobID)
-	if jobID == "" {
-		return false
-	}
-	s.plainWokenJobsMu.Lock()
-	_, ok := s.plainWokenJobs[jobID]
-	s.plainWokenJobsMu.Unlock()
-	return ok
-}
-
 func retryProducerFacts(ctx context.Context, s *Store, watchID string) error {
 	reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id=? AND slot_released=0`, watchID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -159,18 +135,8 @@ func replayProducerFacts(ctx context.Context, s *Store, reg Registration) error 
 }
 
 func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, snap WorkerWatchStateSnapshot) error {
-	filteredSnap := snap
-	if len(snap.SettledWorkers) > 0 {
-		kept := make([]SettledWorkerFact, 0, len(snap.SettledWorkers))
-		for _, w := range snap.SettledWorkers {
-			if !s.isPlainWokenJob(w.JobID) {
-				kept = append(kept, w)
-			}
-		}
-		filteredSnap.SettledWorkers = kept
-	}
 	req := RegisterRequest{Owner: reg.Owner, Conditions: reg.Conditions, Cursors: reg.Cursors, Repeat: true}
-	facts, _ := coordinatorSnapshotMatches(req, filteredSnap, true)
+	facts, _ := coordinatorSnapshotMatches(req, snap, true)
 	for _, fact := range facts {
 		var cursors map[string]string
 		if fact.Outcome == WorkerOutcomeNeedsDecision {
