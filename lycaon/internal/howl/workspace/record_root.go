@@ -25,7 +25,7 @@ func (d *Directory) HoldRoot(ctx context.Context, key string) (recordcommits.Hel
 		return nil, err
 	}
 	path := filepath.Join(d.dir, key+".sqlite")
-	release, err := claimWrite(ctx, path)
+	release, err := d.acquire(ctx, key)
 	if err != nil {
 		unpin()
 		if errors.Is(err, ErrBusy) {

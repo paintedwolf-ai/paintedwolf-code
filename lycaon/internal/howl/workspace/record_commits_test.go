@@ -102,7 +102,7 @@ func (w *recordWorld) invocation(session, name, operation, text string, records 
 	}
 	return shell.Invocation{
 		Args: []string{filepath.Join(w.public, name+".db"), text}, Broker: recordBroker{broker, w.bench, session}, Budget: reviewBudget{},
-		OperationID: operation, Records: records, AdmitWrite: func(context.Context, shell.Write) error { return nil },
+		OperationID: operation, Records: records,
 	}
 }
 
