@@ -41,7 +41,8 @@ export function QueuePopover(props: Props) {
   const count = () => props.items.length + pending().length;
   const [open, setOpen] = createSignal(true);
   const [editingId, setEditingId] = createSignal<string | null>(null);
-  let savingEdit = false;
+  let editSeq = 0;
+  let savingEditSeq: number | null = null;
   const [dragIndex, setDragIndex] = createSignal<number | null>(null);
   const [dropIndex, setDropIndex] = createSignal<number | null>(null);
 
@@ -90,7 +91,8 @@ export function QueuePopover(props: Props) {
     if (editingId() == null) return;
     const id = editingId();
     const restore = document.activeElement === editEl;
-    savingEdit = false;
+    editSeq += 1;
+    savingEditSeq = null;
     setEditingId(null);
     props.onEndArrange();
     if (restore) restoreRow(id);
@@ -100,6 +102,8 @@ export function QueuePopover(props: Props) {
     if (props.sending) return;
     if (editingId() === item.id) return;
     closeEdit();
+    editSeq += 1;
+    savingEditSeq = null;
     setEditingId(item.id);
     props.onBeginArrange();
     queueMicrotask(() => {
@@ -108,13 +112,20 @@ export function QueuePopover(props: Props) {
     });
   };
 
-  const finishEditResult = (itemId: string, result: void | Promise<boolean | void>) => {
+  const finishEditResult = (
+    itemId: string,
+    seq: number,
+    savedValue: string,
+    result: void | Promise<boolean | void>,
+  ) => {
     if (result && typeof (result as Promise<boolean | void>).then === "function") {
-      savingEdit = true;
+      savingEditSeq = seq;
       void (result as Promise<boolean | void>).then((ok) => {
-        savingEdit = false;
+        if (savingEditSeq === seq) savingEditSeq = null;
         if (ok === false) return;
-        if (editingId() === itemId) closeEdit();
+        if (editingId() !== itemId || editSeq !== seq) return;
+        if ((editEl?.value.trim() ?? "") !== savedValue) return;
+        closeEdit();
       });
       return;
     }
@@ -122,12 +133,13 @@ export function QueuePopover(props: Props) {
   };
 
   const saveEdit = (item: QueueItem) => {
-    if (editingId() !== item.id || savingEdit) return;
+    if (editingId() !== item.id || savingEditSeq === editSeq) return;
+    const seq = editSeq;
     const value = editEl?.value.trim() ?? "";
     if (!value) {
-      finishEditResult(item.id, props.onRemove(item.id));
+      finishEditResult(item.id, seq, value, props.onRemove(item.id));
     } else if (value !== item.text) {
-      finishEditResult(item.id, props.onUpdate(item.id, value));
+      finishEditResult(item.id, seq, value, props.onUpdate(item.id, value));
     } else {
       closeEdit();
     }
