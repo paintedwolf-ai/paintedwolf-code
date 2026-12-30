@@ -528,7 +528,7 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 			if err := checkAgentMutationPolicies(ctx, tctx, displaced); err != nil {
 				return err
 			}
-			if err := applyWorkerEffect(ctx, tctx, displaced, func() (writeOutcome, error) {
+			if _, err := applyWorkerEffect(ctx, tctx, displaced, func() (writeOutcome, error) {
 				return entryOutcome(fseffect.RemoveTreeGuarded(to.Location, summary.identity))
 			}); err != nil {
 				return err
@@ -725,7 +725,13 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 	}
 	for i, completion := range completions {
 		if completion.Result.Publication.Committed() {
-			recordAgentMutationPaths(context.WithoutCancel(ctx), tc, streams[i].mutation)
+			bgCtx := context.WithoutCancel(ctx)
+			activityID := tc.Identity.ToolCallID
+			if i < len(ids) && ids[i] != "" {
+				activityID = ids[i]
+			}
+			tc.RecordCheckoutUsed(bgCtx, streams[i].mutation.AbsPath, activityID)
+			recordAgentMutationPaths(bgCtx, tc, streams[i].mutation)
 			tc.RecordModelAuthoredCredentials(ctx, streams[i].mutation.AbsPath, streams[i].mutation.After)
 		}
 	}

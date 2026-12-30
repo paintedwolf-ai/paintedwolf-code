@@ -11,9 +11,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type workerCoordSpy struct {
@@ -218,4 +220,126 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 		t.Fatalf("committed publication error=%v delivered=%v", err, delivered)
 	}
 	check("late")
+}
+
+type checkoutUsageSpy struct {
+	recorded []string
+}
+
+func (s *checkoutUsageSpy) RecordCheckoutActivity(_ context.Context, _ tools.ToolContext, targetPath, activityID string, relation tools.CheckoutUsageRelation) string {
+	s.recorded = append(s.recorded, string(relation)+":"+targetPath+":"+activityID)
+	return activityID
+}
+
+func (*checkoutUsageSpy) NotifyCheckoutChange(context.Context, tools.ToolContext, string) {}
+
+func (*checkoutUsageSpy) ResolvePathCheckout(string, string) (tools.ResolvedCheckoutPath, bool) {
+	return tools.ResolvedCheckoutPath{}, false
+}
+
+type recordingPending struct {
+	id          string
+	finished    bool
+	committed   int
+	publication *fseffect.PublicationState
+}
+
+var _ sourceeffect.Pending = (*recordingPending)(nil)
+
+func (p *recordingPending) ID() string { return p.id }
+
+func (p *recordingPending) Finish(_ context.Context, publication *fseffect.PublicationState, err error) error {
+	p.finished = true
+	p.publication = publication
+	if publication != nil && publication.Committed() || publication == nil && err == nil {
+		p.committed++
+	}
+	return err
+}
+
+func TestApplyPreparedMutationUnchangedDoesNotCommitOrRecordCheckout(t *testing.T) {
+	root := t.TempDir()
+	spy := &workerCoordSpy{}
+	checkouts := &checkoutUsageSpy{}
+	out := &tools.ToolInvocationOut{}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", ToolCallID: "call-1", WorkerJobID: "worker"},
+		Source: tools.InvocationSource{
+			WorkerBranchRoot: root, WorkerCoord: spy, CheckoutUsage: checkouts,
+			Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}},
+		},
+		Effects: tools.InvocationEffects{Out: out},
+	}
+	dirPath := filepath.Join(root, "already-there")
+	unchangedJournal := &recordingPending{id: "op-unchanged"}
+	err := applyPreparedAgentMutation(t.Context(), tc, agentMutation{Op: api.SourceChangeOpCreate, AbsPath: dirPath, IsDir: true}, unchangedJournal, func() (writeOutcome, error) {
+		return writeUnchanged, nil
+	})
+	testutil.FailErr(t, "unchanged mkdir should succeed without error", err)
+	if !unchangedJournal.finished || unchangedJournal.committed != 0 || unchangedJournal.publication == nil || unchangedJournal.publication.Committed() {
+		t.Fatalf("unchanged journal = %+v, want finished non-committed", unchangedJournal)
+	}
+	if len(checkouts.recorded) != 0 || len(out.ChangedFiles.Paths) != 0 || spy.after != 0 || spy.untracked {
+		t.Fatalf("unchanged mutation recorded side effects: checkouts=%v changed=%v spy=%+v", checkouts.recorded, out.ChangedFiles.Paths, spy)
+	}
+
+	// Contrast: a committed mutation records the journal, checkout, changed path, and worker write.
+	createdPath := filepath.Join(root, "created-by-us")
+	testutil.FailErr(t, "mkdir created", os.Mkdir(createdPath, 0o755))
+	committedJournal := &recordingPending{id: "op-committed"}
+	err = applyPreparedAgentMutation(t.Context(), tc, agentMutation{Op: api.SourceChangeOpCreate, AbsPath: createdPath, IsDir: true}, committedJournal, func() (writeOutcome, error) {
+		return writeCommitted, nil
+	})
+	testutil.FailErr(t, "committed mkdir", err)
+	if !committedJournal.finished || committedJournal.committed != 1 {
+		t.Fatalf("committed journal = %+v, want committed=1", committedJournal)
+	}
+	if len(checkouts.recorded) != 1 || checkouts.recorded[0] != string(tools.CheckoutUsageUsed)+":"+createdPath+":op-committed" {
+		t.Fatalf("committed checkouts = %v", checkouts.recorded)
+	}
+	if !slices.Equal(out.ChangedFiles.Paths, []string{createdPath}) || spy.after != 1 {
+		t.Fatalf("committed side effects: changed=%v spy.after=%d", out.ChangedFiles.Paths, spy.after)
+	}
+}
+
+func TestPublishAgentStreamsRecordsCheckoutUsed(t *testing.T) {
+	root := t.TempDir()
+	checkouts := &checkoutUsageSpy{}
+	journal := &policyFenceJournal{}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", ToolCallID: "call-batch"},
+		Source: tools.InvocationSource{
+			SourceMutations: journal,
+			CheckoutUsage:   checkouts,
+			Roots:           []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}},
+			ActiveRootID:    "root",
+		},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+	var stages []*agentStreamStage
+	var wantPaths []string
+	for _, name := range []string{"a.txt", "b.txt"} {
+		abs := filepath.Join(root, name)
+		wantPaths = append(wantPaths, abs)
+		stage, _, err := stageAgentStream(t.Context(), tc, agentStreamRequest{
+			Target: testMutationTarget(abs), Source: strings.NewReader("batch " + name), KnownAbsent: true,
+		})
+		testutil.FailErr(t, "stage "+name, err)
+		t.Cleanup(stage.Close)
+		stages = append(stages, stage)
+	}
+	_, pending, err := publishAgentStreams(t.Context(), tc, nil, stages)
+	testutil.FailErr(t, "publishAgentStreams", err)
+	if pending != nil {
+		pending.Close()
+	}
+	if len(checkouts.recorded) != len(wantPaths) {
+		t.Fatalf("batch checkout records = %v, want %d entries for %v", checkouts.recorded, len(wantPaths), wantPaths)
+	}
+	for i, abs := range wantPaths {
+		wantPrefix := string(tools.CheckoutUsageUsed) + ":" + abs + ":"
+		if !strings.HasPrefix(checkouts.recorded[i], wantPrefix) {
+			t.Fatalf("checkout[%d] = %q, want prefix %q", i, checkouts.recorded[i], wantPrefix)
+		}
+	}
 }

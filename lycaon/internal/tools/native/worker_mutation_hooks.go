@@ -74,7 +74,7 @@ func publishReplacement(ctx context.Context, tc tools.ToolContext, path string, 
 	return result, err
 }
 
-func applyWorkerEffect(ctx context.Context, tc tools.ToolContext, mutation agentMutation, apply func() (writeOutcome, error)) error {
+func applyWorkerEffect(ctx context.Context, tc tools.ToolContext, mutation agentMutation, apply func() (writeOutcome, error)) (writeOutcome, error) {
 	settle := beginWorkerEffect(tc)
 	outcome, err := apply()
 	if outcome == writeCommitted {
@@ -84,7 +84,7 @@ func applyWorkerEffect(ctx context.Context, tc tools.ToolContext, mutation agent
 		}
 	}
 	settle(outcome == writeUnconfirmed)
-	return err
+	return outcome, err
 }
 
 func observeCommittedWorkerWrite(ctx context.Context, tctx tools.ToolContext, absPath, sha256Hex string, size int64) {
