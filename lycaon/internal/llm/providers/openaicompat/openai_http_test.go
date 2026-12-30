@@ -3,8 +3,10 @@ package openaicompat
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,11 +44,10 @@ func TestStreamingHTTPClientAllowsLongStreamBody(t *testing.T) {
 		if flusher, ok := w.(http.Flusher); ok {
 			flusher.Flush()
 		}
-		for i := 0; i < 5; i++ {
-			fmt.Fprint(w, "data: chunk\n\n")
-			if flusher, ok := w.(http.Flusher); ok {
-				flusher.Flush()
-			}
+		time.Sleep(80 * time.Millisecond)
+		fmt.Fprint(w, "data: delayed-chunk\n\n")
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
 		}
 		fmt.Fprintln(w, "data: [DONE]")
 		if flusher, ok := w.(http.Flusher); ok {
@@ -56,6 +57,7 @@ func TestStreamingHTTPClientAllowsLongStreamBody(t *testing.T) {
 	defer mockServer.Close()
 
 	client := providerhttp.NewStreamingClient(50 * time.Millisecond)
+	defer client.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, mockServer.URL, nil)
 	if err != nil {
 		t.Fatalf("new request: %v", err)
@@ -64,7 +66,14 @@ func TestStreamingHTTPClientAllowsLongStreamBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("do: %v", err)
 	}
+	raw, readErr := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
+	if readErr != nil {
+		t.Fatalf("read delayed stream body: %v", readErr)
+	}
+	if !strings.Contains(string(raw), "data: delayed-chunk") || !strings.Contains(string(raw), "data: [DONE]") {
+		t.Fatalf("delayed stream body = %q, want delayed-chunk and [DONE]", string(raw))
+	}
 }
 
 // Non-streaming generation needs a longer header wait.
