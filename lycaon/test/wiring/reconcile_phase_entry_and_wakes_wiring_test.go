@@ -776,21 +776,20 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 		{name: "human_transition"},
 	}
 	outcomes := []struct {
-		name string
-		fail bool
+		name               string
+		legOpt             Option
+		expectRunFailed    bool
+		expectFailedWorker bool
 	}{
-		{name: "workers_finish", fail: false},
-		{name: "workers_fail", fail: true},
+		{name: "workers_finish", legOpt: WithAutoCompleteLegs()},
+		{name: "worker_dispatch_fails", legOpt: WithFailingLegs(), expectRunFailed: true},
+		{name: "workers_fail", legOpt: WithAutoFailLegs(), expectRunFailed: true, expectFailedWorker: true},
 	}
 
 	for _, mode := range modes {
 		for _, outcome := range outcomes {
 			t.Run(mode.name+"/"+outcome.name, func(t *testing.T) {
-				legOpt := WithAutoCompleteLegs()
-				if outcome.fail {
-					legOpt = WithFailingLegs()
-				}
-				h := BuildForTest(t, legOpt, WithRecordingLLM())
+				h := BuildForTest(t, outcome.legOpt, WithRecordingLLM())
 				limits := &enabledLoopLimits{}
 				limits.enabled.Store(false)
 				h.Sessions.Manager.Limits.SetProvider(limits)
@@ -849,11 +848,25 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 					testutil.FailErr(t, "human FireTransition", err)
 				}
 
-				if outcome.fail {
+				if outcome.expectRunFailed {
 					testutil.WaitFor(t, "run fails after worker failure", func() bool {
 						got, getErr := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
 						return getErr == nil && got != nil && got.Status == api.WorkflowRunStatusFailed
 					})
+					if outcome.expectFailedWorker {
+						tasks, listErr := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
+						testutil.FailErr(t, "ListByWorkflowRunID", listErr)
+						sawFailed := false
+						for _, task := range tasks {
+							if task.Status == api.WorkerStatusFailed {
+								sawFailed = true
+								break
+							}
+						}
+						if !sawFailed {
+							t.Fatalf("expected at least one started worker to settle as failed, got %+v", tasks)
+						}
+					}
 				} else {
 					testutil.WaitFor(t, "run advances to done after workers finish", func() bool {
 						got, getErr := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)

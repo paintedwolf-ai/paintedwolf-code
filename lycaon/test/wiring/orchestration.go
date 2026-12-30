@@ -31,12 +31,32 @@ func (a *autoCompleteTopologyWorkers) DispatchUnit(ctx context.Context, batchID,
 	})
 }
 
+type autoFailTopologyWorkers struct {
+	orchestration.TopologyWorkers
+	queue worker.WorkerQueue
+	tasks worker.WorkerTasks
+	mu    sync.Mutex
+}
+
+func (a *autoFailTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	unit, err := a.GetUnit(ctx, batchID, unitID)
+	if err != nil {
+		return nil, err
+	}
+	return workertopologytest.DispatchAndSettle(ctx, a.TopologyWorkers, a.queue, a.tasks, batchID, unitID, wire.WorkerResult{
+		Status:  string(wire.WorkerSummaryStatusFailed),
+		Summary: unit.WorkID + " failed",
+	})
+}
+
 type failingTopologyWorkers struct {
 	orchestration.TopologyWorkers
 }
 
 func (f *failingTopologyWorkers) DispatchUnit(context.Context, string, string) (*orchestration.TopologyUnit, error) {
-	return nil, errors.New("synthetic worker step failure")
+	return nil, errors.New("synthetic worker dispatch failure")
 }
 
 func failingLegsOrchestrator(deps orchestration.OrchestratorDeps) orchestration.Orchestrator {
