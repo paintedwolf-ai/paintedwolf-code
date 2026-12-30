@@ -175,6 +175,9 @@ func TestRegisteredRetirementsReproduceReleasedCorpusRows(t *testing.T) {
 					if r.Table == "source_worktrees" {
 						releasedstore.SeedSourceWorktrees(t, database)
 					}
+					if r.Table == "worker_outcome_deliveries" {
+						seedWorkerOutcomes(t, database)
+					}
 					var captured []string
 					if r.Table == "session_progress" && r.Column == "content" {
 						releasedstore.SeedSessionProgress(t, database)
@@ -192,6 +195,9 @@ func TestRegisteredRetirementsReproduceReleasedCorpusRows(t *testing.T) {
 					testutil.FailErr(t, "upgrade corpus store", db.UpgradeStaged(t.Context(), file))
 					upgraded, err := db.OpenReadOnly(t.Context(), file)
 					testutil.FailErr(t, "open upgraded store", err)
+					if r.Table == "worker_outcome_deliveries" {
+						checkWorkerOutcomes(t, upgraded)
+					}
 					rebuilt := retirementRows(t, upgraded, r.Rebuild)
 					testutil.FailErr(t, "close upgraded store", upgraded.Close())
 					if !slices.Equal(rebuilt, captured) {
@@ -290,5 +296,47 @@ func TestShippedProgressPreservesUnicodeLabelBoundaries(t *testing.T) {
 	}
 	if want := []string{"Check output", "Keep prefix"}; !slices.Equal(rows, want) {
 		t.Fatalf("captured labels = %q, want %q", rows, want)
+	}
+}
+
+func seedWorkerOutcomes(t *testing.T, database *sql.DB) {
+	t.Helper()
+	_, err := database.ExecContext(t.Context(), `
+		INSERT INTO sessions (id, project_id, owner_person_id, posture, created_at, activity_at, updated_at)
+		SELECT 'receipt-parent', project_id, owner_person_id, 'build', created_at, activity_at, updated_at FROM sessions LIMIT 1;
+		INSERT INTO sessions (id, project_id, owner_person_id, posture, parent_session_id, created_at, activity_at, updated_at)
+		SELECT 'receipt-child', project_id, owner_person_id, 'build', id, created_at, activity_at, updated_at FROM sessions WHERE id = 'receipt-parent';
+		WITH jobs(id, status, child, result, error) AS (VALUES
+			('receipt-read', 'complete', NULL, '{}', NULL),
+			('receipt-open', 'complete', NULL, '{}', NULL),
+			('receipt-answered', 'held', 'receipt-child', '{"status":"needs_decision"}', NULL),
+			('receipt-failed', 'failed', NULL, NULL, 'interrupted'),
+			('receipt-canceled', 'canceled', NULL, NULL, NULL))
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, result_json, error, created_at)
+		SELECT j.id, s.project_id, s.id, j.child, 'researcher', j.status, 'prompt', 'brief', j.result, j.error, s.created_at
+		FROM jobs j JOIN sessions s ON s.id = 'receipt-parent';
+		INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at)
+		SELECT 'result-' || id, id, status, result_json, created_at FROM worker_jobs WHERE id IN ('receipt-read', 'receipt-open');
+		INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at)
+		SELECT child_session_id, id, '{}', created_at FROM worker_jobs WHERE id = 'receipt-answered';
+		INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at)
+		SELECT id, created_at FROM worker_jobs WHERE id IN ('receipt-read', 'receipt-answered', 'receipt-failed');`)
+	testutil.FailErr(t, "seed released outcomes", err)
+}
+
+func checkWorkerOutcomes(t *testing.T, database *sql.DB) {
+	t.Helper()
+	got := retirementRows(t, database, `
+		SELECT worker_job_id, outcome_kind, delivered_at IS NOT NULL
+		FROM worker_current_outcomes WHERE parent_session_id = 'receipt-parent' AND outcome_id <> ''`)
+	want := []string{
+		`["receipt-answered","decision",1]`,
+		`["receipt-canceled","result",0]`,
+		`["receipt-failed","result",1]`,
+		`["receipt-open","result",0]`,
+		`["receipt-read","result",1]`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("upgraded outcomes %v, want %v", got, want)
 	}
 }

@@ -74,7 +74,6 @@ type PromotedDocumentWriter interface {
 // MergeSessionLister supplies pending and live overlay sets.
 type MergeSessionLister interface {
 	ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
-	ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 }
 
 // WorkerCoordinationCleanup releases landed worker coordination state.

@@ -238,3 +238,70 @@ func canonicalDirPath(p string) (string, error) {
 	}
 	return filepath.Clean(realPath), nil
 }
+
+// bindPriorRefs rebuilds the allowable previous tips for apply and recovery.
+// Only committed imports on this lane and into this root authorize an advance.
+// The transaction is named for the published child even for a composed preview.
+func (s *Store) bindPriorRefs(m *Manifest, targets map[string]rootIdentity, primary string) error {
+	if len(m.ParentCheckpoints) == 0 {
+		return nil
+	}
+	chain, err := s.loadLaneCheckpointChain(m.ParentCheckpoints[0], m.WorkerID)
+	if err != nil {
+		return err
+	}
+	for _, parent := range chain {
+		if parent.ProjectID != m.ProjectID || parent.CheckpointID == m.CheckpointID {
+			return ErrOwnershipMismatch
+		}
+		id := "tx-" + parent.CheckpointID
+		rec, found, err := s.LoadPromotionRecord(id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		if rec.TransactionID != id || rec.State != PromotionStateApplied {
+			return ErrInvalidManifest
+		}
+		if rec.RefImportStatus != EffectCompleted {
+			continue
+		}
+		if err := rec.bindRootRefs(targets, primary, "", m.WorkerID, m.PrivateGit.Refs, &m.PrivateGit.PriorLandedRefs); err != nil {
+			return err
+		}
+		for rootID, root := range m.PrivateGit.Roots {
+			if err := rec.bindRootRefs(targets, rootID, rootID+":", m.WorkerID, root.Refs, &root.PriorLandedRefs); err != nil {
+				return err
+			}
+			m.PrivateGit.Roots[rootID] = root
+		}
+	}
+	return nil
+}
+
+func (rec PromotionJournalRecord) bindRootRefs(targets map[string]rootIdentity, rootID, prefix, worker string, refs map[string]string, previous *map[string]string) error {
+	dir := rec.TargetRoots[rootID]
+	if dir == "" || dir != targets[rootID].Path {
+		return nil
+	}
+	for name := range refs {
+		suffix, err := ValidateGitRefName(name)
+		if err != nil {
+			return err
+		}
+		oid, ok := rec.ImportedRefs[prefix+"refs/lycaon/workers/"+worker+"/"+suffix]
+		if !ok {
+			continue
+		}
+		if !isHexOID(oid) || isAllZeroOID(oid) {
+			return ErrInvalidManifest
+		}
+		if *previous == nil {
+			*previous = make(map[string]string)
+		}
+		(*previous)[name] = oid
+	}
+	return nil
+}

@@ -260,9 +260,11 @@ func (s *MergeService) assessChildRebases(ctx context.Context, chat ChatResults,
 			// It could not land whatever the comparison said.
 			continue
 		}
-		if task, ok := s.Queue.Get(carrier.JobID); ok && task != nil {
-			children = append(children, *task)
+		task, ok := s.Queue.Get(carrier.JobID)
+		if !ok || task == nil {
+			return nil, nil, fmt.Errorf("read carrying result %s before rebase", carrier.JobID)
 		}
+		children = append(children, *task)
 	}
 	var outs []api.OverlayRebaseOutcome
 	var updates []MergeStatusUpdate

@@ -52,6 +52,7 @@ type WorkerQueue interface {
 	EnqueueWithTx(ctx context.Context, projectID string, task api.WorkerTask, write func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error)) (api.WorkerTask, error)
 	ClaimNext(ctx context.Context, req ClaimRequest) (*api.WorkerTask, error)
 	Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
+	CompleteDelivered(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
 	// Retry closes the current attempt and returns the semantic job to pending.
 	Retry(ctx context.Context, claimed *api.WorkerTask, err error) (bool, error)
 	Park(ctx context.Context, claimed *api.WorkerTask) (bool, error)
@@ -132,28 +133,6 @@ func captureWorkerSubject(tctx tools.ToolContext, queue subjectQueue, id string)
 	if ok && task != nil && strings.TrimSpace(task.ParentSessionID) == strings.TrimSpace(tctx.Identity.SessionID) {
 		tctx.SetDisplaySubject(task.Brief)
 	}
-}
-
-// filterLiveOverlays keeps the write overlays promote or reject can still
-// target: in-flight write workers, and ended ones that kept a workspace and
-// still have an in-flight merge status.
-func filterLiveOverlays(tasks []api.WorkerTask) []api.WorkerTask {
-	out := make([]api.WorkerTask, 0, len(tasks))
-	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() {
-			continue
-		}
-		if !task.Status.IsTerminal() {
-			if task.MergeStatus == "" || task.MergeStatus.IsInFlight() {
-				out = append(out, task)
-			}
-			continue
-		}
-		if strings.TrimSpace(task.WorkspaceRoot) != "" && task.MergeStatus.IsInFlight() {
-			out = append(out, task)
-		}
-	}
-	return out
 }
 
 // ExecuteFailureRenderer renders Den-facing worker execute failure copy.

@@ -608,7 +608,7 @@ func (s *MergeService) stackedPromotionRequest(chat ChatResults, task *api.Worke
 }
 
 func (s *MergeService) stackedPromotionPlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*recovery.StackedPromotionPlan, *recovery.Coordinator, error) {
-	coordinator, request, err := s.stackedPromotionRequest(chat, roots, manifest, promoter, choices)
+	coordinator, request, err := s.stackedPromotionRequest(chat, task, roots, manifest, promoter, choices)
 	if err != nil {
 		return nil, nil, err
 	}

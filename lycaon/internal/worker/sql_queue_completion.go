@@ -20,11 +20,19 @@ import (
 // Complete commits the result only while the claim remains current.
 func (q *SQLQueue) Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
 	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
-		return q.completeAdmitted(ctx, claimed, result)
+		return q.completeAdmitted(ctx, claimed, result, deliveryPending)
 	})
 }
 
-func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
+// CompleteDelivered settles a result supplied in the initial prompt. It must
+// never be visible to the poller as an outstanding notification.
+func (q *SQLQueue) CompleteDelivered(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
+	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
+		return q.completeAdmitted(ctx, claimed, result, deliveryIncluded)
+	})
+}
+
+func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult, delivery resultDelivery) (bool, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
@@ -44,7 +52,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	}
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, jobComplete, result.Summary, result.ChangeReport)
-	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, overlayPath, checkpointID, criteriaJSON)
+	completion, err := q.store.CompleteJob(ctx, delivery, jobID, result, claimed.ClaimToken, mergeStatus, overlayPath, checkpointID, criteriaJSON)
 	if err != nil || !completion.Committed || completion.Suspended {
 		q.Branches.discardOverlay(ctx, overlayPath)
 	}

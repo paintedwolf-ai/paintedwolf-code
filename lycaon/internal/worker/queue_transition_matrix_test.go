@@ -35,6 +35,9 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 	"Complete": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
 	},
+	"CompleteDelivered": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
+		return q.CompleteDelivered(ctx, task, api.WorkerResult{Status: "complete"})
+	},
 	"Retry": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.Retry(ctx, task, errors.New("retry error"))
 	},

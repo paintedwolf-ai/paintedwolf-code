@@ -208,13 +208,8 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, tasks worker.
 			return PreparedOverlay{}, fmt.Errorf("prepared worker did not reach its declared validation outcome")
 		}
 	}
-	// Fixture results arrive with the initial prompt. Acknowledge their delivery
-	// before settlement so the live poller cannot wake an unprompted coordinator.
-	if err := queue.MarkOutcomeDelivered(ctx, id); err != nil {
-		return PreparedOverlay{}, err
-	}
 	branch.ClaimToken = claimed.ClaimToken
-	completed, err := queue.Complete(ctx, branch, api.WorkerResult{
+	completed, err := queue.CompleteDelivered(ctx, branch, api.WorkerResult{
 		Status: string(status), Summary: overlay.Label,
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: status, FilesModified: paths,
 			RemainingRisk: []string{"Changes have not been integrated."}},

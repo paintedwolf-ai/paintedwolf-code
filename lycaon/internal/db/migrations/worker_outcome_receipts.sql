@@ -38,7 +38,7 @@ WHERE EXISTS (
 );
 
 -- Synthesize missing terminal worker_results only where status is explainable.
--- Never transfer an old delivery receipt onto a migration-synthesized failure.
+-- Released receipts identify only the job. Preserve them on its current outcome.
 -- Unexplained terminal records remain without a row so readers surface that job as unreadable.
 INSERT INTO worker_results (id, worker_job_id, status, result_json, error, failure_json, created_at, delivered_at)
 SELECT
@@ -50,13 +50,10 @@ SELECT
         WHEN wj.status = 'canceled' THEN '{"status":"canceled"}'
         ELSE NULL
     END,
-    wj.error,
+    COALESCE(wj.error, ''),
     wj.failure_json,
-    COALESCE(wj.completed_at, wj.updated_at, wj.created_at),
-    CASE
-        WHEN wj.status = 'failed' THEN NULL
-        ELSE (SELECT wod.delivered_at FROM worker_outcome_deliveries wod WHERE wod.worker_job_id = wj.id)
-    END
+    COALESCE(wj.completed_at, wj.created_at),
+    (SELECT wod.delivered_at FROM worker_outcome_deliveries wod WHERE wod.worker_job_id = wj.id)
 FROM worker_jobs wj
 WHERE wj.status IN ('complete', 'failed', 'canceled')
   AND NOT EXISTS (SELECT 1 FROM worker_results wr WHERE wr.worker_job_id = wj.id)
@@ -65,8 +62,6 @@ WHERE wj.status IN ('complete', 'failed', 'canceled')
       OR (wj.status = 'failed' AND (wj.error != '' OR (wj.failure_json IS NOT NULL AND wj.failure_json != '')))
       OR (wj.status = 'complete' AND wj.result_json IS NOT NULL AND wj.result_json != '')
   );
-
-DROP TABLE worker_outcome_deliveries;
 
 CREATE VIEW IF NOT EXISTS worker_current_outcomes AS
 SELECT

@@ -45,21 +45,13 @@ import (
 
 // faultWorkspaces wraps workspace.Manager with deterministic gate and failure hooks.
 type faultWorkspaces struct {
-	inner     *workspace.Manager
+	*workspace.Manager
 	mu        sync.Mutex
 	enterGate chan struct{}
 	exitGate  chan struct{}
 	failErr   error
 	calls     atomic.Int64
 	evicted   []string
-}
-
-func (w *faultWorkspaces) CheckFolder(ctx context.Context, root string) error {
-	return w.inner.CheckFolder(ctx, root)
-}
-
-func (w *faultWorkspaces) DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error {
-	return w.inner.DiscardUnboundBranch(ctx, roots, activeID, jobID, confirm)
 }
 
 func (w *faultWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error) {
@@ -77,7 +69,7 @@ func (w *faultWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projec
 	if fail != nil {
 		return nil, workspace.SandboxLayout{}, fail
 	}
-	return w.inner.CreateWorkerBranch(ctx, roots, activeRootID, viewID)
+	return w.Manager.CreateWorkerBranch(ctx, roots, activeRootID, viewID)
 }
 
 func (w *faultWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error) {
@@ -88,14 +80,14 @@ func (w *faultWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots [
 	if fail != nil {
 		return nil, workspace.SandboxLayout{}, fail
 	}
-	return w.inner.CreateStackedWorkerBranch(ctx, roots, activeRootID, viewID, parentCheckpointID)
+	return w.Manager.CreateStackedWorkerBranch(ctx, roots, activeRootID, viewID, parentCheckpointID)
 }
 
 func (w *faultWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
 	w.mu.Lock()
 	w.evicted = append(w.evicted, binding.Root)
 	w.mu.Unlock()
-	return w.inner.DestroyWorkerWorkspace(ctx, binding)
+	return w.Manager.DestroyWorkerWorkspace(ctx, binding)
 }
 
 type mutableLaneState struct {
@@ -156,7 +148,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	testutil.FailErr(t, "open checkpoint coordinator", err)
 	mgr.WithRecovery(rec)
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
-	fw := &faultWorkspaces{inner: mgr}
+	fw := &faultWorkspaces{Manager: mgr}
 	records := workerrecords.New(sqlDB)
 	ls := &mutableLaneState{LaneState: workerlane.NewM14State(queue.reads)}
 	lanes := &WorkerLanes{Lanes: workerlane.New(fw, records), Records: records, State: ls, Checkpoints: rec}
@@ -641,7 +633,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	testutil.FailErr(t, "latest prep before", err)
 	_, refreshed, err := e.lanes.Lanes.RefreshIdle(t.Context(), workerlane.Request{
 		Actor: e.coord, Op: workerrecords.Op{ID: "late-prep"}, WorkerID: w.ID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true},
 		Roots: e.roots, ActiveRootID: "root-id",
 	})
 	if err != nil || refreshed {
@@ -649,7 +641,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	}
 	_, admitErr := e.lanes.Lanes.Admit(t.Context(), workerlane.Request{
 		Actor: e.coord, Op: workerrecords.Op{ID: "late-admit"}, WorkerID: w.ID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true},
 		Roots: e.roots, ActiveRootID: "root-id",
 	})
 	if !errors.Is(admitErr, workerlane.ErrClosed) {
@@ -775,7 +767,7 @@ func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T
 	t.Run("settled_pending_without_checkpoint", func(t *testing.T) {
 		e := newRaceQualificationEnv(t)
 		e.queue.Branches.SetWorkerLanes(nil)
-		e.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{e.workspaces.inner})
+		e.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{e.workspaces.Manager})
 		e.insertChildSession(t, "child-mat", "implementer")
 		_, eff, err := e.invoke(t, "task", "start-mat", map[string]any{
 			"name": "mat", "agent_type": "implementer", "scope": map[string]any{"mode": "write"},

@@ -307,8 +307,8 @@ func TestOversizedExceptionAllowedOncePerCoordinatorRequest(t *testing.T) {
 				if totalBytes > workerrecords.MaxHistoryPageBytes {
 					t.Fatalf("request %d exceeded byte cap: %d > %d (%d lines)", req, totalBytes, workerrecords.MaxHistoryPageBytes, len(page.Lines))
 				}
-				if len(page.Lines) != 1 || len(page.Pages) != 1 {
-					t.Fatalf("request %d delivered %d lines / %d pages, want 1 oversized message alone", req, len(page.Lines), len(page.Pages))
+				if len(page.Lines) != 1 || len(page.Pending) != 1 {
+					t.Fatalf("request %d delivered %d lines / %d pages, want 1 oversized message alone", req, len(page.Lines), len(page.Pending))
 				}
 				delivered += len(page.Lines)
 				if delivered < totalExpected && !page.More {
@@ -317,7 +317,7 @@ func TestOversizedExceptionAllowedOncePerCoordinatorRequest(t *testing.T) {
 				if delivered == totalExpected && page.More {
 					t.Fatalf("final request %d still set More", req)
 				}
-				testutil.FailErr(t, "commit", f.delivery.CommitMessages(t.Context(), "coord", page))
+				testutil.FailErr(t, "commit", f.delivery.CommitMessages(t.Context(), "coord", fmt.Sprintf("response-%d", req), page.Pending))
 			}
 
 			for name, want := range wantPerWorker {
