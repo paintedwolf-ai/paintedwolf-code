@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
 
 // RememberCommandSourceDelivery credits exact delivered lines and whole documents
@@ -184,7 +183,7 @@ func RememberCommandDocumentWindow(ctx context.Context, tc ToolContext, window P
 	if doc.ID != window.DocumentID || doc.Revision != window.DocumentRevision {
 		return
 	}
-	lines := toolkit.SplitLines(doc.Text)
+	lines := textfile.SplitLines(doc.Text)
 	if !MatchesWholeDocumentWindow(doc, lines, window.StartLine, window.EndLine, window.Body) {
 		return
 	}

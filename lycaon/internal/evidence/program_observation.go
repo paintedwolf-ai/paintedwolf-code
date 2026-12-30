@@ -158,20 +158,30 @@ func programObservationExcerptBodies(rec Record) []string {
 			output = append(output, body)
 			continue
 		}
-		receipt, content, ok := parseProgramObservation(body)
-		if !ok {
-			continue
-		}
-		if !toolpresentation.CommandResultProjectsStreams(rec.SourceTool) {
+		content, result, ok := decodeProgramObservation(body)
+		switch {
+		case !ok:
+		case !toolpresentation.CommandResultProjectsStreams(rec.SourceTool):
 			output = append(output, content)
-			continue
-		}
-		if result, _, ok := toolpresentation.DecodeCommandResult(content, &receipt); ok {
+		case result != nil:
 			stdout, stderr := result.Streams()
 			output = append(output, stdout, stderr)
 		}
 	}
 	return output
+}
+
+// decodeProgramObservation splits a stored program observation. result is nil
+// when content is not the whole outcome of a program.
+func decodeProgramObservation(stored string) (content string, result *toolpresentation.CommandResult, ok bool) {
+	receipt, content, ok := parseProgramObservation(stored)
+	if !ok {
+		return "", nil, false
+	}
+	if decoded, _, whole := toolpresentation.DecodeCommandResult(content, &receipt); whole {
+		result = &decoded
+	}
+	return content, result, true
 }
 
 // ProgramPublicationKey locates an unfinished publication.
@@ -196,6 +206,8 @@ type ProgramHTTPProvenance struct {
 	CustodyPaths     []string
 	CustodyTrees     []string
 	ClearedPaths     []string
+	// Origin is the result that placed the custody, when no program did.
+	Origin Origin `json:",omitzero"`
 }
 
 // BuildProgramHTTPRecord constructs an http_response ledger record for a command

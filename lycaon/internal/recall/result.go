@@ -23,10 +23,21 @@ type Result struct {
 	// Issues names executor failures. Present only with a degraded resolution.
 	Issues []string `json:"issues,omitempty"`
 	// NextAction names a reachable exit when the answer was not what the caller
-	// wanted.
+	// wanted. The tool renders it from the facts above.
 	NextAction  string               `json:"next_action,omitempty"`
 	Receipt     Receipt              `json:"receipt"`
 	NextRequest *HistoryContinuation `json:"next_request,omitempty"`
+}
+
+// OpenFacts states what a search answer leaves open. A degraded answer with
+// hits lacks bodies; one without hits comes from an index that failed.
+func (r *Result) OpenFacts() map[string]any {
+	return map[string]any{
+		"resolution":     string(r.Resolution),
+		"bodies_missing": r.Resolution == ResolutionExecutorDegraded && len(r.Hits) > 0,
+		"truncated":      r.Truncated,
+		"removed":        r.Removed,
+	}
 }
 
 // Count carries an explicit relation so a capped generation is not presented as

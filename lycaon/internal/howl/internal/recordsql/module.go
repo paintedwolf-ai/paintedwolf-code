@@ -557,6 +557,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if err != nil {
 		return err
 	}
+	req.Columns = t.m.readCols[t.rel.object.Name]
 	// Table-valued arguments are text; optional (non-required) arguments also
 	// accept NULL (for example scan_comparison(new_scan_id, NULL) to select the
 	// default baseline). Any other value is a malformed argument.

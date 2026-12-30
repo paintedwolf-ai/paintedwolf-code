@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -38,17 +39,6 @@ func snapTailStart(data []byte, headEnd, capBytes int) int {
 		return start + idx + 1
 	}
 	return len(data)
-}
-
-func countLines(b []byte) int {
-	if len(b) == 0 {
-		return 0
-	}
-	n := bytes.Count(b, []byte{'\n'})
-	if b[len(b)-1] != '\n' {
-		n++
-	}
-	return n
 }
 
 func formatDecimalCommas(n int) string {
@@ -91,6 +81,7 @@ type deliveredOutputPart struct {
 
 func sampleOutput(reader io.Reader, budget int) (outputSample, error) {
 	sample := outputSample{budget: budget}
+	var lines textfile.LineCounter
 	buffer := make([]byte, 64<<10)
 	tailLimit := budget - budget/2 + 1
 	for {
@@ -98,7 +89,7 @@ func sampleOutput(reader io.Reader, budget int) (outputSample, error) {
 		if n > 0 {
 			data := buffer[:n]
 			sample.total += int64(n)
-			sample.lines += bytes.Count(data, []byte{'\n'})
+			lines.Add(data)
 			sample.last = data[n-1]
 			keep := min(n, max(0, budget-len(sample.head)))
 			sample.head = append(sample.head, data[:keep]...)
@@ -117,9 +108,7 @@ func sampleOutput(reader io.Reader, budget int) (outputSample, error) {
 			return sample, err
 		}
 	}
-	if sample.total > 0 && sample.last != '\n' {
-		sample.lines++
-	}
+	sample.lines = int(lines.Lines())
 	return sample, nil
 }
 
@@ -164,22 +153,25 @@ func (s outputSample) window(ctx context.Context, reach toolreach.Request, strea
 			return "", window, nil, err
 		}
 		window.Truncated = true
+		if s.total > 0 && s.last != '\n' {
+			notice = "\n" + notice
+		}
 		return string(s.head) + notice + "\n", window, []deliveredOutputPart{{0, s.head}}, nil
 	}
 	headEnd := snapHeadEnd(s.head, s.budget/2)
 	tailStart := snapTailStart(s.tail, 0, s.budget-s.budget/2)
 	head, tail := s.head[:headEnd], s.tail[tailStart:]
 	start := s.total - int64(len(tail))
-	omittedLines := s.lines - countLines(head) - countLines(tail)
-	nextLine := countLines(head) + 1
+	omittedLines := s.lines - textfile.CountLines(head) - textfile.CountLines(tail)
+	nextLine := textfile.CountLines(head) + 1
 	endLine := min(nextLine+149, nextLine+omittedLines-1)
 	notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(omittedLines), formatOmittedSize(start-int64(headEnd)), path, nextLine, max(nextLine, endLine), s.lines, s.total, complete)
 	if err != nil {
 		return "", window, nil, err
 	}
 	window.Truncated = true
-	window.HeadEndByte, window.HeadEndLine = int64(headEnd), countLines(head)
-	window.TailStartByte, window.TailStartLine = start, s.lines-countLines(tail)+1
+	window.HeadEndByte, window.HeadEndLine = int64(headEnd), textfile.CountLines(head)
+	window.TailStartByte, window.TailStartLine = start, s.lines-textfile.CountLines(tail)+1
 	window.OmittedBytes, window.OmittedLines = start-int64(headEnd), omittedLines
 	return string(head) + notice + "\n" + string(tail), window, []deliveredOutputPart{{0, head}, {start, tail}}, nil
 }

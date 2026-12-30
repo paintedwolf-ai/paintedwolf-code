@@ -69,7 +69,7 @@ func resolveScopeRel(roots CitationRoots, token string) (string, bool) {
 // pathRootID returns the root ID for a stored path key on rec: the
 // per-path override when present, else the record's primary root.
 func (rec Record) pathRootID(key string) string {
-	if id, ok := rec.rooted.owners[key]; ok {
+	if id, ok := rec.paths.owners[key]; ok {
 		return id
 	}
 	return rec.RootID
@@ -88,10 +88,10 @@ func StampDisplayKeys(roots CitationRoots, rec *Record) {
 		if display == "" || display == key {
 			continue
 		}
-		if rec.rooted.display == nil {
-			rec.rooted.display = make(map[string]string)
+		if rec.paths.display == nil {
+			rec.paths.display = make(map[string]string)
 		}
-		rec.rooted.display[key] = display
+		rec.paths.display[key] = display
 	}
 }
 
@@ -111,14 +111,14 @@ func displayKeyForStoredPath(roots CitationRoots, rec Record, key string) string
 // carries no display stamp.
 func DisplayPathsForRecord(rec Record) []string {
 	seen := map[string]struct{}{}
-	out := make([]string, 0, len(rec.pathsTouched)+1)
+	out := make([]string, 0, len(rec.paths.touched)+1)
 	add := func(stored string) {
 		stored = NormalizeLedgerPath(stored)
 		if stored == "" {
 			return
 		}
 		display := stored
-		if keyed, ok := rec.rooted.display[stored]; ok && keyed != "" {
+		if keyed, ok := rec.paths.display[stored]; ok && keyed != "" {
 			display = keyed
 		}
 		display = NormalizeLedgerPath(display)
@@ -132,7 +132,7 @@ func DisplayPathsForRecord(rec Record) []string {
 		out = append(out, display)
 	}
 	add(rec.Path)
-	for _, p := range rec.pathsTouched {
+	for _, p := range rec.paths.touched {
 		add(p)
 	}
 	for p := range rec.grepLines {
@@ -149,7 +149,7 @@ func PathIdentitiesForRecord(rec Record) []PathIdentity {
 		return nil
 	}
 	seen := map[PathIdentity]struct{}{}
-	out := make([]PathIdentity, 0, len(rec.pathsTouched)+1)
+	out := make([]PathIdentity, 0, len(rec.paths.touched)+1)
 	add := func(stored string) {
 		stored = NormalizeLedgerPath(stored)
 		if stored == "" {
@@ -163,7 +163,7 @@ func PathIdentitiesForRecord(rec Record) []PathIdentity {
 		out = append(out, id)
 	}
 	add(rec.Path)
-	for _, p := range rec.pathsTouched {
+	for _, p := range rec.paths.touched {
 		add(p)
 	}
 	return out

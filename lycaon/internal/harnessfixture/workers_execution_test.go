@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,7 +20,7 @@ func TestScriptedParentNeverFallsBackForUnplannedChildren(t *testing.T) {
 	h := newScriptedHarness(t, map[string]string{"app.py": "baseline"})
 	controller := h.workers()
 	setup := Setup{Policy: WorkerPolicyScripted, Overlays: []Overlay{{Label: "Existing", Files: map[string]string{"app.py": "prepared"}}}}
-	evidence, err := Prepare(t.Context(), h.queue, h.tasks, h.queue.Branches, h.sessions.Sessions, h.parent, h.attached.Roots[0], h.sessions.Transcript, setup, nil)
+	evidence, err := Prepare(t.Context(), h.queue, h.tasks, workerrecords.New(h.database), h.queue.Branches, h.sessions.Sessions, h.parent, h.attached.Roots[0], h.sessions.Transcript, setup, nil)
 	testutil.FailErr(t, "prepare", err)
 	testutil.FailErr(t, "install", controller.Install(h.parent.ID, setup, evidence))
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}}

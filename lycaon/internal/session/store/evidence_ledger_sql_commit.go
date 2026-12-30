@@ -316,6 +316,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 			}
 		}
 		for i := range highlightRecs {
+			highlightRecs[i].Origin.Handle = handle
 			evidence.StampDisplayKeys(roots, &highlightRecs[i])
 			hPaths := evidence.ContentPathsForRecord(highlightRecs[i])
 			if len(hPaths) == 0 && highlightRecs[i].Path != "" {

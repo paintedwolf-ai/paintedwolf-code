@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 func populateReadRecord(roots CitationRoots, rec *Record, args map[string]any, content string) {
@@ -22,7 +23,7 @@ func populateReadRecord(roots CitationRoots, rec *Record, args map[string]any, c
 					start = 1
 				}
 				if end < start {
-					end = start + CountTextLines(block.Content) - 1
+					end = start + textfile.CountLines(block.Content) - 1
 					if end < start {
 						end = start
 					}
@@ -47,7 +48,7 @@ func populateReadRecord(roots CitationRoots, rec *Record, args map[string]any, c
 			start = 1
 		}
 		if end < start {
-			end = start + CountTextLines(payload.Content) - 1
+			end = start + textfile.CountLines(payload.Content) - 1
 			if end < start {
 				end = start
 			}
@@ -64,7 +65,7 @@ func populateReadRecord(roots CitationRoots, rec *Record, args map[string]any, c
 		offset = 1
 	}
 	limit := intArg(args, "limit", 0)
-	lines := CountTextLines(body)
+	lines := textfile.CountLines(body)
 	end := offset + lines - 1
 	if lines == 0 {
 		end = offset

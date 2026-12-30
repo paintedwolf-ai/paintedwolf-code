@@ -23,6 +23,7 @@ var declaredReachGuidanceFacts = map[string]bool{
 	"can_preview_overlay":       true,
 	"can_promote_overlay":       true,
 	"can_instruct_worker":       true,
+	"can_task":                  true,
 }
 
 var stockDeclaredToolSetOnce = sync.OnceValue(func() map[string]bool {
@@ -220,7 +221,7 @@ func (r *GuidanceRenderer) RenderWithReach(ctx context.Context, req toolreach.Re
 		return req.Status(tool) == toolreach.Callable && req.AcceptsField(tool, field)
 	}
 	canRecallHistory := callableField("recall", "history.after_ord") && callableField("recall", "history.through_ord")
-	merged := make(map[string]any, len(occurrence)+7)
+	merged := make(map[string]any, len(occurrence)+len(declaredReachGuidanceFacts))
 	maps.Copy(merged, occurrence)
 	merged["can_sed_read"] = callableField(toolreach.ProgramTool, "command") && req.ProgramInvocation(ctx, "sed", "-n", "1,1p", "FILE")
 	merged["can_recall_history"] = canRecallHistory
@@ -236,6 +237,7 @@ func (r *GuidanceRenderer) RenderWithReach(ctx context.Context, req toolreach.Re
 		callableField("promote_overlay", "resolutions.content")
 	merged["can_instruct_worker"] = callableField("instruct_worker", "worker") &&
 		callableField("instruct_worker", "instructions")
+	merged["can_task"] = req.Status("task") == toolreach.Callable
 	return r.engine.RenderGuidance(ctx, name, merged)
 }
 
