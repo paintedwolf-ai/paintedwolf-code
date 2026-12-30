@@ -53,23 +53,34 @@ func historyPath(ctx context.Context, root, object string) (string, bool, error)
 	}
 	latestHistory.Lock()
 	defer latestHistory.Unlock()
+	key, cacheable := historyCacheRoot(root)
 	state, err := historyState(ctx, root)
 	if err != nil {
 		return "", false, err
 	}
-	if latestHistory.root != root || latestHistory.state != state {
-		history, err := readHistory(ctx, root)
+	history := latestHistory.objectHistory
+	if !cacheable || history.root != key || history.state != state {
+		history, err = readHistory(ctx, root)
 		if err != nil {
 			return "", false, err
 		}
-		history.root, history.state = root, state
-		latestHistory.objectHistory = history
+		after, err := historyState(ctx, root)
+		if err != nil {
+			return "", false, err
+		}
+		if current, ok := historyCacheRoot(root); ok != cacheable || current != key || after != state {
+			return "", false, fmt.Errorf("Git history changed while placing an object")
+		}
+		if cacheable {
+			history.root, history.state = key, state
+			latestHistory.objectHistory = history
+		}
 	}
-	at, found := slices.BinarySearchFunc(latestHistory.objects, placedObject{id: id}, comparePlaced)
+	at, found := slices.BinarySearchFunc(history.objects, placedObject{id: id}, comparePlaced)
 	if !found {
 		return "", false, nil
 	}
-	return latestHistory.names[latestHistory.objects[at].name], true, nil
+	return history.names[history.objects[at].name], true, nil
 }
 
 // Use the same starting commits as the walk, including commits known only

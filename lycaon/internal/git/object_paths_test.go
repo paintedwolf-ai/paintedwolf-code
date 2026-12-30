@@ -64,6 +64,16 @@ func TestObjectPathsFindEveryHolder(t *testing.T) {
 	run("reset", "-q", "--hard")
 	want("a version left over from staging", staged, true)
 
+	// A shallow boundary can change which objects have a path even
+	// when no tip moves. Remove earlier starting points first.
+	run("reflog", "expire", "--expire=now", "--all")
+	want("history without reflogs", first, false, "a/key")
+	shallow := filepath.Join(root, ".git", "shallow")
+	testutil.FailErr(t, "limit history", os.WriteFile(shallow, []byte(run("rev-parse", "HEAD")+"\n"), 0o600))
+	want("history behind shallow boundary", first, true)
+	testutil.FailErr(t, "restore history", os.Remove(shallow))
+	want("complete history again", first, false, "a/key")
+
 	// The history read above no longer holds.
 	write("c/key", "third\n")
 	gittest.CommitAll(t, root, "third")
