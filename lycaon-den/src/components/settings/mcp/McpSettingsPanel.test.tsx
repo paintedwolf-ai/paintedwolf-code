@@ -1719,8 +1719,14 @@ describe("McpSettingsPanel", () => {
     flush();
     await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(1));
 
-    // Toggle enabled while the connection save is still in flight.
-    fireEvent.click(screen.getByTestId("mcp-enable-docs"));
+    // Navigate back and reopen the provider so the enable toggle is usable while the save is still in flight.
+    fireEvent.click(screen.getByTestId("mcp-back"));
+    flush();
+    fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
+    flush();
+    const enableToggle = screen.getByTestId("mcp-enable-docs") as HTMLInputElement;
+    expect(enableToggle.disabled).toBe(false);
+    fireEvent.click(enableToggle);
     flush();
     await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(2));
 
@@ -1737,9 +1743,8 @@ describe("McpSettingsPanel", () => {
     expect((screen.getByTestId("mcp-enable-docs") as HTMLInputElement).checked).toBe(true);
   });
 
-  it("shows a connection save error even when a concurrent toggle succeeded first", async () => {
+  it("disables the enable checkbox while saving and restores it with the error after a failed save", async () => {
     let rejectSave!: (err: Error) => void;
-    let resolveToggle!: (provider: McpProvider) => void;
     const initial: McpProvider = {
       id: "docs",
       enabled: false,
@@ -1748,16 +1753,13 @@ describe("McpSettingsPanel", () => {
       url: "https://initial.example.com/mcp",
       tool_loading: "auto",
     };
-    const storedDocs: McpProvider = { ...initial, enabled: true };
-    const listMcpProviders = vi.fn(async () => [storedDocs]);
+    const listMcpProviders = vi.fn(async () => [initial]);
     const updateMcpProvider = vi
       .fn()
       .mockImplementationOnce(
         () => new Promise<McpProvider>((_, reject) => { rejectSave = reject; }),
       )
-      .mockImplementationOnce(
-        () => new Promise<McpProvider>((resolve) => { resolveToggle = resolve; }),
-      );
+      .mockResolvedValueOnce({ ...initial, enabled: true });
     const client = mockClient({ listMcpProviders, updateMcpProvider });
 
     render(() => <McpSettingsPanel client={client as never} />);
@@ -1772,20 +1774,117 @@ describe("McpSettingsPanel", () => {
     flush();
     await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(1));
 
-    // Toggle succeeds first while the connection save is still in flight.
-    fireEvent.click(screen.getByTestId("mcp-enable-docs"));
-    flush();
-    await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(2));
-    resolveToggle(storedDocs);
-    await waitFor(() =>
-      expect((screen.getByTestId("mcp-enable-docs") as HTMLInputElement).checked).toBe(true),
-    );
+    // While saving, the checkbox is disabled.
+    expect((screen.getByTestId("mcp-enable-docs") as HTMLInputElement).disabled).toBe(true);
 
-    // Connection save fails afterward: the failure notice must still be displayed.
+    // After a failed save, the error is shown and the checkbox is usable again.
     rejectSave(new LycaonApiError("connection save rejected", 500, "internal_error"));
     await waitFor(() =>
       expect(screen.getByTestId("mcp-connection-error").textContent).toBeTruthy(),
     );
+    const enableToggle = screen.getByTestId("mcp-enable-docs") as HTMLInputElement;
+    expect(enableToggle.disabled).toBe(false);
+    fireEvent.click(enableToggle);
+    flush();
+    await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(enableToggle.checked).toBe(true));
+  });
+
+  it("surfaces a failed connection save with the provider name after going back without leaking onto another provider card", async () => {
+    let rejectSave!: (err: Error) => void;
+    const docs: McpProvider = {
+      id: "docs",
+      enabled: false,
+      class: "web",
+      transport: "http",
+      url: "https://initial.example.com/mcp",
+      tool_loading: "auto",
+    };
+    const other: McpProvider = {
+      id: "other",
+      enabled: true,
+      class: "web",
+      transport: "http",
+      url: "https://other.example.com/mcp",
+      tool_loading: "auto",
+    };
+    const listMcpProviders = vi.fn(async () => [docs, other]);
+    const updateMcpProvider = vi
+      .fn()
+      .mockImplementationOnce(
+        () => new Promise<McpProvider>((_, reject) => { rejectSave = reject; }),
+      );
+    const client = mockClient({ listMcpProviders, updateMcpProvider });
+
+    render(() => <McpSettingsPanel client={client as never} />);
+    fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
+    flush();
+
+    fireEvent.input(await screen.findByTestId("mcp-editor-url"), {
+      target: { value: "https://failing.example.com/mcp" },
+    });
+    flush();
+    fireEvent.click(screen.getByTestId("mcp-save-connection-docs"));
+    flush();
+    await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(1));
+
+    // User navigates back to the list before the save rejects.
+    fireEvent.click(screen.getByTestId("mcp-back"));
+    flush();
+
+    rejectSave(new LycaonApiError("connection save rejected", 500, "internal_error"));
+    await waitFor(() => {
+      const text = screen.getByTestId("mcp-load-error").textContent ?? "";
+      expect(text).toContain("docs");
+      expect(text).toContain("connection save rejected");
+    });
+
+    // Control: another provider's card shows no connection error of its own.
+    fireEvent.click(screen.getByTestId("mcp-provider-other"));
+    flush();
+    expect(screen.queryByTestId("mcp-connection-error")).toBeNull();
+  });
+
+  it("surfaces a failed connection save even when the draft was edited while saving", async () => {
+    let rejectSave!: (err: Error) => void;
+    const docs: McpProvider = {
+      id: "docs",
+      enabled: false,
+      class: "web",
+      transport: "http",
+      url: "https://initial.example.com/mcp",
+      tool_loading: "auto",
+    };
+    const listMcpProviders = vi.fn(async () => [docs]);
+    const updateMcpProvider = vi
+      .fn()
+      .mockImplementationOnce(
+        () => new Promise<McpProvider>((_, reject) => { rejectSave = reject; }),
+      );
+    const client = mockClient({ listMcpProviders, updateMcpProvider });
+
+    render(() => <McpSettingsPanel client={client as never} />);
+    fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
+    flush();
+
+    const urlInput = (await screen.findByTestId("mcp-editor-url")) as HTMLInputElement;
+    fireEvent.input(urlInput, { target: { value: "https://first-edit.example.com/mcp" } });
+    flush();
+    fireEvent.click(screen.getByTestId("mcp-save-connection-docs"));
+    flush();
+    await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(1));
+
+    // Edit the draft while the save is still in flight, bumping draftEpoch.
+    fireEvent.input(urlInput, { target: { value: "https://second-edit.example.com/mcp" } });
+    flush();
+
+    rejectSave(new LycaonApiError("save failed mid-edit", 500, "internal_error"));
+    await waitFor(() => {
+      const text = screen.getByTestId("mcp-load-error").textContent ?? "";
+      expect(text).toContain("docs");
+      expect(text).toContain("save failed mid-edit");
+    });
+    expect(urlInput.value).toBe("https://second-edit.example.com/mcp");
   });
 
   it("ignores a stale reconciliation list read overtaken by a newer toggle", async () => {
