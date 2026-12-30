@@ -13454,16 +13454,6 @@ type WorkerResultBriefingTarget struct {
 	ResultHandle string `json:"result_handle"`
 }
 
-// WorkerSiblingsUnread Pending results whose changes or handles could not be read for ordering.
-type WorkerSiblingsUnread struct {
-	// Known result handles with incomplete information.
-	Results []string `json:"results,omitempty"`
-	// Number left unnamed, including results whose handles could not be read.
-	Omitted int `json:"omitted,omitempty"`
-	// True when the pending list itself was unavailable. No count is given.
-	ListUnread bool `json:"list_unread,omitempty"`
-}
-
 // WorkerSummaryMeta
 type WorkerSummaryMeta struct {
 	SourceContext  *SourceContext `json:"source_context,omitempty"`
