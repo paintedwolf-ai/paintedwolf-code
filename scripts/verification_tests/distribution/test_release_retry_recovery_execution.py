@@ -1078,6 +1078,73 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
             repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
         self.assertEqual(origin.objects, before_apply)
 
+    def test_halt_abort_refuses_disappeared_pending_changed_active_before_writes_and_names_damaged_record(self):
+        old_dir, offer_dir, newer_dir = self.work / "ab2-old", self.work / "ab2-offer", self.work / "ab2-newer"
+        old = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.2"),
+                                           self.inputs, old_dir, "preview", self.catalog, self.private,
+                                           rehearsal=True, package=PACKAGE)
+        offer = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.3"),
+                                             self.inputs, offer_dir, "preview", self.catalog, self.private,
+                                             rehearsal=True, package=PACKAGE)
+        newer = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.4"),
+                                             self.inputs, newer_dir, "preview", self.catalog, self.private,
+                                             rehearsal=True, package=PACKAGE)
+        plan = halt_distribution("1.2.3", None, channels=("preview",))
+        state_key = f"{PREFIX}/channels/rpm/preview/current.json"
+        pending_key = f"{PREFIX}/channels/rpm/preview/pending.json"
+        origin = RehearsalOrigin()
+        options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=origin)
+        repository_r2.publish_r2(old, old_dir, self.catalog, PREFIX, ORIGIN, None, True, transport=origin)
+        origin.fail_after_put = pending_key
+        with self.assertRaises(OSError):
+            repository_r2.publish_r2(offer, offer_dir, self.catalog, PREFIX, ORIGIN, identity(old),
+                                      True, transport=origin)
+        origin.fail_after_put = None
+        pending = origin.current(pending_key)
+        self.assertEqual(pending["state"], "pending")
+
+        # 1. Damaged pending record stops the halt with a message naming the record and operator action.
+        origin.objects[pending_key] = encoded({**pending, "format_version": 2})
+        before_damaged = dict(origin.objects)
+        with self.assertRaises(ValueError) as damaged_exc:
+            repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+        self.assertEqual(origin.objects, before_damaged)
+        self.assertIn(pending_key, str(damaged_exc.exception))
+        self.assertRegex(str(damaged_exc.exception), r"(?i)(repair|remove|inspect)")
+
+        # Restore valid pending and prepare abort rows.
+        origin.objects[pending_key] = encoded(pending)
+        rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+        saved_state = origin.objects[state_key]
+
+        # 2. Disappeared pending record between prepare and apply must refuse before any write.
+        del origin.objects[pending_key]
+        before_missing = dict(origin.objects)
+        with patch.object(repository_withdrawal, "retain_generation",
+                          side_effect=AssertionError("must not upload before abort check")), \
+                self.assertRaises(ValueError) as missing_exc:
+            repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+        self.assertEqual(origin.objects, before_missing)
+        self.assertIn(pending_key, str(missing_exc.exception))
+
+        # 3. Active state changed between prepare and apply must refuse before any write or retain_generation upload.
+        origin.objects[pending_key] = encoded(pending)
+        newer_active = {
+            **origin.current(state_key),
+            "generation": identity(newer),
+            "version": "1.2.4",
+            "previous": identity(old),
+        }
+        origin.objects[state_key] = encoded(newer_active)
+        before_active_drift = dict(origin.objects)
+        with patch.object(repository_withdrawal, "retain_generation",
+                          side_effect=AssertionError("must not upload before active-state re-read")), \
+                self.assertRaises(ValueError) as active_exc:
+            repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+        self.assertEqual(origin.objects, before_active_drift)
+        self.assertIn(state_key, str(active_exc.exception))
+        origin.objects[state_key] = saved_state
+
     def test_halt_withdraws_first_release_interrupted_publish_for_apt_rpm_and_pacman(self):
         for family in ("deb", "rpm", "pacman"):
             with self.subTest(family=family):
