@@ -360,3 +360,17 @@ func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
 		}
 	}
 }
+
+func TestMixedRelationsRequireAtLeastOneGrantedKind(t *testing.T) {
+	for _, rel := range recordrelations.All() {
+		if len(rel.FurtherKinds) == 0 {
+			continue
+		}
+		for kind := range recordrelations.AllKinds() {
+			reach := recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{kind: true}}
+			if ok, _ := reach.CanReadObject(string(rel.Name), false); ok != slices.Contains(rel.Kinds(), kind) {
+				t.Errorf("%s with only %s granted is readable: %v", rel.Name, kind, ok)
+			}
+		}
+	}
+}

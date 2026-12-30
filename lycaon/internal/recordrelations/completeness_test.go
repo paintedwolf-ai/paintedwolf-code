@@ -14,7 +14,8 @@ func TestCompletenessRulesValidateClosedReasons(t *testing.T) {
 		InventoryRevision: {ReasonInventoryRevisionMoved, ReasonSettling, ReasonWithheld, ReasonNotRetained, ReasonNotCompleted, ReasonNotStarted, ReasonBudget},
 	}
 	for _, rule := range completenessRules {
-		allowed := map[IncompleteReason]bool{}
+		// Any read can run out of budget or meet a record that it cannot decode.
+		allowed := map[IncompleteReason]bool{ReasonBudget: true}
 		for _, r := range want[rule] {
 			allowed[r] = true
 		}
