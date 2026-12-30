@@ -500,6 +500,8 @@ type InvocationHost struct {
 	// ChildWorkerSessions maps each authoritative descendant worker ID to its paired
 	// child session ID (empty when no child session is bound).
 	ChildWorkerSessions map[string]string `json:"-"`
+	// CoordinationOpen reports outstanding work for this invocation's actor.
+	CoordinationOpen func(context.Context) (bool, error) `json:"-"`
 }
 
 // InvocationSocket carries socket permits.

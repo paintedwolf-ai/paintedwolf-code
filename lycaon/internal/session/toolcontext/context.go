@@ -131,6 +131,12 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 		}
 		tctx.Host.BindRecordReadersForReach = m.recordReadersForReach
 		tctx.Host.BindRecords = m.recordBinding(sess)
+		if !sess.IsWorkerChild() && m.workerCycleIdle != nil {
+			tctx.Host.CoordinationOpen = func(ctx context.Context) (bool, error) {
+				idle, err := m.workerCycleIdle(ctx, sess, "")
+				return !idle && err == nil, err
+			}
+		}
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)

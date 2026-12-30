@@ -125,7 +125,7 @@ func (r *watchRecipients) route(ctx context.Context, base queryengine.RouteConte
 
 	// 3. The same profile grants as a direct read.
 	profileID := r.profile(sess, base)
-	reach, err := r.reach(ctx, sess, profileID)
+	reach, err := r.reach(ctx, sess, profileID, base)
 	if err != nil {
 		return queryengine.RouteContext{}, err
 	}
@@ -154,16 +154,24 @@ func (r *watchRecipients) route(ctx context.Context, base queryengine.RouteConte
 
 // reach is the decision an ordinary read of the session gets: the profile,
 // including the pinned profile. Without its authority nothing is disclosed.
-func (r *watchRecipients) reach(ctx context.Context, sess *wire.Session, profileID string) (recordrelations.Reach, error) {
+func (r *watchRecipients) reach(ctx context.Context, sess *wire.Session, profileID string, route queryengine.RouteContext) (recordrelations.Reach, error) {
 	if r.boundary == nil {
 		return recordrelations.Reach{}, fmt.Errorf("%w: records authority unavailable", queryengine.ErrAuthorityOutage)
 	}
-	reach, err := recordaccess.Reach(ctx, tools.ToolContext{
+	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
 			ProjectID: sess.ProjectID, SessionID: sess.ID, Agent: profileID,
 			RootSessionID: sess.RootSessionID, ParentSessionID: sess.ParentSessionID,
 		},
-	}, r.boundary)
+	}
+	if r.manager != nil {
+		tc.Host.CoordinationOpen = func(ctx context.Context) (bool, error) {
+			bound, err := r.toolContext(ctx, sess, route, profileID)
+			if err != nil || bound.Host.CoordinationOpen == nil { return false, err }
+			return bound.Host.CoordinationOpen(ctx)
+		}
+	}
+	reach, err := recordaccess.Reach(ctx, tc, r.boundary)
 	if err != nil {
 		return recordrelations.Reach{}, watchAuthorityError("records profile", err)
 	}
@@ -247,21 +255,9 @@ func (r *watchRecipients) open(ctx context.Context, route queryengine.RouteConte
 	if err != nil {
 		return nil, err
 	}
-	manager, profile := r.manager, r.profile(sess, route)
-	worker := route.OwnerID != sess.ID
-	if worker {
-		ctx = workercontext.WithJob(ctx, route.OwnerID)
-	}
-	tc, err := manager.ToolContext.Build(ctx, sess, profile, inject.Machine{ProfileID: profile})
-	if err != nil {
-		return nil, watchAuthorityError("tool context", err)
-	}
-	if worker {
-		tc.Identity.WorkerJobID = route.OwnerID
-	}
-	if tc, err = manager.Workers.Workspaces.Observe(ctx, sess, tc); err != nil {
-		return nil, watchAuthorityError("worker workspace", err)
-	}
+	profile := r.profile(sess, route)
+	tc, err := r.toolContext(ctx, sess, route, profile)
+	if err != nil { return nil, err }
 	tc.Source.ReadOnly = true
 	if tc.Host.Databases == nil {
 		if tc.Host.DatabaseFault != nil {
@@ -296,4 +292,23 @@ func (r *watchRecipients) profile(sess *wire.Session, route queryengine.RouteCon
 		return route.Role
 	}
 	return profiles.ResolveToolProfile(sess, r.agents, "")
+}
+
+func (r *watchRecipients) toolContext(ctx context.Context, sess *wire.Session, route queryengine.RouteContext, profile string) (tools.ToolContext, error) {
+	manager := r.manager
+	worker := route.OwnerID != sess.ID
+	if worker {
+		ctx = workercontext.WithJob(ctx, route.OwnerID)
+	}
+	tc, err := manager.ToolContext.Build(ctx, sess, profile, inject.Machine{ProfileID: profile})
+	if err != nil {
+		return tools.ToolContext{}, watchAuthorityError("tool context", err)
+	}
+	if worker {
+		tc.Identity.WorkerJobID = route.OwnerID
+	}
+	if tc, err = manager.Workers.Workspaces.Observe(ctx, sess, tc); err != nil {
+		return tools.ToolContext{}, watchAuthorityError("worker workspace", err)
+	}
+	return tc,nil
 }
