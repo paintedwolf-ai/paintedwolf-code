@@ -8,13 +8,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -201,9 +201,6 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("literal invocation is not prepared")
 	}
 	if p.Argv.Help {
-		if streams.Input != nil {
-			_ = streams.Input.Close()
-		}
 		return commandprogram.WriteCatalogHelp(p.spec, streams.Output)
 	}
 	inv := newInvocation(ctx, p, tc, streams)
@@ -217,10 +214,6 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 		if mappingErr := inv.out.flush(); mappingErr != nil {
 			err = mappingErr
 		}
-	}
-	// The utility consumed what it needed; closing stdin is a consumer stop.
-	if streams.Input != nil {
-		_ = streams.Input.Close()
 	}
 	for _, closer := range inv.closers {
 		_ = closer.Close()

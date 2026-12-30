@@ -174,9 +174,6 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("mutation invocation is not prepared")
 	}
 	if p.Argv.Help {
-		if streams.Input != nil {
-			_ = streams.Input.Close()
-		}
 		return commandprogram.WriteCatalogHelp(p.spec, streams.Output)
 	}
 	inv := newInvocation(ctx, p, tc, streams)
@@ -186,9 +183,6 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	}
 	if err == nil {
 		err = ctx.Err()
-	}
-	if streams.Input != nil {
-		_ = streams.Input.Close()
 	}
 	return inv.settle(err)
 }

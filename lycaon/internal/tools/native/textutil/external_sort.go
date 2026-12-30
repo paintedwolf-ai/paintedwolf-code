@@ -325,9 +325,12 @@ func (s *ExternalSort[T]) mergeRuns(runs []SpillRun, visit func(value T, record 
 	if err := reserve(int64(len(runs)) * 16); err != nil {
 		return err
 	}
+	openReserve := func(n int64) (func(), error) {
+		return s.resources.Memory.Reserve(s.ctx, n)
+	}
 	h := &mergeHeap[T]{compare: s.values.Compare}
 	for index, run := range runs {
-		reader, err := run.Open(s.widest, reserve)
+		reader, err := run.Open(s.widest, openReserve)
 		if err != nil {
 			return err
 		}

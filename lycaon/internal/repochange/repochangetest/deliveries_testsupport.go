@@ -221,6 +221,19 @@ func (f *Fixture) awaitErr(t testing.TB, settleFn func(context.Context, testing.
 	}
 }
 
+// SettleWatch settles root's watch and fails t if the root is unwatched or
+// unsettled on a barrier-ordered platform.
+func SettleWatch(t testing.TB, root string) {
+	t.Helper()
+	status := settle(t.Context(), t, root)
+	if status == repochange.SettleUnwatched {
+		t.Fatalf("settle %q: root is unwatched", root)
+	}
+	if status == repochange.SettleUnsettled {
+		t.Fatalf("settle %q: watch did not settle before deadline", root)
+	}
+}
+
 // settle settles root's watch within testutil.WaitDeadline, or without bound
 // when the test has no deadline.
 func settle(ctx context.Context, t testing.TB, root string) repochange.SettleStatus {
