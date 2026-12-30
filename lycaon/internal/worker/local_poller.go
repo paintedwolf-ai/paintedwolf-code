@@ -590,7 +590,7 @@ func (p *LocalWorkerPoller) settleCancellation(ctx context.Context, task *api.Wo
 		return
 	}
 	if won, _ := p.commitTerminal(ctx, task, terminalCancellation, func() (bool, error) {
-		err := p.Queue.FinishCanceled(ctx, task.ID, "", result)
+		err := p.Queue.FinishCanceled(ctx, task.ID, result)
 		return err == nil, err
 	}); won {
 		p.publishCommittedOutcome(ctx, task.ID)

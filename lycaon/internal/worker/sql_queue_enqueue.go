@@ -62,7 +62,7 @@ func (q *SQLQueue) EnqueueWithTx(
 		}
 		hooks := TxJobHooks{
 			Insert: func(ctx context.Context, tx *sql.Tx) error {
-				return insertTask(ctx, q.store.queries.WithTx(tx), task)
+				return insertTask(ctx, q.store.queries.WithTx(tx), task, false)
 			},
 			Announce: func(ctx context.Context, tx *sql.Tx) error {
 				return q.store.emitJobTx(ctx, tx, task.ID)
@@ -235,7 +235,7 @@ func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerR
 	if err := q.StopExecution(ctx, jobID); err != nil {
 		return err
 	}
-	return q.FinishCanceled(ctx, jobID, "", result)
+	return q.FinishCanceled(ctx, jobID, result)
 }
 
 // StopExecution retains the workspace until runtime has released it.

@@ -42,7 +42,7 @@ func (s *MergeService) recordPromoteOutput(sessionID, jobID string, out *api.Wor
 		return
 	}
 	if out.Status.IsAvailable() {
-		s.reviews.replace(jobID, nil)
+		s.reviews.replace(jobID, nil, nil)
 	}
 	if s.Reconcile == nil {
 		return
@@ -273,7 +273,7 @@ func (s *MergeService) finalizeMergedOverlay(ctx context.Context, task *api.Work
 
 // finalizeCarriedOverlay releases what a result held whose changes landed inside another.
 func (s *MergeService) finalizeCarriedOverlay(ctx context.Context, jobID, checkpointID string) {
-	s.reviews.replace(jobID, nil)
+	s.reviews.replace(jobID, nil, nil)
 	task, ok := s.Queue.Get(jobID)
 	if !ok || task == nil {
 		return
@@ -316,7 +316,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 	if svc != nil {
 		roots = svc.taskRootRefs(ctx, task)
 	}
-	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil || !ok {
 		return PromoteAssessment{}, ok, err
 	}
@@ -512,7 +512,7 @@ func applyTaskCheckpoint(ctx context.Context, s *MergeService, chat ChatResults,
 	if s != nil {
 		roots = s.taskRootRefs(ctx, task)
 	}
-	_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil {
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
