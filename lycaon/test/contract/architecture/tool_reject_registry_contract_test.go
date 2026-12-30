@@ -41,8 +41,7 @@ func scanToolRejectEmission(t *testing.T) rejectinventory.Inventory {
 				}
 				return ids, nil
 			},
-			"github.com/lycaon/lycaon/internal/rules.RuleOutcome.RejectCode": postureRuleDenyCodes,
-			"github.com/lycaon/lycaon/internal/rules.RuleOutcome.Code":       postureRuleDenyCodes,
+			"github.com/lycaon/lycaon/internal/rules.RuleOutcome.Code": postureRuleDenyCodes,
 		},
 		Relays: []string{
 			"github.com/lycaon/lycaon/pkg/api.ToolFeedback.Code",
