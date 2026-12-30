@@ -747,10 +747,10 @@ describe("refused edits", () => {
     const submit = vi.fn(async () => {
       throw new LycaonApiError("content exceeds the 4 MiB editor cap", 413, "source_content_too_large");
     });
-    const commitSpy = vi.spyOn(outbox, "commit");
+    const retireSpy = vi.spyOn(outbox, "retireUnchanged");
     const { replica: deliveringWindow } = await open(host, outbox, { submitEditorDocumentUpdate: submit });
     expect(deliveringWindow.text.toString()).toBe("base refused from closed window");
-    commitSpy.mockClear();
+    retireSpy.mockClear();
 
     await deliveringWindow.flush();
     expect(deliveringWindow.text.toString()).toBe("base");
@@ -759,11 +759,11 @@ describe("refused edits", () => {
       expect(remaining.filter((record) => record.kind === "checkpoint" && record.clientId === "window-a")).toEqual([]);
       expect(remaining.filter((record) => record.kind === "update" && !record.acknowledged)).toEqual([]);
     });
-    const refusalCommit = commitSpy.mock.calls.find(([, removals]) =>
-      removals?.some((record) => record.kind === "checkpoint" && record.clientId === "window-a"),
+    const refusalRetire = retireSpy.mock.calls.find(([, expected]) =>
+      expected.some((record) => record.kind === "checkpoint" && record.clientId === "window-a"),
     );
-    expect(refusalCommit).toBeDefined();
-    expect(refusalCommit?.[1]?.some((record) => record.kind === "update")).toBe(true);
+    expect(refusalRetire).toBeDefined();
+    expect(refusalRetire?.[1]?.some((record) => record.kind === "update")).toBe(true);
     await deliveringWindow.close();
     replicas.splice(replicas.indexOf(deliveringWindow), 1);
 
@@ -788,24 +788,112 @@ describe("refused edits", () => {
     });
     const { replica } = await open(host, outbox, { submitEditorDocumentUpdate: submit });
     await replica.preserve();
-    const origCommit = outbox.commit.bind(outbox);
+    const origRetire = outbox.retireUnchanged.bind(outbox);
     let failedRefusal = false;
-    const commitSpy = vi.spyOn(outbox, "commit").mockImplementation(async (writes, removals, retention) => {
-      if (!failedRefusal && removals?.some((record) => record.kind === "checkpoint" && record.clientId === "window-a")) {
+    const retireSpy = vi.spyOn(outbox, "retireUnchanged").mockImplementation(async (docId, expected) => {
+      if (!failedRefusal && expected.some((record) => record.kind === "checkpoint" && record.clientId === "window-a")) {
         failedRefusal = true;
         throw new Error("storage unavailable");
       }
-      return origCommit(writes, removals, retention);
+      return origRetire(docId, expected);
     });
 
     await replica.flush();
     await vi.waitFor(() => expect(failedRefusal).toBe(true));
     await vi.waitFor(() => expect(replica.status).toBe("error"));
 
-    commitSpy.mockImplementation(origCommit);
+    retireSpy.mockImplementation(origRetire);
     await replica.preserve();
     const remaining = await outbox.read(host.wire.id);
     expect(remaining.filter((record) => record.kind === "checkpoint" && record.clientId === "window-a")).toEqual([]);
     expect(remaining.filter((record) => record.kind === "update" && !record.acknowledged)).toEqual([]);
+  });
+
+  it("keeps another window's independent saved edits when this window's edit is refused", async () => {
+    const host = new DocumentFixture();
+    const outbox = memoryDocumentOutbox();
+
+    // Window B opens first on base; window A writes an independent edit and closes.
+    identity.value = "window-b";
+    const submit = vi.fn(async () => {
+      throw new LycaonApiError("content exceeds the 4 MiB editor cap", 413, "source_content_too_large");
+    });
+    const { replica: windowB } = await open(host, outbox, { submitEditorDocumentUpdate: submit });
+
+    identity.value = "window-a";
+    const { replica: windowA } = await open(host, outbox);
+    windowA.replaceLocal("base independent from A");
+    await windowA.preserve({ checkpoint: true });
+    await windowA.close();
+    replicas.splice(replicas.indexOf(windowA), 1);
+
+    // Window B's independent edit is refused.
+    identity.value = "window-b";
+    windowB.replaceLocal("base refused from B");
+    await windowB.preserve();
+    await windowB.flush();
+    expect(windowB.text.toString()).toBe("base");
+    await windowB.close();
+    replicas.splice(replicas.indexOf(windowB), 1);
+
+    // Window C opens and still sees window A's independent text, never B's refused edit.
+    identity.value = "window-c";
+    const { replica: windowC } = await open(host, outbox);
+    expect(windowC.text.toString()).toBe("base independent from A");
+  });
+
+  it("preserves a new independent record from another window written between failed refusal cleanup and retry", async () => {
+    const host = new DocumentFixture();
+    const outbox = memoryDocumentOutbox();
+
+    // Window A writes an edit that window B will try to deliver and get refused.
+    identity.value = "window-a";
+    const { replica: windowA1 } = await open(host, outbox);
+    windowA1.replaceLocal("base refused from A1");
+    await windowA1.preserve({ checkpoint: true });
+    await windowA1.close();
+    replicas.splice(replicas.indexOf(windowA1), 1);
+
+    identity.value = "window-b";
+    const submit = vi.fn(async () => {
+      throw new LycaonApiError("content exceeds the 4 MiB editor cap", 413, "source_content_too_large");
+    });
+    const { replica: windowB } = await open(host, outbox, { submitEditorDocumentUpdate: submit });
+    await windowB.preserve();
+
+    const origRetire = outbox.retireUnchanged.bind(outbox);
+    let failedOnce = false;
+    const retireSpy = vi.spyOn(outbox, "retireUnchanged").mockImplementation(async (docId, expected) => {
+      if (!failedOnce) {
+        failedOnce = true;
+        throw new Error("storage unavailable");
+      }
+      return origRetire(docId, expected);
+    });
+
+    await windowB.flush();
+    await vi.waitFor(() => expect(failedOnce).toBe(true));
+    await vi.waitFor(() => expect(windowB.status).toBe("error"));
+
+    // Between the failed cleanup and its retry, window A writes a fresh independent edit.
+    identity.value = "window-a-fresh";
+    const freshOutbox = memoryDocumentOutbox();
+    const { replica: windowAFresh } = await open(host, freshOutbox);
+    windowAFresh.replaceLocal("base fresh independent");
+    await windowAFresh.preserve({ checkpoint: true });
+    // Copy windowAFresh's independent records into the shared outbox.
+    const freshRecords = await freshOutbox.read(host.wire.id);
+    await outbox.commit(freshRecords);
+    await windowAFresh.close();
+    replicas.splice(replicas.indexOf(windowAFresh), 1);
+
+    retireSpy.mockImplementation(origRetire);
+    await windowB.preserve();
+    await windowB.close();
+    replicas.splice(replicas.indexOf(windowB), 1);
+
+    identity.value = "window-c";
+    const { replica: windowC } = await open(host, outbox);
+    expect(windowC.text.toString()).toBe("base fresh independent");
   });
 });

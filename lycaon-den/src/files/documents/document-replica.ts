@@ -87,6 +87,7 @@ export class DocumentReplica {
   private presenceAgain = false;
   private selection: { ranges: EditorPresenceRange[]; main: number } = { ranges: [], main: 0 };
   private readonly retiredRecords = new Map<string, PendingDocumentUpdate>();
+  private readonly refusedRecords = new Map<string, PendingDocumentUpdate>();
   private readonly unpreserved = new Map<string, PendingDocumentUpdate>();
   private stopped = false;
   resolving = false;
@@ -267,22 +268,15 @@ export class DocumentReplica {
         const retired = [...this.retiredRecords.values()];
         const formats = this.formats.unpreserved();
         const refusalCleanup = this.refusalCleanupPending;
-        const foreignRemovals: OutboxRecord[] = [];
-        if (refusalCleanup) {
-          for (const record of await this.outbox.read(this.accepted.id)) {
-            if (record.kind === "checkpoint" && record.clientId !== this.clientId) {
-              foreignRemovals.push(record);
-            } else if (
-              record.kind === "update" &&
-              !record.acknowledged &&
-              record.clientId !== this.clientId &&
-              !this.retiredRecords.has(record.operationId) &&
-              !this.records.has(record.operationId)
-            ) {
-              foreignRemovals.push(record);
-            }
-          }
-        }
+        const foreignRemovals = refusalCleanup
+          ? selectForeignOutboxRemovals(
+              await this.outbox.read(this.accepted.id),
+              this.clientId,
+              this.refusedRecords,
+              this.records,
+            )
+          : [];
+        const ownRetired = retired.filter((record) => record.clientId === this.clientId);
         // Typing continues while the commit is in flight; only the captured boundary is acknowledged.
         const retain = this.retainHistory && this.history.hasHistory && !this.retentionEstablished;
         const captured = (
@@ -297,9 +291,8 @@ export class DocumentReplica {
         const checkpoint = captured?.checkpoint;
         const dropOwnCheckpoint = refusalCleanup && !captured && this.checkpoint !== undefined;
         const removals: OutboxRecord[] = [
-          ...retired,
+          ...ownRetired,
           ...covered,
-          ...foreignRemovals,
           ...(dropOwnCheckpoint && this.checkpoint ? [this.checkpoint] : []),
         ];
         const retention = retain
@@ -307,6 +300,9 @@ export class DocumentReplica {
           : dropOwnCheckpoint
             ? { document: this.outboxAddress(), clientId: this.clientId, retained: false }
             : undefined;
+        if (foreignRemovals.length) {
+          await this.outbox.retireUnchanged(this.accepted.id, foreignRemovals);
+        }
         if (retain || checkpoint || pending.length || removals.length || formats.length || retention) {
           await this.outbox.commit([...(checkpoint ? [checkpoint] : []), ...pending, ...formats], removals, retention);
           if (retain) this.retentionEstablished = true;
@@ -314,9 +310,13 @@ export class DocumentReplica {
             this.retentionEstablished = false;
             this.checkpoint = undefined;
           }
-          if (refusalCleanup) this.refusalCleanupPending = false;
+          if (refusalCleanup) {
+            this.refusalCleanupPending = false;
+            this.refusedRecords.clear();
+          }
         } else if (refusalCleanup) {
           this.refusalCleanupPending = false;
+          this.refusedRecords.clear();
         }
         if (captured) {
           this.checkpoint = captured.checkpoint;
@@ -782,20 +782,23 @@ export class DocumentReplica {
       this.records.delete(record.operationId);
       this.unpreserved.delete(record.operationId);
       this.retiredRecords.set(record.operationId, record);
+      this.refusedRecords.set(record.operationId, record);
     }
     this.resetToConfirmed(reason);
     this.refusalCleanupPending = true;
     void this.persist(async () => {
       const stored = await this.outbox.read(this.accepted.id);
-      const foreignRemovals = selectForeignOutboxRemovals(stored, this.clientId, this.retiredRecords, this.records);
+      const foreignRemovals = selectForeignOutboxRemovals(stored, this.clientId, this.refusedRecords, this.records);
       const retired = [...this.retiredRecords.values()];
       const { replacement, writes, removals, retention } = buildRefusalCommitPlan({
-        replicaId: this.replicaId, checkpoint: this.checkpoint, retired, foreignRemovals,
+        replicaId: this.replicaId, checkpoint: this.checkpoint, retired, hasForeignRemovals: foreignRemovals.length > 0,
         captureCheckpoint: () => this.captureCheckpoint(), historyRevision: this.history.revision,
         checkpointBytes: this.checkpointBytes, sequence: this.sequence, outboxAddress: this.outboxAddress(), clientId: this.clientId,
       });
+      if (foreignRemovals.length) await this.outbox.retireUnchanged(this.accepted.id, foreignRemovals);
       if (writes.length || removals.length || retention) await this.outbox.commit(writes, removals, retention);
       this.refusalCleanupPending = false;
+      this.refusedRecords.clear();
       for (const record of retired) this.retiredRecords.delete(record.operationId);
       if (replacement) {
         this.checkpoint = replacement.checkpoint;
