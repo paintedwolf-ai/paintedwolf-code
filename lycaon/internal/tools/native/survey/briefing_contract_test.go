@@ -49,14 +49,27 @@ func TestPatternBriefingWorkBoundIncludesDiscovery(t *testing.T) {
 			tool.Caps.Gather.MaxBytes = 512
 			prepareBriefingCatalog(t, dir, tool)
 			var observed summarize.Result
-			tool.Observe = func(result summarize.Result) { observed = result }
+			observedCount := 0
+			tool.Observe = func(result summarize.Result) {
+				observed = result
+				observedCount++
+			}
 			args := SummarizeRequest{Path: ".", Pattern: "Needle"}
 			var result SummarizeResponse
+			var totalFilesRead, totalBytesRead, totalMetadataRows int
 			for page := 0; page < size; page++ {
+				observed = summarize.Result{}
+				beforeCount := observedCount
 				raw, err := briefingJSON(t.Context(), tool, args, nativefixture.Context(dir))
 				testutil.FailErr(t, "pattern work page", err)
+				if observedCount != beforeCount+1 {
+					t.Fatalf("page %d: Observe calls = %d, want %d", page, observedCount, beforeCount+1)
+				}
 				result = decodeSummarizeResponse(t, raw)
 				work := observed.Orchestration.Curator
+				totalFilesRead += work.SourceFilesRead
+				totalBytesRead += work.SourceBytesRead
+				totalMetadataRows += work.MetadataRowsRead
 				if work.SourceFilesRead > 4 || work.SourceBytesRead > 512 || work.MetadataRowsRead > 5 || tool.Caps.EstimateTokens(raw) > tool.Caps.Pack.WireBudgetTokens {
 					t.Fatalf("pattern work=%+v", work)
 				}
@@ -67,6 +80,10 @@ func TestPatternBriefingWorkBoundIncludesDiscovery(t *testing.T) {
 					break
 				}
 				args = SummarizeRequest{Path: ".", Pattern: "Needle", Cursor: result.Coverage.NextCursor}
+			}
+			if observedCount == 0 || totalFilesRead == 0 || totalBytesRead == 0 || totalMetadataRows == 0 {
+				t.Fatalf("expected non-zero observed pattern work: calls=%d files=%d bytes=%d metadata=%d",
+					observedCount, totalFilesRead, totalBytesRead, totalMetadataRows)
 			}
 			if result.Coverage.MatchesObserved != 1 || result.Coverage.MatchingFilesObserved != 1 || len(result.Anchors) == 0 {
 				t.Fatalf("pattern final page=%+v", result)
