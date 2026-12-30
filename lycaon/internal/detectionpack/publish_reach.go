@@ -73,10 +73,14 @@ func resolveNpmPublishReach(tool, cmd string, args map[string]any, projectDir st
 		if image != "npm" || !envKnown || !state.envKnown || !state.dirKnown || !state.onlyNavigates {
 			return []string{""}
 		}
+		var matches []string
 		for name, value := range env {
 			if strings.EqualFold(name, "npm_config_"+key) && value != "" {
-				return []string{value}
+				matches = append(matches, value)
 			}
+		}
+		if len(matches) > 0 {
+			return matches
 		}
 		return files.projectSettings(state.dir, key)
 	}

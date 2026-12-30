@@ -217,3 +217,25 @@ func TestEnvironmentEndpointAppliesToTheProgramAndServiceThatReadIt(t *testing.T
 		}
 	}
 }
+
+func TestEveryApplicableEndpointMustBeLocal(t *testing.T) {
+	project := t.TempDir()
+	testutil.FailErr(t, "write package", os.WriteFile(filepath.Join(project, "package.json"), []byte("{\"name\":\"example\"}"), 0600))
+	for _, tc := range []struct{ command, a, b string }{
+		{"npm publish", "npm_config_registry", "NPM_CONFIG_REGISTRY"},
+		{"aws s3api delete-bucket --bucket example", "AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL_S3API"},
+	} {
+		for _, a := range []string{localRegistry, remoteRegistry} {
+			for _, b := range []string{localRegistry, remoteRegistry} {
+				for _, args := range []map[string]any{
+					{"command": tc.command, "env": map[string]string{tc.a: a, tc.b: b}},
+					{"command": tc.command, "environment_names": []string{tc.b, tc.a}, "environment_values": []string{b, a}},
+				} {
+					if got := ResolveEffectReach("command", args, project, []string{project}); (got == EffectReachLocal) != (a == localRegistry && b == localRegistry) {
+						t.Errorf("classified %v as %s", args, got)
+					}
+				}
+			}
+		}
+	}
+}
