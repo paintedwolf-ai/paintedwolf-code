@@ -194,6 +194,27 @@ func TestFormatScansLineCompleteShowsRuleWarning(t *testing.T) {
 	if strings.Contains(line, "scan_summary") {
 		t.Fatalf("line still mentions retired scan_summary: %q", line)
 	}
+
+	withPass := packboard.ScanCoverageQuery("'$PW_ROOT_DB'", "pass-42")
+	wantWithPass := "sqlite3 -readonly '$PW_ROOT_DB' 'SELECT c.scan_id, c.scanner, c.warning_kind, c.path, c.line, c.construct, c.detail FROM scan_coverage c JOIN scan_runs r ON r.scan_id = c.scan_id WHERE r.pass_id = '\\''pass-42'\\'''"
+	if withPass != wantWithPass {
+		t.Fatalf("ScanCoverageQuery with pass =\n%q\nwant:\n%q", withPass, wantWithPass)
+	}
+	quotedPass := packboard.ScanCoverageQuery("'$PW_ROOT_DB'", "pass'42")
+	if !strings.Contains(quotedPass, `WHERE r.pass_id = '\''pass'\'''\''42'\'''`) {
+		t.Fatalf("ScanCoverageQuery did not SQL+shell escape quote in pass_id: %q", quotedPass)
+	}
+	withoutPass := packboard.ScanCoverageQuery("'$PW_ROOT_DB'", "")
+	wantWithoutPass := "sqlite3 -readonly '$PW_ROOT_DB' 'SELECT scan_id, scanner, warning_kind, path, line, construct, detail FROM scan_coverage'"
+	if withoutPass != wantWithoutPass {
+		t.Fatalf("ScanCoverageQuery without pass = %q, want %q", withoutPass, wantWithoutPass)
+	}
+	if got := packboard.ScanCoverageQuery("", "pass-42"); got != "" {
+		t.Fatalf("empty operand returned %q", got)
+	}
+	if got := packboard.ScanCoverageQuery("'$PW_ROOT_DB'", "pass\x00bad"); got != "" {
+		t.Fatalf("NUL pass_id returned %q", got)
+	}
 }
 
 func TestFormatScansLineIncludesHeadAndStaleHint(t *testing.T) {
