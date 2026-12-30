@@ -2,6 +2,7 @@ package eventing
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/events"
@@ -19,7 +20,7 @@ func sourceIndexCoverageObserver(ctx context.Context, hub events.EventHub) func(
 			return
 		}
 		status := change.Status
-		_ = hub.Publish(ctx, api.EventTopicSourceIndex,
+		if err := hub.Publish(ctx, api.EventTopicSourceIndex,
 			events.PublishKey{Project: change.ProjectID, Facet: change.RootID, EntityRevision: status.Revision},
 			api.SourceIndexCoverageEvent{
 				ProjectID:         change.ProjectID,
@@ -29,7 +30,9 @@ func sourceIndexCoverageObserver(ctx context.Context, hub events.EventHub) func(
 				Refreshing:        status.Refreshing,
 				Revision:          status.Revision,
 				Error:             status.Error,
-			})
+			}); err != nil {
+			slog.WarnContext(ctx, "publish source index coverage event failed", "project_id", change.ProjectID, "root_id", change.RootID, "error", err)
+		}
 	}
 }
 

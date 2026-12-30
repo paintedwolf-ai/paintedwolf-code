@@ -46,6 +46,10 @@ func (r *runtimeResources) Track(name string, order int, cleanup func(context.Co
 		return cleanup(ctx)
 	}); err != nil {
 		slog.Error("register runtime resource cleanup failed", "resource", name, "error", err)
+		if closeErr := cleanup(context.Background()); closeErr != nil {
+			slog.Error("close unregistered runtime resource failed", "resource", name, "error", closeErr)
+			err = errors.Join(err, closeErr)
+		}
 		r.mu.Lock()
 		r.trackErr = errors.Join(r.trackErr, err)
 		r.mu.Unlock()

@@ -24,7 +24,7 @@ func (s *Store) AdvanceDue(ctx context.Context) error {
 		}
 		if err := s.advanceDeadline(ctx, entry.Key, now); err != nil {
 			var dispatch *dispatchDeferred
-			if errors.As(err, &dispatch) {
+			if errors.As(err, &dispatch) && entry.Key.Kind != KindEventRetry {
 				failures = append(failures, dispatch)
 			} else {
 				failures = append(failures, s.retryDeadline(ctx, entry, err))
@@ -47,6 +47,8 @@ func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.T
 		return expireWatch(ctx, s, key.ID, now)
 	case KindProducerReplay:
 		return retryProducerFacts(ctx, s, key.ID)
+	case KindSessionReplay:
+		return retrySessionProducerFacts(ctx, s, key.ID)
 	case KindEventRetry:
 		return s.runEventRetry(ctx, key.ID)
 	case KindWaitDeadline:
@@ -111,50 +113,81 @@ func (e *StandingEngine) Store() *Store {
 	return e.store
 }
 
-// DeliverOrRetry runs fn once; on failure it schedules fn on the deadline heap
-// under key and logs the error so callers have no error left to drop. Callers
-// must pass an idempotent fn or one carrying a stable occurrence ID.
+// ErrNonRetryable marks a permanent watch delivery error (such as missing
+// required input) that must be logged once and not retried.
+var ErrNonRetryable = errors.New("non-retryable watch error")
+
+func isNonRetryableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrNonRetryable) {
+		return true
+	}
+	var validation *ValidationError
+	return errors.As(err, &validation)
+}
+
+type retryEventEntry struct {
+	id uint64
+	fn func(context.Context) error
+}
+
+// DeliverOrRetry runs a state-rechecking step once; on retryable failure it
+// schedules fn on the deadline heap under key and logs the error so callers
+// have no error left to drop.
 func (s *Store) DeliverOrRetry(ctx context.Context, key string, fn func(context.Context) error) {
 	if !s.Configured() || fn == nil {
 		return
 	}
 	err := fn(ctx)
 	if err == nil {
-		s.clearEventRetry(key)
+		return
+	}
+	if isNonRetryableError(err) {
+		slog.WarnContext(ctx, "watch step failed with non-retryable error", "key", key, "error", err)
 		return
 	}
 	if strings.TrimSpace(key) == "" {
-		slog.WarnContext(ctx, "watch event delivery failed without retry key", "error", err)
+		slog.WarnContext(ctx, "watch step failed without retry key", "error", err)
 		return
 	}
 	s.retryEventsMu.Lock()
 	if s.retryEvents == nil {
-		s.retryEvents = make(map[string]func(context.Context) error)
+		s.retryEvents = make(map[string]retryEventEntry)
 	}
-	s.retryEvents[key] = fn
+	s.retryEventSeq++
+	s.retryEvents[key] = retryEventEntry{id: s.retryEventSeq, fn: fn}
 	s.retryEventsMu.Unlock()
 	s.scheduleDeadlineRetry(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindEventRetry, ID: key}}, err)
 }
 
 func (s *Store) runEventRetry(ctx context.Context, key string) error {
 	s.retryEventsMu.Lock()
-	fn := s.retryEvents[key]
+	entry, ok := s.retryEvents[key]
 	s.retryEventsMu.Unlock()
-	if fn == nil {
+	if !ok || entry.fn == nil {
 		return nil
 	}
-	if err := fn(ctx); err != nil {
+	if err := entry.fn(ctx); err != nil {
+		if isNonRetryableError(err) {
+			slog.WarnContext(ctx, "watch retry stopped on non-retryable error", "key", key, "error", err)
+			s.clearEventRetry(key, entry.id)
+			return nil
+		}
 		return err
 	}
-	s.clearEventRetry(key)
+	s.clearEventRetry(key, entry.id)
 	return nil
 }
 
-func (s *Store) clearEventRetry(key string) {
+func (s *Store) clearEventRetry(key string, id uint64) {
 	if strings.TrimSpace(key) == "" {
 		return
 	}
 	s.retryEventsMu.Lock()
-	delete(s.retryEvents, key)
+	if current, ok := s.retryEvents[key]; ok && current.id == id {
+		delete(s.retryEvents, key)
+	}
 	s.retryEventsMu.Unlock()
 }

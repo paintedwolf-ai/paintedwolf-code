@@ -15,10 +15,12 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -518,5 +520,206 @@ func TestWatchProducersRetriesFailedRetireOwner(t *testing.T) {
 	testutil.FailErr(t, "inspect watch after retry", err)
 	if retired.State != watch.StateTerminal {
 		t.Fatalf("watch state after retry = %q, want %q", retired.State, watch.StateTerminal)
+	}
+}
+
+type stubBridgeResults struct {
+	db   *db.Store
+	task workeroutcomes.SummaryInput
+}
+
+func (s stubBridgeResults) ReadTask(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
+	return s.task, true, nil
+}
+func (s stubBridgeResults) ProjectResult(ctx context.Context, task workeroutcomes.SummaryInput, _ api.WorkerResult) (string, error) {
+	if s.db != nil {
+		if _, err := s.db.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, task.JobID); err != nil {
+			return "", err
+		}
+	}
+	return string(api.WorkerSummaryStatusComplete), nil
+}
+func (s stubBridgeResults) ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error {
+	return nil
+}
+func (s stubBridgeResults) RecordTerminalProof(context.Context, string, string, string) error {
+	return nil
+}
+func (s stubBridgeResults) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
+	return anchor.Envelope{}
+}
+
+type stubBridgeWorkers struct{ wakes int }
+
+func (s *stubBridgeWorkers) Terminal(context.Context, string, string) {}
+func (s *stubBridgeWorkers) AfterTerminal(context.Context, string, string, anchor.Envelope) {
+	s.wakes++
+}
+
+type stubBridgeWakeState struct{}
+
+func (stubBridgeWakeState) ShouldNudge(context.Context, string, string, string) bool { return true }
+
+type stubBridgeClosure struct{}
+
+func (stubBridgeClosure) Arm(context.Context, string, string) {}
+
+func newOutcomeBridgeFixture(t *testing.T, dbName, jobID string) (*db.Store, *testutil.FakeClock, *watch.Store, *worker.SessionOutcomeBridge, *stubBridgeWorkers, watch.Owner, *int) {
+	t.Helper()
+	database := testdbfixture.Open(t, dbName)
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	repos := sessionstore.NewSQL(database)
+	ctx := t.Context()
+
+	parent, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+	testdbseed.InsertChildSession(t, database, "child-"+jobID, parent.ID)
+	_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T14:00:00Z')`,
+		jobID, testdbseed.DefaultProjectID, parent.ID, "child-"+jobID)
+	testutil.FailErr(t, "insert worker job", err)
+
+	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 14, 0, 0, 0, time.UTC))
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
+	ambientWakes := 0
+	ws.SetAmbientWakeGate(watch.AmbientWakeGate{
+		SessionEligible: func(context.Context, string) (bool, bool) { return true, false },
+		DispatchTurn: func(context.Context, string, string, string, *sessionstore.SubmissionAdmission) error {
+			ambientWakes++
+			return nil
+		},
+	})
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps {
+			return loopwake.LoopDeps{
+				GetSession: repos.Sessions.Get,
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return workeroutcomes.ParentReading{Known: true}, nil
+				},
+			}
+		},
+	})
+	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
+	res := newRuntimeResources()
+	t.Cleanup(func() { _ = (&ServeApp{resources: res}).Close() })
+	b := &serveBuilder{
+		startup: startupBootstrap{ctx: ctx, resources: res},
+		storage: persistence.Runtime{Database: database, Sessions: repos},
+		server:  server.Runtime{Coordinator: rt},
+	}
+	wireWatchProducers(b, ws)
+	workers := &stubBridgeWorkers{}
+	bridge := &worker.SessionOutcomeBridge{
+		Results: stubBridgeResults{db: database, task: workeroutcomes.SummaryInput{
+			JobID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: parent.ID, ChildSessionID: "child-" + jobID,
+		}},
+		Workers: workers,
+		State:   stubBridgeWakeState{},
+		Closure: stubBridgeClosure{},
+	}
+	bindWorkerOutcomeWatches(b, bridge)
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: parent.ID}
+	return database, clock, ws, bridge, workers, owner, &ambientWakes
+}
+
+func TestOutcomeBridgeOneFailingOneGoodWatchWakesOnce(t *testing.T) {
+	database, clock, ws, bridge, workers, owner, _ := newOutcomeBridgeFixture(t, "bridge_one_fail_one_good.db", "job-mix")
+	ctx := t.Context()
+
+	failing, err := ws.Register(ctx, watch.RegisterRequest{
+		Owner: owner, Delivery: watch.DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"job-mix"}}},
+	})
+	testutil.FailErr(t, "register failing watch", err)
+	good, err := ws.Register(ctx, watch.RegisterRequest{
+		Owner: owner, Delivery: watch.DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"job-mix"}}},
+	})
+	testutil.FailErr(t, "register good watch", err)
+
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_match_mix
+		BEFORE INSERT ON watch_matches
+		WHEN NEW.watch_id = '`+failing.WatchID+`'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected failing watch match');
+		END`)
+	testutil.FailErr(t, "create trigger fail_match_mix", err)
+
+	testutil.FailErr(t, "OnWorkerComplete", bridge.OnWorkerComplete(ctx, "job-mix", api.WorkerResult{Summary: "done"}))
+	if workers.wakes != 0 {
+		t.Fatalf("plain parent wakes = %d, want 0 when good watch claimed the worker end", workers.wakes)
+	}
+	goodView, err := ws.Inspect(ctx, owner, good.Handle)
+	testutil.FailErr(t, "inspect good watch", err)
+	if goodView.LatestMatch == nil {
+		t.Fatal("good watch did not record match")
+	}
+
+	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_match_mix`)
+	testutil.FailErr(t, "drop trigger fail_match_mix", err)
+	clock.Advance(2 * time.Second)
+	testutil.FailErr(t, "AdvanceDue replay failing watch", ws.AdvanceDue(ctx))
+	failView, err := ws.Inspect(ctx, owner, failing.Handle)
+	testutil.FailErr(t, "inspect failing watch after replay", err)
+	if failView.LatestMatch == nil {
+		t.Fatal("failing watch did not recover match on replay")
+	}
+	if workers.wakes != 0 {
+		t.Fatalf("plain parent wakes after replay = %d, want 0", workers.wakes)
+	}
+}
+
+func TestOutcomeBridgeOnlyFailingWatchWakesOnceTotal(t *testing.T) {
+	database, clock, ws, bridge, workers, owner, ambientWakes := newOutcomeBridgeFixture(t, "bridge_only_fail.db", "job-only-fail")
+	ctx := t.Context()
+
+	failing, err := ws.Register(ctx, watch.RegisterRequest{
+		Owner: owner, Delivery: watch.DeliveryWake,
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"job-only-fail"}}},
+	})
+	testutil.FailErr(t, "register failing ambient watch", err)
+
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_match_only
+		BEFORE INSERT ON watch_matches
+		WHEN NEW.watch_id = '`+failing.WatchID+`'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected failing watch match');
+		END`)
+	testutil.FailErr(t, "create trigger fail_match_only", err)
+
+	testutil.FailErr(t, "OnWorkerComplete", bridge.OnWorkerComplete(ctx, "job-only-fail", api.WorkerResult{Summary: "done"}))
+	if workers.wakes != 1 {
+		t.Fatalf("plain parent wakes = %d, want 1 when no watch claimed", workers.wakes)
+	}
+
+	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_match_only`)
+	testutil.FailErr(t, "drop trigger fail_match_only", err)
+	clock.Advance(2 * time.Second)
+	testutil.FailErr(t, "AdvanceDue after plain wake", ws.AdvanceDue(ctx))
+	failView, err := ws.Inspect(ctx, owner, failing.Handle)
+	testutil.FailErr(t, "inspect failing watch after plain wake replay", err)
+	if failView.LatestMatch != nil {
+		t.Fatalf("failing watch recorded match on replay after plain parent wake: %+v", failView.LatestMatch)
+	}
+	if total := workers.wakes + *ambientWakes; total != 1 {
+		t.Fatalf("total wakes = %d (plain=%d, ambient=%d), want 1 (replay must not double-wake)", total, workers.wakes, *ambientWakes)
+	}
+}
+
+func TestRuntimeResourcesClosesResourceImmediatelyWhenTrackFails(t *testing.T) {
+	res := newRuntimeResources()
+	testutil.FailErr(t, "dispose device scope", res.lifecycle.Dispose(t.Context(), resourcelifecycle.DeviceScope()))
+
+	closed := false
+	res.Track("late-resource", 10, func(context.Context) error {
+		closed = true
+		return nil
+	})
+	if !closed {
+		t.Fatal("failed Track did not close the unregistered resource immediately")
+	}
+	if res.Err() == nil {
+		t.Fatal("res.Err() = nil after failed Track; want error")
 	}
 }

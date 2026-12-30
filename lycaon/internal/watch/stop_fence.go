@@ -107,6 +107,12 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 
 	var summary StopSummary
 	var expiredIDs, leaseIDs []string
+	type stoppedSettleTarget struct {
+		sessionID string
+		runID     string
+		projectID string
+	}
+	var settleTargets []stoppedSettleTarget
 	for _, id := range ids {
 		armedIDs, err := interruptArmedSessionLeasesTx(ctx, tx, id, nowStr)
 		if err != nil {
@@ -131,6 +137,13 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 			summary.CanceledCount++
 			summary.CanceledHandles = append(summary.CanceledHandles, reg.Handle)
 		}
+		target := stoppedSettleTarget{sessionID: id}
+		if err := tx.QueryRowContext(ctx, sessionRunSQL, id).Scan(&target.runID); errors.Is(err, sql.ErrNoRows) {
+			_ = tx.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, id).Scan(&target.projectID)
+		} else if err != nil {
+			return StopSummary{}, err
+		}
+		settleTargets = append(settleTargets, target)
 	}
 	if err := tx.Commit(); err != nil {
 		return StopSummary{}, err
@@ -144,12 +157,18 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 	for _, lID := range leaseIDs {
 		s.heap.Remove(KindWaitDeadline, lID)
 	}
-	for _, id := range ids {
-		s.heap.Remove(KindWakeRetry, id)
-		sessionID := id
-		s.DeliverOrRetry(ctx, "settle_stopped:"+sessionID, func(retryCtx context.Context) error {
-			return s.Standing().SettleRun(retryCtx, sessionID, RunCanceled)
-		})
+	for _, target := range settleTargets {
+		s.heap.Remove(KindWakeRetry, target.sessionID)
+		t := target
+		if t.runID != "" {
+			s.DeliverOrRetry(ctx, "settle_stopped_run:"+t.runID, func(retryCtx context.Context) error {
+				return s.Standing().SettleRunByID(retryCtx, t.runID, t.sessionID, RunCanceled)
+			})
+		} else if t.projectID != "" {
+			s.DeliverOrRetry(ctx, "standing_dispatch:"+t.projectID, func(retryCtx context.Context) error {
+				return s.Standing().DispatchProjectRuns(retryCtx, t.projectID)
+			})
+		}
 	}
 	return summary, nil
 }

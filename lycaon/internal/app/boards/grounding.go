@@ -203,7 +203,10 @@ func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	matcher, _ := r.deps.Security.LoadMatcher(ctx, r.deps.TestSecretMatcher)
+	matcher, err := r.deps.Security.LoadMatcher(ctx, r.deps.TestSecretMatcher)
+	if err != nil {
+		return fmt.Errorf("secret matcher: %w", err)
+	}
 	screen := visualscreen.NewGate(visualscreen.NewScanner(nil).WithRenderedReferences(browser.RenderLoadsReference), matcher, r.deps.Security.Ask(r.deps.Execution.Host.Executor.Secrets, r.deps.Execution.Host.Authority.ApprovalsDisabled))
 	if err := native.RegisterViewImageTool(r.deps.Execution.Host.Registry, page.ViewImageDeps{
 		Boundary:      r.deps.Execution.Host.Boundary,

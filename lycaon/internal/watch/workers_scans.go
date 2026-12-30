@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -309,6 +310,16 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 	return out, cursors
 }
 
+// DeliverWorkerDecisionOpened delivers an open worker decision to matching
+// watches, scheduling KindProducerReplay internally on any failure.
+func (s *Store) DeliverWorkerDecisionOpened(ctx context.Context, parentSessionID, workerHandle, jobID string, req api.WorkerDecisionRequest) bool {
+	claimed, err := s.RecordWorkerDecisionOpened(ctx, parentSessionID, workerHandle, jobID, req)
+	if err != nil && isNonRetryableError(err) {
+		slog.WarnContext(ctx, "watch worker decision open dropped on non-retryable error", "session_id", parentSessionID, "error", err)
+	}
+	return claimed
+}
+
 // RecordWorkerDecisionOpened delivers an open worker decision to matching coordinator watches
 // without answering or clearing the underlying decision.
 func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID, workerHandle, jobID string, req api.WorkerDecisionRequest) (bool, error) {
@@ -316,12 +327,17 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 		return false, nil
 	}
 	regs, err := liveSessionWatches(s, ctx, parentSessionID)
-	if err != nil || len(regs) == 0 {
+	if err != nil {
+		s.ScheduleSessionReplay(ctx, parentSessionID, err)
 		return false, err
+	}
+	if len(regs) == 0 {
+		return false, nil
 	}
 	handle := nonEmptyHandle(workerHandle, jobID)
 	occ := DecisionOccurrenceID(jobID, req)
 	claimedAny := false
+	var errs []error
 
 	for _, reg := range regs {
 		for _, cond := range reg.Conditions {
@@ -346,7 +362,9 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 				},
 			}, map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen}, &PresentationDecision{})
 			if rErr != nil {
-				return claimedAny, rErr
+				s.scheduleWatchReplay(ctx, reg.WatchID, rErr)
+				errs = append(errs, rErr)
+				break
 			}
 			if ok {
 				claimedAny = true
@@ -354,13 +372,25 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 			break
 		}
 	}
-	return claimedAny, nil
+	return claimedAny, errors.Join(errs...)
+}
+
+// DeliverWorkerDecisionClosed updates the observed decision status on matching
+// watches, scheduling session replay internally on any retryable failure.
+func (s *Store) DeliverWorkerDecisionClosed(ctx context.Context, parentSessionID, workerHandle, jobID, status string) {
+	if err := s.RecordWorkerDecisionClosed(ctx, parentSessionID, workerHandle, jobID, status); err != nil && isNonRetryableError(err) {
+		slog.WarnContext(ctx, "watch worker decision close dropped on non-retryable error", "session_id", parentSessionID, "error", err)
+	}
 }
 
 // RecordWorkerDecisionClosed updates the observed decision status (closed or retried) on matching watches
 // so Inspect and subsequent batch deliveries report the current status.
 func (s *Store) RecordWorkerDecisionClosed(ctx context.Context, parentSessionID, workerHandle, jobID, status string) error {
-	return recordWorkerDecisionClosed(ctx, s, parentSessionID, workerHandle, jobID, status)
+	err := recordWorkerDecisionClosed(ctx, s, parentSessionID, workerHandle, jobID, status)
+	if err != nil {
+		s.ScheduleSessionReplay(ctx, parentSessionID, err)
+	}
+	return err
 }
 
 func recordWorkerDecisionClosed(ctx context.Context, s *Store, parentSessionID, workerHandle, jobID, status string) error {
@@ -368,9 +398,24 @@ func recordWorkerDecisionClosed(ctx context.Context, s *Store, parentSessionID, 
 		return nil
 	}
 	if strings.TrimSpace(status) == "" {
-		return fmt.Errorf("watch: worker decision close status required")
+		return fmt.Errorf("%w: watch: worker decision close status required", ErrNonRetryable)
 	}
 	return closeDecisionStatus(ctx, s, strings.TrimSpace(parentSessionID), "", nonEmptyHandle(workerHandle, jobID), status)
+}
+
+// DeliverWorkerEvent delivers a worker watch event, scheduling per-watch
+// KindProducerReplay on any failure and returning whether any watch claimed it.
+// If no watch claimed a terminal worker event, the caller wakes the parent via
+// the plain path and replay skips re-delivering that job's terminal fact.
+func (s *Store) DeliverWorkerEvent(ctx context.Context, parentSessionID string, ev WorkerWatchEvent) bool {
+	claimed, err := s.RecordWorkerEvent(ctx, parentSessionID, ev)
+	if err != nil && isNonRetryableError(err) {
+		slog.WarnContext(ctx, "watch worker event dropped on non-retryable error", "session_id", parentSessionID, "error", err)
+	}
+	if !claimed && ev.Kind == watchkind.WorkerEventTerminal {
+		s.markPlainWokenJob(ev.JobID)
+	}
+	return claimed
 }
 
 // RecordWorkerEvent records worker completion, failure, notice, message, idle, and overlay transitions.
@@ -379,8 +424,12 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 		return false, nil
 	}
 	regs, err := liveSessionWatches(s, ctx, parentSessionID)
-	if err != nil || len(regs) == 0 {
+	if err != nil {
+		s.ScheduleSessionReplay(ctx, parentSessionID, err)
 		return false, err
+	}
+	if len(regs) == 0 {
+		return false, nil
 	}
 	handle := nonEmptyHandle(ev.WorkerHandle, ev.JobID)
 	occ := strings.TrimSpace(ev.OccurrenceID)
@@ -391,6 +440,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 	var errs []error
 
 	for _, reg := range regs {
+		var regErr error
 		for altIdx, cond := range reg.Conditions {
 			switch cond.Kind {
 			case "next_worker_done":
@@ -398,7 +448,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
 					outcome := awaitstore.Outcome(strings.TrimSpace(ev.Outcome))
 					if outcome == "" {
-						errs = append(errs, fmt.Errorf("watch: worker event outcome required for %s", occ))
+						errs = append(errs, fmt.Errorf("%w: watch: worker event outcome required for %s", ErrNonRetryable, occ))
 						continue
 					}
 					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
@@ -414,7 +464,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"summary": ev.Summary,
 						},
 					}); err != nil {
-						errs = append(errs, err)
+						regErr = errors.Join(regErr, err)
 					} else if ok {
 						claimed = true
 					}
@@ -437,7 +487,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"summary": ev.Summary,
 						},
 					}); err != nil {
-						errs = append(errs, err)
+						regErr = errors.Join(regErr, err)
 					} else if ok {
 						claimed = true
 					}
@@ -445,7 +495,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 			case "all_workers_idle":
 				ok, err := evaluateAllWorkersIdleEvent(s, ctx, reg, altIdx, ev)
 				if err != nil {
-					errs = append(errs, err)
+					regErr = errors.Join(regErr, err)
 					continue
 				}
 				if ok {
@@ -454,13 +504,17 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 			case "overlay_promote_pending":
 				ok, err := evaluateLevelCondition(s, ctx, reg, altIdx, "overlay_promote_pending", ev.OverlayPromotePending)
 				if err != nil {
-					errs = append(errs, err)
+					regErr = errors.Join(regErr, err)
 					continue
 				}
 				if ok {
 					claimed = true
 				}
 			}
+		}
+		if regErr != nil {
+			s.scheduleWatchReplay(ctx, reg.WatchID, regErr)
+			errs = append(errs, regErr)
 		}
 	}
 	return claimed, errors.Join(errs...)
@@ -501,17 +555,32 @@ func claimAndRecordSessionWatch(s *Store, ctx context.Context, watchID string, i
 	return ok, err
 }
 
+// DeliverScanDone delivers a finished code scan to matching live watches,
+// scheduling KindProducerReplay internally on any failure.
+func (s *Store) DeliverScanDone(ctx context.Context, sessionID string, scan ScanDoneFact) bool {
+	claimed, err := s.RecordScanDone(ctx, sessionID, scan)
+	if err != nil && isNonRetryableError(err) {
+		slog.WarnContext(ctx, "watch scan done dropped on non-retryable error", "session_id", sessionID, "error", err)
+	}
+	return claimed
+}
+
 // RecordScanDone delivers a finished code scan to matching live watches in sessionID.
 func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanDoneFact) (bool, error) {
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(scan.ScanID) == "" {
 		return false, nil
 	}
 	regs, err := liveSessionWatches(s, ctx, sessionID)
-	if err != nil || len(regs) == 0 {
+	if err != nil {
+		s.ScheduleSessionReplay(ctx, sessionID, err)
 		return false, err
+	}
+	if len(regs) == 0 {
+		return false, nil
 	}
 	occ := "scan_done:" + strings.TrimSpace(scan.ScanID)
 	claimed := false
+	var errs []error
 	for _, reg := range regs {
 		hasScan := false
 		for _, c := range reg.Conditions {
@@ -536,13 +605,15 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 			},
 		})
 		if rErr != nil {
-			return claimed, rErr
+			s.scheduleWatchReplay(ctx, reg.WatchID, rErr)
+			errs = append(errs, rErr)
+			continue
 		}
 		if ok {
 			claimed = true
 		}
 	}
-	return claimed, nil
+	return claimed, errors.Join(errs...)
 }
 
 // LiveScanWatchSessions lists distinct coordinator sessions with a live scan_done watch.

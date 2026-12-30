@@ -23,11 +23,13 @@ var allowedCleanupMethods = map[string]bool{
 	"Unlock":         true,
 }
 
-// DiscardedErr reports blank assignments and bare statement calls that discard
-// the trailing error returned by a call into our own module.
+// DiscardedErr reports blank assignments, bare statement calls, and defer/go
+// statements that discard the trailing error returned by a call into our own
+// module. Calls through function fields, variables, or closures are beyond this
+// check.
 var DiscardedErr = &analysis.Analyzer{
 	Name: "discardederr",
-	Doc:  "report blank assignments and bare calls that discard a trailing error from a call into this module",
+	Doc:  "report blank assignments, bare calls, and defer/go statements that discard a trailing error from a call into this module (function fields and closures are out of scope)",
 	Run:  runDiscardedErr,
 }
 
@@ -55,6 +57,10 @@ func runDiscardedErr(pass *analysis.Pass) (any, error) {
 					return true
 				}
 				checkDiscardedCall(pass, errIface, stmt.Pos(), call, -1)
+			case *ast.DeferStmt:
+				checkDiscardedCall(pass, errIface, stmt.Pos(), stmt.Call, -1)
+			case *ast.GoStmt:
+				checkDiscardedCall(pass, errIface, stmt.Pos(), stmt.Call, -1)
 			}
 			return true
 		})

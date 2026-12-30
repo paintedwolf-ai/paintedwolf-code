@@ -15,8 +15,74 @@ import (
 // receipt. Retry through the deadline heap with fresh cursors and backoff.
 func replayAfterSubscription(ctx context.Context, s *Store, reg Registration) {
 	if err := replayProducerFacts(ctx, s, reg); err != nil {
-		s.scheduleDeadlineRetry(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: reg.WatchID}}, err)
+		s.scheduleWatchReplay(ctx, reg.WatchID, err)
 	}
+}
+
+func (s *Store) scheduleWatchReplay(ctx context.Context, watchID string, err error) {
+	if !s.Configured() || strings.TrimSpace(watchID) == "" || err == nil || isNonRetryableError(err) {
+		return
+	}
+	s.scheduleDeadlineRetry(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: watchID}}, err)
+}
+
+// ScheduleSessionReplay schedules producer-fact replay for every live watch in
+// sessionID when reading live facts or watch registrations failed.
+func (s *Store) ScheduleSessionReplay(ctx context.Context, sessionID string, err error) {
+	if !s.Configured() || strings.TrimSpace(sessionID) == "" || err == nil || isNonRetryableError(err) {
+		return
+	}
+	s.scheduleDeadlineRetry(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindSessionReplay, ID: strings.TrimSpace(sessionID)}}, err)
+}
+
+func retrySessionProducerFacts(ctx context.Context, s *Store, sessionID string) error {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id=? AND (state='live' OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%')) ORDER BY seq ASC`,
+		sessionID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var regs []Registration
+	for rows.Next() {
+		reg, sErr := scanRegistration(rows)
+		if sErr != nil {
+			return sErr
+		}
+		regs = append(regs, reg)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_ = rows.Close()
+	for _, reg := range regs {
+		replayAfterSubscription(ctx, s, reg)
+	}
+	return nil
+}
+
+func (s *Store) markPlainWokenJob(jobID string) {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return
+	}
+	s.plainWokenJobsMu.Lock()
+	if s.plainWokenJobs == nil {
+		s.plainWokenJobs = make(map[string]struct{})
+	}
+	s.plainWokenJobs[jobID] = struct{}{}
+	s.plainWokenJobsMu.Unlock()
+}
+
+func (s *Store) isPlainWokenJob(jobID string) bool {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return false
+	}
+	s.plainWokenJobsMu.Lock()
+	_, ok := s.plainWokenJobs[jobID]
+	s.plainWokenJobsMu.Unlock()
+	return ok
 }
 
 func retryProducerFacts(ctx context.Context, s *Store, watchID string) error {
@@ -93,8 +159,18 @@ func replayProducerFacts(ctx context.Context, s *Store, reg Registration) error 
 }
 
 func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, snap WorkerWatchStateSnapshot) error {
+	filteredSnap := snap
+	if len(snap.SettledWorkers) > 0 {
+		kept := make([]SettledWorkerFact, 0, len(snap.SettledWorkers))
+		for _, w := range snap.SettledWorkers {
+			if !s.isPlainWokenJob(w.JobID) {
+				kept = append(kept, w)
+			}
+		}
+		filteredSnap.SettledWorkers = kept
+	}
 	req := RegisterRequest{Owner: reg.Owner, Conditions: reg.Conditions, Cursors: reg.Cursors, Repeat: true}
-	facts, _ := coordinatorSnapshotMatches(req, snap, true)
+	facts, _ := coordinatorSnapshotMatches(req, filteredSnap, true)
 	for _, fact := range facts {
 		var cursors map[string]string
 		if fact.Outcome == WorkerOutcomeNeedsDecision {

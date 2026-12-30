@@ -31,7 +31,11 @@ func exercise() {
 	_ = h.Shutdown()          // want "discarded error from \\(github.com/lycaon/lycaon/discardederrfixture.handle\\).Shutdown"
 	writeState()              // want "discarded error from github.com/lycaon/lycaon/discardederrfixture.writeState"
 	h.Cancel()                // want "discarded error from \\(github.com/lycaon/lycaon/discardederrfixture.handle\\).Cancel"
+	defer writeState()        // want "discarded error from github.com/lycaon/lycaon/discardederrfixture.writeState"
+	go h.Cancel()             // want "discarded error from \\(github.com/lycaon/lycaon/discardederrfixture.handle\\).Cancel"
 	h.Close()
+	defer h.Close()
+	go h.Stop()
 
 	_ = h.Close()
 	_ = h.Stop()

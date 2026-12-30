@@ -52,7 +52,10 @@ type Store struct {
 	matchReceiptMint      MatchReceiptMint
 	diagnostics           diagnosticObserver
 	retryEventsMu         sync.Mutex
-	retryEvents           map[string]func(context.Context) error
+	retryEventSeq         uint64
+	retryEvents           map[string]retryEventEntry
+	plainWokenJobsMu      sync.Mutex
+	plainWokenJobs        map[string]struct{}
 }
 
 // NewStore requires the authority checker that rechecks each owner's grants
