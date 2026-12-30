@@ -70,6 +70,33 @@ class InstalledProductTests(unittest.TestCase):
             self.assertEqual(derived["app.vue"], 0)
             self.assertEqual(derived["main.rs"], 1)
 
+            # A row split across two lines must not be silently skipped.
+            multiline = Path(directory) / "multiline.go"
+            multiline.write_text(
+                go_fixtures.read_text().replace(
+                    '{"app.vue", ',
+                    '{\n\t"app.vue", ',
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "parse|row|fixture"):
+                products.load_scanner_expected_findings(multiline)
+
+            # A duplicate filename entry in the Go table must be refused.
+            duplicate = Path(directory) / "duplicate.go"
+            duplicate.write_text(
+                go_fixtures.read_text().replace(
+                    '\t{".semgrepignore", "ignored.vue\\n", "", 0},\n',
+                    '\t{".semgrepignore", "ignored.vue\\n", "", 0},\n\t{"app.vue", "", "", 0},\n',
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                products.load_scanner_expected_findings(duplicate)
+
+        from scripts.linux_release.campaign import execution
+        self.assertIn("lycaon/internal/scan/installed/fixtures.go", execution.CONTROLLER_INPUTS)
+        plan = json.loads((Path(__file__).resolve().parents[4] / "scripts/verification-plan.json").read_text())
+        self.assertIn("lycaon/internal/scan/installed/fixtures.go", plan["impact"]["areas"]["scripts"]["paths"])
+
     def test_missing_driver_never_invokes_a_command_or_passes(self):
         with patch.object(products, "run") as execute:
             result = products.execute({}, "vault", "service-and-password-onboarding", Path("unused"))
