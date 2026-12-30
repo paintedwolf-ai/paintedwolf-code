@@ -3,6 +3,7 @@ package graph
 import (
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/ecosystem"
@@ -50,12 +51,32 @@ func newGoModules(rows *packageRows, unread map[string]string) goModules {
 	return goModules{modules: map[string]*goModule{}, workspaces: map[string]*goWorkspace{}, vendors: map[string]bool{}, rows: rows, unread: unread}
 }
 
-// keepVersion accepts branch names, which the go command replaces by versions
-// on its next run. Import paths do not depend on versions.
-func keepVersion(_, version string) (string, error) { return version, nil }
+// modfile checks the major version even for unresolved revisions. Give each
+// revision a path-compatible key during parsing and keep the spelling for rows.
+type manifestVersions map[string]string
+
+func (v manifestVersions) parse(name, version string) (string, error) {
+	_, suffix, ok := module.SplitPathVersion(name)
+	if !ok || version == "" {
+		return version, nil
+	}
+	if module.CanonicalVersion(version) != "" {
+		if err := module.CheckPathMajor(version, suffix); err != nil {
+			return "", err
+		}
+	}
+	major := module.PathMajorPrefix(suffix)
+	if major == "" {
+		major = "v0"
+	}
+	key := major + ".0.0-" + strconv.Itoa(len(v))
+	v[key] = version
+	return key, nil
+}
 
 func (g goModules) readModule(name string, data []byte) bool {
-	f, err := modfile.Parse(name, data, keepVersion)
+	versions := manifestVersions{}
+	f, err := modfile.Parse(name, data, versions.parse)
 	if err != nil || f.Module == nil || module.CheckImportPath(f.Module.Mod.Path) != nil {
 		return false
 	}
@@ -64,7 +85,7 @@ func (g goModules) readModule(name string, data []byte) bool {
 	g.modules[dir] = m
 	g.rows.add(packageRow{path: name, line: f.Module.Syntax.Start.Line, declares: true, ecosystem: ecosystem.Go, name: m.path})
 	for _, r := range f.Require {
-		row := packageRow{path: name, line: r.Syntax.Start.Line, ecosystem: ecosystem.Go, name: r.Mod.Path, version: r.Mod.Version}
+		row := packageRow{path: name, line: r.Syntax.Start.Line, ecosystem: ecosystem.Go, name: r.Mod.Path, version: versions[r.Mod.Version]}
 		for _, to := range m.replaced {
 			if to.path == r.Mod.Path {
 				row.local = to.dir
@@ -76,7 +97,7 @@ func (g goModules) readModule(name string, data []byte) bool {
 }
 
 func (g goModules) readWorkspace(name string, data []byte) bool {
-	f, err := modfile.ParseWork(name, data, keepVersion)
+	f, err := modfile.ParseWork(name, data, manifestVersions{}.parse)
 	if err != nil {
 		return false
 	}
