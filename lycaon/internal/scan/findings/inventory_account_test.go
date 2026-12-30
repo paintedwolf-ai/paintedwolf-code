@@ -66,3 +66,34 @@ func TestAccountInventory(t *testing.T) {
 		t.Fatalf("unknown = %v, want the scan id and the missing group", account.Unknown)
 	}
 }
+
+func TestInventoryPreservesRecordedSpaces(t *testing.T) {
+	groups := InventoryGroups([]api.SecurityFinding{
+		accountFinding("semgrep", "r1", api.FindingLevelHigh, "a", "a "),
+	})
+	if len(groups) != 1 {
+		t.Fatalf("got %d groups, want 1", len(groups))
+	}
+	if len(groups[0].Paths) != 2 || groups[0].Paths[0] != "a" || groups[0].Paths[1] != "a " {
+		t.Fatalf("groups[0].Paths = %q, want [\"a\" \"a \"]", groups[0].Paths)
+	}
+	sa := SetAside{Scanner: "semgrep", Paths: []string{"a"}}
+	if sa.Selects(groups[0]) {
+		t.Fatal("set-aside for 'a' must not select group that also contains 'a '")
+	}
+	onlySpace := InventoryGroup{ID: "g2", Scanner: "semgrep", Paths: []string{"a "}}
+	if sa.Selects(onlySpace) {
+		t.Fatal("set-aside for 'a' must not select group at 'a '")
+	}
+	onlyExact := InventoryGroup{ID: "g3", Scanner: "semgrep", Paths: []string{"a"}}
+	if !sa.Selects(onlyExact) {
+		t.Fatal("set-aside for 'a' should select group at 'a'")
+	}
+	saSpace := SetAside{Scanner: "semgrep", Paths: []string{"a "}}
+	if !saSpace.Selects(onlySpace) {
+		t.Fatal("set-aside for 'a ' should select group at 'a '")
+	}
+	if saSpace.Selects(onlyExact) {
+		t.Fatal("set-aside for 'a ' must not select group at 'a'")
+	}
+}
