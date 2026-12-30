@@ -267,7 +267,7 @@ func TestI7DBRowRewritePreservesExactCoverage(t *testing.T) {
 		testutil.FailErr(t, "rel home", err)
 		out := []spellingCase{
 			{label: "canonical", raw: p},
-			{label: "dotdot", raw: filepath.Join(dotdotPivot, "..", relHome)},
+			{label: "dotdot", raw: dotdotPivot + string(filepath.Separator) + ".." + string(filepath.Separator) + relHome},
 			{label: "tilde", raw: "~/" + filepath.ToSlash(relHome)},
 		}
 		if isDir {
@@ -312,8 +312,12 @@ func TestI7DBRowRewritePreservesExactCoverage(t *testing.T) {
 				t.Run(spec.name+"/"+filepath.Base(anchor)+"/"+sp.label, func(t *testing.T) {
 					db := openPathGrantMigrationFixtureDB(t)
 					grantID := fmt.Sprintf("grant_%d_%d_%d", si, ai, spi)
+					seedJSON := spec.buildJSON(grantID, sp.raw)
+					if sp.label == "dotdot" && !strings.Contains(seedJSON, "..") {
+						t.Fatalf("dotdot spelling lost parent segment before insert: %s", seedJSON)
+					}
 					_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES ('chat-1', ?, 'cp-1', ?, '2026-10-01T00:00:00Z')`,
-						grantID, spec.buildJSON(grantID, sp.raw))
+						grantID, seedJSON)
 					testutil.FailErr(t, "insert old chat_grant", err)
 
 					tx, err := db.BeginTx(t.Context(), nil)
