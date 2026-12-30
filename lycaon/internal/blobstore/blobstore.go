@@ -241,6 +241,7 @@ func (s Store) putWithRetention(ctx context.Context, name string, r io.Reader, l
 	_ = os.Chtimes(filepath.Dir(filepath.Join(s.Root, filepath.FromSlash(rel))), now, now)
 	if retentionID != "" {
 		if err := touchRetentionMarker(s.dataRoot(), digest, retentionID); err != nil {
+			_ = s.releaseRetentionMarker(retentionID, digest)
 			return Blob{}, err
 		}
 	}
