@@ -52,9 +52,12 @@ type RetentionReport struct {
 	BlobFindings int64
 	// DeletedSessionReclamations counts detached session rows reclaimed after logical delete.
 	DeletedSessionReclamations int64
-	IncrementalVacuumed        bool
-	Vacuum                     VacuumPass
-	FTSOptimized               []string
+	// RowsProgressed reports whether row cleanup advanced work this pass,
+	// including partial outside-file drains or clearing a completed marker row.
+	RowsProgressed      bool
+	IncrementalVacuumed bool
+	Vacuum              VacuumPass
+	FTSOptimized        []string
 }
 
 func (r RetentionReport) TotalDeleted() int64 {
@@ -63,6 +66,10 @@ func (r RetentionReport) TotalDeleted() int64 {
 		total += n
 	}
 	return total
+}
+
+func (r RetentionReport) HasRowProgress() bool {
+	return r.RowsProgressed || r.TotalDeleted() > 0
 }
 
 // RunMaintenancePass reclaims one bounded batch; rowsDue enables retained-row cleanup.
@@ -129,7 +136,9 @@ func purgeRetainedRows(ctx context.Context, sqlDB Handle, cfg RetentionConfig) (
 	if err != nil {
 		return rep, err
 	}
-	rep.DeletedSessionReclamations, err = ReclaimDeletedSessionsStep(ctx, sqlDB)
+	var reclaimedProgressed bool
+	rep.DeletedSessionReclamations, reclaimedProgressed, err = reclaimDeletedSessionsStep(ctx, sqlDB)
+	rep.RowsProgressed = reclaimedProgressed || rep.TotalDeleted() > 0
 	return rep, err
 }
 
