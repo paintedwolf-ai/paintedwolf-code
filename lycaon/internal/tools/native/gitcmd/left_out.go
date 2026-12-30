@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -160,7 +159,7 @@ func (r leavingRead) held(name string) string {
 	if len(r.diffSides) > 0 {
 		return r.heldDifference(name)
 	}
-	at := func(rel string) string { return filepath.Join(r.root, filepath.FromSlash(rel)) }
+	at := func(rel string) string { return entryAbs(r.root, rel) }
 	if name == "" || !r.files.Holds(at(name)) {
 		return ""
 	}
@@ -438,7 +437,7 @@ func (r leavingRead) treeLines(ctx context.Context, args []string, folders []str
 	} else if status != 0 {
 		return nil, fmt.Errorf("list Git tree: status %d", status)
 	}
-	for name := range strings.SplitSeq(names.String(), "\x00") {
+	for _, name := range strings.Split(names.String(), "\x00") {
 		if name == "" {
 			continue
 		}
