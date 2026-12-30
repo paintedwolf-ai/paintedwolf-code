@@ -6,19 +6,37 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"os"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/workcount"
+	"golang.org/x/sys/unix"
 )
 
-const fuseWriteInHeaderSize = 40
+const (
+	fuseWriteInHeaderSize = 40
+	fuseOpenNoFlush       = 1 << 5
+)
 
-func (s *Server) opOpen(nodeID uint64, body []byte) ([]byte, int32) {
+// A child closing inherited files during exec cannot wait on the engine serving
+// the mount. Signal zero checks the calling thread's membership without sending
+// a signal. Other processes need FLUSH on every close to release POSIX locks.
+func encodeOpenOut(fh uint64, callerTID uint32) []byte {
+	out := make([]byte, 16)
+	binary.LittleEndian.PutUint64(out[0:8], fh)
+	if unix.Tgkill(os.Getpid(), int(callerTID), 0) == nil {
+		binary.LittleEndian.PutUint32(out[8:12], fuseOpenNoFlush)
+	}
+	return out
+}
+
+func (s *Server) opOpen(nodeID uint64, callerTID uint32, body []byte) ([]byte, int32) {
 	if len(body) < 8 {
 		return nil, -int32(syscall.EINVAL)
 	}
 	if nodeID == pollProbeNodeID {
-		return pollProbeOpenOut(), 0
+		return encodeOpenOut(pollProbeFH, callerTID), 0
 	}
 	rel, ok := s.nodes.resolveNodeRel(nodeID)
 	if !ok {
@@ -49,12 +67,10 @@ func (s *Server) opOpen(nodeID uint64, body []byte) ([]byte, int32) {
 		rel:      cleanFuseRel(rel),
 		writable: openFlags&(layeredfs.OpenWriteOnly|layeredfs.OpenReadWrite) != 0,
 	})
-	out := make([]byte, 16)
-	binary.LittleEndian.PutUint64(out[0:8], fh)
-	return out, 0
+	return encodeOpenOut(fh, callerTID), 0
 }
 
-func (s *Server) opCreate(nodeID uint64, body []byte) ([]byte, int32) {
+func (s *Server) opCreate(nodeID uint64, callerTID uint32, body []byte) ([]byte, int32) {
 	if len(body) < 16 {
 		return nil, -int32(syscall.EINVAL)
 	}
@@ -87,10 +103,7 @@ func (s *Server) opCreate(nodeID uint64, body []byte) ([]byte, int32) {
 		writable: true,
 	})
 	entryBytes := encodeEntryOut(s, fn.fuseID, fn.ino, attr)
-	out := make([]byte, len(entryBytes)+16)
-	copy(out, entryBytes)
-	binary.LittleEndian.PutUint64(out[len(entryBytes):len(entryBytes)+8], fh)
-	return out, 0
+	return append(entryBytes, encodeOpenOut(fh, callerTID)...), 0
 }
 
 // opRead and opWrite act only on the object the descriptor holds. Falling back to its path
@@ -145,6 +158,7 @@ func (s *Server) opFlush(nodeID uint64, body []byte) ([]byte, int32) {
 	if len(body) < 8 {
 		return nil, -int32(syscall.EINVAL)
 	}
+	workcount.For("fuse").Inc("flush")
 	fh := binary.LittleEndian.Uint64(body[0:8])
 	if len(body) >= 24 {
 		lockOwner := binary.LittleEndian.Uint64(body[16:24])
