@@ -52,7 +52,16 @@ func TestConcurrentProgramsKeepTheirOwnBareWaitJobs(t *testing.T) {
 	testutil.FailErr(t, "begin inspection program", err)
 	got, err := jobs.Unwaited(nextCtx)
 	testutil.FailErr(t, "read session wait set", err)
+	if len(got) != 0 {
+		t.Errorf("bare wait reached earlier programs: %v", got)
+	}
+	listed, err := jobs.List(nextCtx)
+	testutil.FailErr(t, "list session jobs", err)
+	got = nil
+	for _, job := range listed {
+		got = append(got, job.Handle)
+	}
 	if !slices.Equal(got, []string{first, second}) {
-		t.Fatalf("session wait set %v", got)
+		t.Fatalf("session jobs %v", got)
 	}
 }

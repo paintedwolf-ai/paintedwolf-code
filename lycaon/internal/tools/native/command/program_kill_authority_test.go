@@ -7,13 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/watch"
 )
 
 // Stopping a job is an authority of its own: a reader that may only read stops
@@ -65,7 +68,7 @@ func TestStoppingAJobNeedsItsTokenAndNoEffectClass(t *testing.T) {
 // later program waits for it by handle and gets its exit status, and a bare
 // wait still joins only the jobs its own programs started.
 func TestLaterProgramJoinsAContinuedCall(t *testing.T) {
-	f := newProgramFixture(t)
+	f, store, _, env, _ := newDerivedWatchProgramHarness(t)
 	clock := programtest.NewManualClock()
 	f.Runtime.Clock = clock
 	started := make(chan callResult, 1)
@@ -80,6 +83,11 @@ func TestLaterProgramJoinsAContinuedCall(t *testing.T) {
 	var running command.RunningProgramResult
 	testutil.FailErr(t, "decode continuation", json.Unmarshal([]byte(got.content), &running))
 
+	listed, err := f.Call(t, t.Context(), "jobs "+running.Handle)
+	testutil.FailErr(t, "list continued call", err)
+	if fields := strings.Fields(decodeOutcome(t, listed).Stdout); len(fields) == 0 || fields[0] != running.Handle {
+		t.Errorf("continued job missing its usable handle: %s", listed)
+	}
 	raw, err := f.Call(t, t.Context(), "wait; echo bare=$?")
 	testutil.FailErr(t, "bare wait", err)
 	if out := decodeOutcome(t, raw); out.Stdout != "bare=0\n" {
@@ -100,6 +108,12 @@ func TestLaterProgramJoinsAContinuedCall(t *testing.T) {
 	testutil.FailErr(t, "join continued call", got.err)
 	if !strings.Contains(got.content, "joined=7") {
 		t.Fatalf("join lost the exit status: %s", got.content)
+	}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
+	_, has, err := watch.ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:joined:1"})
+	testutil.FailErr(t, "collect after explicit join", err)
+	if has || len(env.activeKicks()) != 0 {
+		t.Fatalf("joined call delivered again: batch=%v kicks=%v", has, env.activeKicks())
 	}
 }
 
