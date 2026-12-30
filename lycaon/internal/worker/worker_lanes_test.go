@@ -164,13 +164,17 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 
 func newMergeServiceForFixture(t *testing.T, f *layeredWorkerFixture) *MergeService {
 	t.Helper()
-	return &MergeService{
+	svc := &MergeService{
 		Queue:     f.queue.reads,
 		Branches:  f.queue.Branches,
 		Store:     f.promotions,
 		DataDir:   testbaseline.DataDir(t, f.db),
 		Workspace: f.manager,
 	}
+	if f.db != nil {
+		svc.Lanes = &WorkerLanes{Records: workerrecords.New(f.db)}
+	}
+	return svc
 }
 
 func writeNChanges(t *testing.T, root string, prefix string, n int) {

@@ -44,55 +44,58 @@ func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (stri
 	})
 	testutil.FailErr(t, "enqueue stacked", err)
 	if baseID != "" {
-		records := workerrecords.New(f.db)
-		cp, err := f.manager.CheckpointCoordinator()
-		testutil.FailErr(t, "checkpoint coordinator", err)
-		f.queue.Branches.SetWorkerLanes(&WorkerLanes{
-			Records:     records,
-			Lanes:       workerlane.New(f.manager, records),
-			Checkpoints: cp,
-			State:       workerlane.NewM14State(f.queue.reads),
-		})
-		if f.db != nil {
-			testdbseed.InsertSession(t, f.db, "stacked-coord", testdbseed.DefaultProjectID)
-			_, _ = f.db.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'stacked-coord' WHERE id IN (?, ?) AND COALESCE(parent_session_id, '') = ''`, baseID, id)
-		}
-		actor := workerrecords.Actor{SessionID: "stacked-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "stacked-coord"}
-		baseHandle := "res-" + baseID
-		var existingRes string
-		if err := f.db.QueryRowContext(ctx, `SELECT id FROM worker_results WHERE worker_job_id = ?`, baseID).Scan(&existingRes); err == nil && existingRes != "" {
-			baseHandle = existingRes
-		}
-		if names, ok, _ := records.NamesByJob(ctx, baseID); ok && names.Handle != "" {
-			baseHandle = names.Handle
-		} else if baseTask, ok := f.queue.reads.Get(baseID); ok && baseTask != nil {
-			bw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "base-w-" + baseID}, workerrecords.WorkerSpec{
-				AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+		baseTask, hasBase := f.queue.reads.Get(baseID)
+		if hasBase && baseTask != nil && baseTask.Status == api.WorkerStatusComplete {
+			records := workerrecords.New(f.db)
+			cp, err := f.manager.CheckpointCoordinator()
+			testutil.FailErr(t, "checkpoint coordinator", err)
+			f.queue.Branches.SetWorkerLanes(&WorkerLanes{
+				Records:     records,
+				Lanes:       workerlane.New(f.manager, records),
+				Checkpoints: cp,
+				State:       workerlane.NewM14State(f.queue.reads),
 			})
-			testutil.FailErr(t, "create base worker", err)
-			_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "base-r-" + baseID}, bw.WorkerID, workerrecords.RoundSpec{
-				JobID: baseID, ExecutionTarget: "local",
-			})
-			testutil.FailErr(t, "admit base round", err)
-			_, cpID, _ := workspace.BranchCheckpoint(baseTask.WorkspaceRoot)
-			now := timelayout.Format(time.Now().UTC())
-			if existingRes == "" {
-				_, err = f.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, baseHandle, baseID, now)
-				testutil.FailErr(t, "insert base result", err)
+			if f.db != nil {
+				testdbseed.InsertSession(t, f.db, "stacked-coord", testdbseed.DefaultProjectID)
+				_, _ = f.db.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'stacked-coord' WHERE id IN (?, ?) AND COALESCE(parent_session_id, '') = ''`, baseID, id)
 			}
-			_, err = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-				SettledAt: db.NullString(now), CheckpointID: cpID, JobID: baseID,
+			actor := workerrecords.Actor{SessionID: "stacked-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "stacked-coord"}
+			baseHandle := "res-" + baseID
+			var existingRes string
+			if err := f.db.QueryRowContext(ctx, `SELECT id FROM worker_results WHERE worker_job_id = ?`, baseID).Scan(&existingRes); err == nil && existingRes != "" {
+				baseHandle = existingRes
+			}
+			if names, ok, _ := records.NamesByJob(ctx, baseID); ok && names.Handle != "" {
+				baseHandle = names.Handle
+			} else {
+				bw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "base-w-" + baseID}, workerrecords.WorkerSpec{
+					AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+				})
+				testutil.FailErr(t, "create base worker", err)
+				_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "base-r-" + baseID}, bw.WorkerID, workerrecords.RoundSpec{
+					JobID: baseID, ExecutionTarget: "local",
+				})
+				testutil.FailErr(t, "admit base round", err)
+				_, cpID, _ := workspace.BranchCheckpoint(baseTask.WorkspaceRoot)
+				now := timelayout.Format(time.Now().UTC())
+				if existingRes == "" {
+					_, err = f.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, baseHandle, baseID, now)
+					testutil.FailErr(t, "insert base result", err)
+				}
+				_, err = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+					SettledAt: db.NullString(now), CheckpointID: cpID, JobID: baseID,
+				})
+				testutil.FailErr(t, "settle base round", err)
+			}
+			cw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "child-w-" + id}, workerrecords.WorkerSpec{
+				AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: baseHandle,
 			})
-			testutil.FailErr(t, "settle base round", err)
+			testutil.FailErr(t, "create child worker", err)
+			_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "child-r-" + id}, cw.WorkerID, workerrecords.RoundSpec{
+				JobID: id, ExecutionTarget: "local", BaseResultID: baseHandle,
+			})
+			testutil.FailErr(t, "admit child round", err)
 		}
-		cw, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "child-w-" + id}, workerrecords.WorkerSpec{
-			AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: baseHandle,
-		})
-		testutil.FailErr(t, "create child worker", err)
-		_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "child-r-" + id}, cw.WorkerID, workerrecords.RoundSpec{
-			JobID: id, ExecutionTarget: "local", BaseResultID: baseHandle,
-		})
-		testutil.FailErr(t, "admit child round", err)
 	}
 	if _, err := f.queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); err != nil {
 		return id, err
@@ -179,7 +182,7 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	testutil.FailErr(t, "claims", err)
 	pinned := false
 	for _, claim := range claims {
-		pinned = pinned || (claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == child.ID)
+		pinned = pinned || (claim.Kind == recovery.ClaimStackedChild && (claim.WorkerID == child.ID || claim.WorkerID == child.WorkerRecordID))
 	}
 	if !pinned {
 		t.Fatalf("child holds no retention on its parent: %+v", claims)
@@ -197,7 +200,7 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	claims, err = coordinator.ListClaims()
 	testutil.FailErr(t, "released claims", err)
 	for _, claim := range claims {
-		if claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == unchanged.ID {
+		if claim.Kind == recovery.ClaimStackedChild && (claim.WorkerID == unchanged.ID || claim.WorkerID == unchanged.WorkerRecordID) {
 			t.Fatalf("unchanged child kept its parent claim: %+v", claim)
 		}
 	}
@@ -328,7 +331,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	hook := &stackedPromotionHook{}
 	dataDir := t.TempDir()
-	svc := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
+	svc := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, Lanes: &WorkerLanes{Records: workerrecords.New(fixture.db)}, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
 	coordinator, err := fixture.manager.CheckpointCoordinator()
 	testutil.FailErr(t, "coordinator", err)
 	assertOriginalTarget := func(t *testing.T) {
@@ -366,7 +369,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	hook.crash = false
 	_, err = fixture.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, child.ID)
 	testutil.FailErr(t, "expire crashed lease", err)
-	restarted := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
+	restarted := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, Lanes: &WorkerLanes{Records: workerrecords.New(fixture.db)}, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
 	testutil.FailErr(t, "startup recovery", restarted.RecoverOrphanedMergeApplies(t.Context()))
 	assertOriginalTarget(t)
 
