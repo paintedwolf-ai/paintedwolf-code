@@ -28,8 +28,8 @@ func TestSpecPostureBlocksStateWhenStubInvalid(t *testing.T) {
 	if out.Allowed {
 		t.Fatal("expected deny for state_start with invalid stub")
 	}
-	if out.PhaseRequired != "1" {
-		t.Fatalf("phase_required = %q want 1", out.PhaseRequired)
+	if out.PhaseRequired != "5" {
+		t.Fatalf("phase_required = %q want 5, the handoff", out.PhaseRequired)
 	}
 }
 

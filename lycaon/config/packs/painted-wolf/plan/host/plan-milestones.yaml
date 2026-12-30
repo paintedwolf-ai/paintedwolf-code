@@ -17,11 +17,7 @@ workflows:
       skipped_next: Research phase skipped — advance per tier path
     - id: expand
       label: Expand plan
-      next: "stub already includes ## Approach — continue to review depth / critics"
-    - id: review_depth
-      label: Review depth
-      skipped_by: review
-      next: "add ## Plan review depth to the plan file"
+      next: The stub covers the approach — continue to critics
     - id: critics
       label: Critics
       skipped_by: review
