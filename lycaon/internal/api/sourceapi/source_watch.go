@@ -47,7 +47,7 @@ func (s *Watch) scheduleSourceWatch(parent context.Context, projectID string, re
 	if projectID == "" {
 		return false
 	}
-	admission, epoch := s.admitWatchStart(projectID, reactivate)
+	admission, epoch, parkCount := s.admitWatchStart(projectID, reactivate)
 	switch admission {
 	case watchStartRejected:
 		return false
@@ -62,7 +62,7 @@ func (s *Watch) scheduleSourceWatch(parent context.Context, projectID string, re
 			}
 			return false
 		}
-		confirmed, confirmedEpoch := s.confirmWatchStart(projectID, epoch, reactivate)
+		confirmed, confirmedEpoch, confirmedParkCount := s.confirmWatchStart(projectID, epoch, parkCount, reactivate)
 		switch confirmed {
 		case watchStartRejected:
 			return false
@@ -73,6 +73,7 @@ func (s *Watch) scheduleSourceWatch(parent context.Context, projectID string, re
 				return false
 			}
 			epoch = confirmedEpoch
+			parkCount = confirmedParkCount
 			continue
 		}
 		return s.enqueueSourceWatchForEpoch(parent, projectID, p.RootsGeneration, confirmedEpoch)
