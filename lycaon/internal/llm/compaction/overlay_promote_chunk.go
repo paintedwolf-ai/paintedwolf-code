@@ -2,10 +2,12 @@ package compaction
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -27,7 +29,8 @@ func IsOverlayPromoteConflictProtected(content string, codes []string) bool {
 }
 
 // TrimOverlayPromoteChunk shrinks oversized overlay promote tool output without
-// LLM summarization — keeps path_status, clean_paths, spill_path, and guidance banners.
+// LLM summarization — keeps result_handle, status counts, omitted counts,
+// not_clean, spill_path, trimmed conflict_digest, and guidance banners.
 func TrimOverlayPromoteChunk(content string) (string, bool) {
 	inspection := inspectOverlayPromoteToolContent(content)
 	if !inspection.protected || !inspection.validPayload {
@@ -45,38 +48,69 @@ func TrimOverlayPromoteChunk(content string) (string, bool) {
 	return out, true
 }
 
-func overlayPromoteChunkMinimal(result api.WorkerMergeResult) api.WorkerMergeResult {
-	out := api.WorkerMergeResult{
-		JobID:             result.JobID,
-		Mode:              result.Mode,
-		Status:            result.Status,
-		Paths:             append([]string(nil), result.Paths...),
-		CleanPaths:        append([]string(nil), result.CleanPaths...),
-		Applied:           append([]string(nil), result.Applied...),
-		PathStatus:        append([]api.WorkerPromotePathStatus(nil), result.PathStatus...),
-		SpillPath:         strings.TrimSpace(result.SpillPath),
-		PromoteOrder:      result.PromoteOrder,
-		PromoteAfter:      append([]string(nil), result.PromoteAfter...),
-		BlockedBy:         append([]string(nil), result.BlockedBy...),
-		OverlapOverlayIDs: append([]string(nil), result.OverlapOverlayIDs...),
+func overlayPromoteChunkMinimal(result tooloutput.OverlayToolResult) tooloutput.OverlayToolResult {
+	return tooloutput.OverlayToolResult{
+		ResultHandle:              result.ResultHandle,
+		Mode:                      result.Mode,
+		Status:                    result.Status,
+		StatusCounts:              maps.Clone(result.StatusCounts),
+		FileStatusCounts:          maps.Clone(result.FileStatusCounts),
+		DirStatusCounts:           maps.Clone(result.DirStatusCounts),
+		PromoteOrder:              result.PromoteOrder,
+		PromoteAfter:              append([]string(nil), result.PromoteAfter...),
+		PromoteAfterOmitted:       result.PromoteAfterOmitted,
+		BlockedBy:                 append([]string(nil), result.BlockedBy...),
+		BlockedByOmitted:          result.BlockedByOmitted,
+		OverlapOverlayIDs:         append([]string(nil), result.OverlapOverlayIDs...),
+		OverlapOverlayIDsOmitted:  result.OverlapOverlayIDsOmitted,
+		SourceEvidence:            cloneOverlaySourceEvidence(result.SourceEvidence),
+		SourceEvidenceRefsOmitted: result.SourceEvidenceRefsOmitted,
+		SpillPath:                 strings.TrimSpace(result.SpillPath),
+		Error:                     result.Error,
+		Changed:                   cloneOverlayChangedSummary(result.Changed),
+		NotClean:                  append([]api.WorkerPromotePathStatus(nil), result.NotClean...),
+		NotCleanOmitted:           result.NotCleanOmitted,
+		ConflictDigest:            trimmedOverlayConflictDigest(result),
+		ConflictDigestOmitted:     result.ConflictDigestOmitted,
+		ReadyResolutions:          append([]api.WorkerReadyResolution(nil), result.ReadyResolutions...),
+		ReadyResolutionsOmitted:   result.ReadyResolutionsOmitted,
 	}
-	if result.OverlayIntent != nil {
-		cp := *result.OverlayIntent
-		out.OverlayIntent = &cp
+}
+
+func cloneOverlaySourceEvidence(ev *api.WorkerSourceEvidence) *api.WorkerSourceEvidence {
+	if ev == nil {
+		return nil
 	}
+	cp := *ev
+	cp.EvidenceRefs = append([]string(nil), ev.EvidenceRefs...)
+	return &cp
+}
+
+func cloneOverlayChangedSummary(summary *api.ChangedPathSummary) *api.ChangedPathSummary {
+	if summary == nil {
+		return nil
+	}
+	return summary.Clone()
+}
+
+func trimmedOverlayConflictDigest(result tooloutput.OverlayToolResult) []api.WorkerPromoteConflictDigest {
+	out := make([]api.WorkerPromoteConflictDigest, 0, len(result.ConflictDigest))
 	for _, row := range result.ConflictDigest {
-		out.ConflictDigest = append(out.ConflictDigest, trimOverlayConflictDigestRow(row))
+		out = append(out, trimOverlayConflictDigestRow(row))
 	}
-	if len(out.ConflictDigest) == 0 {
-		for _, row := range result.PathStatus {
+	if len(out) == 0 {
+		for _, row := range result.NotClean {
 			if row.Status != api.WorkerPromotePathOutcomeConflict {
 				continue
 			}
-			out.ConflictDigest = append(out.ConflictDigest, api.WorkerPromoteConflictDigest{
+			out = append(out, api.WorkerPromoteConflictDigest{
 				Path:         row.Path,
 				ConflictTier: row.ConflictTier,
 			})
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -100,8 +134,11 @@ func capOverlayPromoteBranchDelta(delta string) string {
 	return delta[:overlayPromoteChunkBranchDeltaMax] + "\n…"
 }
 
-func overlayPromoteHasConflictPath(result api.WorkerMergeResult) bool {
-	for _, row := range result.PathStatus {
+func overlayPromoteHasConflictPath(result tooloutput.OverlayToolResult) bool {
+	if result.StatusCounts[api.WorkerPromotePathOutcomeConflict] > 0 {
+		return true
+	}
+	for _, row := range result.NotClean {
 		if row.Status == api.WorkerPromotePathOutcomeConflict {
 			return true
 		}
@@ -110,7 +147,7 @@ func overlayPromoteHasConflictPath(result api.WorkerMergeResult) bool {
 }
 
 type overlayPromoteInspection struct {
-	result       api.WorkerMergeResult
+	result       tooloutput.OverlayToolResult
 	banners      string
 	protected    bool
 	validPayload bool
@@ -131,7 +168,6 @@ func inspectOverlayPromoteToolContent(content string) overlayPromoteInspection {
 		return inspection
 	}
 	inspection.protected = len(inspection.result.ConflictDigest) > 0 ||
-		len(inspection.result.Conflicts) > 0 ||
 		strings.TrimSpace(inspection.result.SpillPath) != "" ||
 		overlayPromoteHasConflictPath(inspection.result)
 	return inspection
