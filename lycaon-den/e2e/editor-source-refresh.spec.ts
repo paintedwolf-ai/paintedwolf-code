@@ -49,7 +49,7 @@ async function writeSourceWithBusyRetry(
 }
 
 modelIndependentWebE2e("source writes refresh clean editors and preserve unsaved typing", async ({ page, request }) => {
-  const { project } = await openProjectFilesFixture(page, request, {
+  const { project, root } = await openProjectFilesFixture(page, request, {
     prefix: "editor-source-refresh", name: "Editor source refresh",
     seed: (root) => writeFileSync(path.join(root, "sample.txt"), "initial text\n"),
   });
@@ -76,9 +76,22 @@ modelIndependentWebE2e("source writes refresh clean editors and preserve unsaved
   await page.keyboard.insertText("unsaved local work\n");
   await expect(page.getByTestId("files-editor-save")).toBeVisible();
   await write("another disk update\n");
-  await expect(content).toContainText("unsaved local work");
-  await expect(content).toContainText("another disk update", { timeout: 15_000 });
+  await expect.poll(async () => {
+    const text = (await content.textContent()) ?? "";
+    return {
+      hasLocal: text.includes("unsaved local work"),
+      hasRemote: text.includes("another disk update"),
+    };
+  }, { timeout: 15_000 }).toEqual({ hasLocal: true, hasRemote: true });
   await expect(page.getByTestId("files-editor-save")).toBeEnabled();
+  await page.getByTestId("files-editor-save").click();
+  await expect.poll(() => {
+    const saved = readFileSync(path.join(root, "sample.txt"), "utf8");
+    return {
+      hasLocal: saved.includes("unsaved local work"),
+      hasRemote: saved.includes("another disk update"),
+    };
+  }, { timeout: 15_000 }).toEqual({ hasLocal: true, hasRemote: true });
 });
 
 modelIndependentWebE2e("outside write immediately after a host write reaches the open editor", async ({ page, request }) => {
