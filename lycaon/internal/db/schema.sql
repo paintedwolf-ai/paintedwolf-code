@@ -3552,7 +3552,9 @@ CREATE TABLE IF NOT EXISTS session_progress (
     workflow_run_id TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     document_version INTEGER NOT NULL DEFAULT 1 CHECK (document_version >= 1),
-    next_item_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_item_seq >= 1)
+    -- Numbers given out are never given again, whatever becomes of their rows.
+    next_item_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_item_seq >= 1),
+    next_check_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_check_seq >= 1)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS session_progress_items (
@@ -3570,7 +3572,6 @@ CREATE TABLE IF NOT EXISTS session_progress_items (
         -- codegen:ProgressItemState:end
     )),
     label TEXT NOT NULL CHECK (length(trim(label)) > 0 AND length(label) <= 8000),
-    verification_json TEXT NOT NULL DEFAULT '' CHECK (verification_json = '' OR json_valid(verification_json)),
     PRIMARY KEY (session_id, item_id),
     UNIQUE (session_id, ord)
 ) STRICT, WITHOUT ROWID;

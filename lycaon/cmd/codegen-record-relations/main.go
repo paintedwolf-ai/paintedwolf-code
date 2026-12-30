@@ -305,7 +305,11 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 		if r := spec.References; r != nil {
 			ref = fmt.Sprintf(", References: &ColumnReference{Relation: %q, Column: %q}", r.Relation, r.Column)
 		}
-		cols[i] = fmt.Sprintf("%q: {Authority: %q, Shape: %q%s}", col, spec.Authority, spec.Shape, ref)
+		values := ""
+		if len(spec.Values) > 0 {
+			values = ", Values: " + strs(spec.Values)
+		}
+		cols[i] = fmt.Sprintf("%q: {Authority: %q, Shape: %q%s%s}", col, spec.Authority, spec.Shape, ref, values)
 	}
 	ops := make([]string, len(w.Operations))
 	for i, op := range w.Operations {
@@ -335,9 +339,15 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 			}
 			defaults = "map[string]any{" + strings.Join(defParts, ", ") + "}"
 		}
+<<<<<<< current
 		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, ReleasedTools: %s}",
 			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Service, op.Effect, op.Ask,
 			strs(op.StableKey), op.IDColumn, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, strs(op.ReleasedTools))
+=======
+		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, ReleasedTools: %s}",
+			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Service, op.Effect, op.Ask,
+			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, strs(op.ReleasedTools))
+>>>>>>> source
 	}
 	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, OwnRows: %t, Operations: []WriteOperation{%s}}",
 		strings.Join(cols, ", "), w.OwnRows, strings.Join(ops, ", "))

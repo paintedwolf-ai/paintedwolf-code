@@ -94,8 +94,10 @@ func applyProgramProgress(
 		return nil, settleFailedProgramProgress(settleCtx, r, run, res, detailRef, err)
 	}
 	if run.tc.Effects.Out != nil {
-		advanced := res.Outcome.AdvancesWorkflow()
-		run.tc.Effects.Out.Facts.WorkflowAdvanced = &advanced
+		// The program's own records may have advanced it already.
+		if advanced := res.Outcome.AdvancesWorkflow(); advanced || run.tc.Effects.Out.Facts.WorkflowAdvanced == nil {
+			run.tc.Effects.Out.Facts.WorkflowAdvanced = &advanced
+		}
 	}
 	receiptState := api.CommandProgressReceiptStateUnchanged
 	status := "unchanged"

@@ -195,6 +195,9 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 	if r.boards != nil && r.boards.Findings != nil {
 		deps.Findings = r.boards.Findings
 	}
+	if r.boards != nil && r.boards.Progress != nil && !top.IsWorker {
+		deps.Plan = r.boards.Progress
+	}
 	if r.security != nil {
 		if capabilities := r.security.Capabilities(); capabilities != nil {
 			deps.Secrets = capabilities

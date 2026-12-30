@@ -14,6 +14,7 @@
 #               row's message, and the identity columns a statement projects
 #               beside them; separate from evidence
 # untrusted     columns that may carry text the host did not write
+#               and the reading session did not write itself
 # persistable   rows may be copied into a root database
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
 # requires      columns a read must pin by equality, each with the relation and
@@ -26,7 +27,8 @@
 #               derived | echo | paging | prose | receipt | related | unhomed
 # reader        none: no current tool reads the relation
 # write         optional write block declaring owner rules, admitted forms,
-#               column authority (agent | host) and optional shape, settle point
+#               column authority (agent | host) and optional shape, closed
+#               values and referenced row, settle point
 #               (commit | invocation_end), qualified Go service function and
 #               effect class (host_state | workspace | egress | credential)
 # Every entry states either fields or reader.
@@ -391,7 +393,7 @@ relations:
         review_of: agent
         shared_context: agent
         workflow_work_id: agent
-        stop: agent
+        stop: { authority: agent, values: [requested] }
         stop_reason: agent
         outcome: host
         round: host
@@ -419,7 +421,7 @@ relations:
           owner:
             - role: coordinator_workers
           forms: ["update(stop,stop_reason)"]
-          discriminator: { column: stop, values: [requested] }
+          discriminator: { column: stop }
           settles: commit
           service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
           effect: host_state
@@ -515,10 +517,11 @@ relations:
             - role: worker_leg
           forms: [insert]
           settles: commit
-          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          service: github.com/lycaon/lycaon/internal/findings.(*RowService).Apply
           effect: host_state
+          ask: allowed
           stable_key: [finding_id]
-          id_column: finding_id
+          key_at_commit: true
           permanent_rows: true
           immutable_rows: true
           defaults: { ref: "" }
@@ -994,6 +997,123 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+  plan:
+    database: records
+    kind: session
+    owner: progress
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        label: agent
+        state:
+          authority: agent
+          values: [pending, done, na, optional]  # codegen:ProgressItemState
+        position: agent
+      operations:
+        - id: plan.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          defaults: { state: pending }
+          permanent_rows: true
+          released_tools: [update_progress]
+        - id: plan.update
+          owner:
+            - role: coordinator_session
+          forms: ["update(label,state,position)"]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          permanent_rows: true
+          released_tools: [update_progress]
+  plan_checks:
+    database: records
+    kind: session
+    owner: progress
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        plan_id: agent
+        kind:
+          authority: agent
+          values: [page_count, transition, suite, exit_status]  # codegen:VerificationPredicateKind
+        artifact_kind:
+          authority: agent
+          values: [file, source_tree, deployment]  # codegen:VerificationArtifactKind
+        artifact_identity: agent
+        artifact_version: agent
+        selector: agent
+        checker: agent
+        action_selector: agent
+        expected: agent
+        minimum: agent
+        maximum: agent
+        superseded_by: host
+        decision: host
+        reason: host
+        receipt_id: host
+      operations:
+        - id: plan_checks.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          defaults: { decision: unverified, reason: awaiting_receipt }
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [update_progress]
+  result_acknowledgements:
+    database: records
+    kind: session
+    owner: progress
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        task_id: { authority: agent, references: { relation: tasks, column: id } }
+      operations:
+        - id: result_acknowledgements.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/session/progressclosure.(*AcknowledgementRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [task_id]
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          released_tools: [update_progress]
   events:
     database: records
     kind: session

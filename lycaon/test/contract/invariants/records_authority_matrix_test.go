@@ -595,7 +595,7 @@ func TestAuthorityMatrixW1RowsAreDecidedOneByOne(t *testing.T) {
 	}
 	ask := row
 	ask.Mode = recordrelations.WriteModeAsk
-	if got := inFlightWorker.AuthorizeWrite(rel, ask); got.Reason != recordrelations.ReasonReadOnlyMode {
+	if got := inFlightWorker.AuthorizeWrite(rel, ask); !got.Allowed {
 		t.Errorf("ask mode: %+v", got)
 	}
 }

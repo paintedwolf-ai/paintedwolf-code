@@ -145,6 +145,33 @@ type WriteColumnSpec struct {
 	// References names the existing row that a value of this column stands for.
 	// The value is refused unless the actor can read that row.
 	References *ColumnReference `yaml:"references,omitempty"`
+	// Values closes the column to these texts. A write of any other fails as a
+	// CHECK constraint does.
+	Values []string `yaml:"values,omitempty"`
+}
+
+// ContentFree reports whether value can carry none of the text a command has
+// read: a number, one of a closed set, or the key of a row that must exist.
+func (c WriteColumnSpec) ContentFree(value any) bool {
+	switch {
+	case c.Authority != ColumnAgent:
+		return false
+	case value == nil || c.References != nil:
+		return true
+	case len(c.Values) > 0:
+		text, ok := value.(string)
+		return ok && slices.Contains(c.Values, text)
+	case c.Shape == ShapeInteger:
+		_, ok := value.(int64)
+		return ok
+	}
+	return false
+}
+
+// KeepsText reports whether some value of the column can carry text that a
+// command has read.
+func (c WriteColumnSpec) KeepsText() bool {
+	return c.Authority != ColumnAgent || c.References == nil && len(c.Values) == 0 && c.Shape != ShapeInteger
 }
 
 // ColumnReference is a column of a relation in the same database.
@@ -210,7 +237,8 @@ const (
 	// AskReadScope admits a row that the service proves read-only when it
 	// prepares the request.
 	AskReadScope AskRule = "read_scope"
-	// AskAllowed admits every row, because the operation only ends work.
+	// AskAllowed admits every row, because the operation starts no work and
+	// changes nothing outside the session's own records.
 	AskAllowed AskRule = "allowed"
 )
 
@@ -218,10 +246,11 @@ var validAskRules = []AskRule{AskNone, AskReadScope, AskAllowed}
 
 // WriteDiscriminator selects between operations on the same relation and form
 // by a closed set of typed string values on an agent column (for example
-// secret vs ordinary user questions).
+// secret vs ordinary user questions). Without values of its own it stands for
+// every value of its column.
 type WriteDiscriminator struct {
 	Column string   `yaml:"column"`
-	Values []string `yaml:"values"`
+	Values []string `yaml:"values,omitempty"`
 }
 
 // WriteOperation is one typed operation variant in a relation's write block.
@@ -237,11 +266,18 @@ type WriteOperation struct {
 	Ask           AskRule             `yaml:"ask,omitempty"`
 	StableKey     []string            `yaml:"stable_key,omitempty"`
 	IDColumn      string              `yaml:"id_column,omitempty"`
+<<<<<<< current
 	Defaults      map[string]any      `yaml:"defaults,omitempty"`
 	// HostDefaults names NOT NULL agent columns that the service defaults when
 	// omitted on insert. Omitted columns arrive as nil so the service alone owns
 	// their defaults; an explicit NULL is still refused.
 	HostDefaults []string `yaml:"host_defaults,omitempty"`
+=======
+	// KeyAtCommit marks an insert whose row may turn out to be an existing one, so
+	// its host key is known, and RETURNING gives it, only once it has applied.
+	KeyAtCommit bool           `yaml:"key_at_commit,omitempty"`
+	Defaults    map[string]any `yaml:"defaults,omitempty"`
+>>>>>>> source
 	// PermanentRows and ImmutableRows say why the operation has no delete and
 	// no update form.
 	PermanentRows      bool `yaml:"permanent_rows,omitempty"`
@@ -252,6 +288,21 @@ type WriteOperation struct {
 	// write permission this catalog operation supersedes. Overlay translation
 	// joins released selectors directly to these validated operation IDs.
 	ReleasedTools []string `yaml:"released_tools,omitempty"`
+}
+
+// Tool is the tool whose call a row of the operation stands for. It is empty
+// unless the declaration names exactly one.
+func (op WriteOperation) Tool() string {
+	if len(op.ReleasedTools) != 1 {
+		return ""
+	}
+	return op.ReleasedTools[0]
+}
+
+func (op WriteOperation) inserts() bool {
+	return slices.ContainsFunc(op.Forms, func(f WriteFormSpec) bool {
+		return f.Kind == WriteFormInsert || f.Kind == WriteFormInsertSelect
+	})
 }
 
 // WriteSpec declares how a relation may be written. It names no profile, role
@@ -475,6 +526,24 @@ var rowIdentityColumns = map[string]bool{
 	"held_id":       true,
 }
 
+// opens reports whether the declaration lets an agent write an always-host
+// column: a reference to an existing row, or a state whose values are closed.
+func (c WriteColumnSpec) opens(col string) bool {
+	return c.References != nil && rowIdentityColumns[col] || col == "state" && len(c.Values) > 0
+}
+
+// resolve gives a discriminator without values those of its column.
+func (w *WriteSpec) resolve() {
+	if w == nil {
+		return
+	}
+	for _, op := range w.Operations {
+		if d := op.Discriminator; d != nil && len(d.Values) == 0 {
+			d.Values = slices.Clone(w.Columns[d.Column].Values)
+		}
+	}
+}
+
 func (w *WriteSpec) validate() error {
 	if w == nil {
 		return nil
@@ -492,7 +561,10 @@ func (w *WriteSpec) validate() error {
 		if ref := spec.References; ref != nil && (spec.Authority != ColumnAgent || ref.Relation == "" || ref.Column == "") {
 			return fmt.Errorf("write column %q needs agent authority, a relation and a column to be a reference", col)
 		}
-		if spec.Authority == ColumnAgent && alwaysHostColumns[col] && !(spec.References != nil && rowIdentityColumns[col]) {
+		if len(spec.Values) > 0 && (spec.Authority != ColumnAgent || slices.Contains(spec.Values, "")) {
+			return fmt.Errorf("write column %q needs agent authority and named values to be closed", col)
+		}
+		if spec.Authority == ColumnAgent && alwaysHostColumns[col] && !spec.opens(col) {
 			return fmt.Errorf("authority column %q cannot be agent-writable", col)
 		}
 	}
@@ -565,6 +637,9 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 				return fmt.Errorf("write operation %q discriminator %q repeats value %q", op.ID, col, v)
 			}
 			seenVal[v] = true
+			if len(spec.Values) > 0 && !slices.Contains(spec.Values, v) {
+				return fmt.Errorf("write operation %q discriminator %q names %q, which the column does not take", op.ID, col, v)
+			}
 		}
 	}
 	if !slices.Contains(validSettlePoints, op.Settles) {
@@ -584,6 +659,11 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 		if !ok || spec.Authority != ColumnHost {
 			return fmt.Errorf("write operation %q id_column %q must be a declared host column", op.ID, op.IDColumn)
 		}
+	}
+	if known := op.IDColumn != "" || !op.inserts() || !slices.ContainsFunc(op.StableKey, func(col string) bool {
+		return cols[col].Authority == ColumnHost
+	}); known == op.KeyAtCommit {
+		return fmt.Errorf("write operation %q needs exactly one of id_column and key_at_commit for a key the host gives", op.ID)
 	}
 	for _, col := range op.StableKey {
 		if _, ok := cols[col]; !ok {

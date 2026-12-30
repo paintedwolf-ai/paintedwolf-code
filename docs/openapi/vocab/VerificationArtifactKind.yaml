@@ -1,0 +1,12 @@
+# VerificationArtifactKind: stored in the declaration of a check and written as rows.
+name: VerificationArtifactKind
+go_package: lycaon/internal/progress
+go_const_prefix: VerificationArtifact
+description: What a verification objective is about.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/update_progress.yaml
+values:
+  - id: file
+  - id: source_tree
+  - id: deployment

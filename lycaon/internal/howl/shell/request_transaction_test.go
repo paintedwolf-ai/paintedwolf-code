@@ -21,6 +21,8 @@ type writableRecordsHost struct {
 	bench             *recordcommitstest.Bench
 	reach             *recordrelations.Reach
 	forceReadOnlyMain bool
+	// more adds readers to the bench's.
+	more func(*recordrelations.Readers)
 	// unpublished fails the publication of a project commit.
 	unpublished error
 }
@@ -44,13 +46,17 @@ func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Le
 	valid := func(ctx context.Context, id string) error {
 		return h.Guard(ctx, []string{id}, func() error { return nil })
 	}
+	readers := h.bench.Readers()
+	if h.more != nil {
+		h.more(readers)
+	}
 	return &Lease{
 		RootID:        "records",
 		New:           true,
 		Memory:        true,
 		ReadOnly:      true,
 		Records:       true,
-		RecordReaders: h.bench.Readers(),
+		RecordReaders: readers,
 		Reach:         h.reach,
 		Validate:      func(ctx context.Context) error { return valid(ctx, "records") },
 		Close:         func() error { h.holds--; return nil },
@@ -98,8 +104,8 @@ func (h *writableRecordsHost) session(t *testing.T, op string, records *RecordRe
 	return conn
 }
 
-func executeAll(conn *Reader, sql string) ([][]any, error) {
-	cur, err := conn.Execute(sql, Parameters{})
+func executeAll(conn *Reader, sql string, params ...any) ([][]any, error) {
+	cur, err := conn.Execute(sql, Parameters{Positional: params})
 	if err != nil {
 		return nil, err
 	}

@@ -133,11 +133,20 @@ func continues(was, now []VerificationAttempt) bool {
 	return true
 }
 
+<<<<<<< current
 // anotherCheckHas reports whether a different check of the same item holds an attempt.
 func anotherCheckHas(recorded []Check, check *VerificationRecord, attempts []VerificationAttempt) bool {
 	return slices.ContainsFunc(recorded, func(prior Check) bool {
 		return prior.ItemID == check.Objective.ItemID && prior.Record.CheckID != check.CheckID &&
 			slices.ContainsFunc(prior.Record.History, func(held VerificationAttempt) bool {
+=======
+// anotherCheckHas reports whether another check of the same item already holds
+// one of the attempts, whichever of the two was declared first.
+func anotherCheckHas(recorded []Check, check *VerificationRecord, attempts []VerificationAttempt) bool {
+	return slices.ContainsFunc(recorded, func(other Check) bool {
+		return other.ItemID == check.Objective.ItemID && other.Record.CheckID != check.CheckID &&
+			slices.ContainsFunc(other.Record.History, func(held VerificationAttempt) bool {
+>>>>>>> source
 				return slices.ContainsFunc(attempts, func(a VerificationAttempt) bool {
 					return a.Observation.ReceiptID == held.Observation.ReceiptID
 				})

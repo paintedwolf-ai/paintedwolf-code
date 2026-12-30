@@ -87,7 +87,8 @@ func TestRecordFindingRequiresSummary(t *testing.T) {
 	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, dir), testFindingsScopeKey(dir)))
 	_, err := reg.Run(context.Background(), "record_finding", map[string]any{"summary": "  "},
 		findingContext(t.TempDir()))
-	if err == nil || !strings.Contains(err.Error(), "summary is required") {
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != "summary" {
 		t.Fatalf("err = %v", err)
 	}
 }

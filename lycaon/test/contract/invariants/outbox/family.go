@@ -24,6 +24,7 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/rounds.go:admitRoundWithQueries", Reason: "records the round an admitted job runs; the job announces its own admission and no event carries the round"},
 	// Workers bind inside the job's child-session transaction; the roster reads
 	// worker records on each request and no event payload carries one.
+<<<<<<< current
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:createWorkerRow", Reason: "creates a worker for the task that starts it; the job announces its admission"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:UpdatePlanned", Reason: "reconciles an unstarted planned worker from a blueprint; the roster reads worker records on each request"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:setCharterRow", Reason: "changes a worker's charter, which no event payload carries"},
@@ -36,6 +37,17 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:accountResultRow", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
+=======
+	{Key: "internal/workerrecords/workers.go:CreateWorker", Reason: "creates a worker for the task that starts it; the job announces its admission"},
+	{Key: "internal/workerrecords/workers.go:UpdatePlanned", Reason: "reconciles an unstarted planned worker from a blueprint; the roster reads worker records on each request"},
+	{Key: "internal/workerrecords/workers.go:SetCharter", Reason: "changes a worker's charter, which no event payload carries"},
+	{Key: "internal/workerrecords/workers.go:SetResultsAhead", Reason: "changes how many results a worker may deliver ahead; the roster reads worker records on each request and no event payload carries the setting"},
+	{Key: "internal/workerrecords/workers.go:requestStop", Reason: "records the stop that keeps a worker from starting another round; the round's job announces its own cancellation"},
+	{Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
+	{Key: "internal/workerrecords/dispositions.go:AccountResult", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
+	{Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
+	{Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
+>>>>>>> source
 
 	// Path reservations.
 	{Call: "check", Finding: "violation", Key: "internal/call/manager_impl.go:Reserve", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},
@@ -56,8 +68,14 @@ var silentMutators = []invariants.Exemption{
 
 	// The session plan is published through progress write observers.
 
+<<<<<<< current
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:writeRowsTransition", Reason: "runs inside AppendMessagesWith; its returned transition rows enqueue message events in the same transaction, and post-commit observers invalidate the progress projection"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:Clear", Reason: "clears visible rows while preserving next_item_seq; rewind announces through commitRewindSQL and post-commit observers invalidate the progress projection"},
+=======
+	{Key: "internal/progress/plan_rows.go:MintItem", Reason: "gives out an item number for a row that may still be withdrawn; no event payload carries the counter"},
+	{Key: "internal/progress/plan_rows.go:MintCheck", Reason: "gives out a check number for a row that may still be withdrawn; no event payload carries the counter"},
+	{Key: "internal/progress/sql_transition.go:Clear", Reason: "clears visible rows while preserving next_item_seq; rewind announces through commitRewindSQL and post-commit observers invalidate the progress projection"},
+>>>>>>> source
 
 	// Security scan bookkeeping; the scans announce through emitScanTx.
 	{Call: "check", Finding: "violation", Key: "internal/scan/authority_store.go:EnsureAssessment", Reason: "records the assessment a scan joins; the scans that join it announce through emitScanTx, which refreshes the assessment rollup"},

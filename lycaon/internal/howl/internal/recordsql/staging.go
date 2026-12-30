@@ -192,6 +192,17 @@ func (m *Module) RollbackStatementWrite() {
 	m.staging.stmtSnap = nil
 }
 
+// StatementInserts returns the rowids of the rows the running statement staged.
+func (m *Module) StatementInserts() []string {
+	var out []string
+	for _, r := range m.staging.mutations[len(m.staging.stmtSnap.mutations):] {
+		if r.Op == recordrelations.RequestInsert {
+			out = append(out, strconv.FormatInt(r.rowID, 10))
+		}
+	}
+	return out
+}
+
 // CommitStatementWrite clears the statement-level snapshot after a DML
 // statement succeeds.
 func (m *Module) CommitStatementWrite() {
@@ -313,8 +324,30 @@ func (t *table) checkRequired(rel recordrelations.Relation, op recordrelations.W
 	return nil
 }
 
+<<<<<<< current
 // The shell checks named protected columns. Here we check the values of
 // named columns on insert and changed columns on update.
+=======
+// checkValues enforces what the columns an agent writes may hold: whole numbers
+// in an integer column, and one of the declared values in a closed one.
+func (t *table) checkValues(rel recordrelations.Relation, cols []string, values map[string]any) error {
+	for _, col := range cols {
+		spec, value := rel.Write.Columns[col], values[col]
+		if value == nil {
+			continue
+		}
+		if _, whole := value.(int64); spec.Shape == recordrelations.ShapeInteger && !whole {
+			return fmt.Errorf("datatype mismatch: %s.%s", t.rel.object.Name, col)
+		}
+		if len(spec.Values) > 0 && !spec.ContentFree(value) {
+			return fmt.Errorf("CHECK constraint failed: %s IN ('%s')", col, strings.Join(spec.Values, "','"))
+		}
+	}
+	return nil
+}
+
+// checkCopy applies the saved-copy rule to the columns a statement names.
+>>>>>>> source
 func (t *table) checkCopy(cols []string, values map[string]any) error {
 	if t.m.staging.copyCheck == nil || len(cols) == 0 {
 		return nil
@@ -397,6 +430,9 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 	if err := t.checkCopy(named, values); err != nil {
 		return err
 	}
+	if err := t.checkValues(rel, named, values); err != nil {
+		return err
+	}
 	if err := t.checkReferences(rel, named, values); err != nil {
 		return err
 	}
@@ -451,6 +487,9 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 		return err
 	}
 	if err := t.checkCopy(changed, after); err != nil {
+		return err
+	}
+	if err := t.checkValues(rel, changed, after); err != nil {
 		return err
 	}
 	if err := t.checkReferences(rel, changed, after); err != nil {
@@ -515,10 +554,10 @@ func (t *table) Delete(oldRowid int64) error {
 	return nil
 }
 
-// settledBy names the service, the settle point and the effect of the operation
-// a row was authorized as.
+// settledBy names the service, the settle point, the effect and the tool of the
+// operation a row was authorized as.
 func (t *table) settledBy(r recordrelations.WriteRequest, op recordrelations.WriteOperation) recordrelations.WriteRequest {
-	r.Relation, r.Service, r.Settles, r.Effect = recordrelations.Name(t.rel.object.Name), op.Service, op.Settles, op.Effect
+	r.Relation, r.Service, r.Settles, r.Effect, r.Tool = recordrelations.Name(t.rel.object.Name), op.Service, op.Settles, op.Effect, op.Tool()
 	r.Operation = op.ID
 	return r
 }

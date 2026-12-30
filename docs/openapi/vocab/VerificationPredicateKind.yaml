@@ -1,0 +1,13 @@
+# VerificationPredicateKind: stored in the declaration of a check and written as rows.
+name: VerificationPredicateKind
+go_package: lycaon/internal/progress
+go_const_prefix: VerificationPredicate
+description: The check that a verification objective passes by.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/update_progress.yaml
+values:
+  - id: page_count
+  - id: transition
+  - id: suite
+  - id: exit_status

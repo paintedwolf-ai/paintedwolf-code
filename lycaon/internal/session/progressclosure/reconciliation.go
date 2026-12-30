@@ -84,17 +84,26 @@ func (m *Service) AcknowledgeTx(ctx context.Context, tx *sql.Tx, root, principal
 		return progress.AckOutcome{}, err
 	}
 	var stoppedWorkers []string
-	if m.stoppedWithWorkLeft != nil {
-		for _, h := range handles {
-			h = strings.TrimSpace(h)
-			name, stopped, err := m.stoppedWithWorkLeft(ctx, actor, h)
-			if err != nil {
-				return progress.AckOutcome{}, err
-			}
-			if stopped && name != "" && !slices.Contains(stoppedWorkers, name) {
-				stoppedWorkers = append(stoppedWorkers, name)
-			}
+	for _, h := range handles {
+		name, err := m.stoppedWorker(ctx, actor, strings.TrimSpace(h))
+		if err != nil {
+			return progress.AckOutcome{}, err
+		}
+		if name != "" && !slices.Contains(stoppedWorkers, name) {
+			stoppedWorkers = append(stoppedWorkers, name)
 		}
 	}
 	return progress.AckOutcome{AccountedJobIDs: jobIDs, StoppedWithWorkLeft: stoppedWorkers}, nil
+}
+
+// stoppedWorker names the worker behind a result when it stopped with work left.
+func (m *Service) stoppedWorker(ctx context.Context, actor workerrecords.Actor, handle string) (string, error) {
+	if m.stoppedWithWorkLeft == nil {
+		return "", nil
+	}
+	name, stopped, err := m.stoppedWithWorkLeft(ctx, actor, handle)
+	if err != nil || !stopped {
+		return "", err
+	}
+	return name, nil
 }
