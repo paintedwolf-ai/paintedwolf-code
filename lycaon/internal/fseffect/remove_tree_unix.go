@@ -223,7 +223,7 @@ func (r *TreeRemoval) removePlannedRegular(parent *openedParent, quarantine, rel
 		}
 		return cause
 	}
-	fileFD, err := unix.Openat(parentFD, quarantine, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	fileFD, err := unix.Openat(parentFD, quarantine, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 	if err != nil {
 		return restore(err)
 	}
