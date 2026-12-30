@@ -4,6 +4,7 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"fmt"
 	"os"
@@ -103,7 +104,7 @@ func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing
 	fixture := newLargeSourceWorkerFixture(t, source)
 	task := claimLargeSourceWorker(t, fixture, "probe")
 	t.Cleanup(func() {
-		testutil.FailErr(t, "destroy 3500-file worker", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+		testutil.FailErr(t, "destroy 3500-file worker", fixture.manager.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
 	})
 	view, facts, _, ok := workspace.LookupBranchPreparedView(task.WorkspaceRoot)
 	if !ok || view == nil || view.Core == nil || facts.PreparationKind != adapter.PreparationMounted {
@@ -156,8 +157,10 @@ func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing
 		t.Fatalf("promote status = %s, want merged", promoted.Status)
 	}
 	assertFileHolds(t, later, "later\n")
-	assertFileHolds(t, filepath.Join(source, "probe", "d00", "f0000.txt"), "probe-file-0000\n")
-	assertFileHolds(t, filepath.Join(source, "probe", "d34", "f3499.txt"), "probe-file-3499\n")
+	for i := range fileCount {
+		leaf := filepath.Join(source, "probe", fmt.Sprintf("d%02d", i%35), fmt.Sprintf("f%04d.txt", i))
+		assertFileHolds(t, leaf, fmt.Sprintf("probe-file-%04d\n", i))
+	}
 }
 
 func newLargeSourceWorkerFixture(t *testing.T, source string) *layeredWorkerFixture {

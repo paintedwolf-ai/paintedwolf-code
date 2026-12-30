@@ -757,6 +757,12 @@ func TestReleaseNeedsEverySavedGitBranch(t *testing.T) {
 			if err != nil || removed != 0 || git("show", "topic:main.go") != job.ID {
 				t.Fatalf("retained publication after repair: removed=%d err=%v", removed, err)
 			}
+			// Removing the saved branch isolates that the repository becomes releasable once no saved branch remains.
+			git("branch", "-D", "topic")
+			removed, err = f.queue.Branches.ReleaseDisposedBranches(ctx)
+			if err != nil || removed != 1 {
+				t.Fatalf("release after removing saved topic branch: removed=%d err=%v, want 1", removed, err)
+			}
 		})
 	}
 }
