@@ -36,10 +36,14 @@ func (s *stubWindowSourceObserver) CommitDeliveredSource(context.Context, string
 type stubWindowEditorDocs struct {
 	tools.EditorDocuments
 	doc        tools.EditorDocumentText
+	docs       map[string]tools.EditorDocumentText
 	remembered []tools.EditorDocumentText
 }
 
-func (s *stubWindowEditorDocs) OpenDocument(context.Context, string, sourcebranch.ID, string, string) (tools.EditorDocumentText, bool, error) {
+func (s *stubWindowEditorDocs) OpenDocument(_ context.Context, _ string, _ sourcebranch.ID, _ string, relPath string) (tools.EditorDocumentText, bool, error) {
+	if doc, ok := s.docs[relPath]; ok {
+		return doc, true, nil
+	}
 	return s.doc, true, nil
 }
 
@@ -55,13 +59,14 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 	partialBody := hostmarker.FormatNumberedLines(lines[1:], 2)
 	staleBody := hostmarker.FormatNumberedLines(toolkit.SplitLines("alpha\nold\ngamma\n"), 1)
 
-	makeCase := func(w tools.ProgramWindow, delivered string) (*stubWindowEditorDocs, *stubWindowSourceObserver) {
+	makeCases := func(ws []tools.ProgramWindow, openDocs map[string]tools.EditorDocumentText, delivered string) (*stubWindowEditorDocs, *stubWindowSourceObserver) {
 		docs := &stubWindowEditorDocs{
 			doc: tools.EditorDocumentText{
 				ID:       "doc-1",
 				Revision: 3,
 				Text:     docText,
 			},
+			docs: openDocs,
 		}
 		obs := &stubWindowSourceObserver{}
 		rt := &ProgramRuntime{SourceObserver: obs}
@@ -84,7 +89,9 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 		}
 		windows := &tools.ProgramWindows{}
 		ctx := tools.WithProgramWindows(t.Context(), windows)
-		tools.RecordProgramWindow(ctx, w)
+		for _, w := range ws {
+			tools.RecordProgramWindow(ctx, w)
+		}
 		run := &programRun{
 			tc:            tc,
 			parentReceipt: "resp-1",
@@ -92,6 +99,9 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 		}
 		commitProgramWindows(ctx, rt.SourceObserver, run, "prog-1", "output:program:prog-1:stdout", []deliveredOutputPart{{data: []byte(delivered)}})
 		return docs, obs
+	}
+	makeCase := func(w tools.ProgramWindow, delivered string) (*stubWindowEditorDocs, *stubWindowSourceObserver) {
+		return makeCases([]tools.ProgramWindow{w}, nil, delivered)
 	}
 
 	encodedFull, err := literaljson.Marshal(fullBody)
@@ -213,6 +223,46 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 	}, `{"body":`+string(encodedFull)+`}`)
 	if len(docs.remembered) != 0 {
 		t.Fatalf("stale revision with identical bytes must not credit read basis, got %+v", docs.remembered)
+	}
+
+	// 8. Multi-path: two distinct files recorded in one ProgramWindows both credit
+	// when delivered in full, and only the complete file credits when one is partial.
+	secondText := "delta\nepsilon\n"
+	secondLines := toolkit.SplitLines(secondText)
+	secondFull := hostmarker.FormatNumberedLines(secondLines, 1)
+	secondPartial := hostmarker.FormatNumberedLines(secondLines[1:], 2)
+	encodedSecondFull, err := literaljson.Marshal(secondFull)
+	testutil.FailErr(t, "marshal second full body", err)
+	encodedSecondPartial, err := literaljson.Marshal(secondPartial)
+	testutil.FailErr(t, "marshal second partial body", err)
+	multiDocs := map[string]tools.EditorDocumentText{
+		"a.txt": {ID: "doc-a", Revision: 3, Text: docText},
+		"b.txt": {ID: "doc-b", Revision: 5, Text: secondText},
+	}
+	winA := tools.ProgramWindow{
+		Path: "a.txt", RootID: "root-1", ScopeRel: "a.txt",
+		DocumentID: "doc-a", DocumentRevision: 3,
+		StartLine: 1, EndLine: len(lines), Body: fullBody,
+	}
+	winB := tools.ProgramWindow{
+		Path: "b.txt", RootID: "root-1", ScopeRel: "b.txt",
+		DocumentID: "doc-b", DocumentRevision: 5,
+		StartLine: 1, EndLine: len(secondLines), Body: secondFull,
+	}
+	docs, obs = makeCases([]tools.ProgramWindow{winA, winB}, multiDocs, `{"a":`+string(encodedFull)+`,"b":`+string(encodedSecondFull)+`}`)
+	if obs.commits != 2 {
+		t.Fatalf("multi-path commits = %d, want 2", obs.commits)
+	}
+	if len(docs.remembered) != 2 || docs.remembered[0].ID != "doc-a" || docs.remembered[1].ID != "doc-b" {
+		t.Fatalf("multi-path remembered = %+v, want [doc-a doc-b]", docs.remembered)
+	}
+
+	winBPartial := winB
+	winBPartial.StartLine = 2
+	winBPartial.Body = secondPartial
+	docs, _ = makeCases([]tools.ProgramWindow{winA, winBPartial}, multiDocs, `{"a":`+string(encodedFull)+`,"b":`+string(encodedSecondPartial)+`}`)
+	if len(docs.remembered) != 1 || docs.remembered[0].ID != "doc-a" {
+		t.Fatalf("mixed multi-path remembered = %+v, want only doc-a", docs.remembered)
 	}
 }
 
