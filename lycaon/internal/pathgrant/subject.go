@@ -115,7 +115,7 @@ func BuildSubject(req SubjectRequest) (Subject, error) {
 		}
 	}
 
-	raw := strings.TrimSpace(req.Path)
+	raw := req.Path
 	canonical := Canonical(raw)
 	if canonical == "" {
 		return Subject{}, &SubjectError{

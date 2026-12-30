@@ -47,8 +47,7 @@ type Path struct {
 // symlinks and preserving any missing suffix components.
 // Non-absolute, empty, or unresolvable paths return "".
 func Canonical(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" || strings.ContainsRune(path, 0) {
+	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, 0) {
 		return ""
 	}
 	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~"+string(filepath.Separator)) {
