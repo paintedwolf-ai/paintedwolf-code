@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/httpclient"
@@ -25,6 +27,17 @@ func HTTPAuthHeaders(entry MCPProviderEntry) http.Header {
 		h.Set(name, value)
 	}
 	return h
+}
+
+var errCallSessionMissing = errors.New("tool request rejected for missing session")
+
+type callAttemptKey struct{}
+
+// Only the original POST can attest to this call. The SDK can also return
+// ErrSessionMissing to other calls awaiting their responses on the same session.
+type callAttempt struct {
+	started atomic.Bool
+	missing atomic.Bool
 }
 
 type headerRoundTripper struct {
@@ -53,7 +66,13 @@ func (t *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 			clone.Header.Set("Authorization", "Bearer "+t.bearer)
 		}
 	}
+	attempt, _ := req.Context().Value(callAttemptKey{}).(*callAttempt)
+	first := attempt != nil && attempt.started.CompareAndSwap(false, true)
 	resp, err := base.RoundTrip(clone)
+	if first && err == nil && resp != nil && resp.StatusCode == http.StatusNotFound &&
+		req.Method == http.MethodPost && req.Header.Get("Mcp-Session-Id") != "" {
+		attempt.missing.Store(true)
+	}
 	if resp != nil && t.onStatus != nil {
 		t.onStatus(resp.StatusCode)
 	}

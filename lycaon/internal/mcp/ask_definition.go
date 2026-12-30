@@ -76,7 +76,7 @@ func (r *ToolCalls) verifyAskDefinition(ctx context.Context, scope CallScope, en
 	}
 	available, err := session.ListTools(ctx)
 	if err != nil {
-		r.Connections.evictDeadSession(scope, entry.ID, err)
+		r.Connections.evictDeadSession(scope, entry.ID, session, err)
 		return nil, err
 	}
 	for _, tool := range available {

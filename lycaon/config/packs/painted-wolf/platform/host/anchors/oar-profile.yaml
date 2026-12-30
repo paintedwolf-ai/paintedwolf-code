@@ -1190,6 +1190,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.can_page_close
    type: bool
+ - name: paintedwolf.mcp_outcome_unknown
+   type: bool
+   diagnostic: true
  - name: paintedwolf.mcp_probe_in_flight
    type: bool
    diagnostic: true

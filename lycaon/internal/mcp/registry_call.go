@@ -72,7 +72,7 @@ func (r *ToolCalls) ListTools(ctx context.Context, scope CallScope, providerID s
 	}
 	toolsList, err := sess.ListTools(ctx)
 	if err != nil {
-		r.Connections.evictDeadSession(scope, providerID, err)
+		r.Connections.evictDeadSession(scope, providerID, sess, err)
 		return nil, err
 	}
 	out := make([]tools.ToolMeta, 0, len(toolsList))
@@ -146,8 +146,8 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 		}
 		res, err := sess.CallTool(ctx, toolName, args)
 		if err != nil {
-			if r.Connections.canReconnectBeforeExecution(scope, providerID, sess, err) {
-				r.Connections.closeSessionRef(sessionRef{scope: scope.sessionKey(), providerID: providerID})
+			if errors.Is(err, errCallSessionMissing) && ctx.Err() == nil {
+				r.Connections.closeMatchingSession(sessionRef{scope: scope.sessionKey(), providerID: providerID}, sess)
 				if scope.AskMode {
 					sess, err = r.verifyAskDefinition(ctx, scope, entry, toolName)
 				} else {
@@ -159,8 +159,16 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 				res, err = sess.CallTool(ctx, toolName, args)
 			}
 			if err != nil {
-				// Evict failed transports before the next call.
-				r.Connections.evictDeadSession(scope, providerID, err)
+				r.Connections.evictDeadSession(scope, providerID, sess, err)
+				if toolrejection.AsToolReject(err) == nil && !errors.Is(err, errCallSessionMissing) {
+					err = toolrejection.Restate(err, &toolrejection.ToolReject{
+						Code:        policycode.McpTransportUnavailable,
+						MCPServerID: providerID,
+						Data: map[string]any{
+							"provider": providerID, "tool": toolName, "mcp_outcome_unknown": true,
+						},
+					})
+				}
 				return "", err
 			}
 		}

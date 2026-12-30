@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -321,10 +322,16 @@ func (s *sdkSession) ListTools(ctx context.Context) ([]*sdkmcp.Tool, error) {
 }
 
 func (s *sdkSession) CallTool(ctx context.Context, name string, args map[string]any) (*sdkmcp.CallToolResult, error) {
-	return s.session.CallTool(ctx, &sdkmcp.CallToolParams{
+	attempt := new(callAttempt)
+	ctx = context.WithValue(ctx, callAttemptKey{}, attempt)
+	result, err := s.session.CallTool(ctx, &sdkmcp.CallToolParams{
 		Name:      name,
 		Arguments: args,
 	})
+	if attempt.missing.Load() && errors.Is(err, sdkmcp.ErrSessionMissing) {
+		return nil, errors.Join(errCallSessionMissing, err)
+	}
+	return result, err
 }
 
 func (s *sdkSession) Close() error {

@@ -196,7 +196,7 @@ func (r *ConnectionPool) sessionFor(providerID string) ProviderSession {
 	defer r.mu.RUnlock()
 	for ref, pooled := range r.sessions {
 		if ref.providerID == providerID {
-			return pooled.sess
+			return pooled.ProviderSession
 		}
 	}
 	return nil

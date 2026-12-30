@@ -7,15 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"strings"
-	"sync/atomic"
 	"syscall"
+
+	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -27,12 +26,10 @@ type sessionRef struct {
 }
 
 type pooledSession struct {
-	sess                  ProviderSession
+	ProviderSession
 	connectionFingerprint string
 	// stop ends the session lifetime.
-	stop           context.CancelFunc
-	connected      atomic.Bool
-	sessionUnknown atomic.Bool
+	stop context.CancelFunc
 }
 
 // ensureSession returns the pooled session for entry under scope, connecting if needed.
@@ -52,7 +49,7 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 	closed := r.closed
 	r.mu.RUnlock()
 	if ok && pooled.connectionFingerprint == wantFingerprint {
-		return pooled.sess, nil
+		return pooled, nil
 	}
 	if ok {
 		r.closeSessionRef(ref)
@@ -74,19 +71,13 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 		Roots:             r.rootsFor(scope),
 		Lifetime:          lifetime,
 		OnToolListChanged: r.Tools.toolListChangedNotifier(entry.ID),
-		OnHTTPStatus: func(code int) {
-			authObserver(code)
-			if code == http.StatusNotFound && pooledEntry.connected.Load() {
-				pooledEntry.sessionUnknown.Store(true)
-			}
-		},
+		OnHTTPStatus:      authObserver,
 	})
 	if err != nil {
 		stop()
 		return nil, err
 	}
-	pooledEntry.sess = sess
-	pooledEntry.connected.Store(true)
+	pooledEntry.ProviderSession = sess
 
 	r.mu.Lock()
 	if existing, raced := r.sessions[ref]; raced {
@@ -94,7 +85,7 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 		r.mu.Unlock()
 		_ = sess.Close()
 		stop()
-		return existing.sess, nil
+		return existing, nil
 	}
 	if r.closed {
 		r.mu.Unlock()
@@ -105,7 +96,7 @@ func (r *ConnectionPool) ensureSession(ctx context.Context, scope CallScope, ent
 	r.sessions[ref] = pooledEntry
 	delete(r.Credentials.authRequired, entry.ID)
 	r.mu.Unlock()
-	return sess, nil
+	return pooledEntry, nil
 }
 
 func providerConnectionFingerprint(entry MCPProviderEntry) (string, error) {
@@ -167,58 +158,23 @@ func (r *ConnectionPool) spawnEnv(entry MCPProviderEntry) []string {
 	return []string{"LYCAON_API_TOKEN=" + token}
 }
 
-// evictDeadSession drops a session closed by a known transport error, or every
-// pooled session for a provider that just rejected its bearer with 401/403.
-// httpStatusObserver has already marked authRequired during the failing round
-// trip, so the next ensureSession re-authenticates rather than replaying the
-// stale bearer. Eviction spans every scope because the bearer is provider-wide.
-func (r *ConnectionPool) evictDeadSession(scope CallScope, providerID string, err error) {
+// A late failure must not close a replacement connection.
+func (r *ConnectionPool) evictDeadSession(scope CallScope, providerID string, failed ProviderSession, err error) {
 	ref := sessionRef{scope: scope.sessionKey(), providerID: providerID}
-	switch {
-	case transportDead(err) || r.sessionUnknownNow(ref, nil):
-		slog.Warn("mcp session transport closed; evicting so the next call reconnects",
-			"provider_id", providerID, "error", err)
-		r.closeSessionRef(ref)
-	case r.Credentials.authRequiredNow(providerID):
-		slog.Warn("mcp provider rejected its bearer with 401/403; evicting pooled sessions so the next call re-authenticates",
-			"provider_id", providerID, "error", err)
-		r.closeProviderSessions(providerID)
+	if transportDead(err) {
+		r.closeMatchingSession(ref, failed)
+		return
 	}
-}
-
-// canReconnectBeforeExecution reports whether err proves the request did not
-// run on the tool server: either the server rejected an unknown session (HTTP
-// 404) or the local connection was already closed before writing.
-func (r *ConnectionPool) canReconnectBeforeExecution(scope CallScope, providerID string, sess ProviderSession, err error) bool {
-	if err == nil || toolrejection.AsToolReject(err) != nil {
-		return false
+	if r.Credentials.authRequiredNow(providerID) {
+		r.sessionMu.Lock()
+		defer r.sessionMu.Unlock()
+		r.mu.RLock()
+		current := r.sessions[ref]
+		r.mu.RUnlock()
+		if current == failed && r.Credentials.authRequiredNow(providerID) {
+			r.closeProviderSessions(providerID)
+		}
 	}
-	if closedBeforeWrite(err) {
-		return true
-	}
-	return r.sessionUnknownNow(sessionRef{scope: scope.sessionKey(), providerID: providerID}, sess)
-}
-
-func (r *ConnectionPool) sessionUnknownNow(ref sessionRef, sess ProviderSession) bool {
-	r.mu.RLock()
-	pooled := r.sessions[ref]
-	r.mu.RUnlock()
-	if pooled == nil {
-		return false
-	}
-	if sess != nil && pooled.sess != sess {
-		return false
-	}
-	return pooled.sessionUnknown.Load()
-}
-
-// closedBeforeWrite reports errors where the local session or stream was
-// already closed before a request could be written to the server.
-func closedBeforeWrite(err error) bool {
-	return errors.Is(err, sdkmcp.ErrConnectionClosed) ||
-		errors.Is(err, net.ErrClosed) ||
-		errors.Is(err, os.ErrClosed) ||
-		errors.Is(err, io.ErrClosedPipe)
 }
 
 // transportDead distinguishes closed transports from declared tool errors.
@@ -226,7 +182,11 @@ func transportDead(err error) bool {
 	if err == nil || toolrejection.AsToolReject(err) != nil {
 		return false
 	}
-	return closedBeforeWrite(err) ||
+	return errors.Is(err, sdkmcp.ErrConnectionClosed) ||
+		errors.Is(err, sdkmcp.ErrSessionMissing) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, os.ErrClosed) ||
+		errors.Is(err, io.ErrClosedPipe) ||
 		errors.Is(err, io.EOF) ||
 		errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, syscall.EPIPE) ||
@@ -235,15 +195,23 @@ func transportDead(err error) bool {
 
 // closeSessionRef tears down one pooled session.
 func (r *ConnectionPool) closeSessionRef(ref sessionRef) {
+	r.closeMatchingSession(ref, nil)
+}
+
+func (r *ConnectionPool) closeMatchingSession(ref sessionRef, expected ProviderSession) {
 	r.mu.Lock()
 	pooled, ok := r.sessions[ref]
+	if expected != nil && pooled != expected {
+		r.mu.Unlock()
+		return
+	}
 	delete(r.sessions, ref)
 	r.mu.Unlock()
 	if !ok || pooled == nil {
 		return
 	}
-	if pooled.sess != nil {
-		_ = pooled.sess.Close()
+	if pooled.ProviderSession != nil {
+		_ = pooled.ProviderSession.Close()
 	}
 	// Let graceful shutdown close the transport before cancellation.
 	if pooled.stop != nil {
