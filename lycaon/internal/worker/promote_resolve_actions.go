@@ -47,14 +47,17 @@ func preparePromoteResolutions(ctx context.Context, work promoteWork, paths []st
 	var store *checkpoint.Store
 	var entries map[string]checkpoint.ManifestEntry
 	if work.checkpointID != "" {
-		s, m, _, err := session.OpenTaskCheckpointStore(ctx, task, work.checkpointID)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", errCheckpointStoreRead, err)
-		}
-		store = s
-		manifest := m
-		if work.effectiveManifest != nil {
-			manifest = *work.effectiveManifest
+		var manifest checkpoint.Manifest
+		if work.bound != nil && work.bound.store != nil {
+			store = work.bound.store
+			manifest = work.bound.effectiveManifest()
+		} else {
+			s, m, _, err := session.OpenTaskCheckpointStore(ctx, task, work.checkpointID)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", errCheckpointStoreRead, err)
+			}
+			store = s
+			manifest = m
 		}
 		entries = make(map[string]checkpoint.ManifestEntry, len(manifest.Entries))
 		for _, entry := range manifest.Entries {
