@@ -455,11 +455,13 @@ describe("SessionTranscript virtual window", () => {
       const mounted = [
         ...container.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]"),
       ];
+      expect(mounted.length).toBeGreaterThan(0);
       expect(
         mounted.some((el) =>
           firstMountedIds.includes(el.getAttribute("data-msg-id")),
         ),
       ).toBe(false);
+      expect(mounted.some((el) => /^m-([0-9]|[1-3][0-9])$/.test(el.getAttribute("data-msg-id") ?? ""))).toBe(true);
       const unmeasured = mounted.filter(
         (el) =>
           transcriptRowHeightForScope(
