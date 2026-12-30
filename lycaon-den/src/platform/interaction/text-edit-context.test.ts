@@ -216,7 +216,7 @@ describe("text-edit-context", () => {
     }
 
     try {
-      // Stable target receives one paste event; a duplicate native event is blocked.
+      // Stable target lets through the asked paste and any subsequent own paste in the same field.
       first.focus();
       first.setSelectionRange(0, 5);
       const stableSnap = snapshotEditable(first);
@@ -226,7 +226,7 @@ describe("text-edit-context", () => {
         dispatchFocusedPaste();
       });
       await pasteEditable(stableSnap);
-      expect(firstPastes).toBe(1);
+      expect(firstPastes).toBe(2);
       expect(secondPastes).toBe(0);
 
       // Switching focus to a second editable before native paste fires prevents paste in both fields.
@@ -298,13 +298,18 @@ describe("text-edit-context", () => {
       expect(firstPastes).toBe(0);
       expect(secondPastes).toBe(1);
 
-      // A failing native invoke cleans up its guard so later ordinary pastes still reach the target.
+      // A failing native invoke cleans up its guard at once so another field can paste immediately.
+      firstPastes = 0;
       secondPastes = 0;
       second.focus();
       second.setSelectionRange(0, 6);
       const failingSnap = snapshotEditable(second);
       host.invoke.mockRejectedValueOnce(new Error("native paste failed"));
       await expect(pasteEditable(failingSnap)).rejects.toThrow("native paste failed");
+      first.focus();
+      expect(dispatchFocusedPaste()).toBe(true);
+      expect(firstPastes).toBe(1);
+      second.focus();
       expect(dispatchFocusedPaste()).toBe(true);
       expect(secondPastes).toBe(1);
     } finally {
@@ -396,75 +401,7 @@ describe("text-edit-context", () => {
   );
 
   it.each(["macos", "linux"] as const)(
-    "allows keyboard paste in another field while native paste is in flight on %s",
-    async (platform) => {
-      host.platform = platform;
-      host.invoke.mockClear();
-      const first = document.createElement("textarea");
-      first.value = "first";
-      const second = document.createElement("textarea");
-      second.value = "second";
-      document.body.append(first, second);
-
-      let firstPastes = 0;
-      let secondPastes = 0;
-      first.addEventListener("paste", (event) => {
-        if (!event.defaultPrevented) firstPastes += 1;
-      });
-      second.addEventListener("paste", (event) => {
-        if (!event.defaultPrevented) secondPastes += 1;
-      });
-
-      try {
-        first.focus();
-        first.setSelectionRange(0, 5);
-        const snap = snapshotEditable(first);
-        let resolveInvoke!: () => void;
-        let markStarted!: () => void;
-        const started = new Promise<void>((resolve) => { markStarted = resolve; });
-        host.invoke.mockImplementationOnce(
-          () => new Promise<undefined>((resolve) => {
-            resolveInvoke = () => resolve(undefined);
-            markStarted();
-          }),
-        );
-
-        const pending = pasteEditable(snap);
-        await started;
-
-        second.focus();
-        second.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "v",
-            code: "KeyV",
-            metaKey: platform === "macos",
-            ctrlKey: platform === "linux",
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
-        const keyboardAllowed = second.dispatchEvent(
-          new Event("paste", { bubbles: true, cancelable: true }),
-        );
-        const misroutedAllowed = second.dispatchEvent(
-          new Event("paste", { bubbles: true, cancelable: true }),
-        );
-
-        resolveInvoke();
-        await pending;
-
-        expect(keyboardAllowed).toBe(true);
-        expect(misroutedAllowed).toBe(false);
-        expect(firstPastes).toBe(0);
-        expect(secondPastes).toBe(1);
-      } finally {
-        host.platform = null;
-      }
-    },
-  );
-
-  it.each(["macos", "linux"] as const)(
-    "releases the native paste guard on %s when the system call never returns",
+    "guards late native paste after invoke resolves on %s, allows own/pointer/key pastes, and passes image and rich text",
     async (platform) => {
       vi.useFakeTimers();
       host.platform = platform;
@@ -477,41 +414,121 @@ describe("text-edit-context", () => {
 
       let firstPastes = 0;
       let secondPastes = 0;
+      let receivedHtml = "";
+      let receivedImageName = "";
       first.addEventListener("paste", (event) => {
-        if (!event.defaultPrevented) firstPastes += 1;
+        if (event.defaultPrevented) return;
+        firstPastes += 1;
+        const data = (event as ClipboardEvent).clipboardData;
+        if (data) {
+          const html = data.getData("text/html");
+          if (html) receivedHtml = html;
+          const file = data.files?.[0];
+          if (file) receivedImageName = file.name;
+        }
       });
       second.addEventListener("paste", (event) => {
         if (!event.defaultPrevented) secondPastes += 1;
       });
 
       try {
+        // 1. Paste arrives AFTER invoke resolves: asked field receives it, and a follow-up own paste also arrives.
         first.focus();
         first.setSelectionRange(0, 5);
-        const snap = snapshotEditable(first);
-        host.invoke.mockImplementationOnce(() => new Promise<undefined>(() => {}));
-
-        void pasteEditable(snap);
-        await vi.advanceTimersByTimeAsync(0);
-        expect(host.invoke).toHaveBeenCalledWith("paste_into_focused_view");
-
-        await vi.advanceTimersByTimeAsync(1_100);
-
-        second.focus();
-        const secondAllowed = second.dispatchEvent(
+        await pasteEditable(snapshotEditable(first));
+        const afterResolveAllowed = first.dispatchEvent(
           new Event("paste", { bubbles: true, cancelable: true }),
         );
+        const ownSecondAllowed = first.dispatchEvent(
+          new Event("paste", { bubbles: true, cancelable: true }),
+        );
+        expect(afterResolveAllowed).toBe(true);
+        expect(ownSecondAllowed).toBe(true);
+        expect(firstPastes).toBe(2);
+
+        // 2. Late paste after invoke resolves with moved focus (no user key/pointer action) is blocked.
+        firstPastes = 0;
+        secondPastes = 0;
         first.focus();
-        const firstAllowed1 = first.dispatchEvent(
+        first.setSelectionRange(0, 5);
+        await pasteEditable(snapshotEditable(first));
+        second.focus();
+        const lateMovedAllowed = second.dispatchEvent(
           new Event("paste", { bubbles: true, cancelable: true }),
         );
-        const firstAllowed2 = first.dispatchEvent(
-          new Event("paste", { bubbles: true, cancelable: true }),
-        );
+        expect(lateMovedAllowed).toBe(false);
+        expect(firstPastes).toBe(0);
+        expect(secondPastes).toBe(0);
 
-        expect(secondAllowed).toBe(true);
-        expect(firstAllowed1).toBe(true);
-        expect(firstAllowed2).toBe(true);
+        // 3. Upper limit after resolve clears a guard whose paste never arrives.
+        await vi.advanceTimersByTimeAsync(5_000);
+        const afterLimitAllowed = second.dispatchEvent(
+          new Event("paste", { bubbles: true, cancelable: true }),
+        );
+        expect(afterLimitAllowed).toBe(true);
         expect(secondPastes).toBe(1);
+
+        // 4. Pointer press in another field ends the guard so paste there arrives.
+        secondPastes = 0;
+        first.focus();
+        first.setSelectionRange(0, 5);
+        await pasteEditable(snapshotEditable(first));
+        second.focus();
+        second.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+        const pointerPasteAllowed = second.dispatchEvent(
+          new Event("paste", { bubbles: true, cancelable: true }),
+        );
+        expect(pointerPasteAllowed).toBe(true);
+        expect(secondPastes).toBe(1);
+
+        // 5. Key press in another field ends the guard so paste there arrives even after >250ms.
+        secondPastes = 0;
+        first.focus();
+        first.setSelectionRange(0, 5);
+        await pasteEditable(snapshotEditable(first));
+        second.focus();
+        second.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }),
+        );
+        await vi.advanceTimersByTimeAsync(400);
+        const keyPasteAllowed = second.dispatchEvent(
+          new Event("paste", { bubbles: true, cancelable: true }),
+        );
+        expect(keyPasteAllowed).toBe(true);
+        expect(secondPastes).toBe(1);
+
+        // 6. Image and rich text paste events arrive at the handler after invoke resolves.
+        firstPastes = 0;
+        receivedHtml = "";
+        receivedImageName = "";
+        first.focus();
+        first.setSelectionRange(0, 5);
+        await pasteEditable(snapshotEditable(first));
+        const imageEvent = new Event("paste", { bubbles: true, cancelable: true });
+        const pngFile = new File(["png-bytes"], "diagram.png", { type: "image/png" });
+        Object.defineProperty(imageEvent, "clipboardData", {
+          value: {
+            types: ["Files"],
+            files: [pngFile],
+            getData: () => "",
+          },
+        });
+        expect(first.dispatchEvent(imageEvent)).toBe(true);
+        expect(receivedImageName).toBe("diagram.png");
+
+        first.focus();
+        first.setSelectionRange(0, 5);
+        await pasteEditable(snapshotEditable(first));
+        const richEvent = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(richEvent, "clipboardData", {
+          value: {
+            types: ["text/html", "text/plain"],
+            files: [],
+            getData: (type: string) => (type === "text/html" ? "<b>bold</b>" : "bold"),
+          },
+        });
+        expect(first.dispatchEvent(richEvent)).toBe(true);
+        expect(receivedHtml).toBe("<b>bold</b>");
         expect(firstPastes).toBe(2);
       } finally {
         vi.useRealTimers();
