@@ -9,15 +9,14 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workflow/conditions/conditionstest"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	"github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type failNthGetRun struct {
-	RunsRepository
+	runstate.RunsRepository
 	targetID string
 	failFrom int
 	calls    int
@@ -37,7 +36,7 @@ func (f *failNthGetRun) Get(ctx context.Context, id string) (*api.WorkflowRun, e
 func TestRecoverOpenRunsChildFailureReloadDistinguishesTransientFromMissing(t *testing.T) {
 	t.Parallel()
 
-	setupParentChild := func(t *testing.T) (context.Context, *Manager, *persistence.Store, string, string) {
+	setupParentChild := func(t *testing.T) (context.Context, *RunManager, *runstate.Repository, string, string) {
 		t.Helper()
 		ctx := t.Context()
 		sqlDB := testdbfixture.Open(t, "reconcile_child_reload.db")
@@ -70,7 +69,7 @@ func TestRecoverOpenRunsChildFailureReloadDistinguishesTransientFromMissing(t *t
 		regMap := map[string]workflowdef.Manifest{
 			workflowdef.ManifestKey(parentManifest.ID, parentManifest.Version): workflowdef.FinalizeManifest(parentManifest),
 		}
-		wfStore := persistence.NewSQL(sqlDB)
+		wfStore := testRunStore(t, sqlDB)
 		mgr := NewManager(wfStore, sessStore, workflowdef.NewRegistry(regMap), nil)
 		setTestRegistry(t, mgr, nil, conditionstest.Dependencies())
 

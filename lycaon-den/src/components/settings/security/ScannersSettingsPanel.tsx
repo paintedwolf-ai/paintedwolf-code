@@ -10,7 +10,6 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "so
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
-  CreateCustomScannerRequest,
   UpdateSecurityScannersSettingsRequest,
   ScannerCheckRow,
 } from "../../../api/types.ts";
@@ -48,7 +47,6 @@ import {
   SCANNER_SLOT_SETTINGS,
   emptyCustomDraft,
   scannerScopeKind,
-  type CustomScannerForm,
 } from "./scanners-panel-model.ts";
 
 type Props = {

@@ -95,6 +95,22 @@ export function normalizeAcceptedDocument(
   return { ...confirmedSnapshot, ...metadata, crdt_update: "", state_vector: "" };
 }
 
+export function clearReplicaTimers(timers: {
+  preservation?: ReturnType<typeof setTimeout>;
+  send?: ReturnType<typeof setTimeout>;
+  checkpoint?: ReturnType<typeof setTimeout>;
+  presence?: ReturnType<typeof setTimeout>;
+  recovery?: ReturnType<typeof setTimeout>;
+  heartbeat?: ReturnType<typeof setInterval>;
+}): void {
+  clearTimeout(timers.preservation);
+  clearTimeout(timers.send);
+  clearTimeout(timers.checkpoint);
+  clearTimeout(timers.presence);
+  clearTimeout(timers.recovery);
+  clearInterval(timers.heartbeat);
+}
+
 export function buildRefusalCommitPlan(params: {
   replicaId?: number;
   checkpoint?: ReplicaCheckpoint;

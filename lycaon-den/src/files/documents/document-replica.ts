@@ -17,7 +17,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { isApiErrorCodeDocumentUpdateRefusal } from "../../api/vocab-groups.generated.ts";
 import { BackendTransportError, isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
-import type { EditorDocument, EditorDocumentEvent, EditorReplicaFrame, EditorPresenceRange } from "../../api/types.ts";
+import type { EditorDocument, EditorDocumentEvent, EditorReplicaFrame, EditorPresenceRange, RetainedReplica } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import {
@@ -27,8 +27,8 @@ import {
 import {
   CHECKPOINT_BYTES, CHECKPOINT_IDLE_MS, EPOCH_REFUSAL, HUMAN_COMMAND, LOCAL,
   MAX_PENDING_ENCODED_BYTES, RECOVERED_LOCAL, REMOTE, SEND_DELAY_MS,
-  buildRefusalCommitPlan, decodeDocumentState, estimateReplicaBytes, normalizeAcceptedDocument,
-  refusalMessage, retainedCheckpointIdentity, selectForeignOutboxRemovals,
+  buildRefusalCommitPlan, clearReplicaTimers, decodeDocumentState, estimateReplicaBytes,
+  normalizeAcceptedDocument, refusalMessage, retainedCheckpointIdentity, selectForeignOutboxRemovals,
   type DocumentAuthorContext, type ReplicaStatus,
 } from "./document-replica-helpers.ts";
 
@@ -794,9 +794,7 @@ export class DocumentReplica {
         captureCheckpoint: () => this.captureCheckpoint(), historyRevision: this.history.revision,
         checkpointBytes: this.checkpointBytes, sequence: this.sequence, outboxAddress: this.outboxAddress(), clientId: this.clientId,
       });
-      if (writes.length || removals.length || retention) {
-        await this.outbox.commit(writes, removals, retention);
-      }
+      if (writes.length || removals.length || retention) await this.outbox.commit(writes, removals, retention);
       this.refusalCleanupPending = false;
       for (const record of retired) this.retiredRecords.delete(record.operationId);
       if (replacement) {
@@ -890,79 +888,49 @@ export class DocumentReplica {
     this.scheduleRecovery();
     this.notify();
   }
-
   private outboxAddress() {
     const d = this.accepted;
     return { documentId: d.id, projectId: d.project_id, rootId: d.root_id, fileId: d.file_id, path: d.path };
   }
-
   async releaseRetention(): Promise<void> {
     await this.outbox.commit([], [], { document: this.outboxAddress(), clientId: this.clientId, retained: false });
     this.retentionEstablished = false;
     this.retainHistory = false;
   }
-
   get acceptedText(): string { return this.confirmed.getText("text").toString(); }
   get baseText(): string { return this.savedBase ?? (this.accepted.dirty ? "" : this.acceptedText); }
-
-  /** Includes both CRDT representations, editor text and retained serialized history. */
   get estimatedBytes(): number {
     if (this.checkpoint && this.checkpointFootprint?.value !== this.checkpoint) {
       this.checkpointFootprint = { value: this.checkpoint, bytes: recoveryBytes(this.checkpoint) };
     }
     return estimateReplicaBytes({
-      savedBaseLength: this.savedBase?.length ?? 0,
-      textLength: this.text.length,
-      historyBytes: this.history.estimatedBytes,
-      historyLines: this.history.state.doc.lines,
-      checkpointBytes: this.checkpoint ? this.checkpointFootprint?.bytes ?? 0 : 0,
-      records: this.records.values(),
+      savedBaseLength: this.savedBase?.length ?? 0, textLength: this.text.length,
+      historyBytes: this.history.estimatedBytes, historyLines: this.history.state.doc.lines,
+      checkpointBytes: this.checkpoint ? this.checkpointFootprint?.bytes ?? 0 : 0, records: this.records.values(),
     });
   }
-
   private materialized?: { revision: number; text: string };
   get currentText(): string {
-    if (this.materialized?.revision !== this.history.revision) {
-      this.materialized = { revision: this.history.revision, text: this.text.toString() };
-    }
+    if (this.materialized?.revision !== this.history.revision) this.materialized = { revision: this.history.revision, text: this.text.toString() };
     return this.materialized.text;
   }
-
   get localGeneration(): number { return this.history.revision; }
-  get dirty(): boolean {
-    return this.accepted.dirty || this.pendingCount > 0 || this.formats.count > 0;
-  }
-
+  get dirty(): boolean { return this.accepted.dirty || this.pendingCount > 0 || this.formats.count > 0; }
   private closure?: Promise<boolean>;
-
-  async close(): Promise<void> {
-    if (!(await this.suspend(() => true))) await this.close();
-  }
-
+  async close(): Promise<void> { if (!(await this.suspend(() => true))) await this.close(); }
   suspend(current: () => boolean): Promise<boolean> {
     if (this.closure) return this.closure;
     if (this.stopped) return Promise.resolve(true);
-    const transition = this.closePreserved(current).then(closed => {
-      if (!closed) this.closure = undefined;
-      return closed;
-    }, (error: unknown) => {
-      this.closure = undefined;
-      throw error;
-    });
-    this.closure = transition;
-    return transition;
+    const transition = this.closePreserved(current).then(
+      closed => { if (!closed) this.closure = undefined; return closed; },
+      (error: unknown) => { this.closure = undefined; throw error; },
+    );
+    return (this.closure = transition);
   }
-
-  /**
-   * Leaves at once as the page unloads, since the host otherwise waits for its
-   * stream to close or its presence to expire.
-   */
   departOnUnload(): void {
     const client = this.client();
     if (!client || this.stopped) return;
-    void client.leaveEditorDocument(this.accepted.project_id, this.accepted.id, {
-      client_id: this.clientId, incarnation: this.incarnation,
-    }).catch(() => undefined);
+    void client.leaveEditorDocument(this.accepted.project_id, this.accepted.id, { client_id: this.clientId, incarnation: this.incarnation }).catch(() => undefined);
   }
 
   private async closePreserved(current = () => true): Promise<boolean> {
@@ -974,12 +942,10 @@ export class DocumentReplica {
       if (revision === this.history.revision) break;
     }
     this.stopped = true;
-    clearTimeout(this.preservationTimer);
-    clearTimeout(this.timer);
-    clearTimeout(this.checkpointTimer);
-    clearTimeout(this.presenceTimer);
-    clearTimeout(this.recoveryTimer);
-    clearInterval(this.heartbeat);
+    clearReplicaTimers({
+      preservation: this.preservationTimer, send: this.timer, checkpoint: this.checkpointTimer,
+      presence: this.presenceTimer, recovery: this.recoveryTimer, heartbeat: this.heartbeat,
+    });
     this.observers.clear();
     this.doc.off("update", this.onUpdate);
     const client = this.client();
@@ -994,8 +960,8 @@ export class DocumentReplica {
     };
     if (this.delivery || this.synchronization || this.presenceDelivery || this.recovery) {
       await Promise.allSettled([this.delivery, this.synchronization, this.presenceDelivery, this.recovery]);
-      release();
-    } else release();
+    }
+    release();
     return true;
   }
 }
