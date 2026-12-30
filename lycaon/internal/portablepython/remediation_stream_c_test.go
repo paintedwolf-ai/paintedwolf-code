@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -142,7 +144,7 @@ func TestStreamCRemediationCommandEffectsFailClosedProtectedPathsEditorAndEviden
 	// Finding 6 & 8: Secret screening, bounded inline output + RetainedArtifactStore overflow,
 	// and non-nil EvidenceSummary on ToolResponse.
 	t.Run("secret screening bounded inline output retained overflow and evidence summary", func(t *testing.T) {
-		checkPythonScreenedOutputEvidence(t, svc)
+		checkPythonScreenedOutputEvidence(t)
 	})
 }
 
@@ -375,8 +377,18 @@ func checkPythonEditorDraftAndAttachedRoot(t *testing.T, svc *portablepython.Ser
 	}
 }
 
-func checkPythonScreenedOutputEvidence(t *testing.T, svc *portablepython.Service) {
+func checkPythonScreenedOutputEvidence(t *testing.T) {
 	t.Helper()
+	port := portablepython.NewBlobRetainedStreamPort(blobstore.Store{Root: t.TempDir(), Dir: "streams"})
+	receipts, err := portablepython.NewFileReceiptStore(t.TempDir())
+	testutil.FailErr(t, "open receipts", err)
+	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{
+		ImageDir: bundledpython.ImageDir(t), ScratchRoot: t.TempDir(),
+		StreamPort: port, ReceiptSink: receipts,
+		RetainedStore: pythonevidence.NewTestRetainedArtifactStore(pythonevidence.RetainedArtifactConfig{StreamPort: port}),
+	})
+	testutil.FailErr(t, "open service with retained output", err)
+	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	// (a) Secret screening redacts API keys & GitHub tokens before returning.
 	secretResp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 		ExecutionID: "exec-secret-screen",
@@ -426,14 +438,14 @@ func checkPythonScreenedOutputEvidence(t *testing.T, svc *portablepython.Service
 	if bigResp.RetainedStdoutArtifactID == "" {
 		t.Fatal("expected non-empty RetainedStdoutArtifactID for overflow stdout")
 	}
-	art, err := svc.RetainedStore().Get(context.Background(), pythonevidence.ViewerScope{
+	data, err := svc.ReadRetainedOutputForSession(t.Context(), pythonevidence.ViewerScope{
 		Role:      pythonevidence.RoleCoordinator,
 		SessionID: "sess-evidence",
 		Actor:     "agent:coder",
 		View:      "workspace",
 	}, bigResp.RetainedStdoutArtifactID)
-	testutil.FailErr(t, "fetch retained stdout artifact", err)
-	if len(art.Data) < 100000 {
-		t.Fatalf("retained stdout artifact length = %d, want >= 100000", len(art.Data))
+	testutil.FailErr(t, "read retained output through service", err)
+	if string(data) != strings.Repeat("A", 100000)+"\n" {
+		t.Fatalf("unexpected retained stdout, got %d bytes", len(data))
 	}
 }

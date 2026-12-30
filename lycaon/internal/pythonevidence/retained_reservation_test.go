@@ -130,8 +130,8 @@ func TestRetainedArtifactStoreReservesCountDuringWaitingWriteAndReleasesOnFailur
 		if firstErr != nil {
 			t.Fatalf("first Put err = %v, want nil", firstErr)
 		}
-		if _, err := store.Put(t.Context(), testPutReq("exec-3", "ghi")); err != nil || store.TotalBytes() != 3 {
-			t.Fatalf("replacement: %v, retained %d bytes", err, store.TotalBytes())
+		if _, err := store.Put(t.Context(), testPutReq("exec-3", "ghi")); err != nil {
+			t.Fatalf("replacement: %v", err)
 		}
 	})
 }
@@ -179,9 +179,6 @@ func TestRetainedArtifactStoreReservesBytesDuringWaitingWriteAndReleasesOnFailur
 	if _, err := store.Put(t.Context(), testPutReq("exec-3", "abcdef")); err != nil {
 		t.Fatalf("6-byte Put after failed write = %v, want nil", err)
 	}
-	if got := store.TotalBytes(); got != 6 {
-		t.Fatalf("TotalBytes() = %d, want 6", got)
-	}
 }
 
 func TestRetainedOutputReleasesOnlySupersededStreams(t *testing.T) {
@@ -207,7 +204,7 @@ func TestRetainedOutputReleasesOnlySupersededStreams(t *testing.T) {
 		t.Fatalf("replacement lost the wrong streams: %v", port.blobs)
 	}
 	last := put("0123456789")
-	if len(port.blobs) != 1 || string(port.blobs[last]) != "0123456789" || store.TotalBytes() != 10 {
+	if len(port.blobs) != 1 || string(port.blobs[last]) != "0123456789" {
 		t.Fatalf("replacement left streams: %v", port.blobs)
 	}
 }

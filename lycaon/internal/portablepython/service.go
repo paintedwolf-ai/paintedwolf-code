@@ -369,10 +369,6 @@ func (s *Service) RuntimeInfo() pythonruntime.RuntimeInfo {
 	return s.runtime.Info()
 }
 
-// RetainedStore returns the bounded, secret-screened RetainedArtifactStore
-// holding overflow stdout/stderr artifacts.
-func (s *Service) RetainedStore() *pythonevidence.RetainedArtifactStore { return s.retainedStore }
-
 // ReceiptStore returns the session store's receipt rows, if configured.
 func (s *Service) ReceiptStore() pythonevidence.ReceiptStore {
 	s.receiptStoreMu.RLock()

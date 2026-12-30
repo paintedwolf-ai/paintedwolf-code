@@ -314,7 +314,7 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			View:      "workspace",
 			Code:      "import sys; sys.stderr.write('x'*90)",
 		}
-		earlier := &ToolResponse{ExecutionID: "earlier", Stdout: longStdout, Stderr: longStderr}
+		earlier := &ToolResponse{ExecutionID: "earlier", Stdout: "earlier-" + longStdout, Stderr: "earlier-" + longStderr}
 		svc.finalizeResponse(t.Context(), req, earlier, time.Now().UTC(), nil, nil)
 		svc.finalizeResponse(t.Context(), req, resp, time.Now().UTC(), nil, nil)
 
@@ -335,6 +335,29 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			SessionID: "sess-long-err",
 			Actor:     "agent",
 			View:      "workspace",
+		}
+		worker := scope
+		worker.Role = pythonevidence.RoleWorker
+		old, err := reopenedSvc.ReadRetainedOutputForSession(t.Context(), worker, earlier.RetainedStdoutArtifactID)
+		if err != nil || string(old) != "earlier-"+longStdout {
+			t.Fatalf("released stream after restart: %q, %v", old, err)
+		}
+		for _, role := range []pythonevidence.VisibilityRole{pythonevidence.RoleCoordinator, pythonevidence.RoleReadOnly, pythonevidence.RoleWorker} {
+			other := scope
+			other.Role = role
+			if role == pythonevidence.RoleWorker {
+				other.Actor, other.View = "different-worker", "worktree"
+			} else {
+				other.SessionID = "another-session"
+			}
+			if data, err := reopenedSvc.ReadRetainedOutputForSession(t.Context(), other, earlier.RetainedStdoutArtifactID); data != nil || !errors.Is(err, pythonevidence.ErrAccessDenied) {
+				t.Fatalf("foreign viewer %s received %d bytes, err %v", role, len(data), err)
+			}
+		}
+		incomplete := scope
+		incomplete.Actor = ""
+		if _, err := reopenedSvc.ReadRetainedOutputForSession(t.Context(), incomplete, earlier.RetainedStdoutArtifactID); !errors.Is(err, pythonevidence.ErrIncompleteScope) {
+			t.Fatalf("incomplete viewer: %v", err)
 		}
 		gotOut, err := reopenedSvc.ReadRetainedOutputForSession(t.Context(), scope, resp.RetainedStdoutArtifactID)
 		if err != nil || string(gotOut) != longStdout {
