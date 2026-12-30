@@ -166,22 +166,6 @@ func (g *sandboxAskGuard) lockPublish(sessionID, rawKey string) func() {
 	}
 }
 
-// finish clears the pending checkpoint after resolution.
-func (g *sandboxAskGuard) finish(sessionID, rawKey string) {
-	if g == nil {
-		return
-	}
-	key := g.key(rawKey)
-	if key == "" {
-		return
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if st, ok := g.state(sessionID); ok {
-		delete(st.pending, key)
-	}
-}
-
 // finishCheckpoint clears the pending checkpoint only when it still matches checkpointID.
 func (g *sandboxAskGuard) finishCheckpoint(sessionID, rawKey, checkpointID string) {
 	if g == nil {
@@ -222,6 +206,5 @@ type AskGate interface {
 	Begin(chatSessionID, key, toolCallID string) (SandboxAskBegin, string)
 	RegisterPending(chatSessionID, key, checkpointID string)
 	AbortMint(chatSessionID, toolCallID string)
-	Finish(chatSessionID, key string)
 	FinishCheckpoint(chatSessionID, key, checkpointID string)
 }

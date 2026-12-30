@@ -12,6 +12,7 @@ import {
 import { surfaceRevealDom, useSurfaceReveal } from "../../ui/surface-reveal.ts";
 import { ChromeCloseButton } from "../shell/ChromeCloseButton.tsx";
 import { StageBackChip, type StageBack } from "../shell/StageBackChip.tsx";
+import { SettingsErrorHostContext, createMountedGuard } from "./settings-write-error.ts";
 
 type Props = {
   appStore: AppStore;
@@ -33,6 +34,7 @@ const SETTINGS_ENTRY_PRIORITY = ["input, select, textarea, button, [tabindex='0'
 /** Full-bleed settings and configuration stage. */
 export function SettingsStagePanel(props: Props) {
   const { backendConnecting, client } = useSettingsBackend(props.appStore);
+  const stageMounted = createMountedGuard();
   const settingsFocusClaim = {};
   let detachFocus: (() => void) | undefined;
   onCleanup(() => detachFocus?.());
@@ -59,6 +61,7 @@ export function SettingsStagePanel(props: Props) {
   const bootAttrs = () => surfaceRevealDom(boot);
 
   return (
+    <SettingsErrorHostContext value={{ isMounted: stageMounted }}>
     <div
       class={["den-settings-panel", bootAttrs().classList]}
       tabindex="-1"
@@ -99,5 +102,6 @@ export function SettingsStagePanel(props: Props) {
         }
       </Show>
     </div>
+    </SettingsErrorHostContext>
   );
 }

@@ -39,7 +39,7 @@ func TestStreamReplayRequiresTranscriptMembership(t *testing.T) {
 			}
 			contractfixture.AssertErrorResponse(t, request(b.ID), http.StatusNotFound, "message_not_found")
 			if mode == "active" {
-				srv.Admin.SessionAdmin.Lifecycle.Sessions.Runner.Transcript.Streams.Finish(t.Context(), a.ID)
+				srv.Admin.SessionAdmin.Lifecycle.Sessions.Runner.Transcript.Streams.Finish(a.ID)
 			}
 			if w := request(a.ID); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), msg.Content) {
 				t.Fatalf("owner replay status=%d body=%s", w.Code, w.Body.String())

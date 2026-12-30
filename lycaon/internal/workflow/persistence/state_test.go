@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,7 +27,7 @@ func TestSQLStoreWorkflowRunCRUD(t *testing.T) {
 		Status:          api.WorkflowRunStatusRunning,
 		CurrentPhase:    "research",
 	}
-	if err := store.State.CreateState(context.Background(), run, "", nil); err != nil {
+	if err := runstatetest.Start(context.Background(), store, run, "", nil); err != nil {
 		testutil.FailErr(t, "create session in store", err)
 	}
 	if run.ID == "" {
@@ -50,7 +51,7 @@ func TestWorkflowRunRevisionRejectsStaleLifecycleWrite(t *testing.T) {
 		SessionID: "session-revision", WorkflowID: "test", WorkflowVersion: "1.0.0",
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
 	}
-	testutil.FailErr(t, "CreateState", store.State.CreateState(ctx, run, "", nil))
+	testutil.FailErr(t, "CreateState", runstatetest.Start(ctx, store, run, "", nil))
 	first, err := store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "Get first", err)
 	stale, err := store.Runs.Get(ctx, run.ID)
@@ -59,10 +60,10 @@ func TestWorkflowRunRevisionRejectsStaleLifecycleWrite(t *testing.T) {
 	first.Status = api.WorkflowRunStatusCanceled
 	first.UpdatedAt = time.Now().UTC()
 	first.CompletedAt = new(first.UpdatedAt)
-	testutil.FailErr(t, "cancel", store.State.Update(ctx, first))
+	testutil.FailErr(t, "cancel", runstatetest.Save(ctx, store, first))
 	stale.Status = api.WorkflowRunStatusPaused
 	stale.UpdatedAt = time.Now().UTC()
-	if err := store.State.Update(ctx, stale); !errors.Is(err, runstate.ErrRevisionConflict) {
+	if err := runstatetest.Save(ctx, store, stale); !errors.Is(err, runstate.ErrRevisionConflict) {
 		t.Fatalf("stale update err = %v want runstate.ErrRevisionConflict", err)
 	}
 	got, err := store.Runs.Get(ctx, run.ID)

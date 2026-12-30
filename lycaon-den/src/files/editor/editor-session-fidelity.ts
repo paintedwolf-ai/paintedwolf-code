@@ -23,6 +23,7 @@ import {
 import type { EditorView } from "@codemirror/view";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { branchIdForWorktree } from "../source/files-checkout-scope.ts";
 import { explicitSourceEncoding } from "../source/files-source-read.ts";
 
 const viewStates = new EditorViewStateMap();
@@ -180,8 +181,7 @@ export function rememberClosedBufferForProject(
     rootId: buf.rootId,
     path: buf.path,
     rootLabel: buf.rootLabel,
-    worktreeId: buf.worktreeId,
-    branchId: buf.branchId,
+    branchId: buf.branchId ?? branchIdForWorktree(projectId, buf.rootId, buf.worktreeId),
     checkoutLabel: buf.checkoutLabel,
     pinned: buf.pinned,
     decodeAs: explicitSourceEncoding(buf.encoding),

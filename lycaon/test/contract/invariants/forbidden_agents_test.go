@@ -103,7 +103,7 @@ func TestCoordinatorBoundaries(t *testing.T) {
 	lock := argumentCase{"runtime-methods-release-deps-mu-before-engine-calls", "internal/coordinator/runtime.go",
 		"package coordinator\nimport \"sync\"\ntype engine struct{}\nfunc (engine) Call(){}\ntype Runtime struct{ depsMu sync.Mutex; added engine }\nfunc (r *Runtime) probe(){ r.depsMu.Lock(); $ }\n",
 		"r.added.Call(); r.depsMu.Unlock()", "r.depsMu.Unlock(); r.added.Call()", 6, nil}
-	lock.check(t)
+	lock.checkKey(t, forbiddencalls.Family, lock.file+":(*Runtime).probe")
 }
 
 func TestAgentBoundaries(t *testing.T) {
@@ -168,7 +168,7 @@ func TestLaunchBoundaries(t *testing.T) {
 			result := invariants.Evaluate(c, rule)
 			invariantstest.Expect(t, result, pair.want, 1)
 			if pair.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/hostos", 0, "hostos")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/hostos", 0, 0, invariants.ID{Call: "check", Finding: "violation", Key: "hostos"})
 			}
 		})
 	}

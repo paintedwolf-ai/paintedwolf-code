@@ -30,7 +30,7 @@ var security = []invariants.Invariant{{
 				dir, _ := r.StringValue(f, r.Argument(call, len(call.Args)-2), dynamic)
 				base, status := r.StringValue(f, r.Argument(call, len(call.Args)-1), dynamic)
 				if dir == settingsoverlay.DirName() && status == invariants.StringConstant && !strings.Contains(base, "/") && !contains(registered, base) {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "joins %s/%s, which SettingsOverlayBasenames does not register", dir, base)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "joins %s/%s, which SettingsOverlayBasenames does not register", dir, base)
 				}
 			}, joinTargets...)
 		}
@@ -53,14 +53,14 @@ var security = []invariants.Invariant{{
 	Claim:   "Equivalence classes document a pack and stay out of match selection so they cannot widen a match.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/detectionpack", "Pack.Equivalents")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/detectionpack/catalog.go:ParsePack", Reason: "loads and checks the classes"},
-		{Key: "internal/detectionpack/import.go:buildImportPack", Reason: "previews the classes of a pack that is being added"},
+		{Call: "check", Finding: "violation", Key: "internal/detectionpack/catalog.go:ParsePack", Reason: "loads and checks the classes"},
+		{Call: "check", Finding: "violation", Key: "internal/detectionpack/import.go:buildImportPack", Reason: "previews the classes of a pack that is being added"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/detectionpack") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "Equivalents" {
-					r.ReportAt(sel.Sel.Pos(), f.Site(sel.Sel.Pos()), "reads Equivalents")
+					r.ReportAt(sel.Sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(sel.Sel.Pos())}, "reads Equivalents")
 				}
 				return true
 			})
@@ -85,7 +85,7 @@ var security = []invariants.Invariant{{
 			f.Funcs(func(fn *ast.FuncDecl) {
 				r.CallsTo(f, fn.Body, invariants.AcceptUse("a matcher alone receives no command"), func(call *ast.CallExpr, target invariants.Identity) {
 					if len(call.Args) > 0 && argLooksLikeCommandOrArgv(call.Args[0]) {
-						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s matches %s.%s on a command or argv", fn.Name.Name, target.Pkg, target.Name)
+						r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s matches %s.%s on a command or argv", fn.Name.Name, target.Pkg, target.Name)
 					}
 				}, matcherTargets...)
 			})
@@ -121,9 +121,9 @@ var approvalMint = []invariants.Invariant{{
 	Claim:   "A tool_approval checkpoint is minted on reviewed seams only, so one gate decides every interruption.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/hitl", "CheckpointRequest"), invariants.Decl("pkg/api", "CheckpointKindToolApproval")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/toolexecution/executor_tool_approval.go", Reason: "the executor's raise-and-wait seam"},
-		{Key: "internal/session/sandbox_ask_broker.go", Reason: "the sandbox capability ask lifecycle the brokers share"},
-		{Key: "internal/api/harness_approval.go", Reason: "the harness control plane raises a card for driven test stacks"},
+		{Call: "check", Finding: "violation", Key: "internal/toolexecution/executor_tool_approval.go", Reason: "the executor's raise-and-wait seam"},
+		{Call: "check", Finding: "violation", Key: "internal/session/sandbox_ask_broker.go", Reason: "the sandbox capability ask lifecycle the brokers share"},
+		{Call: "check", Finding: "violation", Key: "internal/api/harness_approval.go", Reason: "the harness control plane raises a card for driven test stacks"},
 	},
 	Check: func(r *invariants.Run) {
 		const hitlPkg = "github.com/lycaon/lycaon/internal/hitl"
@@ -145,7 +145,7 @@ var approvalMint = []invariants.Invariant{{
 					toolApproval = true
 				}, toolApprovalKind)
 				if toolApproval {
-					r.ReportAt(lit.Pos(), f.Rel, "mints a tool_approval checkpoint outside the raise seams")
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "mints a tool_approval checkpoint outside the raise seams")
 				}
 				return true
 			})
@@ -167,7 +167,7 @@ var runnerNeutrality = []invariants.Invariant{{
 			offset := 0
 			for _, line := range strings.Split(source, "\n") {
 				if packageManagerWords.MatchString(line) {
-					r.ReportInput(invariants.TextSite(f.Rel, source, offset, f.Rel), "names a package manager: %s", strings.TrimSpace(line))
+					r.ReportInput(invariants.TextSite(f.Rel, source, offset, f.Rel), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "names a package manager: %s", strings.TrimSpace(line))
 				}
 				offset += len(line) + 1
 			}
@@ -178,14 +178,14 @@ var runnerNeutrality = []invariants.Invariant{{
 	Claim:   "A path that may be a folder is classified through (*sensitivepath.Catalog).ClassifyResolved, which also finds the protected paths beneath it.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sensitivepath", "Catalog.ClassifyResolved")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/packageexec/service.go:sensitiveProjectReads", Reason: "the walk passes only regular files, which hold nothing beneath them"},
-		{Key: "internal/sensitivepath/sensitivepath.go:ClassifyResolved", Reason: "classifies the resolved path and checks its descendants"},
+		{Call: "check", Finding: "violation", Key: "internal/packageexec/service.go:(*Service).sensitiveProjectReads", Reason: "the walk passes only regular files, which hold nothing beneath them"},
+		{Call: "check", Finding: "violation", Key: "internal/sensitivepath/sensitivepath.go:(*Catalog).ClassifyResolved", Reason: "classifies the resolved path and checks its descendants"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			const catalog = "github.com/lycaon/lycaon/internal/sensitivepath"
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "Catalog.%s bypasses ClassifyResolved, which checks descendants on a miss or fallback", ref.Object.Name)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "Catalog.%s bypasses ClassifyResolved, which checks descendants on a miss or fallback", ref.Object.Name)
 			},
 				invariants.Identity{Pkg: catalog, Recv: "Catalog", Name: "Match"},
 				invariants.Identity{Pkg: catalog, Recv: "Catalog", Name: "MatchCovering"},
@@ -220,21 +220,21 @@ var trustChain = []invariants.Invariant{{
 				switch target.Name {
 				case "Getenv", "LookupEnv":
 					if literalArgMatches(call, mentionsProfile) {
-						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s reads a profile from the environment", name)
+						r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s reads a profile from the environment", name)
 					}
 				case "Open", "OpenFile", "ReadFile", "Readlink":
 					if literalArgMatches(call, mentionsProfile) || literalArgMatches(call, isStagingPath) {
-						r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s reads a profile from a file; pass it over the pipe", name)
+						r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s reads a profile from a file; pass it over the pipe", name)
 					}
 				}
 			}, osTargets...)
 			invariants.StringLits(fn.Body, func(lit *ast.BasicLit, value string) {
 				if strings.HasPrefix(value, "--") && !contains(trustChainHelperFlags, value) &&
 					(strings.Contains(value, "profile") || strings.Contains(value, "sandbox")) {
-					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "%s passes the unknown helper flag %s", name, value)
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "%s passes the unknown helper flag %s", name, value)
 				}
 				if isStagingPath(value) {
-					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "%s names a profile staging path", name)
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "%s names a profile staging path", name)
 				}
 			})
 		}

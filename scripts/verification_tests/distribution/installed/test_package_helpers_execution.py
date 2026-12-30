@@ -39,7 +39,9 @@ class PackageHelperTests(unittest.TestCase):
             return {"exit_code": 127 if mutation == "failed-helper" and role == "git-observer" else probe[3],
                     "timed_out": mutation == "timeout", "output_limit": False,
                     "launch_identity": {"pid": 22, "start_time_ticks": 33},
-                    "stdout": b"x" * ((4 << 20) + 1) if mutation == "joined-output-limit" and role == "pw" else role.encode(), "stderr": b""}
+                    "stdout": (b"x" * ((4 << 20) + 1) if mutation == "joined-output-limit" and role == "pw"
+                               else b"Usage of pw-vault-identity:\n  -socket string\n" if role == "pw-vault-identity"
+                               else role.encode()), "stderr": b""}
         with patch.object(owner, "require_owned_guest"), patch.object(owner, "run", side_effect=run) as probes, \
                 patch.object(owner, "InstalledApp", side_effect=App) as application, \
                 patch.object(owner, "interactive_window", return_value={"owned": True}):

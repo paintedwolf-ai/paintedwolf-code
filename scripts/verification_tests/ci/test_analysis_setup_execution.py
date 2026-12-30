@@ -175,3 +175,174 @@ class GoRetryTests(unittest.TestCase):
         self.assertEqual(raised.exception.returncode, 42)
         self.assertEqual(run.call_count, 3)
         self.assertEqual(sleep.call_count, 2)
+
+
+class FrontendPatchedDependencySetupTests(unittest.TestCase):
+    PATCH_V2 = (
+        "diff --git a/index.js b/index.js\n"
+        "--- a/index.js\n"
+        "+++ b/index.js\n"
+        "@@ -1 +1 @@\n"
+        '-export const marker = "base";\n'
+        '+export const marker = "v2";\n'
+    )
+
+    def _prepare_fixture(self, root: Path, *, always_stale: bool = False, fail_second_install: bool = False):
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        scripts = root / "scripts"
+        scripts.mkdir(parents=True)
+        shutil.copyfile(ROOT / "scripts/setup-dev.sh", scripts / "setup-dev.sh")
+
+        den = root / "lycaon-den"
+        patches = den / "patches"
+        patches.mkdir(parents=True)
+        (patches / "widget-v2.patch").write_text(self.PATCH_V2, encoding="utf-8")
+        (den / "package.json").write_text(
+            '{\n'
+            '  "name": "synthetic-den",\n'
+            '  "patchedDependencies": {\n'
+            '    "@demo/widget@1.0.0": "patches/widget-v2.patch"\n'
+            '  }\n'
+            '}\n',
+            encoding="utf-8",
+        )
+
+        shared_cache = root / "shared-bun-cache"
+        stale_entry = shared_cache / "@demo/widget@1.0.0@@@1_patch_hash=stale"
+        stale_entry.mkdir(parents=True)
+        (stale_entry / "index.js").write_text('export const marker = "v1";\n', encoding="utf-8")
+
+        base_pkg = root / "registry/@demo/widget"
+        base_pkg.mkdir(parents=True)
+        (base_pkg / "index.js").write_text('export const marker = "base";\n', encoding="utf-8")
+
+        tools = root / "tools"
+        tools.mkdir(parents=True)
+        calls_log = root / "bun-calls.log"
+        fake_bun = tools / "bun"
+        fake_bun.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, shutil, subprocess, sys\n"
+            "from pathlib import Path\n"
+            "cache_dir = Path(os.environ.get('BUN_INSTALL_CACHE_DIR') or os.environ['SHARED_CACHE'])\n"
+            "with open(os.environ['CALLS_LOG'], 'a', encoding='utf-8') as log:\n"
+            "    log.write(f'{cache_dir}\\n')\n"
+            "call_count = len(Path(os.environ['CALLS_LOG']).read_text(encoding='utf-8').splitlines())\n"
+            "if os.environ.get('FAIL_SECOND_INSTALL') == '1' and call_count >= 2:\n"
+            "    sys.exit(23)\n"
+            "den_dir = Path.cwd()\n"
+            "dest = den_dir / 'node_modules/@demo/widget'\n"
+            "if dest.exists():\n"
+            "    sys.exit(0)\n"
+            "dest.parent.mkdir(parents=True, exist_ok=True)\n"
+            "cached = cache_dir / '@demo/widget@1.0.0@@@1_patch_hash=stale'\n"
+            "if os.environ.get('ALWAYS_STALE') == '1' or cached.is_dir():\n"
+            "    src = Path(os.environ['SHARED_CACHE']) / '@demo/widget@1.0.0@@@1_patch_hash=stale'\n"
+            "    shutil.copytree(src, dest)\n"
+            "else:\n"
+            "    shutil.copytree(Path(os.environ['BASE_PKG']), cached)\n"
+            "    pkg = json.loads((den_dir / 'package.json').read_text(encoding='utf-8'))\n"
+            "    patch_file = (den_dir / pkg['patchedDependencies']['@demo/widget@1.0.0']).resolve()\n"
+            "    env = {k: v for k, v in os.environ.items() if k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}\n"
+            "    env['GIT_CEILING_DIRECTORIES'] = str(cache_dir)\n"
+            "    env['GIT_CONFIG_GLOBAL'] = os.devnull\n"
+            "    env['GIT_CONFIG_NOSYSTEM'] = '1'\n"
+            "    subprocess.run(['git', 'apply', str(patch_file)], cwd=cached, env=env, check=True)\n"
+            "    shutil.copytree(cached, dest)\n",
+            encoding="utf-8",
+        )
+        fake_bun.chmod(0o755)
+
+        env = {
+            **os.environ,
+            "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+            "SHARED_CACHE": str(shared_cache),
+            "BASE_PKG": str(base_pkg),
+            "CALLS_LOG": str(calls_log),
+            "ALWAYS_STALE": "1" if always_stale else "0",
+            "FAIL_SECOND_INSTALL": "1" if fail_second_install else "0",
+        }
+        env.pop("BUN_INSTALL_CACHE_DIR", None)
+        return den, shared_cache, stale_entry, calls_log, env
+
+    def test_frontend_setup_reinstalls_with_isolated_cache_when_patched_dep_is_stale(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            den, shared_cache, stale_entry, calls_log, env = self._prepare_fixture(root)
+            result = subprocess.run(
+                ["bash", "scripts/setup-dev.sh", "--frontend"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            installed = (den / "node_modules/@demo/widget/index.js").read_text(encoding="utf-8")
+            self.assertEqual(installed, 'export const marker = "v2";\n')
+            self.assertEqual((stale_entry / "index.js").read_text(encoding="utf-8"), 'export const marker = "v1";\n')
+            calls = calls_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(Path(calls[0]), shared_cache)
+            self.assertNotEqual(Path(calls[1]), shared_cache)
+            self.assertFalse(Path(calls[1]).exists())
+
+    def test_frontend_setup_stops_with_clear_error_when_isolated_reinstall_still_mismatches(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _, _, stale_entry, calls_log, env = self._prepare_fixture(root, always_stale=True)
+            result = subprocess.run(
+                ["bash", "scripts/setup-dev.sh", "--frontend"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("@demo/widget@1.0.0", result.stderr)
+            calls = calls_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(calls), 2)
+            self.assertFalse(Path(calls[1]).exists())
+            self.assertEqual((stale_entry / "index.js").read_text(encoding="utf-8"), 'export const marker = "v1";\n')
+
+    def test_frontend_setup_cleans_up_temp_cache_when_second_install_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _, shared_cache, stale_entry, calls_log, env = self._prepare_fixture(root, fail_second_install=True)
+            result = subprocess.run(
+                ["bash", "scripts/setup-dev.sh", "--frontend"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 23)
+            calls = calls_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(Path(calls[0]), shared_cache)
+            self.assertFalse(Path(calls[1]).exists())
+            self.assertEqual((stale_entry / "index.js").read_text(encoding="utf-8"), 'export const marker = "v1";\n')
+
+    def test_frontend_setup_preserves_node_modules_on_check_execution_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            den, _, _, calls_log, env = self._prepare_fixture(root)
+            (den / "package.json").write_text("{not valid json", encoding="utf-8")
+            result = subprocess.run(
+                ["bash", "scripts/setup-dev.sh", "--frontend"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("package.json", result.stderr)
+            self.assertTrue((den / "node_modules/@demo/widget/index.js").is_file())
+            self.assertEqual(len(calls_log.read_text(encoding="utf-8").splitlines()), 1)
+
+    def test_setup_verification_bun_cache_keys_include_patches_and_match(self):
+        steps = workflows.load(".github/actions/setup-verification/action.yml")["runs"]["steps"]
+        by_name = {step.get("name"): step for step in steps if isinstance(step, dict)}
+        restore_key = by_name["Restore pinned frontend packages"]["with"]["key"]
+        save_key = by_name["Save pinned frontend packages"]["with"]["key"]
+        self.assertEqual(restore_key, save_key)
+        self.assertIn("'lycaon-den/patches/**'", restore_key)

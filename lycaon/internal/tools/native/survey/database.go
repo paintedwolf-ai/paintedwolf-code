@@ -11,9 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -33,6 +34,7 @@ type DatabaseView struct {
 	Scope         sandbox.CompiledReadScope
 	Boundary      *sandbox.Boundary
 	Memory        *toolcontract.ProgramMemory
+	Digests       *workspace.DigestCache
 	Capture       func(context.Context, string) (string, func(), error)
 	PinnedAt      time.Time
 	files         map[string]databaseCapture
@@ -42,9 +44,6 @@ type DatabaseView struct {
 	narrow        map[string]error
 	draftsAtPin   map[string]tools.EditorDocumentState
 	blockedAtPin  bool
-	epoch         repochange.Epoch
-	watched       bool
-	settleRoot    func(context.Context, string, time.Duration) repochange.SettleStatus
 	rootIdentity  fs.FileInfo
 	history       *historyView
 	index         []graph.File
@@ -84,7 +83,7 @@ func (v *DatabaseView) HasGitRepository(context.Context) bool {
 func (v *DatabaseView) validateScope(ctx context.Context) error {
 	scope, err := v.Boundary.CompileReadScope(ctx, v.Root.Path, v.Tools.ProfileID())
 	if err != nil {
-		return classifyViewError(ctx, err)
+		return classifyAccessError(ctx, err)
 	}
 	if scope.Key != v.Scope.Key {
 		return graph.ErrRevoked
@@ -170,7 +169,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	// delivery barrier, including when this scan supplied cached results.
 	ctx, err := v.Boundary.WithToolProfileSnapshot(ctx, v.Tools.ProfileID())
 	if err != nil {
-		return nil, classifyViewError(ctx, err)
+		return nil, classifyAccessError(ctx, err)
 	}
 	if err := v.validateScope(ctx); err != nil {
 		return nil, err
@@ -181,8 +180,6 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		if err := v.pinRootIdentity(ctx); err != nil {
 			return nil, err
 		}
-		v.epoch = repochange.CurrentEpoch(v.Root.Path)
-		v.watched = repochange.Coverage(v.Root.Path).Complete
 		drafts, blocked, err := v.drafts(ctx)
 		if err != nil {
 			return nil, classifyViewError(ctx, err)
@@ -259,6 +256,17 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 		pinModule:     moduleDraft.Absent,
 		moduleBlocked: v.module.blocked,
 	}
+	var root *os.Root
+	if v.Digests != nil {
+		opened, err := v.openVerifiedRoot(ctx)
+		if err != nil {
+			res.revoked = errors.Is(err, graph.ErrRevoked)
+			res.walkErr = err
+			return res
+		}
+		root = opened
+		defer func() { _ = root.Close() }()
+	}
 	selectedPython := selected != "" && path.Ext(selected) == ".py"
 	res.walkErr = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		ancestorInit := selectedPython && path.Base(e.Path) == "__init__.py" && strings.HasPrefix(selected, path.Dir(e.Path)+"/")
@@ -311,10 +319,22 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 		draft := drafts[e.Path]
 		delete(drafts, e.Path)
 		if e.Size > graph.MaxFileBytes && draft.ID == "" {
-			res.partial = true
+			source, isNew, pinErr := v.pinOversized(ctx, e.Path, e.Size, res.added)
+			if pinErr != nil {
+				if errors.Is(pinErr, graph.ErrRevoked) {
+					res.revoked = true
+					return sourcecatalog.WalkStop
+				}
+				res.partial = true
+				return sourcecatalog.WalkContinue
+			}
+			if isNew {
+				res.added[e.Path] = source
+			}
+			res.files = append(res.files, source.file)
 			return sourcecatalog.WalkContinue
 		}
-		source, isNew, pinErr := v.pin(ctx, e.Path, draft, res.added)
+		source, isNew, pinErr := v.pin(ctx, root, e.Path, draft, res.added)
 		if pinErr != nil {
 			if errors.Is(pinErr, graph.ErrRevoked) || errors.Is(pinErr, fs.ErrNotExist) {
 				res.revoked = true
@@ -359,7 +379,7 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 			res.partial = true
 			continue
 		}
-		source, isNew, pinErr := v.pin(ctx, name, state, res.added)
+		source, isNew, pinErr := v.pin(ctx, nil, name, state, res.added)
 		if pinErr != nil {
 			if errors.Is(pinErr, graph.ErrRevoked) {
 				res.revoked = true
@@ -376,7 +396,7 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 	return res
 }
 
-func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorDocumentState, added map[string]databaseCapture) (databaseCapture, bool, error) {
+func (v *DatabaseView) pin(ctx context.Context, root *os.Root, name string, state tools.EditorDocumentState, added map[string]databaseCapture) (databaseCapture, bool, error) {
 	if item, ok := v.files[name]; ok {
 		return item, false, nil
 	}
@@ -385,6 +405,13 @@ func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorD
 	}
 	if v.provedAbsent(name) {
 		return databaseCapture{}, false, graph.ErrRevoked
+	}
+	if v.Digests != nil && root != nil && state.ID == "" {
+		if reused, ok, err := v.reuseCachedDigest(ctx, root, name); err != nil {
+			return databaseCapture{}, false, err
+		} else if ok {
+			return reused, true, nil
+		}
 	}
 	source, err := v.capture(ctx, name, state)
 	if err != nil {
@@ -397,6 +424,9 @@ func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorD
 		source.close = nil
 	}
 	source.text = ""
+	if v.Digests != nil && state.ID == "" {
+		v.recordCachedDigest(ctx, name, source)
+	}
 	release := func() {}
 	if v.Memory != nil {
 		var memErr error
@@ -407,6 +437,28 @@ func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorD
 	}
 	source.close = release
 	return source, true, nil
+}
+
+func (v *DatabaseView) pinOversized(ctx context.Context, name string, size int64, added map[string]databaseCapture) (databaseCapture, bool, error) {
+	if item, ok := v.files[name]; ok {
+		return item, false, nil
+	}
+	if item, ok := added[name]; ok {
+		return item, false, nil
+	}
+	if v.provedAbsent(name) {
+		return databaseCapture{}, false, graph.ErrRevoked
+	}
+	file := graph.File{Path: name, Lang: filekind.LanguageForPath(name), Size: size}
+	release := func() {}
+	if v.Memory != nil {
+		var memErr error
+		release, memErr = v.Memory.ReserveProgramState(ctx, databaseIdentityBytes(file))
+		if memErr != nil {
+			return databaseCapture{}, false, classifyViewError(ctx, memErr)
+		}
+	}
+	return databaseCapture{file: file, close: release}, true, nil
 }
 
 // PythonPackageMarker reports whether dir contains an admitted __init__.py
@@ -510,9 +562,16 @@ func (v *DatabaseView) Read(ctx context.Context, f graph.File) ([]byte, error) {
 	if err := v.ValidateCapture(ctx, f); err != nil {
 		return nil, err
 	}
+	if f.Size > graph.MaxFileBytes {
+		return nil, graph.ErrLimit
+	}
 	draft := v.draftsAtPin[f.Path]
 	fresh, err := v.capture(ctx, f.Path, draft)
 	if err != nil {
+		var memLimit *toolcontract.ProgramMemoryLimitError
+		if errors.Is(err, graph.ErrLimit) && !errors.As(err, &memLimit) {
+			return nil, graph.ErrRevoked
+		}
 		return nil, classifyViewError(ctx, err)
 	}
 	defer fresh.close()
@@ -531,7 +590,6 @@ func (v *DatabaseView) Close() {
 	v.module.close()
 	v.files = nil
 	v.loaded = false
-	v.watched = false
 	v.rootIdentity = nil
 	v.narrow = nil
 	v.draftsAtPin = nil

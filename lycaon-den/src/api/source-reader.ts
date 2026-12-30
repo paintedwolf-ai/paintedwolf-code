@@ -1,4 +1,4 @@
-import { SOURCE_RETAINED_COMPARISON } from "./vocab.generated.ts";
+import { SOURCE_RETAINED_COMPARISON, SOURCE_VIEW_STATE } from "./vocab.generated.ts";
 import type { LycaonClient } from "./client.ts";
 import type { SourceComparisonTarget } from "./http-capabilities/source-history.ts";
 import { SourceComparisonSession, type ComparisonBoundary } from "./source-comparison-session.ts";
@@ -9,6 +9,7 @@ export type ComparisonReference = { kind: "reference"; view: SourceComparisonVie
 export type ComparisonSnapshot = SourceComparisonDetails & { reference?: ComparisonReference };
 export type SourceReaderAccess = {
   release?(): void;
+  retry?(): void;
   summary(): Promise<SourceComparisonSummary>;
   reference(): Promise<ComparisonReference>;
   presentation(intent?: SourceComparisonIntent, signal?: AbortSignal): Promise<SourceComparisonSession>;
@@ -47,6 +48,16 @@ export function sourceReaderAccess(client: LycaonClient, projectId: string,
   };
   const access: SourceReaderAccess = {
     release: () => { dispose(); cache?.delete(key); },
+    retry: () => {
+      if (!master) return;
+      const current = master.state();
+      if (current && current.state !== SOURCE_VIEW_STATE.FAILED) return;
+      clearTimeout(timer);
+      const previous = master;
+      master = undefined;
+      if (lastView?.state === SOURCE_VIEW_STATE.FAILED) lastView = undefined;
+      void previous.close().catch(() => {});
+    },
     reference: async () => { const current = get(); await current.refresh(); return { kind: "reference", view: await current.ready(), source, session_id: reference?.session_id ?? sessionId }; },
     async summary() {
       const state = await get().ready();
@@ -108,6 +119,12 @@ export function currentComparisonAccess(original: SourceReaderAccess, client: Ly
   const get = () => opening ??= source().then(selector => sourceReaderAccess(client, projectId, selector, resolvedSessionId, source))
     .catch(error => { opening = undefined; throw error; });
   return {
+    retry: () => {
+      original.retry?.();
+      if (opening) {
+        void opening.then((access) => access.retry?.(), () => undefined);
+      }
+    },
     summary: async () => (await get()).summary(), reference: async () => (await get()).reference(),
     presentation: async (intent, signal) => (await get()).presentation(intent, signal),
     search: async (query, cursor, caseSensitive, signal) => (await get()).search(query, cursor, caseSensitive, signal),

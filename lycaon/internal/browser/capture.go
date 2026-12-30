@@ -90,6 +90,7 @@ func captureFilmstrip(
 	held *HeldPage,
 	idle bool,
 	projector *captureprojection.Projector,
+	onAction func(CaptureAction, json.RawMessage),
 ) (CaptureResult, error) {
 	frames := make([]CaptureFrame, 0, len(req.Actions)+1)
 	collect := func(caption string) error {
@@ -104,7 +105,10 @@ func captureFilmstrip(
 	if err := collect("initial"); err != nil {
 		return CaptureResult{}, err
 	}
-	actionResults, err := runCaptureActions(page, held.drive, req.Actions, idle, func(act CaptureAction, _ json.RawMessage) error {
+	actionResults, err := runCaptureActions(page, held.drive, req.Actions, idle, func(act CaptureAction, result json.RawMessage) error {
+		if onAction != nil {
+			onAction(act, result)
+		}
 		return collect(actionCaption(act))
 	})
 	if err != nil {
@@ -284,6 +288,30 @@ func finalizeCapture(
 	return projectCaptureResult(ctx, projector, scope, out)
 }
 
+func projectActionResults(
+	ctx context.Context, projector *captureprojection.Projector,
+	scope captureprojection.Scope, results []json.RawMessage,
+) ([]json.RawMessage, error) {
+	if projector == nil {
+		return nil, captureprojection.ErrUnavailable
+	}
+	if len(results) == 0 {
+		return results, nil
+	}
+	out := make([]json.RawMessage, len(results))
+	for i := range results {
+		if len(results[i]) == 0 {
+			continue
+		}
+		safe, _, err := projector.JSON(ctx, scope, "capture.browser.action", results[i])
+		if err != nil {
+			return nil, fmt.Errorf("screen capture action: %w", err)
+		}
+		out[i] = safe
+	}
+	return out, nil
+}
+
 func projectCaptureResult(
 	ctx context.Context, projector *captureprojection.Projector,
 	scope captureprojection.Scope, out CaptureResult,
@@ -307,14 +335,8 @@ func projectCaptureResult(
 			return CaptureResult{}, fmt.Errorf("screen capture snapshot: %w", err)
 		}
 	}
-	for i := range out.ActionLog {
-		if len(out.ActionLog[i]) == 0 {
-			continue
-		}
-		out.ActionLog[i], _, err = projector.JSON(ctx, scope, "capture.browser.action", out.ActionLog[i])
-		if err != nil {
-			return CaptureResult{}, fmt.Errorf("screen capture action: %w", err)
-		}
+	if out.ActionLog, err = projectActionResults(ctx, projector, scope, out.ActionLog); err != nil {
+		return CaptureResult{}, err
 	}
 	for field, target := range map[string]*string{
 		"caption": &out.Caption,

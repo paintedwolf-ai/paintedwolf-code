@@ -66,16 +66,13 @@ func buildBaseObservationLocked(
 		ModTimeNS:        ev.ModTimeNS,
 		Ino:              ev.Ino,
 		SourceGeneration: rootGenLocked(t, qpath.RootID),
+		WatchEpoch:       watchEpochLocked(t, qpath.RootID),
 	}
 	if layer == layeredfs.LayerTrunk {
 		enrichTrunkObservationLocked(t, &obs)
 	}
 	if obs.Kind == layeredfs.ObserveRead && obs.SHA256 == "" {
 		obs.Uncertain = true
-	}
-	if reasons := t.coherence.overflowByRoot[qpath.RootID]; len(reasons) > 0 && layer == layeredfs.LayerTrunk {
-		obs.Uncertain = true
-		obs.Provenance = ProvenanceUncertainOverflow
 	}
 	if layer == layeredfs.LayerTrunk {
 		hasDigest := obs.Kind != layeredfs.ObserveRead || obs.SHA256 != ""

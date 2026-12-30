@@ -149,3 +149,14 @@ func TestAttachedProjectRootsListsEveryNonEmptyRoot(t *testing.T) {
 		t.Fatalf("err = %v, want %v", err, wantErr)
 	}
 }
+
+func TestBuildRequiresWorkflowRunEntryIDWhenWorkflowRunsConfigured(t *testing.T) {
+	_, err := Build(t.Context(), Dependencies{
+		WorkflowRunsGet: func(context.Context, string) (*api.WorkflowRun, error) {
+			return nil, nil
+		},
+	})
+	if err == nil {
+		t.Fatal("Build succeeded with WorkflowRunsGet set and WorkflowRunEntryID nil")
+	}
+}

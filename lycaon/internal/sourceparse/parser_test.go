@@ -188,3 +188,18 @@ func TestFreshScopeCountsEachParseOnce(t *testing.T) {
 		t.Fatalf("parses=%d", parses.Load())
 	}
 }
+
+func TestPrepareParsersContinuesAfterFirstFileFailsGrammarLookup(t *testing.T) {
+	p := New()
+	var prepared []string
+	err := p.prepareGrammars(t.Context(), []graph.File{
+		{Path: "mismatched.txt", Lang: "python"},
+		{Path: "valid.py", Lang: "python"},
+	}, func(entry grammars.LangEntry) {
+		prepared = append(prepared, entry.Name)
+	})
+	testutil.FailErr(t, "prepare grammars", err)
+	if !slices.Equal(prepared, []string{"python"}) {
+		t.Fatalf("prepared = %v, want [python]", prepared)
+	}
+}

@@ -116,11 +116,47 @@ func (o *WorkspaceObservationOps) RecordUpperWriteWithFacts(
 	tr.RecordWorkerMutation(qpath, observation.TrunkWriteInPlace)
 }
 
+// SnapshotVerificationStart implements tools.WorkerVerificationStartSnapshotter.
+func (o *WorkspaceObservationOps) SnapshotVerificationStart(ctx context.Context, tctx tools.ToolContext) tools.VerificationStartSnapshot {
+	if o == nil || o.svc == nil {
+		return tools.VerificationStartSnapshot{}
+	}
+	jobID := firstNonEmpty(tctx.Identity.WorkerJobID, workercontext.Job(ctx))
+	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
+	tr := o.svc.TrackerFor(jobID, sessionID, tctx.Source.WorkerBranchRoot, tctx.ActiveRootPath())
+	if tr == nil {
+		return tools.VerificationStartSnapshot{}
+	}
+	snap := tr.SnapshotScopeGeneration(nil)
+	var watchEpochs map[string]tools.WatchEpochSnapshot
+	if len(snap.RootWatchEpochs) > 0 {
+		watchEpochs = make(map[string]tools.WatchEpochSnapshot, len(snap.RootWatchEpochs))
+		for rID, ep := range snap.RootWatchEpochs {
+			watchEpochs[rID] = tools.WatchEpochSnapshot{BootID: ep.BootID, Value: ep.Value}
+		}
+	}
+	return tools.VerificationStartSnapshot{
+		ScopeSourceGeneration: snap.ScopeSourceGeneration,
+		RootSourceGenerations: snap.RootSourceGenerations,
+		RootWatchEpochs:       watchEpochs,
+	}
+}
+
 // BindVerificationReceipt snapshots and binds the current observed sources and scope generation
 // on the worker workspace's scoped tracker.
 func (o *WorkspaceObservationOps) BindVerificationReceipt(
 	jobID, childSessionID, workspacePath, branchRoot, checkID, checkpointID string,
 	scopeRoots []string,
+) (observation.VerificationBinding, bool) {
+	return o.BindVerificationReceiptAt(jobID, childSessionID, workspacePath, branchRoot, checkID, checkpointID, scopeRoots, observation.ScopeGenerationSnapshot{})
+}
+
+// BindVerificationReceiptAt snapshots and binds observed sources with the scope generation
+// captured at check start when start is populated.
+func (o *WorkspaceObservationOps) BindVerificationReceiptAt(
+	jobID, childSessionID, workspacePath, branchRoot, checkID, checkpointID string,
+	scopeRoots []string,
+	start observation.ScopeGenerationSnapshot,
 ) (observation.VerificationBinding, bool) {
 	if o == nil || o.svc == nil {
 		return observation.VerificationBinding{}, false
@@ -131,7 +167,7 @@ func (o *WorkspaceObservationOps) BindVerificationReceipt(
 	}
 	checkID = strings.TrimSpace(checkID)
 	checkpointID = strings.TrimSpace(checkpointID)
-	binding := tr.BindVerificationReceipt(checkID, checkpointID, scopeRoots)
+	binding := tr.BindVerificationReceiptAt(checkID, checkpointID, scopeRoots, start)
 
 	o.svc.obsMu.Lock()
 	defer o.svc.obsMu.Unlock()
@@ -167,6 +203,16 @@ func (o *WorkspaceObservationOps) RecordWatcherOverflow(key, rootID, reason stri
 	}
 	for _, tr := range collectTargetTrackers(&o.svc.WorkspaceTrackerRegistry, key) {
 		tr.RecordWatcherOverflow(rootID, reason)
+	}
+}
+
+// RecordWatchOpening records a pure watcher opening resync at openingEpoch on matching workspace trackers.
+func (o *WorkspaceObservationOps) RecordWatchOpening(key, rootID string, openingEpoch observation.WatchEpoch, reason string) {
+	if o == nil || o.svc == nil {
+		return
+	}
+	for _, tr := range collectTargetTrackers(&o.svc.WorkspaceTrackerRegistry, key) {
+		tr.RecordWatchOpening(rootID, openingEpoch, reason)
 	}
 }
 

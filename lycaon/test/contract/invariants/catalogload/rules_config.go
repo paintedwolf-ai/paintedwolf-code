@@ -60,14 +60,14 @@ var rulesConfig = []invariants.Invariant{{
 			for i, rule := range cfg.Rules {
 				site := postureSite(r, name, i, rule.ID)
 				if err := rules.ValidateWhen(reg, rule.When); err != nil {
-					r.ReportInput(site, "%s rule %s: %v", name, rule.ID, err)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s rule %s: %v", name, rule.ID, err)
 				}
 				for key, raw := range rule.When {
 					if !knownWhenKey(reg, key) {
-						r.ReportInput(site, "%s rule %s: unknown when key %s", name, rule.ID, key)
+						r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s rule %s: unknown when key %s", name, rule.ID, key)
 					}
 					if val, _ := raw.(string); key == "posture_is" && !sessionposture.ValidSessionPosture(val) {
-						r.ReportInput(site, "%s rule %s: invalid posture_is %q", name, rule.ID, val)
+						r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s rule %s: invalid posture_is %q", name, rule.ID, val)
 					}
 				}
 			}
@@ -84,7 +84,7 @@ var rulesConfig = []invariants.Invariant{{
 				site := postureSite(r, name, i, rule.ID)
 				leaves, err := rules.CanonicalWhenLeaves(rule.When)
 				if err != nil {
-					r.ReportInput(site, "%s rule %s: %v", name, rule.ID, err)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s rule %s: %v", name, rule.ID, err)
 					continue
 				}
 				rendered := make([]string, 0, len(leaves))
@@ -98,15 +98,15 @@ var rulesConfig = []invariants.Invariant{{
 				canon := strings.Join(rendered, " and ")
 				tree, err := boolexpr.Parse(canon)
 				if err != nil {
-					r.ReportInput(site, "%s rule %s: parse %q: %v", name, rule.ID, canon, err)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s rule %s: parse %q: %v", name, rule.ID, canon, err)
 					continue
 				}
 				if err := boolexpr.ValidateWhitelist(tree); err != nil {
-					r.ReportInput(site, "%s rule %s: whitelist: %v", name, rule.ID, err)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s rule %s: whitelist: %v", name, rule.ID, err)
 				}
 				for _, id := range boolexpr.CollectIdents(tree) {
 					if !strings.HasPrefix(id, "posture_is_") && !knownWhenKey(reg, id) {
-						r.ReportInput(site, "%s rule %s: canonical %q names the unknown key %s", name, rule.ID, canon, id)
+						r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s rule %s: canonical %q names the unknown key %s", name, rule.ID, canon, id)
 					}
 				}
 			}
@@ -122,12 +122,12 @@ var rulesConfig = []invariants.Invariant{{
 		for key, m := range set.resolved(r) {
 			one := workflowdef.NewRegistry(map[string]workflowdef.Manifest{key: m})
 			for _, diag := range workflowvalidation.ValidateBundled(reg, one, nil) {
-				r.ReportInput(set.site(r, key), "%v", diag)
+				r.ReportInput(set.site(r, key), invariants.ID{Call: "check", Finding: "violation", Key: set.site(r, key).Key}, "%v", diag)
 			}
 		}
 		for file, cfg := range postureRules(r) {
 			for _, diag := range workflowvalidation.ValidateBundled(reg, nil, []*rules.RulesConfig{cfg}) {
-				r.ReportInput(snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: diag.Field}, "%v", diag)
+				r.ReportInput(snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: diag.Field}, invariants.ID{Call: "check", Finding: "violation", Key: diag.Field}, "%v", diag)
 			}
 		}
 	},
@@ -153,7 +153,7 @@ var rulesConfig = []invariants.Invariant{{
 				if strings.TrimSpace(agent.Tools) == "" {
 					file := "lycaon/config/packs/painted-wolf/" + f.Rel
 					rows := invariants.YAML(r, file).Child(r, "agents")
-					r.ReportInput(snib.InputSite{File: file, Line: rows.Node.Content[i].Line, Key: agent.ID}, "%s: agent %s declares no tools policy", f.Rel, agent.ID)
+					r.ReportInput(snib.InputSite{File: file, Line: rows.Node.Content[i].Line, Key: agent.ID}, invariants.ID{Call: "check", Finding: "violation", Key: agent.ID}, "%s: agent %s declares no tools policy", f.Rel, agent.ID)
 				}
 			}
 		}
@@ -167,10 +167,10 @@ var rulesConfig = []invariants.Invariant{{
 		set := declarations(r)
 		check := func(key, field, value string, m workflowdef.Manifest) {
 			if !sessionposture.ValidSessionPosture(value) || contains(legacyPostures, value) {
-				r.ReportInput(set.site(r, key), "%s %s = %q is not a current session posture", key, field, value)
+				r.ReportInput(set.site(r, key), invariants.ID{Call: "check", Finding: "violation", Key: set.site(r, key).Key}, "%s %s = %q is not a current session posture", key, field, value)
 			}
 			if contains(m.Phases, value) {
-				r.ReportInput(set.site(r, key), "%s %s = %q conflates a posture with a phase id", key, field, value)
+				r.ReportInput(set.site(r, key), invariants.ID{Call: "check", Finding: "violation", Key: set.site(r, key).Key}, "%s %s = %q conflates a posture with a phase id", key, field, value)
 			}
 		}
 		for key, m := range set.resolved(r) {
@@ -195,15 +195,15 @@ var rulesConfig = []invariants.Invariant{{
 			completeWhen, gates := workflowdef.CollectManifestVocabulary(workflowdef.Manifest{PhaseDefs: []workflowdef.PhaseDef{phase}})
 			for _, cw := range completeWhen {
 				if !workflowdef.IsKnownCompleteWhen(cw) {
-					r.ReportInput(site, "unknown complete_when %q", cw)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "unknown complete_when %q", cw)
 				}
 			}
 			for _, leaf := range gates {
 				if !vocabulary.IsPredicate(leaf) {
-					r.ReportInput(site, "unknown gate leaf %q", leaf)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "unknown gate leaf %q", leaf)
 				}
 				if !reg.Has(leaf) {
-					r.ReportInput(site, "gate %q is not a registered condition", leaf)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "gate %q is not a registered condition", leaf)
 				}
 			}
 		})
