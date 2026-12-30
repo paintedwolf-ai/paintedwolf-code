@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "solid-js";
 import { LycaonApiError } from "../../api/http.ts";
+import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import type { HomeStart, PromptRequest, SessionMode } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -1510,5 +1511,87 @@ describe("home launch persistence", () => {
       process.off("unhandledRejection", onUnhandled);
       registerNoticePublisher(null);
     }
+  });
+
+  it("retries once with the same operation_id when the first prompt receipt is lost via BackendTransportError", async () => {
+    const seenOperationIds: string[] = [];
+    let loseFirst = true;
+    const baseSend = client!.sendPrompt;
+    client!.sendPrompt = vi.fn(async (sessionId: string, req: PromptRequest) => {
+      seenOperationIds.push(req.operation_id);
+      const receipt = await baseSend(sessionId, req);
+      if (loseFirst) {
+        loseFirst = false;
+        throw new BackendTransportError(new TypeError("Load failed"), "reachable");
+      }
+      return receipt;
+    });
+
+    const id = launch("First prompt lost answer");
+    void driveLaunch(id);
+    await vi.waitFor(() => expect(handoffs).toHaveLength(1));
+
+    expect(host.prompts).toHaveLength(1);
+    expect(seenOperationIds).toEqual([id, id]);
+  });
+
+  it("retries once with the same operation_id when the first prompt receipt carries another operation_id", async () => {
+    const seenOperationIds: string[] = [];
+    let mismatchFirst = true;
+    const baseSend = client!.sendPrompt;
+    client!.sendPrompt = vi.fn(async (sessionId: string, req: PromptRequest) => {
+      seenOperationIds.push(req.operation_id);
+      const receipt = await baseSend(sessionId, req);
+      if (mismatchFirst) {
+        mismatchFirst = false;
+        return { ...receipt, operation_id: "00000000-0000-4000-8000-000000000099" };
+      }
+      return receipt;
+    });
+
+    const id = launch("First prompt mismatched once");
+    void driveLaunch(id);
+    await vi.waitFor(() => expect(handoffs).toHaveLength(1));
+
+    expect(host.prompts).toHaveLength(1);
+    expect(seenOperationIds).toEqual([id, id]);
+  });
+
+  it("blocks instead of handing off when the first prompt receipt persistently carries a wrong operation_id", async () => {
+    const seenOperationIds: string[] = [];
+    const baseSend = client!.sendPrompt;
+    client!.sendPrompt = vi.fn(async (sessionId: string, req: PromptRequest) => {
+      seenOperationIds.push(req.operation_id);
+      const receipt = await baseSend(sessionId, req);
+      return { ...receipt, operation_id: "00000000-0000-4000-8000-000000000099" };
+    });
+
+    const id = launch("First prompt always mismatched");
+    await driveLaunch(id);
+
+    expect(seenOperationIds).toEqual([id, id]);
+    expect(handoffs).toHaveLength(0);
+    expect(homeLaunches.runtime(id)?.blocker).toMatchObject({
+      code: "unknown",
+      message: expect.stringMatching(/operation_id/i),
+    });
+  });
+
+  it("treats a 4xx host refusal on the first prompt as an immediate refusal without retrying", async () => {
+    const seenOperationIds: string[] = [];
+    client!.sendPrompt = vi.fn(async (_sessionId: string, req: PromptRequest) => {
+      seenOperationIds.push(req.operation_id);
+      throw new LycaonApiError("Invalid prompt", 400, "invalid_request");
+    });
+
+    const id = launch("First prompt refused");
+    void driveLaunch(id);
+    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toMatchObject({
+      code: "send_refused",
+      message: "Invalid prompt",
+    }));
+
+    expect(seenOperationIds).toEqual([id]);
+    expect(handoffs).toHaveLength(0);
   });
 });

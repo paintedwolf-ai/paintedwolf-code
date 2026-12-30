@@ -1,4 +1,6 @@
 import { bindAppConnection } from "../../platform/connection/app-connection.ts";
+import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import { connectionServicesFixture } from "../../test/connection-services-fixture.ts";
 import { resetSessionSnapshotReads } from "../../api/session-snapshot-refresh.ts";
 import { stubClient, type ClientStubs } from "../../test/client-fixture.ts";
@@ -11,7 +13,7 @@ import { setDraftSessionMode, sessionModeView } from "./session-mode-state.ts";
 import { upgradeSessionMode } from "./session-mode-upgrade.ts";
 import { sendChatPrompt } from "./session-lifecycle.ts";
 import type { LycaonClient } from "../../api/client.ts";
-import type { Session } from "../../api/types.ts";
+import type { PromptAttachmentPart, PromptRequest, Session } from "../../api/types.ts";
 import { emptyProjects } from "../../test/projects-fixture.ts";
 import { deferred, stalledRecents } from "./session-lifecycle-test-fixture.ts";
 
@@ -402,5 +404,293 @@ describe("sendChatPrompt", () => {
     expect(exitWorkflowRun).toHaveBeenCalledOnce();
     expect(getActiveWorkflowRun).toHaveBeenCalledTimes(2);
     expect(selectSessionNotices(notices.index(), "sess-1")).toHaveLength(1);
+  });
+
+  it("retries once with the same operation_id when the host stored the prompt but the answer was lost", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const stored = new Map<string, PromptRequest>();
+    const seenOperationIds: string[] = [];
+    let loseNext = true;
+    const client = promptClient({
+      sendPrompt: vi.fn(async (_sessionId: string, req: PromptRequest) => {
+        seenOperationIds.push(req.operation_id);
+        if (!stored.has(req.operation_id)) stored.set(req.operation_id, req);
+        if (loseNext) {
+          loseNext = false;
+          throw new BackendTransportError(new TypeError("Load failed"), "reachable");
+        }
+        return {
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        };
+      }),
+    });
+
+    await sendChatPrompt(
+      appStore, stalledRecents(), async () => client,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Ship the release",
+    );
+
+    expect(stored.size).toBe(1);
+    expect(seenOperationIds).toHaveLength(2);
+    expect(seenOperationIds[0]).toBe(seenOperationIds[1]);
+    expect(appStore.state.pendingSends["sess-1"]?.[0]).toMatchObject({
+      operationId: seenOperationIds[0],
+      state: "accepted",
+    });
+  });
+
+  it("retries once with the same operation_id when the host never received the first request", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const stored = new Map<string, PromptRequest>();
+    const seenOperationIds: string[] = [];
+    let dropBeforeHost = true;
+    const client = promptClient({
+      sendPrompt: vi.fn(async (_sessionId: string, req: PromptRequest) => {
+        seenOperationIds.push(req.operation_id);
+        if (dropBeforeHost) {
+          dropBeforeHost = false;
+          throw new BackendTransportError(new TypeError("Connection reset"), "reachable");
+        }
+        if (!stored.has(req.operation_id)) stored.set(req.operation_id, req);
+        return {
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        };
+      }),
+    });
+
+    await sendChatPrompt(
+      appStore, stalledRecents(), async () => client,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Run tests",
+    );
+
+    expect(stored.size).toBe(1);
+    expect(seenOperationIds).toHaveLength(2);
+    expect(seenOperationIds[0]).toBe(seenOperationIds[1]);
+    expect(appStore.state.pendingSends["sess-1"]?.[0]).toMatchObject({
+      operationId: seenOperationIds[0],
+      state: "accepted",
+    });
+  });
+
+  it.each([
+    ["mismatched", "00000000-0000-4000-8000-000000000099"],
+    ["missing", undefined],
+  ])("retries once with the same operation_id when the first receipt carries a %s operation_id", async (_label, badId) => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const stored = new Map<string, PromptRequest>();
+    const seenOperationIds: string[] = [];
+    let corruptFirst = true;
+    const client = promptClient({
+      sendPrompt: vi.fn(async (_sessionId: string, req: PromptRequest) => {
+        seenOperationIds.push(req.operation_id);
+        if (!stored.has(req.operation_id)) stored.set(req.operation_id, req);
+        if (corruptFirst) {
+          corruptFirst = false;
+          return {
+            status: "queued" as const,
+            ...(badId !== undefined ? { operation_id: badId } : {}),
+            message_id: "m-wrong",
+            session_revision: 7,
+          };
+        }
+        return {
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        };
+      }),
+    });
+
+    await sendChatPrompt(
+      appStore, stalledRecents(), async () => client,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Check status",
+    );
+
+    expect(stored.size).toBe(1);
+    expect(seenOperationIds).toHaveLength(2);
+    expect(seenOperationIds[0]).toBe(seenOperationIds[1]);
+    expect(appStore.state.pendingSends["sess-1"]?.[0]?.state).toBe("accepted");
+  });
+
+  it("reuses the same operation_id when resending unchanged text and attachments after two transport failures", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const stored = new Map<string, PromptRequest>();
+    const seenOperationIds: string[] = [];
+    let remainingFailures = 2;
+    const attachment: PromptAttachmentPart = { blob_id: "a".repeat(64) };
+    const client = promptClient({
+      sendPrompt: vi.fn(async (_sessionId: string, req: PromptRequest) => {
+        seenOperationIds.push(req.operation_id);
+        if (!stored.has(req.operation_id)) stored.set(req.operation_id, req);
+        if (remainingFailures > 0) {
+          remainingFailures -= 1;
+          throw new BackendTransportError(new TypeError("Load failed"), "reachable");
+        }
+        return {
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        };
+      }),
+    });
+
+    await expect(
+      sendChatPrompt(
+        appStore, stalledRecents(), async () => client,
+        "sess-1", "proj-1", "/tmp/p", emptyProjects, "Keep this exact prompt", [attachment],
+      ),
+    ).rejects.toBeInstanceOf(BackendTransportError);
+
+    expect(appStore.state.pendingSends["sess-1"]).toBeUndefined();
+    expect(seenOperationIds).toHaveLength(2);
+    expect(seenOperationIds[0]).toBe(seenOperationIds[1]);
+
+    await sendChatPrompt(
+      appStore, stalledRecents(), async () => client,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Keep this exact prompt", [attachment],
+    );
+
+    expect(stored.size).toBe(1);
+    expect(seenOperationIds).toHaveLength(3);
+    expect(seenOperationIds[2]).toBe(seenOperationIds[0]);
+    expect(appStore.state.pendingSends["sess-1"]?.[0]).toMatchObject({
+      operationId: seenOperationIds[0],
+      state: "accepted",
+    });
+  });
+
+  it("generates a new operation_id when text changes after two transport failures", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const stored = new Map<string, PromptRequest>();
+    const seenOperationIds: string[] = [];
+    let remainingFailures = 2;
+    const client = promptClient({
+      sendPrompt: vi.fn(async (_sessionId: string, req: PromptRequest) => {
+        seenOperationIds.push(req.operation_id);
+        if (!stored.has(req.operation_id)) stored.set(req.operation_id, req);
+        if (remainingFailures > 0) {
+          remainingFailures -= 1;
+          throw new BackendTransportError(new TypeError("Load failed"), "reachable");
+        }
+        return {
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        };
+      }),
+    });
+
+    await expect(
+      sendChatPrompt(
+        appStore, stalledRecents(), async () => client,
+        "sess-1", "proj-1", "/tmp/p", emptyProjects, "Original text",
+      ),
+    ).rejects.toBeInstanceOf(BackendTransportError);
+
+    await sendChatPrompt(
+      appStore, stalledRecents(), async () => client,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Edited text",
+    );
+
+    expect(stored.size).toBe(2);
+    expect(seenOperationIds).toHaveLength(3);
+    expect(seenOperationIds[2]).not.toBe(seenOperationIds[0]);
+    expect(appStore.state.pendingSends["sess-1"]?.[0]?.state).toBe("accepted");
+  });
+
+  it("generates a new operation_id when attachments change after two transport failures", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const stored = new Map<string, PromptRequest>();
+    const seenOperationIds: string[] = [];
+    let remainingFailures = 2;
+    const client = promptClient({
+      sendPrompt: vi.fn(async (_sessionId: string, req: PromptRequest) => {
+        seenOperationIds.push(req.operation_id);
+        if (!stored.has(req.operation_id)) stored.set(req.operation_id, req);
+        if (remainingFailures > 0) {
+          remainingFailures -= 1;
+          throw new BackendTransportError(new TypeError("Load failed"), "reachable");
+        }
+        return {
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        };
+      }),
+    });
+
+    await expect(
+      sendChatPrompt(
+        appStore, stalledRecents(), async () => client,
+        "sess-1", "proj-1", "/tmp/p", emptyProjects, "Same text", [{ blob_id: "a".repeat(64) }],
+      ),
+    ).rejects.toBeInstanceOf(BackendTransportError);
+
+    await sendChatPrompt(
+      appStore, stalledRecents(), async () => client,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Same text", [{ blob_id: "b".repeat(64) }],
+    );
+
+    expect(stored.size).toBe(2);
+    expect(seenOperationIds).toHaveLength(3);
+    expect(seenOperationIds[2]).not.toBe(seenOperationIds[0]);
+    expect(appStore.state.pendingSends["sess-1"]?.[0]?.state).toBe("accepted");
+  });
+
+  it("treats a 4xx host refusal as an immediate refusal without retrying or reusing operation_id", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const seenOperationIds: string[] = [];
+    let refuseFirst = true;
+    const client = promptClient({
+      sendPrompt: vi.fn(async (_sessionId: string, req: PromptRequest) => {
+        seenOperationIds.push(req.operation_id);
+        if (refuseFirst) {
+          refuseFirst = false;
+          throw new LycaonApiError("Invalid prompt", 400, "invalid_request");
+        }
+        return {
+          status: "queued" as const,
+          operation_id: req.operation_id,
+          message_id: req.operation_id,
+          session_revision: 7,
+        };
+      }),
+    });
+
+    await expect(
+      sendChatPrompt(
+        appStore, stalledRecents(), async () => client,
+        "sess-1", "proj-1", "/tmp/p", emptyProjects, "Refused prompt",
+      ),
+    ).rejects.toBeInstanceOf(LycaonApiError);
+
+    expect(seenOperationIds).toHaveLength(1);
+    expect(appStore.state.pendingSends["sess-1"]).toBeUndefined();
+    expect(appStore.state.sessionActivity["sess-1"]?.promptSubmissions).toBeUndefined();
+
+    await sendChatPrompt(
+      appStore, stalledRecents(), async () => client,
+      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Refused prompt",
+    );
+
+    expect(seenOperationIds).toHaveLength(2);
+    expect(seenOperationIds[1]).not.toBe(seenOperationIds[0]);
   });
 });
