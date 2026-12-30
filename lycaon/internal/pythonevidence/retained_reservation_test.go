@@ -183,3 +183,49 @@ func TestRetainedArtifactStoreReservesBytesDuringWaitingWriteAndReleasesOnFailur
 		t.Fatalf("TotalBytes() = %d, want 6", got)
 	}
 }
+
+func TestRetainedArtifactStoreEvictForAndDeleteSession(t *testing.T) {
+	ctx := t.Context()
+	store := NewTestRetainedArtifactStore(RetainedArtifactConfig{
+		MaxArtifactBytes: 16,
+		MaxTotalBytes:    20,
+		MaxArtifacts:     2,
+	})
+	first, err := store.Put(ctx, testPutReq("exec-1", "1234567890"))
+	if err != nil {
+		t.Fatalf("first Put: %v", err)
+	}
+	second, err := store.Put(ctx, testPutReq("exec-2", "abcdefghij"))
+	if err != nil {
+		t.Fatalf("second Put: %v", err)
+	}
+	if _, err := store.Put(ctx, testPutReq("exec-3", "zzzzzzzzzz")); !errors.Is(err, ErrArtifactStoreFull) {
+		t.Fatalf("third Put before eviction = %v, want ErrArtifactStoreFull", err)
+	}
+	if evicted := store.EvictFor(ctx, 10); evicted != 1 {
+		t.Fatalf("EvictFor evicted = %d, want 1", evicted)
+	}
+	third, err := store.Put(ctx, testPutReq("exec-3", "zzzzzzzzzz"))
+	if err != nil {
+		t.Fatalf("third Put after eviction: %v", err)
+	}
+	if store.TotalBytes() != 20 {
+		t.Fatalf("TotalBytes = %d, want 20", store.TotalBytes())
+	}
+	scope := ViewerScope{SessionID: "sess-1", Actor: "agent", View: "live"}
+	if _, err := store.Get(ctx, scope, first.ArtifactID); !errors.Is(err, ErrArtifactNotFound) {
+		t.Fatalf("evicted first artifact Get = %v, want ErrArtifactNotFound", err)
+	}
+	if _, err := store.Get(ctx, scope, second.ArtifactID); err != nil {
+		t.Fatalf("second artifact Get = %v, want nil", err)
+	}
+	if _, err := store.Get(ctx, scope, third.ArtifactID); err != nil {
+		t.Fatalf("third artifact Get = %v, want nil", err)
+	}
+	if removed := store.DeleteSession(ctx, "sess-1"); removed != 2 {
+		t.Fatalf("DeleteSession removed = %d, want 2", removed)
+	}
+	if store.TotalBytes() != 0 {
+		t.Fatalf("TotalBytes after DeleteSession = %d, want 0", store.TotalBytes())
+	}
+}

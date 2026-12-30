@@ -91,6 +91,7 @@ type RetainedArtifactStore struct {
 	streamPort       RetainedStreamPort
 	now              func() time.Time
 	artifacts        map[string]RetainedArtifact
+	order            []string
 	totalBytes       int64
 	reservedCount    int
 	reservedBytes    int64
@@ -256,6 +257,7 @@ func (s *RetainedArtifactStore) Put(ctx context.Context, req PutRequest) (Retain
 		RetainedArtifactSummary: summary,
 		Data:                    stored,
 	}
+	s.order = append(s.order, id)
 	s.totalBytes += summary.ByteLength
 	s.mu.Unlock()
 	return summary, nil
@@ -327,4 +329,79 @@ func newDurableArtifactID(now func() time.Time, seq uint64) string {
 		return "art-" + hex.EncodeToString(raw[:])
 	}
 	return fmt.Sprintf("art-%d-%d", now().UnixNano(), seq)
+}
+
+// EvictFor releases the oldest committed artifacts until at least needBytes
+// and one artifact slot are free, or no committed artifacts remain. Backing
+// streams are released outside the store lock.
+func (s *RetainedArtifactStore) EvictFor(ctx context.Context, needBytes int64) int {
+	if s == nil {
+		return 0
+	}
+	if needBytes < 0 {
+		needBytes = 0
+	}
+	if needBytes > s.maxArtifactBytes {
+		needBytes = s.maxArtifactBytes
+	}
+	var refs []tooloutput.RetainedStreamReference
+	evicted := 0
+	s.mu.Lock()
+	for len(s.order) > 0 {
+		needCount := len(s.artifacts)+s.reservedCount+1 > s.maxArtifacts
+		needSpace := s.totalBytes+s.reservedBytes+needBytes > s.maxTotalBytes
+		if !needCount && !needSpace {
+			break
+		}
+		oldestID := s.order[0]
+		s.order = s.order[1:]
+		art, ok := s.artifacts[oldestID]
+		if !ok {
+			continue
+		}
+		delete(s.artifacts, oldestID)
+		s.totalBytes -= art.ByteLength
+		evicted++
+		if s.streamPort != nil && art.StreamRef != nil {
+			refs = append(refs, *art.StreamRef)
+		}
+	}
+	s.mu.Unlock()
+	for _, ref := range refs {
+		_ = s.streamPort.ReleaseStream(ctx, ref)
+	}
+	return evicted
+}
+
+// DeleteSession releases every committed artifact belonging to sessionID.
+func (s *RetainedArtifactStore) DeleteSession(ctx context.Context, sessionID string) int {
+	if s == nil || strings.TrimSpace(sessionID) == "" {
+		return 0
+	}
+	var refs []tooloutput.RetainedStreamReference
+	removed := 0
+	s.mu.Lock()
+	kept := s.order[:0]
+	for _, id := range s.order {
+		art, ok := s.artifacts[id]
+		if !ok {
+			continue
+		}
+		if art.SessionID == sessionID {
+			delete(s.artifacts, id)
+			s.totalBytes -= art.ByteLength
+			removed++
+			if s.streamPort != nil && art.StreamRef != nil {
+				refs = append(refs, *art.StreamRef)
+			}
+			continue
+		}
+		kept = append(kept, id)
+	}
+	s.order = kept
+	s.mu.Unlock()
+	for _, ref := range refs {
+		_ = s.streamPort.ReleaseStream(ctx, ref)
+	}
+	return removed
 }
