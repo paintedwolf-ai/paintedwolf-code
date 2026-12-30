@@ -450,57 +450,61 @@ func sanitizeEquivalents(in map[string][]string) (map[string][]string, []string)
 }
 
 // markDuplicateRuleIDs resolves rules that claim the same Sigma id; packs arrive
-// in merge precedence order. Across packs the first claim wins and later ones go
-// inert, so a pack cannot silence another's rule by shipping a stub with its id.
-// Within one pack both definitions go inert.
+// in merge precedence order. Each pack is checked by itself first so any rule id
+// defined twice inside one pack disables every definition in that pack. Surviving
+// claims are then compared across packs in order: the first claim wins and later
+// ones go inert, so a pack cannot silence another's rule by shipping a stub.
 func markDuplicateRuleIDs(packs []Pack) []string {
-	// One claim on a rule id: which pack made it, and the rule itself, held by
-	// pointer so the decision below writes straight to the loaded rule.
 	type claim struct {
 		packID string
 		rule   *Rule
 	}
+	var warnings []string
 	groups := map[string][]claim{}
-	var ids []string
+	var crossIDs []string
+
+	// Pass 1: resolve intra-pack duplicates for each pack by itself.
 	for pi := range packs {
 		pack := &packs[pi]
+		perPack := map[string][]*Rule{}
+		var packIDs []string
 		for ri := range pack.Rules {
 			rule := &pack.Rules[ri]
-			if _, seen := groups[rule.ID]; !seen {
-				ids = append(ids, rule.ID)
+			if _, seen := perPack[rule.ID]; !seen {
+				packIDs = append(packIDs, rule.ID)
 			}
-			groups[rule.ID] = append(groups[rule.ID], claim{packID: pack.ID, rule: rule})
+			perPack[rule.ID] = append(perPack[rule.ID], rule)
+		}
+		sort.Strings(packIDs)
+		for _, id := range packIDs {
+			rules := perPack[id]
+			if len(rules) >= 2 {
+				for _, rule := range rules {
+					rule.Supported = false
+					rule.UnsupportedReason = "duplicate rule id inside this pack; every definition is inactive"
+					warnings = append(warnings, fmt.Sprintf(
+						"pack %s rule %s: duplicate rule id %s inside this pack; every definition is inactive",
+						pack.ID, rule.Slug, id))
+				}
+				continue
+			}
+			if _, seen := groups[id]; !seen {
+				crossIDs = append(crossIDs, id)
+			}
+			groups[id] = append(groups[id], claim{packID: pack.ID, rule: rules[0]})
 		}
 	}
-	sort.Strings(ids)
 
-	var warnings []string
-	for _, id := range ids {
+	// Pass 2: compare surviving claims across packs in arrival order.
+	sort.Strings(crossIDs)
+	for _, id := range crossIDs {
 		claims := groups[id]
 		if len(claims) < 2 {
 			continue
 		}
 		incumbent := claims[0]
-		samePack := true
 		for _, later := range claims[1:] {
-			if later.packID != incumbent.packID {
-				samePack = false
-				break
-			}
-		}
-		contested := claims[1:]
-		if samePack {
-			contested = claims
-		}
-		for _, later := range contested {
 			later.rule.Supported = false
-			if samePack {
-				later.rule.UnsupportedReason = "duplicate rule id inside this pack; every definition is inactive"
-				warnings = append(warnings, fmt.Sprintf(
-					"pack %s rule %s: duplicate rule id %s inside this pack; every definition is inactive",
-					later.packID, later.rule.Slug, id))
-				continue
-			}
 			later.rule.UnsupportedReason = fmt.Sprintf(
 				"rule id already used by %s in %s, which keeps it", incumbent.rule.Slug, incumbent.packID)
 			warnings = append(warnings, fmt.Sprintf(
