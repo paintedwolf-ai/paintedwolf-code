@@ -652,9 +652,9 @@ describe("ExtensionsConfigurationPanel", () => {
     expect(getContributions).toHaveBeenCalledTimes(3);
   });
 
-  it("reloads when another window undoes an earlier change back to the original content revision", async () => {
+  it("reloads and clears our saved value when another window undoes our save back to the original content revision", async () => {
     let remoteOne = false;
-    const [catalogRevision, setCatalogRevision] = createSignal("hash-A");
+    const [catalogRevision, setCatalogRevision] = createSignal("A");
     const getContributions = vi.fn(async () =>
       frameWith([
         property({ id: "acme/a:one", value: remoteOne, is_default: !remoteOne }),
@@ -662,36 +662,36 @@ describe("ExtensionsConfigurationPanel", () => {
     );
     const updateExtensionConfiguration = vi.fn(async () => {
       remoteOne = true;
-      return { view: { revision: "hash-B" } };
+      return { view: { revision: "B" } };
     });
     const client = stubClient({ getContributions, updateExtensionConfiguration });
     mount(client, {
       expectedRevision: catalogRevision,
-      onCommitted: () => {},
+      onCommitted: () => setCatalogRevision("B"),
       onError: vi.fn(),
     });
 
     const checkbox = (await screen.findByTestId(
       "extensions-configuration-input-acme/a:one",
     )) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+
     checkbox.click();
     flush();
     screen.getByTestId("extensions-configuration-save").click();
     flush();
 
     await waitFor(() => expect(updateExtensionConfiguration).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(catalogRevision()).toBe("B"));
     await waitFor(() => expect(getContributions).toHaveBeenCalledTimes(2));
-    // Catalog catches up to our own hash-B.
-    setCatalogRevision("hash-B");
-    flush();
     expect(
       (screen.getByTestId("extensions-configuration-input-acme/a:one") as HTMLInputElement)
         .checked,
     ).toBe(true);
 
-    // Another window undoes the change, returning content hash back to hash-A.
+    // Another window undoes our save, returning the content-hashed revision to A.
     remoteOne = false;
-    setCatalogRevision("hash-A");
+    setCatalogRevision("A");
     flush();
 
     await waitFor(() =>
@@ -703,50 +703,70 @@ describe("ExtensionsConfigurationPanel", () => {
     expect(getContributions).toHaveBeenCalledTimes(3);
   });
 
-  it("clears acceptedRevision when the catalog already reports the new revision before the save response arrives", async () => {
+  it("clears accepted revision when catalog already reports it before save resolves, so returning to the original revision succeeds", async () => {
+    let currentRev = "A";
     let remoteOne = false;
-    let resolveSave!: (v: { view: { revision: string } }) => void;
-    const [catalogRevision, setCatalogRevision] = createSignal("hash-A");
+    let resolveSave!: (value: { view: { revision: string } }) => void;
+    const [catalogRevision, setCatalogRevision] = createSignal("A");
     const getContributions = vi.fn(async () =>
       frameWith([
         property({ id: "acme/a:one", value: remoteOne, is_default: !remoteOne }),
+        property({ id: "acme/a:two", value: false, is_default: true }),
       ]),
     );
     const updateExtensionConfiguration = vi.fn(
-      () =>
-        new Promise<{ view: { revision: string } }>((resolve) => {
-          resolveSave = resolve;
-        }),
+      async (req: {
+        expected_revision: string;
+        packs: Record<string, Record<string, unknown>>;
+      }) => {
+        if (req.expected_revision !== currentRev) {
+          throw new Error(
+            `revision mismatch: got ${req.expected_revision}, want ${currentRev}`,
+          );
+        }
+        if (updateExtensionConfiguration.mock.calls.length === 1) {
+          return new Promise<{ view: { revision: string } }>((resolve) => {
+            resolveSave = resolve;
+          });
+        }
+        currentRev = "C";
+        return { view: { revision: currentRev } };
+      },
     );
     const client = stubClient({ getContributions, updateExtensionConfiguration });
+    const onError = vi.fn();
     mount(client, {
       expectedRevision: catalogRevision,
       onCommitted: () => {},
-      onError: vi.fn(),
+      onError,
     });
 
-    const checkbox = (await screen.findByTestId(
+    const first = (await screen.findByTestId(
       "extensions-configuration-input-acme/a:one",
     )) as HTMLInputElement;
-    checkbox.click();
+    first.click();
     flush();
     screen.getByTestId("extensions-configuration-save").click();
     flush();
 
     await waitFor(() => expect(updateExtensionConfiguration).toHaveBeenCalledTimes(1));
-    // Catalog pushes hash-B BEFORE the save RPC resolves.
+
+    // Catalog reports B before our save response arrives.
     remoteOne = true;
-    setCatalogRevision("hash-B");
+    currentRev = "B";
+    setCatalogRevision("B");
     flush();
-    await waitFor(() => expect(getContributions).toHaveBeenCalledTimes(2));
 
-    // Save RPC resolves with hash-B (which catalog already has).
-    resolveSave({ view: { revision: "hash-B" } });
-    await waitFor(() => expect(getContributions).toHaveBeenCalledTimes(3));
+    // Now the save response arrives with revision B.
+    resolveSave({ view: { revision: "B" } });
+    await waitFor(() =>
+      expect(screen.queryByTestId("extensions-configuration-actions")).toBeNull(),
+    );
 
-    // Another window now reverts back to hash-A: panel must reload and show false (not stick on hash-B).
+    // Another window undoes our save back to A.
     remoteOne = false;
-    setCatalogRevision("hash-A");
+    currentRev = "A";
+    setCatalogRevision("A");
     flush();
 
     await waitFor(() =>
@@ -755,6 +775,21 @@ describe("ExtensionsConfigurationPanel", () => {
           .checked,
       ).toBe(false),
     );
-    expect(getContributions).toHaveBeenCalledTimes(4);
+
+    // Next save must use revision A (not stale B) and succeed.
+    const second = screen.getByTestId(
+      "extensions-configuration-input-acme/a:two",
+    ) as HTMLInputElement;
+    second.click();
+    flush();
+    screen.getByTestId("extensions-configuration-save").click();
+    flush();
+
+    await waitFor(() => expect(updateExtensionConfiguration).toHaveBeenCalledTimes(2));
+    expect(onError).not.toHaveBeenCalled();
+    expect(updateExtensionConfiguration).toHaveBeenLastCalledWith({
+      expected_revision: "A",
+      packs: { "acme/a": { two: true } },
+    });
   });
 });
