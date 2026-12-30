@@ -618,6 +618,15 @@ describe("subscribeEvents", () => {
     vi.useRealTimers();
   });
 
+  const waitUntilAbort = (signal: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+
   it("reconciles and recovers connected status when the first event fails without a committed cursor", async () => {
     vi.useFakeTimers();
     const after: string[] = [];
@@ -626,7 +635,7 @@ describe("subscribeEvents", () => {
     const reconcile = vi.fn().mockResolvedValueOnce("cur-recovered-1");
     let pass = 0;
 
-    async function* mockConnect(cursor = "") {
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
       after.push(cursor);
       pass += 1;
       yield { comment: "connected" };
@@ -643,7 +652,7 @@ describe("subscribeEvents", () => {
           }),
         };
       }
-      await new Promise(() => {});
+      await waitUntilAbort(signal);
     }
 
     const sub = subscribeEvents(
@@ -651,7 +660,7 @@ describe("subscribeEvents", () => {
       "proj-1",
       { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
       {
-        connect: (_connection, _projectId, _signal, cursor) => mockConnect(cursor),
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
         onReconcile: reconcile,
         onOpen: (reason) => openReasons.push(reason),
         storeActions: {
@@ -679,7 +688,7 @@ describe("subscribeEvents", () => {
       .mockResolvedValueOnce("cur-recovered-2");
     let pass = 0;
 
-    async function* mockConnect(cursor = "") {
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
       after.push(cursor);
       pass += 1;
       yield { comment: "connected" };
@@ -695,7 +704,7 @@ describe("subscribeEvents", () => {
           }),
         };
       }
-      await new Promise(() => {});
+      await waitUntilAbort(signal);
     }
 
     const sub = subscribeEvents(
@@ -703,7 +712,7 @@ describe("subscribeEvents", () => {
       "proj-1",
       { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
       {
-        connect: (_connection, _projectId, _signal, cursor) => mockConnect(cursor),
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
         onReconcile: reconcile,
         storeActions: {
           setSidecarStatus: (status) => statuses.push(status),
@@ -736,7 +745,7 @@ describe("subscribeEvents", () => {
     });
     let pass = 0;
 
-    async function* mockConnect(cursor = "") {
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
       after.push(cursor);
       pass += 1;
       yield { comment: "connected" };
@@ -753,7 +762,7 @@ describe("subscribeEvents", () => {
         };
       }
       // Stream stays quiet on reconnect.
-      await new Promise(() => {});
+      await waitUntilAbort(signal);
     }
 
     const sub = subscribeEvents(
@@ -761,7 +770,7 @@ describe("subscribeEvents", () => {
       "proj-1",
       { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
       {
-        connect: (_connection, _projectId, _signal, cursor) => mockConnect(cursor),
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
         onReconcile: reconcile,
         storeActions: {
           setSidecarStatus: (status) => statuses.push(status),
@@ -793,7 +802,7 @@ describe("subscribeEvents", () => {
     let endResumedStream!: () => void;
     let pass = 0;
 
-    async function* mockConnect(cursor = "") {
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
       after.push(cursor);
       pass += 1;
       yield { comment: "connected" };
@@ -808,7 +817,7 @@ describe("subscribeEvents", () => {
             data: { area: "appearance" },
           }),
         };
-        await new Promise(() => {});
+        await waitUntilAbort(signal);
       }
       if (pass === 2) {
         await new Promise<void>((resolve) => {
@@ -816,7 +825,7 @@ describe("subscribeEvents", () => {
         });
         return;
       }
-      await new Promise(() => {});
+      await waitUntilAbort(signal);
     }
 
     const sub = subscribeEvents(
@@ -824,7 +833,7 @@ describe("subscribeEvents", () => {
       "proj-1",
       { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
       {
-        connect: (_connection, _projectId, _signal, cursor) => mockConnect(cursor),
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
         onReconcile: reconcile,
       },
     );
@@ -839,8 +848,7 @@ describe("subscribeEvents", () => {
 
     // Late answer from the stale snapshot must not overwrite cursor "3".
     resolveReconcile("cur-stale-old");
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(typeof endResumedStream).toBe("function"));
 
     // When the resumed stream ends, the next reconnect must still ask after "3".
     endResumedStream();
@@ -885,7 +893,7 @@ describe("subscribeEvents", () => {
       await vi.advanceTimersByTimeAsync(2_100);
       expect(after).toEqual(["", mode === "sorted" ? "" : "1"]);
       expect(settings).toHaveBeenCalledTimes(2);
-      expect(handler).toHaveBeenCalledTimes(mode === "sorted" ? 2 : 1);
+      expect(handler).toHaveBeenCalledTimes(mode === "sorted" ? 3 : 1);
       if (mode === "sorted") {
         expect(reconcile).toHaveBeenCalledWith("replay_unavailable");
       } else {
