@@ -125,7 +125,7 @@ func TestLiveFeedStreamDrillResume(t *testing.T) {
 		[]byte(`{"session_id":"c","agent_type":"coordinator","task":"Do"}`+"\n"), 0o600)
 	// Baseline record present before we attach (its backlog must be skipped).
 	_ = os.WriteFile(llmPath,
-		[]byte(`{"session_id":"c","agent_type":"coordinator","messages":[{"role":"user","content":"go"}]}`+"\n"), 0o600)
+		[]byte(`{"session_id":"c","agent_type":"coordinator","messages":[{"id":"u1","role":"user","content":"go"}]}`+"\n"), 0o600)
 	if err := os.Symlink(dir, filepath.Join(debug, "latest")); err != nil {
 		testutil.FailErr(t, "os.Symlink failed", err)
 	}
@@ -151,10 +151,16 @@ func TestLiveFeedStreamDrillResume(t *testing.T) {
 		t.Errorf("live header missing\n%s", m.View())
 	}
 
-	// First appended record establishes the per-session baseline (no events).
+	// First appended record after attaching must stream immediately (read), without re-emitting pre-attach backlog (go).
 	appendLine(`{"session_id":"c","agent_type":"coordinator","iteration":2,"messages":[{"id":"u1","role":"user","content":"go"},{"id":"a1","role":"assistant","tool_calls":[{"name":"read","id":"r1"}]},{"id":"t1","role":"tool","content":"x"}]}`)
 	m.livePoll()
-	// Next record adds a new tool call → a streamed event.
+	if !strings.Contains(viewText(m), "read") {
+		t.Errorf("live feed should stream the first post-attach tool call (read)\n%s", viewText(m))
+	}
+	if strings.Contains(viewText(m), "go") {
+		t.Errorf("live feed must not re-emit pre-attach backlog message (go)\n%s", viewText(m))
+	}
+	// Next record adds a second tool call → also streams and becomes selectable for drill.
 	appendLine(`{"session_id":"c","agent_type":"coordinator","iteration":3,"messages":[{"id":"u1","role":"user","content":"go"},{"id":"a1","role":"assistant","tool_calls":[{"name":"read","id":"r1"}]},{"id":"t1","role":"tool","content":"x"},{"id":"a2","role":"assistant","tool_calls":[{"name":"grep","id":"g1"}]},{"id":"t2","role":"tool","content":"[grep#1] {\"matches\":[1,2]}"}]}`)
 	m.livePoll()
 	if !strings.Contains(viewText(m), "grep") {
@@ -233,8 +239,11 @@ func TestLivePauseIndependentOfDrill(t *testing.T) {
 		appendLine(fmt.Sprintf(`{"session_id":"c","agent_type":"coordinator","iteration":%d,"messages":[{"id":"u1","role":"user","content":"go"},{"id":"a%d","role":"assistant","content":"step %d"}]}`, it, it, it))
 		m.livePoll()
 	}
-	say(2) // baseline
-	say(3) // streams a say event
+	say(2) // first post-attach event must stream immediately
+	if !strings.Contains(viewText(m), "step 2") {
+		t.Fatalf("first post-attach event (step 2) should stream immediately\n%s", viewText(m))
+	}
+	say(3) // streams a second say event
 	last := func() bool { return m.liveList.Index() == len(m.liveList.Items())-1 }
 
 	// Drill while live, return — should stay following (not paused).
