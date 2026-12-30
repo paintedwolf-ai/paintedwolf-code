@@ -112,8 +112,13 @@ func openDB(ctx context.Context, file string) (*sql.DB, error) {
 	return db, nil
 }
 
+type sqlQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // readMeta reads the singleton decl_meta record.
-func readMeta(ctx context.Context, db *sql.DB) (metaRecord, error) {
+func readMeta(ctx context.Context, db sqlQuerier) (metaRecord, error) {
 	var meta metaRecord
 
 	err := db.QueryRowContext(ctx,
@@ -447,7 +452,7 @@ func prefixUpperBound(prefix string) (string, bool) {
 }
 
 // queryPersisted queries persisted decl_rows filtered by req, draftPaths, subtree, and caller admission.
-func queryPersisted(ctx context.Context, db *sql.DB, req Query, draftPaths map[string]struct{}, subtree string, pathAllowed func(string, Scope) bool) ([]DeclarationRow, int64, int64, error) {
+func queryPersisted(ctx context.Context, db sqlQuerier, req Query, draftPaths map[string]struct{}, subtree string, pathAllowed func(string, Scope) bool) ([]DeclarationRow, int64, int64, error) {
 	var (
 		query      string
 		args       []any

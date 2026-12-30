@@ -243,6 +243,7 @@ type Query struct {
 	Extractor        DeclarationExtractor
 	Admits           func(relPath string) bool
 	AdmitsDir        func(relPath string) bool
+	AdmitsCacheKey   string
 	Boundary         Boundary
 	OpenCleanIndex   func(ctx context.Context) (CleanIndex, bool)
 	WatchState       func(ctx context.Context) WatchProof

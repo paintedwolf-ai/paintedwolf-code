@@ -462,5 +462,24 @@
         "refusal": "COMMAND_OPTION_UNSUPPORTED"
       }
     }
+  },
+  {
+    "reason": "Missing option value is refused with a structured operand diagnostic before the program starts.",
+    "runs": {
+      "oracle-fzf-error-threads-missing": {
+        "stderr": "fzf: request: number of threads required [COMMAND_OPERAND_INVALID]\n",
+        "refusal": "COMMAND_OPERAND_INVALID"
+      }
+    }
+  },
+  {
+    "reason": "Short -s accepts an optional attached sort method, so bare -s defaults to sorted and leaves following options intact.",
+    "runs": {
+      "oracle-readtags-option-short-s": {
+        "status": 0,
+        "stdout": "SearchSocket\tdemo.c\t/^int SearchSocket(void) {return 2;}$/\nSearchSource\tdemo.c\t/^int SearchSource(void) {return 1;}$/\n",
+        "stderr": ""
+      }
+    }
   }
 ]

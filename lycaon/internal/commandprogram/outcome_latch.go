@@ -89,7 +89,7 @@ func (l *OutcomeLatch) RecordWithCause(executionID string, result toolcontract.P
 			l.mu.Unlock()
 			return settled.RecordWithCause(executionID, result, requiredInputComplete, cause)
 		}
-		if kind == StopInterrupted && l.parent != nil {
+		if kind == StopInterrupted {
 			stopCause = cause
 		}
 		first := l.stop == nil
@@ -123,17 +123,7 @@ func (l *OutcomeLatch) settleStages(stages []*OutcomeLatch) {
 			l.recordingFailed("", recErr)
 		}
 		if stop != nil {
-			l.mu.Lock()
-			first := l.stop == nil
-			if first {
-				copied := *stop
-				l.stop = &copied
-			}
-			parent := l.parent
-			l.mu.Unlock()
-			if parent != nil && (first || stop.Kind != StopInterrupted) {
-				_ = parent.RecordWithCause(stop.ExecutionID, stop.Result, stop.Kind != StopRequiredInput, stop.Cause)
-			}
+			_ = l.RecordWithCause(stop.ExecutionID, stop.Result, stop.Kind != StopRequiredInput, stop.Cause)
 		}
 	}
 }

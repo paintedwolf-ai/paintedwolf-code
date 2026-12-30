@@ -560,6 +560,8 @@ type Store struct {
 	warmCancel      context.CancelFunc
 	coverageID      uint64
 	coverage        *coverageSnapshot
+	summaryMu       sync.Mutex
+	cachedSummary   *declWarmSummaryCache
 }
 
 // File returns the SQLite file path for this store.
