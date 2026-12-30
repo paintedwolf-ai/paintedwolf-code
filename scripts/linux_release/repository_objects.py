@@ -68,13 +68,7 @@ def replace(path: Path, data: bytes):
     os.replace(staged, path)
 
 
-def activation_plan(record, expected, storage_prefix, base_url, phase, active, pending, *, pending_withdrawn=False):
-    plan = {"format_version": 1, "generation": record["generation"],
-            "activation_sha256": hashlib.sha256(encoded(record)).hexdigest(), "expected": expected,
-            "operation": record["operation"], "storage_prefix": storage_prefix,
-            "base_url": base_url, "phase": phase}
-    if pending is None:
-        return plan
+def validate_pending_marker(pending, storage_prefix, base_url):
     if (not isinstance(pending, dict) or set(pending) != {"format_version", "state", "plan"}
             or type(pending["format_version"]) is not int or pending["format_version"] != 1
             or pending["state"] not in ACTIVATION_STATES
@@ -89,6 +83,17 @@ def activation_plan(record, expected, storage_prefix, base_url, phase, active, p
                 or not re.fullmatch("[0-9a-f]{64}", previous["expected"])))
             or previous["storage_prefix"] != storage_prefix or previous["base_url"] != base_url):
         raise ValueError("repository pending activation differs from the protected origin")
+    return previous
+
+
+def activation_plan(record, expected, storage_prefix, base_url, phase, active, pending, *, pending_withdrawn=False):
+    plan = {"format_version": 1, "generation": record["generation"],
+            "activation_sha256": hashlib.sha256(encoded(record)).hexdigest(), "expected": expected,
+            "operation": record["operation"], "storage_prefix": storage_prefix,
+            "base_url": base_url, "phase": phase}
+    if pending is None:
+        return plan
+    previous = validate_pending_marker(pending, storage_prefix, base_url)
     if pending["state"] == "pending":
         if previous != plan:
             if pending_withdrawn:
