@@ -1,9 +1,12 @@
 package skills
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -208,5 +211,35 @@ func TestResourceNamesAndReferenceWalkFailures(t *testing.T) {
 	testutil.FailErr(t, "link references", os.Symlink(root, filepath.Join(root, "references")))
 	if _, err := sk.MarkdownResources(); err == nil {
 		t.Fatal("unreadable references were treated as absent")
+	}
+}
+
+type unreadableReferences struct{ fstest.MapFS }
+
+func (files unreadableReferences) ReadDir(name string) ([]fs.DirEntry, error) {
+	if name == "references" {
+		return nil, fs.ErrPermission
+	}
+	return files.MapFS.ReadDir(name)
+}
+
+func TestPartialResourceListingKeepsSiblingsButCannotValidateReferences(t *testing.T) {
+	files := unreadableReferences{fstest.MapFS{
+		"references/private.md": {Data: []byte("template")},
+		"sibling.txt":           {Data: []byte("readable")},
+	}}
+	catalog := DiscoverBundledResources(files, ".")
+	if !catalog.Incomplete || catalog.Omitted != 0 || len(catalog.Visible) != 1 || catalog.Visible[0] != "sibling.txt" {
+		t.Fatalf("partial listing = %+v", catalog)
+	}
+	var skill Skill
+	skill.BindResources(files, ".", catalog, "")
+	body, err := skill.ReadResource("sibling.txt")
+	testutil.FailErr(t, "read visible sibling", err)
+	if string(body) != "readable" {
+		t.Fatalf("sibling = %q", body)
+	}
+	if refs, err := skill.MarkdownResources(); !errors.Is(err, fs.ErrPermission) || len(refs) != 0 {
+		t.Fatalf("reference validation = %v, %v", refs, err)
 	}
 }

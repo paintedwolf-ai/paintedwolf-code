@@ -95,11 +95,7 @@ func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
 	incomplete := false
 	visited := 0
 	_ = fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			incomplete = true
-			return nil
-		}
-		if p == root {
+		if p == root && err == nil {
 			return nil
 		}
 		visited++
@@ -107,25 +103,19 @@ func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
 			incomplete = true
 			return fs.SkipAll
 		}
-		info, infoErr := d.Info()
-		if infoErr != nil {
+		var info fs.FileInfo
+		if err == nil {
+			info, err = d.Info()
+		}
+		// Keep the readable siblings. The incomplete catalog has no
+		// exact omission count and cannot stand in for template validation.
+		if err != nil {
 			incomplete = true
-			return nil
+		} else if info.Mode().IsRegular() && d.Name() != "SKILL.md" {
+			if rel := strings.TrimPrefix(p, root+"/"); rel != "" {
+				found = append(found, rel)
+			}
 		}
-		if info.Mode()&os.ModeSymlink != 0 || d.IsDir() {
-			return nil
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		if d.Name() == "SKILL.md" {
-			return nil
-		}
-		rel := strings.TrimPrefix(p, root+"/")
-		if rel == "" {
-			return nil
-		}
-		found = append(found, rel)
 		return nil
 	})
 	sort.Strings(found)

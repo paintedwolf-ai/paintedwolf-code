@@ -211,7 +211,7 @@ func (r *ConnectionPool) closeMatchingSession(ref sessionRef, expected ProviderS
 		return
 	}
 	if pooled.ProviderSession != nil {
-		_ = pooled.ProviderSession.Close()
+		_ = pooled.Close()
 	}
 	// Let graceful shutdown close the transport before cancellation.
 	if pooled.stop != nil {

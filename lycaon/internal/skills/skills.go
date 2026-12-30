@@ -33,11 +33,11 @@ type Skill struct {
 	ResourcesIncomplete bool
 	Project             bool
 	// UserProvided marks project skills and skills from non-stock packs.
-	UserProvided        bool
-	templates           []string
-	resourceFS          fs.FS
-	resourceRoot        string
-	resourceHostRoot    string
+	UserProvided     bool
+	templates        []string
+	resourceFS       fs.FS
+	resourceRoot     string
+	resourceHostRoot string
 }
 
 const (
