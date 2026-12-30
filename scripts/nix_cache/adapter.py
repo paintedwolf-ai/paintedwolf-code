@@ -29,7 +29,7 @@ def _classify_nix_failure(subcommand: str, stderr: str) -> str:
         return "nix-untrusted-signature"
     if (
         "does not exist in binary cache" in lower
-        or "' is not valid" in lower
+        or ("path '/nix/store/" in lower and "' is not valid" in lower)
     ):
         return "nix-missing-object"
     if (
@@ -38,8 +38,6 @@ def _classify_nix_failure(subcommand: str, stderr: str) -> str:
         or "size mismatch" in lower
         or "corrupt" in lower
         or "invalid nar" in lower
-        or "unexpected end-of-file" in lower
-        or "decompressing" in lower
     ):
         return "nix-corrupt-content"
     return f"nix-{subcommand}-failed"

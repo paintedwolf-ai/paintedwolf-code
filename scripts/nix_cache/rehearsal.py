@@ -64,7 +64,7 @@ def main() -> None:
         transport_checks = rehearse_transport(cache, report, rotated, keys)
         expected_corruption_reasons = {
             "altered-nar": "nix-corrupt-content",
-            "altered-metadata": ("nix-corrupt-content", "nix-untrusted-signature"),
+            "altered-metadata": "nix-untrusted-signature",
             "missing-nar": "nix-missing-object",
             "missing-dependency": "nix-missing-object",
         }
