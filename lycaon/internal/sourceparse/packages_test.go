@@ -162,18 +162,21 @@ func TestCallsLinkToThePackageTheyRequire(t *testing.T) {
 // Manifests alone answer for packages, and a manifest that cannot be read
 // leaves the answer incomplete.
 func TestPackagesComeFromManifests(t *testing.T) {
-	w := workspace{"go.mod": "module example.com/shop\n\nrequire example.org/till v1.2.0\n\nreplace example.org/till => ./till\n", "main.go": "package main\n"}
+	w := workspace{"go.mod": "module example.com/shop\n\nrequire example.org/till v1.2.0\nrequire example.org/print/v2 feature/receipts\n\nreplace example.org/till => ./till\n", "main.go": "package main\n"}
 	snap := loadRelations(t, w, "packages")
 	rows := records(t, snap, "packages")
-	if len(rows) != 2 || rows[0]["role"] != "declares" || rows[1]["local_path"] != "till" || rows[1]["version"] != "v1.2.0" || rows[1]["line"] != int64(3) {
+	if len(rows) != 3 || rows[0]["role"] != "declares" || rows[1]["local_path"] != "till" || rows[1]["version"] != "v1.2.0" || rows[1]["line"] != int64(3) ||
+		rows[2]["version"] != "feature/receipts" || rows[2]["line"] != int64(4) {
 		t.Errorf("packages %v", rows)
 	}
 	if complete, ok := pathCoverageComplete(t, snap, "", "packages"); !ok || !complete {
 		t.Error("packages are not complete")
 	}
-	w["go.mod"] += "require (\n"
-	snap = loadRelations(t, w, "packages")
-	if complete, ok := pathCoverageComplete(t, snap, "go.mod", "packages"); !ok || complete {
-		t.Error("an unread manifest leaves packages complete")
+	for name, invalid := range map[string]string{"go.mod": "require (\n", "go.work": "use (\n"} {
+		broken := workspace{name: invalid, "main.go": w["main.go"]}
+		snap = loadRelations(t, broken, "packages")
+		if complete, ok := pathCoverageComplete(t, snap, name, "packages"); !ok || complete {
+			t.Errorf("unread %s leaves packages complete", name)
+		}
 	}
 }
