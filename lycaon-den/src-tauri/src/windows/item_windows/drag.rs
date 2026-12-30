@@ -667,10 +667,11 @@ mod tests {
         assert!(!left.load(Ordering::SeqCst));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn destroyed_target_window_refuses_pending_drop() {
         let acks = Arc::new(Mutex::new(DropAcks::default()));
         let acks_for_destroy = Arc::clone(&acks);
+        let start = tokio::time::Instant::now();
         let outcome = finish_target_drop_with(
             &acks,
             "drag-3",
@@ -689,6 +690,11 @@ mod tests {
         .unwrap();
 
         assert_eq!(outcome, DropOutcome::Refused);
+        assert_eq!(
+            start.elapsed(),
+            Duration::ZERO,
+            "destroyed window must refuse the pending drop immediately without waiting for timeout"
+        );
     }
 
     #[tokio::test(start_paused = true)]
