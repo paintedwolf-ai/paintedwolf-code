@@ -62,15 +62,10 @@ func (m *Service) RecordSourceRunEvidence(
 	if strings.TrimSpace(run.Command) == "" {
 		return
 	}
-	if m.sessionStore == nil || sessionID == "" || sess.ID != sessionID {
+	if sessionID == "" || sess.ID != sessionID {
 		return
 	}
-	runID, err := sessiontree.ResolveRoot(ctx, m.sessionStore, sessionID)
-	if err != nil {
-		slog.WarnContext(ctx, "Cannot locate verification records", "session_id", sessionID, "error", err)
-		return
-	}
-	m.RecordSourceRunTerminal(ctx, sess, runID, tool, run, time.Now().UTC())
+	m.RecordSourceRunTerminal(ctx, sess, "", tool, run, time.Now().UTC())
 }
 
 const (
@@ -96,7 +91,11 @@ func (m *Service) RecordSourceRunTerminal(
 		return
 	}
 	if strings.TrimSpace(runID) == "" {
-		runID = sess.ID
+		runID = sessiontree.Root(sess)
+		if runID == "" {
+			slog.WarnContext(ctx, "Cannot locate verification records", "session_id", sess.ID)
+			return
+		}
 	}
 	// Evidence persistence screens literal credentials independently of the transcript.
 	command = m.transcript.ScreenText(ctx, command)
@@ -363,17 +362,13 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 	if m == nil || m.evidenceStore == nil || sess == nil {
 		return false, false, false, false, "", nil
 	}
-	runID := strings.TrimSpace(sessiontree.Root(sess))
-	if runID == "" {
-		return false, false, false, false, "", nil
-	}
 	declared := ""
 	if m.verifyConfig != nil {
 		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
 	}
 	bound := boundaryTime(history)
 	var currentRevision, currentRootDigest string
-	records, err := m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
+	records, err := m.ReadSourceRecords(ctx, sess)
 	if err != nil {
 		return false, false, false, false, "", fmt.Errorf("read verification evidence: %w", err)
 	}

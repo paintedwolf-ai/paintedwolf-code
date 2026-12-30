@@ -41,8 +41,8 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 		return nil
 	}
 	rootID := sessiontree.Root(sess)
-	if strings.TrimSpace(rootID) == "" {
-		rootID = sess.ID
+	if rootID == "" {
+		return nil
 	}
 	settlements, err := m.settlements.ListVerificationSettlements(ctx, rootID)
 	if err != nil {
