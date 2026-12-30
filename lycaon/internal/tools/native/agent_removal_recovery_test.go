@@ -3,16 +3,19 @@ package native
 import (
 	"bytes"
 	"context"
-	"github.com/lycaon/lycaon/internal/desktoptrash"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/desktoptrash"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
@@ -129,9 +132,32 @@ func TestCopyOverAVersionedFileStaysOneWrite(t *testing.T) {
 	tctx, service, p, dir := recoverableToolFixture(t)
 	testutil.FailErr(t, "seed destination", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("old"), 0o640))
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("new"), 0o640))
-	_, err := (&CopyTool{Boundary: nativefixture.Boundary(t)}).Copy(t.Context(),
+	res, err := (&CopyTool{Boundary: nativefixture.Boundary(t)}).Copy(t.Context(),
 		CopyInput{Pairs: []FilePair{{From: "a.txt", To: "b.txt"}}}, tctx)
 	testutil.FailErr(t, "copy", err)
+	if res.Effects != 1 || len(res.Skipped) != 0 || len(res.Copied) != 1 || res.Copied[0] != (copyResult{From: "a.txt", To: "b.txt", Bytes: 3}) {
+		t.Fatalf("copy result = %+v, want 1 copied pair (a.txt->b.txt, 3 bytes) and 0 skipped", res)
+	}
+	assertFileBytes(t, filepath.Join(dir, "b.txt"), []byte("new"))
+	ledger := tctx.Source.SourceLedger.(*sourceledger.Store)
+	head, err := ledger.History.ResolveHead(t.Context(), p.ID, sourcebranch.Main, "r1", "b.txt")
+	testutil.FailErr(t, "resolve copied head", err)
+	if head.SHA256 != textfile.SHA256([]byte("new")) {
+		t.Fatalf("head sha = %s, want %s", head.SHA256, textfile.SHA256([]byte("new")))
+	}
+	versions, err := ledger.History.QueryFileVersions(t.Context(), p.ID, head.FileID, 10, 0)
+	testutil.FailErr(t, "query copied file versions", err)
+	oldSHA := textfile.SHA256([]byte("old"))
+	foundOld := false
+	for _, v := range versions.Versions {
+		if v.ContentSHA256 == oldSHA {
+			foundOld = true
+			break
+		}
+	}
+	if !foundOld {
+		t.Fatalf("source history lost pre-image revision %s: %+v", oldSHA, versions.Versions)
+	}
 	history, err := service.History.State(t.Context(), p.ID)
 	testutil.FailErr(t, "read history", err)
 	if history.Undo != nil {
