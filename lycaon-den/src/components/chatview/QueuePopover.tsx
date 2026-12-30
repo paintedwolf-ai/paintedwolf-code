@@ -41,6 +41,7 @@ export function QueuePopover(props: Props) {
   const count = () => props.items.length + pending().length;
   const [open, setOpen] = createSignal(true);
   const [editingId, setEditingId] = createSignal<string | null>(null);
+  const [editDraft, setEditDraft] = createSignal("");
   let editSeq = 0;
   let savingEditSeq: number | null = null;
   const [dragIndex, setDragIndex] = createSignal<number | null>(null);
@@ -94,9 +95,21 @@ export function QueuePopover(props: Props) {
     editSeq += 1;
     savingEditSeq = null;
     setEditingId(null);
+    setEditDraft("");
     props.onEndArrange();
     if (restore) restoreRow(id);
   };
+
+  // Release arrange if the message being edited leaves the queue.
+  createEffect(
+    () => {
+      const id = editingId();
+      return id != null && !props.items.some((item) => item.id === id);
+    },
+    (missing) => {
+      if (missing) closeEdit();
+    },
+  );
 
   const startEdit = (item: QueueItem) => {
     if (props.sending) return;
@@ -104,6 +117,7 @@ export function QueuePopover(props: Props) {
     closeEdit();
     editSeq += 1;
     savingEditSeq = null;
+    setEditDraft(item.text);
     setEditingId(item.id);
     props.onBeginArrange();
     queueMicrotask(() => {
@@ -124,7 +138,7 @@ export function QueuePopover(props: Props) {
         if (savingEditSeq === seq) savingEditSeq = null;
         if (ok === false) return;
         if (editingId() !== itemId || editSeq !== seq) return;
-        if ((editEl?.value.trim() ?? "") !== savedValue) return;
+        if (editDraft().trim() !== savedValue) return;
         closeEdit();
       });
       return;
@@ -135,7 +149,7 @@ export function QueuePopover(props: Props) {
   const saveEdit = (item: QueueItem) => {
     if (editingId() !== item.id || savingEditSeq === editSeq) return;
     const seq = editSeq;
-    const value = editEl?.value.trim() ?? "";
+    const value = editDraft().trim();
     if (!value) {
       finishEditResult(item.id, seq, value, props.onRemove(item.id));
     } else if (value !== item.text) {
@@ -309,7 +323,7 @@ export function QueuePopover(props: Props) {
               contentClass="queue-card__list"
               content={{ role: "list" }}
             >
-                <For each={props.items}>
+                <For each={props.items} keyed={(item) => item.id}>
                   {(item, i) => (
                     <>
                       <li
@@ -322,7 +336,7 @@ export function QueuePopover(props: Props) {
                         }]}
                         data-group={groupPosition(i())}
                         data-testid="queue-item"
-                        data-queue-id={item.id}
+                        data-queue-id={item().id}
                       >
                         <button
                           type="button"
@@ -345,16 +359,16 @@ export function QueuePopover(props: Props) {
                           <ThemeIcon slot="grip" size={14} />
                         </button>
                         <Show
-                          when={editingId() === item.id}
+                          when={editingId() === item().id}
                           fallback={
                             <button
                               type="button"
                               class="queue-row__text"
                               disabled={props.sending}
-                              onClick={() => startEdit(item)}
+                              onClick={() => startEdit(item())}
                             >
                               {/* The inner span supplies the clamp box. */}
-                              <span class="queue-row__label">{item.text}</span>
+                              <span class="queue-row__label">{item().text}</span>
                             </button>
                           }
                         >
@@ -364,18 +378,19 @@ export function QueuePopover(props: Props) {
                             data-testid="queue-edit-input"
                             aria-label={`Queued message ${i() + 1}`}
                             rows={3}
-                            value={item.text}
+                            value={editDraft()}
+                            onInput={(e) => setEditDraft(e.currentTarget.value)}
                             onKeyDown={(e) => {
                               if (isImeComposition(e)) return;
                               if (e.key === "Enter" && !e.shiftKey) {
                                 e.preventDefault();
-                                saveEdit(item);
+                                saveEdit(item());
                               } else if (e.key === "Escape") {
                                 e.preventDefault();
                                 closeEdit();
                               }
                             }}
-                            onBlur={() => saveEdit(item)}
+                            onBlur={() => saveEdit(item())}
                           />
                         </Show>
                         <div class="queue-row__actions">
@@ -386,7 +401,7 @@ export function QueuePopover(props: Props) {
                               aria-label="Move to the front"
                               data-testid="queue-fire-now"
                               disabled={props.sending}
-                              onClick={() => props.onFireNow(item.id)}
+                              onClick={() => props.onFireNow(item().id)}
                             >
                               <ThemeIcon slot="send-next" size={14} />
                             </button>
@@ -397,7 +412,7 @@ export function QueuePopover(props: Props) {
                             aria-label="Edit message"
                             data-testid="queue-edit"
                             disabled={props.sending}
-                            onClick={() => startEdit(item)}
+                            onClick={() => startEdit(item())}
                           >
                             <ThemeIcon slot="edit" size={14} />
                           </button>
@@ -407,7 +422,7 @@ export function QueuePopover(props: Props) {
                             aria-label="Remove from queue"
                             data-testid="queue-remove"
                             disabled={props.sending}
-                            onClick={() => { const next = props.items[i() + 1]?.id ?? props.items[i() - 1]?.id ?? null; props.onRemove(item.id); restoreRow(next); }}
+                            onClick={() => { const next = props.items[i() + 1]?.id ?? props.items[i() - 1]?.id ?? null; props.onRemove(item().id); restoreRow(next); }}
                           >
                             <ThemeIcon slot="delete" size={14} />
                           </button>
@@ -415,7 +430,7 @@ export function QueuePopover(props: Props) {
                       </li>
                       <Show when={props.items[i() + 1]}>
                         {(next) => {
-                          const isLinked = () => linked(item, next());
+                          const isLinked = () => linked(item(), next());
                           return (
                             <li
                               class={["queue-connector", { "queue-connector--linked": isLinked() }]}
@@ -439,7 +454,7 @@ export function QueuePopover(props: Props) {
                                 onClick={() =>
                                   isLinked()
                                     ? props.onUnlink([next().id])
-                                    : props.onLink([item.id, next().id])
+                                    : props.onLink([item().id, next().id])
                                 }
                               >
                                 <ThemeIcon slot="chain" size={12} />

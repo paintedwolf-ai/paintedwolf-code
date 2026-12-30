@@ -189,6 +189,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     // Type and press Enter BEFORE initial hold: true settles!
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input.value = "updated text";
+    fireEvent.input(input);
     flush(() => fireEvent.keyDown(input, { key: "Enter" }));
     // Still only 1 in-flight transport call for sess-1 (update + release queued behind hold).
     expect(fixture.pending).toHaveLength(1);
@@ -254,6 +255,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input.value = "after blur";
+    fireEvent.input(input);
     flush(() => fireEvent.blur(input));
 
     await waitFor(() => expect(fixture.state("sess-1").revision).toBe(4));
@@ -319,6 +321,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input.value = "failed edit";
+    fireEvent.input(input);
     flush(() => fireEvent.keyDown(input, { key: "Enter" }));
 
     // Explicit error surfaced, no silent retry on conflict, and hold stays true so stale original is NOT sent!
@@ -332,6 +335,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const retryInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     retryInput.value = "recovered edit";
+    fireEvent.input(retryInput);
     flush(() => fireEvent.keyDown(retryInput, { key: "Enter" }));
     await waitFor(() => expect(fixture.state("sess-1").queue_items[0]?.text).toBe("recovered edit"));
   });
@@ -460,6 +464,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     // Fast Enter before initial hold settles -> queues update + release behind initial hold.
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input.value = "stale-race edit";
+    fireEvent.input(input);
     flush(() => fireEvent.keyDown(input, { key: "Enter" }));
     expect(fixture.pending).toHaveLength(1);
 
@@ -479,6 +484,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const retryInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     retryInput.value = "recovered after conflict";
+    fireEvent.input(retryInput);
     flush(() => fireEvent.keyDown(retryInput, { key: "Enter" }));
 
     await waitFor(() => expect(fixture.pending).toHaveLength(1));
@@ -538,6 +544,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     const firstInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     firstInput.value = "first";
+    fireEvent.input(firstInput);
     flush(() => fireEvent.keyDown(firstInput, { key: "Enter" }));
     await waitFor(() => expect(fixture.pending).toHaveLength(1));
     expect(fixture.pending[0]!.body).toEqual({
@@ -562,6 +569,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     // Finish Cycle 2: save "second" (5 -> 6) and release hold: false (6 -> 7).
     const secondInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     secondInput.value = "second";
+    fireEvent.input(secondInput);
     flush(() => fireEvent.keyDown(secondInput, { key: "Enter" }));
     await waitFor(() => expect(fixture.pending).toHaveLength(1));
     expect(fixture.pending[0]!.body).toEqual({
