@@ -553,15 +553,8 @@ func (g *RuleApprovalGate) PathGrants(session, project string) []pathgrant.Path 
 			if grant.Category != ApprovalCategoryPath || grant.Path == nil || grant.Path.Path == "" {
 				continue
 			}
-			switch grant.Scope {
-			case hitl.ApprovalGrantScopeDevice:
+			if grant.ToDomain().AppliesInProject(project) {
 				out = append(out, *grant.Path)
-			case hitl.ApprovalGrantScopeProject:
-				if project != "" && grant.ProjectID == project {
-					out = append(out, *grant.Path)
-				}
-			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
-				// Single-use and chat grants are read from the session store.
 			}
 		}
 	}
@@ -593,15 +586,8 @@ func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort 
 			if grant.Category != ApprovalCategoryLocalPort || grant.LocalPort == nil || !grant.LocalPort.Valid() {
 				continue
 			}
-			switch grant.Scope {
-			case hitl.ApprovalGrantScopeDevice:
+			if grant.ToDomain().AppliesInProject(project) {
 				out = append(out, *grant.LocalPort)
-			case hitl.ApprovalGrantScopeProject:
-				if project != "" && grant.ProjectID == project {
-					out = append(out, *grant.LocalPort)
-				}
-			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
-				// Single-use and chat grants are read from the session store.
 			}
 		}
 	}
@@ -797,11 +783,25 @@ func (grant ApprovalGrant) ToDomain() hitl.ApprovalGrant {
 
 func matchingDurableGrant(grants []ApprovalGrant, action hitl.ProposedAction, witness hitl.ApprovalGrantWitness) (ApprovalGrant, bool) {
 	for _, grant := range grants {
-		if hitl.WitnessEqual(grant.Witness, witness) && grantMatchesAction(grant.ToDomain(), action) {
+		if durableWitnessMatches(grant, witness) && grantMatchesAction(grant.ToDomain(), action) {
 			return grant, true
 		}
 	}
 	return ApprovalGrant{}, false
+}
+
+func durableWitnessMatches(grant ApprovalGrant, witness hitl.ApprovalGrantWitness) bool {
+	if hitl.WitnessEqual(grant.Witness, witness) {
+		return true
+	}
+	// A device-scoped grant created without a project (for example from global
+	// Settings) has no project roots to bind; it still requires the same
+	// filesystem jail and egress confinement.
+	return grant.Scope == hitl.ApprovalGrantScopeDevice &&
+		strings.TrimSpace(grant.ProjectID) == "" &&
+		grant.Witness.RootsDigest == "" &&
+		grant.Witness.FSJailed == witness.FSJailed &&
+		grant.Witness.Egress == witness.Egress
 }
 
 // withinReuse applies the decision's subject and scope ceilings.

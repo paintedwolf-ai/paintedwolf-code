@@ -5,7 +5,7 @@ import type {
 } from "../../api/types.ts";
 import { pathScopeLabel } from "./approvals-copy.ts";
 import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
-import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_SCOPE, APPROVAL_TARGET_KIND } from "../../api/vocab.generated.ts";
+import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_REACH, APPROVAL_GRANT_SCOPE, APPROVAL_TARGET_KIND } from "../../api/vocab.generated.ts";
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
 
@@ -71,11 +71,11 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
   const secondary = detailString(primary?.details, "command_summary");
   const scope = SAVED_APPROVALS_COPY.scopeLabel(
     grant.scope,
-    !!grant.project_id && grant.scope === APPROVAL_GRANT_SCOPE.DEVICE,
+    grant.scope === APPROVAL_GRANT_SCOPE.DEVICE && grant.reach === APPROVAL_GRANT_REACH.PROJECT,
   );
   const withDeviceScope = (detail: string): string => {
     if (grant.scope !== APPROVAL_GRANT_SCOPE.DEVICE) return detail;
-    const deviceScope = grant.project_dir
+    const deviceScope = grant.reach === APPROVAL_GRANT_REACH.PROJECT
       ? SAVED_APPROVALS_COPY.deviceProjectOnly
       : SAVED_APPROVALS_COPY.deviceAllProjects;
     return detail ? `${detail} · ${deviceScope}` : deviceScope;
@@ -255,8 +255,8 @@ export function projectApprovalGrants(
   applicableIds: ReadonlySet<string>,
 ): ApprovalGrant[] {
   return grants.filter((grant) => {
-    if (grant.scope === APPROVAL_GRANT_SCOPE.PROJECT) return grant.project_id === projectId;
-    if (grant.scope === APPROVAL_GRANT_SCOPE.DEVICE) return !grant.project_id || grant.project_id === projectId;
+    if (grant.reach === APPROVAL_GRANT_REACH.ALL_PROJECTS) return true;
+    if (grant.reach === APPROVAL_GRANT_REACH.PROJECT) return grant.project_id === projectId;
     return (sessionId != null && grant.chat_session_id === sessionId) || applicableIds.has(grant.id);
   });
 }

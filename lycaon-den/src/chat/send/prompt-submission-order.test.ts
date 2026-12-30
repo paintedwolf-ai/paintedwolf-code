@@ -23,7 +23,12 @@ function fixture() {
   } as const;
   store.actions.setCurrentSession(session);
   const client = stubClient({
-    sendPrompt: vi.fn<LycaonClient["sendPrompt"]>().mockResolvedValue({ status: "queued", operation_id: "submission", message_id: "m-1", session_revision: 7 }),
+    sendPrompt: vi.fn<LycaonClient["sendPrompt"]>(async (_sessionId, req) => ({
+      status: "queued",
+      operation_id: req.operation_id,
+      message_id: "m-1",
+      session_revision: 7,
+    })),
     getSession: vi.fn().mockResolvedValue(session),
     abortSession: vi.fn().mockResolvedValue(session),
     getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
@@ -46,9 +51,9 @@ describe("prompt submission order", () => {
       if (phase === "preparation") await gate.promise;
       return client;
     });
-    if (phase === "acceptance") vi.mocked(client.sendPrompt).mockImplementationOnce(async () => {
+    if (phase === "acceptance") vi.mocked(client.sendPrompt).mockImplementationOnce(async (_sessionId, req) => {
       await gate.promise;
-      return { status: "queued", submission_id: "first", session_revision: 7 };
+      return { status: "queued", operation_id: req.operation_id, message_id: "m-1", session_revision: 7 };
     });
     const first = send("first", prepare);
     const secondPrepare = vi.fn(async () => client);

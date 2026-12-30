@@ -35,7 +35,7 @@ func checkWorkerRoundEvidence(r *invariants.Run) {
 		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 			id, ok := n.(*ast.Ident)
 			if ok && pkg.Info.Uses[id] == field {
-				r.ReportAt(id.Pos(), f.Site(id.Pos()), "ask the round for its change evidence or publication")
+				r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(id.Pos())}, "ask the round for its change evidence or publication")
 			}
 			return true
 		})

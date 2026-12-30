@@ -33,7 +33,13 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 			s.rollback(mark)
 		}
 	}()
-	if err := s.charge(ctx, int64(1024*len(s.inventory))); err != nil {
+	pythonFiles := 0
+	for _, f := range s.inventory {
+		if f.Lang == "python" {
+			pythonFiles++
+		}
+	}
+	if err := s.charge(ctx, int64(1024*pythonFiles)+int64(64*(len(s.inventory)-pythonFiles))); err != nil {
 		return err
 	}
 	v := &moduleView{

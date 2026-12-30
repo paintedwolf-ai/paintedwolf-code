@@ -194,6 +194,42 @@ func TestEvaluateProcessSubstitutionStreamsConcurrentlyAndSettlesChildren(t *tes
 			t.Fatalf("out=%+v stdout=%q err=%v", out, f.stdout.String(), err)
 		}
 	})
+	t.Run("local operations under redirect settle process substitutions and release fds", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			program string
+		}{
+			{"export_under_redirect", `{ export V=<(echo from-export); } > out; echo "$V"`},
+			{"test_expression_under_redirect", `{ [[ -n <(echo from-test) ]]; } > out`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newEvalFixture(t)
+				out, err := f.run(t, t.Context(), tc.program)
+				if err != nil || out.Stop != nil || out.Status != 0 {
+					t.Fatalf("out=%+v err=%v", out, err)
+				}
+				settled := 0
+				for _, child := range out.Children {
+					if child.Command == "<(" && child.Executed {
+						settled++
+					}
+				}
+				if settled != 1 {
+					t.Fatalf("settled <( receipts = %d, want 1 in %+v", settled, out.Children)
+				}
+			})
+		}
+		t.Run("export_under_redirect_releases_fd_for_next_statement", func(t *testing.T) {
+			f := newEvalFixture(t)
+			out, err := f.run(t, t.Context(), `{ export FIRST=<(echo one); } > out; export SECOND=<(echo two); echo "$FIRST:$SECOND"`)
+			if err != nil || out.Stop != nil || out.Status != 0 {
+				t.Fatalf("out=%+v err=%v", out, err)
+			}
+			if got := strings.TrimSpace(f.stdout.String()); got != "/dev/fd/63:/dev/fd/63" {
+				t.Fatalf("allocated fds = %q, want /dev/fd/63:/dev/fd/63 (first fd leaked)", got)
+			}
+		})
+	})
 	t.Run("field parts and slice preserve /dev/fd/6 and /dev/fd/63 substitution identities", func(t *testing.T) {
 		sub6 := NewProcessSubstitution("/dev/fd/6", "<(", func() (io.ReadCloser, bool) {
 			return io.NopCloser(strings.NewReader("six")), true

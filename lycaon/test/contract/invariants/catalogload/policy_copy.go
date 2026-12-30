@@ -40,12 +40,12 @@ var policyCopy = []invariants.Invariant{{
 				site := snib.InputSite{File: rel, Line: invariants.YAML(r, rel).Child(r, key).Node.Line, Key: key}
 				bindings, err := oarcore.ParseCopy(field)
 				if err != nil {
-					r.ReportInput(site, "%s %s: illegal copy construct: %v", rel, key, err)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s %s: illegal copy construct: %v", rel, key, err)
 					continue
 				}
 				for _, b := range bindings {
 					if !oar.DeclaresCopyFact(b.Name) {
-						r.ReportInput(site, "%s %s: undeclared copy fact %s", rel, key, b.Name)
+						r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s %s: undeclared copy fact %s", rel, key, b.Name)
 					}
 				}
 			}
@@ -70,11 +70,11 @@ var policyCopy = []invariants.Invariant{{
 				r.Must(yaml.Unmarshal(raw, &entry))
 				view := guidance.NormalizeRejectCodeView(unit.ID, entry)
 				if view.What == unit.ID && view.Cause == "" && view.Why == "" && view.Fix == "" && view.Instead == "" {
-					r.ReportInput(snib.InputSite{File: rel, Line: invariants.YAML(r, rel).Node.Line, Key: unit.ID}, "%s: hint ships no copy beyond its bare code", rel)
+					r.ReportInput(snib.InputSite{File: rel, Line: invariants.YAML(r, rel).Node.Line, Key: unit.ID}, invariants.ID{Call: "check", Finding: "violation", Key: unit.ID}, "%s: hint ships no copy beyond its bare code", rel)
 				}
 			}
 			if strings.TrimSpace(unit.When) == "false" {
-				r.ReportInput(snib.InputSite{File: rel, Line: invariants.YAML(r, rel).Child(r, "when").Node.Line, Key: unit.ID}, "%s: when 'false' is unreachable; the agent would receive the bare code %s", rel, unit.ID)
+				r.ReportInput(snib.InputSite{File: rel, Line: invariants.YAML(r, rel).Child(r, "when").Node.Line, Key: unit.ID}, invariants.ID{Call: "check", Finding: "violation", Key: unit.ID}, "%s: when 'false' is unreachable; the agent would receive the bare code %s", rel, unit.ID)
 			}
 		}
 	},
@@ -92,7 +92,7 @@ var policyCopy = []invariants.Invariant{{
 				word := regexp.MustCompile(`(?i)(^|[^a-z0-9_-])` + regexp.QuoteMeta(id) + `([^a-z0-9_-]|$)`)
 				for i, line := range lines {
 					if word.MatchString(line) {
-						r.ReportInput(snib.InputSite{File: file, Line: i + 1, Key: id}, "skill %s names agent %s: %s", file, id, strings.TrimSpace(line))
+						r.ReportInput(snib.InputSite{File: file, Line: i + 1, Key: id}, invariants.ID{Call: "check", Finding: "violation", Key: id}, "skill %s names agent %s: %s", file, id, strings.TrimSpace(line))
 					}
 				}
 			}

@@ -47,7 +47,7 @@ var testInfrastructure = []invariants.Invariant{{
 				}
 				for _, operand := range []ast.Expr{expr.X, expr.Y} {
 					if sel, ok := ast.Unparen(operand).(*ast.SelectorExpr); ok && sel.Sel.Name == "Line" {
-						r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "refusal fixture selects a source line; use its function and emission")
+						r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(sel.Pos())}, "refusal fixture selects a source line; use its function and emission")
 					}
 				}
 				return true
@@ -59,7 +59,7 @@ var testInfrastructure = []invariants.Invariant{{
 	Claim:   "Leak teardown and its ignore list are shared through one seam.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/resourceguard", "VerifyNoLeaks")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/testutil/resourceguard/leakcheck.go", Reason: "central teardown and ignore list"},
+		{Call: "check", Finding: "violation", Key: "internal/testutil/resourceguard/leakcheck.go", Reason: "central teardown and ignore list"},
 	},
 	Check: func(r *invariants.Run) {
 		const goleak = "go.uber.org/goleak"
@@ -68,7 +68,7 @@ var testInfrastructure = []invariants.Invariant{{
 				continue
 			}
 			r.PackageRefs(f, f.Syntax(), goleak, func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Rel, "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
 			})
 		}
 	},
@@ -89,7 +89,7 @@ var testInfrastructure = []invariants.Invariant{{
 					if sel, ok := n.(*ast.SelectorExpr); ok {
 						switch sel.Sel.Name {
 						case "LoadRegistryFromConfigRoot", "SetGuidanceRenderer", "TestingEnableBundledBinary":
-							r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "TestMain repeats %s; route it through internal/testsetup", sel.Sel.Name)
+							r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(sel.Pos())}, "TestMain repeats %s; route it through internal/testsetup", sel.Sel.Name)
 						}
 					}
 					return true
@@ -120,7 +120,7 @@ var testInfrastructure = []invariants.Invariant{{
 		}
 		for dir, pos := range uses {
 			if !enables[dir] {
-				r.ReportAt(pos, dir, "uses Git fixtures without gittestsetup.Enable in the package TestMain")
+				r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: dir}, "uses Git fixtures without gittestsetup.Enable in the package TestMain")
 			}
 		}
 	},
@@ -154,7 +154,7 @@ var testInfrastructure = []invariants.Invariant{{
 				if ref.Use == invariants.RefCall && len(ref.Node.(*ast.CallExpr).Args) == 0 {
 					return
 				}
-				r.ReportAt(ref.Pos, f.Rel, "direct db.Open; use testdbfixture")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "direct db.Open; use testdbfixture")
 			}, dbOpen)
 		}
 	},
@@ -167,13 +167,13 @@ var testInfrastructure = []invariants.Invariant{{
 		invariants.Package("internal/testutil/gittest"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/git/manager_introspection_test.go:initGitRepo", Reason: "seeds the manager introspection repository"},
-		{Key: "internal/git/fast_ref_test.go:initGitRepo", Reason: "seeds the fast-ref-base fixture with a main branch and one committed file"},
-		{Key: "internal/git/option_injection_test.go:optionInjectionRepo", Reason: "prepares the repository used to exercise option injection"},
-		{Key: "internal/git/last_touch_test.go:TestGitManagerLastTouchByPath", Reason: "sets up per-path history"},
-		{Key: "internal/git/manager_commit_hook_test.go:TestGitManagerCommitIgnoresRepoHooksPath", Reason: "isolates repository hook configuration"},
-		{Key: "internal/git/manager_commit_hook_test.go:TestGitManagerCommitKeepsUserIdentity", Reason: "isolates user identity configuration"},
-		{Key: "internal/git/stash_test.go:TestGitManagerPushPullAheadBehind", Reason: "creates a bare remote"},
+		{Call: "check", Finding: "violation", Key: "internal/git/manager_introspection_test.go:initGitRepo", Reason: "seeds the manager introspection repository"},
+		{Call: "check", Finding: "violation", Key: "internal/git/fast_ref_test.go:initGitRepo", Reason: "seeds the fast-ref-base fixture with a main branch and one committed file"},
+		{Call: "check", Finding: "violation", Key: "internal/git/option_injection_test.go:optionInjectionRepo", Reason: "prepares the repository used to exercise option injection"},
+		{Call: "check", Finding: "violation", Key: "internal/git/last_touch_test.go:TestGitManagerLastTouchByPath", Reason: "sets up per-path history"},
+		{Call: "check", Finding: "violation", Key: "internal/git/manager_commit_hook_test.go:TestGitManagerCommitIgnoresRepoHooksPath", Reason: "isolates repository hook configuration"},
+		{Call: "check", Finding: "violation", Key: "internal/git/manager_commit_hook_test.go:TestGitManagerCommitKeepsUserIdentity", Reason: "isolates user identity configuration"},
+		{Call: "check", Finding: "violation", Key: "internal/git/stash_test.go:TestGitManagerPushPullAheadBehind", Reason: "creates a bare remote"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
@@ -189,7 +189,7 @@ var testInfrastructure = []invariants.Invariant{{
 					first++
 				}
 				if initializesRepository(r, f, call, first) {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "runs git init, use internal/testutil/gittest")
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "runs git init, use internal/testutil/gittest")
 				}
 			},
 				invariants.Identity{Pkg: "os/exec", Name: "Command"},
@@ -206,8 +206,7 @@ var testInfrastructure = []invariants.Invariant{{
 		invariants.Func("test/contract/internal/hoststate", "FreezeTurnAuthority"),
 		invariants.Func("test/contract/internal/hoststate", "FreezeWorkerAuthority"),
 	},
-	Exempt: []invariants.Exemption{{
-		Key:    "test/contract/internal/hoststate/authority_hold_test.go",
+	Exempt: []invariants.Exemption{{Call: "check", Finding: "violation", Key: "test/contract/internal/hoststate/authority_hold_test.go",
 		Reason: "exercises unheld authority accessors to verify ErrAuthorityMemosNotHeld",
 	}},
 	Check: checkHostStateAuthorityHolds,
@@ -218,11 +217,11 @@ func checkFixtureHelperNames(r *invariants.Run, f *invariants.GoFile) {
 		name := strings.ToLower(fn.Name.Name)
 		switch {
 		case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "moduleroot"):
-			r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use configlayout.FindModuleRoot", fn.Name.Name)
+			r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s; use configlayout.FindModuleRoot", fn.Name.Name)
 		case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "reporoot"):
-			r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s; use testutil.CheckoutRoot", fn.Name.Name)
+			r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s; use testutil.CheckoutRoot", fn.Name.Name)
 		case fn.Name.Name == "initGitRepo":
-			r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "initGitRepo; use internal/testutil/gittest")
+			r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "initGitRepo; use internal/testutil/gittest")
 		}
 	})
 }
@@ -396,9 +395,9 @@ func checkHostStateAuthorityHoldPkg(r *invariants.Run, files []*invariants.GoFil
 			queue = queue[1:]
 			if unheldDirectAuth[cur] {
 				if cur == name {
-					r.ReportAt(pos, funcRel[name], "%s calls hoststate authority accessor outside a verified HoldAuthorityMemos span", name)
+					r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: funcRel[name]}, "%s calls hoststate authority accessor outside a verified HoldAuthorityMemos span", name)
 				} else {
-					r.ReportAt(pos, funcRel[name], "%s reaches hoststate authority accessor via %s outside a verified HoldAuthorityMemos span", name, cur)
+					r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: funcRel[name]}, "%s reaches hoststate authority accessor via %s outside a verified HoldAuthorityMemos span", name, cur)
 				}
 				break
 			}
@@ -606,7 +605,7 @@ func stmtCallsMRun(stmt ast.Stmt, mParam string) bool {
 func directDatabaseScenarios(files ...string) []invariants.Exemption {
 	out := make([]invariants.Exemption, 0, len(files))
 	for _, file := range files {
-		out = append(out, invariants.Exemption{Key: file, Reason: "the scenario opens a store on a crafted file to exercise recovery, backup or search"})
+		out = append(out, invariants.Exemption{Call: "check", Finding: "violation", Key: file, Reason: "the scenario opens a store on a crafted file to exercise recovery, backup or search"})
 	}
 	return out
 }
@@ -639,7 +638,7 @@ var surveyTools = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(isEnvelopeOnlyTool, "internal/tools/native/survey", "internal/tools/native/jq") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s; take it from safecmd", ref.Object)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s; take it from safecmd", ref.Object)
 			}, bannedTargets...)
 			for _, decl := range f.Syntax().Decls {
 				gen, ok := decl.(*ast.GenDecl)
@@ -651,7 +650,7 @@ var surveyTools = []invariants.Invariant{{
 						if !isHostCapName(name.Name) {
 							continue
 						}
-						r.ReportAt(name.Pos(), f.Site(name.Pos()), "redeclares %s; use safecmd", name.Name)
+						r.ReportAt(name.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(name.Pos())}, "redeclares %s; use safecmd", name.Name)
 					}
 				}
 			}
@@ -668,7 +667,7 @@ var surveyTools = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools/native", "internal/repomap", "internal/workspace", "internal/sandbox") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "raw %s; walk through sandbox.SurveyWalk, or sandbox.WalkEntireTree to leave nothing out", ref.Object)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "raw %s, walk through sandbox.SurveyWalk", ref.Object)
 			}, walkDirTargets...)
 		}
 	},
@@ -701,7 +700,7 @@ var toolIngest = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "reads a whole file without a size limit")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "reads a whole file without a size limit")
 			}, invariants.Identity{Pkg: "os", Name: "ReadFile"})
 		}
 	},
@@ -738,13 +737,13 @@ var toolOutcomes = []invariants.Invariant{{
 		}
 		for _, id := range slices.Sorted(maps.Keys(failed)) {
 			if !resolved[id] {
-				r.ReportInput(vocab.Site(id), "unsuccessful tool outcome %s has no %s constant", id, vocab.Name)
+				r.ReportInput(vocab.Site(id), invariants.ID{Call: "check", Finding: "violation", Key: vocab.Site(id).Key}, "unsuccessful tool outcome %s has no %s constant", id, vocab.Name)
 			}
 		}
 		// Tools publish refusal codes. The host derives the terminal outcome.
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "states %s; return a coded refusal", ref.Object.Name)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "states %s; return a coded refusal", ref.Object.Name)
 			}, targets...)
 		}
 	},

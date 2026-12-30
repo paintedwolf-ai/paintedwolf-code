@@ -33,7 +33,12 @@ describe("sendChatPrompt", () => {
 
   function promptClient(overrides: ClientStubs = {}) {
     return stubClient({
-      sendPrompt: vi.fn().mockResolvedValue({ status: "queued", submission_id: "sub-1", session_revision: 7 }),
+      sendPrompt: vi.fn(async (_sessionId: string, req: { operation_id: string }) => ({
+        status: "queued" as const,
+        operation_id: req.operation_id,
+        message_id: "m-1",
+        session_revision: 7,
+      })),
       getSession: vi.fn().mockResolvedValue(idle),
       getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
       listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),
@@ -55,7 +60,14 @@ describe("sendChatPrompt", () => {
   ])("handles a %s receipt once and releases only authoritative holds", async (status, disposition) => {
     const store = createAppStore();
     store.actions.setCurrentSession(idle);
-    const client = promptClient({ sendPrompt: vi.fn().mockResolvedValue({ status, session_revision: 7 }) });
+    const client = promptClient({
+      sendPrompt: vi.fn(async (_sessionId: string, req: { operation_id: string }) => ({
+        status,
+        operation_id: req.operation_id,
+        message_id: "m-1",
+        session_revision: 7,
+      })),
+    });
     const send = sendChatPrompt(store, stalledRecents(), async () => client,
       idle.id, idle.project_id, idle.workspace_path, emptyProjects, "Hi");
     if (disposition === "reject") {
@@ -238,7 +250,8 @@ describe("sendChatPrompt", () => {
       accepted.reject(new Error("old send failed"));
       await expect(sending).rejects.toThrow("old send failed");
     } else {
-      accepted.resolve({ status: "queued", operation_id: "sub-1", message_id: "m-1", session_revision: 7 });
+      const sentOperationId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id ?? "";
+      accepted.resolve({ status: "queued", operation_id: sentOperationId, message_id: "m-1", session_revision: 7 });
       await sending;
     }
     expect(appStore.state.sessionActivity["sess-1"]?.promptSubmissions).toContainEqual({ id: "newer-backend-prompt" });
@@ -278,10 +291,37 @@ describe("sendChatPrompt", () => {
       "sess-1", "proj-1", "/tmp/p", emptyProjects, "Hi");
     await vi.waitFor(() => expect(client.sendPrompt).toHaveBeenCalledOnce());
     appStore.actions.setCurrentSession({ ...idle, id: "sess-2" });
-    accepted.resolve({ status: "queued", operation_id: "sub-1", message_id: "m-1", session_revision: 7 });
+    const sentOperationId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id ?? "";
+    accepted.resolve({ status: "queued", operation_id: sentOperationId, message_id: "m-1", session_revision: 7 });
     await sending;
     expect(appStore.state.pendingSends["sess-1"]?.[0]?.state).toBe("accepted");
     expect(appStore.state.currentSession?.id).toBe("sess-2");
+  });
+
+  it.each([
+    ["mismatched", "00000000-0000-4000-8000-000000000099"],
+    ["missing", undefined],
+  ])("rejects a prompt receipt with a %s operation_id without admitting or holding it", async (_label, returnedOpId) => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
+    const client = promptClient({
+      sendPrompt: vi.fn().mockResolvedValue({
+        status: "queued",
+        ...(returnedOpId !== undefined ? { operation_id: returnedOpId } : {}),
+        message_id: "m-wrong",
+        session_revision: 7,
+      }),
+    });
+
+    await expect(
+      sendChatPrompt(
+        appStore, stalledRecents(), async () => client,
+        "sess-1", "proj-1", "/tmp/p", emptyProjects, "Hi",
+      ),
+    ).rejects.toThrow(/operation_id/i);
+
+    expect(appStore.state.pendingSends["sess-1"]).toBeUndefined();
+    expect(appStore.state.sessionActivity["sess-1"]?.promptSubmissions).toBeUndefined();
   });
 
   it("retracts the seat and reports when pre-send work fails", async () => {

@@ -377,6 +377,14 @@ func ObserveGitNoRepositoryOnWriteLeg(gc *oar.GuardContext, raised guidance.Tool
 	gc.PutRejectData(policycode.GitNoRepositoryOnWriteLeg.String(), raised.FeedbackFor(policycode.GitNoRepositoryOnWriteLeg).Details)
 }
 
+// ObserveGitStashUnfinished publishes what an unfinished stash command did.
+func ObserveGitStashUnfinished(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.GitStashUnfinished) {
+		return
+	}
+	gc.PutRejectData(policycode.GitStashUnfinished.String(), raised.FeedbackFor(policycode.GitStashUnfinished).Details)
+}
+
 // ObserveGrepStoppedFiles publishes a program's stopped grep inputs to
 // post-tool policy.
 func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
@@ -422,6 +430,16 @@ func ObserveHTTPRequestLoopbackOtherSession(gc *oar.GuardContext, raised guidanc
 	}
 	gc.Invocation.HTTPRequestLoopbackOtherSession = true
 	gc.PutRejectData(policycode.HttpRequestLoopbackOtherSession.String(), raised.FeedbackFor(policycode.HttpRequestLoopbackOtherSession).Details)
+}
+
+// ObserveGitChangeUnrecorded publishes a Git change that stands although the
+// source history could not record it.
+func ObserveGitChangeUnrecorded(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.GitChangeNotInHistory) {
+		return
+	}
+	gc.Invocation.GitChangeUnrecorded = true
+	gc.PutRejectData(policycode.GitChangeNotInHistory.String(), raised.FeedbackFor(policycode.GitChangeNotInHistory).Details)
 }
 
 // DeferredUnactivatedCount is how many of surfaceID's deferred tools this

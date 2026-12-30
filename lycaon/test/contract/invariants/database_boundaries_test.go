@@ -54,7 +54,11 @@ func BoundDatabaseBatch(){}
 				invariantstest.Expect(t, result, control.want, control.n)
 				if control.want == invariantstest.Violates {
 					file := strings.TrimPrefix(fixture.path, "lycaon/")
-					invariantstest.ExpectSite(t, result.Violations, file, strings.Count(fixture.source, "\n")+2, file+":bypass")
+					col := result.Violations[0].Column
+					if col <= 0 {
+						t.Fatalf("expected non-zero column for %s", file)
+					}
+					invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, strings.Count(fixture.source, "\n")+2, col, invariants.ID{Call: "check", Finding: "violation", Key: file + ":bypass"})
 				}
 			}
 		})
@@ -106,13 +110,14 @@ func bypass(ctx context.Context, c *sql.Conn, db *sql.DB, tx *sql.Tx, name strin
 		invariantstest.Expect(t, result, control.want, control.n)
 		if control.want == invariantstest.Violates {
 			file := "internal/howl/shell/run.go"
-			invariantstest.ExpectSite(t, result.Violations, file, strings.Count(clean, "\n")+4, file+":bypass")
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, strings.Count(clean, "\n")+4, 2, invariants.ID{Call: "check", Finding: "violation", Key: file + ":bypass"})
 		}
 	}
 }
 
 // A refusal of an operand made anywhere else, or without its reason, is found
 // in each form it can be written in.
+
 func TestOperandRefusalsDeclareTheirReason(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "operand-refusals-declare-their-reason")
@@ -158,7 +163,7 @@ func bypass(bound *commandprogram.ArgvError) {
 		invariantstest.Expect(t, result, control.want, control.n)
 		if control.want == invariantstest.Violates {
 			file := strings.TrimPrefix(producer, "lycaon/")
-			invariantstest.ExpectSite(t, result.Violations, file, strings.Count(clean, "\n")+3, file+":bypass")
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, strings.Count(clean, "\n")+3, 7, invariants.ID{Call: "check", Finding: "violation", Key: file + ":bypass"})
 		}
 	}
 }

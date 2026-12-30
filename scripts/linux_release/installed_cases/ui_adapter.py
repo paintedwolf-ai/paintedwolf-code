@@ -497,9 +497,16 @@ class GuiToolTurn:
         self._record_provider_obs_start()
         label, witness, nav = add_litellm_provider_via_ui(self.app, self.provider)
         self.provider_label = label
-        sel = select_discovered_model_via_ui(self.app, label, MODEL, witness['provider_id'])
-        self.observations.update({'provider_witness': witness, 'navigation': nav, 'model_selection': sel})
-        return self.open_project()
+        try:
+            sel = select_discovered_model_via_ui(self.app, label, MODEL, witness['provider_id'])
+            self.observations.update({'provider_witness': witness, 'navigation': nav, 'model_selection': sel})
+            return self.open_project()
+        except BaseException:
+            try:
+                remove_provider_via_ui(self.app, self.provider_label)
+            finally:
+                self.provider_label = None
+            raise
 
     def open_project(self):
         """Open the owned project using the currently selected desktop model."""

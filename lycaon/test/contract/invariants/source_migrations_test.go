@@ -37,7 +37,7 @@ func (Service) EmitEager() {}
 		helper: `package guidance; import _ "net/http"; func local[T any](T) {}`,
 	})), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, result.Violations, "internal/guidance/helper_linux.go", 1, "internal/guidance/helper_linux.go")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/guidance/helper_linux.go", 1, 26, invariants.ID{Call: "check", Finding: "violation", Key: "internal/guidance/helper_linux.go"})
 }
 
 func TestDiscoveryEnumFindsInferredConstants(t *testing.T) {
@@ -61,9 +61,9 @@ const Duplicate = Configured
 	}
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 3)
-	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(rel, "lycaon/"), 4, "future")
-	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(rel, "lycaon/"), 5, "Duplicate")
-	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(registry, "lycaon/"), 4, "none")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+strings.TrimPrefix(rel, "lycaon/"), 4, 7, invariants.ID{Call: "agree_1", Finding: "only_in_declared", Key: "future"})
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+strings.TrimPrefix(rel, "lycaon/"), 5, 7, invariants.ID{Call: "check", Finding: "violation", Key: "Duplicate"})
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+strings.TrimPrefix(registry, "lycaon/"), 4, 2, invariants.ID{Call: "agree_1", Finding: "only_in_registered", Key: "none"})
 	files[rel] = strings.Replace(files[rel], "const Undocumented = DiscoveryStrategy(\"future\")\nconst Duplicate = Configured", "const None = DiscoveryStrategy(\"none\")", 1)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
 }
@@ -111,7 +111,7 @@ func commitAgentMutationWithoutStore() { feed.Emit() }
 		editor: strings.Replace(files[editor], "feed.EmitTx()", "_ = feed.EmitTx", 1),
 	})), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, result.Violations, "internal/editordoc/commit.go", 3, "internal/editordoc/commit.go:commit")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/editordoc/commit.go", 3, 30, invariants.ID{Call: "check", Finding: "violation", Key: "internal/editordoc/commit.go:saveCommitter.commit"})
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		editor: strings.Replace(files[editor], "feed.EmitTx()", "_ = feed.EmitTx; feed := struct{ EmitTx func() }{}; feed.EmitTx()", 1),

@@ -9,6 +9,7 @@ import { DenButton } from "../../primitives/DenButton.tsx";
 import { LocalModelChoices } from "./LocalModelChoices.tsx";
 import { LocalModelTransfer } from "./LocalModelTransfer.tsx";
 import { OfflineModelImport } from "./OfflineModelImport.tsx";
+import { reportSettingsWriteError } from "../settings-write-error.ts";
 import { formatModelBytes } from "./model-size.ts";
 import { LOCAL_MODEL_SELECTION_STATE, LOCAL_RUNTIME_STATE } from "../../../api/vocab.generated.ts";
 
@@ -171,10 +172,19 @@ export function LocalModelSelector(props: Props) {
       choose(model);
       await accept(await props.client.selectLocalModel(props.provider.id, pending), ticket);
     } catch (err) {
-      if (alive) {
-        if (action !== "cancel" && pending) { setRetry(pending); pending = undefined; }
-        setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      if (alive && action !== "cancel" && pending) {
+        setRetry(pending);
+        pending = undefined;
       }
+      reportSettingsWriteError({
+        setting: "Local model",
+        message: msg,
+        error: err,
+        isVisible: () => alive,
+        superseded: version !== ticket,
+        showInline: setError,
+      });
     } finally {
       if (alive && version === ticket) setWorking(false);
     }

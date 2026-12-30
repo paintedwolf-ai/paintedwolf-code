@@ -50,7 +50,7 @@ func config(dir string) string { return filepath.Join(` + tc.args + `) }
 		result := invariants.Evaluate(corpus, resolver)
 		invariantstest.Expect(t, result, tc.want, 0)
 		if tc.want == invariantstest.Violates {
-			invariantstest.ExpectSite(t, result.Violations, file, 4, file+":config")
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 4, 50, invariants.ID{Call: "check", Finding: "violation", Key: file + ":config"})
 		}
 	}
 	files := invariantstest.Rule(t, forbiddencalls.Family, "repository-files-are-read-by-one-reader")
@@ -89,7 +89,7 @@ func config(dir string) string { return filepath.Join(` + tc.args + `) }
 			invariantstest.Expect(t, result, tc.want, 0)
 			if tc.owner != "" {
 				const file = "internal/layeredfs/privategit/bypass.go"
-				invariantstest.ExpectSite(t, result.Violations, file, 5, file+":"+tc.owner)
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 5, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: file + ":" + tc.owner})
 			}
 		})
 	}

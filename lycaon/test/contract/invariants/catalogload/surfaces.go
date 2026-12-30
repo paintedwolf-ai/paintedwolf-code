@@ -41,8 +41,7 @@ var surfaces = []invariants.Invariant{{
 	Name:    "coordinator-surfaces-declare-activity-labels",
 	Claim:   "Each coordinator surface needs a unique display label within the composition limits.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/surface", "LoadCoordinatorSurfaceActivityLabel")},
-	Exempt: []invariants.Exemption{{
-		Key:    surfacecatalog.NoFolderAllowlistID,
+	Exempt: []invariants.Exemption{{Call: "check", Finding: "violation", Key: surfacecatalog.NoFolderAllowlistID,
 		Reason: "The rootless tool allowlist intersects a selected surface. It is never a selectable surface itself.",
 	}},
 	Check: func(r *invariants.Run) {
@@ -52,19 +51,19 @@ var surfaces = []invariants.Invariant{{
 			first, _ := utf8.DecodeRuneInString(label)
 			switch {
 			case strings.TrimSpace(label) == "":
-				r.ReportInput(site, "surface %s has no activity_label", id)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "surface %s has no activity_label", id)
 				continue
 			case label != strings.TrimSpace(label):
-				r.ReportInput(site, "surface %s activity_label %q has surrounding whitespace", id, label)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "surface %s activity_label %q has surrounding whitespace", id, label)
 			case strings.HasSuffix(label, ".") || strings.HasSuffix(label, "…"):
-				r.ReportInput(site, "surface %s activity_label %q ends in its own punctuation", id, label)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "surface %s activity_label %q ends in its own punctuation", id, label)
 			case utf8.RuneCountInString(label) > 48:
-				r.ReportInput(site, "surface %s activity_label exceeds the 48 runes the composer lane shows", id)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "surface %s activity_label exceeds the 48 runes the composer lane shows", id)
 			case !unicode.IsUpper(first):
-				r.ReportInput(site, "surface %s activity_label %q does not start with a capital", id, label)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "surface %s activity_label %q does not start with a capital", id, label)
 			}
 			if prev, dup := seen[label]; dup {
-				r.ReportInput(site, "surfaces %s and %s share activity_label %q", prev, id, label)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "surfaces %s and %s share activity_label %q", prev, id, label)
 			}
 			seen[label] = id
 		}
@@ -73,7 +72,7 @@ var surfaces = []invariants.Invariant{{
 	Name:    "batch-phase-labels-twin-their-surfaces",
 	Claim:   "A batch phase is labelled as the coordinator surface that works on it.",
 	Anchors: []invariants.Anchor{invariants.File("docs/openapi/vocab/CoordinatorBatchPhase.yaml")},
-	Exempt:  []invariants.Exemption{{Key: "closed", Reason: "a closed batch is not activity, so no surface shows it and Den filters it out"}},
+	Exempt:  []invariants.Exemption{{Call: "check", Finding: "violation", Key: "closed", Reason: "a closed batch is not activity, so no surface shows it and Den filters it out"}},
 	Check: func(r *invariants.Run) {
 		var doc struct {
 			Values []struct {
@@ -97,7 +96,7 @@ var surfaces = []invariants.Invariant{{
 		r.Expect(len(labels), "batch phases")
 		for phase, label := range labels {
 			if label == "" || !onSurface[label] {
-				r.ReportInput(snib.InputSite{File: phases, Line: lines[phase], Key: phase}, "batch phase %s is labelled %q, which is no surface's activity_label", phase, label)
+				r.ReportInput(snib.InputSite{File: phases, Line: lines[phase], Key: phase}, invariants.ID{Call: "check", Finding: "violation", Key: phase}, "batch phase %s is labelled %q, which is no surface's activity_label", phase, label)
 			}
 		}
 	},
@@ -115,7 +114,7 @@ var surfaces = []invariants.Invariant{{
 			if strings.HasPrefix(id, "implement_") {
 				implement++
 				if !executionmode.Known(row.ExecutionMode) {
-					r.ReportInput(surfaceSite(r, id), "surface %s maps to no execution-mode family", id)
+					r.ReportInput(surfaceSite(r, id), invariants.ID{Call: "check", Finding: "violation", Key: surfaceSite(r, id).Key}, "surface %s maps to no execution-mode family", id)
 				}
 			}
 		}
@@ -134,12 +133,12 @@ var surfaces = []invariants.Invariant{{
 			skills++
 			keys, err := frontmatterKeys(f.Text())
 			if err != nil {
-				r.ReportInput(snib.InputSite{File: "lycaon/config/packs/" + f.Rel, Line: 1, Key: "frontmatter"}, "%s: %v", f.Rel, err)
+				r.ReportInput(snib.InputSite{File: "lycaon/config/packs/" + f.Rel, Line: 1, Key: "frontmatter"}, invariants.ID{Call: "check", Finding: "violation", Key: "frontmatter"}, "%s: %v", f.Rel, err)
 				continue
 			}
 			for key, line := range keys {
 				if !contains(skillFrontmatterKeys, key) {
-					r.ReportInput(snib.InputSite{File: "lycaon/config/packs/" + f.Rel, Line: line, Key: key}, "%s: undocumented frontmatter key %q", f.Rel, key)
+					r.ReportInput(snib.InputSite{File: "lycaon/config/packs/" + f.Rel, Line: line, Key: key}, invariants.ID{Call: "check", Finding: "violation", Key: key}, "%s: undocumented frontmatter key %q", f.Rel, key)
 				}
 			}
 		}
@@ -152,7 +151,7 @@ var surfaces = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for file, p := range invariants.ProfileFiles(r) {
 			if p.ToolAllowed("wait") && (!contains(p.WaitConditions, "http_ready") || !contains(p.WaitConditions, "port_ready")) {
-				r.ReportInput(snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: p.ID}, "wait profile %s conditions %v lack http_ready or port_ready", p.ID, p.WaitConditions)
+				r.ReportInput(snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: p.ID}, invariants.ID{Call: "check", Finding: "violation", Key: p.ID}, "wait profile %s conditions %v lack http_ready or port_ready", p.ID, p.WaitConditions)
 			}
 		}
 	},
@@ -165,7 +164,7 @@ var surfaces = []invariants.Invariant{{
 			blob := strings.Join([]string{entry.Title, entry.Message, entry.SuggestedAction}, "\n")
 			conditional := strings.Contains(blob, "{% if") || strings.Contains(blob, "{%- if")
 			if !entry.UsesDefaults() && entry.IsUserVisible() && conditional && len(entry.Scenarios) == 0 {
-				r.ReportInput(NoticeSite(r, code), "notice %s has conditional copy and no scenarios", code)
+				r.ReportInput(NoticeSite(r, code), invariants.ID{Call: "check", Finding: "violation", Key: NoticeSite(r, code).Key}, "notice %s has conditional copy and no scenarios", code)
 			}
 		}
 	},

@@ -315,6 +315,9 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         if recovery:
             recoveries.append({"value": value, **recovery})
 
+    primary_exc: BaseException | None = None
+    restore_ok = True
+    restore_probe: dict | None = None
     try:
         set_animations("true")
         portal_default = wait_for_portal_boolean(
@@ -377,11 +380,22 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
                 streams = app_off.streams()
         finally:
             app_off.stop()
+    except BaseException as exc:
+        primary_exc = exc
+        raise
     finally:
         try:
             set_animations(original_anim)
-        except CaseUnavailable:
-            pass
+            restore_probe = {"target": original_anim, "restored": True}
+        except (CaseUnavailable, CaseFailed, OSError, subprocess.SubprocessError) as restore_err:
+            restore_ok = False
+            restore_probe = {"target": original_anim, "restored": False, "error": str(restore_err)}
+        if primary_exc is not None and not restore_ok and isinstance(primary_exc, (CaseFailed, CaseUnavailable)):
+            existing = getattr(primary_exc, "observations", None)
+            if not isinstance(existing, dict):
+                existing = {}
+                primary_exc.observations = existing
+            existing["restore_animations_probe"] = restore_probe
 
     steady_off = anim_off_diffs if region is not None or len(anim_off_diffs) < 3 else anim_off_diffs[1:-1]
     if any(d["changed_pixels"] > 0 for d in steady_off):
@@ -391,6 +405,19 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
             "portal_reduced_motion": portal_reduced,
             "anim_on_diffs": anim_on_diffs,
             "anim_off_diffs": anim_off_diffs,
+            "restore_animations_probe": restore_probe,
+            **({"dconf_env_recoveries": recoveries} if recoveries else {}),
+        }
+        raise failure
+
+    if not restore_ok:
+        failure = CaseFailed("reduced-motion-animations-restore-failed")
+        failure.observations = {
+            "portal_default": portal_default,
+            "portal_reduced_motion": portal_reduced,
+            "anim_on_diffs": anim_on_diffs,
+            "anim_off_diffs": anim_off_diffs,
+            "restore_animations_probe": restore_probe,
             **({"dconf_env_recoveries": recoveries} if recoveries else {}),
         }
         raise failure
@@ -403,6 +430,7 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         "witness_on": witness_on,
         "witness_off": witness_off,
         "desktop": app_off.observations,
+        "restore_animations_probe": restore_probe,
         **({"dconf_env_recoveries": recoveries} if recoveries else {}),
     }
     return observations, streams

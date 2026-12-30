@@ -118,8 +118,8 @@ class StartSampleTests(unittest.TestCase):
 
 
 IDLE_LIMITS = {'engine_cpu_percent': 20.0, 'engine_wakeups_per_second': 50.0}
-TURN_WORK = [{'store_statements': 10, 'process_launches': 0}] * 3
-SOAK_WORK = {'engine_wakeups_per_turn': [500, 500, 500], 'engine_cpu_ticks_per_turn': [400, 400, 400],
+TURN_WORK = [{'store_statements': 10, 'process_launches': 0}] * 5
+SOAK_WORK = {'engine_wakeups_per_turn': [500] * 5, 'engine_cpu_ticks_per_turn': [400] * 5,
              'engine_work_per_turn': TURN_WORK}
 
 
@@ -254,8 +254,8 @@ class ResourceSampleTests(unittest.TestCase):
 
     def test_per_turn_work_growth_and_busy_recovery_are_failures_in_counts(self):
         rows = self.rows()
-        growing = {'samples': [dict(rows[-1], desktop_tree_rss_bytes=rows[-1]['rss_bytes'])], 'turns': 3,
-                   'engine_wakeups_per_turn': [500, 500, 1500], 'engine_cpu_ticks_per_turn': [400, 400, 400],
+        growing = {'samples': [dict(rows[-1], desktop_tree_rss_bytes=rows[-1]['rss_bytes'])], 'turns': 5,
+                   'engine_wakeups_per_turn': [500, 500, 500, 500, 1500], 'engine_cpu_ticks_per_turn': [400] * 5,
                    'engine_work_per_turn': TURN_WORK}
         facts = self.probe(self.rows(), soak=growing)[0]
         self.assertEqual([failure['metric'] for failure in facts['failures']], ['soak.engine_wakeups_turn_growth'])

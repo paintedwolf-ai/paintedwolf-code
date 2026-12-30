@@ -253,3 +253,19 @@ func TestDiagnosticFactsFromDataNeverClassifiesOrForwardsToolProperties(t *testi
 		t.Fatalf("absent tool leaked paintedwolf.tool_is_task: %#v", absent)
 	}
 }
+
+func TestDiagnosticFactsDeriveGitPreconditionReasonFlags(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		flag   string
+	}{
+		{"linked_storage_missing", "paintedwolf.git_linked_storage_missing"},
+		{"storage_link_not_followed", "paintedwolf.git_storage_link_not_followed"},
+		{"marks_of_another_bisect", "paintedwolf.git_marks_of_another_bisect"},
+	} {
+		got := DiagnosticFactsFromData(map[string]any{"reason": tc.reason})
+		if got[tc.flag] != true {
+			t.Errorf("reason %q: %s = %v, want true", tc.reason, tc.flag, got[tc.flag])
+		}
+	}
+}

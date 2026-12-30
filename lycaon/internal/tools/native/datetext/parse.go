@@ -2,6 +2,7 @@ package datetext
 
 import (
 	"errors"
+	"math"
 	"strconv"
 	"time"
 )
@@ -15,15 +16,32 @@ type relative struct {
 	years, months, days, seconds int64
 }
 
-func (r *relative) add(o relative) {
-	r.years += o.years
-	r.months += o.months
-	r.days += o.days
-	r.seconds += o.seconds
+func (r *relative) add(o relative) error {
+	years, ok := addInt64(r.years, o.years)
+	if !ok {
+		return ErrInvalid
+	}
+	months, ok := addInt64(r.months, o.months)
+	if !ok {
+		return ErrInvalid
+	}
+	days, ok := addInt64(r.days, o.days)
+	if !ok {
+		return ErrInvalid
+	}
+	seconds, ok := addInt64(r.seconds, o.seconds)
+	if !ok {
+		return ErrInvalid
+	}
+	r.years, r.months, r.days, r.seconds = years, months, days, seconds
+	return nil
 }
 
-func (r relative) negate() relative {
-	return relative{years: -r.years, months: -r.months, days: -r.days, seconds: -r.seconds}
+func (r relative) negate() (relative, error) {
+	if r.years == math.MinInt64 || r.months == math.MinInt64 || r.days == math.MinInt64 || r.seconds == math.MinInt64 {
+		return relative{}, ErrInvalid
+	}
+	return relative{years: -r.years, months: -r.months, days: -r.days, seconds: -r.seconds}, nil
 }
 
 type parser struct {
@@ -92,11 +110,11 @@ func (p *parser) item(afterTime bool) error {
 // epoch reads @SECONDS[.FRACTION], which stands alone.
 func (p *parser) epoch() error {
 	t, ok := p.peek(1)
-	if !ok || t.kind != tokNumber || p.pos != 0 || len(p.toks) != 2 {
+	if !ok || t.kind != tokNumber || t.overflow || p.pos != 0 || len(p.toks) != 2 {
 		return ErrInvalid
 	}
 	nanos := fraction(t.frac)
-	if t.value < 0 {
+	if t.negative() {
 		nanos = -nanos
 	}
 	at := time.Unix(t.value, nanos)
@@ -111,9 +129,15 @@ func (p *parser) signedNumber(t token, afterTime bool) error {
 		return p.offset(t)
 	}
 	if u, ok := units[p.peekWord(1)]; ok && t.frac == "" {
+		if t.overflow {
+			return ErrInvalid
+		}
+		scaled, err := u.scale(t.value)
+		if err != nil {
+			return err
+		}
 		p.pos += 2
-		p.relative(u.scale(t.value))
-		return nil
+		return p.relative(scaled)
 	}
 	return ErrInvalid
 }
@@ -124,7 +148,7 @@ func (p *parser) offset(t token) error {
 		return ErrInvalid
 	}
 	sign, hours := int64(1), t.value
-	if hours < 0 {
+	if t.negative() {
 		sign, hours = -1, -hours
 	}
 	minutes := int64(0)
@@ -164,12 +188,15 @@ func (p *parser) number(t token) error {
 		return nil
 	}
 	if u, ok := units[p.peekWord(1)]; ok {
-		if t.frac != "" {
+		if t.frac != "" || t.overflow {
 			return ErrInvalid
 		}
+		scaled, err := u.scale(t.value)
+		if err != nil {
+			return err
+		}
 		p.pos += 2
-		p.relative(u.scale(t.value))
-		return nil
+		return p.relative(scaled)
 	}
 	p.pos++
 	return p.pureNumber(t)
@@ -215,9 +242,12 @@ func (p *parser) word(t token) error {
 	if n, ok := ordinals[w]; ok {
 		next := p.peekWord(1)
 		if u, ok := units[next]; ok {
+			scaled, err := u.scale(n)
+			if err != nil {
+				return err
+			}
 			p.pos += 2
-			p.relative(u.scale(n))
-			return nil
+			return p.relative(scaled)
 		}
 		if d, ok := lookupWeekday(next); ok {
 			p.pos += 2
@@ -226,9 +256,12 @@ func (p *parser) word(t token) error {
 		return ErrInvalid
 	}
 	if u, ok := units[w]; ok {
+		scaled, err := u.scale(1)
+		if err != nil {
+			return err
+		}
 		p.pos++
-		p.relative(u.scale(1))
-		return nil
+		return p.relative(scaled)
 	}
 	if offset, ok := zones[w]; ok {
 		p.pos++
@@ -239,9 +272,9 @@ func (p *parser) word(t token) error {
 	case "today", "now":
 		p.it.rels = true
 	case "yesterday":
-		p.relative(relative{days: -1})
+		return p.relative(relative{days: -1})
 	case "tomorrow":
-		p.relative(relative{days: 1})
+		return p.relative(relative{days: 1})
 	default:
 		return ErrInvalid
 	}
@@ -270,13 +303,17 @@ func (p *parser) zone(offset int64) error {
 }
 
 // relative records one relative item; a following ago negates only it.
-func (p *parser) relative(r relative) {
+func (p *parser) relative(r relative) error {
 	if p.peekWord(0) == "ago" {
-		r = r.negate()
+		var err error
+		r, err = r.negate()
+		if err != nil {
+			return err
+		}
 		p.pos++
 	}
 	p.it.rels = true
-	p.it.rel.add(r)
+	return p.it.rel.add(r)
 }
 
 // fraction converts decimal digits after the point to nanoseconds.

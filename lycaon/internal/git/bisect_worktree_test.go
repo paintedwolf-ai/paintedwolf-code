@@ -82,7 +82,8 @@ func TestBisectMainAndLinkedWorktreeAreIndependent(t *testing.T) {
 	}
 
 	// Clearing the linked worktree's bisect must leave main's bisect untouched.
-	testutil.FailErr(t, "ClearBisect linked", ClearBisect(ctx, wtDir))
+	_, err = ClearBisect(ctx, wtDir)
+	testutil.FailErr(t, "ClearBisect linked", err)
 	if got := runGitCmd(t, wtDir, "for-each-ref", "refs/bisect/"); got != "" {
 		t.Fatalf("linked worktree still has bisect refs after ClearBisect: %q", got)
 	}

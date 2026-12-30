@@ -60,8 +60,8 @@ func TestCreateWithContentAtomicAndReplayIdentity(t *testing.T) {
 		Content:  strPtr("different\n"),
 		Encoding: "utf-8",
 	})
-	if err == nil {
-		t.Fatal("expected error on conflicting replay payload")
+	if !errors.Is(err, ErrSourceMutationConflict) {
+		t.Fatalf("conflicting replay err = %v, want ErrSourceMutationConflict", err)
 	}
 
 	// 4. Absent-only semantics: creating over an occupied path fails with ErrSourceExists and preserves disk bytes.
@@ -96,8 +96,8 @@ func TestCreateWithContentAtomicAndReplayIdentity(t *testing.T) {
 	if _, err := svc.Create(ctx, emptyOpID, p, SourceEntryCreateRequest{
 		Path: "empty-explicit.txt",
 		Kind: SourceEntryFile,
-	}); err == nil {
-		t.Fatal("expected idempotency conflict between explicit empty and omitted content")
+	}); !errors.Is(err, ErrSourceMutationConflict) {
+		t.Fatalf("explicit empty vs omitted replay err = %v, want ErrSourceMutationConflict", err)
 	}
 	// Omitted-content create preserves legacy digest compatibility.
 	legacyOpID := uuid.NewString()
@@ -146,7 +146,7 @@ func TestGuardedDeletePreservesInterveningEditsBeforeRequestAndAtHeldBoundary(t 
 	testutil.FailErr(t, "create A", err)
 
 	// Intervening writer saves content B before guarded delete arrives.
-	contentB := "intervening-content-B\n"
+	contentB := "intervening-edit-BB!\n"
 	_, err = svc.Write(ctx, uuid.NewString(), p, SourceWriteRequest{
 		Path:       "untracked.ts",
 		Content:    contentB,
@@ -155,8 +155,12 @@ func TestGuardedDeletePreservesInterveningEditsBeforeRequestAndAtHeldBoundary(t 
 	})
 	testutil.FailErr(t, "write B", err)
 
-	// Guarded delete expecting tip A MUST reject with ErrSourceWriteConflict and leave B intact on disk.
-	err = svc.Delete(ctx, uuid.NewString(), p, SourceDeleteRequest{
+	// Guarded delete expecting tip A MUST reject with ErrSourceWriteConflict before entering the effect boundary.
+	precheckCtx := WithSourceEffect(ctx, func() error {
+		t.Fatal("stale guarded delete must reject before entering startSourceEffect")
+		return nil
+	})
+	err = svc.Delete(precheckCtx, uuid.NewString(), p, SourceDeleteRequest{
 		Path:       "untracked.ts",
 		BaseSHA256: createdA.SHA256,
 	})
@@ -169,10 +173,13 @@ func TestGuardedDeletePreservesInterveningEditsBeforeRequestAndAtHeldBoundary(t 
 		t.Fatalf("intervening content B was not preserved: got %q", onDisk)
 	}
 
-	// Held-boundary test: an external in-place edit lands at the actual startSourceEffect
+	// Held-boundary test: an equal-length external in-place edit lands at the actual startSourceEffect
 	// mutation boundary inside svc.Delete (after planning and before Trash move).
 	shaB := textfile.SHA256([]byte(contentB))
-	contentC := "held-boundary-edit-C\n"
+	contentC := "held-boundary-ed-CC!\n"
+	if len(contentB) != len(contentC) {
+		t.Fatalf("test invariant: contentB (%d) and contentC (%d) must have equal length", len(contentB), len(contentC))
+	}
 	absTarget := filepath.Join(root, "untracked.ts")
 	svcHeld := NewSourceMutationService(nil, nil)
 	svcHeld.Effects.trash = func(_ context.Context, absPath string) (desktoptrash.Receipt, error) {

@@ -16,7 +16,7 @@ import type { createFileMutationCommands } from "../commands/file-mutation-comma
 import type { createFilesTreeReveal } from "../tree/files-tree-reveal.ts";
 import { addToChat } from "../../chat/composer/add-to-chat.ts";
 import { EditorView } from "@codemirror/view";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { editorSymbolTarget, type EditorSymbolTarget } from "../editor/editor-symbol-target.ts";
 import { getFilesEditorView } from "../editor/files-editor-host.ts";
 import { type FilesTreeSelection } from "../tree/files-tree-context.ts";
@@ -127,7 +127,7 @@ export function createFileContextActions(options: FileContextDependencies) {
       const desc = workerWorkspaceDescriptor(pid, workspaceKey);
       const wsRoot = workerWorkspaceRoot(pid, workspaceKey, rootId);
       const label = workerWorkspaceLabel(desc);
-      void copyTextToClipboard(formatWorkerCopyPath(label, wsRoot?.display_prefix, path));
+      void copyToClipboard(formatWorkerCopyPath(label, wsRoot?.display_prefix, path));
     },
     hasProjectRoot: (rootId) => options.filesRoots().some((r) => r.id === rootId),
     isWorkerTab: (bufferKey) => isWorkerFileBuffer(bufferForKey(bufferKey)),
@@ -216,7 +216,7 @@ export function createFileContextActions(options: FileContextDependencies) {
         const desc = workerWorkspaceDescriptor(pid, buf.workspaceKey);
         const wsRoot = workerWorkspaceRoot(pid, buf.workspaceKey, buf.rootId);
         const label = buf.workerLabel?.trim() || workerWorkspaceLabel(desc);
-        void copyTextToClipboard(formatWorkerCopyPath(label, buf.workerDisplayPrefix ?? wsRoot?.display_prefix, buf.path));
+        void copyToClipboard(formatWorkerCopyPath(label, buf.workerDisplayPrefix ?? wsRoot?.display_prefix, buf.path));
         return;
       }
       options.copyAbsolutePathRef(buf.rootId, buf.path);
@@ -251,20 +251,20 @@ export function createFileContextActions(options: FileContextDependencies) {
       if (!p) return;
       const root = options.filesRoots().find((r) => r.id === buf?.rootId);
       if (!root) return;
-      void copyTextToClipboard(`${absolutePathForBuffer(root.path, p)}:${line}`);
+      void copyToClipboard(`${absolutePathForBuffer(root.path, p)}:${line}`);
     },
     copyRelativePathLine: (path, line) => {
       const buf = options.activeBuffer();
       const p = path.trim() || buf?.path || "";
       if (!p) return;
-      void copyTextToClipboard(`${p}:${line}`);
+      void copyToClipboard(`${p}:${line}`);
     },
     addPathLineToChat: (path, line) => {
       const buf = options.activeBuffer();
       const p = path.trim() || buf?.path || "";
       const rootId = buf?.rootId ?? "";
       if (!p || !rootId) return;
-      void copyTextToClipboard(`${p}:${line}`);
+      void copyToClipboard(`${p}:${line}`);
       void options.addPathToChat(rootId, p, false);
     },
     revealInTree: options.revealInTree,
@@ -342,16 +342,16 @@ export function createFilePathIntents(options: Pick<FilesScope, "projectId" | "f
 }) {
   const copyAbsolutePathRef = (rootId: string, path: string) => {
     if (isOutsideRoot(options.projectId(), rootId)) {
-      void copyTextToClipboard(outsideHostPath(path));
+      void copyToClipboard(outsideHostPath(path));
       return;
     }
     const root = options.filesRoots().find((r) => r.id === rootId);
     if (!root) return;
-    void copyTextToClipboard(absolutePathForBuffer(root.path, path));
+    void copyToClipboard(absolutePathForBuffer(root.path, path));
   };
 
   const copyRelativePathRef = (_rootId: string, path: string) => {
-    void copyTextToClipboard(path);
+    void copyToClipboard(path);
   };
 
   const reportAddToChatFailure = (failure: unknown, projectId: string) => {
@@ -423,10 +423,10 @@ export function createFilePathIntents(options: Pick<FilesScope, "projectId" | "f
     return {
       copyPath: () => {
         if (abs) {
-          void copyTextToClipboard(abs);
+          void copyToClipboard(abs);
         }
       },
-      copyRelativePath: () => void copyTextToClipboard(buf.path),
+      copyRelativePath: () => void copyToClipboard(buf.path),
       addToChat: () => {
         const rootId = buf.rootId.trim();
         if (!rootId) return;

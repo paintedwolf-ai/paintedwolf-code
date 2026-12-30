@@ -218,3 +218,76 @@ func TestHandleCreateProjectSourceEntryTransportContentEncodingValidation(t *tes
 		t.Fatalf("rejected dir1 should not exist, stat err = %v", err)
 	}
 }
+
+func durableTestOperations() Operations {
+	return Operations{
+		CopyProjectSource:        Operation{ID: "copyProjectSource", Method: http.MethodPost, Path: "/v1/projects/{id}/source/copy"},
+		CreateProjectSourceEntry: Operation{ID: "createProjectSourceEntry", Method: http.MethodPost, Path: "/v1/projects/{id}/source/entries"},
+		DeleteProjectSource:      Operation{ID: "deleteProjectSource", Method: http.MethodDelete, Path: "/v1/projects/{id}/source"},
+		RedoProjectSourceHistory: Operation{ID: "redoProjectSourceHistory", Method: http.MethodPost, Path: "/v1/projects/{id}/source/history/redo"},
+		RenameProjectSource:      Operation{ID: "renameProjectSource", Method: http.MethodPost, Path: "/v1/projects/{id}/source/rename"},
+		UndoProjectSourceHistory: Operation{ID: "undoProjectSourceHistory", Method: http.MethodPost, Path: "/v1/projects/{id}/source/history/undo"},
+	}
+}
+
+func assertPanics(t *testing.T, label string, fn func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("%s: expected panic, got none", label)
+		}
+	}()
+	fn()
+}
+
+func TestSourceRequestHandlerPanicsOnUndeclaredOrMismatchedOperation(t *testing.T) {
+	ops := durableTestOperations()
+	m := &Mutations{operations: ops}
+	noop := func(http.ResponseWriter, *http.Request) {}
+
+	assertPanics(t, "undeclared operation ID", func() {
+		m.SourceRequestHandler(Operation{
+			ID:     "replaceProjectSource",
+			Method: http.MethodPut,
+			Path:   "/v1/projects/{id}/source",
+		}, noop)
+	})
+
+	assertPanics(t, "declared ID with mismatched method", func() {
+		m.SourceRequestHandler(Operation{
+			ID:     ops.DeleteProjectSource.ID,
+			Method: http.MethodPost,
+			Path:   ops.DeleteProjectSource.Path,
+		}, noop)
+	})
+
+	assertPanics(t, "declared ID with mismatched path", func() {
+		m.SourceRequestHandler(Operation{
+			ID:     ops.DeleteProjectSource.ID,
+			Method: ops.DeleteProjectSource.Method,
+			Path:   "/v1/projects/{id}/source/other",
+		}, noop)
+	})
+}
+
+func TestSourceRequestHandlerPanicsOnDuplicateRegistration(t *testing.T) {
+	ops := durableTestOperations()
+	m := &Mutations{operations: ops}
+	called := ""
+	first := func(http.ResponseWriter, *http.Request) { called = "first" }
+	second := func(http.ResponseWriter, *http.Request) { called = "second" }
+
+	m.SourceRequestHandler(ops.DeleteProjectSource, first)
+	assertPanics(t, "duplicate durable operation registration", func() {
+		m.SourceRequestHandler(ops.DeleteProjectSource, second)
+	})
+
+	_, handler, ok := m.sourceRequestOperation(ops.DeleteProjectSource.ID)
+	if !ok {
+		t.Fatalf("expected %q to remain registered after rejected duplicate", ops.DeleteProjectSource.ID)
+	}
+	handler(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete, "/v1/projects/p1/source", nil))
+	if called != "first" {
+		t.Fatalf("registered handler after rejected duplicate = %q, want %q", called, "first")
+	}
+}

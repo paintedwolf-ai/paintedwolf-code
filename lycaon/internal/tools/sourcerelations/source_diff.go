@@ -187,7 +187,11 @@ func (b *rootBinder) lineActors(ctx context.Context, versionID string) (func(lin
 	for _, iv := range res.Intervals {
 		actor := string(sourceledger.ClassifyActor(iv.Origin, iv.SessionID, b.cfg.SessionID))
 		for line := iv.StartLine; line <= iv.EndLine; line++ {
-			actors[line] = actor
+			if prev, exists := actors[line]; exists && prev != actor {
+				actors[line] = string(sourceledger.ActorMixed)
+			} else {
+				actors[line] = actor
+			}
 		}
 	}
 	return func(line int) string {

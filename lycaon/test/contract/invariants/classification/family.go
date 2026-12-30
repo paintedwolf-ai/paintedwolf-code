@@ -53,10 +53,10 @@ func coverageIssueReasonsFollowTypedChecks(r *invariants.Run) {
 				reason := literalReason(pkg, lit)
 				switch {
 				case reason == nil:
-					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "a coverage issue must name a constant reason")
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "a coverage issue must name a constant reason")
 				case constant.Compare(reason, token.EQL, fallback.Val()):
 				case !underTypedErrorCheck(pkg, stack):
-					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "coverage reason %s is named without an errors.Is or errors.As test of its cause", reason.ExactString())
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "coverage reason %s is named without an errors.Is or errors.As test of its cause", reason.ExactString())
 				}
 				return true
 			})

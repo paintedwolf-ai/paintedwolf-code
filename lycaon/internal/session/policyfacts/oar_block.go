@@ -231,6 +231,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveGrepStoppedFiles(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
 	ObserveWorkerStartedInNewChat(gc, raised)
+	ObserveGitStashUnfinished(gc, raised)
 	var publication pythonPublication
 	if len(raised.PythonUnresolvedPlaces) > 0 {
 		publication.places, publication.display, publication.total = projectPythonReferencePlaces(raised.PythonUnresolvedPlaces)
@@ -239,6 +240,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObservePythonOutsidePaths(ctx, gc, raised.PythonOutsidePaths)
 	ObserveHTTPRequestWebPage(gc, raised)
 	ObserveHTTPRequestLoopbackOtherSession(gc, raised)
+	ObserveGitChangeUnrecorded(gc, raised)
 	ObserveSourceParsingFeedback(gc, raised)
 	m.ObserveDeferredUnactivated(ctx, gc, sess.ID)
 	loopguard.ObserveDoomLoopWarn(gc, doomCompletionCountAfter, loopguard.DoomLoopMaxAttempts, tool, args)

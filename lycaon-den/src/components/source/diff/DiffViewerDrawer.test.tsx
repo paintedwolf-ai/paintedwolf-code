@@ -4,6 +4,7 @@ import { diffViewerFixture } from "../../../test/source-reader-fixture.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { DiffViewerDrawer } from "./DiffViewerDrawer.tsx";
+import { createNoticeStore, registerNoticePublisher } from "../../../notices/notice-store.ts";
 import { resetDiffViewerForTests } from "../../../platform/navigation/in-app-diff.ts";
 import { syncDisplayPrefsFromSnapshot } from "../../../settings/appearance/display-prefs.ts";
 import { setAppStateSnapshot } from "../../../store/app-state-snapshot.ts";
@@ -12,6 +13,10 @@ import { EMPTY_APP_STATE_V1 } from "../../../../shared/app-state-types.ts";
 vi.mock("../../../platform/runtime.ts", async (original) => ({
   ...await original<typeof import("../../../platform/runtime.ts")>(),
   isTauriRuntime: () => true, tauriPlatform: () => "macos",
+}));
+const tauriInvoke = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => tauriInvoke(...args),
 }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }));
 vi.mock("../../../platform/persistence/app-state.ts", async (original) => ({
@@ -58,6 +63,9 @@ describe("DiffViewerDrawer", () => {
     openInExternalEditor.mockClear();
     revealInFileManager.mockClear();
     addToChat.mockClear();
+    tauriInvoke.mockReset();
+    tauriInvoke.mockResolvedValue(undefined);
+    registerNoticePublisher(null);
   });
 
   it("renders an in-hand diff payload with the diff view and New file badge", async () => {
@@ -224,5 +232,36 @@ describe("DiffViewerDrawer", () => {
       expect(sink).toHaveBeenCalledWith(expect.objectContaining({ action: "reveal", rootId: "r1", path: "src/app.ts" }));
       await waitFor(() => expect(diffViewerRequest()).toBeNull());
     } finally { stop(); stopLookup(); }
+  });
+
+  it("does not mark path copied and publishes a notice when clipboard write is refused", async () => {
+    const store = createNoticeStore();
+    registerNoticePublisher(store);
+    tauriInvoke.mockRejectedValueOnce(new Error("clipboard refused"));
+    try {
+      render(() => (
+        <DiffViewerDrawer
+          request={diffViewerFixture({ projectId: "p1", path: "src/app.ts", before: "a\n", after: "b\n" })}
+          rootRefs={[]}
+        />
+      ));
+      const copyBtn = screen.getByTestId("diff-viewer-copy");
+      fireEvent.click(copyBtn);
+      await waitFor(() =>
+        expect(tauriInvoke).toHaveBeenCalledWith("write_clipboard_text", { text: "src/app.ts" }),
+      );
+      await Promise.resolve();
+      expect(copyBtn.classList.contains("den-diff-viewer__tool--ok")).toBe(false);
+      const notices = [...store.index().values()].flat();
+      expect(notices).toHaveLength(1);
+      expect(notices[0]?.title).toBe("Copy failed");
+
+      fireEvent.click(copyBtn);
+      await waitFor(() =>
+        expect(copyBtn.classList.contains("den-diff-viewer__tool--ok")).toBe(true),
+      );
+    } finally {
+      registerNoticePublisher(null);
+    }
   });
 });

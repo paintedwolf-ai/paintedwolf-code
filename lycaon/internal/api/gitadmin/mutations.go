@@ -2,6 +2,7 @@ package gitadmin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -16,8 +17,10 @@ import (
 // gitBranchListMax caps the branch picker list.
 const gitBranchListMax = 200
 
-// gitCommandFailed answers a refused git command with host copy; git's own
-// output stays in the log because it can carry remote URLs and paths.
+// gitCommandFailed answers a refused git command with the code's notice, which
+// holds the words for each reason; an error that knows its facts hands over
+// only the keys declared by that notice. Git's own output stays in the log
+// because it can carry remote URLs.
 func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code wire.ApiErrorCode, message string, err error) {
 	s.gitCommandFailedDetails(w, r, code, nil, message, err)
 }
@@ -26,7 +29,69 @@ func (s *Handler) gitCommandFailedDetails(w http.ResponseWriter, r *http.Request
 	if s.responses.Logger != nil {
 		s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", code, "path", r.URL.Path, "err", err)
 	}
-	s.responses.FailDetails(w, code, details, message)
+	if code == wire.ApiErrorCodeGitCommitFailed {
+		var locked *git.IndexLockedError
+		if errors.As(err, &locked) {
+			d := map[string]any{"reason": "index_locked", "lock_file": locked.LockFile}
+			if locked.Unfinished != 0 {
+				d = map[string]any{"reason": "commit_unfinished", "process_id": locked.Unfinished}
+			}
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitCommitFailed, d, message)
+			return
+		}
+	}
+	if code == wire.ApiErrorCodeGitPullFailed {
+		var pullRefusal *git.PullRefusal
+		if errors.As(err, &pullRefusal) {
+			data := pullRefusal.Data()
+			d := map[string]any{
+				"reason":                data["reason"],
+				"git_pull_branch":       data["git_pull_branch"],
+				"git_pull_remote":       data["git_pull_remote"],
+				"git_pull_named_remote": data["git_pull_named_remote"],
+			}
+			if upstream, ok := data["git_pull_upstream"]; ok {
+				d["git_pull_upstream"] = upstream
+			}
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, d, message)
+			return
+		}
+	}
+	if opDetails := operationNoticeDetails(err); opDetails != nil {
+		if code == wire.ApiErrorCodeGitPullFailed {
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, opDetails, message)
+			return
+		}
+		if code == wire.ApiErrorCodeGitCheckoutFailed {
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitCheckoutFailed, opDetails, message)
+			return
+		}
+		if code == wire.ApiErrorCodeGitDiscardFailed {
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitDiscardFailed, opDetails, message)
+			return
+		}
+		if code == wire.ApiErrorCodeGitStashFailed {
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, opDetails, message)
+			return
+		}
+	}
+	if len(details) > 0 {
+		s.responses.FailDetails(w, code, details, message)
+		return
+	}
+	s.responses.Fail(w, code, message)
+}
+
+func operationNoticeDetails(err error) map[string]any {
+	var opErr *git.OperationError
+	if !errors.As(err, &opErr) {
+		return nil
+	}
+	data := opErr.Data()
+	return map[string]any{
+		"reason": data["reason"],
+		"path":   data["path"],
+	}
 }
 
 // HandleGitBranches lists the repository's local branches for the Git tab picker.

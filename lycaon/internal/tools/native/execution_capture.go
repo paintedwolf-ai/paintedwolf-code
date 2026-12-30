@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -49,6 +50,12 @@ func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.Tool
 // readOpenedBytes takes ownership of the checked descriptor, including
 // close failures, budget reservation and the content observation.
 func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64) (data []byte, release func(), finalErr error) {
+	return e.readOpenedWith(ctx, tc, resolved, file, maximum, func(reader io.Reader) ([]byte, func(), error) {
+		return e.readWholeInput(ctx, reader, maximum, resolved.DisplayPath)
+	})
+}
+
+func (e ExecutionRevisions) readOpenedWith(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64, readBytes func(io.Reader) ([]byte, func(), error)) (data []byte, release func(), finalErr error) {
 	if err := e.admitOpenedRead(ctx, tc, resolved, file); err != nil {
 		return nil, nil, err
 	}
@@ -70,6 +77,11 @@ func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolCo
 			observation.Commit()
 		}
 	}()
+	observer := fspath.DiskReadObserverFromContext(ctx)
+	var floor fspath.ChangeFloor
+	if observer != nil {
+		floor = fspath.FileChangeFloor(file)
+	}
 	info, err := file.Stat()
 	if err != nil {
 		return nil, nil, err
@@ -80,13 +92,17 @@ func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolCo
 	if !resolved.Compressed && info.Size() > maximum {
 		return nil, nil, sourceview.AccessCommand.SizeReject("read", resolved.DisplayPath, info.Size(), maximum)
 	}
+	var obsBefore fspath.FileObservation
+	if observer != nil {
+		obsBefore = fspath.ObserveFile(info)
+	}
 	var reader io.Reader = file
 	if resolved.Compressed {
-		release, err := e.reserveWorking(ctx, zstdcodec.StreamReaderMemoryReservation)
+		releaseDecoder, err := e.reserveWorking(ctx, zstdcodec.StreamReaderMemoryReservation)
 		if err != nil {
 			return nil, nil, err
 		}
-		defer release()
+		defer releaseDecoder()
 		decoder, err := zstdcodec.NewStreamDecoder(file)
 		if err != nil {
 			return nil, nil, err
@@ -95,7 +111,24 @@ func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolCo
 		reader = decoder
 	}
 	observation = e.observeFile(resolved, nil, info)
-	return e.readWholeInput(ctx, observation.Wrap(ctx, reader), maximum, resolved.DisplayPath)
+	data, release, finalErr = readBytes(observation.Wrap(ctx, reader))
+	if finalErr != nil {
+		return nil, nil, finalErr
+	}
+	if observer != nil {
+		afterInfo, afterErr := file.Stat()
+		var obsAfter fspath.FileObservation
+		if afterErr == nil {
+			obsAfter = fspath.ObserveFile(afterInfo)
+		}
+		stable := !resolved.Compressed && afterErr == nil && obsBefore.Known && obsAfter == obsBefore
+		observer(fspath.DiskReadProof{
+			Observation: obsBefore,
+			Settled:     stable && floor.Settles(obsBefore),
+			Stable:      stable,
+		})
+	}
+	return data, release, nil
 }
 
 // BufferedBytes owns one admitted whole operand or staged result. It carries

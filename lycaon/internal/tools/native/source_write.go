@@ -124,8 +124,8 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 	return finishAgentMutation(ctx, tctx, mutation, journal, &result.Publication, err)
 }
 
-// newFileMode is a request's creation mode; zero leaves the ordinary mode.
-func newFileMode(mode os.FileMode) *os.FileMode {
+// newEntryMode is a request's creation mode; zero leaves the ordinary mode.
+func newEntryMode(mode os.FileMode) *os.FileMode {
 	if mode == 0 {
 		return nil
 	}
@@ -403,10 +403,16 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 	})
 }
 
-func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mode os.FileMode) (int, error) {
+// ordinaryDirMode is what a directory gets, less the umask, when nobody names
+// a mode for it.
+const ordinaryDirMode os.FileMode = 0o755
+
+// mkdirAgentPath creates a directory and its missing parents. A named mode is
+// that directory's alone and exact; nil gives it the ordinary one.
+func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mode *os.FileMode) (int, error) {
 	_, statErr := os.Lstat(target.Abs)
 	if statErr == nil {
-		return fseffect.MkdirAll(target.Location, mode)
+		return fseffect.MkdirAll(target.Location, ordinaryDirMode)
 	}
 	if !os.IsNotExist(statErr) {
 		return 0, statErr
@@ -422,13 +428,29 @@ func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 	var created int
 	effectErr := applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
 		var err error
-		created, err = fseffect.MkdirAll(target.Location, mode)
+		created, err = makeDirectory(target.Location, mode)
 		if created == 0 {
 			return writeUnchanged, err
 		}
 		return entryOutcome(err)
 	})
 	return created, effectErr
+}
+
+func makeDirectory(loc fseffect.Location, mode *os.FileMode) (int, error) {
+	if mode == nil {
+		return fseffect.MkdirAll(loc, ordinaryDirMode)
+	}
+	parents, err := fseffect.MkdirAll(fseffect.Location{Root: loc.Root, Rel: filepath.Dir(loc.Rel)}, ordinaryDirMode)
+	if err != nil {
+		return parents, err
+	}
+	created, err := fseffect.MkdirAll(loc, *mode)
+	if err != nil || created == 0 {
+		return parents + created, err
+	}
+	_, err = fseffect.UpdateMode(fseffect.ModeUpdateRequest{Location: loc, Update: func(os.FileMode) os.FileMode { return *mode }})
+	return parents + created, err
 }
 
 func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) error {

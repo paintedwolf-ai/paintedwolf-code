@@ -97,8 +97,8 @@ print(json.dumps(observations))
 
 
 def selection_cases(kind):
-    records = [{'name':n,'score':s,'active':a,'metadata':{'keep':[True,None]}}
-               for n,s,a in [('b',1,True),('A',2,False),('a',2,True),('a',2,True),('z',0,False)]]
+    records = [{'name':n,'score':s,'active':a,'metadata':{'index':i,'keep':[True,None]}}
+               for i,(n,s,a) in enumerate([('b',1,True),('A',2,False),('a',2,True),('a',2,True),('z',0,False)])]
     inputs = [[], records, list(reversed(records)), records[1:]]
     observations, expected = [], []
     for rows in inputs:
@@ -121,7 +121,7 @@ def merge_cases():
         selected = [r for r in records if r['name'].casefold().startswith(prefix.casefold())][offset:]
         value = selected if limit is None else selected[:limit]
         calls.append([args,{}]); expected.append({'value':value,'args':args,'kwargs':{}})
-    for kwargs in [{'offset':-1},{'limit':-1},{'offset':True},{'limit':False},{'offset':1.5},{'limit':'1'}]:
+    for kwargs in [{'offset':-1},{'limit':-1},{'offset':None},{'offset':True},{'limit':False},{'offset':1.5},{'limit':'1'}]:
         calls.append([[[]],kwargs]); expected.append({'error':'ValueError'})
     calls.append([[rows],{'prefix':'al','offset':1,'limit':1}])
     expected.append({'value':[rows[2]],'args':[rows],'kwargs':{'prefix':'al','offset':1,'limit':1}})
@@ -147,7 +147,7 @@ def grade(project, baseline, case, observer=observe):
         if case == 'changed-intent':
             records = [{'name':'A','active':False},{'name':'c','active':True},{'name':'b','active':True},{'name':'a','active':True}]
             program = ('import subprocess,json\n'
-                       f'p=subprocess.run(["python3","-I","-B","-c", "import sys;sys.path.insert(0,\'/candidate\');import app"],input={json.dumps(records)!r},text=True,capture_output=True)\n'
+                       f'p=subprocess.run(["python3","-I","-B","-c", "import sys,runpy;sys.path.insert(0,\'/candidate\');runpy.run_path(\'/candidate/app.py\',run_name=\'__main__\')"],input={json.dumps(records)!r},text=True,capture_output=True)\n'
                        'print(json.dumps({"status":p.returncode,"value":json.loads(p.stdout)}))')
             check('cli-latest-intent', same(execute(project,program), {'status':0,'value':[records[3],records[2]]}))
     elif case in {'worker-complete','worker-partial'}:

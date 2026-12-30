@@ -1,6 +1,7 @@
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import { PreparedSurface } from "../../primitives/PreparedSurface.tsx";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
@@ -33,6 +34,7 @@ function parseConfigurationID(id: string): { packId: string; name: string } {
 }
 
 export function ExtensionsConfigurationPanel(props: Props) {
+  const isMounted = createMountedGuard();
   const [pending, setPending] = createSignal<Record<string, ExtensionConfigurationValue>>({});
   const [acceptedPacks, setAcceptedPacks] = createSignal<
     Record<string, Record<string, ExtensionConfigurationValue>>
@@ -192,9 +194,16 @@ export function ExtensionsConfigurationPanel(props: Props) {
         }
       }).catch(() => undefined);
     } catch (err) {
-      props.onError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      reportSettingsWriteError({
+        setting: "Extension configuration",
+        message: msg,
+        error: err,
+        isVisible: isMounted,
+        showInline: (m) => props.onError(m),
+      });
     } finally {
-      setSaving(false);
+      if (isMounted()) setSaving(false);
     }
   };
 

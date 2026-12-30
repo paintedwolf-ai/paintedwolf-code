@@ -44,6 +44,7 @@ export type DispatchDeps = {
   client: LycaonClient | null;
   projectId: string | null;
   sessionId: string | null;
+  expectedFrameRevision?: string;
 };
 
 export type DispatchResult =
@@ -53,6 +54,7 @@ export type DispatchResult =
 export type DispatchFailure =
   | "no_frame"
   | "not_in_frame"
+  | "stale_frame"
   | "handler_missing"
   | "declined"
   | "no_client"
@@ -98,6 +100,8 @@ export function dispatchFailureMessage(result: DispatchResult): string | null {
     case "no_frame":
     case "not_in_frame":
       return "The command is no longer available.";
+    case "stale_frame":
+      return "This command changed after it was opened. Go back and open it again.";
     case "invoke_failed":
       return result.message ?? "Command invocation failed.";
   }
@@ -111,6 +115,9 @@ export async function dispatchContributionCommand(
 ): Promise<DispatchResult> {
   const frame = contributionFrame();
   if (!frame) return { ok: false, reason: "no_frame" };
+  if (deps.expectedFrameRevision !== undefined && frame.frame_revision !== deps.expectedFrameRevision) {
+    return { ok: false, reason: "stale_frame" };
+  }
   const command = frame.commands.find((row) => row.id === commandId);
   if (!command) return { ok: false, reason: "not_in_frame" };
   if (!args && (command.input?.length || command.interaction)) {

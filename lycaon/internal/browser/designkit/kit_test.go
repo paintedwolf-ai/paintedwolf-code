@@ -141,6 +141,28 @@ func TestIconsReferencedInMarkup(t *testing.T) {
 	}
 }
 
+func TestIconsReferencedInMarkupOnlyReadsUseHref(t *testing.T) {
+	markup := `<p>See #kit-plain-text in prose</p>` +
+		`<!-- #kit-in-comment <use href="#kit-commented-use"/> -->` +
+		`<a href="#kit-anchor-link">jump</a>` +
+		`<svg><use href="#kit-check"/><use xlink:href="#kit-nonexistent-icon"/></svg>`
+
+	got := IconsReferencedInMarkup(markup)
+	if len(got) != 2 || got[0] != "check" || got[1] != "nonexistent-icon" {
+		t.Fatalf("IconsReferencedInMarkup got %#v, want [check nonexistent-icon]", got)
+	}
+
+	validMarkup := `<p>Doc mentions #kit-not-an-icon</p><!-- #kit-comment --><a href="#kit-section">go</a><svg><use href="#kit-check"/></svg>`
+	if unknown := UnknownIconRefs(validMarkup); unknown != nil {
+		t.Fatalf("expected nil unknown icons for valid markup, got %#v", unknown)
+	}
+
+	unknown := UnknownIconRefs(markup)
+	if unknown == nil || len(unknown.Unknown) != 1 || unknown.Unknown[0] != "nonexistent-icon" {
+		t.Fatalf("UnknownIconRefs got %#v, want [nonexistent-icon]", unknown)
+	}
+}
+
 func TestProvenanceEmbedded(t *testing.T) {
 	data, err := readEmbedded("provenance.yaml")
 	testutil.FailErr(t, "readEmbedded failed", err)

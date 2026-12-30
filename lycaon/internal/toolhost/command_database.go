@@ -230,7 +230,9 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					// after commits, or the invocation is standalone, complete, and has
 					// no commits.
 					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (scope.Standalone && !result.Partial() && len(result.Commits) == 0)) {
-						cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, &entry, relation)
+						if targetEntry, known := recoveryEntryForError(frame, &entry, err); known {
+							cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, targetEntry, relation)
+						}
 					}
 					outcome.Terminal = toolcontract.ProducerRefused
 					if result.Ran || outcome.EffectCertainty != toolcontract.EffectNone {
@@ -251,6 +253,35 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				return outcome, err
 			}}, nil
 	}}
+}
+
+// recoveryEntryForError resolves the database entry that actually failed. When
+// err names a failed record database, that database is looked up in frame; if
+// it is not known, recovery offers no command.
+func recoveryEntryForError(frame *workspace.Frame, opened *workspace.Entry, err error) (*workspace.Entry, bool) {
+	target, hasTarget := shell.RecoveryDatabase(err)
+	if !hasTarget {
+		return opened, true
+	}
+	if frame == nil {
+		return nil, false
+	}
+	if target.Records {
+		rec, lookupErr := frame.Lookup(workspace.RecordsName)
+		if lookupErr != nil {
+			return nil, false
+		}
+		return &rec, true
+	}
+	if target.RootID != "" {
+		for _, candidate := range frame.Entries() {
+			if candidate.Key == target.RootID || candidate.RootID() == target.RootID {
+				matched := candidate
+				return &matched, true
+			}
+		}
+	}
+	return nil, false
 }
 
 // incompleteMeaning renders the pack's explanation of the typed status 3
@@ -306,6 +337,10 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 	if err != nil {
 		return nil, workspace.Unreadable(err)
 	}
+	digests, err := frame.DigestCache(retained)
+	if err != nil {
+		return nil, workspace.Unreadable(err)
+	}
 	attach := databaseAnalysis(parent, parser, frame)
 	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
 		for _, r := range tc.Source.Roots {
@@ -323,7 +358,7 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 			}
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
 			capture, closeReads := revisions.InventorySources(tc, rootID)
-			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture, PinnedAt: time.Now()}
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Digests: digests, Capture: capture, PinnedAt: time.Now()}
 			source := graph.NewScopedSource(cache, view, parser, budget, attach)
 			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
 		}

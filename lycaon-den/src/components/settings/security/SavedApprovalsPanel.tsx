@@ -38,6 +38,7 @@ import {
   GRANT_KIND_LABELS,
   SAVED_APPROVALS_COPY,
 } from "../../../settings/security/saved-approvals-copy.ts";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import { BrowseChrome } from "../../browse/BrowseChrome.tsx";
 import { BrowseOverflowMenu } from "../../browse/BrowseOverflowMenu.tsx";
 import type { ContextMenuItem } from "../../ContextMenu.tsx";
@@ -84,6 +85,9 @@ export function SavedApprovalsPanel(props: Props) {
   const [summaryError, setSummaryError] = createSignal(false);
   const [summaryRevision, setSummaryRevision] = createSignal(0);
   const [actionNotice, setActionNotice] = createSignal<string>();
+  let socketInputGeneration = 0;
+  let resolvedForGeneration = -1;
+  let resolvedForPath = "";
   let summaryGeneration = 0;
   let summarySessionId: string | undefined;
   // Changes to the saved list may follow a revocation in another window.
@@ -183,29 +187,40 @@ export function SavedApprovalsPanel(props: Props) {
 
   usePresentationParticipant("saved-approvals", () => !loading());
   const actionsDisabled = () => loading() || revokeBusy() || createBusy();
+  const isMounted = createMountedGuard();
 
   const bulkRevoke = async (ids: string[]) => {
     if (ids.length === 0) return;
+    const c = props.client;
     setRevokeBusy(true);
     setActionError(undefined);
     try {
-      const res = await props.client.revokeApprovalGrants({ ids });
+      const res = await c.revokeApprovalGrants({ ids });
       const revoked = res.results.filter((r) => r.revoked).map((r) => r.id);
       if (revoked.length > 0) revokeGrantsOptimistic(revoked);
       const failed = res.results.length - revoked.length;
       if (failed > 0) {
-        setActionError(
-          SAVED_APPROVALS_COPY.revokeSomeFailed(failed, res.results.length),
-        );
+        reportSettingsWriteError({
+          setting: "Saved approvals",
+          message: SAVED_APPROVALS_COPY.revokeSomeFailed(failed, res.results.length),
+          isVisible: isMounted,
+          cancelled: props.client !== c,
+          showInline: setActionError,
+        });
       } else if (revoked.length > 0) {
         setActionNotice(SAVED_APPROVALS_COPY.revokedNotice);
       }
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : SAVED_APPROVALS_COPY.revokeError,
-      );
+      reportSettingsWriteError({
+        setting: "Saved approvals",
+        message: err instanceof Error ? err.message : SAVED_APPROVALS_COPY.revokeError,
+        error: err,
+        isVisible: isMounted,
+        cancelled: props.client !== c,
+        showInline: setActionError,
+      });
     } finally {
-      setRevokeBusy(false);
+      if (isMounted()) setRevokeBusy(false);
     }
   };
 
@@ -216,22 +231,36 @@ export function SavedApprovalsPanel(props: Props) {
       message: SAVED_APPROVALS_COPY.revokeElevatedConfirm,
       okLabel: SAVED_APPROVALS_COPY.revokeButton,
     }))) return;
+    const c = props.client;
     setRevokeBusy(true);
     setActionError(undefined);
     setActionNotice(undefined);
     try {
-      const response = await props.client.revokeElevatedAccess(props.sessionId);
+      const response = await c.revokeElevatedAccess(props.sessionId);
       const removed = response.results.filter((result) => result.disposition !== "failed").map((result) => result.id);
       revokeGrantsOptimistic(removed);
       if (response.results.some((result) => result.disposition === "failed")) {
-        setActionError(SAVED_APPROVALS_COPY.revokeElevatedPartial);
+        reportSettingsWriteError({
+          setting: "Elevated access",
+          message: SAVED_APPROVALS_COPY.revokeElevatedPartial,
+          isVisible: isMounted,
+          cancelled: props.client !== c,
+          showInline: setActionError,
+        });
       } else {
         setActionNotice(SAVED_APPROVALS_COPY.revokeElevatedSuccess);
       }
-    } catch {
-      setActionError(SAVED_APPROVALS_COPY.revokeError);
+    } catch (err) {
+      reportSettingsWriteError({
+        setting: "Elevated access",
+        message: SAVED_APPROVALS_COPY.revokeError,
+        error: err,
+        isVisible: isMounted,
+        cancelled: props.client !== c,
+        showInline: setActionError,
+      });
     } finally {
-      setRevokeBusy(false);
+      if (isMounted()) setRevokeBusy(false);
     }
   };
 
@@ -301,11 +330,17 @@ export function SavedApprovalsPanel(props: Props) {
   };
 
   const openCreate = () => {
+    socketInputGeneration += 1;
+    resolvedForGeneration = -1;
+    resolvedForPath = "";
     setCreateOpen(true);
+    setResolveBusy(false);
     setActionError(undefined);
+    setResolved(undefined);
     void props.client
       .listProjects()
       .then((list) => {
+        if (!createOpen()) return;
         setProjects(list);
         if (!projectId() && list[0]) setProjectId(list[0].id);
       })
@@ -313,53 +348,91 @@ export function SavedApprovalsPanel(props: Props) {
   };
 
   const closeCreate = () => {
+    socketInputGeneration += 1;
+    resolvedForGeneration = -1;
+    resolvedForPath = "";
     setCreateOpen(false);
+    setResolveBusy(false);
     setSocketPath("");
     setResolved(undefined);
   };
 
   const resolveSocket = async () => {
+    const requestedPath = socketPath().trim();
+    if (!requestedPath) return;
+    const generation = ++socketInputGeneration;
+    resolvedForGeneration = -1;
+    resolvedForPath = "";
     setResolveBusy(true);
     setActionError(undefined);
     setResolved(undefined);
     try {
       const res = await props.client.resolveSocketGrant({
-        socket_path: socketPath().trim(),
+        socket_path: requestedPath,
       });
+      if (
+        generation !== socketInputGeneration ||
+        !createOpen() ||
+        socketPath().trim() !== requestedPath
+      ) {
+        return;
+      }
+      resolvedForGeneration = generation;
+      resolvedForPath = requestedPath;
       setResolved(res);
     } catch (err) {
+      if (generation !== socketInputGeneration || !createOpen()) return;
       setActionError(
         err instanceof Error ? err.message : SAVED_APPROVALS_COPY.socketResolveError,
       );
     } finally {
-      setResolveBusy(false);
+      if (generation === socketInputGeneration) {
+        setResolveBusy(false);
+      }
     }
   };
 
   const createSocketGrant = async () => {
     const preview = resolved();
-    if (!preview) return;
+    const currentPath = socketPath().trim();
+    const generation = socketInputGeneration;
+    if (
+      !preview ||
+      !createOpen() ||
+      resolvedForGeneration !== generation ||
+      resolvedForPath !== currentPath
+    ) {
+      return;
+    }
     if (socketScope() === "project" && !projectId()) {
       setActionError(SAVED_APPROVALS_COPY.socketProjectMissing);
       return;
     }
+    const c = props.client;
     setCreateBusy(true);
     setActionError(undefined);
     try {
-      await props.client.createApprovalGrant({
+      await c.createApprovalGrant({
         category: "socket_path",
         scope: socketScope(),
         socket_path: preview.approved_path,
         project_id: socketScope() === "project" ? projectId() : undefined,
       });
-      closeCreate();
+      if (generation === socketInputGeneration && createOpen()) {
+        closeCreate();
+      }
       refreshApprovalGrantsCache();
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : SAVED_APPROVALS_COPY.socketCreateError,
-      );
+      reportSettingsWriteError({
+        setting: "Socket approval grant",
+        message: err instanceof Error ? err.message : SAVED_APPROVALS_COPY.socketCreateError,
+        error: err,
+        isVisible: isMounted,
+        cancelled: props.client !== c,
+        showInline: setActionError,
+      });
     } finally {
-      setCreateBusy(false);
+      if (isMounted()) setCreateBusy(false);
     }
   };
 
@@ -475,6 +548,10 @@ export function SavedApprovalsPanel(props: Props) {
         <SavedApprovalSocketCreateSection
           socketPath={socketPath()}
           onSocketPathInput={(value) => {
+            socketInputGeneration += 1;
+            resolvedForGeneration = -1;
+            resolvedForPath = "";
+            setResolveBusy(false);
             setSocketPath(value);
             setResolved(undefined);
           }}

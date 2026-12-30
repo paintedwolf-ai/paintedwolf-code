@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { createLycaonClient } from "../../api/client-impl.ts";
 import { createWorktreeChoiceScope } from "../../components/git/worktree-inventory.ts";
+import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
+import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { invokeCommand, resetDispatcherForTests } from "../../shortcuts/dispatcher.ts";
 import { createAppStore } from "../../store/app-state.ts";
@@ -37,6 +39,7 @@ const side = (content: string | undefined) => content === undefined
 
 beforeEach(resetProjectFilesViewTest);
 afterEach(() => {
+  registerNoticePublisher(null);
   cleanup();
   vi.unstubAllGlobals();
   resetDispatcherForTests();
@@ -274,4 +277,52 @@ it.each([true, false])("refuses a retained review after the chat changes checkou
   expect(f.mutations).toEqual([]);
   expect(f.files.get("a")).toBe(f.current);
   expect(f.files.get("b")).toBe(f.current);
+});
+
+it("surfaces a failed or rejected revert to the user even with no editor tab open", async () => {
+  const notices = createNoticeStore();
+  registerNoticePublisher(notices);
+  const d = disk("change", "a");
+  const appStore = createAppStore();
+  appStore.actions.setSidecarStatus("connected");
+  setSidebarScope(PROJECT, { kind: "commit" });
+  const tree = treeViewFixture([treeRow(".", "directory", true), treeRow(path)]);
+  const client = stubClient({
+    ...required(getLycaonClient()), ...tree.client,
+    getSourceWorkspace: d.client.getSourceWorkspace,
+    browseProjectSource: vi.fn(async () => ({ workspace_id: "ws-a", root_id: rootId, dir: ".", watch_complete: true, entries: [] })),
+    listProjectSourceWalk: d.client.listProjectSourceWalk,
+    getProjectSourceComparison: vi.fn(async () => { throw new Error("comparison backend exploded"); }),
+  });
+  render(() => <ProjectFilesView projectId={PROJECT} appStore={appStore} roots={ROOTS} client={client} />);
+  setFilesStagePaneMode(PROJECT, "review");
+  await waitFor(() => expect(workspaceRootCheckout(PROJECT, rootId)?.worktreeId).toBe("a"));
+  fireEvent.click(await screen.findByTestId("changes-row-revert"));
+  await waitFor(() => {
+    const rows = selectProjectNoticeGroups(notices.index()).find(g => g.projectId === PROJECT)?.notices ?? [];
+    expect(rows).toMatchObject([{ code: "files_revert_failed", message: "comparison backend exploded" }]);
+  });
+
+  // Synchronous throw inside runFileRevert is also caught and surfaced instead of rejecting.
+  const f = filesControllerFixture(PROJECT);
+  const setSaveError = vi.fn();
+  const restoration = createFileRestoration({
+    ...f.scope,
+    client: () => stubClient({
+      getSourceWorkspace: () => { throw new Error("workspace lookup crashed"); },
+    }),
+    activeBuffer: () => null,
+    sourceSessionId: () => undefined,
+    setSaveError,
+    refreshScopeMarks: vi.fn(async () => undefined),
+    versionHistoryForBuffer: emptyFileVersionHistory,
+    restoringVersion: () => false,
+    setRestoringVersion: vi.fn(),
+    returnToCurrent: vi.fn(),
+    reloadBuffer: vi.fn(),
+  });
+  await expect(restoration.runFileRevert(rootId, path, "tree")).resolves.toBeUndefined();
+  expect(setSaveError).toHaveBeenCalledWith("workspace lookup crashed");
+  const rows = selectProjectNoticeGroups(notices.index()).find(g => g.projectId === PROJECT)?.notices ?? [];
+  expect(rows).toMatchObject([{ code: "files_revert_failed", message: "workspace lookup crashed" }]);
 });

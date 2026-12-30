@@ -38,8 +38,8 @@ func TestBisectReadAndClearBoundaries(t *testing.T) {
 	if _, _, err := readBisectFile(ctx, nonRepo, "BISECT_START"); !errors.Is(err, ErrNotRepository) {
 		t.Fatalf("readBisectFile non-repo err = %v, want ErrNotRepository", err)
 	}
-	if err := ClearBisect(ctx, nonRepo); err == nil {
-		t.Fatal("ClearBisect non-repo succeeded, want error")
+	if err := StartBisect(ctx, nonRepo, nil, "", nil); err == nil {
+		t.Fatal("StartBisect non-repo succeeded, want error")
 	}
 
 	repoDir, gitDir := seedMinimalGitDir(t)
@@ -82,13 +82,13 @@ func TestBisectReadAndClearBoundaries(t *testing.T) {
 	}
 	testutil.FailErr(t, "remove packed-refs", os.Remove(filepath.Join(gitDir, "packed-refs")))
 
-	// ClearBisect removes only fixed bisectFiles and preserves non-bisect files.
-	testutil.FailErr(t, "ClearBisect", ClearBisect(ctx, repoDir))
+	// A new session removes only fixed bisectFiles and preserves non-bisect files.
+	testutil.FailErr(t, "StartBisect", StartBisect(ctx, repoDir, nil, "", nil))
 	if _, err := os.Stat(filepath.Join(gitDir, "BISECT_START")); !os.IsNotExist(err) {
-		t.Fatalf("BISECT_START still exists after ClearBisect: %v", err)
+		t.Fatalf("BISECT_START still exists after StartBisect: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(gitDir, "CUSTOM_KEEP")); err != nil {
-		t.Fatalf("ClearBisect removed unrelated file CUSTOM_KEEP: %v", err)
+		t.Fatalf("StartBisect removed unrelated file CUSTOM_KEEP: %v", err)
 	}
 
 	// BisectStart positive: reads branch name from HEAD fast path.
@@ -285,7 +285,7 @@ func TestOperationIndexValidationBoundaries(t *testing.T) {
 	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(realRepo, "a.txt"), []byte("hello\n"), 0o644))
 	gittest.CommitAll(t, realRepo, "initial")
 
-	fallbackEntries, err := readOperationIndexWithLimit(ctx, realRepo, hermeticOpts(0), 16)
+	fallbackEntries, err := readOperationIndexWithLimit(ctx, realRepo, hermeticOpts(0), 16, maxOperationIndexEntries)
 	testutil.FailErr(t, "over-budget readOperationIndex fallback", err)
 	wantOID := fallbackEntries[operationIndexKey{"a.txt", 0}].oid
 	if !validObjectID(wantOID) {

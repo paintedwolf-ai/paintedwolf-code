@@ -294,7 +294,7 @@ export function BlueprintReviewModal(props: Props) {
                 <DenButton
                   variant="primary"
                   data-testid="blueprint-review-approve"
-                  disabled={!props.canApprove}
+                  disabled={!props.canApprove || !documentTarget()}
                   onClick={props.onApprove}
                 >
                   {BLUEPRINT_CARD_COPY.approve}

@@ -101,6 +101,7 @@ export async function resolveScopeForView(
   args: EditorActionContext,
 ): Promise<ResolvedInlineEditScope> {
   const sel = editorSelectionRange(args.view);
+  const docLines = args.view.state.doc.lines;
   const symbolResult = await fetchCachedSourceSymbols({
     client: args.client,
     projectId: args.projectId,
@@ -117,7 +118,7 @@ export async function resolveScopeForView(
   return resolveInlineEditScope({
     selection: sel,
     caretLine: sel.startLine,
-    docLines: args.view.state.doc.lines,
+    docLines,
     symbols: symbols.map((s) => ({ name: s.name, line: s.line })),
   });
 }
