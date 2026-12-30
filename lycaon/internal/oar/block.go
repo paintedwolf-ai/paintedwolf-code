@@ -170,7 +170,7 @@ func (p *GuardPipeline) EvaluateAdditionalWarn(ctx context.Context, anchor strin
 	publishOccurrenceAnchor(gc, anchor, decl)
 	p.counters.applyRunCounts(gc, anchor)
 
-	matched, selectionErrors := p.selectRulesForAnchor(rules, anchor, gc)
+	matched, selectionErrors := p.selectRulesForAnchor(holder, rules, anchor, gc)
 	var filtered []*Rule
 	for _, r := range matched {
 		if r.ID == code {
