@@ -379,7 +379,7 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 	if svc != nil {
 		roots = svc.taskRootRefs(ctx, task)
 	}
-	store, manifest, cpPreview := bound.store, bound.effectiveManifest(), bound.preview
+	store, cpPreview := bound.store, bound.preview
 
 	wanted := make(map[string]struct{}, len(mergePaths))
 	for _, p := range mergePaths {

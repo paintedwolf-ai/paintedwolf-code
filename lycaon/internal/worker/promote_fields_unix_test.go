@@ -171,7 +171,7 @@ func TestWorkerPermissionsAcrossLandingAndUndo(t *testing.T) {
 				edit()
 				f.completeUnsealed(t, task)
 			} else {
-				f.completeWithChange(t, task, edit)
+				task = f.completeWithChange(t, task, edit)
 			}
 			_, _, published, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 			if err != nil || published != (kind == "checkpoint") {

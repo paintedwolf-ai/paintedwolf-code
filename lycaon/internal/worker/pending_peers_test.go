@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -136,7 +137,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			}
 			claimed = readBoundWorker(t, h.svcs.Tasks, claimed.ID)
 			overlayWriteFiles(t, claimed.WorkspaceRoot, nextFiles)
-			report := BuildChangeReport(ctx, *claimed, h.merge.Reports)
+			report := BuildChangeReport(ctx, *claimed, ChangeReportDeps{})
 			comp, err := q.store.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: "complete", Summary: "revised", ChangeReport: &report}, claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-b2", "")
 			testutil.FailErr(t, "complete", err)
 			if !comp.Committed {
@@ -194,7 +195,7 @@ func (h *overlayDispositionHarness) checkCarriedPaths(t *testing.T, entry api.Ov
 	for _, round := range history.Rounds {
 		raw, err = h.runTool(t, "preview_overlay", "preview-"+round.Handle, map[string]any{"overlay_id": round.Handle})
 		testutil.FailErr(t, "preview history result", err)
-		var preview OverlayToolResult
+		var preview tooloutput.OverlayToolResult
 		testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(raw), &preview))
 		if preview.ResultHandle != round.Handle || preview.Changed == nil || preview.Changed.Omitted != 0 {
 			t.Fatalf("wrong preview %+v", preview)

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -465,8 +463,9 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	}
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
+		report := BuildChangeReport(ctx, *claimed, ChangeReportDeps{})
 		comp, err := h.svcs.Queue.store.CompleteJob(
-			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
+			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID, ChangeReport: &report},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
@@ -953,7 +952,7 @@ func TestPreviewOverlapAfterProjectEdit(t *testing.T) {
 		if !ok || task.Result == nil {
 			t.Fatalf("missing result for %s", id)
 		}
-		report := BuildChangeReport(ctx, *task, f.merge.Reports)
+		report := BuildChangeReport(ctx, *task, ChangeReportDeps{})
 		task.Result.ChangeReport = &report
 		latest = append(latest, overlayplan.LatestResult{Worker: id, Handle: names[id].Handle, Jobs: []api.WorkerTask{*task}})
 	}
@@ -1130,13 +1129,13 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 					_, err = h.runTool(t, "shelve_overlay", "call-shelve-after", map[string]any{"overlay_id": handle, "reason": "set aside after rework"})
 					testutil.FailErr(t, "shelve_overlay after phase re-entry", err)
 				}
-				verifySupersededRosterAndDecision(t, h, jobID, handle, action, origMain, editedMain)
+				verifySupersededRosterAndDecision(t, h, jobID, handle, action, origMain, editedMain, tc.shelveBefore || tc.shelveAfter)
 			})
 		}
 	}
 }
 
-func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarness, jobID, handle, action, origMain, editedMain string) {
+func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarness, jobID, handle, action, origMain, editedMain string, shelved bool) {
 	t.Helper()
 	ctx := t.Context()
 	// Coordinator roster surfaces the superseded worker's decidable changes (open or shelved).
@@ -1152,10 +1151,16 @@ func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarnes
 	if !foundOnRoster {
 		t.Fatalf("superseded worker with undecided changes missing from roster: %+v", roster.Rows)
 	}
-	latest, err := rosterSrc.LatestResults(ctx, h.parent)
+	tasks, err := h.svcs.Tasks.ListBySession(ctx, testdbseed.DefaultProjectID, h.parent)
+	testutil.FailErr(t, "read superseded worker", err)
+	latest, err := rosterSrc.LatestResults(ctx, h.parent, tasks, "")
 	testutil.FailErr(t, "LatestResults", err)
-	if latest[jobID].Handle != handle {
-		t.Fatalf("LatestResults[%s] = %+v, want handle %q", jobID, latest[jobID], handle)
+	if shelved {
+		if len(latest) != 0 {
+			t.Fatalf("shelved result appears open: %+v", latest)
+		}
+	} else if len(latest) != 1 || latest[0].Handle != handle || len(latest[0].Jobs) != 1 || latest[0].Jobs[0].ID != jobID {
+		t.Fatalf("open results %+v, want %s as %s", latest, jobID, handle)
 	}
 
 	// Coordinator previews, then lands or rejects through the real tools.
