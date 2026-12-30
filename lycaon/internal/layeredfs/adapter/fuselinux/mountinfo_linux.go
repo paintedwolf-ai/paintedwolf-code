@@ -274,6 +274,8 @@ func mountPathsWithin(root string) ([]string, error) {
 	return within, nil
 }
 
+// anyMountPathActive compares cleaned mount paths as text against /proc/self/mountinfo
+// without touching the filesystem, so it cannot hang on a dead mount.
 func anyMountPathActive(paths []string) (bool, error) {
 	if len(paths) == 0 {
 		return false, nil
@@ -285,11 +287,11 @@ func anyMountPathActive(paths []string) (bool, error) {
 	wanted := make(map[string]struct{}, len(paths))
 	for _, p := range paths {
 		if p != "" {
-			wanted[canonicalPath(p)] = struct{}{}
+			wanted[filepath.Clean(p)] = struct{}{}
 		}
 	}
 	for _, entry := range entries {
-		if _, ok := wanted[canonicalPath(entry.mountPoint)]; ok {
+		if _, ok := wanted[filepath.Clean(entry.mountPoint)]; ok {
 			return true, nil
 		}
 	}

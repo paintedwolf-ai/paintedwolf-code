@@ -111,7 +111,7 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 
 	coreRoots, primaryRoot, denyPaths, err := normalizeRootGrants(narrowed)
 	if err != nil {
-		_ = os.RemoveAll(runtimeViewDir)
+		_ = a.removeRuntimeDir(runtimeViewDir)
 		return nil, err
 	}
 	for i := range coreRoots {
@@ -128,7 +128,7 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		ObservationSink: req.ObservationSink,
 	})
 	if err != nil {
-		_ = os.RemoveAll(runtimeViewDir)
+		_ = a.removeRuntimeDir(runtimeViewDir)
 		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: err.Error(), Cause: err}
 	}
 
@@ -163,7 +163,7 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		if custom := strings.TrimSpace(req.TargetRootDirs[g.RootID]); custom != "" {
 			mountDir = filepath.Clean(custom)
 		}
-		attemptedMounts = append(attemptedMounts, canonicalPath(mountDir))
+		attemptedMounts = append(attemptedMounts, filepath.Clean(mountDir))
 		rm, mErr := a.mountSingleRoot(ctx, req.ViewID, runtimeViewDir, g, mountDir, absBacking, core)
 		if mErr != nil {
 			return nil, errors.Join(mErr, rollback())
@@ -211,8 +211,8 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 	a.mu.Unlock()
 
 	if err := a.bindGit(req, st); err != nil {
-		_, _ = a.Release(context.WithoutCancel(ctx), req.ViewID)
-		return nil, err
+		_, relErr := a.Release(context.WithoutCancel(ctx), req.ViewID)
+		return nil, errors.Join(err, relErr)
 	}
 	return prepView, nil
 }
