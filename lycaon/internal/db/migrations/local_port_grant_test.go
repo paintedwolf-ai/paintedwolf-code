@@ -104,19 +104,23 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 	quietDelta := `{"kind":"ask_quiet","chat_session_id":"chat-1","ask_quiet":{"id":"quiet_1","key":"k","label":"l"}}`
 
 	inserts := []struct {
-		chat, id, cp, delta string
+		chat, id, cp, delta, expires string
 	}{
-		{"chat-1", "grant_l_8765", "cp-both", listenBoth},
-		{"chat-1", "grant_c_8765", "cp-both", connectBoth},
-		{"chat-1", "grant_l_multi", "cp-listen", listenMulti},
-		{"chat-2", "grant_c_9090", "cp-connect", connectSingle},
-		{"chat-2", "grant_l_any", "cp-any", listenAny},
-		{"chat-1", "grant_sock", "cp-sock", socketDelta},
-		{"chat-1", "quiet_1", "cp-q", quietDelta},
+		{"chat-1", "grant_l_8765", "cp-both", listenBoth, "2026-11-01T00:00:00Z"},
+		{"chat-1", "grant_c_8765", "cp-both", connectBoth, "2026-11-01T00:00:00Z"},
+		{"chat-1", "grant_l_multi", "cp-listen", listenMulti, "2026-11-02T00:00:00Z"},
+		{"chat-2", "grant_c_9090", "cp-connect", connectSingle, "2026-11-03T00:00:00Z"},
+		{"chat-2", "grant_l_any", "cp-any", listenAny, ""},
+		{"chat-1", "grant_sock", "cp-sock", socketDelta, ""},
+		{"chat-1", "quiet_1", "cp-q", quietDelta, ""},
 	}
 	for _, ins := range inserts {
-		_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES (?, ?, ?, ?, '2026-10-01T00:00:00Z')`,
-			ins.chat, ins.id, ins.cp, ins.delta)
+		var exp any
+		if ins.expires != "" {
+			exp = ins.expires
+		}
+		_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at, expires_at) VALUES (?, ?, ?, ?, '2026-10-01T00:00:00Z', ?)`,
+			ins.chat, ins.id, ins.cp, ins.delta, exp)
 		testutil.FailErr(t, "insert "+ins.id, err)
 	}
 
@@ -144,19 +148,27 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 	testutil.FailErr(t, "apply LocalPortGrant", migrations.LocalPortGrant().Apply(t.Context(), tx))
 	testutil.FailErr(t, "commit migration tx", tx.Commit())
 
-	// Verify cp-both merged into ONE row with listen=true, connect=true.
-	rows, err := db.Query(`SELECT chat_session_id, id, checkpoint_id, delta_json FROM chat_grants`)
+	// Verify cp-both merged into ONE row with listen=true, connect=true, and
+	// per-checkpoint identity and expires_at were preserved across every row.
+	rows, err := db.Query(`SELECT chat_session_id, id, checkpoint_id, delta_json, COALESCE(expires_at, '') FROM chat_grants`)
 	testutil.FailErr(t, "query rewritten chat_grants", err)
 	defer func() { _ = rows.Close() }()
 
 	cpBothCount := 0
+	cpCounts := map[string]int{}
+	wantExpiryByCP := map[string]string{
+		"cp-both":    "2026-11-01T00:00:00Z",
+		"cp-listen":  "2026-11-02T00:00:00Z",
+		"cp-connect": "2026-11-03T00:00:00Z",
+		"cp-any":     "",
+	}
 	byChat := map[string]*portAllowance{
 		"chat-1": {listen: map[int]bool{}, connect: map[int]bool{}},
 		"chat-2": {listen: map[int]bool{}, connect: map[int]bool{}},
 	}
 	for rows.Next() {
-		var chatID, id, cpID, deltaJSON string
-		testutil.FailErr(t, "scan rewritten row", rows.Scan(&chatID, &id, &cpID, &deltaJSON))
+		var chatID, id, cpID, deltaJSON, expiresAt string
+		testutil.FailErr(t, "scan rewritten row", rows.Scan(&chatID, &id, &cpID, &deltaJSON, &expiresAt))
 		var delta hitl.ApprovalAuthorityDelta
 		testutil.FailErr(t, "unmarshal rewritten delta", json.Unmarshal([]byte(deltaJSON), &delta))
 		if string(delta.Kind) == "local_listen_chat" || string(delta.Kind) == "loopback_connect_chat" {
@@ -164,6 +176,10 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 		}
 		if string(delta.Kind) != "generic_grant" || delta.Grant == nil || delta.Grant.Predicate.LocalPort == nil {
 			continue
+		}
+		cpCounts[cpID]++
+		if wantExp, ok := wantExpiryByCP[cpID]; ok && expiresAt != wantExp {
+			t.Fatalf("checkpoint %s row %s expires_at = %q, want %q", cpID, id, expiresAt, wantExp)
 		}
 		lp := delta.Grant.Predicate.LocalPort
 		if !lp.Valid() {
@@ -193,8 +209,8 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 		}
 	}
 	testutil.FailErr(t, "iterate rewritten rows", rows.Err())
-	if cpBothCount != 1 {
-		t.Fatalf("cp-both merged row count = %d, want 1", cpBothCount)
+	if cpBothCount != 1 || cpCounts["cp-listen"] != 2 || cpCounts["cp-connect"] != 1 || cpCounts["cp-any"] != 1 {
+		t.Fatalf("rewritten per-checkpoint counts = %v, want cp-both=1 cp-listen=2 cp-connect=1 cp-any=1", cpCounts)
 	}
 
 	// I7 property: rewritten port rows never allow a direction or port the old rows did not.
@@ -211,10 +227,16 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 	}
 	requireSamePortAllowance(t, oldByChat, byChat)
 
-	// Verify checkpoint and approval_operation native authority_body + digest were rewritten.
-	var newCpBody, newCpDigest, newOpBody, newOpDigest string
-	testutil.FailErr(t, "read checkpoint native", db.QueryRow(`SELECT authority_body, authority_digest FROM checkpoints WHERE id = 'cp-both'`).Scan(&newCpBody, &newCpDigest))
-	testutil.FailErr(t, "read op native", db.QueryRow(`SELECT authority_body, authority_digest FROM approval_operations WHERE checkpoint_id = 'cp-both'`).Scan(&newOpBody, &newOpDigest))
+	// Verify checkpoint payload_json, approval_operation option_json, and native authority_body + digest were rewritten.
+	var newCpPayload, newCpBody, newCpDigest, newOpOption, newOpBody, newOpDigest string
+	testutil.FailErr(t, "read checkpoint native", db.QueryRow(`SELECT payload_json, authority_body, authority_digest FROM checkpoints WHERE id = 'cp-both'`).Scan(&newCpPayload, &newCpBody, &newCpDigest))
+	testutil.FailErr(t, "read op native", db.QueryRow(`SELECT option_json, authority_body, authority_digest FROM approval_operations WHERE checkpoint_id = 'cp-both'`).Scan(&newOpOption, &newOpBody, &newOpDigest))
+	if strings.Contains(newCpPayload, "local_listen_chat") || strings.Contains(newCpPayload, "loopback_connect_chat") || !strings.Contains(newCpPayload, `"local_port"`) {
+		t.Fatalf("checkpoint payload_json not rewritten: %s", newCpPayload)
+	}
+	if strings.Contains(newOpOption, "local_listen_chat") || strings.Contains(newOpOption, "loopback_connect_chat") || !strings.Contains(newOpOption, `"local_port"`) {
+		t.Fatalf("approval_operation option_json not rewritten: %s", newOpOption)
+	}
 	if newCpDigest == origDigest || newOpDigest == origDigest {
 		t.Fatal("native authority digest did not change after rewrite")
 	}
