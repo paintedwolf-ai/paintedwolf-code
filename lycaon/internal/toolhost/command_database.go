@@ -295,17 +295,10 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 // It never derives an identity, view or storage decision from the guest
 // environment.
 func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
-	if boundary == nil || frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
+	if boundary == nil || frame == nil || catalog == nil || catalog.Syntax == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
 		return nil, workspace.ErrUnavailable
 	}
-	retained, err := databaseCacheBudget()
-	if err != nil {
-		return nil, workspace.Unreadable(err)
-	}
-	cache, err := frame.SyntaxCache(retained)
-	if err != nil {
-		return nil, workspace.Unreadable(err)
-	}
+	syntax := catalog.Syntax
 	attach := databaseAnalysis(parent, parser, frame)
 	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
 		for _, r := range tc.Source.Roots {
@@ -324,7 +317,7 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
 			reads := revisions.InventorySources(tc, rootID, graph.MaxFileBytes, graph.MaxHeaderBytes)
 			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: reads.Capture, Head: reads.Head, PinnedAt: time.Now()}
-			source := graph.NewScopedSource(cache, view, parser, budget, attach)
+			source := graph.NewScopedSource(syntax, view, parser, budget, attach)
 			return source, databaseRelease(func() error { err := source.Close(); view.Close(); reads.Close(); return err }), nil
 		}
 		return nil, nil, workspace.ErrUnavailable
@@ -363,21 +356,6 @@ func databaseAnalysis(parent context.Context, parser *sourceparse.Parser, frame 
 		return repomap.AttachAnalysisScope(child, current.scope, version)
 	}
 }
-
-// This account caps retained syntax across all open sessions. Source capture,
-// parsing scratch and statement buffers use each invocation's working account.
-var databaseCacheBudget = sync.OnceValues(func() (relation.Budget, error) {
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	if err != nil {
-		return nil, err
-	}
-	m, err := toolcontract.NewProgramMemory(limits)
-	if err != nil {
-		return nil, err
-	}
-	return projectpaths.DatabaseBudget{Memory: m}, nil
-})
-
 // noteLimitedFiles records the files a completed invocation left out at the
 // resource limit and whether any omission came from an unscoped read.
 func noteLimitedFiles(limited *workspace.StatementLimits, result shell.Result) {

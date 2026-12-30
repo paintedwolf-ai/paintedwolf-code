@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"os"
@@ -286,7 +287,6 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *api.Session, rows []map[string]any, claim prompts.DatabaseClaim, example, route string, warm bool) {
 	t.Helper()
 	f, service, peer, latest := j.f, j.service, j.peer, j.latest
-	retained := databaseCacheBudget(t)
 	frame, err := service.DatabaseFrame(ctx, sess, "fixture")
 	testutil.FailErr(t, "database frame", err)
 	candidate, ok := rows[0]["database_candidate"].(prompts.DatabaseCandidate)
@@ -318,8 +318,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		}
 	}
 	checkIdentity()
-	cache, err := frame.SyntaxCache(retained)
-	testutil.FailErr(t, "cache", err)
+	cache := sourcecatalog.Process().Syntax
 	before := cache.Stats()
 	listing := callComposedProgram(t, f, example)
 	tables := strings.Fields(listing.Stdout)

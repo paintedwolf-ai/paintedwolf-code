@@ -84,9 +84,7 @@ func openSessionOver(t *testing.T, maxFiles int, view func(key string) graph.Vie
 	})
 	testutil.FailErr(t, "workspace broker", err)
 	s.close = func() {
-		for _, entry := range f.Entries() {
-			s.cache.Revoke(entry.Key)
-		}
+		testutil.FailErr(t, "close cache", s.cache.Close())
 		testutil.FailErr(t, "release directory", directory.Close())
 	}
 	return s

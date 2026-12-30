@@ -241,7 +241,7 @@ func prepareRestoreOverAbsent(
 		}
 		return nil, err
 	}
-	root, err := selectSingleSourceRoot(p, req.RootID)
+	root, err := SelectSourceRoot(p, req.RootID)
 	if err != nil {
 		return nil, err
 	}

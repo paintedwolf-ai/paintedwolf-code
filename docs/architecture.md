@@ -122,6 +122,14 @@ The files are the authority. Two readers answer questions about them, and both r
 - **What is declared where:** ask [`sourcecatalog`](../lycaon/internal/sourcecatalog/). Its `declindex` keeps the declaration inventory and decides whether it is current ([Search](search.md#symbol-leg)).
 - **What calls, uses or changed what:** ask a [chat database](chat-databases.md) in SQL. Under [`howl`](../lycaon/internal/howl/), `workspace` decides which database a name means and who can use it, and `shell` runs SQL and decides what commits. [`sourcegraph`](../lycaon/internal/sourcegraph/) decides what a call or reference resolves to and which evidence is missing, from the syntax facts [`sourceparse`](../lycaon/internal/sourceparse/) extracts.
 
+### What a name in source refers to
+
+The [source graph](../lycaon/internal/sourcegraph) answers that question for every reader. Den's go to definition asks it about one place in a file; the code tables of the workspace database ask it about whole folders. Each reader passes its own view of a folder: the person's view holds the files that the person can read, the agent's view those that its session may read, and both hold the unsaved text of open documents.
+
+The graph parses a file once for all readers. The source catalog keeps the parsed files by content under one memory limit, and a view must read a file before it can use the parse. So a right to read never follows from another reader's work.
+
+For one place the graph reads only the files that can decide the name. When the source does not decide it, go to definition lists the declarations with exactly that name, nearest first. The order never decides what a name refers to.
+
 ### Host fact contract
 
 Every host observation published to Open Agent Rules or a prompt Reader has a declared signature and a typed binding to its source: a domain catalog property, an event field, a persisted record, or a computation over typed inputs. Surfaces that expose the same observation project the same source. The binding names the event or request that captures the value and how absence is represented. An occurrence's rejection identity, for example, comes from the rejection event; later presentation data may add detail but not change it.

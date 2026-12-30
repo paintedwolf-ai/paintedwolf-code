@@ -3,6 +3,7 @@ package projectsource
 import (
 	"context"
 	"fmt"
+	"path"
 	"runtime"
 	"slices"
 	"strings"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
+
+// DeclarationSearchHitCap bounds the lines one discovery pass returns.
+const DeclarationSearchHitCap = 200
 
 // DeclarationMatch selects how discovery matches a pattern in file content.
 type DeclarationMatch int
@@ -267,3 +271,36 @@ type DeclarationCoverage struct {
 }
 
 func (c DeclarationCoverage) Incomplete() bool { return c.Limited || len(c.Gaps) != 0 }
+
+func filepathToSlash(p string) string {
+	s := strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
+	s = strings.TrimPrefix(s, "/")
+	s = path.Clean("/" + s)
+	s = strings.TrimPrefix(s, "/")
+	if s == "." {
+		return ""
+	}
+	return s
+}
+
+// DeclarationLine extracts the trimmed source line at a declaration.
+func DeclarationLine(content string, line int) string {
+	if line < 1 || content == "" {
+		return ""
+	}
+	start := 0
+	cur := 1
+	for i := 0; i < len(content); i++ {
+		if content[i] == '\n' {
+			if cur == line {
+				return strings.TrimSpace(content[start:i])
+			}
+			cur++
+			start = i + 1
+		}
+	}
+	if cur == line {
+		return strings.TrimSpace(content[start:])
+	}
+	return ""
+}

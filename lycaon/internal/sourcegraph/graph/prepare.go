@@ -34,8 +34,8 @@ func (s *Source) prepareParsers(ctx context.Context, tables []string, want deman
 			continue
 		}
 		if s.cache != nil {
-			k := key{s.id.RootID, s.id.Visibility, s.version, f}
-			if s.cache.hasSyntax(k) {
+			k := key{s.version, f}
+			if s.cache.has(k) {
 				continue
 			}
 		}
@@ -212,7 +212,7 @@ func (s *Source) input(ctx context.Context, f File) (input, error) {
 	if f.Size > MaxFileBytes {
 		return input{reason: "oversized"}, nil
 	}
-	e, err := s.cache.get(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, s.parser, s.view, s.transient)
+	e, err := s.cache.get(ctx, key{s.version, f}, s.parser, s.view, s.transient)
 	switch {
 	case errors.Is(err, errParse), errors.Is(err, ErrSyntax):
 		return input{reason: "parse_error"}, nil

@@ -24,7 +24,7 @@ func testDeclarationSearch(ctx context.Context, query projectsource.DeclarationS
 	}
 	hitCap := query.HitCap
 	if hitCap <= 0 {
-		hitCap = projectsource.DefinitionSearchHitCap
+		hitCap = projectsource.DeclarationSearchHitCap
 	}
 	var flags search.MatchFlags
 	switch query.Match {
