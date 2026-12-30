@@ -22,13 +22,19 @@ func folderCommand(program string) pathTemplate {
 }
 
 // folderReads are the calls that may read what lies below a folder: every path
-// operation the catalog aims at one, every command that takes a path and only
+// read the catalog aims at one, every command that takes a path and only
 // reads, and the searches that need more than the folder. Which of them show a
 // file below it is what the test finds out.
 func folderReads(t *testing.T) []pathTemplate {
 	t.Helper()
 	var reads []pathTemplate
 	for _, template := range pathTemplates() {
+		// Mutating templates run on their own copies in coveredCall.run.
+		// A commit or a stash here would change later reads.
+		switch template.covers {
+		case "mkdir", "extract_archive", "git_commit", "git_checkout", "git_merge", "git_restore", "git_stash":
+			continue
+		}
 		if template.usesDir() {
 			reads = append(reads, template)
 		}
@@ -37,8 +43,17 @@ func folderReads(t *testing.T) []pathTemplate {
 	testutil.FailErr(t, "load command catalog", err)
 	for _, spec := range catalog.Commands {
 		if spec.ReadsOnly() && !strings.Contains(spec.Name, " ") && (strings.Contains(spec.Argv, "PATH") || strings.Contains(spec.Argv, "DIRECTORY")) {
-			for _, options := range []string{"", "-r ", "-R ", "-a ", "--path "} {
-				reads = append(reads, folderCommand(spec.Name+" "+options+"'{d}'"))
+			reads = append(reads, folderCommand(spec.Name+" '{d}'"))
+			// Undeclared options can dispatch to an external program.
+			for _, form := range spec.Forms {
+				for _, option := range form.Spellings {
+					switch option {
+					case "-r", "-R", "-a", "--path":
+						if form.Arity == 0 || option == "--path" {
+							reads = append(reads, folderCommand(spec.Name+" "+option+" '{d}'"))
+						}
+					}
+				}
 			}
 		}
 	}
@@ -104,6 +119,8 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 			change("stashed")
 			gittest.Run(t, project.project, "stash", "push", "-q")
 			change("third")
+			// A plain du reports directories, not individual regular files.
+			testutil.FailErr(t, "create visible sibling", os.Mkdir(filepath.Join(data, besideToken), 0o755))
 			config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
 			s := host.withClientIn(t, []string{project.project}, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
 			s.h.SeedProgress(t, t.Context(), s.session)
@@ -115,6 +132,7 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 				promptDeciding(t, s, declineCard)
 				return resultText(t, s, id), approvalCards(t, s) - before
 			}
+			initial := strings.TrimSpace(gittest.Run(t, project.project, "rev-parse", "HEAD"))
 			shown := map[string]bool{}
 			var searches []pathTemplate
 			for _, read := range reads {
@@ -122,6 +140,9 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 					shown[read.covers] = true
 					searches = append(searches, read)
 				}
+			}
+			if after := strings.TrimSpace(gittest.Run(t, project.project, "rev-parse", "HEAD")); after != initial {
+				t.Fatalf("folder reads changed HEAD from %s to %s", initial, after)
 			}
 			for _, program := range must {
 				if !shown[program] {
