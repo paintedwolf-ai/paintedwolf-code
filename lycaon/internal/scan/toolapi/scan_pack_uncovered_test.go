@@ -66,7 +66,6 @@ func TestFullPassReceiptReportsIncompleteCoverageForUncoveredFolder(t *testing.T
 				"pass-partial", scanID, t0.Add(time.Second).Format(time.RFC3339),
 			)
 			testutil.FailErr(t, "bind assessment scan", err)
-			testutil.FailErr(t, "BindFullPassScan", store.FullPasses.BindFullPassScan(ctx, "pass-partial", scanID))
 
 			views := scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}
 			view := ""

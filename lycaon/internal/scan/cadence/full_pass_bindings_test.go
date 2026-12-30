@@ -294,7 +294,6 @@ func TestEnqueueBindsFullPassRequestersAtomically(t *testing.T) {
 		SessionID: "sess-atomic", WorkflowRunID: "run-atomic",
 	}))
 
-	// Insert the scan for passID WITHOUT calling BindFullPassScan afterwards.
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), api.CodeScan{
 		ID: "scan-atomic-1", CanonicalPath: canonical, ScannerID: "lycaon-sast",
 		Categories: []api.ScanCategory{api.ScanCategorySAST},

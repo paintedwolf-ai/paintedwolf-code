@@ -11,27 +11,22 @@ import (
 
 // refreshBoardComparisons publishes comparisons alongside the assessment change.
 func refreshBoardComparisons(ctx context.Context, q *db.Queries, series *SeriesStore, scanID string) error {
-	paths, err := q.ScanAssessmentCanonicalPaths(ctx, scanID)
+	scopes, err := q.ScanAssessmentScopes(ctx, scanID)
 	if err != nil {
 		return err
 	}
-	if len(paths) == 0 {
-		rows, err := q.ScanMetadata(ctx, []string{scanID})
-		if err != nil || len(rows) == 0 {
-			return err
-		}
-		paths = []string{rows[0].CanonicalPath}
-	}
-	for _, canonicalPath := range paths {
-		if err := refreshBoardComparisonsForPath(ctx, q, series, canonicalPath); err != nil {
+	for _, scope := range scopes {
+		if err := refreshBoardComparisonsForPath(ctx, q, series, db.BoardAssessmentCandidatesParams{
+			CanonicalPath: scope.CanonicalPath, AllowedPathsJson: scope.AllowedPathsJson,
+		}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *SeriesStore, canonicalPath string) error {
-	assessments, err := q.ComparisonAssessmentCandidates(ctx, canonicalPath)
+func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *SeriesStore, scope db.BoardAssessmentCandidatesParams) error {
+	assessments, err := q.BoardAssessmentCandidates(ctx, scope)
 	if err != nil {
 		return err
 	}
@@ -76,26 +71,18 @@ func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *
 		return nil
 	}
 	for _, current := range complete[0] {
-		for _, priorMembers := range complete[1:] {
-			matched := false
-			for _, previous := range priorMembers {
-				if previous.CanonicalPath != current.CanonicalPath || previous.ScannerID != current.ScannerID || validateComparison(&previous, &current) != nil {
-					continue
-				}
-				matched = true
-				if _, err := q.GetBoardComparison(ctx, db.GetBoardComparisonParams{OldSetID: previous.FindingSetID, NewSetID: current.FindingSetID}); err == nil {
-					break
-				} else if !db.IsNoRows(err) {
-					return err
-				}
-				if _, err := comparisonProjection(ctx, q, &previous, &current); err != nil {
-					return err
-				}
-				break
+		for _, previous := range complete[1] {
+			if previous.CanonicalPath != current.CanonicalPath || previous.ScannerID != current.ScannerID || validateComparison(&previous, &current) != nil {
+				continue
 			}
-			if matched {
-				break
+			_, err := q.GetBoardComparison(ctx, db.GetBoardComparisonParams{OldSetID: previous.FindingSetID, NewSetID: current.FindingSetID})
+			if db.IsNoRows(err) {
+				_, err = comparisonProjection(ctx, q, &previous, &current)
 			}
+			if err != nil {
+				return err
+			}
+			break
 		}
 	}
 	return nil

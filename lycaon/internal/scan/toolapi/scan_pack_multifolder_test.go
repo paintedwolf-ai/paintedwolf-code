@@ -58,7 +58,6 @@ func seedTwoFolderPass(t *testing.T, store *scanbase.SQLStore, passID, dirA, dir
 		passID, scanIDA, t0.Add(time.Second).Format(time.RFC3339),
 	)
 	testutil.FailErr(t, "bind assessment scan A", err)
-	testutil.FailErr(t, "BindFullPassScan A", store.FullPasses.BindFullPassScan(ctx, passID, scanIDA))
 	if !uncoveredB && scanIDB != "" {
 		seedCompareScanWithID(t, store, scanIDB, dirB, findingsB...)
 		_, err = store.DB().ExecContext(ctx,
@@ -66,7 +65,6 @@ func seedTwoFolderPass(t *testing.T, store *scanbase.SQLStore, passID, dirA, dir
 			passID, scanIDB, t0.Add(time.Second).Format(time.RFC3339),
 		)
 		testutil.FailErr(t, "bind assessment scan B", err)
-		testutil.FailErr(t, "BindFullPassScan B", store.FullPasses.BindFullPassScan(ctx, passID, scanIDB))
 	}
 }
 
@@ -257,7 +255,6 @@ func TestFullPassReceiptRunningAndMissingWithUncovered(t *testing.T) {
 			"pass-running", "scan-running", t0.Add(time.Second).Format(time.RFC3339),
 		)
 		testutil.FailErr(t, "bind assessment running scan", err)
-		testutil.FailErr(t, "BindFullPassScan", store.FullPasses.BindFullPassScan(ctx, "pass-running", "scan-running"))
 
 		pass, err := store.FullPasses.FullPass(ctx, "pass-running")
 		testutil.FailErr(t, "FullPass", err)

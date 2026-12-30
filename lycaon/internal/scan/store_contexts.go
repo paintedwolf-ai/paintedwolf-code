@@ -126,6 +126,12 @@ func bindScanContextsTx(ctx context.Context, qtx *db.Queries, scanID, assessment
 		}
 		changed = changed || passBound
 	}
+	bound, err := bindScanRecipientsTx(ctx, qtx, scanID, workflowRunID, sessionID, createdAt)
+	return changed || bound, err
+}
+
+func bindScanRecipientsTx(ctx context.Context, qtx *db.Queries, scanID, workflowRunID, sessionID, createdAt string) (bool, error) {
+	changed := false
 	if workflowRunID = strings.TrimSpace(workflowRunID); workflowRunID != "" {
 		rows, err := qtx.BindScanWorkflowRun(ctx, db.BindScanWorkflowRunParams{
 			WorkflowRunID: workflowRunID, ScanID: scanID, CreatedAt: createdAt,
@@ -159,22 +165,18 @@ func bindFullPassRequestersTx(ctx context.Context, qtx *db.Queries, passID, scan
 	createdAt := timelayout.Format(at)
 	changed := false
 	for _, sessionID := range sessions {
-		rows, err := qtx.BindScanSession(ctx, db.BindScanSessionParams{
-			SessionID: sessionID, ScanID: scanID, CreatedAt: createdAt,
-		})
+		bound, err := bindScanRecipientsTx(ctx, qtx, scanID, "", sessionID, createdAt)
 		if err != nil {
 			return false, err
 		}
-		changed = changed || rows > 0
+		changed = changed || bound
 	}
 	for _, workflowRunID := range workflowRuns {
-		rows, err := qtx.BindScanWorkflowRun(ctx, db.BindScanWorkflowRunParams{
-			WorkflowRunID: workflowRunID, ScanID: scanID, CreatedAt: createdAt,
-		})
+		bound, err := bindScanRecipientsTx(ctx, qtx, scanID, workflowRunID, "", createdAt)
 		if err != nil {
 			return false, err
 		}
-		changed = changed || rows > 0
+		changed = changed || bound
 	}
 	return changed, nil
 }

@@ -131,12 +131,6 @@ func (d rootDispatcher) enqueueCohort(ctx context.Context, generation dispatchGe
 			failures = append(failures, newDispatchFailure(row.ScannerID, err))
 			continue
 		}
-		if cohort.passID != "" {
-			if err := d.c.fullPasses.BindFullPassScan(ctx, cohort.passID, record.ID); err != nil {
-				slog.WarnContext(ctx, "bind full pass requesters", "component", "scan_cadence",
-					"pass_id", cohort.passID, "scan_id", record.ID, "error", err)
-			}
-		}
 		records = append(records, record)
 	}
 	return records, failures

@@ -43,7 +43,6 @@ func seedRunningPassForViewTest(
 		ID: passID, CanonicalPath: rootPath, Scanners: []string{"opengrep"},
 		Trigger: api.ScanTriggerManual, RequestedAt: at, RequiredRoots: reqRoots, StartOrder: startOrder,
 	}))
-	testutil.FailErr(t, "bind scan "+scanID, sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 	return claimed
 }
 

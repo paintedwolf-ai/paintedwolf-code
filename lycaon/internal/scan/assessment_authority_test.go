@@ -127,30 +127,37 @@ func TestBoardComparisonSkipsForeignFolderPassBetweenSameRootPasses(t *testing.T
 	testutil.FailErr(t, "insert a1", store.Runs.Insert(ctx, r1, nil, ""))
 	completeNextScan(t, store, findingstest.Finding("f1", api.FindingLevelHigh, "r1", "a.go", 1))
 
-	// Intermediate pass over a foreign folder rootB that also shares an assessment touching rootA?
-	// Specifically: a pass that binds both rootA (different scanner) or another complete pass whose
-	// scans do not have rootA+sast sits between pass-a1 and pass-a2.
-	rMid := authorityScan("scan-mid", "pass-mid", rootA, "snap-mid", "secrets", api.ScanTargetFull, nil)
+	// The same scanner ran on A, but the pass also covered a folder outside the project.
+	testutil.FailErr(t, "insert joint pass", store.FullPasses.InsertFullPass(ctx, FullPassDraft{
+		ID: "pass-mid", CanonicalPath: rootA, Scanners: []string{"sast"},
+		Trigger: api.ScanTriggerManual, RequestedAt: at.Add(time.Minute),
+		RequiredRoots: []RequiredRoot{
+			{RootID: "a", CanonicalPath: rootA, Scanners: []string{"sast"}},
+			{RootID: "b", CanonicalPath: rootB, Scanners: []string{}},
+		},
+	}))
+	testutil.FailErr(t, "start joint pass", store.FullPasses.MarkFullPassStarted(ctx, "pass-mid", at.Add(time.Minute)))
+	rMid := authorityScan("scan-mid", "pass-mid", rootA, "snap-mid", "sast", api.ScanTargetFull, nil)
 	rMid.CreatedAt = at.Add(time.Minute)
 	testutil.FailErr(t, "insert mid", store.Runs.Insert(ctx, rMid, nil, ""))
 	completeNextScan(t, store)
-
-	// Also add a pass on rootB to verify isolation.
-	rB := authorityScan("scan-b1", "pass-b1", rootB, "snap-b1", "sast", api.ScanTargetFull, nil)
-	rB.CreatedAt = at.Add(2 * time.Minute)
-	testutil.FailErr(t, "insert b1", store.Runs.Insert(ctx, rB, nil, ""))
-	completeNextScan(t, store)
+	joint, err := store.Findings.AssessmentView(ctx, []string{rootA, rootB})
+	testutil.FailErr(t, "read joint view", err)
+	if joint.CurrentID != "pass-mid" {
+		t.Fatalf("joint view current = %q, want pass-mid", joint.CurrentID)
+	}
 
 	r2 := authorityScan("scan-a2", "pass-a2", rootA, "snap-a2", "sast", api.ScanTargetFull, nil)
 	r2.CreatedAt = at.Add(3 * time.Minute)
 	testutil.FailErr(t, "insert a2", store.Runs.Insert(ctx, r2, nil, ""))
 	completeNextScan(t, store, findingstest.Finding("f2", api.FindingLevelHigh, "r2", "a.go", 2))
 
-	scanA1, err := store.Reads.Get(ctx, "scan-a1")
-	testutil.FailErr(t, "get scan-a1", err)
-	scanA2, err := store.Reads.Get(ctx, "scan-a2")
-	testutil.FailErr(t, "get scan-a2", err)
-	comp, err := (&CoordinatorImpl{reads: store.Reads, runs: store.Runs, findings: store.Findings}).BoardComparison(ctx, *scanA1, *scanA2)
+	view, err := store.Findings.AssessmentView(ctx, []string{rootA})
+	testutil.FailErr(t, "read single-folder view", err)
+	if view.CurrentID != "pass-a2" || view.PreviousID != "pass-a1" {
+		t.Fatalf("single-folder pair = %s, %s", view.CurrentID, view.PreviousID)
+	}
+	comp, err := (&CoordinatorImpl{reads: store.Reads}).BoardComparison(ctx, view.Previous[0], view.Current[0])
 	testutil.FailErr(t, "read forward comparison across intermediate non-matching pass", err)
 	if comp.NewCount != 1 || comp.ResolvedCount != 1 {
 		t.Fatalf("comparison = %+v, want new=1 resolved=1", comp)
@@ -181,12 +188,6 @@ func TestCorruptPassRootsDoNotBlockAssessmentViewOrFullPassesForPath(t *testing.
 		UPDATE security_full_passes SET required_roots_json = ? WHERE id = 'pass-corrupt'
 	`, `[{"root_id":"r1","incarnation":"i1","canonical_path":"`+root+`"}]`)
 	testutil.FailErr(t, "corrupt required_roots_json", err)
-	_, err = store.DB().ExecContext(ctx, `
-		INSERT INTO security_full_pass_scans (pass_id, scan_id, scanner_id, canonical_path)
-		VALUES ('pass-corrupt', 'scan-corrupt', 'sast', ?)
-	`, root)
-	testutil.FailErr(t, "bind corrupt scan", err)
-
 	view, err := store.Findings.AssessmentView(ctx, []string{root})
 	testutil.FailErr(t, "AssessmentView skips corrupt pass", err)
 	if view.LatestAttemptID != "pass-good" || view.CurrentID != "pass-good" {

@@ -51,7 +51,6 @@ func seedMultirootFullPassForNoNewGate(t *testing.T, store *SQLStore, runID, ses
 			passID, completed.ID, timelayout.Format(startedAt.UTC()),
 		)
 		testutil.FailErr(t, "bind assessment scan "+root.RootID, err)
-		testutil.FailErr(t, "bind pass scan "+root.RootID, store.FullPasses.BindFullPassScan(ctx, passID, completed.ID))
 		ans, err := AnswerRequiredRoot(passID, root, []api.CodeScan{completed})
 		testutil.FailErr(t, "answer root "+root.RootID, err)
 		for _, audience := range audiences {

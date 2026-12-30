@@ -515,19 +515,6 @@ func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string
 	})
 }
 
-func (s *FullPassStore) BindFullPassScan(ctx context.Context, passID, scanID string) error {
-	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
-		changed, err := bindFullPassRequestersTx(ctx, qtx, passID, scanID, time.Now().UTC())
-		if err != nil {
-			return err
-		}
-		if !changed {
-			return nil
-		}
-		return s.tx.emitScanTx(ctx, tx, scanID)
-	})
-}
-
 // FullPassReceiptSnapshot holds a full pass together with its hydrated scans
 // (including retained findings, DetailPrunedAt, FindingsMerged, coverage,
 // history, and counts) and per-scan path scopes read inside one SQLite read

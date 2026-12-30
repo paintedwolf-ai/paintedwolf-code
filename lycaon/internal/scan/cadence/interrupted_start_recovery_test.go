@@ -123,10 +123,10 @@ func TestInterruptedStartRecoversAcrossEveryStepFolderAndMode(t *testing.T) {
 					// Step 3/4: enqueue scans according to the break step.
 					switch step {
 					case stepFirstEnqueued:
-						enqueueInterruptedStartRow(t, f, claims, targetPath, pass1.ID, assessment, gen, cohorts[0].rows[0], true)
+						enqueueInterruptedStartRow(t, f, claims, targetPath, assessment, gen, cohorts[0].rows[0], true)
 					case stepBoundBeforeFinishDispatch:
 						for _, row := range cohorts[0].rows {
-							enqueueInterruptedStartRow(t, f, claims, targetPath, pass1.ID, assessment, gen, row, false)
+							enqueueInterruptedStartRow(t, f, claims, targetPath, assessment, gen, row, false)
 						}
 					case stepSnapshotBound, stepMarkedStarted:
 					}
@@ -153,7 +153,7 @@ func enqueueInterruptedStartRow(
 	t *testing.T,
 	f *twoFolderFixture,
 	claims claimBook,
-	targetPath, passID string,
+	targetPath string,
 	assessment cohortAssessment,
 	gen dispatchGeneration,
 	row scanbase.SeriesRow,
@@ -175,7 +175,6 @@ func enqueueInterruptedStartRow(
 	if finish {
 		testutil.FailErr(t, "finishDispatch "+row.ScannerID, claims.finishDispatch(t.Context(), row, record))
 	}
-	testutil.FailErr(t, "BindFullPassScan "+row.ScannerID, f.store.FullPasses.BindFullPassScan(t.Context(), passID, record.ID))
 }
 
 func verifyInterruptedStartSettled(
