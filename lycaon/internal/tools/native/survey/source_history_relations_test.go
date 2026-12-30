@@ -174,7 +174,7 @@ func TestSourceRelationsHoldWhatSourceHistoryAnswers(t *testing.T) {
 		expectSameRows(t, 5, fromTool, fromRelation)
 	})
 	t.Run("version", func(t *testing.T) {
-		compared := 0
+		compared := map[string]bool{}
 		h.tctx.Host.SessionOutputDir = t.TempDir()
 		for _, c := range changes {
 			if c.VersionPath == nil || !slices.Contains(livePaths, c.Path) {
@@ -189,10 +189,12 @@ func TestSourceRelationsHoldWhatSourceHistoryAnswers(t *testing.T) {
 			if want := hostmarker.FormatNumberedLines(page, 1); answer.Content != want {
 				t.Errorf("%s at %s: tool %q, version file %q", c.Path, *c.VersionId, answer.Content, want)
 			}
-			compared++
+			compared[c.Path] = true
 		}
-		if compared < len(livePaths) {
-			t.Fatalf("compared %d versions, want one of every file", compared)
+		for _, path := range livePaths {
+			if !compared[path] {
+				t.Fatalf("missing version comparison for %q (compared %v)", path, compared)
+			}
 		}
 	})
 	t.Run("diff", func(t *testing.T) {
