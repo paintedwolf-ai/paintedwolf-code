@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -397,7 +398,7 @@ func TestAnUnreadJobMakesTheReadingUnknown(t *testing.T) {
 		database := &testdbfixture.FailOnce{Handle: f.db}
 		req := workeroutcomes.ReadParentRequest{
 			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true,
-			Ledger: worker.NewSQLServices(database, 1).Tasks, BoundedLedger: f.tasks.ParentReads,
+			Ledger: worker.NewSQLServices(database, 1).Tasks,
 			Facts: workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
 		}
 		var reading workeroutcomes.ParentReading
