@@ -32,7 +32,7 @@ A NULL is a statement too. An unknown author is NULL and not a guess. So is the 
 
 ## Command records
 
-Join `process_details.id` to `output.task_id` by the session’s job handle. Each statement reads the command records from one database snapshot. A later statement can see a newly finished job. The exit code records the status the host observed. A request to stop a job cannot supply a missing exit code or identify who requested the stop.
+Join `process_details.id` to `output.task_id` by the session’s job handle. Each statement reads the command records from one database snapshot. A later statement can see a newly finished job. For a shell job, `exit_code` is the status returned by `wait`. Only an observed signal belongs in `signal`. A stop with no known requester is recorded as `stopped`.
 
 Within an output epoch, `seq` orders chunks across jobs. Each job’s byte offsets refer to its original stream even when screening changes the displayed length. Output still awaiting screening can appear on a later read. An earlier chunk that the host has discarded leaves a gap when the read asks for it.
 
