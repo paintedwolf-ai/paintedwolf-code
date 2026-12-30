@@ -67,12 +67,12 @@ func TestCheckpointExpiryNotifiesToolApprovalTerminal(t *testing.T) {
 	insertSession(t, sqlDB, sessionID)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 15 * time.Millisecond })
 
-	var gotChat, gotKey string
+	var gotChat, gotKey, gotCheckpointID string
 	var gotStatus api.CheckpointStatus
 	var calls int
-	mgr.Authority.SetToolApprovalTerminalHook(func(chat, key, _ string, status api.CheckpointStatus) {
+	mgr.Authority.SetToolApprovalTerminalHook(func(chat, key, checkpointID string, status api.CheckpointStatus) {
 		calls++
-		gotChat, gotKey, gotStatus = chat, key, status
+		gotChat, gotKey, gotCheckpointID, gotStatus = chat, key, checkpointID, status
 	})
 
 	const grantKey = "command\x00\x00{\"command\":\"echo hi\"}"
@@ -100,8 +100,8 @@ func TestCheckpointExpiryNotifiesToolApprovalTerminal(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("terminal hook calls = %d want 1", calls)
 	}
-	if gotChat != sessionID || gotKey != grantKey {
-		t.Fatalf("hook got chat=%q key=%q", gotChat, gotKey)
+	if gotChat != sessionID || gotKey != grantKey || gotCheckpointID != resp.CheckpointID {
+		t.Fatalf("hook got chat=%q key=%q checkpoint=%q want checkpoint=%q", gotChat, gotKey, gotCheckpointID, resp.CheckpointID)
 	}
 	if gotStatus != api.CheckpointStatusExpired {
 		t.Fatalf("hook status = %q want expired", gotStatus)
@@ -169,7 +169,12 @@ func TestRestorePendingRebuildsCoalescingBeforeExpiry(t *testing.T) {
 		}
 		order <- "restore"
 	})
-	restarted.Authority.SetToolApprovalTerminalHook(func(_, _, _ string, _ api.CheckpointStatus) { order <- "terminal" })
+	restarted.Authority.SetToolApprovalTerminalHook(func(_, _, checkpointID string, _ api.CheckpointStatus) {
+		if checkpointID != resp.CheckpointID {
+			t.Errorf("terminal hook checkpoint = %q, want %q", checkpointID, resp.CheckpointID)
+		}
+		order <- "terminal"
+	})
 	testutil.FailErr(t, "restore pending checkpoints", restarted.RestorePending(ctx))
 	if got := <-order; got != "restore" {
 		t.Fatalf("first hook = %q want restore", got)
