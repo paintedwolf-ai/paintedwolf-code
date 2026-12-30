@@ -170,7 +170,7 @@ func (s *Service) TrustProviderForSecrets(ctx context.Context, providerID, desti
 	if err != nil || existing == nil || existing.SecretScreenTrust == destination {
 		return false, err
 	}
-	entry := providerEntryOf(*existing)
+	entry := ProviderEntryOf(*existing)
 	entry.SecretScreenTrust = destination
 	entry.SecretScreenTrustOperation = strings.TrimSpace(operationID)
 	if err := s.PutProvider(ctx, entry); err != nil {
@@ -190,7 +190,7 @@ func (s *Service) WithdrawProviderSecretTrust(ctx context.Context, providerID, d
 	if operationID = strings.TrimSpace(operationID); operationID != "" && existing.SecretScreenTrustOperation != operationID {
 		return false, nil
 	}
-	entry := providerEntryOf(*existing)
+	entry := ProviderEntryOf(*existing)
 	entry.SecretScreenTrust = ""
 	entry.SecretScreenTrustOperation = ""
 	if err := s.PutProvider(ctx, entry); err != nil {
@@ -217,9 +217,9 @@ func (s *Service) providerForTrust(providerID, destination string) (*CatalogEntr
 	return &existing, nil
 }
 
-// providerEntryOf projects a resolved catalog entry back onto the local
+// ProviderEntryOf projects a resolved catalog entry back onto the local
 // instance shape PutProvider stores.
-func providerEntryOf(e CatalogEntry) ProviderEntry {
+func ProviderEntryOf(e CatalogEntry) ProviderEntry {
 	entry := ProviderEntry{
 		ID: e.ID, Kind: e.Kind, Label: e.Label, BaseURL: e.BaseURL, EndpointStyle: e.EndpointStyle,
 		APIKeyEnv: e.APIKeyEnv, RequiresAPIKey: e.LocalRequiresAPIKey(), AmbientAuth: e.AmbientAuth,
@@ -326,7 +326,7 @@ func (s *Service) restoreProvider(id string, entry CatalogEntry, existed bool) e
 		_, err := s.Catalog.Remove(id)
 		return err
 	}
-	return s.Catalog.Put(providerEntryOf(entry))
+	return s.Catalog.Put(ProviderEntryOf(entry))
 }
 
 func mutationRollbackError(action string, cause, rollback error) error {
