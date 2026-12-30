@@ -240,10 +240,16 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 	if got := reply([]byte(`{"action":"open"}`)); got.Error == "" || s.usage.Refused != 1 {
 		t.Fatalf("malformed frame = %+v usage %+v", got, s.usage)
 	}
+	// A refused request whose error reply also exceeds the remaining byte
+	// budget must still count as one refusal, not two.
+	s.usage.Bytes = workspaceTotal - 4
+	if got := reply([]byte(`{"action":"open"}`)); got.Error != "limit" || s.usage.Refused != 2 {
+		t.Fatalf("refused frame over byte account = %+v usage %+v, want Refused=2", got, s.usage)
+	}
 	connect := []byte(`{"action":"connect","root":"@db/src.db"}`)
 	s.usage.Bytes = workspaceTotal - 4
-	if got := reply(connect); got.Error != "limit" || s.reader != nil {
-		t.Fatalf("over byte account = %+v", got)
+	if got := reply(connect); got.Error != "limit" || s.reader != nil || s.usage.Refused != 3 {
+		t.Fatalf("over byte account = %+v usage %+v", got, s.usage)
 	}
 	s.usage.Bytes, s.usage.Requests = 0, 32768
 	if got := reply(connect); got.Error == "" || s.reader != nil {

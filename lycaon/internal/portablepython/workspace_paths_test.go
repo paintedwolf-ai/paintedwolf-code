@@ -168,10 +168,37 @@ except FileNotFoundError:
 		t.Fatalf("case-insensitive stat failed: exit=%d stop=%+v stdout=%q stderr=%q", statOut.ExitCode, statOut.Stop, statOut.Stdout, statOut.Stderr)
 	}
 
-	// Positive control: when authorized, os.listdir("$db") returns the authorized database.
-	listOkOut := run(`import os; print(os.listdir("$db"))`)
-	if listOkOut.ExitCode != 0 || listOkOut.Stop != nil || !strings.Contains(listOkOut.Stdout, "App.db") {
-		t.Fatalf("authorized listdir failed: exit=%d stop=%+v stdout=%q stderr=%q", listOkOut.ExitCode, listOkOut.Stop, listOkOut.Stdout, listOkOut.Stderr)
+	// Positive controls & error semantics:
+	// - text and bytes roots return matching str/bytes names and DirEntry fields
+	// - missing database names raise FileNotFoundError (not NotADirectoryError)
+	// - existing database files raise NotADirectoryError
+	listOkOut := run(`
+import os
+text_names = os.listdir("$db")
+assert text_names == ["App.db"] and all(isinstance(n, str) for n in text_names), text_names
+byte_names = os.listdir(b"$db")
+assert byte_names == [b"App.db"] and all(isinstance(n, bytes) for n in byte_names), byte_names
+with os.scandir("$db") as it:
+    ents = list(it)
+assert len(ents) == 1 and ents[0].name == "App.db" and isinstance(ents[0].name, str) and isinstance(ents[0].path, str)
+with os.scandir(b"$db") as it:
+    bents = list(it)
+assert len(bents) == 1 and bents[0].name == b"App.db" and isinstance(bents[0].name, bytes) and isinstance(bents[0].path, bytes)
+for fn in (os.listdir, os.scandir):
+    try:
+        fn("$db/missing.db")
+        raise AssertionError("missing succeeded")
+    except FileNotFoundError:
+        pass
+    try:
+        fn("$db/App.db")
+        raise AssertionError("file listing succeeded")
+    except NotADirectoryError:
+        pass
+print("list-ok")
+`)
+	if listOkOut.ExitCode != 0 || listOkOut.Stop != nil || strings.TrimSpace(listOkOut.Stdout) != "list-ok" {
+		t.Fatalf("authorized listdir/scandir checks failed: exit=%d stop=%+v stdout=%q stderr=%q", listOkOut.ExitCode, listOkOut.Stop, listOkOut.Stdout, listOkOut.Stderr)
 	}
 
 	listErrCode := `
