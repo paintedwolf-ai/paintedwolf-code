@@ -204,6 +204,7 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 						happened = true
 						event.happens(t, person)
 					}}
+					var out tools.ToolInvocationOut
 					var terminalStop *toolrejection.ToolReject
 					raw, runErr := appInst.ToolRegistry.Run(t.Context(), "python", map[string]any{"code": "name = " + strconv.Quote(person.rel) + "\n" + program.code}, tools.ToolContext{
 						Identity: tools.InvocationIdentity{
@@ -216,6 +217,7 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 							Roots: []projectroot.RootRef{{ID: rootID, Label: "main", Path: dir}},
 						},
 						Effects: tools.InvocationEffects{
+							Out:                &out,
 							ReportTerminalStop: func(r *toolrejection.ToolReject) { terminalStop = r },
 						},
 					})
@@ -234,6 +236,10 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 					if err != nil && !os.IsNotExist(err) {
 						testutil.FailErr(t, "read the file", err)
 					}
+					pinnedAbsent := !program.exists && !program.blind && startName == "closed"
+					if pinnedAbsent && eventName == "opened" {
+						testutil.FailErr(t, "read the newly created empty file", err)
+					}
 					moved, err := os.ReadFile(person.path() + ".moved")
 					if err != nil && !os.IsNotExist(err) {
 						testutil.FailErr(t, "read the moved file", err)
@@ -243,6 +249,12 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 					text := ""
 					if ok {
 						text = document.Text
+					}
+					if pinnedAbsent && eventName == "opened" && (saved || len(onDisk) != 0 || !ok || text != "" || len(out.FileEdits) != 0) {
+						t.Errorf("empty file replaced after absent pin: saved=%t disk=%q document=%t draft=%q edits=%v", saved, onDisk, ok, text, out.FileEdits)
+					}
+					if pinnedAbsent && eventName == "nothing" && (len(out.FileEdits) != 1 || out.FileEdits[0].Before != nil) {
+						t.Errorf("uncontested creation reported edits=%v", out.FileEdits)
 					}
 					if held := string(onDisk) + string(moved) + text; stays && !strings.Contains(held, personText) {
 						t.Errorf("the person's text is lost; saved=%t, left %q", saved, held)
