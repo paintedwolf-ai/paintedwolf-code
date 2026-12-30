@@ -223,7 +223,6 @@ func runPromoteBoundaryCompetingOrder(t *testing.T, cfg compaction.CompactionCon
 		sessionStore:    h.store.Sessions,
 		transcriptStore: h.store.Transcript,
 		compactionStore: barrier,
-		recallAvailable: func(context.Context, *api.Session) bool { return true },
 	}
 	adopterSess, err := h.store.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "get adopter session", err)

@@ -515,7 +515,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
+	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports}
 	builtins := make(map[string]commandprogram.OperationDispatcher, len(sessionBuiltins)+32)
 	for name, bind := range sessionBuiltins {
 		builtins[name] = bind(jobs, run.commands[name], r.clock())

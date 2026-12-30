@@ -807,7 +807,7 @@ func TestShortenedRowReceiptsTable(t *testing.T) {
 				Generation: 1, CoveredThroughOrd: 1, CoveredThroughID: "u1",
 				Messages: []api.Message{makeCompactionSummaryMsg("sum-tbl", "Earlier summary.")},
 			}
-			out1, short1, err := spliceView(ctx, canonical1, viewSend1, "", 2, true)
+			out1, short1, err := spliceView(ctx, canonical1, viewSend1, "", 2)
 			testutil.FailErr(t, "splice send 1", err)
 			state1 := buildHistoryCutState(requestBuild{
 				view: view, key: key, work: markRow(canonical1[1]), workDim: cutoffLimitRows,
@@ -820,7 +820,7 @@ func TestShortenedRowReceiptsTable(t *testing.T) {
 				canonical2[1].Content = "Canonical content mutated in same step."
 				canonical2[1].Seq = 99
 			}
-			out2, short2, err := spliceView(ctx, canonical2, view, "", 4, true)
+			out2, short2, err := spliceView(ctx, canonical2, view, "", 4)
 			testutil.FailErr(t, "splice send 2", err)
 			if tc.mutateUnshortened {
 				for i := range out2 {
