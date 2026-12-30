@@ -51,15 +51,6 @@ func (p *Publisher) captureAndStageManifest(
 	}
 
 	parentCheckpoints := append([]string(nil), p.cfg.ParentCheckpoints...)
-	if req.ParentCheckpointID != "" {
-		rebased, extraBlobs, rErr := p.rebaseEntriesAgainstParent(req.ParentCheckpointID, entries, true)
-		if rErr != nil {
-			return Manifest{}, nil, rErr
-		}
-		entries = rebased
-		blobRefs = append(blobRefs, extraBlobs...)
-		parentCheckpoints = []string{req.ParentCheckpointID}
-	}
 
 	if err := inject(FaultAfterBlobWrite); err != nil {
 		return Manifest{}, nil, err
@@ -253,9 +244,6 @@ func mergeBatchRequests(p *Publisher, batch []*pendingPublish) PublishRequest {
 				first.CandidateBases = make(map[layeredfs.QualifiedPath][]layeredfs.BaseCapture)
 			}
 			first.CandidateBases[k] = v
-		}
-		if r.ParentCheckpointID != "" && first.ParentCheckpointID == "" {
-			first.ParentCheckpointID = r.ParentCheckpointID
 		}
 		if r.CommitRetention != nil && first.CommitRetention == nil {
 			first.CommitRetention = r.CommitRetention
