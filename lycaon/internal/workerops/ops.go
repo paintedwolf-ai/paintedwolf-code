@@ -123,6 +123,8 @@ type AgentLane func(agentType string) (write, ok bool)
 
 // Receipt says what an instruction did.
 type Receipt struct {
+	WorkerID       string                    `json:"-"`
+	ChildSessionID string                    `json:"-"`
 	Worker         string                    `json:"worker"`
 	Outcome        api.WorkerInstructOutcome `json:"outcome"`
 	State          workerstate.State         `json:"state"`
