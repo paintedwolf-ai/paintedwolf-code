@@ -68,6 +68,7 @@ type Module struct {
 	statementCoverageReads []CoverageRecord
 	sessionCoverage        []CoverageRecord
 	failure                error
+	failureAlias           string
 	// Calls counts reader calls in the current statement.
 	Calls int
 }
@@ -267,6 +268,7 @@ func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.statementCoverageReads = nil
 	m.Calls = 0
 	m.failure = nil
+	m.failureAlias = ""
 }
 
 // StatementCoverage returns the typed incompleteness records recorded during
@@ -343,6 +345,9 @@ func (m *Module) Untrusted() bool { return m.untrusted }
 // Failure returns the typed cause of the statement's last failed read.
 // SQLite carries only a message across the cursor boundary.
 func (m *Module) Failure() error { return m.failure }
+
+// FailureAlias returns the SQLite schema alias of the cursor that produced Failure.
+func (m *Module) FailureAlias() string { return m.failureAlias }
 
 // End releases the statement's rows.
 func (m *Module) End() {
@@ -543,6 +548,7 @@ func (c *cursor) Filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	err := c.filter(idxNum, idxStr, vals)
 	if err != nil {
 		c.t.m.failure = err
+		c.t.m.failureAlias = c.t.alias
 	}
 	return err
 }
@@ -570,7 +576,11 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 				continue
 			}
 			if _, text := v.(string); !text {
-				return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: name}
+				return &recordrelations.FilterRequiredError{
+					Relation:  t.rel.catalog.Name,
+					Column:    name,
+					WrongType: v != nil,
+				}
 			}
 		}
 	}

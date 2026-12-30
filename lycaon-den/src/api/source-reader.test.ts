@@ -83,3 +83,37 @@ it("preserves reference session identity when current comparison has no explicit
   expect(currentCall?.[1]?.session_id).toBe("chat-session-123");
 });
 
+it("replaces a failed shared comparison session only on explicit retry", async () => {
+  const host = sourceReaderFixture();
+  const ready = host.prepare("before\n", "after\n", "retry.ts");
+  const failed = {
+    ...ready.view,
+    id: "failed-view-1",
+    state: "failed" as const,
+    comparison: undefined,
+    failure: { code: "internal_error", message: "temporary backend error" },
+  };
+  const open = vi.fn()
+    .mockResolvedValueOnce(failed)
+    .mockImplementation(host.createSourceView);
+  const getView = vi.fn(async (project: string, viewId: string) =>
+    viewId === failed.id ? failed : host.methods.getSourceView(project, viewId),
+  );
+  const client = stubClient({ ...host.methods, createSourceView: open, getSourceView: getView });
+  const access = sourceReaderAccess(client, "project", ready.source);
+
+  await expect(access.presentation()).rejects.toThrow(/temporary backend error/u);
+  expect(open).toHaveBeenCalledTimes(1);
+
+  // Without an explicit retry, asking again does not automatically recreate the failed session.
+  await expect(access.presentation()).rejects.toThrow(/temporary backend error/u);
+  expect(open).toHaveBeenCalledTimes(1);
+
+  // Explicit retry replaces the failed session so the next presentation succeeds.
+  access.retry?.();
+  const session = await access.presentation();
+  await session.ready();
+  expect(open).toHaveBeenCalledTimes(3);
+  await session.close();
+});
+

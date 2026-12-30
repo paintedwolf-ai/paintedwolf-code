@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -155,6 +156,7 @@ type CloseoutDeps struct {
 	CheckRunReportDocument func(ctx context.Context, sessionID string, report guidance.CoordinatorCompletionReport) ([]guidance.ReportDocumentIssue, error)
 	VerificationSummary    func(ctx context.Context, sess *api.Session, history []api.Message) *api.CompletionReportVerificationSummary
 	EvidenceLedger         guidance.CloseoutEvidenceReader
+	ProgressSnapshot       func(ctx context.Context, sessionID string) (progress.Snapshot, error)
 	MidTurnNoteRepairs     store.MidTurnNoteRepairRepository
 	CloseoutStallState     func(ctx context.Context, sessionID string) guidance.RetainedCloseout
 	CloseoutTrackingDeps

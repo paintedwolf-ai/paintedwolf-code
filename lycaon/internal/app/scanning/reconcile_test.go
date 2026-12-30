@@ -119,3 +119,14 @@ func TestBindMovedFilesMatchesAffectedScanFolder(t *testing.T) {
 		t.Fatalf("BindMovedFiles did not bind folder B retry scan; bound = %+v", bound)
 	}
 }
+
+func TestBuildRequiresWorkflowRunEntryIDWhenWorkflowRunsConfigured(t *testing.T) {
+	_, err := Build(t.Context(), Dependencies{
+		WorkflowRunsGet: func(context.Context, string) (*api.WorkflowRun, error) {
+			return nil, nil
+		},
+	})
+	if err == nil {
+		t.Fatal("Build succeeded with WorkflowRunsGet set and WorkflowRunEntryID nil")
+	}
+}

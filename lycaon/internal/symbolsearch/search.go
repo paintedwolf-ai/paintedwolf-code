@@ -362,7 +362,7 @@ func symbolMatchLess(a, b Match) bool {
 }
 
 func symbolSignature(content string, line int) string {
-	return runeclamp.ClampBytes(projectsource.DeclarationLine(content, line), 512)
+	return runeclamp.FitBytes(projectsource.DeclarationLine(content, line), 512)
 }
 
 // tryIndexedDeclarations serves verified declarations from the persistent

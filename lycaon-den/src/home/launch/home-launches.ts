@@ -133,8 +133,12 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
     winner = consumed?.launchId ?? launchId;
     if (!consumed) {
       manifest.launches = [...manifest.launches.filter((other) => other.launchId !== launchId), unwrap(record)];
-      if (manifest.composition?.id === record.compositionId &&
-        manifest.composition.revision <= record.compositionRevision) {
+      if (
+        manifest.composition?.id === record.compositionId &&
+        (manifest.composition.revision < record.compositionRevision ||
+          (manifest.composition.revision === record.compositionRevision &&
+            sameCompositionContent(manifest.composition, record)))
+      ) {
         manifest.composition = undefined;
       }
     }
@@ -153,11 +157,42 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
   return winner;
 }
 
+function sameCompositionContent(
+  a: Pick<CompositionRecord, "text" | "mode" | "chips">,
+  b: Pick<CompositionRecord, "text" | "mode" | "chips">,
+): boolean {
+  return (
+    a.text === b.text &&
+    a.mode === b.mode &&
+    JSON.stringify(a.chips) === JSON.stringify(b.chips)
+  );
+}
+
+function sameLaunchContent(a: LaunchRecord, b: LaunchRecord): boolean {
+  return (
+    a.text === b.text &&
+    a.mode === b.mode &&
+    a.intent === b.intent &&
+    a.compositionId === b.compositionId &&
+    a.compositionRevision === b.compositionRevision &&
+    a.promptOperationId === b.promptOperationId &&
+    a.sendAttempted === b.sendAttempted &&
+    a.destinationAccepted === b.destinationAccepted &&
+    a.proposedText === b.proposedText &&
+    JSON.stringify(a.chips) === JSON.stringify(b.chips) &&
+    JSON.stringify(a.expectedHost ?? null) === JSON.stringify(b.expectedHost ?? null) &&
+    JSON.stringify(a.host ?? null) === JSON.stringify(b.host ?? null) &&
+    JSON.stringify(a.firstPrompt ?? null) === JSON.stringify(b.firstPrompt ?? null) &&
+    JSON.stringify(a.hostState ?? null) === JSON.stringify(b.hostState ?? null)
+  );
+}
+
 function launchAdvanced(stored: LaunchRecord, expected: LaunchRecord | undefined): boolean {
   if (!expected) return false;
   if (stored.localRevision > expected.localRevision) return true;
-  return stored.localRevision === expected.localRevision &&
-    (stored.hostState?.revision ?? 0) > (expected.hostState?.revision ?? 0);
+  if (stored.localRevision < expected.localRevision) return false;
+  if ((stored.hostState?.revision ?? 0) > (expected.hostState?.revision ?? 0)) return true;
+  return !sameLaunchContent(stored, expected);
 }
 
 /**
@@ -478,9 +513,18 @@ export function saveComposition(
  * Clears the stored composition only when its id matches and its revision is at
  * or below maxRevision, without touching the waiting compositionToSave slot.
  */
-export function clearCompositionIfUnchanged(id: string, maxRevision: number): Promise<void> {
+export function clearCompositionIfUnchanged(
+  id: string,
+  maxRevision: number,
+  expected?: Pick<CompositionRecord, "text" | "mode" | "chips">,
+): Promise<void> {
   return writeManifest((next) => {
-    if (next.composition?.id === id && next.composition.revision <= maxRevision) {
+    if (
+      next.composition?.id === id &&
+      (next.composition.revision < maxRevision ||
+        (next.composition.revision === maxRevision &&
+          (!expected || sameCompositionContent(next.composition, expected))))
+    ) {
       next.composition = undefined;
     }
   });
@@ -643,7 +687,15 @@ function adoptManifest(manifest: HomeOutboxManifest): void {
     for (const record of manifest.launches) {
       if (removedHere.has(record.launchId)) continue;
       const mine = draft.records[record.launchId];
-      if (mine && mine.localRevision >= record.localRevision) continue;
+      if (
+        mine &&
+        (mine.localRevision > record.localRevision ||
+          (mine.localRevision === record.localRevision &&
+            (mine.hostState?.revision ?? 0) >= (record.hostState?.revision ?? 0) &&
+            sameLaunchContent(mine, record)))
+      ) {
+        continue;
+      }
       if (mine) reconcile(record)(mine);
       else draft.records[record.launchId] = record;
       draft.runtime[record.launchId] ??= { ...defaultRuntime(), save: "saved" };

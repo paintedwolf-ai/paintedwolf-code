@@ -5,16 +5,20 @@ use super::*;
 #[test]
 fn file_window_identity_is_stable_and_path_sensitive() {
     assert_eq!(
-        stable_file_id("p", "r", "src/a.ts"),
-        stable_file_id("p", "r", "src/a.ts")
+        stable_file_id("p", "r", "src/a.ts", None, None),
+        stable_file_id("p", "r", "src/a.ts", None, None)
     );
     assert_ne!(
-        stable_file_id("p", "r", "src/a.ts"),
-        stable_file_id("p", "r", "src/b.ts")
+        stable_file_id("p", "r", "src/a.ts", None, None),
+        stable_file_id("p", "r", "src/b.ts", None, None)
     );
     assert_ne!(
-        stable_file_id("p", "r", "src/a.ts"),
-        stable_file_id("p", "other", "src/a.ts")
+        stable_file_id("p", "r", "src/a.ts", None, None),
+        stable_file_id("p", "other", "src/a.ts", None, None)
+    );
+    assert_ne!(
+        stable_file_id("p", "r", "src/a.ts", None, None),
+        stable_file_id("p", "r", "src/a.ts", Some("wt-1"), Some("worktree:wt-1"))
     );
 }
 
@@ -40,6 +44,8 @@ fn an_initiators_pending_drags_are_taken_once() {
                 session_id: None,
                 root_id: Some("root-1".into()),
                 path: Some("a.txt".into()),
+                worktree_id: None,
+                branch_id: None,
                 stage_id: None,
             },
             hovered_target: None,

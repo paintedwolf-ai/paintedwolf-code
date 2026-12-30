@@ -18,7 +18,7 @@ import (
 )
 
 func TestConcurrentProjectClonesPreserveRegisteredCheckout(t *testing.T) {
-	srv, _ := contractfixture.NewProjectOverlayTestServer(t, func(d *hostapi.Dependencies) { d.Workflow.Board = contractfixture.NewGitBoard() })
+	srv, _ := contractfixture.NewProjectOverlayTestServer(t, func(d *hostapi.Dependencies) { d.Workflow.Board = contractfixture.NewGitBoard(t) })
 
 	contractfixture.StopBackgroundOnCleanup(t, srv)
 	origin := contractfixture.InitCommittedRepoDir(t)
@@ -67,7 +67,7 @@ func TestConcurrentProjectClonesPreserveRegisteredCheckout(t *testing.T) {
 }
 
 func TestProjectCloneRejectsNonLeafFolderNames(t *testing.T) {
-	srv, _ := contractfixture.NewProjectOverlayTestServer(t, func(d *hostapi.Dependencies) { d.Workflow.Board = contractfixture.NewGitBoard() })
+	srv, _ := contractfixture.NewProjectOverlayTestServer(t, func(d *hostapi.Dependencies) { d.Workflow.Board = contractfixture.NewGitBoard(t) })
 
 	for _, name := range []string{".", "..", "../outside", "nested/folder", `nested\folder`} {
 		body, err := json.Marshal(wire.CloneProjectRequest{URL: "https://example.invalid/repo.git", ParentDir: t.TempDir(), Name: name})

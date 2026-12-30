@@ -437,6 +437,16 @@ class TestGB04RunnersSerializationAndSharding(unittest.TestCase):
             loaded = json.loads(plan_path.read_text(encoding="utf-8"))
             self.assertEqual(loaded["shard_slot_count"], 10)
 
+    def test_build_sidecar_slot_plan_rejects_unknown_empty_and_duplicate_families(self) -> None:
+        from grounding.suites.gb04_resolution.sidecar_runner import build_sidecar_slot_plan
+
+        with self.assertRaises(ValueError):
+            build_sidecar_slot_plan(families=("R01", "UNKNOWN"))
+        with self.assertRaises(ValueError):
+            build_sidecar_slot_plan(families=())
+        with self.assertRaises(ValueError):
+            build_sidecar_slot_plan(families=("R01", "R01"))
+
 
 if __name__ == "__main__":
     unittest.main()

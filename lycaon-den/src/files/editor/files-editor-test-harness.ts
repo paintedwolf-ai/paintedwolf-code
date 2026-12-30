@@ -12,11 +12,11 @@ import {
 export const { openInExternalEditor, revealInFileManager } = filesViewTestFakes();
 
 const hoisted = vi.hoisted(() => ({
-  copyTextToClipboard: vi.fn(),
+  copyToClipboard: vi.fn(),
   writeClipboardText: vi.fn(async (_text: string) => {}),
   desktopRuntime: vi.fn(() => false),
 }));
-export const { copyTextToClipboard, writeClipboardText, desktopRuntime } = hoisted;
+export const { copyToClipboard, writeClipboardText, desktopRuntime } = hoisted;
 
 vi.mock("../../platform/runtime.ts", async (original) => ({
   ...await original<typeof import("../../platform/runtime.ts")>(),
@@ -24,9 +24,9 @@ vi.mock("../../platform/runtime.ts", async (original) => ({
 }));
 
 vi.mock("../../utils/clipboard.ts", () => ({
-  copyTextToClipboard: (...args: unknown[]) => hoisted.copyTextToClipboard(...args),
+  copyToClipboard: (...args: unknown[]) => hoisted.copyToClipboard(...args),
   writeClipboardText: (...args: [string]) => {
-    hoisted.copyTextToClipboard(...args);
+    hoisted.copyToClipboard(...args);
     return hoisted.writeClipboardText(...args);
   },
 }));
@@ -34,7 +34,7 @@ vi.mock("../../utils/clipboard.ts", () => ({
 export function setupFilesEditorTests() {
   beforeEach(() => {
     resetProjectFilesViewTest();
-    copyTextToClipboard.mockReset();
+    copyToClipboard.mockReset();
     writeClipboardText.mockReset();
     writeClipboardText.mockResolvedValue(undefined);
     desktopRuntime.mockReturnValue(false);

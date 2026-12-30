@@ -4,6 +4,7 @@ import { For, Show, createSignal } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { LocalDataBucketStatus } from "../../../api/types.ts";
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import {
   CACHE_SETTINGS_COPY,
   cacheBucketCopy,
@@ -19,6 +20,7 @@ type Props = {
 
 /** Advanced → Cache: measures and clears the storage groups the host lists. */
 export function CacheSettingsPanel(props: Props) {
+  const isMounted = createMountedGuard();
   const query = createSurfaceQuery({
     name: "local-data",
     source: () => props.client ? { client: props.client, key: "device" } : null,
@@ -63,20 +65,32 @@ export function CacheSettingsPanel(props: Props) {
       const res = await c.clearLocalData({ buckets: bucketIds });
       const failed = res.results.filter((result) => !result.ok);
       if (failed.length > 0) {
-        setActionError(
+        const msg =
           failed.map((r) => r.message || r.code || r.id).join("; ") ||
-            CACHE_SETTINGS_COPY.clearError,
-        );
+          CACHE_SETTINGS_COPY.clearError;
+        reportSettingsWriteError({
+          setting: "Local data",
+          message: msg,
+          isVisible: isMounted,
+          cancelled: props.client !== c,
+          showInline: setActionError,
+        });
       } else {
         setStatusMessage(CACHE_SETTINGS_COPY.cleared);
       }
-      await reload();
+      await reload().catch(() => undefined);
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : CACHE_SETTINGS_COPY.clearError,
-      );
+      const msg = err instanceof Error ? err.message : CACHE_SETTINGS_COPY.clearError;
+      reportSettingsWriteError({
+        setting: "Local data",
+        message: msg,
+        error: err,
+        isVisible: isMounted,
+        cancelled: props.client !== c,
+        showInline: setActionError,
+      });
     } finally {
-      setBusyId(null);
+      if (isMounted()) setBusyId(null);
     }
   };
 

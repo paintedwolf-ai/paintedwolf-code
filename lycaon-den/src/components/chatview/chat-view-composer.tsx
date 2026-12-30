@@ -187,10 +187,14 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     workflow.setArmed(next);
   });
 
+  const isUnconsumedSend = (result: import("./Composer.tsx").ComposerSendResult): boolean =>
+    result === false ||
+    (typeof result === "object" && result !== null && result.consumed === "none");
+
   const sendPromptWithStreamFollow = async (
     payload: import("./Composer.tsx").ComposerSendPayload,
-  ): Promise<import("./Composer.tsx").ComposerSendResult> => {
-    return props.onSend({
+  ): Promise<boolean | void> => {
+    const result: import("./Composer.tsx").ComposerSendResult = await props.onSend({
       ...payload,
       onPendingSend: (destination) => {
         payload.onPendingSend?.(destination);
@@ -200,6 +204,8 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
         }
       },
     });
+    if (isUnconsumedSend(result)) return false;
+    return true;
   };
 
   const sendBlocked = () => Boolean(armedNeedsAgent()) && !pendingAsk() && !approvalRedirectCheckpoint();
@@ -286,12 +292,19 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     payload: import("./Composer.tsx").ComposerSendPayload,
   ): Promise<boolean | void> => {
     const result = await handleComposerSend(payload);
-    if (result === false) return false;
-    if (typeof result === "object" && result !== null && result.consumed === "none") return false;
+    if (isUnconsumedSend(result)) return false;
     return true;
   };
 
-  return { sendWithStreamFollow, resetAsk: () => setAskMinimized(false), render: () => (
+  const hasPromptOwner = () =>
+    Boolean(
+      pendingAsk() ||
+      approvalRedirectCheckpoint() ||
+      armedNeedsAgent() ||
+      workflow.armed(),
+    );
+
+  return { sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner, resetAsk: () => setAskMinimized(false), render: () => (
           <ComposerChromeStack
             active={surfaceActive()}
             dockRef={() => {}}

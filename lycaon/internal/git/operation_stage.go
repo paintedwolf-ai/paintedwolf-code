@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // IndexEntry is one index change a "stage" operation makes: new content at
@@ -58,7 +59,7 @@ func (p *operationPlan) stageEntries() error {
 
 // runStage writes each entry's blobs and replaces its index entries. Removed
 // and conflicted paths leave stage 0 first, as update-index requires.
-func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, error) {
+func (p *operationPlan) runStage(effect gitstate.Effect, dir string) ([]byte, int, error) {
 	var removals []string
 	var info bytes.Buffer
 	for _, entry := range p.request.Entries {
@@ -69,7 +70,7 @@ func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, 
 			continue
 		}
 		if entry.ObjectID != "" {
-			out, code, err := gitexec.Run(ctx, dir, []string{"--no-replace-objects", "cat-file", "-t", entry.ObjectID}, p.opts)
+			out, code, err := gitexec.Run(effect, dir, []string{"--no-replace-objects", "cat-file", "-t", entry.ObjectID}, p.opts)
 			if err != nil || code != 0 {
 				return out, code, err
 			}
@@ -80,7 +81,7 @@ func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, 
 			continue
 		}
 		if entry.Stages == nil {
-			oid, out, code, err := p.writeBlob(ctx, dir, entry.Content)
+			oid, out, code, err := p.writeBlob(effect, dir, entry.Content)
 			if err != nil || code != 0 {
 				return out, code, err
 			}
@@ -91,7 +92,7 @@ func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, 
 			if side == nil {
 				continue
 			}
-			oid, out, code, err := p.writeBlob(ctx, dir, side)
+			oid, out, code, err := p.writeBlob(effect, dir, side)
 			if err != nil || code != 0 {
 				return out, code, err
 			}
@@ -99,24 +100,24 @@ func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, 
 		}
 	}
 	if len(removals) > 0 {
-		out, code, err := gitexec.Run(ctx, dir, append([]string{"update-index", "--force-remove", "--"}, removals...), p.opts)
+		out, code, err := gitexec.Change(effect, dir, append([]string{"update-index", "--force-remove", "--"}, removals...), p.opts)
 		if err != nil || code != 0 || info.Len() == 0 {
 			return out, code, err
 		}
 	}
 	opts := p.opts
 	opts.Input = info.Bytes()
-	return gitexec.Run(ctx, dir, []string{"update-index", "-z", "--index-info"}, opts)
+	return gitexec.Change(effect, dir, []string{"update-index", "-z", "--index-info"}, opts)
 }
 
-func (p *operationPlan) writeBlob(ctx context.Context, dir string, content []byte) (string, []byte, int, error) {
+func (p *operationPlan) writeBlob(effect gitstate.Effect, dir string, content []byte) (string, []byte, int, error) {
 	opts := p.opts
 	opts.Input = content
 	if opts.Input == nil {
 		opts.Input = []byte{}
 	}
 	var oid bytes.Buffer
-	out, code, err := gitexec.RunTo(ctx, dir, []string{"hash-object", "-w", "--no-filters", "--stdin"}, opts, &oid)
+	out, code, err := gitexec.ChangeTo(effect, dir, []string{"hash-object", "-w", "--no-filters", "--stdin"}, opts, &oid)
 	if err != nil || code != 0 {
 		return "", out, code, err
 	}

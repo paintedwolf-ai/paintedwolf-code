@@ -1,4 +1,4 @@
-package app
+package loopwake
 
 import (
 	"context"
@@ -16,9 +16,9 @@ type waitJobs interface {
 	Lookup(ctx context.Context, id string) (*api.WorkerTask, bool)
 }
 
-// waitWorkerKnown reports whether a wait handle names a worker of the session, or a job of it that runs
+// WaitWorkerKnown reports whether a wait handle names a worker of the session, or a job of it that runs
 // no worker round. A worker's settlement is matched by its name, so its raw job id is not a handle.
-func waitWorkerKnown(records waitWorkerRecords, jobs waitJobs) func(ctx context.Context, sessionID, handle string) bool {
+func WaitWorkerKnown(records waitWorkerRecords, jobs waitJobs) func(ctx context.Context, sessionID, handle string) bool {
 	return func(ctx context.Context, sessionID, handle string) bool {
 		actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 		if _, err := records.Resolve(ctx, actor, handle); err == nil {

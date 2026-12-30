@@ -20,7 +20,7 @@ tasks:
   - id: exact-symbol-lookup
     prompt: >-
       In prompts/tool_profile_prompt_vars.go, show me the exact declaration of
-      PreferNativeFileToolOrder and its return expression. No broader explanation
+      ProfileMutationCapable and its return expression. No broader explanation
       is needed. Do not modify files, run tests, or delegate.
   - id: explicit-briefing-smoke
     prompt: >-

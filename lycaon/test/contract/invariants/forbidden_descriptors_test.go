@@ -175,7 +175,7 @@ type GuestHTTPAdapter struct{}
 func (*GuestHTTPAdapter) HandleJSON(any, []byte) ([]byte, error) { http.$("url"); return nil, nil }
 func (*GuestHTTPAdapter) ReadStreamChunk(any, string, int) ([]byte, error) { return nil, nil }
 `, "Get", "CanonicalHeaderKey", 4, portablePythonHTTPBase,
-		}, bridge + ":HandleJSON", false},
+		}, bridge + ":(*GuestHTTPAdapter).HandleJSON", false},
 		{argumentCase{
 			"portable-python-workspace-mounts-use-mediated-fs", "internal/pythonruntime/probe.go",
 			"package pythonruntime\nfunc probe() { _ = $ }\n",

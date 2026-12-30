@@ -47,8 +47,74 @@ func TestGoleakThroughTestutil(t *testing.T) {
 				if name == "shared helper outside the guard" {
 					file = "internal/testutil/helper.go"
 				}
-				invariantstest.ExpectSite(t, result.Violations, file, 5, file)
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 5, 22, invariants.ID{Call: "check", Finding: "violation", Key: file})
 			}
+		})
+	}
+}
+
+// Each way to write a change that a stopped request could interrupt is found.
+func TestGitChangesRuleFindsEachInterruptibleChange(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "git-changes-finish-once-begun")
+	header := "package git\n\nimport (\n\t\"context\"\n\t\"github.com/lycaon/lycaon/internal/gitexec\"\n\t\"github.com/lycaon/lycaon/internal/gitlease\"\n\t\"github.com/lycaon/lycaon/internal/gitstate\"\n)\n\n" +
+		"var _, _, _ = gitexec.Run, gitlease.Repository, gitstate.BeginMutation\n\n"
+	tree := map[string]string{
+		"lycaon/internal/gitstate/mutation.go": "package gitstate\n\nimport \"context\"\n\ntype Effect struct{ context.Context }\n\nfunc BeginMutation(ctx context.Context) Effect { return Effect{ctx} }\n\nfunc Rehearse(ctx context.Context) Effect { return Effect{ctx} }\n",
+		"lycaon/internal/gitlease/lease.go":    "package gitlease\n\nimport \"context\"\n\nfunc Repository(context.Context) {}\n\nfunc Path(context.Context) {}\n",
+		"lycaon/internal/gitexec/gitexec.go":   "package gitexec\n\nimport \"context\"\n\nfunc Run(context.Context, string, []string) {}\n\nfunc RunTo(context.Context, string, []string) {}\n\nfunc RunRecords(context.Context, string, []string) {}\n\nfunc Change(context.Context, string, []string) {}\n",
+		"lycaon/internal/git/doors.go":         "package git\n\nimport \"context\"\n\nfunc restoreGit(context.Context, string, any, ...string) {}\n\nfunc gitPaths(context.Context, string, ...string) {}\n\nfunc bisectLines(context.Context, string, []string) {}\n",
+	}
+	rule.Exempt = nil
+	for name, tc := range map[string]struct {
+		body string
+		want invariantstest.Outcome
+	}{
+		"a change through its effect":       {"gitlease.Repository(ctx)\n\teffect := gitstate.BeginMutation(ctx)\n\tgitexec.Change(effect, dir, []string{\"merge\"})\n\tgitexec.Run(effect, dir, []string{\"--literal-pathspecs\", \"status\"})", invariantstest.Passes},
+		"a lease without a change begun":    {"gitlease.Repository(ctx)", invariantstest.Violates},
+		"the request used after it":         {"effect := gitstate.BeginMutation(ctx)\n\t_ = effect\n\tgitexec.Run(ctx, dir, []string{\"status\"})", invariantstest.Violates},
+		"a change run as a read":            {"gitexec.Run(ctx, dir, []string{\"checkout\", \"main\"})", invariantstest.Violates},
+		"a change run as a read, by a name": {"args := append([]string{\"merge\"}, dir)\n\tgitexec.Run(ctx, dir, args)", invariantstest.Violates},
+		"the changing form of a read":       {"gitexec.Run(ctx, dir, []string{\"worktree\", \"remove\", dir})", invariantstest.Violates},
+		"a rehearsal in place of a change":  {"gitexec.Change(gitstate.Rehearse(ctx), dir, []string{\"checkout\"})", invariantstest.Violates},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := invariantstest.With(tree, map[string]string{
+				"lycaon/internal/git/change.go": header + "func change(ctx context.Context, dir string) {\n\t" + tc.body + "\n}\n",
+			})
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
+		})
+	}
+}
+
+// A change that can write files in the folder and never asks what it would
+// replace is found, also where a helper runs the command.
+func TestIgnoredFilesRuleFindsAChangeThatNeverAsks(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "git-changes-ask-for-ignored-files")
+	rule.Exempt = nil
+	for name, tc := range map[string]struct {
+		body string
+		want invariantstest.Outcome
+	}{
+		"a change that asks":       {"refuseReplacingIgnored()\n\tgitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"merge\"})", invariantstest.Passes},
+		"a change of the index":    {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"--literal-pathspecs\", \"add\"})", invariantstest.Passes},
+		"a checkout":               {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"checkout\"})", invariantstest.Violates},
+		"a checkout in a helper":   {"gitstate.BeginMutation()\n\thelper(dir)", invariantstest.Violates},
+		"a removed worktree":       {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"worktree\", \"remove\", dir})", invariantstest.Violates},
+		"arguments it cannot read": {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, args)", invariantstest.Violates},
+		"a change handed to it":    {"gitstate.BeginMutation()\n\thanded()", invariantstest.Violates},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/gitstate/mutation.go": "package gitstate\n\nfunc BeginMutation() {}\n",
+				"lycaon/internal/gitexec/gitexec.go":   "package gitexec\n\nfunc Change(string, string, []string) {}\n\nfunc ChangeTo(string, string, []string) {}\n",
+				"lycaon/internal/git/change.go": "package git\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/gitexec\"\n\t\"github.com/lycaon/lycaon/internal/gitstate\"\n)\n\n" +
+					"var _ = gitexec.Change\n\nfunc refuseReplacingIgnored() {}\n\nfunc changeGit(string, string, any, ...string) {}\n\nfunc helper(dir string) { gitexec.Change(dir, dir, []string{\"restore\"}) }\n\n" +
+					"func change(dir string, args []string, handed func()) {\n\t" + tc.body + "\n}\n",
+			}), rule), tc.want, 0)
 		})
 	}
 }
@@ -121,7 +187,7 @@ func (l *Admission) loopDeps() int { l.depsMu.RLock(); defer l.depsMu.RUnlock();
 func (l *Admission) probe() int { return l.$ }
 `, "deps", "loopDeps()", 9, nil,
 	}
-	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
+	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":(*Admission).probe")
 }
 
 const changeTokenAPI = "package sourcesnapshot\nfunc ChangeToken() string { return \"\" }\n"
@@ -450,7 +516,7 @@ func TestPongoCeilingCatchesEachRoute(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), fixture)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if tc.path != "" && tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "internal/pongoplain/sets.go", 4, "internal/pongoplain/sets.go:f:NewSet")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/pongoplain/sets.go", 4, 31, invariants.ID{Call: "check", Finding: "violation", Key: "internal/pongoplain/sets.go:f:NewSet"})
 			}
 		})
 	}
@@ -605,7 +671,7 @@ func TestAnActionNamesItsProjectWithTheFolder(t *testing.T) {
 				result := invariants.Evaluate(invariantstest.Fixture(t, place.files), rule)
 				if want == invariantstest.Violates {
 					invariantstest.Expect(t, result, want, 1)
-					invariantstest.ExpectSite(t, result.Violations, place.file, place.line, place.file+":<package>")
+					invariantstest.ExpectSite(t, result.Violations, "lycaon/"+place.file, place.line, 13, invariants.ID{Call: "check", Finding: "violation", Key: place.file + ":<package>"})
 					return
 				}
 				invariantstest.Expect(t, result, want, 0)
@@ -721,7 +787,7 @@ func TestProducerConsumersConstantPurpose(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 			invariantstest.Expect(t, result, tc.want, tc.wantCount)
 			if tc.wantCount == 1 {
-				invariantstest.ExpectSite(t, result.Violations, "internal/caller/use.go", 6, "internal/caller/use.go:<package>")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/caller/use.go", 6, 9, invariants.ID{Call: "check", Finding: "violation", Key: "internal/caller/use.go:<package>"})
 			}
 		})
 	}
@@ -747,7 +813,7 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	})
 	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/survey/find.go", 5, "internal/tools/native/survey/find.go:find")
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/tools/native/survey/find.go", 5, 23, invariants.ID{Call: "check", Finding: "violation", Key: "internal/tools/native/survey/find.go:find"})
 }
 
 func TestExtensionHandlersSubmitOneIntent(t *testing.T) {
@@ -957,7 +1023,15 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 				tc.rule, tc.file, strings.Replace(tc.files[path], tc.bad, "$", 1),
 				tc.bad, tc.good, tc.line, tc.files,
 			}
-			row.checkKey(t, forbiddencalls.Family, tc.file+":"+tc.fn)
+			id := invariants.ID{Call: "calls_to", Finding: "value_use", Key: tc.file + ":" + tc.fn}
+			switch tc.name {
+			case "pongo2.FromString value use",
+				"production os.Getenv PW_REQUIRE_NATIVE_QUAL",
+				"a test decides alone whether Python is required",
+				"exec.HostLaunch non-constant subject outside forwarder":
+				id = invariants.ID{Call: "check", Finding: "violation", Key: tc.file + ":" + tc.fn}
+			}
+			row.checkID(t, forbiddencalls.Family, id)
 		})
 	}
 }

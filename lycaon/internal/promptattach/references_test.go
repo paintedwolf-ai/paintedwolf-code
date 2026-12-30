@@ -514,3 +514,108 @@ func TestIngestReferences_pathFileImageUsesReadImage(t *testing.T) {
 		t.Fatalf("fence missing image hint: %s", res.Fences()[0])
 	}
 }
+
+func TestIngestReferences_preservesTrailingWhitespacePaths(t *testing.T) {
+	t.Run("path file", func(t *testing.T) {
+		var resolvedPath, readLinesPath string
+		res, err := ingestReferences(t, promptattach.ReferenceDeps{
+			SessionProjectID: "proj",
+			ResolvePath: func(_, _, p string) (string, api.NavigationTarget, error) {
+				resolvedPath = p
+				return p, api.NavigationTarget{ProjectID: "proj", RootID: "root-1", Path: p}, nil
+			},
+			ReadLines: func(_, _, p string, _, _ int) (string, error) {
+				readLinesPath = p
+				return "trailing-space-line", nil
+			},
+		}, []api.PromptReferencePart{apitest.NewPromptReferencePathFile(api.PromptReferencePathFilePart{
+			ProjectID: "proj",
+			RootID:    "root-1",
+			Path:      "brief.pdf ",
+			StartLine: 1,
+			EndLine:   1,
+		})})
+		testutil.FailErr(t, "ingest path file with trailing space", err)
+		if resolvedPath != "brief.pdf " {
+			t.Fatalf("ResolvePath got %q, want %q", resolvedPath, "brief.pdf ")
+		}
+		if readLinesPath != "brief.pdf " {
+			t.Fatalf("ReadLines got %q, want %q", readLinesPath, "brief.pdf ")
+		}
+		if res.Parts[0].Path != "brief.pdf " || res.Parts[0].Source != "brief.pdf " {
+			t.Fatalf("part identity = %+v", res.Parts[0])
+		}
+		if !strings.Contains(res.Fences()[0], "[User attached file: brief.pdf :1]") {
+			t.Fatalf("fence missing trailing-space path:\n%s", res.Fences()[0])
+		}
+	})
+
+	t.Run("path folder", func(t *testing.T) {
+		var resolvedPath string
+		res, err := ingestReferences(t, promptattach.ReferenceDeps{
+			SessionProjectID: "proj",
+			ResolvePath: func(_, _, p string) (string, api.NavigationTarget, error) {
+				resolvedPath = p
+				return p, api.NavigationTarget{ProjectID: "proj", RootID: "root-1", Path: p}, nil
+			},
+		}, []api.PromptReferencePart{apitest.NewPromptReferencePathFolder(api.PromptReferencePathFolderPart{
+			ProjectID: "proj",
+			RootID:    "root-1",
+			Path:      "docs ",
+		})})
+		testutil.FailErr(t, "ingest path folder with trailing space", err)
+		if resolvedPath != "docs " {
+			t.Fatalf("ResolvePath got %q, want %q", resolvedPath, "docs ")
+		}
+		if res.Parts[0].Path != "docs " || res.Parts[0].Source != "docs " {
+			t.Fatalf("part identity = %+v", res.Parts[0])
+		}
+		if !strings.Contains(res.Fences()[0], "[User attached folder: docs ]") {
+			t.Fatalf("fence missing trailing-space folder:\n%s", res.Fences()[0])
+		}
+	})
+
+	t.Run("external file distinguishes brief.pdf with trailing space from brief.pdf", func(t *testing.T) {
+		dir := t.TempDir()
+		trimmedContent := "TRIMMED-SIBLING"
+		trailingContent := "TRAILING-SPACE-CONTENT-UNIQUE"
+		testutil.FailErr(t, "write trimmed", os.WriteFile(filepath.Join(dir, "brief.pdf"), []byte(trimmedContent), 0o600))
+		trailingPath := filepath.Join(dir, "brief.pdf ")
+		testutil.FailErr(t, "write trailing", os.WriteFile(trailingPath, []byte(trailingContent), 0o600))
+
+		res, err := ingestReferences(t, promptattach.ReferenceDeps{SessionProjectID: "proj"}, []api.PromptReferencePart{
+			apitest.NewPromptReferenceExternalFile(api.PromptReferenceExternalFilePart{
+				ProjectID: "proj",
+				Path:      trailingPath,
+			}),
+		})
+		testutil.FailErr(t, "ingest external file with trailing space", err)
+		wantAbs := canonPath(t, trailingPath)
+		if res.Parts[0].Path != wantAbs || res.Parts[0].Source != wantAbs {
+			t.Fatalf("part path = %q source = %q, want %q", res.Parts[0].Path, res.Parts[0].Source, wantAbs)
+		}
+		if res.Parts[0].SizeBytes != int64(len(trailingContent)) {
+			t.Fatalf("size = %d, want %d (trailing-space file, not trimmed sibling)", res.Parts[0].SizeBytes, len(trailingContent))
+		}
+	})
+
+	t.Run("external folder", func(t *testing.T) {
+		dir := t.TempDir()
+		folderPath := filepath.Join(dir, "folder ")
+		testutil.FailErr(t, "mkdir trailing", os.Mkdir(folderPath, 0o700))
+		res, err := ingestReferences(t, promptattach.ReferenceDeps{SessionProjectID: "proj"}, []api.PromptReferencePart{
+			apitest.NewPromptReferenceExternalFolder(api.PromptReferenceExternalFolderPart{
+				ProjectID: "proj",
+				Path:      folderPath,
+			}),
+		})
+		testutil.FailErr(t, "ingest external folder with trailing space", err)
+		wantAbs := canonPath(t, folderPath)
+		if res.Parts[0].Path != wantAbs || res.Parts[0].Source != wantAbs {
+			t.Fatalf("part path = %q source = %q, want %q", res.Parts[0].Path, res.Parts[0].Source, wantAbs)
+		}
+		if !strings.Contains(res.Fences()[0], "[User attached folder: "+wantAbs+"]") {
+			t.Fatalf("fence missing trailing-space folder:\n%s", res.Fences()[0])
+		}
+	})
+}

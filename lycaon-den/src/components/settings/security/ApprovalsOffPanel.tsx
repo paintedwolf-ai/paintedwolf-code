@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createSignal } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import { NEVER_ASK_COPY } from "../../../settings/security/approvals-settings-copy.ts";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
@@ -40,6 +41,7 @@ export function ApprovalsOffPanel(props: Props) {
   };
 
   createEffect(() => props.client, () => { void reload(); });
+  const isMounted = createMountedGuard();
 
   const apply = async (next: boolean) => {
     const c = props.client;
@@ -52,10 +54,16 @@ export function ApprovalsOffPanel(props: Props) {
         const current = await c.getApprovalsSettings();
         if (generation !== request) return;
         setNeverAsk(current.never_ask);
-      } catch {
-        if (generation !== request) return;
-        setVerified(false);
-        setError(unavailable);
+      } catch (err) {
+        if (generation === request && isMounted()) setVerified(false);
+        reportSettingsWriteError({
+          setting: "Approvals off",
+          message: unavailable,
+          error: err,
+          isVisible: () => isMounted() && generation === request,
+          cancelled: props.client !== c,
+          showInline: setError,
+        });
         return;
       }
       const cfg = await c.updateApprovalsSettings({ never_ask: next });
@@ -64,9 +72,17 @@ export function ApprovalsOffPanel(props: Props) {
       setConfirming(false);
       setAcknowledged(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : NEVER_ASK_COPY.saveError);
+      const msg = err instanceof Error ? err.message : NEVER_ASK_COPY.saveError;
+      reportSettingsWriteError({
+        setting: "Approvals off",
+        message: msg,
+        error: err,
+        isVisible: isMounted,
+        cancelled: props.client !== c,
+        showInline: setError,
+      });
     } finally {
-      setBusy(false);
+      if (isMounted()) setBusy(false);
     }
   };
 

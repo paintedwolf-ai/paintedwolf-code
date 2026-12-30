@@ -27,7 +27,7 @@ from .r2_objects import current, public_bytes, public_optional_bytes, put
 from .release_repositories import STORAGE_PREFIX, withdrawal_key, publication_configuration, repository_publishers, retain_generation
 from release_distribution_contract.platforms import LEGACY_PLATFORMS, ORIGIN, load_platforms, supported_platforms
 from .support_matrix import package_families
-from .repository_objects import activation_plan, encoded, marker as activation_marker_record
+from .repository_objects import ACTIVATION_STATES, activation_plan, encoded, marker as activation_marker_record
 from .repository_operations import version_marker
 from .repository_transaction import publish as publish_native_tree
 from .signing import CATALOG
@@ -132,7 +132,7 @@ def _pending_publish_of_halted(selected, family, channel, architecture, active,
     pending = read(pending_key(family, channel, architecture, storage_prefix=storage_prefix), directory)
     if pending is None:
         return None
-    if not isinstance(pending, dict) or pending.get("state") not in {"pending", "completed"}:
+    if not isinstance(pending, dict) or pending.get("state") not in ACTIVATION_STATES:
         raise ValueError("repository pending activation has an unsupported shape")
     if pending.get("state") != "pending":
         return None
@@ -637,16 +637,9 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                                 upload(auth_remote, ch_dir / authority, True)
                                 verify(f"{base}/{auth_remote}", ch_dir / authority, True)
                             p_key = pending_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix)
-                            completed_plan = {
-                                "format_version": 1,
-                                "generation": active_state["generation"],
-                                "activation_sha256": hashlib.sha256(encoded(active_state)).hexdigest(),
-                                "expected": active_state.get("previous"),
-                                "operation": active_state["operation"],
-                                "storage_prefix": storage_prefix,
-                                "base_url": base_url,
-                                "phase": "activate",
-                            }
+                            completed_plan = activation_plan(
+                                active_state, active_state.get("previous"), storage_prefix, base_url, "activate", active_state, None,
+                            )
                             completed = abort_dir / "pending-completed.json"
                             completed.write_bytes(encoded(activation_marker_record(completed_plan, "completed")))
                             upload(p_key, completed, True)

@@ -6,6 +6,7 @@ package gitstate
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,11 +21,13 @@ const (
 )
 
 // State is one root's observed git position. HeadRef is the short branch name,
-// empty when HEAD is detached or no repository is present.
+// empty when HEAD is detached or no repository is present. A repository that cannot
+// be read keeps the position last seen; Reason says what stands in the way.
 type State struct {
 	Repo       RepoState
 	HeadCommit string
 	HeadRef    string
+	Reason     string
 }
 
 // Equal reports whether two observations describe the same position.
@@ -36,6 +39,7 @@ func (s State) Equal(other State) bool {
 // and git's action subject (for example "checkout: moving from main to work").
 type RefLogEntry struct {
 	Commit  string
+	When    time.Time
 	Subject string
 }
 
@@ -56,18 +60,28 @@ const MaxTransitionsPerObservation = 16
 // Classify explains how a root moved from prev to next, returning transitions
 // oldest first. The reflog lists HEAD entries newest first. A movement the
 // reflog cannot explain yields one unknown transition; an empty result means
-// the position did not move.
-func Classify(prev, next State, reflog []RefLogEntry) []Transition {
+// that the position did not move or is not known. since is when prev was observed.
+func Classify(prev, next State, since time.Time, reflog []RefLogEntry) []Transition {
 	if prev.Equal(next) {
 		return nil
 	}
 	if lifecycle := classifyLifecycle(prev, next); lifecycle != nil {
 		return lifecycle
 	}
+	prev.Repo = next.Repo
+	if prev.Equal(next) {
+		return nil
+	}
 	if prev.HeadCommit == next.HeadCommit {
 		return []Transition{classifyRefOnlyChange(prev, next, reflog)}
 	}
+	if prev.HeadCommit == "" {
+		reflog = EntriesSince(since, reflog)
+	}
 	explaining, found := explainingEntries(prev, reflog)
+	if !found && prev.HeadCommit == "" && prev.HeadRef == unreadBranch {
+		return []Transition{}
+	}
 	if !found || len(explaining) == 0 {
 		return []Transition{{
 			Kind: api.SourceGitChangeUnknown, FromCommit: prev.HeadCommit,
@@ -80,19 +94,22 @@ func Classify(prev, next State, reflog []RefLogEntry) []Transition {
 	return expandEntries(prev, next, explaining)
 }
 
-// classifyLifecycle covers repository appearance and disappearance.
+// classifyLifecycle covers repository appearance and disappearance. Nil leaves two
+// positions to compare. What cannot be read is neither: the position seen before
+// stands until the next one is read.
 func classifyLifecycle(prev, next State) []Transition {
-	prevPresent, nextPresent := prev.Repo == RepoPresent, next.Repo == RepoPresent
 	switch {
-	case !prevPresent && !nextPresent:
-		// Absent to unreadable (or back) is not a movement worth narrating.
+	case next.Repo == RepoUnreadable:
 		return []Transition{}
-	case !prevPresent && nextPresent:
+	case prev.Repo == RepoAbsent:
 		return []Transition{{
 			Kind:     api.SourceGitChangeRepoAppeared,
 			ToCommit: next.HeadCommit, ToRef: next.HeadRef,
 		}}
-	case prevPresent && !nextPresent:
+	case prev.HeadCommit == "" && prev.HeadRef == "":
+		// It was never read.
+		return []Transition{}
+	case next.Repo == RepoAbsent:
 		return []Transition{{
 			Kind:       api.SourceGitChangeRepoGone,
 			FromCommit: prev.HeadCommit, FromRef: prev.HeadRef,
@@ -122,17 +139,35 @@ func classifyRefOnlyChange(prev, next State, reflog []RefLogEntry) Transition {
 	return out
 }
 
+// unreadBranch is the name that HEAD's file holds where the repository keeps its
+// references in tables. Git allows no branch of this name. A position without a
+// commit that has it was stored without asking Git.
+const unreadBranch = ".invalid"
+
+// EntriesSince returns the rows that are not older than since. The log counts whole
+// seconds.
+func EntriesSince(since time.Time, reflog []RefLogEntry) []RefLogEntry {
+	for i, entry := range reflog {
+		if entry.When.Before(since.Truncate(time.Second)) {
+			return reflog[:i]
+		}
+	}
+	return reflog
+}
+
+func firstCommit(entry RefLogEntry) bool {
+	action, _ := parseSubject(entry.Subject)
+	return action == "commit (initial)"
+}
+
 // explainingEntries returns the reflog rows newer than prev's position. Each
 // row records the commit HEAD ended at, so the row holding prev's commit is
 // the movement that created prev and is excluded.
 func explainingEntries(prev State, reflog []RefLogEntry) ([]RefLogEntry, bool) {
-	if prev.HeadCommit == "" && len(reflog) > 0 {
-		action, _ := parseSubject(reflog[len(reflog)-1].Subject)
-		if action == "commit (initial)" {
-			return reflog, true
-		}
-	}
 	for i, entry := range reflog {
+		if prev.HeadCommit == "" && firstCommit(entry) {
+			return reflog[:i+1], true
+		}
 		if entry.Commit == prev.HeadCommit {
 			return reflog[:i], true
 		}
@@ -190,9 +225,9 @@ func collapseEntries(prev, next State, entries []RefLogEntry) Transition {
 func parseSubject(subject string) (action, detail string) {
 	action, detail, ok := strings.Cut(subject, ":")
 	if !ok {
-		return strings.TrimSpace(subject), ""
+		return subject, ""
 	}
-	return strings.TrimSpace(action), strings.TrimSpace(detail)
+	return action, strings.TrimPrefix(detail, " ")
 }
 
 // kindForAction maps a reflog action to the closed wire vocabulary.
@@ -238,7 +273,7 @@ func checkoutDestination(detail string) string {
 		return ""
 	}
 	if idx := strings.LastIndex(rest, " to "); idx >= 0 {
-		return strings.TrimSpace(rest[idx+len(" to "):])
+		return rest[idx+len(" to "):]
 	}
 	return ""
 }

@@ -2,6 +2,7 @@ package catalogload
 
 import (
 	"go/token"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,6 +27,11 @@ var preflightProbeCodes = []string{
 	preflight.CodeScannerEngineUnavailable, policycode.BrowserEngineUnavailable.String(), preflight.CodeDecisionEngineUnavailable,
 	preflight.CodeOCREngineUnavailable, preflight.CodeNoProviderConfigured, preflight.CodeLiteUnavailable,
 	preflight.CodeExtensionRecoveryConflict,
+}
+
+// PreflightProbeCodes returns the codes the readiness probes raise.
+func PreflightProbeCodes() []string {
+	return slices.Clone(preflightProbeCodes)
 }
 
 func notices(r *invariants.Run) *usernotice.Config {
@@ -64,16 +70,16 @@ func surfaceClosure(r *invariants.Run, surface string, raised map[string]token.P
 		site.Key = "raised:" + code
 		switch {
 		case !ok:
-			r.ReportAt(raised[code], site.Key, "%s raises %s, which has no user notice", surface, code)
+			r.ReportAt(raised[code], invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s raises %s, which has no user notice", surface, code)
 		case !entry.IsUserVisible():
-			r.ReportInput(site, "%s raises %s, whose notice is not user visible", surface, code)
+			r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s raises %s, whose notice is not user visible", surface, code)
 		case !entry.HasSurface(surface):
-			r.ReportInput(site, "%s raises %s, whose notice omits surfaces: [%s]", surface, code, surface)
+			r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s raises %s, whose notice omits surfaces: [%s]", surface, code, surface)
 		}
 	}
 	for _, code := range claimed {
 		if !raised[code].IsValid() && !alsoRaised(code) {
-			r.ReportInput(NoticeSite(r, code), "notice %s claims surface %s, which never raises it", code, surface)
+			r.ReportInput(NoticeSite(r, code), invariants.ID{Call: "check", Finding: "violation", Key: NoticeSite(r, code).Key}, "notice %s claims surface %s, which never raises it", code, surface)
 		}
 	}
 }
@@ -90,12 +96,12 @@ var noticeClosure = []invariants.Invariant{{
 		}
 		for code := range emitted {
 			if !declared[code] {
-				r.ReportAt(emitted[code], code, "production raises undeclared code %s; add it to docs/openapi/vocab/ApiErrorCode.yaml", code)
+				r.ReportAt(emitted[code], invariants.ID{Call: "check", Finding: "violation", Key: code}, "production raises undeclared code %s; add it to docs/openapi/vocab/ApiErrorCode.yaml", code)
 			}
 		}
 		for code := range declared {
 			if !emitted[code].IsValid() {
-				r.ReportAt(r.FuncDecl("pkg/api", "AllApiErrorCodeValues").Pos(), code, "the ledger declares %s, which nothing raises", code)
+				r.ReportAt(r.FuncDecl("pkg/api", "AllApiErrorCodeValues").Pos(), invariants.ID{Call: "check", Finding: "violation", Key: code}, "the ledger declares %s, which nothing raises", code)
 			}
 		}
 	},
@@ -143,10 +149,10 @@ var noticeClosure = []invariants.Invariant{{
 	Claim:   "HTTP error emissions and visible notices must agree.",
 	Anchors: []invariants.Anchor{invariants.Dir(noticesDir)},
 	Exempt: []invariants.Exemption{
-		{Key: "outbound_secret_denied", Reason: "tool-reject facing notice; the path is tool_approval and a structured reject"},
-		{Key: "GIT_INTERNALS_WRITE_DENIED", Reason: "tool-reject facing notice for the native git-internals write sink"},
-		{Key: "GIT_SIGNING_UNSUPPORTED", Reason: "tool and gitexec facing notice when repository policy requires signing"},
-		{Key: "GIT_REPO_CONFIG_UNSAFE", Reason: "tool and gitexec facing notice when a repository config names programs git would run"},
+		{Call: "check", Finding: "violation", Key: "outbound_secret_denied", Reason: "tool-reject facing notice; the path is tool_approval and a structured reject"},
+		{Call: "check", Finding: "violation", Key: "GIT_INTERNALS_WRITE_DENIED", Reason: "tool-reject facing notice for the native git-internals write sink"},
+		{Call: "check", Finding: "violation", Key: "GIT_SIGNING_UNSUPPORTED", Reason: "tool and gitexec facing notice when repository policy requires signing"},
+		{Call: "check", Finding: "violation", Key: "GIT_REPO_CONFIG_UNSAFE", Reason: "tool and gitexec facing notice when a repository config names programs git would run"},
 	},
 	Check: func(r *invariants.Run) {
 		inv := errorCodeInventory(r)
@@ -157,11 +163,11 @@ var noticeClosure = []invariants.Invariant{{
 	Claim:   "The error code vocabulary and notice catalog must agree outside declared exceptions.",
 	Anchors: []invariants.Anchor{invariants.Func("pkg/api", "AllApiErrorCodeValues")},
 	Exempt: append([]invariants.Exemption{
-		{Key: "session_aborted", Reason: "documented user_visible:false; a host abort is not surfaced on the notice rail"},
-		{Key: "GIT_INTERNALS_WRITE_DENIED", Reason: "tool-reject facing notice for the native git-internals write sink"},
-		{Key: "GIT_SIGNING_UNSUPPORTED", Reason: "gitexec and tool facing notice when repository policy requires signing"},
-		{Key: "GIT_REPO_CONFIG_UNSAFE", Reason: "gitexec and tool facing notice when a repository config names programs git would run"},
-		{Key: "outbound_secret_denied", Reason: "approval-card facing notice for the outbound secret screen"},
+		{Call: "check", Finding: "violation", Key: "session_aborted", Reason: "documented user_visible:false; a host abort is not surfaced on the notice rail"},
+		{Call: "check", Finding: "violation", Key: "GIT_INTERNALS_WRITE_DENIED", Reason: "tool-reject facing notice for the native git-internals write sink"},
+		{Call: "check", Finding: "violation", Key: "GIT_SIGNING_UNSUPPORTED", Reason: "gitexec and tool facing notice when repository policy requires signing"},
+		{Call: "check", Finding: "violation", Key: "GIT_REPO_CONFIG_UNSAFE", Reason: "gitexec and tool facing notice when a repository config names programs git would run"},
+		{Call: "check", Finding: "violation", Key: "outbound_secret_denied", Reason: "approval-card facing notice for the outbound secret screen"},
 	}, preflightNoticeExemptions()...),
 	Check: func(r *invariants.Run) {
 		cfg := notices(r)
@@ -169,7 +175,7 @@ var noticeClosure = []invariants.Invariant{{
 		for _, code := range wire.AllApiErrorCodeValues() {
 			declared[string(code)] = true
 			if _, ok := cfg.UserNotices[string(code)]; !ok {
-				r.ReportAt(r.FuncDecl("pkg/api", "AllApiErrorCodeValues").Pos(), "missing:"+string(code), "the ledger declares %s, which has no user notice", code)
+				r.ReportAt(r.FuncDecl("pkg/api", "AllApiErrorCodeValues").Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "missing:" + string(code)}, "the ledger declares %s, which has no user notice", code)
 			}
 		}
 		for _, code := range append(turnsettlement.NoticeCodes(), stopping.PromptNotRestoredCode) {
@@ -177,7 +183,7 @@ var noticeClosure = []invariants.Invariant{{
 		}
 		for code := range cfg.UserNotices {
 			if !declared[code] {
-				r.ReportInput(NoticeSite(r, code), "user notice %s is not in the ApiErrorCode vocabulary", code)
+				r.ReportInput(NoticeSite(r, code), invariants.ID{Call: "check", Finding: "violation", Key: NoticeSite(r, code).Key}, "user notice %s is not in the ApiErrorCode vocabulary", code)
 			}
 		}
 	},
@@ -190,7 +196,7 @@ var noticeClosure = []invariants.Invariant{{
 		for _, code := range preflightProbeCodes {
 			entry, ok := cfg.UserNotices[code]
 			if !ok || !entry.IsUserVisible() || !entry.HasSurface("preflight") {
-				r.ReportInput(NoticeSite(r, code), "preflight code %s needs a user-visible notice on surfaces: [preflight]", code)
+				r.ReportInput(NoticeSite(r, code), invariants.ID{Call: "check", Finding: "violation", Key: NoticeSite(r, code).Key}, "preflight code %s needs a user-visible notice on surfaces: [preflight]", code)
 			}
 		}
 	},
@@ -202,12 +208,12 @@ var noticeClosure = []invariants.Invariant{{
 		cfg := notices(r)
 		for _, code := range noticeSurfaceCodes(cfg, "preflight") {
 			if !contains(preflightProbeCodes, code) {
-				r.ReportInput(NoticeSite(r, code), "notice %s claims surfaces: [preflight], which no probe raises", code)
+				r.ReportInput(NoticeSite(r, code), invariants.ID{Call: "check", Finding: "violation", Key: NoticeSite(r, code).Key}, "notice %s claims surfaces: [preflight], which no probe raises", code)
 			}
 			if entry := cfg.UserNotices[code]; entry.Notification != nil {
 				for _, res := range entry.Notification.Normalized() {
 					if res.Scope != usernotice.ScopeApp {
-						r.ReportInput(NoticeSite(r, code), "preflight notice %s resolution %s is scoped %s; readiness renders app scope only", code, res.ID, res.Scope)
+						r.ReportInput(NoticeSite(r, code), invariants.ID{Call: "check", Finding: "violation", Key: NoticeSite(r, code).Key}, "preflight notice %s resolution %s is scoped %s; readiness renders app scope only", code, res.ID, res.Scope)
 					}
 				}
 			}
@@ -224,7 +230,7 @@ var noticeClosure = []invariants.Invariant{{
 				continue
 			}
 			if entry, ok := cfg.UserNotices[c.NoticeCode]; !ok || !entry.IsUserVisible() {
-				r.ReportInput(NoticeSite(r, c.NoticeCode), "egress class %s notice %s needs a user-visible row in host/user-notices", c.ID, c.NoticeCode)
+				r.ReportInput(NoticeSite(r, c.NoticeCode), invariants.ID{Call: "check", Finding: "violation", Key: NoticeSite(r, c.NoticeCode).Key}, "egress class %s notice %s needs a user-visible row in host/user-notices", c.ID, c.NoticeCode)
 			}
 		}
 	},
@@ -233,7 +239,7 @@ var noticeClosure = []invariants.Invariant{{
 func preflightNoticeExemptions() []invariants.Exemption {
 	out := make([]invariants.Exemption, 0, len(preflightProbeCodes))
 	for _, code := range preflightProbeCodes {
-		out = append(out, invariants.Exemption{Key: code, Reason: "a preflight probe raises it outside writeError"})
+		out = append(out, invariants.Exemption{Call: "check", Finding: "violation", Key: code, Reason: "a preflight probe raises it outside writeError"})
 	}
 	return out
 }

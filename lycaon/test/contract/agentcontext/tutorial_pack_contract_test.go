@@ -2,7 +2,7 @@ package contract
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/testutil/exposure"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/testutil/extstatetest"
 	"github.com/lycaon/lycaon/internal/testutil/guidancetest"
 	"github.com/lycaon/lycaon/internal/workflowvalidate"
@@ -105,11 +106,86 @@ func TestTutorialPackRuleLoadsAndConforms(t *testing.T) {
 	if len(fixtures) != 2 {
 		t.Fatalf("tutorial conformance fixtures = %d want 2 (one firing, one not)", len(fixtures))
 	}
+	contractcheck.FailErr(t, "unique fixture ids", oar.ValidateUniqueFixtureIDs(fixtures))
+	idx, err := oar.NewAdmittedRuleIndex(rs.All())
+	contractcheck.FailErr(t, "index admitted rules", err)
 	for _, fx := range fixtures {
-		if err := cr.RunFixture(context.Background(), fx); err != nil {
+		bound, _, err := idx.BindFixture(fx)
+		contractcheck.FailErr(t, "bind fixture "+fx.ID, err)
+		if err := cr.RunFixture(context.Background(), bound); err != nil {
 			t.Errorf("%s: %v", fx.ID, err)
 		}
 	}
+}
+
+func TestTutorialPackConformanceDetectsYAMLRuleMutation(t *testing.T) {
+	root := contractcheck.RepoRoot(t)
+	contractcheck.FailErr(t, "install catalog", anchorcatalog.InstallFile(
+		filepath.Join(root, "lycaon", "config", "packs", "painted-wolf", "platform", "host", "anchors", "catalog.yaml")))
+
+	schemaDir := filepath.Join(root, "schemas")
+	contractcheck.FailErr(t, "install engine declaration", oar.InstallEngineDeclarationBundled(schemaDir))
+	loader, err := oar.NewLoader(schemaDir)
+	contractcheck.FailErr(t, "oar loader", err)
+
+	tmpPack := t.TempDir()
+	copyPackTree(t, tutorialPackRoot(t), tmpPack)
+	rulePath := filepath.Join(tmpPack, "policy", "TRIAGE_LITE_WRITE_FORBIDDEN.yaml")
+	raw, err := os.ReadFile(rulePath)
+	contractcheck.FailErr(t, "read tutorial rule", err)
+	orig := `when: paintedwolf.operation in ["write", "edit"] && paintedwolf.session_posture == "spec"`
+	mutated := strings.Replace(string(raw), orig, `when: 'false'`, 1)
+	if mutated == string(raw) {
+		t.Fatal("expected tutorial rule to contain original when predicate")
+	}
+	contractcheck.FailErr(t, "write mutated tutorial rule", os.WriteFile(rulePath, []byte(mutated), 0o600))
+
+	rs, err := loader.LoadDir(extpacks.OnDisk(filepath.Join(tmpPack, "policy")))
+	contractcheck.FailErr(t, "load mutated policy dir", err)
+	cr, err := oar.NewHostConformanceRunner(schemaDir, oar.InstalledEngineDeclaration())
+	contractcheck.FailErr(t, "conformance runner", err)
+	fixtures, err := oar.LoadFixturesDir(filepath.Join(tmpPack, "conformance"))
+	contractcheck.FailErr(t, "load fixtures", err)
+	idx, err := oar.NewAdmittedRuleIndex(rs.All())
+	contractcheck.FailErr(t, "index mutated rules", err)
+
+	failed := map[string]error{}
+	for _, fx := range fixtures {
+		bound, _, err := idx.BindFixture(fx)
+		contractcheck.FailErr(t, "bind fixture "+fx.ID, err)
+		if err := cr.RunFixture(context.Background(), bound); err != nil {
+			failed[fx.ID] = err
+		}
+	}
+	if _, ok := failed["write-blocked"]; !ok {
+		t.Fatalf("expected write-blocked to fail after YAML-only predicate mutation, got failures=%v", failed)
+	}
+	if err, ok := failed["write-allowed-outside-spec"]; ok {
+		t.Fatalf("expected write-allowed-outside-spec to pass under when: false, got %v", err)
+	}
+}
+
+func copyPackTree(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.Walk(src, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o750)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o600)
+	})
+	contractcheck.FailErr(t, "copy pack tree", err)
 }
 
 func TestTutorialPackRuleCopyRenders(t *testing.T) {

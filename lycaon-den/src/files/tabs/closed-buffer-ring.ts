@@ -98,7 +98,6 @@ function parseClosedBufferEntry(value: unknown): DenClosedBufferEntry | null {
   };
   if (typeof row.rootLabel === "string") entry.rootLabel = row.rootLabel;
   if (typeof row.branchId === "string") entry.branchId = row.branchId;
-  if (typeof row.worktreeId === "string" && row.worktreeId.trim()) entry.worktreeId = row.worktreeId.trim();
   if (typeof row.checkoutLabel === "string" && row.checkoutLabel.trim()) entry.checkoutLabel = row.checkoutLabel.trim();
   if (row.pinned === true) entry.pinned = true;
   if (row.decodeAs === "utf-16le" || row.decodeAs === "utf-16be") entry.decodeAs = row.decodeAs;
@@ -116,7 +115,6 @@ function cloneEntry(e: DenClosedBufferEntry): DenClosedBufferEntry {
     path: e.path,
     ...(e.rootLabel != null ? { rootLabel: e.rootLabel } : {}),
     ...(e.branchId !== undefined ? { branchId: e.branchId } : {}),
-    ...(e.worktreeId ? { worktreeId: e.worktreeId } : {}),
     ...(e.checkoutLabel ? { checkoutLabel: e.checkoutLabel } : {}),
     ...(e.viewState != null ? { viewState: { ...e.viewState, folds: [...e.viewState.folds] } } : {}),
     ...(e.pinned ? { pinned: true } : {}),
@@ -130,7 +128,6 @@ export function closedEntryFromBuffer(args: {
   rootId: string;
   path: string;
   rootLabel?: string;
-  worktreeId?: string;
   branchId?: string;
   checkoutLabel?: string;
   pinned?: boolean;
@@ -146,7 +143,6 @@ export function closedEntryFromBuffer(args: {
   ) {
     return null;
   }
-  const worktreeId = args.worktreeId?.trim() || undefined;
   const checkoutLabel = args.checkoutLabel?.trim() || undefined;
   return {
     key: args.key,
@@ -154,7 +150,6 @@ export function closedEntryFromBuffer(args: {
     path: args.path,
     ...(args.rootLabel != null ? { rootLabel: args.rootLabel } : {}),
     ...(args.branchId !== undefined ? { branchId: args.branchId } : {}),
-    ...(worktreeId ? { worktreeId } : {}),
     ...(checkoutLabel ? { checkoutLabel } : {}),
     ...(args.viewState != null ? { viewState: args.viewState } : {}),
     ...(args.pinned ? { pinned: true } : {}),

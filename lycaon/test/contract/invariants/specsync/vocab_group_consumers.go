@@ -18,7 +18,7 @@ func verifyGroupedVocabGoConsumers(r *invariants.Run, wantGoFuncs map[string]map
 	program := r.Types()
 	var file *invariants.GoFile
 	report := func(pos token.Pos, typ types.Type, matches []string) {
-		r.ReportAt(pos, file.Site(pos), "%s membership matches %s. Select the predicate for this decision.", typ, strings.Join(matches, ", "))
+		r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: file.Site(pos)}, "%s membership matches %s. Select the predicate for this decision.", typ, strings.Join(matches, ", "))
 	}
 	var candidates int
 	for _, path := range program.Order {
@@ -96,7 +96,7 @@ func verifyGroupedVocabDenConsumers(r *invariants.Run, declared map[string]group
 			continue
 		}
 		if observed[req.pred] == 0 {
-			r.ReportInput(snib.InputSite{File: denVocabGroupsPath, Line: max(denPreds[req.pred], 1), Key: req.pred}, "no non-generated production Den consumer calls %s (%s.%s)", req.pred, req.vocab, req.group)
+			r.ReportInput(snib.InputSite{File: denVocabGroupsPath, Line: max(denPreds[req.pred], 1), Key: req.pred}, invariants.ID{Call: "check", Finding: "violation", Key: req.pred}, "no non-generated production Den consumer calls %s (%s.%s)", req.pred, req.vocab, req.group)
 		}
 	}
 }

@@ -61,7 +61,7 @@ func checkWhitespace(argv commandprogram.BoundArgv, sections []*applySection, st
 					writeLine(stderr, fmt.Sprintf("%s:%d: %s.\n%s", s.input.name, lineNo, problem, strings.TrimSuffix(line.Line, "\n")))
 				}
 				if check.action == "fix" && !check.checking {
-					frag.Lines[i].Line = fixTrailing(line.Line)
+					frag.Lines[i].Line = fixWhitespace(line.Line)
 				}
 			}
 		}
@@ -98,9 +98,22 @@ func whitespaceProblem(line string) string {
 	return ""
 }
 
-func fixTrailing(line string) string {
+func fixWhitespace(line string) string {
 	body := strings.TrimSuffix(line, "\n")
 	fixed := strings.TrimRight(body, " \t\r")
+	indentLen := len(fixed) - len(strings.TrimLeft(fixed, " \t"))
+	if indent := fixed[:indentLen]; strings.Contains(indent, " \t") {
+		lastTab := strings.LastIndexByte(indent, '\t')
+		col := 0
+		for i := 0; i <= lastTab; i++ {
+			if indent[i] == '\t' {
+				col += 8 - (col % 8)
+			} else {
+				col++
+			}
+		}
+		fixed = strings.Repeat("\t", col/8) + fixed[lastTab+1:]
+	}
 	if len(body) != len(line) {
 		fixed += "\n"
 	}

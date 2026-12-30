@@ -8,6 +8,7 @@ import type {
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
 import { pickProjectFolder } from "../../../platform/files/folder.ts";
 import { DETECTIONS_COPY } from "../../../settings/security/approvals-settings-copy.ts";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DetectionPackImportDialog } from "./DetectionPackImportDialog.tsx";
@@ -118,34 +119,52 @@ export function DetectionsPanel(props: Props) {
   const [importPath, setImportPath] = createSignal<string | null>(null);
 
 
+  const isMounted = createMountedGuard();
+
   const onToggle = async (pack: DetectionPack, next: boolean) => {
+    const c = props.client;
     setBusyId(pack.id);
     setSaveError(undefined);
     setPacks((prev) =>
       prev.map((p) => (p.id === pack.id ? { ...p, enabled: next } : p)),
     );
     try {
-      const updated = await props.client.updateDetectionPack(pack.id, { enabled: next });
+      const updated = await c.updateDetectionPack(pack.id, { enabled: next });
       setPacks((prev) => prev.map((p) => (p.id === pack.id ? updated : p)));
-    } catch {
+    } catch (err) {
       setPacks((prev) => prev.map((p) => (p.id === pack.id ? pack : p)));
-      setSaveError(DETECTIONS_COPY.saveError);
+      reportSettingsWriteError({
+        setting: "Detection pack",
+        message: DETECTIONS_COPY.saveError,
+        error: err,
+        isVisible: isMounted,
+        cancelled: props.client !== c,
+        showInline: setSaveError,
+      });
     } finally {
-      setBusyId(undefined);
+      if (isMounted()) setBusyId(undefined);
     }
   };
 
   const onRemove = async (pack: DetectionPack) => {
     if (!(await confirmRemove(pack.label))) return;
+    const c = props.client;
     setBusyId(pack.id);
     setRemoveError(undefined);
     try {
-      await props.client.deleteDetectionPack(pack.id);
+      await c.deleteDetectionPack(pack.id);
       setPacks((prev) => prev.filter((p) => p.id !== pack.id));
-    } catch {
-      setRemoveError(DETECTIONS_COPY.removeError);
+    } catch (err) {
+      reportSettingsWriteError({
+        setting: "Detection pack removal",
+        message: DETECTIONS_COPY.removeError,
+        error: err,
+        isVisible: isMounted,
+        cancelled: props.client !== c,
+        showInline: setRemoveError,
+      });
     } finally {
-      setBusyId(undefined);
+      if (isMounted()) setBusyId(undefined);
     }
   };
 

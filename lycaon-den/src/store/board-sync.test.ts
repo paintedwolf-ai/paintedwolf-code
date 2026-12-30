@@ -267,4 +267,46 @@ describe("createBoardCoalescer", () => {
 
     expect(appStore.state.board?.pack_content_hash).toBe("board-A");
   });
+
+  it("does not let a waiting board snapshot replace a newer workflow run applied during the wait", () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession({ id: "sess-1", project_id: "proj-1" } as never);
+    const coalescer = createStoreBoardCoalescer(appStore.actions, appStore.state);
+
+    const olderRun = {
+      id: "run-1",
+      session_id: "sess-1",
+      revision: 2,
+      status: "running",
+    };
+    const newerRun = {
+      id: "run-1",
+      session_id: "sess-1",
+      revision: 3,
+      status: "completed",
+    };
+
+    coalescer.schedule({
+      snapshot: {
+        project_id: "proj-1",
+        session_id: "sess-1",
+        pack_content_hash: "board-old-run",
+        active_workflow_run: olderRun,
+      } as unknown as BoardView,
+    } as never);
+
+    appStore.actions.applyWorkflowRunEvent({ run: newerRun } as never);
+    appStore.actions.setWorkflowState("sess-1", appStore.state.sessionViewEpoch, {
+      activeWorkflowRun: newerRun as never,
+      workflowRuns: [newerRun as never],
+      workflowCatalog: [],
+      blueprints: [],
+    });
+
+    vi.advanceTimersByTime(BOARD_COALESCE_MS);
+
+    expect(appStore.state.board?.pack_content_hash).toBe("board-old-run");
+    expect(appStore.state.activeWorkflowRun?.revision).toBe(3);
+    expect(appStore.state.activeWorkflowRun?.status).toBe("completed");
+  });
 });

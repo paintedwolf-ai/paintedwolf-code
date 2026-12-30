@@ -1,0 +1,12 @@
+{
+  "event": "wheel://glide",
+  "samplePayload": {
+    "requestedX": 0.0,
+    "requestedY": -40.0024,
+    "emittedX": 0,
+    "emittedY": -40,
+    "notches": 1,
+    "durationMs": 183.6,
+    "outcome": "landed"
+  }
+}

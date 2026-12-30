@@ -373,11 +373,17 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
                 return {"family": family, "channel": channel, "version": version, "packages": [{"file": source.name}]}
 
             def fake_publish(family, receipt, destination, store, origin, catalog, previous, operation="publish"):
+                import sys
+                pub_mod = sys.modules[package_distribution.publish_native.__module__]
                 if previous == "0" * 64:
                     raise ValueError("stale activation")
                 if operation == "publish" and previous == "withdrawn-gen":
                     raise ValueError("withdrawn reoffer or unexplicit rotation")
-                return {"generation": "withdrawn-gen" if operation == "withdraw" else f"gen-{receipt['version']}-{operation}"}
+                record = {"generation": "withdrawn-gen" if operation == "withdraw" else f"gen-{receipt['version']}-{operation}"}
+                pointer = store / "channels" / family / receipt["channel"] / "current.json"
+                pointer.parent.mkdir(parents=True, exist_ok=True)
+                pub_mod.replace(pointer, (json.dumps(record) + "\n").encode("utf-8"))
+                return record
 
             def fake_install(family, install_root, uri, cert, catalog, version, package_path=None):
                 if "rotation-key" not in str(catalog) and version == "0.0.3":

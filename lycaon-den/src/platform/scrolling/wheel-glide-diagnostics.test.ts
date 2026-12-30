@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import wheelGlideFixture from "../../../shared/wheel-glide-event.json";
 
 const debug = vi.hoisted(() => ({ enabled: true, log: vi.fn() }));
 const channel = vi.hoisted(() => ({
@@ -30,16 +31,9 @@ afterEach(() => {
 
 describe("wheel glide diagnostics", () => {
   it("records each finished glide in the scroll capture", async () => {
+    expect(WHEEL_GLIDE_EVENT).toBe(wheelGlideFixture.event);
     await setupWheelGlideDiagnostics();
-    const report: WheelGlideReport = {
-      requestedX: 0,
-      requestedY: -40.0024,
-      emittedX: 0,
-      emittedY: -40,
-      notches: 1,
-      durationMs: 183.6,
-      outcome: "landed",
-    };
+    const report = wheelGlideFixture.samplePayload as WheelGlideReport;
 
     channel.handlers.get(WHEEL_GLIDE_EVENT)?.({ payload: report });
 

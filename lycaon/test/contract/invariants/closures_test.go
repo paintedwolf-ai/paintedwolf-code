@@ -20,7 +20,7 @@ func TestExtensionDiagnosticsAreGraded(t *testing.T) {
 		"package extpacks\n\nconst (\n\tDiagA = \"a\"\n\tDiagB = \"b\"\n)\n\nvar allDiagnosticCodes = []string{DiagA, DiagB}\n\nvar diagnosticSeverity = map[string]string{DiagA: \"error\"$}\n",
 		"", ", DiagB: \"warning\"", 5, nil,
 	}
-	tc.checkKey(t, enumclosure.Family, "DiagB")
+	tc.checkID(t, enumclosure.Family, invariants.ID{Call: "diagnostics_diagnosticseverity", Finding: "only_in_declared", Key: "DiagB"})
 }
 
 // Reader facts reach templates only through Vars.
@@ -181,5 +181,7 @@ func expectPlanSites(t *testing.T, rule invariants.Invariant, source string, sit
 	}
 	invariantstest.Expect(t, result, invariantstest.Violates, sites)
 	before, _, _ := strings.Cut(source, row)
-	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(commandPlan, "lycaon/"), strings.Count(before, "\n")+1, key)
+	line := strings.Count(before, "\n") + 1
+	col := len(before) - strings.LastIndex(before, "\n")
+	invariantstest.ExpectSite(t, result.Violations, commandPlan, line, col, invariants.ID{Call: "check", Finding: "violation", Key: key})
 }

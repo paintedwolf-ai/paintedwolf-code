@@ -14,11 +14,13 @@ import (
 )
 
 type layeringRule struct {
-	name         string
-	fromGlob     string
-	forbidden    string
-	allowImports []string
-	why          string
+	name           string
+	fromGlob       string
+	forbidden      string
+	forbiddenExact bool
+	allowFrom      []string
+	allowImports   []string
+	why            string
 }
 
 func layeringRules() []layeringRule {
@@ -39,19 +41,11 @@ func layeringRules() []layeringRule {
 			why:          "operation facts cannot import parser, executable bindings, live capabilities or domain hubs",
 		},
 		{
-			name:      "commandprogram consumes pure contracts and parsed plans only",
-			fromGlob:  modulePath + "/internal/commandprogram",
-			forbidden: modulePath + "/internal/",
-			// descriptors is an enforced resource leaf (depending only on workcount);
-			// shared OS-pipe polling stays there instead of duplicating poll(2) or
-			// coupling command evaluation to the executor.
-			allowImports: []string{
-				modulePath + "/internal/toolcontract",
-				modulePath + "/internal/commandsurface",
-				modulePath + "/internal/policycode",
-				modulePath + "/internal/descriptors",
-			},
-			why: "evaluator ports are implemented by adapters; database, native tools, sessions and composition must not enter evaluation",
+			name:         "commandprogram consumes pure contracts, parsed plans, and descriptors leaf only",
+			fromGlob:     modulePath + "/internal/commandprogram",
+			forbidden:    modulePath + "/internal/",
+			allowImports: []string{modulePath + "/internal/toolcontract", modulePath + "/internal/commandsurface", modulePath + "/internal/policycode", modulePath + "/internal/descriptors"},
+			why:          "evaluator ports are implemented by adapters; it consumes pure contracts, parsed plans, and the descriptors resource leaf — database, native tools, sessions, API, and composition must not enter evaluation",
 		},
 
 		{
@@ -64,7 +58,11 @@ func layeringRules() []layeringRule {
 			name:      "internal/* must not import internal/api",
 			fromGlob:  modulePath + "/internal/",
 			forbidden: modulePath + "/internal/api",
-			why:       "internal/api is the HTTP layer; lower packages must not reach back into the handler tree",
+			allowFrom: []string{
+				modulePath + "/internal/api",
+				modulePath + "/internal/app",
+			},
+			why: "internal/api is the HTTP layer; lower packages must not reach back into the handler tree",
 		},
 		{
 			name:      "internal/db depends only on shared storage leaves",
@@ -180,10 +178,11 @@ func layeringRules() []layeringRule {
 			why:       "notice loading is a separate consumer of the catalog; folding it into the view would put user-facing copy behind the view LRU",
 		},
 		{
-			name:      "tools/native/command must not import tools/native",
-			fromGlob:  modulePath + "/internal/tools/native/command",
-			forbidden: modulePath + "/internal/tools/native",
-			why:       "native command tool family was decomposed into subpackage; it must consume toolkit or leaves, never native hub",
+			name:           "tools/native/command must not import tools/native",
+			fromGlob:       modulePath + "/internal/tools/native/command",
+			forbidden:      modulePath + "/internal/tools/native",
+			forbiddenExact: true,
+			why:            "native command tool family was decomposed into subpackage; it must consume toolkit or leaves, never native hub",
 		},
 	}
 }
@@ -210,69 +209,9 @@ func TestImportGraphLayering(t *testing.T) {
 	}
 
 	importsByFile := scanGoImports(t, moduleRoot)
-
-	type violation struct {
-		rule string
-		file string
-		imp  string
-		why  string
-	}
-	var hits []violation
-
-	for path, imports := range importsByFile {
-		rel, err := filepath.Rel(moduleRoot, path)
-		if err != nil {
-			continue
-		}
-		pkgRel := filepath.ToSlash(filepath.Dir(rel))
-		pkgPath := modulePath + "/" + pkgRel
-
-		for _, rule := range rules {
-			if !packagePathMatches(pkgPath, rule.fromGlob) {
-				continue
-			}
-			for _, imp := range imports {
-				if imp == pkgPath {
-					continue
-				}
-				if packagePathMatches(imp, rule.fromGlob) {
-					continue
-				}
-				// The composition root provides HTTP wiring.
-				if rule.forbidden == modulePath+"/internal/api" &&
-					strings.HasPrefix(pkgPath, modulePath+"/internal/app") {
-					continue
-				}
-				if !importMatchesForbidden(imp, rule.forbidden) {
-					continue
-				}
-				// A trailing slash selects descendants only.
-				if !strings.HasSuffix(rule.forbidden, "/") && packagePathMatches(pkgPath, rule.forbidden) {
-					continue
-				}
-				if importAllowlisted(imp, rule.allowImports) {
-					continue
-				}
-				hits = append(hits, violation{
-					rule: rule.name,
-					file: rel,
-					imp:  imp,
-					why:  rule.why,
-				})
-			}
-		}
-	}
+	hits := evaluateLayeringRules(rules, importsByFile, moduleRoot, modulePath)
 
 	if len(hits) > 0 {
-		sort.Slice(hits, func(i, j int) bool {
-			if hits[i].rule != hits[j].rule {
-				return hits[i].rule < hits[j].rule
-			}
-			if hits[i].file != hits[j].file {
-				return hits[i].file < hits[j].file
-			}
-			return hits[i].imp < hits[j].imp
-		})
 		var b strings.Builder
 		b.WriteString("import graph layering violations:\n")
 		var lastRule string
@@ -292,6 +231,134 @@ func TestImportGraphLayering(t *testing.T) {
 			b.WriteString("\n")
 		}
 		t.Fatal(b.String())
+	}
+}
+
+type layeringViolation struct {
+	rule string
+	file string
+	imp  string
+	why  string
+}
+
+func evaluateLayeringRules(rules []layeringRule, importsByFile map[string][]string, moduleRoot, modulePath string) []layeringViolation {
+	var hits []layeringViolation
+
+	for path, imports := range importsByFile {
+		rel, err := filepath.Rel(moduleRoot, path)
+		if err != nil {
+			continue
+		}
+		pkgRel := filepath.ToSlash(filepath.Dir(rel))
+		pkgPath := modulePath + "/" + pkgRel
+
+		for _, rule := range rules {
+			if !packagePathMatches(pkgPath, rule.fromGlob) {
+				continue
+			}
+			if packageAllowlisted(pkgPath, rule.allowFrom) {
+				continue
+			}
+			for _, imp := range imports {
+				if imp == pkgPath {
+					continue
+				}
+				// Skip intra-subtree imports only when rule.fromGlob is not an ancestor
+				// of rule.forbidden (otherwise internal/* -> internal/api would be skipped).
+				if !importMatchesForbidden(imp, rule.forbidden, rule.forbiddenExact) {
+					continue
+				}
+				if packagePathMatches(imp, rule.fromGlob) && !packagePathMatches(rule.forbidden, rule.fromGlob) {
+					continue
+				}
+				if importAllowlisted(imp, rule.allowImports) {
+					continue
+				}
+				hits = append(hits, layeringViolation{
+					rule: rule.name,
+					file: filepath.ToSlash(rel),
+					imp:  imp,
+					why:  rule.why,
+				})
+			}
+		}
+	}
+
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].rule != hits[j].rule {
+			return hits[i].rule < hits[j].rule
+		}
+		if hits[i].file != hits[j].file {
+			return hits[i].file < hits[j].file
+		}
+		return hits[i].imp < hits[j].imp
+	})
+	return hits
+}
+
+func TestImportGraphLayeringMatcherAndBuildTagDiscovery(t *testing.T) {
+	t.Parallel()
+	const modulePath = "github.com/lycaon/lycaon"
+	rules := layeringRules()
+
+	tmp := t.TempDir()
+	writeGo := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(tmp, filepath.FromSlash(rel))
+		contractcheck.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(full), 0o700))
+		contractcheck.FailErr(t, "write "+rel, os.WriteFile(full, []byte(content), 0o600))
+	}
+
+	// Violating edges that MUST be caught:
+	// 1. Lower internal package importing internal/api and internal/api/sub.
+	writeGo("internal/domain/bad.go", "package domain\nimport _ \"github.com/lycaon/lycaon/internal/api\"\nimport _ \"github.com/lycaon/lycaon/internal/api/sub\"\n")
+	// 2. Prefix collision: internal/approvals must NOT be exempted by internal/app.
+	writeGo("internal/approvals/bad.go", "package approvals\nimport _ \"github.com/lycaon/lycaon/internal/api\"\n")
+	// 3. tools/native/command importing exact parent hub tools/native.
+	writeGo("internal/tools/native/command/bad.go", "package command\nimport _ \"github.com/lycaon/lycaon/internal/tools/native\"\n")
+	// 4. Build-tagged files outside host OS/arch must still be discovered by scanGoImports.
+	writeGo("internal/tagged/only_windows.go", "//go:build windows\n\npackage tagged\nimport _ \"github.com/lycaon/lycaon/internal/api/admin\"\n")
+	writeGo("internal/tagged/only_linux.go", "//go:build linux\n\npackage tagged\nimport _ \"github.com/lycaon/lycaon/internal/api/admin\"\n")
+	// 4b. commandprogram must reject child of descriptors (no subtree allowance), sibling db, and composition root app.
+	writeGo("internal/commandprogram/bad_child.go", "package commandprogram\nimport _ \"github.com/lycaon/lycaon/internal/descriptors/child\"\n")
+	writeGo("internal/commandprogram/bad_sibling.go", "package commandprogram\nimport _ \"github.com/lycaon/lycaon/internal/db\"\nimport _ \"github.com/lycaon/lycaon/internal/app\"\n")
+
+	// Permitted edges that MUST NOT trigger violations:
+	// 5. Exact composition root internal/app and internal/app/wire.
+	writeGo("internal/app/ok.go", "package app\nimport _ \"github.com/lycaon/lycaon/internal/api\"\n")
+	writeGo("internal/app/wire/ok.go", "package wire\nimport _ \"github.com/lycaon/lycaon/internal/api/sub\"\n")
+	// 6. API subtree internal/api/a -> internal/api/b.
+	writeGo("internal/api/a/ok.go", "package a\nimport _ \"github.com/lycaon/lycaon/internal/api/b\"\n")
+	// 7. tools/native/command importing sibling subpackages (toolkit, terminal, other sibling).
+	writeGo("internal/tools/native/command/ok.go", "package command\nimport _ \"github.com/lycaon/lycaon/internal/tools/native/toolkit\"\nimport _ \"github.com/lycaon/lycaon/internal/tools/native/sibling\"\n")
+	// 8. commandprogram importing exact internal/descriptors resource leaf.
+	writeGo("internal/commandprogram/ok.go", "package commandprogram\nimport _ \"github.com/lycaon/lycaon/internal/descriptors\"\n")
+
+	importsByFile := scanGoImports(t, tmp)
+	hits := evaluateLayeringRules(rules, importsByFile, tmp, modulePath)
+
+	got := map[string]bool{}
+	for _, h := range hits {
+		got[h.file+" -> "+h.imp] = true
+	}
+	want := []string{
+		"internal/domain/bad.go -> github.com/lycaon/lycaon/internal/api",
+		"internal/domain/bad.go -> github.com/lycaon/lycaon/internal/api/sub",
+		"internal/approvals/bad.go -> github.com/lycaon/lycaon/internal/api",
+		"internal/tools/native/command/bad.go -> github.com/lycaon/lycaon/internal/tools/native",
+		"internal/tagged/only_windows.go -> github.com/lycaon/lycaon/internal/api/admin",
+		"internal/tagged/only_linux.go -> github.com/lycaon/lycaon/internal/api/admin",
+		"internal/commandprogram/bad_child.go -> github.com/lycaon/lycaon/internal/descriptors/child",
+		"internal/commandprogram/bad_sibling.go -> github.com/lycaon/lycaon/internal/db",
+		"internal/commandprogram/bad_sibling.go -> github.com/lycaon/lycaon/internal/app",
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("missing expected layering violation %q (got: %+v)", w, hits)
+		}
+	}
+	if len(hits) != len(want) {
+		t.Fatalf("unexpected violation count: got %d (%+v), want %d", len(hits), hits, len(want))
 	}
 }
 
@@ -341,6 +408,15 @@ func packagePathMatches(pkgPath, glob string) bool {
 	return pkgPath == glob || strings.HasPrefix(pkgPath, glob+"/")
 }
 
+func packageAllowlisted(pkgPath string, allow []string) bool {
+	for _, a := range allow {
+		if packagePathMatches(pkgPath, a) {
+			return true
+		}
+	}
+	return false
+}
+
 func importAllowlisted(imp string, allow []string) bool {
 	for _, a := range allow {
 		if imp == a {
@@ -350,8 +426,11 @@ func importAllowlisted(imp string, allow []string) bool {
 	return false
 }
 
-// importMatchesForbidden matches exact packages and descendants.
-func importMatchesForbidden(imp, forbidden string) bool {
+// importMatchesForbidden matches exact packages and, unless exact is true, descendants.
+func importMatchesForbidden(imp, forbidden string, exact bool) bool {
+	if exact {
+		return imp == forbidden
+	}
 	if strings.HasSuffix(forbidden, "/") {
 		return strings.HasPrefix(imp, forbidden)
 	}

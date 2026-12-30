@@ -381,6 +381,13 @@ def build_sidecar_slot_plan(
         raise ValueError(f"Unsupported base_seed {base_seed!r}; expected one of {BASE_SEEDS}")
     if limit_generated < 0:
         raise ValueError("limit_generated must be >= 0")
+    if not families:
+        raise ValueError("Empty GB04 family list")
+    if len(set(families)) != len(families):
+        raise ValueError(f"Duplicate GB04 families: {families!r}")
+    unknown_families = [f for f in families if f not in SIDECAR_FAMILIES]
+    if unknown_families:
+        raise ValueError(f"Unknown GB04 families: {unknown_families!r}; expected subset of {SIDECAR_FAMILIES}")
 
     plan: list[SidecarSlotPlan] = []
     if "R01" in families:

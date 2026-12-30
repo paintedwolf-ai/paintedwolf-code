@@ -90,6 +90,9 @@ type Dependencies struct {
 
 // Build creates the scanning runtime, obligations, cadence, and runner.
 func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
+	if deps.WorkflowRunsGet != nil && deps.WorkflowRunEntryID == nil {
+		return nil, fmt.Errorf("scanning.Build: WorkflowRunEntryID is required when WorkflowRunsGet is configured")
+	}
 	gatesCfg := scancfg.DefaultGatesConfig()
 	store := scan.NewSQLStore(deps.Database)
 	store.SetEventOutbox(deps.Events)

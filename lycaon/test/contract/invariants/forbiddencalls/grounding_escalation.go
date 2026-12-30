@@ -14,11 +14,11 @@ var groundingEscalation = []invariants.Invariant{{
 		invariants.Func("internal/coordinator/grounding", "AmbientGroundingCoordinator.IsEscalated"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/coordinator/grounding/ambient.go", Reason: "combines local and ambient state after checking blocking mode"},
-		{Key: "internal/coordinator/loopwake/admission.go", Reason: "uses the injected mode-aware escalation predicate before admission"},
-		{Key: "internal/session/promptsource/loop.go", Reason: "delegates prompt admission to the mode-aware grounding coordinator"},
-		{Key: "internal/session/turnexecution/run.go", Reason: "checks the mode-aware grounding coordinator before starting a turn"},
-		{Key: "internal/toolhost/grounding_service.go", Reason: "tests the blocking mode alongside state before refusing the tool"},
+		{Call: "check", Finding: "violation", Key: "internal/coordinator/grounding/ambient.go", Reason: "combines local and ambient state after checking blocking mode"},
+		{Call: "check", Finding: "violation", Key: "internal/coordinator/loopwake/admission.go", Reason: "uses the injected mode-aware escalation predicate before admission"},
+		{Call: "check", Finding: "violation", Key: "internal/session/promptsource/loop.go", Reason: "delegates prompt admission to the mode-aware grounding coordinator"},
+		{Call: "check", Finding: "violation", Key: "internal/session/turnexecution/run.go", Reason: "checks the mode-aware grounding coordinator before starting a turn"},
+		{Call: "check", Finding: "violation", Key: "internal/toolhost/grounding_service.go", Reason: "tests the blocking mode alongside state before refusing the tool"},
 	},
 	Check: func(r *invariants.Run) {
 		ambientFn := r.FuncDecl("internal/coordinator/grounding", "AmbientGroundingCoordinator.IsEscalated")
@@ -32,7 +32,7 @@ var groundingEscalation = []invariants.Invariant{{
 			return true
 		})
 		if !checksMode {
-			r.ReportAt(ambientFn.Pos(), "AmbientGroundingCoordinator.IsEscalated", "AmbientGroundingCoordinator.IsEscalated does not check EscalateMode; advisory modes (warn/flag) must never refuse")
+			r.ReportAt(ambientFn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "AmbientGroundingCoordinator.IsEscalated"}, "AmbientGroundingCoordinator.IsEscalated does not check EscalateMode; advisory modes (warn/flag) must never refuse")
 		}
 
 		calls := 0
@@ -44,7 +44,7 @@ var groundingEscalation = []invariants.Invariant{{
 					return
 				}
 				calls++
-				r.ReportAt(call.Pos(), f.Rel, "IsEscalated called without a declared mode check; only a blocking mode may refuse")
+				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "IsEscalated called without a declared mode check; only a blocking mode may refuse")
 			})
 		}
 		r.Expect(calls, "calls to IsEscalated")

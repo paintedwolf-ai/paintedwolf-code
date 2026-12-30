@@ -29,7 +29,13 @@ def write_executable(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def run_probe_script(script: str, *, fail_curl: bool) -> tuple[int, list[str]]:
+def run_probe_script(
+    script: str,
+    *,
+    fail_curl: bool = False,
+    third_put_exit: int = 65,
+    after_conflict_bytes: str = "stub-bytes",
+) -> tuple[int, list[str]]:
     with tempfile.TemporaryDirectory(prefix="secrets-check-r2-trap-") as tmp:
         root = Path(tmp)
         stub_bin = root / "bin"
@@ -41,6 +47,8 @@ def run_probe_script(script: str, *, fail_curl: bool) -> tuple[int, list[str]]:
         log_file = root / "aws-calls.log"
         put_count = root / "put-count"
         put_count.write_text("0\n", encoding="utf-8")
+        curl_count = root / "curl-count"
+        curl_count.write_text("0\n", encoding="utf-8")
 
         # Stub scripts/release-r2-rest.sh and scripts/release-r2-immutable-put.sh.
         (root / "scripts" / "release-r2-rest.sh").write_text(
@@ -52,8 +60,8 @@ def run_probe_script(script: str, *, fail_curl: bool) -> tuple[int, list[str]]:
             f'count=$(cat "{put_count}")\n'
             "count=$((count + 1))\n"
             f'printf "%s\\n" "$count" > "{put_count}"\n'
-            # First two puts succeed (create + identical re-put); third fails (different bytes).
-            'if [[ "$count" -ge 3 ]]; then exit 1; fi\n'
+            # First two puts succeed (create + identical re-put); third returns configured status.
+            f'if [[ "$count" -ge 3 ]]; then exit {third_put_exit}; fi\n'
             "exit 0\n",
             encoding="utf-8",
         )
@@ -71,6 +79,9 @@ def run_probe_script(script: str, *, fail_curl: bool) -> tuple[int, list[str]]:
                 'printf "404"\nexit 22\n'
                 if fail_curl
                 else (
+                    f'n=$(cat "{curl_count}")\n'
+                    'n=$((n + 1))\n'
+                    f'printf "%s\\n" "$n" > "{curl_count}"\n'
                     'out=""\n'
                     'while [[ $# -gt 0 ]]; do\n'
                     '  case "$1" in\n'
@@ -78,7 +89,11 @@ def run_probe_script(script: str, *, fail_curl: bool) -> tuple[int, list[str]]:
                     '    *) shift ;;\n'
                     '  esac\n'
                     'done\n'
-                    'printf "stub-bytes" > "${out}"\n'
+                    'if [[ "$n" -eq 1 ]]; then\n'
+                    '  printf "stub-bytes" > "${out}"\n'
+                    'else\n'
+                    f'  printf %s "{after_conflict_bytes}" > "${{out}}"\n'
+                    'fi\n'
                     'printf "200"\n'
                     'exit 0\n'
                 )
@@ -143,13 +158,30 @@ class ReleaseSecretsCheckR2CleanupTrapTest(unittest.TestCase):
 
     def test_happy_path_deletes_r2_object_exactly_once(self) -> None:
         script = large_probe_script()
-        rc, calls = run_probe_script(script, fail_curl=False)
+        rc, calls = run_probe_script(script, fail_curl=False, third_put_exit=65)
         self.assertEqual(rc, 0)
         self.assertEqual(len(calls), 1, f"happy path should delete once, not twice; calls={calls!r}")
         self.assertIn(
             "s3 rm s3://pw-test-bucket/release-system-tests/secrets-check/999001-2-large.bin",
             calls[0],
         )
+
+    def test_non_conflict_error_on_different_bytes_fails_and_cleans_up(self) -> None:
+        script = large_probe_script()
+        rc, calls = run_probe_script(script, fail_curl=False, third_put_exit=1)
+        self.assertNotEqual(rc, 0, "a non-65 error such as a network failure must not count as conflict refusal")
+        self.assertEqual(len(calls), 1, f"EXIT trap must still delete the probe object; calls={calls!r}")
+
+    def test_conflict_exit_65_still_fails_if_stored_bytes_changed(self) -> None:
+        script = large_probe_script()
+        rc, calls = run_probe_script(
+            script,
+            fail_curl=False,
+            third_put_exit=65,
+            after_conflict_bytes="corrupted-bytes",
+        )
+        self.assertNotEqual(rc, 0, "stored bytes changing after exit 65 must fail the immutability check")
+        self.assertEqual(len(calls), 1, f"EXIT trap must still delete the probe object; calls={calls!r}")
 
     def test_negative_control_without_exit_trap_leaks_r2_object(self) -> None:
         script = large_probe_script()

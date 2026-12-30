@@ -400,4 +400,78 @@ mod tests {
         assert_eq!(replies[6]["id"], 7);
         assert!(replies[6]["error"].as_str().unwrap().contains("bogus"));
     }
+
+    #[test]
+    fn shared_protocol_parity_table_matches_rust_wire_and_exit_codes() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../testdata/protocol-parity.json"))
+                .expect("parse shared protocol-parity.json");
+        assert_eq!(
+            fixture["exit_codes"]["no_capable_device"].as_u64(),
+            Some(u64::from(EXIT_NO_CAPABLE_DEVICE))
+        );
+        assert_eq!(
+            fixture["exit_codes"]["no_gpu"].as_u64(),
+            Some(u64::from(EXIT_NO_GPU))
+        );
+        let exchanges = fixture["exchanges"].as_array().expect("exchanges array");
+        assert!(!exchanges.is_empty());
+        let engine = engine();
+        for ex in exchanges {
+            let name = ex["name"].as_str().expect("exchange name");
+            let req_line = ex["request"].as_str().expect("request line");
+            let want: Value = serde_json::from_str(ex["response"].as_str().expect("response line"))
+                .expect("parse recorded response");
+            let mut out = Vec::new();
+            serve(&engine, format!("{req_line}\n").as_bytes(), &mut out)
+                .unwrap_or_else(|e| panic!("{name}: serve failed: {e}"));
+            let mut got: Value = serde_json::from_str(
+                String::from_utf8(out).expect("utf8 reply").trim(),
+            )
+            .unwrap_or_else(|e| panic!("{name}: parse reply failed: {e}"));
+            // write_tiny_checkpoint initializes random weights per run, so only the
+            // model-computed scalar floats (answers.q.{noul,confidence} and scores[*])
+            // vary; every key, type, length, and deterministic field must match exactly.
+            match name {
+                "decide_noul" => {
+                    let Some(q) = got
+                        .pointer_mut("/answers/q")
+                        .and_then(Value::as_object_mut)
+                    else {
+                        panic!("{name}: missing answers.q object: {got}");
+                    };
+                    for field in ["noul", "confidence"] {
+                        let v = q
+                            .get(field)
+                            .and_then(Value::as_f64)
+                            .unwrap_or_else(|| panic!("{name}: answers.q.{field} not a number: {q:?}"));
+                        assert!(
+                            (0.0..=1.0).contains(&v),
+                            "{name}: answers.q.{field} out of [0,1]: {v}"
+                        );
+                        q.insert(field.to_string(), want["answers"]["q"][field].clone());
+                    }
+                }
+                "rank" => {
+                    let want_scores = want["scores"].as_array().expect("want scores array");
+                    let Some(got_scores) = got
+                        .get_mut("scores")
+                        .and_then(Value::as_array_mut)
+                    else {
+                        panic!("{name}: missing scores array: {got}");
+                    };
+                    assert_eq!(got_scores.len(), want_scores.len(), "{name}: scores len");
+                    for (i, score) in got_scores.iter().enumerate() {
+                        let v = score
+                            .as_f64()
+                            .unwrap_or_else(|| panic!("{name}: scores[{i}] not a number: {score}"));
+                        assert!(v.is_finite(), "{name}: scores[{i}] not finite: {v}");
+                    }
+                    *got_scores = want_scores.clone();
+                }
+                _ => {}
+            }
+            assert_eq!(got, want, "{name}: response mismatch");
+        }
+    }
 }

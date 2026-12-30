@@ -55,6 +55,7 @@ export function createConnectionEvents(ports: EventPorts) {
   let stopVisibilityResume: (() => void) | undefined;
   let stopWindowExit: (() => void) | undefined;
   let reconnectRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectOpenEpoch = 0;
   const clearReconnectRetry = () => {
     if (reconnectRetryTimer !== null) {
       clearTimeout(reconnectRetryTimer);
@@ -271,14 +272,17 @@ export function createConnectionEvents(ports: EventPorts) {
       storeActions: appStore.actions,
       onReconcile: reconcileEventState,
       onError: () => {
+        reconnectOpenEpoch++;
         clearReconnectRetry();
         setWalkLoadSubscription(null);
       },
       onReconnectAttempt: () => {
+        reconnectOpenEpoch++;
         clearReconnectRetry();
         setWalkLoadSubscription(null);
       },
       onOpen: (reason: EventOpenReason) => {
+        const openEpoch = ++reconnectOpenEpoch;
         const applyOpenRefresh = (isReconnect: boolean) => {
           setWalkLoadSubscription(projectId);
           if (!sourceResyncedBeforeOpen) {
@@ -308,13 +312,14 @@ export function createConnectionEvents(ports: EventPorts) {
           if (!client) return;
           const generation = ports.host.generation;
           const subscription = eventSubscription;
+          const isOpenCurrent = () =>
+            openEpoch === reconnectOpenEpoch &&
+            generation === ports.host.generation &&
+            ports.host.client === client &&
+            eventSubscription === subscription;
           const runReconnectCheck = (attempt: number) => {
             void ports.reconcile.reconnect(appStore).then((result) => {
-              if (
-                generation !== ports.host.generation ||
-                ports.host.client !== client ||
-                eventSubscription !== subscription
-              ) {
+              if (!isOpenCurrent()) {
                 return;
               }
               if (result === "compatible") {
@@ -325,11 +330,7 @@ export function createConnectionEvents(ports: EventPorts) {
                 clearReconnectRetry();
                 reconnectRetryTimer = setTimeout(() => {
                   reconnectRetryTimer = null;
-                  if (
-                    generation !== ports.host.generation ||
-                    ports.host.client !== client ||
-                    eventSubscription !== subscription
-                  ) {
+                  if (!isOpenCurrent()) {
                     return;
                   }
                   runReconnectCheck(attempt + 1);

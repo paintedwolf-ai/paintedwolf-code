@@ -3,6 +3,9 @@ package toolusage
 import (
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -301,5 +304,38 @@ func TestCacheHitRateUsesInclusiveInput(t *testing.T) {
 	}
 	if cacheHitRate(0, 0) != 0 || cacheHitRate(10, 20) != 1 || cacheHitRate(10, -1) != 0 {
 		t.Fatal("invalid cache counts escaped bounds")
+	}
+}
+
+func TestExplorationGuidanceExactSymbolExistsInSource(t *testing.T) {
+	corpus, err := LoadCorpus("../../../test/fixtures/eval/exploration-guidance.yaml")
+	testutil.FailErr(t, "load exploration-guidance corpus", err)
+	var prompt string
+	for _, task := range corpus.Tasks {
+		if task.ID == "exact-symbol-lookup" {
+			prompt = task.Prompt
+			break
+		}
+	}
+	if prompt == "" {
+		t.Fatal("exploration-guidance.yaml missing exact-symbol-lookup task")
+	}
+	const wantFile = "prompts/tool_profile_prompt_vars.go"
+	if !strings.Contains(prompt, wantFile) {
+		t.Fatalf("exact-symbol-lookup prompt does not reference %s: %q", wantFile, prompt)
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "../../"+wantFile, nil, 0)
+	testutil.FailErr(t, "parse "+wantFile, err)
+	found := false
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Name != nil && strings.Contains(prompt, fn.Name.Name) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("exact-symbol-lookup prompt does not name an existing function in %s: %q", wantFile, prompt)
 	}
 }

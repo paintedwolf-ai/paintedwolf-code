@@ -31,7 +31,7 @@ func checkWorkerInventoryMeasuring(r *invariants.Run) {
 		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 			fn := f.EnclosingFunc(ref.Pos)
 			if f.Pkg != retentionPkg || fn == nil || !slices.Contains(allowedMeasureCallers, invariants.FuncName(fn)) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "MeasureJobTree must be called only by %s.%v", retentionPkg, allowedMeasureCallers)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "MeasureJobTree must be called only by %s.%v", retentionPkg, allowedMeasureCallers)
 				return
 			}
 			seenPublic++
