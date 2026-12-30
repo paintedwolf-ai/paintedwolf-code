@@ -89,12 +89,11 @@ func TestMutationBrokeParseFixEndsWithCompleteActionAcrossSurfaces(t *testing.T)
 			gc := NewGuardContext()
 			gc.Invocation.Tool = tc.tool
 			gc.ObservedRejectCode = policycode.MutationBrokeParse
+			RegisterRecoveryProvider(gc, KeyCommandTeeReachable, func(*GuardContext) bool { return tc.teeReachable })
 			gc.PutRejectData("MUTATION_BROKE_PARSE", map[string]any{
 				"path":                     "app.py",
 				"parse_error":              "line 2: missing token",
 				"mutation_new_path":        false,
-				"command_surface":          tc.commandSurface,
-				"command_tee_reachable":    tc.teeReachable,
 				"syntax_override_commands": "tee",
 			})
 			result, err := pipeline.EvaluateBlock(context.Background(), AnchorToolRejected, gc)

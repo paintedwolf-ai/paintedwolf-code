@@ -144,8 +144,11 @@ func TestInvalidEvidenceGenerationPreservesCurrentBindings(t *testing.T) {
 	if got := b.ToolKind("mcp_demo_fetch"); got != evidence.MCPServerKindPrefix+"webfetch" {
 		t.Fatalf("current binding changed: %q", got)
 	}
-	if got := b.ToolKind("mcp_demo_other"); got != "" {
-		t.Fatalf("partial binding leaked from refused generation: %q", got)
+	if got := b.KindShape(evidence.MCPServerKindPrefix + "otherfetch"); got != "" {
+		t.Fatalf("partial kind shape leaked from refused generation: %q", got)
+	}
+	if got := b.ToolKind("mcp_demo_other"); got == evidence.MCPServerKindPrefix+"otherfetch" {
+		t.Fatalf("partial tool binding leaked from refused generation: %q", got)
 	}
 }
 
