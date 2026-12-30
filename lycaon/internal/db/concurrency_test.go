@@ -332,8 +332,11 @@ func TestPinnedReaderAndPassiveCheckpointsDoNotRejectWrites(t *testing.T) {
 	for concurrencyErr := range errCh {
 		t.Fatal(concurrencyErr)
 	}
-	if snapshot != 0 {
-		t.Fatalf("pinned reader snapshot = %d, want 0", snapshot)
+	var afterSnapshot int
+	testutil.FailErr(t, "re-read pinned snapshot after writes and checkpoints",
+		reader.QueryRowContext(ctx, `SELECT value FROM store_meta WHERE key='counter'`).Scan(&afterSnapshot))
+	if snapshot != 0 || afterSnapshot != 0 {
+		t.Fatalf("pinned reader snapshot before=%d after=%d, want 0 and 0", snapshot, afterSnapshot)
 	}
 	var final int
 	testutil.FailErr(t, "read final counter",
