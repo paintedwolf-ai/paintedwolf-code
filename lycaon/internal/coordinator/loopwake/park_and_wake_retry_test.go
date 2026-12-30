@@ -349,3 +349,179 @@ func TestParkedProgramSettleFailureRetriesWakeInsteadOfDropping(t *testing.T) {
 		}
 	})
 }
+
+func TestParkedProgramSleepDeadlineWakesOnceWithPartialResult(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		defer f.loop.ForgetSession(context.Background(), parkSession)
+		ctx := t.Context()
+		deps := loopDepsForTest()
+		deps.GetSession = func(context.Context, string) (*api.Session, error) {
+			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
+		}
+		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
+			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
+		})
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		var prompts atomic.Int32
+		var received []awaitstore.Condition
+		deps.RunPrompt = func(runCtx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
+			prompts.Add(1)
+			received = append(received, f.loop.Deliveries.TakeEndedWaits(runCtx, parkSession)...)
+			return &promptresult.Result{}, nil
+		}
+		f.loop.SetDeps(deps)
+
+		call := f.park(t, "program-sleep-deadline", "partial-result")
+		f.loop.Waits.EnterSleep(ctx, parkSession, time.Now().UTC().Add(50*time.Millisecond), "deadline wait", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost, SleepHoldExplicitWait)
+
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+
+		select {
+		case <-call.interrupted:
+		default:
+			t.Fatal("expected parked program to be interrupted when sleep deadline passed")
+		}
+		if prompts.Load() != 1 {
+			t.Fatalf("prompts after parked program deadline = %d, want 1", prompts.Load())
+		}
+		if len(received) != 1 || received[0].Outcome != awaitstore.OutcomeInterrupted || received[0].Report != "partial-result" {
+			t.Fatalf("received ended waits = %+v, want 1 interrupted wait with partial-result", received)
+		}
+	})
+}
+
+func TestWaitTimerRetriesAfterStoreFailureAndEndsWaitOnce(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		defer f.loop.ForgetSession(context.Background(), parkSession)
+		ctx := t.Context()
+		var resumes atomic.Int32
+		deps := loopDepsForTest()
+		deps.GetSession = func(context.Context, string) (*api.Session, error) {
+			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
+		}
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+			if err := delivery.Admitted(); err != nil {
+				return nil, err
+			}
+			resumes.Add(1)
+			return &promptresult.Result{}, nil
+		}
+		f.loop.SetDeps(deps)
+
+		deadline := time.Now().UTC().Add(50 * time.Millisecond)
+		lease, err := f.store.Arm(ctx, awaitstore.Lease{
+			SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
+			ToolCallID: "call-timer-retry", Reason: "deadline wait",
+			Deadline: deadline,
+		})
+		testutil.FailErr(t, "arm wait lease", err)
+		f.loop.Waits.EnterSleep(ctx, parkSession, deadline, "deadline wait", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost, SleepHoldExplicitWait)
+
+		_, err = f.database.ExecContext(ctx, `
+			CREATE TRIGGER fail_wait_timer_settle
+			BEFORE UPDATE ON wait_leases
+			BEGIN
+				SELECT RAISE(ABORT, 'injected timer settle failure');
+			END;
+		`)
+		testutil.FailErr(t, "create fail trigger", err)
+
+		time.Sleep(60 * time.Millisecond)
+		synctest.Wait()
+
+		status, _ := f.lease(t, lease.ID)
+		if status != "armed" {
+			t.Fatalf("lease status while store failing = %q, want armed", status)
+		}
+		if resumes.Load() != 0 {
+			t.Fatalf("prompts while store failing = %d, want 0", resumes.Load())
+		}
+
+		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_wait_timer_settle`)
+		testutil.FailErr(t, "drop fail trigger", err)
+
+		time.Sleep(defaultReadRetryBaseDelay * 2)
+		synctest.Wait()
+
+		status, winner := f.lease(t, lease.ID)
+		if status != "timed_out" {
+			t.Fatalf("lease status after store recovery = %q, want timed_out", status)
+		}
+		if winner.Outcome != awaitstore.OutcomeTimedOut {
+			t.Fatalf("winner = %+v, want timed_out", winner)
+		}
+		if resumes.Load() != 1 {
+			t.Fatalf("prompts after store recovery = %d, want 1", resumes.Load())
+		}
+	})
+}
+
+func TestUnsettledCompletionDeliveredToInterruptingUserTurnWithoutSecondTurn(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		defer f.loop.ForgetSession(context.Background(), parkSession)
+		ctx := t.Context()
+		var resumes atomic.Int32
+		deps := loopDepsForTest()
+		deps.GetSession = func(context.Context, string) (*api.Session, error) {
+			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
+		}
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+			if err := delivery.Admitted(); err != nil {
+				return nil, err
+			}
+			resumes.Add(1)
+			return &promptresult.Result{}, nil
+		}
+		f.loop.SetDeps(deps)
+
+		call := f.park(t, "program-complete-then-user", "partial-result")
+		leaseID := call.parked.LeaseID()
+
+		_, err := f.database.ExecContext(ctx, `
+			CREATE TRIGGER fail_completion_settle
+			BEFORE UPDATE ON wait_leases
+			BEGIN
+				SELECT RAISE(ABORT, 'injected completion settle failure');
+			END;
+		`)
+		testutil.FailErr(t, "create fail trigger", err)
+
+		call.parked.Settle(ctx, "completed-result", nil)
+		status, _ := f.lease(t, leaseID)
+		if status != "armed" {
+			t.Fatalf("lease status after failed completion save = %q, want armed", status)
+		}
+
+		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_completion_settle`)
+		testutil.FailErr(t, "drop fail trigger", err)
+
+		f.loop.Waits.InterruptSleep(ctx, parkSession)
+		synctest.Wait()
+
+		ended := f.loop.Deliveries.TakeEndedWaits(ctx, parkSession)
+		if len(ended) != 1 || ended[0].Outcome != awaitstore.OutcomeCompleted || ended[0].Report != "completed-result" {
+			t.Fatalf("ended waits for user turn = %+v, want 1 completed wait with completed-result", ended)
+		}
+		if resumes.Load() != 0 {
+			t.Fatalf("resume turns started = %d, want 0", resumes.Load())
+		}
+		status, winner := f.lease(t, leaseID)
+		if status != "interrupted" {
+			t.Fatalf("lease status = %q, want interrupted", status)
+		}
+		if winner.Outcome != awaitstore.OutcomeCompleted || winner.Report != "completed-result" {
+			t.Fatalf("winner = %+v, want completed with completed-result", winner)
+		}
+		select {
+		case <-call.interrupted:
+			t.Fatal("interrupt hook should not run after completion was already recorded")
+		default:
+		}
+	})
+}

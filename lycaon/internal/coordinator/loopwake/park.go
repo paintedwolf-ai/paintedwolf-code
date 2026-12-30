@@ -265,7 +265,7 @@ func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 	p.armed.Unlock()
 	if unsettled != nil {
 		event.winner = unsettled.winner
-		event.interrupt = unsettled.interrupt
+		event.interrupt = event.interrupt || unsettled.interrupt
 		event.deliver = event.deliver || unsettled.deliver
 	} else if event.resume || event.interrupt {
 		event.winner = programWinner(p.programID, awaitstore.OutcomeInterrupted, p.interrupt(event.ctx))

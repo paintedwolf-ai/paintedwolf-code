@@ -201,6 +201,20 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
 		return
 	}
+	if pending.retryTimerSettle {
+		shouldWake, err := l.Waits.settleExpiredTimer(ctx, sessionID, pending.leaseID, pending.leaseLookupFailed)
+		if err != nil {
+			l.deferForReadRetry(ctx, sessionID, pending, err)
+			return
+		}
+		if !shouldWake {
+			pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", pending.leaseID)
+			return
+		}
+		loopLogSleep(sessionID, "timer_fire", pending.timerReason, pending.timerUntil)
+		_ = l.Nudge(ctx, sessionID, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
+		return
+	}
 	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
 		l.deferForReadRetry(ctx, sessionID, pending, err)
 		return
