@@ -1,7 +1,7 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: project }
 title: Project deletion failed
-message: The project could not be deleted. Extensions were kept.
+message: The project could not be deleted.
 suggested_action: Review the project state and try deleting the project again.
 scenarios:
   - id: default
