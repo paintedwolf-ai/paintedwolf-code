@@ -186,7 +186,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: partial=true committed_generation=%d\n", commit.Generation)
 	}
-	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
+	return s.flush(ctx)
 }
 
 // commit is the one way a transaction that wrote is saved, in the database

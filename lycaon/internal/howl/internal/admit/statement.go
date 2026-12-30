@@ -113,9 +113,9 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }
 func (a Policy) readOnlyViolation(v Action) bool {
-	db := schema.Fold(v.Database)
+	db := Fold(v.Database)
 	if v.Code == sqlite.AuthAlterTable {
-		db = schema.Fold(v.X)
+		db = Fold(v.X)
 	}
 	if db == "temp" || db == "" || db == "main" && !a.ReadOnly {
 		return false
@@ -156,18 +156,34 @@ type Policy struct {
 	saved map[string]string
 }
 
+// Fold implements SQLite's ASCII case-insensitive identifier comparison.
+func Fold(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
 func Identifier(token string) string {
 	if len(token) < 2 {
-		return schema.Fold(token)
+		return Fold(token)
 	}
 	q := token[:1]
 	if q == "[" && token[len(token)-1:] == "]" {
-		return schema.Fold(token[1 : len(token)-1])
+		return Fold(token[1 : len(token)-1])
 	}
 	if (q == "'" || q == "\"" || q == "\x60") && token[len(token)-1:] == q {
-		return schema.Fold(strings.ReplaceAll(token[1:len(token)-1], q+q, q))
+		return Fold(strings.ReplaceAll(token[1:len(token)-1], q+q, q))
 	}
-	return schema.Fold(token)
+	return Fold(token)
 }
 
 // Object returns the relation declared as name in schema db. The root and
@@ -194,8 +210,8 @@ func (a Policy) schemaOf(db, name string) string {
 // Record returns the record relation that schema db serves as name. A table
 // someone saved under a relation's name is not one.
 func (a Policy) Record(db, name string) (recordrelations.Relation, bool) {
-	name = schema.Fold(name)
-	if a.Object(schema.Fold(db), name).Kind != schema.Record {
+	name = Fold(name)
+	if a.Object(Fold(db), name).Kind != schema.Record {
 		return recordrelations.Relation{}, false
 	}
 	return recordrelations.Lookup(name)
@@ -207,9 +223,9 @@ func (a Policy) MayRead(db, name string) (bool, *recordrelations.NotAvailableErr
 		return true, nil
 	}
 	if _, ok := a.Record(db, name); ok {
-		return a.Reach.CanReadObject(schema.Fold(name), !a.Sourceless[db])
+		return a.Reach.CanReadObject(Fold(name), !a.Sourceless[db])
 	}
-	return a.Reach.CanReadSaved(schema.Fold(name), !a.Sourceless[db])
+	return a.Reach.CanReadSaved(Fold(name), !a.Sourceless[db])
 }
 
 // findSaved returns the objects a program made under the name of a relation only
@@ -240,7 +256,7 @@ func (a Policy) findSaved(ctx context.Context, c *sql.Conn) (found map[string]st
 		if err := rows.Scan(&at, &name); err != nil {
 			return nil, err
 		}
-		name = schema.Fold(name)
+		name = Fold(name)
 		if found[name] == "" && a.Objects[schema.RecordsSchema+"."+name].Kind == schema.Record && a.Objects[name].Kind == 0 {
 			found[name] = databases[at]
 		}
@@ -264,7 +280,7 @@ func (a Policy) beforeRecords(ctx context.Context, c *sql.Conn) (out []string, e
 		if err := rows.Scan(&seq, &name, &file); err != nil {
 			return nil, err
 		}
-		if name = schema.Fold(name); a.Sourceless[name] {
+		if name = Fold(name); a.Sourceless[name] {
 			break
 		}
 		if name != "temp" {
@@ -277,14 +293,14 @@ func (a Policy) beforeRecords(ctx context.Context, c *sql.Conn) (out []string, e
 // Reserved reports a name saved and TEMP objects may not take. The records
 // database holds no saved work, so its own relation names stay free elsewhere.
 func (a Policy) Reserved(name string) bool {
-	name = schema.Fold(name)
+	name = Fold(name)
 	return a.Objects[name].Kind != 0 || strings.HasPrefix(name, "howl_") || strings.HasPrefix(name, "sqlite_") || strings.HasPrefix(name, "pragma_")
 }
 
 // CompileMetadata allows a standalone SELECT over one private projection.
 // The host replaces its contents with the authorized schema before stepping.
 func (a Policy) CompileMetadata(ctx context.Context, c *sql.Conn, text string, tokens []string) (*Plan, error) {
-	if len(tokens) == 0 || schema.Fold(tokens[0]) != "select" {
+	if len(tokens) == 0 || Fold(tokens[0]) != "select" {
 		return nil, errors.New("expected metadata SELECT")
 	}
 	a.metadata = true
@@ -327,9 +343,9 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 			resolved := action
 			switch code {
 			case sqlite.AuthRead:
-				resolved.Database = a.schemaOf(db, schema.Fold(x))
+				resolved.Database = a.schemaOf(db, Fold(x))
 			case sqlite.AuthPragma:
-				resolved.Database = a.schemaOf(db, schema.Fold(y))
+				resolved.Database = a.schemaOf(db, Fold(y))
 			default: // Only reads and pragmas can leave the schema open.
 			}
 			if denyErr := a.reachRefusal(resolved); denyErr != nil {
@@ -407,7 +423,7 @@ var suppliedModules = sync.OnceValues(func() (names map[string]bool, err error) 
 		if err := rows.Scan(&name); err != nil {
 			return nil, err
 		}
-		names[schema.Fold(name)] = true
+		names[Fold(name)] = true
 	}
 	return names, rows.Err()
 })
@@ -437,7 +453,7 @@ func (a Policy) refuseModules(ctx context.Context, c *sql.Conn, p *Plan) error {
 }
 
 func (a Policy) record(p *Plan, v Action) bool {
-	db, x, y := schema.Fold(v.Database), schema.Fold(v.X), schema.Fold(v.Y)
+	db, x, y := Fold(v.Database), Fold(v.X), Fold(v.Y)
 	o := Object{db, x}
 	if a.metadata {
 		if v.Code == sqlite.AuthSelect {
@@ -580,17 +596,17 @@ func (p *Plan) read(o Object, y string) {
 // from an attached peer first touches that peer's schema table, so the
 // statement grammar decides whether the target is a record relation.
 func (a Policy) recordTarget(tokens []string) (sqlite.AuthorizerActionCode, string, bool) {
-	if len(tokens) < 3 || schema.Fold(tokens[1]) != "table" {
+	if len(tokens) < 3 || Fold(tokens[1]) != "table" {
 		return 0, "", false
 	}
 	var code sqlite.AuthorizerActionCode
 	rest := tokens[2:]
-	switch schema.Fold(tokens[0]) {
+	switch Fold(tokens[0]) {
 	case "alter":
 		code = sqlite.AuthAlterTable
 	case "drop":
 		code = sqlite.AuthDropTable
-		if len(rest) > 2 && schema.Fold(rest[0]) == "if" && schema.Fold(rest[1]) == "exists" {
+		if len(rest) > 2 && Fold(rest[0]) == "if" && Fold(rest[1]) == "exists" {
 			rest = rest[2:]
 		}
 	default:
@@ -613,7 +629,7 @@ func (a Policy) recordTarget(tokens []string) (sqlite.AuthorizerActionCode, stri
 // recordWrite reports a refused change to a record relation, or a persistent
 // change into the records database, and the object it named.
 func (a Policy) recordWrite(v Action) (string, bool) {
-	db, x, y := schema.Fold(v.Database), schema.Fold(v.X), schema.Fold(v.Y)
+	db, x, y := Fold(v.Database), Fold(v.X), Fold(v.Y)
 	switch v.Code {
 	case sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete, sqlite.AuthDropTable, sqlite.AuthDropVTable:
 	case sqlite.AuthAlterTable:
@@ -642,7 +658,7 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 	if a.Reach == nil || a.metadata {
 		return nil
 	}
-	db, x, y := schema.Fold(v.Database), schema.Fold(v.X), schema.Fold(v.Y)
+	db, x, y := Fold(v.Database), Fold(v.X), Fold(v.Y)
 	var target string
 	switch v.Code {
 	case sqlite.AuthRead:

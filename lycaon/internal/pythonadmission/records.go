@@ -69,6 +69,12 @@ type HTTPRecord struct {
 	RecordedAt      time.Time                    `json:"recorded_at"`
 }
 
+// Uncertain reports whether the request may have been acted on and nobody knows.
+// A record that does not say what it did is uncertain.
+func (r HTTPRecord) Uncertain() bool {
+	return r.EffectCertainty != toolcontract.EffectCompleted && r.EffectCertainty != toolcontract.EffectNone
+}
+
 // PreviewListenerRecord captures the lifecycle and identity of a supervised
 // static preview listener bound for `python[3] -m http.server`.
 type PreviewListenerRecord struct {

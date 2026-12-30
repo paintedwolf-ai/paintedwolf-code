@@ -16,6 +16,11 @@ type editorDocumentsAdapter struct {
 	service *editordoc.Service
 }
 
+// NewEditorDocumentsAdapter adapts an editor document service for tool calls.
+func NewEditorDocumentsAdapter(service *editordoc.Service) tools.EditorDocuments {
+	return editorDocumentsAdapter{service: service}
+}
+
 func (a editorDocumentsAdapter) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
 	d, ok, err := a.service.OpenText(ctx, projectID, branch, rootID, path)
 	if err != nil || !ok {
@@ -93,7 +98,7 @@ func (a editorDocumentsAdapter) DirtyDocuments(ctx context.Context, projectID st
 func agentEditInput(projectID string, edit tools.EditorDocumentEdit) editordoc.AgentEdit {
 	return editordoc.AgentEdit{
 		ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision,
-		Content: edit.Content, OperationID: edit.OperationID, RetainDraft: edit.RetainDraft, SessionID: edit.SessionID, Turn: edit.Turn,
+		Content: edit.Content, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
 		ToolCallID: edit.ToolCallID, ToolName: edit.ToolName, Pin: executionPin(edit.Pin),
 	}
 }

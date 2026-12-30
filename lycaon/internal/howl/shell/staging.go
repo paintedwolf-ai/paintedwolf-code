@@ -173,7 +173,7 @@ func readAgentSequences(ctx context.Context, c *sql.Conn, policy admit.Policy) (
 		if err := rows.Scan(&name, &seq); err != nil {
 			return nil, err
 		}
-		if policy.Reserved(name) || schema.IsIntentTable(name) {
+		if policy.Reserved(name) {
 			continue
 		}
 		out[name] = seq

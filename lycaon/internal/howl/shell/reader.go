@@ -50,13 +50,12 @@ func OpenStaged(ctx context.Context, in Invocation) (*Reader, error) {
 	return openReader(ctx, in, false)
 }
 
-func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, error) {
+func openReader(ctx context.Context, in Invocation, readonly bool) (_ *Reader, err error) {
 	if len(in.Args) != 1 {
 		return nil, fail(Admission, "single database required")
 	}
 	defer report(ctx, &err)
 	in.Stdout, in.Stderr = io.Discard, io.Discard
-	in.AdmitWrite = nil
 	s, err := openWorkspace(ctx, in, in.Args[0], readonly)
 	if err != nil {
 		return nil, err
@@ -280,13 +279,13 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 }
 
 func (c *Cursor) scanNext(ctx context.Context, rows *sql.Rows, deps proof, ncols int) ([]any, bool, error) {
-	s := c.owner.s
+	s := c.reader.s
 	more := rows.Next()
 	c.captureCoverage(s.records.StatementCoverage())
 	if !more {
 		return nil, false, rows.Err()
 	}
-	if s.delivered >= maxRows {
+	if s.output.rowsLeft() <= 0 {
 		return nil, false, fail(BudgetExceeded, "row limit")
 	}
 	values := make([]any, ncols)
@@ -303,7 +302,6 @@ func (c *Cursor) scanNext(ctx context.Context, rows *sql.Rows, deps proof, ncols
 	if err := s.store.authorize(ctx, deps); err != nil {
 		return nil, false, err
 	}
-	s.delivered++
 	return values, true, nil
 }
 
@@ -383,7 +381,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		if pendingErr != nil {
 			return pendingErr
 		}
-		if err := c.owner.s.store.authorize(ctx, deps); err != nil {
+		if err := c.reader.s.store.authorize(ctx, deps); err != nil {
 			return err
 		}
 		values := pending
@@ -402,7 +400,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 			c.reader.s.store.tracing = nil
 			return nil
 		case c.row <- cursorRow{values: values, last: !hasMore}:
-			s.output.delivered.rows++
+			c.reader.s.output.delivered.rows++
 		}
 		if !hasMore {
 			return c.Guard(func() error { return nil })

@@ -56,7 +56,7 @@ func verifyPythonFileRefusalError(err error) error {
 		return nil
 	}
 	switch kind := shell.Kind(err); kind {
-	case shell.Admission, shell.AttachRefused, shell.Unsupported, shell.UnknownObject, shell.Missing:
+	case shell.Admission, shell.AttachRefused, shell.Unsupported, shell.UnknownObject:
 		return nil
 	default:
 		return fmt.Errorf("got error kind %q (%w), want a refusal", kind, err)
@@ -65,7 +65,7 @@ func verifyPythonFileRefusalError(err error) error {
 
 func verifyPythonMissingOrAdmissionError(err error) error {
 	switch kind := shell.Kind(err); kind {
-	case shell.UnknownObject, shell.Missing, shell.Admission:
+	case shell.UnknownObject, shell.Admission:
 		return nil
 	default:
 		return fmt.Errorf("got error kind %q (%w), want unknown_object/missing/admission", kind, err)
@@ -276,7 +276,6 @@ func openSavedViewHardeningRoute(t *testing.T, onExecute func(hardening.RouteID)
 				OperationID: "seed-saved-view",
 				Stdout:      io.Discard,
 				Stderr:      io.Discard,
-				AdmitWrite:  func(context.Context, shell.Write) error { return nil },
 			}); err != nil || res.Status != 0 {
 				_ = dir.Close()
 				return nil, fmt.Errorf("seed saved view: %+v %w", res, err)

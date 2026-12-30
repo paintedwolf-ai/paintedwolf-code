@@ -3,6 +3,8 @@ package native
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -763,63 +765,64 @@ func (l *postCommitHookLedger) Record(ctx context.Context, input sourceledger.Re
 }
 
 func TestPythonMutationDoorSymlinkRenameAndRemove(t *testing.T) {
-	ctx := t.Context()
-	rootDir := t.TempDir()
-	targetFile := filepath.Join(rootDir, "real.txt")
-	if err := os.WriteFile(targetFile, []byte("keep-me"), 0o644); err != nil {
-		t.Fatalf("write target: %v", err)
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks require elevated privileges on Windows")
 	}
-	linkPath := filepath.Join(rootDir, "alias.txt")
-	if err := os.Symlink("real.txt", linkPath); err != nil {
-		t.Fatalf("create symlink: %v", err)
-	}
-	door := NewPythonMutationDoor(tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-link", ToolCallID: "call-link"},
-		Source:   tools.SourceContext{Roots: []projectroot.RootRef{{ID: "r1", Path: rootDir}}},
-	}, []pythondocuments.HostRootConfig{{RootID: "r1", Dir: rootDir}})
+	dir := t.TempDir()
+	targetA := filepath.Join(dir, "a.txt")
+	targetB := filepath.Join(dir, "b.txt")
+	testutil.FailErr(t, "write a.txt", os.WriteFile(targetA, []byte("alpha"), 0o644))
+	testutil.FailErr(t, "write b.txt", os.WriteFile(targetB, []byte("beta"), 0o644))
+	linkPath := filepath.Join(dir, "link")
+	testutil.FailErr(t, "create symlink", os.Symlink("a.txt", linkPath))
 
-	linkRev := pythondocuments.DocumentRevision{
-		RootID:     "r1",
-		DiskSHA256: pythondocuments.SHA256Hex([]byte("real.txt")),
-	}
-	staleRev := pythondocuments.DocumentRevision{
-		RootID:     "r1",
-		DiskSHA256: pythondocuments.SHA256Hex([]byte("other.txt")),
+	tctx := provenanceCtx(dir, &fakeSourceLedger{})
+	roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+	door := NewPythonMutationDoor(tctx, roots)
+
+	sum := sha256.Sum256([]byte("a.txt"))
+	baseRev := pythondocuments.DocumentRevision{
+		DiskSHA256: hex.EncodeToString(sum[:]),
 	}
 
-	// Mismatched link text must report a revision conflict without removing the link.
-	if res, err := door.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
-		Target:       pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "alias.txt"},
-		BaseRevision: staleRev,
-	}); err == nil || res.Conflict == nil {
-		t.Fatalf("stale symlink RemovePath = (%+v, %v), want conflict", res, err)
-	}
+	// Retarget the symlink externally before Python tries to remove it: must conflict.
+	testutil.FailErr(t, "remove link", os.Remove(linkPath))
+	testutil.FailErr(t, "retarget link", os.Symlink("b.txt", linkPath))
 
-	// Matching link text renames the symlink cleanly.
-	rnRes, err := door.RenamePath(ctx, pythondocuments.PublishRenameRequest{
-		Source:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "alias.txt"},
-		Target:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "renamed.txt"},
-		SourceBaseRevision: linkRev,
-		TargetBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", Absent: true},
+	_, err := door.RemovePath(t.Context(), pythondocuments.PublishDeleteRequest{
+		Target:       pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "link"},
+		BaseRevision: baseRev,
 	})
-	if err != nil {
-		t.Fatalf("RenamePath symlink failed: %v", err)
-	}
-	if rnRes.CommittedRevision.DiskSHA256 != linkRev.DiskSHA256 {
-		t.Fatalf("renamed symlink digest = %q, want %q", rnRes.CommittedRevision.DiskSHA256, linkRev.DiskSHA256)
+	var conflictErr *pythondocuments.RevisionConflictError
+	if !errors.As(err, &conflictErr) {
+		t.Fatalf("RemovePath after external symlink retarget: err = %v, want RevisionConflictError", err)
 	}
 
-	// Matching link text removes the renamed symlink without touching the target file.
-	if _, err := door.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
-		Target:       pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "renamed.txt"},
-		BaseRevision: linkRev,
-	}); err != nil {
-		t.Fatalf("RemovePath symlink failed: %v", err)
+	// Retargeting back to matching base revision allows RenamePath to succeed.
+	testutil.FailErr(t, "remove retargeted link", os.Remove(linkPath))
+	testutil.FailErr(t, "restore link", os.Symlink("a.txt", linkPath))
+
+	_, err = door.RenamePath(t.Context(), pythondocuments.PublishMoveRequest{
+		Source:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "link"},
+		SourceBaseRevision: baseRev,
+		Target:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "link-moved"},
+		TargetBaseRevision: pythondocuments.DocumentRevision{Absent: true},
+	})
+	testutil.FailErr(t, "RenamePath symlink", err)
+
+	movedTarget, err := os.Readlink(filepath.Join(dir, "link-moved"))
+	testutil.FailErr(t, "readlink moved", err)
+	if movedTarget != "a.txt" {
+		t.Fatalf("moved symlink target = %q, want a.txt", movedTarget)
 	}
-	if _, err := os.Lstat(filepath.Join(rootDir, "renamed.txt")); !os.IsNotExist(err) {
-		t.Fatalf("renamed symlink still exists: %v", err)
-	}
-	if got, err := os.ReadFile(targetFile); err != nil || string(got) != "keep-me" {
-		t.Fatalf("target file after symlink removal = (%q, %v), want keep-me", string(got), err)
+
+	// RemovePath with matching symlink base revision succeeds via RemoveLink.
+	_, err = door.RemovePath(t.Context(), pythondocuments.PublishDeleteRequest{
+		Target:       pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "link-moved"},
+		BaseRevision: baseRev,
+	})
+	testutil.FailErr(t, "RemovePath symlink", err)
+	if _, err := os.Lstat(filepath.Join(dir, "link-moved")); !os.IsNotExist(err) {
+		t.Fatalf("link-moved still exists after RemovePath: %v", err)
 	}
 }

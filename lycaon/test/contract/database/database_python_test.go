@@ -98,7 +98,8 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
 	renderPrompt := func() string {
-		rows, _, _, _ := svc.PromptRootRows(ctx, sess)
+		rows, _, _, _, err := svc.PromptRootRows(ctx, sess)
+	testutil.FailErr(t, "PromptRootRows", err)
 		rows = svc.ProjectDatabases(ctx, sess.ID, "fixture", rows)
 		projected := prompts.DatabaseClaims(reader, rows)
 		if len(projected) != 2 {

@@ -103,7 +103,7 @@ func (fx *stageFixture) command(statements string) string {
 	fx.t.Helper()
 	fx.ops++
 	var out bytes.Buffer
-	r, err := shell.Run(fx.t.Context(), shell.Invocation{Args: []string{fx.operand, statements}, Broker: fx.broker, Budget: fx.budget, Stdout: &out, OperationID: fmt.Sprintf("op-%d", fx.ops), AdmitWrite: func(context.Context, shell.Write) error { return nil }})
+	r, err := shell.Run(fx.t.Context(), shell.Invocation{Args: []string{fx.operand, statements}, Broker: fx.broker, Budget: fx.budget, Stdout: &out, OperationID: fmt.Sprintf("op-%d", fx.ops)})
 	if err != nil || r.Status != 0 {
 		fx.t.Fatalf("command %q: %+v %v", statements, r, err)
 	}
@@ -643,7 +643,7 @@ func TestStagedCopyQuotaExactLimitAndOneByteOver(t *testing.T) {
 	seed := func(op, id, stmt string) {
 		t.Helper()
 		var out bytes.Buffer
-		r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{op, stmt}, Broker: br, Budget: budget, Stdout: &out, OperationID: id, AdmitWrite: func(context.Context, shell.Write) error { return nil }})
+		r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{op, stmt}, Broker: br, Budget: budget, Stdout: &out, OperationID: id})
 		if err != nil || r.Status != 0 {
 			t.Fatalf("seed %s: %+v %v", id, r, err)
 		}

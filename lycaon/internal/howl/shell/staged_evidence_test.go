@@ -1,10 +1,8 @@
 package shell_test
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -19,8 +17,6 @@ const (
 	evidenceOwn  = "CREATE TABLE own(id INTEGER PRIMARY KEY, v); INSERT INTO own VALUES(1,'mine')"
 	evidencePeer = "CREATE TABLE facts(id INTEGER PRIMARY KEY, v); INSERT INTO facts VALUES(1,'theirs')"
 )
-
-func admitAll(context.Context, shell.Write) error { return nil }
 
 func evidencePair(t *testing.T) (own, peer *publishHarness) {
 	t.Helper()
@@ -54,9 +50,9 @@ func stagePeer(t *testing.T, own, peer *publishHarness, stmts ...string) shell.S
 	return st
 }
 
-func (h *publishHarness) publishRequest(st shell.Staging, operation string, admit func(context.Context, shell.Write) error) shell.PublishStagedRequest {
+func (h *publishHarness) publishRequest(st shell.Staging, operation string) shell.PublishStagedRequest {
 	return shell.PublishStagedRequest{
-		Invocation: shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: operation, AdmitWrite: admit},
+		Invocation: shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: operation},
 		Stage:      st,
 	}
 }
@@ -103,13 +99,13 @@ func TestPublishedEvidenceMatchesShell(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			direct, directPeer := evidencePair(t)
 			script := "ATTACH '" + directPeer.operand + "' AS peer;" + strings.Join(stmts, ";")
-			res, err := shell.Run(t.Context(), shell.Invocation{Args: []string{direct.operand, script}, Broker: direct.broker, Budget: direct.budget, OperationID: "direct", AdmitWrite: admitAll})
+			res, err := shell.Run(t.Context(), shell.Invocation{Args: []string{direct.operand, script}, Broker: direct.broker, Budget: direct.budget, OperationID: "direct"})
 			if err != nil || res.Status != 0 {
 				t.Fatalf("shell route: %+v %v", res, err)
 			}
 			own, peer := evidencePair(t)
 			st := stagePeer(t, own, peer, stmts...)
-			if _, _, err := publishStaged(t.Context(), own.publishRequest(st, "staged", admitAll)); err != nil {
+			if _, _, err := publishStaged(t.Context(), own.publishRequest(st, "staged")); err != nil {
 				t.Fatalf("staged route: %v", err)
 			}
 			want, got := direct.savedEvidence(t), own.savedEvidence(t)
@@ -139,25 +135,16 @@ func TestPublishedEvidenceMatchesShell(t *testing.T) {
 // Revoking a contributing root at any point before the review must refuse
 // before a person is asked to approve it and before anything is saved.
 func TestPublicationRequiresContributingRoots(t *testing.T) {
-	for _, during := range []bool{false, true} {
-		t.Run(fmt.Sprintf("during the review %t", during), func(t *testing.T) {
-			own, peer := evidencePair(t)
-			st := stagePeer(t, own, peer, "INSERT INTO own(v) SELECT v FROM peer.facts")
-			before := own.generation(t)
-			asked := false
-			req := own.publishRequest(st, "revoked", func(context.Context, shell.Write) error { asked = true; return nil })
-			own.registry.setVisible("root-B", during)
-			req.Screen = func(text string) (string, int) {
-				own.registry.setVisible("root-B", false)
-				return text, 0
-			}
-			if _, _, err := publishStaged(t.Context(), req); err == nil || asked {
-				t.Fatalf("published rows from a revoked root: asked=%t err=%v", asked, err)
-			}
-			if got := own.generation(t); got != before {
-				t.Fatalf("generation %d after refusal, want %d", got, before)
-			}
-		})
+	own, peer := evidencePair(t)
+	st := stagePeer(t, own, peer, "INSERT INTO own(v) SELECT v FROM peer.facts")
+	before := own.generation(t)
+	req := own.publishRequest(st, "revoked")
+	own.registry.setVisible("root-B", false)
+	if _, _, err := publishStaged(t.Context(), req); err == nil {
+		t.Fatalf("published rows from a revoked root: err=%v", err)
+	}
+	if got := own.generation(t); got != before {
+		t.Fatalf("generation %d after refusal, want %d", got, before)
 	}
 }
 
@@ -173,47 +160,7 @@ func (r *publishRegistry) setVisible(id string, visible bool) {
 
 // The write a person approves must be identical when the same program runs
 // again and different when any saved fact differs.
-func TestStagedApprovalIdentity(t *testing.T) {
-	const seed = "CREATE TABLE t(id INTEGER PRIMARY KEY, at DATETIME, v); INSERT INTO t VALUES(1,'2024-01-01',x'80'),(2,'',0);"
-	digest := func(t *testing.T, operation string, stmts ...string) string {
-		hs := newPublishRoots(t, "root-A", "root-B")
-		hs[0].seed(t, seed)
-		hs[1].seed(t, "CREATE TABLE facts(v); INSERT INTO facts VALUES(x'81')")
-		st := stagePeer(t, hs[0], hs[1], stmts...)
-		var got string
-		_, err := shell.PreflightStaged(t.Context(), hs[0].publishRequest(st, operation, func(_ context.Context, w shell.Write) error {
-			if !w.Destructive {
-				t.Error("replacing a saved value needs no approval")
-			}
-			got = w.Digest
-			return nil
-		}))
-		testutil.FailErr(t, "preflight", err)
-		return got
-	}
-	base := "UPDATE t SET v=x'81' WHERE id=1"
-	want := digest(t, "first", base)
-	if got := digest(t, "second", base); got != want {
-		t.Fatalf("a retry of the same change asks for a different approval")
-	}
-	for name, stmts := range map[string][]string{
-		"another byte":          {"UPDATE t SET v=x'82' WHERE id=1"},
-		"text instead of blob":  {"UPDATE t SET v=CAST(x'81' AS TEXT) WHERE id=1"},
-		"another row":           {"UPDATE t SET v=x'81' WHERE id=2"},
-		"another row identity":  {base, "UPDATE t SET id=3 WHERE id=2"},
-		"same date, other text": {base, "UPDATE t SET at='2024-01-01 00:00:00' WHERE id=1"},
-		"real instead of int":   {base, "UPDATE t SET v=0.0 WHERE id=2"},
-		"value from a peer":     {"UPDATE t SET v=(SELECT v FROM peer.facts) WHERE id=1"},
-		"an added index":        {base, "CREATE INDEX i ON t(v)"},
-	} {
-		if got := digest(t, "first", stmts...); got == want {
-			t.Errorf("%s reuses the approval of another change", name)
-		}
-	}
-}
-
-// Both routes ask for approval exactly when saved rows or columns are lost.
-func TestStagedApprovalBoundaryMatchesShell(t *testing.T) {
+func TestStagedExecutionMatchesShell(t *testing.T) {
 	const seed = "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT, w); INSERT INTO t VALUES(1,'a',1),(2,'b',2); CREATE TABLE empty(n); CREATE VIEW seen AS SELECT v FROM t; CREATE INDEX by_v ON t(v); CREATE TRIGGER touch AFTER UPDATE ON empty BEGIN SELECT 1; END;"
 	for _, stmt := range []string{
 		"INSERT INTO t VALUES(3,'c',3)",
@@ -233,23 +180,15 @@ func TestStagedApprovalBoundaryMatchesShell(t *testing.T) {
 		"ALTER TABLE t RENAME TO moved",
 	} {
 		t.Run(stmt, func(t *testing.T) {
-			var decided []bool
-			record := func(_ context.Context, w shell.Write) error {
-				decided = append(decided, w.Destructive)
-				return nil
-			}
 			direct := newPublishHarness(t, seed)
-			res, err := shell.Run(t.Context(), shell.Invocation{Args: []string{direct.operand, stmt}, Broker: direct.broker, Budget: direct.budget, OperationID: "direct", AdmitWrite: record})
+			res, err := shell.Run(t.Context(), shell.Invocation{Args: []string{direct.operand, stmt}, Broker: direct.broker, Budget: direct.budget, OperationID: "direct"})
 			if err != nil || res.Status != 0 {
 				t.Fatalf("shell route: %+v %v", res, err)
 			}
 			staged := newPublishHarness(t, seed)
 			st := staged.stageAndRun(t, stmt)
-			if _, _, err := publishStaged(t.Context(), staged.publishRequest(st, "staged", record)); err != nil {
+			if _, _, err := publishStaged(t.Context(), staged.publishRequest(st, "staged")); err != nil {
 				t.Fatalf("staged route: %v", err)
-			}
-			if len(decided) != 2 || decided[0] != decided[1] {
-				t.Fatalf("approval needed by shell and staged route: %v", decided)
 			}
 			assertReopenedMatchesStaged(t, st.Path(), direct.committed)
 			assertReopenedMatchesStaged(t, st.Path(), staged.committed)

@@ -1,10 +1,8 @@
 package portablepython_test
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -47,8 +45,7 @@ var workloads = []workload{
 		statements: []string{"UPDATE t SET v=CASE k WHEN 1 THEN x'81' ELSE CAST(x'81' AS TEXT) END"}},
 	{name: "storage classes", seed: "CREATE TABLE t(v)", statements: []string{"INSERT INTO t VALUES(NULL),(1),(1.0),('1'),(x'31'),(9223372036854775807),(1e308),('')"}},
 	{name: "delete all", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1),(2)", statements: []string{"DELETE FROM t"}},
-	{name: "denied delete", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1),(2)", statements: []string{"DELETE FROM t"}, deny: true},
-	{name: "drop", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"DROP TABLE t"}},
+		{name: "drop", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"DROP TABLE t"}},
 	{name: "added column", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"ALTER TABLE t ADD COLUMN w DEFAULT 'd'"}},
 	{name: "added then dropped column", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)",
 		statements: []string{"BEGIN", "ALTER TABLE t ADD COLUMN w", "INSERT INTO t VALUES(2,3)", "ALTER TABLE t DROP COLUMN w", "COMMIT"},
@@ -154,18 +151,6 @@ func observeSaved(t *testing.T, path string) observations {
 func runWorkload(t *testing.T, route string, w workload) observations {
 	t.Helper()
 	s := newStagedDatabase(t, !w.readOnly, w.seed)
-	destructive := false
-	reviewed := map[string]bool{}
-	admit := func(write shell.Write) error {
-		destructive = destructive || write.Destructive
-		for name := range write.Effects {
-			reviewed[name] = true
-		}
-		if w.deny {
-			return &shell.IntentOutcomeError{State: "refused", Err: errors.New("not approved")}
-		}
-		return nil
-	}
 	refusal := ""
 	if route == "sqlite3" {
 		args := []string{s.databases.Roots[s.databases.Order[0]], strings.Join(w.statements, ";\n")}
@@ -174,13 +159,11 @@ func runWorkload(t *testing.T, route string, w workload) observations {
 		}
 		_, err := shell.Run(t.Context(), shell.Invocation{
 			Args: args, Broker: s.databases.Broker, Budget: s.databases.Budget, OperationID: "work",
-			AdmitWrite: func(_ context.Context, write shell.Write) error { return admit(write) },
 		})
 		if err != nil {
 			refusal = string(shell.Kind(err))
 		}
 	} else {
-		s.databases.AdmitWrite = func(_ context.Context, _ string, write shell.Write) error { return admit(write) }
 		statements, err := json.Marshal(w.statements)
 		testutil.FailErr(t, "statements", err)
 		resp := s.run(t, `
@@ -201,7 +184,6 @@ except sqlite3.Error as e:
 	}
 	out := observeSaved(t, s.committed)
 	out["refusal"] = refusal
-	out["review"] = fmt.Sprintf("destructive=%t %v", destructive, slices.Sorted(maps.Keys(reviewed)))
 	return out
 }
 

@@ -26,16 +26,8 @@ type Databases struct {
 	// each named root is still the one this invocation was given. A change to a
 	// root the program never used is not its concern.
 	Validate    func(ctx context.Context, roots ...string) error
-	Origin      relation.Origin
 	OperationID string
-	Previews    map[string]shell.Previews
 	Close       func()
-	AdmitWrite  func(ctx context.Context, rootName string, w shell.Write) error
-	// RestoreApprovals gives back the approvals that AdmitWrite used, for a
-	// program that saves nothing.
-	RestoreApprovals func(ctx context.Context)
-	Screen           func(string) (string, int)
-	ScreenKey        []byte
 	// Fault is why the databases could not be opened. Every request then gets
 	// this refusal. If the host could not read the namespace either, the run
 	// has every form of its name.

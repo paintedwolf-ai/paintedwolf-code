@@ -83,6 +83,11 @@ func Meter(ctx context.Context, c *sql.Conn, fn func(context.Context) error) err
 	return meter(ctx, c, MaxTicks, fn)
 }
 
+// MeterLimit bounds one statement by ticks and by the given time limit.
+func MeterLimit(ctx context.Context, c *sql.Conn, limit time.Duration, fn func(context.Context) error) error {
+	return meterWithClock(ctx, c, MaxTicks, limit, realClock{}, fn)
+}
+
 func meter(ctx context.Context, c *sql.Conn, ticks int32, fn func(context.Context) error) (err error) {
 	return meterWithClock(ctx, c, ticks, StatementDeadline, realClock{}, fn)
 }

@@ -71,16 +71,15 @@ func (s *Service) PersistedAdmissionsForExecution(executionID string, scope pyth
 // attaches a non-nil Den-ready EvidenceSummary to resp.
 func (s *Service) finalizeResponse(
 	ctx context.Context,
-	run settledRun,
+	req ToolRequest,
 	resp *ToolResponse,
 	startedAt time.Time,
+	memAdm *pythonadmission.MemoryEvidenceStore,
+	memDoc *pythondocuments.EvidenceLog,
 ) {
 	if resp == nil {
 		return
 	}
-	req := run.req
-	memAdm := run.memAdm
-	memDoc := run.memDoc
 	ctx = context.WithoutCancel(ctx)
 	sessionID := strings.TrimSpace(req.SessionID)
 	if sessionID == "" {
@@ -109,10 +108,7 @@ func (s *Service) finalizeResponse(
 		Actor:      actor,
 		View:       view,
 	}
-	scr := run.screener
-	if scr == nil {
-		scr = s.executionScreener(ctx, run.http.EchoScreen)
-	}
+	scr := s.executionScreener(ctx, req.HTTP.EchoScreen)
 	s.screenResponseOutput(ctx, req, resp, scope, parentOpID, scr, memDoc)
 
 	// Populate pythonevidence.ExecutionLedger and project EvidenceSummary.

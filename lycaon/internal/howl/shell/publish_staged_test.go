@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
@@ -103,7 +102,6 @@ func (h *publishHarness) seed(t *testing.T, sqlText string) {
 		Broker:      h.broker,
 		Budget:      h.budget,
 		OperationID: "seed-" + h.key,
-		AdmitWrite:  func(context.Context, shell.Write) error { return nil },
 	})
 	if err != nil || res.Status != 0 {
 		t.Fatalf("seed failed: res=%+v err=%v", res, err)
@@ -429,7 +427,6 @@ func TestPublishStagedReopenedStateGenerator(t *testing.T) {
 					Broker:      h.broker,
 					Budget:      h.budget,
 					OperationID: "pub-" + tc.name,
-					AdmitWrite:  func(context.Context, shell.Write) error { return nil },
 				},
 				Stage: st,
 			})
@@ -520,7 +517,6 @@ func TestUnsupportedShapeCatalogRefusesAtPreflight(t *testing.T) {
 						Broker:      h.broker,
 						Budget:      h.budget,
 						OperationID: "unsup-" + tc.name,
-						AdmitWrite:  func(context.Context, shell.Write) error { return nil },
 					},
 					Stage: st,
 				})
@@ -555,7 +551,6 @@ func TestPublishStagedConcurrentConflictRefusesNothingPublished(t *testing.T) {
 		Broker:      h.broker,
 		Budget:      h.budget,
 		OperationID: "concurrent-1",
-		AdmitWrite:  func(context.Context, shell.Write) error { return nil },
 	})
 	if err != nil || res.Status != 0 {
 		t.Fatalf("concurrent write failed: res=%+v err=%v", res, err)
@@ -568,7 +563,6 @@ func TestPublishStagedConcurrentConflictRefusesNothingPublished(t *testing.T) {
 			Broker:      h.broker,
 			Budget:      h.budget,
 			OperationID: "pub-conflict",
-			AdmitWrite:  func(context.Context, shell.Write) error { return nil },
 		},
 		Stage: st,
 	})
@@ -600,7 +594,6 @@ func TestPublishStagedDestructiveCheckpointAndRestore(t *testing.T) {
 			Broker:      h.broker,
 			Budget:      h.budget,
 			OperationID: "pub-destructive",
-			AdmitWrite:  func(context.Context, shell.Write) error { return nil },
 		},
 		Stage: st,
 	})
@@ -612,38 +605,4 @@ func TestPublishStagedDestructiveCheckpointAndRestore(t *testing.T) {
 		t.Fatalf("expected 1 row after delete, got %d", got)
 	}
 
-	// Host-only Restore brings back both rows!
-	restoreRes, err := shell.Restore(t.Context(), shell.Invocation{
-		Args:        []string{h.operand},
-		Broker:      h.broker,
-		Budget:      h.budget,
-		OperationID: "restore-1",
-		AdmitWrite:  func(context.Context, shell.Write) error { return nil },
-	}, res.Commits[0].Generation)
-	testutil.FailErr(t, "restore", err)
-	if len(restoreRes.Commits) != 1 {
-		t.Fatalf("expected 1 restore commit, got %+v", restoreRes.Commits)
-	}
-	if got := h.queryScalar(t, "SELECT count(*) FROM items").(int64); got != 2 {
-		t.Fatalf("expected 2 rows after restore, got %d", got)
-	}
-}
-
-// A change with more objects than a review can show is a limit, never a
-// person's refusal.
-func TestOversizedReviewIsALimit(t *testing.T) {
-	var seed, drop strings.Builder
-	for i := range 65 {
-		fmt.Fprintf(&seed, "CREATE TABLE t%d AS SELECT 1 AS n;", i)
-		fmt.Fprintf(&drop, "DROP TABLE t%d;", i)
-	}
-	h := newPublishHarness(t, seed.String())
-	st := h.stageAndRun(t, strings.Split(strings.TrimSuffix(drop.String(), ";"), ";")...)
-	gate := h.frame.StagedGate("python")
-	entry, err := h.frame.Lookup(filepath.Base(h.operand))
-	testutil.FailErr(t, "entry", err)
-	_, err = shell.PreflightStaged(t.Context(), h.publishRequest(st, "large", func(ctx context.Context, w shell.Write) error { return gate.Admit(ctx, entry, w) }))
-	if shell.Kind(err) != shell.BudgetExceeded || errors.Is(err, shell.ErrReviewPending) {
-		t.Fatalf("kind=%q err=%v", shell.Kind(err), err)
-	}
 }

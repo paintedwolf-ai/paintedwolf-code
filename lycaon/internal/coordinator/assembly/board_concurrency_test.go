@@ -84,10 +84,10 @@ func TestBoardEngineOmitsBoardOnMergePlanError(t *testing.T) {
 	sess := &api.Session{ID: "s-err", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator"}
 	run := api.CoordinatorRunContext{RunID: "r1", CurrentPhase: "implement"}
 
-	if body, ok := engine.PrependBoardIfChanged(ctx, sess, reader, run); ok || body != "" {
+	if body, ok, err := engine.PrependBoardIfChanged(ctx, sess, reader, run); err == nil || ok || body != "" {
 		t.Fatalf("PrependBoardIfChanged = (%q, %v), want empty/false on merge plan error", body, ok)
 	}
-	if body, ok := engine.WorkerBoard(ctx, sess, reader); ok || body != "" {
+	if body, ok, err := engine.WorkerBoard(ctx, sess, reader); err == nil || ok || body != "" {
 		t.Fatalf("WorkerBoard = (%q, %v), want empty/false on merge plan error", body, ok)
 	}
 	if engine.BoardWillForceInject(ctx, sess, run) {

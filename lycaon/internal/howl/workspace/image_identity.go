@@ -180,3 +180,14 @@ func sidecars(path string) (journal bool, err error) {
 	}
 	return journal, nil
 }
+
+func privateSidecars(path string, readonly bool) error {
+	journal, err := sidecars(path)
+	if err != nil {
+		return err
+	}
+	if journal && readonly {
+		return ErrUnavailable
+	}
+	return nil
+}

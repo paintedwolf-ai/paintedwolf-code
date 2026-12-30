@@ -164,7 +164,7 @@ func readSchemaObjects(ctx context.Context, c *sql.Conn, policy admit.Policy) (m
 		if err := rows.Scan(&o.Type, &o.Name, &o.TblName, &o.SQL); err != nil {
 			return nil, err
 		}
-		if policy.Reserved(o.Name) || policy.Reserved(o.TblName) || schema.IsIntentTable(o.Name) || schema.IsIntentTable(o.TblName) {
+		if policy.Reserved(o.Name) || policy.Reserved(o.TblName) {
 			continue
 		}
 		out[o.Type+"\x00"+schema.Fold(o.Name)] = o
@@ -266,7 +266,7 @@ func tableRowSnapshot(ctx context.Context, c *sql.Conn, ti tableInfo, where stri
 	if err != nil {
 		return nil, err
 	}
-	return rowDigests(ctx, c, ti.Name, cols, where)
+	return rowDigests(ctx, c, ti.Name, cols.all(), where)
 }
 
 // rowDigests returns one sorted digest per row over the storage class and

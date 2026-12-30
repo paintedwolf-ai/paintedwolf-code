@@ -138,7 +138,7 @@ func decidedKind(err error) ErrorKind {
 }
 
 func causeKind(err error) ErrorKind {
-	if errors.Is(err, sqlconn.ErrBudget) || errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
+	if errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded
 	}
 	if errors.Is(err, graphsql.ErrGeneration) || errors.Is(err, ErrContended) {
@@ -165,13 +165,6 @@ func causeKind(err error) ErrorKind {
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
 		return AlreadyPublished
-	}
-	var outcome *IntentOutcomeError
-	if errors.As(err, &outcome) {
-		if outcome.State == "partial" {
-			return Uncertain
-		}
-		return Admission
 	}
 	var wrapped *failure
 	if errors.As(err, &wrapped) {

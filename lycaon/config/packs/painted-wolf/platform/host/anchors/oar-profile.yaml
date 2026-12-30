@@ -697,6 +697,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_relation
    type: string
+   diagnostic: true
  - name: paintedwolf.database_restore_available
    type: bool
    diagnostic: true
@@ -731,6 +732,8 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.database_lost_temporary
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_shape_nullable_key
    type: bool
    diagnostic: true

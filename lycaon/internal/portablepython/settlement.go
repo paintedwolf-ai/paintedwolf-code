@@ -233,35 +233,14 @@ func (s *settlement) carryOut(ctx context.Context, plan *settlementPlan, record 
 	}
 	databases := record.Databases()
 	if s.session != nil && databases != nil {
-		s.session.deliverReviews(ctx, databases)
-	}
+		}
 	return databases, record.Files, err
 }
 
-// deliverReviews hands the edits that the saved rows ask for to their review.
-// What cannot be handed over stays in the database for its next writer.
-func (s *workspaceSession) deliverReviews(ctx context.Context, databases *DatabaseSettlement) {
-	for i := range databases.RootOutcomes {
-		root := &databases.RootOutcomes[i]
-		if root.Outcome != DatabasePublished || s.access.Previews[root.Root] == nil {
-			continue
-		}
-		// Opening a database to write delivers what is waiting in it.
-		if _, err := shell.Run(context.WithoutCancel(ctx), shell.Invocation{
-			Args: []string{s.access.Roots[root.Root]}, Broker: s.access.Broker, Budget: s.access.Budget,
-			Origin: s.access.Origin, Previews: s.access.Previews[root.Root],
-		}); err != nil {
-			root.Reason = string(shell.Kind(err))
-		}
-	}
-}
 
 // refuse answers for a settlement that changed nothing. What was approved for
 // it stays approved for the next attempt.
 func (s *settlement) refuse(ctx context.Context, plan *settlementPlan, err error) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
-	if s.session != nil && s.session.access.RestoreApprovals != nil {
-		s.session.access.RestoreApprovals(ctx)
-	}
 	var conflict *pythondocuments.RevisionConflictError
 	var refused *toolrejection.ChangeRefused
 	reason := string(shell.Kind(err))
@@ -338,8 +317,7 @@ func (s *workspaceSession) changedRootCount() int {
 
 // askRoots describes the change to every database and then asks for each. A
 // database whose staged rows equal its saved ones leaves the plan.
-func (s *workspaceSession) askRoots(ctx context.Context, execution string, plan *settlementPlan, shown []api.ApprovalFileChange) error {
-	files, changes := stagedFileEffects(plan.files), reviewFileChanges(shown)
+func (s *workspaceSession) askRoots(ctx context.Context, execution string, plan *settlementPlan, _ []api.ApprovalFileChange) error {
 	bases, digests := map[string]int64{}, map[string]string{}
 	changed := plan.roots[:0]
 	for _, r := range plan.roots {
@@ -347,9 +325,8 @@ func (s *workspaceSession) askRoots(ctx context.Context, execution string, plan 
 		r.request = shell.PublishStagedRequest{
 			Invocation: shell.Invocation{
 				Args: []string{s.access.Roots[r.name]}, Broker: s.access.Broker, Budget: s.access.Budget, OperationID: r.outcome.OperationID,
-				AdmitWrite: s.admitWrite(r.name),
 			},
-			Stage: r.stage, FileEffects: files, FileChanges: changes, Screen: s.access.Screen, ScreenKey: s.access.ScreenKey,
+			Stage: r.stage,
 		}
 		summary, empty, err := shell.InspectStagedSummary(ctx, r.request)
 		if err != nil {
@@ -381,12 +358,6 @@ func (s *workspaceSession) askRoots(ctx context.Context, execution string, plan 
 	return nil
 }
 
-func (s *workspaceSession) admitWrite(name string) func(context.Context, shell.Write) error {
-	if s.access.AdmitWrite == nil {
-		return nil
-	}
-	return func(ctx context.Context, w shell.Write) error { return s.access.AdmitWrite(ctx, name, w) }
-}
 
 // prepareRoots takes the writer of every database and imports the changes into
 // prepared images, where they can still fail without changing anything.
@@ -444,7 +415,6 @@ func (r *stagedRoot) fail(summary shell.StagedChangeSummary, err error) {
 		kind = shell.Execution
 	}
 	r.outcome.Outcome, r.outcome.Code, r.outcome.Reason = DatabaseRefused, policycode.CommandDatabaseStopped, string(kind)
-	r.outcome.ReviewPending = errors.Is(err, shell.ErrReviewPending)
 	var shape *shell.UnsupportedShapeError
 	var conflict *shell.ConflictError
 	if errors.As(err, &shape) {
@@ -455,41 +425,6 @@ func (r *stagedRoot) fail(summary shell.StagedChangeSummary, err error) {
 			r.outcome.Objects = slices.Clone(conflict.Objects)
 		}
 	}
-}
-
-func stagedFileEffects(changes []pythondocuments.StagedFileMutation) []shell.StagedFileEffect {
-	out := make([]shell.StagedFileEffect, 0, len(changes))
-	for _, m := range changes {
-		// The times themselves stay out: a repeated run may set the current time,
-		// and one approval must still cover it.
-		effect := shell.StagedFileEffect{
-			Op: m.Operation, RootID: m.Target.RootID, Path: m.Target.RelPath, Content: m.Data,
-			ExpectedRevision: expectedRevision(m.BaseRevision),
-		}
-		if m.Source != nil {
-			effect.OldPath = m.Source.RelPath
-			if m.SourceBaseRevision != nil {
-				effect.ExpectedRevision += "<" + expectedRevision(*m.SourceBaseRevision)
-			}
-		}
-		out = append(out, effect)
-	}
-	return out
-}
-
-func expectedRevision(r pythondocuments.DocumentRevision) string {
-	return fmt.Sprintf("%t:%s:%d", r.Absent, r.DiskSHA256, r.Version)
-}
-
-func reviewFileChanges(changes []api.ApprovalFileChange) []shell.ReviewFileChange {
-	out := make([]shell.ReviewFileChange, len(changes))
-	for i, c := range changes {
-		out[i] = shell.ReviewFileChange{
-			Op: c.Operation, RootID: c.RootID, Path: c.Path, OldPath: c.FromPath, Before: c.Before, After: c.After,
-			BeforeSHA256: c.BeforeSHA256, AfterSHA256: c.AfterSHA256, BeforeBytes: c.BeforeBytes, AfterBytes: c.AfterBytes, Note: c.PreviewNote,
-		}
-	}
-	return out
 }
 
 func rootOperationID(execution, root string, total int) string {

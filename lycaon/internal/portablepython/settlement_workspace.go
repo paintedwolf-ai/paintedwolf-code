@@ -119,9 +119,6 @@ func (s *Service) settledWorkspaceFor(
 			if access.OperationID == "" {
 				access.OperationID = inv.ExecutionID
 			}
-			if access.Screen == nil {
-				access.Screen = s.executionScreener(ctx, req).ScreenText
-			}
 			session := newWorkspaceSession(ctx, access, inv.StopLatch, observer)
 			w.device = &workspaceDevice{session: session}
 			run.session = session

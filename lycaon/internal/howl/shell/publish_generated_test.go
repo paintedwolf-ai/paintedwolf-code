@@ -1,7 +1,6 @@
 package shell_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -151,7 +150,6 @@ func publishGenerated(t *testing.T, seed string, stmts []string, want shell.Unsu
 			Broker:      h.broker,
 			Budget:      h.budget,
 			OperationID: "generated",
-			AdmitWrite:  func(context.Context, shell.Write) error { return nil },
 		},
 		Stage: st,
 	})

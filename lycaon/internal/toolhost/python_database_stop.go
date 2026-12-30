@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // PythonChangesStop reports changes of a program that finished cleanly and were
@@ -234,7 +235,7 @@ func classifyRefusedSettlement(data map[string]any, reason string, reviewPending
 	case "stale_generation", "schema_changed", "root_replaced", "changeset_conflict":
 		data["database_conflict"] = true
 		return policycode.CommandDatabaseStopped
-	case string(shell.ReviewDenied), portablepython.FileChangeRefusedReason:
+	case portablepython.FileChangeRefusedReason:
 		data["database_denied"] = true
 		if reviewPending {
 			data["database_review"] = true
@@ -242,4 +243,23 @@ func classifyRefusedSettlement(data map[string]any, reason string, reviewPending
 		return policycode.CommandDatabaseStopped
 	}
 	return classifyDatabaseKind(data, shell.ErrorKind(reason), nil)
+}
+
+func noteDatabaseShape(data map[string]any, reason shell.UnsupportedShapeReason) {
+	switch reason {
+	case shell.ShapeWithoutRowIDSchemaChange:
+		data["database_shape_without_rowid"] = true
+	case shell.ShapeNullableKey:
+		data["database_shape_nullable_key"] = true
+	}
+}
+
+func classifyDatabaseKind(data map[string]any, kind shell.ErrorKind, err error) policycode.Code {
+	stop := projectpaths.DatabaseStop(kind, err, shell.Result{})
+	for k, v := range stop.Data {
+		if _, exists := data[k]; !exists {
+			data[k] = v
+		}
+	}
+	return stop.Code
 }

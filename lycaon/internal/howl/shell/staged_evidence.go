@@ -36,7 +36,7 @@ func readObjectProofs(ctx context.Context, c *sql.Conn, policy admit.Policy) (ma
 		if err := rows.Scan(&name, &p.kind, &data); err != nil {
 			return nil, err
 		}
-		if policy.Reserved(name) || schema.IsIntentTable(name) {
+		if policy.Reserved(name) {
 			continue
 		}
 		if err := json.Unmarshal([]byte(data), &p.sources); err != nil || len(p.sources) == 0 {

@@ -80,7 +80,6 @@ func RestoreDirectory(ctx context.Context, dir, project, session string) (string
 type Directory struct {
 	turn         sync.Mutex // one ledger operation of this engine at a time
 	images       map[string]os.FileInfo
-	writes       writeQueue
 	deciding     sync.Map
 	publishMu    sync.Mutex
 	usage        diskUsage

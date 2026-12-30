@@ -22,7 +22,6 @@ type OpenSource func(ctx context.Context, key, rootID string) (relation.Source, 
 
 type broker struct {
 	frame   *Frame
-	paired  *handoffGuard
 	acquire OpenSource
 	dir     string
 	disk    bool
@@ -41,6 +40,10 @@ func BindRecords(stored shell.Broker, reach *recordrelations.Reach, readers func
 	bound := *b
 	bound.reach, bound.readers = reach, readers
 	return &bound, nil
+}
+
+func (b *broker) Guard(ctx context.Context, roots []string, fn func() error) error {
+	return b.frame.Guard(ctx, roots, fn)
 }
 
 func (b *broker) recordReaders(e Entry) *recordrelations.Readers {

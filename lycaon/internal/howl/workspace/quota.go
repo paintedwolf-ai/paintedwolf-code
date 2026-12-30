@@ -104,6 +104,23 @@ func (d *Directory) acquireHeld(ctx context.Context, key string, held *int64) (f
 	})
 }
 
+func (d *Directory) withPlacementWriter(ctx context.Context, key string, fn func() error) error {
+	var held int64
+	free, err := d.reserveWriter(ctx, key, func(before int64) (int64, error) {
+		charge := before + journalBytes(before)
+		if d.usage.reserved > held && charge > SessionBytes-d.usage.reserved {
+			return 0, ErrBusy
+		}
+		held += charge
+		return charge, nil
+	})
+	if err != nil {
+		return err
+	}
+	defer free()
+	return fn()
+}
+
 func (d *Directory) reserveWriter(ctx context.Context, key string, reserve func(before int64) (int64, error)) (_ func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -87,13 +87,13 @@ func newStagedDatabase(t *testing.T, writable bool, seeds ...string) stagedDatab
 	testutil.FailErr(t, "broker", err)
 	budget := &stagedBudget{}
 	out := stagedDatabase{private: private, registry: reg, databases: portablepython.Databases{
-		Namespace: frame.Namespace(), Roots: map[string]string{}, Writable: map[string]bool{}, Broker: b, Budget: budget, Refusal: refusalKind,
+		Namespace: frame.Namespace(), Roots: map[string]string{}, Writable: map[string]bool{}, Broker: b, Budget: budget, Refusal: func(err error) (string, string) { return "", refusalKind(err) },
 	}}
 	var keys []string
 	named := map[string]string{}
 	for i, e := range frame.Entries() {
 		operand := filepath.Join(dir, e.Name)
-		r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{operand, seeds[i]}, Broker: b, Budget: budget, OperationID: "seed", AdmitWrite: func(context.Context, shell.Write) error { return nil }})
+		r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{operand, seeds[i]}, Broker: b, Budget: budget, OperationID: "seed"})
 		if err != nil || r.Status != 0 {
 			t.Fatalf("seed %+v %v", r, err)
 		}
@@ -131,8 +131,8 @@ func (s stagedDatabase) run(t *testing.T, code string) *portablepython.ToolRespo
 		RawArgs: map[string]any{"code": "import os, sqlite3\nPATHS = [os.environ['db'] + '/' + name for name in " + string(names) + "]\nPATH = PATHS[0]\n" + code}, ReadOnly: true,
 		CallID: "staged", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
-		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
-			return s.databases, nil
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases {
+			return s.databases
 		}},
 	})
 	testutil.FailErr(t, "execute", err)
@@ -439,12 +439,6 @@ func TestSettlementRestsOnConsumedRoots(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const seed = "CREATE TABLE items(n INTEGER);INSERT INTO items VALUES(1)"
 			s := newStagedDatabase(t, true, seed, seed)
-			s.databases.AdmitWrite = func(context.Context, string, shell.Write) error {
-				s.registry.Lock()
-				defer s.registry.Unlock()
-				s.registry.inv.Roots = s.registry.inv.Roots[:1]
-				return nil
-			}
 			validate := s.databases.Validate
 			s.databases.Validate = func(ctx context.Context, used ...string) error {
 				if len(used) == 0 {

@@ -980,7 +980,7 @@ raise RuntimeError("py10 boom before settlement")
 		var startedOnce sync.Once
 		editor := &qualEditorBridge{
 			drafts: map[string]pythondocuments.EditorDraft{
-				"started.txt": {DocumentID: "doc-start", Revision: "rev-1", Bytes: []byte("go"), BaseSHA256: pythondocuments.SHA256Hex([]byte("go"))},
+				"started.txt": {DocumentID: "doc-start", Revision: 1, Bytes: []byte("go"), BaseSHA256: pythondocuments.SHA256Hex([]byte("go"))},
 			},
 			onCapture: func(relPath string) {
 				if relPath == "started.txt" {

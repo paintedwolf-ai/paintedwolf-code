@@ -2,12 +2,15 @@ package shell
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
@@ -28,7 +31,6 @@ type StagedChangeSummary struct {
 	Sequences      map[string]int64
 	Recreated      map[string]bool
 	Digest         string
-	Review         StagedReviewRecord
 	sources        proof
 }
 
@@ -48,42 +50,19 @@ func (s StagedChangeSummary) AllObjects() []string {
 type PublishStagedRequest struct {
 	Invocation            Invocation
 	Stage                 Staging
-	FileEffects           []StagedFileEffect // bound by the review digest
-	FileChanges           []ReviewFileChange // shown to the person who decides
 	InvocationBases       map[string]int64
 	InvocationRootDigests map[string]string
-	Screen                func(string) (string, int)
-	ScreenKey             []byte
 }
 
 // PreparedStagedPublish is the verified, approved plan produced by
 // PreflightStaged before any destination database is mutated.
 type PreparedStagedPublish struct {
-	Summary           StagedChangeSummary
-	Write             Write
-	Empty             bool
-	releaseOnce       sync.Once
-	reviewRelease     func()
-	checkpointRelease func()
+	Summary StagedChangeSummary
+	Empty   bool
 }
 
-// Release discharges any retained review and destructive checkpoint
-// reservations held by p. It is idempotent and safe to call on a nil receiver.
-func (p *PreparedStagedPublish) Release() {
-	if p == nil {
-		return
-	}
-	p.releaseOnce.Do(func() {
-		if p.checkpointRelease != nil {
-			p.checkpointRelease()
-			p.checkpointRelease = nil
-		}
-		if p.reviewRelease != nil {
-			p.reviewRelease()
-			p.reviewRelease = nil
-		}
-	})
-}
+// Release discharges any retained reservations held by p.
+func (p *PreparedStagedPublish) Release() {}
 
 // InspectStagedSummary computes the verified root identity, base generation,
 // and normalized root digest for one staged root without mutating or approving
@@ -101,7 +80,7 @@ func InspectStagedSummary(ctx context.Context, req PublishStagedRequest) (Staged
 	}
 	var summary StagedChangeSummary
 	var empty bool
-	_, err = runTransfer(ctx, req.Invocation, func(ctx context.Context, s *session) error {
+	_, err = runStaged(ctx, req.Invocation, func(ctx context.Context, s *session) error {
 		if err := s.checkDelivery(ctx); err != nil {
 			return err
 		}
@@ -122,11 +101,7 @@ func InspectStagedSummary(ctx context.Context, req PublishStagedRequest) (Staged
 		if err != nil {
 			return err
 		}
-		reviewRelease, err := buildStagedReviewAndDigest(ctx, in, &summary, req, s.store.in.Budget)
-		if err != nil {
-			return err
-		}
-		defer reviewRelease()
+		summary.Digest = stagedChangeDigest(summary, in)
 		if len(summary.Created) == 0 && len(summary.Changed) == 0 && len(summary.Dropped) == 0 && !changes.SequenceChanged {
 			empty = true
 		}
@@ -149,7 +124,7 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		return &PreparedStagedPublish{Empty: true}, nil
 	}
 	var prepared PreparedStagedPublish
-	_, err = runTransfer(ctx, req.Invocation, func(ctx context.Context, s *session) error {
+	_, err = runStaged(ctx, req.Invocation, func(ctx context.Context, s *session) error {
 		if err := s.checkDelivery(ctx); err != nil {
 			return err
 		}
@@ -171,11 +146,7 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		if err != nil {
 			return err
 		}
-		reviewRelease, err := buildStagedReviewAndDigest(ctx, in, &summary, req, s.store.in.Budget)
-		if err != nil {
-			return err
-		}
-		prepared.reviewRelease = reviewRelease
+		summary.Digest = stagedChangeDigest(summary, in)
 		prepared.Summary = summary
 
 		if err := in.checkShapes(ctx); err != nil {
@@ -186,31 +157,8 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 			return nil
 		}
 
-		if summary.Destructive {
-			release, err := reserveDestructiveCheckpoint(ctx, s, summary)
-			if err != nil {
-				return err
-			}
-			prepared.checkpointRelease = release
-		}
-
 		s.store.stagedInputs = changes.Inputs
-		if err := s.store.authorize(ctx, summary.sources); err != nil {
-			return err
-		}
-		w := buildStagedWrite(summary)
-		if s.store.in.AdmitWrite == nil {
-			if summary.Destructive {
-				return fail(Admission, "missing analytical write admission")
-			}
-			prepared.Write = w
-			return nil
-		}
-		if err := s.approve(ctx, w); err != nil {
-			return err
-		}
-		prepared.Write = w
-		return nil
+		return s.store.authorize(ctx, summary.sources)
 	})
 	if err != nil {
 		prepared.Release()
@@ -241,7 +189,7 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 		return Result{Status: 1}, prepared.Summary, err
 	}
 	summary := prepared.Summary
-	res, err := runTransfer(ctx, req.Invocation, func(ctx context.Context, s *session) error {
+	res, err := runStaged(ctx, req.Invocation, func(ctx context.Context, s *session) error {
 		if err := s.checkDelivery(ctx); err != nil {
 			return err
 		}
@@ -271,17 +219,13 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 		if err != nil {
 			return err
 		}
-		rebuiltRelease, err := buildStagedReviewAndDigest(ctx, in, &rebuilt, req, s.store.in.Budget)
-		if err != nil {
-			return err
-		}
-		defer rebuiltRelease()
+		rebuilt.Digest = stagedChangeDigest(rebuilt, in)
 		if rebuilt.Digest != summary.Digest {
-			return fail(ReviewDenied, "staged change set changed after approval")
+			return fail(Stale, "staged change set changed after preflight")
 		}
 		pub.in = in
 		s.store.stagedInputs = changes.Inputs
-		return pub.importStaged(ctx, prepared.Write)
+		return pub.importStaged(ctx)
 	})
 	return res, summary, err
 }
@@ -477,9 +421,9 @@ func orderedStoredColumns(ctx context.Context, c *sql.Conn, ti tableInfo) ([]str
 		return nil, "", err
 	}
 	if alias, _ := observableRowIDAlias(ti); alias != "" {
-		return cols[:len(cols)-1], alias, nil
+		return cols.names, alias, nil
 	}
-	return cols, "", nil
+	return cols.names, "", nil
 }
 
 // keptUnderNewName recognizes a renamed table by its rows. An empty table
@@ -500,41 +444,7 @@ func (in *stagedInspect) keptUnderNewName(ctx context.Context, dt tableInfo) (bo
 	return false, nil
 }
 
-func buildStagedWrite(summary StagedChangeSummary) Write {
-	effects := map[string]string{}
-	for _, name := range summary.Created {
-		effects[name] = "create"
-	}
-	for _, name := range summary.Changed {
-		effects[name] = "update"
-	}
-	for _, name := range summary.Dropped {
-		effects[name] = "drop"
-	}
-	peers := map[string]int64{}
-	for id, gen := range summary.Review.InvocationBases {
-		if id != summary.RootID {
-			peers[id] = gen
-		}
-	}
-	revCopy := summary.Review
-	return Write{
-		RootID:        summary.RootID,
-		Generation:    summary.BaseGeneration,
-		Objects:       summary.AllObjects(),
-		Effects:       effects,
-		PriorRows:     maps.Clone(summary.PriorRows),
-		ResultingRows: maps.Clone(summary.ResultingRows),
-		Peers:         peers,
-		Destructive:   summary.Destructive,
-		Digest:        summary.Digest,
-		SQL:           "PUBLISH_STAGED " + summary.Digest,
-		Sources:       summary.sources.ordered(),
-		Review:        &revCopy,
-	}
-}
-
-func (p *stagedPublisher) importStaged(ctx context.Context, w Write) error {
+func (p *stagedPublisher) importStaged(ctx context.Context) error {
 	s := p.s
 	if err := s.store.acquireWriter(ctx); err != nil {
 		return err
@@ -550,11 +460,6 @@ func (p *stagedPublisher) importStaged(ctx context.Context, w Write) error {
 	}
 	if err := p.verifyBase(ctx, p.summary.AllObjects()); err != nil {
 		return err
-	}
-	if p.summary.Destructive {
-		if err := s.store.checkpoint(ctx, w); err != nil {
-			return err
-		}
 	}
 	if err := p.applyStagedObjects(ctx); err != nil {
 		return err
@@ -724,7 +629,7 @@ func (s *session) execAgentDDL(ctx context.Context, ddl string) error {
 	if err != nil {
 		return err
 	}
-	if !plan.DDL || plan.Intent != "" {
+	if !plan.DDL {
 		return fail(Admission, "unexpected staged DDL")
 	}
 	if err := sqlconn.Authorize(s.store.c, plan.Check); err != nil {
@@ -757,4 +662,64 @@ func (p *stagedPublisher) reconcileSequences(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func runStaged(ctx context.Context, in Invocation, fn func(context.Context, *session) error) (result Result, err error) {
+	defer func() {
+		if err != nil {
+			err = stopped(ctx, err)
+			result.Status = 1
+		} else if result.Partial() {
+			result.Status = 3
+		}
+	}()
+	if in.Stderr == nil {
+		in.Stderr = io.Discard
+	}
+	if len(in.Args) != 1 || in.OperationID == "" {
+		return result, errors.New("expected one target database")
+	}
+	s, err := openWorkspace(ctx, in, in.Args[0], false)
+	if err != nil {
+		return result, err
+	}
+	defer func() { err = errors.Join(err, s.close(ctx)) }()
+	if s.store.policy.ReadOnly {
+		return result, fail(ReadOnly, "read-only database")
+	}
+	err = fn(ctx, s)
+	return s.result, err
+}
+
+func stagedChangeDigest(summary StagedChangeSummary, in *stagedInspect) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "root=%s\x00gen=%d\x00", summary.RootID, summary.BaseGeneration)
+	for _, label := range []struct {
+		name  string
+		items []string
+	}{
+		{"created", summary.Created},
+		{"changed", summary.Changed},
+		{"dropped", summary.Dropped},
+	} {
+		fmt.Fprintf(h, "%s:", label.name)
+		for _, item := range label.items {
+			fmt.Fprintf(h, "%s\x00", item)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(summary.PriorRows)) {
+		fmt.Fprintf(h, "prior:%s=%d\x00", k, summary.PriorRows[k])
+	}
+	for _, k := range slices.Sorted(maps.Keys(summary.ResultingRows)) {
+		fmt.Fprintf(h, "result:%s=%d\x00", k, summary.ResultingRows[k])
+	}
+	for _, k := range slices.Sorted(maps.Keys(summary.Sequences)) {
+		fmt.Fprintf(h, "seq:%s=%d\x00", k, summary.Sequences[k])
+	}
+	if in != nil {
+		for _, k := range slices.Sorted(maps.Keys(in.stagedTables)) {
+			fmt.Fprintf(h, "sql:%s=%s\x00", k, in.stagedTables[k].SQL)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }

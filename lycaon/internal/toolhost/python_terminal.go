@@ -68,9 +68,9 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 
 // pythonEffects counts what a program changed outside itself: files, databases,
 // requests that were answered, and its shared temporary folder.
-func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int64) {
+func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int) {
 	changes := programChanges{databases: resp.Databases, files: resp.Settlement}
-	completed, uncertain = changes.saved()+changes.held(), changes.unresolved()
+	completed, uncertain = int(changes.saved()+changes.held()), int(changes.unresolved())
 	if resp.AdmissionEvidence != nil {
 		for _, request := range resp.AdmissionEvidence.HTTPRecords() {
 			if request.EffectCertainty == toolcontract.EffectCompleted {
@@ -147,31 +147,6 @@ func pythonRunRejection(resp *portablepython.ToolResponse, tc tools.ToolContext)
 	return &toolrejection.ToolReject{Code: code, Data: data}
 }
 
-// pythonEffects counts what a run changed outside itself: published files,
-// requests that were answered, and its shared temporary folder. An effect is
-// uncertain when its operation failed after it may have taken hold, or when its
-// record does not say what it did.
-func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int) {
-	if receipts := resp.AdmissionEvidence; receipts != nil {
-		for _, request := range receipts.HTTPRecords() {
-			if request.EffectCertainty == toolcontract.EffectCompleted {
-				completed++
-			} else if request.EffectCertainty != toolcontract.EffectNone {
-				uncertain++
-			}
-		}
-	}
-	if settlement := resp.Settlement; settlement != nil {
-		completed += len(settlement.Published)
-		if settlement.PartialFailure != nil && len(settlement.Conflicts) == 0 {
-			uncertain++
-		}
-	}
-	if resp.SharedTempChanged {
-		completed++
-	}
-	return completed, uncertain
-}
 
 func stoppedPythonAdmission(resp *portablepython.ToolResponse) pythonadmission.AdmissionRecord {
 	if resp.AdmissionEvidence != nil && resp.Stop != nil {

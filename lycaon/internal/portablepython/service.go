@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -198,6 +199,7 @@ type Service struct {
 	runtimeManifest *pythonruntime.ImageManifest
 	catalogManifest pythoncatalog.ImageManifest
 	clock           pythonruntime.Clock
+	workClock       hitl.WorkClock
 	jobRegistry     pythonadmission.SessionJobRegistry
 	screener        pythonevidence.SecretScreener
 	retainedStore   *pythonevidence.RetainedArtifactStore
@@ -728,14 +730,14 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	// limitRunTime enforces the time limit, so the runtime gets none.
-	execCtx = limitRunTime(execCtx, limits.Timeout, end)
+	execCtx = limitRunTime(execCtx, s.workClock, limits.Timeout, end)
 	limits.Timeout = 0
 
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()
 	}
 	req.HTTP.EchoScreen = &secretcap.EchoScreen{}
-	req.HTTP.DestinationScreener = s.executionScreener(ctx, req)
+	req.HTTP.DestinationScreener = s.executionScreener(ctx, req.HTTP.EchoScreen)
 	if timer := s.httpReadTimer.Load(); timer != nil {
 		req.HTTP.NewIdleTimer = *timer
 	}

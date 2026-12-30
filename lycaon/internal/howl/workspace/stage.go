@@ -60,7 +60,7 @@ type Stage struct {
 // Stage creates the invocation's staged image of a writable root. A
 // read-only root, a read-only broker or an Ask-mode view never stages.
 func (b *broker) Stage(ctx context.Context, operand string) (shell.Staging, error) {
-	if !filepath.IsAbs(operand) || strings.ContainsRune(operand, 0) || filepath.Clean(operand) != operand || filepath.Dir(operand) != b.dir || b.paired != nil {
+	if !filepath.IsAbs(operand) || strings.ContainsRune(operand, 0) || filepath.Clean(operand) != operand || filepath.Dir(operand) != b.dir {
 		return nil, ErrUnavailable
 	}
 	e, err := b.frame.Lookup(filepath.Base(operand))

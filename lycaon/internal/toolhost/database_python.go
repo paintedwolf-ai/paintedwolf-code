@@ -11,13 +11,11 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -120,55 +118,9 @@ func grantDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolConte
 	if err != nil {
 		return err
 	}
-	gate := f.StagedGate("python")
-	admitWrite := func(ctx context.Context, rootName string, w shell.Write) error {
-		entry, ok := entries[rootName]
-		if !write || !ok || !grant.Writable[rootName] || w.RootID != entry.Key || w.Digest == "" {
-			return workspace.ErrUnavailable
-		}
-		if err := grant.Validate(ctx, rootName); err != nil {
-			return err
-		}
-		return gate.Admit(ctx, entry, w)
-	}
-	read := func(ctx context.Context, snapshot string) (shell.Broker, error) {
-		if snapshot == execution {
-			return broker, nil
-		}
-		return sourceBroker(ctx, tc, b, catalog, budget.Memory, f, parser, budget, snapshot, false)
-	}
-	revisions := native.ExecutionRevisions{Boundary: b, Memory: budget.Memory}
-	previews := map[string]shell.Previews{}
-	var closers []*workspace.Reviews
-	for rootName, entry := range entries {
-		if entry.Unread() || !grant.Writable[rootName] {
-			continue
-		}
-		rev, revErr := databaseReviews(tc, entry, read, revisions, true, "python")
-		if revErr != nil {
-			continue
-		}
-		closers = append(closers, rev)
-		previews[rootName] = rev
-	}
 	grant.Budget = budget
 	grant.Broker = broker
-	grant.Origin = relation.Origin{
-		SessionID:  tc.Identity.SessionID,
-		Agent:      tc.Identity.Agent,
-		Turn:       tc.Identity.UserTurn,
-		MessageID:  tc.Identity.MessageID,
-		ToolCallID: tc.Identity.ToolCallID,
-	}
 	grant.OperationID = execution
-	grant.Previews = previews
-	grant.Close = func() {
-		for _, c := range closers {
-			c.Close()
-		}
-	}
-	grant.AdmitWrite = admitWrite
-	grant.RestoreApprovals = gate.Restore
 	return nil
 }
 

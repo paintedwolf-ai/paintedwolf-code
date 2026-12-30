@@ -13,7 +13,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
-	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"modernc.org/sqlite"
@@ -160,7 +159,7 @@ func (s *session) meter(ctx context.Context, fn func(context.Context) error) err
 		start := time.Now()
 		defer func() { s.spent += time.Since(start) }()
 	}
-	return sqlconn.Meter(ctx, s.store.c, limit, fn)
+	return sqlconn.MeterLimit(ctx, s.store.c, limit, fn)
 }
 
 // executePlan runs one compiled statement for the command and the guest reader.
@@ -227,25 +226,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) (proof, omissions
 	if err := checkNewNames(p); err != nil {
 		return nil, none, err
 	}
-	if err := s.transact(ctx, func(own bool) error {
-		if err := s.admitWrite(ctx, p, deps, own); err != nil {
-			return nil, none, err
-		}
-		if err := s.executeReporting(ctx, p, deps); err != nil {
-			return nil, none, err
-		}
-		if p.Persistent() {
-			// The gaps a read reported while it ran belong to the commit too.
-			s.store.tx.mark(deps)
-		}
-		if p.Explain == 0 && len(p.Writes) != 0 {
-			if err := s.store.record(ctx, p, deps); err != nil {
-				return nil, none, err
-			}
-			return s.connected.noteTemp(ctx, &s.store, p)
-		}
-		return nil
-	}); err != nil {
+	if err := s.perform(ctx, p, deps); err != nil {
 		return nil, none, err
 	}
 	s.store.retainViews()
@@ -276,9 +257,6 @@ func (s *session) perform(ctx context.Context, p *admit.Plan, deps proof) error 
 		if err := s.admitWrite(ctx, p, deps, own); err != nil {
 			return err
 		}
-		if p.Intent != "" && deps.incomplete() {
-			return errors.New("incomplete edit selection")
-		}
 		return s.write(ctx, p, deps)
 	})
 }
@@ -295,17 +273,12 @@ func (s *session) write(ctx context.Context, p *admit.Plan, deps proof) (err err
 	if err := s.executeReporting(ctx, p, deps); err != nil {
 		return err
 	}
-	if p.Persistent() && p.Intent == "" {
+	if p.Persistent() {
 		// The gaps a read reported while it ran belong to the commit too.
 		s.store.tx.mark(deps)
 		s.store.tx.writes++
 		if !p.DDL {
 			s.store.tx.affected += s.changes
-		}
-	}
-	if p.Intent != "" {
-		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
-			return err
 		}
 	}
 	if p.Explain == 0 && len(p.Writes) != 0 {

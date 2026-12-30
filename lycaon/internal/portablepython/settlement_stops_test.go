@@ -374,7 +374,7 @@ func (e *changedEngine) openDatabases(t *testing.T) {
 	testutil.FailErr(t, "broker", err)
 	e.databases = portablepython.Databases{
 		Namespace: frame.Namespace(), Roots: map[string]string{}, Writable: map[string]bool{},
-		Broker: interruptedBroker{broker, e.interruption}, Budget: &stagedBudget{}, Refusal: refusalKind,
+		Broker: interruptedBroker{broker, e.interruption}, Budget: &stagedBudget{}, Refusal: func(err error) (string, string) { return "", refusalKind(err) },
 	}
 	keys := map[string]string{}
 	for _, entry := range frame.Entries() {
@@ -414,7 +414,7 @@ func (e *changedEngine) query(ctx context.Context, i int, query string) (string,
 	e.commands++
 	_, err := shell.Run(ctx, shell.Invocation{
 		Args: []string{e.databases.Roots[e.databases.Order[i]], query}, Broker: e.databases.Broker.(interruptedBroker).Broker, Budget: e.databases.Budget,
-		OperationID: fmt.Sprintf("command-%d", e.commands), Stdout: &out, AdmitWrite: func(context.Context, shell.Write) error { return nil },
+		OperationID: fmt.Sprintf("command-%d", e.commands), Stdout: &out,
 	})
 	return strings.TrimSpace(out.String()), err
 }

@@ -7,7 +7,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -20,21 +19,13 @@ func TestARefusedChangeSavesNothing(t *testing.T) {
 	svc := newRealPortablePythonService(t)
 	declined := errors.New("declined")
 	for _, shape := range changeShapes() {
-		for refused := range shape.databases + 1 {
+		for _, refused := range []int{shape.databases} {
 			if refused == shape.databases && len(shape.after) == 0 {
 				continue
 			}
 			t.Run(fmt.Sprintf("%s/refused %d", shape, refused), func(t *testing.T) {
 				engine := newChangedChat(t, svc, shape).start(t, &interruption{})
 				defer engine.stop(t)
-				restored := 0
-				engine.databases.RestoreApprovals = func(context.Context) { restored++ }
-				engine.databases.AdmitWrite = func(_ context.Context, name string, _ shell.Write) error {
-					if refused < shape.databases && name == engine.databases.Order[refused] {
-						return declined
-					}
-					return nil
-				}
 				engine.request.Settlement.ReviewFiles = func(_ context.Context, changes []pythondocuments.StagedFileMutation) (portablepython.FileReview, error) {
 					return portablepython.FileReview{Admit: func(context.Context) error {
 						if refused == shape.databases {
@@ -45,8 +36,8 @@ func TestARefusedChangeSavesNothing(t *testing.T) {
 				}
 				resp, err := engine.runChange(t)
 				testutil.FailErr(t, "run", err)
-				if resp.CleanCompletion || shape.databases > 0 && (resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused || restored != 1) {
-					t.Fatalf("answer %+v, databases %+v, approvals restored %d times", resp, resp.Databases, restored)
+				if resp.CleanCompletion || shape.databases > 0 && (resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused) {
+					t.Fatalf("answer %+v, databases %+v", resp, resp.Databases)
 				}
 				engine.requireWhole(t, false)
 				if n := engine.count(t, "SELECT count(*) FROM python_settlements"); n != 0 {
@@ -156,12 +147,12 @@ func TestSimultaneousCallsRunOnce(t *testing.T) {
 // A program does not run when its access to databases cannot be read.
 func TestAProgramNeedsItsDatabaseAccess(t *testing.T) {
 	svc := newRealPortablePythonService(t)
-	for name, open := range map[string]func(context.Context, string) (portablepython.Databases, error){
-		"not read": func(context.Context, string) (portablepython.Databases, error) {
-			return portablepython.Databases{}, errors.New("not read")
+	for name, open := range map[string]func(context.Context, string) portablepython.Databases{
+		"not read": func(context.Context, string) portablepython.Databases {
+			return portablepython.Databases{Fault: errors.New("not read")}
 		},
-		"not usable": func(context.Context, string) (portablepython.Databases, error) {
-			return portablepython.Databases{Namespace: "db", Order: []string{"broken.db"}, Roots: map[string]string{"broken.db": "/nonexistent/broken.db"}}, nil
+		"not usable": func(context.Context, string) portablepython.Databases {
+			return portablepython.Databases{Namespace: "db", Order: []string{"broken.db"}, Roots: map[string]string{"broken.db": "/nonexistent/broken.db"}}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

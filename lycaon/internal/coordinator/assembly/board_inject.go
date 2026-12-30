@@ -173,7 +173,7 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
 		if err := packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan); err != nil {
 			slog.WarnContext(ctx, "omit board injection because overlay merge plan read failed", "session_id", boardWorkerSessionID(sess), "error", err)
-			return "", false
+			return "", false, err
 		}
 	}
 	if b.activeReservations != nil {
@@ -262,7 +262,7 @@ func (b *BoardEngine) WorkerBoard(
 	if b.promotePathOverlay != nil || b.overlayMergePlan != nil {
 		if err := packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan); err != nil {
 			slog.WarnContext(ctx, "omit board injection because overlay merge plan read failed", "session_id", boardWorkerSessionID(sess), "error", err)
-			return "", false
+			return "", false, err
 		}
 	}
 	if b.activeReservations != nil {

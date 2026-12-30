@@ -198,7 +198,8 @@ func checkoutFolder(path string) (os.FileInfo, error) {
 }
 
 type databaseViews struct {
-	workers  DatabaseWorkers
+	decisions workspace.Decisions
+	workers   DatabaseWorkers
 	boundary *sandbox.Boundary
 	mu       sync.Mutex
 	views    map[string]databaseView
@@ -350,4 +351,42 @@ func (v *databaseViews) pending() []string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return slices.Sorted(maps.Keys(v.blocked))
+}
+
+// FinishDecided makes every session's databases finish the changes that are
+// decided before anything opens them. It must be called before BindDatabases.
+func (m *Service) FinishDecided(decisions workspace.Decisions) { m.databaseViews.decisions = decisions }
+
+// DecidedDatabases returns the databases of a session's chat, to put changes in
+// place that already have their approval.
+func (m *Service) DecidedDatabases(ctx context.Context, session string) (workspace.Placer, error) {
+	sess, err := m.store.Get(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	r, ok := m.projects.(*project.SQLRegistry)
+	if sess == nil || !ok || r == nil || m.databases == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	assignment, err := m.databaseAssignment(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	rootSession := assignment.session
+	name, err := m.databases.SessionName(ctx, rootSession)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := m.databases.DatabasePath(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {
+		return nil, err
+	}
+	d := m.databaseViews.get(rootSession, name, dir, m.databases)
+	if d == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	return d, nil
 }

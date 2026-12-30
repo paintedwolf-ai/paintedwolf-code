@@ -280,8 +280,8 @@ func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.Execu
 
 // limitRunTime ends ctx once the program has run for limit. Time waiting for a
 // person to answer an approval does not count.
-func limitRunTime(ctx context.Context, limit time.Duration, end context.CancelCauseFunc) context.Context {
-	budget := hitl.NewWorkBudget(nil, limit)
+func limitRunTime(ctx context.Context, clock hitl.WorkClock, limit time.Duration, end context.CancelCauseFunc) context.Context {
+	budget := hitl.NewWorkBudget(clock, limit)
 	go func() {
 		defer budget.Close()
 		select {

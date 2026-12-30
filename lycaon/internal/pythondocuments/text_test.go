@@ -1511,7 +1511,7 @@ func TestTruncateLargeFileReservesAndReadsOnlyKeptPrefix(t *testing.T) {
 			// At cutTo == 0, the writer's own Text was released immediately.
 			if tc.cutTo == 0 {
 				writerText := store.texts[len(store.texts)-1]
-				if writerText.inUse() {
+				if !writerText.Released() {
 					t.Fatalf("writer Text still in use after Truncate(0)")
 				}
 			}
@@ -1523,8 +1523,11 @@ func TestTruncateLargeFileReservesAndReadsOnlyKeptPrefix(t *testing.T) {
 				t.Fatalf("close reader: %v", err)
 			}
 
-			report := overlay.Settle(t.Context())
-			if report.HasConflict || report.PartialFailureError != "" || len(report.Published) != 1 {
+			report, err := publishChanges(t.Context(), overlay)
+			if err != nil {
+				t.Fatalf("publishChanges: %v", err)
+			}
+			if len(report.Conflicts) > 0 || report.PartialFailureError != "" || len(report.Published) != 1 {
 				t.Fatalf("Settle report = %+v, want 1 clean publish", report)
 			}
 			onDisk, err := os.ReadFile(diskPath)

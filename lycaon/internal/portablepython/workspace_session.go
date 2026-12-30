@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -86,7 +87,6 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	ctx, cancel := context.WithCancel(ctx)
 	latch.RegisterSealer(cancel)
 	d.Writable = maps.Clone(d.Writable)
-	d.Previews = maps.Clone(d.Previews)
 	cs := d.CopyState
 	if cs == nil {
 		cs = shell.NewCopyState()
@@ -213,7 +213,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 			s.usage.Partial++
 			code, reason = "", "partial"
 		}
-		var limit *shell.Limit
+		var limit *hardening.Limit
 		if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) {
 			reason = pythoncatalog.DatabaseLimit(int64(limit.Time/time.Second), limit.Instructions)
 		}
@@ -336,13 +336,11 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		}
 		rootName := s.access.name(q.Root)
 		in := shell.Invocation{
-			Origin:      s.access.Origin,
 			Args:        []string{q.Root},
 			Broker:      guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages, used: s.used},
 			Budget:      s.access.Budget,
 			CopyState:   s.copyState,
 			OperationID: s.access.OperationID,
-			Previews:    s.access.Previews[rootName],
 		}
 		open := shell.OpenReader
 		var unstaged error

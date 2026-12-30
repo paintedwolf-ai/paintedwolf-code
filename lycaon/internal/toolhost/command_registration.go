@@ -232,7 +232,6 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 
 	req, layout := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
-	req.ExecutionID = cmdReq.ExecutionID
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
@@ -396,7 +395,7 @@ func buildPortablePythonRequest(
 	editorBridge, _ := editor.(*editorDocumentsBridge)
 
 	var workspaceHelp func(context.Context, string, string, bool) (string, error)
-	if hasMatchedDatabaseRoot(tc.Host.Databases, roots) {
+	if tc.Host.Databases != nil {
 		workspaceHelp = renderWorkspaceHelp
 	}
 	http.Tool = tc
