@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -64,42 +63,22 @@ func markCatalogRowsUnknownKind(t *testing.T, dbPath string, existingPaths []str
 }
 
 type rgFzfEquivalenceFixture struct {
-	cfgOn      string
-	envOn      *pipeSemanticsEnv
-	envOff     *pipeSemanticsEnv
-	catOn      *sourcecatalog.Catalog
-	plansMu    sync.Mutex
-	plans      []commandprogram.TypedPipePlan
-	recordPlan func(commandprogram.TypedPipePlan)
-}
-
-func (f *rgFzfEquivalenceFixture) resetPlans() {
-	f.plansMu.Lock()
-	f.plans = nil
-	f.plansMu.Unlock()
-}
-
-func (f *rgFzfEquivalenceFixture) snapshotPlans() []commandprogram.TypedPipePlan {
-	f.plansMu.Lock()
-	defer f.plansMu.Unlock()
-	return append([]commandprogram.TypedPipePlan(nil), f.plans...)
+	cfgOn    string
+	envOn    *pipeSemanticsEnv
+	envOff   *pipeSemanticsEnv
+	catOn    *sourcecatalog.Catalog
+	observed pipelinePlans
 }
 
 func setupRgFzfEquivalenceFixture(t *testing.T) *rgFzfEquivalenceFixture {
 	t.Helper()
 	f := &rgFzfEquivalenceFixture{cfgOn: t.TempDir()}
-	f.recordPlan = func(p commandprogram.TypedPipePlan) {
-		f.plansMu.Lock()
-		f.plans = append(f.plans, p)
-		f.plansMu.Unlock()
-	}
-
 	f.envOn = newPipeSemanticsEnv(t)
-	f.catOn = sourcecatalog.NewIn(f.cfgOn)
+	f.catOn = testCatalog(t, f.cfgOn)
 	ownerToolsOn := pipeSemanticsOwnerTools(f.envOn.Fixture)
 	ownerToolsOn.catalog = f.catOn
 	ownerToolsOn.searchPlanMode = search.PlanModeForceOn
-	ownerToolsOn.onPipelinePlan = f.recordPlan
+	ownerToolsOn.onPipelinePlan = f.observed.record
 	ownersOn, err := ownerToolsOn.compose(f.envOn.Recorder)
 	testutil.FailErr(t, "compose indexed owners", err)
 	f.envOn.Runtime.Owners = ownersOn
@@ -146,7 +125,7 @@ func setupRgFzfEquivalenceFixture(t *testing.T) *rgFzfEquivalenceFixture {
 func TestIndexedRgFzfSelectionTypesGlobsDecoysAndUnknownKind(t *testing.T) {
 	t.Parallel()
 	f := setupRgFzfEquivalenceFixture(t)
-	cfgOn, envOn, envOff, catOn, recordPlan := f.cfgOn, f.envOn, f.envOff, f.catOn, f.recordPlan
+	cfgOn, envOn, envOff, catOn, recordPlan := f.cfgOn, f.envOn, f.envOff, f.catOn, f.observed.record
 
 	// 1. Positive types, negative types, decoys, and mixed globs under -uu with no .git and no read filter.
 	selectionCases := []struct {
@@ -188,7 +167,7 @@ func TestIndexedRgFzfSelectionTypesGlobsDecoysAndUnknownKind(t *testing.T) {
 
 	for _, tc := range selectionCases {
 		t.Run(tc.name, func(t *testing.T) {
-			f.resetPlans()
+			f.observed.take()
 
 			onRaw, err := envOn.Call(t, t.Context(), tc.cmd)
 			testutil.FailErr(t, "indexed call "+tc.name, err)
@@ -210,7 +189,7 @@ func TestIndexedRgFzfSelectionTypesGlobsDecoysAndUnknownKind(t *testing.T) {
 				}
 			}
 
-			gotPlans := f.snapshotPlans()
+			gotPlans := f.observed.take()
 			if len(gotPlans) == 0 || gotPlans[0].Mode != "indexed_rg_fzf" {
 				t.Fatalf("expected indexed_rg_fzf plan to actually run, got %+v", gotPlans)
 			}
@@ -228,7 +207,7 @@ func TestIndexedRgFzfSelectionTypesGlobsDecoysAndUnknownKind(t *testing.T) {
 			[]string{"unk_deleted.js"},
 		)
 
-		f.resetPlans()
+		f.observed.take()
 
 		cmd := `rg --files -uu -t js | fzf -f unk`
 		onRaw, err := envOn.Call(t, t.Context(), cmd)
@@ -245,7 +224,7 @@ func TestIndexedRgFzfSelectionTypesGlobsDecoysAndUnknownKind(t *testing.T) {
 		if resOn.Stdout != "unk_live.js\n" {
 			t.Fatalf("unknown-kind stdout = %q, want %q", resOn.Stdout, "unk_live.js\n")
 		}
-		gotPlans := f.snapshotPlans()
+		gotPlans := f.observed.take()
 		if len(gotPlans) == 0 || gotPlans[0].Mode != "indexed_rg_fzf" {
 			t.Fatalf("expected indexed_rg_fzf plan on unknown-kind validation, got %+v", gotPlans)
 		}
@@ -302,13 +281,8 @@ func TestIndexedRgFzfSelectionTypesGlobsDecoysAndUnknownKind(t *testing.T) {
 
 func TestIndexedReadtagsFzfAcceptNthOrdinalsAndWarmPruning(t *testing.T) {
 	t.Parallel()
-	var plansMu sync.Mutex
-	var plans []commandprogram.TypedPipePlan
-	recordPlan := func(p commandprogram.TypedPipePlan) {
-		plansMu.Lock()
-		plans = append(plans, p)
-		plansMu.Unlock()
-	}
+	var observed pipelinePlans
+	recordPlan := observed.record
 
 	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, recordPlan)
 	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
@@ -347,9 +321,7 @@ func TestIndexedReadtagsFzfAcceptNthOrdinalsAndWarmPruning(t *testing.T) {
 
 	// 1. Unaffected query without --accept-nth MUST still use warm SQLite prefix preload and prune.
 	t.Run("unaffected query still uses warm preload and prunes", func(t *testing.T) {
-		plansMu.Lock()
-		plans = nil
-		plansMu.Unlock()
+		observed.take()
 
 		cmd := `readtags --project-tags -l | fzf --nth 1 -f '^Foo'`
 		onRaw, err := envOn.Call(t, t.Context(), cmd)
@@ -362,9 +334,7 @@ func TestIndexedReadtagsFzfAcceptNthOrdinalsAndWarmPruning(t *testing.T) {
 		if resOn.Status != resOff.Status || resOn.Stdout != resOff.Stdout || resOn.Stderr != resOff.Stderr {
 			t.Fatalf("unaffected parity mismatch:\n  on:  %q\n  off: %q", resOn.Stdout, resOff.Stdout)
 		}
-		plansMu.Lock()
-		gotPlans := append([]commandprogram.TypedPipePlan(nil), plans...)
-		plansMu.Unlock()
+		gotPlans := observed.take()
 		if len(gotPlans) == 0 || gotPlans[0].Mode != "indexed_readtags_fzf" || gotPlans[0].Reason != "warm_declarations_index_prefix_pushdown" {
 			t.Fatalf("expected warm_declarations_index_prefix_pushdown, got %+v", gotPlans)
 		}
@@ -399,9 +369,7 @@ func TestIndexedReadtagsFzfAcceptNthOrdinalsAndWarmPruning(t *testing.T) {
 
 	for _, tc := range ordinalCases {
 		t.Run(tc.name, func(t *testing.T) {
-			plansMu.Lock()
-			plans = nil
-			plansMu.Unlock()
+			observed.take()
 
 			onRaw, err := envOn.Call(t, t.Context(), tc.cmd)
 			testutil.FailErr(t, "indexed ordinal call "+tc.name, err)
@@ -418,9 +386,7 @@ func TestIndexedReadtagsFzfAcceptNthOrdinalsAndWarmPruning(t *testing.T) {
 				t.Fatalf("expected non-empty matched ordinals for %s, got status=%d stdout=%q", tc.name, resOn.Status, resOn.Stdout)
 			}
 
-			plansMu.Lock()
-			gotPlans := append([]commandprogram.TypedPipePlan(nil), plans...)
-			plansMu.Unlock()
+			gotPlans := observed.take()
 			if len(gotPlans) == 0 || gotPlans[0].Mode != "indexed_readtags_fzf" || gotPlans[0].Reason != "generated_tags_field1_pushdown" {
 				t.Fatalf("expected generated_tags_field1_pushdown (declining warm preload), got %+v", gotPlans)
 			}
@@ -432,9 +398,7 @@ func TestIndexedReadtagsFzfAcceptNthOrdinalsAndWarmPruning(t *testing.T) {
 
 	// 3. Earlier --with-nth safeguard remains intact (declines all raw pruning).
 	t.Run("with-nth still declines all raw pruning", func(t *testing.T) {
-		plansMu.Lock()
-		plans = nil
-		plansMu.Unlock()
+		observed.take()
 
 		cmd := `readtags --project-tags -l | FZF_DEFAULT_OPTS_FILE=with-nth.opts fzf -f '^Foo'`
 		onRaw, err := envOn.Call(t, t.Context(), cmd)
@@ -447,13 +411,278 @@ func TestIndexedReadtagsFzfAcceptNthOrdinalsAndWarmPruning(t *testing.T) {
 		if resOn.Status != resOff.Status || resOn.Stdout != resOff.Stdout || resOn.Stderr != resOff.Stderr {
 			t.Fatalf("with-nth parity mismatch:\n  on:  %q\n  off: %q", resOn.Stdout, resOff.Stdout)
 		}
-		plansMu.Lock()
-		gotPlans := append([]commandprogram.TypedPipePlan(nil), plans...)
-		plansMu.Unlock()
+		gotPlans := observed.take()
 		for _, p := range gotPlans {
 			if p.Mode != "generic" {
 				t.Fatalf("expected --with-nth to decline all raw pruning, got %+v", gotPlans)
 			}
 		}
+	})
+}
+
+type ssotParityCase struct {
+	name           string
+	cmd            string
+	wantHit        string
+	wantPlanMode   string
+	wantCandidates int64
+	expectPruned   bool
+}
+
+type ssotParityFixture struct {
+	envOn    *pipeSemanticsEnv
+	envOff   *pipeSemanticsEnv
+	observed pipelinePlans
+}
+
+func newSSOTParityFixture(t *testing.T) *ssotParityFixture {
+	t.Helper()
+	fx := &ssotParityFixture{}
+	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, fx.observed.record)
+	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
+	fx.envOn = envOn
+	fx.envOff = envOff
+
+	var decls strings.Builder
+	decls.WriteString("package p\n\n")
+	decls.WriteString("func ab() {}\n")
+	decls.WriteString("func a_b_c() {}\n")
+	decls.WriteString("func xx_abc_yy() {}\n")
+	decls.WriteString("func AlphaTarget() {}\n")
+	decls.WriteString("func alphaLower() {}\n")
+	decls.WriteString("func Gamma_FOO() {}\n")
+	decls.WriteString("func gamma_foo() {}\n")
+	decls.WriteString("func zed_only() {}\n")
+	for i := range 60 {
+		fmt.Fprintf(&decls, "func noiseDecl_%03d() {}\n", i)
+	}
+
+	for _, dir := range []string{envOn.Dir, envOff.Dir} {
+		testutil.FailErr(t, "write decls.go", os.WriteFile(filepath.Join(dir, "decls.go"), []byte(decls.String()), 0o644))
+		testutil.FailErr(t, "write space file", os.WriteFile(filepath.Join(dir, "alpha beta.go"), []byte("package p\n"), 0o644))
+		testutil.FailErr(t, "write zxq file", os.WriteFile(filepath.Join(dir, "zxq.go"), []byte("package p\n"), 0o644))
+		testutil.FailErr(t, "write fzf opts file exact", os.WriteFile(filepath.Join(dir, "fzf-exact.opts"), []byte("--exact --nth=1\n"), 0o644))
+		testutil.FailErr(t, "write fzf opts file prefix", os.WriteFile(filepath.Join(dir, "fzf-nth1.opts"), []byte("--nth=1\n"), 0o644))
+		testutil.FailErr(t, "write fzf opts file with-nth", os.WriteFile(filepath.Join(dir, "fzf-withnth.opts"), []byte("--with-nth=1,1\n"), 0o644))
+		for i := range 50 {
+			name := fmt.Sprintf("pad_%03d.go", i)
+			testutil.FailErr(t, "write pad file", os.WriteFile(filepath.Join(dir, name), []byte("package p\n"), 0o644))
+		}
+	}
+	warmCatalogForEnv(t, catOn, envOn)
+	return fx
+}
+
+func (fx *ssotParityFixture) runCases(t *testing.T, cases []ssotParityCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx.observed.take()
+
+			outOn, err := fx.envOn.Call(t, t.Context(), tc.cmd)
+			testutil.FailErr(t, "call negotiated", err)
+			resOn := decodePipeOutcome(t, outOn)
+
+			outOff, err := fx.envOff.Call(t, t.Context(), tc.cmd)
+			testutil.FailErr(t, "call forced-generic", err)
+			resOff := decodePipeOutcome(t, outOff)
+
+			if resOn.Refusal != nil || resOff.Refusal != nil {
+				t.Fatalf("unexpected refusal: on=%+v off=%+v", resOn.Refusal, resOff.Refusal)
+			}
+			if resOn.NativeGaps != 0 || resOff.NativeGaps != 0 {
+				t.Fatalf("unexpected native gaps: on=%d off=%d", resOn.NativeGaps, resOff.NativeGaps)
+			}
+			if resOn.Status != resOff.Status || resOn.Stdout != resOff.Stdout {
+				t.Fatalf("negotiated vs forced-generic mismatch:\nstatus: on=%d off=%d\nstdout on:  %q\nstdout off: %q",
+					resOn.Status, resOff.Status, resOn.Stdout, resOff.Stdout)
+			}
+			if tc.wantHit != "" && !strings.Contains(resOn.Stdout, tc.wantHit) {
+				t.Fatalf("expected %q in stdout, got %q", tc.wantHit, resOn.Stdout)
+			}
+
+			gotPlans := fx.observed.take()
+			assertSSOTPlanPruning(t, tc, gotPlans)
+		})
+	}
+}
+
+func assertSSOTPlanPruning(t *testing.T, tc ssotParityCase, gotPlans []commandprogram.TypedPipePlan) {
+	t.Helper()
+	if tc.wantPlanMode == "" {
+		return
+	}
+	var matchedPlan *commandprogram.TypedPipePlan
+	for i := range gotPlans {
+		if gotPlans[i].Mode == tc.wantPlanMode {
+			matchedPlan = &gotPlans[i]
+			break
+		}
+	}
+	if matchedPlan == nil {
+		t.Fatalf("expected plan mode %q, got %+v", tc.wantPlanMode, gotPlans)
+	}
+	if tc.wantCandidates > 0 && matchedPlan.CandidateRecords != tc.wantCandidates {
+		t.Fatalf("expected %d candidate records after pruning, got %+v", tc.wantCandidates, *matchedPlan)
+	}
+	if tc.expectPruned {
+		if matchedPlan.TotalLogicalRecords <= 50 {
+			t.Fatalf("expected >50 logical records in fixture, got %+v", *matchedPlan)
+		}
+		if matchedPlan.CandidateRecords >= matchedPlan.TotalLogicalRecords || matchedPlan.MaterializedBytes >= matchedPlan.LogicalBytes {
+			t.Fatalf("expected deterministic pruning (candidates < total and materialized < logical), got %+v", *matchedPlan)
+		}
+	}
+}
+
+func TestIndexedPipelineSSOTCanonicalModeAndQueryParity(t *testing.T) {
+	t.Parallel()
+	fx := newSSOTParityFixture(t)
+	fx.runCases(t, []ssotParityCase{
+		{
+			name:           "exact mode with quote flips to fuzzy and preserves a_b_c",
+			cmd:            `readtags --project-tags -l -e -n | fzf --exact --nth=1 -f "'abc"`,
+			wantHit:        "a_b_c\t",
+			wantPlanMode:   "indexed_readtags_fzf",
+			wantCandidates: 2,
+			expectPruned:   true,
+		},
+		{
+			name:           "exact mode unquoted prunes non-contiguous a_b_c and matches xx_abc_yy",
+			cmd:            `readtags --project-tags -l -e -n | fzf --exact --nth=1 -f "abc"`,
+			wantHit:        "xx_abc_yy\t",
+			wantPlanMode:   "indexed_readtags_fzf",
+			wantCandidates: 1,
+			expectPruned:   true,
+		},
+		{
+			name:           "fuzzy default with quote requires exact substring",
+			cmd:            `readtags --project-tags -l -e -n | fzf --nth=1 -f "'abc"`,
+			wantHit:        "xx_abc_yy\t",
+			wantPlanMode:   "indexed_readtags_fzf",
+			wantCandidates: 1,
+			expectPruned:   true,
+		},
+		{
+			name:    "no-extended exact treats quote literally via FZF_DEFAULT_OPTS",
+			cmd:     `set -o pipefail; readtags --project-tags -l -e -n | FZF_DEFAULT_OPTS='--no-extended --exact --nth=1' fzf -f "'abc"`,
+			wantHit: "",
+		},
+		{
+			name:         "escaped whitespace matches space filename in rg files",
+			cmd:          `rg --files | fzf -f 'alpha\ beta'`,
+			wantHit:      "alpha beta.go",
+			wantPlanMode: "indexed_rg_fzf",
+			expectPruned: true,
+		},
+		{
+			name:    "escaped trailing whitespace in field1 leaves record for matcher",
+			cmd:     `readtags --project-tags -l -e -n | fzf --nth=1 -f 'a_b_c\ '`,
+			wantHit: "",
+		},
+		{
+			name:    "negation only matches forced generic",
+			cmd:     `readtags --project-tags -l -e -n | fzf --nth=1 -f '!noiseDecl'`,
+			wantHit: "a_b_c\t",
+		},
+		{
+			name:         "positive term with negation prunes and matches",
+			cmd:          `readtags --project-tags -l -e -n | fzf --nth=1 -f '^alpha !Lower'`,
+			wantHit:      "AlphaTarget\t",
+			wantPlanMode: "indexed_readtags_fzf",
+			expectPruned: true,
+		},
+		{
+			name:    "OR query preserves both branches",
+			cmd:     `readtags --project-tags -l -e -n | fzf --nth=1 -f '^a_b_c | ^zed_only'`,
+			wantHit: "zed_only\t",
+		},
+		{
+			name:         "ignore case matches upper and lower",
+			cmd:          `readtags --project-tags -l -e -n | fzf -i --nth=1 -f '^ALPHA'`,
+			wantHit:      "alphaLower\t",
+			wantPlanMode: "indexed_readtags_fzf",
+			expectPruned: true,
+		},
+		{
+			name:         "case sensitive excludes wrong case",
+			cmd:          `readtags --project-tags -l -e -n | fzf +i --nth=1 -f '^alpha'`,
+			wantHit:      "alphaLower\t",
+			wantPlanMode: "indexed_readtags_fzf",
+			expectPruned: true,
+		},
+		{
+			name:         "mixed smart case per term preserves Gamma_FOO",
+			cmd:          `readtags --project-tags -l -e -n | fzf --nth=1 -f '^gamma FOO'`,
+			wantHit:      "Gamma_FOO\t",
+			wantPlanMode: "indexed_readtags_fzf",
+			expectPruned: true,
+		},
+	})
+}
+
+func TestIndexedPipelineSSOTOptionSourceParity(t *testing.T) {
+	t.Parallel()
+	fx := newSSOTParityFixture(t)
+	fx.runCases(t, []ssotParityCase{
+		{
+			name:         "FZF_DEFAULT_OPTS supplies --exact --nth=1 and preserves a_b_c",
+			cmd:          `FZF_DEFAULT_OPTS='--exact --nth=1' readtags --project-tags -l -e -n | FZF_DEFAULT_OPTS='--exact --nth=1' fzf -f "'abc"`,
+			wantHit:      "a_b_c\t",
+			wantPlanMode: "indexed_readtags_fzf",
+			expectPruned: true,
+		},
+		{
+			name:    "FZF_DEFAULT_OPTS non-tab delimiter disables tab-field1 narrowing",
+			cmd:     `readtags --project-tags -l -e -n | FZF_DEFAULT_OPTS='--nth=1 --delimiter=:' fzf -f 'decls.go'`,
+			wantHit: "decls.go",
+		},
+		{
+			name:         "FZF_DEFAULT_OPTS_FILE supplies --exact --nth=1 and preserves a_b_c",
+			cmd:          `readtags --project-tags -l -e -n | FZF_DEFAULT_OPTS_FILE=fzf-exact.opts fzf -f "'abc"`,
+			wantHit:      "a_b_c\t",
+			wantPlanMode: "indexed_readtags_fzf",
+			expectPruned: true,
+		},
+		{
+			name:           "FZF_DEFAULT_OPTS_FILE supplies --nth=1 for prefix pushdown",
+			cmd:            `readtags --project-tags -l -e -n | FZF_DEFAULT_OPTS_FILE=fzf-nth1.opts fzf -f '^AlphaTarget'`,
+			wantHit:        "AlphaTarget\t",
+			wantPlanMode:   "indexed_readtags_fzf",
+			wantCandidates: 1,
+			expectPruned:   true,
+		},
+	})
+}
+
+func TestIndexedPipelineSSOTWithNthTransformParity(t *testing.T) {
+	t.Parallel()
+	fx := newSSOTParityFixture(t)
+	fx.runCases(t, []ssotParityCase{
+		{
+			name:    "readtags with-nth=1,1 doubles field1 without raw pruning loss",
+			cmd:     `readtags --project-tags -l -e -n | fzf --with-nth=1,1 -f 'abab'`,
+			wantHit: "ab\t",
+		},
+		{
+			name:    "rg files with-nth=1,1 doubles filename without raw pruning loss",
+			cmd:     `rg --files | fzf --with-nth=1,1 -f 'zxqzxq'`,
+			wantHit: "zxq.go",
+		},
+		{
+			name:    "readtags with-nth template synthesizes literal text without raw pruning loss",
+			cmd:     `readtags --project-tags -l -e -n | fzf --with-nth='TAG:{1}' -f 'TAG:ab'`,
+			wantHit: "ab\t",
+		},
+		{
+			name:    "FZF_DEFAULT_OPTS supplies --with-nth=1,1 without raw pruning loss",
+			cmd:     `readtags --project-tags -l -e -n | FZF_DEFAULT_OPTS='--with-nth=1,1' fzf -f 'abab'`,
+			wantHit: "ab\t",
+		},
+		{
+			name:    "FZF_DEFAULT_OPTS_FILE supplies --with-nth=1,1 without raw pruning loss",
+			cmd:     `readtags --project-tags -l -e -n | FZF_DEFAULT_OPTS_FILE=fzf-withnth.opts fzf -f 'abab'`,
+			wantHit: "ab\t",
+		},
 	})
 }

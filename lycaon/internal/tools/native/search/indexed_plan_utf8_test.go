@@ -1,6 +1,7 @@
 package search
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -55,6 +56,31 @@ func TestCommonGlobLiteralUTF8Boundaries(t *testing.T) {
 					t.Fatalf("trial %d: literal %q not contained in %q (patterns=%q)", trial, lit, name, patterns)
 				}
 			}
+		}
+	}
+}
+
+func TestIndexedGlobAlternativesPreserveMultibyteNames(t *testing.T) {
+	// Each pair shares a continuation byte before a varying suffix.
+	rng := rand.New(rand.NewPCG(13, 79))
+	files := map[string]string{"noise.go": ""}
+	var pairs [][2]string
+	alphabet := []rune{'中', '文', '🚀', 'α', 'β', 'a'}
+	for n := range 16 {
+		suffix := fmt.Sprintf("%c%02d.go", alphabet[rng.IntN(len(alphabet))], n)
+		pair := [2]string{"Ω" + suffix, "©" + suffix}
+		files["left"+pair[0]] = ""
+		files["right"+pair[1]] = ""
+		pairs = append(pairs, pair)
+	}
+	h := newHarness(t, files)
+	cat := warmWatchedCatalog(t, h)
+	metrics := installDiscoveryMetricsCapture(t)
+	for _, pair := range pairs {
+		live, _ := assertParity(t, h, cat, "glob alternatives", "rg", "--files", "-g", "*"+pair[0], "-g", "*"+pair[1])
+		live.expect(t, "glob alternatives", "left"+pair[0]+"\nright"+pair[1]+"\n", "", 0)
+		if plans, _, _, _ := metrics.snapshotAndReset(); plans == 0 {
+			t.Fatalf("no indexed search for %q", pair)
 		}
 	}
 }

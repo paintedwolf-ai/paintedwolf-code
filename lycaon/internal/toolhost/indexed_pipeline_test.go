@@ -21,12 +21,38 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 )
 
+type pipelinePlans struct {
+	mu    sync.Mutex
+	plans []commandprogram.TypedPipePlan
+}
+
+func (p *pipelinePlans) record(plan commandprogram.TypedPipePlan) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.plans = append(p.plans, plan)
+}
+
+// take separates consecutive calls even when their stages report concurrently.
+func (p *pipelinePlans) take() []commandprogram.TypedPipePlan {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	plans := p.plans
+	p.plans = nil
+	return plans
+}
+
+func testCatalog(t *testing.T, dir string) *sourcecatalog.Catalog {
+	t.Helper()
+	cat := sourcecatalog.NewIn(dir)
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", cat.Drain(context.Background())) })
+	return cat
+}
+
 func newIndexedPipelineEnv(t *testing.T, mode search.PlanMode, streamBytes int64, onPlan func(commandprogram.TypedPipePlan)) (*pipeSemanticsEnv, *sourcecatalog.Catalog) {
 	t.Helper()
 
 	env := newPipeSemanticsEnv(t)
-	cat := sourcecatalog.NewIn(t.TempDir())
-	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", cat.Drain(context.Background())) })
+	cat := testCatalog(t, t.TempDir())
 
 	ownerTools := pipeSemanticsOwnerTools(env.Fixture)
 	ownerTools.catalog = cat
@@ -60,13 +86,8 @@ func warmCatalogForEnv(t *testing.T, cat *sourcecatalog.Catalog, env *pipeSemant
 
 func TestIndexedRgFzfPipelineParityAndPlanSelection(t *testing.T) {
 	t.Parallel()
-	var plansMu sync.Mutex
-	var plans []commandprogram.TypedPipePlan
-	recordPlan := func(p commandprogram.TypedPipePlan) {
-		plansMu.Lock()
-		plans = append(plans, p)
-		plansMu.Unlock()
-	}
+	var observed pipelinePlans
+	recordPlan := observed.record
 
 	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, recordPlan)
 	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
@@ -142,9 +163,7 @@ func TestIndexedRgFzfPipelineParityAndPlanSelection(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			plansMu.Lock()
-			plans = nil
-			plansMu.Unlock()
+			observed.take()
 
 			outOn, err := envOn.Call(t, t.Context(), tc.cmd)
 			testutil.FailErr(t, "call indexed", err)
@@ -170,9 +189,7 @@ func TestIndexedRgFzfPipelineParityAndPlanSelection(t *testing.T) {
 				t.Fatalf("expected %q in stdout, got %q", tc.wantHit, resOn.Stdout)
 			}
 
-			plansMu.Lock()
-			gotPlans := append([]commandprogram.TypedPipePlan(nil), plans...)
-			plansMu.Unlock()
+			gotPlans := observed.take()
 			if tc.wantMode != "" {
 				found := false
 				for _, p := range gotPlans {
@@ -196,13 +213,8 @@ func TestIndexedRgFzfPipelineParityAndPlanSelection(t *testing.T) {
 
 func TestIndexedRgFzfLFFilenameFallbackAndNULFastPath(t *testing.T) {
 	t.Parallel()
-	var plansMu sync.Mutex
-	var plans []commandprogram.TypedPipePlan
-	recordPlan := func(p commandprogram.TypedPipePlan) {
-		plansMu.Lock()
-		plans = append(plans, p)
-		plansMu.Unlock()
-	}
+	var observed pipelinePlans
+	recordPlan := observed.record
 
 	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, recordPlan)
 	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
@@ -222,15 +234,12 @@ func TestIndexedRgFzfLFFilenameFallbackAndNULFastPath(t *testing.T) {
 	if resOn.Status != resOff.Status || resOn.Stdout != resOff.Stdout {
 		t.Fatalf("LF filename parity mismatch: on=(%d %q) off=(%d %q)", resOn.Status, resOn.Stdout, resOff.Status, resOff.Stdout)
 	}
-	plansMu.Lock()
 	declinedLF := false
-	for _, p := range plans {
+	for _, p := range observed.take() {
 		if p.Mode == "generic" && p.Reason == "lf_filename_in_lf_mode" {
 			declinedLF = true
 		}
 	}
-	plans = nil
-	plansMu.Unlock()
 	if !declinedLF {
 		t.Fatal("expected LF filename in LF mode to decline to generic with lf_filename_in_lf_mode")
 	}
@@ -244,14 +253,12 @@ func TestIndexedRgFzfLFFilenameFallbackAndNULFastPath(t *testing.T) {
 	if resOn.Status != resOff.Status || resOn.Stdout != resOff.Stdout || !strings.Contains(resOn.Stdout, "line\nbreak.txt\x00") {
 		t.Fatalf("NUL filename parity mismatch: on=(%d %q) off=(%d %q)", resOn.Status, resOn.Stdout, resOff.Status, resOff.Stdout)
 	}
-	plansMu.Lock()
 	usedNUL := false
-	for _, p := range plans {
+	for _, p := range observed.take() {
 		if p.Mode == "indexed_rg_fzf" {
 			usedNUL = true
 		}
 	}
-	plansMu.Unlock()
 	if !usedNUL {
 		t.Fatal("expected NUL variant with LF filename to select indexed_rg_fzf")
 	}
@@ -259,13 +266,8 @@ func TestIndexedRgFzfLFFilenameFallbackAndNULFastPath(t *testing.T) {
 
 func TestIndexedReadtagsFzfFieldPushdownAndParity(t *testing.T) {
 	t.Parallel()
-	var plansMu sync.Mutex
-	var plans []commandprogram.TypedPipePlan
-	recordPlan := func(p commandprogram.TypedPipePlan) {
-		plansMu.Lock()
-		plans = append(plans, p)
-		plansMu.Unlock()
-	}
+	var observed pipelinePlans
+	recordPlan := observed.record
 
 	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, recordPlan)
 	envOff, _ := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
@@ -299,8 +301,7 @@ func TestIndexedReadtagsFzfFieldPushdownAndParity(t *testing.T) {
 		t.Fatalf("expected both SearchSource declarations, got %q", resOn.Stdout)
 	}
 
-	plansMu.Lock()
-	defer plansMu.Unlock()
+	plans := observed.take()
 	matchedField1 := false
 	for _, p := range plans {
 		if p.Mode == "indexed_readtags_fzf" && p.Reason == "generated_tags_field1_pushdown" {
@@ -417,13 +418,8 @@ func TestIndexedPipelineForcedQuotaCrossingEquivalenceA14(t *testing.T) {
 
 func TestIndexedPipelineAutoModeSelection(t *testing.T) {
 	t.Parallel()
-	var plansMu sync.Mutex
-	var plans []commandprogram.TypedPipePlan
-	recordPlan := func(p commandprogram.TypedPipePlan) {
-		plansMu.Lock()
-		plans = append(plans, p)
-		plansMu.Unlock()
-	}
+	var observed pipelinePlans
+	recordPlan := observed.record
 
 	env, cat := newIndexedPipelineEnv(t, search.PlanModeAuto, 0, recordPlan)
 	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(env.Dir, "pkg"), 0o755))
@@ -443,18 +439,14 @@ func TestIndexedPipelineAutoModeSelection(t *testing.T) {
 		{name: "readtags_fzf_auto", cmd: `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSource'`, wantMode: "indexed_readtags_fzf"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			plansMu.Lock()
-			plans = nil
-			plansMu.Unlock()
+			observed.take()
 			out, err := env.Call(t, context.Background(), tc.cmd)
 			testutil.FailErr(t, "run auto-mode pipeline", err)
 			res := decodePipeOutcome(t, out)
 			if res.Status != 0 {
 				t.Fatalf("status=%d stderr=%q", res.Status, res.Stderr)
 			}
-			plansMu.Lock()
-			gotPlans := append([]commandprogram.TypedPipePlan(nil), plans...)
-			plansMu.Unlock()
+			gotPlans := observed.take()
 			found := false
 			for _, p := range gotPlans {
 				if p.Mode == tc.wantMode && p.MaterializedBytes < p.LogicalBytes {
@@ -515,10 +507,9 @@ func TestIndexedReadtagsPreloadLateInvalidationCrossingLimit(t *testing.T) {
 	// to reproduce the exact quota crossing.
 
 	env := newPipeSemanticsEnv(t)
-	cat := sourcecatalog.NewIn(t.TempDir())
+	cat := testCatalog(t, t.TempDir())
 
-	var plansMu sync.Mutex
-	var plans []commandprogram.TypedPipePlan
+	var observed pipelinePlans
 	var triggerOnce sync.Once
 	var mutateErr error
 	mutatedPath := filepath.Join(env.Dir, "pkg", "late_noncandidate.go")
@@ -527,11 +518,7 @@ func TestIndexedReadtagsPreloadLateInvalidationCrossingLimit(t *testing.T) {
 	ownerTools.catalog = cat
 	ownerTools.searchPlanMode = search.PlanModeAuto
 	ownerTools.searchStreamBytes = 512
-	ownerTools.onPipelinePlan = func(p commandprogram.TypedPipePlan) {
-		plansMu.Lock()
-		plans = append(plans, p)
-		plansMu.Unlock()
-	}
+	ownerTools.onPipelinePlan = observed.record
 	ownerTools.onBeforePreloadAccept = func() {
 		triggerOnce.Do(func() {
 			var b strings.Builder
@@ -584,9 +571,7 @@ func TestIndexedReadtagsPreloadLateInvalidationCrossingLimit(t *testing.T) {
 		t.Fatalf("late invalidation quota parity mismatch: on=(status=%d refusal=%+v) off=(status=%d refusal=%+v)",
 			resOn.Status, resOn.Refusal, resOff.Status, resOff.Refusal)
 	}
-	plansMu.Lock()
-	gotPlans := append([]commandprogram.TypedPipePlan(nil), plans...)
-	plansMu.Unlock()
+	gotPlans := observed.take()
 	sawDecline := false
 	for _, p := range gotPlans {
 		if p.Mode == "generic" && p.Reason == "snapshot_invalidated_before_accept" {
@@ -598,5 +583,122 @@ func TestIndexedReadtagsPreloadLateInvalidationCrossingLimit(t *testing.T) {
 	}
 	if !sawDecline {
 		t.Fatalf("expected snapshot_invalidated_before_accept decline, got %+v", gotPlans)
+	}
+}
+
+func TestIndexedPipeline100kParityAndWork(t *testing.T) {
+	t.Parallel()
+	dirs, filesPerDir := 1000, 100
+	wantCrossbar, wantDecls := 10, 250
+	warmups, repetitions := 2, 5
+	if testing.Short() {
+		dirs, filesPerDir = 20, 20
+		wantCrossbar, wantDecls = 10, 25
+		warmups, repetitions = 1, 2
+	}
+	var observed pipelinePlans
+	env := newPipeSemanticsEnv(t)
+	cat := testCatalog(t, t.TempDir())
+
+	ownerToolsOn := pipeSemanticsOwnerTools(env.Fixture)
+	ownerToolsOn.catalog = cat
+	ownerToolsOn.searchPlanMode = search.PlanModeAuto
+	ownerToolsOn.onPipelinePlan = observed.record
+	ownersOn, err := ownerToolsOn.compose(env.Recorder)
+	testutil.FailErr(t, "compose ownersOn", err)
+
+	ownerToolsOff := pipeSemanticsOwnerTools(env.Fixture)
+	ownerToolsOff.catalog = cat
+	ownerToolsOff.searchPlanMode = search.PlanModeForceOff
+	ownersOff, err := ownerToolsOff.compose(env.Recorder)
+	testutil.FailErr(t, "compose ownersOff", err)
+
+	// Seed one tree (100k files in full mode, 400 in -short) shared identically
+	// by PlanModeAuto and PlanModeForceOff at the same catalog temperature.
+	for d := range dirs {
+		sub := filepath.Join(env.Dir, fmt.Sprintf("d%04d", d))
+		testutil.FailErr(t, "mkdir", os.MkdirAll(sub, 0o755))
+		for f := range filesPerDir {
+			idx := d*filesPerDir + f
+			name := fmt.Sprintf("item_%06d.go", idx)
+			body := fmt.Sprintf("package p\nfunc GenDecl%06d() int { return %d }\n", idx, idx)
+			if d < wantCrossbar && f == 0 {
+				name = fmt.Sprintf("crossbar_target_%02d.go", d)
+			}
+			if idx < wantDecls {
+				body = fmt.Sprintf("package p\nfunc SearchSourceTarget%03d() int { return %d }\n", idx, idx)
+			}
+			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(sub, name), []byte(body), 0o644))
+		}
+	}
+	warmCatalogForEnv(t, cat, env)
+
+	shapes := []struct {
+		name     string
+		cmd      string
+		wantMode string
+		wantHits int
+	}{
+		{name: "rg_files_fzf_100k", cmd: `rg --files | fzf -f 'crsbr'`, wantMode: "indexed_rg_fzf", wantHits: wantCrossbar},
+		{name: "readtags_fzf_100k", cmd: `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSourceTarget'`, wantMode: "indexed_readtags_fzf", wantHits: wantDecls},
+	}
+
+	for _, shape := range shapes {
+		t.Run(shape.name, func(t *testing.T) {
+			for range warmups {
+				env.Runtime.Owners = ownersOn
+				wOn, err := env.Call(t, context.Background(), shape.cmd)
+				testutil.FailErr(t, "warmup on", err)
+				if r := decodePipeOutcome(t, wOn); r.Status != 0 {
+					t.Fatalf("warmup on failed: status=%d stderr=%q", r.Status, r.Stderr)
+				}
+				env.Runtime.Owners = ownersOff
+				wOff, err := env.Call(t, context.Background(), shape.cmd)
+				testutil.FailErr(t, "warmup off", err)
+				if r := decodePipeOutcome(t, wOff); r.Status != 0 {
+					t.Fatalf("warmup off failed: status=%d stderr=%q", r.Status, r.Stderr)
+				}
+			}
+
+			var samplePlan commandprogram.TypedPipePlan
+			for range repetitions {
+				observed.take()
+
+				env.Runtime.Owners = ownersOn
+				outOn, errOn := env.Call(t, context.Background(), shape.cmd)
+				testutil.FailErr(t, "sample on", errOn)
+				observedPlans := observed.take()
+				if len(observedPlans) == 0 {
+					t.Fatal("no plan for the sampled pipeline")
+				}
+				samplePlan = observedPlans[len(observedPlans)-1]
+
+				env.Runtime.Owners = ownersOff
+				outOff, errOff := env.Call(t, context.Background(), shape.cmd)
+				testutil.FailErr(t, "sample off", errOff)
+
+				resOn, resOff := decodePipeOutcome(t, outOn), decodePipeOutcome(t, outOff)
+				if resOn.Status != 0 || resOff.Status != 0 {
+					t.Fatalf("expected status 0: on=%d (%q) off=%d (%q)", resOn.Status, resOn.Stderr, resOff.Status, resOff.Stderr)
+				}
+				if resOn.Stdout != resOff.Stdout {
+					t.Fatalf("100k parity mismatch: on len=%d off len=%d", len(resOn.Stdout), len(resOff.Stdout))
+				}
+				hits := strings.Count(resOn.Stdout, "\n")
+				if hits != shape.wantHits {
+					t.Fatalf("hit count = %d, want %d", hits, shape.wantHits)
+				}
+				if samplePlan.Mode != shape.wantMode {
+					t.Fatalf("plan mode = %q, want %q (plan=%+v)", samplePlan.Mode, shape.wantMode, samplePlan)
+				}
+				if samplePlan.MaterializedBytes >= samplePlan.LogicalBytes {
+					t.Fatalf("expected materialized < logical bytes: %+v", samplePlan)
+				}
+
+			}
+			t.Logf("%s: hits=%d logical_bytes=%d materialized_bytes=%d total_records=%d candidate_records=%d plan=%+v",
+				shape.name, shape.wantHits, samplePlan.LogicalBytes, samplePlan.MaterializedBytes,
+				samplePlan.TotalLogicalRecords, samplePlan.CandidateRecords, samplePlan)
+		})
 	}
 }
