@@ -32,6 +32,9 @@ func (m *Service) SetCalls(cm call.CallManager) {
 // ErrTaskUnavailable stops a worker whose confinement could not be established.
 var ErrTaskUnavailable = errors.New("worker task unavailable")
 
+// ErrTaskUnread marks a failed task read that another attempt can retry.
+var ErrTaskUnread = errors.New("worker task could not be read")
+
 // Enrich binds child-session worker state.
 func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.ToolContext) (tools.ToolContext, error) {
 	if !sess.IsWorkerChild() {
@@ -47,10 +50,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	task, err := m.readTask(ctx, jobID)
 	if err != nil {
-		return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
-	}
-	if !found || task == nil {
-		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
+		return tctx, err
 	}
 	kind := workerrecords.WorkspaceKindOf(task)
 	if kind == api.WorkerWorkspaceKindUnreadable {

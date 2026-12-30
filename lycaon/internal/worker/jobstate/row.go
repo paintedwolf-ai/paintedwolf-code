@@ -231,10 +231,8 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	} else {
 		task.StartedAt = startedAt
 	}
-	if heartbeatAt, err := db.TimePtrFromNull(r.HeartbeatAt); err != nil {
+	if _, err := db.TimePtrFromNull(r.HeartbeatAt); err != nil {
 		damage = append(damage, fmt.Errorf("heartbeat_at: %w", err))
-	} else {
-		task.HeartbeatAt = heartbeatAt
 	}
 	if leaseExpiresAt, err := db.TimePtrFromNull(r.LeaseExpiresAt); err != nil {
 		damage = append(damage, fmt.Errorf("lease_expires_at: %w", err))

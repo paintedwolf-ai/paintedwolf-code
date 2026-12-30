@@ -84,6 +84,10 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 			p.AskingWorkers = append(p.AskingWorkers, w.Key)
 			p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
 		case workerstate.Waiting:
+			if w.Reason == workerstate.ReasonRunPaused {
+				p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
+				break
+			}
 			// Held solely on prerequisite is excluded from runnable count;
 			// surface actionable producer failures so dependents never deadlock.
 			if w.Prerequisite.ActionableFailure && !w.Prerequisite.HasActiveProducer {

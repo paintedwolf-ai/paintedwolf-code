@@ -49,7 +49,7 @@ func (o RoundAdmissionOutcome) ToolError() error {
 func (s *Service) CheckRoundAdmission(ctx context.Context, req RoundAdmissionRequest) (RoundAdmissionOutcome, error) {
 	w := req.Worker
 	if w.Damage != nil {
-		return w.Damage
+		return RoundAdmissionOutcome{}, w.Damage
 	}
 	if w.BlueprintPath != "" {
 		outcome, err := s.checkBlueprintApproval(ctx, req.Actor.SessionID, req.ProjectID, w.BlueprintPath, req.Tool)
@@ -217,7 +217,7 @@ func (s *Service) checkBlueprintWriteOverlap(
 			continue
 		}
 		if peer.Damage != nil {
-			return peer.Damage
+			return RoundAdmissionOutcome{}, peer.Damage
 		}
 		if PathsOverlap(paths, peer.Files) {
 			return RoundAdmissionOutcome{
