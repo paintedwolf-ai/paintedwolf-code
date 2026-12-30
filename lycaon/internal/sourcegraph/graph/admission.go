@@ -65,6 +65,9 @@ func (c *Cache) reserveTransient(ctx context.Context, root string, n int64, exte
 	done, err := external.Reserve(ctx, root, n)
 	if err != nil {
 		release()
+		if errors.Is(err, ErrLimit) {
+			return nil, errors.Join(errCallerLimit, err)
+		}
 		return nil, err
 	}
 	return func() { done(); release() }, nil

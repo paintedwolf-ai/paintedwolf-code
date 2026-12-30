@@ -99,7 +99,8 @@ func checkWarmSummaryMatchesColdUnderBudget(t *testing.T) {
 
 func TestVariadicAndSeparatorParameterMappingThroughSQL(t *testing.T) {
 	const argEdgesSQL = "SELECT e.certainty, s.start_byte, s.end_byte, p.name FROM edges e JOIN nodes s ON s.id = e.source_id JOIN parameters p ON p.id = e.target_id WHERE e.kind = 'argument' ORDER BY s.start_byte;"
-	const mappingGapSQL = "SELECT relation, reason FROM diagnostics WHERE reason = 'argument_mapping' AND EXISTS (SELECT 1 FROM edges) ORDER BY relation;"
+	const argGapSQL = "SELECT relation, reason FROM diagnostics WHERE reason = 'argument_mapping' AND relation = 'arguments' AND EXISTS (SELECT 1 FROM arguments);"
+	const edgeGapSQL = "SELECT relation, reason FROM diagnostics WHERE reason = 'argument_mapping' AND relation = 'edges' AND EXISTS (SELECT 1 FROM edges);"
 
 	cases := []struct {
 		name        string
@@ -158,6 +159,20 @@ func TestVariadicAndSeparatorParameterMappingThroughSQL(t *testing.T) {
 			wantMapping: true,
 		},
 		{
+			name:        "js_spread_element_first",
+			path:        "a.js",
+			src:         "function f(x, y) { return x; }\nf(...items, 9);\n",
+			wantEdges:   nil,
+			wantMapping: true,
+		},
+		{
+			name:        "js_spread_element_after_fixed",
+			path:        "a.js",
+			src:         "function f(x, y, z) { return x; }\nf(1, ...items, 9);\n",
+			wantEdges:   []string{"1->x"},
+			wantMapping: true,
+		},
+		{
 			name:        "ruby_splat_param",
 			path:        "a.rb",
 			src:         "def f(a, *xs)\n  a\nend\nf(1, 2)\n",
@@ -209,26 +224,32 @@ func TestVariadicAndSeparatorParameterMappingThroughSQL(t *testing.T) {
 				t.Fatalf("proven argument edges = %v, want %v", gotEdges, tc.wantEdges)
 			}
 
-			diagRun := runWithin(t, w, 1<<40, mappingGapSQL)
-			if diagRun.kind != "" {
-				t.Fatalf("diagnostics SQL error: %+v", diagRun)
+			argDiagRun := runWithin(t, w, 1<<40, argGapSQL)
+			if argDiagRun.kind != "" {
+				t.Fatalf("arguments diagnostics SQL error: %+v", argDiagRun)
 			}
-			var gotDiags []string
-			for _, line := range diagRun.rows {
-				if line != "" {
-					gotDiags = append(gotDiags, line)
-				}
+			hasArgGap := slices.Contains(argDiagRun.rows, "arguments|argument_mapping")
+			if hasArgGap != tc.wantMapping {
+				t.Fatalf("arguments argument_mapping diagnostics = %v, want present=%t", argDiagRun.rows, tc.wantMapping)
 			}
-			hasMapping := len(gotDiags) > 0
-			if hasMapping != tc.wantMapping {
-				t.Fatalf("argument_mapping diagnostics = %v, want present=%t", gotDiags, tc.wantMapping)
+
+			edgeDiagRun := runWithin(t, w, 1<<40, edgeGapSQL)
+			if edgeDiagRun.kind != "" {
+				t.Fatalf("edges diagnostics SQL error: %+v", edgeDiagRun)
+			}
+			hasEdgeGap := slices.Contains(edgeDiagRun.rows, "edges|argument_mapping")
+			if hasEdgeGap != tc.wantMapping {
+				t.Fatalf("edges argument_mapping diagnostics = %v, want present=%t", edgeDiagRun.rows, tc.wantMapping)
 			}
 		})
 	}
 }
 
 func TestJSONDuplicateKeyReportedOnEdgesOnlyQuery(t *testing.T) {
-	w := workspace{"input.json": `{"a":1,"\u0061":2}`}
+	// Include a deeply nested array before the duplicate key so pointer budget
+	// exhaustion cannot suppress duplicate_key detection.
+	deepPrefix := strings.Repeat("[", 300) + strings.Repeat("]", 300)
+	w := workspace{"input.json": `{"pad":` + deepPrefix + `,"a":1,"\u0061":2}`}
 	nodesRun := runWithin(t, w, 1<<40, "SELECT id, kind, name FROM nodes;")
 	edgesRun := runWithin(t, w, 1<<40, "SELECT source_id, target_id, kind FROM edges;")
 	if nodesRun.status != 3 || !nodesRun.incomplete {
