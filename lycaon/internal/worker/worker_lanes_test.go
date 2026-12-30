@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -40,6 +42,7 @@ import (
 )
 
 type claimedLane struct {
+	manager *workspace.Manager
 	queue    *SQLQueue
 	records  *workerrecords.Store
 	coord    workerrecords.Actor
@@ -74,7 +77,11 @@ func newAdmittedLane(t *testing.T, created func() error) claimedLane {
 	manager := workspace.NewManager(filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
-	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)})
+	var views workerlane.Workspaces = manager
+	if created != nil {
+		views = observedLaneCreation{Workspaces: manager, created: created}
+	}
+	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(views, records), Records: records, State: workerlane.NewM14State(q.reads)})
 
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child"})
@@ -106,7 +113,7 @@ func newAdmittedLane(t *testing.T, created func() error) claimedLane {
 	enqueue("job-1")
 	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit round 1", err)
-	return claimedLane{queue: q, records: records, coord: coord, workerID: w.WorkerID, enqueue: enqueue, claim: claim}
+	return claimedLane{manager: manager, queue: q, records: records, coord: coord, workerID: w.WorkerID, enqueue: enqueue, claim: claim}
 }
 
 // A write worker's rounds run in one lane: what a round left there, landed
@@ -115,6 +122,7 @@ func newAdmittedLane(t *testing.T, created func() error) claimedLane {
 func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	lane := newClaimedLane(t)
 	first := lane.first
+	records, sqlDB, manager := lane.records, lane.queue.store.db, lane.manager
 	won, err := lane.queue.Fail(t.Context(), first, os.ErrDeadlineExceeded)
 	if err != nil || !won {
 		t.Fatalf("fail round 1: won=%v err=%v", won, err)
@@ -130,7 +138,7 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("read unbound round: %v, %v", found, err)
 	}
-	second := claim("job-2")
+	second := lane.claim("job-2")
 	if second.WorkspaceRoot != first.WorkspaceRoot {
 		t.Fatalf("round 2 moved the lane: %s -> %s", first.WorkspaceRoot, second.WorkspaceRoot)
 	}
@@ -172,7 +180,7 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	check(second, "main.go")
 	testutil.FailErr(t, "edit after publication", os.WriteFile(filepath.Join(second.WorkspaceRoot, "extra.txt"), []byte("extra\n"), 0o644))
 	check(second, "extra.txt", "main.go")
-	won, err = q.Complete(t.Context(), second, api.WorkerResult{Status: "complete"})
+	won, err = lane.queue.Complete(t.Context(), second, api.WorkerResult{Status: "complete"})
 	if err != nil || !won {
 		t.Fatalf("settle round 2: won=%v err=%v", won, err)
 	}
@@ -182,8 +190,8 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	check(second, "extra.txt", "main.go", "notes.txt")
 	check(first, "notes.txt")
 
-	enqueue("job-solo")
-	solo := claim("job-solo")
+	lane.enqueue("job-solo")
+	solo := lane.claim("job-solo")
 	if solo.WorkspaceRoot == first.WorkspaceRoot {
 		t.Fatal("a job outside any worker round took the worker's lane")
 	}
@@ -214,14 +222,14 @@ func TestWorkerFrameDamageSettlesOnce(t *testing.T) {
 				if reported {
 					acceptReport(t, q, task.ID, child.ID)
 				}
-				_, err := q.db.ExecContext(ctx, "UPDATE workers SET criteria_json='[null]' WHERE id=?", lane.workerID)
+				_, err := q.store.db.ExecContext(ctx, "UPDATE workers SET criteria_json='[null]' WHERE id=?", lane.workerID)
 				testutil.FailErr(t, "damage instructions", err)
 				if restart {
-					messages.Records = workerrecords.New(q.db)
+					messages.Records = workerrecords.New(q.store.db)
 				}
 				read := func() workeroutcomes.ParentReading {
 					t.Helper()
-					r, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: task.ProjectID, CoordinatorSessionID: lane.coord.SessionID, WorkerEnabled: true, Ledger: q, BoundedLedger: q.ParentReads, Facts: workeroutcomes.WorkerFactsPort{Records: messages.Records}})
+					r, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: task.ProjectID, CoordinatorSessionID: lane.coord.SessionID, WorkerEnabled: true, Ledger: q.reads, Facts: workeroutcomes.WorkerFactsPort{Records: messages.Records}})
 					testutil.FailErr(t, "parent wait", err)
 					return r
 				}
@@ -236,7 +244,7 @@ func TestWorkerFrameDamageSettlesOnce(t *testing.T) {
 				recorder := &frameFailures{}
 				calls := 0
 				frameErr := err
-				poller := NewLocalWorkerPoller(q, scriptedExecutor{run: func() (api.WorkerResult, error) {
+				poller := NewLocalWorkerPoller(q, q.reads, scriptedExecutor{run: func() (api.WorkerResult, error) {
 					calls++
 					return api.WorkerResult{}, fmt.Errorf("assemble: %w", frameErr)
 				}}, DefaultWorkersConfig(), recorder)
@@ -245,7 +253,7 @@ func TestWorkerFrameDamageSettlesOnce(t *testing.T) {
 					t.Fatalf("execution count %d", calls)
 				}
 				testutil.FailErr(t, "pending delivery", poller.settlePending(ctx))
-				final, found, err := q.ReadTask(ctx, task.ID)
+				final, found, err := q.reads.ReadTask(ctx, task.ID)
 				testutil.FailErr(t, "failed job", err)
 				if !found || final.Status != api.WorkerStatusFailed || final.Error == "" || len(recorder.jobs) != 1 || recorder.jobs[0] != task.ID {
 					t.Fatalf("job=%+v failures=%v", final, recorder.jobs)

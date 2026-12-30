@@ -8,7 +8,13 @@ import (
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 )
 
-// BlockedPrerequisites tells a coordinator, once per waiting job, that a
+type blockedNoticeKey struct {
+	consumer string
+	producer string
+	reason string
+}
+
+// BlockedPrerequisites tells a coordinator, once per active block, that a
 // prerequisite it waits on can no longer be met. The job keeps waiting until
 // the coordinator starts a replacement or withdraws it.
 type BlockedPrerequisites struct {
@@ -16,7 +22,7 @@ type BlockedPrerequisites struct {
 	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, reason string)
 
 	mu      sync.Mutex
-	raised  map[string]bool
+	raised  map[blockedNoticeKey]bool
 	damaged db.DamagedRows
 }
 
@@ -31,6 +37,7 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 		workerPollerLog.Warn("list worker prerequisites", "error", err)
 		return
 	}
+	active := make(map[blockedNoticeKey]bool)
 	for _, row := range rows {
 		fact := jobstate.Prerequisite(row)
 		if fact.Damage != nil {
@@ -40,22 +47,33 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 		}
 		b.damaged.Read(row.CurrentJobID)
 		parent := db.StringFromNull(row.ParentSessionID)
-		if fact.Reason != "" && parent != "" && b.first(row.ConsumerID) {
-			b.Notify(ctx, parent, row.ConsumerID, row.CurrentJobID, fact.Reason)
+		if fact.Reason == "" || parent == "" {
+			continue
+		}
+		key := blockedNoticeKey{consumer: row.ConsumerID, producer: row.CurrentJobID, reason: fact.Reason}
+		active[key] = true
+		if b.first(key) {
+			b.Notify(ctx, parent, key.consumer, key.producer, key.reason)
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for key := range b.raised {
+		if !active[key] {
+			delete(b.raised, key)
 		}
 	}
 }
 
-// first reports whether this process has not yet raised the job's notice.
-func (b *BlockedPrerequisites) first(jobID string) bool {
+func (b *BlockedPrerequisites) first(key blockedNoticeKey) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.raised == nil {
-		b.raised = map[string]bool{}
+		b.raised = map[blockedNoticeKey]bool{}
 	}
-	if b.raised[jobID] {
+	if b.raised[key] {
 		return false
 	}
-	b.raised[jobID] = true
+	b.raised[key] = true
 	return true
 }

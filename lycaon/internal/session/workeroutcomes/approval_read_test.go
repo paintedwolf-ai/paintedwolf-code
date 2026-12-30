@@ -38,7 +38,6 @@ func TestUnreadableApprovalWait(t *testing.T) {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.tasks,
-		BoundedLedger:        f.tasks.ParentReads,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records, ApprovalWait: reader.ApprovalWait},
 	}
 	for _, route := range []string{"round", "job"} {

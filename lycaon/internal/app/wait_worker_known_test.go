@@ -30,6 +30,7 @@ type namedWait struct {
 	reg             *tools.DefaultRegistry
 	records         *workerrecords.Store
 	queue           *worker.SQLQueue
+	tasks *worker.TaskReads
 	actor           workerrecords.Actor
 	caller          tools.InvocationIdentity
 	repair          string
@@ -52,9 +53,10 @@ func newNamedWaitProfile(t *testing.T, profile *sandbox.ToolProfile) *namedWait 
 		testdbseed.InsertChildSession(t, store, "parent", "other")
 	}
 	database := &testdbfixture.FailOnce{Handle: store}
+	services := worker.NewSQLServices(database, 8)
 	f := &namedWait{
 		t: t, db: database, loop: loopwake.NewLoopEngine(), leases: &awaitstore.Store{DB: store},
-		reg: tools.NewDefaultRegistry(), records: workerrecords.New(database), queue: worker.NewSQLServices(database, 8).Queue,
+		reg: tools.NewDefaultRegistry(), records: workerrecords.New(database), queue: services.Queue, tasks: services.Tasks,
 		caller: tools.InvocationIdentity{SessionID: "parent", ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator"},
 		actor:  workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"},
 	}
@@ -69,7 +71,7 @@ func newNamedWaitProfile(t *testing.T, profile *sandbox.ToolProfile) *namedWait 
 		f.caller.WorkerJobID = f.job("", "parent", "owner", "other")
 	}
 	t.Cleanup(func() { f.loop.ForgetSession(context.Background(), "parent") })
-	outcomes := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: f.queue})
+	outcomes := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: f.tasks})
 	deps := loopwake.LoopDeps{
 		GetSession: func(_ context.Context, id string) (*api.Session, error) {
 			return &api.Session{ID: id, ProjectID: testdbseed.DefaultProjectID, Status: api.SessionStatusIdle}, nil
@@ -77,7 +79,7 @@ func newNamedWaitProfile(t *testing.T, profile *sandbox.ToolProfile) *namedWait 
 		ParentWorkerReading: func(ctx context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
 			reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
 				ProjectID: sess.ProjectID, CoordinatorSessionID: sess.ID, WorkerEnabled: true,
-				Ledger: f.queue, BoundedLedger: f.queue.ParentReads,
+				Ledger: f.tasks,
 				Facts: workeroutcomes.WorkerFactsPort{
 					Records: f.records,
 					Readiness: func(_ context.Context, _ workerrecords.Actor, id string) (bool, error) {
@@ -110,7 +112,7 @@ func newNamedWaitProfile(t *testing.T, profile *sandbox.ToolProfile) *namedWait 
 		return names.Worker, err
 	}
 	f.loop.SetDeps(deps)
-	known := loopwake.WaitWorkerKnown(f.records, f.queue)
+	known := loopwake.WaitWorkerKnown(f.records, f.tasks)
 	watches := watch.NewStore(store, testutil.NewFakeClock(time.Now()), watch.ProjectRootAuthority(store))
 	testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(f.reg, f.loop.Subscriptions, loopwake.WaitToolDeps{
 		ProfileConditions: conditions,

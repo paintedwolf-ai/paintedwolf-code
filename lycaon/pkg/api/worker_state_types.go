@@ -1,7 +1,5 @@
 package api
 
-import "slices"
-
 // WorkerState is a worker's derived state.
 type WorkerState string
 
@@ -21,6 +19,7 @@ const (
 type WorkerStateReason string
 
 const (
+	WorkerStateReasonRunPaused              WorkerStateReason = "run_paused"
 	WorkerStateReasonQueued                 WorkerStateReason = "queued"
 	WorkerStateReasonParked                 WorkerStateReason = "parked"
 	WorkerStateReasonApprovalWait           WorkerStateReason = "approval_wait"
@@ -105,37 +104,4 @@ func PrerequisitesReady(task *WorkerTask) bool {
 		}
 	}
 	return true
-}
-
-// WorkerOutputReady reports a successful result whose writes are available on primary.
-func WorkerOutputReady(task *WorkerTask) bool {
-	if task == nil || task.Status != WorkerStatusComplete || task.Result == nil {
-		return false
-	}
-	if !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
-		return false
-	}
-	return !task.EffectiveScope().IsWrite() || task.MergeStatus == WorkerMergeStatusMerged
-}
-
-// WorkerOutputState distinguishes work in progress from outcomes requiring intervention.
-func WorkerOutputState(task *WorkerTask) WorkerDependencyState {
-	if WorkerOutputReady(task) {
-		return WorkerDependencyStateReady
-	}
-	if task == nil || !slices.Contains(AllWorkerStatusValues(), task.Status) {
-		return WorkerDependencyStateBlocked
-	}
-	if task.Status.IsTerminal() && task.Status != WorkerStatusComplete {
-		return WorkerDependencyStateBlocked
-	}
-	if task.Status == WorkerStatusComplete {
-		if task.Result == nil || !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
-			return WorkerDependencyStateBlocked
-		}
-		if task.MergeStatus.IsUnlanded() {
-			return WorkerDependencyStateBlocked
-		}
-	}
-	return WorkerDependencyStateWaiting
 }

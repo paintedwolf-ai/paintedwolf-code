@@ -26,7 +26,7 @@ func (f fakeWaitRecords) RoundByJob(_ context.Context, jobID string) (workerreco
 
 type fakeWaitJobs map[string]string
 
-func (f fakeWaitJobs) Lookup(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+func (f fakeWaitJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	parent, ok := f[id]
 	if !ok {
 		return nil, false, nil

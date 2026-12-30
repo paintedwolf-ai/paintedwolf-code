@@ -645,7 +645,7 @@ func TestRosterShowsOnlyTheLiveLanePreparation(t *testing.T) {
 			q := lane.queue
 			source := func(queue *SQLQueue) workerroster.Source {
 				return workerroster.Source{
-					Reader:      workerops.NewReader(lane.records, queue, nil, nil),
+					Reader:      workerops.NewReader(lane.records, queue.reads, nil, nil),
 					Preparation: queue.Branches.WorkspacePreparation,
 					Shown:       workerroster.NewShownQuestions(),
 				}
@@ -658,18 +658,18 @@ func TestRosterShowsOnlyTheLiveLanePreparation(t *testing.T) {
 			}
 			check = func(want api.WorkerRosterWorkspaceState) {
 				t.Helper()
-				job, found := q.Get(task.ID)
+				job, found := q.reads.Get(task.ID)
 				if !found || (job.WorkspacePreparation != nil) != (want == api.WorkerRosterWorkspaceStatePreparing) {
 					t.Fatalf("job = %+v, want workspace %s", job, want)
 				}
 				if progress := job.WorkspacePreparation; progress != nil {
 					progress.Stage = "changed by reader"
-					list, err := q.ListBySession(ctx, testdbseed.DefaultProjectID, "coord")
+					list, err := q.reads.ListBySession(ctx, testdbseed.DefaultProjectID, "coord")
 					testutil.FailErr(t, "list jobs", err)
 					if len(list) != 1 || list[0].WorkspacePreparation == nil || list[0].WorkspacePreparation.Stage == progress.Stage {
 						t.Fatalf("preparation was shared with a reader: %+v", list)
 					}
-					reopened := source(NewSQLServices(q.db, 4).Queue)
+					reopened := source(NewSQLServices(q.store.db, 4).Queue)
 					stored, err := reopened.Board(ctx, "coord")
 					testutil.FailErr(t, "read stored board", err)
 					if len(stored) != 1 || stored[0].WorkspaceState == api.WorkerRosterWorkspaceStatePreparing {

@@ -819,7 +819,7 @@ func TestRosterUsesObservedLaterProducerRound(t *testing.T) {
 	next := f.enqueueAndAdmit(t, producer, "next", api.WorkerStatusRunning, scope, "", nil)
 	dependent := f.createWorker(t, "dependent", "", "path-explorer", "read", "")
 	id := f.enqueueAndAdmit(t, dependent, "dependent", api.WorkerStatusPending, scope, "", []string{first})
-	reader := workerops.Reader{Jobs: f.queue, Records: f.records}
+	reader := workerops.Reader{Jobs: f.tasks, Records: f.records}
 	for _, tc := range []struct {
 		raw   string
 		state api.WorkerDependencyState
@@ -829,7 +829,7 @@ func TestRosterUsesObservedLaterProducerRound(t *testing.T) {
 	} {
 		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json=? WHERE id=?`, tc.raw, next)
 		testutil.FailErr(t, "update second round", err)
-		task, found, err := f.queue.ReadTask(t.Context(), id)
+		task, found, err := f.tasks.ReadTask(t.Context(), id)
 		if err != nil || !found || len(task.Dependencies) != 1 || task.Dependencies[0].State != tc.state {
 			t.Fatalf("dependent = %+v, %v", task, err)
 		}
@@ -860,14 +860,14 @@ func TestUnreadablePrerequisitePreventsIdle(t *testing.T) {
 		testutil.FailErr(t, "damage producer", err)
 		testutil.FailErr(t, "acknowledge delivery", f.queue.MarkOutcomeDelivered(ctx, producer))
 		reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
-			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true, Ledger: f.queue,
-			BoundedLedger: f.queue.ParentReads, Facts: workeroutcomes.WorkerFactsPort{Records: f.records},
+			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true, Ledger: f.tasks,
+			Facts: workeroutcomes.WorkerFactsPort{Records: f.records},
 		})
 		wait := reading.WholeSetWait("")
 		if _, unknown := workeroutcomes.IsReadUnknown(err); !unknown || reading.Known || wait.Known || wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptUnknown {
 			t.Errorf("active=%v reading error=%v wait=%+v", active, err, wait)
 		}
-		task, found, err := f.queue.ReadTask(ctx, consumer)
+		task, found, err := f.tasks.ReadTask(ctx, consumer)
 		if err != nil || !found || len(task.Dependencies) != 1 || task.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
 			t.Fatalf("dependent=%+v err=%v", task, err)
 		}
@@ -931,7 +931,7 @@ func TestDamagedRoundRosterAndWait(t *testing.T) {
 			}
 			_, err := f.db.ExecContext(ctx, "UPDATE workers SET files_json='[null]' WHERE id=?", w.ID)
 			testutil.FailErr(t, "damage files", err)
-			reader := workerops.Reader{Records: f.records, Jobs: f.queue, Decisions: f.decisions, ApprovalWait: func(_ context.Context, id string) bool { return f.approvals[id] }}
+			reader := workerops.Reader{Records: f.records, Jobs: f.tasks, Decisions: f.decisions, ApprovalWait: func(_ context.Context, id string) bool { return f.approvals[id] }}
 			roster, err := (workerroster.Source{Reader: reader}).Build(ctx, f.parentID)
 			testutil.FailErr(t, "roster", err)
 			r := f.read(t)
@@ -977,14 +977,15 @@ func TestStoppingDamagedRoundLeavesWaitForItsPeer(t *testing.T) {
 			testutil.FailErr(t, "damage", err)
 			if name == "reopened" {
 				f.records = workerrecords.New(f.db)
-				f.queue = worker.NewSQLServices(f.db, 8).Queue
+				services := worker.NewSQLServices(f.db, 8)
+				f.queue, f.tasks = services.Queue, services.Tasks
 			}
 			r := f.read(t)
 			wait := r.WholeSetWait("")
 			if wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptInstructions || !slices.Equal(wait.InterruptHandles(), []string{blocked.Name}) || r.Work().OutstandingCount != 2 || r.Work().RunnableCount != 1 || r.Capacity().OccupiedSlots != 1 {
 				t.Fatalf("mixed workers=%+v wait=%+v", r.Work(), wait)
 			}
-			svc := workerops.Service{Reader: workerops.Reader{Records: f.records, Jobs: f.queue}}
+			svc := workerops.Service{Reader: workerops.Reader{Records: f.records, Jobs: f.tasks}}
 			roster := workerroster.Source{Reader: svc.Reader, Shown: workerroster.NewShownQuestions()}
 			checkRoster := func(beforeStop bool) {
 				t.Helper()

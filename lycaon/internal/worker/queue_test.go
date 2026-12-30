@@ -47,12 +47,12 @@ func TestGetLatestByChildSessionIDReturnsNewestRun(t *testing.T) {
 	if _, found, err := q.reads.GetLatestByChildSessionID(ctx, "child-1"); found || !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled lookup found=%t err=%v", found, err)
 	}
-	_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json='{"mode":null}' WHERE id='job-new'`)
+	_, err := q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json='{"mode":null}' WHERE id='job-new'`)
 	testutil.FailErr(t, "damage latest job", err)
 	if _, found, err := q.reads.GetLatestByChildSessionID(t.Context(), "child-1"); found || !errors.Is(err, db.ErrDamaged) {
 		t.Fatalf("damaged job found=%t err=%v", found, err)
 	}
-	_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json=NULL WHERE id='job-new'`)
+	_, err = q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json=NULL WHERE id='job-new'`)
 	testutil.FailErr(t, "repair latest job", err)
 	got, ok, err := q.reads.GetLatestByChildSessionID(t.Context(), "child-1")
 	testutil.FailErr(t, "read latest job", err)
