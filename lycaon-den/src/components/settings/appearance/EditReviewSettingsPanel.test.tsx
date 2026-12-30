@@ -34,7 +34,7 @@ describe("edit review drafts", () => {
     const store = createSettingsStore();
     const update = vi.fn();
     store.actions.setReview({
-      scope: "project" as const,
+      scope: "global" as const,
       review_paths: [{ path: "**", reason: "Every edit asks for review" }],
       owned_review_paths: [],
       inherited_review_paths: [{ path: "**", reason: "Every edit asks for review" }],
@@ -54,11 +54,11 @@ describe("edit review drafts", () => {
 
     // When owned rules are present alongside a rejected file, their inputs stay locked/disabled.
     store.actions.setReview({
-      scope: "project" as const,
+      scope: "global" as const,
       review_paths: [{ path: "src/**", reason: "Local rule" }],
       owned_review_paths: [{ path: "src/**", reason: "Local rule" }],
       inherited_review_paths: [],
-      merged_from: ["project"],
+      merged_from: ["global"],
       rejected: [{ code: "project_unreadable", detail: ".paintedwolf/review.yaml: unknown field reson" }],
     });
     flush();
