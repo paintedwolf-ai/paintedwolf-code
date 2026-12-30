@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -81,63 +82,185 @@ func (m *Children) EntryOwesWork(ctx context.Context, run *api.WorkflowRun) (boo
 }
 
 const (
-	childReloadRetryAttempts = 3
-	childReloadRetryDelay    = 10 * time.Millisecond
+	childReloadStartupRetries = 3
+	childReloadInitialDelay   = 10 * time.Millisecond
+	childReloadMaxBackoff     = time.Minute
 )
 
-// reloadFailingChild retries transient child-run read errors during startup
-// recovery so a brief storage error does not leave a paused parent stalled
-// until the next restart.
-func (m *Children) reloadFailingChild(ctx context.Context, childID string) (*api.WorkflowRun, error) {
-	var loaded *api.WorkflowRun
-	var loadErr error
-	for attempt := range childReloadRetryAttempts + 1 {
-		if attempt > 0 {
-			timer := time.NewTimer(childReloadRetryDelay * time.Duration(attempt))
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return nil, loadErr
-			case <-timer.C:
+// isPermanentRunReadError reports a read or decode error that cannot pass on
+// retry (missing row, corrupt JSON, or corrupt timestamp).
+func isPermanentRunReadError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, runstate.ErrNotFound) || errors.Is(err, runstate.ErrScaffoldUnavailable) {
+		return true
+	}
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	var timeErr *time.ParseError
+	return errors.As(err, &syntaxErr) || errors.As(err, &typeErr) || errors.As(err, &timeErr)
+}
+
+func failingRunID(fallback string, err error) string {
+	var recErr *reconcileRunError
+	if errors.As(err, &recErr) && recErr.runID != "" {
+		return recErr.runID
+	}
+	return fallback
+}
+
+type deferredChildRecovery struct {
+	parent     api.WorkflowRun
+	childID    string
+	initialErr error
+}
+
+// tryReloadAndReconcileChild attempts one reload of childID; once readable it
+// reconciles parent again and holds only what still fails. Permanent read
+// errors hold parent immediately. Transient read errors return settled=false.
+func (m *Children) tryReloadAndReconcileChild(ctx context.Context, parent *api.WorkflowRun, childID string, initialErr error, seen map[string]struct{}) bool {
+	loaded, loadErr := m.Runs.Get(ctx, childID)
+	if loadErr != nil {
+		if isPermanentRunReadError(loadErr) {
+			if seen != nil {
+				seen[childID] = struct{}{}
+				seen[parent.ID] = struct{}{}
 			}
+			m.holdUnrecoverableRun(ctx, parent, initialErr)
+			return true
 		}
-		loaded, loadErr = m.Runs.Get(ctx, childID)
-		if loadErr == nil || errors.Is(loadErr, runstate.ErrNotFound) {
-			return loaded, loadErr
+		return false
+	}
+	// The child is readable now; reconcile again before holding anything.
+	_, retryErr := m.reconcileRun(ctx, parent.ID, reconcileOptions{wakeUnchanged: false})
+	if retryErr == nil {
+		if seen != nil {
+			seen[childID] = struct{}{}
+		}
+		return true
+	}
+	retryFailID := failingRunID(parent.ID, retryErr)
+	target := parent
+	if retryFailID == childID && loaded != nil {
+		target = loaded
+	} else if retryFailID != parent.ID {
+		reloaded, reloadErr := m.Runs.Get(ctx, retryFailID)
+		if reloadErr != nil {
+			if isPermanentRunReadError(reloadErr) {
+				if seen != nil {
+					seen[retryFailID] = struct{}{}
+					seen[parent.ID] = struct{}{}
+				}
+				m.holdUnrecoverableRun(ctx, parent, retryErr)
+				return true
+			}
+			return false
+		}
+		if reloaded != nil {
+			target = reloaded
 		}
 	}
-	return nil, loadErr
+	if seen != nil {
+		seen[childID] = struct{}{}
+		seen[target.ID] = struct{}{}
+	}
+	m.holdUnrecoverableRun(ctx, target, retryErr)
+	return true
+}
+
+func waitRecoveryBackoff(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (m *Children) retryDeferredRecoveries(ctx context.Context, items []deferredChildRecovery) {
+	pending := append([]deferredChildRecovery(nil), items...)
+	delay := childReloadInitialDelay * (1 << childReloadStartupRetries)
+	for len(pending) > 0 {
+		if !waitRecoveryBackoff(ctx, delay) {
+			return
+		}
+		var remaining []deferredChildRecovery
+		for i := range pending {
+			if !m.tryReloadAndReconcileChild(ctx, &pending[i].parent, pending[i].childID, pending[i].initialErr, nil) {
+				remaining = append(remaining, pending[i])
+			}
+		}
+		pending = remaining
+		if delay < childReloadMaxBackoff {
+			delay *= 2
+			if delay > childReloadMaxBackoff {
+				delay = childReloadMaxBackoff
+			}
+		}
+	}
 }
 
 // RecoverOpenRuns reconciles every open workflow run at startup, holding any
-// run whose stored state cannot be read or resumed so startup continues.
+// run whose stored state cannot be read or resumed so startup continues. Runs
+// blocked by transient child read errors retry in the background until readable
+// or the host context ends.
 func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 	if m == nil || m.Runs == nil {
 		return nil
 	}
 	seen := make(map[string]struct{})
+	var deferred []deferredChildRecovery
 	reconcileList := func(runs []api.WorkflowRun) {
 		for i := range runs {
 			if _, dup := seen[runs[i].ID]; dup {
 				continue
 			}
 			seen[runs[i].ID] = struct{}{}
-			if _, err := m.reconcileRun(ctx, runs[i].ID, reconcileOptions{wakeUnchanged: false}); err != nil {
+			_, err := m.reconcileRun(ctx, runs[i].ID, reconcileOptions{wakeUnchanged: false})
+			if err == nil {
+				continue
+			}
+			failID := failingRunID(runs[i].ID, err)
+			if failID == runs[i].ID {
+				m.holdUnrecoverableRun(ctx, &runs[i], err)
+				continue
+			}
+			if isPermanentRunReadError(err) {
 				target := &runs[i]
-				var recErr *reconcileRunError
-				if errors.As(err, &recErr) && recErr.runID != "" && recErr.runID != target.ID {
-					loaded, loadErr := m.reloadFailingChild(ctx, recErr.runID)
-					if loadErr != nil && !errors.Is(loadErr, runstate.ErrNotFound) {
-						slog.WarnContext(ctx, "workflow recovery could not reload failing child run; preserving parent linkage",
-							"parent_run_id", target.ID, "child_run_id", recErr.runID, "load_error", loadErr, "error", err)
-						continue
-					}
-					if loaded != nil {
-						target = loaded
-					}
+				if loaded, loadErr := m.Runs.Get(ctx, failID); loadErr == nil && loaded != nil {
+					target = loaded
 				}
+				seen[failID] = struct{}{}
 				seen[target.ID] = struct{}{}
 				m.holdUnrecoverableRun(ctx, target, err)
+				continue
+			}
+			settled := false
+			delay := childReloadInitialDelay
+			for attempt := range childReloadStartupRetries + 1 {
+				if attempt > 0 {
+					if !waitRecoveryBackoff(ctx, delay) {
+						return
+					}
+					delay *= 2
+				}
+				if m.tryReloadAndReconcileChild(ctx, &runs[i], failID, err, seen) {
+					settled = true
+					break
+				}
+			}
+			if !settled {
+				seen[failID] = struct{}{}
+				slog.WarnContext(ctx, "workflow recovery deferring child reload after transient failure; retrying in background",
+					"parent_run_id", runs[i].ID, "child_run_id", failID, "error", err)
+				deferred = append(deferred, deferredChildRecovery{
+					parent:     runs[i],
+					childID:    failID,
+					initialErr: err,
+				})
 			}
 		}
 	}
@@ -151,6 +274,9 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 		return err
 	}
 	reconcileList(running)
+	if len(deferred) > 0 {
+		go m.retryDeferredRecoveries(ctx, deferred)
+	}
 	pausedHolding, err := m.Runs.ListPausedHoldingWorkers(ctx)
 	if err != nil {
 		return err

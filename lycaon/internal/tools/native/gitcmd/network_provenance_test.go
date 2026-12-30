@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -139,7 +140,7 @@ func TestSettleOperateEffectCertaintyOnErrorAndFailure(t *testing.T) {
 			want: toolcontract.EffectCompleted,
 		},
 		{
-			name: "failed status with observed index-only change is completed",
+			name: "failed status with observed index-only change is attempted",
 			res: git.OperationResult{
 				Attempted:     true,
 				AfterObserved: true,
@@ -148,10 +149,10 @@ func TestSettleOperateEffectCertaintyOnErrorAndFailure(t *testing.T) {
 				Before:        git.RepositoryState{Head: "aaa", Branch: "main", Index: "idx-before"},
 				After:         git.RepositoryState{Head: "aaa", Branch: "main", Index: "idx-after"},
 			},
-			want: toolcontract.EffectCompleted,
+			want: toolcontract.EffectAttempted,
 		},
 		{
-			name: "failed status with observed worktree-only change is completed",
+			name: "failed status with observed worktree-only change is attempted",
 			res: git.OperationResult{
 				Attempted:     true,
 				AfterObserved: true,
@@ -160,7 +161,7 @@ func TestSettleOperateEffectCertaintyOnErrorAndFailure(t *testing.T) {
 				Before:        git.RepositoryState{Head: "aaa", Branch: "main", Index: "idx-same", Dirty: false},
 				After:         git.RepositoryState{Head: "aaa", Branch: "main", Index: "idx-same", Dirty: true},
 			},
-			want: toolcontract.EffectCompleted,
+			want: toolcontract.EffectAttempted,
 		},
 		{
 			name: "failed status with observed stash-log-only change is completed",
@@ -175,7 +176,7 @@ func TestSettleOperateEffectCertaintyOnErrorAndFailure(t *testing.T) {
 			want: toolcontract.EffectCompleted,
 		},
 		{
-			name: "error after attempt with observed index-only change is completed",
+			name: "error after attempt with observed index-only change is attempted",
 			res: git.OperationResult{
 				Attempted:     true,
 				AfterObserved: true,
@@ -183,7 +184,7 @@ func TestSettleOperateEffectCertaintyOnErrorAndFailure(t *testing.T) {
 				After:         git.RepositoryState{Head: "aaa", Branch: "main", Index: "idx-after"},
 			},
 			err:  errors.New("record Git history failed"),
-			want: toolcontract.EffectCompleted,
+			want: toolcontract.EffectAttempted,
 		},
 	}
 	for _, tc := range cases {
@@ -246,4 +247,90 @@ func TestRunRestoreReportsWorktreeProvenanceOnlyWhenPlaced(t *testing.T) {
 	if len(flows) != 1 {
 		t.Fatalf("failed restore unexpectedly reported derived files: %+v", flows)
 	}
+}
+
+func TestSettleOperateRealRepoIndexOnlyChangesReportAttempted(t *testing.T) {
+	t.Parallel()
+	prep := Prepared{command: &command{spec: toolcontract.CommandSpecification{Name: "git commit"}}}
+
+	setupPendingMerge := func(t *testing.T) *harness {
+		t.Helper()
+		h := newEmptyHarness(t)
+		h.write("a.txt", "base\n")
+		h.git("add", "a.txt")
+		h.git("commit", "-q", "-m", "base")
+		h.git("checkout", "-q", "-b", "side")
+		h.write("side.txt", "from side\n")
+		h.git("add", "side.txt")
+		h.git("commit", "-q", "-m", "side")
+		h.git("checkout", "-q", "main")
+		h.git("merge", "--no-ff", "--no-commit", "side")
+		return h
+	}
+
+	t.Run("touched file with refused commit reports attempted", func(t *testing.T) {
+		t.Parallel()
+		h := setupPendingMerge(t)
+		lockPath := filepath.Join(h.root, ".git", "refs", "heads", "main.lock")
+		res, err := git.NewManager().Operate(t.Context(), h.root, git.OperationRequest{
+			Kind:   "merge",
+			Action: "continue",
+			Review: func(context.Context, []git.RestoreFile) error {
+				future := time.Now().Add(5 * time.Second)
+				if err := os.Chtimes(filepath.Join(h.root, "a.txt"), future, future); err != nil {
+					return err
+				}
+				return os.WriteFile(lockPath, nil, 0o600)
+			},
+		})
+		_ = os.Remove(lockPath)
+		testutil.FailErr(t, "operate merge continue", err)
+		if !res.Attempted || !res.AfterObserved || res.Status != git.OperationFailed {
+			t.Fatalf("unexpected result: attempted=%v afterObserved=%v status=%q diag=%q", res.Attempted, res.AfterObserved, res.Status, res.Diagnostics)
+		}
+		if res.Before.Index == res.After.Index {
+			t.Fatalf("expected index stat refresh to change index digest, before=%q after=%q", res.Before.Index, res.After.Index)
+		}
+		if res.Before.Head != res.After.Head {
+			t.Fatalf("refused commit moved HEAD: before=%q after=%q", res.Before.Head, res.After.Head)
+		}
+		var stdout, stderr bytes.Buffer
+		got, settleErr := settleOperate(t.Context(), prep, res, &meteredOutput{w: &stdout}, &stderr, false, nil)
+		testutil.FailErr(t, "settleOperate", settleErr)
+		if got.EffectCertainty != toolcontract.EffectAttempted {
+			t.Fatalf("EffectCertainty = %q, want %q", got.EffectCertainty, toolcontract.EffectAttempted)
+		}
+	})
+
+	t.Run("failed command that staged files reports attempted", func(t *testing.T) {
+		t.Parallel()
+		h := setupPendingMerge(t)
+		h.write("staged.txt", "ready to stage\n")
+		lockPath := filepath.Join(h.root, ".git", "refs", "heads", "main.lock")
+		res, err := git.NewManager().Operate(t.Context(), h.root, git.OperationRequest{
+			Kind:   "merge",
+			Action: "continue",
+			Paths:  []string{"staged.txt"},
+			Review: func(context.Context, []git.RestoreFile) error {
+				return os.WriteFile(lockPath, nil, 0o600)
+			},
+		})
+		_ = os.Remove(lockPath)
+		testutil.FailErr(t, "operate merge continue with staged path", err)
+		if !res.Attempted || !res.AfterObserved || res.Status != git.OperationFailed {
+			t.Fatalf("unexpected result: attempted=%v afterObserved=%v status=%q diag=%q", res.Attempted, res.AfterObserved, res.Status, res.Diagnostics)
+		}
+		if res.Before.Index == res.After.Index {
+			t.Fatalf("expected staging to change index digest, before=%q after=%q", res.Before.Index, res.After.Index)
+		}
+		if res.Before.Head != res.After.Head {
+			t.Fatalf("refused commit moved HEAD: before=%q after=%q", res.Before.Head, res.After.Head)
+		}
+		var stdout, stderr bytes.Buffer
+		got, settleErr := settleOperate(t.Context(), prep, res, &meteredOutput{w: &stdout}, &stderr, false, nil)
+		testutil.FailErr(t, "settleOperate", settleErr)
+		if got.EffectCertainty != toolcontract.EffectAttempted {
+			t.Fatalf("EffectCertainty = %q, want %q", got.EffectCertainty, toolcontract.EffectAttempted)
+		}
+	})
 }
