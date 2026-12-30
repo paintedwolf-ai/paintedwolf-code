@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -670,4 +671,213 @@ func TestPythonMutationDoorMoveOutFolderRenameAndLaterMutation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func appendOverlayFile(t *testing.T, ctx context.Context, overlay *pythondocuments.OverlayAdapter, rel string, extra []byte) {
+	t.Helper()
+	f, errno := overlay.Open(ctx, pythonruntime.OpenRequest{
+		Path:  rel,
+		Flags: pythonruntime.OpenWrite | pythonruntime.OpenAppend,
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open(%q, OpenAppend): %v", rel, errno)
+	}
+	if _, errno := f.Write(extra); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Write(%q): %v", rel, errno)
+	}
+	if errno := f.Close(); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Close(%q): %v", rel, errno)
+	}
+}
+
+func TestPythonMutationDoorMoveCyclesAndPlaceVacatingOrder(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("swap_two_files", func(t *testing.T) {
+		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+		testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("content-A"), 0o644))
+		testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("content-B"), 0o644))
+
+		if errno := overlay.Rename(ctx, "a.txt", "tmp.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename a -> tmp: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "b.txt", "a.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename b -> a: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "tmp.txt", "b.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename tmp -> b: %v", errno)
+		}
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "Settle swap two files", err)
+
+		gotA, err := os.ReadFile(filepath.Join(dir, "a.txt"))
+		testutil.FailErr(t, "read a.txt", err)
+		gotB, err := os.ReadFile(filepath.Join(dir, "b.txt"))
+		testutil.FailErr(t, "read b.txt", err)
+		if string(gotA) != "content-B" || string(gotB) != "content-A" {
+			t.Fatalf("after swap: a.txt=%q b.txt=%q, want content-B / content-A", gotA, gotB)
+		}
+		entries, err := os.ReadDir(dir)
+		testutil.FailErr(t, "readdir", err)
+		if len(entries) != 2 {
+			t.Fatalf("unexpected leftover entries after swap: %d", len(entries))
+		}
+	})
+
+	t.Run("swap_two_folders", func(t *testing.T) {
+		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+		testutil.FailErr(t, "mkdir dirA", os.MkdirAll(filepath.Join(dir, "dirA"), 0o750))
+		testutil.FailErr(t, "mkdir dirB", os.MkdirAll(filepath.Join(dir, "dirB"), 0o750))
+		testutil.FailErr(t, "seed dirA/one.txt", os.WriteFile(filepath.Join(dir, "dirA", "one.txt"), []byte("from-A"), 0o644))
+		testutil.FailErr(t, "seed dirB/two.txt", os.WriteFile(filepath.Join(dir, "dirB", "two.txt"), []byte("from-B"), 0o644))
+
+		if errno := overlay.Rename(ctx, "dirA", "tmpDir"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename dirA -> tmpDir: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "dirB", "dirA"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename dirB -> dirA: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "tmpDir", "dirB"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename tmpDir -> dirB: %v", errno)
+		}
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "Settle swap two folders", err)
+
+		gotA, err := os.ReadFile(filepath.Join(dir, "dirA", "two.txt"))
+		testutil.FailErr(t, "read dirA/two.txt", err)
+		gotB, err := os.ReadFile(filepath.Join(dir, "dirB", "one.txt"))
+		testutil.FailErr(t, "read dirB/one.txt", err)
+		if string(gotA) != "from-B" || string(gotB) != "from-A" {
+			t.Fatalf("after folder swap: dirA/two.txt=%q dirB/one.txt=%q", gotA, gotB)
+		}
+	})
+
+	t.Run("ring_of_three", func(t *testing.T) {
+		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+		testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("val-A"), 0o644))
+		testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("val-B"), 0o644))
+		testutil.FailErr(t, "seed c", os.WriteFile(filepath.Join(dir, "c.txt"), []byte("val-C"), 0o644))
+
+		if errno := overlay.Rename(ctx, "a.txt", "tmp.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename a -> tmp: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "b.txt", "a.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename b -> a: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "c.txt", "b.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename c -> b: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "tmp.txt", "c.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename tmp -> c: %v", errno)
+		}
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "Settle ring of three", err)
+
+		gotA, err := os.ReadFile(filepath.Join(dir, "a.txt"))
+		testutil.FailErr(t, "read a.txt", err)
+		gotB, err := os.ReadFile(filepath.Join(dir, "b.txt"))
+		testutil.FailErr(t, "read b.txt", err)
+		gotC, err := os.ReadFile(filepath.Join(dir, "c.txt"))
+		testutil.FailErr(t, "read c.txt", err)
+		if string(gotA) != "val-B" || string(gotB) != "val-C" || string(gotC) != "val-A" {
+			t.Fatalf("after ring: a=%q b=%q c=%q, want val-B / val-C / val-A", gotA, gotB, gotC)
+		}
+	})
+
+	t.Run("touched_later_move_chain", func(t *testing.T) {
+		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+		testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("orig-A"), 0o644))
+		testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("orig-B"), 0o644))
+
+		if errno := overlay.Rename(ctx, "a.txt", "x.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename a -> x: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "b.txt", "a.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename b -> a: %v", errno)
+		}
+		appendOverlayFile(t, ctx, overlay, "x.txt", []byte("+appended"))
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "Settle touched-later chain", err)
+
+		gotX, err := os.ReadFile(filepath.Join(dir, "x.txt"))
+		testutil.FailErr(t, "read x.txt", err)
+		gotA, err := os.ReadFile(filepath.Join(dir, "a.txt"))
+		testutil.FailErr(t, "read a.txt", err)
+		if string(gotX) != "orig-A+appended" || string(gotA) != "orig-B" {
+			t.Fatalf("after touched-later chain: x=%q a=%q, want orig-A+appended / orig-B", gotX, gotA)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "b.txt")); !os.IsNotExist(err) {
+			t.Fatalf("b.txt still exists: %v", err)
+		}
+	})
+
+	t.Run("new_file_at_vacated_source_then_append_moved", func(t *testing.T) {
+		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+		testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("orig-A"), 0o644))
+
+		if errno := overlay.Rename(ctx, "a.txt", "x.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename a -> x: %v", errno)
+		}
+		writeOverlayFile(t, ctx, overlay, "a.txt", []byte("brand-new-A"))
+		appendOverlayFile(t, ctx, overlay, "x.txt", []byte("+tail"))
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "Settle new-file at vacated source", err)
+
+		gotX, err := os.ReadFile(filepath.Join(dir, "x.txt"))
+		testutil.FailErr(t, "read x.txt", err)
+		gotA, err := os.ReadFile(filepath.Join(dir, "a.txt"))
+		testutil.FailErr(t, "read a.txt", err)
+		if string(gotX) != "orig-A+tail" || string(gotA) != "brand-new-A" {
+			t.Fatalf("after new-file: x=%q a=%q, want orig-A+tail / brand-new-A", gotX, gotA)
+		}
+	})
+
+	t.Run("stop_after_staging_step_names_hidden_file", func(t *testing.T) {
+		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+		testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("content-A"), 0o644))
+		testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("content-B"), 0o644))
+
+		if errno := overlay.Rename(ctx, "a.txt", "tmp.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename a -> tmp: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "b.txt", "a.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename b -> a: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "tmp.txt", "b.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename tmp -> b: %v", errno)
+		}
+
+		// Modify a.txt concurrently on disk while b.txt is staged first (b->a has lower seq than a->b).
+		// Wait: whichever file is NOT staged first fails on the second step; check which one stays at .pw-swap-.
+		testutil.FailErr(t, "concurrently modify a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("concurrent-A"), 0o644))
+
+		report, err := overlay.Settle(ctx, true)
+		if err == nil {
+			t.Fatal("Settle succeeded despite concurrent disk edit during swap")
+		}
+		if !strings.Contains(err.Error(), ".pw-swap-") || !strings.Contains(report.PartialFailureError, ".pw-swap-") {
+			t.Fatalf("error after staging stop did not name hidden staging file: err=%v report=%q", err, report.PartialFailureError)
+		}
+		var hiddenPath string
+		entries, readErr := os.ReadDir(dir)
+		testutil.FailErr(t, "readdir", readErr)
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".pw-swap-") {
+				hiddenPath = filepath.Join(dir, e.Name())
+			}
+		}
+		if hiddenPath == "" {
+			t.Fatalf("expected hidden staging file on disk after mid-swap stop, got entries: %v", entries)
+		}
+		gotHidden, err := os.ReadFile(hiddenPath)
+		testutil.FailErr(t, "read hidden staging file", err)
+		if string(gotHidden) != "content-B" {
+			t.Fatalf("hidden staging file content = %q, want content-B", gotHidden)
+		}
+	})
 }

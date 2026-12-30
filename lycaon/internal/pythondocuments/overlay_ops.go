@@ -946,17 +946,6 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 		})
 		for _, ch := range children {
 			delete(a.overlay, ch.oldK)
-			// If a file was moved out of oldKey before this folder rename,
-			// record that this folder move must publish after that moved node,
-			// independent of any later sequence-number bumps on the moved node.
-			if ch.node.kind == nodeTombstone && ch.node.movedNode != nil {
-				movedKey := a.canonicalKey(ch.node.movedNode.target)
-				if !isDescendantKey(movedKey, oldKey) && movedKey != oldKey {
-					oldNode.mu.Lock()
-					oldNode.afterNodes = append(oldNode.afterNodes, ch.node.movedNode)
-					oldNode.mu.Unlock()
-				}
-			}
 			childOldTarget := ch.node.target
 			childNewTarget := childOldTarget
 			childNewTarget.RelPath = relocateRelPath(cleanRelPath(childOldTarget.RelPath), oldRel, newRel)
