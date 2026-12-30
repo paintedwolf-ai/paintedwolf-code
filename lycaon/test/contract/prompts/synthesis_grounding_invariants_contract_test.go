@@ -36,7 +36,7 @@ func TestSynthesisGroundingInvariants_closeoutCitationAuditUsesCloseoutEvidenceU
 	child, err := sessions.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: orchestration.ProfileRepoResearcher, Prompt: "survey"})
 	testutil.FailErr(t, "create child", err)
 	grepJSON := `{"matches":[{"path":"internal/retention.go","line":1,"content":"package retention"}]}`
-	_, _, err = sessions.Evidence.CommitEvidenceToolResult(ctx, child.ID, root, "grep", map[string]any{"path": ".", "pattern": "retention"}, grepJSON)
+	_, _, err = sessions.Evidence.CommitEvidenceToolOutput(ctx, child.ID, root, "grep", map[string]any{"path": ".", "pattern": "retention"}, evidence.ToolOutput{Body: grepJSON}, "")
 	testutil.FailErr(t, "commit leg evidence", err)
 
 	services := worker.NewSQLServices(sqlDB, 4)
@@ -76,7 +76,7 @@ func TestSynthesisGroundingInvariants_dispatchedLegEvidenceIsObserved(t *testing
 	testutil.FailErr(t, "CreateChild", err)
 
 	grepJSON := `{"matches":[{"path":"src/a.go","line":1,"content":"package a"}]}`
-	_, _, err = store.Evidence.CommitEvidenceToolResult(ctx, child.ID, root, "grep", map[string]any{"path": ".", "pattern": "package"}, grepJSON)
+	_, _, err = store.Evidence.CommitEvidenceToolOutput(ctx, child.ID, root, "grep", map[string]any{"path": ".", "pattern": "package"}, evidence.ToolOutput{Body: grepJSON}, "")
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 
 	ev, err := guidance.UnionLegEvidence(ctx, store.Evidence, []guidance.EvidenceLeg{{ChildSessionID: child.ID}})

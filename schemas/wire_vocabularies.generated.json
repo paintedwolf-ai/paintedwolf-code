@@ -730,8 +730,7 @@
         "credential_file",
         "key_material",
         "control_plane_read",
-        "control_plane_write",
-        "records"
+        "control_plane_write"
       ]
     },
     "ArtifactRetentionClass": {

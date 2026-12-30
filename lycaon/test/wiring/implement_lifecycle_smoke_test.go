@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -274,7 +275,7 @@ func completeWorkerWrite(t *testing.T, h *Harness, sess *wire.Session, job wire.
 		},
 		completedWriteToolResult(callID, note),
 	))
-	_, _, err = h.Store.Evidence.CommitEvidenceToolResult(ctx, child.ID, dir, "write", map[string]any{"path": "main.go", "content": content}, note)
+	_, _, err = h.Store.Evidence.CommitEvidenceToolOutput(ctx, child.ID, dir, "write", map[string]any{"path": "main.go", "content": content}, evidence.ToolOutput{Body: note}, "")
 	testutil.FailErr(t, "CommitEvidenceToolResult "+callID, err)
 	testutil.FailErr(t, "DrainPendingWorkerJobs "+callID, DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID))
 	testutil.FailErr(t, "PromotePendingWriteOverlays "+callID, PromotePendingWriteOverlays(ctx, h, sess.ProjectID, sess.ID))

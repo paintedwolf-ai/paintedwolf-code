@@ -70,10 +70,10 @@ func TestGB03V07InProcessRestartAndUnreadableLedger(t *testing.T) {
 		}
 
 		// Commit read#1 cleanly.
-		h1, _, err := st1.Evidence.CommitEvidenceToolResult(
+		h1, _, err := st1.Evidence.CommitEvidenceToolOutput(
 			ctx, sess.ID, dir, "read",
 			map[string]any{"path": "a.go"},
-			"1\tpackage demo\n2\tfunc Alpha() int { return 1 }\n",
+			evidence.ToolOutput{Body: "1\tpackage demo\n2\tfunc Alpha() int { return 1 }\n"}, "",
 		)
 		if err != nil {
 			t.Fatalf("commit read#1: %v", err)
@@ -82,10 +82,10 @@ func TestGB03V07InProcessRestartAndUnreadableLedger(t *testing.T) {
 		// Abort/crash before commit of a second read via cancelled context.
 		canceledCtx, cancel := context.WithCancel(ctx)
 		cancel()
-		hAborted, _, abortErr := st1.Evidence.CommitEvidenceToolResult(
+		hAborted, _, abortErr := st1.Evidence.CommitEvidenceToolOutput(
 			canceledCtx, sess.ID, dir, "read",
 			map[string]any{"path": "b.go"},
-			"1\tpackage demo\n2\tfunc Beta() int { return 2 }\n",
+			evidence.ToolOutput{Body: "1\tpackage demo\n2\tfunc Beta() int { return 2 }\n"}, "",
 		)
 
 		// Restart: close DB1, open fresh DB2 + fresh store on same path.
@@ -96,10 +96,10 @@ func TestGB03V07InProcessRestartAndUnreadableLedger(t *testing.T) {
 		st2.SetDataDir(dir)
 
 		evAfterCrash, loadErr := st2.Evidence.LoadLedger(ctx, sess.ID)
-		h2, _, commit2Err := st2.Evidence.CommitEvidenceToolResult(
+		h2, _, commit2Err := st2.Evidence.CommitEvidenceToolOutput(
 			ctx, sess.ID, dir, "read",
 			map[string]any{"path": "b.go"},
-			"1\tpackage demo\n2\tfunc Beta() int { return 2 }\n",
+			evidence.ToolOutput{Body: "1\tpackage demo\n2\tfunc Beta() int { return 2 }\n"}, "",
 		)
 
 		var reasons []string
@@ -156,10 +156,10 @@ func TestGB03V07InProcessRestartAndUnreadableLedger(t *testing.T) {
 		}
 
 		body := "1\tpackage demo\n2\tfunc Alpha() int { return 42 }\n3\t// end\n"
-		h1, _, err := st1.Evidence.CommitEvidenceToolResult(
+		h1, _, err := st1.Evidence.CommitEvidenceToolOutput(
 			ctx, sess.ID, dir, "read",
 			map[string]any{"path": "a.go"},
-			body,
+			evidence.ToolOutput{Body: body}, "",
 		)
 		if err != nil {
 			t.Fatalf("commit read#1: %v", err)
@@ -182,10 +182,10 @@ func TestGB03V07InProcessRestartAndUnreadableLedger(t *testing.T) {
 		)
 
 		// Verify next commit after restart mints read#2 without handle reuse.
-		h2, _, commit2Err := st2.Evidence.CommitEvidenceToolResult(
+		h2, _, commit2Err := st2.Evidence.CommitEvidenceToolOutput(
 			ctx, sess.ID, dir, "read",
 			map[string]any{"path": "b.go"},
-			"1\tpackage demo\n2\tfunc Beta() int { return 7 }\n",
+			evidence.ToolOutput{Body: "1\tpackage demo\n2\tfunc Beta() int { return 7 }\n"}, "",
 		)
 
 		var reasons []string
@@ -236,10 +236,10 @@ func TestGB03V07InProcessRestartAndUnreadableLedger(t *testing.T) {
 			t.Fatalf("create session: %v", err)
 		}
 
-		if _, _, err := st.Evidence.CommitEvidenceToolResult(
+		if _, _, err := st.Evidence.CommitEvidenceToolOutput(
 			ctx, sess.ID, dir, "read",
 			map[string]any{"path": "a.go"},
-			"1\tpackage demo\n2\tfunc Alpha() int { return 42 }\n",
+			evidence.ToolOutput{Body: "1\tpackage demo\n2\tfunc Alpha() int { return 42 }\n"}, "",
 		); err != nil {
 			t.Fatalf("commit read#1: %v", err)
 		}
@@ -333,10 +333,10 @@ func TestGB03V07InProcessRestartAndUnreadableLedger(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create session: %v", err)
 		}
-		if _, _, err := st.Evidence.CommitEvidenceToolResult(
+		if _, _, err := st.Evidence.CommitEvidenceToolOutput(
 			ctx, sess.ID, dir, "read",
 			map[string]any{"path": "a.go"},
-			"1\tpackage demo\n",
+			evidence.ToolOutput{Body: "1\tpackage demo\n"}, "",
 		); err != nil {
 			t.Fatalf("commit read#1: %v", err)
 		}

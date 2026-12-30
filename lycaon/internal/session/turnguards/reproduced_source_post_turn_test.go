@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -276,7 +277,7 @@ func TestReproducedSourcePostTurnEndToEnd(t *testing.T) {
 		})
 		testutil.FailErr(t, "spawn worker session", err)
 
-		_, _, err = fix.store.Evidence.CommitEvidenceToolResult(t.Context(), workerSess.ID, fix.rootDir, "read", map[string]any{"path": "service.go"}, source40)
+		_, _, err = fix.store.Evidence.CommitEvidenceToolOutput(t.Context(), workerSess.ID, fix.rootDir, "read", map[string]any{"path": "service.go"}, evidence.ToolOutput{Body: source40}, "")
 		testutil.FailErr(t, "commit worker read evidence", err)
 
 		reject, blocked := fix.mgr.Coordinator.Guards.AfterTurn(t.Context(), workerSess, pastedAnswer, true)

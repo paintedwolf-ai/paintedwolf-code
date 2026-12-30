@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -99,8 +100,9 @@ func (m *Service) Read(ctx context.Context, child *api.Session, job *api.WorkerT
 	if err != nil {
 		return "", "", err
 	}
-	args := map[string]any{"path": path}
-	handle, patched, err := m.evidenceStore.CommitEvidenceToolResult(ctx, child.ID, projectDir, "read", args, content)
+	args := map[string]any{"path": m.transcript.ScreenSessionText(ctx, child.ID, path)}
+	output := evidence.ToolOutput{Body: m.transcript.ScreenSessionText(ctx, child.ID, content)}
+	handle, patched, err := m.evidenceStore.CommitEvidenceToolOutput(ctx, child.ID, projectDir, "read", args, output, "")
 	if err != nil {
 		return "", "", err
 	}
@@ -115,7 +117,7 @@ func (m *Service) Read(ctx context.Context, child *api.Session, job *api.WorkerT
 		EvidenceHandles: []string{handle},
 		ToolResult:      &api.ToolResult{Content: patched, Tool: "read", ToolCallID: tctx.Identity.ToolCallID, AssistantMessageID: assistant.ID, ToolArgs: args, Outcome: api.ToolResultOutcomeCompleted},
 	}
-	if err := m.transcriptStore.AppendMessages(ctx, child.ID, assistant, result); err != nil {
+	if err := m.transcript.Append(ctx, child.ID, assistant, result); err != nil {
 		return "", "", err
 	}
 	return handle, patched, nil
