@@ -43,9 +43,9 @@ func TestLivingChatDisposalKeepsOutputSequenceAndGapHistory(t *testing.T) {
 			sessionID := "chat-" + tc.name
 
 			h1 := runCompletedProgramChunk(t, reg, sessionID, "proj-1", "round-one\n")
-			last1 := reg.Output.LastNumber(sessionID)
+			last1 := reg.jobs.lastOutput()[sessionID]
 			if last1 == 0 {
-				t.Fatalf("LastNumber(%q) after round 1 = 0, want > 0", sessionID)
+				t.Fatalf("last output of %q after round 1 = 0, want > 0", sessionID)
 			}
 
 			testutil.FailErr(t, "dispose living session ("+string(tc.reason)+")",
@@ -58,9 +58,9 @@ func TestLivingChatDisposalKeepsOutputSequenceAndGapHistory(t *testing.T) {
 
 			// A subsequent round in the same chat must continue strictly above last1.
 			_ = runCompletedProgramChunk(t, reg, sessionID, "proj-1", "round-two\n")
-			last2 := reg.Output.LastNumber(sessionID)
+			last2 := reg.jobs.lastOutput()[sessionID]
 			if last2 <= last1 {
-				t.Fatalf("LastNumber(%q) after round 2 = %d, want > %d (must not reset after %s)", sessionID, last2, last1, tc.reason)
+				t.Fatalf("last output of %q after round 2 = %d, want > %d (must not reset after %s)", sessionID, last2, last1, tc.reason)
 			}
 			if forgotten := reg.Output.Forgotten(sessionID); forgotten[h1] != last1 {
 				t.Fatalf("Forgotten(%q)[%q] after round 2 = %d, want %d", sessionID, h1, forgotten[h1], last1)
@@ -103,8 +103,8 @@ func TestDeletedChatOrProjectReleasesOutputSequenceAfterRunningJobEnds(t *testin
 			testutil.FailErr(t, "start running job", err)
 			testutil.AwaitClosed(t, "initial output written", wrote)
 
-			if got := reg.Output.LastNumber(sessionID); got == 0 {
-				t.Fatalf("LastNumber(%q) while running = 0, want > 0", sessionID)
+			if got := reg.jobs.lastOutput()[sessionID]; got == 0 {
+				t.Fatalf("last output of %q while running = 0, want > 0", sessionID)
 			}
 
 			disposeDone := make(chan error, 1)
@@ -120,8 +120,8 @@ func TestDeletedChatOrProjectReleasesOutputSequenceAfterRunningJobEnds(t *testin
 			close(release)
 			testutil.FailErr(t, "dispose "+tc.name, <-disposeDone)
 
-			if got := reg.Output.LastNumber(sessionID); got != 0 {
-				t.Fatalf("LastNumber(%q) after %s = %d, want 0", sessionID, tc.reason, got)
+			if got := reg.jobs.lastOutput()[sessionID]; got != 0 {
+				t.Fatalf("last output of %q after %s = %d, want 0", sessionID, tc.reason, got)
 			}
 			if forgotten := reg.Output.Forgotten(sessionID); len(forgotten) != 0 {
 				t.Fatalf("Forgotten(%q) after %s = %v, want empty", sessionID, tc.reason, forgotten)

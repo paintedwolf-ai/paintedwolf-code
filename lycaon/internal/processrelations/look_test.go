@@ -2,7 +2,6 @@ package processrelations
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -136,7 +136,7 @@ func TestARunningCommandsNumberIsThatOfItsRows(t *testing.T) {
 	})
 	source := f.source("session")
 	read, refusals := source.Snapshot, 1
-	source.Snapshot = func(ctx context.Context, fn func(*sql.Tx) error) error {
+	source.Snapshot = func(ctx context.Context, fn func(processruns.Moment) error) error {
 		refusals++
 		lease.mu.Lock()
 		lease.refusals = refused(refusals)

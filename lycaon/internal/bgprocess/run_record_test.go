@@ -2,9 +2,11 @@ package bgprocess_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"runtime"
 	"slices"
@@ -93,13 +95,13 @@ func (l *runLedger) End(_ context.Context, _ processruns.Run, end processruns.En
 	return l.refuseEnd == nil, l.refuseEnd
 }
 
-func (l *runLedger) Unrecorded(string) map[string]processruns.End {
+func (l *runLedger) Unrecorded() map[processruns.Run]processruns.End {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	owed := map[string]processruns.End{}
+	owed := map[processruns.Run]processruns.End{}
 	if l.refuseEnd != nil {
 		for i, end := range l.ends {
-			owed[l.starts[i].Handle] = end
+			owed[processruns.Run{SessionID: l.starts[i].SessionID, Handle: l.starts[i].Handle}] = end
 		}
 	}
 	return owed
@@ -233,8 +235,9 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 					testutil.FailErr(t, "start job", err)
 					ending.end(t, registry, handle)
 
-					live, _ := registry.LiveRuns(runSession)
-					held := live[handle].End
+					at, err := registry.Moment(t.Context(), func() (*sql.Tx, error) { return nil, nil })
+					testutil.FailErr(t, "look at the runs", err)
+					held := at.Live[runSession][handle].End
 					ledger.mu.Lock()
 					defer ledger.mu.Unlock()
 					if len(ledger.starts) != 1 || ledger.starts[0].Handle != handle || len(ledger.early) != 0 {
@@ -303,7 +306,7 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 						t.Errorf("the ledger listed the exit before its record: %+v", job)
 					}
 				}
-				rows, err := registry.Output.Rows(t.Context(), start.SessionID, registry.Output.LastNumber(start.SessionID), start.Handle)
+				rows, err := registry.Output.Rows(t.Context(), start.SessionID, math.MaxUint64, start.Handle)
 				if err != nil || len(rows.Tasks) != 1 || !rows.Tasks[0].Ended {
 					t.Errorf("output rows at the end = %+v, %v", rows, err)
 				}

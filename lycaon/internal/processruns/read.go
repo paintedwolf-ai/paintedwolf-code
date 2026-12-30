@@ -25,6 +25,9 @@ type Task struct {
 	Outcome        Outcome
 	Reason         Reason
 	CurrentAttempt int
+	StartedAt      time.Time
+	// Unrecorded means the database does not hold the end yet.
+	Unrecorded bool
 }
 
 // Live is what only the running host knows about a job.
@@ -32,10 +35,21 @@ type Live struct {
 	// LastWrite is on the host's monotonic clock, and nil before the program
 	// writes.
 	LastWrite *time.Duration
-	// Refusals is nil when reports of them were lost.
-	Refusals *int
 	// End is the end of a job whose terminal record could not be written.
 	End *End
+}
+
+// Moment is what one statement knows of the commands: a snapshot of the
+// database, and what the host running them knew as it began. A command that
+// ends later still runs in all that the statement reads, and one that has ended
+// has written nothing after its session's number in Output.
+type Moment struct {
+	Tx *sql.Tx
+	// Live and Output are keyed by session.
+	Live   map[string]map[string]Live
+	Output map[string]uint64
+	// Clock is the time on the host's monotonic clock.
+	Clock time.Duration
 }
 
 // Details is one handle's process facts, read from its current attempt.
@@ -62,18 +76,19 @@ type Details struct {
 
 const currentAttempts = `
 	FROM process_runs AS run
-	WHERE run.session_id = ? AND NOT EXISTS (
+	WHERE run.session_id = ? AND (? = '' OR run.handle = ?) AND NOT EXISTS (
 		SELECT 1 FROM process_runs AS newer
 		WHERE newer.handle = run.handle AND newer.attempt > run.attempt
 	)
 	ORDER BY run.started_at, run.handle`
 
-// Tasks reads the session's handles in start order. live is what the host
-// running the jobs knows.
-func Tasks(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Live) ([]Task, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT handle, attempt, outcome IS NOT NULL, COALESCE(sub_state, ''), COALESCE(outcome, ''), COALESCE(reason, '')`+
-		currentAttempts, sessionID)
+// Tasks reads the session's handles in start order, or only the one handle
+// names.
+func Tasks(ctx context.Context, at Moment, sessionID, handle string) ([]Task, error) {
+	live := at.Live[sessionID]
+	rows, err := at.Tx.QueryContext(ctx, `
+		SELECT handle, attempt, outcome IS NOT NULL, COALESCE(sub_state, ''), COALESCE(outcome, ''), COALESCE(reason, ''), started_at`+
+		currentAttempts, sessionID, handle, handle)
 	if err != nil {
 		return nil, fmt.Errorf("read process tasks: %w", err)
 	}
@@ -81,12 +96,18 @@ func Tasks(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Li
 	var tasks []Task
 	for rows.Next() {
 		task := Task{State: TaskRunning}
-		var ended bool
-		if err := rows.Scan(&task.ID, &task.CurrentAttempt, &ended, &task.SubState, &task.Outcome, &task.Reason); err != nil {
+		var (
+			ended     bool
+			startedAt string
+		)
+		if err := rows.Scan(&task.ID, &task.CurrentAttempt, &ended, &task.SubState, &task.Outcome, &task.Reason, &startedAt); err != nil {
 			return nil, fmt.Errorf("read process task: %w", err)
 		}
+		if task.StartedAt, err = db.ParseTime(startedAt); err != nil {
+			return nil, fmt.Errorf("read start of %s: %w", task.ID, err)
+		}
 		if end := live[task.ID].End; end != nil && !ended {
-			ended, task.SubState, task.Outcome, task.Reason = true, end.SubState, end.Outcome, end.Reason
+			ended, task.Unrecorded, task.SubState, task.Outcome, task.Reason = true, true, end.SubState, end.Outcome, end.Reason
 		}
 		if ended {
 			task.State = TaskDone
@@ -96,13 +117,13 @@ func Tasks(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Li
 	return tasks, rows.Err()
 }
 
-// ReadDetails reads the session's process facts. live and now come from the
-// host that is running the jobs, on one monotonic clock.
-func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Live, now time.Duration) ([]Details, error) {
-	rows, err := tx.QueryContext(ctx, `
+// ReadDetails reads the session's process facts.
+func ReadDetails(ctx context.Context, at Moment, sessionID string) ([]Details, error) {
+	live, now := at.Live[sessionID], at.Clock
+	rows, err := at.Tx.QueryContext(ctx, `
 		SELECT handle, incarnation, mode, command, exit_code, COALESCE(signal, ''), refusals,
 			COALESCE(reason, ''), COALESCE(failure, ''), started_at, ended_at, COALESCE(sub_state, '')`+
-		currentAttempts, sessionID)
+		currentAttempts, sessionID, "", "")
 	if err != nil {
 		return nil, fmt.Errorf("read process details: %w", err)
 	}

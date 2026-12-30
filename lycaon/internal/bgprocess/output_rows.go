@@ -131,13 +131,16 @@ func (o OutputRows) ByNumber() OutputRows {
 	return out
 }
 
-// LastNumber is the number of the last chunk the session's jobs have written.
-func (r *Output) LastNumber(sessionID string) uint64 {
-	sequence := r.jobs.peekSequence(sessionID)
-	if sequence == nil {
-		return 0
+// lastOutput is, by session, the number of the last chunk its jobs have written.
+func (r *processTable) lastOutput() map[string]uint64 {
+	r.mu.Lock()
+	sequences := maps.Clone(r.sequences)
+	r.mu.Unlock()
+	last := make(map[string]uint64, len(sequences))
+	for sessionID, sequence := range sequences {
+		last[sessionID] = sequence.current()
 	}
-	return sequence.current()
+	return last
 }
 
 // Rows reads the retained output of the session's jobs in sequence order. With

@@ -125,18 +125,11 @@ func (s *Store) WriteOwed(ctx context.Context) error {
 	return refused
 }
 
-// Unrecorded returns, by handle, the ends of the session's runs that the
-// database does not hold yet.
-func (s *Store) Unrecorded(sessionID string) map[string]End {
+// Unrecorded returns the ends that the database does not hold yet.
+func (s *Store) Unrecorded() map[Run]End {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ends := map[string]End{}
-	for run, end := range s.owed {
-		if run.SessionID == sessionID {
-			ends[run.Handle] = end
-		}
-	}
-	return ends
+	return maps.Clone(s.owed)
 }
 
 // writeEnd writes the first terminal record of an attempt of this boot, or of

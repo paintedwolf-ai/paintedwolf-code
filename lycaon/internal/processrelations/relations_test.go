@@ -62,13 +62,15 @@ func (f fixture) readers(session string) *recordrelations.Readers {
 }
 
 func (f fixture) source(session string) Source {
-	return Source{SessionID: session, Jobs: f.jobs, Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
-		tx, err := f.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	return Source{SessionID: session, Jobs: f.jobs, Snapshot: func(ctx context.Context, read func(processruns.Moment) error) error {
+		at, err := f.jobs.Moment(ctx, func() (*sql.Tx, error) {
+			return f.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		})
 		if err != nil {
 			return err
 		}
-		defer func() { _ = tx.Rollback() }()
-		return read(tx)
+		defer func() { _ = at.Tx.Rollback() }()
+		return read(at)
 	}}
 }
 

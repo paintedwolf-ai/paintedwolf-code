@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -40,6 +41,9 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	ends := []*processruns.End{nil, new(exited), new(processruns.Stopped(processruns.ReasonTimedOut)), new(processruns.Unavailable(processruns.ReasonCapacity))}
 
 	live := map[string]processruns.Live{}
+	known := func(tx *sql.Tx) processruns.Moment {
+		return processruns.Moment{Tx: tx, Live: map[string]map[string]processruns.Live{"session": live}, Clock: 9 * time.Second}
+	}
 	var wantTasks []processruns.Task
 	var wantDetails []processruns.Details
 	number := 0
@@ -57,14 +61,14 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 						Handle: handle, SessionID: "session", Mode: mode, Command: "make " + handle, StartedAt: started,
 					})
 					testutil.FailErr(t, "record start", err)
-					task := processruns.Task{ID: handle, State: processruns.TaskRunning, CurrentAttempt: 1}
+					task := processruns.Task{ID: handle, State: processruns.TaskRunning, CurrentAttempt: 1, StartedAt: started}
 					detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Command: "make " + handle, StartedAt: started}
 					if tracked {
-						known := processruns.Live{}
+						job := processruns.Live{}
 						if wrote {
-							known.LastWrite, detail.Quiet = new(2*time.Second), new(7*time.Second)
+							job.LastWrite, detail.Quiet = new(2*time.Second), new(7*time.Second)
 						}
-						live[handle] = known
+						live[handle] = job
 					}
 					if end != nil {
 						final := *end
@@ -73,11 +77,12 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 							_, err := store.End(t.Context(), run, final)
 							testutil.FailErr(t, "record end", err)
 						} else {
-							known := live[handle]
-							known.End = &final
-							live[handle] = known
+							job := live[handle]
+							job.End = &final
+							live[handle] = job
 						}
 						task.State, task.SubState, task.Outcome, task.Reason = processruns.TaskDone, final.SubState, final.Outcome, final.Reason
+						task.Unrecorded = !written
 						detail.EndedAt, detail.Refusals, detail.Unrecorded = new(final.At), final.Refusals, !written
 						detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
 					}
@@ -92,13 +97,21 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	check := func(label string) {
 		t.Helper()
 		tasks := inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Task, error) {
-			return processruns.Tasks(t.Context(), tx, "session", live)
+			return processruns.Tasks(t.Context(), known(tx), "session", "")
 		})
 		if !reflect.DeepEqual(tasks, wantTasks) {
 			t.Fatalf("%s: tasks = %+v\nwant %+v", label, tasks, wantTasks)
 		}
+		for _, want := range append(slices.Clone(wantTasks), processruns.Task{ID: "elsewhere"}) {
+			one := inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Task, error) {
+				return processruns.Tasks(t.Context(), known(tx), "session", want.ID)
+			})
+			if mine := want.State != ""; mine && !reflect.DeepEqual(one, []processruns.Task{want}) || !mine && len(one) != 0 {
+				t.Fatalf("%s: task %s alone = %+v, want %+v", label, want.ID, one, want)
+			}
+		}
 		details := inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Details, error) {
-			return processruns.ReadDetails(t.Context(), tx, "session", live, 9*time.Second)
+			return processruns.ReadDetails(t.Context(), known(tx), "session")
 		})
 		for i := range details {
 			if !reflect.DeepEqual(details[i], wantDetails[i]) {
@@ -116,7 +129,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 		INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, command, started_at)
 		SELECT handle, 2, session_id, 'boot-2', mode, command, started_at FROM process_runs WHERE handle = 'run-05'`)
 	testutil.FailErr(t, "record second attempt", err)
-	wantTasks[4] = processruns.Task{ID: "run-05", State: processruns.TaskRunning, CurrentAttempt: 2}
+	wantTasks[4] = processruns.Task{ID: "run-05", State: processruns.TaskRunning, CurrentAttempt: 2, StartedAt: wantTasks[4].StartedAt}
 	wantDetails[4] = processruns.Details{ID: "run-05", Incarnation: "boot-2", Mode: "background", Command: "make run-05", StartedAt: wantDetails[4].StartedAt}
 	check("second attempt")
 
@@ -125,7 +138,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	// refused and how long it was silent are unknown.
 	testutil.FailErr(t, "recover", processruns.New(database, "boot-3", plainCommand).RecoverLost(t.Context()))
 	for i, task := range inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Task, error) {
-		return processruns.Tasks(t.Context(), tx, "session", nil)
+		return processruns.Tasks(t.Context(), processruns.Moment{Tx: tx}, "session", "")
 	}) {
 		unrecorded := wantTasks[i].State == processruns.TaskRunning || live[task.ID].End != nil
 		if task.State != processruns.TaskDone || unrecorded != (task.Outcome == processruns.OutcomeLost) {
@@ -133,7 +146,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 		}
 	}
 	details := inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Details, error) {
-		return processruns.ReadDetails(t.Context(), tx, "session", live, 9*time.Second)
+		return processruns.ReadDetails(t.Context(), known(tx), "session")
 	})
 	for _, detail := range details {
 		if detail.Reason == processruns.ReasonEndUnknown && (detail.Quiet != nil || detail.Refusals != nil || detail.EndedAt != nil) {

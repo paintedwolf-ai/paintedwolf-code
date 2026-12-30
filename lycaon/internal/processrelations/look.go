@@ -2,7 +2,6 @@ package processrelations
 
 import (
 	"context"
-	"database/sql"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -44,14 +43,13 @@ func (s *source) look(ctx context.Context) (look, error) {
 	if scope != nil && s.scope == scope {
 		return s.seen, nil
 	}
-	s.Jobs.Output.RecordOwedEnds(ctx)
-	live, now := s.Jobs.LiveRuns(s.SessionID)
-	seen := look{live: live}
-	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
-		if seen.tasks, err = processruns.Tasks(ctx, tx, s.SessionID, live); err != nil {
+	var seen look
+	err := s.Snapshot(ctx, func(at processruns.Moment) (err error) {
+		seen.live, seen.output = at.Live[s.SessionID], at.Output[s.SessionID]
+		if seen.tasks, err = processruns.Tasks(ctx, at, s.SessionID, ""); err != nil {
 			return err
 		}
-		seen.details, err = processruns.ReadDetails(ctx, tx, s.SessionID, live, now)
+		seen.details, err = processruns.ReadDetails(ctx, at, s.SessionID)
 		return err
 	})
 	if err != nil {
@@ -59,7 +57,6 @@ func (s *source) look(ctx context.Context) (look, error) {
 	}
 	// What a command writes, reaches or is refused is whole before its end can be
 	// seen, so these follow the ends.
-	seen.output = s.Jobs.Output.LastNumber(s.SessionID)
 	seen.confinements, seen.confinementErr = s.Jobs.Output.Confinements(ctx, s.SessionID)
 	// A running command's number is that of the rows read here.
 	for i := range seen.details {

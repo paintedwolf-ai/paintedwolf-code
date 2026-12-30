@@ -131,9 +131,8 @@ type Recorder interface {
 	// call wrote it. Later reports, and reports from another boot, write nothing.
 	// An end that could not be written stays owed.
 	End(ctx context.Context, run Run, end End) (bool, error)
-	// Unrecorded returns, by handle, the ends of the session's runs that are
-	// still owed.
-	Unrecorded(sessionID string) map[string]End
+	// Unrecorded returns the ends that are still owed.
+	Unrecorded() map[Run]End
 	// WriteOwed writes the ends that are still owed. One that is refused again
 	// stays owed and keeps no other from its record.
 	WriteOwed(ctx context.Context) error
@@ -149,5 +148,5 @@ func (discard) Start(_ context.Context, start Start) (Run, error) {
 }
 func (discard) Background(context.Context, Run) error       { return nil }
 func (discard) End(context.Context, Run, End) (bool, error) { return true, nil }
-func (discard) Unrecorded(string) map[string]End            { return nil }
+func (discard) Unrecorded() map[Run]End                     { return nil }
 func (discard) WriteOwed(context.Context) error             { return nil }

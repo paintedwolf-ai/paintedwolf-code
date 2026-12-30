@@ -4,7 +4,6 @@ package processrelations
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"slices"
 	"time"
@@ -21,7 +20,7 @@ type Source struct {
 	SessionID string
 	Jobs      *bgprocess.Registry
 	// Snapshot runs a read in one transaction of the main database.
-	Snapshot func(context.Context, func(*sql.Tx) error) error
+	Snapshot func(context.Context, func(processruns.Moment) error) error
 }
 
 // Bind attaches the relations this source reads.

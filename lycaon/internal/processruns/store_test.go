@@ -144,7 +144,7 @@ func TestARefusedEndIsStillOwed(t *testing.T) {
 			if _, err := store.End(t.Context(), run, end); err == nil {
 				t.Fatal("the end was recorded although the database refused it")
 			}
-			if owed := store.Unrecorded("session"); len(owed) != 1 || !owed["first"].At.Equal(end.At) {
+			if owed := store.Unrecorded(); len(owed) != 1 || !owed[run].At.Equal(end.At) {
 				t.Fatalf("unrecorded ends = %+v", owed)
 			}
 			another, err := start(store, "fourth")
@@ -160,7 +160,7 @@ func TestARefusedEndIsStillOwed(t *testing.T) {
 			if got.subState != string(processruns.SubStateExited) || got.exitCode.Int64 != 3 || got.endedAt != timelayout.Format(end.At) {
 				t.Fatalf("record = %+v", got)
 			}
-			if owed := store.Unrecorded("session"); len(owed) != 0 {
+			if owed := store.Unrecorded(); len(owed) != 0 {
 				t.Fatalf("unrecorded ends after the write = %+v", owed)
 			}
 		})

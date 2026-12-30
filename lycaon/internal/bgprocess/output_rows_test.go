@@ -47,8 +47,7 @@ func endOutput(reg *Registry, proc *Process) {
 }
 
 func allRows(ctx context.Context, reg *Registry) (OutputRows, error) {
-	last := reg.Output.LastNumber("s1")
-	return reg.Output.Rows(ctx, "s1", last)
+	return reg.Output.Rows(ctx, "s1", reg.jobs.lastOutput()["s1"])
 }
 
 // outputReader takes the rows after its cursor, as an occurrence subscription does.
@@ -383,7 +382,7 @@ func TestLastWriteFollowsTheProgram(t *testing.T) {
 				want = &at
 			}
 			reg.Output.publishStream(t.Context(), proc, "stdout", 0)
-			live, _ := reg.LiveRuns("s1")
+			live := reg.liveRuns()["s1"]
 			got := live["a"].LastWrite
 			if (got == nil) != (want == nil) || got != nil && *got != *want {
 				t.Fatalf("seed %d: last write = %v, want %v", seed, got, want)
