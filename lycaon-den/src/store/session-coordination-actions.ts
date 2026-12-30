@@ -181,18 +181,19 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
     },
     applyWorkflowRunEvent(event) {
       const run = event.run;
-      if (!run && event.run_unread) {
+      if (!run && event.run_unread && event.workflow_run_id) {
+        const id = event.workflow_run_id;
         setState((draft) => {
+          const index = draft.workflowRuns.findIndex((known) => known.id === id);
+          const active = draft.activeWorkflowRun;
+          if (index < 0 && active?.id !== id) return;
           const markUnread = (known: NonNullable<AppState["activeWorkflowRun"]>) => ({
             ...known,
             ui: { current_phase_label: "", ...known.ui, waits_for_unread: "run" as const },
           });
-          draft.workflowRuns = draft.workflowRuns.map((known) =>
-            known.id === event.workflow_run_id ? markUnread(known) : known,
-          );
-          if (draft.activeWorkflowRun && draft.activeWorkflowRun.id === event.workflow_run_id) {
-            draft.activeWorkflowRun = markUnread(draft.activeWorkflowRun);
-          }
+          if (index >= 0) draft.workflowRuns[index] = markUnread(draft.workflowRuns[index]);
+          if (active?.id === id) draft.activeWorkflowRun = markUnread(active);
+          draft.workflowEventEpoch++;
         });
         return;
       }
