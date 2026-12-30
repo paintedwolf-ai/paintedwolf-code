@@ -131,8 +131,17 @@ func (p *Publisher) drainLoop() {
 			p.mu.Unlock()
 			return
 		}
-		batch := p.queue
-		p.queue = nil
+		first := p.queue[0]
+		batch := []*pendingPublish{first}
+		var rest []*pendingPublish
+		for _, item := range p.queue[1:] {
+			if sameBatchIdentity(first.req, item.req) {
+				batch = append(batch, item)
+			} else {
+				rest = append(rest, item)
+			}
+		}
+		p.queue = rest
 		p.mu.Unlock()
 
 		res, err := p.executeBatch(context.Background(), batch)
@@ -140,6 +149,10 @@ func (p *Publisher) drainLoop() {
 			waiter.done <- publishOutcome{res: res, err: err}
 		}
 	}
+}
+
+func sameBatchIdentity(a, b PublishRequest) bool {
+	return a.CheckpointID == b.CheckpointID && a.ContentDigest == b.ContentDigest
 }
 
 func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (res PublishResult, retErr error) {
@@ -191,7 +204,7 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 	}
 
 	// Step 3: Atomically publish retention references and the checkpoint manifest.
-	if err := p.commitRetentionAndPublish(ctx, manifest, retainedBlobs, inject); err != nil {
+	if err := p.commitRetentionAndPublish(ctx, token, manifest, retainedBlobs, inject); err != nil {
 		return PublishResult{}, err
 	}
 
@@ -200,10 +213,14 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 
 func (p *Publisher) commitRetentionAndPublish(
 	ctx context.Context,
+	token layeredfs.BarrierToken,
 	m Manifest,
 	blobs []string,
 	inject func(FaultStage) error,
 ) error {
+	if err := p.cfg.Core.CheckpointBarrierValid(token); err != nil {
+		return err
+	}
 	if err := inject(FaultOnRetentionCommit); err != nil {
 		return fmt.Errorf("%w: %w", ErrRetentionFailed, err)
 	}
@@ -220,6 +237,9 @@ func (p *Publisher) commitRetentionAndPublish(
 		if err := p.cfg.Callbacks.CommitRetention(ctx, m.CheckpointID, blobs, rec.GitObjects); err != nil {
 			return fmt.Errorf("%w: %w", ErrRetentionFailed, err)
 		}
+	}
+	if err := p.cfg.Core.CheckpointBarrierValid(token); err != nil {
+		return err
 	}
 	return p.cfg.Store.commitManifestAndLatest(m.CheckpointID)
 }

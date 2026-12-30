@@ -520,6 +520,31 @@ func TestRecoverTransactionRejectsInvalidPriorRecords(t *testing.T) {
 	recPath := filepath.Join(t.TempDir(), "landing.json")
 	testutil.FailErr(t, "seed record", os.WriteFile(recPath, []byte(`{"ok":true}`), 0o600))
 
+	t.Run("valid_prior_record_restored", func(t *testing.T) {
+		validRec := filepath.Join(t.TempDir(), "landing.json")
+		testutil.FailErr(t, "seed valid record", os.WriteFile(validRec, []byte(`{"ok":true}`), 0o600))
+		txDir := filepath.Join(t.TempDir(), "tx-valid")
+		txn, err := BeginTransaction(TransactionConfig{Dir: txDir, ID: "tx-valid"})
+		testutil.FailErr(t, "begin", err)
+		testutil.FailErr(t, "join record", txn.JoinRecords(validRec))
+		journal := txn.journal
+		journal.Phase = transactionPhaseApplying
+		journal.Roots, err = identifyRoots(&promotionTargets{roots: map[string]string{"primary": primary}})
+		testutil.FailErr(t, "identify roots", err)
+		testutil.FailErr(t, "save applying journal", txn.saveJournal(journal))
+
+		// Overwrite the live record during the applying phase; recovery must restore the backed-up bytes.
+		testutil.FailErr(t, "overwrite record", os.WriteFile(validRec, []byte(`{"corrupted":true}`), 0o600))
+
+		_, err = RecoverTransaction(t.Context(), TransactionConfig{Dir: txDir, ID: "tx-valid"})
+		testutil.FailErr(t, "RecoverTransaction valid prior record", err)
+		got, err := os.ReadFile(validRec)
+		testutil.FailErr(t, "read restored record", err)
+		if string(got) != `{"ok":true}` {
+			t.Fatalf("restored record = %q, want %q", string(got), `{"ok":true}`)
+		}
+	})
+
 	for _, tc := range []struct {
 		name         string
 		priorRecords map[string]string
