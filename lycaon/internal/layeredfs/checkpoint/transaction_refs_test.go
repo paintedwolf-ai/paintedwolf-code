@@ -82,7 +82,10 @@ func TestTransactionRefUndoPreservesExternalRefs(t *testing.T) {
 
 // A non-primary root's refs import into that root's own repository and roll back from it.
 func TestTransactionImportsAndRestoresRefsPerRoot(t *testing.T) {
-	roots := map[string]string{"primary": t.TempDir(), "second": t.TempDir(), "plain": t.TempDir()}
+	parent := t.TempDir()
+	neighbor := filepath.Join(parent, "repo")
+	testutil.FailErr(t, "neighbor", os.MkdirAll(filepath.Join(neighbor, ".git/objects"), 0o755))
+	roots := map[string]string{"primary": t.TempDir(), "second": neighbor + " ", "plain": t.TempDir()}
 	for _, id := range []string{"primary", "second"} {
 		testutil.FailErr(t, "objects", os.MkdirAll(filepath.Join(roots[id], ".git/objects"), 0o755))
 	}
@@ -118,6 +121,12 @@ func TestTransactionImportsAndRestoresRefsPerRoot(t *testing.T) {
 	testutil.FailErr(t, "read imported ref", err)
 	if strings.TrimSpace(string(body)) != secondOID {
 		t.Fatalf("second root ref = %q", body)
+	}
+	if _, err := os.Lstat(filepath.Join(neighbor, ".git/refs/lycaon")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ref reached a neighboring repository: %v", err)
+	}
+	if rec.TargetRoots["second"] != roots["second"] {
+		t.Fatalf("recorded target = %q, want %q", rec.TargetRoots["second"], roots["second"])
 	}
 	if rec.ImportedRefs["second:refs/lycaon/workers/worker/heads/feature"] != secondOID {
 		t.Fatalf("imported refs = %v", rec.ImportedRefs)
