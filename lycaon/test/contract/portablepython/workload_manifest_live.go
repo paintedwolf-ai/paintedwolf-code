@@ -78,29 +78,60 @@ func matchWideCounts(repos []RepoEntry, rows [][]string) error {
 	}
 	want := expectedPairCounts(repos)
 	got := make(map[string]int)
+	seenSplits := make(map[string]bool)
+	colSums := make([]int, len(langCols))
+	grandTotal := 0
+	var totalRow []string
 	for _, row := range rows[1:] {
 		if len(row) != len(header) {
 			return fmt.Errorf("wide row length mismatch")
 		}
 		if strings.EqualFold(row[0], "total") {
+			if totalRow != nil {
+				return fmt.Errorf("duplicate total row in wide counts")
+			}
+			totalRow = row
 			continue
 		}
 		split := row[0]
+		if seenSplits[split] {
+			return fmt.Errorf("duplicate split row %q in wide counts", split)
+		}
+		seenSplits[split] = true
 		rowSum := 0
 		for i, lang := range langCols {
 			v, err := strconv.Atoi(row[i+1])
 			if err != nil {
 				return err
 			}
+			if v < 0 {
+				return fmt.Errorf("negative count %d for %s/%s in wide counts", v, split, lang)
+			}
 			rowSum += v
+			colSums[i] += v
 			if v > 0 {
 				got[split+"\x00"+lang] = v
 			}
 		}
+		grandTotal += rowSum
 		if hasTotalCol {
 			tot, err := strconv.Atoi(row[len(row)-1])
 			if err != nil || tot != rowSum {
 				return fmt.Errorf("wide row total mismatch for %s", split)
+			}
+		}
+	}
+	if totalRow != nil {
+		for i, lang := range langCols {
+			tot, err := strconv.Atoi(totalRow[i+1])
+			if err != nil || tot != colSums[i] {
+				return fmt.Errorf("wide total row mismatch for %s: got %q want %d", lang, totalRow[i+1], colSums[i])
+			}
+		}
+		if hasTotalCol {
+			tot, err := strconv.Atoi(totalRow[len(totalRow)-1])
+			if err != nil || tot != grandTotal {
+				return fmt.Errorf("wide grand total mismatch: got %q want %d", totalRow[len(totalRow)-1], grandTotal)
 			}
 		}
 	}
@@ -113,19 +144,35 @@ func matchTallCounts(repos []RepoEntry, rows [][]string) error {
 	}
 	want := expectedPairCounts(repos)
 	got := make(map[string]int)
+	totalSum := 0
+	var totalRow []string
 	for _, row := range rows[1:] {
 		if len(row) != 3 {
 			return fmt.Errorf("tall row length mismatch")
 		}
 		if strings.EqualFold(row[0], "total") {
+			if totalRow != nil {
+				return fmt.Errorf("duplicate total row in tall counts")
+			}
+			totalRow = row
 			continue
 		}
 		v, err := strconv.Atoi(row[2])
 		if err != nil {
 			return err
 		}
+		if v < 0 {
+			return fmt.Errorf("negative count %d for %s/%s in tall counts", v, row[0], row[1])
+		}
+		totalSum += v
 		if v > 0 {
 			got[row[0]+"\x00"+row[1]] += v
+		}
+	}
+	if totalRow != nil {
+		tot, err := strconv.Atoi(totalRow[2])
+		if err != nil || tot != totalSum {
+			return fmt.Errorf("tall total row mismatch: got %q want %d", totalRow[2], totalSum)
 		}
 	}
 	return compareCountMaps(want, got)
