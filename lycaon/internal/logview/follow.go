@@ -374,39 +374,7 @@ func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int6
 				consumed += step
 				chunk = chunk[nl+1:]
 
-				rawLen := len(t.pendingLine) + len(part)
-				hasCR := false
-				if len(part) > 0 {
-					hasCR = part[len(part)-1] == '\r'
-				} else if len(t.pendingLine) > 0 {
-					hasCR = t.pendingLine[len(t.pendingLine)-1] == '\r'
-				}
-				contentLen := rawLen
-				if hasCR {
-					contentLen--
-				}
-				if contentLen > lineCap {
-					t.pendingLine = nil
-					continue
-				}
-
-				var line []byte
-				if len(t.pendingLine) == 0 {
-					line = part
-				} else {
-					t.pendingLine = append(t.pendingLine, part...)
-					line = t.pendingLine
-				}
-				if hasCR && len(line) > 0 {
-					line = line[:len(line)-1]
-				}
-				if len(line) > 0 {
-					var rec T
-					if json.Unmarshal(line, &rec) == nil {
-						out = append(out, rec)
-					}
-				}
-				t.pendingLine = nil
+				out = t.appendCompletedLine(out, part, lineCap)
 			}
 		}
 
@@ -431,6 +399,45 @@ func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int6
 	st.BytesRead = consumed
 	st.More = !hitEOF && t.offset < targetEnd
 	return out, st, nil
+}
+
+// appendCompletedLine checks the content length before joining the fragments.
+// A CR from a split CRLF can be the last byte of the pending fragment.
+func (t *Tailer[T]) appendCompletedLine(out []T, part []byte, lineCap int) []T {
+	rawLen := len(t.pendingLine) + len(part)
+	hasCR := false
+	if len(part) > 0 {
+		hasCR = part[len(part)-1] == '\r'
+	} else if len(t.pendingLine) > 0 {
+		hasCR = t.pendingLine[len(t.pendingLine)-1] == '\r'
+	}
+	contentLen := rawLen
+	if hasCR {
+		contentLen--
+	}
+	if contentLen > lineCap {
+		t.pendingLine = nil
+		return out
+	}
+
+	var line []byte
+	if len(t.pendingLine) == 0 {
+		line = part
+	} else {
+		t.pendingLine = append(t.pendingLine, part...)
+		line = t.pendingLine
+	}
+	if hasCR && len(line) > 0 {
+		line = line[:len(line)-1]
+	}
+	if len(line) > 0 {
+		var rec T
+		if json.Unmarshal(line, &rec) == nil {
+			out = append(out, rec)
+		}
+	}
+	t.pendingLine = nil
+	return out
 }
 
 // PollWithStatus returns newly appended records and reports whether the underlying
