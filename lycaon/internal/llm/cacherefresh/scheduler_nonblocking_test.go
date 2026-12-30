@@ -27,9 +27,8 @@ func TestStartSchedulerDoesNotBlockTicksOnSlowRefreshAndDeduplicatesInFlightKey(
 			case aStarted <- struct{}{}:
 			default:
 			}
-			select {
-			case <-releaseA:
-			case <-ctx.Done():
+			<-releaseA
+			if ctx.Err() != nil {
 				return DispatchResult{Err: ctx.Err()}
 			}
 			return DispatchResult{
@@ -109,11 +108,19 @@ func TestStartSchedulerDoesNotBlockTicksOnSlowRefreshAndDeduplicatesInFlightKey(
 		t.Fatalf("agent B refresh calls = %d, want 1", got)
 	}
 
-	close(releaseA)
+	// Keep A blocked across Stop to prove the scheduler waits for in-flight workers.
 	mgr.Stop()
 	select {
 	case <-done:
+		close(releaseA)
+		t.Fatal("scheduler exited before in-flight refresh A completed")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(releaseA)
+	select {
+	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("scheduler did not exit after Stop")
+		t.Fatal("scheduler did not exit after in-flight refresh finished")
 	}
 }
