@@ -1865,6 +1865,12 @@
       "severity": "info",
       "summary": "Overlay {{ paintedwolf.overlay_id }} was orphaned because its base {{ paintedwolf.base_overlay_id }} was rejected."
     },
+    "OVERLAY_PROMOTE_BLOCKED": {
+      "branch_instruction": "Keep the saved result, clear what stands in the way, and land it again instead of discarding or repeating the work.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is kept, but destination state blocked landing"
+    },
     "OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE": {
       "branch_instruction": "Reject the unusable result and run a fresh worker round instead of retrying landing.",
       "category": "recoverable",
