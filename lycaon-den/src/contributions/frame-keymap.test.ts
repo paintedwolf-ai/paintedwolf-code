@@ -160,13 +160,27 @@ describe("frameKeymapSource", () => {
       return dispatchKeyboardEvent(event);
     };
     try {
+      // Bare second key inside an input without a leader must not fire go-composer.
+      expect(fire({ key: "i" }).handled).toBe(false);
+      expect(composerRan).not.toHaveBeenCalled();
+
+      // Leader followed by a non-matching chord must not fire go-composer.
+      expect(fire({ key: ";", metaKey: true }).handled).toBe(true);
+      expect(fire({ key: "z" }).handled).toBe(false);
+      expect(composerRan).not.toHaveBeenCalled();
+
       // Stock leader (Mod+;) followed by I fires go-composer inside an editable input.
       expect(fire({ key: ";", metaKey: true }).handled).toBe(true);
       expect(fire({ key: "i" }).handled).toBe(true);
       expect(composerRan).toHaveBeenCalledTimes(1);
 
-      // Remapped leader (Mod+') followed by I also honors allow_in_input on the second chord.
+      // Remapped leader (Mod+') followed by I also honors allow_in_input on the second chord,
+      // while the previous stock leader no longer triggers it.
       setShortcutOverrides({ [NAV_LEADER_ID]: "Mod+'" });
+      expect(fire({ key: ";", metaKey: true }).handled).toBe(false);
+      expect(fire({ key: "i" }).handled).toBe(false);
+      expect(composerRan).toHaveBeenCalledTimes(1);
+
       expect(fire({ key: "'", metaKey: true }).handled).toBe(true);
       expect(fire({ key: "i" }).handled).toBe(true);
       expect(composerRan).toHaveBeenCalledTimes(2);
