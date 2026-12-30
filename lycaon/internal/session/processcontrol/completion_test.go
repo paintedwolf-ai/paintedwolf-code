@@ -3,11 +3,13 @@ package processcontrol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
@@ -79,8 +81,15 @@ func (f *completionFixture) SessionSleepingOnRefusal(sessionID, handle string) b
 func (f *completionFixture) NudgeProcessFinished(context.Context, string, string, anchor.Envelope) {
 	f.wakes = append(f.wakes, anchor.ProcessFinished)
 }
-func (f *completionFixture) NudgeProcessRefused(context.Context, string, string, anchor.Envelope) {
+func (f *completionFixture) NudgeProcessRefused(ctx context.Context, sessionID, handle string, _ anchor.Envelope) *actionoutcome.Ticket {
+	if !f.SessionSleepingOnRefusal(sessionID, handle) {
+		return nil
+	}
 	f.wakes = append(f.wakes, anchor.ProcessRefused)
+	s := &actionoutcome.Session{Wakes: actionoutcome.NewHistory[actionoutcome.WakeRecord](1)}
+	ticket := s.Receive(ctx, sessionID, 1, string(anchor.ProcessRefused))
+	ticket.Record(api.WakeStateRoutedToWait, "", "", "lease-1")
+	return ticket
 }
 
 func newCompletionFixtureService(t *testing.T, f *completionFixture) *Service {
@@ -112,7 +121,7 @@ func TestCommandSettlementRetainsReportAndWakesOnlySubscribedWait(t *testing.T) 
 	if len(f.emitted) != 1 || len(f.wakes) != 1 {
 		t.Fatalf("unsubscribed completion wake=%v emit=%v", f.wakes, f.emitted)
 	}
-	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "handle", OriginTool: "command", StartedAt: now, Unshown: 2})
+	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "handle", OriginTool: "command", StartedAt: now})
 	if len(f.emitted) != 2 {
 		t.Fatalf("unsubscribed refusal=%v", f.emitted)
 	}
@@ -292,7 +301,7 @@ func TestWatchedProcessRefusalWakesTheWaitButItsExitDoesNot(t *testing.T) {
 	service := newCompletionFixtureService(t, f)
 	service.SetLoop(f, f)
 	now := time.Now()
-	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "watched", OriginTool: "command", StartedAt: now, Unshown: 1})
+	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "watched", OriginTool: "command", StartedAt: now})
 	if len(f.wakes) != 1 || f.wakes[0] != anchor.ProcessRefused || len(f.emitted) != 0 {
 		t.Fatalf("watched refusal wakes=%v emitted=%v, want one refusal wake", f.wakes, f.emitted)
 	}
@@ -567,4 +576,208 @@ func TestCommandCompletionPresentationClaimsAcrossWaitWatchAndKick(t *testing.T)
 	if viewAdmitted.PendingMatches != 0 || len(viewAdmitted.RetainedRefs) != 1 || viewAdmitted.RetainedRefs[0] != "msg-kick-receipt-1" {
 		t.Fatalf("expected admitted receipt attached with 0 pending matches: %+v", viewAdmitted)
 	}
+}
+
+type workerSessionFixture struct {
+	*completionFixture
+	sess *api.Session
+}
+
+func (w *workerSessionFixture) Get(context.Context, string) (*api.Session, error) {
+	return w.sess, nil
+}
+
+func TestWorkerCommandCompletionAndRefusalNotices(t *testing.T) {
+	ctx := t.Context()
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	database := testdbfixture.Open(t, "worker-process-notices.db")
+	testdbseed.InsertSession(t, database, "parent-session", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "worker-session", "parent-session")
+
+	base := &completionFixture{waiting: true}
+	f := &workerSessionFixture{
+		completionFixture: base,
+		sess: &api.Session{
+			ID:              "worker-session",
+			ParentSessionID: "parent-session",
+			Status:          api.SessionStatusBusy,
+		},
+	}
+	service := New(database, f, base, base, base)
+	service.SetLoop(base, base)
+	watches := watch.NewStore(database, nil, watch.ProjectRootAuthority(database))
+	service.SetWatches(watches)
+	now := time.Now()
+
+	// 1. Worker sleeping on a matching wait: both callbacks wake the wait and do not queue a duplicate notice.
+	service.HandleCommandCompletion(ctx, bgprocess.Completion{
+		SessionID: "worker-session", Handle: "handle", OriginTool: "command", RunID: "run-wait", FinishedAt: now,
+	})
+	service.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
+		SessionID: "worker-session", Handle: "handle", OriginTool: "command", StartedAt: now,
+	})
+	if len(base.wakes) != 2 || base.wakes[0] != anchor.ProcessFinished || base.wakes[1] != anchor.ProcessRefused || len(base.emitted) != 0 {
+		t.Fatalf("worker with wait: wakes=%v emitted=%v", base.wakes, base.emitted)
+	}
+
+	// 2. Worker without a wait: both callbacks emit notices (the binding decides, not IsWorkerChild).
+	base.waiting = false
+	service.HandleCommandCompletion(ctx, bgprocess.Completion{
+		SessionID: "worker-session", Handle: "cmd-unwatched", OriginTool: "command", RunID: "run-unwatched", FinishedAt: now,
+	})
+	service.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
+		SessionID: "worker-session", Handle: "cmd-running", OriginTool: "command", StartedAt: now,
+	})
+	if len(base.emitted) != 2 || base.emitted[0] != anchor.ProcessFinished || base.emitted[1] != anchor.ProcessRefused || len(base.wakes) != 2 {
+		t.Fatalf("worker without wait: wakes=%v emitted=%v", base.wakes, base.emitted)
+	}
+
+	// A watch claim on a worker still suppresses the fallback completion notice.
+	_, err := watches.Register(ctx, watch.RegisterRequest{
+		Owner:      watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "worker-session"},
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{"cmd-watched"}}},
+	})
+	testutil.FailErr(t, "register worker watch", err)
+	service.HandleCommandCompletion(ctx, bgprocess.Completion{
+		SessionID: "worker-session", Handle: "cmd-watched", OriginTool: "command", RunID: "run-watched", FinishedAt: now,
+	})
+	if len(base.emitted) != 2 || len(base.wakes) != 2 {
+		t.Fatalf("worker watched completion emitted duplicate: wakes=%v emitted=%v", base.wakes, base.emitted)
+	}
+
+	// 3. Worker that finished in the meantime (idle, no wait): neither callback wakes/restarts it.
+	f.sess = &api.Session{
+		ID:              "worker-session",
+		ParentSessionID: "parent-session",
+		Status:          api.SessionStatusIdle,
+	}
+	service.HandleCommandCompletion(ctx, bgprocess.Completion{
+		SessionID: "worker-session", Handle: "cmd-late", OriginTool: "command", RunID: "run-late", FinishedAt: now,
+	})
+	service.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
+		SessionID: "worker-session", Handle: "cmd-late", OriginTool: "command", StartedAt: now,
+	})
+	if len(base.wakes) != 2 {
+		t.Fatalf("finished worker was woken by late notice: wakes=%v", base.wakes)
+	}
+}
+
+type failOnceSessionStore struct {
+	failOnce bool
+	sess     *api.Session
+}
+
+func (s *failOnceSessionStore) Get(context.Context, string) (*api.Session, error) {
+	if s.failOnce {
+		s.failOnce = false
+		return nil, errors.New("chat store unavailable")
+	}
+	return s.sess, nil
+}
+
+// TestHandleCommandRefusalDeliversWithoutChatWithAndWithoutWait verifies that a
+// transient chat-read failure drops only added policy advice, still wakes a
+// waiting session or queues the refusal, and does not queue when stopped by user.
+func TestHandleCommandRefusalDeliversWithoutChatWithAndWithoutWait(t *testing.T) {
+	ctx := t.Context()
+	notice := bgprocess.RefusalNotice{
+		SessionID: "worker-session", Handle: "handle", OriginTool: "command",
+		Mode: bgprocess.JobModeBackground, StartedAt: time.Now(),
+	}
+
+	// 1. With a matching wait and unreadable chat: wakes wait without added advice.
+	baseWait := &completionFixture{waiting: true}
+	var wokenEnv anchor.Envelope
+	storeWait := &failOnceSessionStore{failOnce: true, sess: &api.Session{ID: "worker-session"}}
+	svcWait := New(testdbfixture.Open(t, "refusal-wait.db"), storeWait, baseWait, baseWait, baseWait)
+	svcWait.SetLoop(baseWait, captureRefusalNudge{base: baseWait, onRefused: func(env anchor.Envelope) { wokenEnv = env }})
+	svcWait.HandleCommandRefusal(ctx, notice)
+	if len(baseWait.wakes) != 1 || baseWait.wakes[0] != anchor.ProcessRefused {
+		t.Fatalf("wakes = %v, want [process.refused]", baseWait.wakes)
+	}
+	if wokenEnv.CommandRefusal == nil {
+		t.Fatal("wait refusal envelope omitted CommandRefusal")
+	}
+	wokenDigest := wokenEnv.CommandRefusal(ctx)
+	if !strings.Contains(wokenDigest, "handle=handle") || strings.Contains(wokenDigest, "policy guidance") {
+		t.Fatalf("wait refusal digest without chat = %q", wokenDigest)
+	}
+	if !strings.Contains(wokenDigest, "state=unknown") {
+		t.Fatalf("refusal without background registry should report state=unknown, got %q", wokenDigest)
+	}
+
+	// 2. Without a wait and unreadable chat once: queues refusal; at delivery when
+	// chat is readable again, CommandRefusal includes the added advice.
+	baseQueue := &completionFixture{waiting: false}
+	storeQueue := &failOnceSessionStore{failOnce: true, sess: &api.Session{ID: "worker-session"}}
+	svcQueue := New(testdbfixture.Open(t, "refusal-queue.db"), storeQueue, baseQueue, baseQueue, baseQueue)
+	svcQueue.SetLoop(baseQueue, baseQueue)
+	svcQueue.HandleCommandRefusal(ctx, notice)
+	if len(baseQueue.emitted) != 1 || baseQueue.emitted[0] != anchor.ProcessRefused {
+		t.Fatalf("emitted = %v, want [process.refused]", baseQueue.emitted)
+	}
+	env := baseQueue.envelopes[0]
+	if env.CommandRefusal == nil {
+		t.Fatal("queued refusal envelope omitted live CommandRefusal")
+	}
+	firstRender := env.CommandRefusal(ctx)
+	if !strings.Contains(firstRender, "handle=handle") || strings.Contains(firstRender, "policy guidance") {
+		t.Fatalf("initial queued digest without chat = %q", firstRender)
+	}
+	delivered := env.CommandRefusal(ctx)
+	if !strings.Contains(delivered, "handle=handle") || !strings.Contains(delivered, "policy guidance") {
+		t.Fatalf("delivered refusal after chat recovered = %q", delivered)
+	}
+
+	// 3. Neither wait nor guidance queue available: safe no-op.
+	svcNone := New(testdbfixture.Open(t, "refusal-none.db"), storeQueue, baseQueue, baseQueue, nil)
+	svcNone.HandleCommandRefusal(ctx, notice)
+
+	// 4. Wait drops the wake because the wait ended in between: falls back to Guidance.Emit.
+	baseEnded := &completionFixture{waiting: false}
+	svcEnded := New(testdbfixture.Open(t, "refusal-ended.db"), storeQueue, baseEnded, baseEnded, baseEnded)
+	svcEnded.SetLoop(baseEnded, staticRefusalNudge{state: api.WakeStateHeld, reason: api.WakeReasonActiveHold})
+	svcEnded.HandleCommandRefusal(ctx, notice)
+	if len(baseEnded.emitted) != 1 || baseEnded.emitted[0] != anchor.ProcessRefused {
+		t.Fatalf("emitted after wait ended = %v, want [process.refused]", baseEnded.emitted)
+	}
+
+	// 5. Wait drops the wake because the user stopped the session: does not queue.
+	baseStopped := &completionFixture{waiting: false}
+	svcStopped := New(testdbfixture.Open(t, "refusal-stopped.db"), storeQueue, baseStopped, baseStopped, baseStopped)
+	svcStopped.SetLoop(baseStopped, staticRefusalNudge{state: api.WakeStateDropped, reason: api.WakeReasonUserStopped})
+	svcStopped.HandleCommandRefusal(ctx, notice)
+	if len(baseStopped.emitted) != 0 {
+		t.Fatalf("stopped session queued refusal = %v, want none", baseStopped.emitted)
+	}
+}
+
+type staticRefusalNudge struct {
+	state  api.WakeState
+	reason api.WakeReason
+}
+
+func (staticRefusalNudge) NudgeProcessFinished(context.Context, string, string, anchor.Envelope) {}
+func (n staticRefusalNudge) NudgeProcessRefused(ctx context.Context, sessionID, _ string, _ anchor.Envelope) *actionoutcome.Ticket {
+	s := &actionoutcome.Session{Wakes: actionoutcome.NewHistory[actionoutcome.WakeRecord](1)}
+	ticket := s.Receive(ctx, sessionID, 1, string(anchor.ProcessRefused))
+	ticket.Record(n.state, n.reason, "", "")
+	return ticket
+}
+
+type captureRefusalNudge struct {
+	base      *completionFixture
+	onRefused func(anchor.Envelope)
+}
+
+func (c captureRefusalNudge) NudgeProcessFinished(ctx context.Context, s, h string, env anchor.Envelope) {
+	c.base.NudgeProcessFinished(ctx, s, h, env)
+}
+
+func (c captureRefusalNudge) NudgeProcessRefused(ctx context.Context, s, h string, env anchor.Envelope) *actionoutcome.Ticket {
+	ticket := c.base.NudgeProcessRefused(ctx, s, h, env)
+	if c.onRefused != nil {
+		c.onRefused(env)
+	}
+	return ticket
 }

@@ -9893,8 +9893,10 @@ export interface components {
         /** @description Editable projection of eligible text-only turns waiting to run. */
         QueueDraft: {
             queue_items: components["schemas"]["QueueItem"][];
-            /** @description When true, round-end draining is suppressed while the user edits the queue (drag, link, reorder). */
+            /** @description When true, round-end draining is suppressed (either because the user paused the queue or because at least one window holds an arranging hold). */
             hold: boolean;
+            /** @description Window client_ids that currently hold an arranging hold on the queue. Stored beside the pause so holds survive host restarts; cleared per window when arranging ends, or all at once when the user resumes or sends the queue or when the last waiting message is removed. */
+            arranging_clients?: string[];
             /** @description True while the head item or linked head group is reserved for delivery into the active turn at its next safe boundary. Reserved items cannot be edited until they land, or until the reservation is released with cancel_send. A running loop only reaches that boundary between provider calls and tool batches, so a reservation can wait — indefinitely, while a tool approval is parked — and cancel_send is the way back. */
             sending: boolean;
             /** Format: int64 */
@@ -9915,6 +9917,10 @@ export interface components {
             expected_revision: number;
             item_ids?: string[];
             hold?: boolean;
+            /** @description When true on op "hold", toggles the arranging hold owned by client_id while that window arranges waiting prompts; it survives host restarts and leaves any explicit pause or other windows' holds unchanged. */
+            transient?: boolean;
+            /** @description Window client_id owning an arranging hold when op is "hold" and transient is true. */
+            client_id?: string;
             /** @description Replacement message body for op "update" (targets item_ids[0]). */
             text?: string;
         };

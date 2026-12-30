@@ -153,9 +153,6 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
 			NeedsDecision:     env.HasWorkerDecision(),
 		})
-		if report := processWakeReport(wake, env); report != "" {
-			condition.Report = report
-		}
 		if condition.Outcome == "" {
 			condition.Outcome = awaitstore.OutcomeSatisfied
 		}
@@ -165,13 +162,19 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 				return true, false
 			}
+			if report := processWakeReport(ctx, wake, env); report != "" {
+				condition.Report = report
+			}
 			won, settleErr := store.SettleLease(ctx, lease.ID, "resolved", condition)
 			if settleErr != nil || !won {
 				pending.recordLeaseRefusal(settleErr)
 				return true, false
 			}
+			if wake == anchor.ProcessRefused && env.CommandExitObservation != nil {
+				env.CommandExitObservation.Observe()
+			}
 			l.settleRefreshLease(lease)
-			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
+			pending.ticket.Record(api.WakeStateRoutedToWait, "", "", lease.ID)
 			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
 			return true, false
 		}
@@ -197,6 +200,9 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 			return true, true
 		}
+		if report := processWakeReport(ctx, wake, env); report != "" {
+			condition.Report = report
+		}
 		var won bool
 		if hasGen && conditionDependsOnWorkerGeneration(condition) {
 			won, err = store.SettleLeaseIfGeneration(ctx, lease.ID, "resolved", condition, awaitstore.ParentGenerationGuard{
@@ -216,6 +222,9 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		if err != nil || !won {
 			pending.recordLeaseRefusal(err)
 			return true, false
+		}
+		if wake == anchor.ProcessRefused && env.CommandExitObservation != nil {
+			env.CommandExitObservation.Observe()
 		}
 		l.settleRefreshLease(lease)
 		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)

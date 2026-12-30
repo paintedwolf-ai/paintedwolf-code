@@ -15,6 +15,10 @@ const RejectSessionMode = "session_mode"
 // the session itself has moved to Agent mode.
 const RejectModeDenied = "mode_denied"
 
+// RejectWorkerLeg marks a refusal raised in a worker child session that reports
+// to a coordinator.
+const RejectWorkerLeg = "worker_leg"
+
 // CommandRejectVars builds schema-valid command rejection context.
 func CommandRejectVars(profileID, displayCommand, rawCommand string, err error) map[string]any {
 	metachar := errors.Is(err, argv.ErrShellMetacharacters)

@@ -49,6 +49,8 @@ type WorkerState struct {
 	SecondaryRootGit         bool
 	Loading                  WorkerLoadingMode
 	ParentSessionMode        api.SessionMode
+	// EditorTurn marks a turn on ToolProfile in a session without a parent.
+	EditorTurn               bool
 	ParentUpgradedAskToAgent bool
 	WebSearch                bool
 	Vision                   bool

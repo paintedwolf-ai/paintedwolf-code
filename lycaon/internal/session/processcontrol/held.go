@@ -51,7 +51,7 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		Outcome:    string(status.Settled.Outcome),
 		RecordedAt: publishedAt,
 	})
-	m.nudgeProcessWait(context.Background(), sessionID, handle, anchor.ProcessFinished, env)
+	m.nudgeProcessWait(context.Background(), sessionID, handle, env)
 }
 
 // HandleState answers for a background handle of either kind.

@@ -6530,6 +6530,14 @@ CREATE TABLE IF NOT EXISTS command_completions (
     PRIMARY KEY (session_id, handle)
 ) STRICT, WITHOUT ROWID;
 
+-- A session's next-turn queue holds: holder '' is the person's explicit pause;
+-- a non-empty holder is the client_id of a window arranging the queue.
+CREATE TABLE IF NOT EXISTS queue_holds (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    holder TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (session_id, holder)
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS coordinator_completion_cues (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     intent_id TEXT NOT NULL DEFAULT '',
