@@ -19,8 +19,8 @@ type Props = {
   onEndArrange: () => void;
   onSetPaused: (paused: boolean) => void;
   onFireNow: (itemId: string) => void;
-  onRemove: (itemId: string) => void;
-  onUpdate: (itemId: string, text: string) => void;
+  onRemove: (itemId: string) => void | Promise<boolean | void>;
+  onUpdate: (itemId: string, text: string) => void | Promise<boolean | void>;
   onReorder: (orderedIds: string[]) => void;
   onLink: (itemIds: string[]) => void;
   onUnlink: (itemIds: string[]) => void;
@@ -41,6 +41,7 @@ export function QueuePopover(props: Props) {
   const count = () => props.items.length + pending().length;
   const [open, setOpen] = createSignal(true);
   const [editingId, setEditingId] = createSignal<string | null>(null);
+  let savingEdit = false;
   const [dragIndex, setDragIndex] = createSignal<number | null>(null);
   const [dropIndex, setDropIndex] = createSignal<number | null>(null);
 
@@ -89,6 +90,7 @@ export function QueuePopover(props: Props) {
     if (editingId() == null) return;
     const id = editingId();
     const restore = document.activeElement === editEl;
+    savingEdit = false;
     setEditingId(null);
     props.onEndArrange();
     if (restore) restoreRow(id);
@@ -106,15 +108,29 @@ export function QueuePopover(props: Props) {
     });
   };
 
-  const saveEdit = (item: QueueItem) => {
-    if (editingId() !== item.id) return;
-    const value = editEl?.value.trim() ?? "";
-    if (!value) {
-      props.onRemove(item.id);
-    } else if (value !== item.text) {
-      props.onUpdate(item.id, value);
+  const finishEditResult = (itemId: string, result: void | Promise<boolean | void>) => {
+    if (result && typeof (result as Promise<boolean | void>).then === "function") {
+      savingEdit = true;
+      void (result as Promise<boolean | void>).then((ok) => {
+        savingEdit = false;
+        if (ok === false) return;
+        if (editingId() === itemId) closeEdit();
+      });
+      return;
     }
     closeEdit();
+  };
+
+  const saveEdit = (item: QueueItem) => {
+    if (editingId() !== item.id || savingEdit) return;
+    const value = editEl?.value.trim() ?? "";
+    if (!value) {
+      finishEditResult(item.id, props.onRemove(item.id));
+    } else if (value !== item.text) {
+      finishEditResult(item.id, props.onUpdate(item.id, value));
+    } else {
+      closeEdit();
+    }
   };
 
   const moveByKeyboard = (index: number, delta: number) => {

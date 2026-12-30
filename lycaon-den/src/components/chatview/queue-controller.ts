@@ -30,11 +30,11 @@ export type QueueController = {
   /** Sets the persistent pause state. */
   setPaused: (paused: boolean) => void;
   fireNow: (itemId: string) => void;
-  remove: (itemId: string) => void;
+  remove: (itemId: string) => Promise<boolean>;
   link: (itemIds: string[]) => void;
   unlink: (itemIds: string[]) => void;
   reorder: (orderedIds: string[]) => void;
-  update: (itemId: string, text: string) => void;
+  update: (itemId: string, text: string) => Promise<boolean>;
   send: () => void;
   /** Releases a reservation the turn has not taken yet. */
   cancelSend: () => void;
@@ -100,22 +100,22 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       onFailure?: () => void;
       onSettled?: () => void;
     },
-  ) => {
+  ): Promise<boolean> => {
     const client = getLycaonClient();
     if (!client) {
       opts?.onSettled?.();
-      return;
+      return Promise.resolve(false);
     }
     const sessionId = (opts?.sessionId ?? deps.sessionId()).trim();
     if (!sessionId) {
       opts?.onSettled?.();
-      return;
+      return Promise.resolve(false);
     }
     const projectId = opts?.projectId ?? (deps.appStore.state.currentSession?.project_id ?? "");
     rememberActiveRevision(sessionId);
 
-    const exec = async () => {
-      if (opts?.shouldRun && !opts.shouldRun()) return;
+    const exec = async (): Promise<boolean> => {
+      if (opts?.shouldRun && !opts.shouldRun()) return false;
       try {
         const revision = matchesActiveSession(sessionId)
           ? undefined
@@ -123,10 +123,12 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
         const draft = await action(deps.appStore, client, sessionId, revision);
         if (draft) sessionRevisions.set(sessionId, draft.revision);
         opts?.onSuccess?.();
+        return true;
       } catch (err: unknown) {
         opts?.onFailure?.();
         // Queue failures have no inline status surface.
         reportSessionNoticeError(err, projectId, sessionId);
+        return false;
       }
     };
 
@@ -140,6 +142,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       }
     });
     sessionChains.set(sessionId, settled);
+    return run;
   };
 
   const releaseArrangeCycle = (cycle: ArrangeCycle) => {
@@ -233,11 +236,11 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     }
   });
 
-  const runArrangeMutation = (action: QueueActionFn) => {
+  const runArrangeMutation = (action: QueueActionFn): Promise<boolean> => {
     const cycle = activeArrange;
     const sid = deps.sessionId().trim();
     const targetCycle = cycle && cycle.sessionId === sid ? cycle : undefined;
-    runQueueAction(action, {
+    return runQueueAction(action, {
       sessionId: sid,
       // Do not silently replay an edit against competing changes if the cycle's initial hold failed.
       shouldRun: () => !targetCycle || !targetCycle.holdFailed,
