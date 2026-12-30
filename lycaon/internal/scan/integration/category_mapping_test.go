@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,36 +20,22 @@ func TestCategoryEvidenceMappingContract(t *testing.T) {
 		api.ScanCategoryLint,
 		api.ScanCategoryTypes,
 		api.ScanCategoryStyle,
+		api.ScanCategoryLicense,
+		api.ScanCategoryCustom,
 	}
 
 	for _, c := range securityCategories {
-		if wantEvidenceType(c) != evidence.GateTypeSecurity {
-			t.Fatalf("category %q should map to security evidence", c)
+		if got := scan.EvidenceTypeFor([]api.ScanCategory{c}); got != evidence.GateTypeSecurity {
+			t.Fatalf("EvidenceTypeFor([%q]) = %q, want %q", c, got, evidence.GateTypeSecurity)
 		}
 	}
 	for _, c := range verifyCategories {
-		if wantEvidenceType(c) != evidence.GateTypeVerify {
-			t.Fatalf("category %q should map to verify evidence", c)
+		if got := scan.EvidenceTypeFor([]api.ScanCategory{c}); got != evidence.GateTypeVerify {
+			t.Fatalf("EvidenceTypeFor([%q]) = %q, want %q", c, got, evidence.GateTypeVerify)
 		}
 	}
-
-	// License and custom map to no evidence type.
-	if wantEvidenceType(api.ScanCategoryLicense) != "" {
-		t.Fatal("license category mapping is not defined yet")
-	}
-	if wantEvidenceType(api.ScanCategoryCustom) != "" {
-		t.Fatal("custom category mapping is not defined yet")
-	}
-}
-
-func wantEvidenceType(c api.ScanCategory) evidence.GateType {
-	switch c {
-	case api.ScanCategorySecurity, api.ScanCategorySAST, api.ScanCategorySCA,
-		api.ScanCategoryContainer, api.ScanCategorySecret:
-		return evidence.GateTypeSecurity
-	case api.ScanCategoryLint, api.ScanCategoryTypes, api.ScanCategoryStyle:
-		return evidence.GateTypeVerify
-	default:
-		return ""
+	// Mixed security + verify categories classify as security evidence.
+	if got := scan.EvidenceTypeFor([]api.ScanCategory{api.ScanCategoryLint, api.ScanCategorySAST}); got != evidence.GateTypeSecurity {
+		t.Fatalf("EvidenceTypeFor([lint, sast]) = %q, want %q", got, evidence.GateTypeSecurity)
 	}
 }
