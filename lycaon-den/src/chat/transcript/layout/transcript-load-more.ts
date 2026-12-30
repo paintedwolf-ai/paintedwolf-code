@@ -200,7 +200,7 @@ export async function loadTranscriptPage(
 }
 
 /** True when the row containing an anchor is resident. */
-function revealAnchorResident(
+export function revealAnchorResident(
   messages: readonly Message[],
   anchor: TranscriptRevealAnchor,
 ): boolean {

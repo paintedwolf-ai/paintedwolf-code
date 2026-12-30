@@ -15,7 +15,11 @@ import {
 } from "../../chat/worker/workers-model.ts";
 import { liveGeneratingTokensFromMessages } from "../../chat/transcript/projection/generating-tokens.ts";
 import { workerTranscriptRowsForDisplay } from "../../chat/worker/worker-transcript-coalesce.ts";
-import { loadWorkerTranscriptPage, watchWorkerTranscriptLoadMore } from "../../chat/worker/worker-transcript-load-more.ts";
+import {
+  ensureWorkerTranscriptRevealAnchorLoaded,
+  loadWorkerTranscriptPage,
+  watchWorkerTranscriptLoadMore,
+} from "../../chat/worker/worker-transcript-load-more.ts";
 import { createWorkerJobWorkspace } from "../../chat/worker/worker-job-workspace.ts";
 import { workerTranscriptKey } from "../../chat/worker/worker-transcript.ts";
 import type { TranscriptPageEdge } from "../../chat/transcript/layout/transcript-window.ts";
@@ -242,6 +246,16 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
               projectDir={props.projectDir}
               activeRootId={props.worker().workspace_root_id?.trim() || undefined}
               workerRounds={props.roundJoin()}
+              ensureWorkerAnchorLoaded={async (anchor) => {
+                const client = getLycaonClient();
+                if (!client) return;
+                await ensureWorkerTranscriptRevealAnchorLoaded(
+                  client,
+                  props.appStore,
+                  untrack(props.worker),
+                  anchor,
+                );
+              }}
             />
           </TranscriptViewportProvider>
         </Show>
