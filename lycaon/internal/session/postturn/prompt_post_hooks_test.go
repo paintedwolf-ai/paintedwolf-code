@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/workflow/runtime"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,11 +22,32 @@ type postTurnCalls struct {
 	worker   bool
 	mode     api.SessionMode
 	emits    int
+	lastID   anchor.ID
 	audit    error
 	takeErr  error
 	takes    int
 	audited  bool
 	takeLast bool
+}
+
+type phaseExitFrameSource struct{}
+
+func (phaseExitFrameSource) BuildCoordinatorTurnFrame(context.Context, string, *api.Session) (inject.CoordinatorTurnFrame, error) {
+	return inject.CoordinatorTurnFrame{
+		RunContext: runtime.RunContext{
+			WorkflowID:         "wf-1",
+			CurrentPhase:       "verify",
+			RunStatus:          string(api.WorkflowRunStatusRunning),
+			AdvanceWhenGateMet: string(api.AdvanceWhenGateMetCoordinator),
+		},
+		Runtime: runtime.Snapshot{
+			PhaseExit: &runtime.PhaseExitSnapshot{Kind: "proof"},
+			Phases: []runtime.PhaseSnapshot{{
+				ID:    "verify",
+				Gates: []runtime.GateSnapshot{{ID: "g1", Status: "passed"}},
+			}},
+		},
+	}, nil
 }
 
 func (c *postTurnCalls) Get(context.Context, string) (*api.Session, error) {
@@ -39,7 +62,10 @@ func (c *postTurnCalls) AfterPrompt(context.Context, string, []string) error {
 	c.audited = true
 	return c.audit
 }
-func (c *postTurnCalls) Emit(context.Context, string, anchor.ID, anchor.Envelope)          { c.emits++ }
+func (c *postTurnCalls) Emit(_ context.Context, _ string, id anchor.ID, _ anchor.Envelope) {
+	c.emits++
+	c.lastID = id
+}
 func (c *postTurnCalls) QueueAdvisories(context.Context, string, []guidance.GuidanceNudge) {}
 func (c *postTurnCalls) TakePolicy(context.Context, string) ([]api.Message, error) {
 	c.takes++
@@ -52,21 +78,26 @@ func (c *postTurnCalls) TakePolicy(context.Context, string) ([]api.Message, erro
 func TestEveryPostTurnExitCommitsFeedbackWithTheEndedTurn(t *testing.T) {
 	escalated := guidance.ErrGroundingEscalated
 	for name, tc := range map[string]struct {
-		calls    *postTurnCalls
-		grounded bool
-		wantErr  error
+		calls     *postTurnCalls
+		grounded  bool
+		phaseExit bool
+		wantErr   error
 	}{
-		"audit passes":    {calls: &postTurnCalls{}, grounded: true},
-		"audit escalates": {calls: &postTurnCalls{audit: escalated}, grounded: true, wantErr: escalated},
-		"audit nudges":    {calls: &postTurnCalls{audit: &guidance.ErrGroundingNudge{}}, grounded: true},
-		"audit errors":    {calls: &postTurnCalls{audit: errors.New("audit failed")}, grounded: true},
-		"no audit":        {calls: &postTurnCalls{}},
-		"commit fails":    {calls: &postTurnCalls{takeErr: errors.New("store unavailable")}, grounded: true},
+		"audit passes":        {calls: &postTurnCalls{}, grounded: true},
+		"audit escalates":     {calls: &postTurnCalls{audit: escalated}, grounded: true, wantErr: escalated},
+		"audit nudges":        {calls: &postTurnCalls{audit: &guidance.ErrGroundingNudge{}}, grounded: true},
+		"audit errors":        {calls: &postTurnCalls{audit: errors.New("audit failed")}, grounded: true},
+		"no audit":            {calls: &postTurnCalls{}},
+		"commit fails":        {calls: &postTurnCalls{takeErr: errors.New("store unavailable")}, grounded: true},
+		"workflow phase exit": {calls: &postTurnCalls{}, grounded: true, phaseExit: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := New(tc.calls, tc.calls, tc.calls)
 			if tc.grounded {
 				m.SetGrounding(tc.calls)
+			}
+			if tc.phaseExit {
+				m.SetFrame(phaseExitFrameSource{})
 			}
 			err := m.After(t.Context(), "coordinator", "coordinator", nil)
 			if !errors.Is(err, tc.wantErr) {
@@ -74,6 +105,15 @@ func TestEveryPostTurnExitCommitsFeedbackWithTheEndedTurn(t *testing.T) {
 			}
 			if tc.calls.takes != 1 {
 				t.Fatalf("feedback commits = %d, want 1", tc.calls.takes)
+			}
+			if tc.phaseExit {
+				if tc.calls.emits != 1 || tc.calls.lastID != anchor.PhaseExitRequired {
+					t.Fatalf("workflow phase exit emitted (%d, %q), want (1, %q)", tc.calls.emits, tc.calls.lastID, anchor.PhaseExitRequired)
+				}
+				if tc.calls.audited {
+					t.Fatal("workflow phase exit did not short-circuit grounding audit")
+				}
+				return
 			}
 			if tc.grounded && !tc.calls.takeLast {
 				t.Fatal("feedback committed before the audit that produces it")
