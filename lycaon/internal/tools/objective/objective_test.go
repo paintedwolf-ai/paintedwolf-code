@@ -327,42 +327,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 	store := progress.NewSQLStore(storeDB)
 	recorder := invocation.NewSQLRecorder(storeDB)
 	bindings := recorder.VerificationBindings()
-
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Run full gate"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": "root-digest", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "exit_status", "checker": "tox -e full", "selector": "full", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare mutation", err)
-	added, err := store.Apply(t.Context(), "sess-1", mutation, progress.ApplyOptions{TurnID: "turn-1"})
-	testutil.FailErr(t, "apply mutation", err)
-	obj := added.Snapshot.Rows[0].Verification.Objective
-
 	settler := Settler{Recorder: recorder, ProgressStore: store}
-	binding := invocation.ProgramObjectiveBinding{
-		ProgramID: "prog-cross", SessionID: "sess-1", RootSessionID: "sess-1",
-		ToolCallID: "call-cross", ToolName: "command",
-		RunDisposition: "exact", Objective: obj, DeclaredAt: time.Now().UTC(),
-	}
-	var crossTC tools.ToolContext
-	crossTC.Identity.SessionID = "sess-1"
-	crossTC.Identity.ToolCallID = "call-cross"
-	crossTC.Turn.UserIntentID = "turn-other"
-	crossTC.Effects.Out = &tools.ToolInvocationOut{
-		SourceRun: &tools.SourceRunCapture{
-			CheckID: "call-cross", ProgramID: "prog-cross", IsCheck: true,
-			Command: "tox -e full", ExitCode: 0, Verdict: api.SourceVerdictPassed,
-			SourceRevision: "rev-1", SourceRootDigest: "root-digest", UserIntentID: "turn-other",
-		},
-	}
-	testutil.FailErr(t, "settle cross-intent run", settler.SettleProgram(t.Context(), &binding, "tox -e full", crossTC, TerminalOutcome{ProgramID: "prog-cross", State: "completed", Status: 0}))
-	snap, err := store.Snapshot(t.Context(), "sess-1")
-	testutil.FailErr(t, "reload progress after cross-intent", err)
-	if snap.Rows[0].Verification.Decision.Status != "unverified" || len(snap.Rows[0].Verification.History) != 0 {
-		t.Fatalf("cross-intent delivery mutated target objective: %+v", snap.Rows[0].Verification)
-	}
 
 	workspace := t.TempDir()
 	ledger := sourceledger.New(storeDB, t.TempDir(), sourceledger.Timing{})
@@ -373,54 +338,35 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 	}
 
 	const checkerSrc = "tox -e full"
-	mut2, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Run live full gate"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": liveRoot, "version": liveRev},
-			"predicate": map[string]any{"kind": "exit_status", "checker": checkerSrc, "selector": "full", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare live objective", err)
-	added2, err := store.Apply(t.Context(), "sess-1", mut2, progress.ApplyOptions{TurnID: "turn-1"})
-	testutil.FailErr(t, "apply live objective", err)
-	liveObj := added2.Snapshot.Rows[1].Verification.Objective
-	liveDeclared := added2.Snapshot.Rows[1].Verification.DeclaredAt
-
-	// (a) Fail closed when current source identity is unavailable (tc.Source.Observations == nil).
-	seedMatchedChildForTest(t, storeDB, liveDeclared, checkerSrc, "prog-failclosed", "rec-fc", "call-fc", "child-fc")
-	fcBinding := invocation.ProgramObjectiveBinding{
-		ProgramID: "prog-failclosed", SessionID: "sess-1", RootSessionID: "sess-1",
-		ToolCallID: "call-fc", ToolName: "command",
-		RunDisposition: "exact", Objective: liveObj, DeclaredAt: liveDeclared,
-	}
-	var fcTC tools.ToolContext
-	fcTC.Identity.SessionID = "sess-1"
-	fcTC.Identity.ToolCallID = "call-fc"
-	fcTC.Turn.UserIntentID = "turn-1"
-	fcTC.Source.WorkerBranchRoot = workspace
-	fcTC.Effects.Out = &tools.ToolInvocationOut{
-		SourceRun: &tools.SourceRunCapture{
-			CheckID: "call-fc", ProgramID: "prog-failclosed", IsCheck: true,
-			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
-			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
-		},
-	}
-	testutil.FailErr(t, "settle fail-closed run", settler.SettleProgram(t.Context(), &fcBinding, checkerSrc, fcTC, TerminalOutcome{ProgramID: "prog-failclosed", State: "completed", Status: 0}))
-	snapFC, err := store.Snapshot(t.Context(), "sess-1")
-	testutil.FailErr(t, "reload progress after fail-closed", err)
-	if snapFC.Rows[1].Verification.Decision.Status != "unverified" || snapFC.Rows[1].Verification.Decision.Reason != "unavailable_or_stale_subject" {
-		t.Fatalf("missing current source identity did not fail closed: %+v", snapFC.Rows[1].Verification.Decision)
+	addLiveObjective := func(label string) (progress.VerificationObjective, time.Time, int) {
+		t.Helper()
+		mut, err := progress.PrepareMutation(map[string]any{
+			"add": []any{map[string]any{"label": label}},
+			"objective": map[string]any{
+				"artifact":  map[string]any{"kind": "source_tree", "identity": liveRoot, "version": liveRev},
+				"predicate": map[string]any{"kind": "exit_status", "checker": checkerSrc, "selector": "full", "expected": "0"},
+			},
+		})
+		testutil.FailErr(t, "prepare live objective "+label, err)
+		added, err := store.Apply(t.Context(), "sess-1", mut, progress.ApplyOptions{TurnID: "turn-1"})
+		testutil.FailErr(t, "apply live objective "+label, err)
+		idx := len(added.Snapshot.Rows) - 1
+		return added.Snapshot.Rows[idx].Verification.Objective, added.Snapshot.Rows[idx].Verification.DeclaredAt, idx
 	}
 
-	// (b) Positive control: live matching source identity certifies verified.
-	seedMatchedChildForTest(t, storeDB, liveDeclared, checkerSrc, "prog-pos", "rec-pos", "call-pos", "child-pos")
+	// (a) Positive control: live matching source identity and matching intent certifies verified.
+	posObj, posDeclared, posIdx := addLiveObjective("Run live positive gate")
+	seedMatchedChildForTest(t, storeDB, posDeclared, checkerSrc, "prog-pos", "rec-pos", "call-pos", "child-pos")
 	posBinding := invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-pos", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-pos", ToolName: "command",
-		RunDisposition: "exact", Objective: liveObj, DeclaredAt: liveDeclared,
+		RunDisposition: "exact", Objective: posObj, DeclaredAt: posDeclared,
 	}
-	posTC := fcTC
+	var posTC tools.ToolContext
+	posTC.Identity.SessionID = "sess-1"
 	posTC.Identity.ToolCallID = "call-pos"
+	posTC.Turn.UserIntentID = "turn-1"
+	posTC.Source.WorkerBranchRoot = workspace
 	posTC.Source.Observations = ledger.Inventory
 	posTC.Effects.Out = &tools.ToolInvocationOut{
 		SourceRun: &tools.SourceRunCapture{
@@ -432,19 +378,78 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 	testutil.FailErr(t, "settle positive control run", settler.SettleProgram(t.Context(), &posBinding, checkerSrc, posTC, TerminalOutcome{ProgramID: "prog-pos", State: "completed", Status: 0}))
 	snapPos, err := store.Snapshot(t.Context(), "sess-1")
 	testutil.FailErr(t, "reload progress after positive control", err)
-	if snapPos.Rows[1].Verification.Decision.Status != "verified" || snapPos.Rows[1].Verification.Decision.ReceiptID != "child-pos" {
-		t.Fatalf("positive control failed to certify verified: %+v", snapPos.Rows[1].Verification.Decision)
+	if snapPos.Rows[posIdx].Verification.Decision.Status != "verified" || snapPos.Rows[posIdx].Verification.Decision.ReceiptID != "child-pos" {
+		t.Fatalf("positive control failed to certify verified: %+v", snapPos.Rows[posIdx].Verification.Decision)
 	}
+
+	// (b) Cross-intent: independent copy of the live positive fixture varying only sourceRun.UserIntentID.
+	crossObj, crossDeclared, crossIdx := addLiveObjective("Run live cross-intent gate")
+	seedMatchedChildForTest(t, storeDB, crossDeclared, checkerSrc, "prog-cross", "rec-cross", "call-cross", "child-cross")
+	crossBinding := invocation.ProgramObjectiveBinding{
+		ProgramID: "prog-cross", SessionID: "sess-1", RootSessionID: "sess-1",
+		ToolCallID: "call-cross", ToolName: "command",
+		RunDisposition: "exact", Objective: crossObj, DeclaredAt: crossDeclared,
+	}
+	crossTC := posTC
+	crossTC.Identity.ToolCallID = "call-cross"
+	crossTC.Effects.Out = &tools.ToolInvocationOut{
+		SourceRun: &tools.SourceRunCapture{
+			CheckID: "call-cross", ProgramID: "prog-cross", IsCheck: true,
+			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
+			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-other",
+		},
+	}
+	testutil.FailErr(t, "settle cross-intent run", settler.SettleProgram(t.Context(), &crossBinding, checkerSrc, crossTC, TerminalOutcome{ProgramID: "prog-cross", State: "completed", Status: 0}))
+	snapCross, err := store.Snapshot(t.Context(), "sess-1")
+	testutil.FailErr(t, "reload progress after cross-intent", err)
+	if snapCross.Rows[crossIdx].Verification.Decision.Status != "unverified" || len(snapCross.Rows[crossIdx].Verification.History) != 0 {
+		t.Fatalf("cross-intent delivery mutated target objective: %+v", snapCross.Rows[crossIdx].Verification)
+	}
+
+	// (c) Fail closed when current source identity is unavailable (tc.Source.Observations == nil).
+	fcObj, fcDeclared, fcIdx := addLiveObjective("Run live fail-closed gate")
+	seedMatchedChildForTest(t, storeDB, fcDeclared, checkerSrc, "prog-failclosed", "rec-fc", "call-fc", "child-fc")
+	fcBinding := invocation.ProgramObjectiveBinding{
+		ProgramID: "prog-failclosed", SessionID: "sess-1", RootSessionID: "sess-1",
+		ToolCallID: "call-fc", ToolName: "command",
+		RunDisposition: "exact", Objective: fcObj, DeclaredAt: fcDeclared,
+	}
+	fcTC := posTC
+	fcTC.Identity.ToolCallID = "call-fc"
+	fcTC.Source.Observations = nil
+	fcTC.Effects.Out = &tools.ToolInvocationOut{
+		SourceRun: &tools.SourceRunCapture{
+			CheckID: "call-fc", ProgramID: "prog-failclosed", IsCheck: true,
+			Command: checkerSrc, ExitCode: 0, Verdict: api.SourceVerdictPassed,
+			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
+		},
+	}
+	testutil.FailErr(t, "settle fail-closed run", settler.SettleProgram(t.Context(), &fcBinding, checkerSrc, fcTC, TerminalOutcome{ProgramID: "prog-failclosed", State: "completed", Status: 0}))
+	snapFC, err := store.Snapshot(t.Context(), "sess-1")
+	testutil.FailErr(t, "reload progress after fail-closed", err)
+	if snapFC.Rows[fcIdx].Verification.Decision.Status != "unverified" || snapFC.Rows[fcIdx].Verification.Decision.Reason != "unavailable_or_stale_subject" {
+		t.Fatalf("missing current source identity did not fail closed: %+v", snapFC.Rows[fcIdx].Verification.Decision)
+	}
+
 	settlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
-	testutil.FailErr(t, "list settlements after positive control", err)
-	var foundPos bool
+	testutil.FailErr(t, "list settlements", err)
+	var foundPos, foundCross bool
 	for _, s := range settlements {
-		if s.ProgramID == "prog-pos" && s.ChildReceiptID == "child-pos" && s.AssertionSatisfied != nil && *s.AssertionSatisfied && s.ObjectiveDecision == "verified" {
+		if s.ProgramID == "prog-pos" && s.TurnID == "turn-1" && s.ChildReceiptID == "child-pos" && s.AssertionSatisfied != nil && *s.AssertionSatisfied && s.ObjectiveDecision == "verified" {
 			foundPos = true
+		}
+		if s.ProgramID == "prog-cross" {
+			if s.TurnID != "turn-other" || s.ChildReceiptID != "" || s.AssertionSatisfied != nil || s.ObjectiveDecision != "" {
+				t.Fatalf("cross-intent settlement must attribute originating turn without certifying objective: %+v", s)
+			}
+			foundCross = true
 		}
 	}
 	if !foundPos {
 		t.Fatalf("positive control settlement missing expected child_receipt_id/assertion_satisfied: %+v", settlements)
+	}
+	if !foundCross {
+		t.Fatalf("cross-intent settlement missing: %+v", settlements)
 	}
 }
 
