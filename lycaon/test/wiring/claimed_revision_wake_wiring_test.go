@@ -946,7 +946,8 @@ func testPersonStopBetweenHostCancelAndSettlementWins(t *testing.T) {
 	})
 	testutil.FailErr(t, "begin turn", err)
 
-	turnCtx := lt.Attach(ctx, sess.ID)
+	turnCtx, err := lt.Attach(ctx, sess.ID)
+	testutil.FailErr(t, "attach turn", err)
 	// Step 1: host cancels for continuation (consumes the cancel callback).
 	lt.CancelForContinuation(sess.ID)
 	<-turnCtx.Done()
@@ -1050,7 +1051,8 @@ func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *te
 	journal := execution.NewJournal(pauseTurns)
 	journal.SetStopAuthority(lt, gate)
 
-	turn1Ctx := lt.Attach(ctx, sess.ID)
+	turn1Ctx, err := lt.Attach(ctx, sess.ID)
+	testutil.FailErr(t, "attach turn", err)
 	lt.CancelForContinuation(sess.ID)
 	<-turn1Ctx.Done()
 	runErr1 := lifecycle.Interruption{Source: api.TurnCancellationSourceHost, Cause: context.Cause(turn1Ctx)}
@@ -1087,7 +1089,8 @@ func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *te
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
 	})
 	testutil.FailErr(t, "begin turn 2", err)
-	turn2Ctx := lt.Attach(ctx, sess.ID)
+	turn2Ctx, err := lt.Attach(ctx, sess.ID)
+	testutil.FailErr(t, "attach turn", err)
 	lt.CancelForContinuation(sess.ID)
 	<-turn2Ctx.Done()
 	runErr2 := lifecycle.Interruption{Source: api.TurnCancellationSourceHost, Cause: context.Cause(turn2Ctx)}
@@ -1825,11 +1828,13 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 
 	// Attach a preceding turn before StartHuman, and attach an intervening turn
 	// between capture and parking inside OnPhaseEnter: start must cancel ONLY t1Ctx.
-	t1Ctx := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
+	t1Ctx, err := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
+	testutil.FailErr(t, "attach turn", err)
 	var t2Ctx context.Context
+	var attachErr error
 	pendingOb.onEnterHook = func() {
 		if t2Ctx == nil {
-			t2Ctx = h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
+			t2Ctx, attachErr = h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
 		}
 	}
 
@@ -1840,6 +1845,7 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 	if !errors.Is(context.Cause(t1Ctx), lifecycle.ErrHostContinuation) {
 		t.Fatalf("preceding turn cause = %v, want ErrHostContinuation", context.Cause(t1Ctx))
 	}
+	testutil.FailErr(t, "attach intervening turn", attachErr)
 	if t2Ctx == nil {
 		t.Fatal("intervening turn was not attached between capture and parking")
 	}
