@@ -1,10 +1,14 @@
 package search
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -45,13 +49,30 @@ func TestGrepAlignedStdinUsesBoundedSpoolAndReleasesQuota(t *testing.T) {
 		}
 	}
 }
+
+type countingStdinReader struct {
+	r     io.Reader
+	reads int
+}
+
+func (c *countingStdinReader) Read(p []byte) (int, error) {
+	c.reads++
+	return c.r.Read(p)
+}
+
 func TestGrepAlignedStdinRefusesQuotaBeforeReading(t *testing.T) {
 	h := newHarness(t, nil)
 	failure := errors.New("quota unavailable")
 	h.owners.Admission = &alignedSpillQuota{failure: failure}
-	result := h.exec("yes\n", "grep", "-T", "yes")
-	if !errors.Is(result.err, failure) || result.stdout != "" {
-		t.Fatalf("quota failure escaped %q %v", result.stdout, result.err)
+	stdin := &countingStdinReader{r: strings.NewReader("yes\n")}
+	var stdout, stderr bytes.Buffer
+	streams := commandprogram.Streams{Input: io.NopCloser(stdin), Output: &stdout, Error: &stderr}
+	_, err := invokeSearch(h.owners, h.t.Context(), h.tc, mustPaths(h.t, h), h.dispatch, requestFor(h, "grep", "-T", "yes"), streams)
+	if !errors.Is(err, failure) || stdout.Len() != 0 {
+		t.Fatalf("quota failure escaped %q %v", stdout.String(), err)
+	}
+	if stdin.reads != 0 {
+		t.Fatalf("stdin was read %d times before quota refusal, want 0", stdin.reads)
 	}
 }
 
