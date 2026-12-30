@@ -15,6 +15,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// ErrVerificationItemUnavailable reports that an observation targeted a
+// checklist item that no longer exists in the session's progress store.
+var ErrVerificationItemUnavailable = errors.New("verification item unavailable")
+
 // VerificationArtifactKind names what a verification objective is about.
 type VerificationArtifactKind string
 
@@ -350,7 +354,7 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 		}
 	}
 	if opts.Observation != nil && !found {
-		return errors.New("verification item unavailable")
+		return ErrVerificationItemUnavailable
 	}
 	return nil
 }
