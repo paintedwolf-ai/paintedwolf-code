@@ -98,7 +98,7 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResul
 	if s == nil || task == nil {
 		return composedPromoteResult{}, nil
 	}
-	_, manifest, promoter, hasCP, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	_, manifest, promoter, hasCP, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil {
 		return composedPromoteResult{}, err
 	}

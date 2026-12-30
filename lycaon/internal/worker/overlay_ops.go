@@ -163,7 +163,7 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 	s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
 	s.registerReconcilePaths(work.sessionID, assessment)
 	if work.review == nil {
-		s.reviews.replace(work.overlayID, assessment.checkpointPreview)
+		s.reviews.replace(work.overlayID, assessment.checkpointPreview, assessment.shownFiles())
 	}
 	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
 	return out, s.rejectConflict(ctx, work.overlayID, assessment, out.SpillPath)
