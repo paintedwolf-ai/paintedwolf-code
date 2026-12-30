@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/nfsserver"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
 	nfs "github.com/willscott/go-nfs"
 )
@@ -184,21 +185,35 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 		t.Fatalf("expected held write on %s, got %s", viewA, gotView)
 	}
 
-	cancelCtx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	cancelCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, _, cancelErr := adp.CheckpointBarrier(cancelCtx, viewA)
+	barrierErrCh := make(chan error, 1)
+	go func() {
+		_, _, err := adp.CheckpointBarrier(cancelCtx, viewA)
+		barrierErrCh <- err
+	}()
+	// Confirm CheckpointBarrier is actively waiting for the held write to drain before canceling.
+	select {
+	case err := <-barrierErrCh:
+		t.Fatalf("CheckpointBarrier returned before cancel while write was held: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+	cancel()
+	cancelErr := testutil.Receive(t, "canceled CheckpointBarrier result", barrierErrCh)
 	var aErr *adapter.AdapterError
 	if !errors.As(cancelErr, &aErr) || aErr.ReasonCode != adapter.ReasonContextCanceled {
 		t.Fatalf("expected CheckpointBarrier cancellation to return ReasonContextCanceled, got %v", cancelErr)
 	}
 
 	close(releaseHeldWrite)
-	if st := <-writeDoneA; st != nfs.NFSStatusOk {
+	if st := testutil.Receive(t, "held write on viewA", writeDoneA); st != nfs.NFSStatusOk {
 		t.Fatalf("expected held write on viewA to complete after cancel, got %v", st)
 	}
-	retryCtx, cancelRetry := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancelRetry()
-	recRetry, relRetry, err := adp.CheckpointBarrier(retryCtx, viewA)
+	// Verify cancellation cleared the admission gate so new writes on viewA succeed immediately.
+	if st := sendTestNFSWrite(t, connA, fileFHA, 0, []byte("post-cancel\n"), uint32(nfsserver.Unstable), uid, gid); st != nfs.NFSStatusOk {
+		t.Fatalf("expected write on viewA to succeed after barrier cancellation cleared gate, got %v", st)
+	}
+	recRetry, relRetry, err := adp.CheckpointBarrier(t.Context(), viewA)
 	if err != nil || !recRetry.OperationsDrained {
 		t.Fatalf("expected retry CheckpointBarrier on viewA to succeed, got %v", err)
 	}
