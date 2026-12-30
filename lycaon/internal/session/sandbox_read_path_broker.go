@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -75,24 +76,8 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		// No protection covers this read; the declaration needs no grant.
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	if provider, ok := b.Authority.(interface {
-		PathGrants(session, project string) []pathgrant.Path
-	}); ok {
-		protectedTarget := confine.ClassifyBlockedWrite(proposed).Kind == confine.WriteSubjectKeyMaterial
-		for _, g := range provider.PathGrants(rootSessionID, in.ProjectID) {
-			if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessRead) {
-				continue
-			}
-			if protectedTarget && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
-				continue
-			}
-			return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
-		}
-	}
-	for _, root := range b.ReadRuntime.SessionWriteRoots(rootSessionID, in.ProjectID) {
-		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessRead, Tree: false}, proposed, pathgrant.AccessRead) {
-			return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
-		}
+	if b.hasCoveringReadGrant(rootSessionID, in.ProjectID, proposed) {
+		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
 	target := &gate.FileTarget{
 		Path: proposed, Mode: gate.ModeRead,
@@ -213,6 +198,29 @@ func (b *WriteRootCheckpointBroker) SessionReadPathsForProject(ctx context.Conte
 	return b.ReadRuntime.SessionWriteRoots(rootSessionID, projectID)
 }
 
+func (b *WriteRootCheckpointBroker) hasCoveringReadGrant(rootSessionID, projectID, proposed string) bool {
+	if provider, ok := b.Authority.(interface {
+		PathGrants(session, project string) []pathgrant.Path
+	}); ok {
+		protectedTarget := confine.ClassifyBlockedWrite(proposed).Kind == confine.WriteSubjectKeyMaterial
+		for _, g := range provider.PathGrants(rootSessionID, projectID) {
+			if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessRead) {
+				continue
+			}
+			if protectedTarget && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
+				continue
+			}
+			return true
+		}
+	}
+	for _, root := range b.ReadRuntime.SessionWriteRoots(rootSessionID, projectID) {
+		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessRead, Tree: false}, proposed, pathgrant.AccessRead) {
+			return true
+		}
+	}
+	return false
+}
+
 // raiseReadPathCard builds and awaits a read-path checkpoint.
 func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 	ctx context.Context, review sandboxPathReview,
@@ -222,14 +230,21 @@ func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 	decision *gate.Decision,
 ) (command.SandboxReadPathResult, error) {
 	proposed := pathSubject.Path
+	reviewKey, keyErr := approvalstate.ReadPathAskKey(proposed)
+	if keyErr != nil {
+		return command.SandboxReadPathResult{}, keyErr
+	}
 	if !in.AfterRefusal {
-		defer b.trackActiveAsk(invokingSessionID, proposed)()
+		defer b.ReadRuntime.EnterAsk(invokingSessionID, reviewKey)()
 	}
 	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.ReadRuntime, Checkpoints: b.Checkpoints, Authz: b.Authz,
-		InvokingSessionID: invokingSessionID, Key: proposed, ToolCallID: in.ToolCallID,
+		InvokingSessionID: invokingSessionID, Key: reviewKey, ToolCallID: in.ToolCallID,
 		ProjectID: in.ProjectID, Tool: "read_path",
 		AskFamily: authzledger.AskFamilyReadPath, CheckpointLabel: "read-path",
+		AlreadyAuthorized: func() bool {
+			return b.hasCoveringReadGrant(rootSessionID, in.ProjectID, proposed)
+		},
 		BuildCard: func() (sandboxAskCard, error) {
 			return b.buildReadPathCard(in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision)
 		},

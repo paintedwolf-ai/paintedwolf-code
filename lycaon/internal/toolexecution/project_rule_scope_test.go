@@ -34,7 +34,7 @@ func TestAProjectsOwnRulesJudgeEveryActionOfACall(t *testing.T) {
 	path := settingsoverlay.ProjectOverlayPath(root, settingsoverlay.BasenameApprovals)
 	testutil.FailErr(t, "make the project's settings folder", os.MkdirAll(filepath.Dir(path), 0o700))
 	testutil.FailErr(t, "write the project's rules", os.WriteFile(path, []byte(
-		"rules:\n  - category: tool\n    pattern: command\n    effect: deny\n"), 0o600))
+		"rules:\n  - category: tool\n    pattern: command\n    effect: deny\n  - category: tool\n    pattern: read\n    effect: deny\n"), 0o600))
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "open the device's rules", err)
 	t.Cleanup(store.Close)
@@ -77,11 +77,12 @@ func projectRulesJudge(t *testing.T, tc tools.ToolContext, root string, rules hi
 			return judged(t, *cards.req.ProposedAction)
 		},
 		"read outside the folder": func(t *testing.T, e *Executor, _ *invariantCheckpointMgr) bool {
-			_, err := e.Boundary.reviewOutsideRead(t.Context(), tc, map[string]any{"command": "< input.txt"}, filepath.Join(root, "input.txt"))
+			_, err := e.Boundary.reviewOutsideRead(t.Context(), tc, tools.RedirectRead{Path: filepath.Join(root, "input.txt")})
 			return refused(err)
 		},
 		"file change": func(t *testing.T, e *Executor, _ *invariantCheckpointMgr) bool {
-			return refused(e.Boundary.fileChangeReviewer("command", args, tc)(t.Context(), []tools.FileChange{{Path: filepath.Join(root, "notes.txt")}}))
+			review, _ := e.Boundary.fileChangeReviews("command", args, tc)
+			return refused(review(t.Context(), []tools.FileChange{{Path: filepath.Join(root, "notes.txt")}}))
 		},
 		"socket": func(t *testing.T, _ *Executor, _ *invariantCheckpointMgr) bool {
 			return judged(t, socketCapabilityProposedAction("command", args, tc, nil, confine.Request{}))
@@ -136,7 +137,8 @@ func TestAWorkerAsksBeforeItChangesRulesInItsBranch(t *testing.T) {
 			e := NewExecutor(nil, registry, "implement")
 			cards := &invariantCheckpointMgr{status: api.CheckpointStatusRejected}
 			e.Approvals.checkpointMgr, e.Approvals.approvalGate = cards, settings.NewRuleApprovalGate(store, settingstest.EmptySources())
-			if err := e.Boundary.fileChangeReviewer("command", map[string]any{"command": "true"}, tc)(t.Context(), []tools.FileChange{change}); err == nil {
+			review, _ := e.Boundary.fileChangeReviews("command", map[string]any{"command": "true"}, tc)
+			if err := review(t.Context(), []tools.FileChange{change}); err == nil {
 				t.Error("a refused change went through")
 			}
 			if cards.req.Decision == nil || !slices.Contains(cards.req.Decision.Gates(), api.GateAgentPolicyChange) {

@@ -62,8 +62,11 @@ func RegisterSubmitVerdictTool(reg *tools.DefaultRegistry, runs *Verdicts) error
 		if err != nil {
 			return "", err
 		}
-		def, ok := manifest.PhaseByID(active.CurrentPhase)
-		if !ok || def.ReviewLoop == nil {
+		def, err := manifest.CurrentPhase(active)
+		if err != nil {
+			return "", err
+		}
+		if def.ReviewLoop == nil {
 			return rejectSubmitVerdict(tctx, policycode.SubmitVerdictUnavailable, active.CurrentPhase, map[string]any{
 				"reason": "phase_has_no_review_loop",
 			})

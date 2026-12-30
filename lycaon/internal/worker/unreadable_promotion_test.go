@@ -1,8 +1,13 @@
 package worker
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -15,7 +20,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -240,14 +247,15 @@ func TestLargeFileLands(t *testing.T) {
 		worker     string
 		resolution *api.WorkerPromoteResolution
 		want       string
+		wantRefuse bool
 	}{
 		{name: "worker's version", base: "base\n", worker: "worker\n", want: "worker\n",
 			resolution: &api.WorkerPromoteResolution{Action: api.WorkerPromoteResolutionActionKeepTheirs}},
 		{name: "project's version", base: "base\n", worker: "worker\n", want: large,
 			resolution: &api.WorkerPromoteResolution{Action: api.WorkerPromoteResolutionActionKeepOurs}},
-		{name: "merged content", base: "base\n", worker: "worker\n", want: "both\n",
+		{name: "merged content refused above text limit", base: "base\n", worker: "worker\n", want: large, wantRefuse: true,
 			resolution: &api.WorkerPromoteResolution{Action: api.WorkerPromoteResolutionActionKeepBoth, Content: "both\n"}},
-		{name: "merged lines", base: "base\n", worker: "worker\n", want: "worker\n" + large[len(line):],
+		{name: "merged lines refused above text limit", base: "base\n", worker: "worker\n", want: large, wantRefuse: true,
 			resolution: &api.WorkerPromoteResolution{Action: api.WorkerPromoteResolutionActionKeepBoth, Hunks: []api.WorkerPromoteHunkResolution{{StartLine: 1, EndLine: 1, Content: "worker\n"}}}},
 		{name: "no conflict", base: large, worker: "worker\n" + large, want: "worker\n" + large},
 	} {
@@ -264,12 +272,458 @@ func TestLargeFileLands(t *testing.T) {
 				in.Resolutions = []api.WorkerPromoteResolution{*tc.resolution}
 			}
 			out, err := r.service.PromoteOverlay(t.Context(), "parent", r.jobID, in)
+			if tc.wantRefuse {
+				if err == nil {
+					t.Fatalf("expected refusal above text limit, got status %q", out.Status)
+				}
+				got, rErr := os.ReadFile(r.file)
+				testutil.FailErr(t, "read project file", rErr)
+				if string(got) != tc.want {
+					t.Fatalf("refused resolution mutated project file: got %d bytes, want %d", len(got), len(tc.want))
+				}
+				return
+			}
 			testutil.FailErr(t, "promote", err)
 			got, err := os.ReadFile(r.file)
 			testutil.FailErr(t, "read project file", err)
 			if out.Status != api.WorkerMergeStatusMerged || string(got) != tc.want {
 				t.Fatalf("status %q, landed %d bytes, want %d", out.Status, len(got), len(tc.want))
 			}
+		})
+	}
+}
+
+func writeLargeFixtureFile(t *testing.T, path string, totalBytes int64, fill byte) string {
+	t.Helper()
+	f, err := os.Create(path)
+	testutil.FailErr(t, "create large file", err)
+	defer func() { _ = f.Close() }()
+	chunk := make([]byte, 64*1024)
+	for i := range chunk {
+		chunk[i] = fill
+	}
+	h := sha256.New()
+	w := io.MultiWriter(f, h)
+	remaining := totalBytes
+	for remaining > 0 {
+		n := int64(len(chunk))
+		if remaining < n {
+			n = remaining
+		}
+		_, err := w.Write(chunk[:n])
+		testutil.FailErr(t, "write large chunk", err)
+		remaining -= n
+	}
+	testutil.FailErr(t, "close large file", f.Close())
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func digestLargeFixtureFile(t *testing.T, path string) (string, int64) {
+	t.Helper()
+	f, err := os.Open(path)
+	testutil.FailErr(t, "open large file", err)
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	testutil.FailErr(t, "hash large file", err)
+	return hex.EncodeToString(h.Sum(nil)), n
+}
+
+func newLargePromoteTask(t *testing.T, primary, branch, baselinePath string) *api.WorkerTask {
+	t.Helper()
+	testbaseline.RecordBranch(t, "root", primary, branch)
+	return &api.WorkerTask{
+		ID:                    "job-large",
+		ParentSessionID:       "sess-large",
+		ProjectID:             testdbseed.DefaultProjectID,
+		WorkspacePath:         primary,
+		WorkspaceRoot:         branch,
+		MergeStatus:           api.WorkerMergeStatusPending,
+		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"big.dat"}},
+		WorkspaceBaselinePath: baselinePath,
+		Status:                api.WorkerStatusComplete,
+	}
+}
+
+func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
+	// Well above promoteConflictMaxFileBytes (2 MiB).
+	const largeSize = 5 * promoteConflictMaxFileBytes
+
+	t.Run("unchanged in project lands cleanly and rolls back from disk", func(t *testing.T) {
+		ctx := t.Context()
+		primary := t.TempDir()
+		branch := t.TempDir()
+		primaryFile := filepath.Join(primary, "big.dat")
+		branchFile := filepath.Join(branch, "big.dat")
+
+		baseSHA := writeLargeFixtureFile(t, primaryFile, largeSize, 'A')
+		baselinePath := testbaseline.Capture(t, "root", primary)
+		workerSHA := writeLargeFixtureFile(t, branchFile, largeSize, 'B')
+		task := newLargePromoteTask(t, primary, branch, baselinePath)
+
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+
+		assessment, err := AssessPromotePaths3Way(ctx, nil, task.ParentSessionID, task, []string{"big.dat"})
+		testutil.FailErr(t, "AssessPromotePaths3Way", err)
+		if len(assessment.Conflicts) != 0 {
+			t.Fatalf("conflicts = %+v, want none", assessment.Conflicts)
+		}
+		if len(assessment.CleanPaths) != 1 || assessment.CleanPaths[0] != "big.dat" {
+			t.Fatalf("clean = %v, want [big.dat]", assessment.CleanPaths)
+		}
+		if len(assessment.MergeResults) != 1 || assessment.MergeResults[0].SourcePath == "" || assessment.MergeResults[0].Content != "" {
+			t.Fatalf("merge results = %+v, want streamed SourcePath with empty Content", assessment.MergeResults)
+		}
+
+		plans, err := prepareMergeMutations(assessment)
+		testutil.FailErr(t, "prepareMergeMutations", err)
+		if issue := validatePromoteSyntax(ctx, plans, nil); issue != nil {
+			t.Fatalf("validatePromoteSyntax = %+v, want nil", issue)
+		}
+
+		tx, err := beginPromoteTransaction(t.TempDir(), task.ID, plans)
+		testutil.FailErr(t, "beginPromoteTransaction", err)
+		promote := PromoteRootsForTask(task, nil)
+		testutil.FailErr(t, "apply", tx.apply(ctx, promote, task))
+
+		gotSHA, gotSize := digestLargeFixtureFile(t, primaryFile)
+		if gotSize != largeSize || gotSHA != workerSHA {
+			t.Fatalf("landed file size=%d sha=%s, want size=%d sha=%s", gotSize, gotSHA, largeSize, workerSHA)
+		}
+
+		testutil.FailErr(t, "rollback", tx.rollback(ctx))
+
+		runtime.ReadMemStats(&after)
+		allocDelta := after.TotalAlloc - before.TotalAlloc
+		if allocDelta >= largeSize/2 {
+			t.Fatalf("large-file assess+promote+rollback allocated %d bytes for %d-byte file; expected bounded memory", allocDelta, largeSize)
+		}
+
+		restoredSHA, restoredSize := digestLargeFixtureFile(t, primaryFile)
+		if restoredSize != largeSize || restoredSHA != baseSHA {
+			t.Fatalf("restored file size=%d sha=%s, want size=%d sha=%s", restoredSize, restoredSHA, largeSize, baseSHA)
+		}
+	})
+
+	t.Run("identical on both sides is a clean no-op", func(t *testing.T) {
+		ctx := t.Context()
+		primary := t.TempDir()
+		branch := t.TempDir()
+		writeLargeFixtureFile(t, filepath.Join(primary, "big.dat"), largeSize, 'A')
+		baselinePath := testbaseline.Capture(t, "root", primary)
+		writeLargeFixtureFile(t, filepath.Join(primary, "big.dat"), largeSize, 'C')
+		writeLargeFixtureFile(t, filepath.Join(branch, "big.dat"), largeSize, 'C')
+		task := newLargePromoteTask(t, primary, branch, baselinePath)
+
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+
+		assessment, err := AssessPromotePaths3Way(ctx, nil, task.ParentSessionID, task, []string{"big.dat"})
+		testutil.FailErr(t, "AssessPromotePaths3Way", err)
+
+		runtime.ReadMemStats(&after)
+		if allocDelta := after.TotalAlloc - before.TotalAlloc; allocDelta >= largeSize/2 {
+			t.Fatalf("no-op assessment allocated %d bytes for %d-byte file; expected bounded memory", allocDelta, largeSize)
+		}
+		if len(assessment.Conflicts) != 0 {
+			t.Fatalf("conflicts = %+v, want none", assessment.Conflicts)
+		}
+		if len(assessment.CleanPaths) != 1 || assessment.CleanPaths[0] != "big.dat" {
+			t.Fatalf("clean = %v, want [big.dat]", assessment.CleanPaths)
+		}
+		if len(assessment.MergeResults) != 0 {
+			t.Fatalf("merge results = %+v, want none for no-op", assessment.MergeResults)
+		}
+	})
+
+	t.Run("changed on both sides conflicts without text and keep_theirs streams", func(t *testing.T) {
+		ctx := t.Context()
+		primary := t.TempDir()
+		branch := t.TempDir()
+		primaryFile := filepath.Join(primary, "big.dat")
+		branchFile := filepath.Join(branch, "big.dat")
+
+		writeLargeFixtureFile(t, primaryFile, largeSize, 'A')
+		baselinePath := testbaseline.Capture(t, "root", primary)
+		writeLargeFixtureFile(t, primaryFile, largeSize, 'P')
+		workerSHA := writeLargeFixtureFile(t, branchFile, largeSize, 'W')
+		task := newLargePromoteTask(t, primary, branch, baselinePath)
+
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+
+		assessment, err := AssessPromotePaths3Way(ctx, nil, task.ParentSessionID, task, []string{"big.dat"})
+		testutil.FailErr(t, "AssessPromotePaths3Way", err)
+		if len(assessment.Conflicts) != 1 {
+			t.Fatalf("conflicts = %d, want 1", len(assessment.Conflicts))
+		}
+		c := assessment.Conflicts[0]
+		if c.Reason != api.WorkerPromoteReasonThreeWayUnresolved {
+			t.Fatalf("conflict reason = %q, want %q", c.Reason, api.WorkerPromoteReasonThreeWayUnresolved)
+		}
+		if c.Base != "" || c.Primary != "" || c.Branch != "" {
+			t.Fatalf("conflict carried file text (base=%d primary=%d branch=%d), want none", len(c.Base), len(c.Primary), len(c.Branch))
+		}
+
+		resolutions := map[string]api.WorkerPromoteResolution{
+			"big.dat": {Path: "big.dat", Action: api.WorkerPromoteResolutionActionKeepTheirs},
+		}
+		plans, err := preparePromoteResolutions(task, nil, []string{"big.dat"}, resolutions)
+		testutil.FailErr(t, "preparePromoteResolutions", err)
+		if len(plans) != 1 || plans[0].targetSourcePath == "" || len(plans[0].target) != 0 {
+			t.Fatalf("resolution plan = %+v, want streamed targetSourcePath", plans)
+		}
+		tx, err := beginPromoteTransaction(t.TempDir(), task.ID, plans)
+		testutil.FailErr(t, "beginPromoteTransaction", err)
+		promote := PromoteRootsForTask(task, nil)
+		testutil.FailErr(t, "apply keep_theirs", tx.apply(ctx, promote, task))
+		testutil.FailErr(t, "close", tx.close())
+
+		runtime.ReadMemStats(&after)
+		if allocDelta := after.TotalAlloc - before.TotalAlloc; allocDelta >= largeSize/2 {
+			t.Fatalf("conflict+keep_theirs allocated %d bytes for %d-byte file; expected bounded memory", allocDelta, largeSize)
+		}
+
+		gotSHA, gotSize := digestLargeFixtureFile(t, primaryFile)
+		if gotSize != largeSize || gotSHA != workerSHA {
+			t.Fatalf("landed file size=%d sha=%s, want size=%d sha=%s", gotSize, gotSHA, largeSize, workerSHA)
+		}
+	})
+
+	t.Run("keep_both content and hunks succeed just below limit and refuse above with bounded memory", func(t *testing.T) {
+		ctx := t.Context()
+		belowLines := strings.Repeat("project\n", promoteConflictMaxFileBytes/8-2)
+		for _, mode := range []string{"content", "hunks"} {
+			t.Run("below_"+mode, func(t *testing.T) {
+				primary := t.TempDir()
+				branch := t.TempDir()
+				primaryFile := filepath.Join(primary, "big.dat")
+				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte(belowLines), 0o644))
+				baselinePath := testbaseline.Capture(t, "root", primary)
+				testutil.FailErr(t, "write branch", os.WriteFile(filepath.Join(branch, "big.dat"), []byte("worker\n"), 0o644))
+				task := newLargePromoteTask(t, primary, branch, baselinePath)
+
+				res := api.WorkerPromoteResolution{Path: "big.dat", Action: api.WorkerPromoteResolutionActionKeepBoth}
+				want := "merged-below\n"
+				if mode == "content" {
+					res.Content = want
+				} else {
+					res.Hunks = []api.WorkerPromoteHunkResolution{{StartLine: 1, EndLine: 1, Content: "edited\n"}}
+					want = "edited\n" + belowLines[len("project\n"):]
+				}
+				plans, err := preparePromoteResolutions(task, nil, []string{"big.dat"}, map[string]api.WorkerPromoteResolution{"big.dat": res})
+				testutil.FailErr(t, "preparePromoteResolutions below", err)
+				tx, err := beginPromoteTransaction(t.TempDir(), task.ID, plans)
+				testutil.FailErr(t, "beginPromoteTransaction", err)
+				testutil.FailErr(t, "apply", tx.apply(ctx, PromoteRootsForTask(task, nil), task))
+				testutil.FailErr(t, "close", tx.close())
+				got, err := os.ReadFile(primaryFile)
+				testutil.FailErr(t, "read landed", err)
+				if string(got) != want {
+					t.Fatalf("landed len=%d, want %d", len(got), len(want))
+				}
+			})
+
+			t.Run("above_"+mode, func(t *testing.T) {
+				primary := t.TempDir()
+				branch := t.TempDir()
+				primaryFile := filepath.Join(primary, "big.dat")
+				origSHA := writeLargeFixtureFile(t, primaryFile, largeSize, 'P')
+				baselinePath := testbaseline.Capture(t, "root", primary)
+				writeLargeFixtureFile(t, filepath.Join(branch, "big.dat"), largeSize, 'W')
+				task := newLargePromoteTask(t, primary, branch, baselinePath)
+
+				res := api.WorkerPromoteResolution{Path: "big.dat", Action: api.WorkerPromoteResolutionActionKeepBoth}
+				if mode == "content" {
+					res.Content = "short\n"
+				} else {
+					res.Hunks = []api.WorkerPromoteHunkResolution{{StartLine: 1, EndLine: 1, Content: "edited\n"}}
+				}
+
+				runtime.GC()
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				_, err := preparePromoteResolutions(task, nil, []string{"big.dat"}, map[string]api.WorkerPromoteResolution{"big.dat": res})
+				runtime.ReadMemStats(&after)
+				if err == nil {
+					t.Fatalf("preparePromoteResolutions above limit (%s) = nil, want refusal", mode)
+				}
+				for _, opt := range []string{"keep_theirs", "keep_ours", "drop"} {
+					if !strings.Contains(err.Error(), opt) {
+						t.Fatalf("refusal %q missing %q", err.Error(), opt)
+					}
+				}
+				if allocDelta := after.TotalAlloc - before.TotalAlloc; allocDelta >= largeSize/2 {
+					t.Fatalf("refused %s allocated %d bytes for %d-byte file", mode, allocDelta, largeSize)
+				}
+				gotSHA, gotSize := digestLargeFixtureFile(t, primaryFile)
+				if gotSize != largeSize || gotSHA != origSHA {
+					t.Fatalf("project file changed after refusal: size=%d sha=%s", gotSize, gotSHA)
+				}
+			})
+		}
+	})
+}
+
+func TestAuthoredResolutionCarriesOmittedBeforeMetadataAndReasksOnChange(t *testing.T) {
+	project := t.TempDir()
+	work := promoteWork{task: &api.WorkerTask{WorkspacePath: project}}
+	const largeSize int64 = 2 << 20
+	const shaA = "1111111111111111111111111111111111111111111111111111111111111111"
+	const shaB = "2222222222222222222222222222222222222222222222222222222222222222"
+
+	planA := promoteMutation{
+		path:           "big.dat",
+		original:       nil,
+		originalSize:   largeSize,
+		originalSHA256: shaA,
+		originalExists: true,
+		target:         []byte("merged\n"),
+		authored:       true,
+	}
+	authoredA, err := authoredResolutions(work, []promoteMutation{planA})
+	testutil.FailErr(t, "authoredResolutions A", err)
+	if len(authoredA) != 1 {
+		t.Fatalf("len(authoredA) = %d, want 1", len(authoredA))
+	}
+	changeA := authoredResolutionChange(tools.ToolContext{}, authoredA[0])
+	if changeA.Preview.BeforeBytes != largeSize || changeA.Preview.BeforeSHA256 != shaA {
+		t.Fatalf("preview before = (%d, %q), want (%d, %q)", changeA.Preview.BeforeBytes, changeA.Preview.BeforeSHA256, largeSize, shaA)
+	}
+	if changeA.Preview.Before != "" || changeA.Preview.PreviewNote == "" {
+		t.Fatalf("preview text/note = (%q, %q), want empty text and non-empty note", changeA.Preview.Before, changeA.Preview.PreviewNote)
+	}
+
+	planB := planA
+	planB.originalSHA256 = shaB
+	authoredB, err := authoredResolutions(work, []promoteMutation{planB})
+	testutil.FailErr(t, "authoredResolutions B", err)
+	if reflect.DeepEqual(authoredA, authoredB) {
+		t.Fatal("authored resolutions matched after original digest changed with unloaded text")
+	}
+}
+
+func TestPromoteThreeWayOriginalAboveAndBelowLimit(t *testing.T) {
+	ctx := t.Context()
+	for _, orig := range []struct {
+		name  string
+		large bool
+	}{
+		{name: "below limit", large: false},
+		{name: "above limit", large: true},
+	} {
+		t.Run(orig.name, func(t *testing.T) {
+			setup := func(t *testing.T) (PromoteRoots, *api.WorkerTask, *workspacebaseline.Reader, string, string) {
+				t.Helper()
+				primary := t.TempDir()
+				branch := t.TempDir()
+				primaryFile := filepath.Join(primary, "doc.txt")
+				branchFile := filepath.Join(branch, "doc.txt")
+				if orig.large {
+					writeLargeFixtureFile(t, primaryFile, promoteConflictMaxFileBytes+64*1024, 'A')
+					writeLargeFixtureFile(t, branchFile, promoteConflictMaxFileBytes+64*1024, 'A')
+				} else {
+					testutil.FailErr(t, "write primary base", os.WriteFile(primaryFile, []byte("base\n"), 0o644))
+					testutil.FailErr(t, "write branch base", os.WriteFile(branchFile, []byte("base\n"), 0o644))
+				}
+				baselinePath := testbaseline.Capture(t, "root", primary)
+				reader, err := workspacebaseline.Open(ctx, baselinePath, workspacebaseline.ContentStore(baselinePath))
+				testutil.FailErr(t, "open baseline", err)
+				t.Cleanup(func() { _ = reader.Close() })
+				task := newLargePromoteTask(t, primary, branch, baselinePath)
+				return PromoteRootsForTask(task, nil), task, reader, primaryFile, branchFile
+			}
+
+			t.Run("both equal", func(t *testing.T) {
+				promote, task, reader, primaryFile, branchFile := setup(t)
+				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte("same\n"), 0o644))
+				testutil.FailErr(t, "write branch", os.WriteFile(branchFile, []byte("same\n"), 0o644))
+				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				if v.isConflict || !v.noop {
+					t.Fatalf("both equal = %+v, want noop without conflict", v)
+				}
+			})
+
+			t.Run("both different", func(t *testing.T) {
+				promote, task, reader, primaryFile, branchFile := setup(t)
+				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte("ours\n"), 0o644))
+				testutil.FailErr(t, "write branch", os.WriteFile(branchFile, []byte("theirs\n"), 0o644))
+				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				if !v.isConflict || v.conflict.Reason != api.WorkerPromoteReasonThreeWayUnresolved {
+					t.Fatalf("both different = %+v, want three-way unresolved conflict", v)
+				}
+				if v.conflict.Primary != "ours\n" || v.conflict.Branch != "theirs\n" {
+					t.Fatalf("conflict texts = primary:%q branch:%q", v.conflict.Primary, v.conflict.Branch)
+				}
+				if orig.large && v.conflict.Base != "" {
+					t.Fatalf("above-limit original text should be omitted, got %q", v.conflict.Base)
+				}
+				res := api.WorkerPromoteResolution{Path: "doc.txt", Action: api.WorkerPromoteResolutionActionKeepBoth, Content: "custom\n"}
+				plans, err := preparePromoteResolutions(task, nil, []string{"doc.txt"}, map[string]api.WorkerPromoteResolution{"doc.txt": res})
+				testutil.FailErr(t, "keep_both after shrink", err)
+				if len(plans) != 1 || string(plans[0].target) != "custom\n" {
+					t.Fatalf("keep_both plans = %+v", plans)
+				}
+			})
+
+			t.Run("only worker changed", func(t *testing.T) {
+				promote, task, reader, _, branchFile := setup(t)
+				testutil.FailErr(t, "write branch", os.WriteFile(branchFile, []byte("theirs\n"), 0o644))
+				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				if v.isConflict || v.noop || v.isDelete {
+					t.Fatalf("only worker changed = %+v, want clean land", v)
+				}
+				if !orig.large && v.merged != "theirs\n" {
+					t.Fatalf("merged = %q, want theirs", v.merged)
+				}
+				if orig.large && v.sourcePath != branchFile {
+					t.Fatalf("sourcePath = %q, want %q", v.sourcePath, branchFile)
+				}
+			})
+
+			t.Run("only project changed", func(t *testing.T) {
+				promote, task, reader, primaryFile, _ := setup(t)
+				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte("ours\n"), 0o644))
+				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				if v.isConflict || v.isDelete {
+					t.Fatalf("only project changed = %+v, want no conflict", v)
+				}
+				if orig.large && !v.noop {
+					t.Fatalf("large only project changed = %+v, want noop", v)
+				}
+				if !orig.large && !v.noop && v.merged != "ours\n" {
+					t.Fatalf("small only project changed = %+v, want ours or noop", v)
+				}
+			})
+
+			t.Run("worker removed, project unchanged", func(t *testing.T) {
+				promote, task, reader, _, branchFile := setup(t)
+				testutil.FailErr(t, "remove branch", os.Remove(branchFile))
+				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				if v.isConflict || !v.isDelete {
+					t.Fatalf("worker removed, project unchanged = %+v, want delete", v)
+				}
+			})
+
+			t.Run("worker removed, project changed", func(t *testing.T) {
+				promote, task, reader, primaryFile, branchFile := setup(t)
+				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte("ours\n"), 0o644))
+				testutil.FailErr(t, "remove branch", os.Remove(branchFile))
+				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				if !v.isConflict || v.conflict.Reason != api.WorkerPromoteReasonBranchMissing {
+					t.Fatalf("worker removed, project changed = %+v, want branch missing conflict", v)
+				}
+				if v.conflict.Primary != "ours\n" {
+					t.Fatalf("conflict primary = %q, want ours", v.conflict.Primary)
+				}
+				if orig.large && v.conflict.Base != "" {
+					t.Fatalf("above-limit original text should be omitted, got %q", v.conflict.Base)
+				}
+			})
 		})
 	}
 }

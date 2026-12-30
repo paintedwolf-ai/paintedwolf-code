@@ -5,11 +5,11 @@ import "context"
 // Retain at most one missing folder name per scalar. Its value remains
 // ordinary shell data until an owner consumes it in a path position.
 type scalarAssignment struct {
-	value, missingFolder string
+	value, missingFolder, text string
 }
 
 func (a assignment) scalar() scalarAssignment {
-	return scalarAssignment{value: a.value, missingFolder: a.missingFolder}
+	return scalarAssignment{value: a.value, missingFolder: a.missingFolder, text: a.text}
 }
 
 func (a scalarAssignment) apply(ctx context.Context, vars *Variables, name string, appendMode bool) error {

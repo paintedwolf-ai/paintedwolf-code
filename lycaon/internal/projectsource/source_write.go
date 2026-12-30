@@ -35,6 +35,9 @@ type SourceWriteRequest struct {
 	RootID   string
 	Content  string
 	Encoding string
+	// AllowEncodingChange permits an explicit byte-exact replacement to adopt
+	// a new encoding on an existing file while still checking BaseSHA256.
+	AllowEncodingChange bool
 	// BaseSHA256 guards the atomic replacement.
 	BaseSHA256 string
 	SessionID  string
@@ -181,7 +184,7 @@ func planProjectSourceWrite(p ProjectSource, req SourceWriteRequest) (*sourceWri
 	if err != nil {
 		return nil, ErrSourceEncodingInvalid
 	}
-	if currentDoc.Encoding() != req.Encoding {
+	if !req.AllowEncodingChange && currentDoc.Encoding() != req.Encoding {
 		return nil, ErrSourceEncodingInvalid
 	}
 	if bytes.Equal(current, next) {

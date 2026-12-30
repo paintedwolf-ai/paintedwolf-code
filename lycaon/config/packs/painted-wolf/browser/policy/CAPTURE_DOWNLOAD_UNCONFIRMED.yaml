@@ -1,0 +1,24 @@
+emit: banner
+category: informational
+severity: info
+message: >-
+  The file was saved at {{ paintedwolf.path }}{% if paintedwolf.synced %}, but its content could not be confirmed afterwards. Another program may have changed it.{% else %}, but the folder entry could not be confirmed on disk. The file may not survive a power cut.{% endif %}
+cause: >-
+  The file took its name, and a later step of saving it failed.
+why: >-
+  A failure after the file has its name does not undo the save.
+fix: >-
+  Read the file before relying on it. Do not repeat the capture to save it again.
+instead: >-
+  Tell the user where the file is and what is uncertain about it.
+scenarios:
+- id: not_synced
+  vars:
+    path: /project/saved/report.txt
+    tool: capture_page
+- id: content_changed
+  vars:
+    path: /project/saved/report.txt
+    synced: true
+    tool: capture_page
+id: CAPTURE_DOWNLOAD_UNCONFIRMED

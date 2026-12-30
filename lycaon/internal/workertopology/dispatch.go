@@ -34,7 +34,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	}
 	r.mu.Unlock()
 	if !ok || !foundUnit {
-		return nil, fmt.Errorf("topology unit %q not found in batch %q: %w", unitID, batchID, orchestration.ErrTopologyUnitNotFound)
+		return nil, fmt.Errorf("%w: unit %q in batch %q", orchestration.ErrTopologyUnitNotFound, unitID, batchID)
 	}
 
 	actor := coordinatorActorForSession(batchCopy.SessionID)
@@ -226,13 +226,8 @@ func (r *Runtime) projectWorkerUnit(
 			}
 		}
 	}
-	if latest.SettledAt != "" {
-		if latest.ResultID != "" {
-			return api.LegStatusComplete, "", jobID, wsID, wsRoot, nil
-		}
-		return api.LegStatusCanceled, "", jobID, wsID, wsRoot, nil
-	}
-	return api.LegStatusRunning, "", jobID, wsID, wsRoot, nil
+	// Only the job says how its round ended; a failed one has a result too.
+	return "", "", "", "", "", fmt.Errorf("%w: worker %q has no job %q", orchestration.ErrTopologyUnitNotFound, w.ID, jobID)
 }
 
 func computeBatchStatus(units []orchestration.TopologyUnit, current orchestration.TopologyBatchStatus) orchestration.TopologyBatchStatus {

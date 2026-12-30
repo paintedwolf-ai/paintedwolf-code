@@ -20,6 +20,12 @@ import (
 // shows. A larger file still lands.
 const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
+// exceedsPromoteTextLimit is the single check for whether a file is too large
+// for text comparison, display, or text-based resolution.
+func exceedsPromoteTextLimit(size int64) bool {
+	return size > promoteConflictMaxFileBytes
+}
+
 // PromoteConflict explains why a path needs coordinator reconcile.
 type PromoteConflict struct {
 	Path          string `json:"path"`
@@ -47,16 +53,22 @@ func (c PromoteConflict) baseDelta() string {
 const promoteReasonUnreadable = "unreadable merge inputs"
 
 // PromoteMergeResult is a clean 3-way merge product for one path.
+// When SourcePath is set, the file is streamed directly from disk instead of held in Content.
 type PromoteMergeResult struct {
-	Path     string
-	Content  string
-	Encoding string
+	Path         string
+	Content      string
+	Encoding     string
+	SourcePath   string
+	SourceSHA256 string
+	SourceSize   int64
 }
 
 type promotePrimarySnapshot struct {
 	attrs      map[string][]byte
 	id, parent string
 	content    []byte
+	sha256     string
+	size       int64
 	exists     bool
 	mode       os.FileMode
 	// unread means the file could not be read, so the other fields say nothing.

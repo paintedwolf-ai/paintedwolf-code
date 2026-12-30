@@ -75,7 +75,7 @@ func (o *OrchestratorImpl) runPack(ctx context.Context, req RunRequest, wf *work
 		return nil, err
 	}
 
-	settled, err := o.settleUnits(ctx, batchID, unitIDs)
+	settled, err := o.settleUnits(ctx, state.workflowRunID, batchID, unitIDs)
 	if err != nil {
 		return nil, err
 	}

@@ -71,6 +71,13 @@ func IsCredentialFile(path string) bool {
 	return compiledCredentialFiles.MatchCandidate(cand) && !compiledCredentialTemplates.MatchCandidate(cand)
 }
 
+// IsCredentialTemplate reports whether a path names a value-free example of a
+// credential file.
+func IsCredentialTemplate(path string) bool {
+	cand, ok := prepareCredentialCandidate(path)
+	return ok && compiledCredentialTemplates.MatchCandidate(cand)
+}
+
 func prepareCredentialCandidate(path string) (pathglob.Candidate, bool) {
 	rel, ok := normalizeCredentialRel(path)
 	if !ok {

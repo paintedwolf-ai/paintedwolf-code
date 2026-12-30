@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -17,8 +18,57 @@ import (
 )
 
 // PromoteOverlay lands an overlay's changes.
-func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (result api.WorkerMergeResult, resultErr error) {
+func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
+	return s.PromoteReviewedOverlay(ctx, sessionID, overlayID, in, nil)
+}
+
+// AuthoredResolution is file content a caller supplied for one conflict. The
+// worker's own changes were reviewed where the worker made them; this was not.
+type AuthoredResolution struct {
+	Path         string
+	Before       []byte
+	BeforeSize   int64
+	BeforeSHA256 string
+	// Exists tells an empty file from an absent one.
+	Exists bool
+	After  []byte
+}
+
+// PromoteReviewer decides on authored resolutions before they reach the project.
+type PromoteReviewer func(ctx context.Context, resolutions []AuthoredResolution) error
+
+// PromoteReviewedOverlay lands an overlay's changes once review admits the
+// content its resolutions supply. A nil review is a person acting directly.
+func (s *MergeService) PromoteReviewedOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput, review PromoteReviewer) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	reviewed := false
+	var admitted []AuthoredResolution
+	for {
+		out, err := s.promoteOverlay(ctx, sessionID, overlayID, in, func(authored []AuthoredResolution) error {
+			if review == nil || (reviewed && reflect.DeepEqual(authored, admitted)) {
+				return nil
+			}
+			return &promoteReviewPending{authored: authored}
+		})
+		var pending *promoteReviewPending
+		if !errors.As(err, &pending) {
+			return out, err
+		}
+		// The review may wait for a person, so it runs without the promote lock.
+		// Content that moved meanwhile is reviewed again.
+		if err := review(ctx, pending.authored); err != nil {
+			return api.WorkerMergeResult{}, err
+		}
+		reviewed = true
+		admitted = pending.authored
+	}
+}
+
+type promoteReviewPending struct{ authored []AuthoredResolution }
+
+func (*promoteReviewPending) Error() string { return "promotion waits for review" }
+
+func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput, admit func([]AuthoredResolution) error) (result api.WorkerMergeResult, resultErr error) {
 	overlayID = strings.TrimSpace(overlayID)
 	sessionID = strings.TrimSpace(sessionID)
 	if s == nil || s.Queue == nil {
@@ -51,6 +101,13 @@ func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID 
 	if err != nil {
 		return conflictOut, err
 	}
+	authored, err := authoredResolutions(work, plans.all)
+	if err != nil {
+		return api.WorkerMergeResult{}, err
+	}
+	if err := admit(authored); err != nil {
+		return api.WorkerMergeResult{}, err
+	}
 	targets, err := promotionTargets(work.task, work.roots, work.paths)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
@@ -75,6 +132,8 @@ type promotePlans struct {
 	dropped []string
 	// bound holds the single validated preview (and stacked plan, if stacked) for checkpoint landings.
 	bound *boundCheckpointPlan
+	// authored are the resolutions whose content the caller supplied.
+	authored []AuthoredResolution
 }
 
 func (s *MergeService) preparePromoteOverlayPlans(
@@ -125,7 +184,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		}
 		return promotePlans{}, nil, out, err
 	}
-	left, err := s.conflictsAfterResolutions(ctx, work, plans)
+	left, err := conflictsAfterResolutions(ctx, work, plans)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
@@ -330,7 +389,29 @@ func recordPendingReviewAssessment(ctx context.Context, s *MergeService, work pr
 		}
 	}
 	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out, scope)
-	s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
+	attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
+	return out, nil
+}
+
+func authoredResolutions(work promoteWork, plans []promoteMutation) ([]AuthoredResolution, error) {
+	var out []AuthoredResolution
+	for _, plan := range plans {
+		if !plan.authored {
+			continue
+		}
+		identity, err := PromoteRootsForTask(work.task, work.roots).locateIdentity(work.task, plan.path)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, AuthoredResolution{
+			Path:         identity.Primary,
+			Before:       plan.original,
+			BeforeSize:   plan.originalSize,
+			BeforeSHA256: plan.originalSHA256,
+			Exists:       plan.originalExists,
+			After:        plan.target,
+		})
+	}
 	return out, nil
 }
 

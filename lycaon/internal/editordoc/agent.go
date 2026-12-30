@@ -21,6 +21,8 @@ type AgentEdit struct {
 	ExpectedRevision int64
 	ReviewedRevision int64
 	Content          string
+	Encoding         string `json:",omitempty"`
+	EOL              string `json:",omitempty"`
 	OperationID      string
 	SessionID        string
 	Turn             int

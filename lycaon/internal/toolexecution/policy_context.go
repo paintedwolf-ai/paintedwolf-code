@@ -23,6 +23,8 @@ func (e *Boundary) preInvokePolicyContext(
 		ToolArgs:                        args,
 		PathArguments:                   tc.Invocation.PathArguments,
 		ResolvedFiles:                   ResolvedApprovalFiles(tool, args, tc),
+		Places:                          approvalPlaces(tool, args, tc, policyWritePaths(confReq)),
+		Folders:                         tools.ProjectFolders(tc),
 		NativePathTargets:               nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
 		ApprovedFileAccess:              append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 		HostResources:                   append([]string(nil), tc.Host.HostResources...),
@@ -39,10 +41,12 @@ func (e *Boundary) preInvokePolicyContext(
 		AuthorizedSocketDigests:         append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
 		AuthorizedExecutionCapabilities: tc.AuthorizedExecutionCapabilities(args, confReq),
 		CurrentActionReview:             tc.CurrentActionReview(args, confReq),
-		AuthorizedDirectIP:              tc.Direct.DirectIPAuthorized,
-		DirectIPRequested:               tc.Direct.DirectIPRequested,
-		DirectIPVisibility:              directIPVisibility(tc.Direct.DirectIPRequested),
-		DeclaredDestinations:            append([]string(nil), tc.Direct.DirectIPDeclared...),
+		DirectIP: platform.PolicyDirectIP{
+			Authorized:           tc.Direct.DirectIPAuthorized,
+			Requested:            tc.Direct.DirectIPRequested,
+			Visibility:           directIPVisibility(tc.Direct.DirectIPRequested),
+			DeclaredDestinations: append([]string(nil), tc.Direct.DirectIPDeclared...),
+		},
 		PackageExecution:                tc.Files.PackageExecution,
 	}
 	if tc.Invocation.NativeOperation != nil {

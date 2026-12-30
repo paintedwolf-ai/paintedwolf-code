@@ -401,8 +401,13 @@ type InvocationFiles struct {
 	ResolveProtectedAttachment func(context.Context, string) (string, error) `json:"-"`
 	// ApprovedFileAccess is exact path authority for this invocation only.
 	ApprovedFileAccess []pathgrant.Path
+	// ProgramReads is shared by the commands of one program.
+	ProgramReads *ProgramReads `json:"-"`
 	// PreparedFileAccess permits staging; FileChangeReview authorizes the mutation.
 	PreparedFileAccess []pathgrant.Path
+	// OutputApproval is the answer a redirect's destination got before its
+	// command started.
+	OutputApproval *OutputApproval
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
 	GrantedWriteRoots []string
 	// StandingWriteRoots holds write roots inherited from prior-call standing
@@ -419,6 +424,8 @@ type InvocationFiles struct {
 	PolicyWriteGrants   []confine.ProtectedPathGrant
 	ControlPlanePermits []*confine.ControlPlanePermit
 	FileChangeReview    FileChangeReviewer
+	FileChangeAsks      FileChangeAsks
+	FileReadReview      FileReadReviewer
 	contentReviews      *contentReviews
 	// SessionReadPaths are exact protected-read grants.
 	SessionReadPaths []string
@@ -586,6 +593,9 @@ type InvocationEffects struct {
 	// statements left out at the resource limit and whether any omission was
 	// unscoped.
 	DatabaseLimits *workspace.StatementLimits
+	// LeftOut receives what the walks of this call left out. A program's
+	// commands share the program's.
+	LeftOut *LeftOutRecord
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter
@@ -611,6 +621,7 @@ func (tc ToolContext) ApprovalScope(grantedWriteRoots ...string) hitl.ActionScop
 	return hitl.ActionScope{
 		ProjectID:          tc.Identity.ProjectID,
 		ProjectDir:         tc.ActiveRootPath(),
+		Folders:            ProjectFolders(tc),
 		SessionID:          tc.Identity.SessionID,
 		RootSessionID:      tc.ChatSessionID(),
 		SessionScratchRoot: tc.Host.SessionScratchDir,

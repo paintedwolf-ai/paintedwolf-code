@@ -45,6 +45,9 @@ var (
 	CaptureActionFieldsUnused                   = Code{"CAPTURE_ACTION_FIELDS_UNUSED", api.ToolResultUiVisibilityBenign}
 	CaptureActionsBounds                        = Code{"CAPTURE_ACTIONS_BOUNDS", api.ToolResultUiVisibilityBenign}
 	CaptureDownloadDirDenied                    = Code{"CAPTURE_DOWNLOAD_DIR_DENIED", api.ToolResultUiVisibilityBenign}
+	CaptureDownloadIncomplete                   = Code{"CAPTURE_DOWNLOAD_INCOMPLETE", api.ToolResultUiVisibilityBenign}
+	CaptureDownloadRefused                      = Code{"CAPTURE_DOWNLOAD_REFUSED", api.ToolResultUiVisibilityBenign}
+	CaptureDownloadUnconfirmed                  = Code{"CAPTURE_DOWNLOAD_UNCONFIRMED", api.ToolResultUiVisibilityBenign}
 	CaptureModeInvalid                          = Code{"CAPTURE_MODE_INVALID", api.ToolResultUiVisibilityBenign}
 	CaptureNavigationDenied                     = Code{"CAPTURE_NAVIGATION_DENIED", api.ToolResultUiVisibilityBenign}
 	CaptureOutputOversized                      = Code{"CAPTURE_OUTPUT_OVERSIZED", api.ToolResultUiVisibilityBenign}
@@ -194,6 +197,7 @@ var (
 	FetchUrlSecretWithheld                      = Code{"FETCH_URL_SECRET_WITHHELD", api.ToolResultUiVisibilityBenign}
 	FetchUrlTypeUnsupported                     = Code{"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	FileChangeApprovalUnavailable               = Code{"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	FilesLeftOut                                = Code{"FILES_LEFT_OUT", api.ToolResultUiVisibilityBenign}
 	FindInvalidType                             = Code{"FIND_INVALID_TYPE", api.ToolResultUiVisibilityBenign}
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
@@ -430,6 +434,9 @@ var (
 	ReviewSourceUnavailable                     = Code{"REVIEW_SOURCE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	ReviewVerdictMissingBeforeCloseout          = Code{"REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	RootNotAttached                             = Code{"ROOT_NOT_ATTACHED", api.ToolResultUiVisibilityBenign}
+	SandboxAccessApproved                       = Code{"SANDBOX_ACCESS_APPROVED", api.ToolResultUiVisibilityBenign}
+	SandboxAccessDeclined                       = Code{"SANDBOX_ACCESS_DECLINED", api.ToolResultUiVisibilityBenign}
+	SandboxAccessPending                        = Code{"SANDBOX_ACCESS_PENDING", api.ToolResultUiVisibilityBenign}
 	SandboxApprovalUnavailable                  = Code{"SANDBOX_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SandboxBoundaryRefused                      = Code{"SANDBOX_BOUNDARY_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxCapabilityRequestInvalid             = Code{"SANDBOX_CAPABILITY_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}
@@ -521,6 +528,7 @@ var (
 	SkillTemplateInvalid                        = Code{"SKILL_TEMPLATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SkillUnknown                                = Code{"SKILL_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	SnapshotFileNotProduced                     = Code{"SNAPSHOT_FILE_NOT_PRODUCED", api.ToolResultUiVisibilityBenign}
+	SnapshotPending                             = Code{"SNAPSHOT_PENDING", api.ToolResultUiVisibilityBenign}
 	SourceAnalysisUnavailable                   = Code{"SOURCE_ANALYSIS_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SourceEvidenceUnmetBeforeCloseout           = Code{"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	SourceHistoryModeInvalid                    = Code{"SOURCE_HISTORY_MODE_INVALID", api.ToolResultUiVisibilityBenign}
@@ -684,6 +692,7 @@ var (
 	WorkflowReportPhaseRequiredBeforeCloseout   = Code{"WORKFLOW_REPORT_PHASE_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	WorkflowReviewCapReached                    = Code{"WORKFLOW_REVIEW_CAP_REACHED", api.ToolResultUiVisibilityNormal}
 	WorkflowReviewRoundContinues                = Code{"WORKFLOW_REVIEW_ROUND_CONTINUES", api.ToolResultUiVisibilityBenign}
+	WorkflowReviewUnread                        = Code{"WORKFLOW_REVIEW_UNREAD", api.ToolResultUiVisibilityNormal}
 	WorkflowSessionComposeRequired              = Code{"WORKFLOW_SESSION_COMPOSE_REQUIRED", api.ToolResultUiVisibilityNormal}
 	WorkflowStartRequiresHumanApproval          = Code{"WORKFLOW_START_REQUIRES_HUMAN_APPROVAL", api.ToolResultUiVisibilityBenign}
 	WorkflowTransitionActorDenied               = Code{"WORKFLOW_TRANSITION_ACTOR_DENIED", api.ToolResultUiVisibilityBenign}

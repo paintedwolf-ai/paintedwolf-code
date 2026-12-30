@@ -40,7 +40,7 @@ type Service struct {
 	externalObserver      func(context.Context, string, gate.Posture, bool)
 	commandExternalHidden func() bool
 	SessionWriteRoots     func(context.Context, string, string) []string
-	coordinatorProfile    func(context.Context, string) string
+	coordinatorProfile    func(context.Context, string) (string, error)
 }
 
 func New(store SessionReader, catalog *catalog.Service, workspace *sessionscope.Service) *Service {
@@ -60,7 +60,7 @@ func (m *Service) SetExternalObserver(observer func(context.Context, string, gat
 func (m *Service) SetCommandExternalHidden(fn func() bool) {
 	m.commandExternalHidden = fn
 }
-func (m *Service) SetCoordinatorProfile(resolve func(context.Context, string) string) {
+func (m *Service) SetCoordinatorProfile(resolve func(context.Context, string) (string, error)) {
 	m.coordinatorProfile = resolve
 }
 

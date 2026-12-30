@@ -645,13 +645,13 @@ rules:
 		Stage:       gate.StagePreSpawn,
 		Ran:         allProducers,
 		Containment: gate.Containment{FSJailed: true, Egress: gate.EgressProxy},
-		Detection: &gate.Match{
+		Detections: []gate.Match{{
 			PackID:        "pack-wea",
 			RuleID:        "wea-det-01",
 			Level:         "high",
 			External:      true,
 			Unrecoverable: true,
-		},
+		}},
 	}
 	if v, dec := gate.Evaluate(detHitFacts, gate.PostureLight); v != gate.Ask || dec.Primary != api.GateAuthorityMisuse {
 		t.Fatalf("detection rule hit must ask with primary=authority_misuse, got verdict=%v primary=%v", v, dec.Primary)

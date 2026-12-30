@@ -34,7 +34,14 @@ func ClassifyBlockedWrite(blockedPath string) WriteSubject {
 		return WriteSubject{Kind: WriteSubjectOrdinary}
 	}
 	// Canonical on both sides: the catalogs resolve the same way.
-	path = fspath.CanonicalPath(path)
+	return classifySubject(fspath.CanonicalPath(path))
+}
+
+// ClassifyBlockedEntry is ClassifyBlockedWrite for a change of the entry at a
+// canonical path, whatever a link there points at.
+func ClassifyBlockedEntry(entry string) WriteSubject { return classifySubject(entry) }
+
+func classifySubject(path string) WriteSubject {
 	// Classification checks descendants, not capability-bearing ancestors.
 	if underKeyMaterial(path) {
 		return WriteSubject{Kind: WriteSubjectKeyMaterial}

@@ -90,6 +90,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 		}
 		plan := promoteMutation{
 			path: path, live: assessment.live[path], original: append([]byte(nil), snapshot.content...),
+			originalSize: snapshot.size, originalSHA256: snapshot.sha256,
 			originalExists: snapshot.exists, originalMode: snapshot.mode,
 		}
 		if _, drop := deleted[path]; drop {
@@ -102,6 +103,14 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 				plan.noop = true
 				plans = append(plans, plan)
 			}
+			continue
+		}
+		if result.SourcePath != "" {
+			plan.targetSourcePath = result.SourcePath
+			plan.targetSHA256 = result.SourceSHA256
+			plan.targetSize = result.SourceSize
+			plan.targetExists = true
+			plans = append(plans, plan)
 			continue
 		}
 		// A checkpoint holds the merged bytes themselves.
@@ -507,7 +516,7 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		switch {
 		case !read:
 			unread = append(unread, side)
-		case len(body) > promoteConflictMaxFileBytes:
+		case exceedsPromoteTextLimit(int64(len(body))):
 			tooLarge = append(tooLarge, side)
 		default:
 			value, ok := openPromoteText(body)
@@ -529,7 +538,14 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 	}
 	project := conf.TargetObservation.Kind == layeredfs.EntryRegular
 	if project {
-		out.Primary = text("project", prim.content, !prim.unread)
+		switch {
+		case prim.unread:
+			unread = append(unread, "project")
+		case exceedsPromoteTextLimit(prim.size) || exceedsPromoteTextLimit(int64(len(prim.content))):
+			tooLarge = append(tooLarge, "project")
+		default:
+			out.Primary = string(prim.content)
+		}
 	}
 	// A deleted path, a folder and a link have no content digest.
 	worker := conf.WorkerFinal.SHA256 != ""

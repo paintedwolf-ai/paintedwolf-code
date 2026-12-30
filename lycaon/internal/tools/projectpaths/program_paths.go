@@ -68,9 +68,13 @@ type BoundPath struct {
 	rootInfo      os.FileInfo
 	exactRelative string
 	admitRead     func(string) error
+	// reviewRead asks the person's rules about a file held open at these paths.
+	reviewRead    func(...string) error
 	admitEntry    func(string) error
 	admitMutation func(string) (Resolved, error)
-	protectLink   func(func(os.FileInfo) bool) error
+	protectLink func(func(os.FileInfo) bool) error
+	// leftOut are the files a listing passes over.
+	leftOut sandbox.LeftOutFiles
 	// attached refuses once the bound root is removed or moved.
 	attached func() error
 }
@@ -341,6 +345,7 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
+	bound.leftOut = sandbox.LeftOutFilesFrom(ctx)
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
 	bound.protectLink = storageProtection(ctx, p.context, p.boundary, resolved)
 	bound.attached = func() error {
@@ -360,6 +365,7 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 		_, err = ResolveRead(ctx, p.boundary, p.context, authority)
 		return err
 	}
+	bound.reviewRead = func(paths ...string) error { return p.context.ReviewFileReads(ctx, paths...) }
 	// Entry metadata is admitted at the entry's own address: the held walk
 	// enforces containment, so only read scope applies and a link is never
 	// followed to decide whether its own metadata may be read.

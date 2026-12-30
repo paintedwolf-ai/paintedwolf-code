@@ -200,6 +200,9 @@ func (r *grepRun) walk(dir entry, ancestors map[[2]uint64]bool) error {
 				return err
 			}
 		case child.file():
+			if child.leavesOut() {
+				continue
+			}
 			if err := r.searchFile(child, r.forcedNames(true), true); err != nil {
 				return err
 			}

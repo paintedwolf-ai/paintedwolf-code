@@ -2,11 +2,15 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -19,18 +23,25 @@ import (
 )
 
 type promoteMutation struct {
-	path           string
-	rootID         string
-	original       []byte
-	originalExists bool
-	originalMode   os.FileMode
-	target         []byte
-	targetExists   bool
+	path             string
+	rootID           string
+	original         []byte
+	originalSize     int64
+	originalSHA256   string
+	originalExists   bool
+	originalMode     os.FileMode
+	target           []byte
+	targetSourcePath string
+	targetSHA256     string
+	targetSize       int64
+	targetExists     bool
 	// notFile means that a side is a folder or a link, which only a checkpoint can land.
 	notFile bool
 	// noop records an observed live path that neither writes nor deletes in the project.
 	noop bool
 	live *liveLanding
+	// authored records that the target bytes came from caller-supplied content or hunks.
+	authored bool
 }
 
 var (
@@ -132,8 +143,17 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 		}
 	}
 	original, originalExists, originalMode := project.content, project.exists, project.mode
+	originalSize, originalSHA := project.size, project.sha256
+	if originalExists && originalSize == 0 && len(original) > 0 {
+		originalSize = int64(len(original))
+	}
+	if originalExists && originalSHA == "" {
+		originalSHA = contentSHA256(original)
+	}
 	plan := promoteMutation{
-		path: path, rootID: identity.RootID, notFile: special, original: original, originalExists: originalExists, originalMode: originalMode, targetExists: true,
+		path: path, rootID: identity.RootID, notFile: special,
+		original: original, originalSize: originalSize, originalSHA256: originalSHA,
+		originalExists: originalExists, originalMode: originalMode, targetExists: true,
 	}
 	var baseline *workspacebaseline.Reader
 	if store == nil {
@@ -178,6 +198,7 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 		} else {
 			plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
 		}
+		plan.authored = true
 	default:
 		err = fmt.Errorf("unknown promote resolution action %q for %q", action, path)
 	}
@@ -214,9 +235,10 @@ func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res
 	if strings.TrimSpace(res.Content) == "" {
 		return nil, fmt.Errorf("keep_both for %q needs merged content or hunks; choose keep_theirs, keep_ours, or drop for an overlapping edit", path)
 	}
+	limits := textfile.LimitsForRaw(promoteConflictMaxFileBytes)
 	encoding := textfile.UTF8
 	if originalExists {
-		doc, _, err := textfile.Open(original, resolvedTextLimits(original))
+		doc, _, err := textfile.Open(original, limits)
 		if err != nil {
 			return nil, err
 		}
@@ -343,6 +365,60 @@ func validateHunkRanges(lines []string, path string, hunks []api.WorkerPromoteHu
 		}
 	}
 	return ranges, nil
+}
+
+// inspectPromoteFile reads a file's metadata and SHA-256 without buffering files larger than maxInline.
+// When maxInline < 0, the file is always streamed and content is left nil.
+func inspectPromoteFile(path string, maxInline int64) (promotePrimarySnapshot, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			return promotePrimarySnapshot{}, nil
+		}
+		return promotePrimarySnapshot{}, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return promotePrimarySnapshot{}, err
+	}
+	if info.IsDir() {
+		return promotePrimarySnapshot{}, os.ErrNotExist
+	}
+	snap := promotePrimarySnapshot{
+		exists: true,
+		mode:   info.Mode().Perm(),
+		size:   info.Size(),
+	}
+	if maxInline >= 0 && info.Size() <= maxInline {
+		raw, readErr := io.ReadAll(io.LimitReader(f, maxInline+1))
+		if readErr != nil {
+			return promotePrimarySnapshot{}, readErr
+		}
+		if int64(len(raw)) <= maxInline {
+			snap.content = raw
+			snap.size = int64(len(raw))
+			snap.sha256 = contentSHA256(raw)
+			return snap, nil
+		}
+		h := sha256.New()
+		_, _ = h.Write(raw)
+		rest, copyErr := io.Copy(h, f)
+		if copyErr != nil {
+			return promotePrimarySnapshot{}, copyErr
+		}
+		snap.size = int64(len(raw)) + rest
+		snap.sha256 = hex.EncodeToString(h.Sum(nil))
+		return snap, nil
+	}
+	h := sha256.New()
+	n, copyErr := io.Copy(h, f)
+	if copyErr != nil {
+		return promotePrimarySnapshot{}, copyErr
+	}
+	snap.size = n
+	snap.sha256 = hex.EncodeToString(h.Sum(nil))
+	return snap, nil
 }
 
 // resolvedTextLimits leaves room for the project's file, whatever its size, and

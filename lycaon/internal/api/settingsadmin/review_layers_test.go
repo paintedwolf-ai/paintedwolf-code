@@ -53,23 +53,23 @@ func TestHandleReviewSettingsLayeredSnapshotAndRevisionConflict(t *testing.T) {
 	if len(got.OwnedReviewPaths) != 1 || got.OwnedReviewPaths[0].Path != "src/a.ts" || got.Revision == "" {
 		t.Fatalf("GET owned/revision = (%+v, %q)", got.OwnedReviewPaths, got.Revision)
 	}
-	if len(got.InheritedReviewPaths) == 0 || got.InheritedReviewPaths[len(got.InheritedReviewPaths)-1].Path != "infra/**" {
+	if len(got.InheritedReviewPaths) == 0 || got.InheritedReviewPaths[len(got.InheritedReviewPaths)-1].Rule.Path != "infra/**" {
 		t.Fatalf("GET inherited = %+v, want global infra/**", got.InheritedReviewPaths)
 	}
 
-	// 2. Concurrent skip-path advances revision.
-	wSkip := httptest.NewRecorder()
-	reqSkip := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/settings/review/skip-path?project_id="+proj.ID,
-		strings.NewReader(`{"path":"src/a.ts","tool":"edit","mode":"day"}`))
-	reqSkip.Header.Set("Content-Type", "application/json")
-	h.HandleSkipReviewPath(wSkip, reqSkip)
-	if wSkip.Code != http.StatusOK {
-		t.Fatalf("skip-path status = %d, want 200; body=%s", wSkip.Code, wSkip.Body.String())
+	// 2. Concurrent PATCH advances revision.
+	wConcurrent := httptest.NewRecorder()
+	reqConcurrent := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/settings/review?project_id="+proj.ID,
+		strings.NewReader(`{"review_paths":[{"tool":"edit","path":"src/concurrent.ts"}],"expected_revision":"`+got.Revision+`"}`))
+	reqConcurrent.Header.Set("Content-Type", "application/json")
+	h.HandleUpdateReview(wConcurrent, reqConcurrent)
+	if wConcurrent.Code != http.StatusOK {
+		t.Fatalf("concurrent PATCH status = %d, want 200; body=%s", wConcurrent.Code, wConcurrent.Body.String())
 	}
-	var afterSkip wire.ReviewSettingsResponse
-	testutil.FailErr(t, "decode skip", json.Unmarshal(wSkip.Body.Bytes(), &afterSkip))
-	if afterSkip.Revision == got.Revision {
-		t.Fatalf("skip-path did not advance revision (%q)", afterSkip.Revision)
+	var afterConcurrent wire.ReviewSettingsResponse
+	testutil.FailErr(t, "decode concurrent PATCH", json.Unmarshal(wConcurrent.Body.Bytes(), &afterConcurrent))
+	if afterConcurrent.Revision == got.Revision {
+		t.Fatalf("concurrent PATCH did not advance revision (%q)", afterConcurrent.Revision)
 	}
 
 	// 3. Stale PATCH with old expected_revision is refused with 409 source_write_conflict.
@@ -90,7 +90,7 @@ func TestHandleReviewSettingsLayeredSnapshotAndRevisionConflict(t *testing.T) {
 	// 4. Fresh PATCH with current expected_revision succeeds with 200.
 	wFresh := httptest.NewRecorder()
 	reqFresh := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/settings/review?project_id="+proj.ID,
-		strings.NewReader(`{"review_paths":[{"tool":"edit","path":"src/b.ts"}],"expected_revision":"`+afterSkip.Revision+`"}`))
+		strings.NewReader(`{"review_paths":[{"tool":"edit","path":"src/b.ts"}],"expected_revision":"`+afterConcurrent.Revision+`"}`))
 	reqFresh.Header.Set("Content-Type", "application/json")
 	h.HandleUpdateReview(wFresh, reqFresh)
 	if wFresh.Code != http.StatusOK {

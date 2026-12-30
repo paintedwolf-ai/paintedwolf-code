@@ -1,5 +1,5 @@
 import type { LycaonClient } from "../../api/client.ts";
-import type { ContentApplyDecision, ToolApprovalResolveBody } from "../../api/types.ts";
+import type { ContentApplyDecision, ContentReviewSkipDuration, ToolApprovalResolveBody } from "../../api/types.ts";
 import type { PromptSecretReferencePart } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { resolveCheckpointWithPresence } from "../../platform/presence.ts";
@@ -80,6 +80,7 @@ export async function resolveContentApply(
     approvedHunks?: string[];
     guidance?: string;
     secrets?: PromptSecretReferencePart[];
+    skipReview?: ContentReviewSkipDuration;
   },
 ): Promise<void> {
   await client.resolveCheckpoint(
@@ -88,6 +89,7 @@ export async function resolveContentApply(
     {
       kind: "content_apply",
       decision,
+      ...(opts?.skipReview ? { skip_review: opts.skipReview } : {}),
       ...(opts?.approvedHunks?.length
         ? { approved_hunks: opts.approvedHunks }
         : {}),

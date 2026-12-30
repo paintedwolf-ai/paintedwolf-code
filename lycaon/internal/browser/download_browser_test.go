@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -79,11 +81,16 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		dest := t.TempDir()
 		existing := filepath.Join(dest, "attachment.txt")
 		testutil.FailErr(t, "seed existing", os.WriteFile(existing, []byte("keep"), 0o600))
-		var recorded []string
+		var reviewed []string
 		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{
 			ProjectDir: site, Path: "index.html", Actions: click, Width: 400, Height: 300,
 			Loopback:    NewLoopbackPolicy(false, nil),
-			DownloadDir: dest, RecordDownload: func(path string) { recorded = append(recorded, path) },
+			DownloadDir: dest, AdmitDownloads: func(_ context.Context, files []DownloadCandidate) []error {
+				for _, file := range files {
+					reviewed = append(reviewed, file.Path)
+				}
+				return make([]error, len(files))
+			},
 		})
 		testutil.FailErr(t, "capture", err)
 		if len(out.Downloads) != 1 || out.Downloads[0].State != DownloadCompleted {
@@ -94,8 +101,8 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		if filepath.Dir(d.Path) != dest || d.Bytes != int64(len(payload)) || d.SHA256 != hex.EncodeToString(sum[:]) {
 			t.Fatalf("download record = %+v", d)
 		}
-		if len(recorded) == 0 || recorded[len(recorded)-1] != d.Path {
-			t.Fatalf("recorded = %v, want the saved path %s last", recorded, d.Path)
+		if !slices.Equal(reviewed, []string{d.Path}) {
+			t.Fatalf("reviewed = %v, want only the saved path %s", reviewed, d.Path)
 		}
 		got, err := os.ReadFile(d.Path)
 		testutil.FailErr(t, "read download", err)
@@ -107,6 +114,32 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		}
 		if names := entries(t, dest); len(names) != 2 {
 			t.Fatalf("destination entries = %v", names)
+		}
+	})
+
+	t.Run("failed drive names its files", func(t *testing.T) {
+		site, _ := downloadFixture(t)
+		dest := t.TempDir()
+		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{
+			ProjectDir: site, Path: "index.html", Width: 400, Height: 300, Loopback: NewLoopbackPolicy(false, nil),
+			Actions:     append(slices.Clone(click), CaptureAction{Type: "click", ActionLocator: ActionLocator{Selector: "#missing"}}),
+			DownloadDir: dest, AdmitDownloads: func(_ context.Context, files []DownloadCandidate) []error {
+				pageContexts.Range(func(target, _ any) bool {
+					t.Errorf("page %v is still open during the review", target)
+					return true
+				})
+				return make([]error, len(files))
+			},
+		})
+		if rejected := new(browserengine.RejectError); !errors.As(err, &rejected) {
+			t.Fatalf("drive err = %v, want its rejection", err)
+		}
+		var named []string
+		for _, download := range out.Downloads {
+			named = append(named, filepath.Base(download.Path))
+		}
+		if saved := entries(t, dest); len(saved) != 1 || !slices.Equal(named, saved) {
+			t.Fatalf("destination holds %v, the result names %v", saved, named)
 		}
 	})
 }

@@ -12348,32 +12348,29 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
-  /v1/settings/review/skip-path:
-    post:
+  /v1/settings/review/skips/{skip_id}:
+    delete:
       tags:
         - settings
-      operationId: skipReviewPath
+      operationId: deleteReviewSkip
       x-person-action: record
-      summary: Narrowly pause or remove exact-path edit review rules for one path
+      summary: Let edits of a skipped file ask for review again
       parameters:
-        - name: project_id
-          in: query
+        - name: skip_id
+          in: path
+          required: true
           schema:
             type: string
             format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SkipReviewPathRequest'
+        - name: project_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Updated edit review settings
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ReviewSettingsResponse'
+        '204':
+          description: Skip removed
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -12382,10 +12379,6 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-        '413':
-          $ref: '#/components/responses/ContentTooLarge'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         default:
@@ -21123,6 +21116,12 @@ components:
         - rejected
         - expired
         - canceled
+    ContentReviewSkipDuration:
+      type: string
+      description: How long the file on an edit card is left out of the edit review settings.
+      enum:
+        - day
+        - always
     ContentApplyDecision:
       type: string
       enum:
@@ -21177,6 +21176,12 @@ components:
           type: string
         after:
           type: string
+        workflow:
+          type: string
+          description: Name of the workflow whose content review asks. Absent when a review rule asks.
+        whole_only:
+          type: boolean
+          description: True when this change can only be approved or rejected as a whole, such as a removal or binary change.
         hunks:
           type: array
           minItems: 1
@@ -21205,6 +21210,10 @@ components:
           items:
             type: string
             pattern: ^[A-Za-z0-9_.:-]+$
+        skip_review:
+          description: |
+            Leaves the file of this checkpoint out of later reviews. Only valid with decision approve.
+          $ref: '#/components/schemas/ContentReviewSkipDuration'
         guidance:
           type: string
           description: |
@@ -28139,7 +28148,39 @@ components:
           x-go-pointer: true
           type: string
           format: date-time
-          description: Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
+          description: Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again.
+    InheritedContentReviewRule:
+      x-go-generate: true
+      type: object
+      required:
+        - rule
+        - origin
+      additionalProperties: false
+      properties:
+        rule:
+          $ref: '#/components/schemas/ContentReviewRule'
+        origin:
+          type: string
+          enum:
+            - bundled
+            - global
+          description: The settings layer that holds the rule.
+        file:
+          type: string
+          description: Host path of the file that holds a global rule.
+    ContentReviewSkip:
+      x-go-generate: true
+      type: object
+      required:
+        - id
+        - path
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        path:
+          type: string
     ReviewSettingsResponse:
       x-go-generate: true
       type: object
@@ -28148,6 +28189,7 @@ components:
         - review_paths
         - owned_review_paths
         - inherited_review_paths
+        - skips
         - merged_from
       additionalProperties: false
       properties:
@@ -28155,18 +28197,25 @@ components:
           $ref: '#/components/schemas/SettingsScope'
         review_paths:
           type: array
+          description: Effective review rules for this scope.
           items:
             $ref: '#/components/schemas/ContentReviewRule'
         owned_review_paths:
           type: array
+          description: Rules owned directly by the requested scope (editable layer).
           items:
             $ref: '#/components/schemas/ContentReviewRule'
-          description: Rules owned directly by the requested scope (editable layer).
         inherited_review_paths:
           type: array
+          description: Rules of the layers below, which also apply.
           items:
-            $ref: '#/components/schemas/ContentReviewRule'
-          description: Read-only rules inherited from lower layers (bundled or global).
+            $ref: '#/components/schemas/InheritedContentReviewRule'
+        skips:
+          type: array
+          description: |
+            Files a person left out of review from an edit's card. Empty on global scope.
+          items:
+            $ref: '#/components/schemas/ContentReviewSkip'
         revision:
           type: string
           description: Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
@@ -30314,6 +30363,9 @@ components:
             applies the run from the stream rather than a refetch that races the
             `message` rows naming it. Absent on events that are not a run
             transition (persisted manifest, gate pending).
+        run_unread:
+          type: boolean
+          description: The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read.
         previous_phase:
           type: string
         phase:
@@ -31823,6 +31875,7 @@ components:
         - workflow_not_found
         - workflow_not_runnable
         - workflow_version_unavailable
+        - workflow_phase_missing
         - workflow_run_not_found
         - report_not_found
         - managed_secret_revoked
@@ -32537,6 +32590,7 @@ components:
         - user_image_not_visible
         - workflow_active
         - workflow_not_runnable
+        - workflow_phase_missing
         - workflow_version_unavailable
         - worktree_stale
     ActivityKind:
@@ -44021,6 +44075,12 @@ components:
         phase_terminal:
           type: boolean
           description: The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.
+        waits_for_unread:
+          type: string
+          enum:
+            - run
+            - workers
+          description: 'The run waits because this part of its data cannot be read: its own state or its workers. Absent once a read works again. The run can be canceled meanwhile.'
         plan_revision_at:
           x-go-pointer: true
           type: string

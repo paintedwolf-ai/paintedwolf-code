@@ -17,7 +17,7 @@ tags:
 level: high
 detection:
   selection_target:
-    TargetFile|contains:
+    WrittenFile|contains:
       - '~/.docker/config.json'
       - '~/.config/containers/auth.json'
       - '~/.docker/contexts'

@@ -72,6 +72,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		deps.Execution.Host.Authority.SetAuthzRecorder(authzRec)
 	}
 	r.Checkpoints = checkpointMgr
+	r.ReviewSkips = hitl.NewContentReviewSkips(deps.Database)
 	r.Manager.Coordinator.Nudging.DoomLoop.SetReviewIntentResolver(checkpointMgr.ApprovalReviewIntent)
 	r.Manager.Stops.SetCheckpointStop(checkpointMgr)
 	r.Manager.Observations.SetExecutionCheckpoints(checkpointMgr)
@@ -146,6 +147,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 			return fmt.Errorf("sensitive locations: %w", err)
 		}
 	}
+	deps.Execution.Host.Authority.SetSensitiveLocations(locations)
 	var protectedPathsFn func() []string
 	if locations != nil {
 		protectedPathsFn = locations.ProtectedPaths

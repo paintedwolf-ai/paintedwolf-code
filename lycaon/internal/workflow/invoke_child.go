@@ -262,19 +262,17 @@ func (m *Children) invokeChild(
 	if err != nil {
 		return nil, err
 	}
-	if childManifest.Controls.ContentReview != nil {
-		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: childManifest.Controls.ContentReview})
-	}
 	if childManifest.Request != nil {
 		vars = m.initChildRequestVars(ctx, parent, parentVars, childManifest.Request, vars)
 	}
 	vars = runstate.SaveBaselinePosture(vars, sess.Posture)
-	terminalSink := false
-	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok {
-		terminalSink = runstate.CompleteTerminalPhaseEntry(childRun, def, now)
-		if terminalSink {
-			childRun.UpdatedAt = now
-		}
+	def, err := childManifest.CurrentPhase(childRun)
+	if err != nil {
+		return nil, err
+	}
+	terminalSink := runstate.CompleteTerminalPhaseEntry(childRun, def, now)
+	if terminalSink {
+		childRun.UpdatedAt = now
 	}
 	projectDir := sess.WorkspacePath
 	parent.Status = api.WorkflowRunStatusPausedOnChild
@@ -328,7 +326,9 @@ func (m *Children) finishChildStart(
 	phaseEnterDef *workflowdef.PhaseDef,
 ) (*api.WorkflowRun, error) {
 	var enterErr error
-	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok && !terminalSink {
+	if def, err := childManifest.CurrentPhase(childRun); err != nil {
+		return nil, err
+	} else if !terminalSink {
 		childEntryID := runstate.PhaseWakeFromVars(vars, childRun).EntryID
 		if childEntryID <= 0 {
 			childEntryID = 1

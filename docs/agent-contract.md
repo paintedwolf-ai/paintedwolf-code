@@ -35,7 +35,7 @@ The callable set is compiled per turn from the surface, the resources it implies
 The person decides through one checkpoint bus; clients branch on its `kind`, never on titles. A checkpoint records consent for an invocation that has already passed its profile and policy gates.
 
 - `tool_approval` blocks at the stage its immutable plan names. The plan holds the exact subject, the reviewed presentation and host-authored options; an option may install several typed grants at once. Asks come only from structured request fields, never from child output. What a card asks for and how grants are scoped is in [Authorization](authorization.md).
-- `content_apply` blocks after the tool body is computed and before disk. It carries host-authored hunks; partial approval selects hunk ids, and the host composes the final bytes from the stored before-content. A client never submits alternate file content.
+- `content_apply` blocks after the tool body is computed and before disk. It carries host-authored hunks; partial approval selects hunk ids, and the host composes the final bytes from the stored before-content. A client never submits alternate file content. Approving may also leave the named file out of later reviews, for a day or without an end; that skip belongs to the file in its project, changes no review rule, and opens no other approval.
 
 A rejected `tool_approval` returns `approval_denied`; a rejected `content_apply` returns `CONTENT_APPLY_REJECTED`, with the person's redirect when they gave one. A checkpoint that ends without a decision (expired or canceled) is not a refusal and can be retried.
 

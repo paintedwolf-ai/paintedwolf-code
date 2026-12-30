@@ -19,23 +19,11 @@ func (m *Service) WorkerAdmission() workeradmission.WorkerCycleGuardDeps {
 	}
 	return workeradmission.WorkerCycleGuardDeps{
 		Workers: m.workerQueue,
-		MaxWorkers: func(ctx context.Context, sessionID string) int {
+		Limits: func(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error) {
 			if m.workflows == nil {
-				return 0
+				return workflowfacts.ParallelTaskLimits{}, nil
 			}
-			return m.workflows.Ambient.ParallelTaskMaxWorkers(ctx, sessionID)
-		},
-		MaxReadWorkers: func(ctx context.Context, sessionID string) int {
-			if m.workflows == nil {
-				return 0
-			}
-			return m.workflows.Ambient.ParallelTaskMaxReadWorkers(ctx, sessionID)
-		},
-		MaxWriteWorkers: func(ctx context.Context, sessionID string) int {
-			if m.workflows == nil {
-				return 0
-			}
-			return m.workflows.Ambient.ParallelTaskMaxWriteWorkers(ctx, sessionID)
+			return m.workflows.Ambient.ParallelTaskLimits(ctx, sessionID)
 		},
 		PendingObligations: func(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error) {
 			if m.workflows == nil {

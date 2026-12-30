@@ -85,7 +85,9 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	m.Promotion.RecordPromotePathStatus(sid, "job", []api.WorkerPromotePathStatus{{Path: "a.go"}})
 	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
 	m.Resources.Authority.Writes = writeRootRuntime
-	writeRootRuntime.Begin(sid, "/opt/cache", "call-1")
+	cacheKey, err := approvalstate.WritePathAskKey("/opt/cache")
+	testutil.FailErr(t, "WritePathAskKey", err)
+	writeRootRuntime.Begin(sid, cacheKey, "call-1")
 
 	m.Resources.Queue.AppendOrdered(sid, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{}, nil)
 	progress.TurnStarted(sid)
@@ -119,7 +121,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	if len(forgot) != 1 || forgot[0] != sid {
 		t.Fatalf("approval gate release = %v, want [%s]", forgot, sid)
 	}
-	if begin, _ := writeRootRuntime.Begin(sid, "/opt/cache", "call-1"); begin != approvalstate.SandboxAskMint {
+	if begin, _ := writeRootRuntime.Begin(sid, cacheKey, "call-1"); begin != approvalstate.SandboxAskMint {
 		t.Fatalf("write-root runtime pending state survived ForgetSession: %v", begin)
 	}
 

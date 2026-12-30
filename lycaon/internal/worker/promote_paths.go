@@ -226,7 +226,7 @@ func validatePromoteSyntaxWith(
 	type fileKey struct{ root, path string }
 	seenUnhealthy := make(map[fileKey]struct{})
 	for _, plan := range plans {
-		if plan.noop || !plan.targetExists {
+		if plan.noop || !plan.targetExists || plan.targetSourcePath != "" {
 			continue
 		}
 		change := eval(ctx, plan.path, plan.target)
@@ -374,7 +374,7 @@ func WritePromoteSpillWithCap(hostDataDir, overlayID string, result api.WorkerMe
 	return rel, nil
 }
 
-func (s *MergeService) attachPromoteSpill(hostDataDir, overlayID string, out *api.WorkerMergeResult, assessment PromoteAssessment) {
+func attachPromoteSpill(hostDataDir, overlayID string, out *api.WorkerMergeResult, assessment PromoteAssessment) {
 	if out == nil || len(assessment.Conflicts) == 0 {
 		return
 	}

@@ -42,13 +42,16 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 		restored = append(restored, filepath.ToSlash(relPath))
 	}
 	opts.Paths = gitPaths
+	reviewed := false
 	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
-		return reviewGitFiles(ctx, tctx, m.Boundary, "git_restore", files)
-	}
-	if m.BeforeWorktree != nil {
-		if err := m.BeforeWorktree(ctx); err != nil {
-			return nil, err
+		reviewed = true
+		if err := reviewGitFiles(ctx, tctx, m.Boundary, "git_restore", files); err != nil {
+			return err
 		}
+		if m.BeforeWorktree != nil {
+			return m.BeforeWorktree(ctx)
+		}
+		return nil
 	}
 	if err := m.Git.Restore(ctx, gitRoot, opts); err != nil {
 		var limitErr *git.RestorePathLimitError
@@ -59,6 +62,11 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 			}
 		}
 		return nil, err
+	}
+	if !reviewed && m.BeforeWorktree != nil {
+		if err := m.BeforeWorktree(ctx); err != nil {
+			return nil, err
+		}
 	}
 	for _, path := range restored {
 		tctx.RecordSourcePath(path, api.NavigationEntryKindFile)

@@ -46,7 +46,9 @@ type pendingLoopWake struct {
 	workflowRelease        bool
 	recoverOwedOnRetry     bool
 	retryEpisode           uint64
-	dedupKey               wakeDedupKey
+	// budgeted is set once the wake has spent its place in the budget.
+	budgeted bool
+	dedupKey wakeDedupKey
 }
 
 type sessionNudgeQueue struct {

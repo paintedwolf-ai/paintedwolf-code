@@ -2,12 +2,12 @@ package wiring
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"testing"
-
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
+	"testing"
 )
 
 // The composed host policy prunes wait's condition vocabulary to the
@@ -19,7 +19,9 @@ func TestComposedPolicyPrunesWaitConditionsToTheProfile(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	prof, err := h.AgentRegistry.Get("implementer")
 	testutil.FailErr(t, "agents.Get", err)
-	for _, meta := range h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(ctx, sess, prof.ToolProfile) {
+	listed, err := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(ctx, sess, prof.ToolProfile)
+	testutil.FailErr(t, "list tools", err)
+	for _, meta := range listed {
 		if meta.Name != "wait" {
 			continue
 		}
@@ -42,4 +44,18 @@ func TestComposedPolicyPrunesWaitConditionsToTheProfile(t *testing.T) {
 		return
 	}
 	t.Fatal("implementer schema lacks wait")
+}
+
+func securityCoverageFixture(t *testing.T, h *Harness, ctx context.Context, runID string) string {
+	t.Helper()
+	run, err := h.Workflows.Manager.Store.Runs.Get(ctx, runID)
+	testutil.FailErr(t, "load coverage run", err)
+	manifest, err := h.Workflows.Manager.Resolver.ForRunID(ctx, runID)
+	testutil.FailErr(t, "load coverage manifest", err)
+	facts, err := h.Workflows.Manager.Coverage.CoverageFacts(ctx, run, manifest)
+	testutil.FailErr(t, "load coverage facts", err)
+	review := coverageReviewFixture(facts)
+	raw, err := json.Marshal(review)
+	testutil.FailErr(t, "marshal coverage review", err)
+	return string(raw)
 }

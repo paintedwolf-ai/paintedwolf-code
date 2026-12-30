@@ -354,8 +354,11 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 	}
 	var lastEntryID int64
 	for range manifest.Phases {
-		def, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok || !def.HasOnEnterObligations() {
+		def, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return nil, lastEntryID, err
+		}
+		if !def.HasOnEnterObligations() {
 			return run, lastEntryID, nil
 		}
 		previousPhase := run.CurrentPhase

@@ -40,9 +40,11 @@ func (e *Approvals) awaitApproval(
 			Args:               args,
 			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
+			Places:             approvalPlaces(tool, args, tc, policyWritePaths(confReq)),
 			NativePathTargets:  nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
+			OnlyReads:          onlyReads(tc.Invocation.NativeOperation),
 		},
 		Resources: hitl.ActionResources{
 			HostResources:        append([]string(nil), tc.Host.HostResources...),
@@ -106,6 +108,26 @@ func (e *Approvals) awaitApproval(
 }
 
 func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {
+	final, err := e.answerForAction(ctx, action, args, tc, approvalResult)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case hitl.CheckpointAuthorizes(final):
+		return args, nil
+	case final.Status == api.CheckpointStatusRejected || final.Status == api.CheckpointStatusApproved:
+		return nil, e.approvalRefusal(policycode.ApprovalDenied)
+	case final.Status == api.CheckpointStatusExpired:
+		return nil, e.approvalRefusal(policycode.ApprovalExpired)
+	case final.Status == api.CheckpointStatusCanceled:
+		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
+	default:
+		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
+	}
+}
+
+// answerForAction asks about one action and returns how the request ended.
+func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (*hitl.CheckpointResponse, error) {
 	tool := action.Invocation.Tool
 	approvalMatches := approvalRuleMatches(approvalResult)
 	decision := approvalDecision(approvalResult)
@@ -125,6 +147,8 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 			Who:       copy.Who,
 			IfWrong:   copy.IfWrong,
 			AllowLine: copy.AllowLine,
+
+			ProgramRead: copy.ProgramRead,
 		}
 	}
 	title := fmt.Sprintf("Approve %s", tool)
@@ -157,22 +181,22 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	if err != nil {
 		return nil, err
 	}
+	var opens []hitl.ProgramRead
+	if review.Plan == nil && explanation != nil && explanation.ProgramRead != nil {
+		opens = hitl.ProgramReads(action, decision)
+	}
 	final, err := e.raiseAndWaitToolApproval(ctx, review)
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case hitl.CheckpointAuthorizes(final):
+	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
 		recordAuthorizedCheckpoint(ctx, action, final)
-		return args, nil
-	case final.Status == api.CheckpointStatusRejected || final.Status == api.CheckpointStatusApproved:
-		return nil, e.approvalRefusal(policycode.ApprovalDenied)
-	case final.Status == api.CheckpointStatusExpired:
-		return nil, e.approvalRefusal(policycode.ApprovalExpired)
-	case final.Status == api.CheckpointStatusCanceled:
-		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
-	default:
-		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
+		// A lasting answer installed a grant instead, which can be revoked
+		// while the program runs.
+		if len(final.Result.GrantIDs) == 0 {
+			tc.Files.ProgramReads.Open(opens)
+		}
 	}
+	return final, nil
 }

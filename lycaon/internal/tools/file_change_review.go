@@ -1,16 +1,27 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
-	"sync"
-
+	"errors"
 	"github.com/lycaon/lycaon/internal/agentpolicy"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
+	"io/fs"
+	"iter"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
 )
 
 // FileChangeTargetIndex is the file-change target naming a Git staging change.
@@ -23,24 +34,102 @@ type FileChange struct {
 	Preview      api.ApprovalFileChange
 	Path         string
 	FromPath     string
+	// Folder marks a change of a whole folder at Path.
+	Folder bool
+	// Kind says what happens to the files. Empty means the preview's content.
+	Kind hitl.FileChangeKind
+}
+
+// ChangesFiles reports a change to files a person may have to review: their
+// text, their place or their metadata. Staging and a new folder change none.
+func (c FileChange) ChangesFiles() bool {
+	return c.Preview.Target != FileChangeTargetIndex && (!c.Folder || c.Preview.Operation != string(api.SourceChangeOpCreate))
+}
+
+// Target states what the change does to one of its paths, exactly enough that
+// another change of the same file is not mistaken for it.
+func (c FileChange) Target(path string) hitl.NativePathTarget {
+	kind := c.Kind
+	switch {
+	case c.Preview.Target == FileChangeTargetIndex:
+		kind = hitl.FileStaging
+	case kind == "":
+		kind = hitl.FileContent
+	}
+	result := c.Preview.Operation + ":" + c.Preview.AfterSHA256 + ":" + c.Preview.PreviewNote
+	if c.FromPath != "" {
+		result += ":" + c.FromPath + ":" + c.Path
+	}
+	return hitl.NativePathTarget{Path: path, Write: true, Change: kind, Result: result, RecoveryLoss: c.RecoveryLoss}
+}
+
+// Matches reports whether c and other describe the exact same file change
+// across paths, kind, operation, before/after hashes, preview note, and
+// recovery-loss status.
+func (c FileChange) Matches(other FileChange) bool {
+	return c.Target(c.Path) == other.Target(other.Path) &&
+		c.Target(c.FromPath) == other.Target(other.FromPath) &&
+		c.Preview.BeforeSHA256 == other.Preview.BeforeSHA256
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
 type FileChangeReviewer func(context.Context, []FileChange) error
+
+// FileChangeAsks reports whether a prepared change needs a person's answer. An
+// error means the change is refused without asking.
+type FileChangeAsks func(context.Context, FileChange) (bool, error)
+
+type approvedFileChangesKey struct{}
+
+// WithApprovedFileChanges marks changes already approved in a coupled upfront
+// review so subsequent individual halves on the same context do not re-ask.
+func WithApprovedFileChanges(ctx context.Context, changes ...FileChange) context.Context {
+	if len(changes) == 0 {
+		return ctx
+	}
+	existing, _ := ctx.Value(approvedFileChangesKey{}).([]FileChange)
+	merged := make([]FileChange, 0, len(existing)+len(changes))
+	merged = append(merged, existing...)
+	merged = append(merged, changes...)
+	return context.WithValue(ctx, approvedFileChangesKey{}, merged)
+}
+
+func filterApprovedFileChanges(ctx context.Context, changes []FileChange) []FileChange {
+	approved, _ := ctx.Value(approvedFileChangesKey{}).([]FileChange)
+	if len(approved) == 0 {
+		return changes
+	}
+	var remaining []FileChange
+	for _, change := range changes {
+		matched := false
+		for _, done := range approved {
+			if change.Matches(done) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			remaining = append(remaining, change)
+		}
+	}
+	return remaining
+}
 
 // ReviewFileChanges authorizes prepared changes before they reach their destinations.
 func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChange) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var targets []agentpolicy.Target
-	for _, change := range changes {
-		for _, path := range []string{change.Path, change.FromPath} {
-			targets = append(targets, agentpolicy.Target{Path: path, Mutation: true})
-		}
-	}
-	if err := tc.CheckPolicyTargets(ctx, targets); err != nil {
+	if err := tc.checkChangeTargets(ctx, changes...); err != nil {
 		return err
+	}
+	if len(changes) > 0 {
+		changes = filterApprovedFileChanges(ctx, changes)
+		if len(changes) == 0 {
+			return nil
+		}
+	} else if !tc.Invocation.Contract.LandsWorkerFiles {
+		return nil
 	}
 	if tc.Files.FileChangeReview != nil {
 		if err := tc.Files.FileChangeReview(ctx, changes); err != nil {
@@ -65,6 +154,51 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 		}
 	}
 	return nil
+}
+
+func (tc ToolContext) checkChangeTargets(ctx context.Context, changes ...FileChange) error {
+	var targets []agentpolicy.Target
+	for _, change := range changes {
+		for _, path := range []string{change.Path, change.FromPath} {
+			targets = append(targets, agentpolicy.Target{Path: path, Mutation: true})
+		}
+	}
+	return tc.CheckPolicyTargets(ctx, targets)
+}
+
+// ReviewSeparateFileChanges authorizes prepared changes that stand on their own,
+// and returns the outcome of each. Refusing one leaves the others. All that need
+// a person are shown in one request, and its answer holds for all of them.
+func (tc ToolContext) ReviewSeparateFileChanges(ctx context.Context, changes []FileChange) []error {
+	outcomes := make([]error, len(changes))
+	var asked []FileChange
+	var positions []int
+	for i, change := range changes {
+		if tc.Files.FileChangeAsks != nil {
+			err := tc.checkChangeTargets(ctx, change)
+			asks := false
+			if err == nil {
+				asks, err = tc.Files.FileChangeAsks(ctx, change)
+			}
+			if err != nil {
+				outcomes[i] = err
+				continue
+			}
+			if asks {
+				asked, positions = append(asked, change), append(positions, i)
+				continue
+			}
+		}
+		outcomes[i] = tc.ReviewFileChanges(ctx, change)
+	}
+	if len(asked) == 0 {
+		return outcomes
+	}
+	answer := tc.ReviewFileChanges(ctx, asked...)
+	for _, i := range positions {
+		outcomes[i] = answer
+	}
+	return outcomes
 }
 
 // AgentPolicyTarget classifies a change against this invocation's project roots.
@@ -159,4 +293,230 @@ func (r *contentReviews) consume(changes []FileChange) bool {
 // ConsumeContentApproval releases the exact bytes reviewed in this invocation once.
 func (tc ToolContext) ConsumeContentApproval(changes []FileChange) bool {
 	return tc.Files.contentReviews.consume(changes)
+}
+
+// PreviewOmitted stands in for text that a review has no room for.
+const PreviewOmitted = "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
+
+// FileChangeText returns the text a review shows for one side of a change, or the
+// note that stands in for bytes it cannot show.
+func FileChangeText(raw []byte, size int64) (string, string) {
+	if size > sourceblob.MaxRevisionContentBytes {
+		return "", "This file is too large for a text preview. The change identifies its size and content hash."
+	}
+	if size > int64(len(raw)) {
+		return "", PreviewOmitted
+	}
+	if len(raw) == 0 {
+		return "", ""
+	}
+	text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(sourceblob.MaxRevisionContentBytes))
+	if err != nil {
+		return "", "This file has no text preview. The change identifies its size and content hash."
+	}
+	return text, ""
+}
+
+// FileBefore describes the existing file a whole-file change replaces. When
+// Bytes is omitted (for example, a file above the text preview limit), Size and
+// SHA256 still carry what was measured on disk.
+type FileBefore struct {
+	Exists bool
+	Bytes  []byte
+	Size   int64
+	SHA256 string
+}
+
+// FileBeforeBytes constructs a FileBefore from bytes already held in memory.
+func FileBeforeBytes(raw []byte, exists bool) FileBefore {
+	if !exists {
+		return FileBefore{}
+	}
+	return FileBefore{
+		Exists: true,
+		Bytes:  raw,
+		Size:   int64(len(raw)),
+		SHA256: textfile.SHA256(raw),
+	}
+}
+
+// ContentChange describes a whole-file change whose replacement bytes the caller holds.
+func ContentChange(tc ToolContext, path string, before FileBefore, after []byte) FileChange {
+	preview := api.ApprovalFileChange{
+		Path: path, Operation: string(api.SourceChangeOpCreate),
+		AfterSHA256: textfile.SHA256(after), AfterBytes: int64(len(after)),
+	}
+	innermost := ""
+	for _, root := range tc.Source.Roots {
+		if rel, err := filepath.Rel(root.Path, path); err == nil && filepath.IsLocal(rel) && len(root.Path) > len(innermost) {
+			innermost, preview.RootID, preview.Path = root.Path, root.ID, filepath.ToSlash(rel)
+		}
+	}
+	var beforeNote string
+	if before.Exists {
+		preview.Operation = string(api.SourceChangeOpWrite)
+		preview.BeforeSHA256, preview.BeforeBytes = before.SHA256, before.Size
+		preview.Before, beforeNote = FileChangeText(before.Bytes, before.Size)
+	}
+	preview.After, preview.PreviewNote = FileChangeText(after, preview.AfterBytes)
+	if preview.PreviewNote == "" {
+		preview.PreviewNote = beforeNote
+	}
+	return FileChange{Preview: preview, Path: path}
+}
+
+// FileReadReviewer asks a person's path rules about files that are open but not
+// read yet. approved is the file access of the caller that opened them.
+type FileReadReviewer func(ctx context.Context, approved []pathgrant.Path, paths []string) error
+
+// ReviewFileReads authorizes reading files at the absolute paths the host
+// reached. Files that belong to one step are asked together.
+func (tc ToolContext) ReviewFileReads(ctx context.Context, paths ...string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if tc.Files.FileReadReview == nil || len(paths) == 0 {
+		return nil
+	}
+	if err := tc.Files.FileReadReview(ctx, tc.Files.ApprovedFileAccess, paths); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+// FilePlacer tells where files lie among the caller's attached folders. A
+// worker's copy of a file has the place of the file it copies.
+type FilePlacer struct {
+	folders []placedFolder
+	areas   projectroot.SessionAreas
+}
+
+type placedFolder struct {
+	root projectroot.RootRef
+	// dir is the caller's copy of the folder and home the folder itself.
+	dir, home string
+}
+
+// NewFilePlacer resolves the caller's folders once for placing many files.
+func NewFilePlacer(tc ToolContext) FilePlacer {
+	placer := FilePlacer{areas: projectroot.SessionAreas{
+		Scratch: fspath.CanonicalPath(tc.Host.SessionScratchDir), Output: fspath.CanonicalPath(tc.Host.SessionOutputDir),
+	}}
+	for _, root := range ProjectFolders(tc) {
+		dir, err := CallerRootDir(tc, root)
+		if err != nil {
+			continue
+		}
+		placer.folders = append(placer.folders, placedFolder{root: root, dir: fspath.CanonicalPath(dir), home: fspath.CanonicalPath(root.Path)})
+	}
+	return placer
+}
+
+// ProjectFolders are the project's folders, without the host's namespaces and
+// the approved folders outside the project.
+func ProjectFolders(tc ToolContext) []projectroot.RootRef {
+	return slices.DeleteFunc(slices.Clone(tc.Source.Roots), func(root projectroot.RootRef) bool {
+		return root.External || root.Outside || root.Path == ""
+	})
+}
+
+// Of returns the places of the file at path: of the entry itself and, for a
+// link, of the file it leads to. Nested folders each give a place.
+func (p FilePlacer) Of(path string) []projectroot.Place {
+	entry := filepath.Join(fspath.CanonicalPath(filepath.Dir(path)), filepath.Base(path))
+	places := p.at(entry)
+	if target := fspath.CanonicalPath(path); target != "" && target != entry {
+		places = append(places, p.at(target)...)
+	}
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		for i := range places {
+			places[i].Folder = true
+		}
+	}
+	return places
+}
+
+// OfFound is Of for an entry a listing gave, at its canonical path.
+func (p FilePlacer) OfFound(entry string) []projectroot.Place {
+	info, err := os.Lstat(entry)
+	if err != nil || info.Mode()&fs.ModeSymlink != 0 {
+		return p.Of(entry)
+	}
+	places := p.at(entry)
+	for i := range places {
+		places[i].Folder = info.IsDir()
+	}
+	return places
+}
+
+// Contents yields the places that files of the folders at from have, or get,
+// below the folder at end. It yields none for a folder it cannot read through;
+// a folder that is not there holds no file. The folders are read once, when the
+// first question is asked.
+func (p FilePlacer) Contents(ctx context.Context, end string, from ...string) iter.Seq[[]projectroot.Place] {
+	base := fspath.CanonicalPath(end)
+	contents := sync.OnceValue(func() [][]projectroot.Place {
+		var files [][]projectroot.Place
+		for _, dir := range slices.Compact(from) {
+			err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
+				if errors.Is(err, fs.ErrNotExist) && file == dir {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if entry.IsDir() {
+					return ctx.Err()
+				}
+				rel, err := filepath.Rel(dir, file)
+				if err != nil {
+					return err
+				}
+				files = append(files, p.at(filepath.Join(base, rel)))
+				return nil
+			})
+			if err != nil {
+				files = append(files, nil)
+			}
+		}
+		return files
+	})
+	return func(yield func([]projectroot.Place) bool) {
+		for _, places := range contents() {
+			if !yield(places) {
+				return
+			}
+		}
+	}
+}
+
+// OfChange returns the places at one end of a prepared change.
+func (p FilePlacer) OfChange(ctx context.Context, change FileChange, end string) projectroot.FilePlaces {
+	places := projectroot.FilePlaces{Own: p.Of(end)}
+	if change.Folder && change.ChangesFiles() {
+		places.Within = p.Contents(ctx, end, end, cmp.Or(change.FromPath, end))
+	}
+	return places
+}
+
+func (p FilePlacer) at(abs string) []projectroot.Place {
+	folds := confine.FoldsCase(abs)
+	var places []projectroot.Place
+	for _, folder := range p.folders {
+		rel, ok := confine.RelUnder(abs, folder.dir)
+		if !ok {
+			continue
+		}
+		places = append(places, projectroot.Place{
+			Root: folder.root, Rel: rel, Abs: filepath.ToSlash(filepath.Join(folder.home, rel)), FoldsCase: folds,
+		})
+	}
+	if len(places) > 0 {
+		return places
+	}
+	place := projectroot.Place{Rel: filepath.ToSlash(abs), Abs: filepath.ToSlash(abs), FoldsCase: folds}
+	if address, ok := p.areas.DisplayAbs(abs, "@"); ok {
+		place.Rel = address
+	}
+	return []projectroot.Place{place}
 }

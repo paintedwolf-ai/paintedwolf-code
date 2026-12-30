@@ -1,9 +1,12 @@
 package definition
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"gopkg.in/yaml.v3"
@@ -169,5 +172,51 @@ func TestRegistryCopiesManifestState(t *testing.T) {
 	testutil.FailErr(t, "Get again", err)
 	if got := reloaded.Parameters["depth"].Default; got != "light" {
 		t.Fatalf("registry depth = %q want light", got)
+	}
+}
+
+// A workflow keeps the review it extends, unless the host attaches that one to
+// chats by itself. Its own answer always counts.
+func TestExtendedWorkflowReview(t *testing.T) {
+	whole, own := &PhaseContentReview{}, &PhaseContentReview{Paths: []string{"docs/**"}}
+	for name, tc := range map[string]struct {
+		attach      AttachPolicy
+		child, want *PhaseContentReview
+	}{
+		"inherited":                {want: whole},
+		"lifted":                   {child: &PhaseContentReview{None: true}, want: &PhaseContentReview{None: true}},
+		"own":                      {child: own, want: own},
+		"attached by the host":     {attach: AttachPolicySessionCreate},
+		"own over an attached one": {attach: AttachPolicySessionCreate, child: own, want: own},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parent := Manifest{ID: "parent", Version: "1.0.0", Controls: ManifestControls{ContentReview: whole}, PhaseDefs: []PhaseDef{{ID: "build"}}}
+			parent.Attach.Policy = tc.attach
+			child := Manifest{ID: "child", Version: "1.0.0", Extends: "parent@1.0.0", Controls: ManifestControls{ContentReview: tc.child}}
+			resolved, err := ResolveManifestChain(child, map[string]Manifest{"parent@1.0.0": parent})
+			testutil.FailErr(t, "resolve workflow", err)
+			raw, err := EncodeRunManifest(resolved)
+			testutil.FailErr(t, "store run definition", err)
+			stored, err := DecodeRunManifest(raw)
+			testutil.FailErr(t, "read run definition", err)
+			if diff := cmp.Diff(tc.want, stored.ContentReview(stored.PhaseDefs[0]), cmpopts.EquateEmpty()); diff != "" {
+				t.Fatalf("review in force differs:\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestReviewOfNoneNamesNothing(t *testing.T) {
+	const manifest = "id: release\nversion: 1.0.0\n%sphases:\n  - id: build\n    activity_label: Build\n%s"
+	none, mixed := "content_review: {none: true}\n", "content_review: {none: true, paths: [docs]}\n"
+	m, err := ParseManifestYAML([]byte(fmt.Sprintf(manifest, "controls:\n  "+none, "    controls:\n      "+none)))
+	testutil.FailErr(t, "parse review of none", err)
+	if !m.Controls.ContentReview.None || !m.PhaseDefs[0].ContentReview.None {
+		t.Fatalf("workflow review = %+v, phase review = %+v", m.Controls.ContentReview, m.PhaseDefs[0].ContentReview)
+	}
+	for _, raw := range []string{fmt.Sprintf(manifest, "controls:\n  "+mixed, ""), fmt.Sprintf(manifest, "", "    controls:\n      "+mixed)} {
+		if _, err := ParseManifestYAML([]byte(raw)); err == nil {
+			t.Errorf("accepted a review of none that names paths:\n%s", raw)
+		}
 	}
 }

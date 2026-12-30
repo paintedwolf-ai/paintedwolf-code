@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // nonPathMutatingAck names each gateable tool that writes no path from its arguments,
@@ -26,6 +27,7 @@ var nonPathMutatingAck = map[string]string{
 	"chmod": "changes mode, not content — a sink's bytes are unaffected",
 	"chown": "changes ownership, not content",
 
+	"git_commit":    "writes git objects under .git; takes no caller-named write destination",
 	"fetch_url":     "network read; no filesystem destination",
 	"http_request":  "network request; body_path is read-only and no caller-named path is written",
 	"web_search":    "network read; no filesystem destination",
@@ -55,7 +57,7 @@ func TestEveryMutatingToolIsSinkGuarded(t *testing.T) {
 	}
 
 	for _, tool := range gateable {
-		if settings.IsPathMutatingTool(tool) {
+		if toolcontract.WritesFiles(tool, nil) {
 			continue
 		}
 		if _, acked := nonPathMutatingAck[tool]; acked {

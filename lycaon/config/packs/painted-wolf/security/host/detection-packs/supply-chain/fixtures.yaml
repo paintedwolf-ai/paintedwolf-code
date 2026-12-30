@@ -67,6 +67,7 @@ fixtures:
   - uv pip install acme-sdk --find-links http://127.0.0.1:8080/wheels
   - go env -w GOPROXY=http://127.0.0.1:3000
   - GOPROXY=http://localhost:3000 go build ./...
+  - GOPROXY=https://proxy.golang.org go build ./...
   # The canonical public index is where these tools point by default.
   - pip install -r requirements.txt --index-url https://pypi.org/simple
   - npm install --registry https://registry.npmjs.org

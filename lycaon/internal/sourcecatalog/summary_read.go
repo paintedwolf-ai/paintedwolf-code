@@ -303,12 +303,38 @@ func (r *SummaryReader) FilesPage(ctx context.Context, base, after string, limit
 	return out, false, rows.Err()
 }
 
+// LeftOut lists the entries at or below base that the scope's Held marked. It may
+// also name a folder whose listing was cut short, so the caller judges each.
+func (r *SummaryReader) LeftOut(ctx context.Context, base string) ([]string, error) {
+	query, args := "SELECT path FROM nodes WHERE boundary=1 AND pruned=0", []any{}
+	if base != "." {
+		query += " AND (path=? OR (path>=? AND path<?))"
+		args = []any{base, base + "/", base + "0"}
+	}
+	rows, err := r.tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, rows.Err()
+}
+
 // TreeScope identifies one orientation projection of an attached root: which
 // paths it admits, and whether nested repositories end it.
 type TreeScope struct {
 	Key            string
 	Filter         sandbox.ReadFilter
 	PruneNestedVCS bool
+	// Held marks entries that LeftOut names and nothing else shows.
+	Held func(relSlash string) bool
 }
 
 // summarySchema stores admitted paths and subtree aggregates for orientation.

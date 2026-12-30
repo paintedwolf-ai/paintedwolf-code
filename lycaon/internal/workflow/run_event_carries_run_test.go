@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -86,5 +87,73 @@ func TestAmbientStartPublishesTheEnrichedRun(t *testing.T) {
 	}
 	if event.Run.UI == nil {
 		t.Fatal("event run has no ui — the stream projection must match what REST returns")
+	}
+}
+
+// The stream, the run a client loads and the agent's workflow context tell the
+// same state of a run that waits, and all of them drop it when the wait ends.
+func TestAWaitForUnreadDataIsOneStateForEveryReader(t *testing.T) {
+	mgr, hub, sessions, sqlDB := newRunManagerForEvents(t, "run-waits.db")
+	ctx := t.Context()
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	sess, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	run, err := mgr.Ambient.StartAmbient(ctx, sess.ID, "implement", "1.0.0")
+	testutil.FailErr(t, "start run", err)
+	manifest, err := mgr.Resolver.ForRun(ctx, run)
+	testutil.FailErr(t, "read workflow", err)
+	ch, unsub, err := hub.Subscribe(ctx, events.Subscription{Project: sess.ProjectID, Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "subscribe", err)
+	defer unsub()
+
+	same := func(want runstate.UnreadFact) {
+		t.Helper()
+		mgr.UnreadWaits.Show(ctx, run.ID)
+		if ev := nextWorkflowEvent(t, ch); ev.Run == nil || ev.Run.UI == nil || ev.Run.UI.WaitsForUnread != string(want) {
+			t.Fatalf("event of a run that waits for %q = %+v", want, ev)
+		}
+		loaded, err := mgr.Presentation.ComputeRunUI(ctx, run)
+		testutil.FailErr(t, "load run", err)
+		agent := mgr.Snapshots.Project(ctx, run, manifest, nil)
+		if loaded.WaitsForUnread != string(want) || agent.WaitsForUnread != string(want) {
+			t.Fatalf("loaded run waits for %q and the agent's for %q, want %q", loaded.WaitsForUnread, agent.WaitsForUnread, want)
+		}
+	}
+	end := mgr.UnreadWaits.Begin(run.ID, runstate.UnreadWorkers)
+	same(runstate.UnreadWorkers)
+	end()
+	same("")
+
+	// Without the record nothing of the run can be shown, and that is told once.
+	release := mgr.UnreadWaits.Follow(runstate.RunRef{ID: run.ID, SessionID: run.SessionID, ProjectID: run.ProjectID})
+	defer release()
+	end = mgr.UnreadWaits.Begin(run.ID, runstate.UnreadRun)
+	_, err = sqlDB.ExecContext(ctx, "ALTER TABLE workflow_runs RENAME TO unreadable_runs")
+	testutil.FailErr(t, "make the record unreadable", err)
+	mgr.UnreadWaits.Show(ctx, run.ID)
+	mgr.UnreadWaits.Show(ctx, run.ID)
+	end()
+	_, err = sqlDB.ExecContext(ctx, "ALTER TABLE unreadable_runs RENAME TO workflow_runs")
+	testutil.FailErr(t, "make the record readable", err)
+	event := nextWorkflowEvent(t, ch)
+	if !event.RunUnread || event.WorkflowRunID != run.ID || event.Run != nil {
+		t.Fatalf("event of an unreadable record = %+v", event)
+	}
+	same("")
+}
+
+func nextWorkflowEvent(t *testing.T, ch <-chan api.EventEnvelope) (ev api.WorkflowEvent) {
+	t.Helper()
+	for {
+		select {
+		case env := <-ch:
+			if env.Topic != api.EventTopicWorkflow {
+				continue
+			}
+			testutil.FailErr(t, "read event", json.Unmarshal(env.Data, &ev))
+			return ev
+		case <-t.Context().Done():
+			t.Fatal("no workflow event")
+		}
 	}
 }

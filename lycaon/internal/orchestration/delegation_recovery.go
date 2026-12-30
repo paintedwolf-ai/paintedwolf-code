@@ -27,7 +27,7 @@ func (o *OrchestratorImpl) ensureWorkflowBatch(
 	batchID := strings.TrimSpace(existingBatchID)
 	if batchID == "" && batch.WorkflowRunID != "" {
 		var err error
-		batchID, _, err = o.workers.BatchByWorkflowRun(ctx, batch.WorkflowRunID)
+		batchID, _, err = o.batchByWorkflowRun(ctx, batch.WorkflowRunID)
 		if err != nil {
 			return "", nil, err
 		}
@@ -80,7 +80,7 @@ func (o *OrchestratorImpl) ensureWorkflowBatch(
 }
 
 func (o *OrchestratorImpl) restoreBatch(ctx context.Context, id string, keys []string, state *runState) (*restoredBatch, error) {
-	units, err := o.workers.ListUnits(ctx, id)
+	units, err := o.listUnits(ctx, state.workflowRunID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -115,18 +115,14 @@ func (o *OrchestratorImpl) dispatchPendingUnit(
 	ctx context.Context,
 	batchID, unitID, workflowRunID string,
 ) error {
-	unit, err := o.workers.GetUnit(ctx, batchID, unitID)
+	unit, err := o.readUnit(ctx, workflowRunID, batchID, unitID)
 	if err != nil {
 		return err
 	}
 	if unit.Status != api.LegStatusPending {
 		return nil
 	}
-	if err := o.assertWorkflowRunnable(ctx, workflowRunID); err != nil {
-		return err
-	}
-	_, err = o.workers.DispatchUnit(ctx, batchID, unitID)
-	return err
+	return o.dispatchUnit(ctx, workflowRunID, batchID, unitID)
 }
 
 func restoreRecordedUnits(state *runState, units []TopologyUnit) {

@@ -47,6 +47,10 @@ func (g *pythonPauseApprovalGate) Evaluate(_ context.Context, _ hitl.ProposedAct
 	}, nil
 }
 
+func (*pythonPauseApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (*pythonPauseApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
 	return nil
 }

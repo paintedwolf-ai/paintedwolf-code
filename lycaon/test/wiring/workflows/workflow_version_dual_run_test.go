@@ -76,13 +76,13 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 	}
 
 	// Each run resolves its own sealed archive key.
-	active100, ok := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessA.ID)
-	if !ok || active100.Archive != "security-survey/1.0.0" {
-		t.Fatalf("1.0.0 run archive = %+v, want security-survey/1.0.0", active100)
+	active100, err := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessA.ID)
+	if err != nil || active100.Archive != "security-survey/1.0.0" {
+		t.Fatalf("1.0.0 run archive = %+v, err=%v, want security-survey/1.0.0", active100, err)
 	}
-	active200, ok := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessB.ID)
-	if !ok || active200.Archive != "security-survey/2.0.0" {
-		t.Fatalf("2.0.0 run archive = %+v, want security-survey/2.0.0", active200)
+	active200, err := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessB.ID)
+	if err != nil || active200.Archive != "security-survey/2.0.0" {
+		t.Fatalf("2.0.0 run archive = %+v, err=%v, want security-survey/2.0.0", active200, err)
 	}
 
 	catalog, err := feedback.LoadGateFeedbackCatalog()

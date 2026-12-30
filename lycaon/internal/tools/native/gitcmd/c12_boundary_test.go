@@ -25,7 +25,7 @@ func TestGitGrepReadWorktreeBoundary(t *testing.T) {
 	testutil.FailErr(t, "write outside link", os.Symlink("secret.txt", filepath.Join(outside, "ext-link")))
 	testutil.FailErr(t, "symlink escape dir", os.Symlink(outside, filepath.Join(root, "escape")))
 
-	g := &gitGrep{root: root, limit: 32}
+	g := &gitGrep{ctx: t.Context(), root: root, limit: 32}
 
 	// Positive 1: reads regular file inside root.
 	data, ok, err := g.readWorktree("good.txt")

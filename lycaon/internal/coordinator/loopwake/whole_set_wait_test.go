@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -729,7 +730,7 @@ func TestHostWakeActionableNeverConsumesWakeOnUnknownStateRead(t *testing.T) {
 			return &api.Session{ID: id}, nil
 		},
 		ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
-			return surface.ImplementSessionState{WorkerReadUnknown: true}
+			return surface.ImplementSessionState{WorkersUnread: errors.New("workers cannot be read")}
 		},
 	})
 	got := actionable(t.Context(), HostWakeActionableInput{
@@ -738,6 +739,6 @@ func TestHostWakeActionableNeverConsumesWakeOnUnknownStateRead(t *testing.T) {
 		CompletingJobID: "job-1",
 	})
 	if got != api.WakeReasonLookupFailed {
-		t.Fatalf("reason = %q, want %q on WorkerReadUnknown", got, api.WakeReasonLookupFailed)
+		t.Fatalf("reason = %q, want %q while workers are unread", got, api.WakeReasonLookupFailed)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostpower"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session"
@@ -22,7 +23,9 @@ type Deps struct {
 	Projects project.Registry
 	Sessions *session.Host
 	Service  *settings.Service
-	Sources  *sourceapi.Handler
+	// ReviewSkips holds the files people left out of edit review.
+	ReviewSkips *hitl.ContentReviewSkips
+	Sources     *sourceapi.Handler
 }
 
 type Handler struct {
@@ -45,6 +48,7 @@ func New(responses *httpio.Responder, deps Deps) Handler {
 		httpio.Required{Name: "Service.Review", Present: deps.Service != nil && deps.Service.Review != nil},
 		httpio.Required{Name: "Service.SecurityScanners", Present: deps.Service != nil && deps.Service.SecurityScanners != nil},
 		httpio.Required{Name: "Service.Verify", Present: deps.Service != nil && deps.Service.Verify != nil},
+		httpio.Required{Name: "ReviewSkips", Present: deps.ReviewSkips != nil},
 		httpio.Required{Name: "Sessions", Present: deps.Sessions != nil},
 		httpio.Required{Name: "Sources.FileBriefings", Present: deps.Sources != nil && deps.Sources.Briefings.FileBriefings != nil},
 	)

@@ -129,9 +129,9 @@ func TestRouteChangesRecordUnderTheirVisibleTurn(t *testing.T) {
 		Kind: api.MessageKindStandingWatchPrompt, ID: "standing_watch_run:" + watchPrompt.ID, TranscriptVisible: true,
 	}}
 	history := []api.Message{watchPrompt}
-	svc.Begin(ctx, sess, watchRun, history, history, "", "coordinator", watchPrompt.ID)
+	mustBegin(t, svc, sess, watchRun, history, history, watchPrompt.ID)
 	failover(watchPrompt.ID)
-	svc.Begin(ctx, sess, promptinput.Input{}, history, history, "", "coordinator", "")
+	mustBegin(t, svc, sess, promptinput.Input{}, history, history, "")
 	failover(watchPrompt.ID)
 	if !firstTurn() {
 		t.Fatal("a watch run's route changes made the chat's next decided turn warm")
@@ -140,9 +140,9 @@ func TestRouteChangesRecordUnderTheirVisibleTurn(t *testing.T) {
 	person := api.Message{ID: "person", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Summarize what changed"}
 	history = append(history, person)
 	repo.receipts = append(repo.receipts, store.TurnLoadReceipt{SessionID: sess.ID, OpeningMessageID: person.ID, Trigger: store.TurnLoadTriggerTurn})
-	svc.Begin(ctx, sess, promptinput.Input{SubmissionID: person.ID, Text: person.Content}, history, history, "", "coordinator", person.ID)
+	mustBegin(t, svc, sess, promptinput.Input{SubmissionID: person.ID, Text: person.Content}, history, history, person.ID)
 	failover(person.ID)
-	svc.Begin(ctx, sess, promptinput.Input{}, history, history, "", "coordinator", "")
+	mustBegin(t, svc, sess, promptinput.Input{}, history, history, "")
 	failover(person.ID)
 	if firstTurn() {
 		t.Fatal("a decided turn left the chat's next turn first")
@@ -157,7 +157,7 @@ func TestRouteChangesRecordUnderTheirVisibleTurn(t *testing.T) {
 	history = append(history, person, watchPrompt)
 	wake := promptinput.Input{HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake}}
 	recoverTurn := promptinput.Input{Recovery: &api.PromptRecovery{Action: "retry"}}
-	if got := svc.Begin(ctx, sess, watchRun, nil, nil, "", "coordinator", watchPrompt.ID); got != nil {
+	if got := mustBegin(t, svc, sess, watchRun, nil, nil, watchPrompt.ID); got != nil {
 		t.Fatal("a visible host signal caused a ranking")
 	}
 	failover(watchPrompt.ID)
@@ -167,7 +167,7 @@ func TestRouteChangesRecordUnderTheirVisibleTurn(t *testing.T) {
 	for _, in := range []promptinput.Input{wake, recoverTurn} {
 		// Fitting can remove the watch and leave the previous instruction.
 		svc.Ledger = turnload.NewLedger()
-		if got := svc.Begin(ctx, sess, in, history, history[:len(history)-1], "", "coordinator", ""); got != nil {
+		if got := mustBegin(t, svc, sess, in, history, history[:len(history)-1], ""); got != nil {
 			t.Fatal("continuing the watch ranked a previous instruction")
 		}
 		failover(watchPrompt.ID)
@@ -176,14 +176,14 @@ func TestRouteChangesRecordUnderTheirVisibleTurn(t *testing.T) {
 	foreign := person
 	foreign.WorkflowRunID = "other"
 	for _, in := range []promptinput.Input{wake, recoverTurn} {
-		svc.Begin(ctx, sess, in, append(history, foreign), nil, "", "coordinator", "")
+		mustBegin(t, svc, sess, in, append(history, foreign), nil, "")
 		failover(watchPrompt.ID)
 	}
 
 	noReceipt := func(in promptinput.Input, rows []api.Message) {
 		t.Helper()
 		before := len(repo.receipts)
-		svc.Begin(ctx, sess, in, rows, nil, "", "coordinator", "")
+		mustBegin(t, svc, sess, in, rows, nil, "")
 		svc.RecordModelFailover(ctx, sess, "provider", "first", "backup", "second")
 		if len(repo.receipts) != before || svc.Ledger.TurnMessageID(sess.ID) != "" {
 			t.Fatal("a run with no matching opening borrowed another turn")
@@ -201,4 +201,11 @@ func TestRouteChangesRecordUnderTheirVisibleTurn(t *testing.T) {
 	noReceipt(promptinput.Input{WorkerJobID: "current"}, priorJob)
 	noReceipt(recoverTurn, priorJob)
 	noReceipt(wake, priorJob)
+}
+
+func mustBegin(t *testing.T, svc *Service, sess *api.Session, in promptinput.Input, source, history []api.Message, openingMessageID string) *Decision {
+	t.Helper()
+	decision, err := svc.Begin(t.Context(), sess, in, source, history, "", "coordinator", openingMessageID)
+	testutil.FailErr(t, "begin turn loading", err)
+	return decision
 }

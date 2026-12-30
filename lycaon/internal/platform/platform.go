@@ -3,13 +3,14 @@ package platform
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -26,7 +27,11 @@ type PolicyContext struct {
 	ToolArgs        map[string]any
 	PathArguments   []string
 	// ResolvedFiles holds physical path identities for the invocation.
-	ResolvedFiles      []string
+	ResolvedFiles []string
+	// Places tells where each file the arguments name lies, and Folders names the
+	// project's attached folders.
+	Places             []projectroot.FilePlaces
+	Folders            []projectroot.RootRef
 	NativePathTargets  []hitl.NativePathTarget
 	ApprovedFileAccess []pathgrant.Path
 	// Dynamic tool identities come from the host registry.
@@ -54,12 +59,8 @@ type PolicyContext struct {
 	AuthorizedExecutionCapabilities []string
 	// CurrentActionReview carries the exact reasons approved by a human checkpoint for this invocation.
 	CurrentActionReview *hitl.CurrentActionReview
-	// AuthorizedDirectIP is true when a current-call direct-IP permit covers this invocation.
-	AuthorizedDirectIP bool
-	// DirectIPRequested is true when the would-be confinement selects NetworkDirectIP.
-	DirectIPRequested    bool
-	DirectIPVisibility   string
-	DeclaredDestinations []string
+	// DirectIP holds direct-IP authorization and request state for this invocation.
+	DirectIP PolicyDirectIP
 	// BoundaryApprovalSatisfied is true when the current action's typed capability
 	// checkpoint already resolved the approval result produced for this boundary.
 	BoundaryApprovalSatisfied bool
@@ -67,6 +68,16 @@ type PolicyContext struct {
 	PolicyWritesReviewed bool
 	// PackageExecution is the resolved package action.
 	PackageExecution *packageexec.Execution
+}
+
+// PolicyDirectIP groups direct-IP policy state for a single invocation.
+type PolicyDirectIP struct {
+	// Authorized is true when a current-call direct-IP permit covers this invocation.
+	Authorized bool
+	// Requested is true when the would-be confinement selects NetworkDirectIP.
+	Requested            bool
+	Visibility           string
+	DeclaredDestinations []string
 }
 
 // ChatSessionID returns the chat's root session, the identity chat-lifetime

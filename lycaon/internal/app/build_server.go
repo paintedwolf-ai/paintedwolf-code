@@ -91,7 +91,7 @@ func (b *serveBuilder) wireServer() error {
 		DataDir: b.storage.Directory, StorePath: b.storage.Path, WorkerBranchRoot: b.workerRuntime.BranchRoot,
 		ModuleRoot: b.catalog.ModuleRoot, StoreRevision: b.storage.Revision, MinDenVersion: os.Getenv("LYCAON_MIN_DEN_VERSION")}, Approvals: api.ApprovalsDependencies{
 		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities(), SecretSpans: b.security.Spans,
-		Checkpoints: b.sessions.Checkpoints, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
+		Checkpoints: b.sessions.Checkpoints, ReviewSkips: b.sessions.ReviewSkips, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
 		Authority: capabilityadmin.Authority{
 			ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
 		}}, Scans: api.ScansDependencies{
@@ -423,7 +423,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	orchDeps := orchestration.OrchestratorDeps{
 		Workers:   b.workerRuntime.Topology,
 		Agents:    b.agents.Registry,
-		Workflows: &orchestration.WorkflowRunLifecycle{Runs: b.workflows.Store.Runs, Starts: b.workflows.Manager.Starts, Controls: b.workflows.Manager.Controls, Policy: b.workflows.Manager.Policy, Topology: b.workflows.Manager.Phases},
+		Workflows: &orchestration.WorkflowRunLifecycle{Runs: b.workflows.Store.Runs, Starts: b.workflows.Manager.Starts, Controls: b.workflows.Manager.Controls, Policy: b.workflows.Manager.Policy, Topology: b.workflows.Manager.Phases, UnreadWaits: b.workflows.Manager.UnreadWaits},
 		Catalog:   extpacks.CatalogForConsumers,
 	}
 	if b.startup.cfg.TestOrchestrator != nil {

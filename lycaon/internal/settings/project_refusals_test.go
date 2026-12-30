@@ -134,18 +134,22 @@ func TestProjectReviewFailsClosedWhileItsFileIsUnreadable(t *testing.T) {
 	body := "review_paths:\n  - path: secrets/**\n    reson: typo\n"
 	path := writeProjectFile(t, projectDir, settingsoverlay.BasenameReview, body)
 	cfg := store.Get(llm.SettingsScopeProject, projectDir)
-	if !cfg.MatchesReviewPath("write", "src/any/file.go") {
+	if !cfg.MatchesReviewPath("write", projectDir, "src/any/file.go") {
 		t.Fatalf("an edit did not ask for review while review.yaml was unreadable: %+v", cfg.ReviewPaths)
 	}
 	requireRefused(t, store, projectDir, settingsoverlay.BasenameReview, path, body, func() error {
 		return store.PutProject(projectDir, ReviewConfig{})
 	})
-	if got := ReviewSnapshotToDTO("project", ReviewSnapshot{Effective: cfg, Rejected: store.ProjectRejected(projectDir)}); len(got.Rejected) != 1 || got.Rejected[0].Code != wire.ProjectSettingsRejectProjectUnreadable {
+	snap, err := store.Snapshot(llm.SettingsScopeProject, projectDir)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if got := ReviewSnapshotToDTO("project", snap, nil); len(got.Rejected) != 1 || got.Rejected[0].Code != wire.ProjectSettingsRejectProjectUnreadable {
 		t.Fatalf("review response rejected = %+v", got.Rejected)
 	}
 	healthy := t.TempDir()
 	writeProjectFile(t, healthy, settingsoverlay.BasenameReview, "review_paths:\n  - path: secrets/**\n")
-	if got := store.Get(llm.SettingsScopeProject, healthy); got.MatchesReviewPath("write", "src/any/file.go") || !got.MatchesReviewPath("write", "secrets/key.pem") {
+	if got := store.Get(llm.SettingsScopeProject, healthy); got.MatchesReviewPath("write", healthy, "src/any/file.go") || !got.MatchesReviewPath("write", healthy, "secrets/key.pem") {
 		t.Fatalf("a readable review.yaml did not apply as written: %+v", got.ReviewPaths)
 	}
 }

@@ -268,4 +268,5 @@ var tableLifetimes = map[string]tableLifetime{
 	"watch_presentation_claims":         cascadeOwnedBy("sessions"),
 	"invocation_program_objectives":     cascadeOwnedBy("sessions"),
 	"verification_settlements":          cascadeOwnedBy("sessions"),
+	"content_review_skips":              cascadeOwnedBy("projects"),
 }

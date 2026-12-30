@@ -10,6 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+// SubmittedSourceUnit names the source a program was submitted as. Commands of
+// a sourced file or an evaluated string belong to another unit.
+const SubmittedSourceUnit = "submitted"
+
 // ResolvedNativeOperation is one cataloged command resolved from a command
 // plan using the same parser, ResolveCommand lookup, and CatalogBinder that
 // ProgramDispatcher uses at run time.
@@ -22,6 +26,12 @@ type ResolvedNativeOperation struct {
 	// caller's to set to the stage identity, as the dispatcher does.
 	Review ArgvReview
 	Argv   []string
+	// Inputs are the files the command's own "<" redirects name.
+	Inputs []string
+	// Node is the statement's place in the submitted source.
+	Node string
+	// Dynamic marks a command with a word known only when it is reached.
+	Dynamic bool
 }
 
 // NativeResolutionResult is the typed outcome of preflight command resolution.
@@ -104,7 +114,7 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 
 	var out NativeResolutionResult
 	binder := CatalogBinder{}
-	commandsurface.WalkSimpleCommands(snapshot.Plan.Statements, func(cmd commandsurface.SimpleCommand) {
+	commandsurface.WalkSimpleCommands(snapshot.Plan.Statements, func(stmt commandsurface.Statement, cmd commandsurface.SimpleCommand) {
 		if len(cmd.Words) == 0 {
 			return
 		}
@@ -120,6 +130,8 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 		if resolveErr != nil || !ok || spec.Name == "" {
 			return
 		}
+		inputs, dynamicInput := staticInputs(stmt.Redirects)
+		dynamicArg = dynamicArg || dynamicInput
 		if dynamicArg {
 			out.DynamicCommand = true
 		}
@@ -135,9 +147,27 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 			Spec:    spec,
 			Review:  bound.Review(""),
 			Argv:    fields.Values(),
+			Inputs:  inputs,
+			Node:    string(stmt.ID),
+			Dynamic: dynamicArg,
 		})
 	})
 	return out, nil
+}
+
+func staticInputs(redirects []commandsurface.ProgramRedirect) (inputs []string, dynamic bool) {
+	for _, redirect := range redirects {
+		if redirect.Operator != "<" {
+			continue
+		}
+		path, ok := commandsurface.StaticWordText(redirect.Target)
+		if !ok {
+			dynamic = true
+			continue
+		}
+		inputs = append(inputs, path)
+	}
+	return inputs, dynamic
 }
 
 func staticCommandFields(words []commandsurface.DeferredWord) (fields Fields, dynamicHead bool, dynamicArg bool) {

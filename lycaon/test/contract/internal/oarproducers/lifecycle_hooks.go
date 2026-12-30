@@ -394,7 +394,31 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				}
 			}
 		}
+		if hasCapRunner || cell.IsBoundary {
+			for rIdx, reviews := range AccessReviewSets {
+				if len(reviews) == 0 {
+					continue
+				}
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{
+					Confine: confine.Observation{
+						Applied: true, FailedStages: []string{"run"}, Reviews: reviews,
+						Refusals: confine.SandboxRefusals{Refusals: slices.Concat(refusalSets...)},
+					},
+				})
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/access_review[%d]", rIdx), cell, hasCapRunner)
+			}
+		}
 		if hasCmd || cell.IsBoundary {
+			for _, state := range SnapshotStates[1:] {
+				facts := SnapshotFacts(state)
+				facts.Confine = confine.Observation{Applied: true, Running: true, Refusals: confine.SandboxRefusals{Refusals: refusalSets[0]}}
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "run"}, "ok", 1, facts)
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/snapshot/"+state, cell, hasCmd)
+			}
 			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.SourceAnalysisUnavailable} {
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{

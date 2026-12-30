@@ -23,7 +23,7 @@ func TestNativeCommandRulesFollowReachedArgv(t *testing.T) {
 			action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
 				Tool: "sort", Args: map[string]any{"command": "echo harmless"},
 				BoundStages: []toolcontract.ExecutionStage{{
-					Argv: []string{"sort", "-o", "sorted.txt", "data.txt"}, CommandLine: "echo harmless",
+					Argv: []string{"sort", "-o", "sorted.txt", "data.txt"}, Pipeline: toolcontract.PipelinePosition{Before: "echo harmless"},
 				}},
 			}}
 			result, err := approval.Evaluate(t.Context(), action)
@@ -35,7 +35,7 @@ func TestNativeCommandRulesFollowReachedArgv(t *testing.T) {
 				t.Fatalf("native rule citation = %+v", result.MatchedRules)
 			}
 			action.Invocation.BoundStages[0].Argv = []string{"sort", "data.txt"}
-			action.Invocation.BoundStages[0].CommandLine = "sort -o sorted.txt data.txt"
+			action.Invocation.BoundStages[0].Pipeline.Before = "sort -o sorted.txt data.txt"
 			action.Invocation.Args["command"] = "sort -o sorted.txt data.txt"
 			result, err = approval.Evaluate(t.Context(), action)
 			testutil.FailErr(t, "evaluate unmatched argv", err)

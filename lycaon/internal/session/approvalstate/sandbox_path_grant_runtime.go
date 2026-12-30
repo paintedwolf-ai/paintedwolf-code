@@ -35,33 +35,53 @@ func (r *SandboxPathGrantRuntime) SetPathGrantsSource(fn PathGrantsSource, acces
 
 // NewSandboxPathGrantRuntime constructs empty guard state.
 func NewSandboxPathGrantRuntime() *SandboxPathGrantRuntime {
-	return &SandboxPathGrantRuntime{guard: sandboxAskGuard{
-		normalizeKey: pathgrant.Canonical,
-	}}
+	return &SandboxPathGrantRuntime{}
 }
 
-// LockPublish serializes checkpoint publication for (rootSessionID, proposedRoot).
-func (r *SandboxPathGrantRuntime) LockPublish(rootSessionID, proposedRoot string) func() {
+// LockPublish serializes checkpoint publication for (rootSessionID, key).
+func (r *SandboxPathGrantRuntime) LockPublish(rootSessionID string, key AskKey) (func(), error) {
+	if !key.Valid() {
+		return func() {}, ErrInvalidAskKey
+	}
+	if r == nil {
+		return func() {}, nil
+	}
+	return r.guard.lockPublish(rootSessionID, key)
+}
+
+// EnterAsk records an in-flight ask for (rootSessionID, key).
+func (r *SandboxPathGrantRuntime) EnterAsk(rootSessionID string, key AskKey) func() {
 	if r == nil {
 		return func() {}
 	}
-	return r.guard.lockPublish(rootSessionID, proposedRoot)
+	return r.guard.enterAsk(rootSessionID, key)
+}
+
+// ActiveAskDone returns a waitable end channel for an active ask, or nil.
+func (r *SandboxPathGrantRuntime) ActiveAskDone(rootSessionID string, key AskKey) <-chan struct{} {
+	if r == nil {
+		return nil
+	}
+	return r.guard.activeAskDone(rootSessionID, key)
 }
 
 // Begin reserves an invocation before checkpoint creation.
-func (r *SandboxPathGrantRuntime) Begin(rootSessionID, proposedRoot, toolCallID string) (SandboxAskBegin, string) {
+func (r *SandboxPathGrantRuntime) Begin(rootSessionID string, key AskKey, toolCallID string) (SandboxAskBegin, string) {
+	if !key.Valid() {
+		return SandboxAskInvalidKey, ""
+	}
 	if r == nil {
 		return SandboxAskMint, ""
 	}
-	return r.guard.begin(rootSessionID, proposedRoot, toolCallID)
+	return r.guard.begin(rootSessionID, key, toolCallID)
 }
 
-// RegisterPending records checkpointID for proposedRoot after a successful mint.
-func (r *SandboxPathGrantRuntime) RegisterPending(rootSessionID, proposedRoot, checkpointID string) {
+// RegisterPending records checkpointID for key after a successful mint.
+func (r *SandboxPathGrantRuntime) RegisterPending(rootSessionID string, key AskKey, checkpointID string) {
 	if r == nil {
 		return
 	}
-	r.guard.registerPending(rootSessionID, proposedRoot, checkpointID)
+	r.guard.registerPending(rootSessionID, key, checkpointID)
 }
 
 // AbortMint clears a tool_call reservation when RequestCheckpoint fails after Begin=Mint.
@@ -73,19 +93,19 @@ func (r *SandboxPathGrantRuntime) AbortMint(rootSessionID, toolCallID string) {
 }
 
 // Finish releases the pending review.
-func (r *SandboxPathGrantRuntime) Finish(rootSessionID, proposedRoot string) {
+func (r *SandboxPathGrantRuntime) Finish(rootSessionID string, key AskKey) {
 	if r == nil {
 		return
 	}
-	r.guard.finish(rootSessionID, proposedRoot)
+	r.guard.finish(rootSessionID, key)
 }
 
 // FinishCheckpoint releases the pending review only when it still matches checkpointID.
-func (r *SandboxPathGrantRuntime) FinishCheckpoint(rootSessionID, proposedRoot, checkpointID string) {
+func (r *SandboxPathGrantRuntime) FinishCheckpoint(rootSessionID string, key AskKey, checkpointID string) {
 	if r == nil {
 		return
 	}
-	r.guard.finishCheckpoint(rootSessionID, proposedRoot, checkpointID)
+	r.guard.finishCheckpoint(rootSessionID, key, checkpointID)
 }
 
 // SessionWriteRoots returns tree writes or protected reads from the unified store.

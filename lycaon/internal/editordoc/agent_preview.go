@@ -48,11 +48,20 @@ func (a *AgentService) PreviewAgentEdits(ctx context.Context, inputs []AgentEdit
 		if err != nil {
 			return nil, err
 		}
-		afterContent, err := s.serializeDocumentContent(ctx, d, plan.content, nil)
-		if err != nil {
-			return nil, err
+		afterEncoding := d.Encoding
+		if in.Encoding != "" {
+			afterEncoding = in.Encoding
 		}
-		after, err := textfile.EncodeBounded(afterContent, d.Encoding, limits)
+		var afterContent string
+		if in.EOL != "" {
+			afterContent = textfile.SerializeEOL(plan.content, in.EOL)
+		} else {
+			afterContent, err = s.serializeDocumentContent(ctx, d, plan.content, nil)
+			if err != nil {
+				return nil, err
+			}
+		}
+		after, err := textfile.EncodeBounded(afterContent, afterEncoding, limits)
 		if err != nil {
 			return nil, err
 		}

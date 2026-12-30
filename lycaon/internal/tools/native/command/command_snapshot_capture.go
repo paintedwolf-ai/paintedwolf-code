@@ -3,6 +3,7 @@ package command
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -35,6 +37,11 @@ type SnapshotCaptureResult struct {
 	SizeBytes int64  `json:"size_bytes"`
 	Caption   string `json:"caption,omitempty"`
 }
+
+const (
+	snapshotEnvScale = "APP_SNAPSHOT_SCALE"
+	snapshotEnvView  = "APP_SNAPSHOT_VIEW"
+)
 
 func runCommandSnapshotCapture(
 	ctx context.Context,
@@ -58,6 +65,13 @@ func runCommandSnapshotCapture(
 	envVar := "APP_SNAPSHOT"
 	if v, ok := cfg["env_var"].(string); ok && strings.TrimSpace(v) != "" {
 		envVar = strings.TrimSpace(v)
+	}
+	if envVar == snapshotEnvScale || envVar == snapshotEnvView {
+		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
+			"reason":  "snapshot_capture_reserved_env_var",
+			"field":   "snapshot_capture.env_var",
+			"env_var": envVar,
+		})
 	}
 	scale := 2.0
 	if v, ok := cfg["scale"].(float64); ok && v > 0 {
@@ -89,9 +103,9 @@ func runCommandSnapshotCapture(
 		}
 	}
 	childEnv[envVar] = outPath
-	childEnv["APP_SNAPSHOT_SCALE"] = fmt.Sprintf("%.1f", scale)
+	childEnv[snapshotEnvScale] = fmt.Sprintf("%.1f", scale)
 	if strings.TrimSpace(view) != "" {
-		childEnv["APP_SNAPSHOT_VIEW"] = strings.TrimSpace(view)
+		childEnv[snapshotEnvView] = strings.TrimSpace(view)
 	}
 
 	argsCopy := make(map[string]any, len(args))
@@ -109,13 +123,14 @@ func runCommandSnapshotCapture(
 		return RunOutcome{}, err
 	}
 	if !outcome.Finished {
+		stateSnapshotPending(tctx, envVar, outPath)
 		return outcome, nil
 	}
 	if outcome.Snapshot.ExitCode != 0 || outcome.Snapshot.TerminationReason != bgprocess.TerminationExited {
 		return outcome, nil
 	}
 
-	f, err := fseffect.OpenRead(fseffect.Location{Root: filepath.Dir(outPath), Rel: filepath.Base(outPath)})
+	f, err := projectpaths.OpenForHost(fseffect.Location{Root: filepath.Dir(outPath), Rel: filepath.Base(outPath)})
 	if err != nil {
 		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.SnapshotFileNotProduced, map[string]any{
 			"path":    outPath,
@@ -179,4 +194,45 @@ func runCommandSnapshotCapture(
 	}
 
 	return outcome, nil
+}
+
+// Snapshot file states reported while a snapshot_capture command is still running.
+const (
+	snapshotFileStatePresent    = "present"
+	snapshotFileStateEmpty      = "empty"
+	snapshotFileStateMissing    = "missing"
+	snapshotFileStateUnreadable = "unreadable"
+)
+
+// stateSnapshotPending records the state of a still-running command's snapshot path.
+func stateSnapshotPending(tctx tools.ToolContext, envVar, path string) {
+	out := tctx.Effects.Out
+	if out == nil {
+		return
+	}
+	state := inspectSnapshotFileState(path)
+	out.Facts = out.Facts.WithFeedback(policycode.SnapshotPending, map[string]any{
+		"snapshot_env_var":      envVar,
+		"snapshot_path":         path,
+		"snapshot_file_present": state == snapshotFileStatePresent,
+		"snapshot_file_empty":   state == snapshotFileStateEmpty,
+		"snapshot_file_missing": state == snapshotFileStateMissing,
+	}, nil)
+}
+
+func inspectSnapshotFileState(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return snapshotFileStateMissing
+		}
+		return snapshotFileStateUnreadable
+	}
+	if !info.Mode().IsRegular() {
+		return snapshotFileStateUnreadable
+	}
+	if info.Size() == 0 {
+		return snapshotFileStateEmpty
+	}
+	return snapshotFileStatePresent
 }

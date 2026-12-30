@@ -16,11 +16,14 @@ import (
 )
 
 type promotePathVerdict struct {
-	unread     bool
-	conflict   PromoteConflict
-	isConflict bool
-	merged     string
-	encoding   string
+	unread       bool
+	conflict     PromoteConflict
+	isConflict   bool
+	merged       string
+	encoding     string
+	sourcePath   string
+	sourceSHA256 string
+	sourceSize   int64
 	// noop keeps unchanged paths visible in the merge result.
 	noop bool
 	// isDelete distinguishes tombstones from absent create intents.
@@ -263,6 +266,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			out.CleanPaths = append(out.CleanPaths, rel)
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{
 				Path: rel, Content: verdict.merged, Encoding: verdict.encoding,
+				SourcePath: verdict.sourcePath, SourceSHA256: verdict.sourceSHA256, SourceSize: verdict.sourceSize,
 			})
 		}
 	}

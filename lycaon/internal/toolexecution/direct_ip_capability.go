@@ -60,6 +60,7 @@ func DirectIPReview(tool string, args map[string]any, tc tools.ToolContext, decl
 			Args:          args,
 			Files:         filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation),
 			ResolvedFiles: ResolvedApprovalFiles(tool, args, tc),
+			Places:        approvalPlaces(tool, args, tc, nil),
 			ActionID:      tc.EffectActionID(),
 		},
 		Presentation: hitl.ActionPresentation{

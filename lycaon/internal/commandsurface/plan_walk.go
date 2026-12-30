@@ -33,17 +33,13 @@ func WalkPlan(statements []Statement, visitor PlanVisitor) {
 	planWalker{PlanVisitor: visitor}.statements(statements)
 }
 
-// WalkSimpleCommands visits every simple command of the statements, each after
-// the commands its own words hold.
-func WalkSimpleCommands(statements []Statement, visit func(SimpleCommand)) {
+// WalkSimpleCommands visits every simple command and its statement anywhere in
+// statements, each after the commands its own words hold.
+func WalkSimpleCommands(statements []Statement, visit func(Statement, SimpleCommand)) {
 	if visit == nil {
 		return
 	}
-	WalkPlan(statements, PlanVisitor{Command: func(command CommandNode) {
-		if simple, ok := command.(SimpleCommand); ok {
-			visit(simple)
-		}
-	}})
+	planWalker{onSimple: visit}.statements(statements)
 }
 
 // StaticWordText returns the literal text of word when it contains only
@@ -83,6 +79,7 @@ func appendStaticWordPart(b *strings.Builder, node WordNode) bool {
 
 type planWalker struct {
 	PlanVisitor
+	onSimple func(Statement, SimpleCommand)
 	requoted bool
 }
 
@@ -105,14 +102,17 @@ func (w planWalker) statement(s Statement) {
 			w.parts(redirect.HereDocument.Parts, Place{Embedded: true})
 		}
 	}
-	w.command(s.Command)
+	w.command(s, s.Command)
 }
 
-func (w planWalker) command(node CommandNode) {
+func (w planWalker) command(stmt Statement, node CommandNode) {
 	switch command := node.(type) {
 	case SimpleCommand:
 		w.assignments(command.Assignments)
 		w.words(command.Words)
+		if w.onSimple != nil {
+			w.onSimple(stmt, command)
+		}
 	case EnvironmentDeclaration:
 		w.assignments(command.Assignments)
 		w.words(command.Words)
@@ -125,7 +125,7 @@ func (w planWalker) command(node CommandNode) {
 		w.statements(command.Condition)
 		w.statements(command.Then)
 		if command.Else != nil {
-			w.command(*command.Else)
+			w.command(stmt, *command.Else)
 		}
 	case WhileLoop:
 		w.statements(command.Condition)

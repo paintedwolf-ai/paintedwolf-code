@@ -168,6 +168,19 @@ mutates_path:
   - capture_page
   - code_rewrite
 
+# Which calls change files, so that the rules for file changes apply to them.
+# when_arg names the argument that says where a call puts files, for a tool that
+# otherwise only reads. lands_worker_files lists tools that land changes that were
+# reviewed where a worker made them. Any other tool whose every call changes files
+# declares the file_change execution capability instead.
+# Codegen: ./task codegen:native-tool-contracts
+file_changes:
+  when_arg:
+    capture_page: download_dir
+    render_view: dest
+  lands_worker_files:
+    - promote_overlay
+
 # Tools whose arguments resolve managed-secret references, and the outbound
 # screen that reviews the resolved execution copy. command and terminal screens
 # run in the executor over process arguments; http_request screens its own wire
@@ -200,6 +213,7 @@ spawns_process:
 # schemas and prompt contracts are checked against this catalog.
 execution_capabilities:
   restore_version: [file_change]
+  workflow_persist: [file_change]
   wait:
     - loopback_connect
   watch:

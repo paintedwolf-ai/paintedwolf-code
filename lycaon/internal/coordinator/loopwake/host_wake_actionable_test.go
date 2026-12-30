@@ -97,7 +97,7 @@ func TestHostWakeDecisionTracksLiveWorkerState(t *testing.T) {
 		if !loopwake.HostWakeActionableFromHistory(history, busy) {
 			t.Fatal("live request lost behind compacted history or busy sibling")
 		}
-		busy.WorkerReadUnknown = true
+		busy.WorkersUnread = errors.New("workers cannot be read")
 		if loopwake.HostWakeActionableFromHistory(history, busy) {
 			t.Fatal("unknown worker reading admitted a wake")
 		}

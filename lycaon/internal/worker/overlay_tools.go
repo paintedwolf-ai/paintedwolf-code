@@ -71,7 +71,13 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		if !toolreach.FromContext(ctx).Known() && (len(tctx.Turn.TurnOfferedToolNames) > 0 || len(tctx.Turn.TurnOfferedToolSchemas) > 0) {
 			ctx = toolreach.WithRequest(ctx, tools.TurnReach(tctx))
 		}
-		out, err := deps.Merge.PromoteOverlay(ctx, tctx.Identity.SessionID, overlayID, in)
+		out, err := deps.Merge.PromoteReviewedOverlay(ctx, tctx.Identity.SessionID, overlayID, in, func(ctx context.Context, authored []AuthoredResolution) error {
+			changes := make([]tools.FileChange, 0, len(authored))
+			for _, file := range authored {
+				changes = append(changes, authoredResolutionChange(tctx, file))
+			}
+			return tctx.ReviewFileChanges(ctx, changes...)
+		})
 		out.ResultHandle = resultHandle
 		if err == nil {
 			tools.ReportSyntaxOverride(ctx, tctx, out.Applied...)
@@ -312,6 +318,15 @@ func formatOverlayRejectHostContent(ctx context.Context, overlayID string, out a
 		return "", runErr
 	}
 	return content, runErr
+}
+
+func authoredResolutionChange(tctx tools.ToolContext, file AuthoredResolution) tools.FileChange {
+	return tools.ContentChange(tctx, file.Path, tools.FileBefore{
+		Exists: file.Exists,
+		Bytes:  file.Before,
+		Size:   file.BeforeSize,
+		SHA256: file.BeforeSHA256,
+	}, file.After)
 }
 
 func hasPromoteRejectPayload(out api.WorkerMergeResult) bool {

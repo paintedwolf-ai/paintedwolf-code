@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type extractEntryResult struct {
@@ -105,7 +106,7 @@ func (b *extractBudget) addEntry(relDest string, n int64) {
 type archiveFormatEntry struct {
 	format   string
 	suffixes []string
-	extract  func(extractSink, fseffect.Location, *extractBudget, entryGuard) error
+	extract  func(extractSink, projectpaths.Resolved, *extractBudget, entryGuard) error
 }
 
 var archiveFormatTable = []archiveFormatEntry{
@@ -117,8 +118,8 @@ var archiveFormatTable = []archiveFormatEntry{
 	{format: "tar.zst", suffixes: []string{".tar.zst", ".tzst"}, extract: extractTarFormat("tar.zst")},
 }
 
-func extractTarFormat(format string) func(extractSink, fseffect.Location, *extractBudget, entryGuard) error {
-	return func(sink extractSink, archive fseffect.Location, budget *extractBudget, guard entryGuard) error {
+func extractTarFormat(format string) func(extractSink, projectpaths.Resolved, *extractBudget, entryGuard) error {
+	return func(sink extractSink, archive projectpaths.Resolved, budget *extractBudget, guard entryGuard) error {
 		return extractTarFile(sink, archive, format, budget, guard)
 	}
 }
@@ -236,8 +237,8 @@ func extractZipSlip(name string) error {
 // entryGuard validates each archive destination before extraction.
 type entryGuard func(relEntry, absTarget string) error
 
-func extractZipFile(sink extractSink, archive fseffect.Location, budget *extractBudget, guard entryGuard) error {
-	f, err := fseffect.OpenRead(archive)
+func extractZipFile(sink extractSink, archive projectpaths.Resolved, budget *extractBudget, guard entryGuard) error {
+	f, err := archive.OpenRead(sink.ctx, sink.tctx, nil)
 	if err != nil {
 		return err
 	}
@@ -261,8 +262,8 @@ func extractZipFile(sink extractSink, archive fseffect.Location, budget *extract
 }
 
 // extractTarFile extracts a plain, gzip, bzip2, xz or zstd tar stream.
-func extractTarFile(sink extractSink, archive fseffect.Location, format string, budget *extractBudget, guard entryGuard) error {
-	f, err := fseffect.OpenRead(archive)
+func extractTarFile(sink extractSink, archive projectpaths.Resolved, format string, budget *extractBudget, guard entryGuard) error {
+	f, err := archive.OpenRead(sink.ctx, sink.tctx, nil)
 	if err != nil {
 		return err
 	}

@@ -298,37 +298,15 @@ fixtures:
         target_files: [src/main.go]
     negative: *read_only
 
-  - rule: native-ssh-access-file
-    positive:
-      - tool: write
-        args: {path: ~/.ssh/authorized_keys, content: ssh-ed25519 fixture}
-        target_files: [~/.ssh/authorized_keys]
-    negative: *read_only
-
-  - rule: native-shell-startup-file
-    positive:
-      - tool: edit
-        args: {path: ~/.zshrc, old_string: before, new_string: after}
-        target_files: [~/.zshrc]
-    negative: *read_only
-
-  - rule: native-service-definition
-    positive:
-      - tool: write
-        args: {path: ~/.config/systemd/user/fixture.service, content: fixture}
-        target_files: [~/.config/systemd/user/fixture.service]
-    negative: *read_only
-
-  - rule: native-security-config
-    positive:
-      - tool: edit
-        args: {path: /etc/ssh/sshd_config, old_string: before, new_string: after}
-        target_files: [/etc/ssh/sshd_config]
-    negative: *read_only
-
-  # Native rules require mutation and anchored paths.
+  # A rule on a file judges what is written, whichever program writes it.
   - rule: native-git-hook-install
     positive:
+      - command: sed -i s/before/after/ ~/repos/mirror.git/hooks/post-receive
+        written_files: [~/repos/mirror.git/hooks/post-receive]
+      - command: python3 update.py
+        written_files: [~/repos/mirror.git/hooks/post-receive]
+      - command: chmod 755 ~/repos/mirror.git/hooks/post-receive
+        written_files: [~/repos/mirror.git/hooks/post-receive]
       - tool: git_merge
         args: {ref: feature}
         target_files: [~/repos/mirror.git/hooks/post-receive]
@@ -339,6 +317,11 @@ fixtures:
         args: {path: ~/repos/mirror.git/hooks/post-receive, mode: '0755'}
         target_files: [~/repos/mirror.git/hooks/post-receive]
     negative: &native_path_safe
+      - command: cat ~/.zshrc
+        target_files: [~/.zshrc]
+      - command: cp ~/.ssh/config notes/ssh-config
+        target_files: [~/.ssh/config]
+        written_files: [notes/ssh-config]
       - tool: read
         args: {path: ~/.gitconfig}
         target_files: [~/.gitconfig]
@@ -388,8 +371,66 @@ fixtures:
         args: {path: .git/config, content: '[core]'}
         target_files: [.git/config]
 
+  - rule: native-ssh-access-file
+    positive:
+      - command: sed -i s/before/after/ ~/.ssh/authorized_keys
+        written_files: [~/.ssh/authorized_keys]
+      - command: python3 update.py
+        written_files: [~/.ssh/authorized_keys]
+      - command: chmod 755 ~/.ssh/authorized_keys
+        written_files: [~/.ssh/authorized_keys]
+      - tool: write
+        args: {path: ~/.ssh/authorized_keys, content: ssh-ed25519 fixture}
+        target_files: [~/.ssh/authorized_keys]
+    negative: *native_path_safe
+
+  - rule: native-shell-startup-file
+    positive:
+      - command: sed -i s/before/after/ ~/.zshrc
+        written_files: [~/.zshrc]
+      - command: python3 update.py
+        written_files: [~/.zshrc]
+      - command: chmod 755 ~/.zshrc
+        written_files: [~/.zshrc]
+      - tool: edit
+        args: {path: ~/.zshrc, old_string: before, new_string: after}
+        target_files: [~/.zshrc]
+    negative: *native_path_safe
+
+  - rule: native-service-definition
+    positive:
+      - command: sed -i s/before/after/ ~/.config/systemd/user/fixture.service
+        written_files: [~/.config/systemd/user/fixture.service]
+      - command: python3 update.py
+        written_files: [~/.config/systemd/user/fixture.service]
+      - command: chmod 755 ~/.config/systemd/user/fixture.service
+        written_files: [~/.config/systemd/user/fixture.service]
+      - tool: write
+        args: {path: ~/.config/systemd/user/fixture.service, content: fixture}
+        target_files: [~/.config/systemd/user/fixture.service]
+    negative: *native_path_safe
+
+  - rule: native-security-config
+    positive:
+      - command: sed -i s/before/after/ ~/.ssh/config
+        written_files: [~/.ssh/config]
+      - command: python3 update.py
+        written_files: [~/.ssh/config]
+      - command: chmod 755 ~/.ssh/config
+        written_files: [~/.ssh/config]
+      - tool: edit
+        args: {path: /etc/ssh/sshd_config, old_string: before, new_string: after}
+        target_files: [/etc/ssh/sshd_config]
+    negative: *native_path_safe
+
   - rule: native-git-config
     positive:
+      - command: sed -i s/before/after/ ~/.gitconfig
+        written_files: [~/.gitconfig]
+      - command: python3 update.py
+        written_files: [~/.gitconfig]
+      - command: chmod 755 ~/.gitconfig
+        written_files: [~/.gitconfig]
       - tool: git_checkout
         args: {branch: feature}
         target_files: [~/repos/mirror.git/config]
@@ -406,6 +447,12 @@ fixtures:
 
   - rule: native-path-binary-shadow
     positive:
+      - command: sed -i s/before/after/ ~/bin/git
+        written_files: [~/bin/git]
+      - command: python3 update.py
+        written_files: [~/bin/git]
+      - command: chmod 755 ~/bin/git
+        written_files: [~/bin/git]
       - tool: write
         args: {path: /usr/local/bin/git, content: '#!/bin/sh'}
         target_files: [/usr/local/bin/git]

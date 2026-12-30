@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -232,5 +233,19 @@ func TestOutputTruncatedNoticeRendersLowOutputCeilingAndTruncatedTool(t *testing
 	}
 	if !strings.Contains(copy.Message, "write") || !strings.Contains(copy.Message, "8192") || !strings.Contains(copy.Message, "64000") || !strings.Contains(copy.SuggestedAction, "Raise max_tokens") {
 		t.Fatalf("rendered notice missing tool or ceiling guidance: %+v", copy)
+	}
+}
+
+func TestWorkflowErrorContextPhaseMissing(t *testing.T) {
+	ctx, ok := workflowErrorContext(&workflowdef.PhaseMissingError{
+		WorkflowID: "security-survey",
+		Version:    "1.0.0",
+		Phase:      "triage",
+	})
+	if !ok {
+		t.Fatal("workflowErrorContext did not recognize PhaseMissingError")
+	}
+	if ctx["workflow_id"] != "security-survey" || ctx["version"] != "1.0.0" || ctx["phase"] != "triage" {
+		t.Fatalf("workflowErrorContext = %#v", ctx)
 	}
 }

@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type programControlDefinition struct {
@@ -100,7 +101,9 @@ func (d *ProgramDispatcher) InvokeEvaluator(ctx context.Context, request command
 }
 
 // invokeHosted admits a catalog command without a registered structured owner.
-func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.CommandSpecification, prepared NativePrepared, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
+// Files it reads by name are asked about first; prepare then binds the command
+// again with what the answer opened.
+func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.CommandSpecification, prepared NativePrepared, request commandprogram.OperationRequest, streams commandprogram.Streams, prepare func(context.Context, *projectpaths.ProgramPaths) (NativePrepared, error)) (commandprogram.CallOutcome, error) {
 	if prepared.CheckAdmission != nil {
 		if err := prepared.CheckAdmission(ctx); err != nil {
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, err, streams))
@@ -110,16 +113,31 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 	if prepared.Mode != "" {
 		request.EffectMode = prepared.Mode
 	}
-	var exactReads []string
-	if tools.SupportsNativeControlPlaneRead(spec.Name) {
-		tc := d.paths.ToolContext()
-		for _, target := range prepared.Review.PathTargets {
-			if !target.Write && confine.ControlPlanePathDenied(target.Path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
-				exactReads = append(exactReads, target.Path)
-			}
+	var reads []string
+	for _, target := range prepared.Review.PathTargets {
+		if !target.Write {
+			reads = append(reads, target.Path)
 		}
 	}
-	return d.invokeHost(ctx, request, streams, prepared.LaunchesConfined, exactReads, func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	return d.invokeHost(ctx, request, streams, prepared.LaunchesConfined, reads, func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		if len(reads) > 0 {
+			frame, err := d.paths.Rebind(ctx, tc)
+			if err != nil {
+				return ownerFailure(err), err
+			}
+			targets := prepared.Review.PathTargets
+			if prepared, err = prepare(ctx, frame); err != nil {
+				return ownerFailure(err), err
+			}
+			if prepared.Release != nil {
+				defer prepared.Release()
+			}
+			prepared.Review.PathTargets = nativeReviewPathTargets(ctx, tc, spec.Name, frame.Cwd().Abs, prepared.Review.PathTargets)
+			if !slices.Equal(prepared.Review.PathTargets, targets) {
+				err := errors.New("native source binding changed after approval")
+				return ownerFailure(err), err
+			}
+		}
 		if err := d.checkPreparedPolicy(ctx, tc, spec, request.EffectMode, request, d.paths.Cwd(), prepared.Review); err != nil {
 			return ownerFailure(err), err
 		}
@@ -150,13 +168,16 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		return commandprogram.Produced(ownerFailure(err), err)
 	}
 	definition := definitions[spec.Name]
-	bound, err := d.bindHostStage(ctx, definition, spec, request)
+	mode := selectEffectMode(spec, request.EffectMode)
+	bound, err := d.bindOperation(ctx, definition, spec, mode, request)
 	if err != nil {
 		return commandprogram.Produced(ownerFailure(err), err)
 	}
 	arguments := map[string]any{"argv": request.Argv.Values(), "source_unit_id": request.Invocation.SourceUnitID, "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte}
-	if len(exactReads) > 0 {
-		(toolcontract.CommandPaths{Reads: exactReads}).Put(arguments)
+	inputs, inputFiles := reviewableInputs(ctx, d.paths, definition.ReadOnlyFacts().Contract, request)
+	request.ReviewedInputs = inputs
+	if len(exactReads) > 0 || len(inputFiles) > 0 {
+		(toolcontract.CommandPaths{Reads: exactReads, Inputs: inputFiles}).Put(arguments)
 	}
 	if launches {
 		arguments = d.run.nativeArguments(arguments, definition.ReadOnlyFacts().Contract, nil)
@@ -169,11 +190,11 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
 	runStreams.Error = tracker
-	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Streams: runStreams, Inspection: d.run.capture, CheckOutputs: request.CheckOutputAdmission, Stage: toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: definition.ReadOnlyFacts().Identity, Argv: request.Argv.Values()}, ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
+	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Streams: runStreams, Inspection: d.run.capture, CheckOutputs: request.CheckOutputAdmission, Stage: d.stage(request, definition.ReadOnlyFacts().Identity, request.Argv.Values()), ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 		return d.validateCandidateAlternative(ctx, request, argv)
 	}, PrepareReviewed: func(context.Context, map[string]any, tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 		return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			return d.runProducer(ctx, request, tc, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				return body(ctx, tc, streams)
 			})
 		}}, nil
@@ -217,7 +238,7 @@ func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation,
 
 // runProducer opens the evaluator's descriptor scope only after reached-owner
 // admission and accepted-draft preparation. Capture then owns the actual streams.
-func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, stderr *trackingWriter, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
+func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, admitted tools.ToolContext, streams commandprogram.Streams, stderr *trackingWriter, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
 	if err := d.publication.publishAccepted(ctx, request.Invocation); err != nil {
 		result := ownerFailure(err)
 		// Preparation has its own child receipt; this producer never ran.
@@ -232,7 +253,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	ctx = evidence.WithContentFlowObserver(ctx, func(flow evidence.ContentFlow) { d.run.observeContentFlow(ctx, tracker, flow) })
 	if request.StreamPreparation != nil {
 		var err error
-		streams, err = request.StreamPreparation.PrepareStreams(ctx)
+		streams, err = request.StreamPreparation.PrepareStreams(tools.WithReviewedInputs(ctx, request.Statement.ID, request.ReviewedInputs, admitted))
 		if err != nil {
 			d.run.finishOpTracker(ctx, tracker, outputStreamClass{}, false, outputStreamClass{}, false)
 			return ownerFailure(err), err

@@ -1,8 +1,6 @@
 package toolhost
 
 import (
-	"testing"
-
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -11,6 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"strings"
+	"testing"
 )
 
 func TestBuildNativeRegistryConstructsSummarizeWithoutProviderServices(t *testing.T) {
@@ -31,5 +31,13 @@ func TestBuildNativeRegistryConstructsSummarizeWithoutProviderServices(t *testin
 	testutil.FailErr(t, "build native registry", err)
 	if mutationTools.Commands.owners.summarize == nil {
 		t.Fatal("native summarize tool was not constructed")
+	}
+}
+
+func assertCommandRefusalDiagnostic(t *testing.T, stderr, command, subject, code string) {
+	t.Helper()
+	prefix, suffix := command+": "+subject+": ", " ["+code+"]\n"
+	if !strings.HasPrefix(stderr, prefix) || !strings.HasSuffix(stderr, suffix) || strings.Count(stderr, "\n") != 1 || strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(stderr, prefix), suffix)) == "" {
+		t.Fatalf("missing single-line command refusal %s for %s/%s: %q", code, command, subject, stderr)
 	}
 }

@@ -13,7 +13,7 @@ import (
 )
 
 // ErrReviewRevisionConflict reports that a full review-settings replacement
-// targeted a stale revision after a concurrent skip or sibling update.
+// targeted a stale revision after a concurrent sibling update.
 var ErrReviewRevisionConflict = errors.New("review settings changed after they were loaded")
 
 // ReviewSnapshot captures effective, scope-owned, and inherited review rules
@@ -21,7 +21,7 @@ var ErrReviewRevisionConflict = errors.New("review settings changed after they w
 type ReviewSnapshot struct {
 	Effective  ReviewConfig
 	Owned      ReviewConfig
-	Inherited  ReviewConfig
+	Inherited  []InheritedReviewRule
 	MergedFrom []string
 	Rejected   []ProjectRejection
 	Revision   string
@@ -37,6 +37,32 @@ func reviewLayerRevision(cfg ReviewConfig) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// loadLayerLocked returns the scope's own editable overlay and the effective
+// inherited rules below it. Callers must hold s.mu.
+func (s *ReviewStore) loadLayerLocked(scope llm.SettingsScope, projectDir string) (own ReviewConfig, inherited ReviewConfig, err error) {
+	if scope != llm.SettingsScopeProject {
+		if s.global != nil {
+			own = normalizeReviewConfig(*s.global)
+		}
+		return own, normalizeReviewConfig(s.bundled), nil
+	}
+	if strings.TrimSpace(projectDir) == "" {
+		return ReviewConfig{}, ReviewConfig{}, fmt.Errorf("project directory is required")
+	}
+	inherited = s.bundled
+	if s.global != nil {
+		inherited = mergeReviewConfig(inherited, *s.global)
+	}
+	proj, ok, rejected := s.readProject(projectDir)
+	if rejected != nil {
+		return ReviewConfig{}, ReviewConfig{}, ErrProjectSettingsNeedRepair
+	}
+	if ok {
+		own = normalizeReviewConfig(proj)
+	}
+	return own, normalizeReviewConfig(inherited), nil
+}
+
 // Snapshot returns effective, owned, and inherited review rules from one
 // atomic read under s.mu.RLock().
 func (s *ReviewStore) Snapshot(scope llm.SettingsScope, projectDir string) (ReviewSnapshot, error) {
@@ -46,35 +72,39 @@ func (s *ReviewStore) Snapshot(scope llm.SettingsScope, projectDir string) (Revi
 	snap := ReviewSnapshot{
 		MergedFrom: []string{"bundled"},
 	}
+	for _, rule := range normalizeReviewConfig(s.bundled).ReviewPaths {
+		snap.Inherited = append(snap.Inherited, InheritedReviewRule{Rule: rule, Origin: ReviewOriginBundled})
+	}
 	if scope != llm.SettingsScopeProject {
-		snap.Inherited = normalizeReviewConfig(s.bundled)
 		if s.global != nil {
 			snap.Owned = normalizeReviewConfig(*s.global)
 			snap.MergedFrom = append(snap.MergedFrom, "global")
 		}
-		snap.Effective = mergeReviewConfig(snap.Inherited, snap.Owned)
+		snap.Effective = mergeReviewConfig(s.bundled, snap.Owned)
 	} else {
-		inherited := s.bundled
+		inheritedCfg := s.bundled
 		if s.global != nil {
-			inherited = mergeReviewConfig(inherited, *s.global)
+			inheritedCfg = mergeReviewConfig(inheritedCfg, *s.global)
 			snap.MergedFrom = append(snap.MergedFrom, "global")
+			for _, rule := range normalizeReviewConfig(*s.global).ReviewPaths {
+				snap.Inherited = append(snap.Inherited, InheritedReviewRule{Rule: rule, Origin: ReviewOriginGlobal, File: s.globalPath})
+			}
 		}
-		snap.Inherited = normalizeReviewConfig(inherited)
 		if projectDir != "" {
 			proj, ok, rejected := s.readProject(projectDir)
 			switch {
 			case ok:
 				snap.Owned = normalizeReviewConfig(proj)
 				snap.MergedFrom = append(snap.MergedFrom, "project")
-				snap.Effective = mergeReviewConfig(snap.Inherited, snap.Owned)
+				snap.Effective = mergeReviewConfig(inheritedCfg, snap.Owned)
 			case rejected != nil:
 				snap.Rejected = rejections(rejected)
-				snap.Effective = mergeReviewConfig(snap.Inherited, ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}})
+				snap.Effective = mergeReviewConfig(inheritedCfg, ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}})
 			default:
-				snap.Effective = snap.Inherited
+				snap.Effective = normalizeReviewConfig(inheritedCfg)
 			}
 		} else {
-			snap.Effective = snap.Inherited
+			snap.Effective = normalizeReviewConfig(inheritedCfg)
 		}
 	}
 
@@ -89,7 +119,7 @@ func (s *ReviewStore) Snapshot(scope llm.SettingsScope, projectDir string) (Revi
 // PutScoped writes cfg to the requested scope under s.mu.Lock(). When
 // expectedRevision is non-empty, it verifies the live owned layer still matches
 // expectedRevision before writing, returning ErrReviewRevisionConflict if a
-// concurrent skip-path or sibling save modified the layer.
+// concurrent sibling save modified the layer.
 func (s *ReviewStore) PutScoped(scope llm.SettingsScope, projectDir string, cfg ReviewConfig, expectedRevision string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

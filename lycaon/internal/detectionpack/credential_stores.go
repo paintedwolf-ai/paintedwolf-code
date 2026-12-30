@@ -5,7 +5,7 @@ import (
 )
 
 // CredentialStorePackID names the pack that catalogues credential stores. Any pack may
-// match on TargetFile; only this one answers "what is a credential store".
+// match on WrittenFile or TargetFile; only this one answers "what is a credential store".
 const CredentialStorePackID = "credential-stores" // #nosec G101 -- a pack directory name, not a secret
 
 // BundledCredentialStorePaths returns the home-relative store paths the shipped
@@ -24,22 +24,27 @@ func (m *Matcher) CredentialStorePaths() []string {
 	if m == nil {
 		return nil
 	}
-	return targetFilePathsFromRules(m.credentialStoreRules)
+	return floorFilePathsFromRules(m.credentialStoreRules)
 }
 
-func targetFilePathsFromRules(rules []Rule) []string {
+// floorFilePathsFromRules collects path literals from WrittenFile and legacy
+// TargetFile selections so published user overlays using TargetFile continue to
+// extend the floor alongside shipped WrittenFile rules.
+func floorFilePathsFromRules(rules []Rule) []string {
 	seen := map[string]struct{}{}
 	var out []string
 	for _, rule := range rules {
 		if !rule.Supported {
 			continue
 		}
-		for _, value := range rule.FieldLiterals("TargetFile") {
-			if _, dup := seen[value]; dup {
-				continue
+		for _, field := range []string{"WrittenFile", "TargetFile"} {
+			for _, value := range rule.FieldLiterals(field) {
+				if _, dup := seen[value]; dup {
+					continue
+				}
+				seen[value] = struct{}{}
+				out = append(out, value)
 			}
-			seen[value] = struct{}{}
-			out = append(out, value)
 		}
 	}
 	sort.Strings(out)

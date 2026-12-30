@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/llm"
 )
@@ -40,11 +39,11 @@ func TestReviewStoreLayeredSnapshotAndRevisionReconciliation(t *testing.T) {
 	if len(snap1.Owned.ReviewPaths) != 1 || snap1.Owned.ReviewPaths[0].Path != "src/a.ts" {
 		t.Fatalf("Owned = %+v, want [src/a.ts]", snap1.Owned.ReviewPaths)
 	}
-	if len(snap1.Inherited.ReviewPaths) == 0 || snap1.Inherited.ReviewPaths[len(snap1.Inherited.ReviewPaths)-1].Path != "infra/**" {
-		t.Fatalf("Inherited = %+v, want global infra/**", snap1.Inherited.ReviewPaths)
+	if len(snap1.Inherited) == 0 || snap1.Inherited[len(snap1.Inherited)-1].Rule.Path != "infra/**" {
+		t.Fatalf("Inherited = %+v, want global infra/**", snap1.Inherited)
 	}
-	if len(snap1.Effective.ReviewPaths) != len(snap1.Inherited.ReviewPaths)+1 {
-		t.Fatalf("Effective len = %d, want inherited(%d)+1", len(snap1.Effective.ReviewPaths), len(snap1.Inherited.ReviewPaths))
+	if len(snap1.Effective.ReviewPaths) != len(snap1.Inherited)+1 {
+		t.Fatalf("Effective len = %d, want inherited(%d)+1", len(snap1.Effective.ReviewPaths), len(snap1.Inherited))
 	}
 	if snap1.Revision == "" {
 		t.Fatal("Revision must be non-empty")
@@ -71,18 +70,22 @@ func TestReviewStoreLayeredSnapshotAndRevisionReconciliation(t *testing.T) {
 		t.Fatalf("project review.yaml copied inherited global rule:\n%s", rawProjectFile)
 	}
 
-	// Reconcile stale editor autosave against concurrent SkipPath.
+	// Reconcile stale editor autosave against a concurrent PutScoped update.
 	staleSnap, err := store.Snapshot(llm.SettingsScopeProject, proj)
 	if err != nil {
 		t.Fatalf("Snapshot stale: %v", err)
 	}
-	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
-	if err := store.SkipPath(llm.SettingsScopeProject, proj, "write", "src/a.ts", ReviewPathSkipModeDay, now); err != nil {
-		t.Fatalf("SkipPath concurrent: %v", err)
+	if err := store.PutScoped(
+		llm.SettingsScopeProject,
+		proj,
+		ReviewConfig{ReviewPaths: []ContentReviewRule{{Tool: "write", Path: "src/concurrent.ts"}}},
+		staleSnap.Revision,
+	); err != nil {
+		t.Fatalf("PutScoped concurrent: %v", err)
 	}
-	afterSkipBytes, err := os.ReadFile(projectReviewPath(proj))
+	afterConcurrentBytes, err := os.ReadFile(projectReviewPath(proj))
 	if err != nil {
-		t.Fatalf("read after skip: %v", err)
+		t.Fatalf("read after concurrent PutScoped: %v", err)
 	}
 	err = store.PutScoped(
 		llm.SettingsScopeProject,
@@ -97,7 +100,7 @@ func TestReviewStoreLayeredSnapshotAndRevisionReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read after rejected stale PutScoped: %v", err)
 	}
-	if string(afterRejectedBytes) != string(afterSkipBytes) {
-		t.Fatalf("stale PutScoped overwrote concurrent SkipPath:\nbefore:\n%s\nafter:\n%s", afterSkipBytes, afterRejectedBytes)
+	if string(afterRejectedBytes) != string(afterConcurrentBytes) {
+		t.Fatalf("stale PutScoped overwrote concurrent update:\nbefore:\n%s\nafter:\n%s", afterConcurrentBytes, afterRejectedBytes)
 	}
 }

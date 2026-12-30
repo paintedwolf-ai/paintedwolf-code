@@ -1,10 +1,10 @@
 package confine
 
 import (
+	"github.com/lycaon/lycaon/internal/socketref"
+	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 // SandboxRefusal is one operation the kernel refused a process of an action.
@@ -302,6 +302,12 @@ type BoundaryPath struct {
 	Operations []string
 }
 
+// RouteRefusal classifies a kernel refusal against the run's applied filesystem rules.
+// Paths already allowed by the run's rules route to RecoverNone.
+func (r FilesystemRules) RouteRefusal(operation, target string) SandboxRefusal {
+	return routeRefusal(r, operation, target, false)
+}
+
 // routeRefusal derives recovery from applied rules; truncated targets get no path grant.
 func routeRefusal(rules FilesystemRules, operation, target string, truncated bool) SandboxRefusal {
 	r := routeOperation(rules, operation, target)
@@ -319,7 +325,7 @@ func routeRefusal(rules FilesystemRules, operation, target string, truncated boo
 
 func routeOperation(rules FilesystemRules, operation, target string) SandboxRefusal {
 	r := SandboxRefusal{Operation: operation, Target: target}
-	if isHarmlessRefusal(operation, target) {
+	if isHarmlessRefusal(operation, target) || isBenignRuntimeProbe(operation, target) {
 		r.Recovery = RecoverNone
 		return r
 	}
@@ -384,6 +390,85 @@ func routeControlPlaneFileRefusal(r SandboxRefusal, access FilesystemAccess) San
 	return r
 }
 
+// isBenignRuntimeProbe identifies opportunistic OS and runtime startup probes
+// (system resolver/NSS sockets, Git's fsmonitor daemon, Linux /proc/<pid>/coredump_filter
+// tuning, and HotSpot's /tmp/hsperfdata_<user>/<pid> perf-data file) that the
+// confinement boundary keeps refusing and that programs ignore when refused.
+func isBenignRuntimeProbe(operation, target string) bool {
+	if operation == "network-outbound" {
+		return isBenignSocketProbe(target)
+	}
+	if operation == fileWriteCreateOperation {
+		return isProcCoredumpFilter(target) || isJVMPerfDataPath(target)
+	}
+	return isAppKitStartupProbe(operation, target)
+}
+
+// isAppKitStartupProbe identifies the services every AppKit process registers
+// and the input-source preference it reads while starting. An app opens its
+// window and renders when they are refused.
+func isAppKitStartupProbe(operation, target string) bool {
+	switch operation {
+	case "mach-register":
+		switch strings.TrimSuffix(target, " (per-pid)") {
+		case "com.apple.axserver", "com.apple.coredrag", "com.apple.tsm.portname":
+			return true
+		}
+	case "user-preference-read":
+		return target == "com.apple.hitoolbox"
+	}
+	return false
+}
+
+// isBenignSocketProbe identifies local sockets that confined processes probe
+// opportunistically (system DNS/NSS resolvers, the macOS log and Git's fsmonitor daemon) and
+// that cannot be opened via socket_paths.
+func isBenignSocketProbe(target string) bool {
+	return slices.Contains(systemResolverSocketPaths, target) ||
+		target == "/var/run/syslog" ||
+		target == "/private/var/run/syslog" ||
+		target == "/run/nscd/socket" ||
+		target == "/var/run/nscd/socket" ||
+		target == "fsmonitor--daemon.ipc" ||
+		strings.HasSuffix(target, "/fsmonitor--daemon.ipc")
+}
+
+func isProcCoredumpFilter(target string) bool {
+	rest, ok := strings.CutPrefix(target, "/proc/")
+	if !ok {
+		return false
+	}
+	pid, ok := strings.CutSuffix(rest, "/coredump_filter")
+	return ok && isASCIIDigits(pid)
+}
+
+func isJVMPerfDataPath(target string) bool {
+	rest, ok := strings.CutPrefix(target, "/tmp/hsperfdata_")
+	if !ok || rest == "" {
+		return false
+	}
+	user, pid, hasSlash := strings.Cut(rest, "/")
+	if user == "" {
+		return false
+	}
+	if !hasSlash {
+		return true
+	}
+	return isASCIIDigits(pid)
+}
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // The kernel answers a refused system-info query with redacted values instead
 // of failing it. Programs open routing (AF_ROUTE) and kernel control or event
 // (AF_SYSTEM) sockets to read interface state and continue without them; the
@@ -415,4 +500,77 @@ func operationAccess(operation string) FilesystemAccess {
 	default:
 		return ""
 	}
+}
+
+// AccessReviewAnswer is how a review of refused access stands.
+type AccessReviewAnswer string
+
+const (
+	AccessApproved AccessReviewAnswer = "approved"
+	AccessDeclined AccessReviewAnswer = "declined"
+	AccessPending  AccessReviewAnswer = "pending"
+)
+
+// AccessReview is the answer to the review of one refused path. A review that
+// ended without a decision has none.
+type AccessReview struct {
+	Access FilesystemAccess
+	// Path is the refusal's ReviewPath.
+	Path   string
+	Answer AccessReviewAnswer
+	// Guidance is direction the person attached to a declined review.
+	Guidance string
+}
+
+// ReviewPath is the path a review of the refusal names; empty when no
+// after-refusal review covers it.
+func (r SandboxRefusal) ReviewPath() string {
+	if r.Recovery != RecoverWriteRoot && r.Recovery != RecoverReadPath ||
+		!filepath.IsAbs(r.Target) || strings.HasSuffix(r.Target, " (deleted)") {
+		return ""
+	}
+	switch r.Layer {
+	case FloorReadConfigured, FloorReadKeyMaterial, FloorProtected:
+		return r.Target
+	case FloorOutsideWriteRoots, FloorBaseline:
+		if r.ReviewsDirectoryCreation() {
+			return r.Target
+		}
+		return r.Layer.Recovery().GrantPath(r.Target)
+	default:
+		return ""
+	}
+}
+
+// ReviewAccess is the access a review of the refusal grants.
+func (r SandboxRefusal) ReviewAccess() FilesystemAccess {
+	if r.Recovery == RecoverReadPath {
+		return AccessRead
+	}
+	return AccessWrite
+}
+
+// UnansweredRefusals are the refusals no answered review covers.
+func (o Observation) UnansweredRefusals() SandboxRefusals {
+	if len(o.Reviews) == 0 {
+		return o.Refusals
+	}
+	out := o.Refusals
+	out.Refusals = slices.DeleteFunc(slices.Clone(o.Refusals.Refusals), func(refusal SandboxRefusal) bool {
+		path := refusal.ReviewPath()
+		return path != "" && slices.ContainsFunc(o.Reviews, func(review AccessReview) bool {
+			return review.Path == path && review.Access == refusal.ReviewAccess()
+		})
+	})
+	return out
+}
+
+func mergeReviews(a, b []AccessReview) []AccessReview {
+	out := slices.Clone(a)
+	for _, review := range b {
+		if !slices.Contains(out, review) {
+			out = append(out, review)
+		}
+	}
+	return out
 }

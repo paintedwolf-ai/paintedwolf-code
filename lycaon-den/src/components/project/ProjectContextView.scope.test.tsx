@@ -121,6 +121,7 @@ function makeHarness() {
       review_paths: [{ path: "global-only/**", tool: "" }],
       owned_review_paths: [{ path: "global-only/**", tool: "" }],
       inherited_review_paths: [],
+      skips: [],
       merged_from: [],
     },
     "proj-a": {
@@ -128,6 +129,7 @@ function makeHarness() {
       review_paths: [{ path: "a-only/**", tool: "" }],
       owned_review_paths: [{ path: "a-only/**", tool: "" }],
       inherited_review_paths: [],
+      skips: [],
       merged_from: [],
     },
     "proj-b": {
@@ -135,6 +137,7 @@ function makeHarness() {
       review_paths: [{ path: "b-only/**", tool: "" }],
       owned_review_paths: [{ path: "b-only/**", tool: "" }],
       inherited_review_paths: [],
+      skips: [],
       merged_from: [],
     },
   };

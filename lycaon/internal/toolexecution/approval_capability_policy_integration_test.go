@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
-	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -80,14 +79,6 @@ func TestTaskCapabilityPreservesLivePolicyAndScope(t *testing.T) {
 	}
 }
 
-// The real gate owns reviewed-reason coverage; the supplied detection is a
-// structured producer fact, not a simulated gate verdict or an OS-boundary claim.
-type reviewDetectionSource struct{ match hitl.DetectionMatch }
-
-func (s reviewDetectionSource) MatchAction(hitl.ProposedAction, gate.Posture) (hitl.DetectionMatch, bool) {
-	return s.match, true
-}
-
 func TestCurrentReviewTracksDetectionEffectsRatherThanCorrelation(t *testing.T) {
 	stageApprovals(t, settings.ApprovalEffectAsk)
 	root := t.TempDir()
@@ -95,7 +86,7 @@ func TestCurrentReviewTracksDetectionEffectsRatherThanCorrelation(t *testing.T) 
 	testutil.FailErr(t, "create review policy store", err)
 	match := hitl.DetectionMatch{PackID: "fixture", RuleID: "same-rule", RuleTitle: "Declared local effect", Level: "high", Local: true, Tagged: true, CorrelationID: "first"}
 	sources := settingstest.EmptySources()
-	sources.Detections = func() settings.DetectionSource { return reviewDetectionSource{match: match} }
+	sources.Detections = func() settings.DetectionSource { return reviewDetectionSource{matches: []hitl.DetectionMatch{match}} }
 	approvals := settings.NewRuleApprovalGate(store, sources)
 	args := map[string]any{"command": "printf fixture"}
 	req := confine.Request{Roots: []string{root}}

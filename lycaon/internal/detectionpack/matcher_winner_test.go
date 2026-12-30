@@ -167,14 +167,14 @@ detection:
   sel: {Image: curl}
   condition: sel`)
 	m := NewMatcher(&Catalog{Packs: []Pack{{ID: "n", Enabled: true, Rules: []Rule{r}}}})
-	eval := EvaluateToolExec(m, ActionObservation{
+	hits := EvaluateToolExec(m, ActionObservation{
 		Tool: "command", CommandLine: "curl https://x", ProjectDir: "/p", SessionID: "s",
 		Boundary: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy},
 	})
-	if !eval.OK || eval.Match.RuleID != r.ID {
-		t.Fatalf("eval=%+v", eval)
+	if len(hits) != 1 || hits[0].RuleID != r.ID {
+		t.Fatalf("hits=%+v", hits)
 	}
-	if EvaluateToolExec(nil, ActionObservation{}).OK {
+	if len(EvaluateToolExec(nil, ActionObservation{})) != 0 {
 		t.Fatal("nil matcher must not match")
 	}
 }

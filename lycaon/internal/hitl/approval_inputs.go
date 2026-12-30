@@ -1,6 +1,8 @@
 package hitl
 
 import (
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
@@ -18,6 +20,22 @@ type ApprovalExplanation struct {
 	Who       string
 	IfWrong   string
 	AllowLine string
+	// ProgramRead words an answer that a program's later commands share.
+	ProgramRead *OptionCopy
+}
+
+// OptionCopy is what one approval option says it allows and when it ends.
+type OptionCopy struct {
+	Coverage    string `yaml:"coverage"`
+	ExpiresWhen string `yaml:"expires_when"`
+	ReaskWhen   string `yaml:"reask_when"`
+	// Sensitive replaces the sentences on a card about a sensitive file.
+	Sensitive *OptionCopy `yaml:"sensitive,omitempty"`
+}
+
+// Complete reports whether every sentence is there.
+func (c OptionCopy) Complete() bool {
+	return (c.Sensitive == nil || c.Sensitive.Complete()) && strings.TrimSpace(c.Coverage) != "" && strings.TrimSpace(c.ExpiresWhen) != "" && strings.TrimSpace(c.ReaskWhen) != ""
 }
 
 // SocketCapabilityTarget is one canonical approved/resolved AF_UNIX pair.

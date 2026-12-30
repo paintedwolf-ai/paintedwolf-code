@@ -12,7 +12,10 @@ func TestSandboxPathGrantRuntimePendingCoalesce(t *testing.T) {
 	t.Parallel()
 	rt := approvalstate.NewSandboxPathGrantRuntime()
 	root := "coord-sess"
-	proposed := "/opt/cache"
+	proposed, err := approvalstate.WritePathAskKey("/opt/cache")
+	if err != nil {
+		t.Fatalf("WritePathAskKey: %v", err)
+	}
 
 	action, _ := rt.Begin(root, proposed, "tc-a")
 	if action != approvalstate.SandboxAskMint {
@@ -30,13 +33,21 @@ func TestSandboxPathGrantRuntimePerToolCall(t *testing.T) {
 	t.Parallel()
 	rt := approvalstate.NewSandboxPathGrantRuntime()
 	root := "coord-sess"
+	keyA, err := approvalstate.WritePathAskKey("/opt/a")
+	if err != nil {
+		t.Fatalf("WritePathAskKey a: %v", err)
+	}
+	keyB, err := approvalstate.WritePathAskKey("/opt/b")
+	if err != nil {
+		t.Fatalf("WritePathAskKey b: %v", err)
+	}
 
-	action, _ := rt.Begin(root, "/opt/a", "same-tc")
+	action, _ := rt.Begin(root, keyA, "same-tc")
 	if action != approvalstate.SandboxAskMint {
 		t.Fatalf("first: %v", action)
 	}
 	// One invocation enters the guard once.
-	action, _ = rt.Begin(root, "/opt/b", "same-tc")
+	action, _ = rt.Begin(root, keyB, "same-tc")
 	if action != approvalstate.SandboxAskSkipToolCall {
 		t.Fatalf("same tool_call want SkipToolCall, got %v", action)
 	}

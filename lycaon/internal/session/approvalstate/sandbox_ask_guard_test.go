@@ -1,6 +1,7 @@
 package approvalstate
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -8,16 +9,27 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 )
 
+func mustAskKey(t *testing.T, fn func(string) (AskKey, error), raw string) AskKey {
+	t.Helper()
+	key, err := fn(raw)
+	if err != nil {
+		t.Fatalf("construct ask key %q: %v", raw, err)
+	}
+	return key
+}
+
 // Matching calls join an open card; settled cards release the reservation.
 func TestAskGuardCoalescesAcrossBothRuntimes(t *testing.T) {
 	t.Parallel()
+	writeKey := mustAskKey(t, WritePathAskKey, "/tmp/root")
+	portKey := mustAskKey(t, PortAskKey, "3000")
 	for _, tc := range []struct {
 		name string
 		gate func() AskGate
-		key  string
+		key  AskKey
 	}{
-		{"path grants", func() AskGate { return NewSandboxPathGrantRuntime() }, "/tmp/root"},
-		{"listen leases", func() AskGate { return NewSandboxPortGrantRuntime() }, "3000"},
+		{"path grants", func() AskGate { return NewSandboxPathGrantRuntime() }, writeKey},
+		{"listen leases", func() AskGate { return NewSandboxPortGrantRuntime() }, portKey},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -49,12 +61,60 @@ func TestAskGuardKeepsCapabilitiesApart(t *testing.T) {
 	// One guard per capability: denying a write root leaves a listener ask open.
 	paths := NewSandboxPathGrantRuntime()
 	listens := NewSandboxPortGrantRuntime()
+	writeKey := mustAskKey(t, WritePathAskKey, "/tmp/root")
+	portKey := mustAskKey(t, PortAskKey, "any")
 
-	paths.Begin("root", "/tmp/root", "call-1")
-	paths.Finish("root", "/tmp/root")
+	paths.Begin("root", writeKey, "call-1")
+	paths.Finish("root", writeKey)
 
-	if begin, _ := listens.Begin("root", "any", "call-2"); begin != SandboxAskMint {
+	if begin, _ := listens.Begin("root", portKey, "call-2"); begin != SandboxAskMint {
 		t.Fatalf("listen ask after a write-root denial = %v, want mint", begin)
+	}
+}
+
+func TestAskKeyRejectsInvalidAndSeparatesKinds(t *testing.T) {
+	t.Parallel()
+	for name, ctor := range map[string]func(string) (AskKey, error){
+		"write":        WritePathAskKey,
+		"create-dir":   CreateDirectoryAskKey,
+		"read":         ReadPathAskKey,
+		"controlplane": ControlPlaneAskKey,
+		"port":         PortAskKey,
+	} {
+		if _, err := ctor(""); !errors.Is(err, ErrInvalidAskKey) {
+			t.Fatalf("%s empty subject err = %v, want ErrInvalidAskKey", name, err)
+		}
+		if _, err := ctor("   "); !errors.Is(err, ErrInvalidAskKey) {
+			t.Fatalf("%s blank subject err = %v, want ErrInvalidAskKey", name, err)
+		}
+	}
+
+	rt := NewSandboxPathGrantRuntime()
+	invalid := AskKey{Kind: AskKindWritePath, Subject: ""}
+	if _, err := rt.LockPublish("root", invalid); !errors.Is(err, ErrInvalidAskKey) {
+		t.Fatalf("LockPublish invalid key err = %v, want ErrInvalidAskKey", err)
+	}
+	if begin, _ := rt.Begin("root", invalid, "call-1"); begin != SandboxAskInvalidKey {
+		t.Fatalf("Begin invalid key = %v, want SandboxAskInvalidKey", begin)
+	}
+
+	writeKey := mustAskKey(t, WritePathAskKey, "/tmp/dir-test")
+	createKey := mustAskKey(t, CreateDirectoryAskKey, "/tmp/dir-test")
+	rt.RegisterPending("root", createKey, "cp-create")
+	if begin, existing := rt.Begin("root", createKey, "call-c"); begin != SandboxAskJoin || existing != "cp-create" {
+		t.Fatalf("create-dir join = %v/%q, want join cp-create", begin, existing)
+	}
+	if begin, _ := rt.Begin("root", writeKey, "call-w"); begin != SandboxAskMint {
+		t.Fatalf("plain write beside pending create-dir = %v, want mint", begin)
+	}
+
+	cpKey := mustAskKey(t, ControlPlaneAskKey, "digest-1")
+	if cpKey.SharesCard() {
+		t.Fatal("control-plane key reported SharesCard() = true, want false")
+	}
+	rt.RegisterPending("root", cpKey, "cp-control")
+	if begin, existing := rt.Begin("root", cpKey, "call-cp2"); begin != SandboxAskMint || existing != "" {
+		t.Fatalf("control-plane concurrent ask = %v/%q, want mint (no card sharing)", begin, existing)
 	}
 }
 
@@ -91,11 +151,12 @@ func TestPathRuntimeReadsWriteAndReadGrantsFromGateSource(t *testing.T) {
 func TestReleaseRunClearsPendingReviews(t *testing.T) {
 	t.Parallel()
 	runtime := NewSandboxPathGrantRuntime()
-	runtime.Begin("root", "/tmp/denied", "call-1")
-	runtime.Finish("root", "/tmp/denied")
+	key := mustAskKey(t, WritePathAskKey, "/tmp/denied")
+	runtime.Begin("root", key, "call-1")
+	runtime.Finish("root", key)
 
 	runtime.ReleaseRun("root")
-	if begin, _ := runtime.Begin("root", "/tmp/denied", "call-2"); begin != SandboxAskMint {
+	if begin, _ := runtime.Begin("root", key, "call-2"); begin != SandboxAskMint {
 		t.Fatalf("a denial from the stopped run still suppresses the ask: %v", begin)
 	}
 	runtime.ForgetSession("root")
@@ -105,6 +166,7 @@ func TestReleaseRunClearsPendingReviews(t *testing.T) {
 // share a grant through a common bucket.
 func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
 	t.Parallel()
+	writeKey := mustAskKey(t, WritePathAskKey, "/tmp/root")
 	for _, blank := range []string{"", " ", "\t"} {
 		paths := NewSandboxPathGrantRuntime()
 		ports := NewSandboxPortGrantRuntime()
@@ -112,12 +174,12 @@ func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
 		directIP := NewDirectIPCapabilityRuntime(store)
 		for _, gate := range []AskGate{paths, ports} {
 			for _, call := range []string{"call-1", "call-2"} {
-				if begin, existing := gate.Begin(blank, "/tmp/root", call); begin != SandboxAskNoChat || existing != "" {
+				if begin, existing := gate.Begin(blank, writeKey, call); begin != SandboxAskNoChat || existing != "" {
 					t.Fatalf("Begin(%q, %s) = %v/%q, want no-chat refusal", blank, call, begin, existing)
 				}
 			}
-			gate.RegisterPending(blank, "/tmp/root", "cp-1")
-			if begin, _ := gate.Begin(blank, "/tmp/root", "call-3"); begin != SandboxAskNoChat {
+			gate.RegisterPending(blank, writeKey, "cp-1")
+			if begin, _ := gate.Begin(blank, writeKey, "call-3"); begin != SandboxAskNoChat {
 				t.Fatalf("Begin(%q) after a sessionless pending = %v, want no-chat refusal", blank, begin)
 			}
 		}
@@ -140,5 +202,47 @@ func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
 		if directIP.Authorized(id, "action-a") {
 			t.Fatalf("sessionless direct IP permit was authorized for chat %q", blank)
 		}
+	}
+}
+
+func TestEnterAskClosesWaitableEndWhenLastCallerLeavesOrSessionForgotten(t *testing.T) {
+	t.Parallel()
+	rt := NewSandboxPathGrantRuntime()
+	key := mustAskKey(t, WritePathAskKey, "/tmp/overlap-root")
+	if done := rt.ActiveAskDone("sess-1", key); done != nil {
+		t.Fatalf("ActiveAskDone before EnterAsk = %v, want nil", done)
+	}
+	leave1 := rt.EnterAsk("sess-1", key)
+	leave2 := rt.EnterAsk("sess-1", key)
+	done := rt.ActiveAskDone("sess-1", key)
+	if done == nil {
+		t.Fatal("ActiveAskDone during active ask = nil")
+	}
+	leave1()
+	select {
+	case <-done:
+		t.Fatal("ActiveAskDone closed while a second caller still held the ask")
+	default:
+	}
+	leave2()
+	select {
+	case <-done:
+	default:
+		t.Fatal("ActiveAskDone did not close after the last caller left")
+	}
+	if after := rt.ActiveAskDone("sess-1", key); after != nil {
+		t.Fatalf("ActiveAskDone after release = %v, want nil", after)
+	}
+
+	_ = rt.EnterAsk("sess-2", key)
+	forgotten := rt.ActiveAskDone("sess-2", key)
+	if forgotten == nil {
+		t.Fatal("ActiveAskDone for sess-2 = nil")
+	}
+	rt.ForgetSession("sess-2")
+	select {
+	case <-forgotten:
+	default:
+		t.Fatal("ForgetSession did not close active ask end channel")
 	}
 }

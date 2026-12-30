@@ -6,7 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
-	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
@@ -40,6 +40,7 @@ type spyWorkflowRuns struct {
 	afterMark       func(ctx context.Context, runID, stage, output string)
 	failNextAdvance error
 	recordCalls     int
+	refused         func()
 }
 
 func (s *spyWorkflowRuns) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error {
@@ -65,7 +66,11 @@ func (s *spyWorkflowRuns) TryAutoAdvanceWithEntry(ctx context.Context, runID str
 }
 
 func (s *spyWorkflowRuns) AssertRunnable(ctx context.Context, runID string) error {
-	return s.inner.Policy.AssertRunnable(ctx, runID)
+	err := s.inner.Policy.AssertRunnable(ctx, runID)
+	if err != nil && s.refused != nil {
+		s.refused()
+	}
+	return err
 }
 
 func (s *spyWorkflowRuns) AssertWorkerTask(ctx context.Context, task *api.WorkerTask) error {
@@ -269,10 +274,14 @@ func TestOrchestratorMarkStageOnPipelineComplete(t *testing.T) {
 	}
 }
 
-func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
-	ctx := context.Background()
-	rec := &recordingWorkers{order: make([]string, 0, 8)}
-	spy := &spyWorkflowRuns{}
+// A paused workflow starts no worker and keeps its topology run, which goes on
+// once the workflow is resumed.
+func TestPausedWorkflowHoldsItsTopologyRun(t *testing.T) {
+	ctx := t.Context()
+	settled := make(chan struct{}, 2)
+	rec := &recordingWorkers{order: make([]string, 0, 8), settled: settled}
+	refused := make(chan struct{})
+	spy := &spyWorkflowRuns{refused: sync.OnceFunc(func() { close(refused) })}
 	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
 	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
 
@@ -287,7 +296,7 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 			return
 		}
 		if _, err := wfMgr.Controls.Pause(ctx, runID, "test_pause"); err != nil {
-			testutil.FailErr(t, "wfMgr.Controls.Pause failed", err)
+			t.Errorf("pause workflow: %v", err)
 		}
 	}
 
@@ -301,7 +310,8 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 			},
 		},
 	}
-	_, err = orch.Run(ctx, orchestration.RunRequest{
+	finished := make(chan error, 1)
+	req := orchestration.RunRequest{
 		SessionID: sess.ID,
 		Topology:  spec,
 		Input: map[string]any{
@@ -311,12 +321,29 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 			"workflow_id":      "bugbash",
 			"workflow_version": "1.1.1",
 		},
-	})
-	if err == nil {
-		t.Fatal("expected paused workflow to block dispatch")
 	}
-	if !strings.Contains(err.Error(), "paused") {
-		t.Fatalf("err = %v", err)
+	go func() {
+		_, err := orch.Run(ctx, req)
+		finished <- err
+	}()
+	select {
+	case <-refused:
+	case err := <-finished:
+		t.Fatalf("the run ended while its workflow was paused: %v", err)
+	}
+	if len(settled) != 1 {
+		t.Fatalf("%d workers ran while the workflow was paused, want the one before it", len(settled))
+	}
+	paused, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
+	testutil.FailErr(t, "read paused workflow", err)
+	if paused.Status != api.WorkflowRunStatusPaused {
+		t.Fatalf("workflow is %s", paused.Status)
+	}
+	_, err = wfMgr.Controls.Resume(ctx, wfRun.ID)
+	testutil.FailErr(t, "resume workflow", err)
+	testutil.FailErr(t, "finish the topology", <-finished)
+	if len(settled) != 2 {
+		t.Fatalf("%d workers ran, want both", len(settled))
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -70,6 +71,10 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 	}
 	if applied && !mutation.IsDir && !mutation.IsLink && mutation.Op != api.SourceChangeOpDelete {
 		tctx.RecordModelAuthoredCredentials(ctx, mutation.AbsPath, mutation.After)
+		tools.RecordOwnRevision(ctx, mutation.AbsPath, mutation.AfterSHA256)
+		if mutation.FromAbsPath == "" {
+			tctx.Files.ProgramReads.Rewritten(mutation.AbsPath)
+		}
 	}
 	if applied {
 		activityID := tctx.Identity.ToolCallID
@@ -113,6 +118,8 @@ type agentMutation struct {
 	AfterSHA256     string
 	BeforeSize      int64
 	AfterSize       int64
+	BeforeFromDraft bool
+	AfterFromDraft  bool
 	IsDir           bool
 	IsLink          bool
 	Recursive       bool
@@ -133,7 +140,7 @@ type agentFileEvidence struct {
 }
 
 func captureAgentFileAt(loc fseffect.Location, ctx context.Context, memory *toolcontract.ProgramMemory, retainBody bool) (agentFileEvidence, error) {
-	f, err := fseffect.OpenRead(loc)
+	f, err := projectpaths.OpenForHost(loc)
 	if os.IsNotExist(err) || errors.Is(err, os.ErrNotExist) {
 		return agentFileEvidence{}, nil
 	}

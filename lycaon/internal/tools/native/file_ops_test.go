@@ -74,11 +74,11 @@ func TestCopyToolRejectsGitPath(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(tmpDir, ".git"), 0o755); err != nil {
 		testutil.FailErr(t, "mkdir .git", err)
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, ".git", "config"), []byte("x"), 0o644); err != nil {
-		testutil.FailErr(t, "write config", err)
+	if err := os.WriteFile(filepath.Join(tmpDir, "config-copy"), []byte("x"), 0o644); err != nil {
+		testutil.FailErr(t, "write source", err)
 	}
 	tool := &CopyTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Copy(context.Background(), CopyInput{Pairs: []FilePair{{From: ".git/config", To: "config-copy"}}}, nativefixture.Context(tmpDir))
+	_, err := tool.Copy(context.Background(), CopyInput{Pairs: []FilePair{{From: "config-copy", To: ".git/config"}}}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 		t.Fatalf("err = %v want GIT_INTERNALS_WRITE_DENIED", err)

@@ -2837,6 +2837,10 @@ type ContentApplyPayload struct {
 	Path       string  `json:"path"`
 	Before     *string `json:"before,omitempty"`
 	After      string  `json:"after"`
+	// Name of the workflow whose content review asks. Absent when a review rule asks.
+	Workflow string `json:"workflow,omitempty"`
+	// True when this change can only be approved or rejected as a whole, such as a removal or binary change.
+	WholeOnly bool `json:"whole_only,omitempty"`
 	// Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
 	Hunks []ContentApplyHunk `json:"hunks"`
 }
@@ -2856,8 +2860,14 @@ type ContentReviewRule struct {
 	Tool   string `json:"tool,omitempty"`
 	Path   string `json:"path"`
 	Reason string `json:"reason,omitempty"`
-	// Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
+	// Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again.
 	DisabledUntilAt *time.Time `json:"disabled_until_at,omitempty"`
+}
+
+// ContentReviewSkip
+type ContentReviewSkip struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
 }
 
 // ContinuationNotice
@@ -5862,6 +5872,15 @@ type IndexWarmingMeta struct {
 	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
+// InheritedContentReviewRule
+type InheritedContentReviewRule struct {
+	Rule ContentReviewRule `json:"rule"`
+	// The settings layer that holds the rule.
+	Origin string `json:"origin"`
+	// Host path of the file that holds a global rule.
+	File string `json:"file,omitempty"`
+}
+
 // InvocationEvidence
 type InvocationEvidence struct {
 	Kind     string `json:"kind"`
@@ -8348,12 +8367,15 @@ type RevertEditorDocumentChangeRequest struct {
 
 // ReviewSettingsResponse
 type ReviewSettingsResponse struct {
-	Scope       SettingsScope       `json:"scope"`
+	Scope SettingsScope `json:"scope"`
+	// Effective review rules for this scope.
 	ReviewPaths []ContentReviewRule `json:"review_paths"`
 	// Rules owned directly by the requested scope (editable layer).
 	OwnedReviewPaths []ContentReviewRule `json:"owned_review_paths"`
-	// Read-only rules inherited from lower layers (bundled or global).
-	InheritedReviewPaths []ContentReviewRule `json:"inherited_review_paths"`
+	// Rules of the layers below, which also apply.
+	InheritedReviewPaths []InheritedContentReviewRule `json:"inherited_review_paths"`
+	// Files a person left out of review from an edit's card. Empty on global scope.
+	Skips []ContentReviewSkip `json:"skips"`
 	// Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
 	Revision   string   `json:"revision,omitempty"`
 	MergedFrom []string `json:"merged_from"`
@@ -8372,7 +8394,10 @@ func (v ReviewSettingsResponse) MarshalJSON() ([]byte, error) {
 		value.OwnedReviewPaths = []ContentReviewRule{}
 	}
 	if value.InheritedReviewPaths == nil {
-		value.InheritedReviewPaths = []ContentReviewRule{}
+		value.InheritedReviewPaths = []InheritedContentReviewRule{}
+	}
+	if value.Skips == nil {
+		value.Skips = []ContentReviewSkip{}
 	}
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}
@@ -13566,7 +13591,9 @@ type WorkflowEvent struct {
 	// applies the run from the stream rather than a refetch that races the
 	// `message` rows naming it. Absent on events that are not a run
 	// transition (persisted manifest, gate pending).
-	Run               *WorkflowRun          `json:"run,omitempty"`
+	Run *WorkflowRun `json:"run,omitempty"`
+	// The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read.
+	RunUnread         bool                  `json:"run_unread,omitempty"`
 	PreviousPhase     string                `json:"previous_phase,omitempty"`
 	Phase             string                `json:"phase,omitempty"`
 	Status            string                `json:"status,omitempty"`
@@ -13761,7 +13788,9 @@ type WorkflowRunUi struct {
 	// Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`.
 	ReportAvailable bool `json:"report_available,omitempty"`
 	// The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.
-	PhaseTerminal   bool             `json:"phase_terminal,omitempty"`
+	PhaseTerminal bool `json:"phase_terminal,omitempty"`
+	// The run waits because this part of its data cannot be read: its own state or its workers. Absent once a read works again. The run can be canceled meanwhile.
+	WaitsForUnread  string           `json:"waits_for_unread,omitempty"`
 	PlanRevisionAt  *time.Time       `json:"plan_revision_at,omitempty"`
 	PendingFeedback *PendingFeedback `json:"pending_feedback,omitempty"`
 	// Human-actor choice leaves on the current phase (manifest order). Coordinator-only edges are omitted. armed reflects optional when: readiness.

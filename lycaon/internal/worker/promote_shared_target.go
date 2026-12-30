@@ -61,7 +61,7 @@ func sharedConflictPaths(conflicts []PromoteConflict) []string {
 
 // conflictsAfterResolutions reports what still stops a live landing once choices are made.
 // Checkpoint landings evaluate all conflicts in their single preview with final choices.
-func (s *MergeService) conflictsAfterResolutions(_ context.Context, work promoteWork, plans promotePlans) ([]PromoteConflict, error) {
+func conflictsAfterResolutions(_ context.Context, work promoteWork, plans promotePlans) ([]PromoteConflict, error) {
 	if work.checkpointID != "" {
 		return nil, nil
 	}

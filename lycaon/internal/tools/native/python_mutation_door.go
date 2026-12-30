@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -200,16 +201,16 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	if _, err := d.rootFor(req.Source); err != nil {
+	srcRoot, err := d.rootFor(req.Source)
+	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 
-	// Validate both source and target revision preconditions BEFORE touching disk.
-	if c := checkLocationRevision(root.Dir, req.Source, req.SourceBaseRevision); c != nil {
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
-	}
-	if c := checkLocationRevision(root.Dir, req.Target, req.TargetBaseRevision); c != nil {
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+	// Validate both source and target kinds and revisions through the single
+	// shared precondition check BEFORE touching disk.
+	plan, conflict, err := pythondocuments.CheckMovePreconditions(ctx, srcRoot.Dir, root.Dir, req, nil)
+	if err != nil {
+		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
 
 	if req.HasModifiedBytes {
@@ -239,12 +240,31 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return writeRes, nil
 	}
 
-	from := d.mutationTargetFor(root, req.Source.RelPath)
+	from := d.mutationTargetFor(srcRoot, req.Source.RelPath)
 	to := d.mutationTargetFor(root, req.Target.RelPath)
 	if err := renameAgentEntry(ctx, d.tctx, from, to, deleteTreeSummary{}, nil); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	f, err := fseffect.OpenRead(to.Location)
+	if plan.SourceIsDir {
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID:           req.Target.RootID,
+				Branch:           req.Target.Branch,
+				DocumentRevision: "dir:moved",
+			},
+		}, nil
+	}
+	if plan.SourceIsLink {
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID:           req.Target.RootID,
+				Branch:           req.Target.Branch,
+				DocumentRevision: "link:" + plan.SourceLinkSHA,
+				DiskSHA256:       plan.SourceLinkSHA,
+			},
+		}, nil
+	}
+	f, err := projectpaths.OpenForHost(to.Location)
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
@@ -384,7 +404,7 @@ func checkLocationRevision(
 	if info.IsDir() || base.DiskSHA256 == "" {
 		return nil
 	}
-	f, err := fseffect.OpenRead(fseffect.Location{Root: rootDir, Rel: rel})
+	f, err := projectpaths.OpenForHost(fseffect.Location{Root: rootDir, Rel: rel})
 	if err != nil {
 		return &pythonruntime.RevisionConflict{
 			Target:           target,

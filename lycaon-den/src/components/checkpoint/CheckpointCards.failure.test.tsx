@@ -32,36 +32,22 @@ function mountCards(cards: PendingCheckpoint[], client: LycaonClient) {
 
 it("submits an applied file change as that checkpoint's decision", async () => {
   const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
-  const getReviewSettings = vi.fn().mockResolvedValue({
-    review_paths: [],
-    owned_review_paths: [],
-    inherited_review_paths: [],
-  });
-  mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, getReviewSettings }));
+  mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint }));
   fireEvent.click(screen.getByTestId("content-apply-approve"));
   await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledOnce());
   expect(resolveCheckpoint.mock.calls[0]?.[1]).toBe("content-checkpoint-1");
   expect(resolveCheckpoint.mock.calls[0]?.[2]).toMatchObject({ kind: "content_apply", decision: "approve" });
 });
 
-it("removes the exact path review rule when review is skipped permanently", async () => {
+it("sends the skip chosen on the card with its approval", async () => {
   const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
-  const skipReviewPath = vi.fn().mockResolvedValue({});
-  const getReviewSettings = vi.fn().mockResolvedValue({
-    review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "other.txt" }],
-    owned_review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "other.txt" }],
-    inherited_review_paths: [],
-  });
-  mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, skipReviewPath, getReviewSettings }));
-  const skipFace = await screen.findByTestId("content-apply-skip-face");
-  fireEvent.click(skipFace);
+  mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint }));
+  fireEvent.click(screen.getByTestId("content-apply-skip-face"));
   flush();
   fireEvent.click(screen.getByTestId("approval-grant-menu").querySelector('[data-offer-id="always"]')!);
   flush();
-  await waitFor(() => expect(skipReviewPath).toHaveBeenCalledOnce());
-  expect(resolveCheckpoint).toHaveBeenCalledOnce();
-  expect(skipReviewPath).toHaveBeenCalledWith({ path: "notes.txt", tool: "edit", mode: "always" }, "project");
-  expect(resolveCheckpoint.mock.calls[0]?.[2]).toMatchObject({ kind: "content_apply", decision: "approve" });
+  await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledOnce());
+  expect(resolveCheckpoint.mock.calls[0]?.[2]).toMatchObject({ kind: "content_apply", decision: "approve", skip_review: "always" });
 });
 
 it("keeps a failed decision's notice on its queue row after another card takes over", async () => {

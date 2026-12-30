@@ -99,9 +99,9 @@ func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir, ex
 	if err != nil {
 		return nil, err
 	}
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok {
-		return run, nil
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
 	}
 	if def.HumanApproval == nil {
 		if def.InvokeWorkflow == nil || def.InvokeWorkflow.Blueprint != workflowdef.ChildBlueprintInherit {
@@ -240,6 +240,15 @@ func recordApprovalInVars(vars map[string]any, digest string) map[string]any {
 	vars = runstate.SetHumanApprovalIssued(vars, true)
 	vars = runstate.SetHumanApprovalHash(vars, digest)
 	return runstate.SatisfyGateInVars(vars, "human_approval")
+}
+
+func (m *Approvals) currentPhaseHasHumanApproval(ctx context.Context, run *api.WorkflowRun) (bool, error) {
+	manifest, err := m.Resolver.ForRun(ctx, run)
+	if err != nil {
+		return false, err
+	}
+	phase, err := manifest.CurrentPhase(run)
+	return phase.HumanApproval != nil, err
 }
 
 func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, def workflowdef.PhaseDef, vars map[string]any) (map[string]any, error) {

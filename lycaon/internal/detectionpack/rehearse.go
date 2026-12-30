@@ -2,6 +2,7 @@ package detectionpack
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -153,7 +154,7 @@ func (c FixtureCase) Render() string {
 		}
 		return fmt.Sprintf("%s %v", tool, c.Args)
 	}
-	return strings.Join(c.TargetFiles, " ")
+	return strings.Join(append(slices.Clone(c.TargetFiles), c.WrittenFiles...), " ")
 }
 
 // rehearsalPosture is the strictest posture, so a case is judged by whether the
@@ -173,7 +174,7 @@ func ruleMatchesCase(p Pack, rule Rule, fixture FixtureCase, semantics *ActionSe
 		}, "", "")
 		return ok && hit.RuleID == rule.ID
 	}
-	action := fixture.ProposedAction("rehearsal", "rehearsal-action")
+	action := fixture.Action()
 	source := NewGateSource(NewMatcher(solo), semantics)
 	// Each rule rehearses through the path it takes. A mint rule carries an
 	// inert level and never reaches the ask path.

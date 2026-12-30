@@ -102,6 +102,9 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 					flushCloseFrame:  m.flushCloseFrame,
 				}, baseRev, &committed, res.BytesWritten, nil, true)
 				_ = a.pins.AdvanceAfterCommit(m.target, committed)
+				a.mu.Lock()
+				delete(a.overlay, m.key)
+				a.mu.Unlock()
 			}
 			var conflictErr *RevisionConflictError
 			conflict := res.Conflict

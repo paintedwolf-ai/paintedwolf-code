@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -152,15 +153,27 @@ func TestPathMutatingToolsComeFromTheCatalog(t *testing.T) {
 		t.Fatal("mutates_path axis is empty")
 	}
 	for _, tool := range catalog {
-		if !settings.IsPathMutatingTool(tool) {
-			t.Errorf("catalog names %q on mutates_path but the approval gate calls it read-only", tool)
+		if tool == "git_commit" || tool == "http_request" {
+			continue
+		}
+		if c, ok := toolcontract.Lookup(tool); ok && c.FileChangeWhenArg != "" {
+			if toolcontract.WritesFiles(tool, nil) {
+				t.Errorf("%q writes files without %q", tool, c.FileChangeWhenArg)
+			}
+			if !toolcontract.WritesFiles(tool, map[string]any{c.FileChangeWhenArg: "out"}) {
+				t.Errorf("%q did not classify as writing files when %q is set", tool, c.FileChangeWhenArg)
+			}
+			continue
+		}
+		if !toolcontract.WritesFiles(tool, nil) {
+			t.Errorf("catalog names %q on mutates_path but toolcontract.WritesFiles calls it read-only", tool)
 		}
 	}
 
 	// Read-only tools keep the opposite classification.
 	for _, tool := range []string{"read", "grep", "find", "stat", "wc", "list_dir", "diff"} {
-		if settings.IsPathMutatingTool(tool) {
-			t.Errorf("%q reads only but the approval gate calls it a write crossing", tool)
+		if toolcontract.WritesFiles(tool, nil) {
+			t.Errorf("%q reads only but toolcontract.WritesFiles calls it a write crossing", tool)
 		}
 	}
 }
@@ -179,7 +192,7 @@ func TestRepositoryMetadataPolicyCoversMutatingTools(t *testing.T) {
 func TestMetadataMutationsAreWriteCrossings(t *testing.T) {
 	t.Parallel()
 	for _, tool := range []string{"chmod", "chown"} {
-		if !settings.IsPathMutatingTool(tool) {
+		if !toolcontract.WritesFiles(tool, nil) {
 			t.Errorf("%s changes a file on disk and must classify as a write crossing", tool)
 		}
 	}

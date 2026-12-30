@@ -15,10 +15,10 @@ func TestBoundCommandsUseArgvAndPreserveArgumentBoundaries(t *testing.T) {
 	}{
 		{name: "absent"},
 		{name: "empty", stages: []toolcontract.ExecutionStage{}, want: []string{}},
-		{name: "missing argv", stages: []toolcontract.ExecutionStage{{CommandLine: "echo fabricated"}}},
+		{name: "missing argv", stages: []toolcontract.ExecutionStage{{OperationID: "echo"}}},
 		{name: "missing executable", stages: []toolcontract.ExecutionStage{{Argv: []string{""}}}},
 		{name: "reached commands", stages: []toolcontract.ExecutionStage{
-			{Argv: []string{"sort", "-o", "sorted.txt", "data.txt"}, CommandLine: "echo fabricated"},
+			{Argv: []string{"sort", "-o", "sorted.txt", "data.txt"}, Pipeline: toolcontract.PipelinePosition{Before: "echo fabricated"}},
 			{Argv: []string{"cat", "two words.txt"}},
 		}, want: []string{"sort -o sorted.txt data.txt", `cat "two words.txt"`}},
 	} {

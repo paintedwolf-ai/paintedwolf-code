@@ -21,10 +21,8 @@ func runGateFeedback(t *testing.T, h *wiring.Harness, sessionID string) *feedbac
 	t.Helper()
 	stock, err := feedback.LoadGateFeedbackCatalog()
 	testutil.FailErr(t, "LoadGateFeedbackCatalog", err)
-	active, ok := h.Workflows.Manager.Policy.ActiveManifest(context.Background(), sessionID)
-	if !ok {
-		t.Fatal("session has no active workflow manifest")
-	}
+	active, err := h.Workflows.Manager.Policy.ActiveManifest(context.Background(), sessionID)
+	testutil.FailErr(t, "read active workflow manifest", err)
 	return stock.WithWorkflowArchive(active.Archive)
 }
 

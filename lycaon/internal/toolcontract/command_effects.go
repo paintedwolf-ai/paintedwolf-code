@@ -1,6 +1,9 @@
 package toolcontract
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // CommandEffectClass is a compiled operation axis, independent of command names
 // and the confinement floor. Permission still requires the executing owner.
@@ -71,6 +74,27 @@ func (effects CommandEffects) Classes() []CommandEffectClass {
 	return classes
 }
 
+// listRequirement declares access to names and attributes, never to content.
+const listRequirement = "list"
+
+// NamesOnly reports whether the mode shows names and attributes of files and
+// reads no content. What a child it runs reads is not part of the answer.
+func (r EffectRequirement) NamesOnly() bool {
+	return slices.Contains(r.Requires, listRequirement) && !r.ReadsContent()
+}
+
+// ReadsContent reports whether the mode may read what a file holds, apart from
+// what a child it runs reads. Only requirements known to need no content say no.
+func (r EffectRequirement) ReadsContent() bool {
+	return len(r.Requires) == 0 || slices.ContainsFunc(r.Requires, func(requirement string) bool {
+		switch requirement {
+		case "pure", listRequirement, "write", "recovery", "review", "revision", "platform-metadata-capability", "bound-child-effect-set":
+			return false
+		}
+		return true
+	})
+}
+
 // CommandEffects compiles the selected catalog mode's requirements. Dynamic
 // wrappers require their actual child's bound set; an unresolved child cannot
 // be admitted by treating registration or a wrapper's own reads as authority.
@@ -85,7 +109,7 @@ func (r EffectRequirement) CommandEffects(child *CommandEffects) (CommandEffects
 	var effects CommandEffects
 	for _, requirement := range r.Requires {
 		switch requirement {
-		case "pure", "child-dispatch", "read", "read-request-inputs", "platform-metadata-capability", "session-resource-read", "await-owned-job", "confinement", "recovery", "review", "revision", "secret-disclosure":
+		case "pure", "child-dispatch", "read", listRequirement, "read-request-inputs", "platform-metadata-capability", "session-resource-read", "await-owned-job", "confinement", "recovery", "review", "revision", "secret-disclosure":
 			// These obligations remain with the existing execution/effect boundary.
 		case "write", "managed-jar-write", "session-owned-process-control":
 			effects |= commandEffectBit(CommandMutation)

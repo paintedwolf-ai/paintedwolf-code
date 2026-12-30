@@ -141,6 +141,7 @@ type ApprovalsDependencies struct {
 	ManagedSecrets *secretcap.Service
 	SecretSpans    *secretspan.Screener
 	Checkpoints    hitl.CheckpointManager
+	ReviewSkips    *hitl.ContentReviewSkips
 	ApprovalGate   hitl.ApprovalGate
 	Authority      capabilityadmin.Authority
 }

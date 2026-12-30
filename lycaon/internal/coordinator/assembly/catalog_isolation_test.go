@@ -33,7 +33,9 @@ func TestProjectPromptCatalogIsolation(t *testing.T) {
 	}))
 	for _, projectID := range []string{"a", "b", "a"} {
 		sess := &api.Session{ID: "session-" + projectID, ProjectID: projectID}
-		derived, ok := testPromptSurface(engine).projectPrompts(t.Context(), sess).(*prompts.FileTemplateEngine)
+		engine, err := testPromptSurface(engine).projectPrompts(t.Context(), sess)
+		testutil.FailErr(t, "resolve project prompts", err)
+		derived, ok := engine.(*prompts.FileTemplateEngine)
 		if !ok || derived == nil {
 			t.Fatal("expected project prompt engine")
 		}

@@ -341,7 +341,11 @@ func (b *bisect) first(oid string) error {
 		return err
 	}
 	fmt.Fprintf(b.out, "%s is the first '%s' commit\n", oid, b.state.New)
-	if _, _, err := (git.CommandReader{}).ReadCommand(b.ctx, b.root, []string{"show", "--no-color", "--stat", "--format=medium", oid, "--"}, nil, b.out); err != nil {
+	excluded, err := commitExclusions(b.ctx, b.root, oid)
+	if err != nil {
+		return err
+	}
+	if _, _, err := (git.CommandReader{Excluded: excluded}).ReadCommand(b.ctx, b.root, []string{"show", "--no-color", "--stat", "--format=medium", oid, "--"}, nil, b.out); err != nil {
 		return err
 	}
 	return git.WriteBisect(b.ctx, b.root, nil, log.String(), nil)

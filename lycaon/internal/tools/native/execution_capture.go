@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -35,22 +36,22 @@ func (e ExecutionRevisions) reserveWorking(ctx context.Context, n int64) (func()
 
 // readCapturedBytes owns whole-input capacity before allocation and preserves
 // one descriptor, decoder and capture lifetime for every command caller.
-func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, maximum int64) (data []byte, release func(), finalErr error) {
+func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, maximum int64) (data []byte, modTime time.Time, release func(), finalErr error) {
 	if maximum <= 0 {
-		return nil, nil, fmt.Errorf("whole input capture requires a positive bound")
+		return nil, time.Time{}, nil, fmt.Errorf("whole input capture requires a positive bound")
 	}
-	file, err := projectpaths.OpenSessionFile(ctx, tc, resolved, nil)
+	file, err := resolved.OpenRead(ctx, tc, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, time.Time{}, nil, err
 	}
 	return e.readOpenedBytes(ctx, tc, resolved, file, maximum)
 }
 
 // readOpenedBytes takes ownership of the checked descriptor, including
 // close failures, budget reservation and the content observation.
-func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64) (data []byte, release func(), finalErr error) {
+func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64) (data []byte, modTime time.Time, release func(), finalErr error) {
 	if err := e.admitOpenedRead(ctx, tc, resolved, file); err != nil {
-		return nil, nil, err
+		return nil, time.Time{}, nil, err
 	}
 	var observation *sourcecatalog.ContentRead
 	defer func() {
@@ -72,30 +73,34 @@ func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolCo
 	}()
 	info, err := file.Stat()
 	if err != nil {
-		return nil, nil, err
+		return nil, time.Time{}, nil, err
 	}
 	if info.IsDir() {
-		return nil, nil, &toolrejection.ToolReject{Code: policycode.ReadIsDirectory, Data: map[string]any{"path": resolved.DisplayPath}}
+		return nil, time.Time{}, nil, &toolrejection.ToolReject{Code: policycode.ReadIsDirectory, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 	if !resolved.Compressed && info.Size() > maximum {
-		return nil, nil, sourceview.AccessCommand.SizeReject("read", resolved.DisplayPath, info.Size(), maximum)
+		return nil, time.Time{}, nil, sourceview.AccessCommand.SizeReject("read", resolved.DisplayPath, info.Size(), maximum)
 	}
 	var reader io.Reader = file
 	if resolved.Compressed {
 		release, err := e.reserveWorking(ctx, zstdcodec.StreamReaderMemoryReservation)
 		if err != nil {
-			return nil, nil, err
+			return nil, time.Time{}, nil, err
 		}
 		defer release()
 		decoder, err := zstdcodec.NewStreamDecoder(file)
 		if err != nil {
-			return nil, nil, err
+			return nil, time.Time{}, nil, err
 		}
 		defer decoder.Close()
 		reader = decoder
 	}
 	observation = e.observeFile(resolved, nil, info)
-	return e.readWholeInput(ctx, observation.Wrap(ctx, reader), maximum, resolved.DisplayPath)
+	data, release, finalErr = e.readWholeInput(ctx, observation.Wrap(ctx, reader), maximum, resolved.DisplayPath)
+	if finalErr != nil {
+		return nil, time.Time{}, nil, finalErr
+	}
+	return data, info.ModTime(), release, nil
 }
 
 // BufferedBytes owns one admitted whole operand or staged result. It carries
@@ -271,7 +276,7 @@ func (e ExecutionRevisions) InventorySources(tc tools.ToolContext, rootID string
 		if err != nil {
 			return "", nil, err
 		}
-		raw, release, err := e.readOpenedBytes(ctx, tc, resolved, file, sourceview.AccessCommand.MaxBytes())
+		raw, _, release, err := e.readOpenedBytes(ctx, tc, resolved, file, sourceview.AccessCommand.MaxBytes())
 		if err != nil {
 			return "", nil, err
 		}

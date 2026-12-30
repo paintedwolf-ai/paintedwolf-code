@@ -1,0 +1,47 @@
+spec_version: "1.0"
+id: FILES_LEFT_OUT
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts: [paintedwolf.left_out_count, paintedwolf.left_out_locations, paintedwolf.left_out_rules, paintedwolf.left_out_commits, paintedwolf.copy_lacks_files]
+when: paintedwolf.left_out_count > 0
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:files_left_out
+message: This result leaves out files that take an answer of their own
+what: "{% if paintedwolf.copy_lacks_files %}The copy or archive was made without{% else %}This result leaves out the contents of{% endif %} files and folders that each take an answer of their own: {{ paintedwolf.left_out_count }}.{% if paintedwolf.left_out_locations %} They belong to: {{ paintedwolf.left_out_locations }}.{% endif %}{% if paintedwolf.left_out_rules %} Path rules that cover them: {{ paintedwolf.left_out_rules }}.{% endif %}{% if paintedwolf.left_out_commits %} Commits missing from this history because they change nothing else: {{ paintedwolf.left_out_commits }}.{% endif %}{% if paintedwolf.copy_lacks_files %} The command ends with a status other than 0 because the copy is not complete; what it could copy is there.{% endif %}"
+fix: If the work needs one of them, name its path in a call; the user is asked then, or the call is refused. The same command leaves them out again.
+x-paintedwolf-scenarios:
+  - id: left_out
+    vars:
+      tool: command
+      left_out_count: 3
+      left_out_locations: ["A credential file", "A private key or certificate file"]
+      copy_lacks_files: false
+  - id: copy
+    vars:
+      tool: command
+      left_out_count: 2
+      left_out_locations: ["A private key or certificate file"]
+      copy_lacks_files: true
+  - id: path_rule
+    vars:
+      tool: command
+      left_out_count: 2
+      left_out_locations: []
+      copy_lacks_files: false
+      left_out_rules: ["secrets/**"]
+  - id: history
+    vars:
+      tool: command
+      left_out_count: 1
+      left_out_locations: ["A credential file"]
+      copy_lacks_files: false
+      left_out_rules: []
+      left_out_commits: 4
+  - id: host_place
+    vars:
+      tool: command
+      left_out_count: 1
+      left_out_locations: []
+      copy_lacks_files: false

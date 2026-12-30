@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -24,10 +26,13 @@ import (
 
 func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 	mock := newScriptedLLM().on("project_rule_write",
-		toolStep("", call("write-denied", "edit", map[string]any{"path": "out.txt", "old_string": "before", "new_string": "x"})),
+		toolStep("", call("write-denied", "edit", map[string]any{"path": "out.txt", "old_string": "before", "new_string": "x"}),
+			call("download-denied", "capture_page", map[string]any{"project_dir": ".", "download_dir": "."})),
 		textStep("The project rule blocked the write."),
 	)
 	recording := llmtest.NewRecordingClient(mock)
+	// Nobody is asked, so the project rule alone decides.
+	configtest.Overlay(t, map[config.Rel]string{config.SecurityApprovals: "never_ask: true\nrules: []\n"})
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
 	srv := h.Server
 	projectDir := t.TempDir()
@@ -86,17 +91,19 @@ rules:
 			t.Fatal("project-denied write was advertised to the implementer")
 		}
 	}
-	seenRejection := false
+	denied := map[string]string{"write-denied": "edit", "download-denied": "capture_page"}
 	for _, message := range messages {
-		if result := message.ToolResult; result != nil && result.ToolCallID == "write-denied" {
-			if result.Tool != "edit" || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, policycode.ApprovalRuleDenied.String()) {
-				t.Fatalf("project-denied write result = %+v", result)
-			}
-			seenRejection = true
+		result := message.ToolResult
+		if result == nil || denied[result.ToolCallID] == "" {
+			continue
 		}
+		if result.Tool != denied[result.ToolCallID] || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, policycode.ApprovalRuleDenied.String()) {
+			t.Fatalf("project-denied write result = %+v", result)
+		}
+		delete(denied, result.ToolCallID)
 	}
-	if !seenRejection {
-		t.Fatal("project-denied write has no structured rejection")
+	if len(denied) != 0 {
+		t.Fatalf("project-denied writes without a structured rejection: %v", denied)
 	}
 	if _, err := os.Stat(filepath.Join(projectDir, "out.txt")); !os.IsNotExist(err) {
 		t.Fatalf("denied write reached filesystem: %v", err)
