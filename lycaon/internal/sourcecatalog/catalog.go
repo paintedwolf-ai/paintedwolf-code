@@ -151,6 +151,13 @@ func New() *Catalog {
 	return catalog
 }
 
+// NewIn creates a catalog storing its tree databases under dir.
+func NewIn(dir string) *Catalog {
+	catalog := New()
+	catalog.Trees.treeDir = dir
+	return catalog
+}
+
 var (
 	processOnce sync.Once
 	process     *Catalog
