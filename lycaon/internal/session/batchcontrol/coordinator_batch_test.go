@@ -81,7 +81,7 @@ func TestReconcileHonorsPendingOverlaysAndInFlightWorkers(t *testing.T) {
 	}
 	f.state.WorkersInFlight = 0
 	f.workers[0].State = workerstate.Idle
-	f.workers[0].Need = workeroutcomes.CoordinatorNeed{Standing: workeroutcomes.StandingComplete}
+	f.workers[0].Need = workeroutcomes.CoordinatorNeed{Standing: workerstate.StandingComplete}
 	s.Reconcile(t.Context(), "session")
 	if !reflect.DeepEqual(f.events, []batch.Event{batch.EventSynthesisReady}) || !reflect.DeepEqual(f.anchors, []anchor.ID{anchor.OverlayPromoteComplete}) {
 		t.Fatalf("completed integration=%v %v", f.events, f.anchors)

@@ -42,7 +42,8 @@ type BlockedPrerequisites struct {
 	Jobs interface {
 		ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 	}
-	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, reason string)
+	// Notify records and delivers the notice. One that fails is raised again.
+	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, reason string) error
 
 	mu     sync.Mutex
 	raised map[blockedNoticeKey]bool
@@ -77,7 +78,10 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 		if !ok || strings.TrimSpace(task.ParentSessionID) == "" {
 			continue
 		}
-		b.Notify(ctx, task.ParentSessionID, p.ConsumerJobID, p.ProducerJobID, p.Reason)
+		if err := b.Notify(ctx, task.ParentSessionID, p.ConsumerJobID, p.ProducerJobID, p.Reason); err != nil {
+			workerPollerLog.Warn("raise blocked prerequisite", "worker_job_id", p.ConsumerJobID, "error", err)
+			b.forget(key)
+		}
 	}
 }
 

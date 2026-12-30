@@ -79,7 +79,7 @@ func assertNeedAgrees(t *testing.T, workerID string, reading workeroutcomes.Pare
 	if worker.Need.NeedsCoordinator && !slices.Contains(worker.UnaccountedJobs, worker.Key.JobID) {
 		t.Errorf("%s needs the coordinator but does not hold the report: %v", worker.Key.JobID, worker.UnaccountedJobs)
 	}
-	if finished := !open && worker.OutcomeStatus == "complete"; (worker.Need.Standing == workeroutcomes.StandingComplete) != finished {
+	if finished := !open && worker.OutcomeStatus == "complete"; (worker.Need.Standing == workerstate.StandingComplete) != finished {
 		t.Errorf("standing = %q, reading %s with outcome %q", worker.Need.Standing, worker.State, worker.OutcomeStatus)
 	}
 	settled := slices.ContainsFunc(reading.SettledWorkers(), func(s workeroutcomes.SettledWorker) bool {

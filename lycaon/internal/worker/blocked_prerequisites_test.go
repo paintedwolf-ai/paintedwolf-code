@@ -35,16 +35,22 @@ func (j *unreadableOnce) ReadTask(ctx context.Context, id string) (*api.WorkerTa
 func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 	type notice struct{ parent, consumer, producer, reason string }
 	var got []notice
+	fail := true
 	b := &BlockedPrerequisites{
 		List: func(context.Context) ([]BlockedPrerequisite, error) {
 			return []BlockedPrerequisite{{ConsumerJobID: "consumer", ProducerJobID: "producer", Reason: "closed"}}, nil
 		},
 		Jobs: &unreadableOnce{blockedJobs: blockedJobs{"consumer": {ID: "consumer", ParentSessionID: "coord", Status: api.WorkerStatusPending}}},
-		Notify: func(_ context.Context, parent, consumer, producer, reason string) {
+		Notify: func(_ context.Context, parent, consumer, producer, reason string) error {
+			if fail {
+				fail = false
+				return errors.New("not recorded")
+			}
 			got = append(got, notice{parent, consumer, producer, reason})
+			return nil
 		},
 	}
-	for range 3 {
+	for range 4 {
 		b.Check(t.Context())
 	}
 	if len(got) != 1 || got[0] != (notice{"coord", "consumer", "producer", "closed"}) {
@@ -65,8 +71,9 @@ func TestBlockedPrerequisitesResetsWhenUnblockedAndKeysByDependentAndReason(t *t
 			"consumer-1": {ID: "consumer-1", ParentSessionID: "coord", Status: api.WorkerStatusPending},
 			"consumer-2": {ID: "consumer-2", ParentSessionID: "coord", Status: api.WorkerStatusPending},
 		},
-		Notify: func(_ context.Context, parent, consumer, producer, reason string) {
+		Notify: func(_ context.Context, parent, consumer, producer, reason string) error {
 			got = append(got, notice{parent, consumer, producer, reason})
+			return nil
 		},
 	}
 

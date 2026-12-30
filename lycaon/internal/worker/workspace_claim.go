@@ -300,6 +300,9 @@ func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.
 }
 
 func (b *BranchService) decorateWorkspacePreparations(tasks []api.WorkerTask) {
+	if b == nil {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for i := range tasks {

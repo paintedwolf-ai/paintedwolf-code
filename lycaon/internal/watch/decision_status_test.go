@@ -72,6 +72,8 @@ func storeDecision(t *testing.T, store *Store, parentID, worker, jobID string, r
 	testutil.FailErr(t, "read the child", store.db.QueryRowContext(t.Context(),
 		`SELECT child_session_id FROM worker_jobs WHERE id = ?`, jobID).Scan(&req.ChildSessionID))
 	req.WorkerID = jobID
-	testutil.FailErr(t, "store the decision", sessiondecisions.NewSQL(store.db).Put(t.Context(), req))
+	if _, putErr := sessiondecisions.NewSQL(store.db).Put(t.Context(), req); putErr != nil {
+		testutil.FailErr(t, "store the decision", putErr)
+	}
 	return req.ChildSessionID
 }

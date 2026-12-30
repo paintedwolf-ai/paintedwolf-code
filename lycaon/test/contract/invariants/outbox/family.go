@@ -100,7 +100,6 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/store/compaction_view.go:stagePendingCompactionEnrichment", Reason: "stages a private pending compaction enrichment off the active view and wire; PromotePendingCompactionEnrichment announces atomically on promotion"},
 	{Key: "internal/session/store/spill_refs.go:writePendingCompactionSpillRefs", Reason: "pins private spill-artifact references for a staged pending compaction enrichment until promotion or discard"},
 	{Key: "internal/session/decisions/sql.go:Put", Reason: "stores a decision surfaced by worker completion"},
-	{Key: "internal/session/decisions/sql.go:Clear", Reason: "removes a decision after the worker resumes"},
 
 	// Mid-turn note repair targets are internal coordinator state with no wire
 	// event of their own; PublishMidTurnNoteRepairTx announces only the
