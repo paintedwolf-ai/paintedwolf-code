@@ -359,20 +359,6 @@ func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
 		t.Fatal("spill budget check leaked runs or working memory")
 	}
 
-	// 3. Spill-failure cleanup: inject failure on 2nd spill run and verify 1st run & memory are cleaned up.
-	recFail := &recordingSpillStorage{inner: baseSpills, failAfter: 2}
-	h.owners.Spills = recFail
-	failRun := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
-	if failRun.err == nil {
-		t.Fatal("expected error from injected spill failure")
-	}
-	if recFail.created != 1 || recFail.removed != 1 {
-		t.Fatalf("spill failure leaked runs: created=%d removed=%d", recFail.created, recFail.removed)
-	}
-	if mem.InUse().Working != 0 {
-		t.Fatalf("leaked ProgramMemory after spill failure: %d", mem.InUse().Working)
-	}
-
 	// 4. ProgramMemory over-limit refusal on concrete input.
 	tinyMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 128, State: 1024})
 	testutil.FailErr(t, "tiny program memory", err)

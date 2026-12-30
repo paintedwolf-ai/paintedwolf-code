@@ -81,9 +81,13 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		if err != nil {
 			return err
 		}
+		if isPrivateNegotiableLink(stages[i], stages[i+1]) {
+			pipes[i].EnableStageNegotiation()
+		}
 	}
 	stderr := &syncWriter{w: f.io.streams.Error}
 	frames := make([]*frame, len(stages))
+	latches := make([]*OutcomeLatch, len(stages))
 	stageInputs := make([]*sharedInput, len(stages))
 	defer func() {
 		for _, in := range stageInputs {
@@ -99,7 +103,8 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		}
 	}()
 	for i := range stages {
-		g, release, err := f.isolate(pctx, nil)
+		latches[i] = &OutcomeLatch{}
+		g, release, err := f.isolate(pctx, latches[i])
 		if err != nil {
 			return f.stateRefusal(pctx, s.SyntaxLocation, err)
 		}
@@ -143,6 +148,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		}(i)
 	}
 	wg.Wait()
+	f.state.latch.settleStages(latches)
 	return f.settlePipeline(ctx, run, pipes, results)
 }
 
@@ -275,6 +281,18 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 		out.result = stop.Result
 	}
 	return out
+}
+
+func isPrivateNegotiableLink(left, right commandsurface.Statement) bool {
+	if left.Negated || left.Background || len(left.Redirects) > 0 {
+		return false
+	}
+	if right.Negated || right.Background || len(right.Redirects) > 0 {
+		return false
+	}
+	_, leftSimple := left.Command.(commandsurface.SimpleCommand)
+	_, rightSimple := right.Command.(commandsurface.SimpleCommand)
+	return leftSimple && rightSimple
 }
 
 func (r stageResult) incomplete() error {

@@ -43,6 +43,7 @@ type OutcomeLatch struct {
 	mu        sync.Mutex
 	stop      *HostStop
 	parent    *OutcomeLatch
+	settled   *OutcomeLatch
 	recordErr error
 }
 
@@ -84,6 +85,10 @@ func (l *OutcomeLatch) RecordWithCause(executionID string, result toolcontract.P
 	if kind != "" {
 		stopCause := InterruptProgramStopped
 		l.mu.Lock()
+		if settled := l.settled; settled != nil {
+			l.mu.Unlock()
+			return settled.RecordWithCause(executionID, result, requiredInputComplete, cause)
+		}
 		if kind == StopInterrupted && l.parent != nil {
 			stopCause = cause
 		}
@@ -104,8 +109,41 @@ func (l *OutcomeLatch) RecordWithCause(executionID string, result toolcontract.P
 	return err
 }
 
+// settleStages runs once every pipeline stage has settled. The leftmost stage
+// that stopped stops the pipeline, and a stop a stage records later, such as
+// a refused publication, goes to the pipeline.
+func (l *OutcomeLatch) settleStages(stages []*OutcomeLatch) {
+	for _, stage := range stages {
+		stage.mu.Lock()
+		stop := stage.stop
+		recErr := stage.recordErr
+		stage.settled = l
+		stage.mu.Unlock()
+		if recErr != nil {
+			l.recordingFailed("", recErr)
+		}
+		if stop != nil {
+			l.mu.Lock()
+			first := l.stop == nil
+			if first {
+				copied := *stop
+				l.stop = &copied
+			}
+			parent := l.parent
+			l.mu.Unlock()
+			if parent != nil && (first || stop.Kind != StopInterrupted) {
+				_ = parent.RecordWithCause(stop.ExecutionID, stop.Result, stop.Kind != StopRequiredInput, stop.Cause)
+			}
+		}
+	}
+}
+
 func (l *OutcomeLatch) Stop() (HostStop, bool) {
 	l.mu.Lock()
+	if settled := l.settled; settled != nil {
+		l.mu.Unlock()
+		return settled.Stop()
+	}
 	stop, parent := l.stop, l.parent
 	l.mu.Unlock()
 	if stop != nil {
@@ -145,6 +183,11 @@ func (e *ResultNotRecorded) Unwrap() error { return e.Cause }
 // Keep the first stop and retain the recording failure for the caller as well.
 func (l *OutcomeLatch) recordingFailed(id string, err error) {
 	l.mu.Lock()
+	if settled := l.settled; settled != nil {
+		l.mu.Unlock()
+		settled.recordingFailed(id, err)
+		return
+	}
 	if l.recordErr == nil {
 		l.recordErr = err
 	}

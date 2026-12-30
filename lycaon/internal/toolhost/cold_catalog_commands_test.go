@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -196,6 +197,7 @@ func TestFileListingAnswersWhileTheIndexWarms(t *testing.T) {
 	release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
 		Key:       "hold-rg-files-known-warming",
 		Lane:      env.Dir,
+		Volume:    fspath.VolumesBelow(env.Dir).Of(env.Dir),
 		Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 	})
 	testutil.FailErr(t, "hold root metadata lane", err)

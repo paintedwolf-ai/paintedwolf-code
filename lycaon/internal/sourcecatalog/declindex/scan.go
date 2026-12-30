@@ -557,6 +557,14 @@ func scanOneFile(
 		}
 	}
 	if int64(len(data)) > maxBytes {
+		if p, ok := extractor.(interface{ Provides(context.Context, string, []byte) bool }); ok && !p.Provides(ctx, f.Path, data) {
+			return fileUpdate{
+				path:        f.Path,
+				revisionKey: revKey,
+				state:       DeclarationStateEmpty,
+				writeGen:    writeGen,
+			}
+		}
 		return fileUpdate{
 			path:        f.Path,
 			revisionKey: revKey,

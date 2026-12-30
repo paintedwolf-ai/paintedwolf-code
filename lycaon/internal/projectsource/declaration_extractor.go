@@ -3,8 +3,10 @@ package projectsource
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
@@ -25,6 +27,33 @@ func (e fileOutlineDeclarationExtractor) ParserVersion() string {
 // state and is safe for concurrent ExtractDeclarations calls across goroutines.
 func (e fileOutlineDeclarationExtractor) ConcurrentSafe() bool {
 	return true
+}
+
+// Provides reports whether relPath has a supported source language whose
+// declarations this extractor can name.
+func (e fileOutlineDeclarationExtractor) Provides(ctx context.Context, relPath string, content []byte) bool {
+	base := filepath.Base(strings.TrimSpace(relPath))
+	if ext := strings.ToLower(filepath.Ext(base)); ext == ".diff" || ext == ".patch" {
+		return false
+	}
+	sample := content
+	if len(sample) > 4096 {
+		sample = sample[:4096]
+	}
+	detected := filekind.Detect(ctx, filekind.DetectReq{
+		Filename:   base,
+		HeadSample: sample,
+		Mode:       filekind.DepthDeep,
+	})
+	if detected.Grammar == nil {
+		return false
+	}
+	switch detected.Grammar.Name {
+	case "markdown", "diff":
+		return false
+	default:
+		return true
+	}
 }
 
 func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {

@@ -429,5 +429,38 @@
         "stdout": "0.73.1\n"
       }
     }
+  },
+  {
+    "reason": "Benchmarking, manual pages, and profiling options are refused before the program starts.",
+    "runs": {
+      "oracle-fzf-bench": {
+        "status": 2,
+        "stdout": "",
+        "stderr": "fzf: request: Supported form: fzf [OPTIONS] [COMMAND_OPTION_UNSUPPORTED]\n",
+        "refusal": "COMMAND_OPTION_UNSUPPORTED"
+      },
+      "oracle-fzf-man": {
+        "status": 2,
+        "stdout": "",
+        "stderr": "fzf: request: Supported form: fzf [OPTIONS] [COMMAND_OPTION_UNSUPPORTED]\n",
+        "refusal": "COMMAND_OPTION_UNSUPPORTED"
+      },
+      "oracle-fzf-profile-block": {
+        "stderr": "fzf: request: Supported form: fzf [OPTIONS] [COMMAND_OPTION_UNSUPPORTED]\n",
+        "refusal": "COMMAND_OPTION_UNSUPPORTED"
+      },
+      "oracle-fzf-profile-cpu": {
+        "stderr": "fzf: request: Supported form: fzf [OPTIONS] [COMMAND_OPTION_UNSUPPORTED]\n",
+        "refusal": "COMMAND_OPTION_UNSUPPORTED"
+      },
+      "oracle-fzf-profile-mem": {
+        "stderr": "fzf: request: Supported form: fzf [OPTIONS] [COMMAND_OPTION_UNSUPPORTED]\n",
+        "refusal": "COMMAND_OPTION_UNSUPPORTED"
+      },
+      "oracle-fzf-profile-mutex": {
+        "stderr": "fzf: request: Supported form: fzf [OPTIONS] [COMMAND_OPTION_UNSUPPORTED]\n",
+        "refusal": "COMMAND_OPTION_UNSUPPORTED"
+      }
+    }
   }
 ]
