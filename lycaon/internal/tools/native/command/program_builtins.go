@@ -87,6 +87,7 @@ func CheckCommandFamilies(families ...[]string) error {
 	}
 	return nil
 }
+
 // jobBuiltin is a host builtin over the session's job registry.
 type jobBuiltin func(context.Context, commandprogram.OperationRequest, commandprogram.Streams) (toolcontract.ProducerResult, error)
 
