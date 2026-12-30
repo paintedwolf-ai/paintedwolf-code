@@ -301,7 +301,7 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 		if err != nil {
 			return "", scanbase.MapDrilldownReject(err, rejectFmt)
 		}
-		fixed, err := v.fixedFindingsForRecords(ctx, []*api.CodeScan{rec}, []scanfindings.InventoryScope{folder}, true, req)
+		fixed, err := v.fixedFindingsForRecords(ctx, []*api.CodeScan{rec}, []scanfindings.InventoryScope{folder.Inventory}, true, req)
 		if err != nil {
 			return "", scanbase.MapDrilldownReject(err, rejectFmt)
 		}
@@ -413,7 +413,7 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 			if !allowed {
 				return nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": rec.ID}}
 			}
-			recordFolders[i] = folder
+			recordFolders[i] = folder.Inventory
 			narrowed, _, _ := scope.NarrowScan(*rec, folder)
 			records[i] = &narrowed
 		}
@@ -498,11 +498,12 @@ func (v ResultViews) fixedFindingsForRecords(
 			fixed = recordFolders[i].Findings(fixed)
 		}
 		for _, f := range scanbase.FilterFindings(fixed, req) {
-			dedupeKey := rec.CanonicalPath + "\x00" + rec.ScannerID + "\x00" + f.Fingerprint
-			if f.Fingerprint != "" && seenFingerprints[dedupeKey] {
+			fp := scanbase.FindingIdentity(f)
+			dedupeKey := rec.CanonicalPath + "\x00" + rec.ScannerID + "\x00" + fp
+			if fp != "" && seenFingerprints[dedupeKey] {
 				continue
 			}
-			if f.Fingerprint != "" {
+			if fp != "" {
 				seenFingerprints[dedupeKey] = true
 			}
 			out = append(out, f)

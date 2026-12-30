@@ -838,15 +838,13 @@ func TestScanFindingsSeverityNormalizationAndDigestErrorPropagation(t *testing.T
 		ID: "scan-1", AssessmentID: "pass-1", CanonicalPath: "/repo/a", ScannerID: "opengrep",
 		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete,
 		SourceSnapshotID: "snap-1", SessionID: "sess-1", CreatedAt: now,
+		Findings: []api.SecurityFinding{
+			{Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-err"}, Level: api.FindingLevel("error"), Locations: []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 1}}},
+			{Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-crit"}, Level: api.FindingLevel("CRITICAL"), Locations: []api.SecurityFindingLocation{{URI: "pkg/b.go", StartLine: 2}}},
+		},
 	}
 	coord := &stubCoordinator{
 		scans: map[string]api.CodeScan{"scan-1": s1},
-		findings: map[string][]api.CodeScanFinding{
-			"scan-1": {
-				{Fingerprint: "fp-err", Severity: api.FindingLevel("error"), Location: api.CodeScanLocation{URI: "pkg/a.go", StartLine: 1}},
-				{Fingerprint: "fp-crit", Severity: api.FindingLevel("CRITICAL"), Location: api.CodeScanLocation{URI: "pkg/b.go", StartLine: 2}},
-			},
-		},
 	}
 	passes := &stubPassStore{
 		passes: []scanbase.PassRecord{{

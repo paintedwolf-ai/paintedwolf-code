@@ -146,13 +146,14 @@ func TestBoardComparisonSkipsForeignFolderPassBetweenSameRootPasses(t *testing.T
 	testutil.FailErr(t, "insert a2", store.Runs.Insert(ctx, r2, nil, ""))
 	completeNextScan(t, store, findingstest.Finding("f2", api.FindingLevelHigh, "r2", "a.go", 2))
 
-	latest, err := store.Reads.Get(ctx, "scan-a2")
+	scanA1, err := store.Reads.Get(ctx, "scan-a1")
+	testutil.FailErr(t, "get scan-a1", err)
+	scanA2, err := store.Reads.Get(ctx, "scan-a2")
 	testutil.FailErr(t, "get scan-a2", err)
-	if latest.BaselineScanID != "scan-a1" {
-		t.Fatalf("BaselineScanID = %q, want scan-a1 despite intermediate non-matching pass", latest.BaselineScanID)
-	}
-	if latest.NewFindingsCount != 1 || latest.ResolvedFindingsCount != 1 {
-		t.Fatalf("counts = new:%d resolved:%d, want 1/1", latest.NewFindingsCount, latest.ResolvedFindingsCount)
+	comp, err := (&CoordinatorImpl{reads: store.Reads, runs: store.Runs, findings: store.Findings}).BoardComparison(ctx, *scanA1, *scanA2)
+	testutil.FailErr(t, "read forward comparison across intermediate non-matching pass", err)
+	if comp.NewCount != 1 || comp.ResolvedCount != 1 {
+		t.Fatalf("comparison = %+v, want new=1 resolved=1", comp)
 	}
 }
 
@@ -190,7 +191,7 @@ func TestCorruptPassRootsDoNotBlockAssessmentViewOrFullPassesForPath(t *testing.
 		t.Fatalf("AssessmentView = latest:%q current:%q, want pass-good", view.LatestAttemptID, view.CurrentID)
 	}
 
-	passes, err := store.FullPasses.FullPassesForPath(ctx, root, 10)
+	passes, err := store.FullPasses.FullPassesForPath(ctx, root)
 	testutil.FailErr(t, "FullPassesForPath skips corrupt pass", err)
 	for _, p := range passes {
 		if p.ID == "pass-corrupt" {

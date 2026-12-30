@@ -357,11 +357,11 @@ func TestScanSummaryCardUsesStoredFindingsCount(t *testing.T) {
 		Categories: []wire.ScanCategory{wire.ScanCategorySAST},
 		Status:     wire.CodeScanStatusPending, CreatedAt: time.Now().UTC(),
 	}, nil, ""))
-	claimed, err := store.Runs.ClaimNext(t.Context(), "worker", time.Minute)
+	claimed, err := store.Runs.ClaimNext(t.Context())
 	testutil.FailErr(t, "claim", err)
 	findings := []wire.SecurityFinding{
-		{RuleID: "r1", Level: wire.FindingLevelHigh, Fingerprint: "fp-1", Message: "a", Locations: []wire.SecurityFindingLocation{{URI: "a.go", StartLine: 1}}},
-		{RuleID: "r2", Level: wire.FindingLevelHigh, Fingerprint: "fp-2", Message: "b", Locations: []wire.SecurityFindingLocation{{URI: "b.go", StartLine: 2}}},
+		{RuleID: "r1", Level: wire.FindingLevelHigh, Fingerprints: wire.SecurityFindingFingerprints{Primary: "fp-1"}, Message: "a", Locations: []wire.SecurityFindingLocation{{URI: "a.go", StartLine: 1}}},
+		{RuleID: "r2", Level: wire.FindingLevelHigh, Fingerprints: wire.SecurityFindingFingerprints{Primary: "fp-2"}, Message: "b", Locations: []wire.SecurityFindingLocation{{URI: "b.go", StartLine: 2}}},
 	}
 	won, err := store.Runs.FinalizeCompleteJSON(t.Context(), claimed, []byte(`{"FindingsCount":1}`), findings, nil, wire.ScanCoverageComplete)
 	testutil.FailErr(t, "finalize", err)
@@ -396,7 +396,7 @@ func TestScanPackQueryReturnsFixedFindingsSince(t *testing.T) {
 			Status:     wire.CodeScanStatusPending, CreatedAt: at,
 			SourceSnapshotID: "snap-" + id,
 		}, nil, ""))
-		claimed, err := store.Runs.ClaimNext(t.Context(), "worker", time.Minute)
+		claimed, err := store.Runs.ClaimNext(t.Context())
 		testutil.FailErr(t, "claim "+id, err)
 		won, err := store.Runs.FinalizeCompleteJSON(t.Context(), claimed, []byte(`{}`), findings, nil, wire.ScanCoverageComplete)
 		testutil.FailErr(t, "finalize "+id, err)
@@ -406,7 +406,7 @@ func TestScanPackQueryReturnsFixedFindingsSince(t *testing.T) {
 	}
 
 	fixedFinding := wire.SecurityFinding{
-		RuleID: "r1", Level: wire.FindingLevelHigh, Fingerprint: "fp-fixed", Message: "fixed issue",
+		RuleID: "r1", Level: wire.FindingLevelHigh, Fingerprints: wire.SecurityFindingFingerprints{Primary: "fp-fixed"}, Message: "fixed issue",
 		Locations: []wire.SecurityFindingLocation{{URI: "a.go", StartLine: 5}},
 	}
 	runScan("scan-sast-1", "lycaon-sast", t0, []wire.SecurityFinding{fixedFinding})
@@ -421,7 +421,7 @@ func TestScanPackQueryReturnsFixedFindingsSince(t *testing.T) {
 	testutil.FailErr(t, "scan_query pack fixed_since", err)
 	var resp scantoolapi.ScanPackQueryResponse
 	testutil.FailErr(t, "decode pack query", json.Unmarshal([]byte(out), &resp))
-	if len(resp.FixedFindings) != 1 || resp.FixedFindings[0].Fingerprint != "fp-fixed" {
+	if len(resp.FixedFindings) != 1 || resp.FixedFindings[0].Fingerprints.Primary != "fp-fixed" {
 		t.Fatalf("pack fixed_findings = %+v, want [fp-fixed]", resp.FixedFindings)
 	}
 }

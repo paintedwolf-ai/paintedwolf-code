@@ -82,11 +82,11 @@ func TestSummaryPreservesReportedFindingsCountMatchingGet(t *testing.T) {
 
 	run := authorityScan("scan-parity", "assess-parity", root, "snap-1", "sast", api.ScanTargetFull, nil)
 	testutil.FailErr(t, "insert", store.Runs.Insert(ctx, run, nil, ""))
-	claimed, err := store.Runs.ClaimNext(ctx, "worker", 60*1e9)
+	claimed, err := store.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim", err)
 	findings := []api.SecurityFinding{
-		{RuleID: "r1", Level: api.FindingLevelHigh, Fingerprint: "fp-1", Message: "a", Locations: []api.SecurityFindingLocation{{URI: "a.go", StartLine: 1}}},
-		{RuleID: "r2", Level: api.FindingLevelHigh, Fingerprint: "fp-2", Message: "b", Locations: []api.SecurityFindingLocation{{URI: "b.go", StartLine: 2}}},
+		{RuleID: "r1", Level: api.FindingLevelHigh, Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-1"}, Message: "a", Locations: []api.SecurityFindingLocation{{URI: "a.go", StartLine: 1}}},
+		{RuleID: "r2", Level: api.FindingLevelHigh, Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-2"}, Message: "b", Locations: []api.SecurityFindingLocation{{URI: "b.go", StartLine: 2}}},
 	}
 	won, err := store.Runs.FinalizeCompleteJSON(ctx, claimed, []byte(`{"FindingsCount":1}`), findings, nil, api.ScanCoverageComplete)
 	testutil.FailErr(t, "finalize", err)

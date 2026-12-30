@@ -3,8 +3,6 @@ package toolapi
 import (
 	"context"
 	"fmt"
-	"sort"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -84,13 +82,6 @@ func RegisterScanTools(reg *tools.DefaultRegistry, coord scanbase.ScanCoordinato
 		return err
 	}
 	return nil
-}
-
-func packCategoryHintList(scanners []scanbase.ScannerMeta) string {
-	cats := PackCategories(scanners)
-	cats = append(cats, scanbase.CategoryAll)
-	sort.Strings(cats)
-	return strings.Join(cats, ", ")
 }
 
 func categoryStrings(cats []api.ScanCategory) string {
