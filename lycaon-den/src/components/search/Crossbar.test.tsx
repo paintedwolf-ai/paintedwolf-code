@@ -629,9 +629,12 @@ describe("Crossbar", () => {
       search_sources: [{
         id: "acme/issues:search",
         provider: "acme/issues",
-        title: "Issues",
+        label: "Issues",
         prefix: "issues",
+        requirement: "acme/issues:mcp",
+        tool: "search_issues",
         min_query_length: 2,
+        max_results: 10,
         ready: true,
         activation_command: "acme/issues:open",
       }],

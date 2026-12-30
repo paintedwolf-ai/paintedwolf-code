@@ -846,7 +846,7 @@ func TestGuidanceMatchesByClusterKeyAcrossScopedQueryAndPack(t *testing.T) {
 			Tool:      api.ToolDescriptor{DriverID: "trivy"},
 			Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
 			Properties: &api.SecurityFindingProperties{
-				Lycaon: &api.SecurityFindingLycaonProperties{Advisory: adv("GHSA-1111", "CVE-2021-1")},
+				Lycaon: &api.SecurityFindingLycaonProperties{Kind: api.FindingKindSCA, Advisory: adv("GHSA-1111", "CVE-2021-1")},
 			},
 		}
 		second := api.SecurityFinding{
@@ -854,7 +854,7 @@ func TestGuidanceMatchesByClusterKeyAcrossScopedQueryAndPack(t *testing.T) {
 			Tool:      api.ToolDescriptor{DriverID: "osv"},
 			Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
 			Properties: &api.SecurityFindingProperties{
-				Lycaon: &api.SecurityFindingLycaonProperties{Advisory: adv("CVE-2021-1", "GHSA-1111")},
+				Lycaon: &api.SecurityFindingLycaonProperties{Kind: api.FindingKindSCA, Advisory: adv("CVE-2021-1", "GHSA-1111")},
 			},
 		}
 		second = scanfindings.SetHintCode(second, "SCAN_HINT_SHARED")

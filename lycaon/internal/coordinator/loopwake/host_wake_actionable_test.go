@@ -537,7 +537,7 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 	})
 	if reason := stalePred(t.Context(), loopwake.HostWakeActionableInput{
 		SessionID: "sess-1",
-		Name:      anchor.PhaseAdvanced,
+		Wake:      anchor.PhaseAdvanced,
 		Env:       anchor.Envelope{AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 3}},
 	}); reason != api.WakeReasonNonActionable {
 		t.Fatalf("stale entry wake reason = %q, want %q", reason, api.WakeReasonNonActionable)

@@ -171,7 +171,7 @@ describe("createChatViewRecovery end-to-end recovery contracts", () => {
       getSession: vi.fn(async () => ({ id: sessionId, project_id: PROJECT.id, status: "idle" } as never)),
       sendPrompt: vi.fn(async (sid: string, body: Record<string, unknown>) => {
         sentRequests.push({ sessionId: sid, body });
-        return { message_id: "m-new-1" } as never;
+        return { message_id: "m-new-1", operation_id: body.operation_id } as never;
       }),
     });
     setLycaonClientForTest(client);
@@ -632,7 +632,7 @@ describe("createChatViewRecovery end-to-end recovery contracts", () => {
       getSession: vi.fn(async () => ({ id: sessionId, project_id: PROJECT.id, status: "idle" } as never)),
       sendPrompt: vi.fn(async (sid: string, body: Record<string, unknown>) => {
         sentRequests.push({ sessionId: sid, body });
-        return { message_id: "m-new-ao" } as never;
+        return { message_id: "m-new-ao", operation_id: body.operation_id } as never;
       }),
     });
     setLycaonClientForTest(client);
