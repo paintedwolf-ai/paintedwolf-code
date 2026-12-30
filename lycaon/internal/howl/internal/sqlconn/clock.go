@@ -221,19 +221,3 @@ func (sc *statementClock) runPreparation(ctx context.Context, fn func(context.Co
 
 	return fn(ctx)
 }
-
-type statementClockContext struct {
-	context.Context
-	parent context.Context
-	sc     *statementClock
-}
-
-func (c statementClockContext) Err() error {
-	if err := c.parent.Err(); err != nil {
-		return err
-	}
-	if c.sc.expired.Load() {
-		return context.DeadlineExceeded
-	}
-	return c.Context.Err()
-}
