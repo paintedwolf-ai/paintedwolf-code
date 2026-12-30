@@ -343,11 +343,13 @@ func TestConcurrentMutationsAndCheckpointBarrier(t *testing.T) {
 	}
 
 	const workers = 8
+	started := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func(workerID int) {
 			defer wg.Done()
+			started <- struct{}{}
 			for i := 0; i < 16; i++ {
 				target := qp(fmt.Sprintf("shared_%02d.txt", i))
 				_, err := core.WriteFile(target, []byte(fmt.Sprintf("worker-%d-item-%d", workerID, i)), 0o644)
@@ -356,14 +358,21 @@ func TestConcurrentMutationsAndCheckpointBarrier(t *testing.T) {
 				}
 				temp := qp(fmt.Sprintf("tmp_%d_%d.txt", workerID, i))
 				if _, cErr := core.WriteFile(temp, []byte("renamed-payload"), 0o644); cErr == nil {
-					_ = core.Rename(temp, target)
+					if rErr := core.Rename(temp, target); rErr != nil && !errors.Is(rErr, ErrBarrierActive) {
+						t.Errorf("unexpected Rename error: %v", rErr)
+					}
+				} else if !errors.Is(cErr, ErrBarrierActive) {
+					t.Errorf("unexpected temp WriteFile error: %v", cErr)
 				}
 			}
 		}(w)
 	}
-	wg.Wait()
+	for w := 0; w < workers; w++ {
+		<-started
+	}
 
-	// Acquire checkpoint barrier and prove new mutations are blocked with ErrBarrierActive while barrier holds.
+	// Acquire checkpoint barrier while workers are actively mutating and prove new mutations are
+	// blocked with ErrBarrierActive while the barrier holds.
 	token, err := core.BeginCheckpointBarrier(context.Background())
 	testutil.FailErr(t, "BeginCheckpointBarrier", err)
 
@@ -371,13 +380,18 @@ func TestConcurrentMutationsAndCheckpointBarrier(t *testing.T) {
 		t.Fatalf("expected ErrBarrierActive while checkpoint barrier is held, got %v", err)
 	}
 
+	testutil.FailErr(t, "EndCheckpointBarrier", core.EndCheckpointBarrier(token))
+	wg.Wait()
+
+	// After all workers finish and barrier is released, acquire a quiet barrier and verify changes.
+	token2, err := core.BeginCheckpointBarrier(context.Background())
+	testutil.FailErr(t, "BeginCheckpointBarrier quiet", err)
 	changes, err := core.EnumerateChanges(true)
 	testutil.FailErr(t, "EnumerateChanges under barrier", err)
 	if len(changes) < 16 {
 		t.Fatalf("expected at least 16 logical changes, got %d", len(changes))
 	}
-
-	testutil.FailErr(t, "EndCheckpointBarrier", core.EndCheckpointBarrier(token))
+	testutil.FailErr(t, "EndCheckpointBarrier quiet", core.EndCheckpointBarrier(token2))
 
 	// After barrier release, mutations succeed again.
 	_, err = core.WriteFile(qp("after_barrier.txt"), []byte("ok"), 0o644)
