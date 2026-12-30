@@ -80,7 +80,8 @@ func (m *invariantMockSessions) AfterTerminal(_ context.Context, _, _ string, en
 	m.nudgeCalled = true
 }
 
-func (m *invariantMockSessions) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {}
+func (m *invariantMockSessions) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+}
 
 func TestSessionOutcomeBridge_InvariantProjectResultError(t *testing.T) {
 	ctx := context.Background()
