@@ -108,6 +108,16 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 	if !r.cached && !r.index {
 		return "", nil
 	}
+	var scopePaths []string
+	if s.oldRel != "" {
+		scopePaths = append(scopePaths, s.oldRel)
+	}
+	if s.newRel != "" && s.newRel != s.oldRel {
+		scopePaths = append(scopePaths, s.newRel)
+	}
+	if err := r.captureStageScope(scopePaths); err != nil {
+		return "", err
+	}
 	rel := s.oldRel
 	if file.IsNew {
 		rel = s.newRel
@@ -167,6 +177,32 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 type indexRecord struct {
 	mode, oid string
 	unmerged  string
+}
+
+func (r *applyRun) captureStageScope(paths []string) error {
+	scope, err := git.ReadStageScope(r.ctx, r.repo.Root, paths...)
+	if err != nil {
+		return err
+	}
+	if r.stageScope == nil {
+		r.stageScope = []git.ExpectedIndexEntry{}
+	}
+	type scopeKey struct {
+		path  string
+		stage int
+	}
+	seen := make(map[scopeKey]bool, len(r.stageScope))
+	for _, entry := range r.stageScope {
+		seen[scopeKey{path: entry.Path, stage: entry.Stage}] = true
+	}
+	for _, entry := range scope {
+		key := scopeKey{path: entry.Path, stage: entry.Stage}
+		if !seen[key] {
+			seen[key] = true
+			r.stageScope = append(r.stageScope, entry)
+		}
+	}
+	return nil
 }
 
 // indexEntry reads one path's index state (stage 0 or unmerged stages) through the read door.
@@ -337,7 +373,15 @@ func (r *applyRun) publish(sections []*applySection) error {
 			}
 			if err != nil {
 				if r.index && r.effects > 0 {
-					writeLine(r.stderr, "error: working tree files were written, but the index was not updated")
+					var writtenPaths []string
+					for _, sec := range sections {
+						if sec.newRel != "" {
+							writtenPaths = append(writtenPaths, sec.newRel)
+						} else if sec.oldRel != "" {
+							writtenPaths = append(writtenPaths, sec.oldRel)
+						}
+					}
+					writeLine(r.stderr, worktreeWrittenIndexRefusedMessage(writtenPaths))
 				}
 				return err
 			}
@@ -384,24 +428,28 @@ func (r *applyRun) stage(sections []*applySection, expected map[string]trackedEn
 	tc := withRepoRoot(r.tc, r.repo.Root)
 	fm := &fileMutation{ctx: r.ctx, p: r.p, tc: tc, repo: r.repo}
 	worktreeWritten := !r.cached && r.effects > 0
+	expectedEntries := r.stageScope
+	if expectedEntries == nil {
+		expectedEntries = []git.ExpectedIndexEntry{}
+	}
 	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, fm.reviewContext(expected, nil), git.OperationRequest{
 		Kind:            "stage",
 		Entries:         entries,
 		Paths:           paths,
-		ExpectedEntries: expectedIndexEntries(expected),
+		ExpectedEntries: expectedEntries,
 	})
 	if result.Attempted {
 		r.effects++
 	}
 	if err != nil {
 		if worktreeWritten {
-			writeLine(r.stderr, "error: working tree files were written, but the index was not updated")
+			writeLine(r.stderr, worktreeWrittenIndexRefusedMessage(paths))
 		}
 		return err
 	}
 	if result.Status == git.OperationFailed {
 		if worktreeWritten {
-			writeLine(r.stderr, "error: working tree files were written, but the index was not updated")
+			writeLine(r.stderr, worktreeWrittenIndexRefusedMessage(paths))
 		}
 		writeLine(r.stderr, strings.TrimSpace(result.Diagnostics))
 		r.status = 1

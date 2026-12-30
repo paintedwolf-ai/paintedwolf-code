@@ -28,29 +28,14 @@ func stageFixture(t *testing.T) string {
 	})
 }
 
-func expectedIndexFor(t *testing.T, dir string, paths ...string) []ExpectedIndexEntry {
+func handExpectedStage0(t *testing.T, dir, path, mode string) ExpectedIndexEntry {
 	t.Helper()
-	idx, err := readStageScopeIndex(t.Context(), dir, hermeticOpts(0), paths)
-	testutil.FailErr(t, "read expected index", err)
-	out := make([]ExpectedIndexEntry, 0, len(idx))
-	for k, v := range idx {
-		mode := "100644"
-		switch {
-		case v.mode&os.ModeSymlink != 0:
-			mode = "120000"
-		case v.mode&os.ModeDir != 0:
-			mode = "160000"
-		case v.mode&0o111 != 0:
-			mode = "100755"
-		}
-		out = append(out, ExpectedIndexEntry{
-			Path:     k.path,
-			Stage:    k.stage,
-			Mode:     mode,
-			ObjectID: v.oid,
-		})
+	return ExpectedIndexEntry{
+		Path:     path,
+		Stage:    0,
+		Mode:     mode,
+		ObjectID: strings.TrimSpace(gittest.Run(t, dir, "rev-parse", ":"+path)),
 	}
-	return out
 }
 
 func TestStageWritesExactIndexEntriesAndLeavesTheWorkTree(t *testing.T) {
@@ -64,7 +49,10 @@ func TestStageWritesExactIndexEntriesAndLeavesTheWorkTree(t *testing.T) {
 			{Path: "new/b.txt", Mode: "100644", Content: []byte("created\n")},
 			{Path: "gone.txt", Remove: true},
 		},
-		ExpectedEntries: expectedIndexFor(t, dir, "a.txt", "new/b.txt", "gone.txt"),
+		ExpectedEntries: []ExpectedIndexEntry{
+			handExpectedStage0(t, dir, "a.txt", "100644"),
+			handExpectedStage0(t, dir, "gone.txt", "100644"),
+		},
 		Review: func(_ context.Context, files []RestoreFile) error {
 			reviewed = files
 			return nil
@@ -105,18 +93,11 @@ func TestStageWritesExactIndexEntriesAndLeavesTheWorkTree(t *testing.T) {
 func TestStageRecordsConflictStages(t *testing.T) {
 	t.Parallel()
 	dir := stageFixture(t)
-	operateStage := func(entries ...IndexEntry) (OperationResult, error) {
-		paths := make([]string, len(entries))
-		for i, e := range entries {
-			paths[i] = e.Path
-		}
-		return NewManager().Operate(t.Context(), dir, OperationRequest{
-			Kind:            "stage",
-			Entries:         entries,
-			ExpectedEntries: expectedIndexFor(t, dir, paths...),
-		})
-	}
-	result, err := operateStage(IndexEntry{Path: "a.txt", Mode: "100644", Stages: &[3][]byte{[]byte("base\n"), []byte("ours\n"), []byte("theirs\n")}})
+	result, err := NewManager().Operate(t.Context(), dir, OperationRequest{
+		Kind:            "stage",
+		Entries:         []IndexEntry{{Path: "a.txt", Mode: "100644", Stages: &[3][]byte{[]byte("base\n"), []byte("ours\n"), []byte("theirs\n")}}},
+		ExpectedEntries: []ExpectedIndexEntry{handExpectedStage0(t, dir, "a.txt", "100644")},
+	})
 	testutil.FailErr(t, "stage conflict", err)
 	if result.Status != "conflicts" || len(result.After.Conflicts) != 1 || result.After.Conflicts[0] != "a.txt" {
 		t.Fatalf("conflict = %+v", result)
@@ -126,7 +107,16 @@ func TestStageRecordsConflictStages(t *testing.T) {
 			t.Fatalf("stage %s = %q", stage, got)
 		}
 	}
-	if _, err := operateStage(IndexEntry{Path: "a.txt", Mode: "100644", Content: []byte("resolved\n")}); err != nil {
+	conflictExpected := []ExpectedIndexEntry{
+		{Path: "a.txt", Stage: 1, Mode: "100644", ObjectID: strings.TrimSpace(gittest.Run(t, dir, "rev-parse", ":1:a.txt"))},
+		{Path: "a.txt", Stage: 2, Mode: "100644", ObjectID: strings.TrimSpace(gittest.Run(t, dir, "rev-parse", ":2:a.txt"))},
+		{Path: "a.txt", Stage: 3, Mode: "100644", ObjectID: strings.TrimSpace(gittest.Run(t, dir, "rev-parse", ":3:a.txt"))},
+	}
+	if _, err := NewManager().Operate(t.Context(), dir, OperationRequest{
+		Kind:            "stage",
+		Entries:         []IndexEntry{{Path: "a.txt", Mode: "100644", Content: []byte("resolved\n")}},
+		ExpectedEntries: conflictExpected,
+	}); err != nil {
 		t.Fatalf("staging a resolution over a conflict: %v", err)
 	}
 	if got := gittest.Run(t, dir, "ls-files", "-u"); got != "" {
@@ -184,7 +174,7 @@ func TestStagePreservesSymbolicLinkIndexMode(t *testing.T) {
 	result, err := NewManager().Operate(t.Context(), dir, OperationRequest{
 		Kind:            "stage",
 		Entries:         []IndexEntry{{Path: "link", Mode: "120000", Content: []byte("a.txt")}},
-		ExpectedEntries: expectedIndexFor(t, dir, "link"),
+		ExpectedEntries: []ExpectedIndexEntry{},
 	})
 	testutil.FailErr(t, "stage symbolic link", err)
 	if result.Status != "completed" || !strings.HasPrefix(gittest.Run(t, dir, "ls-files", "--stage", "--", "link"), "120000 ") || gittest.Run(t, dir, "show", ":link") != "a.txt" {
@@ -203,7 +193,7 @@ func TestStageReusesExistingObjectWithMetadataReview(t *testing.T) {
 	result, err := NewManager().Operate(t.Context(), dir, OperationRequest{
 		Kind:            "stage",
 		Entries:         []IndexEntry{{Path: "a.txt", Remove: true}, {Path: "renamed", Mode: "100644", ObjectID: oid}},
-		ExpectedEntries: expectedIndexFor(t, dir, "a.txt", "renamed"),
+		ExpectedEntries: []ExpectedIndexEntry{{Path: "a.txt", Stage: 0, Mode: "100644", ObjectID: oid}},
 		Review:          func(_ context.Context, files []RestoreFile) error { reviewed = files; return nil },
 	})
 	testutil.FailErr(t, "reuse existing index object", err)
@@ -226,7 +216,7 @@ func TestStageRefusesConcurrentIndexChangeUnderIndexLock(t *testing.T) {
 
 	// 1. Change between computing ExpectedEntries and rehearsal is refused
 	// through the real Operate flow before review even runs.
-	expectedBefore := expectedIndexFor(t, dir, "a.txt")
+	expectedBefore := []ExpectedIndexEntry{handExpectedStage0(t, dir, "a.txt", "100644")}
 	testutil.FailErr(t, "write newer a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("newer-before-rehearsal\n"), 0o644))
 	gittest.Run(t, dir, "add", "--", "a.txt")
 
@@ -256,7 +246,7 @@ func TestStageRefusesConcurrentIndexChangeUnderIndexLock(t *testing.T) {
 	plan, err := planOperation(t.Context(), dir, OperationRequest{
 		Kind:            "stage",
 		Entries:         []IndexEntry{{Path: "a.txt", Mode: "100644", Content: []byte("stale-stage\n")}},
-		ExpectedEntries: expectedIndexFor(t, dir, "a.txt"),
+		ExpectedEntries: []ExpectedIndexEntry{handExpectedStage0(t, dir, "a.txt", "100644")},
 	})
 	testutil.FailErr(t, "plan stage", err)
 	testutil.FailErr(t, "write newer a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("newer-external\n"), 0o644))
@@ -279,7 +269,7 @@ func TestStageRefusesConcurrentIndexChangeUnderIndexLock(t *testing.T) {
 	planFresh, err := planOperation(t.Context(), dir, OperationRequest{
 		Kind:            "stage",
 		Entries:         []IndexEntry{{Path: "a.txt", Mode: "100644", Content: []byte("stale-stage\n")}},
-		ExpectedEntries: expectedIndexFor(t, dir, "a.txt"),
+		ExpectedEntries: []ExpectedIndexEntry{handExpectedStage0(t, dir, "a.txt", "100644")},
 	})
 	testutil.FailErr(t, "plan fresh stage", err)
 	testutil.FailErr(t, "write unrelated file", os.WriteFile(filepath.Join(dir, "other.txt"), []byte("unrelated-newer\n"), 0o644))
@@ -308,7 +298,7 @@ func TestStageReplacesTrackedFolderWithFile(t *testing.T) {
 	result, err := NewManager().Operate(t.Context(), dir, OperationRequest{
 		Kind:            "stage",
 		Entries:         []IndexEntry{{Path: "dir", Mode: "100644", Content: []byte("file-at-dir\n")}},
-		ExpectedEntries: expectedIndexFor(t, dir, "dir"),
+		ExpectedEntries: []ExpectedIndexEntry{handExpectedStage0(t, dir, "dir/a.txt", "100644")},
 	})
 	testutil.FailErr(t, "stage file replacing folder", err)
 	if result.Status != OperationCompleted {
@@ -325,7 +315,7 @@ func TestStageReplacesTrackedFolderWithFile(t *testing.T) {
 func TestStageRefusesConcurrentFileAtParentPath(t *testing.T) {
 	t.Parallel()
 	dir := stageFixture(t)
-	expectedBefore := expectedIndexFor(t, dir, "dir/a.txt")
+	expectedBefore := []ExpectedIndexEntry{}
 
 	// Concurrently stage a file at parent path "dir" before Operate rehearses.
 	testutil.FailErr(t, "write file dir", os.WriteFile(filepath.Join(dir, "dir"), []byte("parent-file\n"), 0o644))
@@ -349,7 +339,7 @@ func TestStageRefusesConcurrentFileAtParentPath(t *testing.T) {
 	result, err := NewManager().Operate(t.Context(), dir, OperationRequest{
 		Kind:            "stage",
 		Entries:         []IndexEntry{{Path: "dir/a.txt", Mode: "100644", Content: []byte("child\n")}},
-		ExpectedEntries: expectedIndexFor(t, dir, "dir/a.txt"),
+		ExpectedEntries: []ExpectedIndexEntry{handExpectedStage0(t, dir, "dir", "100644")},
 	})
 	testutil.FailErr(t, "stage child replacing parent file", err)
 	if result.Status != OperationCompleted {
@@ -371,7 +361,7 @@ func TestStageRefusesHeldIndexLockWithLockFileMessage(t *testing.T) {
 	result, err := NewManager().Operate(t.Context(), dir, OperationRequest{
 		Kind:            "stage",
 		Entries:         []IndexEntry{{Path: "a.txt", Mode: "100644", Content: []byte("blocked-by-lock\n")}},
-		ExpectedEntries: expectedIndexFor(t, dir, "a.txt"),
+		ExpectedEntries: []ExpectedIndexEntry{handExpectedStage0(t, dir, "a.txt", "100644")},
 		Review: func(_ context.Context, _ []RestoreFile) error {
 			return os.WriteFile(lockPath, []byte("held"), 0o600)
 		},
@@ -383,6 +373,9 @@ func TestStageRefusesHeldIndexLockWithLockFileMessage(t *testing.T) {
 	}
 	if !strings.Contains(result.Diagnostics, "index.lock") || (!strings.Contains(result.Diagnostics, "another Git command") && !strings.Contains(result.Diagnostics, "interrupted")) {
 		t.Fatalf("diagnostics = %q, want lock file path and another Git command / interrupted explanation", result.Diagnostics)
+	}
+	if !strings.Contains(result.Diagnostics, "wait") || !strings.Contains(result.Diagnostics, "remove") {
+		t.Fatalf("diagnostics = %q, want next-step guidance to wait or remove the lock file", result.Diagnostics)
 	}
 	if _, statErr := os.Stat(lockPath); statErr != nil {
 		t.Fatalf("held index.lock was removed or missing: %v", statErr)
