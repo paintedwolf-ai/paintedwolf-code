@@ -243,6 +243,20 @@ export async function clearPersistedLastSessionSnapshot(): Promise<void> {
   await persistAppState({ lastSessionSnapshot: undefined });
 }
 
+/** Clears the persisted boot snapshot on disk when it belongs to `scope`, preserving selection. */
+export async function clearPersistedLastSessionSnapshotForScope(
+  scope: SessionChatScope,
+): Promise<void> {
+  const projectId = scope.projectId.trim();
+  const sessionId = scope.sessionId.trim();
+  if (!projectId || !sessionId) return;
+  const raw = getAppStateSnapshot().lastSessionSnapshot;
+  const saved = isRecord(raw) ? parseScope(raw.scope) : null;
+  if (saved?.projectId === projectId && saved?.sessionId === sessionId) {
+    await clearPersistedLastSessionSnapshot();
+  }
+}
+
 /** Shared policy for retiring a session from persisted selection and cold-boot snapshot.
  *  Retiring the selected session also drops the snapshot: with no saved session id, cold
  *  boot restores the snapshot or the project's most recent chat, as it does for app state
@@ -282,18 +296,13 @@ export async function forgetPersistedLastSessionSnapshot(scope: SessionChatScope
 }
 
 export function seedSessionChatCacheFromPersisted(): SessionChatScope | null {
-  try {
-    const persisted = parsePersistedSessionSnapshot(
-      getAppStateSnapshot().lastSessionSnapshot,
-    );
-    if (!persisted) return null;
-    if (getSessionChatCache(persisted.scope)) return persisted.scope;
-    putSessionChatCache(toSessionChatSnapshot(persisted));
-    return persisted.scope;
-  } catch (err) {
-    console.warn("[session-chat-persist] ignoring unreadable persisted session cache", err);
-    return null;
-  }
+  const persisted = parsePersistedSessionSnapshot(
+    getAppStateSnapshot().lastSessionSnapshot,
+  );
+  if (!persisted) return null;
+  if (getSessionChatCache(persisted.scope)) return persisted.scope;
+  putSessionChatCache(toSessionChatSnapshot(persisted));
+  return persisted.scope;
 }
 
 export async function syncCachedProjectsToDisk(

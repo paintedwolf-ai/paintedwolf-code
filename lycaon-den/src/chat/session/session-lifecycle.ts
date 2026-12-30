@@ -15,6 +15,7 @@ import type { AppStore } from "../../store/app-state-model.ts";
 import type { RecentsStore } from "../../store/recents-store.ts";
 import type { ProjectsStore } from "../../store/projects-store.ts";
 import {
+  applySessionChatSnapshot,
   getSessionChatCache,
   rememberSessionChatFromStore,
   dropSessionChatCache,
@@ -372,22 +373,23 @@ export async function resumeChatSession(
     if (!shouldApply()) return;
     if (opts?.projectId?.trim() && cached.session.project_id?.trim() !== opts.projectId.trim()) {
       if (scope) dropSessionChatCache(scope);
-    } else {
-      appStore.actions.restoreSessionChatSnapshot(cached);
+    } else if (
+      applySessionChatSnapshot(appStore, cached) &&
+      appStore.state.currentSession?.id?.trim() === sid
+    ) {
       // Cached data retains the requested session identity.
-      if (appStore.state.currentSession?.id?.trim() === sid) {
-        if (recents) registerRecentTitle(recents, cached.session);
-        const reconciled = await reconcileActiveScope(appStore, client, projects, {
-          resumeVisible: true,
-          fromSessionSwitch: true,
-          shouldApply,
-          signal: opts?.signal,
-        });
-        if (reconciled === undefined || !shouldApply()) return;
-        if (scope) rememberSessionChatFromStore(appStore, scope);
-        return;
-      }
-      if (scope) dropSessionChatCache(scope);
+      if (recents) registerRecentTitle(recents, cached.session);
+      const reconciled = await reconcileActiveScope(appStore, client, projects, {
+        resumeVisible: true,
+        fromSessionSwitch: true,
+        shouldApply,
+        signal: opts?.signal,
+      });
+      if (reconciled === undefined || !shouldApply()) return;
+      if (scope) rememberSessionChatFromStore(appStore, scope);
+      return;
+    } else if (scope) {
+      dropSessionChatCache(scope);
     }
   }
 
