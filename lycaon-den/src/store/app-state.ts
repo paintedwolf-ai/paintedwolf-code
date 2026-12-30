@@ -7,7 +7,7 @@ import {
 import { mergeSessionMode, replaceSessionWithMode, sessionReceivesMode } from "../chat/session/session-mode-projection.ts";
 import { settleSessionModeIntent } from "../chat/session/session-mode-state.ts";
 import { $PROXY, createStore, getObserver, runWithOwner, type StoreSetter } from "solid-js";
-import { applySessionSnapshotToDraft } from "./app-state-helpers.ts";
+import { applySessionSnapshotToDraft } from "./apply-session-snapshot-to-draft.ts";
 import { projectMatchesDir } from "../api/project-path.ts";
 import { isEnterableSessionStatus } from "../api/session-status.generated.ts";
 import { replayBufferedChildMessageEvents } from "../chat/transcript/projection/worker-child-message-buffer.ts";
