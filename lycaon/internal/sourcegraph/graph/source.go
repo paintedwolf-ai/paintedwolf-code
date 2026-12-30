@@ -416,7 +416,7 @@ func (s *Source) list(ctx context.Context) error {
 	if s.named == nil {
 		s.inventory = sources(s.listed)
 	}
-	digest, err := digestOf(ctx, s.inventory, s.partial)
+	digest, err := digestOf(ctx, s.listed, s.partial)
 	if err != nil {
 		return err
 	}

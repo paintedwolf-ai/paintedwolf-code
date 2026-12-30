@@ -208,11 +208,11 @@ func TestSourceLoadPreparesParsersForNewRelationUnderSamePrefix(t *testing.T) {
 	s := NewSourceWithBudget(c, l, p, c.memory.external)
 	defer func() { _ = s.Close(); _ = c.Close() }()
 
-	// Populate s.compact so s.trimmable() is false.
+	// Start with the complete inventory.
 	if _, err := s.Load(t.Context(), []string{"definitions"}); err != nil {
 		t.Fatalf("load definitions: %v", err)
 	}
-	// Populate s.live for prefix py/ with relation nodes.
+	// Narrow the analysis to one language.
 	if _, err := s.LoadPrefix(t.Context(), []string{"nodes"}, "py/"); err != nil {
 		t.Fatalf("load prefix nodes: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestSourceLoadPreparesParsersForNewRelationUnderSamePrefix(t *testing.T) {
 	clear(c.byKey)
 	c.mu.Unlock()
 
-	// Request a new relation (calls) under the same prefix py/ while s.trimmable() is false.
+	// A binding query under the same prefix can need other Python modules.
 	if _, err := s.LoadPrefix(t.Context(), []string{"calls"}, "py/"); err != nil {
 		t.Fatalf("load prefix calls: %v", err)
 	}

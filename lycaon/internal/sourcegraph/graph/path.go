@@ -253,7 +253,16 @@ func (s *Source) loadBound(ctx context.Context, view PrefixInventory, key string
 	}
 	extra := slices.DeleteFunc(slices.Clone(files), func(f File) bool { return listed[f.Path] })
 	all := append(slices.Clone(s.listed), extra...)
-	return s.loadSubset(ctx, key, tables, sources(all), s.partial || partial, all, nil)
+	// With no stored bindings, parse the module namespaces these files can
+	// refer to. Other languages can still supply manifests in the layout.
+	languages := map[string]bool{}
+	for _, f := range files {
+		languages[moduleKey(f.Lang, "").lang] = true
+	}
+	needed := slices.DeleteFunc(sources(all), func(f File) bool {
+		return !languages[moduleKey(f.Lang, "").lang]
+	})
+	return s.loadSubset(ctx, key, tables, needed, s.partial || partial, all, nil)
 }
 
 // namingFiles lists files together with the markers and manifests outside them
