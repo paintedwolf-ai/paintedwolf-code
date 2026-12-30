@@ -52,6 +52,7 @@ func TestSourceSnapshotDeleteChecksUsePartialIndexes(t *testing.T) {
 	rows, err := database.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+deleteUnreferencedSourceSnapshot, "id", "2099-01-01")
 	testutil.FailErr(t, "explain delete", err)
 	defer func() { _ = rows.Close() }()
+	var sawCodeScans, sawInventory bool
 	for rows.Next() {
 		var id, parent, unused int
 		var detail string
@@ -59,6 +60,44 @@ func TestSourceSnapshotDeleteChecksUsePartialIndexes(t *testing.T) {
 		if strings.HasPrefix(detail, "SCAN code_scans") || strings.HasPrefix(detail, "SCAN source_inventory_state") {
 			t.Fatalf("reference check reads a whole table: %s", detail)
 		}
+		if strings.Contains(detail, "SEARCH code_scans") {
+			sawCodeScans = true
+		}
+		if strings.Contains(detail, "SEARCH source_inventory_state") {
+			sawInventory = true
+		}
 	}
 	testutil.FailErr(t, "finish plan", rows.Err())
+	if !sawCodeScans || !sawInventory {
+		t.Fatalf("delete plan missing indexed reference checks: code_scans=%v source_inventory_state=%v", sawCodeScans, sawInventory)
+	}
+
+	// Behavioral guard: a snapshot referenced by a code_scan is never deleted,
+	// while an unreferenced control snapshot is deleted.
+	ctx := t.Context()
+	for _, snapID := range []string{"snap-referenced", "snap-unreferenced"} {
+		_, err = database.ExecContext(ctx, `
+			INSERT INTO source_snapshots (id, roots_key, merkle_sha256, file_count, total_bytes, capture_quality, created_ts)
+			VALUES (?, 'rk', 'sha', 0, 0, 'exact', '2026-01-01T00:00:00Z')`, snapID)
+		testutil.FailErr(t, "seed "+snapID, err)
+	}
+	_, err = database.ExecContext(ctx, `
+		INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key, source_snapshot_id)
+		VALUES ('scan-1', '/proj', '["sast"]', 'pending', '2026-01-01T00:00:00Z', 'rk', 'snap-referenced')`)
+	testutil.FailErr(t, "seed referencing code_scan", err)
+
+	q := New(database)
+	for _, snapID := range []string{"snap-referenced", "snap-unreferenced"} {
+		_, err = q.DeleteUnreferencedSourceSnapshot(ctx, DeleteUnreferencedSourceSnapshotParams{
+			ID:        snapID,
+			CreatedTs: "2099-01-01T00:00:00Z",
+		})
+		testutil.FailErr(t, "delete "+snapID, err)
+	}
+	var keptRef, keptUnref int
+	testutil.FailErr(t, "check referenced snapshot", database.QueryRowContext(ctx, `SELECT count(*) FROM source_snapshots WHERE id = 'snap-referenced'`).Scan(&keptRef))
+	testutil.FailErr(t, "check unreferenced snapshot", database.QueryRowContext(ctx, `SELECT count(*) FROM source_snapshots WHERE id = 'snap-unreferenced'`).Scan(&keptUnref))
+	if keptRef != 1 || keptUnref != 0 {
+		t.Fatalf("snapshots after sweep: referenced=%d unreferenced=%d, want 1 and 0", keptRef, keptUnref)
+	}
 }

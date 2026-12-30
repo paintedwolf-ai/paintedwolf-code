@@ -20,7 +20,6 @@ func enableDirtyWAL(t *testing.T, source string) {
 	t.Helper()
 	writer, err := openCounted(fileDSN(source, writerDSNQuery), nil)
 	testutil.FailErr(t, "open legacy WAL writer", err)
-	defer func() { _ = writer.Close() }()
 	var mode string
 	testutil.FailErr(t, "enable WAL mode", writer.QueryRowContext(t.Context(), `PRAGMA journal_mode=WAL`).Scan(&mode))
 	if mode != "wal" {
@@ -30,6 +29,22 @@ func enableDirtyWAL(t *testing.T, source string) {
 	testutil.FailErr(t, "disable autocheckpoint", err)
 	_, err = writer.ExecContext(t.Context(), `INSERT OR REPLACE INTO store_meta(key, value) VALUES('d244_wal_probe', '1')`)
 	testutil.FailErr(t, "write uncheckpointed WAL frame", err)
+	// Hold a read-only snapshot open while closing the writer so SQLite does
+	// not checkpoint and truncate the WAL when the writer exits.
+	reader, err := openCounted(fileDSN(source, readerDSNQuery), nil)
+	testutil.FailErr(t, "open WAL pin reader", err)
+	tx, err := reader.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	testutil.FailErr(t, "pin WAL read snapshot", err)
+	var seen int
+	testutil.FailErr(t, "materialize WAL snapshot", tx.QueryRowContext(t.Context(), `SELECT count(*) FROM store_meta`).Scan(&seen))
+	testutil.FailErr(t, "close WAL writer", writer.Close())
+	testutil.FailErr(t, "release WAL pin tx", tx.Rollback())
+	testutil.FailErr(t, "close WAL pin reader", reader.Close())
+	info, err := os.Stat(source + "-wal")
+	testutil.FailErr(t, "stat uncheckpointed WAL", err)
+	if info.Size() == 0 {
+		t.Fatalf("expected nonempty WAL file after writer close, got 0 bytes")
+	}
 }
 
 func seedDirtyWALLegacyStore(t *testing.T) string {

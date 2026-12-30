@@ -52,4 +52,33 @@ func TestRecoveryMigrationRollsBackBeforeRecordingAndCompletesOnce(t *testing.T)
 	if state != "complete" || count != 1 {
 		t.Fatalf("final migration state %q retained %d rewritten rows, want complete with one row", state, count)
 	}
+
+	// Resuming a persisted compact state after reopen must complete compaction
+	// without re-running the rewrite callback.
+	const reopenOwner = "fixture-reopen"
+	_, err = database.ExecContext(ctx, `INSERT INTO recovery_storage (owner, state, updated_at) VALUES (?, 'compact', '2026-10-01T00:00:00Z')`, reopenOwner)
+	testutil.FailErr(t, "seed persisted compact state", err)
+	path := filepath.Join(t.TempDir(), "reopen.db")
+	db1, err := Open(path)
+	testutil.FailErr(t, "open reopen fixture", err)
+	_, err = db1.ExecContext(ctx, `INSERT INTO recovery_storage (owner, state, updated_at) VALUES (?, 'compact', '2026-10-01T00:00:00Z')`, reopenOwner)
+	testutil.FailErr(t, "seed compact state before close", err)
+	testutil.FailErr(t, "close before reopen", db1.Close())
+
+	db2, err := Open(path)
+	testutil.FailErr(t, "reopen fixture", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close reopened fixture", db2.Close()) })
+	called := false
+	testutil.FailErr(t, "resume persisted compact state", MigrateRecoveryStorage(ctx, db2, reopenOwner, func(context.Context, *sql.Tx) (bool, error) {
+		called = true
+		return false, errors.New("rewrite must not re-run when resuming compact state")
+	}))
+	if called {
+		t.Fatal("rewrite callback ran while resuming persisted compact state")
+	}
+	err = db2.QueryRowContext(ctx, "SELECT state FROM recovery_storage WHERE owner=?", reopenOwner).Scan(&state)
+	testutil.FailErr(t, "read resumed state", err)
+	if state != "complete" {
+		t.Fatalf("resumed migration state = %q, want complete", state)
+	}
 }
