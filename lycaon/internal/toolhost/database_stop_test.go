@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func TestDatabaseStopRecordsNotAvailable(t *testing.T) {
@@ -21,7 +22,7 @@ func TestDatabaseStopRecordsNotAvailable(t *testing.T) {
 			Reason:   "scope_widening",
 		},
 	}
-	stop := DatabaseStop(shell.RecordsNotAvailable, err, shell.Result{})
+	stop := projectpaths.DatabaseStop(shell.RecordsNotAvailable, err, shell.Result{})
 	if stop.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("stop.Code = %q, want COMMAND_RECORDS_NOT_AVAILABLE", stop.Code)
 	}
@@ -45,7 +46,7 @@ func TestDatabaseStopRecordsCopyRefused(t *testing.T) {
 			Target:    "notes",
 		},
 	}
-	stop := DatabaseStop(shell.RecordsCopyRefused, cause, shell.Result{Status: 1})
+	stop := projectpaths.DatabaseStop(shell.RecordsCopyRefused, cause, shell.Result{Status: 1})
 	if stop.Code != policycode.CommandRecordsCopyRefused {
 		t.Fatalf("stop.Code = %q, want COMMAND_RECORDS_COPY_REFUSED", stop.Code)
 	}
@@ -65,12 +66,12 @@ func TestDatabaseStopNamesTheFiltersThatHelp(t *testing.T) {
 	limit := func(filters ...string) error {
 		return &recordrelations.WorkLimitError{Relation: "git_commit_files", NarrowBy: filters, Err: graph.ErrLimit}
 	}
-	stop := DatabaseStop(shell.BudgetExceeded, limit("sha", "path"), shell.Result{})
+	stop := projectpaths.DatabaseStop(shell.BudgetExceeded, limit("sha", "path"), shell.Result{})
 	filters, _ := stop.Data["database_limit_filters"].([]string)
 	if stop.Data["database_limit"] != true || stop.Data["database_limit_relation"] != "git_commit_files" || !slices.Equal(filters, []string{"sha", "path"}) {
 		t.Fatalf("limit facts %v", stop.Data)
 	}
-	if _, set := DatabaseStop(shell.BudgetExceeded, limit(), shell.Result{}).Data["database_limit_relation"]; set {
+	if _, set := projectpaths.DatabaseStop(shell.BudgetExceeded, limit(), shell.Result{}).Data["database_limit_relation"]; set {
 		t.Fatal("a read already filtered by every helpful column was told to filter")
 	}
 }
