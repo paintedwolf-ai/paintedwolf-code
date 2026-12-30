@@ -184,13 +184,25 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
 		Locations:    []api.SecurityFindingLocation{{URI: "secret/x.go", StartLine: 2}},
 	}
+	visNew := api.SecurityFinding{
+		RuleID: "r.vis.new", Level: api.FindingLevelHigh, Message: "visible new",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-vis-new"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: "pkg/b.go", StartLine: 3}},
+	}
+	hidNew := api.SecurityFinding{
+		RuleID: "r.hid.new", Level: api.FindingLevelHigh, Message: "hidden new",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-hid-new"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: "secret/y.go", StartLine: 4}},
+	}
 	warns := []api.ScanWarning{
 		{File: "pkg/a.go", Kind: api.ScanWarningFilePartialParse, Message: "ok"},
 		{File: "secret/x.go", Kind: api.ScanWarningFilePartialParse, Message: "secret"},
 	}
 	seedScan("scan-scope-0001", "a1", "opengrep", []api.SecurityFinding{vis, hid}, nil, t0)
 	seedScan("scan-scope-0002", "a2", "gitleaks", []api.SecurityFinding{vis, hid}, warns, t0.Add(time.Second))
-	seedScan("scan-scope-0003", "a3", "opengrep", []api.SecurityFinding{vis, hid}, nil, t0.Add(2*time.Second))
+	seedScan("scan-scope-0003", "a3", "opengrep", []api.SecurityFinding{vis, hid, visNew, hidNew}, nil, t0.Add(2*time.Second))
 
 	views := ResultViews{
 		Reads:      sqlStore.Reads,
@@ -220,12 +232,20 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	if strings.Contains(listOut, "secret/x.go") {
 		t.Fatalf("runScanList leaked hidden path: %s", listOut)
 	}
+	for _, wantID := range []string{"scan-scope-0001", "scan-scope-0002", "scan-scope-0003"} {
+		if !strings.Contains(listOut, wantID) {
+			t.Fatalf("runScanList omitted allowed scan %s: %s", wantID, listOut)
+		}
+	}
 
 	// scan_query coverage view
 	covOut, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-scope-0002"}, "view": "coverage"}, tctx, coord, nil)
 	testutil.FailErr(t, "runScanQuery coverage", err)
 	if strings.Contains(covOut, "secret/x.go") {
 		t.Fatalf("coverage query leaked hidden warning: %s", covOut)
+	}
+	if !strings.Contains(covOut, "pkg/a.go") {
+		t.Fatalf("coverage query omitted allowed warning: %s", covOut)
 	}
 
 	// scan_query groups view
@@ -234,6 +254,9 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	if strings.Contains(grpOut, "r.hid") {
 		t.Fatalf("groups query leaked hidden rule: %s", grpOut)
 	}
+	if !strings.Contains(grpOut, "r.vis") {
+		t.Fatalf("groups query omitted allowed rule: %s", grpOut)
+	}
 
 	// multi-scan scan_query and multi-scan scan_summary
 	multiQ, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-scope-0001", "scan-scope-0002"}}, tctx, coord, nil)
@@ -241,17 +264,26 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	if strings.Contains(multiQ, "secret/x.go") {
 		t.Fatalf("multi-scan query leaked hidden finding: %s", multiQ)
 	}
+	if !strings.Contains(multiQ, "pkg/a.go") || !strings.Contains(multiQ, "r.vis") {
+		t.Fatalf("multi-scan query omitted allowed finding: %s", multiQ)
+	}
 	multiSum, err := views.runScanSummary(ctx, map[string]any{"scan_ids": []string{"scan-scope-0001", "scan-scope-0002"}, "view": "full"}, tctx, coord, nil)
 	testutil.FailErr(t, "multi-scan summary", err)
 	if strings.Contains(multiSum, "secret/x.go") || !strings.Contains(multiSum, `"withheld":true`) {
 		t.Fatalf("multi-scan summary unexpected: %s", multiSum)
 	}
+	if !strings.Contains(multiSum, "scan-scope-0001") || !strings.Contains(multiSum, "scan-scope-0002") {
+		t.Fatalf("multi-scan summary omitted allowed scans: %s", multiSum)
+	}
 
 	// scan_compare
 	cmpOut, err := views.runScanCompare(ctx, map[string]any{"old_scan_id": "scan-scope-0001", "new_scan_id": "scan-scope-0003"}, tctx, coord, nil)
 	testutil.FailErr(t, "runScanCompare", err)
-	if strings.Contains(cmpOut, "secret/x.go") {
+	if strings.Contains(cmpOut, "secret/x.go") || strings.Contains(cmpOut, "secret/y.go") {
 		t.Fatalf("runScanCompare leaked hidden finding: %s", cmpOut)
+	}
+	if !strings.Contains(cmpOut, "pkg/b.go") || !strings.Contains(cmpOut, "r.vis.new") {
+		t.Fatalf("runScanCompare omitted allowed new finding: %s", cmpOut)
 	}
 }
 
