@@ -451,7 +451,10 @@ export function subscribeEvents(
       if (stale()) return;
     }
     if (stale()) return;
-    await runReconcile(reason);
+    const cursor = await runReconcile(reason);
+    if (!closed && typeof cursor === "string" && cursor.trim() && !afterCursor) {
+      afterCursor = cursor.trim();
+    }
   };
 
   const stopFallback = () => {
@@ -739,6 +742,28 @@ export function subscribeEvents(
     void trackStream((async () => {
       await backoffBeforeReconnect();
       if (closed || version !== runVersion) return;
+      // Without a committed cursor, reconnecting cannot replay the failed first event.
+      // Reconcile authoritative state before reopening so the stream recovers cleanly.
+      if (!afterCursor && options.onReconcile) {
+        try {
+          await reconcile("replay_unavailable", { version, signal });
+          if (closed || version !== runVersion || signal.aborted) return;
+          deliveryQueue.cancel();
+          sessionRevisions.clear();
+          modeRevisions.clear();
+          snapshotReads.clear();
+          seenEventIds.clear();
+          seenEventOrder.length = 0;
+          applyFailurePending = false;
+          applyRecoveryOpenAttempted = false;
+          applyRecoveryOpenPending = false;
+          attempt = 0;
+        } catch (recoveryErr) {
+          if (closed || version !== runVersion || signal.aborted) return;
+          reopenAfterFailedApply(recoveryErr);
+          return;
+        }
+      }
       await run(version, signal, "reconnect");
     })());
   }

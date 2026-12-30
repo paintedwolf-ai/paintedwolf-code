@@ -618,6 +618,107 @@ describe("subscribeEvents", () => {
     vi.useRealTimers();
   });
 
+  it("reconciles and recovers connected status when the first event fails without a committed cursor", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    const statuses: string[] = [];
+    const openReasons: string[] = [];
+    const reconcile = vi.fn().mockResolvedValueOnce("cur-recovered-1");
+    let pass = 0;
+
+    async function* mockConnect(cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      // Real SSE streams without a cursor do not replay past events on reconnect.
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+      }
+      await new Promise(() => {});
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, _signal, cursor) => mockConnect(cursor),
+        onReconcile: reconcile,
+        onOpen: (reason) => openReasons.push(reason),
+        storeActions: {
+          setSidecarStatus: (status) => statuses.push(status),
+        } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(reconcile).toHaveBeenCalledWith("replay_unavailable"));
+    await vi.waitFor(() => expect(after).toEqual(["", "cur-recovered-1"]));
+    expect(statuses[statuses.length - 1]).toBe("connected");
+    expect(openReasons).toEqual(["initial", "reconnect"]);
+    await sub.close();
+    vi.useRealTimers();
+  });
+
+  it("retries first-event reconciliation after a transient reconcile failure", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    const statuses: string[] = [];
+    const reconcile = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("reconcile failed"))
+      .mockResolvedValueOnce("cur-recovered-2");
+    let pass = 0;
+
+    async function* mockConnect(cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+      }
+      await new Promise(() => {});
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, _signal, cursor) => mockConnect(cursor),
+        onReconcile: reconcile,
+        storeActions: {
+          setSidecarStatus: (status) => statuses.push(status),
+        } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(reconcile).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(after).toEqual(["", "cur-recovered-2"]));
+    expect(statuses[statuses.length - 1]).toBe("connected");
+    await sub.close();
+    vi.useRealTimers();
+  });
+
   it.each(["coalesced", "sorted", "retried"] as const)(
     "replays a failed middle event after a fast reconnect with %s messages",
     async (mode) => {
@@ -653,7 +754,11 @@ describe("subscribeEvents", () => {
       expect(after).toEqual(["", mode === "sorted" ? "" : "1"]);
       expect(settings).toHaveBeenCalledTimes(2);
       expect(handler).toHaveBeenCalledTimes(mode === "sorted" ? 2 : 1);
-      expect(reconcile).not.toHaveBeenCalled();
+      if (mode === "sorted") {
+        expect(reconcile).toHaveBeenCalledWith("replay_unavailable");
+      } else {
+        expect(reconcile).not.toHaveBeenCalled();
+      }
       sub.resumeAfter("3");
       await vi.advanceTimersByTimeAsync(50);
       expect(after[after.length - 1]).toBe("3");
