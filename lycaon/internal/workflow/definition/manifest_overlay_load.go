@@ -21,6 +21,9 @@ func ResolveAllManifests(raw map[string]Manifest) (map[string]Manifest, error) {
 		if err := ValidatePhaseTargets(eff); err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
+		if err := validateTopologyStageBindings(eff); err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
 		resolved[key] = eff
 	}
 	if err := validateUniqueSessionCreateAttach(resolved); err != nil {
