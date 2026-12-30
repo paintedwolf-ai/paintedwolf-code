@@ -44,9 +44,10 @@ func TestRunnerIngestUsesExactLandingAttributionAndStablePaths(t *testing.T) {
 	store := scanbase.NewSQLStore(sqlDB)
 	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	rec := api.CodeScan{
-		ID: "scan-1", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
+		ScanSource: api.ScanSource{SourceSnapshotID: publishTestSnapshot(t, snapshots, projectDir)},
+		ID:         "scan-1", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
 		ScannerID: "sast-one", Status: api.CodeScanStatusRunning, CreatedAt: time.Now().UTC(),
-		DelegationID: "dep-1", SourceSnapshotID: publishTestSnapshot(t, snapshots, projectDir), Trigger: api.ScanTriggerLandedChange,
+		DelegationID: "dep-1", Trigger: api.ScanTriggerLandedChange,
 		ClaimToken: "claim-scan-1",
 	}
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), rec, []string{filepath.Join(projectDir, "src")}, ""))

@@ -2828,6 +2828,18 @@
       "emit": "guard:workflow",
       "summary": "The accounting view of scan_query has no active workflow run to account for."
     },
+    "SCAN_RECEIPT": {
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "{% if paintedwolf.scan_active %}{% if paintedwolf.scan_wait_ended %}The wait ended while scans were still pending.{% else %}Scan work is pending.{% endif %} Do not start it again.{% if paintedwolf.scan_wait %} Wait for completion with {{ paintedwolf.scan_wait }}.{% endif %} {% else %}{% if paintedwolf.scan_failed %}{% if paintedwolf.scan_not_started %}Some scanners did not start.{% else %}Some scans failed or stopped.{% endif %} Check per_scan for each scanner's outcome. {% else %}{% if paintedwolf.scan_incomplete %}Coverage is incomplete. Check per_scan for warnings. {% else %}{% if paintedwolf.scan_has_findings %}The scan found issues. {% else %}The scan completed with no findings.{% endif %}{% endif %}{% endif %}{% endif %} {% if paintedwolf.scan_uncovered %}Check uncovered_roots for missing categories by folder.{% endif %} {% if paintedwolf.scan_read %}{% if paintedwolf.scan_active %}After completion, use{% else %}For details, use{% endif %} {{ paintedwolf.scan_read }}.{% endif %}"
+    },
+    "SCAN_WORKER_EVIDENCE": {
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "## Scan evidence\n{% if paintedwolf.scan_inspection_tools %}Read completed results by scan_ids with {{ paintedwolf.scan_inspection_tools }}.{% endif %}"
+    },
     "SECRET_GENERATE_INVALID": {
       "branch_instruction": "Keep the value host-generated and use the documented bounds",
       "category": "recoverable",

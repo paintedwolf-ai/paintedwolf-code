@@ -977,6 +977,39 @@ host_facts:
  - name: paintedwolf.scan_no_engines
    type: bool
    diagnostic: true
+ - name: paintedwolf.scan_active
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_wait_ended
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_not_started
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_incomplete
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_has_findings
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_uncovered
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.scan_wait
+   type: string
+   diagnostic: true
+ - name: paintedwolf.scan_read
+   type: string
+   diagnostic: true
+ - name: paintedwolf.scan_inspection_tools
+   type: string
+   diagnostic: true
+ - name: paintedwolf.scan_selection_fault
+   type: string
+   diagnostic: true
  - name: paintedwolf.redirect_secret_references
    type: list<string>
    diagnostic: true

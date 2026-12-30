@@ -21,8 +21,9 @@ func TestLiveRunnerRescuesItsClaimBeforeExpirySweep(t *testing.T) {
 	store := scanbase.NewSQLStore(sqlDB)
 	store.SetEventOutbox(eventoutbox.New(sqlDB, nil))
 	testutil.FailErr(t, "insert", store.Runs.Insert(t.Context(), api.CodeScan{
-		ID: "scan-resume", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
-		Status: api.CodeScanStatusPending, SourceSnapshotID: "snapshot-1",
+		ScanSource: api.ScanSource{SourceSnapshotID: "snapshot-1"},
+		ID:         "scan-resume", CanonicalPath: projectDir, Categories: []api.ScanCategory{api.ScanCategorySAST},
+		Status: api.CodeScanStatusPending,
 	}, nil, ""))
 	claimed, err := store.Runs.ClaimNext(t.Context())
 	testutil.FailErr(t, "claim", err)

@@ -37,8 +37,8 @@ func setupScopedHistoryFixture(t *testing.T, dbName string) (ResultViews, *scanb
 	seedScan := func(id, assessID, scanner, snapID string, findings, introduced, fixed []api.SecurityFinding, at time.Time) {
 		t.Helper()
 		rec := api.CodeScan{
-			ID: id, AssessmentID: assessID, CanonicalPath: canonA,
-			SourceSnapshotID: snapID, ScannerID: scanner,
+			ScanSource: api.ScanSource{SourceSnapshotID: snapID, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+			ID:         id, AssessmentID: assessID, CanonicalPath: canonA, ScannerID: scanner,
 			Categories: []api.ScanCategory{api.ScanCategorySAST},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: api.ScanTargetFull,
@@ -48,7 +48,6 @@ func setupScopedHistoryFixture(t *testing.T, dbName string) (ResultViews, *scanb
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 		testutil.FailErr(t, "insert "+id, sqlStore.Runs.Insert(ctx, rec, nil, ""))

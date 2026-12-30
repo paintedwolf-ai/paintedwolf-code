@@ -63,8 +63,8 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 
 	makeScan := func(id, scanner string, at time.Time) api.CodeScan {
 		return api.CodeScan{
-			ID: id, AssessmentID: passID, CanonicalPath: rootPath,
-			SourceSnapshotID: "snap-" + passID, ScannerID: scanner,
+			ScanSource: api.ScanSource{SourceSnapshotID: "snap-" + passID, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+			ID:         id, AssessmentID: passID, CanonicalPath: rootPath, ScannerID: scanner,
 			Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
 			Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
 			ExecutionManifest: &api.ScanExecutionManifest{
@@ -73,7 +73,6 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 	}
@@ -95,7 +94,6 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 		ID: passID, CanonicalPath: rootPath, Scanners: []string{"opengrep", "gitleaks"},
 		Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
 	}))
-	testutil.FailErr(t, "bind og", sqlStore.FullPasses.BindFullPassScan(ctx, passID, "scan-og"))
 	testutil.FailErr(t, "set gitleaks owed", sqlStore.Series.UpsertSeries(ctx, scanbase.SeriesRow{
 		CanonicalPath: rootPath, ScannerID: "gitleaks", DesiredPassID: passID,
 	}))
@@ -119,7 +117,6 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 					bindErr = err
 					return
 				}
-				bindErr = sqlStore.FullPasses.BindFullPassScan(context.Background(), passID, "scan-gl")
 				clearErr = sqlStore.Series.UpsertSeries(context.Background(), scanbase.SeriesRow{
 					CanonicalPath: rootPath, ScannerID: "gitleaks",
 				})
@@ -181,8 +178,8 @@ func TestWorkflowObligationFrozenRootReplacementWithRetainedFindingsAndInvalidPr
 
 	makeScan := func(id string, created time.Time) api.CodeScan {
 		return api.CodeScan{
-			ID: id, AssessmentID: passID, CanonicalPath: rootPath,
-			SourceSnapshotID: "snap-replace", ScannerID: "lycaon-sast",
+			ScanSource: api.ScanSource{SourceSnapshotID: "snap-replace", SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+			ID:         id, AssessmentID: passID, CanonicalPath: rootPath, ScannerID: "lycaon-sast",
 			Categories: []api.ScanCategory{api.ScanCategorySAST},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerPhaseEnter,
 			TargetKind: api.ScanTargetFull,
@@ -192,14 +189,12 @@ func TestWorkflowObligationFrozenRootReplacementWithRetainedFindingsAndInvalidPr
 				FingerprintScheme: api.ScanFingerprintScheme,
 			},
 			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: created,
 		}
 	}
 
 	// 1. Predecessor scan bound to the pass and superseded.
 	testutil.FailErr(t, "insert old scan", sqlStore.Runs.Insert(ctx, makeScan("scan-old-replaced", t0), nil, ""))
-	testutil.FailErr(t, "bind old scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, "scan-old-replaced"))
 	_, err = rawDB.ExecContext(ctx, `UPDATE code_scans SET status = 'superseded', error = 'superseded' WHERE id = 'scan-old-replaced'`)
 	testutil.FailErr(t, "supersede old scan", err)
 
@@ -211,7 +206,6 @@ func TestWorkflowObligationFrozenRootReplacementWithRetainedFindingsAndInvalidPr
 		Locations:    []api.SecurityFindingLocation{{URI: "app/query.go", StartLine: 42}},
 	}
 	testutil.FailErr(t, "insert replacement scan", sqlStore.Runs.Insert(ctx, makeScan("scan-new-complete", t0.Add(time.Second)), nil, ""))
-	testutil.FailErr(t, "bind replacement scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, "scan-new-complete"))
 	claimed, err := sqlStore.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim replacement scan", err)
 	won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{

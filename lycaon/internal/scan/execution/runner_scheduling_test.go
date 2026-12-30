@@ -59,9 +59,9 @@ func TestRunnerSleepsIdleAndWakesForCommittedScan(t *testing.T) {
 	}
 	scantest.AssertQuiet(t, database)
 	testutil.FailErr(t, "insert scan after idle", store.Runs.Insert(t.Context(), api.CodeScan{
-		ID: "wake-scan", CanonicalPath: root, ScannerID: scanner.ID(),
+		ScanSource: api.ScanSource{SourceSnapshotID: snapshot},
+		ID:         "wake-scan", CanonicalPath: root, ScannerID: scanner.ID(),
 		Categories: []api.ScanCategory{api.ScanCategorySecurity}, Status: api.CodeScanStatusPending,
-		SourceSnapshotID: snapshot,
 	}, nil, ""))
 	select {
 	case scan := <-terminal:
@@ -128,9 +128,9 @@ func TestRunnerIdleRendezvousWaitsForPendingPassAfterWakeConsumed(t *testing.T) 
 	testutil.FailErr(t, "wait for startup idle", waitRunnerIdle(t.Context(), runner))
 
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), api.CodeScan{
-		ID: "forced-interleave-scan", CanonicalPath: root, ScannerID: scanner.ID(),
+		ScanSource: api.ScanSource{SourceSnapshotID: snapshot},
+		ID:         "forced-interleave-scan", CanonicalPath: root, ScannerID: scanner.ID(),
 		Categories: []api.ScanCategory{api.ScanCategorySecurity}, Status: api.CodeScanStatusPending,
-		SourceSnapshotID: snapshot,
 	}, nil, ""))
 	select {
 	case scan := <-terminal:
