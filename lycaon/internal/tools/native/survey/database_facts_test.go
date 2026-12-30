@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -222,5 +224,66 @@ func checkImportPackages(t *testing.T, imports, packages [][]any) {
 	}
 	if !goImport || !pythonImport {
 		t.Fatalf("imports %v disagree with packages %v", imports, packages)
+	}
+}
+
+// Reading stored declarations, a live path and a cached answer in one command
+// must keep the same file identities even without a watcher.
+func TestStoredAndLiveQuestionsKeepOneGeneration(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	for _, storedFirst := range []bool{true, false} {
+		for _, change := range []string{"none", "rewrite", "remove", "add"} {
+			t.Run(fmt.Sprintf("storedFirst=%t/%s", storedFirst, change), func(t *testing.T) {
+				root := t.TempDir()
+				tc := testfixture.Context(root)
+				tc.Identity.ProjectID = "p"
+				const name = "lib.py"
+				if change != "add" {
+					writeSurveyFixtureFile(t, root, name, []byte("def old(): return 1\n"))
+				}
+				writeSurveyFixtureFile(t, root, "keep.py", []byte("def keep(): return 2\n"))
+				view, source, _ := scopedSource(t, root, tc)
+				view.Catalog = sourcecatalog.New()
+				t.Cleanup(func() { testutil.FailErr(t, "drain catalog", view.Catalog.Drain(context.Background())) })
+				ask := func(stored bool) error {
+					tables := []string{"files"}
+					var snap relation.Snapshot
+					var err error
+					if stored {
+						var ok bool
+						snap, ok, err = source.LoadQuestion(t.Context(), tables, relation.Question{})
+						if err == nil && !ok {
+							t.Fatal("the stored listing was unavailable")
+						}
+					} else {
+						snap, err = source.LoadPath(t.Context(), tables, name)
+					}
+					if err != nil {
+						return err
+					}
+					found := slices.ContainsFunc(snap.Tables["files"], func(row []any) bool { return row[0] == name })
+					if found != (change != "add") {
+						t.Fatalf("inconsistent listing: %v", snap.Tables["files"])
+					}
+					return nil
+				}
+				testutil.FailErr(t, "first statement", ask(storedFirst))
+				switch change {
+				case "rewrite", "add":
+					writeSurveyFixtureFile(t, root, name, []byte("def new(): return 1\n"))
+				case "remove":
+					testutil.FailErr(t, "remove file", os.Remove(filepath.Join(root, name)))
+				}
+				err := ask(!storedFirst)
+				if change != "none" {
+					if !errors.Is(err, graph.ErrRevoked) {
+						t.Fatalf("mixed file generations accepted or misclassified: %v", err)
+					}
+					return
+				}
+				testutil.FailErr(t, "other reader", err)
+				testutil.FailErr(t, "repeat first reader", ask(storedFirst))
+			})
+		}
 	}
 }
