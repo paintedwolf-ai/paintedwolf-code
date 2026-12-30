@@ -30,6 +30,8 @@ func TestRecordedConnectionsRoundTripAndRefuseUnknownShapes(t *testing.T) {
 		`{"format_version":99,"view_id":"view","root_id":"primary","mount_path":"/m"}`,
 		`{"format_version":1,"view_id":"view","root_id":"primary","mount_path":"/m","future":true}`,
 		`{"format_version":1,"view_id":"view","root_id":"other","mount_path":"/m"}`,
+		`{"format_version":1,"view_id":"view","root_id":"primary","mount_path":"/m"}{"format_version":1}`,
+		`{"format_version":1,"view_id":"view","root_id":"primary","mount_path":"/m"} trailing`,
 		`not json`,
 	} {
 		if err := os.WriteFile(path, []byte(unknown), 0o600); err != nil {
