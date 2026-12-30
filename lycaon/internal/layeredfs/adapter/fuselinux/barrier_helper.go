@@ -68,6 +68,17 @@ func recordHelperFinished(a *Adapter, viewID string, pid int) {
 	helperRegMu.Unlock()
 }
 
+func clearHelperTracker(a *Adapter, viewID string) {
+	helperRegMu.Lock()
+	if byView := helperTrackers[a]; byView != nil {
+		delete(byView, viewID)
+		if len(byView) == 0 {
+			delete(helperTrackers, a)
+		}
+	}
+	helperRegMu.Unlock()
+}
+
 func resolveHelperExecutable(a *Adapter) (string, error) {
 	helperRegMu.Lock()
 	fn := execPathHooks[a]
