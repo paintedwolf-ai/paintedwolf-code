@@ -163,9 +163,8 @@ func setupLinkedWorktreePromoteFixture(t *testing.T, editWorker bool) linkedWork
 		gittest.Run(t, task.WorkspaceRoot, "add", "app.txt", "worker_added.txt")
 		gittest.Run(t, task.WorkspaceRoot, "commit", "--author=Worker Author <worker@example.com>", "-m", "worker linked worktree commit")
 	} else {
-		testutil.FailErr(t, "worker edit app.txt", os.WriteFile(filepath.Join(task.WorkspaceRoot, "app.txt"), []byte("converged-edit\n"), 0o644))
-		gittest.Run(t, task.WorkspaceRoot, "add", "app.txt")
-		gittest.Run(t, task.WorkspaceRoot, "commit", "--author=Worker Author <worker@example.com>", "-m", "worker converged commit")
+		// Record an empty-tree worker commit so the checkpoint manifest has zero file entries.
+		gittest.Run(t, task.WorkspaceRoot, "commit", "--allow-empty", "--author=Worker Author <worker@example.com>", "-m", "worker empty manifest commit")
 	}
 
 	if won, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); err != nil || !won {
@@ -253,14 +252,11 @@ func TestPromoteOverlayOnRegisteredLinkedWorktree(t *testing.T) {
 func TestPromoteOverlayEmptyOnRegisteredLinkedWorktree(t *testing.T) {
 	ctx := t.Context()
 	f := setupLinkedWorktreePromoteFixture(t, false)
-	// Converge the linked worktree to the exact worker bytes so PromoteOverlay takes the
-	// finalizeEmptyPromote path while still importing checkpoint Git refs.
-	testutil.FailErr(t, "converge worktree app.txt", os.WriteFile(filepath.Join(f.worktreeDir, "app.txt"), []byte("converged-edit\n"), 0o644))
 
 	result, err := f.service.PromoteOverlay(ctx, "parent", f.jobID, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "PromoteOverlay empty", err)
-	if result.Status != api.WorkerMergeStatusMerged {
-		t.Fatalf("empty PromoteOverlay status = %q, want %q (result=%+v)", result.Status, api.WorkerMergeStatusMerged, result)
+	if result.Status != api.WorkerMergeStatusMerged || len(result.Paths) != 0 {
+		t.Fatalf("empty PromoteOverlay = %+v, want merged with 0 paths", result)
 	}
 
 	primaryApp, err := os.ReadFile(filepath.Join(f.primaryDir, "app.txt"))
