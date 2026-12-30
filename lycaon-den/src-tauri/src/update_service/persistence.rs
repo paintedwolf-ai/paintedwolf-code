@@ -424,20 +424,69 @@ mod tests {
             rollout_bucket: 37,
         };
         write_preferences(&root, &initial).unwrap();
+
+        // Hold preferences.lock so both concurrent writers genuinely contend on the lock.
+        let held_lock = super::super::record_lock::acquire(&root, PREFERENCES_LOCK_FILE).unwrap();
         let dir_a = root.to_path_buf();
         let dir_b = root.to_path_buf();
         let stale_a = initial.clone();
         let stale_b = initial.clone();
-        let (res_a, res_b) = tokio::join!(
-            update_preferences_in(&dir_a, &stale_a, Some(false), None),
-            update_preferences_in(&dir_b, &stale_b, None, Some(UpdateChannel::Preview)),
+        let task_a = tokio::spawn(async move {
+            update_preferences_in(&dir_a, &stale_a, Some(false), None).await
+        });
+        let task_b = tokio::spawn(async move {
+            update_preferences_in(&dir_b, &stale_b, None, Some(UpdateChannel::Preview)).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        assert!(
+            !task_a.is_finished() && !task_b.is_finished(),
+            "preference updates must block while preferences.lock is held"
         );
-        res_a.unwrap();
-        res_b.unwrap();
+        drop(held_lock);
+
+        let (res_a, res_b) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(task_a, task_b)
+        })
+        .await
+        .expect("contended preference updates must finish after lock release");
+        res_a.unwrap().unwrap();
+        res_b.unwrap().unwrap();
         let final_prefs = read_durable_preferences(&root).unwrap().unwrap();
         assert!(!final_prefs.automatic_updates_enabled);
         assert_eq!(final_prefs.channel, UpdateChannel::Preview);
         assert_eq!(final_prefs.rollout_bucket, 37);
+
+        // Contend a setting change directly against a journal commit holding preferences.lock.
+        let commit_dir = root.to_path_buf();
+        let (in_commit_tx, in_commit_rx) = std::sync::mpsc::channel::<()>();
+        let (release_commit_tx, release_commit_rx) = std::sync::mpsc::channel::<()>();
+        let commit_thread = std::thread::spawn(move || {
+            let _lock =
+                super::super::record_lock::acquire(&commit_dir, PREFERENCES_LOCK_FILE).unwrap();
+            in_commit_tx.send(()).unwrap();
+            release_commit_rx.recv().unwrap();
+        });
+        in_commit_rx.recv().unwrap();
+
+        let dir_c = root.to_path_buf();
+        let stale_c = final_prefs.clone();
+        let task_c = tokio::spawn(async move {
+            update_preferences_in(&dir_c, &stale_c, Some(true), None).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        assert!(
+            !task_c.is_finished(),
+            "setting change must wait while commit holds preferences.lock"
+        );
+        release_commit_tx.send(()).unwrap();
+        commit_thread.join().unwrap();
+        let updated = tokio::time::timeout(std::time::Duration::from_secs(5), task_c)
+            .await
+            .expect("setting change must complete after commit releases lock")
+            .unwrap()
+            .unwrap();
+        assert!(updated.automatic_updates_enabled);
+        assert_eq!(updated.channel, UpdateChannel::Preview);
     }
     #[tokio::test]
     async fn automatic_updates_allowed_fails_closed_on_malformed_or_unreadable_and_preserves_first_use() {

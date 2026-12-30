@@ -77,4 +77,53 @@ fn vendored_glib_matches_its_provenance() {
          re-vendoring the crates.io archive and reapplying the recorded patch, then updating the digests.\n  {}",
         drift.join("\n  ")
     );
+
+    // Verify Cargo.lock resolves glib 0.18.5 from the local vendored path (no crates.io source),
+    // while allowing newer glib (e.g. 0.22.x) from crates.io.
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cargo_lock = fs::read_to_string(manifest_dir.join("Cargo.lock")).unwrap();
+    let mut saw_vendored_018 = false;
+    for block in cargo_lock.split("\n[[package]]\n") {
+        let mut name = None;
+        let mut version = None;
+        let mut source = None;
+        for line in block.lines() {
+            if let Some(v) = line.strip_prefix("name = ") {
+                name = Some(v.trim_matches('"'));
+            } else if let Some(v) = line.strip_prefix("version = ") {
+                version = Some(v.trim_matches('"'));
+            } else if let Some(v) = line.strip_prefix("source = ") {
+                source = Some(v.trim_matches('"'));
+            }
+        }
+        if name == Some("glib") {
+            if let Some(ver) = version {
+                if ver.starts_with("0.18.") {
+                    assert_eq!(ver, "0.18.5", "unexpected glib 0.18.x version {ver}");
+                    assert!(
+                        source.is_none(),
+                        "glib {ver} must resolve from vendored path, not {source:?}"
+                    );
+                    saw_vendored_018 = true;
+                }
+            }
+        }
+    }
+    assert!(
+        saw_vendored_018,
+        "Cargo.lock must contain path-resolved glib 0.18.5"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn vendored_glib_variant_str_iter_reads_all_items() {
+    use gtk::glib::Variant;
+    let items = ["alpha", "beta", "gamma"];
+    let variant = Variant::from(&items[..]);
+    let collected: Vec<&str> = variant
+        .array_iter_str()
+        .expect("string array GVariant")
+        .collect();
+    assert_eq!(collected, items);
 }
