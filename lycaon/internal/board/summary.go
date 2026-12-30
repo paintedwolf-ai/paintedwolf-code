@@ -12,7 +12,6 @@ import (
 // BuildBoardSummary renders a one-line coordination headline for pack_board output.
 func BuildBoardSummary(snap api.BoardSnapshot) string {
 	tasks := packboard.WorkerTasksFromSnapshot(snap)
-	promotePaths := packboard.PromotePathsFromSnapshot(snap)
 
 	outcomes := packboard.CountWorkerOutcomes(tasks)
 	inFlight := len(tasks) - outcomes.Total()
@@ -39,17 +38,7 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 			inFlight++
 		}
 	}
-	merges := packboard.CountOverlayMerges(tasks)
-	var conflicts int
-
-	for _, job := range promotePaths {
-		for _, p := range job.Paths {
-			if p.Status == api.WorkerPromotePathOutcomeConflict {
-				conflicts++
-			}
-		}
-	}
-
+	merges := packboard.CountOverlayMerges(tasks, packboard.OverlayMergePlanFromSnapshot(snap))
 	var parts []string
 	switch {
 	case inFlight > 0:
@@ -74,15 +63,6 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 			label = "pending merge"
 		}
 		parts = append(parts, fmt.Sprintf("%d overlay(s) %s", merges[status], label))
-	}
-	if conflicts > 0 {
-		parts = append(parts, fmt.Sprintf("%d path(s) in conflict (preview)", conflicts))
-	} else if merges[api.WorkerMergeStatusPending] > 0 || merges[api.WorkerMergeStatusRebasing] > 0 {
-		if len(promotePaths) > 0 {
-			parts = append(parts, "no preview conflicts cached")
-		} else {
-			parts = append(parts, "promote or reject pending overlays")
-		}
 	}
 	return strings.Join(parts, ". ") + "."
 }

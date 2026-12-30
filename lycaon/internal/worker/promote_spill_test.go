@@ -357,20 +357,12 @@ func TestOverlayToolResultPropertyCeilingAndAccounting(t *testing.T) {
 			out := makeSyntheticMergeResult(tc.mode, tc.status, tc.clean, tc.conflicts, tc.dropped, tc.pathLen, tc.resBytes, hostDir, tc.name)
 			if tc.name == "many_handles" {
 				for i := 0; i < 60; i++ {
-					out.PromoteAfter = append(out.PromoteAfter, fmt.Sprintf("result-after-%02d", i))
-					out.BlockedBy = append(out.BlockedBy, fmt.Sprintf("result-block-%02d", i))
 					out.OverlapOverlayIDs = append(out.OverlapOverlayIDs, fmt.Sprintf("result-overlap-%02d", i))
 				}
 			}
 			proj := mustProjectOverlay(t, out)
 			assertOverlayResultInvariants(t, out, proj)
 			if tc.name == "many_handles" {
-				if len(proj.PromoteAfter) != worker.MaxOverlayHandleList || proj.PromoteAfterOmitted != 36 {
-					t.Fatalf("promote_after=%d omitted=%d", len(proj.PromoteAfter), proj.PromoteAfterOmitted)
-				}
-				if len(proj.BlockedBy) != worker.MaxOverlayHandleList || proj.BlockedByOmitted != 36 {
-					t.Fatalf("blocked_by=%d omitted=%d", len(proj.BlockedBy), proj.BlockedByOmitted)
-				}
 				if len(proj.OverlapOverlayIDs) != worker.MaxOverlayHandleList || proj.OverlapOverlayIDsOmitted != 36 {
 					t.Fatalf("overlap=%d omitted=%d", len(proj.OverlapOverlayIDs), proj.OverlapOverlayIDsOmitted)
 				}

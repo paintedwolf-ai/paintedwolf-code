@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -73,7 +74,7 @@ type PromotedDocumentWriter interface {
 
 // MergeSessionLister supplies pending and live overlay sets.
 type MergeSessionLister interface {
-	ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
+	OpenResults(ctx context.Context, projectID, sessionID, previewJob string) ([]overlayplan.LatestResult, error)
 	ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 }
 
@@ -210,7 +211,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		return api.WorkerMergeResult{}, err
 	}
 	out.ChangedPaths = workercompletion.EntryPaths(entries)
-	mergePaths, scope, err := s.resolvePreviewMergePaths(ctx, jobID, task, roots, paths, out.ChangedPaths)
+	mergePaths, err := s.resolvePreviewMergePaths(ctx, jobID, task, roots, paths, out.ChangedPaths)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -236,25 +237,24 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.Status = api.WorkerMergeStatusPending
 	s.attachSourceEvidence(ctx, task, &out, entries, checkpointID)
 	s.reviews.replace(jobID, assessment.checkpointPreview, assessment.shownFiles())
-	s.recordPromoteOutput(ctx, sessionID, jobID, &out, scope)
 	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	return out, nil
 }
 
-func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, roots []projectroot.RootRef, paths, changed []string) ([]string, promoteScope, error) {
+func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, roots []projectroot.RootRef, paths, changed []string) ([]string, error) {
 	mergePaths := changed
 	if len(paths) > 0 {
 		validated, err := validatePromotePaths(task, roots, changed, unionPromotePaths(paths))
 		if err != nil {
-			return nil, fileSelection, err
+			return nil, err
 		}
 		mergePaths = validated
 	}
 	if len(mergePaths) == 0 {
 		sample, _ := BoundRejectPathList(changed)
-		return nil, fileSelection, s.reject(ctx, policycode.OverlayPromoteNoPaths, map[string]any{"job_id": jobID, "remaining_overlay_paths": sample})
+		return nil, s.reject(ctx, policycode.OverlayPromoteNoPaths, map[string]any{"job_id": jobID, "remaining_overlay_paths": sample})
 	}
-	return mergePaths, scopeOfPaths(changed, mergePaths), nil
+	return mergePaths, nil
 }
 
 func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.WorkerTask, out *api.WorkerMergeResult, entries []workercompletion.ChangedEntry, checkpointID string) {
@@ -347,9 +347,6 @@ func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) [
 type MergeReconcileRegistrar interface {
 	SetMergeReconcilePaths(sessionID string, paths []string)
 	ClearMergeReconcilePaths(sessionID string)
-	RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus)
-	RecordOverlayPreviewSummary(sessionID, jobID string, out *api.WorkerMergeResult)
-	ClearPromotePathStatus(sessionID, jobID string)
 }
 type PromoteCapture interface {
 	RecordPromotedPrimaryPaths(context.Context, string, []tools.PrimaryMutation)

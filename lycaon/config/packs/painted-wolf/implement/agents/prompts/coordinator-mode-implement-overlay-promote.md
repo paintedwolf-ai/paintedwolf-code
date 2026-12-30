@@ -11,4 +11,4 @@ Review delivered worker results against the requested outcome{% if profile_has_p
 
 ### This turn
 
-{% if siblings_in_flight > 0 %}Workers are still running: review and land here, and leave checks that need to run until they finish or give them to a worker. {% endif %}Stacked results (`OVERLAY_REBASE_CONFLICT`, `OVERLAY_PARENT_REJECTED`) first, then resolve each unresolved result handle in order.
+{% if siblings_in_flight > 0 %}Workers are still running: review and land here, and leave checks that need to run until they finish or give them to a worker. {% endif %}Stacked results (`OVERLAY_REBASE_CONFLICT`, `OVERLAY_PARENT_REJECTED`) first, then resolve each unresolved result handle.

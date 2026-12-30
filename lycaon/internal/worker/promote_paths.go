@@ -337,7 +337,7 @@ func buildPromoteSpillResult(out api.WorkerMergeResult, assessment PromoteAssess
 	for i, c := range assessment.Conflicts {
 		conflict := projectConflictForSpill(c)
 		if i < len(out.Conflicts) {
-			conflict.OverlapWorkerIDs = out.Conflicts[i].OverlapWorkerIDs
+			conflict.OverlapOverlayIDs = out.Conflicts[i].OverlapOverlayIDs
 		}
 		spill.Conflicts = append(spill.Conflicts, conflict)
 	}

@@ -197,38 +197,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Profiles = profiles.New(store.Sessions, &m.Catalog, m.Workspace)
 	m.ToolPolicy = policyfacts.New(m.Profiles)
 	m.Coordinator.Feedback = policyfeedback.New()
-	workerState := workeroutcomes.NewState(workeroutcomes.StatePorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, Verification: m.Verification, Workspace: m.Workspace, OverlayChanges: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
-		return InspectOverlayChanges(ctx, task, roots, "")
-	}})
-	m.Coordinator.Loading = loading.New(store.Sessions, store.Compaction, store.Turns, m.Workspace, router, models, tracker, nil, m.Profiles.EffectiveSkillsForProfile, workerState.ForSession)
-	m.Coordinator.Loading.SetTextScreen(turnTranscript.ScreenSessionText)
-	m.ToolPolicy.SetSources(store.Sessions, store.Evidence, m.Workspace, m.Coordinator.Feedback, m.Coordinator.Loading.Ledger)
-	turnHistory := history.New(store.Sessions, store.Transcript, store.Compaction, gate, m.Workspace, m.Limits, router, m.Profiles.RecallAvailable)
-	m.Admission = turnadmission.New(store.Sessions, store.Submissions, gate, m.Workspace, turnTurns, queueStore)
-	m.Submissions = submissions.New(store.Sessions, store.Submissions, store.People, queueStore, gate, recovery, turnSpend, drafts, turnSubmissionState, &turnExecution.Prompt, m.Admission.RunLocked, turnTranscript.AppendContinuation, m.Admission.RoundComplete, turnTurns.HostTurnBlocked)
-	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Checkpoints, m.Workspace)
-	m.ToolContext = toolcontext.New(store.Sessions, store.Transcript, m.Workspace, m.Limits, m.Profiles, captures, turnExecution)
-	m.ToolPolicy.SetScratchAvailable(func(ctx context.Context, sess *api.Session) bool {
-		return strings.TrimSpace(m.ToolContext.ScratchDir(ctx, sess)) != ""
-	})
-
-	m.RewindRuntime = &rewindruntime.Service{Promotion: m.Promotion, Closeouts: turnCloseouts, ProgressClosure: m.Coordinator.ProgressClosure, History: turnHistory, Queue: queueStore, Drafts: drafts, Submissions: turnSubmissionState}
-	rewinds := checkpointcontrol.NewRewinds(store.Sessions, store.Transcript, store.Rewind, captures, &turnExecution.Prompt, m.Workspace, nil, nil, nil, checkpointcontrol.Runtime{
-		WorkersInFlight: func(ctx context.Context, sess *api.Session) (int, bool) {
-			state := workerState.ForSession(ctx, sess)
-			return state.WorkersInFlight, state.WorkerReadUnknown
-		},
-		ResetWorkers: m.RewindRuntime.ResetWorkers, ResetCoordinator: m.RewindRuntime.ResetCoordinator, ResetTurnLedgers: m.RewindRuntime.ResetTurnLedgers, ResetProgress: m.RewindRuntime.ResetProgress, ResetQueue: m.RewindRuntime.ResetQueue,
-	})
-	interruptions := execution.NewRecovery(store.Sessions, store.Turns, turnTranscript, turnStatus, rewinds, &m.Catalog)
-	m.Resources = resources.New(&resources.Work{Execution: turnExecution, Curation: turnCuration, History: turnHistory.Runner, Research: research}, &resources.TurnState{Capture: &captures.Capture, Streams: turnTranscript.Streams, ProgressClosure: m.Coordinator.ProgressClosure, Closeouts: turnCloseouts, Spend: turnSpend, Promotion: m.Promotion, History: turnHistory, Gate: gate, PolicyIndex: m.Coordinator.PolicyIndex, Protection: protection}, &resources.ToolState{Policy: m.ToolPolicy}, &resources.Authority{})
-	_ = m.Resources.RegisterDisposal("session-databases", 99, m.Workspace.DisposeDatabases)
-	m.Chats = chats.New(store.Sessions, &turnExecution.Prompt, queueStore, m.Resources.Registry, chats.Lifecycle{Gate: gate, Captures: captures, Naming: namingService, Research: research, Protection: protection, Recovery: recovery, Rewinds: rewinds, Drafts: drafts})
-	m.Stops = stopping.New(store.Sessions, store.Submissions, turnTranscript, gate, turnExecution, m.Chats, queueStore, drafts, interruptions, turnStatus)
-	workerDigests := workeroutcomes.NewDigests()
-	workerCancellations := workeroutcomes.NewCancellations(workeroutcomes.CancellationPorts{Sessions: store.Sessions, Execution: turnExecution, Stops: m.Stops, Graceful: workerCancel, Cards: workerCards})
-	workerDelivery := workeroutcomes.NewDeliveryPolicy(workeroutcomes.DeliveryPolicyPorts{Sessions: store.Sessions, Profiles: m.Profiles, Facts: m.ToolPolicy, Feedback: m.Coordinator.Feedback})
-	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Presentation: store.WorkerPresentation, Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations, Digests: workerDigests, Closure: m.Coordinator.ProgressClosure})
+	workerState := workeroutcomes.NewState(workeroutcomes.StatePorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, Verification: m.Verification, Workspace: m.Workspace})
 	workerSummaries := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, EvidenceStore: store.Evidence, Limits: m.Limits, Verification: m.Verification, Resources: m.Chats, Delivery: workerDelivery, Cards: workerCards, Digests: workerDigests, InspectEntries: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
 		if task == nil || (task.WorkspaceRoot == "" && !task.EffectiveScope().IsWrite() && CheckpointStoreDirForTask(task) == "") {
 			return nil, nil

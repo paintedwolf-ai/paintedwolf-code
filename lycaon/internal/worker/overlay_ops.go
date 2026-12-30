@@ -244,7 +244,7 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 		}
 	}
 	out := promotePlans{
-		siblings: PromoteAssessment{unreadSiblings: assessment.unreadSiblings, listUnread: assessment.listUnread},
+		siblings: PromoteAssessment{UnknownOverlap: assessment.UnknownOverlap, overlaps: assessment.overlaps},
 		all:      mergePlans,
 		dropped:  droppedValidated,
 		bound:    assessment.bound,
@@ -278,13 +278,11 @@ func filterUnchosenAssessment(a *PromoteAssessment, chosen map[string]api.Worker
 		}
 	}
 	a.MergeResults = merged
-	var orders []PromotePathOrder
-	for _, o := range a.PathOrders {
-		if keep(o.Path) {
-			orders = append(orders, o)
+	for path := range a.overlaps {
+		if !keep(path) {
+			delete(a.overlaps, path)
 		}
 	}
-	a.PathOrders = orders
 }
 
 // refusePromoteConflicts reports an assessment whose conflicts stop the promotion.
@@ -334,7 +332,6 @@ func recordPendingReviewAssessment(ctx context.Context, s *MergeService, work pr
 			s.reviews.mergeShown(work.overlayID, assessment.checkpointPreview, assessment.shownFiles())
 		}
 	}
-	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out, scope)
 	s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
 	return out, nil
 }
@@ -409,7 +406,7 @@ func (s *MergeService) buildValidatedPromotePlans(
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSyntaxUnhealthy, issue.rejectData(work.overlayID))
 	}
 	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
-	out := promotePlans{siblings: PromoteAssessment{unreadSiblings: assessment.unreadSiblings, listUnread: assessment.listUnread}, all: plans, dropped: droppedValidated}
+	out := promotePlans{siblings: PromoteAssessment{UnknownOverlap: assessment.UnknownOverlap, overlaps: assessment.overlaps}, all: plans, dropped: droppedValidated}
 	return out, unionPromotePaths(assessment.CleanPaths, appliedValidated), api.WorkerMergeResult{}, nil
 }
 
@@ -481,7 +478,8 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
 	out.OverlayPromotion = facts.overlayPromotion()
-	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out, wholeResult)
+	s.reviews.replace(work.overlayID, nil, nil)
+	s.nameRebasedChildren(ctx, &out)
 	return out, nil
 }
 
@@ -614,7 +612,8 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
 	}
 	closeCommittedPromoteTransaction(ctx, zeroTx, work.overlayID)
-	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out, wholeResult)
+	s.reviews.replace(work.overlayID, nil, nil)
+	s.nameRebasedChildren(ctx, &out)
 	return out, nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,69 +27,13 @@ func NamedWorkersFromSnapshot(snap api.BoardSnapshot) []api.BoardWorker {
 	return raw
 }
 
-// PromotePathsFromSnapshot returns cached promote path_status rows from a board snapshot.
-func PromotePathsFromSnapshot(snap api.BoardSnapshot) []api.WorkerPromoteJobPathStatus {
-	if snap.Workers == nil {
-		return nil
-	}
-	raw, _ := (*snap.Workers)["promote_paths"].([]api.WorkerPromoteJobPathStatus)
-	return raw
-}
-
 // OverlayMergePlanFromSnapshot returns session overlay merge planning from a board snapshot.
-func OverlayMergePlanFromSnapshot(snap api.BoardSnapshot) *api.OverlayMergePlan {
+func OverlayMergePlanFromSnapshot(snap api.BoardSnapshot) *overlayplan.Plan {
 	if snap.Workers == nil {
 		return nil
 	}
-	raw, _ := (*snap.Workers)["overlay_merge_plan"].(*api.OverlayMergePlan)
+	raw, _ := (*snap.Workers)["overlay_merge_plan"].(*overlayplan.Plan)
 	return raw
-}
-
-// EnrichSnapshotPromotePaths attaches cached promote path_status rows to a board snapshot.
-func EnrichSnapshotPromotePaths(snap *api.BoardSnapshot, rows []api.WorkerPromoteJobPathStatus) {
-	if snap == nil || len(rows) == 0 {
-		return
-	}
-	if snap.Workers == nil {
-		snap.Workers = &api.BoardWorkersSlice{}
-	}
-	(*snap.Workers)["promote_paths"] = rows
-}
-
-// EnrichSnapshotOverlayMergePlan attaches session-level overlay merge planning for orientation lines.
-func EnrichSnapshotOverlayMergePlan(snap *api.BoardSnapshot, plan *api.OverlayMergePlan) {
-	if snap == nil || plan == nil || plan.PendingCount == 0 {
-		return
-	}
-	if snap.Workers == nil {
-		snap.Workers = &api.BoardWorkersSlice{}
-	}
-	(*snap.Workers)["overlay_merge_plan"] = plan
-}
-
-// EnrichSnapshotOverlay attaches cached promote path rows and overlay merge plan to a board snapshot.
-func EnrichSnapshotOverlay(
-	ctx context.Context,
-	sessionID string,
-	snap *api.BoardSnapshot,
-	promoteFn func(string) []api.WorkerPromoteJobPathStatus,
-	planFn func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error),
-) error {
-	if snap == nil {
-		return nil
-	}
-	if promoteFn != nil {
-		EnrichSnapshotPromotePaths(snap, promoteFn(sessionID))
-	}
-	if planFn != nil {
-		tasks := WorkerTasksFromSnapshot(*snap)
-		plan, err := planFn(ctx, sessionID, tasks)
-		if err != nil {
-			return err
-		}
-		EnrichSnapshotOverlayMergePlan(snap, plan)
-	}
-	return nil
 }
 
 // ChangedSummariesFromSnapshot returns stored changed-path summaries keyed by job ID.

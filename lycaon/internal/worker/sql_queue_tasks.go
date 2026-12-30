@@ -7,6 +7,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,35 +60,14 @@ func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID s
 	return r.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
-// ListPendingOverlayPromote returns completed write workers awaiting overlay
-// promote. Shelved changes stay unlanded on purpose and are not listed.
-func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.ListBySession(ctx, "", sessionID, api.WorkerStatusComplete)
+// OpenResults reads the pending peers of the worker being previewed.
+func (r *TaskReads) OpenResults(ctx context.Context, projectID, sessionID, previewJob string) ([]overlayplan.LatestResult, error) {
+	tasks, err := r.ListBySession(ctx, projectID, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	shelvedIDs, err := r.store.queries.ListShelvedWorkerJobs(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	shelved := make(map[string]struct{}, len(shelvedIDs))
-	for _, id := range shelvedIDs {
-		shelved[id] = struct{}{}
-	}
-	var pending []api.WorkerTask
-	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-			continue
-		}
-		if task.MergeStatus != api.WorkerMergeStatusPending {
-			continue
-		}
-		if _, ok := shelved[task.ID]; ok {
-			continue
-		}
-		pending = append(pending, task)
-	}
-	return pending, nil
+	source := workerroster.Source{Reader: workerops.Reader{Records: workerrecords.New(r.store.db)}}
+	return source.LatestResults(ctx, sessionID, tasks, previewJob)
 }
 
 // ListLiveOverlaysForSession returns actionable write overlays.

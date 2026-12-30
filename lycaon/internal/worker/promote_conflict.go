@@ -2,17 +2,10 @@ package worker
 
 import (
 	"context"
-	"io/fs"
 	"os"
-	"path/filepath"
-	"sort"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
-	"github.com/lycaon/lycaon/internal/oswalk"
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,13 +15,13 @@ const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
 // PromoteConflict explains why a path needs coordinator reconcile.
 type PromoteConflict struct {
+	OverlapOverlayIDs []string `json:"overlap_overlay_ids,omitempty"`
 	Path          string `json:"path"`
 	Reason        string `json:"reason"`
 	Base          string `json:"base,omitempty"`
 	Primary       string `json:"primary,omitempty"`
 	Branch        string `json:"branch,omitempty"`
 	Hunks         []api.WorkerMergeHunk
-	OverlapJobIDs []string `json:"overlap_job_ids,omitempty"`
 	Summary       []string `json:"summary,omitempty"`
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
@@ -65,142 +58,17 @@ type promotePrimarySnapshot struct {
 
 // PromoteAssessment classifies every path as clean or conflicting.
 type PromoteAssessment struct {
-	unreadSiblings    []string
-	listUnread        bool
+	UnknownOverlap *api.WorkerUnknownOverlap `json:"unknown_overlap,omitempty"`
+	overlaps map[string][]string
 	Conflicts         []PromoteConflict `json:"conflicts,omitempty"`
 	CleanPaths        []string          `json:"clean_paths,omitempty"`
 	DeletedPaths      []string          `json:"deleted_paths,omitempty"`
 	MergeResults      []PromoteMergeResult
-	OverlapJobIDs     []string           `json:"overlap_job_ids,omitempty"`
-	PathOrders        []PromotePathOrder `json:"-"`
 	checkpointID      string
 	checkpointPreview *checkpoint.PromotionPreview
 	bound             *boundCheckpointPlan
 	primary           map[string]promotePrimarySnapshot
 	live              map[string]*liveLanding
-}
-
-func expandOverlayPromoteFiles(promote PromoteRoots, roots []string) ([]string, error) {
-	if len(promote.Roots) <= 1 {
-		return expandOverlayPromoteFilesFlat(promote, roots)
-	}
-	return expandOverlayPromoteFilesMultiRoot(promote, roots)
-}
-
-func expandOverlayPromoteFilesFlat(promote PromoteRoots, roots []string) ([]string, error) {
-	seen := map[string]struct{}{}
-	var files []string
-	add := func(rel string) {
-		rel = filepath.ToSlash(filepath.Clean(rel))
-		rel = projectroot.BaselineDisplayPath(promote.Roots, promote.singleRootID(), rel)
-		if rel == "" || rel == "." || sandbox.HasParentTraversal(rel) {
-			return
-		}
-		if _, ok := seen[rel]; ok {
-			return
-		}
-		seen[rel] = struct{}{}
-		files = append(files, rel)
-	}
-	for _, raw := range roots {
-		if raw == "" {
-			continue
-		}
-		abs := filepath.Join(promote.BranchRoot, filepath.FromSlash(raw))
-		info, err := os.Stat(abs)
-		if err != nil {
-			if workspacebaseline.PathGone(err) {
-				continue
-			}
-			return nil, err
-		}
-		if !info.IsDir() {
-			add(raw)
-			continue
-		}
-		err = filepath.WalkDir(abs, func(walked string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return oswalk.Skip(walkErr)
-			}
-			if d.IsDir() {
-				return nil
-			}
-			rel, relErr := filepath.Rel(promote.BranchRoot, walked)
-			if relErr != nil {
-				return oswalk.Skip(relErr)
-			}
-			add(filepath.ToSlash(rel))
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-	sort.Strings(files)
-	return files, nil
-}
-
-func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([]string, error) {
-	seen := map[string]struct{}{}
-	var files []string
-	add := func(qualified string) {
-		qualified = filepath.ToSlash(qualified)
-		if qualified == "" || qualified == "." || sandbox.HasParentTraversal(qualified) {
-			return
-		}
-		if _, ok := seen[qualified]; ok {
-			return
-		}
-		seen[qualified] = struct{}{}
-		files = append(files, qualified)
-	}
-	for _, raw := range roots {
-		if raw == "" {
-			continue
-		}
-		// Requested paths are baseline spellings: bare rel paths are
-		// primary-relative and "@label/rel" addresses another attached root.
-		// Resolve each to its structured identity, then stat the branch
-		// location that identity maps to.
-		root, scopeRel, ok := projectroot.ParseBaselinePath(promote.Roots, raw)
-		if !ok || scopeRel == "" || scopeRel == "." {
-			continue
-		}
-		branchAbs, err := branchAbsFor(promote, root.ID, scopeRel)
-		if err != nil {
-			continue
-		}
-		info, err := os.Stat(branchAbs)
-		if err != nil {
-			if workspacebaseline.PathGone(err) {
-				continue
-			}
-			return nil, err
-		}
-		if !info.IsDir() {
-			add(projectroot.BaselineDisplayPath(promote.Roots, root.ID, scopeRel))
-			continue
-		}
-		err = filepath.WalkDir(branchAbs, func(walked string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return oswalk.Skip(walkErr)
-			}
-			if d.IsDir() {
-				return nil
-			}
-			rel, relErr := filepath.Rel(branchAbs, walked)
-			if relErr != nil {
-				return oswalk.Skip(relErr)
-			}
-			add(projectroot.BaselineDisplayPath(promote.Roots, root.ID, scopeRel+"/"+filepath.ToSlash(rel)))
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-	sort.Strings(files)
-	return files, nil
 }
 
 func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment PromoteAssessment, opts promoteOutputOpts) error {
@@ -217,11 +85,8 @@ func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment
 		return err
 	}
 	out.ReadyResolutions = ready
-	out.OverlapJobIDs = allOverlapJobIDs(assessment)
-	out.UnreadSiblingJobIDs = assessment.unreadSiblings
-	if assessment.listUnread {
-		out.SiblingsUnread = &api.WorkerSiblingsUnread{ListUnread: true}
-	}
+	out.OverlapOverlayIDs = assessment.overlapHandles()
+	out.UnknownOverlap = assessment.UnknownOverlap
 	if len(assessment.Conflicts) > 0 {
 		out.ConflictDigest = buildConflictDigest(assessment.Conflicts)
 	}

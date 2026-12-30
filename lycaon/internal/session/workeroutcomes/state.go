@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/progress"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -61,7 +60,6 @@ type State struct {
 	reconciliation  ProgressReconciliationReader
 	verification    VerificationFacts
 	workspace       WorkspacePath
-	overlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]string, error)
 	delivered       DeliveredWorkers
 	deliveredIDs    DeliveredWorkerIDs
 	affordances     WorkerAffordances
@@ -207,12 +205,11 @@ type StatePorts struct {
 	Progress        ProgressReader
 	Verification    VerificationFacts
 	Workspace       WorkspacePath
-	OverlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]string, error)
 }
 
 func NewState(ports StatePorts) *State {
 	enabled := ports.WorkerEnabled || ports.Workers != nil || ports.WorkerFacts.Records != nil
-	return &State{workers: ports.Workers, boundedLedger: ports.BoundedLedger, workerFacts: ports.WorkerFacts, workerEnabled: enabled, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
+	return &State{workers: ports.Workers, boundedLedger: ports.BoundedLedger, workerFacts: ports.WorkerFacts, workerEnabled: enabled, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace}
 }
 func (m *State) SetWorkers(workers CycleLedger) {
 	m.workers = workers
@@ -375,7 +372,7 @@ func (m *State) WorkerCycleIdleByID(ctx context.Context, projectID, parentSessio
 	return ws.Satisfied, nil
 }
 
-func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session, includeOverlayPaths bool) SessionReading {
+func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session) SessionReading {
 	state := surface.ImplementSessionState{}
 	reading := ParentReading{Known: true}
 	var readErr error
@@ -399,26 +396,7 @@ func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session, i
 		state.WorkersAsking = work.AskingCount
 		if len(reading.PendingOverlayJobs) > 0 {
 			state.PendingOverlayIDs = append([]string(nil), reading.PendingOverlayJobs...)
-			if includeOverlayPaths && m.overlayChanges != nil && m.workers != nil {
-				var paths []string
-				for _, id := range reading.PendingOverlayJobs {
-					task, ok := m.workers.Get(id)
-					if !ok || task == nil {
-						reading, readErr = unknownReadFailed(sess.ProjectID, sess.ID, "pending worker unavailable", nil)
-					} else {
-						var changed []string
-						changed, readErr = m.overlayChanges(ctx, task, nil)
-						if readErr == nil {
-							paths = append(paths, changed...)
-							continue
-						}
-						reading, readErr = unknownReadFailed(sess.ProjectID, sess.ID, "inspect pending changes", readErr)
-					}
-					state.WorkerReadUnknown = true
-					return SessionReading{State: state, Parent: reading, ParentErr: readErr}
-				}
-				state.PendingOverlayPaths = paths
-			}
+
 		}
 		if m.workerFacts.Records != nil {
 			ids := reading.DeliveredJobIDs()
@@ -532,7 +510,7 @@ func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface
 	if m == nil || sess == nil {
 		return surface.ImplementSessionState{}
 	}
-	state := m.readWorkerSessionState(ctx, sess, false).State
+	state := m.readWorkerSessionState(ctx, sess).State
 	if m.workflows != nil {
 		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
 			b := batch.Read(vars)
@@ -560,7 +538,7 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			ParentErr: err,
 		}
 	}
-	workerReading := m.readWorkerSessionState(ctx, sess, true)
+	workerReading := m.readWorkerSessionState(ctx, sess)
 	state := workerReading.State
 	reading, readErr := workerReading.Parent, workerReading.ParentErr
 	if m.workflows != nil {

@@ -345,19 +345,24 @@ components:
       - conflict
       - applied
       - dropped
-    WorkerPromoteOrderKind:
-      type: string
-      description: |
-        How a clean overlay path relates to pending sibling overlays on shared
-        files. independent — 3-way clean; sibling order does not change outcome.
-        sequential — promote one at a time and re-preview when changes overlap or advice is incomplete.
-        clean_if_first — clean now but conflicts if listed siblings land first.
-        clean_after — not clean now; becomes clean after listed siblings promote.
-      enum:
-      - independent
-      - sequential
-      - clean_if_first
-      - clean_after
+    WorkerUnknownOverlap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: Pending results whose changes or handles could not be determined.
+      properties:
+        workers:
+          type: array
+          items:
+            type: string
+        workers_omitted:
+          type: integer
+          minimum: 0
+          description: Worker names in the full result that were left out of this summary.
+        unnamed_count:
+          type: integer
+          minimum: 0
+          description: Results without an available name or handle.
     WorkerPromoteConflictTier:
       type: string
       description: |
@@ -387,36 +392,14 @@ components:
         hunk_count:
           type: integer
           minimum: 0
-        promote_order:
-          $ref: worker.yaml#/components/schemas/WorkerPromoteOrderKind
-        promote_after:
-          description: Handles of results that must land before this path is clean.
+        overlap_overlay_ids:
+          x-go-name: "OverlapOverlayIDs"
+          description: Handles of pending results that also change this path or a containing or contained entry.
           type: array
           items:
             type: string
-        blocked_by:
-          description: Handles of results this path must land before.
-          type: array
-          items:
-            type: string
-        promote_order_note:
-          type: string
         conflict_tier:
           $ref: worker.yaml#/components/schemas/WorkerPromoteConflictTier
-    WorkerPromoteJobPathStatus:
-      x-go-generate: true
-      type: object
-      required:
-      - worker_id
-      additionalProperties: false
-      properties:
-        worker_id:
-          type: string
-          format: uuid
-        paths:
-          type: array
-          items:
-            $ref: worker.yaml#/components/schemas/WorkerPromotePathStatus
     TaskScopeMode:
       $ref: task-scope-mode.generated.yaml#/components/schemas/TaskScopeMode
     TaskScope:
@@ -1003,7 +986,7 @@ components:
           type: array
           items:
             $ref: worker.yaml#/components/schemas/WorkerMergeHunk
-        overlap_worker_ids:
+        overlap_overlay_ids:
           type: array
           items:
             type: string
@@ -1058,24 +1041,6 @@ components:
           type: array
           items:
             type: string
-    WorkerSiblingsUnread:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: Pending results whose changes or handles could not be read for ordering.
-      properties:
-        results:
-          type: array
-          description: Known result handles with incomplete information.
-          items:
-            type: string
-        omitted:
-          type: integer
-          minimum: 0
-          description: Number left unnamed, including results whose handles could not be read.
-        list_unread:
-          type: boolean
-          description: True when the pending list itself was unavailable. No count is given.
     WorkerMergeResult:
       x-tool-output: [promote_overlay, preview_overlay]
       description: The promote_overlay and preview_overlay tool result.
@@ -1114,23 +1079,10 @@ components:
           type: array
           items:
             $ref: worker.yaml#/components/schemas/WorkerPromotePathStatus
-        siblings_unread:
-          $ref: worker.yaml#/components/schemas/WorkerSiblingsUnread
+        unknown_overlap:
+          $ref: worker.yaml#/components/schemas/WorkerUnknownOverlap
           x-go-pointer: true
-          description: Present when ordering advice is incomplete. Promote sequentially.
         overlap_overlay_ids:
-          type: array
-          items:
-            type: string
-        promote_order:
-          $ref: worker.yaml#/components/schemas/WorkerPromoteOrderKind
-        promote_after:
-          description: Handles of results that must land before these changes are clean.
-          type: array
-          items:
-            type: string
-        blocked_by:
-          description: Handles of results these changes must land before.
           type: array
           items:
             type: string

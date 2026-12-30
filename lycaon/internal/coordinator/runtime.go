@@ -416,22 +416,6 @@ func (r *Runtime) SetIncludeScanLegend(fn func() bool) {
 	r.Board().SetIncludeScanLegend(fn)
 }
 
-// SetPromotePathOverlay supplies cached promotion path status to the board.
-func (r *Runtime) SetPromotePathOverlay(fn func(sessionID string) []api.WorkerPromoteJobPathStatus) {
-	if r == nil {
-		return
-	}
-	r.Board().SetPromotePathOverlay(fn)
-}
-
-// SetOverlayMergePlan wires session-level overlay overlap planning into pack board inject.
-func (r *Runtime) SetOverlayMergePlan(fn func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)) {
-	if r == nil {
-		return
-	}
-	r.Board().SetOverlayMergePlan(fn)
-}
-
 // SetActiveReservations wires handoff_reserve holds into pack board inject.
 func (r *Runtime) SetActiveReservations(fn func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)) {
 	if r == nil {

@@ -29,8 +29,6 @@ type ToolDeps struct {
 	PlanWorkers        PlanWorkersFunc
 	Findings           func() findings.Store
 	RootSession        func(context.Context, string) string
-	PromotePaths       func(sessionID string) []api.WorkerPromoteJobPathStatus
-	OverlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
 	ActiveReservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 	ChangedSummary     ChangedSummaryLookup
 }
@@ -65,9 +63,6 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		if err != nil {
 			return "", err
 		}
-		if deps.PromotePaths != nil {
-			packboard.EnrichSnapshotPromotePaths(snap, deps.PromotePaths(sessionID))
-		}
 		if deps.ActiveReservations != nil {
 			packboard.EnrichSnapshotReservationsForSession(ctx, sessionID, snap, deps.ActiveReservations)
 		}
@@ -83,9 +78,6 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 			view.Board += "\n" + strings.TrimSpace(notice)
 			view.BoardChars = len(view.Board)
 		}
-		// Path rows stay on the board Den shows; reserved paths reach the
-		// coordinator in the board text.
-		view.PromotePaths = nil
 		for i := range view.Workers {
 			view.Workers[i].Reservations = nil
 		}
@@ -103,17 +95,7 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 			view.Workers = filtered
 		}
 		pageBoardWorkers(&view, offset)
-		if deps.OverlayMergePlan != nil {
-			tasks := packboard.WorkerTasksFromSnapshot(*snap)
-			plan, err := deps.OverlayMergePlan(ctx, sessionID, tasks)
-			if err != nil {
-				return "", err
-			}
-			if plan != nil && plan.PendingCount > 0 {
-				view.OverlayMergePlan = plan
-			}
-		}
-		toolView := buildBoardToolView(view, deps.ChangedSummary)
+		toolView := buildBoardToolView(view, packboard.OverlayMergePlanFromSnapshot(*snap), deps.ChangedSummary)
 		raw, err := json.Marshal(toolView)
 		if err != nil {
 			return "", err

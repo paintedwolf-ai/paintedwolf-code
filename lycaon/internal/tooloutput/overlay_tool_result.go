@@ -12,12 +12,7 @@ type OverlayToolResult struct {
 	StatusCounts              map[api.WorkerPromotePathOutcome]int `json:"status_counts,omitempty"`
 	FileStatusCounts          map[api.WorkerPromotePathOutcome]int `json:"file_status_counts,omitempty"`
 	DirStatusCounts           map[api.WorkerPromotePathOutcome]int `json:"dir_status_counts,omitempty"`
-	SiblingsUnread            *api.WorkerSiblingsUnread            `json:"siblings_unread,omitempty"`
-	PromoteOrder              api.WorkerPromoteOrderKind           `json:"promote_order,omitempty"`
-	PromoteAfter              []string                             `json:"promote_after,omitempty"`
-	PromoteAfterOmitted       int                                  `json:"promote_after_omitted,omitempty"`
-	BlockedBy                 []string                             `json:"blocked_by,omitempty"`
-	BlockedByOmitted          int                                  `json:"blocked_by_omitted,omitempty"`
+	UnknownOverlap            *api.WorkerUnknownOverlap            `json:"unknown_overlap,omitempty"`
 	OverlapOverlayIDs         []string                             `json:"overlap_overlay_ids,omitempty"`
 	OverlapOverlayIDsOmitted  int                                  `json:"overlap_overlay_ids_omitted,omitempty"`
 	SourceEvidence            *api.WorkerSourceEvidence            `json:"source_evidence,omitempty"`
@@ -26,6 +21,10 @@ type OverlayToolResult struct {
 	Error                     string                               `json:"error,omitempty"`
 
 	Changed *api.ChangedPathSummary `json:"changed,omitempty"`
+
+	OverlapGuidance         string                        `json:"overlap_guidance,omitempty"`
+	SharedCleanPaths        []api.WorkerPromotePathStatus `json:"shared_clean_paths,omitempty"`
+	SharedCleanPathsOmitted int                           `json:"shared_clean_paths_omitted,omitempty"`
 
 	NotClean        []api.WorkerPromotePathStatus `json:"not_clean,omitempty"`
 	NotCleanOmitted int                           `json:"not_clean_omitted,omitempty"`

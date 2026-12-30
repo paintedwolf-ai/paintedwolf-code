@@ -47,6 +47,7 @@ func BuildBoardView(snapshot *api.BoardSnapshot, sessionID string, level api.Boa
 
 	tasks := packboard.WorkerTasksFromSnapshot(snap)
 	view := api.BoardView{
+
 		SessionID:         strings.TrimSpace(sessionID),
 		Summary:           BuildBoardSummary(snap),
 		Repo:              snap.Repo,
@@ -62,9 +63,11 @@ func BuildBoardView(snapshot *api.BoardSnapshot, sessionID string, level api.Boa
 		GeneratedAt:       now.UTC().Format(time.RFC3339),
 		NowLine:           packboard.FormatNowLine(now),
 	}
+	if plan := packboard.OverlayMergePlanFromSnapshot(snap); plan != nil {
+		view.OverlayMergePlan = &plan.OverlayMergePlan
+	}
 	if level.IsListsWorkers() {
 		view.Workers = attachWorkerReservations(packboard.NamedWorkersFromSnapshot(snap), packboard.ReservationsFromSnapshot(snap))
-		view.PromotePaths = packboard.PromotePathsFromSnapshot(snap)
 		view.ActiveWorkflowRun = snap.ActiveWorkflowRun
 	}
 	if level == api.BoardDetailLevelForensic && len(tasks) > 0 {
