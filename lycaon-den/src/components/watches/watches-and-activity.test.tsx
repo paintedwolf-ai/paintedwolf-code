@@ -814,6 +814,8 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
 
     invalidateWatchesForReconnect();
+    expect(sessionWatchesFor(SESS_ID).hydrated).toBe(false);
+    expect(getWatch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("action-watch-inspect-watch-7"));
     flush();
     await waitFor(() => {
@@ -822,6 +824,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
         "canceled",
       );
     });
+    expect(sessionWatchesFor(SESS_ID).byHandle.get("watch-7")?.revision).toBe(4);
   });
 
   it("supports standing watch CRUD, queued runs, run history, chat header link, project notices, and cross-view settlement", async () => {
@@ -1281,18 +1284,30 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
 
     await setSessionWatchDeliveryAction(actionClient, SESS_ID, "watch-9", "wake");
+    expect(sessionWatchesFor(SESS_ID).byHandle.get("watch-9")).toMatchObject({
+      delivery: "wake",
+      revision: 2,
+    });
     await updateProjectStandingWatchAction(
       actionClient,
       PROJ_ID,
       disabledSW.watch_id,
       { revision: 3, state: "enabled" },
     );
+    expect(projectWatchesFor(PROJ_ID).standing.find((w) => w.watch_id === disabledSW.watch_id)).toMatchObject({
+      state: "enabled",
+      revision: 4,
+    });
     await resumeProjectStandingWatchAction(
       actionClient,
       PROJ_ID,
       disabledSW.watch_id,
       4,
     );
+    expect(projectWatchesFor(PROJ_ID).standing.find((w) => w.watch_id === disabledSW.watch_id)).toMatchObject({
+      state: "enabled",
+      revision: 5,
+    });
     await runProjectStandingWatchNowAction(
       actionClient,
       PROJ_ID,
@@ -1305,6 +1320,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       disabledSW.watch_id,
       disabledSW.revision,
     );
+    expect(projectWatchesFor(PROJ_ID).standing.find((w) => w.watch_id === disabledSW.watch_id)).toBeUndefined();
 
     stopDisabledNotices();
     unregisterSink();
@@ -1507,21 +1523,75 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
   });
 
+  it("shows proposal instruction preview in ActivityLiveSection and requires Review changes when omitted or truncated", () => {
+    const shortProposal = makeAgentWatch({
+      watch_id: "00000000-0000-4000-8000-000000000601",
+      handle: "watch-act-short",
+      standing_draft: { name: "Short activity check", prompt: "Summarize nightly build" },
+    });
+    const multilineProposal = makeAgentWatch({
+      watch_id: "00000000-0000-4000-8000-000000000602",
+      handle: "watch-act-multi",
+      standing_draft: { name: "Multi activity check", prompt: "Summarize nightly build\nThen post release notes" },
+    });
+    const keepWatch = vi.fn();
+    const client = stubClient({ keepWatch, listWatches: vi.fn(async () => ({ watches: [] })) });
+    const onPrefill = vi.fn();
+    const actions = createActivityActions(() => client);
+
+    render(() => (
+      <ActivityLiveSection
+        actions={actions}
+        runningGroups={[]}
+        liveAgentWatches={[shortProposal, multilineProposal]}
+        outstandingRuns={[]}
+        standingById={new Map()}
+        highlightedSessionId={null}
+        isDisconnected={false}
+        isStopping={() => false}
+        stopError={() => null}
+        client={() => client}
+        onStopProcess={vi.fn()}
+        onOpenSession={vi.fn()}
+        onSelectStandingWatch={vi.fn()}
+        onPrefillFromAgentWatch={onPrefill}
+      />
+    ));
+
+    expect(screen.getByTestId("activity-proposal-prompt-watch-act-short").textContent).toBe("Summarize nightly build");
+    expect(screen.getByTestId("activity-proposal-keep-watch-act-short").textContent).toBe("Keep");
+
+    expect(screen.getByTestId("activity-proposal-prompt-watch-act-multi").textContent).toBe("Summarize nightly build…");
+    const reviewBtn = screen.getByTestId("activity-proposal-keep-watch-act-multi");
+    expect(reviewBtn.textContent).toBe("Review changes");
+    fireEvent.click(reviewBtn);
+    flush();
+    expect(onPrefill).toHaveBeenCalledWith(multilineProposal);
+    expect(keepWatch).not.toHaveBeenCalled();
+  });
+
   it("mounts real proposal slot in ChatTopChromeStack and requires full review when prompt content is omitted or truncated", async () => {
     const keepWatch = vi.fn(async () => ({
       standing_watch: makeStandingWatch(),
       receipt: { handle: "watch-short", state: "terminal" as const, terminal_outcome: "kept" as const },
     }));
+    const longPrompt = "A".repeat(110);
     const multiline = makeAgentWatch({
+      watch_id: "00000000-0000-4000-8000-000000000701",
       handle: "watch-multi",
+      created_at: "2026-04-20T10:01:00Z",
       standing_draft: { name: "Multi", prompt: "Summarize build\nAlso trigger release notes" },
     });
     const truncated = makeAgentWatch({
+      watch_id: "00000000-0000-4000-8000-000000000702",
       handle: "watch-long",
-      standing_draft: { name: "Long", prompt: "A".repeat(110) },
+      created_at: "2026-04-20T10:02:00Z",
+      standing_draft: { name: "Long", prompt: longPrompt },
     });
     const short = makeAgentWatch({
+      watch_id: "00000000-0000-4000-8000-000000000703",
       handle: "watch-short",
+      created_at: "2026-04-20T10:03:00Z",
       standing_draft: { name: "Short", prompt: "Summarize build" },
     });
     const client = stubClient({
@@ -1533,38 +1603,71 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     const opened = vi.fn();
     const unregister = registerOpenRunningStageSink(opened);
-    render(() => {
-      const proposalSlot = createWatchProposalSlot({
-        sessionId: () => SESS_ID,
-        projectId: () => PROJ_ID,
-        client: () => client,
-        announceLive: () => false,
+    try {
+      const first = render(() => {
+        const proposalSlot = createWatchProposalSlot({
+          sessionId: () => SESS_ID,
+          projectId: () => PROJ_ID,
+          client: () => client,
+          announceLive: () => false,
+        });
+        return (
+          <ChatTopChromeStack
+            session={{ present: () => false, children: () => null }}
+            spend={{ present: () => false, children: () => null }}
+            notifications={{ present: () => false, children: () => null }}
+            proposal={proposalSlot}
+            verify={{ present: () => false, children: () => null }}
+          />
+        );
       });
-      return (
-        <ChatTopChromeStack
-          session={{ present: () => false, children: () => null }}
-          spend={{ present: () => false, children: () => null }}
-          notifications={{ present: () => false, children: () => null }}
-          proposal={proposalSlot}
-          verify={{ present: () => false, children: () => null }}
-        />
+
+      expect(screen.getByTestId("watch-proposal-prompt-watch-multi").textContent).toBe("Summarize build…");
+      expect(screen.queryByTestId("watch-proposal-keep-watch-multi")).toBeNull();
+      expect(screen.queryByTestId("watch-proposal-keep-watch-long")).toBeNull();
+
+      fireEvent.click(screen.getByTestId("watch-proposal-review-watch-multi"));
+      expect(opened).toHaveBeenCalledWith(expect.objectContaining({
+        prefillFromWatch: expect.objectContaining({ handle: "watch-multi", reviewChanges: true }),
+      }));
+
+      // The truncated single-line proposal also requires review and opens with its full text preserved.
+      expect(screen.getByTestId("watch-proposal-prompt-watch-long").textContent).toMatch(/^A+…$/);
+      fireEvent.click(screen.getByTestId("watch-proposal-review-watch-long"));
+      expect(opened).toHaveBeenCalledWith(expect.objectContaining({
+        prefillFromWatch: expect.objectContaining({ handle: "watch-long", reviewChanges: true }),
+      }));
+      expect(keepWatch).not.toHaveBeenCalled();
+      expect(sessionWatchesFor(SESS_ID).byHandle.get("watch-long")?.standing_draft?.prompt).toBe(longPrompt);
+      first.unmount();
+
+      // Positive control: short single-line proposal alone permits direct Keep.
+      await refreshSessionWatches(
+        stubClient({ listWatches: async () => ({ watches: [short] }) }),
+        SESS_ID,
       );
-    });
-
-    expect(screen.getByTestId("watch-proposal-prompt-watch-multi").textContent).toBe("Summarize build…");
-    expect(screen.queryByTestId("watch-proposal-keep-watch-multi")).toBeNull();
-    expect(screen.queryByTestId("watch-proposal-keep-watch-long")).toBeNull();
-
-    fireEvent.click(screen.getByTestId("watch-proposal-review-watch-multi"));
-    expect(opened).toHaveBeenCalledWith(expect.objectContaining({
-      prefillFromWatch: expect.objectContaining({ handle: "watch-multi", reviewChanges: true }),
-    }));
-    expect(keepWatch).not.toHaveBeenCalled();
-
-    // Positive control: short single-line prompt still permits direct Keep.
-    fireEvent.click(screen.getByTestId("watch-proposal-keep-watch-short"));
-    await waitFor(() => expect(keepWatch).toHaveBeenCalledOnce());
-    unregister();
+      render(() => {
+        const proposalSlot = createWatchProposalSlot({
+          sessionId: () => SESS_ID,
+          projectId: () => PROJ_ID,
+          client: () => client,
+          announceLive: () => false,
+        });
+        return (
+          <ChatTopChromeStack
+            session={{ present: () => false, children: () => null }}
+            spend={{ present: () => false, children: () => null }}
+            notifications={{ present: () => false, children: () => null }}
+            proposal={proposalSlot}
+            verify={{ present: () => false, children: () => null }}
+          />
+        );
+      });
+      fireEvent.click(screen.getByTestId("watch-proposal-keep-watch-short"));
+      await waitFor(() => expect(keepWatch).toHaveBeenCalledOnce());
+    } finally {
+      unregister();
+    }
   });
 
   it("skips host update on unchanged edit save while warning and submitting on real edits", async () => {
@@ -1587,7 +1690,9 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     expect(screen.getByTestId("standing-watch-edit-cancel-hint")).toBeTruthy();
 
-    // Unchanged save must not issue a host write or bump revision.
+    // Unchanged save (including whitespace-only padding around the name) must not issue a host write.
+    fireEvent.input(screen.getByTestId("standing-watch-name-input"), { target: { value: "  Hourly check  " } });
+    flush();
     fireEvent.submit(screen.getByTestId("standing-watch-editor"));
     await waitFor(() => expect(saved1).toHaveBeenCalledWith(existing));
     expect(updateStandingWatch).not.toHaveBeenCalled();
