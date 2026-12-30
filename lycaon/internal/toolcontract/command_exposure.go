@@ -111,6 +111,17 @@ func OperationNames(tool string) ([]string, error) {
 	for _, form := range forms {
 		add(index[form])
 	}
+	// Stored rules can name an operation that no longer has a handler.
+	// Keep those names out of the live command and profile catalogs.
+	catalog, err := operationLanguage()
+	if err != nil {
+		return nil, err
+	}
+	for _, disposition := range catalog.Tools {
+		if len(disposition.RetiredApprovalNames) != 0 && slices.Contains(names, disposition.Tool) {
+			add(disposition.RetiredApprovalNames)
+		}
+	}
 	return names, nil
 }
 
