@@ -312,9 +312,9 @@ func TestRecordsTransactionSharedRefusals(t *testing.T) {
 		"INSERT INTO shared_findings(summary,body) VALUES(NEW.x,'b')",
 		"INSERT INTO t2 VALUES(NEW.x)",
 	} {
-		err := runSQL(base, "CREATE TEMP TABLE t1(x TEXT); CREATE TEMP TABLE t2(x TEXT); CREATE TEMP TRIGGER copy AFTER INSERT ON t1 BEGIN "+write+"; END; INSERT INTO t1 VALUES ('x')")
-		if Kind(err) != Unsupported || h.bench.Records("call-refusal-op") != 0 {
-			t.Fatalf("compound statement %q: %v, persisted %d records", write, err, h.bench.Records("call-refusal-op"))
+		_, _, err := h.run("compound", base, recordsPath, "CREATE TEMP TABLE t1(x TEXT); CREATE TEMP TABLE t2(x TEXT); CREATE TEMP TRIGGER copy AFTER INSERT ON t1 BEGIN "+write+"; END; INSERT INTO t1 VALUES ('x')")
+		if Kind(err) != Unsupported || h.bench.Records("compound") != 0 {
+			t.Fatalf("compound statement %q: %v, persisted %d records", write, err, h.bench.Records("compound"))
 		}
 	}
 	_, out, err := h.run("temp", base, recordsPath, "CREATE TEMP TABLE t1(x TEXT); CREATE TEMP TABLE t2(x TEXT); INSERT INTO t1 VALUES ('ok'); INSERT INTO t2 SELECT x FROM t1; SELECT x FROM t2")
