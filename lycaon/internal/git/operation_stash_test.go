@@ -411,3 +411,49 @@ func TestStashResultBringsBackAnEntryThatCouldNotBePutBack(t *testing.T) {
 		})
 	}
 }
+
+func TestStashConflictRequiresALiveObservation(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"refused", "changed", "unobserved", "applied"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			dir := operationFixture(t)
+			own := stashPath(t, dir, "shared.txt", "stashed\n")
+			operationWrite(t, dir, "shared.txt", "committed\n")
+			gittest.Run(t, dir, "commit", "-qam", "Change")
+			req := OperationRequest{Kind: "stash", Action: "pop", Ref: "stash@{0}"}
+			refusal := errors.New("refused")
+			var result OperationResult
+			var err error
+			switch phase {
+			case "refused", "changed":
+				req.Review = func(context.Context, []RestoreFile) error {
+					if phase == "refused" {
+						return refusal
+					}
+					operationWrite(t, dir, "shared.txt", "concurrent edit\n")
+					return nil
+				}
+				result, err = NewManager().Operate(t.Context(), dir, req)
+				if err == nil || result.Attempted || result.Status != OperationFailed {
+					t.Fatalf("review refusal returned %+v, %v", result, err)
+				}
+			case "unobserved":
+				result, err = operateWithSteps(t.Context(), t, dir, req, gitStep{before: "stash apply"},
+					gitStep{before: "status --porcelain", act: func() error { return refusal }})
+				if err == nil || !result.Attempted || result.AfterObserved || result.Status != OperationFailed {
+					t.Fatalf("unobserved apply returned %+v, %v", result, err)
+				}
+			case "applied":
+				result, err = NewManager().Operate(t.Context(), dir, req)
+				testutil.FailErr(t, "pop conflicting entry", err)
+				if result.Status != OperationConflicts || !slices.Contains(result.After.Conflicts, "shared.txt") {
+					t.Fatalf("live conflict missing from %+v", result)
+				}
+			}
+			if !slices.Contains(stashObjects(listStashes(t, dir)), own) {
+				t.Fatal("conflicting entry was dropped")
+			}
+		})
+	}
+}
