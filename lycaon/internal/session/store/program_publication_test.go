@@ -416,11 +416,14 @@ func TestProgramPublicationStopBetweenPagesNeverSilentlyShort(t *testing.T) {
 		if err := st.Evidence.CommitProgramPublication(ctx, sess.ID, programID); err == nil {
 			t.Fatal("commit silently succeeded with a missing page")
 		}
+		if _, err := st.Evidence.ExternalCustody(ctx, sess.ID, target.ProjectDir, ""); err == nil {
+			t.Fatal("an incomplete staged publication yielded an answer about the files")
+		}
+		committed, err := st.Evidence.ExternalCustody(ctx, sess.ID, target.ProjectDir, programID)
+		testutil.FailErr(t, "read committed records without the damaged stage", err)
 		for _, checkPath := range []string{origins[0].Path, origins[len(origins)-1].Path} {
-			urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, checkPath)
-			testutil.FailErr(t, "read custody after failed commit", err)
-			if len(urls) != 0 {
-				t.Fatalf("failed commit leaked custody for %s: %v", checkPath, urls)
+			if got := committed.Of(checkPath, nil); got.Held {
+				t.Fatalf("failed commit leaked custody for %s: %+v", checkPath, got)
 			}
 		}
 	})

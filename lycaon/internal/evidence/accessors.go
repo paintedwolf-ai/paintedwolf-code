@@ -406,6 +406,12 @@ func (ev Ledger) collectCustody(p string, tree bool, spec int, dst []governingCu
 // replacement (write, restore_version, delete, or a newer external download)
 // supersedes older custody up to its EffectiveCoversUpTo bound.
 func ExternalCustody(ev Ledger, paths []string) ExternalContent {
+	return externalCustody(ev, paths, -1)
+}
+
+// A local replacement can cover only committed records observed before it.
+// Pending writes carry no sequence and always remain visible.
+func externalCustody(ev Ledger, paths []string, covered int) ExternalContent {
 	var out ExternalContent
 	if len(paths) == 0 || (len(ev.ByPath) == 0 && len(ev.pending) == 0) {
 		return out
@@ -440,6 +446,9 @@ func ExternalCustody(ev Ledger, paths []string) ExternalContent {
 		maxLaterBound := -1
 		for i := len(records) - 1; i >= 0; {
 			seq := records[i].rec.Custody.Seq
+			if seq <= covered {
+				break
+			}
 			// Within one custody sequence, the nearest/latest record (records[i])
 			// covers every shallower/earlier record in the same sequence.
 			winner := records[i]

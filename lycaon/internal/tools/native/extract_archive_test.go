@@ -640,13 +640,13 @@ func TestExtractArchiveLarge25000FilesAppendOnlyPortionsAndRecovery(t *testing.T
 				if _, statErr := os.Lstat(filepath.Join(tmpDir, filepath.FromSlash(rel))); statErr != nil {
 					t.Fatalf("expected extracted file %s on disk: %v", rel, statErr)
 				}
-				if got := origins.Of(rel); !slices.Equal(got.URLs, []string{originB}) {
+				if got := origins.Of(rel, nil); !slices.Equal(got.URLs, []string{originB}) {
 					t.Fatalf("origins[%s] = %+v, want [%s]", rel, got, originB)
 				}
 			}
 			if tc.stopLast {
 				lastRel := fmt.Sprintf("out/d%02d/f%05d.txt", (fileCount-1)%50, fileCount-1)
-				if got := origins.Of(lastRel); got.Held {
+				if got := origins.Of(lastRel, nil); got.Held {
 					t.Fatalf("unwritten file %s origins = %+v, want empty", lastRel, got)
 				}
 			}

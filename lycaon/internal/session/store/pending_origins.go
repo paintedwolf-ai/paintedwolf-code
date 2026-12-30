@@ -22,7 +22,7 @@ func (ev *sqlEvidence) readOrigins(ctx context.Context, sessionID, projectDir, e
 		return evidence.LedgerOrigins{}, err
 	}
 	ledger, err := loadMetadataLedger(ctx, q, sessionID, roots, excludeWrite)
-	return evidence.LedgerOrigins{Ledger: ledger, Roots: roots}, err
+	return evidence.LedgerOrigins{SessionID: sessionID, Ledger: ledger, Roots: roots}, err
 }
 
 func addPendingOrigins(ctx context.Context, q *db.Queries, sessionID, excludeWrite string, roots evidence.CitationRoots, ledger *evidence.Ledger) error {

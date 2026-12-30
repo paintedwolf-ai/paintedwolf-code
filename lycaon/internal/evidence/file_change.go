@@ -92,8 +92,8 @@ type CustodyVersion struct {
 
 // RecordedOrigins is what earlier commands recorded about where files came from.
 type RecordedOrigins interface {
-	// Of returns the outside content (held state and any addresses) that a file came from.
-	Of(path string) ExternalContent
+	// Of returns outside content beyond the last replacement in each session.
+	Of(path string, covered map[string]int) ExternalContent
 	// Within lists the files and folders inside a folder that were recorded by
 	// themselves, by their path in that folder.
 	Within(folder string) []FileOrigin
@@ -104,16 +104,21 @@ type RecordedOrigins interface {
 
 // LedgerOrigins reads the origins that a ledger holds.
 type LedgerOrigins struct {
-	Ledger Ledger
-	Roots  CitationRoots
+	SessionID string
+	Ledger    Ledger
+	Roots     CitationRoots
 }
 
 func (l LedgerOrigins) MaxCustodySeq() int {
 	return l.Ledger.MaxCustodySeq()
 }
 
-func (l LedgerOrigins) Of(path string) ExternalContent {
-	return ExternalCustody(l.Ledger, []string{CustodyKey(l.Roots, path)})
+func (l LedgerOrigins) Of(path string, covered map[string]int) ExternalContent {
+	seq, ok := covered[l.SessionID]
+	if !ok {
+		seq = -1
+	}
+	return externalCustody(l.Ledger, []string{CustodyKey(l.Roots, path)}, seq)
 }
 
 func (l LedgerOrigins) Within(folder string) []FileOrigin {
