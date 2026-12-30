@@ -23,6 +23,7 @@ import (
 
 type scanAttemptRecord struct {
 	attempt     int
+	startVisits int
 	disk        []string
 	editorStart int
 	editor      []string
@@ -41,15 +42,14 @@ func attachScanTracker(v *DatabaseView, docs *databaseDrafts, onCapture func(att
 	tr := &scanAttemptTracker{docs: docs}
 	baseCapture := v.Capture
 	v.Capture = func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
-		attempt := len(tr.attempts)
-		if tr.active != nil && slices.Contains(tr.active.disk, filepath.Base(path)) {
-			// A repeated capture of the same disk file marks a retry attempt.
+		if tr.active != nil && docs.visits >= tr.active.startVisits+2 {
+			// A new scanOnce called pinGeneration after the previous attempt's verifyRead.
 			tr.active.editor = append([]string(nil), docs.opened[tr.active.editorStart:]...)
 			tr.active.discarded = true
 			tr.active = nil
 		}
 		if tr.active == nil {
-			rec := &scanAttemptRecord{attempt: attempt, editorStart: len(docs.opened)}
+			rec := &scanAttemptRecord{attempt: len(tr.attempts), startVisits: docs.visits, editorStart: len(docs.opened)}
 			tr.attempts = append(tr.attempts, rec)
 			tr.active = rec
 		}
@@ -59,6 +59,7 @@ func attachScanTracker(v *DatabaseView, docs *databaseDrafts, onCapture func(att
 		if err != nil {
 			return sourceview.InventoryCapture{}, err
 		}
+		rec.editor = append([]string(nil), docs.opened[rec.editorStart:]...)
 		rec.openDisk++
 		var once sync.Once
 		origClose := captured.Close
@@ -176,6 +177,9 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 					if len(tr.attempts) == 0 || len(tr.attempts) > 2 {
 						t.Fatalf("attempts=%d, want 1 or 2 bounded attempts", len(tr.attempts))
 					}
+					last := tr.attempts[len(tr.attempts)-1]
+					last.committed = !last.discarded
+					last.editor = append([]string(nil), docs.opened[last.editorStart:]...)
 					committed := 0
 					for _, rec := range tr.attempts {
 						ed := slices.Clone(rec.editor)
@@ -910,7 +914,7 @@ func TestLateReportsRefuseNothing(t *testing.T) {
 					if written != "" && reported == "first statement" {
 						continue // The first statement reads again: see the retry test.
 					}
-					refused := written == "a.go" || written == "new.go" && order[0] == "a listing"
+					refused := written == "a.go" || written == "new.go" && (order[0] == "a listing" || reported == "later statement" && order[1] == "a listing")
 					t.Run(fmt.Sprintf("notify=%v/%s/%s first/written=%s", notify, reported, order[0], written), func(t *testing.T) {
 						ctx, root := t.Context(), t.TempDir()
 						for _, name := range []string{"a.go", "b.go", ".hidden.go"} {
