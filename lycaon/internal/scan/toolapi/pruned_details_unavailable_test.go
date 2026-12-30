@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -20,19 +21,24 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestPrunedScanMarksDetailsUnavailableAcrossAllQueryAndSummaryPaths(t *testing.T) {
-	ctx := t.Context()
-	rawDB := testdbfixture.Open(t, "pruned-details-unavailable.db")
-	sqlStore := scanbase.NewSQLStore(rawDB)
-	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
+type prunedDetailsWire struct {
+	TotalMatch         int  `json:"total_match"`
+	DetailsUnavailable bool `json:"details_unavailable"`
+	FindingsCount      int  `json:"findings_count"`
+}
 
-	rootDir := t.TempDir()
-	canon, err := scanbase.CanonicalPath(rootDir)
-	testutil.FailErr(t, "CanonicalPath", err)
+func decodePrunedDetailsWire(t *testing.T, label, raw string) (prunedDetailsWire, map[string]any) {
+	t.Helper()
+	var w prunedDetailsWire
+	testutil.FailErr(t, "unmarshal "+label, json.Unmarshal([]byte(raw), &w))
+	var m map[string]any
+	testutil.FailErr(t, "unmarshal map "+label, json.Unmarshal([]byte(raw), &m))
+	return w, m
+}
 
+func seedPrunedFixtureScans(t *testing.T, ctx context.Context, rawDB db.Handle, sqlStore *scanbase.SQLStore, canon string) {
+	t.Helper()
 	t0 := time.Date(2026, 4, 2, 22, 0, 0, 0, time.UTC)
-	ts := t0.Format(time.RFC3339)
-
 	finding := api.SecurityFinding{
 		RuleID:       "rule.pruned",
 		Level:        api.FindingLevelHigh,
@@ -89,16 +95,132 @@ func TestPrunedScanMarksDetailsUnavailableAcrossAllQueryAndSummaryPaths(t *testi
 	insertScan("scan-pruned-with-findings", "opengrep", []api.SecurityFinding{finding}, true)
 	insertScan("scan-pruned-zero", "gitleaks", nil, true)
 	insertScan("scan-live-with-finding", "trivy", []api.SecurityFinding{finding}, false)
-	_ = ts
+}
 
-	makeViews := func(scope *CallerScope) ResultViews {
-		v := ResultViews{Reads: sqlStore.Reads, FullPasses: sqlStore.FullPasses}
-		if scope != nil {
-			s := *scope
-			v.ResolveScope = func(context.Context, tools.ToolContext) (CallerScope, error) { return s, nil }
+func assertPrunedQueryPaths(t *testing.T, ctx context.Context, views ResultViews, coord scanbase.ScanCoordinator, callCtx func() (tools.ToolContext, *tools.ToolInvocationOut), profile string) {
+	t.Helper()
+
+	// 1. Single-scan scan_query (unscoped Query and queryScoped).
+	t.Run("scan_query_single/"+profile, func(t *testing.T) {
+		tctx, _ := callCtx()
+		rawPruned, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-pruned-with-findings"}}, tctx, coord, nil)
+		testutil.FailErr(t, "query pruned", err)
+		wPruned, _ := decodePrunedDetailsWire(t, "query pruned", rawPruned)
+		if !wPruned.DetailsUnavailable || wPruned.TotalMatch != 0 {
+			t.Fatalf("pruned scan_query (%s) = %s, want total_match=0 and details_unavailable=true", profile, rawPruned)
 		}
-		return v
-	}
+
+		rawZero, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-pruned-zero"}}, tctx, coord, nil)
+		testutil.FailErr(t, "query pruned zero", err)
+		wZero, mZero := decodePrunedDetailsWire(t, "query pruned zero", rawZero)
+		if wZero.DetailsUnavailable || wZero.TotalMatch != 0 {
+			t.Fatalf("pruned zero scan_query (%s) = %s, want plain zero without details_unavailable", profile, rawZero)
+		}
+		if _, present := mZero["details_unavailable"]; present {
+			t.Fatalf("pruned zero scan_query (%s) unexpectedly included details_unavailable key: %s", profile, rawZero)
+		}
+	})
+
+	// 2. Multi-scan queryScanPack.
+	t.Run("scan_query_pack/"+profile, func(t *testing.T) {
+		tctx, _ := callCtx()
+		rawPrunedPack, err := views.runScanQuery(ctx, map[string]any{
+			"scan_ids": []string{"scan-pruned-with-findings", "scan-pruned-zero"},
+		}, tctx, coord, nil)
+		testutil.FailErr(t, "query pruned pack", err)
+		wPruned, _ := decodePrunedDetailsWire(t, "query pruned pack", rawPrunedPack)
+		if !wPruned.DetailsUnavailable || wPruned.TotalMatch != 0 {
+			t.Fatalf("pruned pack query (%s) = %s, want total_match=0 and details_unavailable=true", profile, rawPrunedPack)
+		}
+
+		rawZeroPack, err := views.runScanQuery(ctx, map[string]any{
+			"scan_ids": []string{"scan-pruned-zero", "scan-live-with-finding"},
+		}, tctx, coord, nil)
+		testutil.FailErr(t, "query zero+live pack", err)
+		wZeroLive, mZeroLive := decodePrunedDetailsWire(t, "query zero+live pack", rawZeroPack)
+		if wZeroLive.DetailsUnavailable || wZeroLive.TotalMatch != 1 {
+			t.Fatalf("zero+live pack query (%s) = %s, want total_match=1 without details_unavailable", profile, rawZeroPack)
+		}
+		if _, present := mZeroLive["details_unavailable"]; present {
+			t.Fatalf("zero+live pack query (%s) unexpectedly included details_unavailable key: %s", profile, rawZeroPack)
+		}
+	})
+
+	// 3. view=groups (queryFindingGroups).
+	t.Run("scan_query_groups/"+profile, func(t *testing.T) {
+		tctx, _ := callCtx()
+		rawPrunedGroups, err := views.runScanQuery(ctx, map[string]any{
+			"scan_ids": []string{"scan-pruned-with-findings"},
+			"view":     "groups",
+		}, tctx, coord, nil)
+		testutil.FailErr(t, "query pruned groups", err)
+		wPruned, _ := decodePrunedDetailsWire(t, "query pruned groups", rawPrunedGroups)
+		if !wPruned.DetailsUnavailable || wPruned.TotalMatch != 0 {
+			t.Fatalf("pruned groups query (%s) = %s, want total_match=0 and details_unavailable=true", profile, rawPrunedGroups)
+		}
+
+		rawZeroGroups, err := views.runScanQuery(ctx, map[string]any{
+			"scan_ids": []string{"scan-pruned-zero"},
+			"view":     "groups",
+		}, tctx, coord, nil)
+		testutil.FailErr(t, "query pruned zero groups", err)
+		wZero, mZero := decodePrunedDetailsWire(t, "query pruned zero groups", rawZeroGroups)
+		if wZero.DetailsUnavailable || wZero.TotalMatch != 0 {
+			t.Fatalf("pruned zero groups query (%s) = %s, want plain zero without details_unavailable", profile, rawZeroGroups)
+		}
+		if _, present := mZero["details_unavailable"]; present {
+			t.Fatalf("pruned zero groups query (%s) unexpectedly included details_unavailable key: %s", profile, rawZeroGroups)
+		}
+	})
+}
+
+func assertPrunedSummaryPath(t *testing.T, ctx context.Context, views ResultViews, coord scanbase.ScanCoordinator, callCtx func() (tools.ToolContext, *tools.ToolInvocationOut), profile string) {
+	t.Helper()
+	t.Run("scan_summary_single/"+profile, func(t *testing.T) {
+		tctxPruned, outPruned := callCtx()
+		rawPruned, err := views.runScanSummary(ctx, map[string]any{"scan_ids": []string{"scan-pruned-with-findings"}}, tctxPruned, coord, nil)
+		testutil.FailErr(t, "summary pruned", err)
+		wPruned, _ := decodePrunedDetailsWire(t, "summary pruned", rawPruned)
+		if !wPruned.DetailsUnavailable {
+			t.Fatalf("pruned scan_summary (%s) = %s, want details_unavailable=true", profile, rawPruned)
+		}
+		if profile == "limited" {
+			if len(outPruned.CardFacts) != 0 {
+				t.Fatalf("pruned scan_summary (%s) emitted card facts %+v, want none when counts are unknown", profile, outPruned.CardFacts)
+			}
+		} else {
+			if len(outPruned.CardFacts) != 1 || outPruned.CardFacts[0].Count != 1 || outPruned.CardFacts[0].High != 1 {
+				t.Fatalf("pruned scan_summary (%s) card facts = %+v, want stored count=1 high=1", profile, outPruned.CardFacts)
+			}
+		}
+
+		tctxZero, outZero := callCtx()
+		rawZero, err := views.runScanSummary(ctx, map[string]any{"scan_ids": []string{"scan-pruned-zero"}}, tctxZero, coord, nil)
+		testutil.FailErr(t, "summary pruned zero", err)
+		wZero, mZero := decodePrunedDetailsWire(t, "summary pruned zero", rawZero)
+		if wZero.DetailsUnavailable || wZero.FindingsCount != 0 {
+			t.Fatalf("pruned zero scan_summary (%s) = %s, want plain zero without details_unavailable", profile, rawZero)
+		}
+		if _, present := mZero["details_unavailable"]; present {
+			t.Fatalf("pruned zero scan_summary (%s) unexpectedly included details_unavailable key: %s", profile, rawZero)
+		}
+		if len(outZero.CardFacts) != 1 || outZero.CardFacts[0].Count != 0 {
+			t.Fatalf("pruned zero scan_summary (%s) card facts = %+v, want 0 findings fact", profile, outZero.CardFacts)
+		}
+	})
+}
+
+func TestPrunedScanMarksDetailsUnavailableAcrossAllQueryAndSummaryPaths(t *testing.T) {
+	ctx := t.Context()
+	rawDB := testdbfixture.Open(t, "pruned-details-unavailable.db")
+	sqlStore := scanbase.NewSQLStore(rawDB)
+	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
+
+	rootDir := t.TempDir()
+	canon, err := scanbase.CanonicalPath(rootDir)
+	testutil.FailErr(t, "CanonicalPath", err)
+
+	seedPrunedFixtureScans(t, ctx, rawDB, sqlStore, canon)
 
 	limitedScope := CallerScope{
 		Enforced: true, ProjectID: "proj-p",
@@ -119,21 +241,6 @@ func TestPrunedScanMarksDetailsUnavailableAcrossAllQueryAndSummaryPaths(t *testi
 		}},
 	}
 
-	type detailsWire struct {
-		TotalMatch         int  `json:"total_match"`
-		DetailsUnavailable bool `json:"details_unavailable"`
-		FindingsCount      int  `json:"findings_count"`
-	}
-
-	decodeWire := func(t *testing.T, label, raw string) (detailsWire, map[string]any) {
-		t.Helper()
-		var w detailsWire
-		testutil.FailErr(t, "unmarshal "+label, json.Unmarshal([]byte(raw), &w))
-		var m map[string]any
-		testutil.FailErr(t, "unmarshal map "+label, json.Unmarshal([]byte(raw), &m))
-		return w, m
-	}
-
 	callCtx := func() (tools.ToolContext, *tools.ToolInvocationOut) {
 		out := &tools.ToolInvocationOut{}
 		return tools.ToolContext{
@@ -142,123 +249,20 @@ func TestPrunedScanMarksDetailsUnavailableAcrossAllQueryAndSummaryPaths(t *testi
 		}, out
 	}
 
-	profiles := []struct {
+	for _, prof := range []struct {
 		name  string
 		scope *CallerScope
 	}{
 		{"unscoped", nil},
 		{"unlimited", &unlimitedScope},
 		{"limited", &limitedScope},
-	}
-
-	for _, prof := range profiles {
-		views := makeViews(prof.scope)
-
-		// 1. Single-scan scan_query (unscoped Query and queryScoped).
-		t.Run("scan_query_single/"+prof.name, func(t *testing.T) {
-			tctx, _ := callCtx()
-			rawPruned, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-pruned-with-findings"}}, tctx, coord, nil)
-			testutil.FailErr(t, "query pruned", err)
-			wPruned, _ := decodeWire(t, "query pruned", rawPruned)
-			if !wPruned.DetailsUnavailable || wPruned.TotalMatch != 0 {
-				t.Fatalf("pruned scan_query (%s) = %s, want total_match=0 and details_unavailable=true", prof.name, rawPruned)
-			}
-
-			rawZero, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-pruned-zero"}}, tctx, coord, nil)
-			testutil.FailErr(t, "query pruned zero", err)
-			wZero, mZero := decodeWire(t, "query pruned zero", rawZero)
-			if wZero.DetailsUnavailable || wZero.TotalMatch != 0 {
-				t.Fatalf("pruned zero scan_query (%s) = %s, want plain zero without details_unavailable", prof.name, rawZero)
-			}
-			if _, present := mZero["details_unavailable"]; present {
-				t.Fatalf("pruned zero scan_query (%s) unexpectedly included details_unavailable key: %s", prof.name, rawZero)
-			}
-		})
-
-		// 2. Multi-scan queryScanPack.
-		t.Run("scan_query_pack/"+prof.name, func(t *testing.T) {
-			tctx, _ := callCtx()
-			rawPrunedPack, err := views.runScanQuery(ctx, map[string]any{
-				"scan_ids": []string{"scan-pruned-with-findings", "scan-pruned-zero"},
-			}, tctx, coord, nil)
-			testutil.FailErr(t, "query pruned pack", err)
-			wPruned, _ := decodeWire(t, "query pruned pack", rawPrunedPack)
-			if !wPruned.DetailsUnavailable || wPruned.TotalMatch != 0 {
-				t.Fatalf("pruned pack query (%s) = %s, want total_match=0 and details_unavailable=true", prof.name, rawPrunedPack)
-			}
-
-			rawZeroPack, err := views.runScanQuery(ctx, map[string]any{
-				"scan_ids": []string{"scan-pruned-zero", "scan-live-with-finding"},
-			}, tctx, coord, nil)
-			testutil.FailErr(t, "query zero+live pack", err)
-			wZeroLive, mZeroLive := decodeWire(t, "query zero+live pack", rawZeroPack)
-			if wZeroLive.DetailsUnavailable || wZeroLive.TotalMatch != 1 {
-				t.Fatalf("zero+live pack query (%s) = %s, want total_match=1 without details_unavailable", prof.name, rawZeroPack)
-			}
-			if _, present := mZeroLive["details_unavailable"]; present {
-				t.Fatalf("zero+live pack query (%s) unexpectedly included details_unavailable key: %s", prof.name, rawZeroPack)
-			}
-		})
-
-		// 3. view=groups (queryFindingGroups).
-		t.Run("scan_query_groups/"+prof.name, func(t *testing.T) {
-			tctx, _ := callCtx()
-			rawPrunedGroups, err := views.runScanQuery(ctx, map[string]any{
-				"scan_ids": []string{"scan-pruned-with-findings"},
-				"view":     "groups",
-			}, tctx, coord, nil)
-			testutil.FailErr(t, "query pruned groups", err)
-			wPruned, _ := decodeWire(t, "query pruned groups", rawPrunedGroups)
-			if !wPruned.DetailsUnavailable || wPruned.TotalMatch != 0 {
-				t.Fatalf("pruned groups query (%s) = %s, want total_match=0 and details_unavailable=true", prof.name, rawPrunedGroups)
-			}
-
-			rawZeroGroups, err := views.runScanQuery(ctx, map[string]any{
-				"scan_ids": []string{"scan-pruned-zero"},
-				"view":     "groups",
-			}, tctx, coord, nil)
-			testutil.FailErr(t, "query pruned zero groups", err)
-			wZero, mZero := decodeWire(t, "query pruned zero groups", rawZeroGroups)
-			if wZero.DetailsUnavailable || wZero.TotalMatch != 0 {
-				t.Fatalf("pruned zero groups query (%s) = %s, want plain zero without details_unavailable", prof.name, rawZeroGroups)
-			}
-			if _, present := mZero["details_unavailable"]; present {
-				t.Fatalf("pruned zero groups query (%s) unexpectedly included details_unavailable key: %s", prof.name, rawZeroGroups)
-			}
-		})
-
-		// 4. Single-scan scan_summary + stateFindings card.
-		t.Run("scan_summary_single/"+prof.name, func(t *testing.T) {
-			tctxPruned, outPruned := callCtx()
-			rawPruned, err := views.runScanSummary(ctx, map[string]any{"scan_ids": []string{"scan-pruned-with-findings"}}, tctxPruned, coord, nil)
-			testutil.FailErr(t, "summary pruned", err)
-			wPruned, _ := decodeWire(t, "summary pruned", rawPruned)
-			if !wPruned.DetailsUnavailable {
-				t.Fatalf("pruned scan_summary (%s) = %s, want details_unavailable=true", prof.name, rawPruned)
-			}
-			if prof.name == "limited" {
-				if len(outPruned.CardFacts) != 0 {
-					t.Fatalf("pruned scan_summary (%s) emitted card facts %+v, want none when counts are unknown", prof.name, outPruned.CardFacts)
-				}
-			} else {
-				if len(outPruned.CardFacts) != 1 || outPruned.CardFacts[0].Count != 1 || outPruned.CardFacts[0].High != 1 {
-					t.Fatalf("pruned scan_summary (%s) card facts = %+v, want stored count=1 high=1", prof.name, outPruned.CardFacts)
-				}
-			}
-
-			tctxZero, outZero := callCtx()
-			rawZero, err := views.runScanSummary(ctx, map[string]any{"scan_ids": []string{"scan-pruned-zero"}}, tctxZero, coord, nil)
-			testutil.FailErr(t, "summary pruned zero", err)
-			wZero, mZero := decodeWire(t, "summary pruned zero", rawZero)
-			if wZero.DetailsUnavailable || wZero.FindingsCount != 0 {
-				t.Fatalf("pruned zero scan_summary (%s) = %s, want plain zero without details_unavailable", prof.name, rawZero)
-			}
-			if _, present := mZero["details_unavailable"]; present {
-				t.Fatalf("pruned zero scan_summary (%s) unexpectedly included details_unavailable key: %s", prof.name, rawZero)
-			}
-			if len(outZero.CardFacts) != 1 || outZero.CardFacts[0].Count != 0 {
-				t.Fatalf("pruned zero scan_summary (%s) card facts = %+v, want 0 findings fact", prof.name, outZero.CardFacts)
-			}
-		})
+	} {
+		views := ResultViews{Reads: sqlStore.Reads, FullPasses: sqlStore.FullPasses}
+		if prof.scope != nil {
+			s := *prof.scope
+			views.ResolveScope = func(context.Context, tools.ToolContext) (CallerScope, error) { return s, nil }
+		}
+		assertPrunedQueryPaths(t, ctx, views, coord, callCtx, prof.name)
+		assertPrunedSummaryPath(t, ctx, views, coord, callCtx, prof.name)
 	}
 }
