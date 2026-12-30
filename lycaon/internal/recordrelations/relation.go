@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 )
@@ -18,7 +19,7 @@ type statementScopeKey struct{}
 type StatementScope struct {
 	mu      sync.Mutex
 	closed  bool
-	shared  map[any]any
+	started time.Time
 	onClose []func()
 }
 
@@ -62,7 +63,7 @@ func WithStatementScope(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{shared: map[any]any{}})
+	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{started: time.Now()})
 }
 
 // StatementScopeFrom returns the active StatementScope, or nil outside a statement.
@@ -74,24 +75,12 @@ func StatementScopeFrom(ctx context.Context) *StatementScope {
 	return s
 }
 
-// Shared returns the statement's value for key, opening it on first use. The
-// statement releases it. Outside a statement the caller does, through the
-// returned function.
-func Shared[T any](ctx context.Context, key any, open func(context.Context) (T, func(), error)) (T, func(), error) {
-	s := StatementScopeFrom(ctx)
-	if s == nil {
-		return open(ctx)
+// StatementTime gives all relations in a statement one clock reading.
+func StatementTime(ctx context.Context) time.Time {
+	if s := StatementScopeFrom(ctx); s != nil {
+		return s.started
 	}
-	if value, ok := s.shared[key].(T); ok {
-		return value, func() {}, nil
-	}
-	value, release, err := open(ctx)
-	if err != nil {
-		return value, func() {}, err
-	}
-	s.shared[key] = value
-	s.OnClose(release)
-	return value, func() {}, nil
+	return time.Now()
 }
 
 // Relation is the compiled form of one catalog entry and its DDL columns.

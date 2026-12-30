@@ -22,27 +22,8 @@ import (
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 )
 
-// recordSnapshot is what every question relation in one statement reads: one
-// state of the database at one time.
-type recordSnapshot struct {
-	tx  *sql.Tx
-	now time.Time
-}
-
-func openRecordSnapshot(ctx context.Context, database db.ReadHandle) (recordSnapshot, func(), error) {
-	return recordrelations.Shared(ctx, database, func(ctx context.Context) (recordSnapshot, func(), error) {
-		tx, err := database.BeginReadTx(ctx)
-		if err != nil {
-			return recordSnapshot{}, nil, fmt.Errorf("begin records read tx: %w", err)
-		}
-		return recordSnapshot{tx: tx, now: time.Now()}, func() { _ = tx.Rollback() }, nil
-	})
-}
-
-// newQuestionReadersBinder returns the binder that adds the question, detail and
-// time relations to an invocation's readers. Each read sees the approvals that
-// the reach has by then.
-func newQuestionReadersBinder(database db.ReadHandle) func(*recordrelations.Reach, *recordrelations.Readers) {
+// Bind the questions to the same reach and statement snapshot as other records.
+func newQuestionReadersBinder(database db.Handle) func(*recordrelations.Reach, *recordrelations.Readers) {
 	zone := hostzone.Name()
 	guards := questionrelations.GuardFacts{
 		WorkerCycleIsIdle: func(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
@@ -53,15 +34,19 @@ func newQuestionReadersBinder(database db.ReadHandle) func(*recordrelations.Reac
 	}
 	return func(reach *recordrelations.Reach, readers *recordrelations.Readers) {
 		questionrelations.BindReaders(readers, func(ctx context.Context) (questionrelations.ReaderContext, error) {
-			snapshot, release, err := openRecordSnapshot(ctx, database)
+			tx, owned, err := db.PinReadSnapshot(ctx, database)
 			if err != nil {
 				return questionrelations.ReaderContext{}, err
 			}
+			var release func()
+			if owned {
+				release = func() { _ = tx.Rollback() }
+			}
 			return questionrelations.ReaderContext{
-				Tx:          snapshot.tx,
+				Tx:          tx,
 				Reach:       *reach,
 				Guards:      guards,
-				Now:         func() time.Time { return snapshot.now },
+				Now:         func() time.Time { return recordrelations.StatementTime(ctx) },
 				DefaultZone: zone,
 				Release:     release,
 			}, nil

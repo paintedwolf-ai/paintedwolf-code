@@ -59,12 +59,12 @@ const workerResultSelect = `
 		) AS result_status,
 		COALESCE(r.id, ''),
 		CASE WHEN j.workspace_overlay_id IS NOT NULL AND j.workspace_overlay_id != '' THEN 1 ELSE 0 END AS has_overlay,
-		CASE WHEN disp.accounted_at IS NOT NULL AND disp.accounted_at != '' THEN 1 ELSE 0 END AS accounted,
+		CASE WHEN rd.accounted_at IS NOT NULL AND rd.accounted_at != '' THEN 1 ELSE 0 END AS accounted,
 		COALESCE(j.merge_status, ''),
-		COALESCE(disp.change_state, ''),
-		COALESCE(disp.shelve_reason, ''),
-		COALESCE(rd.checkpoint_id, ''),
-		COALESCE(disp.accounted_at, ''),
+		COALESCE(rd.change_state, ''),
+		COALESCE(rd.shelve_reason, ''),
+		COALESCE(rd.file_result, 0),
+		COALESCE(rd.accounted_at, ''),
 		COALESCE(rd.brief, ''),
 		j.execution_target,
 		COALESCE(j.started_at, ''),
@@ -78,10 +78,9 @@ const workerResultSelect = `
 		j.tool_loops_used,
 		j.tool_calls_used
 	FROM worker_jobs j
-	LEFT JOIN worker_rounds rd ON rd.job_id = j.id
+	LEFT JOIN worker_round_changes rd ON rd.job_id = j.id
 	LEFT JOIN workers w ON w.id = rd.worker_id
-	LEFT JOIN worker_results r ON r.worker_job_id = j.id
-	LEFT JOIN worker_result_dispositions disp ON disp.result_id = r.id`
+	LEFT JOIN worker_results r ON r.worker_job_id = j.id`
 
 // ReadWorkerResultsTx reads worker jobs, rounds, results, and dispositions
 // inside tx so computed relations and revision checks observe one snapshot.
@@ -117,7 +116,8 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 	for rows.Next() {
 		var row WorkerResultRow
 		var hasOverlay, accounted int
-		var checkpointID, accountedAt string
+		var fileResult bool
+		var accountedAt string
 		if err := rows.Scan(
 			&row.JobID,
 			&row.WorkerID,
@@ -131,7 +131,7 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 			&row.MergeStatus,
 			&row.ChangeState,
 			&row.ShelveReason,
-			&checkpointID,
+			&fileResult,
 			&accountedAt,
 			&row.Brief,
 			&row.ExecutionTarget,
@@ -152,10 +152,10 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 		if row.HasOverlay && row.ResultID != "" {
 			row.ResultRef = row.ResultID
 		}
-		row.KeptChanges = row.ResultID != "" && (row.HasOverlay || checkpointID != "")
+		row.KeptChanges = row.ResultID != "" && (row.HasOverlay || fileResult)
 		row.Accounted = accounted != 0
 		if row.ResultID != "" {
-			row.Disposition = ResultDisposition(row.ChangeState, checkpointID, accountedAt)
+			row.Disposition = ResultDisposition(row.ChangeState, fileResult, accountedAt)
 		}
 		out = append(out, row)
 	}

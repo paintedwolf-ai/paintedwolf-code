@@ -21,8 +21,7 @@ type TaskReads struct {
 // NewTaskReads reads the jobs of database without a queue that runs them, so no
 // job shows the preparation of its workspace.
 func NewTaskReads(database db.Handle) *TaskReads {
-	store := NewSQLStore(database)
-	return &TaskReads{store: store, ParentReads: &ParentReadStore{store: store}}
+	return &TaskReads{store: NewSQLStore(database)}
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.

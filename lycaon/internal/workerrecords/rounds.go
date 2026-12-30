@@ -191,6 +191,8 @@ type RoundSpec struct {
 // RoundReceipt names an admitted round and, when admission wrote a starting
 // coordinator instruction, its sequence number.
 type RoundReceipt struct {
+	AgentType      string `json:"agent_type"`
+	ChildSessionID string `json:"child_session_id,omitempty"`
 	WorkerID       string `json:"worker_id"`
 	Ordinal        int64  `json:"ordinal"`
 	JobID          string `json:"job_id"`
@@ -376,7 +378,13 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 			return RoundReceipt{}, err
 		}
 	}
-	receipt := RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID, InstructionSeq: seq}
+	receipt := RoundReceipt{
+		WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID, InstructionSeq: seq,
+		AgentType: w.AgentType, ChildSessionID: child,
+	}
+	if spec.AgentType != "" {
+		receipt.AgentType = spec.AgentType
+	}
 	if !w.ChildSessionID.Valid {
 		receipt.UnseenRounds = ordinal - 1
 	}
@@ -553,7 +561,7 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 	if err != nil {
 		return StartWorkerResult{}, err
 	}
-	if review {
+	if review && spec.StartedBy == api.WorkerRoundStartedByDispatch {
 		if _, err := accountResultInTx(ctx, q, tx, now, req.Actor, req.ReviewOp, reviewSubject.ResultID); err != nil {
 			return StartWorkerResult{}, err
 		}

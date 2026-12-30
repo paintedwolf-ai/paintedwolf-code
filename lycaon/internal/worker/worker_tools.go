@@ -101,8 +101,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if in.Worker == "" || in.Instructions == "" {
 			return "", fmt.Errorf("worker and instructions are required")
 		}
-		var started api.WorkerTask
-		receipt, err := deps.Ops.Instruct(ctx, coordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args, &started))
+		receipt, err := deps.Ops.Instruct(ctx, coordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args))
 		if err != nil {
 			var tooLarge *workerrecords.MessageTooLargeError
 			if errors.As(err, &tooLarge) {
@@ -117,13 +116,10 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			}
 			// The new round's completion lands on this result, as a task's does.
 			if receipt.Outcome == api.WorkerInstructOutcomeStarted && receipt.JobID != "" {
-				agentType := started.AgentType
-				if agentType == "" {
-					agentType = receipt.AgentType
-				}
-				key := workeridentity.WorkspaceKey(tctx.Identity.ProjectID, started.WorkerRecordID, receipt.JobID)
+				agentType := receipt.AgentType
+				key := workeridentity.WorkspaceKey(tctx.Identity.ProjectID, receipt.WorkerID, receipt.JobID)
 				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{
-					WorkerID: receipt.JobID, ChildSessionID: started.ChildSessionID, AgentType: agentType,
+					WorkerID: receipt.JobID, ChildSessionID: receipt.ChildSessionID, AgentType: agentType,
 					Label: workeridentity.DisplayLabel(receipt.Worker, agentType, key),
 				}
 			} else if receipt.Outcome != "" {
@@ -162,10 +158,10 @@ func latestRoundJob(ctx context.Context, records *workerrecords.Store, actor wor
 }
 
 // roundEnqueuer enqueues a new round's job on the worker's own child session
-// and records it in started. The job's prompt is the instruction, with the new
+// and records the round with it. The job's prompt is the instruction, with the new
 // brief when the goal changed; the conversation carries everything else.
-func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]any, started *api.WorkerTask) workerops.Enqueuer {
-	return func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
+func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]any) workerops.Enqueuer {
+	return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
 		w := job.Worker
 		agent, mode := w.AgentType, w.ScopeMode
 		if job.AgentType != "" {
@@ -181,12 +177,12 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		}
 		digest, err := instructArgsDigest(args, tctx)
 		if err != nil {
-			return "", "", err
+			return api.WorkerTask{}, err
 		}
 		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 		prior, err := latestRoundJob(ctx, deps.Ops.Reader.Records, coordinatorActor(tctx), w, deps.Tasks.ReadTask)
 		if err != nil {
-			return "", "", fmt.Errorf("read the worker's last round: %w", err)
+			return api.WorkerTask{}, fmt.Errorf("read the worker's last round: %w", err)
 		}
 		taskScope, files := roundFocus(api.TaskScope{Mode: api.TaskScopeMode(mode)}, nil, w, prior)
 		outcome, err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
@@ -198,10 +194,10 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			WritePaths: taskScope.Paths,
 		})
 		if err != nil {
-			return "", "", err
+			return api.WorkerTask{}, err
 		}
 		if !outcome.Admitted() {
-			return "", "", outcome.ToolError()
+			return api.WorkerTask{}, outcome.ToolError()
 		}
 		task := api.WorkerTask{
 			ID:              uuid.NewString(),
@@ -219,7 +215,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			WorkspaceRootID: scope.WorkspaceRootID,
 			WorkspacePath:   scope.WorkspacePath,
 			SpawnReason:     api.SpawnReasonHumanRequest,
-			Status:          api.WorkerStatusHeld,
+			Status:          api.WorkerStatusPending,
 			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
 			SourceCall: api.WorkerSourceCall{
 				ID:         strings.TrimSpace(tctx.Identity.ToolCallID),
@@ -227,14 +223,14 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			},
 		}
 		if err := ApplyEnqueueDefaults(&task, scope, deps.Workers); err != nil {
-			return "", "", err
+			return api.WorkerTask{}, err
 		}
 		var review *reviewcoverage.Binding
 		record := func(*sql.Tx) error { return nil }
 		if deps.Workflow != nil && (w.WorkflowRunID != "" || w.WorkflowWorkID != "") {
 			reservation, err := deps.Workflow.BindWorkflowTask(ctx, tctx, w.WorkflowWorkID, &task)
 			if err != nil {
-				return "", "", err
+				return api.WorkerTask{}, err
 			}
 			if reservation != nil {
 				review = &reservation.Binding
@@ -244,16 +240,23 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		task.Prompt = job.Instructions
 		composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task, review)
 		if err != nil {
-			return "", "", err
+			return api.WorkerTask{}, err
 		}
 		task.Prompt = composed
-		id, err := deps.Queue.EnqueueWith(ctx, task, record)
-		if err != nil {
-			return "", "", err
-		}
-		task.ID = id
-		*started = task
-		return id, string(task.ExecutionTarget), nil
+		return deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error) {
+			if err := write(ctx, prepared.ID, string(prepared.ExecutionTarget), workerops.JobTxHooks{
+				Insert: func(ctx context.Context, tx *sql.Tx) error {
+					if err := record(tx); err != nil {
+						return err
+					}
+					return hooks.Insert(ctx, tx)
+				},
+				Announce: hooks.Announce,
+			}); err != nil {
+				return "", err
+			}
+			return prepared.ID, nil
+		})
 	}
 }
 

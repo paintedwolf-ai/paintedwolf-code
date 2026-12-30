@@ -83,7 +83,7 @@ func storedDecisions(ctx context.Context, q db.DBTX, parentSessionID string) (op
 		if err := rows.Scan(&fact.JobID, &fact.WorkerHandle, &fact.AskedAt, &childSessionID, &raw); err != nil {
 			return nil, nil, err
 		}
-		if json.Unmarshal([]byte(raw), &fact.Request) != nil {
+		if json.Unmarshal([]byte(raw), &fact.Request) != nil || fact.Request.DecisionID == "" {
 			damaged = append(damaged, fact)
 			continue
 		}
