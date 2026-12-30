@@ -45,8 +45,52 @@ func TestEstimateRequestInputAndCatalogRequestBudget(t *testing.T) {
 	}
 	cat := NewCatalog("fixture", []modelinfo.Entry{{ID: "m", ContextLength: 16384, MaxTokens: 4096}})
 	budget := cat.RequestBudget(t.Context(), req)
-	if budget.Window != 16384 || budget.MinimumOutput != 257 || budget.Input < 3*1600 || budget.Headroom != 1024 {
+	if budget.Window != 16384 || budget.Output != 4096 || budget.MinimumOutput != 257 || budget.Input < 3*1600 || budget.Headroom != 1024 {
 		t.Fatalf("unexpected catalog request budget: %+v", budget)
+	}
+
+	base := CompletionRequest{
+		Model:    "m",
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Describe"}},
+	}
+	baseInput := EstimateRequestInput(base)
+	for _, tc := range []struct {
+		name   string
+		mutate func(*CompletionRequest)
+	}{
+		{"artifacts", func(r *CompletionRequest) {
+			r.Messages[0].ArtifactIDs = []string{"img-1", "img-2"}
+		}},
+		{"reasoning and details", func(r *CompletionRequest) {
+			r.Messages = append(r.Messages, api.Message{
+				Role:           api.MessageRoleAssistant,
+				ModelReasoning: &api.ModelReasoning{Text: "detailed step-by-step plan", Details: []json.RawMessage{json.RawMessage(`{"type":"thinking","thinking":"deep analysis"}`)}},
+			})
+		}},
+		{"tool calls", func(r *CompletionRequest) {
+			r.Messages = append(r.Messages, api.Message{
+				Role:      api.MessageRoleAssistant,
+				ToolCalls: []api.ToolCall{{Name: "read", Args: map[string]any{"path": "lycaon/internal/llm/modelcall/request_budget.go"}}},
+			})
+		}},
+		{"perceived visual", func(r *CompletionRequest) {
+			r.Messages = append(r.Messages, api.Message{
+				Role:       api.MessageRoleTool,
+				ToolResult: &api.ToolResult{Visual: &api.VisualArtifact{Perceive: true}},
+			})
+		}},
+		{"tools", func(r *CompletionRequest) {
+			r.Tools = []tools.ToolMeta{{Name: "read", Description: "Read file contents from disk", ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}}}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			varied := base
+			varied.Messages = append([]api.Message(nil), base.Messages...)
+			tc.mutate(&varied)
+			if got := EstimateRequestInput(varied); got <= baseInput {
+				t.Fatalf("%s did not increase EstimateRequestInput: got=%d base=%d", tc.name, got, baseInput)
+			}
+		})
 	}
 }
 
