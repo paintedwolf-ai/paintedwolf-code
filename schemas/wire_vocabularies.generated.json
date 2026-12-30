@@ -1357,6 +1357,7 @@
         "source_changed",
         "interrupted",
         "budget_exceeded",
+        "filling",
         "already_published",
         "records_read_only",
         "records_filter_required",
@@ -1403,7 +1404,8 @@
           "busy",
           "source_changed",
           "interrupted",
-          "budget_exceeded"
+          "budget_exceeded",
+          "filling"
         ],
         "undecided": [
           "recovery",
@@ -1411,7 +1413,8 @@
           "busy",
           "source_changed",
           "interrupted",
-          "budget_exceeded"
+          "budget_exceeded",
+          "filling"
         ]
       }
     },
