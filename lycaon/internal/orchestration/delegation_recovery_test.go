@@ -56,6 +56,28 @@ func TestTopologyRecoveryReusesStoredUnits(t *testing.T) {
 				}
 				testutil.FailErr(t, "reuse already dispatched unit", err)
 			}
+			// Drop the first unit and verify recovery recreates it at index 0, keeping requested order.
+			workers.mu.Lock()
+			keptSecond := unitIDs[1]
+			filtered := make([]TopologyUnit, 0, 1)
+			for _, u := range workers.units[id] {
+				if u.ID == keptSecond {
+					filtered = append(filtered, u)
+				}
+			}
+			workers.units[id] = filtered
+			workers.mu.Unlock()
+			missingID, missingUnits, missingState, err := setup()
+			testutil.FailErr(t, "restore topology with missing first unit", err)
+			if missingID != id || len(missingUnits) != 2 {
+				t.Fatalf("missing-unit recovery = %s %v, want batch %s with 2 units", missingID, missingUnits, id)
+			}
+			if missingUnits[1] != keptSecond || missingUnits[0] == "" || missingUnits[0] == keptSecond {
+				t.Fatalf("missing-unit recovery broke requested order: got %v, want [new-first, %s]", missingUnits, keptSecond)
+			}
+			if len(missingState.stageUnits) != 2 {
+				t.Fatalf("missing-unit restored stageUnits = %+v, want 2 entries", missingState.stageUnits)
+			}
 			workers.mu.Lock()
 			workers.units[id][0].WorkID = "unexpected-work"
 			workers.mu.Unlock()
