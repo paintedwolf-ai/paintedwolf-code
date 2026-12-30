@@ -22,7 +22,7 @@ func PathPatternCovers(root, pattern, target string) bool {
 	}
 	var folders []projectroot.RootRef
 	if root != "" {
-		folders = []projectroot.RootRef{{ID: "root", Path: root}}
+		folders = []projectroot.RootRef{{ID: projectroot.SingleRootID, Path: root}}
 	}
 	rule := PathRuleEverywhere(pattern, folders)
 	if rule.Covers(placeForRootTarget(root, target)) {

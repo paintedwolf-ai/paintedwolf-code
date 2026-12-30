@@ -755,8 +755,8 @@ func NamedReadsForStatement(action ProposedAction, decision *gate.Decision) []Pr
 	return reads
 }
 
-// namedReads leaves out a sensitive place that the card's own command does not
-// read as one file and nothing else; complete reports that there was none.
+// Sensitive reads transfer only for individual files read for content. A command
+// that also writes can reuse those answers only within the same statement.
 func namedReads(action ProposedAction, decision *gate.Decision, sameStatement bool) (reads []ProgramRead, complete bool) {
 	if decision == nil || decision.File == nil {
 		return nil, true
