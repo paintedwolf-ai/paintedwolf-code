@@ -49,7 +49,18 @@ type DatabaseCandidate struct {
 	Records        string
 	RootGeneration int64
 	Writable       bool
+	// Unread is why the databases could not be read; no operand is known then.
+	Unread DatabaseUnread
 }
+
+// DatabaseUnread types why a session's databases could not be read.
+type DatabaseUnread string
+
+const (
+	DatabaseChanging   DatabaseUnread = "changing"
+	DatabaseDamaged    DatabaseUnread = "damaged"
+	DatabaseReadFailed DatabaseUnread = "read_failed"
+)
 
 // DatabaseClaim is the only database fact exposed on a workspace row.
 // Operand and Records, the chat's records database, are already quoted for
@@ -113,29 +124,21 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 			continue
 		}
 		if !visible || !ok || !c.Matches(row, reader.ProfileID(), standing) ||
-			c.RootGeneration != src["database_root_generation"] || c.Operand == "" {
+			c.RootGeneration != src["database_root_generation"] || c.Operand == "" && c.Unread == "" {
+			continue
+		}
+		if c.Unread != "" {
+			// One failure covers every folder, so the first row reports it.
+			if first {
+				row["database_unread"] = string(c.Unread)
+			}
+			first = false
 			continue
 		}
 		row["database"] = DatabaseClaim{Operand: c.Operand, Records: c.Records, Index: first, Writable: writable && c.Writable}
 		first = false
 	}
 	return out
-}
-
-// RecordsOperand is the reader's quoted operand for records.db, or empty when
-// its request can open no database.
-func RecordsOperand(reader Reader) string {
-	facts, err := Vars(reader, nil)
-	if err != nil {
-		return ""
-	}
-	rows, _ := facts["workspace_roots"].([]map[string]any)
-	for _, row := range rows {
-		if claim, ok := row["database"].(DatabaseClaim); ok && claim.Records != "" {
-			return claim.Records
-		}
-	}
-	return ""
 }
 
 func clearDatabaseIdentity(row map[string]any) {

@@ -9,10 +9,6 @@ import (
 )
 
 func (d Deps) readWorkflows(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkflowsRow, []recordrelations.Incomplete, error) {
-	if d.IsWorker {
-		// workflows is coordinator-only.
-		return nil, nil, nil
-	}
 	filterID, _ := req.Equal["id"].(string)
 	filterSource, _ := req.Equal["source"].(string)
 	var out []recordrelations.WorkflowsRow

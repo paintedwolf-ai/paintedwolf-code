@@ -16,7 +16,7 @@ import (
 func TestIdleReferencesOnlyContinuationGetsOneBoundedEnrichment(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	svc, mem := newCompactionManager(t, cfg)
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	failCalls := true
 	model := &synthesisTestModel{callback: func() (string, error) {
 		if failCalls {
@@ -91,7 +91,7 @@ func TestIdleEnrichmentRecoversOmittedSourcesAboveCapAfterPersistedReload(t *tes
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.MaxContinuationSources = 4
 	svc, mem := newCompactionManager(t, cfg)
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	model := &synthesisTestModel{callback: func() (string, error) {
 		return `{"facts":["Recovered all omitted sources"],"completed":[],"reacquire":[]}`, nil
 	}}
@@ -150,7 +150,7 @@ func TestIdleEnrichmentAdvancesAcrossFullExcludedPagesToReachGap(t *testing.T) {
 	cfg.ChunkMaxPerPass = 3
 	cfg.MaxContinuationSources = 4
 	svc, mem := newCompactionManager(t, cfg)
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	model := &synthesisTestModel{callback: func() (string, error) {
 		return `{"facts":["Recovered gap beyond excluded pages"],"completed":[],"reacquire":[]}`, nil
 	}}

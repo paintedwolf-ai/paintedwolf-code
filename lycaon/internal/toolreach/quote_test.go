@@ -3,7 +3,10 @@ package toolreach
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/commandmode"
 )
 
 func TestQuoteProgramKeepsLiteralArgumentsUnchanged(t *testing.T) {
@@ -22,6 +25,22 @@ func TestQuoteProgramKeepsLiteralArgumentsUnchanged(t *testing.T) {
 		if got := QuoteProgram(tc.words); got != tc.want {
 			t.Errorf("QuoteProgram(%q) = %q, want %q", tc.words, got, tc.want)
 		}
+	}
+}
+
+func TestQuotedProgramSplitsBackIntoItsWords(t *testing.T) {
+	for _, words := range [][]string{
+		{"sqlite3", "-readonly", "$db/records.db", "SELECT 1 FROM t WHERE id = 'a b' AND n > 1; SELECT 2"},
+		{"printf", "%s", `it's "quoted" and \ escaped`, "'", `\`, "", "a\tb"},
+	} {
+		quoted := QuoteProgram(words)
+		if got := commandmode.Words(quoted); !slices.Equal(got, words) {
+			t.Errorf("Words(%s) = %q, want %q", quoted, got, words)
+		}
+	}
+	path := `$scratch/my $file "q" \ it's`
+	if got := commandmode.Words("cat " + QuotePath(path, nil)); !slices.Equal(got, []string{"cat", path}) {
+		t.Errorf("a quoted path splits into %q, want %q", got, path)
 	}
 }
 

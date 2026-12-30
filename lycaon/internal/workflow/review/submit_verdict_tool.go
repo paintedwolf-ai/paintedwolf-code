@@ -422,12 +422,7 @@ func verdictGroundingRejectDetails(outline string, out runstate.ReviewOutcome) m
 		"observed_handles":  out.ObservedHandles,
 		"expected_call":     describeVerdictCall(outline),
 	}
-	if out.UncreditedReason != "" {
-		details["citation_uncredited_reason"] = out.UncreditedReason
-		if out.UncreditedQuery != "" {
-			details["citation_uncredited_query"] = out.UncreditedQuery
-		}
-	}
+	maps.Copy(details, out.Uncredited.Facts())
 	return details
 }
 

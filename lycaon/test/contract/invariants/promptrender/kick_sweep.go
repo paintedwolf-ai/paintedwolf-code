@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -223,10 +224,6 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 		// Closeout always states its cause; the default cause is the iteration cap.
 		data["reason_text"] = promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutIterationCap}.Text()
 	}
-	if kick == "coordinator-citation-grounding" {
-		// The closeout retry sets it from the request's reach.
-		data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable
-	}
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, reader); err != nil {
 		return err
 	}
@@ -379,6 +376,10 @@ func closeoutCauseEnvelopes(kick string) []map[string]any {
 func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	out := append(kickEnvelopeVariants(reg, kick), map[string]any{})
 	out = append(out, closeoutCauseEnvelopes(kick)...)
+	if kick == "coordinator-leg-finished" {
+		// The producer names the leg on every surface, the host-advanced ones too.
+		out = append(out, map[string]any{"leg_id": "leg-alpha"})
+	}
 	if kick == "session-agent-enabled" {
 		out = append(out,
 			map[string]any{"has_running_jobs": true, "has_active_workers": true},

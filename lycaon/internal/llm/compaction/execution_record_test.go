@@ -32,7 +32,7 @@ func TestContinuationRetainsFailedExecutionWithoutSummary(t *testing.T) {
 	if *record.Sources[0].Execution.ExitCode != 1 || record.Sources[0].Execution.Effects.Completed != 2 || record.Sources[0].Execution.BackgroundHandles[0] != "job" {
 		t.Fatal("cloning changed recorded exit")
 	}
-	rendered, err := RenderContinuation(t.Context(), record, true, 0)
+	rendered, err := RenderContinuation(t.Context(), record, 0)
 	testutil.FailErr(t, "render execution without prose", err)
 	detail := recoverySources(record.Sources, 16)[0].templateVars()
 	if detail["exit_code"] != "1" || detail["verdict"] != "failed" || detail["message_id"] != "result" {

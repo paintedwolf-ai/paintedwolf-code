@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // Scope must be supplied by the caller, never command text. Actor identifies
@@ -55,7 +56,20 @@ type Registry interface {
 
 // RecordsName is the reserved entry that holds session records. It is not a
 // root: it has no backing storage and every frame includes it.
-const RecordsName = "records.db"
+const RecordsName = recordrelations.RecordsName
+
+// PreviewPrefix is the reserved filename prefix for preview databases.
+const PreviewPrefix = "preview-"
+
+// ReservedOperand reports whether a normalized database filename collides with
+// the reserved records entry or preview-* namespace.
+func ReservedOperand(name string) bool {
+	lower := strings.ToLower(name)
+	if lower == recordrelations.RecordsName {
+		return true
+	}
+	return strings.HasPrefix(lower, PreviewPrefix) && strings.HasSuffix(lower, ".db")
+}
 
 // Entry is an authorized name at one map generation. Key alone confers no access.
 type Entry struct {

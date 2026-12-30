@@ -479,7 +479,7 @@ func quoteShellSingle(s string) string {
 }
 
 // ScanCoverageQuery returns the host-supplied sqlite3 command over scan_coverage
-// using an authorized database operand from workspace.QuotedOperand and proper
+// using an authorized database operand from recordrelations.QuotedOperand and proper
 // SQL + shell quoting. Returns empty when the operand or identifier is invalid.
 func ScanCoverageQuery(quotedRootOperand, passID string) string {
 	quotedRootOperand = strings.TrimSpace(quotedRootOperand)

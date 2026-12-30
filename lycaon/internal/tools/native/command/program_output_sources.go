@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -162,7 +163,7 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 		return
 	}
 	rel, ok := recordrelations.Lookup(relName)
-	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+	if !ok || !rel.Evidence.Carried() {
 		return
 	}
 	if credited[first.Source.SourceID] {
@@ -465,6 +466,19 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			evidence.RecordCreditedRecord(sessionID, relName, id)
 		}
 	}
+	recordUncredited := func(read tools.UncreditedRecordRead) {
+		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
+			Relation:     read.Relation,
+			EvidenceKind: read.EvidenceKind,
+			Reason:       read.Reason,
+			RecordID:     read.RecordID,
+			Database:     read.Database,
+			Query:        schema.CitedRecordRead(read.Relation, read.RecordID),
+			RootID:       read.RootID,
+			ProgramID:    programID,
+			Turn:         turn,
+		})
+	}
 	seenUncredited := map[string]bool{}
 	cutPinRelations := map[string]bool{}
 	for _, pin := range emitted {
@@ -484,35 +498,17 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			EvidenceKind: pin.EvidenceKind,
 			Reason:       reason,
 			RecordID:     pin.RecordID,
-			DirectQuery:  pin.DirectQuery,
+			Database:     pin.Database,
 			RootID:       pin.RootID,
 		}
 		run.tc.Effects.Out.AddUncreditedRecordRead(read)
-		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
-			Relation:     read.Relation,
-			EvidenceKind: read.EvidenceKind,
-			Reason:       read.Reason,
-			RecordID:     read.RecordID,
-			DirectQuery:  read.DirectQuery,
-			RootID:       read.RootID,
-			ProgramID:    programID,
-			Turn:         turn,
-		})
+		recordUncredited(read)
 	}
 	for _, u := range existing {
 		if u.RecordID == "" && u.Reason == "cut" && cutPinRelations[u.Relation] {
 			continue
 		}
-		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
-			Relation:     u.Relation,
-			EvidenceKind: u.EvidenceKind,
-			Reason:       u.Reason,
-			RecordID:     u.RecordID,
-			DirectQuery:  u.DirectQuery,
-			RootID:       u.RootID,
-			ProgramID:    programID,
-			Turn:         turn,
-		})
+		recordUncredited(u)
 	}
 	for _, m := range finalMappings {
 		if creditedRecords[m.Source.SourceID] || seenUncredited[m.Source.SourceID] {
@@ -523,7 +519,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			continue
 		}
 		rel, ok := recordrelations.Lookup(relName)
-		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+		if !ok || !rel.Evidence.Carried() {
 			continue
 		}
 		seenUncredited[m.Source.SourceID] = true
@@ -534,15 +530,6 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			RecordID:     id,
 		}
 		run.tc.Effects.Out.AddUncreditedRecordRead(read)
-		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
-			Relation:     read.Relation,
-			EvidenceKind: read.EvidenceKind,
-			Reason:       read.Reason,
-			RecordID:     read.RecordID,
-			DirectQuery:  read.DirectQuery,
-			RootID:       read.RootID,
-			ProgramID:    programID,
-			Turn:         turn,
-		})
+		recordUncredited(read)
 	}
 }

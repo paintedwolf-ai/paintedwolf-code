@@ -20,6 +20,23 @@ func ValidCommandScope(s CommandScope) bool {
 	return s == CommandScopeUnscoped || s == CommandScopeRecords
 }
 
+// Reasons a read that needs a person's approval was refused.
+const (
+	ApprovalDenied        = "approval_denied"
+	ApprovalUnanswered    = "approval_unanswered"
+	ApprovalRequired      = "approval_required"
+	ApprovalOtherKinds    = "approval_other_kinds"
+	ApprovalInTransaction = "approval_in_transaction"
+)
+
+// Reasons a worker was refused a relation it can never have rows of.
+const (
+	OnlyCoordinatorRows = "only_coordinator_rows"
+	OnlyReviewerRows    = "only_reviewer_rows"
+)
+
+// ErrAskDenied reports that a person refused the requested records.
+var ErrAskDenied = errors.New("reading these records was denied")
 // NotAvailableError reports a relation or scope request outside the actor's reach.
 type NotAvailableError struct {
 	Relation Name
@@ -34,6 +51,10 @@ func (e *NotAvailableError) Error() string {
 	}
 	return fmt.Sprintf("record relation %s is not available", e.Relation)
 }
+
+// ErrUnavailable reports that the profile or the approval rules that decide
+// record access cannot be read. Records are then withheld.
+var ErrUnavailable = errors.New("host records authority unavailable")
 
 // Topology carries the actor's session position, lineage, sandbox, root
 // visibility and review assignment. Reach derives solely from these facts and
@@ -71,8 +92,18 @@ func (top Topology) CanSeeCoordinationRow(rel Name, workerID, assignmentID strin
 // Reach pins an actor's effective record-kind, execution-capability, command-scope
 // and topology authority for one invocation.
 type Reach struct {
-	// Nil admits all catalog kinds.
-	Kinds            map[Kind]bool
+	// Kinds lists the allowed record kinds after profile narrowing and deny rules.
+	// Nil means all five kinds are allowed.
+	Kinds map[Kind]bool
+	// DeniedKinds lists the kinds a rule withdrew, as distinct from kinds the
+	// profile never granted.
+	DeniedKinds map[Kind]bool
+	AskKinds    map[Kind]bool
+	// Withheld lists relations whose required tool the profile does not allow.
+	Withheld map[Name]bool
+	// AdmitAsk returns nil once a person approves and ErrAskDenied when one
+	// refuses. Any other error means that nobody decided.
+	AdmitAsk         func(ctx context.Context, kinds []Kind, rels []Name) error
 	CommandScope     CommandScope
 	RootRelations    []string
 	CommandExecution bool
@@ -150,6 +181,23 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	if r.CommandScope == CommandScopeRecords && isRootDB {
 		allowed = allowed && r.AllowedRootOwner(rel.Owner)
 	}
+	if r.Withheld[rel.Name] {
+		return false, &NotAvailableError{
+			Relation: rel.Name,
+			Kind:     rel.Kind,
+			Reader:   r.ReaderRole(),
+			Reason:   "required_tool",
+		}
+	}
+	if reason := r.Topology.withoutRows(rel); reason != "" {
+		return false, &NotAvailableError{
+			Relation: rel.Name,
+			Kind:     rel.Kind,
+			Reader:   r.ReaderRole(),
+			Reason:   reason,
+		}
+	}
+	// Effectful producer-starting relations require their declared capability.
 	switch rel.ExecutionCapability {
 	case ExecutionNone:
 	case ExecutionCommand:
@@ -177,6 +225,34 @@ func (r Reach) CanReadSaved(name string, isRootDB bool) (bool, *NotAvailableErro
 	}
 }
 
+// withoutRows names why the actor can never have rows of rel, or "".
+func (top Topology) withoutRows(rel Relation) string {
+	if !top.IsWorker {
+		return ""
+	}
+	switch rel.WorkerRows {
+	case WorkerRowsAny:
+		return ""
+	case WorkerRowsReviewAssignment:
+		if len(top.ReviewAssignments) > 0 {
+			return ""
+		}
+		return OnlyReviewerRows
+	default:
+		return OnlyCoordinatorRows
+	}
+}
+
+// CanRead reports whether the actor may read relation name in the database that
+// serves it. A kind that asks first counts: the read itself brings the question.
+func (r Reach) CanRead(name Name) bool {
+	rel, ok := Lookup(string(name))
+	if !ok {
+		return false
+	}
+	allowed, _ := r.CanReadObject(string(name), rel.Database == RootDatabase)
+	return allowed
+}
 // Width is how far a read of session records goes.
 type Width int
 
@@ -251,6 +327,9 @@ func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) ([]Read
 		root:       slices.Index(meta.Columns, "root_id"),
 		assignment: slices.Index(meta.Columns, "assignment_id"),
 		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
+	}
+	if r.Topology.withoutRows(meta) != "" {
+		return nil
 	}
 	width, _ := r.Topology.Width(rel, scopeVal)
 	out := make([]ReadRow, 0, len(rows))

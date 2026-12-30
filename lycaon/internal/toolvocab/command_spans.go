@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -62,52 +63,9 @@ func SplitCommandChain(raw string) []string {
 	return commandChainSplitRe.Split(raw, -1)
 }
 
-// SplitCommandWords tokenizes one command segment into shell-quoted words.
-func SplitCommandWords(seg string) []string {
-	var words []string
-	var cur strings.Builder
-	inWord := false
-	var quote byte
-	for i := 0; i < len(seg); i++ {
-		ch := seg[i]
-		if quote != 0 {
-			if ch == '\\' && quote == '"' && i+1 < len(seg) {
-				i++
-				cur.WriteByte(seg[i])
-				continue
-			}
-			if ch == quote {
-				quote = 0
-				continue
-			}
-			cur.WriteByte(ch)
-			continue
-		}
-		if ch == '\'' || ch == '"' {
-			quote = ch
-			inWord = true
-			continue
-		}
-		if ch == ' ' || ch == '\t' {
-			if inWord {
-				words = append(words, cur.String())
-				cur.Reset()
-				inWord = false
-			}
-			continue
-		}
-		cur.WriteByte(ch)
-		inWord = true
-	}
-	if inWord {
-		words = append(words, cur.String())
-	}
-	return words
-}
-
 // FirstCommandWord returns the leading word of a command segment, or empty if none.
 func FirstCommandWord(seg string) string {
-	words := SplitCommandWords(strings.TrimSpace(seg))
+	words := commandmode.Words(strings.TrimSpace(seg))
 	if len(words) == 0 {
 		return ""
 	}

@@ -78,6 +78,20 @@ type Evidence struct {
 	Content  []string `yaml:"content,omitempty"`
 }
 
+// Carried reports a relation whose delivered rows can ground a citation.
+func (e Evidence) Carried() bool { return e.Kind != "" && e.Kind != NoEvidence }
+
+// Columns are the columns a read selects unchanged to earn credit.
+func (e Evidence) Columns() []string {
+	out := slices.Clone(e.Identity)
+	for _, column := range e.Content {
+		if !slices.Contains(out, column) {
+			out = append(out, column)
+		}
+	}
+	return out
+}
+
 // Source names where a host-built example takes a required value from.
 type Source struct {
 	Relation Name   `yaml:"relation"`
@@ -125,6 +139,21 @@ const (
 
 var drops = []Drop{DropDerived, DropEcho, DropPaging, DropProse, DropReceipt, DropRelated, DropUnhomed}
 
+// WorkerRows names the workers that can have rows of a relation.
+type WorkerRows string
+
+const (
+	// WorkerRowsAny is a relation any worker can have rows of.
+	WorkerRowsAny WorkerRows = ""
+	// WorkerRowsNone is a relation only the coordinator has rows of.
+	WorkerRowsNone WorkerRows = "none"
+	// WorkerRowsReviewAssignment is a relation only a worker holding a review
+	// assignment has rows of.
+	WorkerRowsReviewAssignment WorkerRows = "review_assignment"
+)
+
+var workerRows = []WorkerRows{WorkerRowsAny, WorkerRowsNone, WorkerRowsReviewAssignment}
+
 // Reader marks a relation that no current tool reads.
 type Reader string
 
@@ -137,11 +166,14 @@ type Entry struct {
 	Kind                Kind                `yaml:"kind"`
 	Owner               string              `yaml:"owner"`
 	ExecutionCapability ExecutionCapability `yaml:"execution_capability,omitempty"`
-	Evidence            Evidence            `yaml:"evidence"`
-	Untrusted           []string            `yaml:"untrusted"`
-	Persistable         *bool               `yaml:"persistable"`
-	Completeness        Completeness        `yaml:"completeness"`
-	Requires            []Require           `yaml:"requires,omitempty"`
+	// RequiresTool is a native tool the reader's profile must allow besides the kind.
+	RequiresTool string       `yaml:"requires_tool,omitempty"`
+	WorkerRows   WorkerRows   `yaml:"worker_rows,omitempty"`
+	Evidence     Evidence     `yaml:"evidence"`
+	Untrusted    []string     `yaml:"untrusted"`
+	Persistable  *bool        `yaml:"persistable"`
+	Completeness Completeness `yaml:"completeness"`
+	Requires     []Require    `yaml:"requires,omitempty"`
 	// Disambiguates lists columns a reader asks for only when the required
 	// values name more than one record.
 	Disambiguates []Require `yaml:"disambiguates,omitempty"`
@@ -217,6 +249,9 @@ func (e Entry) validate() error {
 	}
 	if !slices.Contains(executionCapabilities, e.ExecutionCapability) {
 		return fmt.Errorf("unknown execution_capability %q", e.ExecutionCapability)
+	}
+	if !slices.Contains(workerRows, e.WorkerRows) {
+		return fmt.Errorf("unknown worker_rows %q", e.WorkerRows)
 	}
 	if !slices.Contains(completenessRules, e.Completeness) {
 		return fmt.Errorf("unknown completeness rule %q", e.Completeness)

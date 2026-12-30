@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -427,7 +428,7 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 		id := fmt.Sprintf("w%d", i)
 		roots = append(roots, workspace.Root{ID: id, Label: id, Variable: id, Authority: "one", Visible: true})
 		if i < toolrejection.DatabaseVisibleCap {
-			wantRoots = append(wantRoots, workspace.QuotedOperand("db", id+".db"))
+			wantRoots = append(wantRoots, recordrelations.QuotedOperand("db", id+".db"))
 		}
 	}
 	scope := workspace.Scope{Project: "p", Session: "s1", Actor: "agent"}
@@ -455,7 +456,7 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 	cmdReach := toolreach.Offered([]string{"command"}).WithSchemas(map[string]map[string]any{
 		"command": {"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
 	}).WithProgramTable(
-		toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}}),
+		promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}}),
 	)
 
 	deliver := func(mode, profile string) string {

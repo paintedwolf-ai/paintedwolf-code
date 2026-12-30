@@ -76,15 +76,6 @@ const (
 	MarkerWorkerTaskAssignment = "<!-- lycaon-worker-task-assignment:v1 -->"
 )
 
-// ContextTrimNotice is the row the deterministic fit emits when it drops history.
-// It is constant text because the fit runs on the latency path and a later pass
-// recognizes an earlier pass's notice by exact match.
-const ContextTrimNotice = `[host:context-trimmed]
-
-Earlier rows of this session — tool results and the calls that produced them — no longer fit the model window and have left your context. Anything pinned above is intact; the evidence behind it is not.
-
-Do not re-run searches to rebuild what was trimmed. The same call returns the same bytes, and the window that dropped them will drop them again. Missing context does not mean deleted evidence. If recall is available, recover the needed observation; if it cannot be recovered, state the gap.`
-
 // CarriesWorkerCharter reports whether content carries a leg's scope or assignment.
 func CarriesWorkerCharter(content string) bool {
 	return strings.Contains(content, MarkerWorkerTaskPreamble) ||

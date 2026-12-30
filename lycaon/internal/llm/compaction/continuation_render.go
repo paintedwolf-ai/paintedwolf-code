@@ -20,7 +20,7 @@ func ContinuationRenderBudget(window int) int {
 }
 
 // RenderContinuation selects a representation within the receiver's budget.
-func RenderContinuation(ctx context.Context, record *messageview.Continuation, recall bool, tokens int) (string, error) {
+func RenderContinuation(ctx context.Context, record *messageview.Continuation, tokens int) (string, error) {
 	budget := ContinuationRenderBudget(record.Window)
 	if record.RenderTokens > 0 {
 		budget = min(budget, record.RenderTokens)
@@ -32,8 +32,8 @@ func RenderContinuation(ctx context.Context, record *messageview.Continuation, r
 		if level == messageview.ContinuationLevelDetailed && record.Window > 0 && record.Window < DetailedContinuationWindow {
 			continue
 		}
-		display := continuationDisplayFor(record, level, recall)
-		text, err := display.fit(ctx, recall, budget)
+		display := continuationDisplayFor(record, level)
+		text, err := display.fit(ctx, budget)
 		if err != nil {
 			return "", err
 		}
@@ -51,15 +51,12 @@ type continuationDisplay struct {
 	total   int
 }
 
-func continuationDisplayFor(record *messageview.Continuation, level string, recall bool) continuationDisplay {
+func continuationDisplayFor(record *messageview.Continuation, level string) continuationDisplay {
 	summary := priorSummary(record)
 	summary.ThroughOrd = record.ThroughOrd
 	summary.SummaryThroughOrd = record.SummaryThroughOrd
 	summary.ReferenceOnly = record.Reason == messageview.ContinuationReasonReferencesOnly
 	summary.Level = level
-	if !recall {
-		summary.Reacquire = nil
-	}
 	limit := 16
 	switch level {
 	case messageview.ContinuationLevelCompact:
@@ -78,11 +75,11 @@ func continuationDisplayFor(record *messageview.Continuation, level string, reca
 	}
 }
 
-func (d continuationDisplay) fit(ctx context.Context, recall bool, budget int) (string, error) {
+func (d continuationDisplay) fit(ctx context.Context, budget int) (string, error) {
 	fits := func(text string) bool {
 		return tokenest.FromUnitCount(len(text), tokenest.DefaultDivisor) <= budget
 	}
-	base, err := d.render(ctx, recall, 0)
+	base, err := d.render(ctx, 0)
 	if err != nil {
 		return "", err
 	}
@@ -92,7 +89,7 @@ func (d continuationDisplay) fit(ctx context.Context, recall bool, budget int) (
 		}
 		for len(d.sources) > 0 {
 			d.sources = d.sources[:len(d.sources)-1]
-			base, err = d.render(ctx, recall, 0)
+			base, err = d.render(ctx, 0)
 			if err != nil {
 				return "", err
 			}
@@ -107,7 +104,7 @@ func (d continuationDisplay) fit(ctx context.Context, recall bool, budget int) (
 	described := d.describedIndices()
 	for low, high := 1, len(described); low <= high; {
 		count := low + (high-low)/2
-		text, err := d.render(ctx, recall, count)
+		text, err := d.render(ctx, count)
 		if err != nil {
 			return "", err
 		}
@@ -135,7 +132,7 @@ func (d continuationDisplay) describedIndices() []int {
 	return indices
 }
 
-func (d continuationDisplay) render(ctx context.Context, recall bool, describedCount int) (string, error) {
+func (d continuationDisplay) render(ctx context.Context, describedCount int) (string, error) {
 	sources := append([]CompactedSource(nil), d.sources...)
 	described := d.describedIndices()
 	if describedCount < len(described) {
@@ -145,7 +142,7 @@ func (d continuationDisplay) render(ctx context.Context, recall bool, describedC
 		}
 	}
 	omitted := max(0, d.total-len(sources))
-	return renderContinuation(ctx, d.summary, sources, recall, omitted)
+	return renderContinuation(ctx, d.summary, sources, omitted)
 }
 
 // recoverySources keeps a bounded set of evidence and original-call addresses,

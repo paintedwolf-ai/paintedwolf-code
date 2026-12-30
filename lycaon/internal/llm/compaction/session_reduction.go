@@ -55,7 +55,7 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 	record := continuationFor(info, page.source, summary, sources, summaryErr, gap, c.cfg.MaxContinuationSources)
 	record.Window = c.cfg.ModelContextWindow
 	c.rankContinuation(ctx, info, record)
-	text, err := RenderContinuation(ctx, record, info.RecallAvailable, 0)
+	text, err := RenderContinuation(ctx, record, 0)
 	if err != nil {
 		return sessionReduction{reason: "failed"}, err
 	}

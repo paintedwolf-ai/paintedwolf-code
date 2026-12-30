@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tokenest"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -361,8 +360,7 @@ func TestSummaryFailurePublishesRecoverableReferences(t *testing.T) {
 	for i := range msgs {
 		msgs[i].Ord = int64(i + 1)
 	}
-	recallCtx := toolreach.WithRequest(context.Background(), promptstest.StockToolReach(t, "recall"))
-	out, report, err := c.Compact(recallCtx, SessionInfo{ID: "s1", RecallAvailable: true}, msgs, cfg.TargetTokens)
+	out, report, err := c.Compact(recordsTestCtx(t), SessionInfo{ID: "s1"}, msgs, cfg.TargetTokens)
 	testutil.FailErr(t, "compact with failed summarizer", err)
 	if !report.SessionCompacted || report.Continuation == nil || report.Continuation.Reason != "references_only" {
 		t.Fatalf("failed summary did not preserve recoverable coverage: %+v", report)
@@ -372,7 +370,7 @@ func TestSummaryFailurePublishesRecoverableReferences(t *testing.T) {
 	}
 	recoverable := false
 	for _, row := range out {
-		recoverable = recoverable || strings.Contains(row.Content, `"through_ord":2`)
+		recoverable = recoverable || strings.Contains(row.Content, recordQuery) && strings.Contains(row.Content, "ordinal 2")
 	}
 	if !recoverable || msgs[0].Content != strings.Repeat("old observation ", 200) {
 		t.Fatalf("fallback lost recovery coordinates or changed original content: %+v", out)
@@ -406,7 +404,7 @@ func TestDeterministicFitUnderBudget(t *testing.T) {
 	msgs := []ContextMessage{
 		{ID: "1", Role: string(api.MessageRoleUser), Content: "short"},
 	}
-	out := DeterministicFitWithReserve(cfg, msgs, 1000, 0)
+	out := DeterministicFitWithReserve(t.Context(), cfg, msgs, 1000, 0)
 	if len(out) != 1 || out[0].Content != "short" {
 		t.Fatalf("out = %+v", out)
 	}
@@ -423,7 +421,7 @@ func TestDeterministicFitPreservesCheckpoint(t *testing.T) {
 		{ID: "old", Role: string(api.MessageRoleUser), Content: paste},
 		{ID: "tail", Role: string(api.MessageRoleUser), Content: "recent"},
 	}
-	out := DeterministicFitWithReserve(cfg, msgs, 50, 0)
+	out := DeterministicFitWithReserve(t.Context(), cfg, msgs, 50, 0)
 	if !out[0].CompactionCheckpoint || out[1].Content != "summary" {
 		t.Fatalf("checkpoint head = %+v", out[:minInt(2, len(out))])
 	}
@@ -526,8 +524,8 @@ func TestDeterministicFitIdempotent(t *testing.T) {
 		{ID: "2", Role: string(api.MessageRoleAssistant), Content: "ok"},
 		{ID: "3", Role: string(api.MessageRoleUser), Content: "tail"},
 	}
-	once := DeterministicFitWithReserve(cfg, msgs, 200, 0)
-	twice := DeterministicFitWithReserve(cfg, once, 200, 0)
+	once := DeterministicFitWithReserve(t.Context(), cfg, msgs, 200, 0)
+	twice := DeterministicFitWithReserve(t.Context(), cfg, once, 200, 0)
 	if EstimateMessagesTokens(once) != EstimateMessagesTokens(twice) || len(once) != len(twice) {
 		t.Fatalf("once=%d twice=%d", len(once), len(twice))
 	}

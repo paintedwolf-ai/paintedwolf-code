@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -50,7 +51,7 @@ func newDatabaseRecoveryNarrowingFixture(t *testing.T) (context.Context, *toolre
 		id := fmt.Sprintf("w%d", i)
 		roots = append(roots, workspace.Root{ID: id, Label: id, Variable: id, Authority: "one", Visible: true})
 		if i < toolrejection.DatabaseVisibleCap {
-			wantRoots = append(wantRoots, workspace.QuotedOperand("db", id+".db"))
+			wantRoots = append(wantRoots, recordrelations.QuotedOperand("db", id+".db"))
 		}
 	}
 	dir := filepath.Join(t.TempDir(), "private")
@@ -92,7 +93,8 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 	ctx, reject, wantRoots, profileEffects := newDatabaseRecoveryNarrowingFixture(t)
 
 	fullReach := promptstest.StockToolReach(t, "command", "python").WithProgramTable(
-		toolreach.NewProgramTable(
+		promptstest.DatabasePrograms(
+			recordrelations.Reach{},
 			map[string]bool{"sqlite3": true},
 			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
 		).WithRedirectPublication(true),
@@ -100,7 +102,8 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 	// Redirect publication allowed WITHOUT tee and WITHOUT sqlite3 session:
 	// proves ordinary output save derives from RedirectPublication, not tee or writable SQL.
 	saveOnlyNoTeeReach := promptstest.StockToolReach(t, "command", "python").WithProgramTable(
-		toolreach.NewProgramTable(
+		promptstest.DatabasePrograms(
+			recordrelations.Reach{},
 			map[string]bool{"sqlite3": true},
 			map[string]map[string]bool{"sqlite3": {"query": true}},
 		).WithRedirectPublication(true),
@@ -108,20 +111,22 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 	// tee present and writable SQL allowed, WITHOUT RedirectPublication:
 	// proves tee alone cannot grant database_save while writable SQL stays independent.
 	sqlWriteWithTeeNoRedirectReach := promptstest.StockToolReach(t, "command", "python").WithProgramTable(
-		toolreach.NewProgramTable(
+		promptstest.DatabasePrograms(
+			recordrelations.Reach{},
 			map[string]bool{"sqlite3": true, "tee": true},
 			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}, "tee": {"each-target": true}},
 		).WithRedirectPublication(false),
 	)
 	// Deferred/loadable command route with RedirectPublication still preserves save and discovery.
 	loadableCommandReach := promptstest.StockToolReach(t, "request_tools", "command").WithProgramTable(
-		toolreach.NewProgramTable(
+		promptstest.DatabasePrograms(
+			recordrelations.Reach{},
 			map[string]bool{"sqlite3": true},
 			map[string]map[string]bool{"sqlite3": {"query": true}},
 		).WithRedirectPublication(true),
 	)
 	readOnlyReach := promptstest.StockToolReach(t, "command", "python").WithProgramTable(
-		toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).WithRedirectPublication(false),
+		promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).WithRedirectPublication(false),
 	)
 	pythonOnlyReach := promptstest.StockToolReach(t, "python")
 	noToolReach := promptstest.StockToolReach(t)
@@ -183,7 +188,7 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 		Code: policycode.CommandDatabaseOperandProtected,
 		Data: map[string]any{"database_raw_read": true},
 		DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
-			return toolrejection.DatabaseRecovery{Discovery: workspace.QuotedOperand("db", "w0.db"), Namespace: workspace.QuotedNamespace("db"), Visible: wantRoots, Python: true}, true
+			return toolrejection.DatabaseRecovery{Discovery: recordrelations.QuotedOperand("db", "w0.db"), Namespace: workspace.QuotedNamespace("db"), Visible: wantRoots, Python: true}, true
 		},
 	}
 	pyGC := oar.NewGuardContext()
@@ -231,9 +236,9 @@ func TestDatabaseRecoveryRevokedDeliveryOffersNoRoute(t *testing.T) {
 		Data: map[string]any{"database_raw_read": true},
 		DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
 			return toolrejection.DatabaseRecovery{
-				Discovery: workspace.QuotedOperand("db", "w0.db"),
+				Discovery: recordrelations.QuotedOperand("db", "w0.db"),
 				Namespace: workspace.QuotedNamespace("db"),
-				Visible:   []string{workspace.QuotedOperand("db", "w0.db")},
+				Visible:   []string{recordrelations.QuotedOperand("db", "w0.db")},
 				Python:    true,
 			}, true
 		},
@@ -267,7 +272,7 @@ func TestDatabaseRecoveryRevokedDeliveryOffersNoRoute(t *testing.T) {
 // database facts independently of ordinary output save permission.
 func TestDatabaseRecoveryWritableSQLIndependentOfSave(t *testing.T) {
 	ctx := sandbox.WithSessionID(t.Context(), "s1")
-	w0 := workspace.QuotedOperand("db", "w0.db")
+	w0 := recordrelations.QuotedOperand("db", "w0.db")
 	reject := &toolrejection.ToolReject{
 		Code: policycode.CommandDatabaseOperandProtected,
 		Data: map[string]any{"database_raw_read": true},
@@ -285,7 +290,8 @@ func TestDatabaseRecoveryWritableSQLIndependentOfSave(t *testing.T) {
 	gc := oar.NewGuardContext()
 	gc.Session.SessionID, gc.Session.SessionMode, gc.Session.PermissionProfile = "s1", string(api.SessionModeAgent), "writable"
 	gc.Reach = promptstest.StockToolReach(t, "command", "python").WithProgramTable(
-		toolreach.NewProgramTable(
+		promptstest.DatabasePrograms(
+			recordrelations.Reach{},
 			map[string]bool{"sqlite3": true},
 			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
 		).WithRedirectPublication(true),

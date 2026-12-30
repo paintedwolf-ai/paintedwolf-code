@@ -881,7 +881,7 @@
           }
         }
       },
-      "notes": "Listening TCP sockets and bound, unconnected UDP sockets from the kernel socket tables. Rows print COMMAND PID USER TYPE NAME (-t prints PIDs only; -n and -P are accepted, output is always numeric). This session's listeners are always listed and carry their job identity. For a named port, listeners held outside the session are listed after the host process inspection approval process_list uses; without it, stderr says those holders were not inspected. A holder the host cannot read shows its port with PID unknown. Read-only: kill and pkill still refuse processes this session did not start.",
+      "notes": "Listening TCP sockets and bound, unconnected UDP sockets from the kernel socket tables. Rows print COMMAND PID USER TYPE NAME (-t prints PIDs only; -n and -P are accepted, output is always numeric). This session's listeners are always listed and carry their job identity. For a named port, listeners of processes not known to be of this session are listed after the host process inspection approval; without it, stderr says their holders are not shown. A holder the host cannot read shows its port with PID unknown. Read-only: kill and pkill still refuse processes this session did not start.",
       "reuse": {
         "implementation": "lycaon/internal/hostprocess/listeners.go",
         "tests": [

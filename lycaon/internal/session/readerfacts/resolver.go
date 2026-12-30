@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -70,6 +71,8 @@ type Observation struct {
 	PythonServices        toolcontract.PythonServices
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
+	DeniedRecordKinds     map[recordrelations.Kind]bool
+	RecordsDatabase       string
 	SessionScratchDir     string
 	// AllowedAgents is the run's declared roster; nil uses the ambient roster.
 	AllowedAgents []string
@@ -108,6 +111,8 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		ReviewsConfinedWrites: obs.ApprovalPosture.ReviewsConfinedWrites(),
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
+		DeniedRecordKinds:     obs.DeniedRecordKinds,
+		RecordsDatabase:       obs.RecordsDatabase,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
 	}
 	if !sess.IsWorkerChild() {
@@ -161,6 +166,12 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 	if err != nil {
 		return Observation{}, fmt.Errorf("reader facts: workspace roots: %w", err)
 	}
+	// Databases that cannot be read stop no turn: their folder rows say so, and
+	// a query of them reports it.
+	databases, err := src.Workspace.DatabaseFrame(ctx, sess, "")
+	if err != nil {
+		slog.WarnContext(ctx, "session databases not read for the prompt", "session_id", sess.ID, "error", err)
+	}
 	branchRoot, onBranch := src.Workspaces.OnWorkerBranch(ctx, sess)
 	obs := Observation{
 		Session:               sess,
@@ -174,6 +185,8 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		WebSearch:             r.webSearch(),
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
+		DeniedRecordKinds:     src.Profiles.DeniedRecordKinds(ctx, sess),
+		RecordsDatabase:       databases.RecordsOperand(),
 		IsRepo:                isRepo,
 	}
 	if r.PythonServices != nil {

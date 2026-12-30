@@ -131,6 +131,7 @@ func newRealScratchCommandFixture(
 }
 
 func fitAndResolveScratchReply(
+	ctx context.Context,
 	projected []api.Message,
 	proj *project.Project,
 	areas projectroot.SessionAreas,
@@ -142,7 +143,7 @@ func fitAndResolveScratchReply(
 		ctxMsgs[i] = compaction.ContextMessageFromAPI(m)
 	}
 	cfg := compaction.CompactionConfig{KeepRecentMessages: 1}
-	fittedCtx := compaction.DeterministicFitWithReserve(cfg, ctxMsgs, maxTokens, 0)
+	fittedCtx := compaction.DeterministicFitWithReserve(ctx, cfg, ctxMsgs, maxTokens, 0)
 	fittedAPI := compaction.ContextMessagesToAPI(fittedCtx, projected)
 
 	req, capture := modelcall.CaptureSourceRequest(modelcall.CompletionRequest{Messages: fittedAPI})
@@ -247,7 +248,7 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 	replyAtScratch := "Updated `@scratch/dashboard.json`."
 
 	// Generous budget retains toolMsg so all referenced spellings resolve to host FileIDs.
-	fittedFull, replyCtx, refs := fitAndResolveScratchReply(projected, proj, areas, 64000, replyDollarAndHost)
+	fittedFull, replyCtx, refs := fitAndResolveScratchReply(t.Context(), projected, proj, areas, 64000, replyDollarAndHost)
 	if len(replyCtx.Locations) != 3 {
 		t.Fatalf("generous budget replyCtx.Locations = %d, want 3 (fitted msgs=%d)", len(replyCtx.Locations), len(fittedFull))
 	}
@@ -281,7 +282,7 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 	}
 
 	// @scratch spelling in a separate reply resolves to the exact same host FileID.
-	_, atScratchCtx, atScratchRefs := fitAndResolveScratchReply(projected, proj, areas, 64000, replyAtScratch)
+	_, atScratchCtx, atScratchRefs := fitAndResolveScratchReply(t.Context(), projected, proj, areas, 64000, replyAtScratch)
 	if len(atScratchCtx.Locations) != 1 || atScratchCtx.Locations[0].FileID != fileIDByBase["dashboard.json"] {
 		t.Fatalf("atScratchCtx = %+v, want dashboard.json FileID %s", atScratchCtx, fileIDByBase["dashboard.json"])
 	}
@@ -292,7 +293,7 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 	// Real budget-driven trimming control: tight budget drops toolMsg from the SAME
 	// conversation -> reply keeps 0 locations and 0 references for both spellings.
 	for _, reply := range []string{replyDollarAndHost, replyAtScratch} {
-		fittedTrimmed, trimCtx, trimRefs := fitAndResolveScratchReply(projected, proj, areas, 80, reply)
+		fittedTrimmed, trimCtx, trimRefs := fitAndResolveScratchReply(t.Context(), projected, proj, areas, 80, reply)
 		for _, m := range fittedTrimmed {
 			if m.ID == toolMsg.ID {
 				t.Fatalf("tight budget did not trim tool message out: %+v", fittedTrimmed)

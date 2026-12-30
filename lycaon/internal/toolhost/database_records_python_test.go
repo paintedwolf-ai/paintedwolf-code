@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -82,7 +83,7 @@ func newRecordsParityFixture(t *testing.T) (context.Context, *recordsParityFixtu
 
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	out.boundary = f.Boundary
-	out.entry, err = frame.Lookup(workspace.RecordsName)
+	out.entry, err = frame.Lookup(recordrelations.RecordsName)
 	testutil.FailErr(t, "lookup records entry", err)
 
 	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
@@ -103,7 +104,8 @@ func newRecordsParityFixture(t *testing.T) (context.Context, *recordsParityFixtu
 		"command": {"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
 		"python":  {"type": "object", "properties": map[string]any{"code": map[string]any{"type": "string"}, "module": map[string]any{"type": "string"}}},
 	}).WithProgramTable(
-		toolreach.NewProgramTable(
+		promptstest.DatabasePrograms(
+			recordrelations.Reach{},
 			map[string]bool{"sqlite3": true},
 			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
 		),

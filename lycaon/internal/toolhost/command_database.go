@@ -39,12 +39,11 @@ func (f databaseRelease) Close() error { return f() }
 // records.db, and the root database when it opened one.
 type recordDatabases struct{ records, root string }
 
-func (d recordDatabases) directQuery(rel recordrelations.Relation) string {
-	operand := d.records
+func (d recordDatabases) operand(rel recordrelations.Relation) string {
 	if rel.Database == recordrelations.RootDatabase {
-		operand = d.root
+		return d.root
 	}
-	return shell.DirectRecordQuery(rel, rel.Database, operand)
+	return d.records
 }
 
 func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, sink tools.RecordSink, pipe any, databases recordDatabases, rootID string) {
@@ -53,7 +52,7 @@ func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, 
 		return
 	}
 	rel, ok := recordrelations.Lookup(relName)
-	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+	if !ok || !rel.Evidence.Carried() {
 		return
 	}
 	out.AddEmittedRecordPin(tools.EmittedRecordPin{
@@ -61,21 +60,19 @@ func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, 
 		Relation:     relName,
 		EvidenceKind: string(rel.Evidence.Kind),
 		RecordID:     id,
-		DirectQuery:  databases.directQuery(rel),
+		Database:     databases.operand(rel),
 		RootID:       rootID,
 		Sink:         sink,
 		Pipe:         pipe,
 	})
 }
 
-func recordDatabaseUncreditedReads(out *tools.ToolInvocationOut, reads []shell.UncreditedRecordRead, databases recordDatabases, rootID string) {
+func recordDatabaseUncreditedReads(out *tools.ToolInvocationOut, reads []shell.UncreditedRecordRead, rootID string) {
 	for _, u := range reads {
-		rel, _ := recordrelations.Lookup(u.Relation)
 		out.AddUncreditedRecordRead(tools.UncreditedRecordRead{
 			Relation:     u.Relation,
 			EvidenceKind: u.EvidenceKind,
 			Reason:       u.Reason,
-			DirectQuery:  databases.directQuery(rel),
 			RootID:       rootID,
 		})
 	}
@@ -183,7 +180,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return fail(projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{}))
 				}
 				sink, pipe := tools.RecordSinkFromContext(ctx)
-				databases := recordDatabases{records: workspace.QuotedOperand(frame.Namespace(), workspace.RecordsName)}
+				databases := recordDatabases{records: frame.RecordsOperand()}
 				if !entry.Records() {
 					databases.root, _, _ = frame.Operand(entry.RootID(), entry.Label)
 				}
@@ -199,6 +196,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if result.Untrusted {
 					command.MarkUntrustedOutput(ctx)
 				}
+				gate.Finish(ctx, result, err)
 				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, databases, rootID)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {

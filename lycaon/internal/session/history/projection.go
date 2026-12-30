@@ -126,13 +126,12 @@ func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, hi
 	if restored, tailMark, tailDim, shortened, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg, preview); ok {
 		return appliedViewResult{messages: restored, view: view, tail: tailMark, tailDim: tailDim, shortenedOrds: shortened}
 	}
-	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	continuationText := ""
 	if view.Continuation != nil {
 		record := messageview.CloneContinuation(view.Continuation)
 		record.Window = cfg.ModelContextWindow
 		record.Receiver = sess.Model
-		text, renderErr := compaction.RenderContinuation(ctx, record, recall, 0)
+		text, renderErr := compaction.RenderContinuation(ctx, record, 0)
 		if renderErr != nil {
 			if !preview {
 				sess.CompactionGeneration = origGen
@@ -151,7 +150,7 @@ func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, hi
 	} else {
 		workStart, workMark, workDim, _ = m.cutoffs.holdWorkingSetMark(key, sess.ID, history, alloc)
 	}
-	out, shortened, err := spliceView(ctx, history, view, continuationText, workStart, m.recallAvailable != nil && m.recallAvailable(ctx, sess))
+	out, shortened, err := spliceView(ctx, history, view, continuationText, workStart)
 	if err != nil {
 		if !preview {
 			sess.CompactionGeneration = origGen
@@ -165,7 +164,7 @@ func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, hi
 // replaced range, keeping the request intent and coverage notices in place.
 // It also returns the sorted canonical ordinals taken from view in shortened
 // form so cutoff transition receipts can authorize only those in-place changes.
-func spliceView(ctx context.Context, history []api.Message, view *store.CompactionView, continuationText string, workStart int64, recall bool) ([]api.Message, []int64, error) {
+func spliceView(ctx context.Context, history []api.Message, view *store.CompactionView, continuationText string, workStart int64) ([]api.Message, []int64, error) {
 	byID := make(map[string]api.Message, len(history))
 	for _, msg := range history {
 		byID[msg.ID] = msg
@@ -250,7 +249,7 @@ func spliceView(ctx context.Context, history []api.Message, view *store.Compacti
 	combined := append(append(out, within...), tail...)
 	if len(notices) > 0 {
 		effectiveCovered := viewEffectiveCoveredThrough(view, history)
-		postNotices, noticeErr := postViewOmissionNotices(ctx, recall, notices, effectiveCovered, combined)
+		postNotices, noticeErr := postViewOmissionNotices(ctx, notices, effectiveCovered, combined)
 		if noticeErr != nil {
 			return nil, nil, noticeErr
 		}

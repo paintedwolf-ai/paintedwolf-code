@@ -45,6 +45,10 @@ type HostFacts struct {
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.
 	SpawnAllowlist []string
+	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
+	DeniedRecordKinds map[recordrelations.Kind]bool
+	// RecordsDatabase is the quoted command word for the session records.
+	RecordsDatabase string
 }
 
 // TurnProjection is the tool projection one model request carries.
@@ -58,8 +62,8 @@ type TurnProjection struct {
 	ProjectedSchemas map[string]map[string]any
 	// Declared projects the profile's or surface's declared tools for a render
 	// without a model request: NewReader compiles the plan from the host's
-	// profiles and root count, promotes Offered, and nil Offered offers the
-	// plan's immediate tools.
+	// profiles and root count, promotes Offered, nil Offered offers the plan's
+	// immediate tools, and the records take the word of an unrenamed namespace.
 	Declared bool
 }
 
@@ -122,6 +126,9 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		return Reader{}, err
 	}
 	host.SessionMode = string(sessionMode)
+	if turn.Declared && host.RecordsDatabase == "" {
+		host.RecordsDatabase = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
+	}
 	resolved := turn
 	resolved.ProfileID, resolved.SurfaceID, resolved.Plan, resolved.Offered = profileID, surfaceID, plan, offeredNames
 
@@ -146,24 +153,16 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if len(requestable) > 0 {
 		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
 	}
+	recordReach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
+		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
 	mode := surfacecatalog.ExecutionMode(surfaceID)
-	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
+	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, recordReach)
 	if err != nil {
 		return Reader{}, err
 	}
 	role := ReaderRoleWorker
 	if hostKind == promptunit.HostCoordinator {
 		role = ReaderRoleCoordinator
-	}
-
-	recordReach := recordrelations.Reach{
-		Kinds:            sandbox.ProfileRecordKinds(profile),
-		CommandScope:     profile.CommandScope,
-		RootRelations:    slices.Clone(profile.RootRelations),
-		CommandExecution: held["command"],
-		Topology: recordrelations.Topology{
-			IsWorker: hostKind == promptunit.HostWorker,
-		},
 	}
 
 	retained := resolved
@@ -432,12 +431,7 @@ func (r Reader) CanReadRecordRelation(name recordrelations.Name) bool {
 	if !r.Valid() || !r.CanReachProgram("sqlite3") {
 		return false
 	}
-	rel, ok := recordrelations.Lookup(string(name))
-	if !ok {
-		return false
-	}
-	allowed, _ := r.recordReach.CanReadObject(string(name), rel.Database == recordrelations.RootDatabase)
-	return allowed
+	return r.recordReach.CanRead(name)
 }
 
 // CanReachProgram reports whether r can execute name as a command program.

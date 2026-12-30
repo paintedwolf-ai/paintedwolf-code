@@ -14,10 +14,6 @@ func (d Deps) readReviewRuns(ctx context.Context, req recordrelations.Request) (
 	if d.ActiveRunErr != nil {
 		return nil, nil, d.ActiveRunErr
 	}
-	if d.IsWorker {
-		// Workers read only their own assigned subject, never run summaries.
-		return nil, nil, nil
-	}
 	runs, err := d.Reviews.Runs(ctx, d.effectiveRootSession())
 	if err != nil {
 		return nil, nil, err
@@ -49,9 +45,6 @@ func (d Deps) readReviewRuns(ctx context.Context, req recordrelations.Request) (
 func (d Deps) readReviewAssignments(ctx context.Context, req recordrelations.Request) ([]recordrelations.ReviewAssignmentsRow, []recordrelations.Incomplete, error) {
 	if d.ActiveRunErr != nil {
 		return nil, nil, d.ActiveRunErr
-	}
-	if d.IsWorker {
-		return nil, nil, nil
 	}
 	items, err := d.Reviews.Assignments(ctx, d.effectiveRootSession())
 	if err != nil {

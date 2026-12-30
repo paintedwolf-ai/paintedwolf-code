@@ -14,10 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -255,7 +255,7 @@ func nameExampleFolder(t *testing.T, s *replaySession, examples map[string]any) 
 	name := strings.TrimSuffix(path.Base(strings.Trim(database, `"`)), ".db")
 	if folder, _, cited := citedExample(examples); cited {
 		name = folder
-	} else if database == "" || name+".db" == workspace.RecordsName {
+	} else if database == "" || name+".db" == recordrelations.RecordsName {
 		return
 	}
 	_, err := s.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ?, variable = ? WHERE project_id = ?", name, project.AllocateRootVariable(name, nil, nil), s.project)

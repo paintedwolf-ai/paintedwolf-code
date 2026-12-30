@@ -355,7 +355,7 @@ func TestLiveHostKicksSurviveCompactionAndDeterministicFitPressure(t *testing.T)
 		t.Fatalf("Compact must perform real summary work: compacted=%v sources=%d tokens=%d->%d reason=%q",
 			report.SessionCompacted, len(report.SynthesisSources), report.TokensBefore, report.TokensAfter, report.Reason)
 	}
-	fitOut := compaction.DeterministicFitWithReserve(cfg, pressured, 900, 0)
+	fitOut := compaction.DeterministicFitWithReserve(t.Context(), cfg, pressured, 900, 0)
 	for _, tc := range []struct {
 		name string
 		rows []compaction.ContextMessage
@@ -398,7 +398,7 @@ func TestLiveHostKicksSurviveCompactionAndDeterministicFitPressure(t *testing.T)
 		compaction.ContextMessage{ID: "a2", Role: string(api.MessageRoleAssistant), Content: "Handled both results."},
 		compaction.ContextMessage{ID: "u2", Role: string(api.MessageRoleUser), Content: "Next task."},
 	)
-	agedFit := compaction.DeterministicFitWithReserve(cfg, afterReply, 120, 0)
+	agedFit := compaction.DeterministicFitWithReserve(t.Context(), cfg, afterReply, 120, 0)
 	for _, m := range agedFit {
 		if m.ID == "kick-live-1" || m.ID == "kick-live-2" {
 			t.Fatalf("post-decision aged host kick %s must not remain pinned under tight fit", m.ID)
@@ -435,7 +435,7 @@ func TestDeterministicFitAccountsForLiveHostKickBudget(t *testing.T) {
 	// would also fit without the kick, but notice + kick + intervening + uTrigger exceeds budget.
 	noticeTokens := compaction.EstimateMessagesTokens([]compaction.ContextMessage{{
 		Role:    string(api.MessageRoleSystem),
-		Content: guidance.ContextTrimNotice,
+		Content: guidance.ContextTrimNotice(t.Context()),
 	}})
 	kickTokens := compaction.EstimateMessagesTokens([]compaction.ContextMessage{kick})
 	interveningTokens := compaction.EstimateMessagesTokens([]compaction.ContextMessage{intervening})
@@ -451,7 +451,7 @@ func TestDeterministicFitAccountsForLiveHostKickBudget(t *testing.T) {
 	cfg.KeepRecentMessages = 2
 	cfg.ModelContextWindow = maxTokens
 
-	fitOut := compaction.DeterministicFitWithReserve(cfg, rows, maxTokens, 0)
+	fitOut := compaction.DeterministicFitWithReserve(t.Context(), cfg, rows, maxTokens, 0)
 	gotTokens := compaction.EstimateMessagesTokens(fitOut)
 	if gotTokens > maxTokens {
 		t.Fatalf("DeterministicFitWithReserve exceeded budget: got=%d > max=%d", gotTokens, maxTokens)

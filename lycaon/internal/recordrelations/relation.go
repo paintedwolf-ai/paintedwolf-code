@@ -80,6 +80,8 @@ type Relation struct {
 	Kind                Kind
 	Owner               string
 	ExecutionCapability ExecutionCapability
+	RequiresTool        string
+	WorkerRows          WorkerRows
 	Evidence            Evidence
 	Untrusted           []string
 	Persistable         bool

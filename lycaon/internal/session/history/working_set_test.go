@@ -251,7 +251,7 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 			t.Fatal("omission lacks a notice")
 		}
 		next := projected[noticeAt+1]
-		want, err := omissionNoticeForRecall(t.Context(), effectiveRecallAvailable(t.Context(), svc.recallAvailable, sess), historyCoverageNoticeID, 41, next.Ord-1)
+		want, err := omissionNotice(t.Context(), historyCoverageNoticeID, 41, next.Ord-1)
 		testutil.FailErr(t, "render expected notice", err)
 		if projected[noticeAt].Content != want.Content {
 			t.Fatalf("notice does not name interval 41-%d", next.Ord-1)
@@ -392,10 +392,10 @@ func (b feedBudgets) RequestBudget(ctx context.Context, _ string, req modelcall.
 	return catalog.RequestBudget(ctx, req)
 }
 
-func requestForWithRecall(t *testing.T, sess *api.Session, frame string, rows []api.Message) modelcall.CompletionRequest {
+func requestForWithRecords(t *testing.T, sess *api.Session, frame string, rows []api.Message) modelcall.CompletionRequest {
 	t.Helper()
 	req := requestFor(sess, frame, rows)
-	req.Tools = []tools.ToolMeta{recallToolMeta(t)}
+	req.Tools = []tools.ToolMeta{commandToolMeta(t)}
 	return req
 }
 
@@ -411,7 +411,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		t.Helper()
 		svc, sqlStore := newCompactionManager(t, compaction.DefaultCompactionConfig())
 		svc.Limits.SetModelSources(feedPolicy{llm.ModelRef{ProviderID: "fixture", Model: "feed-model"}}, feed)
-		svc.recallAvailable = func(context.Context, *api.Session) bool { return recall }
+		svc.recordsReadable = func(context.Context, *api.Session) bool { return recall }
 		sess, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{ProviderID: "fixture", Model: "feed-model"}, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, "create session", err)
 		return svc, sqlStore, sess
@@ -480,7 +480,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
 		hard := svc.compactionConfig(t.Context(), sess).HardCeilingTokens
-		fitted, err := svc.FitRequest(t.Context(), sess, history, requestForWithRecall(t, sess, frame, history), feedBudgets{feed}, nil)
+		fitted, err := svc.FitRequest(recordsReachCtx(t), sess, history, requestForWithRecords(t, sess, frame, history), feedBudgets{feed}, nil)
 		testutil.FailErr(t, "bounded representation", err)
 		if input := modelcall.EstimateRequestInput(fitted); input > hard {
 			t.Fatalf("input %d exceeds hard ceiling %d", input, hard)

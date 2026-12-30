@@ -19,6 +19,17 @@ func (b *Boundary) ProfileRecordsReach(
 	if !ok {
 		return recordrelations.Reach{}, false
 	}
+	return ProfileReach(live, frozen, denied, asked, topology), true
+}
+
+// ProfileReach is what a profile may read of the host records under the denied
+// and asked kinds. A frozen profile only narrows the live one.
+func ProfileReach(
+	live ToolProfile,
+	frozen *ToolProfile,
+	denied, asked map[recordrelations.Kind]bool,
+	topology recordrelations.Topology,
+) recordrelations.Reach {
 	kinds := ProfileRecordKinds(live)
 	if frozen != nil {
 		frozenKinds := ProfileRecordKinds(*frozen)
@@ -53,12 +64,30 @@ func (b *Boundary) ProfileRecordsReach(
 
 	return recordrelations.Reach{
 		Kinds:            kinds,
+		DeniedKinds:      deniedKinds,
+		AskKinds:         askKinds,
+		Withheld:         relationsWithoutTool(live, frozen),
 		CommandScope:     scope,
 		RootRelations:    rootRelations,
 		CommandExecution: cmdExec,
 		LoopbackProbe:    loopbackProbe,
 		Topology:         topology,
-	}, true
+	}
+}
+
+// relationsWithoutTool lists the relations whose required tool the live or the
+// frozen profile does not allow.
+func relationsWithoutTool(live ToolProfile, frozen *ToolProfile) map[recordrelations.Name]bool {
+	out := map[recordrelations.Name]bool{}
+	for _, rel := range recordrelations.All() {
+		if rel.RequiresTool == "" {
+			continue
+		}
+		if !live.ToolAllowed(rel.RequiresTool) || frozen != nil && !frozen.ToolAllowed(rel.RequiresTool) {
+			out[rel.Name] = true
+		}
+	}
+	return out
 }
 
 // ProfileRecordKinds returns the effective record kinds allowed by p.

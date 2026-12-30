@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceparse"
@@ -128,7 +129,7 @@ func pythonRecordsStop(tc tools.ToolContext, boundary *sandbox.Boundary, reason 
 	if relation, ok := shell.RecoveryTarget(reason, err); ok {
 		var entry *workspace.Entry
 		if tc.Host.Databases != nil {
-			if rec, lookupErr := tc.Host.Databases.Lookup(workspace.RecordsName); lookupErr == nil {
+			if rec, lookupErr := tc.Host.Databases.Lookup(recordrelations.RecordsName); lookupErr == nil {
 				entry = &rec
 			}
 		}

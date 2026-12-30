@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,6 +35,9 @@ func (l *modelTurn) recoverFromContextOverflow(
 ) []api.Message {
 	if tooSmall == nil {
 		return history
+	}
+	if st != nil {
+		ctx = toolreach.WithRequest(ctx, st.requestReach())
 	}
 	reportedWindow := tooSmall.MaxContext
 	providerID := strings.TrimSpace(tooSmall.ProviderID)
@@ -136,7 +140,7 @@ func (l *modelTurn) compactHistoryToWindow(
 		if fitCfg.KeepRecentMessages <= 0 || fitCfg.KeepRecentMessages >= len(ctxMsgs) {
 			fitCfg.KeepRecentMessages = max(1, len(ctxMsgs)/2)
 		}
-		fitted := compaction.DeterministicFitWithReserve(fitCfg, ctxMsgs, maxTokens, 0)
+		fitted := compaction.DeterministicFitWithReserve(ctx, fitCfg, ctxMsgs, maxTokens, 0)
 		if len(fitted) > 0 {
 			ctxMsgs = fitted
 		}

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -150,6 +151,26 @@ func (m *Service) EffectiveApprovalPosture(ctx context.Context, sess *api.Sessio
 // without mutating posture-change baselines.
 func (m *Service) ProjectApprovalPosture(ctx context.Context, sess *api.Session) gate.Posture {
 	return m.effectiveApprovalPosture(ctx, sess, false)
+}
+
+// DeniedRecordKinds returns the record kinds the approval rules withhold from
+// sess: every kind when the rules cannot be read, as the read itself does.
+func (m *Service) DeniedRecordKinds(ctx context.Context, sess *api.Session) map[recordrelations.Kind]bool {
+	if m == nil || sess == nil || m.recordRules == nil {
+		return recordrelations.AllKinds()
+	}
+	var projectDir string
+	if m.workspace != nil {
+		projectDir, _ = m.workspace.ActivePath(ctx, sess)
+	}
+	if strings.TrimSpace(projectDir) == "" {
+		projectDir = sess.WorkspacePath
+	}
+	denied, _, err := m.recordRules(ctx, hitl.ActionScope{ProjectID: sess.ProjectID, ProjectDir: projectDir, SessionID: sess.ID})
+	if err != nil {
+		return recordrelations.AllKinds()
+	}
+	return denied
 }
 
 // CommandExternalHidden reports whether the explicit external selector is hidden.

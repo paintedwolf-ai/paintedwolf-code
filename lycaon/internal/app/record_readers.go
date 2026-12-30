@@ -70,11 +70,19 @@ func (b *serveBuilder) wireRecordReaders() {
 	}
 	readers := b.recordReaders()
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindCoordination)
-	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindHost)
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindTranscript)
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindHost)
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindProcesses)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
+}
+
+// bindTranscript attaches the session's messages and recorded results.
+func (r recordReaders) bindTranscript(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
+	if r.boards == nil || r.boards.Recall == nil {
+		return
+	}
+	r.boards.Recall.BindRelations(readers, recall.RelationCaller{ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx)})
 }
 
 // bindHost attaches the host as this invocation's approval lets it be seen.
@@ -102,12 +110,14 @@ func (r recordReaders) bindHost(_ context.Context, tctx tools.ToolContext, reade
 	})
 }
 
-// bindTranscript attaches the session's messages and recorded results.
-func (r recordReaders) bindTranscript(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
-	if r.boards == nil || r.boards.Recall == nil {
-		return
+// hostResources reads the snapshot and reach the session's own prompt states.
+func (r recordReaders) hostResources(ctx context.Context, tctx tools.ToolContext) (hostresources.Snapshot, hostresources.Reach, error) {
+	sess, err := r.stored.Sessions.Get(ctx, tctx.Identity.SessionID)
+	if err != nil {
+		return hostresources.Snapshot{}, hostresources.Reach{}, err
 	}
-	r.boards.Recall.BindRelations(readers, recall.RelationCaller{ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx)})
+	snapshot, reach := r.sessions.Manager.Profiles.HostResources(ctx, sess, tctx.ProfileID())
+	return snapshot, reach, nil
 }
 
 // bindProcesses attaches the commands this session started.
@@ -122,16 +132,6 @@ func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, 
 			return db.InReadSnapshot(ctx, r.database, read)
 		},
 	})
-}
-
-// hostResources reads the snapshot and reach the session's own prompt states.
-func (r recordReaders) hostResources(ctx context.Context, tctx tools.ToolContext) (hostresources.Snapshot, hostresources.Reach, error) {
-	sess, err := r.stored.Sessions.Get(ctx, tctx.Identity.SessionID)
-	if err != nil {
-		return hostresources.Snapshot{}, hostresources.Reach{}, err
-	}
-	snapshot, reach := r.sessions.Manager.Profiles.HostResources(ctx, sess, tctx.ProfileID())
-	return snapshot, reach, nil
 }
 
 // bindGit attaches one visible root's Git history and status, read from

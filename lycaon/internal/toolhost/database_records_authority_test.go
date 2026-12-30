@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
 
 func TestDatabaseBrokerRequiresProfileAndPreservesConcreteType(t *testing.T) {
@@ -70,7 +71,7 @@ func TestDatabaseBrokerRequiresProfileAndPreservesConcreteType(t *testing.T) {
 		t.Fatalf("broker concrete type = %T, want %T (wrapper stripped concrete broker interfaces)", broker, rawBroker)
 	}
 
-	lease, err := broker.Open(ctx, filepath.Join(projectpaths.DatabaseDir(tc), workspace.RecordsName), true)
+	lease, err := broker.Open(ctx, filepath.Join(projectpaths.DatabaseDir(tc), recordrelations.RecordsName), true)
 	testutil.FailErr(t, "open records lease", err)
 	defer func() { _ = lease.Close() }()
 	if lease.Reach == nil {
@@ -78,6 +79,31 @@ func TestDatabaseBrokerRequiresProfileAndPreservesConcreteType(t *testing.T) {
 	}
 	if allowed, _ := lease.Reach.CanReadObject("observations", false); !allowed {
 		t.Fatal("fixture profile cannot read observations")
+	}
+}
+
+// A repository's rule withholds its records from the read, not only from the text.
+func TestRepositoryRuleWithholdsRecords(t *testing.T) {
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "approval store", err)
+	defer store.Close()
+	dir := t.TempDir()
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: "p", Agent: "fixture"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: dir, IsPrimary: true}}},
+		Host:     tools.InvocationHost{RecordsApprovalGate: settings.NewRuleApprovalGate(store, settingstest.EmptySources())},
+	}
+	open, err := recordaccess.Reach(t.Context(), tc, f.Boundary)
+	testutil.FailErr(t, "reach without a rule", err)
+	testutil.FailErr(t, "create overlay", os.MkdirAll(filepath.Join(dir, ".paintedwolf"), 0o700))
+	rule := "rules:\n  - category: records\n    pattern: session\n    effect: deny\n"
+	testutil.FailErr(t, "write rule", os.WriteFile(filepath.Join(dir, ".paintedwolf", "approvals.yaml"), []byte(rule), 0o600))
+	ruled, err := recordaccess.Reach(t.Context(), tc, f.Boundary)
+	testutil.FailErr(t, "reach under the rule", err)
+	if !open.CanRead(recordrelations.Messages) || ruled.CanRead(recordrelations.Messages) || !ruled.CanRead(recordrelations.Workers) {
+		t.Fatalf("messages before %v and under the rule %v; workers under it %v",
+			open.CanRead(recordrelations.Messages), ruled.CanRead(recordrelations.Messages), ruled.CanRead(recordrelations.Workers))
 	}
 }
 
@@ -235,4 +261,77 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
 	if out.ExitCode != 0 || out.Workspace.Requests == 0 {
 		t.Fatalf("guest did not preserve the profile restriction: %s", raw)
 	}
+	profile.Records = recordrelations.Kinds()
+
+	// Guest Python route: RuleApprovalGate sandbox deny and strict one-decision-per-call ask enforcement.
+	t.Run("python guest", func(t *testing.T) {
+		image, err := portablepython.DiscoverImageDir()
+		if err != nil {
+			bundledpython.Missing(t, false, err)
+		}
+		py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+		testutil.FailErr(t, "portable python service", err)
+		defer func() { testutil.FailErr(t, "close portable python", py.Close(t.Context())) }()
+		programs := promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+		guestCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "command", "python").WithProgramTable(programs))
+		runner := &portablePythonRunner{boundary: f.Boundary}
+		commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
+		commands.SetPortablePython(py)
+		commands.setProgramExecutor(f.Runtime.Executor)
+
+		guestDeny := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
+    con.execute("SELECT COUNT(*) FROM processes").fetchone()
+`
+		raw, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestDeny}, runner.Run)
+		testutil.FailErr(t, "invoke python guest deny", err)
+		var pyOut portablepython.ToolResponse
+		testutil.FailErr(t, "decode python guest deny", json.Unmarshal([]byte(raw), &pyOut))
+		if pyOut.ExitCode == 0 || pyOut.Workspace.Requests == 0 {
+			t.Fatalf("sandbox deny in python guest did not fail via records broker: %s", raw)
+		}
+
+		// Dynamic guest call 1: denied first ask caught in try/except, then second ask kind refuses WITHOUT re-prompting.
+		cpMgr.approve.Store(false)
+		beforeGuestDenied := cpMgr.cards.Load()
+		guestCaughtDeny := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
+    try:
+        con.execute("SELECT COUNT(*) FROM review_runs").fetchone()
+        raise AssertionError("review_runs unexpectedly succeeded")
+    except sqlite3.Error:
+        pass
+    con.execute("SELECT COUNT(*) FROM workers").fetchone()
+`
+		rawDeny, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestCaughtDeny}, runner.Run)
+		testutil.FailErr(t, "invoke python guest caught deny", err)
+		var pyDenyOut portablepython.ToolResponse
+		testutil.FailErr(t, "decode python guest caught deny", json.Unmarshal([]byte(rawDeny), &pyDenyOut))
+		if pyDenyOut.ExitCode == 0 || cpMgr.cards.Load() != beforeGuestDenied+1 {
+			t.Fatalf("caught deny follow-up in python guest: exit=%d cards=%d (want %d) raw=%s", pyDenyOut.ExitCode, cpMgr.cards.Load(), beforeGuestDenied+1, rawDeny)
+		}
+
+		// Guest call 2: the approval covers only review, so coordination is refused
+		// without a second question.
+		cpMgr.approve.Store(true)
+		beforeGuestApproved := cpMgr.cards.Load()
+		guestApproveThenUnreviewed := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
+    try:
+        con.execute("SELECT COUNT(*) FROM review_runs").fetchone()
+    except sqlite3.Error:
+        pass
+    con.execute("SELECT COUNT(*) FROM workers").fetchone()
+`
+		rawApp, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestApproveThenUnreviewed}, runner.Run)
+		testutil.FailErr(t, "invoke python guest approved then unreviewed", err)
+		var pyAppOut portablepython.ToolResponse
+		testutil.FailErr(t, "decode python guest approved then unreviewed", json.Unmarshal([]byte(rawApp), &pyAppOut))
+		if pyAppOut.ExitCode == 0 || cpMgr.cards.Load() != beforeGuestApproved+1 || cpMgr.lastSub != "review" {
+			t.Fatalf("approved then unreviewed follow-up in python guest: exit=%d cards=%d (want %d) subject=%q raw=%s", pyAppOut.ExitCode, cpMgr.cards.Load(), beforeGuestApproved+1, cpMgr.lastSub, rawApp)
+		}
+	})
 }

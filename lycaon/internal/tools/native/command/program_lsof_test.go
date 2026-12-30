@@ -50,8 +50,8 @@ func (r *lsofReview) Evaluate(_ context.Context, action hitl.ProposedAction) (*h
 
 // A listener this test process holds is outside the program's session. After
 // approval lsof names it with its PID and command; without approval it lists
-// no host row and says the holders were not inspected; and kill still refuses
-// the PID lsof printed.
+// no host row and says its holders are not shown; and kill still refuses the
+// PID lsof printed.
 func TestProgramEntryLsofNamesHostListenersOnlyAfterApproval(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "listen", err)

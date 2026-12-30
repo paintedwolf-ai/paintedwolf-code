@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -17,9 +18,11 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -479,8 +482,11 @@ func (b fixedWindowBudget) RequestBudget(_ context.Context, _ string, req modelc
 	}
 }
 
-// FitRequest's compaction names recall only as the request offers it.
-func TestCompactionFitRequestNamesOnlyOfferedRecall(t *testing.T) {
+var recordQueryRE = regexp.MustCompile("sqlite3 -readonly (\"[^\"]+\") \"([^\"]+)\"")
+
+// A fitted request sends its reader to the session records only where the turn
+// can run that query, and every query it names runs.
+func TestFittedHistoryNamesOnlyRecordQueriesTheTurnCanRun(t *testing.T) {
 	oracle := newReachOracle(t)
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "Compacted summary ready."}},
@@ -512,35 +518,42 @@ func TestCompactionFitRequestNamesOnlyOfferedRecall(t *testing.T) {
 	baseMessages := append([]api.Message{standing}, canonical...)
 	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, sess)
 
-	// recall withheld from the request though the session wires it.
-	withheldReq := modelcall.CompletionRequest{
-		Model: sess.Model, Messages: slices.Clone(baseMessages),
-		Tools: []tools.ToolMeta{{Name: "command", ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}}}},
+	req := modelcall.CompletionRequest{
+		Model: sess.Model, Messages: baseMessages,
+		Tools: []tools.ToolMeta{{Name: toolreach.ProgramTool, ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}}}},
 		Debug: modelcall.RequestDebug{ProfileID: prompts.CoordinatorProfileID, Surface: "implement_investigate"},
 	}
-	fittedWithheld, err := h.Sessions.Manager.Runner.History.FitRequest(ctx, sess, canonical, withheldReq, fixedWindowBudget{window: 2400}, nil)
-	testutil.FailErr(t, "FitRequest without recall", err)
-	if viols := oracle.check(t, fittedWithheld, profiles); len(viols) > 0 {
-		t.Fatalf("FitRequest without recall leaked unreachable tool claims:\n%s", strings.Join(viols, "\n"))
-	}
-
-	// recall offered with a query-only schema.
-	queryOnlyRecall := tools.ToolMeta{
-		Name: "recall",
-		ArgsSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"query": map[string]any{"type": "string"},
-			},
-		},
-	}
-	offeredReq := withheldReq
-	offeredReq.Messages = slices.Clone(baseMessages)
-	offeredReq.Tools = append(slices.Clone(withheldReq.Tools), queryOnlyRecall)
-	fittedOffered, err := h.Sessions.Manager.Runner.History.FitRequest(ctx, sess, canonical, offeredReq, fixedWindowBudget{window: 2400}, nil)
-	testutil.FailErr(t, "FitRequest with query-only recall", err)
-	if viols := oracle.check(t, fittedOffered, profiles); len(viols) > 0 {
-		t.Fatalf("FitRequest with query-only recall failed reach/schema check:\n%s", strings.Join(viols, "\n"))
+	programs := h.Sessions.Manager.Coordinator.Guards.ProgramTable(sandbox.WithSessionID(ctx, sess.ID), prompts.CoordinatorProfileID, "implement_investigate")
+	turn := toolreach.Offered([]string{toolreach.ProgramTool}).WithProgramTable(programs)
+	for _, tc := range []struct {
+		name  string
+		tools []tools.ToolMeta
+		reads bool
+	}{
+		{"command offered", req.Tools, true},
+		{"command withheld", []tools.ToolMeta{{Name: "read", ArgsSchema: map[string]any{"type": "object"}}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := req
+			request.Messages, request.Tools = slices.Clone(baseMessages), tc.tools
+			fitted, err := h.Sessions.Manager.Runner.History.FitRequest(toolreach.WithRequest(ctx, turn), sess, canonical, request, fixedWindowBudget{window: 2400}, nil)
+			testutil.FailErr(t, "fit request", err)
+			if viols := oracle.check(t, fitted, profiles); len(viols) > 0 {
+				t.Fatalf("fitted request names unreachable tools:\n%s", strings.Join(viols, "\n"))
+			}
+			var queries [][]string
+			for _, msg := range fitted.Messages {
+				queries = append(queries, recordQueryRE.FindAllStringSubmatch(msg.Content, -1)...)
+			}
+			if len(queries) > 0 != tc.reads {
+				t.Fatalf("record queries named = %q, want any: %v", queries, tc.reads)
+			}
+			for _, query := range queries {
+				if !turn.ProgramInvocation(ctx, "sqlite3", "-readonly", query[1], query[2]) {
+					t.Errorf("the turn cannot run %q", query[0])
+				}
+			}
+		})
 	}
 }
 

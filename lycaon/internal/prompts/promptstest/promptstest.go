@@ -2,12 +2,15 @@
 package promptstest
 
 import (
+	"context"
 	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -53,6 +56,24 @@ func ProjectedToolSchemas(t testing.TB, names ...string) map[string]map[string]a
 func StockToolReach(t testing.TB, names ...string) toolreach.Request {
 	t.Helper()
 	return toolreach.Offered(names).WithSchemas(ProjectedToolSchemas(t, names...))
+}
+
+// DatabasePrograms is a program table whose turn can run database commands and
+// query the host records under reach, addressed as a turn without a folder
+// labelled db addresses them.
+func DatabasePrograms(reach recordrelations.Reach, programs map[string]bool, modes map[string]map[string]bool) *toolreach.ProgramTable {
+	return toolreach.NewProgramTable(programs, modes).
+		WithRecordsDatabase(recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)).
+		WithRecordRelations(func(relation, _ string) bool { return reach.CanRead(recordrelations.Name(relation)) }).
+		WithDatabaseCommands(func(ctx context.Context, words []string) bool { return shell.CanRun(ctx, words, reach) })
+}
+
+// RecordsReach is StockToolReach for a turn that can query the host records
+// under reach.
+func RecordsReach(t testing.TB, reach recordrelations.Reach, names ...string) toolreach.Request {
+	t.Helper()
+	return StockToolReach(t, names...).WithProgramTable(DatabasePrograms(reach,
+		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}))
 }
 
 // GuidanceRenderer returns a renderer over the bundled guidance templates.
