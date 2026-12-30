@@ -241,18 +241,20 @@ func TestOverlappingPipelineStagesKeepSeparateOriginsInBothStartOrders(t *testin
 		run.provenance.origins.replaceAt("download.txt", evidence.ExternalContentFrom("https://ext.example/download"), false, nil)
 		run.provenance.origins.replaceAt("local.txt", evidence.ExternalContent{}, false, nil)
 
+		start := func() (*opProvenanceTracker, context.Context) {
+			tracker := run.beginOpTracker()
+			ctx, err := run.observeSources(t.Context(), tracker)
+			testutil.FailErr(t, "observe stage", err)
+			return tracker, ctx
+		}
 		var stageA, stageB *opProvenanceTracker
 		var ctxA, ctxB context.Context
 		if firstStageStartsFirst {
-			stageA = run.beginOpTracker()
-			ctxA = run.observeSources(t.Context(), stageA)
-			stageB = run.beginOpTracker()
-			ctxB = run.observeSources(t.Context(), stageB)
+			stageA, ctxA = start()
+			stageB, ctxB = start()
 		} else {
-			stageB = run.beginOpTracker()
-			ctxB = run.observeSources(t.Context(), stageB)
-			stageA = run.beginOpTracker()
-			ctxA = run.observeSources(t.Context(), stageA)
+			stageB, ctxB = start()
+			stageA, ctxA = start()
 		}
 
 		// Stage A reads download.txt via input redirect and writes errA.txt;
@@ -946,8 +948,8 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 						case 0: // read/begin
 							if sc.aDownloadsLocal {
 								trackerA = runA.beginOpTracker()
-								observed := runA.observeSources(ctx, trackerA)
-								var err error
+								observed, err := runA.observeSources(ctx, trackerA)
+								testutil.FailErr(t, "observe download", err)
 								obsA, err = evidence.BeginFileChanges(observed, writeA)
 								testutil.FailErr(t, "begin local download", err)
 							} else {
