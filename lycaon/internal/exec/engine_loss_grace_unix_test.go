@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -99,10 +100,18 @@ func runLockHolderChild(dir string) {
 }
 
 func runIgnoreTermChild(dir string) {
-	signal.Ignore(syscall.SIGTERM)
+	requests, err := os.Create(filepath.Join(dir, "requests"))
+	if err != nil {
+		os.Exit(1)
+	}
+	sig := make(chan os.Signal, 2)
+	signal.Notify(sig, syscall.SIGTERM)
 	writeReadyPID(dir)
-	time.Sleep(60 * time.Second)
-	os.Exit(0)
+	for range sig {
+		if _, err := requests.WriteString("T"); err != nil {
+			os.Exit(1)
+		}
+	}
 }
 
 func startEngineLossFixture(t *testing.T, role string) (*exec.Cmd, string, int) {
@@ -121,7 +130,11 @@ func startEngineLossFixture(t *testing.T, role string) (*exec.Cmd, string, int) 
 		}
 	})
 	childPID := waitForPIDFile(t, filepath.Join(dir, "ready.pid"))
-	t.Cleanup(func() { _ = syscall.Kill(childPID, syscall.SIGKILL) })
+	child, ok := osprocess.IncarnationOf(childPID)
+	if !ok {
+		t.Fatal("engine child exited before the stop")
+	}
+	t.Cleanup(func() { _ = osprocess.Signal(child, syscall.SIGKILL) })
 	return engine, dir, childPID
 }
 
@@ -146,7 +159,7 @@ func TestEngineLossEndsLockHolderGently(t *testing.T) {
 // A program that ignores SIGTERM still ends after TerminateGrace when the app
 // is ended by force, and is not killed before the grace window.
 func TestEngineLossEscalatesAfterTerminateGrace(t *testing.T) {
-	engine, _, childPID := startEngineLossFixture(t, "engine-ignore-term")
+	engine, dir, childPID := startEngineLossFixture(t, "engine-ignore-term")
 
 	killedAt := time.Now()
 	testutil.FailErr(t, "SIGKILL engine helper", engine.Process.Kill())
@@ -157,5 +170,10 @@ func TestEngineLossEscalatesAfterTerminateGrace(t *testing.T) {
 	// Allow slight scheduling tolerance while still proving TerminateGrace elapsed.
 	if minGrace := TerminateGrace - 200*time.Millisecond; elapsed < minGrace {
 		t.Fatalf("SIGTERM-ignoring child ended in %v, want at least %v (TerminateGrace=%v)", elapsed, minGrace, TerminateGrace)
+	}
+	requests, err := os.ReadFile(filepath.Join(dir, "requests"))
+	testutil.FailErr(t, "read termination requests", err)
+	if len(requests) != 1 {
+		t.Fatalf("child received %d termination requests before escalation, want one", len(requests))
 	}
 }
