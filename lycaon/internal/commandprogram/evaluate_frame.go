@@ -2,6 +2,7 @@ package commandprogram
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"sort"
 	"sync"
@@ -111,20 +112,41 @@ func (s *substitutionStatus) record(executionID string, status int) {
 // eligibility collects whether every producer under a redirected statement was
 // typed publication eligible. Pipeline stages may report concurrently.
 type eligibility struct {
-	mu sync.Mutex
-	ok bool
+	mu     sync.Mutex
+	ok     bool
+	reason string
 }
 
 func newEligibility() *eligibility { return &eligibility{ok: true} }
 func (p *eligibility) mark(eligible bool) {
+	p.markWithReason(eligible, "")
+}
+func (p *eligibility) markWithReason(eligible bool, reason string) {
 	p.mu.Lock()
-	p.ok = p.ok && eligible
+	if !eligible {
+		p.ok = false
+		if p.reason == "" && reason != "" {
+			p.reason = reason
+		}
+	}
 	p.mu.Unlock()
 }
 func (p *eligibility) eligible() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.ok
+}
+func (p *eligibility) ineligibilityReason() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reason
+}
+
+func ineligibilityReason(command string, result toolcontract.ProducerResult) string {
+	if command == "" {
+		command = "a command"
+	}
+	return fmt.Sprintf("%s ended with %d", command, result.Status)
 }
 
 func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {

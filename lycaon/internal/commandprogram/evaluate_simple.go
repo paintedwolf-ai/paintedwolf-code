@@ -394,6 +394,9 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	}
 	defer releaseEnvironment()
 	streams := f.streamsFor(s)
+	if len(fields) > 0 && fields[0].Value != "" {
+		child.displayName = fields[0].Value
+	}
 	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: streams,
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}}
 	var call CallOutcome
@@ -444,7 +447,15 @@ func (f *frame) settle(ctx context.Context, child *childRun, call CallOutcome, e
 		return errors.Join(err, invalid)
 	}
 	call = call.Checked(err)
-	f.publish.mark(call.OutputPublishable())
+	var publishReason string
+	if !call.OutputPublishable() {
+		cmdName := child.displayName
+		if cmdName == "" {
+			cmdName = child.record.Command
+		}
+		publishReason = ineligibilityReason(cmdName, result)
+	}
+	f.publish.markWithReason(call.OutputPublishable(), publishReason)
 	f.state.setSinglePipeStatus(result.Status)
 	control := call.Control()
 	cause := interruptionCause(ctx, f.producerPipe, control, err)

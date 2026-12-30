@@ -159,7 +159,7 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 				err = finishErr
 			}
 			if saved.publish != nil {
-				saved.publish.mark(eligible)
+				saved.publish.markWithReason(eligible, f.publish.ineligibilityReason())
 			}
 		}
 	}
@@ -413,7 +413,7 @@ func (f *frame) isolated(ctx context.Context, s commandsurface.Statement, list [
 	if trapErr := runExitTrap(ctx, g, err); trapErr != nil && err == nil {
 		err = trapErr
 	}
-	f.publish.mark(g.publish.eligible())
+	f.publish.markWithReason(g.publish.eligible(), g.publish.ineligibilityReason())
 	return f.settleFrame(ctx, run, g, err)
 }
 

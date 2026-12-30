@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -676,4 +677,133 @@ func TestSharedInputCloseScopeDoesNotWaitOnSilentPlainReader(t *testing.T) {
 		}
 	})
 	testutil.FailErr(t, "closeScope on silent plain reader", closeErr)
+}
+
+type deadlineWakeReader struct {
+	entered   chan struct{}
+	enterOnce sync.Once
+	woken     chan struct{}
+	wakeOnce  sync.Once
+	closed    atomic.Bool
+}
+
+func (r *deadlineWakeReader) Read(_ []byte) (int, error) {
+	r.enterOnce.Do(func() { close(r.entered) })
+	<-r.woken
+	return 0, os.ErrDeadlineExceeded
+}
+
+func (r *deadlineWakeReader) SetReadDeadline(_ time.Time) error {
+	r.wakeOnce.Do(func() { close(r.woken) })
+	return nil
+}
+
+func (r *deadlineWakeReader) Close() error {
+	r.closed.Store(true)
+	return nil
+}
+
+func TestSharedInputCloseScopeWakesDeadlineReader(t *testing.T) {
+	src := &deadlineWakeReader{
+		entered: make(chan struct{}),
+		woken:   make(chan struct{}),
+	}
+	in := newSharedInput(src, src.Close)
+	_, err := in.MaterializeOSFile()
+	testutil.FailErr(t, "materialize deadline reader", err)
+	<-src.entered
+
+	testutil.FailErr(t, "closeScope on deadline reader", in.closeScope())
+	select {
+	case <-in.copierDone:
+	default:
+		t.Fatal("closeScope returned before waking and joining deadline reader copier")
+	}
+	if !src.closed.Load() {
+		t.Fatal("closeScope did not close deadline reader before returning")
+	}
+}
+
+type lateDeliverPlainReader struct {
+	mu        sync.Mutex
+	entered   chan struct{}
+	enterOnce sync.Once
+	release   chan struct{}
+	chunks    []string
+}
+
+func (r *lateDeliverPlainReader) Read(p []byte) (int, error) {
+	r.enterOnce.Do(func() { close(r.entered) })
+	<-r.release
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.chunks) == 0 {
+		return 0, io.EOF
+	}
+	chunk := r.chunks[0]
+	r.chunks = r.chunks[1:]
+	return copy(p, chunk), nil
+}
+
+func TestSharedInputCloseScopePreservesLateBytesFromUnwakeableReader(t *testing.T) {
+	src := &lateDeliverPlainReader{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+		chunks:  []string{"late-chunk\n", "next-chunk\n"},
+	}
+	in1 := newSharedInput(src, nil)
+	_, err := in1.MaterializeOSFile()
+	testutil.FailErr(t, "materialize first scope", err)
+	<-src.entered
+
+	testutil.FailErr(t, "closeScope first scope", in1.closeScope())
+	close(src.release)
+	<-in1.copierDone
+
+	in2 := newSharedInput(src, nil)
+	defer func() { _ = in2.closeScope() }()
+	got, err := io.ReadAll(in2)
+	testutil.FailErr(t, "read from second scope", err)
+	if string(got) != "late-chunk\nnext-chunk\n" {
+		t.Fatalf("second scope read %q, want %q", string(got), "late-chunk\nnext-chunk\n")
+	}
+}
+
+type stubbornContextReader struct {
+	entered   chan struct{}
+	enterOnce sync.Once
+	release   chan struct{}
+}
+
+func (r *stubbornContextReader) Read(p []byte) (int, error) {
+	return r.ReadContext(context.Background(), p)
+}
+
+func (r *stubbornContextReader) ReadContext(_ context.Context, _ []byte) (int, error) {
+	r.enterOnce.Do(func() { close(r.entered) })
+	<-r.release
+	return 0, io.EOF
+}
+
+func TestSharedInputCloseScopeDoesNotHangOnStubbornReadContext(t *testing.T) {
+	src := &stubbornContextReader{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	t.Cleanup(func() { close(src.release) })
+
+	in := newSharedInput(src, nil)
+	_, err := in.MaterializeOSFile()
+	testutil.FailErr(t, "materialize stubborn context reader", err)
+	<-src.entered
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- in.closeScope() }()
+
+	select {
+	case err := <-closeDone:
+		testutil.FailErr(t, "closeScope on stubborn context reader", err)
+	case <-time.After(time.Second):
+		t.Fatal("closeScope hung waiting on ReadContext that ignored context")
+	}
 }

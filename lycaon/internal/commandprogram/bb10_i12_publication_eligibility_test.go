@@ -1,6 +1,7 @@
 package commandprogram
 
 import (
+	"bytes"
 	"context"
 	"slices"
 	"testing"
@@ -196,6 +197,10 @@ func TestNestedRedirectIneligibilityBlocksOuterPublication(t *testing.T) {
 			script: "{ fail 1 | cat > inner1; echo ok > inner2; } > out",
 		},
 		{
+			name:   "group_plain_redirect",
+			script: "{ fail 1 > inner1; echo ok > inner2; } > out",
+		},
+		{
 			name:   "function",
 			script: "run_inner() { fail 1 | cat > inner1; echo ok > inner2; }; run_inner > out",
 		},
@@ -233,4 +238,22 @@ func TestNestedRedirectIneligibilityBlocksOuterPublication(t *testing.T) {
 			t.Fatalf("eligible outer redirect not published: pub=%v abandoned=%v", f.publication.published, f.publication.abandoned)
 		}
 	})
+}
+
+func TestAbandonedRedirectReportsReasonToStderr(t *testing.T) {
+	f := newEvalFixture(t)
+	var stderr bytes.Buffer
+	f.ports.Streams.Error = &stderr
+	f.publication.published = map[string]string{"out": "seed\n"}
+	out, err := f.run(t, t.Context(), "{ fail 1 || echo none; } > out")
+	if err != nil || out.Stop != nil || out.Status != 0 {
+		t.Fatalf("outcome=%+v err=%v", out, err)
+	}
+	if f.publication.published["out"] != "seed\n" || !slices.Contains(f.publication.abandoned, "out") {
+		t.Fatalf("expected out to remain seed and be abandoned: pub=%v abandoned=%v", f.publication.published, f.publication.abandoned)
+	}
+	want := "out was not written because fail ended with 1\n"
+	if got := stderr.String(); got != want {
+		t.Fatalf("stderr = %q, want %q", got, want)
+	}
 }
