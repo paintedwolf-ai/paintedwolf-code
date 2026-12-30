@@ -15,7 +15,7 @@ const seams = vi.hoisted(() => ({
   client: null as ReturnType<typeof createLycaonClient> | null,
   prepare: vi.fn(async () => undefined), retire: vi.fn(), thumbnail: vi.fn(), invalidate: vi.fn(async () => undefined),
   report: vi.fn(), notify: vi.fn((_notice: import("../../notices/notice-model.ts").NoticeInput) => {}), assess: vi.fn(), remove: vi.fn(), lookup: vi.fn(),
-  detachRoot: vi.fn(), listBg: vi.fn(), confirm: vi.fn(),
+  detachRoot: vi.fn(), listBg: vi.fn(async (): Promise<{ processes: unknown[]; revision?: number }> => ({ processes: [], revision: 1 })), confirm: vi.fn(),
 }));
 vi.mock("../../files/documents/project-files-buffer-lifecycle.ts", () => ({ prepareFilesRootDetach: seams.prepare, dropFilesBuffersForRoot: vi.fn() }));
 vi.mock("../../home/thumbnail-store.ts", () => ({ forgetProjectThumbnail: seams.thumbnail }));

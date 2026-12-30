@@ -63,7 +63,7 @@ func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.T
 	return nil
 }
 
-func (s *Store) retryDeadline(ctx context.Context, entry DeadlineEntry, err error) error {
+func (s *Store) scheduleDeadlineRetry(ctx context.Context, entry DeadlineEntry, err error) {
 	delay := min(time.Second<<entry.failures, time.Minute)
 	entry.failures = min(entry.failures+1, 6)
 	entry.DueAt = s.clock.Now().UTC().Add(delay)
@@ -79,6 +79,10 @@ func (s *Store) retryDeadline(ctx context.Context, entry DeadlineEntry, err erro
 		cause = validation.Code.String() + " " + validation.Field
 	}
 	slog.Log(ctx, level, "Watch deadline failed", "kind", entry.Key.Kind, "id", entry.Key.ID, "cause", cause, "retry_after", delay)
+}
+
+func (s *Store) retryDeadline(ctx context.Context, entry DeadlineEntry, err error) error {
+	s.scheduleDeadlineRetry(ctx, entry, err)
 	return fmt.Errorf("deadline %d %s: %w", entry.Key.Kind, entry.Key.ID, err)
 }
 

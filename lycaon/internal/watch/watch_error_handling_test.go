@@ -321,3 +321,168 @@ func TestRecoverContinuesOtherSessionsAndLiveWatchesWhenSettleFails(t *testing.T
 		t.Fatalf("active watch %s missing from deadline heap after Recover", activeRec.WatchID)
 	}
 }
+
+func TestReconcileStoppedSessionsReturnsSettleErrorAndFinishesOtherSession(t *testing.T) {
+	t.Parallel()
+	store, clock, database, activeOwner := openTestWatchStore(t)
+	ctx := t.Context()
+
+	testdbseed.InsertSession(t, database, "stopped-a", activeOwner.ProjectID)
+	testdbseed.InsertSession(t, database, "stopped-b", activeOwner.ProjectID)
+	stoppedOwnerA := Owner{Kind: OwnerSession, ProjectID: activeOwner.ProjectID, SessionID: "stopped-a"}
+	stoppedOwnerB := Owner{Kind: OwnerSession, ProjectID: activeOwner.ProjectID, SessionID: "stopped-b"}
+
+	stoppedRecA, err := store.Register(ctx, RegisterRequest{
+		Owner:      stoppedOwnerA,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-stopped-a"}}},
+	})
+	testutil.FailErr(t, "Register stopped-a watch", err)
+
+	stoppedRecB, err := store.Register(ctx, RegisterRequest{
+		Owner:      stoppedOwnerB,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-stopped-b"}}},
+	})
+	testutil.FailErr(t, "Register stopped-b watch", err)
+
+	ownerID := testdbseed.OwnerID(t, database)
+	swA, err := store.Standing().Create(ctx, ownerID, StandingWatchInput{
+		ProjectID:  activeOwner.ProjectID,
+		Name:       "Standing A",
+		Prompt:     "Check A.",
+		Target:     &StandingTarget{Kind: api.StandingWatchTargetKindExistingChat, SessionID: "stopped-a"},
+		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
+	})
+	testutil.FailErr(t, "Create standing watch A", err)
+	swB, err := store.Standing().Create(ctx, ownerID, StandingWatchInput{
+		ProjectID:  activeOwner.ProjectID,
+		Name:       "Standing B",
+		Prompt:     "Check B.",
+		Target:     &StandingTarget{Kind: api.StandingWatchTargetKindExistingChat, SessionID: "stopped-b"},
+		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
+	})
+	testutil.FailErr(t, "Create standing watch B", err)
+
+	nowStr := clock.Now().UTC().Format(time.RFC3339Nano)
+	_, err = database.ExecContext(ctx, `INSERT INTO watch_runs
+		(run_id, watch_id, project_id, run_key, status, scheduled_for, session_id, created_at)
+		VALUES
+		('run-a', ?, ?, 'key-a', 'running', ?, 'stopped-a', ?),
+		('run-b', ?, ?, 'key-b', 'running', ?, 'stopped-b', ?)`,
+		swA.WatchID, activeOwner.ProjectID, nowStr, nowStr,
+		swB.WatchID, activeOwner.ProjectID, nowStr, nowStr)
+	testutil.FailErr(t, "insert watch_runs", err)
+
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_settle_run_a
+		BEFORE UPDATE ON watch_runs
+		WHEN OLD.run_id = 'run-a' AND NEW.status = 'canceled'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected settle failure');
+		END`)
+	testutil.FailErr(t, "create trigger fail_settle_run_a", err)
+
+	testutil.FailErr(t, "FenceSessions", store.FenceSessions(ctx, []string{"stopped-a", "stopped-b"}))
+
+	summary, err := store.ReconcileStoppedSessions(ctx, "stopped-a", "stopped-b")
+	if err == nil {
+		t.Fatal("ReconcileStoppedSessions returned nil error when stopped-a settle failed; want error")
+	}
+	if summary.CanceledCount != 2 {
+		t.Fatalf("ReconcileStoppedSessions CanceledCount = %d, want 2", summary.CanceledCount)
+	}
+
+	var runBStatus string
+	err = database.QueryRowContext(ctx, `SELECT status FROM watch_runs WHERE run_id = 'run-b'`).Scan(&runBStatus)
+	testutil.FailErr(t, "query run-b status", err)
+	if runBStatus != string(RunCanceled) {
+		t.Fatalf("run-b status = %q, want %q", runBStatus, RunCanceled)
+	}
+
+	viewA, err := store.Inspect(ctx, stoppedOwnerA, stoppedRecA.Handle)
+	testutil.FailErr(t, "Inspect stopped-a", err)
+	if viewA.State != StateTerminal {
+		t.Fatalf("stopped-a watch state = %q, want %q", viewA.State, StateTerminal)
+	}
+	viewB, err := store.Inspect(ctx, stoppedOwnerB, stoppedRecB.Handle)
+	testutil.FailErr(t, "Inspect stopped-b", err)
+	if viewB.State != StateTerminal {
+		t.Fatalf("stopped-b watch state = %q, want %q", viewB.State, StateTerminal)
+	}
+}
+
+func TestRecoverReturnsErrorWhenStoppedSessionReconcileFailsBeforeCommit(t *testing.T) {
+	t.Parallel()
+	store, _, database, activeOwner := openTestWatchStore(t)
+	ctx := t.Context()
+
+	testdbseed.InsertSession(t, database, "stopped-a", activeOwner.ProjectID)
+	testdbseed.InsertSession(t, database, "stopped-b", activeOwner.ProjectID)
+	stoppedOwnerA := Owner{Kind: OwnerSession, ProjectID: activeOwner.ProjectID, SessionID: "stopped-a"}
+	stoppedOwnerB := Owner{Kind: OwnerSession, ProjectID: activeOwner.ProjectID, SessionID: "stopped-b"}
+
+	activeRec, err := store.Register(ctx, RegisterRequest{
+		Owner:      activeOwner,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-active"}}},
+	})
+	testutil.FailErr(t, "Register active watch", err)
+
+	stoppedRecA, err := store.Register(ctx, RegisterRequest{
+		Owner:      stoppedOwnerA,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-stopped-a"}}},
+	})
+	testutil.FailErr(t, "Register stopped-a watch", err)
+
+	stoppedRecB, err := store.Register(ctx, RegisterRequest{
+		Owner:      stoppedOwnerB,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-stopped-b"}}},
+	})
+	testutil.FailErr(t, "Register stopped-b watch", err)
+
+	testutil.FailErr(t, "FenceSessions", store.FenceSessions(ctx, []string{"stopped-a", "stopped-b"}))
+
+	// Inject a failure inside the reconcile transaction before commit so both
+	// stopped sessions roll back.
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_cancel_stopped_a
+		BEFORE UPDATE ON watch_registrations
+		WHEN OLD.session_id = 'stopped-a' AND NEW.state = 'terminal'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected pre-commit reconcile failure');
+		END`)
+	testutil.FailErr(t, "create trigger fail_cancel_stopped_a", err)
+
+	if err := store.Recover(ctx); err == nil {
+		t.Fatal("Recover returned nil error when stopped-session reconcile failed before commit; want error")
+	}
+
+	// Because the transaction rolled back and Recover aborted, stopped watches
+	// must not have been armed into the live deadline heap.
+	if store.heap.byKey[DeadlineKey{KindWatchExpiry, stoppedRecA.WatchID}] != nil {
+		t.Fatalf("stopped watch %s armed in deadline heap after pre-commit reconcile failure", stoppedRecA.WatchID)
+	}
+	if store.heap.byKey[DeadlineKey{KindWatchExpiry, stoppedRecB.WatchID}] != nil {
+		t.Fatalf("stopped watch %s armed in deadline heap after pre-commit reconcile failure", stoppedRecB.WatchID)
+	}
+
+	// Once the transient failure clears, Recover commits the cancellations and arms active watches.
+	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_cancel_stopped_a`)
+	testutil.FailErr(t, "drop trigger fail_cancel_stopped_a", err)
+	testutil.FailErr(t, "Recover after clearing pre-commit failure", store.Recover(ctx))
+
+	viewA, err := store.Inspect(ctx, stoppedOwnerA, stoppedRecA.Handle)
+	testutil.FailErr(t, "Inspect stopped-a after recovery", err)
+	if viewA.State != StateTerminal {
+		t.Fatalf("stopped-a watch state = %q, want %q", viewA.State, StateTerminal)
+	}
+	viewB, err := store.Inspect(ctx, stoppedOwnerB, stoppedRecB.Handle)
+	testutil.FailErr(t, "Inspect stopped-b after recovery", err)
+	if viewB.State != StateTerminal {
+		t.Fatalf("stopped-b watch state = %q, want %q", viewB.State, StateTerminal)
+	}
+	if store.heap.byKey[DeadlineKey{KindWatchExpiry, activeRec.WatchID}] == nil {
+		t.Fatalf("active watch %s missing from deadline heap after recovery", activeRec.WatchID)
+	}
+}

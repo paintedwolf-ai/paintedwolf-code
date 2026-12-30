@@ -322,7 +322,12 @@ func recoverStoppedSessions(ctx context.Context, s *Store) error {
 	_ = stoppedRows.Close()
 	if len(stoppedIDs) > 0 {
 		if _, err := s.ReconcileStoppedSessions(ctx, stoppedIDs...); err != nil {
-			slog.WarnContext(ctx, "reconcile stopped sessions during watch recovery failed", "sessions", len(stoppedIDs), "error", err)
+			var settleErr *stoppedSessionSettleError
+			if errors.As(err, &settleErr) {
+				slog.WarnContext(ctx, "settle standing runs for stopped sessions during watch recovery failed", "sessions", len(stoppedIDs), "error", err)
+				return nil
+			}
+			return err
 		}
 	}
 	return nil
