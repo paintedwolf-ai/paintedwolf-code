@@ -638,7 +638,7 @@ func (m *Children) reconcilePausedOnChild(hostCtx context.Context, run *api.Work
 	if !child.Status.IsTerminal() {
 		childOpts := opts
 		childOpts.announcedChildID = ""
-		childOpts.activatingInitial = false
+		childOpts.activatingInitial = opts.activatingInitial
 		if _, err := m.reconcileRun(hostCtx, child.ID, childOpts); err != nil {
 			return false, err
 		}
