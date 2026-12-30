@@ -68,15 +68,17 @@ class Run:
             return False
         return not (self.exclude and re.search(self.exclude, f"{self.module}/{directory}"))
 
-    def selects_name(self, name):
-        parts = name.split("/")
+    def selects_name(self, name, parts=None):
+        elements = tuple(name.split("/")) if parts is None else parts
         if self.run is not None:
-            for element, part in zip(split_pattern(self.run), parts):
-                if not re.search(element, part):
+            for pattern, part in zip(split_pattern(self.run), elements):
+                if part is not None and not re.search(pattern, part):
                     return False
         if self.skip is not None:
             skip_parts = split_pattern(self.skip)
-            if len(parts) >= len(skip_parts) and all(re.search(element, part) for element, part in zip(skip_parts, parts)):
+            if (len(elements) >= len(skip_parts)
+                    and all(part is not None and re.search(pattern, part)
+                            for pattern, part in zip(skip_parts, elements))):
                 return False
         return True
 

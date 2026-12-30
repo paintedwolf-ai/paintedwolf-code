@@ -31,6 +31,7 @@ class Subtest:
     def __init__(self, parent, name, line, body, bindings, conditions=()):
         self.file, self.line, self.body, self.bindings = parent.file, parent.line, body, bindings
         self.conditions = list(conditions)
+        self.parts = (*getattr(parent, "parts", (parent.name,)), name)
         self.name = f"{parent.name}/{name or f'line {parent.line + line}'}"
         following = list(zip(body, body[1:]))
         self.calls = {first.text for first, second in following if first.kind == "ident" and second.text == "("}

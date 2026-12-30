@@ -492,6 +492,13 @@ class TierReachTests(unittest.TestCase):
         findings = tier_reach.unreached(self.index, [plain, sibling], set(), set())
         found = {f.split(":", 2)[1] for f in findings if f.startswith("sub/")}
         self.assertIn("TestSubtests/needs a pair", found)
+        # A non-literal subtest name ("line N") is unknown, so a -run filter with a subtest pattern still counts as selecting it.
+        computed = 1 + next(i for i, line in enumerate(textwrap.dedent(SOURCES["sub/sub_test.go"]).lstrip().splitlines())
+                            if "t.Run(name" in line)
+        dynamic = run("dynamic", name="^TestSubtests$/^a$", environment={"EXAMPLE_PAIR": "x"})
+        dynamic_found = {f.split(":", 2)[1] for f in tier_reach.unreached(self.index, [plain, dynamic], set(), set())
+                         if f.startswith("sub/")}
+        self.assertNotIn(f"TestSubtests/line {computed}/deep pair", dynamic_found)
 
     def test_nested_subtest_inherits_enclosing_subtest_skip_conditions(self):
         nested_file = self.root / "sub" / "nested_test.go"
@@ -526,14 +533,19 @@ class TierReachTests(unittest.TestCase):
         unnamed.write_text("package pkg\n\nimport \"testing\"\n\nfunc TestUnnamed(*testing.T) {}\nfunc FuzzUnnamed(*testing.F) {}\n")
         parsed = parse_file(unnamed, "pkg")
         kinds = {f.name: test_kind(f) for f in parsed.functions}
-        self.assertEqual(kinds["TestUnnamed"], "T")
-        self.assertEqual(kinds["FuzzUnnamed"], "F")
+        self.assertEqual(kinds["TestUnnamed"], "test")
+        self.assertEqual(kinds["FuzzUnnamed"], "fuzz")
 
     def test_unknown_conjunction_and_printf_format_output_stay_unknown(self):
-        steps = [{"id": "fmt", "run": "printf '%s=%s\\n' path \"$x\" >> \"$GITHUB_OUTPUT\""}]
+        steps = [
+            {"id": "fmt", "run": "printf '%s=%s\\n' path \"$x\" >> \"$GITHUB_OUTPUT\""},
+            {"id": "never", "run": "echo \"path=x\" >> \"$GITHUB_OUTPUT\"", "if": "inputs.other && matrix.nix"},
+        ]
         values = Values({"nix": False}, {}, "Linux", steps)
         self.assertIsNone(values.evaluate("inputs.other && matrix.nix"))
         self.assertIsNone(values.text("${{ inputs.other && matrix.nix }}"))
+        self.assertFalse(values.runs(steps[1]))
+        self.assertEqual(values.evaluate("steps.never.outputs.path"), "")
         self.assertIsNone(values.evaluate("steps.fmt.outputs.path"))
 
 
