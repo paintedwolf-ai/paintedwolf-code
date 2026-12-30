@@ -1,12 +1,14 @@
 package openaicompat
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
@@ -115,6 +117,77 @@ func TestOpenRouterRouteAttribution(t *testing.T) {
 		}
 		if len(last.RouteProvider) != maxRouteMetaBytes {
 			t.Fatalf("len(RouteProvider) = %d, want bounded %d", len(last.RouteProvider), maxRouteMetaBytes)
+		}
+	})
+}
+
+func TestOutputLimitFinishReasonRecognizedAcrossAllResponsePaths(t *testing.T) {
+	const jsonPayload = `{"id":"gen-1","choices":[{"message":{"role":"assistant","tool_calls":[{"id":"tc-1","type":"function","function":{"name":"edit","arguments":"{\"path\":\"a.go\",\"content\":\"unterminated"}}]},"finish_reason":"max_tokens"}]}`
+
+	t.Run("complete", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, jsonPayload)
+		}))
+		defer server.Close()
+		p := newFixtureProvider(t, "compat-1", server.URL, "test", []modelinfo.Entry{{ID: "fixture"}})
+		ans, err := p.Complete(t.Context(), modelcall.CompletionRequest{Model: "fixture", Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}})
+		var truncErr *failure.ProviderOutputTruncatedError
+		if !errors.As(err, &truncErr) {
+			t.Fatalf("Complete err = %v, want ProviderOutputTruncatedError", err)
+		}
+		if ans == nil || len(ans.ToolCalls) != 1 || !ans.ToolCalls[0].ArgsTruncated || ans.ToolCalls[0].ArgsMalformed {
+			t.Fatalf("Complete tool calls = %+v, want ArgsTruncated=true ArgsMalformed=false", ans)
+		}
+	})
+
+	t.Run("stream-json-fallback", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, jsonPayload)
+		}))
+		defer server.Close()
+		p := newFixtureProvider(t, "compat-1", server.URL, "test", []modelinfo.Entry{{ID: "fixture"}})
+		stream, err := p.Stream(t.Context(), modelcall.CompletionRequest{Model: "fixture", Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}})
+		if err != nil {
+			t.Fatalf("Stream: %v", err)
+		}
+		var last modelcall.StreamChunk
+		for chunk := range stream {
+			last = chunk
+		}
+		var truncErr *failure.ProviderOutputTruncatedError
+		if !errors.As(last.Err, &truncErr) {
+			t.Fatalf("Stream(JSON) err = %v, want ProviderOutputTruncatedError", last.Err)
+		}
+		if len(last.ToolCalls) != 1 || !last.ToolCalls[0].ArgsTruncated || last.ToolCalls[0].ArgsMalformed {
+			t.Fatalf("Stream(JSON) tool calls = %+v, want ArgsTruncated=true ArgsMalformed=false", last.ToolCalls)
+		}
+	})
+
+	t.Run("stream-sse", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"id\":\"gen-sse\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"tc-1\",\"type\":\"function\",\"function\":{\"name\":\"edit\",\"arguments\":\"{\\\"path\\\":\\\"a.go\\\",\\\"content\\\":\\\"unterminated\"}}]}}]}\n\n")
+			fmt.Fprint(w, "data: {\"id\":\"gen-sse\",\"choices\":[{\"delta\":{},\"finish_reason\":\"max_tokens\"}]}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer server.Close()
+		p := newFixtureProvider(t, "compat-1", server.URL, "test", []modelinfo.Entry{{ID: "fixture"}})
+		stream, err := p.Stream(t.Context(), modelcall.CompletionRequest{Model: "fixture", Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}})
+		if err != nil {
+			t.Fatalf("Stream: %v", err)
+		}
+		var last modelcall.StreamChunk
+		for chunk := range stream {
+			last = chunk
+		}
+		var truncErr *failure.ProviderOutputTruncatedError
+		if !errors.As(last.Err, &truncErr) {
+			t.Fatalf("Stream(SSE) err = %v, want ProviderOutputTruncatedError", last.Err)
+		}
+		if len(last.ToolCalls) != 1 || !last.ToolCalls[0].ArgsTruncated || last.ToolCalls[0].ArgsMalformed {
+			t.Fatalf("Stream(SSE) tool calls = %+v, want ArgsTruncated=true ArgsMalformed=false", last.ToolCalls)
 		}
 	})
 }
