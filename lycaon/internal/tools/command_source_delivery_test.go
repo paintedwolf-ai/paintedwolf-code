@@ -117,3 +117,27 @@ func TestRememberCommandDeliveryCreditsOnlyExactPinnedDraftBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestAddEmittedRecordPinKeepsRedirectedSinkForSameSource(t *testing.T) {
+	out := &ToolInvocationOut{}
+	base := EmittedRecordPin{
+		SourceID: "record:findings/f-1",
+		Relation: "findings",
+		RecordID: "f-1",
+		Sink:     RecordSinkStdout,
+	}
+	redirected := base
+	redirected.Sink = RecordSinkRedirected
+
+	out.AddEmittedRecordPin(base)
+	out.AddEmittedRecordPin(base)
+	out.AddEmittedRecordPin(redirected)
+	out.AddEmittedRecordPin(redirected)
+
+	if len(out.RecordDeliveries.Emitted) != 2 {
+		t.Fatalf("emitted pins = %+v, want 2 distinct sinks for same SourceID", out.RecordDeliveries.Emitted)
+	}
+	if out.RecordDeliveries.Emitted[0].Sink != RecordSinkStdout || out.RecordDeliveries.Emitted[1].Sink != RecordSinkRedirected {
+		t.Fatalf("emitted sinks = [%q, %q], want [stdout, redirected]", out.RecordDeliveries.Emitted[0].Sink, out.RecordDeliveries.Emitted[1].Sink)
+	}
+}
