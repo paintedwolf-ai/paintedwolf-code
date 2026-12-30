@@ -23,7 +23,7 @@ func (ops reaperOps) endRecorded(first osprocess.Incarnation) error {
 	case err != nil:
 		return stopIncomplete(fmt.Errorf("read what process %d runs: %w", first.PID, err))
 	case supervised:
-		look = ops.askSupervisor(first)
+		look = ops.askSupervisor(first, true)
 	default:
 		end := ops.newSessionEnd(first, false, []osprocess.Incarnation{first})
 		_ = end.run() // lookAgain has the last word

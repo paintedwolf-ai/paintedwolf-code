@@ -310,3 +310,24 @@ func TestReaperStopsAProgramThatADebuggerHolds(t *testing.T) {
 		t.Errorf("processes %v survived, or the directory did", table.sessions)
 	}
 }
+
+func TestCompanionAsksOnceAcrossOverlappingRegistrations(t *testing.T) {
+	table := newMortalProcesses()
+	ops := table.companion()
+	ops.grace = sessionEndPoll
+	leader := osprocess.Incarnation{PID: trackedSession, Start: 1}
+	child := osprocess.Incarnation{PID: 101, Start: 2}
+	table.sessions[leader], table.sessions[child] = trackedSession, markedSession
+	var signals []syscall.Signal
+	table.answers[child] = func(sig syscall.Signal) error {
+		signals = append(signals, sig)
+		if sig == syscall.SIGKILL {
+			table.end(child)
+		}
+		return nil
+	}
+	lines := trackedGroup(leader, child) + fmt.Sprintf("+p%d:%d\n+b/nowhere/mark\n", child.PID, child.Start)
+	if !removesDirectory(t, lines, ops) || len(signals) != 2 || signals[0] != syscall.SIGTERM || signals[1] != syscall.SIGKILL {
+		t.Fatalf("wanted one request and one kill before cleanup, got %v", signals)
+	}
+}

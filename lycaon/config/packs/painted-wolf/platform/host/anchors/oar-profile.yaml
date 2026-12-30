@@ -1391,6 +1391,10 @@ host_facts:
    type: string
    observation: Object of the entry of another command that Git dropped and that is listed again.
    diagnostic: true
+ - name: paintedwolf.git_stash_rehearsal
+   type: bool
+   observation: The stash rehearsal failed before changing the checkout.
+   diagnostic: true
  - name: paintedwolf.git_stash_restore
    type: list<string>
    observation: Commands that list again the stash entries that a drop took or may have taken.
@@ -1398,6 +1402,10 @@ host_facts:
  - name: paintedwolf.git_stash_still_listed
    type: bool
    observation: The entry of the stash command is still listed after the drop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_unobserved
+   type: bool
+   observation: Git attempted the operation but the final repository state could not be read.
    diagnostic: true
  - name: paintedwolf.git_stash_unfinished
    type: bool

@@ -52,8 +52,8 @@ type supervision struct {
 }
 
 // settle ends the tree once the primary finishes or the engine asks, without
-// further delay on a kill request or engine loss. It returns the primary's
-// outcome and what it could not end. Without an engine nobody hears of that, so it
+// further delay on a kill request. Engine loss starts the same grace as a stop.
+// It returns the primary's outcome and what it could not end. Without an engine nobody hears of that, so it
 // returns only once everything has ended: until then the engine's companion sees
 // the supervisor and keeps the directories that its programs may use.
 func (s supervision) settle() (result, left error) {
@@ -69,7 +69,6 @@ func (s supervision) settle() (result, left error) {
 	case sig := <-s.events:
 		hard = sig == syscall.SIGUSR2
 	case <-s.gone:
-		hard = true
 	}
 	// Wait owns only the primary child; adopted children are reaped after it.
 	childless := s.ops.childless
@@ -94,8 +93,6 @@ func (s supervision) settle() (result, left error) {
 		select {
 		case sig := <-s.events:
 			hard = sig == syscall.SIGUSR2
-		case <-s.gone:
-			hard = true
 		case <-grace.C:
 			hard = true
 		case <-time.After(sessionEndPoll):

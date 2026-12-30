@@ -29,14 +29,15 @@ import (
 // IndexLockedError reports a lock on the index that is not ours to remove.
 type IndexLockedError struct {
 	LockFile string
-	// Unfinished is the process ID of a Git that is still making a commit for an
-	// app that is gone; the lock goes when it ends.
+	// Unfinished is the process ID of the process (Git, or on Linux the command
+	// supervisor that outlives Git until the tree settles) still carrying out a
+	// commit for an app that is gone; the lock goes when it ends.
 	Unfinished int
 }
 
 func (e *IndexLockedError) Error() string {
 	if e.Unfinished != 0 {
-		return fmt.Sprintf("a commit begun before the app was closed is not finished: Git still runs as process %d and may be waiting for a signing key", e.Unfinished)
+		return fmt.Sprintf("a commit begun before the app was closed is not finished: process %d is still running it and may be waiting for a signing key", e.Unfinished)
 	}
 	return "unable to create '" + e.LockFile + "': file exists"
 }
@@ -61,7 +62,9 @@ type indexClaim struct {
 	// Commit is set once the index from before the commit and the one it calls
 	// for are both kept beside the record.
 	Commit *expectedCommit `json:"commit,omitempty"`
-	// Git makes that commit. It can outlive the program that started it.
+	// Git is the process carrying out that commit; on Linux it names the command
+	// supervisor rather than Git itself. Waiting for it is right because the
+	// supervisor ends last, after Git and its descendants have settled.
 	Git osprocess.Incarnation `json:"git,omitzero"`
 }
 
@@ -117,8 +120,8 @@ func (m *gitCommitManager) lockIndex(dir string) (*indexLock, error) {
 	return lock, nil
 }
 
-// unfinishedCommit returns the process ID of the Git that a lock of ours still
-// waits for, or 0.
+// unfinishedCommit returns the process ID that a lock of ours still waits for,
+// or 0.
 func (m *gitCommitManager) unfinishedCommit(lockPath string) int {
 	token, err := gitrepo.File(lockPath).Read(gitrepo.MaxRefBytes)
 	if err != nil || len(token) == 0 || bytes.ContainsAny(token, "/\\.\x00") {

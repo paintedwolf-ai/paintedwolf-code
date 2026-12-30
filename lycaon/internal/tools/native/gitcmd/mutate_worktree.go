@@ -31,8 +31,8 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	case "apply", "drop", "pop":
 		id := firstOrDefault(rest, "stash@{0}")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: sub, Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if (res.Attempted || err == nil) && (err != nil || !res.Status.Succeeded()) {
-			stateStash(tc, sub, res.Stash)
+		if (res.Attempted || res.RehearsalFailed || err == nil) && (err != nil || !res.Status.Succeeded()) {
+			stateStash(tc, sub, res)
 		}
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
 	default:
@@ -61,11 +61,12 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 }
 
 // stateStash puts what an unfinished stash command did on the call's result.
-func stateStash(tc tools.ToolContext, action string, done git.StashResult) {
+func stateStash(tc tools.ToolContext, action string, result git.OperationResult) {
 	out := tc.Effects.Out
 	if out == nil {
 		return
 	}
+	done := result.Stash
 	var restore []string
 	for _, command := range done.StoreCommands() {
 		// The native stash command has no store action.
@@ -73,10 +74,12 @@ func stateStash(tc tools.ToolContext, action string, done git.StashResult) {
 	}
 	out.Facts = out.Facts.WithFeedback(policycode.GitStashUnfinished, map[string]any{
 		"git_stash_unfinished":   true,
+		"git_stash_rehearsal":    result.RehearsalFailed,
+		"git_stash_unobserved":   result.Observation() == "unobserved",
 		"git_stash_pop":          action == "pop",
 		"git_stash_drop":         action == "drop",
 		"git_stash_in_part":      done.Step == git.StashPartlyApplied,
-		"git_stash_applied":      action != "drop" && done.Step != git.StashUntouched && done.Step != git.StashPartlyApplied,
+		"git_stash_applied":      done.Applied(action),
 		"git_stash_dropped":      done.Step == git.StashDropped,
 		"git_stash_still_listed": done.Step == git.StashStillListed,
 		"git_stash_drop_unknown": done.Step == git.StashDropUnknown,

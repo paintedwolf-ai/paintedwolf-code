@@ -24,6 +24,7 @@ type reaperOps struct {
 	supervises func(osprocess.Incarnation) (bool, error)
 	// everyoneListed says why a listing could leave out a process.
 	everyoneListed func() error
+	grace          time.Duration
 	drainLimit     time.Duration
 }
 
@@ -35,6 +36,7 @@ func defaultReaperOps() reaperOps {
 		signalSupervisor: platform.signalSupervisor,
 		supervises:       runsSupervisor,
 		everyoneListed:   osprocess.EveryoneListed,
+		grace:            TerminateGrace,
 		drainLimit:       reaperDrainTimeout,
 	}
 }

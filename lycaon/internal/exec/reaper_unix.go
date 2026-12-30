@@ -172,6 +172,7 @@ func reap(in io.Reader) {
 func reapWithOps(in io.Reader, ops reaperOps) {
 	var dirs, marks []string
 	var sessions []*sessionEnd
+	var processes, supervisors []osprocess.Incarnation
 	// Each look says why something that was tracked may still use a directory.
 	var looks []func() error
 	for _, entry := range readReaperEntriesWithOps(in, ops) {
@@ -182,9 +183,10 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 			marks = append(marks, entry.path)
 			looks = append(looks, func() error { return ops.killMarked(sandboxmark.At(entry.path)) })
 		case reaperSupervisor:
-			looks = append(looks, ops.askSupervisor(entry.leader))
+			supervisors = append(supervisors, entry.leader)
+			looks = append(looks, ops.askSupervisor(entry.leader, false))
 		case reaperProcess:
-			_ = ops.signalProcess(entry.leader, syscall.SIGKILL)
+			processes = append(processes, entry.leader)
 			looks = append(looks, func() error {
 				if ops.phase(entry.leader).MayRun() {
 					return fmt.Errorf("process %d may still run", entry.leader.PID)
@@ -195,6 +197,17 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 			known := append([]osprocess.Incarnation{entry.leader}, entry.members...)
 			end := ops.newSessionEnd(entry.leader, false, known)
 			sessions, looks = append(sessions, end), append(looks, end.lookAgain)
+		}
+	}
+	ops.finishTogether(sessions, processes, supervisors, marks)
+	for _, inc := range supervisors {
+		if ops.phase(inc).MayRun() {
+			ops.signalSupervisor(inc, true)
+		}
+	}
+	for _, inc := range processes {
+		if ops.phase(inc).MayRun() && !slices.Contains(supervisors, inc) {
+			_ = ops.signalProcess(inc, syscall.SIGKILL)
 		}
 	}
 	if len(sessions) > 0 {
@@ -213,13 +226,50 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	}
 }
 
+// finishTogether gives every known program one chance to clean up. Take the
+// listings before asking a leader to exit, while it can still reserve the
+// session. A program named by several entries must hear only one request.
+// The hard stop and final drain repeat the searches, including failed ones.
+func (ops reaperOps) finishTogether(sessions []*sessionEnd, processes, supervisors []osprocess.Incarnation, marks []string) {
+	if ops.grace <= 0 {
+		return
+	}
+	for _, end := range sessions {
+		if keeper, kept := end.keeper(end.live()); kept {
+			end.list(keeper)
+		}
+		for _, inc := range end.live() {
+			processes = appendIncarnation(processes, inc)
+		}
+	}
+	for _, path := range marks {
+		marked, _ := ops.markedProcesses(sandboxmark.At(path))
+		for _, inc := range marked {
+			processes = appendIncarnation(processes, inc)
+		}
+	}
+	for _, inc := range processes {
+		if !slices.Contains(supervisors, inc) && ops.phase(inc).MayRun() {
+			_ = ops.signalProcess(inc, syscall.SIGTERM)
+		}
+	}
+	deadline := time.Now().Add(ops.grace)
+	pending := slices.Concat(processes, supervisors)
+	for time.Now().Before(deadline) && slices.ContainsFunc(pending, func(inc osprocess.Incarnation) bool {
+		return ops.phase(inc).MayRun()
+	}) {
+		workcount.Polled(context.Background(), "exec.finishTogether")
+		time.Sleep(sessionEndPoll)
+	}
+}
+
 // askSupervisor asks a supervisor to end its command and returns the look that
 // says why it may not have. It ends the programs below it by itself and stays until
 // the kernel knows none of them any more. Should it have been gone before, only a
 // listing of its session shows who is left, except programs that started a session
 // of their own.
-func (ops reaperOps) askSupervisor(leader osprocess.Incarnation) func() error {
-	asked := ops.signalSupervisor(leader, true)
+func (ops reaperOps) askSupervisor(leader osprocess.Incarnation, hard bool) func() error {
+	asked := ops.signalSupervisor(leader, hard)
 	end := ops.newSessionEnd(leader, false, []osprocess.Incarnation{leader})
 	return func() error {
 		err := end.lookAgain()
