@@ -205,3 +205,34 @@ func TestDecisionLastsAsLongAsItsCall(t *testing.T) {
 		}
 	}
 }
+
+func TestRescreenPreservesDecisionsMadeAfterTheRead(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		t.Run(fmt.Sprintf("decision at recording=%t", early), func(t *testing.T) {
+			call := newDecisionCall(t)
+			if early {
+				call.decide(t)
+			}
+			call.recordResult(t)
+			call.decide(t)
+			stale, err := call.repos.Transcript.GetMessage(call.ctx, call.sessionID, "result")
+			testutil.FailErr(t, "read for screening", err)
+			call.decide(t)
+			stale.Content = "screened"
+			updated, err := call.repos.Transcript.ReplaceScreenedMessage(call.ctx, call.sessionID, stale.ID, stale)
+			testutil.FailErr(t, "replace screened row", err)
+			stored, err := call.repos.Transcript.GetMessage(call.ctx, call.sessionID, stale.ID)
+			testutil.FailErr(t, "reload screened row", err)
+			for _, row := range []api.Message{updated, stored} {
+				latest := row.ToolResult.CheckpointDecision
+				if row.Content != stale.Content || latest == nil || latest.CheckpointID != call.decided[len(call.decided)-1] {
+					t.Fatalf("screened row lost the latest decision or content: %+v", row)
+				}
+				recorded := row.ToolResult.AsModelReads().CheckpointDecision
+				if early && (recorded == nil || recorded.CheckpointID != call.decided[0]) || !early && recorded != nil {
+					t.Fatalf("model received a changed decision: %+v", recorded)
+				}
+			}
+		})
+	}
+}
