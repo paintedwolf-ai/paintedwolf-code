@@ -158,7 +158,7 @@ func TestCrawlerStateStaysLocal(t *testing.T) {
 	if body, ok := left.cachedRobotsBody("busy.example"); !ok || body == "" {
 		t.Fatal("stored robots body missing")
 	}
-	left.indexes.put("https://busy.example", []indexCandidate{{URL: "https://busy.example/page"}})
+	left.indexes.put("https://busy.example", siteIndexBase{staticLinks: []indexCandidate{{URL: "https://busy.example/page"}}})
 	if _, ok := right.indexes.get("https://busy.example"); ok {
 		t.Fatal("another crawler inherited site index")
 	}

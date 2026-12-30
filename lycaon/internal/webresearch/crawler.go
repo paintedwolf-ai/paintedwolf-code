@@ -14,7 +14,8 @@ type Crawler struct {
 	gatesMu  sync.Mutex
 	gates    map[string]*hostGate
 	robots   *ttlCache[string]
-	indexes  *ttlCache[[]indexCandidate]
+	indexes  *ttlCache[siteIndexBase]
+	sitemaps *ttlCache[cachedSitemap]
 }
 
 func NewCrawler(exchange Exchange) *Crawler {
@@ -26,6 +27,7 @@ func NewCrawler(exchange Exchange) *Crawler {
 		interval: 500 * time.Millisecond,
 		gates:    make(map[string]*hostGate),
 		robots:   newTTLCache[string](siteIndexCacheTTL, politeMaxHosts),
-		indexes:  newTTLCache[[]indexCandidate](siteIndexCacheTTL, siteIndexCacheMaxHosts),
+		indexes:  newTTLCache[siteIndexBase](siteIndexCacheTTL, siteIndexCacheMaxHosts),
+		sitemaps: newTTLCache[cachedSitemap](siteIndexCacheTTL, siteSitemapCacheMaxEntries),
 	}
 }
