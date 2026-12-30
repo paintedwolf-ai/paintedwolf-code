@@ -4,7 +4,8 @@ steps:
     operands: [2]
     complete: true
     say: "Read the cited record whole with {% if load %}{{ load }}, then {% endif %}{{ call }}, and cite the handle of that result."
-  - record: "observation_lines"
+  - when: 'paintedwolf.citation_uncredited_query == ""'
+    record: "observation_lines"
     where: {handle_id: "HANDLE"}
     say: "Confirm what a handle recorded with {% if load %}{{ load }}, then {% endif %}{{ call }}, putting the handle in place of HANDLE, before citing it."
     otherwise: "Cite only handles shown in this chat or the observed sample."

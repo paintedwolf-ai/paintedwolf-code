@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"context"
-	"io"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -21,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -288,10 +286,9 @@ func TestDatabaseGuestRefusalUsesTheWriteFailure(t *testing.T) {
 	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE work(id INTEGER)'`); got.Status != 0 {
 		t.Fatalf("create table: %+v", got)
 	}
-	dir := t.TempDir()
-	broker, err := frame.StoredBroker(dir, false, func(context.Context, string, string) (relation.Source, io.Closer, error) {
-		return nil, io.NopCloser(strings.NewReader("")), nil
-	})
+	tc, mem, budget, parser := recordsBrokerFixture(t, f, frame)
+	dir := projectpaths.DatabaseDir(tc)
+	broker, err := databaseBroker(t.Context(), tc, f.Boundary, nil, mem, frame, parser, budget, "guest-write", false)
 	testutil.FailErr(t, "open read-only database", err)
 	in := shell.Invocation{Broker: broker, Budget: parityBudget{}, Args: []string{filepath.Join(dir, "root.db"), "INSERT INTO work VALUES (1)"}}
 	_, err = shell.Run(t.Context(), in)

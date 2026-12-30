@@ -302,6 +302,22 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 			t.Fatalf("%s did not record only screened and delivered content", id)
 		}
 	}
+	ledger, err := sqlStore.Evidence.LoadLedger(t.Context(), sess.ID)
+	testutil.FailErr(t, "reload stored evidence bodies", err)
+	var retained int
+	for _, record := range ledger.Handles {
+		if record.SourceTool != "mcp_custom_fetch" {
+			continue
+		}
+		body := strings.Join(record.Body, "\n")
+		if body == "" || strings.Contains(body, storageBoundarySecret) || strings.Contains(body, "hidden ") || strings.Contains(body, "fixture host note") {
+			t.Fatalf("evidence blob %s lost the screened content boundary", record.Handle)
+		}
+		retained++
+	}
+	if retained != 2 {
+		t.Fatalf("reloaded %d protocol records, want both delivered responses", retained)
+	}
 	var rawRows int
 	testutil.FailErr(t, "query transcript and FTS", sqlDB.QueryRowContext(context.Background(), `
 		SELECT

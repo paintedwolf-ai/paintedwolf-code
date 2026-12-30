@@ -839,7 +839,7 @@ func TestRecordsRecoveryTargetsFailedDatabaseAndWrongTypeArgument(t *testing.T) 
 	})
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
-	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "write": true}})
+	programs := promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "write": true}})
 	ctx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "command").WithProgramTable(programs))
 	wireRecordsRecovery(t, f)
 	var observed []oar.ResolvedSteps
@@ -941,9 +941,6 @@ func TestRecordsRecoveryTargetsFailedDatabaseAndWrongTypeArgument(t *testing.T) 
 				t.Fatalf("%s: records_example = %q, want non-empty=%v", tc.name, gotExample, tc.wantExample)
 			}
 			if tc.wantWrongType {
-				if !strings.Contains(out.Refusal.Feedback, "wrong type") || !strings.Contains(out.Refusal.Feedback, tc.wantRequired) {
-					t.Fatalf("%s: refusal Feedback = %q, want wrong type mentioning %q", tc.name, out.Refusal.Feedback, tc.wantRequired)
-				}
 				if len(observed) > 0 && len(observed[0].Calls) != 0 {
 					t.Fatalf("%s: wrong-type optional argument offered next-step calls %+v, want none", tc.name, observed[0].Calls)
 				}

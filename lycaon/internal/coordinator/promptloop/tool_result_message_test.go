@@ -96,7 +96,7 @@ func TestEvidenceCommitFailureStopsEnrichment(t *testing.T) {
 	message := api.Message{ID: "result", Content: "observed bytes"}
 	enriched := message
 	err := loop.Batch.enrichToolRow(t.Context(), "session", &api.Session{ID: "session"},
-		"read", map[string]any{"path": "data.json"}, &enriched, nil, true, "observed bytes", "", nil, "", &promptLoopTurnState{})
+		"read", map[string]any{"path": "data.json"}, &enriched, nil, true, evidenceLayout{}, "", &promptLoopTurnState{})
 	if !errors.Is(err, failure) {
 		t.Fatalf("evidence failure = %v, want store failure", err)
 	}

@@ -33,9 +33,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-func TestDatabaseBrokerRequiresProfileAndPreservesConcreteType(t *testing.T) {
-	ctx := t.Context()
-	f, _, frame, _ := recordsFixture(t, []string{"root"})
+func recordsBrokerFixture(t *testing.T, f *programtest.Fixture, frame *workspace.Frame) (tools.ToolContext, *toolcontract.ProgramMemory, projectpaths.DatabaseBudget, *sourceparse.Parser) {
+	t.Helper()
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	testutil.FailErr(t, "memory limits", err)
 	mem, err := toolcontract.NewProgramMemory(limits)
@@ -48,6 +47,14 @@ func TestDatabaseBrokerRequiresProfileAndPreservesConcreteType(t *testing.T) {
 		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}}},
 	}
+
+	return tc, mem, budget, parser
+}
+
+func TestDatabaseBrokerRequiresProfileAndPreservesConcreteType(t *testing.T) {
+	ctx := t.Context()
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	tc, mem, budget, parser := recordsBrokerFixture(t, f, frame)
 
 	if _, err := databaseBroker(ctx, tc, nil, nil, mem, frame, parser, budget, "exec-1", false); !errors.Is(err, workspace.ErrUnavailable) {
 		t.Fatalf("nil boundary err = %v, want ErrUnavailable", err)
