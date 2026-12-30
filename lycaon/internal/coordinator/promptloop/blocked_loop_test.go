@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -314,18 +315,35 @@ func TestBlockedLoopStreakResetsOnProgress(t *testing.T) {
 	sess, err := msgStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
-	// No doom-loop guard: every batch runs, so the streak never advances and the
-	// turn ends on its own prose rather than a blocked-loop closeout.
-	client := &sequentialLLMClient{completions: []*modelcall.Completion{
-		{ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "a.md"}}}},
-		{ToolCalls: []api.ToolCall{{ID: "tc2", Name: "read", Args: map[string]any{"path": "b.md"}}}},
-		{Content: "Read both files."},
-	}}
+	// Bracket real progress between two refusal runs whose sum exceeds
+	// BlockedLoopRejectCap so removing streak reset on progress trips the cap.
+	var completions []*modelcall.Completion
+	for i := range promptloop.BlockedLoopRejectCap - 1 {
+		completions = append(completions, &modelcall.Completion{
+			ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("r1-%d", i), Name: "blocked_tool", Args: map[string]any{"n": i}}},
+		})
+	}
+	completions = append(completions, &modelcall.Completion{
+		ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "a.md"}}},
+	})
+	for i := range promptloop.BlockedLoopRejectCap - 1 {
+		completions = append(completions, &modelcall.Completion{
+			ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("r2-%d", i), Name: "blocked_tool", Args: map[string]any{"n": 100 + i}}},
+		})
+	}
+	completions = append(completions,
+		&modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "tc2", Name: "read", Args: map[string]any{"path": "b.md"}}}},
+		&modelcall.Completion{Content: "Read both files."},
+	)
+	client := &sequentialLLMClient{completions: completions}
 	deps := promptloop.StoreDeps(msgStore)
 	deps.Model.LLM = client
 	reg := toolstest.NewRegistry()
 	testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "ok", nil
+	}))
+	testutil.FailErr(t, "register blocked_tool", reg.Register("blocked_tool", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return "", guidance.NewRefusal(policycode.ToolPolicyDenied, "blocked by policy")
 	}))
 	deps.Context.Tools = reg
 	deps.Context.Policy = &recordingToolPolicy{}
