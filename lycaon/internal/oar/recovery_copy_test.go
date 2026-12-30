@@ -92,7 +92,7 @@ func TestSocketRecoveryKeepsEndpointGuidanceAfterDeclaration(t *testing.T) {
 				args["capability_request"] = map[string]any{"socket_paths": []string{"/run/service.sock"}}
 			}
 			gc.ObserveToolCall(tool, args)
-			gc.ObservationData = map[string]any{"refused_socket_paths": []string{"/run/service.sock"}, "supports_socket_paths": true}
+			gc.Refusals.RefusedSocketPaths = []string{"/run/service.sock"}
 			fix := strings.TrimSpace(oarcore.RenderCopy(hints.HintCodes["SANDBOX_TRY_SOCKET_PATH"].Fix, mustActivation(t, gc)))
 			want := tool == "command" || tool == "verify"
 			if want && (fix == "" || !strings.Contains(fix, "/run/service.sock")) {
