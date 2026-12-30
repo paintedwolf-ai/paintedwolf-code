@@ -98,7 +98,7 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResul
 	if s == nil || task == nil {
 		return composedPromoteResult{}, nil
 	}
-	_, manifest, promoter, hasCP, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
+	store, manifest, promoter, hasCP, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil {
 		return composedPromoteResult{}, err
 	}
@@ -125,12 +125,16 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResul
 			carried = append(carried, r.JobID)
 		}
 	}
+	entries, err := session.InspectManifestChangedEntries(ctx, task, roots, store, effective)
+	if err != nil {
+		return composedPromoteResult{}, err
+	}
 	return composedPromoteResult{
 		hasCheckpoint: true,
 		manifest:      effective,
 		carried:       carried,
-		paths:         session.CheckpointManifestChangedPaths(effective, roots),
-		entries:       session.CheckpointManifestChangedEntries(effective, roots),
+		paths:         workercompletion.EntryPaths(entries),
+		entries:       entries,
 	}, nil
 }
 
