@@ -1492,6 +1492,54 @@ func (q *Queries) ListCommittedRewindOperationsForSweep(ctx context.Context) ([]
 	return items, nil
 }
 
+const listEarlierMessageSpans = `-- name: ListEarlierMessageSpans :many
+WITH numbered AS (
+    SELECT ord, ord - ROW_NUMBER() OVER (ORDER BY ord) AS run_id
+    FROM messages
+    WHERE session_id = ?1 AND ord > 0 AND ord < ?2
+)
+SELECT CAST(MIN(ord) AS INTEGER) AS first_ord,
+       CAST(MAX(ord) AS INTEGER) AS last_ord
+FROM numbered
+GROUP BY run_id
+ORDER BY first_ord
+`
+
+type ListEarlierMessageSpansParams struct {
+	SessionID string `json:"session_id"`
+	BeforeOrd int64  `json:"before_ord"`
+}
+
+type ListEarlierMessageSpansRow struct {
+	FirstOrd int64 `json:"first_ord"`
+	LastOrd  int64 `json:"last_ord"`
+}
+
+// A rewind leaves gaps in immutable ordinals. Read only the indexed ordinals
+// preceding the bounded tail and return one row per surviving run.
+func (q *Queries) ListEarlierMessageSpans(ctx context.Context, arg ListEarlierMessageSpansParams) ([]ListEarlierMessageSpansRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEarlierMessageSpans, arg.SessionID, arg.BeforeOrd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEarlierMessageSpansRow
+	for rows.Next() {
+		var i ListEarlierMessageSpansRow
+		if err := rows.Scan(&i.FirstOrd, &i.LastOrd); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLatestFinishedTurns = `-- name: ListLatestFinishedTurns :many
 SELECT session_id, CAST(MAX(completed_at) AS TEXT) AS last_finished_at
 FROM turns
