@@ -44,8 +44,8 @@ func TestSecretLedgerReclassifiesWithoutLosingRawFindings(t *testing.T) {
 	active = false
 	_, err = store.Ignores.SyncIgnores(ctx, root, []string{root})
 	testutil.FailErr(t, "revoke fixture decision", err)
-	if state := ledgerStates(t, store, root)[finding.RuleID]; state == api.FindingLedgerIgnored {
-		t.Fatal("withdrawal required rescan")
+	if state, ok := ledgerStates(t, store, root)[finding.RuleID]; !ok || state != api.FindingLedgerOpen {
+		t.Fatalf("after withdrawal state = %q (present=%v), want %q", state, ok, api.FindingLedgerOpen)
 	}
 	active = true
 	second := ledgerScan(t, store, uuid.NewString(), root, "fixture-scanner", api.ScanTargetFull, api.ScanCoverageComplete, finding)
@@ -54,7 +54,14 @@ func TestSecretLedgerReclassifiesWithoutLosingRawFindings(t *testing.T) {
 	testutil.FailErr(t, "invalidate", store.Ignores.InvalidateIgnoreDigest(ctx, root))
 	_, err = store.Ignores.SyncIgnores(ctx, root, []string{root})
 	testutil.FailErr(t, "reclassify changed value", err)
-	if state := ledgerStates(t, store, root)[finding.RuleID]; state == api.FindingLedgerIgnored {
-		t.Fatal("new bytes inherited old location's exception")
+	if state, ok := ledgerStates(t, store, root)[finding.RuleID]; !ok || state != api.FindingLedgerOpen {
+		t.Fatalf("after changed value state = %q (present=%v), want %q", state, ok, api.FindingLedgerOpen)
+	}
+	for _, scanID := range []string{first.ID, second.ID} {
+		saved, err := store.Reads.Get(ctx, scanID)
+		testutil.FailErr(t, "get raw scan "+scanID, err)
+		if saved == nil || len(saved.Findings) != 1 || saved.Findings[0].RuleID != finding.RuleID {
+			t.Fatalf("raw findings for %s = %+v, want preserved finding %q", scanID, saved, finding.RuleID)
+		}
 	}
 }
