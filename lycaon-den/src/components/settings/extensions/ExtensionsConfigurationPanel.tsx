@@ -39,38 +39,14 @@ export function ExtensionsConfigurationPanel(props: Props) {
   >({});
   const [acceptedPacksRevision, setAcceptedPacksRevision] = createSignal("");
   const [acceptedRevision, setAcceptedRevision] = createSignal("");
-  const [reloadCount, setReloadCount] = createSignal(0);
-  let lastObservedRevision = untrack(() => props.expectedRevision());
+  let lastSeenRevision = untrack(() => props.expectedRevision());
   const supersededRevisions = new Set<string>();
   let saveSeq = 0;
   const [saving, setSaving] = createSignal(false);
 
-  createEffect(
-    () => props.expectedRevision(),
-    (rev) => {
-      if (rev === lastObservedRevision) return;
-      lastObservedRevision = rev;
-      const accepted = untrack(() => acceptedRevision());
-      const packsRev = untrack(() => acceptedPacksRevision());
-      if (accepted && rev === accepted) {
-        supersededRevisions.clear();
-        setAcceptedRevision("");
-        return;
-      }
-      if ((accepted && supersededRevisions.has(rev)) || (packsRev && rev === packsRev)) {
-        return;
-      }
-      supersededRevisions.clear();
-      setAcceptedRevision("");
-      setAcceptedPacks({});
-      setAcceptedPacksRevision("");
-      setReloadCount((n) => n + 1);
-    },
-  );
-
   const query = createSurfaceQuery({
     name: "extension-configuration",
-    source: () => ({ client: props.client, key: "device", reload: reloadCount() }),
+    source: () => ({ client: props.client, key: "device" }),
     load: async ({ client }) => {
       const revision = untrack(() => currentRevision());
       return {
@@ -82,6 +58,31 @@ export function ExtensionsConfigurationPanel(props: Props) {
   const frame = () => query.value()?.frame;
   const loadedRevision = () => query.value()?.revision ?? "";
   const refetch = query.refresh;
+
+  createEffect(
+    () => props.expectedRevision(),
+    (rev) => {
+      const prevSeen = lastSeenRevision;
+      lastSeenRevision = rev;
+      const accepted = untrack(() => acceptedRevision());
+      const packsRev = untrack(() => acceptedPacksRevision());
+      if (accepted && rev === accepted) {
+        supersededRevisions.clear();
+        setAcceptedRevision("");
+        return;
+      }
+      if ((accepted && supersededRevisions.has(rev)) || (packsRev && rev === packsRev)) {
+        return;
+      }
+      if (rev !== prevSeen) {
+        supersededRevisions.clear();
+        setAcceptedRevision("");
+        setAcceptedPacks({});
+        setAcceptedPacksRevision("");
+        void refetch().catch(() => undefined);
+      }
+    },
+  );
 
   const properties = createMemo(() => frame()?.configuration ?? []);
 
