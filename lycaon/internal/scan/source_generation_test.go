@@ -63,7 +63,9 @@ func TestValidateSnapshotTargetsUsesManifestNotFilesystem(t *testing.T) {
 	if len(paths) != 2 || paths[0] != "pkg" || paths[1] != "pkg/present.go" {
 		t.Fatalf("validated paths = %#v", paths)
 	}
-	if _, err := ValidateSnapshotTargets(t.Context(), snapshots, snapshot, []string{"later.go"}); err == nil {
-		t.Fatal("a file the manifest never held was accepted")
+	for _, missing := range []string{"later.go", "pkg/present.go ", " pkg", " "} {
+		if _, err := ValidateSnapshotTargets(t.Context(), snapshots, snapshot, []string{"pkg", missing}); err == nil {
+			t.Errorf("manifest accepted missing target %q", missing)
+		}
 	}
 }

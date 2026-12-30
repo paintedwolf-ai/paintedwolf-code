@@ -14,7 +14,7 @@ func TestDelegationSpawnWorkerPromptHygiene(t *testing.T) {
 		taskLine  = "add handler"
 		blockLine = ">>> Spec posture blocked"
 	)
-	codeLine := "Code: " + policycode.SpecPostureScopeRequired.String()
+	codeLine := "Code: " + policycode.SpecPostureStubRequired.String()
 	p := newPersonaHarness(t)
 	p.dispatch(t, orchestration.ProfileRepoResearcher, strings.Join([]string{taskLine, blockLine, codeLine}, "\n"), 0)
 

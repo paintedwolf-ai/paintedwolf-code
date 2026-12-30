@@ -81,8 +81,16 @@ func rootIDForPath(rootIDs map[string]string, canonicalPath string) string {
 	return path
 }
 
-func resolvePackRootIDs(ctx context.Context, passes *scanbase.FullPassStore, records []*api.CodeScan) (map[string]string, error) {
+func (scope CallerScope) resolvePackRootIDs(ctx context.Context, passes *scanbase.FullPassStore, records []*api.CodeScan) (map[string]string, error) {
 	rootIDs := make(map[string]string, len(records))
+	if scope.Enforced {
+		for _, rec := range records {
+			if folder, ok := scope.FolderForPath(rec.ScanPolicyRoot()); ok {
+				rootIDs[rec.CanonicalPath] = folder.RootID
+			}
+		}
+		return rootIDs, nil
+	}
 	if passes == nil {
 		return rootIDs, nil
 	}

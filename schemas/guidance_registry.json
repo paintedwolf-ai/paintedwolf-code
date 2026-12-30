@@ -2833,6 +2833,18 @@
       "emit": "guard:workflow",
       "summary": "The accounting view of scan_query has no active workflow run to account for."
     },
+    "SCAN_RECEIPT": {
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "{% if paintedwolf.scan_active %}{% if paintedwolf.scan_wait_ended %}The wait ended while scans were still pending.{% else %}Scan work is pending.{% endif %} Do not start it again.{% if paintedwolf.scan_wait %} Wait for completion with {{ paintedwolf.scan_wait }}.{% endif %} {% else %}{% if paintedwolf.scan_failed %}{% if paintedwolf.scan_not_started %}Some scanners did not start.{% else %}Some scans failed or stopped.{% endif %} Check per_scan for each scanner's outcome. {% else %}{% if paintedwolf.scan_incomplete %}Coverage is incomplete. Check per_scan for warnings. {% else %}{% if paintedwolf.scan_has_findings %}The scan found issues. {% else %}The scan completed with no findings.{% endif %}{% endif %}{% endif %}{% endif %} {% if paintedwolf.scan_uncovered %}Check uncovered_roots for missing categories by folder.{% endif %} {% if paintedwolf.scan_read %}{% if paintedwolf.scan_active %}After completion, use{% else %}For details, use{% endif %} {{ paintedwolf.scan_read }}.{% endif %}"
+    },
+    "SCAN_WORKER_EVIDENCE": {
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "## Scan evidence\n{% if paintedwolf.scan_inspection_tools %}Read completed results by scan_ids with {{ paintedwolf.scan_inspection_tools }}.{% endif %}"
+    },
     "SECRET_GENERATE_INVALID": {
       "branch_instruction": "Keep the value host-generated and use the documented bounds",
       "category": "recoverable",
@@ -3097,17 +3109,11 @@
       "emit": "guard:source_history",
       "summary": "Content for source version is unavailable{% if paintedwolf.side %} on the {{ paintedwolf.side }} side ({{ paintedwolf.state }}){% endif %} — {{ paintedwolf.detail }}."
     },
-    "SPEC_POSTURE_BREAKING_REQUIRED": {
-      "branch_instruction": "Capture breaking policy in Phase 0",
-      "category": "recoverable",
-      "emit": "rule:spec",
-      "summary": "Breaking-change policy required before research or critic Tasks"
-    },
     "SPEC_POSTURE_DELEGATION_FORBIDDEN": {
-      "branch_instruction": "Finish plan workflow before delegation tools",
+      "branch_instruction": "While planning, start a new worker for each research question or critique",
       "category": "recoverable",
       "emit": "rule:spec",
-      "summary": "Delegation/implement tools are forbidden until the plan workflow is complete"
+      "summary": "Delegation waits for the handoff of the approved plan"
     },
     "SPEC_POSTURE_HANDOFF_FORBIDDEN": {
       "branch_instruction": "Advance through the remaining blueprint workflow phases before handoff",
@@ -3146,18 +3152,6 @@
       "emit": "rule:spec",
       "summary": "Critic tasks are blocked until research is satisfied and you have left research."
     },
-    "SPEC_POSTURE_REVIEW_DEPTH_REQUIRED": {
-      "branch_instruction": "Complete Phase 4 review depth before critics",
-      "category": "recoverable",
-      "emit": "rule:spec",
-      "summary": "## Plan review depth required before critic Tasks"
-    },
-    "SPEC_POSTURE_SCOPE_REQUIRED": {
-      "branch_instruction": "Capture scope in Phase 0 before spawning agents",
-      "category": "recoverable",
-      "emit": "rule:spec",
-      "summary": "Plan scope section required before research or critic Tasks"
-    },
     "SPEC_POSTURE_STATE_FORBIDDEN": {
       "branch_instruction": "Keep plan progress in the blueprint workflow; state tracking tools are build-only",
       "category": "recoverable",
@@ -3165,10 +3159,10 @@
       "summary": "State tracking tools are forbidden in spec posture"
     },
     "SPEC_POSTURE_STUB_REQUIRED": {
-      "branch_instruction": "Complete the Phase 1 blueprint stub before starting research workers",
+      "branch_instruction": "Complete the blueprint stub before critics; research workers can start without it",
       "category": "recoverable",
       "emit": "rule:spec",
-      "summary": "Phase 1 plan stub required before starting a plan-writer worker"
+      "summary": "Plan stub required before starting a critic"
     },
     "SPEC_POSTURE_UNRESOLVED": {
       "branch_instruction": "Establish spec posture before high-risk tools",

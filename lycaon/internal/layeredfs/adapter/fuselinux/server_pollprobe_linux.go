@@ -3,7 +3,6 @@
 package fuselinux
 
 import (
-	"encoding/binary"
 	"fmt"
 	"path/filepath"
 	"syscall"
@@ -43,12 +42,6 @@ func (p *pollProbe) optOutOfFUSEPoll(mountPath string) error {
 
 func pollProbeAttr() layeredfs.EntryAttr {
 	return layeredfs.EntryAttr{Kind: layeredfs.EntryRegular, Mode: 0o400, Nlink: 1}
-}
-
-func pollProbeOpenOut() []byte {
-	out := make([]byte, 16)
-	binary.LittleEndian.PutUint64(out[0:8], pollProbeFH)
-	return out
 }
 
 func pollUnsupported() ([]byte, int32) { return nil, -int32(syscall.ENOSYS) }

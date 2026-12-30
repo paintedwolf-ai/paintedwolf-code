@@ -17,15 +17,15 @@ func (r *Impl) Reload() error {
 	if r == nil {
 		return fmt.Errorf("scan registry not configured")
 	}
+	return r.selection.Reload()
+}
+
+func (r *Impl) applyDevice(cfg *scancatalog.ScannerConfig) error {
 	ctx, finish, err := r.work.Begin(context.Background())
 	if err != nil {
 		return err
 	}
 	defer finish()
-	cfg, err := scancatalog.LoadMergedScannerConfig(r.opts.ModuleRoot, "", r.home)
-	if err != nil {
-		return err
-	}
 	manifest, err := bundled.LoadManifest()
 	if err != nil {
 		return fmt.Errorf("bundled manifest: %w", err)
@@ -33,7 +33,7 @@ func (r *Impl) Reload() error {
 	if err := bundled.ValidateManifest(manifest); err != nil {
 		return err
 	}
-	values, err := buildScannerGeneration(ctx, cfg, r.opts, r.home, manifest)
+	values, err := buildScannerGeneration(ctx, cfg, r.opts, r.selection.HomeDir, manifest)
 	if err != nil {
 		return err
 	}
@@ -45,9 +45,6 @@ func (r *Impl) Reload() error {
 	}
 	previous := r.adapters()
 	r.scannerRegistry().Replace(values)
-	r.mergedMu.Lock()
-	r.merged = nil
-	r.mergedMu.Unlock()
 	retirementCtx, retired, _ := r.work.Begin(context.Background())
 	r.lifecycleMu.Unlock()
 	// Replaced adapters finish in-flight scans before their workers stop.

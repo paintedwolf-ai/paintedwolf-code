@@ -491,6 +491,7 @@ relations:
     fields:
       - { field: toolapi.ListScansResponse.scans, column: scan_id }
       - { field: toolapi.ListScansResponse.count, drop: derived }
+      - { field: toolapi.ListScansResponse.truncated, drop: paging }
       - { field: toolapi.ListScansResponse.hint_code, drop: prose }
       - { field: toolapi.ListScansResponse.hint, drop: prose }
       - { field: api.CodeScan.id, column: scan_id }
@@ -664,6 +665,7 @@ relations:
       - { field: toolapi.ScanPackToolResult.details_unavailable, drop: derived }
       - { field: toolapi.ScanPackToolResult.message, drop: prose }
       - { field: toolapi.ScanPackToolResult.wait_timed_out, drop: paging }
+      - { field: toolapi.ScanPackToolResult.selection_unread_reason, drop: prose }
   scan_comparison:
     database: root
     kind: root

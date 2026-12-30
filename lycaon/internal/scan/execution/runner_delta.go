@@ -289,7 +289,7 @@ func findingShape(finding api.SecurityFinding) string {
 }
 
 func (r *Runner) recordFindingHistoryWithBase(ctx context.Context, job *api.CodeScan, baseDelta *findingDelta) {
-	if job == nil || job.Status != api.CodeScanStatusComplete || strings.TrimSpace(job.ScannerID) == "" {
+	if job == nil || job.WorkerSource != nil || job.Status != api.CodeScanStatusComplete || strings.TrimSpace(job.ScannerID) == "" {
 		return
 	}
 	if err := r.ignores.InvalidateIgnoreDigest(ctx, job.CanonicalPath); err != nil {

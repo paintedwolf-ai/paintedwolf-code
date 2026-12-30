@@ -26,10 +26,11 @@ type FullPass struct {
 	Trigger       api.ScanTrigger
 	RequestedAt   time.Time
 	// StartedAt is zero until the members are dispatched.
-	StartedAt     time.Time
-	StartOrder    int64
-	Members       []FullPassMember
-	RequiredRoots []RequiredRoot
+	StartedAt       time.Time
+	StartOrder      int64
+	SelectionUnread string
+	Members         []FullPassMember
+	RequiredRoots   []RequiredRoot
 }
 
 type FullPassMember struct {
@@ -118,7 +119,8 @@ func (p FullPass) completedAt() *time.Time {
 func (p FullPass) Wire() api.SecurityFullPass {
 	out := api.SecurityFullPass{
 		AssessmentID: p.ID, RequestedAt: p.RequestedAt, Trigger: p.Trigger,
-		Members: make([]api.SecurityFullPassMember, 0, len(p.Members)),
+		SelectionUnread: p.SelectionUnread,
+		Members:         make([]api.SecurityFullPassMember, 0, len(p.Members)),
 	}
 	if p.Started() {
 		at := p.StartedAt
@@ -513,39 +515,6 @@ func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string
 	})
 }
 
-func (s *FullPassStore) BindFullPassScan(ctx context.Context, passID, scanID string) error {
-	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
-		sessions, err := qtx.ListFullPassSessions(ctx, passID)
-		if err != nil {
-			return err
-		}
-		workflowRuns, err := qtx.ListFullPassWorkflowRuns(ctx, passID)
-		if err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		changed := false
-		for _, sessionID := range sessions {
-			bound, err := bindScanContextsTx(ctx, qtx, scanID, "", "", sessionID, now)
-			if err != nil {
-				return err
-			}
-			changed = changed || bound
-		}
-		for _, workflowRunID := range workflowRuns {
-			bound, err := bindScanContextsTx(ctx, qtx, scanID, "", workflowRunID, "", now)
-			if err != nil {
-				return err
-			}
-			changed = changed || bound
-		}
-		if !changed {
-			return nil
-		}
-		return s.tx.emitScanTx(ctx, tx, scanID)
-	})
-}
-
 // FullPassReceiptSnapshot holds a full pass together with its hydrated scans
 // (including retained findings, DetailPrunedAt, FindingsMerged, coverage,
 // history, and counts) and per-scan path scopes read inside one SQLite read
@@ -628,7 +597,8 @@ func (s *FullPassStore) FullPass(ctx context.Context, id string) (*FullPass, err
 	return result, err
 }
 
-// FullPassesForPath returns a root's recent passes, newest first.
+// FullPassesForPath returns a root's recent readable passes, newest first.
+// Passes with damaged stored folders are skipped so they never block new full scans.
 func (s *FullPassStore) FullPassesForPath(ctx context.Context, canonicalPath string) ([]FullPass, error) {
 	var out []FullPass
 	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
@@ -638,8 +608,19 @@ func (s *FullPassStore) FullPassesForPath(ctx context.Context, canonicalPath str
 		if err != nil {
 			return err
 		}
-		out, err = s.fullPasses(ctx, qtx, rows)
-		return err
+		roots := make(map[string]fullPassRoot)
+		out = make([]FullPass, 0, len(rows))
+		for _, row := range rows {
+			pass, err := s.readFullPass(ctx, qtx, row, roots)
+			if errors.Is(err, ErrCorruptPassRoots) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			out = append(out, pass)
+		}
+		return nil
 	})
 	return out, err
 }
@@ -733,13 +714,12 @@ func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.Cod
 
 func summaryScanFromRow(r db.CodeScans, passID string) api.CodeScan {
 	scan := api.CodeScan{
+		ScanSource:        api.ScanSource{HeadSHA: r.HeadSha, SourceSnapshotID: r.SourceSnapshotID},
 		ID:                r.ID,
 		AssessmentID:      passID,
 		CanonicalPath:     r.CanonicalPath,
 		Status:            api.CodeScanStatus(r.Status),
 		DelegationID:      r.DelegationID,
-		HeadSHA:           r.HeadSha,
-		SourceSnapshotID:  r.SourceSnapshotID,
 		ReplacementScanID: r.ReplacementScanID,
 		ScannerID:         db.StringFromNull(r.ScannerID),
 		ClaimedBy:         db.StringFromNull(r.ClaimedBy),
