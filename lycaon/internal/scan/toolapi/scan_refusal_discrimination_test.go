@@ -322,14 +322,23 @@ func TestScanPackMissingPassSnapshotDistinguishedFromScanSummaryUnknownPass(t *t
 	if receipt.PassID == "" {
 		t.Fatalf("valid scan_pack receipt missing pass_id: %+v", receipt)
 	}
-	// Calling scan_summary on the valid pass_id before completion must NOT return ScanPassNotFound.
-	_, err = validToolReg.Run(context.Background(), "scan_summary", map[string]any{
+	// Calling scan_summary on the valid pass_id before completion must NOT return ScanPassNotFound,
+	// and if it returns a summary payload, it must identify the requested pass.
+	sumRaw, err := validToolReg.Run(context.Background(), "scan_summary", map[string]any{
 		"pass_id": receipt.PassID,
 	}, scanToolContext("", projectDir, "coordinator"))
 	if rej := toolrejection.AsToolReject(err); rej != nil && rej.Code == policycode.ScanPassNotFound {
 		t.Fatalf("valid pass_id %s unexpectedly rejected as ScanPassNotFound: %v", receipt.PassID, err)
 	}
-	if err != nil && !strings.Contains(err.Error(), policycode.ScanNotComplete.String()) {
-		t.Fatalf("valid pass_id scan_summary returned unexpected error: %v", err)
+	if err != nil {
+		if !strings.Contains(err.Error(), policycode.ScanNotComplete.String()) {
+			t.Fatalf("valid pass_id scan_summary returned unexpected error: %v", err)
+		}
+		return
+	}
+	var sum scantoolapi.ScanPackToolResult
+	testutil.FailErr(t, "unmarshal valid scan_summary", json.Unmarshal([]byte(sumRaw), &sum))
+	if sum.PassID != receipt.PassID {
+		t.Fatalf("valid scan_summary pass_id = %q, want %q", sum.PassID, receipt.PassID)
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -591,8 +593,10 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 	// 3. Disappeared pass in fullPassReceiptFromSnapshot returns ScanPassNotFound
 	// directly without falling through to stale fallback pass data.
 	missingPass := scanbase.FullPass{ID: "pass-disappeared", CanonicalPath: canonA, RequestedAt: t0}
-	if _, err := views.fullPassReceiptFromSnapshot(ctx, missingPass, ReceiptOptions{scope: unrestrictedScope}, nil); err == nil {
-		t.Fatal("fullPassReceiptFromSnapshot succeeded for disappeared pass, want ScanPassNotFound")
+	_, err = views.fullPassReceiptFromSnapshot(ctx, missingPass, ReceiptOptions{scope: unrestrictedScope}, nil)
+	rej := toolrejection.AsToolReject(err)
+	if rej == nil || rej.Code != policycode.ScanPassNotFound {
+		t.Fatalf("fullPassReceiptFromSnapshot for disappeared pass = %v, want tool rejection %s", err, policycode.ScanPassNotFound)
 	}
 }
 
