@@ -3,14 +3,20 @@ package projectcontrol
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -223,5 +229,64 @@ func TestProjectPromotionWaitsForIdleCompletedRounds(t *testing.T) {
 				t.Fatalf("promotion waits for %q err=%v", got, err)
 			}
 		})
+	}
+}
+
+func TestRemovalNamesTheCommandsItStopsEvenWithoutAttachedFolders(t *testing.T) {
+	ctx := t.Context()
+	reg := bgprocess.NewRegistry(bgprocess.Config{}, bgprocess.Hooks{})
+	reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close process registry", reg.Lifecycle.Close(context.Background()))
+	})
+	start := func(projectID, dir string) string {
+		handle, err := reg.StartProgram(ctx, bgprocess.ProgramJobSpec{
+			SessionID: projectID + "-chat", ProjectID: projectID, Cwd: dir, CommandLine: "watch",
+			Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+				<-ctx.Done()
+				return bgprocess.ProgramJobResult{ExitCode: 130}, ctx.Err()
+			},
+		})
+		testutil.FailErr(t, "start background job", err)
+		return handle
+	}
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "inside")
+	testutil.FailErr(t, "create inner folder", os.Mkdir(inner, 0755))
+	outside := t.TempDir()
+	p := &project.Project{ID: "project", Roots: []project.Root{
+		{ID: "outer", Path: outer, IsPrimary: true},
+		{ID: "inner", Path: inner},
+	}}
+	s := New(nil, nil, nil, nil, nil, nil, nil)
+	s.SetProjects(detachProjects{p})
+	s.SetProcesses(reg)
+	insideJob := start(p.ID, inner)
+	outsideJob := start(p.ID, outside)
+	foreign := start("another", outside)
+	all, err := s.ProjectDependents(ctx, p.ID)
+	testutil.FailErr(t, "inventory project", err)
+	if len(all.BackgroundProcesses) != 2 || all.waitsFor() != project.PromotionWaitCommand {
+		t.Errorf("project inventory = %+v, want its two commands and a wait for the attached one", all)
+	}
+	bound, err := s.RootDependents(ctx, p.ID, "outer")
+	testutil.FailErr(t, "inventory folder", err)
+	if len(bound.BackgroundProcesses) != 1 || bound.BackgroundProcesses[0].Handle != insideJob || bound.BackgroundProcesses[0].RootID != "inner" {
+		t.Fatalf("outer folder inventory = %+v, want the job inside its nested root", bound)
+	}
+	leaves := func([]string) error { return nil }
+	_, err = s.ForceCancelForRootDetach(ctx, p.ID, "outer", bound, leaves)
+	testutil.FailErr(t, "end folder work", err)
+	p.Roots = nil
+	left, err := s.ProjectDependents(ctx, p.ID)
+	testutil.FailErr(t, "inventory without folders", err)
+	if len(left.BackgroundProcesses) != 1 || left.BackgroundProcesses[0].Handle != outsideJob || left.waitsFor() != project.PromotionWaitNone {
+		t.Errorf("without folders = %+v, want the outside job, which cannot hold a folder move", left)
+	}
+	_, err = s.ForceCancelForProjectDelete(ctx, p.ID, left, leaves)
+	testutil.FailErr(t, "end project work", err)
+	running := reg.AllRunningBackgroundProcesses(ctx)
+	if len(running) != 1 || running[0].Handle != foreign {
+		t.Fatalf("still running = %+v, want only the other project's command", running)
 	}
 }
