@@ -47,7 +47,6 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 	if err != nil {
 		return api.WorkerDecisionRequest{}, err
 	}
-	decision.DecisionID = strings.TrimSpace(decision.DecisionID)
 
 	now := time.Now().UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -60,22 +59,27 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 	// Missing or mismatched round associations are rejected rather than coalesced to 0.
 	var parentSessionID, jobChildSessionID, workerChildSessionID string
 	var round int64
+	var status api.WorkerStatus
+	var settled bool
 	err = tx.QueryRowContext(ctx, `
 		SELECT COALESCE(j.parent_session_id, ''),
 		       COALESCE(j.child_session_id, ''),
 		       COALESCE(w.child_session_id, ''),
-		       r.ordinal
+		       r.ordinal, j.status, r.settled_at IS NOT NULL
 		FROM worker_jobs j
 		JOIN worker_rounds r ON r.job_id = j.id
 		JOIN workers w ON w.id = r.worker_id
 		WHERE j.id = ?`,
 		decision.WorkerID,
-	).Scan(&parentSessionID, &jobChildSessionID, &workerChildSessionID, &round)
+	).Scan(&parentSessionID, &jobChildSessionID, &workerChildSessionID, &round, &status, &settled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s missing authoritative worker round binding", decision.WorkerID)
 	}
 	if err != nil {
 		return api.WorkerDecisionRequest{}, fmt.Errorf("verify decision job %s: %w", decision.WorkerID, err)
+	}
+	if status.IsTerminal() || settled {
+		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s has ended", decision.WorkerID)
 	}
 	if round <= 0 {
 		return api.WorkerDecisionRequest{}, fmt.Errorf("decision job %s has invalid round %d", decision.WorkerID, round)
@@ -123,9 +127,7 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 		return api.WorkerDecisionRequest{}, getErr
 	}
 
-	if strings.TrimSpace(decision.DecisionID) == "" {
-		decision.DecisionID = uuid.NewString()
-	}
+	decision.DecisionID = uuid.NewString()
 	raw, err := json.Marshal(decision)
 	if err != nil {
 		return api.WorkerDecisionRequest{}, fmt.Errorf("encode decision: %w", err)
@@ -168,9 +170,6 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 }
 
 func sameDecisionRequest(existing, incoming api.WorkerDecisionRequest) bool {
-	if incoming.DecisionID != "" && existing.DecisionID != incoming.DecisionID {
-		return false
-	}
 	a, errA := normalizeDecision(existing)
 	b, errB := normalizeDecision(incoming)
 	if errA != nil || errB != nil {

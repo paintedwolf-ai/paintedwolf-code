@@ -401,7 +401,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 				return result, err
 			}
 			if out.breakToolLoop || loopwake.ParkedCompletionEndsCycle(out.completion) ||
-				loopwake.AskUserEndsCycle(out.toolName, out.toolMsg.Content, true) ||
 				native.WorkerToolEndsCycle(out.toolName, out.toolMsg.ToolResult) ||
 				l.Control.hostHITLParked(ctx, sessionID, startHolds) {
 				result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st)
@@ -696,6 +695,7 @@ func (l *toolBatch) executeOneToolCall(
 		toolMsg:           toolMsg,
 		outputBanner:      run.outputBanner,
 		completion:        run.captures.completion,
+		breakToolLoop:     tc.Name == toolcontract.ToolAskUser && run.succeeded(),
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
 		deliveries:        run.captures.sourceDeliveries,

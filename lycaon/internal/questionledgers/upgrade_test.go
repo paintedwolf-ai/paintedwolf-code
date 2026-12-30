@@ -205,14 +205,17 @@ func TestAReleasedOpenDecisionJoinsTheLedger(t *testing.T) {
 	testutil.FailErr(t, "open upgraded store", err)
 	defer func() { _ = upgraded.Close() }()
 
-	var upgradedJSON string
+	var upgradedJSON, outcomeID string
 	testutil.FailErr(t, "read upgraded worker_decision",
-		upgraded.QueryRow(`SELECT decision_json FROM worker_decisions WHERE child_session_id = ?`, childID).Scan(&upgradedJSON))
+		upgraded.QueryRow(`SELECT decision_json, id FROM worker_decisions WHERE child_session_id = ?`, childID).Scan(&upgradedJSON, &outcomeID))
 	var decoded map[string]any
 	testutil.FailErr(t, "decode upgraded worker_decision", json.Unmarshal([]byte(upgradedJSON), &decoded))
 	decisionID, _ := decoded["decision_id"].(string)
 	if strings.TrimSpace(decisionID) == "" {
 		t.Fatalf("upgraded active decision missing decision_id: %s", upgradedJSON)
+	}
+	if decisionID != outcomeID {
+		t.Fatalf("upgraded decision %q has delivery identity %q", decisionID, outcomeID)
 	}
 	if decoded["question"] != "Should we keep the legacy API?" {
 		t.Fatalf("upgraded active decision question = %v, want preserved question", decoded["question"])
