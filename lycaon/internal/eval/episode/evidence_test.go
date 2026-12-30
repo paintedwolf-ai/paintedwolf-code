@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -83,8 +84,11 @@ func TestWorkflowHistoryIncludesEveryPage(t *testing.T) {
 	database := testdbfixture.OpenPath(t, filepath.Join(capture, "store.db"))
 	testdbseed.InsertSession(t, database, "root", "project")
 	store := workflowpersistence.New(database)
+	wantIDs := make([]string, 0, 103)
 	for i := range 103 {
-		run := api.WorkflowRun{ID: fmt.Sprintf("run-%03d", i), SessionID: "root", ProjectID: "project", WorkflowID: "release", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusComplete, CurrentPhase: "done", CompletedAt: new(time.Now().UTC())}
+		id := fmt.Sprintf("run-%03d", i)
+		wantIDs = append(wantIDs, id)
+		run := api.WorkflowRun{ID: id, SessionID: "root", ProjectID: "project", WorkflowID: "release", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusComplete, CurrentPhase: "done", CompletedAt: new(time.Now().UTC())}
 		testutil.FailErr(t, "create completed workflow", store.State.CreateState(t.Context(), &run, "", nil))
 	}
 	_, err := database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
@@ -93,5 +97,13 @@ func TestWorkflowHistoryIncludesEveryPage(t *testing.T) {
 	testutil.FailErr(t, "read full workflow history", err)
 	if len(facts.Sessions) != 1 || len(facts.Sessions[0].Workflows) != 103 {
 		t.Fatalf("workflow history: %+v", facts.Sessions)
+	}
+	gotIDs := make([]string, 0, len(facts.Sessions[0].Workflows))
+	for _, wf := range facts.Sessions[0].Workflows {
+		gotIDs = append(gotIDs, wf.ID)
+	}
+	slices.Sort(gotIDs)
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("workflow IDs mismatch: got %d entries, want exact seeded IDs", len(gotIDs))
 	}
 }

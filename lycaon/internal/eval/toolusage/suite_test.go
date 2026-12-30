@@ -46,9 +46,14 @@ func TestSuiteLoadAndSelection(t *testing.T) {
 		t.Fatal("accepted nonexistent case")
 	}
 	path := filepath.Join(t.TempDir(), "bad.yaml")
-	testutil.FailErr(t, "write malformed suite", os.WriteFile(path, []byte("id: typo\ncasses: []\n"), 0o600))
+	validDoc := "id: valid\ncases:\n  - id: c1\n    prompt: inspect\n    project: .\n"
+	testutil.FailErr(t, "write valid suite", os.WriteFile(path, []byte(validDoc), 0o600))
+	if _, err := LoadSuite(path); err != nil {
+		t.Fatalf("valid single-case suite rejected: %v", err)
+	}
+	testutil.FailErr(t, "write suite with unknown field", os.WriteFile(path, []byte(validDoc+"unknown_field: true\n"), 0o600))
 	if _, err := LoadSuite(path); err == nil {
-		t.Fatal("accepted unknown suite fields")
+		t.Fatal("accepted unknown suite field on otherwise valid document")
 	}
 }
 
