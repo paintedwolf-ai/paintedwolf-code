@@ -17,16 +17,17 @@ import (
 
 type failNthGetRun struct {
 	runstate.RunsRepository
-	targetID string
-	failFrom int
-	calls    int
-	err      error
+	targetID  string
+	failFrom  int
+	failUntil int
+	calls     int
+	err       error
 }
 
 func (f *failNthGetRun) Get(ctx context.Context, id string) (*api.WorkflowRun, error) {
 	if id == f.targetID {
 		f.calls++
-		if f.calls >= f.failFrom {
+		if f.calls >= f.failFrom && (f.failUntil == 0 || f.calls <= f.failUntil) {
 			return nil, f.err
 		}
 	}
@@ -153,6 +154,33 @@ func TestRecoverOpenRunsChildFailureReloadDistinguishesTransientFromMissing(t *t
 		testutil.FailErr(t, "get parent after missing child", err)
 		if parentAfter.Status != api.WorkflowRunStatusPaused || parentAfter.PauseReason != PauseReasonRecoveryHeld {
 			t.Fatalf("parent after confirmed missing child = (%q, %q), want (paused, %q)", parentAfter.Status, parentAfter.PauseReason, PauseReasonRecoveryHeld)
+		}
+	})
+
+	t.Run("transient reload failure that clears on retry holds child in one recovery pass", func(t *testing.T) {
+		t.Parallel()
+		ctx, mgr, wfStore, parentID, childID := setupParentChild(t)
+
+		// Calls 1 and 2 load child during reconcilePausedOnChild + reconcileRun(child);
+		// calls 3..5 fail transiently before storage becomes readable again on call 6.
+		mgr.Children.Runs = &failNthGetRun{
+			RunsRepository: mgr.Children.Runs,
+			targetID:       childID,
+			failFrom:       3,
+			failUntil:      5,
+			err:            errors.New("transient sqlite busy"),
+		}
+		testutil.FailErr(t, "RecoverOpenRuns with recovering transient child reload error", mgr.Children.RecoverOpenRuns(ctx))
+
+		parentAfter, err := wfStore.Runs.Get(ctx, parentID)
+		testutil.FailErr(t, "get parent after single recovery pass", err)
+		if parentAfter.Status != api.WorkflowRunStatusPausedOnChild {
+			t.Fatalf("parent status = %q, want paused_on_child", parentAfter.Status)
+		}
+		childAfter, err := wfStore.Runs.Get(ctx, childID)
+		testutil.FailErr(t, "get child after single recovery pass", err)
+		if childAfter.Status != api.WorkflowRunStatusPaused || childAfter.PauseReason != PauseReasonRecoveryHeld {
+			t.Fatalf("child after single recovery pass = (%q, %q), want (paused, %q)", childAfter.Status, childAfter.PauseReason, PauseReasonRecoveryHeld)
 		}
 	})
 }

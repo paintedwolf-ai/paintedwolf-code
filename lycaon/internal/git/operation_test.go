@@ -417,3 +417,74 @@ func TestOperationRefusesReplacementHistory(t *testing.T) {
 		t.Fatalf("replacement history accepted: %v", err)
 	}
 }
+
+func TestOperationResultStateChanged(t *testing.T) {
+	t.Parallel()
+	base := RepositoryState{
+		Branch:    "main",
+		Head:      "aaa",
+		Index:     "idx-1",
+		Conflicts: []string{},
+	}
+	cases := []struct {
+		name string
+		res  OperationResult
+		want bool
+	}{
+		{
+			name: "not attempted",
+			res:  OperationResult{Attempted: false, AfterObserved: true, Before: base, After: RepositoryState{Head: "bbb"}},
+			want: false,
+		},
+		{
+			name: "after not observed",
+			res:  OperationResult{Attempted: true, AfterObserved: false, Before: base, After: RepositoryState{Head: "bbb"}},
+			want: false,
+		},
+		{
+			name: "identical state",
+			res:  OperationResult{Attempted: true, AfterObserved: true, Before: base, After: base},
+			want: false,
+		},
+		{
+			name: "index changed",
+			res: OperationResult{
+				Attempted: true, AfterObserved: true, Before: base,
+				After: RepositoryState{Branch: "main", Head: "aaa", Index: "idx-2", Conflicts: []string{}},
+			},
+			want: true,
+		},
+		{
+			name: "dirty changed",
+			res: OperationResult{
+				Attempted: true, AfterObserved: true, Before: base,
+				After: RepositoryState{Branch: "main", Head: "aaa", Index: "idx-1", Dirty: true, Conflicts: []string{}},
+			},
+			want: true,
+		},
+		{
+			name: "stash log changed",
+			res: OperationResult{
+				Attempted: true, AfterObserved: true, Before: base,
+				After: RepositoryState{Branch: "main", Head: "aaa", Index: "idx-1", StashLog: "log-1", Conflicts: []string{}},
+			},
+			want: true,
+		},
+		{
+			name: "conflicts changed",
+			res: OperationResult{
+				Attempted: true, AfterObserved: true, Before: base,
+				After: RepositoryState{Branch: "main", Head: "aaa", Index: "idx-1", Conflicts: []string{"a.txt"}},
+			},
+			want: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.res.StateChanged(); got != tc.want {
+				t.Fatalf("StateChanged() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

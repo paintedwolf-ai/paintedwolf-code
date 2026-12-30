@@ -138,6 +138,53 @@ func TestSettleOperateEffectCertaintyOnErrorAndFailure(t *testing.T) {
 			},
 			want: toolcontract.EffectCompleted,
 		},
+		{
+			name: "failed status with observed index-only change is completed",
+			res: git.OperationResult{
+				Attempted:     true,
+				AfterObserved: true,
+				Status:        git.OperationFailed,
+				ExitCode:      1,
+				Before:        git.RepositoryState{Head: "aaa", Branch: "main", Index: "idx-before"},
+				After:         git.RepositoryState{Head: "aaa", Branch: "main", Index: "idx-after"},
+			},
+			want: toolcontract.EffectCompleted,
+		},
+		{
+			name: "failed status with observed worktree-only change is completed",
+			res: git.OperationResult{
+				Attempted:     true,
+				AfterObserved: true,
+				Status:        git.OperationFailed,
+				ExitCode:      1,
+				Before:        git.RepositoryState{Head: "aaa", Branch: "main", Index: "idx-same", Dirty: false},
+				After:         git.RepositoryState{Head: "aaa", Branch: "main", Index: "idx-same", Dirty: true},
+			},
+			want: toolcontract.EffectCompleted,
+		},
+		{
+			name: "failed status with observed stash-log-only change is completed",
+			res: git.OperationResult{
+				Attempted:     true,
+				AfterObserved: true,
+				Status:        git.OperationFailed,
+				ExitCode:      1,
+				Before:        git.RepositoryState{Head: "aaa", Branch: "main", StashLog: "log-before"},
+				After:         git.RepositoryState{Head: "aaa", Branch: "main", StashLog: "log-after"},
+			},
+			want: toolcontract.EffectCompleted,
+		},
+		{
+			name: "error after attempt with observed index-only change is completed",
+			res: git.OperationResult{
+				Attempted:     true,
+				AfterObserved: true,
+				Before:        git.RepositoryState{Head: "aaa", Branch: "main", Index: "idx-before"},
+				After:         git.RepositoryState{Head: "aaa", Branch: "main", Index: "idx-after"},
+			},
+			err:  errors.New("record Git history failed"),
+			want: toolcontract.EffectCompleted,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

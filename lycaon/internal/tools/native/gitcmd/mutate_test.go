@@ -418,12 +418,14 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 				fn: func(_ context.Context, _ string, req git.OperationRequest) (git.OperationResult, error) {
 					actions = append(actions, req.Action)
 					return git.OperationResult{
-						Available:   true,
-						Status:      tc.status,
-						Attempted:   true,
-						ExitCode:    tc.exitCode,
-						Diagnostics: tc.diag,
-						Before:      git.RepositoryState{Stash: "deadbeefcafe"},
+						Available:     true,
+						Status:        tc.status,
+						Attempted:     true,
+						AfterObserved: true,
+						ExitCode:      tc.exitCode,
+						Diagnostics:   tc.diag,
+						Before:        git.RepositoryState{Stash: "deadbeefcafe"},
+						After:         git.RepositoryState{Stash: "deadbeefcafe"},
 					}, nil
 				},
 			}
