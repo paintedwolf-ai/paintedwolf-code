@@ -82,15 +82,17 @@ func TestAttachedRootsRecordsAreTheirOwnRoots(t *testing.T) {
 		}
 		return got, root
 	}
+	scRel, _ := recordrelations.Lookup("source_changes")
 	got, root := uncredited(`SELECT count(*) FROM two.source_changes`)
 	if root != "r2" {
 		t.Fatalf("uncredited read belongs to root %q, want r2", root)
 	}
-	if _, delivered := runRecordsCommand(t, f, got.DirectQuery); len(delivered) != 1 || delivered[0].SourceDelivery.Source.SourceID != "record:source_changes/e-r2/1" {
-		t.Fatalf("offered query %q delivered %+v, want the second root's change", got.DirectQuery, delivered)
+	direct := shell.DirectRecordQuery(scRel, scRel.Database, got.Database)
+	if _, delivered := runRecordsCommand(t, f, direct); len(delivered) != 1 || delivered[0].SourceDelivery.Source.SourceID != "record:source_changes/e-r2/1" {
+		t.Fatalf("offered query %q delivered %+v, want the second root's change", direct, delivered)
 	}
-	if got, _ := uncredited(`SELECT count(*) FROM (SELECT path FROM main.source_changes UNION ALL SELECT path FROM two.source_changes)`); got.DirectQuery != "" {
-		t.Fatalf("a read of two roots offered the query of one: %q", got.DirectQuery)
+	if got, _ := uncredited(`SELECT count(*) FROM (SELECT path FROM main.source_changes UNION ALL SELECT path FROM two.source_changes)`); got.Database != "" {
+		t.Fatalf("a read of two roots offered the database of one: %q", got.Database)
 	}
 
 	// Two statements over two folders in one command (in either order) must keep
@@ -142,11 +144,12 @@ func TestAttachedRootsRecordsAreTheirOwnRoots(t *testing.T) {
 				remainingRoot = rootID
 				return true
 			})
-			if !ok || got.Reason != "aggregated" || remainingRoot != tc.wantRoot || got.DirectQuery == "" {
+			if !ok || got.Reason != "aggregated" || remainingRoot != tc.wantRoot || got.Database == "" {
 				t.Fatalf("after crediting one folder: got %+v root=%q ok=%v, want %s", got, remainingRoot, ok, tc.wantRoot)
 			}
-			if _, delivered := runRecordsCommand(t, f, got.DirectQuery); len(delivered) != 1 || delivered[0].SourceDelivery == nil || delivered[0].SourceDelivery.Source.SourceID != tc.wantPin {
-				t.Fatalf("offered query %q delivered %+v, want %s", got.DirectQuery, delivered, tc.wantPin)
+			remQuery := shell.DirectRecordQuery(scRel, scRel.Database, got.Database)
+			if _, delivered := runRecordsCommand(t, f, remQuery); len(delivered) != 1 || delivered[0].SourceDelivery == nil || delivered[0].SourceDelivery.Source.SourceID != tc.wantPin {
+				t.Fatalf("offered query %q delivered %+v, want %s", remQuery, delivered, tc.wantPin)
 			}
 		})
 	}

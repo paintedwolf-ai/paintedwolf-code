@@ -354,36 +354,36 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 			}
 			evidence.BindUncreditedCommandHandle(f.Session, out.ProgramID, "command#1")
 
-			// Authorized recipient receives structured reason + executable direct query.
+			// Authorized recipient receives structured reason + serving database.
 			auth, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
 				return authorizedReach.RecordRelation(rel, rootID, bothRoots)
 			})
-			if !ok || auth.Reason != tc.wantReason || auth.Relation != "messages" || auth.DirectQuery == "" {
-				t.Fatalf("authorized resolution=%+v ok=%v want reason=%s with DirectQuery", auth, ok, tc.wantReason)
+			if !ok || auth.Reason != tc.wantReason || auth.Relation != "messages" || auth.Database == "" {
+				t.Fatalf("authorized resolution=%+v ok=%v want reason=%s with Database", auth, ok, tc.wantReason)
 			}
 
-			// Kind denial (sqlite3 still offered, SessionKind denied) omits direct query.
+			// Kind denial (sqlite3 still offered, SessionKind denied) omits serving database.
 			kindDenied, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
 				return kindDeniedReach.RecordRelation(rel, rootID, bothRoots)
 			})
-			if !ok || kindDenied.Reason != tc.wantReason || kindDenied.DirectQuery != "" {
-				t.Fatalf("kind-denied resolution=%+v ok=%v want empty DirectQuery", kindDenied, ok)
+			if !ok || kindDenied.Reason != tc.wantReason || kindDenied.Database != "" {
+				t.Fatalf("kind-denied resolution=%+v ok=%v want empty Database", kindDenied, ok)
 			}
 
 			// Unavailable record authority (real Metadata.ProgramTable, sqlite3 still offered) fails closed.
 			unbound, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
 				return unboundReach.RecordRelation(rel, rootID, bothRoots)
 			})
-			if !ok || unbound.Reason != tc.wantReason || unbound.DirectQuery != "" {
-				t.Fatalf("unbound resolution=%+v ok=%v want empty DirectQuery", unbound, ok)
+			if !ok || unbound.Reason != tc.wantReason || unbound.Database != "" {
+				t.Fatalf("unbound resolution=%+v ok=%v want empty Database", unbound, ok)
 			}
 
-			// Unauthorized recipient omits the direct query.
+			// Unauthorized recipient omits the serving database.
 			unauth, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
 				return unauthorizedReach.RecordRelation(rel, rootID, bothRoots)
 			})
-			if !ok || unauth.Reason != tc.wantReason || unauth.DirectQuery != "" {
-				t.Fatalf("unauthorized resolution=%+v ok=%v want empty DirectQuery", unauth, ok)
+			if !ok || unauth.Reason != tc.wantReason || unauth.Database != "" {
+				t.Fatalf("unauthorized resolution=%+v ok=%v want empty Database", unauth, ok)
 			}
 
 			// Unrelated command, kind-only handle, file citation, or different kind omits the reason.
@@ -393,11 +393,13 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 				}
 			}
 
-			// Executing the returned DirectQuery actually credits the record and clears
-			// the uncredited attribution so subsequent unrelated failures don't blame it.
-			_, recovered := runRecordsCommand(t, f, auth.DirectQuery)
+			// Executing the direct query against the returned serving database actually credits
+			// the record and clears the uncredited attribution.
+			msgRel, _ := recordrelations.Lookup("messages")
+			direct := shell.DirectRecordQuery(msgRel, msgRel.Database, auth.Database)
+			_, recovered := runRecordsCommand(t, f, direct)
 			if len(recovered) != 1 || recovered[0].Kind != "recall" {
-				t.Fatalf("executing DirectQuery %q delivered %+v, want 1 recall", auth.DirectQuery, recovered)
+				t.Fatalf("executing DirectQuery %q delivered %+v, want 1 recall", direct, recovered)
 			}
 			if after, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true }); ok {
 				t.Fatalf("successful recovery did not clear uncredited entry: %+v", after)
@@ -421,7 +423,8 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 			Relation:     "scan_findings",
 			EvidenceKind: "scan",
 			Reason:       "aggregated",
-			DirectQuery:  scanQuery,
+			Database:     `"$db/root.db"`,
+			Query:        scanQuery,
 			RootID:       "root-a",
 			ProgramID:    "prog-root-a",
 			Turn:         0,
@@ -430,14 +433,14 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 		kept, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#7"}, func(rel, rootID string) bool {
 			return authorizedReach.RecordRelation(rel, rootID, bothRoots)
 		})
-		if !ok || kept.DirectQuery == "" {
-			t.Fatalf("with root-a visible: %+v ok=%v want DirectQuery", kept, ok)
+		if !ok || kept.Database == "" {
+			t.Fatalf("with root-a visible: %+v ok=%v want Database", kept, ok)
 		}
 		lost, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#7"}, func(rel, rootID string) bool {
 			return authorizedReach.RecordRelation(rel, rootID, onlyRootB)
 		})
-		if !ok || lost.Reason != "aggregated" || lost.DirectQuery != "" {
-			t.Fatalf("after losing root-a while keeping root-b: %+v ok=%v want empty DirectQuery", lost, ok)
+		if !ok || lost.Reason != "aggregated" || lost.Database != "" {
+			t.Fatalf("after losing root-a while keeping root-b: %+v ok=%v want empty Database", lost, ok)
 		}
 	})
 }

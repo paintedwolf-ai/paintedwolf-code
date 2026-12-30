@@ -654,16 +654,16 @@ for label, sql, all_at_once, want_reasons, want_rows in cases:
 		RawArgs: map[string]any{"code": code},
 		CallID:  "records-incomplete-reasons", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-		Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
+		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 			return Databases{
-				Namespace:   "db",
-				Order:       []string{"records.db", "root.db"},
-				Roots:       map[string]string{"records.db": "records.db", "root.db": "root.db"},
-				Broker:      broker,
-				Budget:      p,
-				Validate:    func(ctx context.Context) error { return ctx.Err() },
-				Refusal:     testGuestRefusal,
-			}, nil
+				Namespace: "db",
+				Order:     []string{"records.db", "root.db"},
+				Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
+				Broker:    broker,
+				Budget:    p,
+				Validate:  func(ctx context.Context) error { return ctx.Err() },
+				Refusal:   testGuestRefusal,
+			}
 		}},
 	})
 	testutil.FailErr(t, "execute incomplete reasons guest", err)

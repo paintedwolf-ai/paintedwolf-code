@@ -60,7 +60,14 @@ func TestOfferedRecordQueriesOpenTheDatabaseThatServed(t *testing.T) {
 		if !ok {
 			t.Fatalf("no uncredited read under %s", handle)
 		}
-		return got.DirectQuery, root
+		if got.Database == "" {
+			return "", root
+		}
+		if got.Query != "" {
+			return "sqlite3 -readonly " + got.Database + ` "` + got.Query + `"`, root
+		}
+		rel, _ := recordrelations.Lookup(got.Relation)
+		return shell.DirectRecordQuery(rel, rel.Database, got.Database), root
 	}
 	for _, rel := range recordrelations.All() {
 		if rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {

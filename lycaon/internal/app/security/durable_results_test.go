@@ -251,7 +251,7 @@ func TestSweepLeavesNoStoredCopyOfALateSecret(t *testing.T) {
 		t.Error(where)
 	}
 	for _, handle := range []string{command, watch} {
-		answer, err := recall.NewService(r.store.DB(), r.dataDir).Answer(ctx, recall.Request{
+		answer, err := recall.NewService(r.store.DB().(db.ReadHandle), r.dataDir).Answer(ctx, recall.Request{
 			Query: "handle:" + handle, Caller: recall.Caller{SessionID: "root-1", ProjectID: testdbseed.DefaultProjectID},
 		})
 		testutil.FailErr(t, "recall "+handle, err)
