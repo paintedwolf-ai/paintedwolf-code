@@ -174,23 +174,12 @@ func (r *jqRun) evaluate(input any, positioned bool) (bool, error) {
 	// Only evaluation enters this cumulative clock. Reached-input preparation
 	// happens before evaluate; input/output callbacks invoked by the VM remain
 	// part of evaluation. Cancellation is cooperative at the existing VM boundary.
-	clock := r.inv.owners.clock()
-	started := clock.Now()
-	ctx, cancel := context.WithCancelCause(r.inv.ctx)
-	var stop func() bool
-	if remaining := maximum - r.elapsed; remaining <= 0 {
-		cancel(context.DeadlineExceeded)
-	} else {
-		stop = clock.AfterFunc(remaining, func() { cancel(context.DeadlineExceeded) })
-	}
+	started := time.Now()
+	ctx, cancel := context.WithDeadline(r.inv.ctx, started.Add(max(time.Duration(0), maximum-r.elapsed)))
 	halt, err := r.program.Run(ctx, input, r.emitter.emit)
-	if stop != nil {
-		stop()
-	}
-	r.elapsed += max(time.Duration(0), clock.Now().Sub(started))
-	timedOut := errors.Is(context.Cause(ctx), context.DeadlineExceeded)
-	cancel(nil)
-	if timedOut || (err == nil && r.elapsed > maximum) {
+	r.elapsed += time.Since(started)
+	cancel()
+	if err == nil && r.elapsed > maximum {
 		err = context.DeadlineExceeded
 	}
 	var queryErr *nativejq.QueryError

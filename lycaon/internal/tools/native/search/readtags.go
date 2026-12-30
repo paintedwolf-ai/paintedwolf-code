@@ -221,7 +221,7 @@ func emitReadtagsResults(inv *invocation, opts readtagsOptions, ledger *rtMemory
 	selected = kept
 
 	sorter := newRTEvaluator(inv, opts.sorter, ledger)
-	err = textutil.StableSort(inv.ctx, inv.owners.Revisions.Memory, selected, func(a, b tagEntry) (int, error) {
+	err := textutil.StableSort(inv.ctx, inv.owners.Revisions.Memory, selected, func(a, b tagEntry) (int, error) {
 		defer sorter.releaseScratch()
 		value, err := sorter.run(&a, &b)
 		if err != nil {
@@ -542,12 +542,12 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 		SubtreePrefix:  subtree,
 		Drafts:         drafts,
 		Extractor:      projectsource.DefaultDeclarationExtractor(),
-		Admits:         admits,
-		AdmitsDir:      admitsDir,
-		AdmitsCacheKey: admitsCacheKey,
-		Limit:          0,
-		RowBudget:      ledger.reserveHeld,
+		Admits:        admits,
+		AdmitsDir:     admitsDir,
+		Limit:         0,
+		RowBudget:     ledger.reserveHeld,
 	}
+	_ = admitsCacheKey
 
 	// Push down exact/prefix lookup safely to the ordered declaration index.
 	// declindex uses a Unicode-lowercased fold_key, which is a sound candidate

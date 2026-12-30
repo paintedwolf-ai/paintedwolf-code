@@ -48,7 +48,7 @@ func TestFzfRecordedSessionsUnderConfinement(t *testing.T) {
 
 	var sessions []programtest.UpstreamOracleCase
 	for _, o := range inv.Oracles {
-		if o.Command == "fzf" && o.ExerciseKind == "pty_interactive" {
+		if o.Command == "fzf" && o.Interactive() {
 			sessions = append(sessions, o)
 		}
 	}

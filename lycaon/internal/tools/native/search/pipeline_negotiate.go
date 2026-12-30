@@ -438,37 +438,29 @@ func tryReadtagsPreloadTypedPipeline(
 	specLedger := newRTMemoryLedger(inv.ctx, inv.owners.Revisions.Memory)
 	defer specLedger.close()
 
+	startEpoch := repochange.CurrentEpoch(root.Path)
 	prefixQuery := sourcecatalog.DeclarationQuery{
-		ProjectID:      inv.tc.Identity.ProjectID,
-		Root:           root,
-		Scope:          sourcecatalog.FileScope{IncludeHidden: true},
-		Extractor:      projectsource.DefaultDeclarationExtractor(),
-		Prefix:         cons.ExactField1Prefix,
-		FoldCase:       cons.PrefixCaseInsensitive,
-		Admits:         admits,
-		AdmitsDir:      admitsDir,
-		AdmitsCacheKey: admitsCacheKey,
-		RowBudget:      specLedger.reserveHeld,
+		ProjectID: inv.tc.Identity.ProjectID,
+		Root:      root,
+		Scope:     sourcecatalog.FileScope{IncludeHidden: true},
+		Extractor: projectsource.DefaultDeclarationExtractor(),
+		Prefix:    cons.ExactField1Prefix,
+		FoldCase:  cons.PrefixCaseInsensitive,
+		Admits:    admits,
+		AdmitsDir: admitsDir,
+		WarmOnly:  true,
+		RowBudget: specLedger.reserveHeld,
 	}
-	snap, warmOK, err := inv.owners.Catalog.Trees.QueryWarmDeclarationsWithSummary(inv.ctx, prefixQuery, opts.extFields, opts.lineNumber)
-	if err != nil || !warmOK {
+	_ = admitsCacheKey
+	res, err := inv.owners.Catalog.Trees.EnumerateDeclarations(inv.ctx, prefixQuery)
+	if err != nil || res.Incomplete {
 		return sender, false, nil
 	}
-	defer snap.Close()
 
 	streamLimit := inv.owners.streamBytes()
-	if streamLimit > 0 && snap.LogicalBytes > streamLimit {
-		sender.Decline("stream_bytes_crossing")
-		return nil, false, nil
-	}
-	if cons.RecordMaxBytes > 0 && snap.MaxRecordBytes > cons.RecordMaxBytes {
-		sender.Decline("record_bytes_crossing")
-		return nil, false, nil
-	}
-
-	candidates := make([]commandprogram.TypedPipeRecord, 0, len(snap.Rows))
+	candidates := make([]commandprogram.TypedPipeRecord, 0, len(res.Rows))
 	var materializedBytes int64
-	for i, row := range snap.Rows {
+	for i, row := range res.Rows {
 		if inv.ctx.Err() != nil {
 			sender.Decline("canceled")
 			return nil, false, nil
@@ -484,6 +476,14 @@ func tryReadtagsPreloadTypedPipeline(
 			Kind:    row.Kind,
 		}
 		recLen := tagLineLen(entry, opts.lineStyle(false))
+		if cons.RecordMaxBytes > 0 && recLen > cons.RecordMaxBytes {
+			sender.Decline("record_bytes_crossing")
+			return nil, false, nil
+		}
+		if streamLimit > 0 && materializedBytes+recLen > streamLimit {
+			sender.Decline("stream_bytes_crossing")
+			return nil, false, nil
+		}
 		if memErr := specLedger.reserveHeld(recLen + 32); memErr != nil {
 			sender.Decline("memory_limit_crossing")
 			return nil, false, nil
@@ -500,7 +500,7 @@ func tryReadtagsPreloadTypedPipeline(
 	if hook := inv.owners.OnBeforePreloadAccept; hook != nil {
 		hook()
 	}
-	if !snap.Revalidate(inv.ctx) {
+	if !repochange.EpochCurrent(root.Path, startEpoch) {
 		sender.Decline("snapshot_invalidated_before_accept")
 		return nil, false, nil
 	}
