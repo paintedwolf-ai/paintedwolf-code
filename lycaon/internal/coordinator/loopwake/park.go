@@ -8,6 +8,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -117,6 +118,7 @@ type unsettledPark struct {
 	winner    awaitstore.Condition
 	interrupt bool
 	deliver   bool
+	wakeOwed  bool
 }
 
 // parkedProgram serializes promotion, completion, and interruption for one wait lease.
@@ -188,6 +190,7 @@ type parkedEvent struct {
 	ctx       context.Context
 	interrupt bool
 	deliver   bool
+	wakeOwed  bool
 	// resume interrupts the program and resolves its lease, so the parked
 	// worker resumes with the program's partial result.
 	resume bool
@@ -199,7 +202,27 @@ func (p *parkedProgram) Settle(ctx context.Context, result string, err error) {
 	if err != nil {
 		winner.Outcome, winner.Report = "failed", err.Error()
 	}
-	_, _ = p.acceptEvent(parkedEvent{winner: winner, ctx: context.WithoutCancel(ctx)})
+	settleCtx := context.WithoutCancel(ctx)
+	if _, settleErr := p.acceptEvent(parkedEvent{winner: winner, ctx: settleCtx}); settleErr != nil {
+		p.deferSettleRetry(settleCtx, settleErr)
+	}
+}
+
+func (p *parkedProgram) deferSettleRetry(ctx context.Context, settleErr error) {
+	if p.loop == nil || p.loop.Nudges == nil {
+		return
+	}
+	leaseID := p.LeaseID()
+	pending := pendingLoopWake{
+		wake:              anchor.LoopWake,
+		inform:            anchor.LoopWake,
+		leaseID:           leaseID,
+		retryParkedSettle: true,
+	}
+	if leaseID != "" {
+		pending.dedupKey = buildWakeDedupKey(p.sessionID, "", anchor.LoopWake, "", "", leaseID, anchor.Envelope{})
+	}
+	p.loop.Nudges.deferForReadRetry(ctx, p.sessionID, pending, settleErr)
 }
 
 func (p *parkedProgram) Promote(ctx context.Context, start func() (tools.PromotedProgram, error)) error {
@@ -260,6 +283,7 @@ func (p *parkedProgram) acceptEvent(event parkedEvent) (bool, error) {
 
 func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 	store, lease := p.loop.durableWaitStore(), p.lease()
+	callerInterrupt := event.interrupt
 	p.armed.Lock()
 	unsettled := p.unsettled
 	p.armed.Unlock()
@@ -267,6 +291,7 @@ func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 		event.winner = unsettled.winner
 		event.interrupt = event.interrupt || unsettled.interrupt
 		event.deliver = event.deliver || unsettled.deliver
+		event.wakeOwed = event.wakeOwed || unsettled.wakeOwed
 	} else if event.resume || event.interrupt {
 		event.winner = programWinner(p.programID, awaitstore.OutcomeInterrupted, p.interrupt(event.ctx))
 	}
@@ -298,7 +323,7 @@ func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 		if won, err = store.SettleLease(event.ctx, lease.ID, "interrupted", event.winner); err != nil {
 			slog.Warn("parked program's interrupted wait not settled", "session", p.sessionID, "lease", lease.ID, "error", err)
 			p.armed.Lock()
-			p.unsettled = &unsettledPark{winner: event.winner, interrupt: true, deliver: event.deliver}
+			p.unsettled = &unsettledPark{winner: event.winner, interrupt: true, deliver: event.deliver, wakeOwed: event.wakeOwed}
 			p.closing = false
 			p.armed.Unlock()
 			return false, err
@@ -313,6 +338,9 @@ func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 	p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
 	if won && event.deliver {
 		p.loop.Deliveries.rememberEndedWait(p.sessionID, event.winner)
+	}
+	if won && !callerInterrupt && event.wakeOwed && p.loop.Nudges != nil {
+		_ = p.loop.Nudges.Nudge(event.ctx, p.sessionID, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
 	}
 	return won, nil
 }
@@ -398,11 +426,11 @@ func programWinner(programID string, outcome awaitstore.Outcome, report string) 
 // With deliver set, the session's next turn opens with that result. It reports
 // whether a parked program was live.
 func (l *WaitSubscriptions) interruptParkedProgram(ctx context.Context, sessionID string, deliver bool) bool {
-	accepted, _ := l.interruptParkedProgramResult(ctx, sessionID, deliver)
+	accepted, _ := l.interruptParkedProgramResult(ctx, sessionID, deliver, false)
 	return accepted
 }
 
-func (l *WaitSubscriptions) interruptParkedProgramResult(ctx context.Context, sessionID string, deliver bool) (bool, error) {
+func (l *WaitSubscriptions) interruptParkedProgramResult(ctx context.Context, sessionID string, deliver, wakeOwed bool) (bool, error) {
 	if l == nil {
 		return false, nil
 	}
@@ -411,11 +439,11 @@ func (l *WaitSubscriptions) interruptParkedProgramResult(ctx context.Context, se
 		return false, nil
 	}
 	return value.(*parkedProgram).acceptEvent(parkedEvent{
-		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver,
+		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver, wakeOwed: wakeOwed,
 	})
 }
 
-func (l *WaitSubscriptions) interruptParkedProgramForLease(ctx context.Context, sessionID, leaseID string, deliver bool) (bool, error) {
+func (l *WaitSubscriptions) interruptParkedProgramForLease(ctx context.Context, sessionID, leaseID string, deliver, wakeOwed bool) (bool, error) {
 	leaseID = strings.TrimSpace(leaseID)
 	if l == nil || leaseID == "" {
 		return false, nil
@@ -429,8 +457,31 @@ func (l *WaitSubscriptions) interruptParkedProgramForLease(ctx context.Context, 
 		return false, nil
 	}
 	return parked.acceptEvent(parkedEvent{
-		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver,
+		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver, wakeOwed: wakeOwed,
 	})
+}
+
+func (l *WaitSubscriptions) retryParkedProgramSettle(ctx context.Context, sessionID, leaseID string) error {
+	leaseID = strings.TrimSpace(leaseID)
+	if l == nil || leaseID == "" {
+		return nil
+	}
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return nil
+	}
+	parked := value.(*parkedProgram)
+	if parked.LeaseID() != leaseID {
+		return nil
+	}
+	parked.armed.Lock()
+	hasUnsettled := parked.unsettled != nil
+	parked.armed.Unlock()
+	if !hasUnsettled {
+		return nil
+	}
+	_, err := parked.acceptEvent(parkedEvent{ctx: context.WithoutCancel(ctx)})
+	return err
 }
 
 // WakeParkedWorker ends a parked worker's wait when its round holds an

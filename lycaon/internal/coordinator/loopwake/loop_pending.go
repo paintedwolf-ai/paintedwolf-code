@@ -46,6 +46,7 @@ type pendingLoopWake struct {
 	workflowRelease        bool
 	recoverOwedOnRetry     bool
 	retryTimerSettle       bool
+	retryParkedSettle      bool
 	leaseLookupFailed      bool
 	timerReason            string
 	timerUntil             time.Time

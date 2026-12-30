@@ -525,3 +525,219 @@ func TestUnsettledCompletionDeliveredToInterruptingUserTurnWithoutSecondTurn(t *
 		}
 	})
 }
+
+func TestTimerInterruptedProgramWakesOnceWhenSettlePersistsBeforeTimerRetry(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		defer f.loop.ForgetSession(context.Background(), parkSession)
+		ctx := t.Context()
+		deps := loopDepsForTest()
+		deps.GetSession = func(context.Context, string) (*api.Session, error) {
+			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
+		}
+		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
+			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
+		})
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		var prompts atomic.Int32
+		var received []awaitstore.Condition
+		deps.RunPrompt = func(runCtx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
+			prompts.Add(1)
+			received = append(received, f.loop.Deliveries.TakeEndedWaits(runCtx, parkSession)...)
+			return &promptresult.Result{}, nil
+		}
+		f.loop.SetDeps(deps)
+
+		call := f.park(t, "program-timer-settle-race", "partial-result")
+		leaseID := call.parked.LeaseID()
+		f.loop.Waits.EnterSleep(ctx, parkSession, time.Now().UTC().Add(50*time.Millisecond), "deadline wait", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost, SleepHoldExplicitWait)
+
+		_, err := f.database.ExecContext(ctx, `
+			CREATE TRIGGER fail_timer_interrupt_settle
+			BEFORE UPDATE ON wait_leases
+			BEGIN
+				SELECT RAISE(ABORT, 'injected timer interrupt settle failure');
+			END;
+		`)
+		testutil.FailErr(t, "create fail trigger", err)
+
+		time.Sleep(60 * time.Millisecond)
+		synctest.Wait()
+
+		select {
+		case <-call.interrupted:
+		default:
+			t.Fatal("expected parked program to be interrupted when timer fired")
+		}
+		if prompts.Load() != 0 {
+			t.Fatalf("prompts while SettleLease failing = %d, want 0", prompts.Load())
+		}
+		status, _ := f.lease(t, leaseID)
+		if status != "armed" {
+			t.Fatalf("lease status while SettleLease failing = %q, want armed", status)
+		}
+
+		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_timer_interrupt_settle`)
+		testutil.FailErr(t, "drop fail trigger", err)
+
+		// The program finishes before the timer retry fires and saves the stored interruption.
+		call.parked.Settle(ctx, "late-completion", nil)
+		synctest.Wait()
+
+		// Let the deferred timer retry run as well; it must not wake a second time.
+		time.Sleep(defaultReadRetryBaseDelay * 2)
+		synctest.Wait()
+
+		if prompts.Load() != 1 {
+			t.Fatalf("prompts after Settle saved timer interruption and timer retried = %d, want 1", prompts.Load())
+		}
+		if len(received) != 1 || received[0].Outcome != awaitstore.OutcomeInterrupted || received[0].Report != "partial-result" {
+			t.Fatalf("received ended waits = %+v, want 1 interrupted wait with partial-result", received)
+		}
+		status, winner := f.lease(t, leaseID)
+		if status != "interrupted" {
+			t.Fatalf("lease status = %q, want interrupted", status)
+		}
+		if winner.Outcome != awaitstore.OutcomeInterrupted || winner.Report != "partial-result" {
+			t.Fatalf("winner = %+v, want interrupted with partial-result", winner)
+		}
+	})
+}
+
+func TestParkedProgramSelfCompletionRetriesAfterSettleFailure(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		defer f.loop.ForgetSession(context.Background(), parkSession)
+		ctx := t.Context()
+		var resumes atomic.Int32
+		deps := loopDepsForTest()
+		deps.GetSession = func(context.Context, string) (*api.Session, error) {
+			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
+		}
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+			if err := delivery.Admitted(); err != nil {
+				return nil, err
+			}
+			resumes.Add(1)
+			return &promptresult.Result{}, nil
+		}
+		f.loop.SetDeps(deps)
+
+		call := f.park(t, "program-self-settle-retry", "partial-result")
+		leaseID := call.parked.LeaseID()
+
+		_, err := f.database.ExecContext(ctx, `
+			CREATE TRIGGER fail_self_settle
+			BEFORE UPDATE ON wait_leases
+			BEGIN
+				SELECT RAISE(ABORT, 'injected self settle failure');
+			END;
+		`)
+		testutil.FailErr(t, "create fail trigger", err)
+
+		call.parked.Settle(ctx, "completed-result", nil)
+		synctest.Wait()
+
+		status, _ := f.lease(t, leaseID)
+		if status != "armed" {
+			t.Fatalf("lease status while SettleLease failing = %q, want armed", status)
+		}
+		if resumes.Load() != 0 {
+			t.Fatalf("resumes while SettleLease failing = %d, want 0", resumes.Load())
+		}
+
+		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_self_settle`)
+		testutil.FailErr(t, "drop fail trigger", err)
+
+		time.Sleep(defaultReadRetryBaseDelay * 2)
+		synctest.Wait()
+
+		status, winner := f.lease(t, leaseID)
+		if status != "resolved" {
+			t.Fatalf("lease status after retry = %q, want resolved", status)
+		}
+		if winner.Outcome != awaitstore.OutcomeCompleted || winner.Report != "completed-result" {
+			t.Fatalf("winner = %+v, want completed with completed-result", winner)
+		}
+		if resumes.Load() != 1 {
+			t.Fatalf("resumes after retry = %d, want 1", resumes.Load())
+		}
+	})
+}
+
+func TestFailedLeaseLookupTimerMatchesDeadlineOnlyAndSkipsNewerWaits(t *testing.T) {
+	f := newParkFixture(t)
+	ctx := t.Context()
+	timerDeadline := time.Now().UTC().Add(50 * time.Millisecond)
+
+	// 1. No active wait in the store: still wakes so an unpersisted wait never stays asleep.
+	shouldWake, err := f.loop.Waits.settleExpiredTimer(ctx, parkSession, "", true, timerDeadline)
+	testutil.FailErr(t, "settleExpiredTimer with no active wait", err)
+	if !shouldWake {
+		t.Fatal("settleExpiredTimer with no active wait = false, want true")
+	}
+
+	// 2. A newer wait with a different deadline is left alone.
+	newerLease, err := f.store.Arm(ctx, awaitstore.Lease{
+		SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
+		ToolCallID: "call-newer-wait", Reason: "newer wait",
+		Deadline: timerDeadline.Add(time.Hour),
+	})
+	testutil.FailErr(t, "arm newer lease", err)
+
+	shouldWake, err = f.loop.Waits.settleExpiredTimer(ctx, parkSession, "", true, timerDeadline)
+	testutil.FailErr(t, "settleExpiredTimer against newer wait", err)
+	if shouldWake {
+		t.Fatal("settleExpiredTimer against newer wait = true, want false")
+	}
+	status, _ := f.lease(t, newerLease.ID)
+	if status != "armed" {
+		t.Fatalf("newer lease status = %q, want armed", status)
+	}
+
+	_, err = f.store.SettleLease(ctx, newerLease.ID, "resolved", awaitstore.Condition{Kind: "worker", Outcome: awaitstore.OutcomeSatisfied})
+	testutil.FailErr(t, "settle newer lease", err)
+
+	// 3. A newer parked program (which has no deadline) is not interrupted.
+	call := f.park(t, "program-newer-parked", "partial-result")
+	parkedLeaseID := call.parked.LeaseID()
+
+	shouldWake, err = f.loop.Waits.settleExpiredTimer(ctx, parkSession, "", true, timerDeadline)
+	testutil.FailErr(t, "settleExpiredTimer against newer parked program", err)
+	if shouldWake {
+		t.Fatal("settleExpiredTimer against newer parked program = true, want false")
+	}
+	select {
+	case <-call.interrupted:
+		t.Fatal("stale timer with failed lease lookup interrupted a newer parked program")
+	default:
+	}
+	status, _ = f.lease(t, parkedLeaseID)
+	if status != "armed" {
+		t.Fatalf("newer parked program lease status = %q, want armed", status)
+	}
+
+	call.parked.Settle(ctx, "done", nil)
+
+	// 4. An active wait with the same deadline as the timer is settled and wakes.
+	matchingLease, err := f.store.Arm(ctx, awaitstore.Lease{
+		SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
+		ToolCallID: "call-matching-wait", Reason: "matching wait",
+		Deadline: timerDeadline,
+	})
+	testutil.FailErr(t, "arm matching lease", err)
+
+	shouldWake, err = f.loop.Waits.settleExpiredTimer(ctx, parkSession, "", true, timerDeadline)
+	testutil.FailErr(t, "settleExpiredTimer against matching wait", err)
+	if !shouldWake {
+		t.Fatal("settleExpiredTimer against matching wait = false, want true")
+	}
+	status, winner := f.lease(t, matchingLease.ID)
+	if status != "timed_out" {
+		t.Fatalf("matching lease status = %q, want timed_out", status)
+	}
+	if winner.Outcome != awaitstore.OutcomeTimedOut {
+		t.Fatalf("matching lease winner = %+v, want timed_out", winner)
+	}
+}
