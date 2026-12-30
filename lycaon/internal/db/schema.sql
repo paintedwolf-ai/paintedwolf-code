@@ -6123,16 +6123,24 @@ CREATE TABLE invocation_program_publication_pages (
 ) WITHOUT ROWID, STRICT;
 
 CREATE TABLE invocation_program_publication_fallbacks (
-    program_id TEXT NOT NULL REFERENCES invocation_program_publications(program_id) ON DELETE CASCADE,
+    write_id TEXT NOT NULL CHECK (write_id <> ''),
+    program_id TEXT REFERENCES invocation_program_publications(program_id) ON DELETE CASCADE,
     portion_index INTEGER NOT NULL CHECK (portion_index >= 0),
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    chat_session_id TEXT NOT NULL,
     fallback_json TEXT NOT NULL CHECK (json_valid(fallback_json) AND length(CAST(fallback_json AS BLOB)) <= 1048576),
     fallback_digest TEXT NOT NULL CHECK (length(fallback_digest) = 64),
-    PRIMARY KEY (program_id, portion_index)
+    CHECK (program_id IS NULL OR program_id = write_id),
+    PRIMARY KEY (write_id, portion_index)
 ) WITHOUT ROWID, STRICT;
 
 CREATE INDEX idx_program_publication_fallbacks_session
     ON invocation_program_publication_fallbacks(session_id);
+
+CREATE INDEX idx_program_publication_fallbacks_chat
+    ON invocation_program_publication_fallbacks(chat_session_id);
+CREATE INDEX idx_program_publication_fallbacks_program
+    ON invocation_program_publication_fallbacks(program_id);
 
 CREATE TRIGGER invocation_program_publications_no_abandon_with_fallback
 BEFORE UPDATE OF state ON invocation_program_publications
