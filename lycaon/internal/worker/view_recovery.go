@@ -49,7 +49,7 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 		if api.WorkerStatus(row.Status).IsTerminal() {
 			continue
 		}
-		name := branchName(row.WorkspaceRelpath.String)
+		name := workspace.BranchName(row.WorkspaceRelpath.String)
 		if name == "" || active[name] != "" {
 			return fmt.Errorf("worker folder %q has no unique active job", name)
 		}
@@ -73,7 +73,7 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 			errs = append(errs, err)
 			continue
 		}
-		if !ok || task.Status.IsTerminal() || branchName(task.WorkspaceRoot) != report.WorkerID {
+		if !ok || task.Status.IsTerminal() || workspace.BranchName(task.WorkspaceRoot) != report.WorkerID {
 			errs = append(errs, fmt.Errorf("worker %s changed during recovery", id))
 			continue
 		}

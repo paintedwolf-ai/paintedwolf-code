@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -398,7 +397,7 @@ func (b *BranchService) ListBranchJobs(ctx context.Context) ([]BranchJob, error)
 			}
 		}
 		out = append(out, BranchJob{
-			ID: row.ID, ProjectID: row.ProjectID, Branch: enginepaths.BranchNameOf(db.StringFromNull(row.WorkspaceRelpath)),
+			ID: row.ID, ProjectID: row.ProjectID, Branch: workspace.BranchName(db.StringFromNull(row.WorkspaceRelpath)),
 			Sealed: branchJobSealed(status, mergeStatus, overlayID, branchRoot),
 		})
 	}
