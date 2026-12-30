@@ -240,6 +240,7 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 			toolName:       "read",
 			toolArgs:       raw.ToolResult.ToolArgs,
 			toolMsg:        raw,
+			evidenceBody:   raw.ToolResult.Content,
 			handleEligible: true,
 		}, &last, st,
 	)

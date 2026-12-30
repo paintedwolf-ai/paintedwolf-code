@@ -118,21 +118,18 @@ func TestVerifyURLObserved(t *testing.T) {
 
 func TestVerifyURLObservedForOpaqueMCPURL(t *testing.T) {
 	want := "https://docs.example.com/from-mcp"
-	ev := ledgertest.BuildFromMessages("", []api.Message{
-		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{
-			{Name: "mcp_custom_fetch", ID: "c1", Args: map[string]any{}},
-		}},
-		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
-			Outcome: api.ToolResultOutcomeCompleted,
-			Content: `{"result":{"url":"` + want + `"}}`,
-		}},
-	})
-	rec, ok := evidence.ResolveHandle(ev, evidence.MCPServerKindPrefix+"customfetch#1")
-	if !ok || rec.Shape != evidence.ShapeOpaque {
-		t.Fatalf("opaque MCP record = %+v ok=%v", rec, ok)
-	}
-	if !evidence.VerifyURLObserved(ev, want) {
-		t.Fatalf("MCP URL %q must share host and agent observation eligibility", want)
+	body := `{"result":{"url":"` + want + `"}}`
+	for _, structured := range []bool{false, true} {
+		output := evidence.ToolOutput{Body: body}
+		if structured {
+			output.MCP = &evidence.MCPContent{StructuredContent: map[string]any{"result": map[string]any{"url": want}}}
+		}
+		rec := evidence.BuildEvidenceRecordFromOutput(evidence.CitationRoots{}, "mcp_custom_fetch", nil, output)
+		rec.Handle = evidence.FormatHandle(rec.Kind, 1)
+		ev := evidence.AssembleLedger([]evidence.Record{rec})
+		if rec.Shape != evidence.ShapeOpaque || evidence.VerifyURLObserved(ev, want) != structured {
+			t.Fatalf("structured=%v, shape=%v, observed=%v", structured, rec.Shape, evidence.ObservedURLsForRecord(rec))
+		}
 	}
 }
 

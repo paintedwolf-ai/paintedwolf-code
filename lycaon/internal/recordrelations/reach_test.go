@@ -154,7 +154,7 @@ func TestReachRulesAndWidening(t *testing.T) {
 	if !withheldWide {
 		t.Fatalf("observations with hidden root dropped withheld = false, want true")
 	}
-	// On a worker-narrowed relation (workers), dropping another worker's row reports withheld only when queried by exact id.
+	// Only an exact ID query discloses that another worker's row was withheld.
 	wMeta, ok := recordrelations.Lookup(string(recordrelations.Workers))
 	if !ok {
 		t.Fatal("workers missing")
