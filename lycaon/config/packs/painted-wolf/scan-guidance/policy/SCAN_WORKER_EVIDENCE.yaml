@@ -1,0 +1,12 @@
+id: SCAN_WORKER_EVIDENCE
+emit: banner
+category: informational
+severity: info
+message: |-
+  ## Scan evidence
+  {% if paintedwolf.scan_inspection_tools %}Read completed results by scan_ids with {{ paintedwolf.scan_inspection_tools }}.{% endif %}
+scenarios:
+  - id: available
+    vars: {scan_inspection_tools: scan_query}
+  - id: unavailable
+    vars: {scan_inspection_tools: ''}

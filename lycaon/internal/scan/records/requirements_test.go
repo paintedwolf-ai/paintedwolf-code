@@ -2,6 +2,7 @@ package records_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,7 +50,9 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 		finding("unread", "old/package-lock.json", "npm", "shared", "1.0.0"),
 	)
 	provider := answerProvider(nil, answerPass{id: "pass-1", state: "settled", wanted: []string{"osv"}, scans: []api.CodeScan{scan}})
-	provider.ScannedDigest = func(_ context.Context, _, _, path string) string { return textfile.StringSHA256(scanned[path]) }
+	provider.ScannedDigest = func(_ context.Context, _, _, path string) (string, error) {
+		return textfile.StringSHA256(scanned[path]), nil
+	}
 	reads := map[string]int{}
 	readers := &recordrelations.Readers{}
 	provider.BindRoot(readers, scanrecords.RootScope{
@@ -102,15 +105,25 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 	ask("changed files", packages, "osv:go|go|example.org/lib|1.2.3|1|0\nosv:locked|npm|shared|1.0.0|1|0\nosv:unread|npm|shared|1.0.0|1|0")
 	ask("requirements of a changed file", requirements, "")
 
-	provider.ScannedDigest = func(context.Context, string, string, string) string { return "" }
+	lookupErr := errors.New("lookup unavailable")
+	provider.ScannedDigest = func(_ context.Context, _, _, path string) (string, error) {
+		if path == "old/package-lock.json" {
+			return "", lookupErr
+		}
+		return textfile.StringSHA256(scanned[path]), nil
+	}
+	if rows, gaps, err := readers.FindingRequirements(t.Context(), recordrelations.Request{}); !errors.Is(err, lookupErr) || len(rows)+len(gaps) != 0 {
+		t.Errorf("failed snapshot read returned %v, %v, %v", rows, gaps, err)
+	}
+	provider.ScannedDigest = func(context.Context, string, string, string) (string, error) { return "", nil }
 	ask("scanned bytes that are no longer known", "SELECT count(*) FROM scan_findings WHERE artifact_current IS NULL", "3")
 	write("package-lock.json", lock)
 	store := provider.Passes.(*stubPassStore)
-	provider.ScannedDigest = func(_ context.Context, revision, _, path string) string {
+	provider.ScannedDigest = func(_ context.Context, revision, _, path string) (string, error) {
 		if revision == scan.SourceSnapshotID {
-			return textfile.StringSHA256(scanned[path])
+			return textfile.StringSHA256(scanned[path]), nil
 		}
-		return ""
+		return "", nil
 	}
 	known, lost := scan, scan
 	known.Findings = []api.SecurityFinding{scan.Findings[1], finding("absent", "package-lock.json", "npm", "absent", "1")}

@@ -54,7 +54,6 @@ type ScanCoordinator interface {
 	Get(ctx context.Context, id string) (*api.CodeScan, error)
 	Summary(ctx context.Context, id string) (*api.CodeScan, error)
 	ResolveID(ctx context.Context, canonicalPath, prefix string) (string, error)
-	List(ctx context.Context, canonicalPaths []string, limit int) ([]api.CodeScan, error)
 	ListPage(ctx context.Context, canonicalPaths []string, query PageQuery) (api.CodeScanPage, error)
 	ListByWorkflowRunID(ctx context.Context, workflowRunID string) ([]api.CodeScan, error)
 	ListBySessionID(ctx context.Context, sessionID string) ([]api.CodeScan, error)
@@ -465,15 +464,6 @@ func (c *CoordinatorImpl) Get(ctx context.Context, id string) (*api.CodeScan, er
 		return nil, fmt.Errorf("scan coordinator not configured")
 	}
 	return c.reads.Get(ctx, id)
-}
-
-// List returns recent scans visible for canonicalPaths, newest first. limit <= 0 defaults to 20.
-func (c *CoordinatorImpl) List(ctx context.Context, canonicalPaths []string, limit int) ([]api.CodeScan, error) {
-	if c == nil || c.reads == nil {
-		return nil, fmt.Errorf("scan coordinator not configured")
-	}
-	page, err := c.findings.ListPageByCanonicalPaths(ctx, canonicalPaths, PageQuery{Limit: limit})
-	return page.Scans, err
 }
 
 // ListPage returns an ordered keyset page of scan summaries.

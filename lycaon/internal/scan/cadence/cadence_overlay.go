@@ -49,8 +49,7 @@ func (p seriesPlanner) dropDesiredPaths(ctx context.Context, canonical, scannerI
 		row.MaxDueAt = time.Time{}
 		row.DesiredTrigger = ""
 	}
-	row.UpdatedAt = nowUTC(p.c)
-	return p.c.series.UpsertSeries(ctx, *row)
+	return p.storeLocked(ctx, row)
 }
 
 func formatDispatchFailures(failures []dispatchFailure) error {

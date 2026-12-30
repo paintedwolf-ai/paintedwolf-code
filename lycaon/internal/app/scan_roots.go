@@ -297,6 +297,9 @@ func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scant
 		ProjectID: strings.TrimSpace(tctx.Identity.ProjectID),
 	}
 	for _, ref := range tctx.Source.Roots {
+		if tctx.Identity.ParentSessionID != "" && tctx.Source.ActiveRootID != "" && ref.ID != tctx.Source.ActiveRootID {
+			continue
+		}
 		if ref.Outside || strings.TrimSpace(ref.ID) == "" {
 			continue
 		}

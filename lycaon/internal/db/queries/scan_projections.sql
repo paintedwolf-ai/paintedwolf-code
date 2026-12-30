@@ -92,8 +92,13 @@ UPDATE security_assessments SET is_complete =
   )
 WHERE id = sqlc.arg(assessment_id);
 
--- name: ScanAssessmentCanonicalPaths :many
-SELECT DISTINCT a.canonical_path
+-- name: ScanAssessmentScopes :many
+SELECT DISTINCT a.canonical_path,
+       CAST(json_insert((
+         SELECT json_group_array(f.canonical_path)
+         FROM security_full_pass_folders f
+         WHERE f.pass_id = a.id AND f.canonical_path != a.canonical_path
+       ), '$[#]', a.canonical_path) AS TEXT) AS allowed_paths_json
 FROM assessment_scan_bindings b
 JOIN security_assessments a ON a.id = b.assessment_id
 WHERE b.scan_id = sqlc.arg(scan_id)
@@ -126,21 +131,6 @@ WITH input AS (
      WHERE f.pass_id = b.id
        AND f.canonical_path NOT IN (SELECT canonical_path FROM allowed)
    )
- ORDER BY b.created_at DESC, b.rowid DESC LIMIT 2
-)
-SELECT c.id, c.required_scanners_json, c.created_at, CAST(c.rowid AS INTEGER) AS admission_order
-FROM security_assessments c
-WHERE c.id IN (SELECT latest.id FROM latest UNION SELECT complete.id FROM complete)
-ORDER BY c.created_at DESC, c.rowid DESC;
-
--- ComparisonAssessmentCandidates shortlists assessments for pair precomputation
--- by assessment canonical_path using the canonical_path indexes.
--- name: ComparisonAssessmentCandidates :many
-WITH latest AS (
- SELECT a.id FROM security_assessments a WHERE a.canonical_path = sqlc.arg(canonical_path)
- ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1
-), complete AS (
- SELECT b.id FROM security_assessments b WHERE b.canonical_path = sqlc.arg(canonical_path) AND b.is_complete = 1
  ORDER BY b.created_at DESC, b.rowid DESC LIMIT 2
 )
 SELECT c.id, c.required_scanners_json, c.created_at, CAST(c.rowid AS INTEGER) AS admission_order

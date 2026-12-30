@@ -77,12 +77,21 @@ func (s CallerScope) AuthorizeScan(ctx context.Context, passes *scanbase.FullPas
 		return AuthorizedFolder{}, false, nil
 	}
 	if passes != nil && s.ProjectID != "" && folder.RootID != "" {
-		_, allowed, err := passes.ResolveScanPassForScope(ctx, s.ProjectID, folder.RootID, folder.Incarnation, folder.CanonicalPath, rec.ID)
+		passID, allowed, err := passes.ResolveScanPassForScope(ctx, s.ProjectID, folder.RootID, folder.Incarnation, folder.CanonicalPath, rec.ID)
 		if err != nil {
 			return AuthorizedFolder{}, false, err
 		}
 		if !allowed {
 			return AuthorizedFolder{}, false, nil
+		}
+		if passID != "" {
+			pass, err := passes.FullPass(ctx, passID)
+			if err != nil || pass == nil {
+				return AuthorizedFolder{}, false, err
+			}
+			_, _, accepted := s.ScopeFullPass(*pass)
+			folder, ok = accepted[normalizeScopePath(rec.CanonicalPath)]
+			return folder, ok, nil
 		}
 	}
 	return folder, true, nil
@@ -166,6 +175,12 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 		scoped.FindingsByLevel = nil
 		scoped.Guidance = nil
 		scoped.CoverageStatus = ""
+	}
+	if withheld || folder.Inventory.Limited() {
+		scoped.Error = ""
+		scoped.FindingsByKind = scanbase.CountFindingsByKind(scoped.Findings)
+		scoped.UnmappedCount = scanbase.CountUnmappedSAST(scoped.Findings)
+		scoped.FindingsMerged = 0
 	}
 	if withheld || !counts.Known {
 		// Never expose raw unscoped result JSON alongside narrowed or unverified data.

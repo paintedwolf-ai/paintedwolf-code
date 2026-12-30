@@ -48,10 +48,6 @@ func (e *ErrScanCoordinator) Get(ctx context.Context, id string) (*wire.CodeScan
 	return nil, e.GetErr
 }
 
-func (e *ErrScanCoordinator) List(ctx context.Context, canonicalPaths []string, limit int) ([]wire.CodeScan, error) {
-	return nil, nil
-}
-
 func (e *ErrScanCoordinator) ListPage(ctx context.Context, canonicalPaths []string, query scan.PageQuery) (wire.CodeScanPage, error) {
 	return wire.CodeScanPage{}, e.GetErr
 }

@@ -3,8 +3,6 @@ package scan
 import (
 	"context"
 	"errors"
-	"fmt"
-	"strings"
 	"time"
 
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
@@ -43,75 +41,33 @@ type CodeScanner interface {
 type CodeScannerRegistry interface {
 	Register(s CodeScanner) error
 	Get(id string) (CodeScanner, error)
-	List(categories ...api.ScanCategory) []ScannerMeta
+	// List returns the device's selection.
+	List(categories ...api.ScanCategory) ([]ScannerMeta, error)
 	RunBest(ctx context.Context, categories []api.ScanCategory, req ScanRequest) (*scanoutput.Result, error)
 }
 
 // ProjectScannerRegistry resolves project scanner selection.
 type ProjectScannerRegistry interface {
 	CodeScannerRegistry
-	ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) []ScannerMeta
-}
-
-// Project-aware registries resolve project selection; other registries use device selection.
-func ListSelectedScanners(ctx context.Context, registry CodeScannerRegistry, projectDir string, categories ...api.ScanCategory) []ScannerMeta {
-	if projectRegistry, ok := registry.(ProjectScannerRegistry); ok {
-		return projectRegistry.ListForProject(ctx, projectDir, categories...)
-	}
-	return registry.List(categories...)
+	SelectForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) Selection
 }
 
 // ErrSelectionUnread means that it is not known which scanners are selected.
 var ErrSelectionUnread = errors.New("the selected scanners are not known")
 
-// SelectedScannerIDs names the scanners a new pass of projectDir would use. The
-// registry gives no scanners also when it could not read its settings, so an
-// empty selection is not known.
+// SelectedScannerIDs names the scanners a new pass of projectDir would use.
 func SelectedScannerIDs(ctx context.Context, registry CodeScannerRegistry, projectDir string) ([]string, error) {
-	selected := ListSelectedScanners(ctx, registry, projectDir)
-	if len(selected) == 0 {
+	selection, err := RequireSelectedScanners(ctx, registry, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	if selection.unread != nil {
 		return nil, ErrSelectionUnread
 	}
-	ids := make([]string, 0, len(selected))
-	for _, scanner := range selected {
+	scanners := selection.Scanners(LogUnreadSelection(ctx, projectDir))
+	ids := make([]string, 0, len(scanners))
+	for _, scanner := range scanners {
 		ids = append(ids, scanner.ID)
 	}
 	return ids, nil
-}
-
-// SelectedScannerContract resolves the selected scanner definition.
-func SelectedScannerContract(ctx context.Context, registry CodeScannerRegistry, projectDir, scannerID string, categories ...api.ScanCategory) (scancatalog.ScannerContract, error) {
-	id := strings.TrimSpace(scannerID)
-	selected := ListSelectedScanners(ctx, registry, projectDir, categories...)
-	if id == "" && len(selected) == 1 {
-		id = selected[0].ID
-	}
-	if id == "" {
-		return scancatalog.ScannerContract{}, scancatalog.NewConfigFaultError(
-			"", scancatalog.ConfigFaultInvalidContract,
-			fmt.Sprintf("scanner contract: scanner id required for %d selected scanners", len(selected)), nil,
-		)
-	}
-	for _, meta := range selected {
-		if meta.ID != id {
-			continue
-		}
-		if !meta.Contract.Valid() {
-			return scancatalog.ScannerContract{}, scancatalog.NewConfigFaultError(
-				id, scancatalog.ConfigFaultInvalidContract,
-				fmt.Sprintf("scanner contract: %q has no valid contract", id), nil,
-			)
-		}
-		if meta.Contract.ScannerID != meta.ID {
-			return scancatalog.ScannerContract{}, scancatalog.NewConfigFaultError(
-				id, scancatalog.ConfigFaultInvalidContract,
-				fmt.Sprintf("scanner contract: id %q does not match registry id %q", meta.Contract.ScannerID, meta.ID), nil,
-			)
-		}
-		return meta.Contract, nil
-	}
-	return scancatalog.ScannerContract{}, scancatalog.NewConfigFaultError(
-		id, scancatalog.ConfigFaultScannerNotSelected,
-		fmt.Sprintf("scanner contract: %q is not selected", id), nil,
-	)
 }

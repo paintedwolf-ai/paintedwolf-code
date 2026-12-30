@@ -28,23 +28,6 @@ type stubCoordinator struct {
 	prevByID    map[string]*api.CodeScan
 }
 
-func (s *stubCoordinator) List(_ context.Context, paths []string, limit int) ([]api.CodeScan, error) {
-	want := map[string]bool{}
-	for _, p := range paths {
-		want[p] = true
-	}
-	var out []api.CodeScan
-	for _, sc := range s.scans {
-		if len(want) == 0 || want[sc.CanonicalPath] {
-			out = append(out, sc)
-		}
-	}
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
-}
-
 func (s *stubCoordinator) Get(_ context.Context, id string) (*api.CodeScan, error) {
 	sc, ok := s.scans[id]
 	if !ok {
@@ -370,8 +353,8 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		Coordinator: coord,
 		Passes:      passes,
 		Accounting:  acct,
-		ScannedDigest: func(_ context.Context, revision, rootPath, path string) string {
-			return revision + ":" + rootPath + "/" + path
+		ScannedDigest: func(_ context.Context, revision, rootPath, path string) (string, error) {
+			return revision + ":" + rootPath + "/" + path, nil
 		},
 	}
 	scope := scanrecords.RootScope{Readable: allPaths, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Audience: "coord"}
@@ -829,4 +812,61 @@ func TestRootScanReadersParityAcrossForeignPageBoundary(t *testing.T) {
 	if direct != want || unfiltered != want || joined != want {
 		t.Fatalf("page-boundary parity mismatch: direct=%q unfiltered=%q joined=%q, want %q", direct, unfiltered, joined, want)
 	}
+}
+
+func TestScanFindingsSeverityNormalizationAndDigestErrorPropagation(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	s1 := api.CodeScan{
+		ID: "scan-1", AssessmentID: "pass-1", CanonicalPath: "/repo/a", ScannerID: "opengrep",
+		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete,
+		SourceSnapshotID: "snap-1", SessionID: "sess-1", CreatedAt: now,
+		Findings: []api.SecurityFinding{
+			{Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-err"}, Level: api.FindingLevel("error"), Locations: []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 1}}},
+			{Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-crit"}, Level: api.FindingLevel("CRITICAL"), Locations: []api.SecurityFindingLocation{{URI: "pkg/b.go", StartLine: 2}}},
+		},
+	}
+	coord := &stubCoordinator{
+		scans: map[string]api.CodeScan{"scan-1": s1},
+	}
+	passes := &stubPassStore{
+		passes: []scanbase.PassRecord{{
+			PassID: "pass-1", ProjectID: "proj-a", StartedAt: "2026-12-22T00:00:00Z",
+			RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a", CanonicalPath: "/repo/a"}},
+			State:         "settled", Complete: true,
+		}},
+		passScans: map[string][]api.CodeScan{"pass-1": {s1}},
+	}
+	scope := scanrecords.RootScope{
+		Readable: allPaths, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1",
+		CanonicalPath: "/repo/a", Audience: "coord",
+	}
+
+	t.Run("normalizes vendor severities via shared rules", func(t *testing.T) {
+		prov := &scanrecords.Provider{Coordinator: coord, Passes: passes}
+		readers := &recordrelations.Readers{}
+		prov.BindRoot(readers, scope, "sess-1")
+		out, err := runSQL(ctx, readers, false, "SELECT fingerprint, severity, severity_rank FROM scan_findings ORDER BY severity_rank ASC, fingerprint")
+		testutil.FailErr(t, "scan_findings vendor severity", err)
+		want := "fp-crit|critical|0\nfp-err|high|1"
+		if out != want {
+			t.Fatalf("got %q, want %q", out, want)
+		}
+	})
+
+	t.Run("propagates ScannedDigest errors instead of emitting empty digest", func(t *testing.T) {
+		prov := &scanrecords.Provider{
+			Coordinator: coord,
+			Passes:      passes,
+			ScannedDigest: func(_ context.Context, _, _, _ string) (string, error) {
+				return "", errors.New("snapshot store unavailable")
+			},
+		}
+		readers := &recordrelations.Readers{}
+		prov.BindRoot(readers, scope, "sess-1")
+		_, err := runSQL(ctx, readers, false, "SELECT fingerprint, artifact_digest FROM scan_findings")
+		if err == nil {
+			t.Fatal("expected ScannedDigest error propagation, got nil")
+		}
+	})
 }

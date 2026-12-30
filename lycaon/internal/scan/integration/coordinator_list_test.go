@@ -31,8 +31,9 @@ func TestCoordinatorListByCanonicalPath(t *testing.T) {
 		}
 	}
 
-	list, err := coord.List(context.Background(), []string{projectDir}, 2)
-	testutil.FailErr(t, "coord.List failed", err)
+	listPage, err := coord.ListPage(context.Background(), []string{projectDir}, scan.PageQuery{Limit: 2})
+	testutil.FailErr(t, "coord.ListPage failed", err)
+	list := listPage.Scans
 	if len(list) != 2 {
 		t.Fatalf("len = %d want 2", len(list))
 	}

@@ -51,7 +51,6 @@ func publishScanSummary(ctx context.Context, q *db.Queries, scan *api.CodeScan) 
 		if !ok {
 			return fmt.Errorf("finding rollup missing for set %s", summary.FindingSetID)
 		}
-		summary.FindingsCount = rollup.Count
 		summary.FindingsStored = new(rollup.Count)
 		summary.FindingsByLevel = rollup.ByLevel
 		summary.FindingsByKind = rollup.ByKind

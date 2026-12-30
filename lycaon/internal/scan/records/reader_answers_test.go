@@ -365,7 +365,6 @@ func TestScanTotalsForPassWithoutFrozenRootStaysIncomplete(t *testing.T) {
 		Findings:      []api.SecurityFinding{finding},
 	})
 	testutil.FailErr(t, "mark scan complete", err)
-	testutil.FailErr(t, "bind pass scan", store.FullPasses.BindFullPassScan(ctx, "pass-unrooted", "scan-unrooted"))
 
 	prov := &scanrecords.Provider{Passes: store.FullPasses}
 	readers := &recordrelations.Readers{}

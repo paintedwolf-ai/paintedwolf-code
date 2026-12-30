@@ -525,6 +525,8 @@ var stock = map[string]Code{
 	"SCAN_PASS_NOT_FOUND":                              {"SCAN_PASS_NOT_FOUND", api.ToolResultUiVisibilityBenign},
 	"SCAN_PROJECT_DIR_HOST":                            {"SCAN_PROJECT_DIR_HOST", api.ToolResultUiVisibilityBenign},
 	"SCAN_QUERY_ACCOUNTING_INACTIVE":                   {"SCAN_QUERY_ACCOUNTING_INACTIVE", api.ToolResultUiVisibilityBenign},
+	"SCAN_RECEIPT":                                     {"SCAN_RECEIPT", api.ToolResultUiVisibilityBenign},
+	"SCAN_WORKER_EVIDENCE":                             {"SCAN_WORKER_EVIDENCE", api.ToolResultUiVisibilityBenign},
 	"SECRET_GENERATE_INVALID":                          {"SECRET_GENERATE_INVALID", api.ToolResultUiVisibilityBenign},
 	"SECRET_REDACTED_RECEIPT":                          {"SECRET_REDACTED_RECEIPT", api.ToolResultUiVisibilityBenign},
 	"SECRET_REFERENCE_AGENT_USE_EXPIRED":               {"SECRET_REFERENCE_AGENT_USE_EXPIRED", api.ToolResultUiVisibilityBenign},

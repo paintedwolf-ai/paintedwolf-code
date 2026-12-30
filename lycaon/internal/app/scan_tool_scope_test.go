@@ -19,6 +19,7 @@ import (
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -29,7 +30,9 @@ type stubToolScannerRegistry struct{}
 
 func (stubToolScannerRegistry) Register(scanbase.CodeScanner) error             { return nil }
 func (stubToolScannerRegistry) Get(string) (scanbase.CodeScanner, error)        { return nil, nil }
-func (stubToolScannerRegistry) List(...api.ScanCategory) []scanbase.ScannerMeta { return nil }
+func (stubToolScannerRegistry) List(...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
+	return nil, nil
+}
 func (stubToolScannerRegistry) RunBest(context.Context, []api.ScanCategory, scanbase.ScanRequest) (*scanoutput.Result, error) {
 	return nil, nil
 }
@@ -86,6 +89,9 @@ func seedScopedToolScan(
 }
 
 type scopedToolFixture struct {
+	views    scantoolapi.ResultViews
+	coord    scanbase.ScanCoordinator
+	worker   tools.ToolContext
 	store    *db.Store
 	sqlStore *scanbase.SQLStore
 	proj     *project.Project
@@ -196,6 +202,7 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 
 	profiles := []sandbox.ToolProfile{
 		{ID: "unlimited", Tools: map[string]bool{"read": true}},
+		{ID: "main-only", Tools: map[string]bool{"read": true}, ReadGlobs: []string{"pkg/main.go"}},
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
@@ -215,7 +222,12 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 		},
 		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
+	worker := tctx
+	worker.Identity.ParentSessionID = "parent"
+	worker.Source.ActiveRootID = rootA.ID
+	worker.Source.Roots = append(worker.Source.Roots, projectroot.RootRef{ID: rootB.ID, Label: "folder-b", Path: dirB})
 	return scopedToolFixture{
+		views: views, coord: coord, worker: worker,
 		store: store, sqlStore: sqlStore, proj: proj, canonA: canonA, t0: t0,
 		callTool: func(name string, args map[string]any) (string, error) {
 			return reg.Run(ctx, name, args, tctx)
@@ -435,5 +447,87 @@ func TestScanToolsRejectChangedRootIncarnationAloneAndAlongsideVisibleMember(t *
 	if receipt.FindingsCount != 1 || !receipt.Withheld || receipt.CoverageStatus == api.ScanCoverageComplete {
 		t.Fatalf("pass-mixed-inc scope mismatch: count=%d withheld=%v cov=%q",
 			receipt.FindingsCount, receipt.Withheld, receipt.CoverageStatus)
+	}
+}
+
+func TestWorkerDigestsUseScanToolScope(t *testing.T) {
+	ctx := t.Context()
+	f := setupScopedToolFixture(t)
+	testdbseed.InsertWorkflowRun(t, f.store, "run", "parent", f.proj.ID)
+	const other = "pkg/main.go "
+	seedScopedToolScan(t, ctx, f.sqlStore, "scan-spaced", "assess-spaced", f.canonA, "opengrep", []api.SecurityFinding{{
+		RuleID: "r.spaced", Level: api.FindingLevelHigh, Message: "different file",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-spaced"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: other, StartLine: 1}},
+	}}, nil, f.t0.Add(2*time.Minute))
+	testutil.FailErr(t, "insert pending scan of withheld path", f.sqlStore.Runs.Insert(ctx, api.CodeScan{
+		ID: "hidden-path", CanonicalPath: f.canonA, ScannerID: "opengrep",
+		Categories: []api.ScanCategory{api.ScanCategorySAST}, Status: api.CodeScanStatusPending, CreatedAt: f.t0.Add(time.Minute),
+	}, []string{other}, ""))
+	for _, id := range []string{"scan-a", "scan-b", "scan-foreign", "scan-spaced", "hidden-path"} {
+		testutil.FailErr(t, "bind "+id, f.sqlStore.Runs.BindWorkflowRun(ctx, id, "run"))
+	}
+	restricted := f.worker
+	restricted.Identity.Agent = "main-only"
+	reader, err := f.views.WorkerScans(ctx, restricted, f.coord)
+	testutil.FailErr(t, "resolve worker", err)
+	ambient, err := scanbase.WorkerScanDigest(ctx, reader, f.canonA)
+	testutil.FailErr(t, "ambient scan", err)
+	if len(ambient) != 1 {
+		t.Fatalf("ambient evidence = %v", ambient)
+	}
+	var evidence struct {
+		Summary api.BoardScanSummary `json:"summary"`
+		IDs     []string             `json:"scan_ids"`
+		Paths   []string             `json:"sample_paths"`
+	}
+	testutil.FailErr(t, "decode ambient", json.Unmarshal([]byte(ambient[0]), &evidence))
+	if len(evidence.IDs) != 1 || evidence.IDs[0] != "scan-a" || evidence.Summary.FindingsCount != 1 ||
+		len(evidence.Paths) != 1 || evidence.Paths[0] != "pkg/main.go" || evidence.Summary.CoverageStatus != api.ScanCoveragePartial {
+		t.Fatalf("ambient evidence crossed scope: %+v", evidence)
+	}
+	hidden, err := scanbase.WorkerScanDigest(ctx, reader, f.worker.Source.Roots[1].Path)
+	testutil.FailErr(t, "other folder", err)
+	if len(hidden) != 0 {
+		t.Fatalf("ambient evidence from a different folder = %v", hidden)
+	}
+	lines, err := scanbase.WorkflowWorkerScanDigest(ctx, reader, "run")
+	testutil.FailErr(t, "workflow scans", err)
+	if len(lines) != 1 {
+		t.Fatalf("workflow evidence = %v", lines)
+	}
+	var run struct {
+		Bound []string `json:"bound_scan_ids"`
+		IDs   []string `json:"scan_ids"`
+		Scans []struct {
+			ID       string `json:"scan_id"`
+			Findings int    `json:"findings_count"`
+		} `json:"scans"`
+		Omitted int `json:"omitted_scans"`
+	}
+	testutil.FailErr(t, "decode workflow", json.Unmarshal([]byte(lines[0]), &run))
+	if len(run.IDs) != 1 || run.IDs[0] != "scan-a" || len(run.Bound) != 1 || run.Bound[0] != "scan-a" ||
+		len(run.Scans) != 1 || run.Scans[0].ID != "scan-a" || run.Scans[0].Findings != 1 || run.Omitted != 0 {
+		t.Fatalf("workflow evidence crossed scope: %+v", run)
+	}
+	unrestricted, err := f.views.WorkerScans(ctx, f.worker, f.coord)
+	testutil.FailErr(t, "resolve unrestricted worker", err)
+	unfiltered, err := scanbase.WorkerScanDigest(ctx, unrestricted, f.canonA)
+	testutil.FailErr(t, "ambient scan without globs", err)
+	if len(unfiltered) != 1 {
+		t.Fatalf("unrestricted evidence = %v", unfiltered)
+	}
+	var exact struct {
+		IDs   []string `json:"scan_ids"`
+		Paths []string `json:"sample_paths"`
+	}
+	testutil.FailErr(t, "decode unfiltered evidence", json.Unmarshal([]byte(unfiltered[0]), &exact))
+	if len(exact.IDs) != 1 || exact.IDs[0] != "scan-spaced" || len(exact.Paths) != 1 || exact.Paths[0] != other {
+		t.Fatalf("unrestricted worker lost the exact path: %+v", exact)
+	}
+	f.views.ResolveScope = nil
+	if reader, err := f.views.WorkerScans(ctx, f.worker, f.coord); err != nil || reader != nil {
+		t.Fatalf("worker received evidence without a resolver: %v, %v", reader, err)
 	}
 }
