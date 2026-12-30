@@ -44,10 +44,14 @@ class CandidateDatabaseTests(unittest.TestCase):
                            "PW_INSTALLED_SMOKE_TMPDIR": str(smoke_tmp),
                            "GOMAXPROCS": "3", "GO_TEST_P": "2", "GOFLAGS": "-p=50",
                            "PACKAGE_EXTENSIONS": ",".join(row["package_extensions"]), "GH_TOKEN": "forbidden"}
-                    for changes, expected in (({}, 31), ({"GITHUB_ACTIONS": ""}, 32), ({"GITHUB_JOB": "other"}, 32)):
+                    probe_marker = root / "probe-ran"
+                    for changes, expect_probe in (({}, True), ({"GITHUB_ACTIONS": ""}, False), ({"GITHUB_JOB": "other"}, False)):
+                        if probe_marker.exists():
+                            probe_marker.unlink()
                         run = subprocess.run(["bash", "-eu", "-c", command], cwd=root, env={**env, **changes},
                                              text=True, capture_output=True)
-                        self.assertEqual(run.returncode, expected, run.stdout + run.stderr)
+                        self.assertEqual(run.returncode, 32, run.stdout + run.stderr)
+                        self.assertEqual(probe_marker.exists(), expect_probe, (changes, run.stdout + run.stderr))
                     if not mac:
                         missing = subprocess.run(
                             ["bash", "-eu", "-c", command],
@@ -110,5 +114,6 @@ for key in ('payload', 'core', 'shipping'):
         path = path / 'proof'
     if path.read_text().strip() != key:
         raise SystemExit('wrong candidate input')
-raise SystemExit(31)
+Path({str(root / "probe-ran")!r}).write_text("ok")
+raise SystemExit(0)
 """)
