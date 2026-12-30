@@ -138,28 +138,39 @@ func TestReplacementOfPrivateGitStorage(t *testing.T) {
 }
 
 func TestRepointedLogDirectoryLeavesItsFirstRegistration(t *testing.T) {
-	f := newRepositoryFixture(t)
-	main, _ := linkedStorage(t, f, 0)
-	entry := filepath.Join(main, ".git", "logs")
-	base := filepath.Dir(main)
-	first, second := makeDir(t, filepath.Join(base, "first")), makeDir(t, filepath.Join(base, "second"))
-	testutil.FailErr(t, "link first log directory", os.Symlink(first, entry))
-	reader := f.checkout(main)
-	if !reader.repository.follows(first) {
-		t.Fatal("the first log directory has no watch")
-	}
-	testutil.FailErr(t, "unlink log directory", os.Remove(entry))
-	testutil.FailErr(t, "link second log directory", os.Symlink(second, entry))
-	reader.repository.observe(t.Context(), fsnotify.Event{Name: entry, Op: fsnotify.Rename})
-	if takeChange(reader) != HeadMoved || reader.repository.follows(first) || !reader.repository.follows(second) {
-		t.Fatal("the watch did not move to the second log directory")
-	}
-	for _, dir := range []string{first, second} {
-		file := filepath.Join(dir, "HEAD")
-		testutil.FailErr(t, "write reflog", os.WriteFile(file, []byte("switched"), 0o600))
-		reader.repository.observe(t.Context(), fsnotify.Event{Name: file, Op: fsnotify.Create})
-		if moved := takeChange(reader) == HeadMoved; moved != (dir == second) {
-			t.Fatalf("unexpected report for %s, moved=%t", dir, moved)
-		}
+	for _, delivery := range []string{"rename", "rescan"} {
+		t.Run(delivery, func(t *testing.T) {
+			f := newRepositoryFixture(t)
+			main, _ := linkedStorage(t, f, 0)
+			entry := filepath.Join(main, ".git", "logs")
+			base := filepath.Dir(main)
+			if delivery == "rescan" {
+				base = filepath.Dir(entry)
+			}
+			first, second := makeDir(t, filepath.Join(base, "first")), makeDir(t, filepath.Join(base, "second"))
+			testutil.FailErr(t, "link first log directory", os.Symlink(first, entry))
+			reader := f.checkout(main)
+			if !reader.repository.follows(first) {
+				t.Fatal("the first log directory has no watch")
+			}
+			testutil.FailErr(t, "unlink log directory", os.Remove(entry))
+			testutil.FailErr(t, "link second log directory", os.Symlink(second, entry))
+			if delivery == "rescan" {
+				reader.repository.compareAll(t.Context())
+			} else {
+				reader.repository.observe(t.Context(), fsnotify.Event{Name: entry, Op: fsnotify.Rename})
+			}
+			if takeChange(reader) != HeadMoved || reader.repository.follows(first) || !reader.repository.follows(second) {
+				t.Fatal("the watch did not move to the second log directory")
+			}
+			for _, dir := range []string{first, second} {
+				file := filepath.Join(dir, "HEAD")
+				testutil.FailErr(t, "write reflog", os.WriteFile(file, []byte("switched"), 0o600))
+				reader.repository.observe(t.Context(), fsnotify.Event{Name: file, Op: fsnotify.Create})
+				if moved := takeChange(reader) == HeadMoved; moved != (dir == second) {
+					t.Fatalf("unexpected report for %s, moved=%t", dir, moved)
+				}
+			}
+		})
 	}
 }
