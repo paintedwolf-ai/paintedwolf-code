@@ -102,9 +102,9 @@ func EnrichSnapshotOverlay(
 	snap *api.BoardSnapshot,
 	promoteFn func(string) []api.WorkerPromoteJobPathStatus,
 	planFn func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error),
-) {
+) error {
 	if snap == nil {
-		return
+		return nil
 	}
 	if promoteFn != nil {
 		EnrichSnapshotPromotePaths(snap, promoteFn(sessionID))
@@ -115,11 +115,12 @@ func EnrichSnapshotOverlay(
 		if err != nil {
 			slog.WarnContext(ctx, "board: overlay merge plan unread", "session_id", sessionID, "error", err)
 			EnrichSnapshotOverlayMergePlanUnread(snap, true)
-			return
+			return err
 		}
 		EnrichSnapshotOverlayMergePlanUnread(snap, false)
 		EnrichSnapshotOverlayMergePlan(snap, plan)
 	}
+	return nil
 }
 
 // ChangedSummariesFromSnapshot returns stored changed-path summaries keyed by job ID.

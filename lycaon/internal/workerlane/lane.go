@@ -166,6 +166,7 @@ func (s *Service) isClosed(ctx context.Context, actor workerrecords.Actor, worke
 // preparation succeeds. The prior record keeps its address until
 // reconciliation verifies release, even across a crash after publication.
 func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (Binding, error) {
+	source := req.Facts.LastResultID
 	latest, replay, err := s.current(ctx, req.Actor, req.WorkerID, &source)
 	if err != nil {
 		return Binding{}, err
