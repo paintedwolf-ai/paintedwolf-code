@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/branchretention"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -48,14 +47,17 @@ func (s *LocalData) localDataRegistry() (*localdata.Registry, error) {
 func (s *LocalData) branchRetentionDeps() branchretention.Deps {
 	return branchretention.Deps{
 		BranchRoot: s.workerBranchRoot,
-		Jobs: func(ctx context.Context) (map[enginepaths.BranchName]branchretention.JobState, error) {
+		Jobs: func(ctx context.Context) (map[string]branchretention.JobState, error) {
 			jobs, err := s.branches.ListBranchJobs(ctx)
 			if err != nil {
 				return nil, err
 			}
-			out := make(map[enginepaths.BranchName]branchretention.JobState, len(jobs))
+			out := make(map[string]branchretention.JobState, len(jobs))
 			for _, job := range jobs {
-				out[enginepaths.NameBranch(job.ID, 0)] = branchretention.JobState{Sealed: job.Sealed}
+				out[job.ID] = branchretention.JobState{Sealed: job.Sealed}
+				if job.Branch != "" {
+					out[job.Branch] = branchretention.JobState{Sealed: job.Sealed}
+				}
 			}
 			return out, nil
 		},
