@@ -44,14 +44,43 @@ resources:
 		t.Fatalf("catalog = %#v", catalog)
 	}
 
-	invalidCases := [][]byte{
-		[]byte("version: 1\nresources:\n  - id: bad_id\n    label: Bad\n    category: Test\n    description: Bad\n    discover: {executable: {names: [bad]}}\n"),
-		[]byte("version: 1\nresources:\n  - id: bad\n    label: Bad\n    category: Test\n    description: Bad\n    surprise: true\n    discover: {executable: {names: [bad]}}\n"),
-		[]byte("version: 1\nresources:\n  - id: remote\n    label: Remote\n    category: Test\n    description: Remote\n    discover: {loopback_http: {urls: [https://example.com]}}\n"),
+	validLoopback := []byte(`version: 1
+resources:
+  - id: local-api
+    family: developer.services
+    label: Local API
+    category: Services
+    description: Local API service.
+    surfaces: [process_exec]
+    realizations:
+      - platforms: [macos, linux]
+        discover:
+          loopback_http: {urls: ["http://127.0.0.1:8080/health"]}
+`)
+	if _, err := ParseCatalog(validLoopback, "test"); err != nil {
+		t.Fatalf("parse valid loopback catalog: %v", err)
 	}
-	for i, data := range invalidCases {
-		if _, err := ParseCatalog(data, "test"); err == nil {
-			t.Fatalf("case %d: expected validation failure", i)
+
+	invalidCases := []struct {
+		name string
+		data []byte
+	}{
+		{
+			name: "invalid id",
+			data: []byte(strings.Replace(string(valid), "id: docker", "id: bad_id", 1)),
+		},
+		{
+			name: "unknown field",
+			data: []byte(strings.Replace(string(valid), "    description: Docker runtime.\n", "    description: Docker runtime.\n    surprise: true\n", 1)),
+		},
+		{
+			name: "remote loopback url",
+			data: []byte(strings.Replace(string(validLoopback), "http://127.0.0.1:8080/health", "https://example.com", 1)),
+		},
+	}
+	for _, tc := range invalidCases {
+		if _, err := ParseCatalog(tc.data, "test"); err == nil {
+			t.Fatalf("%s: expected validation failure", tc.name)
 		}
 	}
 }
