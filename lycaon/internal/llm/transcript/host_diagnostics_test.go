@@ -125,3 +125,34 @@ func TestHostDiagnosticsOmitDeepValuesAndInvalidSources(t *testing.T) {
 		t.Fatalf("unencodable data accepted: %#v", got)
 	}
 }
+
+func TestHostDiagnosticsPreservesStoppedDetailsOmittedFlagAndProjectedCount(t *testing.T) {
+	details := map[string]any{
+		"program_stopped_details_omitted": true,
+		"program_stopped_details": []any{
+			map[string]any{"command": "echo 1"},
+		},
+	}
+	got := boundedHostDiagnostics(details, maxHostDiagnosticBytes)
+	if got["program_stopped_details_omitted"] != true {
+		t.Fatalf("program_stopped_details_omitted = %#v, want true", got["program_stopped_details_omitted"])
+	}
+	if got["program_stopped_details_projected_omitted"] != 0 {
+		t.Fatalf("program_stopped_details_projected_omitted = %#v, want 0", got["program_stopped_details_projected_omitted"])
+	}
+
+	many := make([]any, 10)
+	for i := range many {
+		many[i] = map[string]any{"command": "echo"}
+	}
+	gotTrunc := boundedHostDiagnostics(map[string]any{
+		"program_stopped_details_omitted": true,
+		"program_stopped_details":         many,
+	}, maxHostDiagnosticBytes)
+	if gotTrunc["program_stopped_details_omitted"] != true {
+		t.Fatalf("truncated program_stopped_details_omitted = %#v, want true", gotTrunc["program_stopped_details_omitted"])
+	}
+	if gotTrunc["program_stopped_details_projected_omitted"] != 2 {
+		t.Fatalf("truncated program_stopped_details_projected_omitted = %#v, want 2", gotTrunc["program_stopped_details_projected_omitted"])
+	}
+}

@@ -105,6 +105,7 @@ func (r *WarmRunner) stackWarm(ctx context.Context, budget int, mode WarmingMode
 	}
 	templates := projectstack.LoadRegistryDocTemplates()
 	w := r.W
+	seedBlocked := false
 	for _, root := range roots {
 		if ctx.Err() != nil || spent >= budget {
 			return spent
@@ -134,6 +135,9 @@ func (r *WarmRunner) stackWarm(ctx context.Context, budget int, mode WarmingMode
 		}
 
 		if mode == WarmingFull && query != "" {
+			if seedBlocked {
+				continue
+			}
 			if spent >= budget {
 				return spent
 			}
@@ -151,7 +155,10 @@ func (r *WarmRunner) stackWarm(ctx context.Context, budget int, mode WarmingMode
 				DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip.detail,
 			})
 			if skip.kind != "" {
-				return spent
+				if skip.kind == warmSkipHourCap.kind || skip.kind == warmSkipNoModel.kind {
+					seedBlocked = true
+				}
+				continue
 			}
 			spent += result.probes
 		}

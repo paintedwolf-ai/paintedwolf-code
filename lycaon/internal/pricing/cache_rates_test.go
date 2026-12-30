@@ -1,6 +1,8 @@
 package pricing
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -48,5 +50,55 @@ func TestFeedRetainsCacheWriteOnlyRate(t *testing.T) {
 	rate, ok := table.Rates[RateKey{Kind: "openai", ModelID: "cache-only"}]
 	if !ok || rate.CacheWrite1HPer1K == nil || *rate.CacheWrite1HPer1K != 2 || rate.InputPer1K != nil {
 		t.Fatalf("cache-write-only rate = %+v, present=%v", rate, ok)
+	}
+}
+
+func TestDiskCacheSeparatesPunctuationIDsAndVerifiesSourceID(t *testing.T) {
+	dir := t.TempDir()
+	if cachePath(dir, "a.b") == cachePath(dir, "a_b") {
+		t.Fatalf("cachePath collided for a.b and a_b: %s", cachePath(dir, "a.b"))
+	}
+
+	priceA := 1.0
+	priceB := 2.0
+	tableA := RateTable{
+		Status: StatusOK,
+		Rates: map[RateKey]Rate{
+			{Kind: "openai", ModelID: "m"}: {Currency: "USD", InputPer1K: &priceA},
+		},
+	}
+	tableB := RateTable{
+		Status: StatusOK,
+		Rates: map[RateKey]Rate{
+			{Kind: "openai", ModelID: "m"}: {Currency: "USD", InputPer1K: &priceB},
+		},
+	}
+	testutil.FailErr(t, "write a.b", writeDiskCache(dir, "a.b", tableA))
+	testutil.FailErr(t, "write a_b", writeDiskCache(dir, "a_b", tableB))
+
+	gotA, okA, err := readDiskCache(dir, "a.b")
+	testutil.FailErr(t, "read a.b", err)
+	if !okA || gotA.Rates[RateKey{Kind: "openai", ModelID: "m"}].InputPer1K == nil || *gotA.Rates[RateKey{Kind: "openai", ModelID: "m"}].InputPer1K != 1.0 {
+		t.Fatalf("read a.b = ok:%v rates:%+v, want 1.0", okA, gotA.Rates)
+	}
+
+	gotB, okB, err := readDiskCache(dir, "a_b")
+	testutil.FailErr(t, "read a_b", err)
+	if !okB || gotB.Rates[RateKey{Kind: "openai", ModelID: "m"}].InputPer1K == nil || *gotB.Rates[RateKey{Kind: "openai", ModelID: "m"}].InputPer1K != 2.0 {
+		t.Fatalf("read a_b = ok:%v rates:%+v, want 2.0", okB, gotB.Rates)
+	}
+
+	// Tampering source_id inside the cached file must not satisfy a read for a.b.
+	raw, err := os.ReadFile(cachePath(dir, "a.b"))
+	testutil.FailErr(t, "read raw cache", err)
+	var dc diskCache
+	testutil.FailErr(t, "unmarshal cache", json.Unmarshal(raw, &dc))
+	dc.SourceID = "other"
+	tampered, err := json.Marshal(dc)
+	testutil.FailErr(t, "marshal tampered cache", err)
+	testutil.FailErr(t, "write tampered cache", os.WriteFile(cachePath(dir, "a.b"), tampered, 0o600))
+
+	if _, ok, err := readDiskCache(dir, "a.b"); err != nil || ok {
+		t.Fatalf("readDiskCache accepted mismatched source_id: ok=%v err=%v", ok, err)
 	}
 }
