@@ -293,6 +293,24 @@ describe("ConfirmDestructiveHost", () => {
     unmount();
   });
 
+  it("focuses Cancel first even when both Open Running and Retry buttons are present", async () => {
+    const { unmount } = render(() => <ConfirmDestructiveHost />);
+    const pending = confirmDestructive({
+      title: "Delete chat?",
+      message: "Background commands could not be verified.",
+      okLabel: "Delete anyway",
+      onOpenRunning: () => {},
+      onRetry: () => {},
+    });
+    const cancelBtn = await waitFor(() => screen.getByTestId("confirm-destructive-cancel"));
+    expect(screen.getByTestId("confirm-destructive-open-running")).toBeTruthy();
+    expect(screen.getByTestId("confirm-destructive-retry")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(cancelBtn));
+    fireEvent.click(cancelBtn);
+    await expect(pending).resolves.toBe(false);
+    unmount();
+  });
+
   it("preserves uncertainty with Cancel default, Retry without deleting, and explicit Delete anyway on connected query failure", async () => {
     const { unmount } = render(() => <ConfirmDestructiveHost />);
     let calls = 0;

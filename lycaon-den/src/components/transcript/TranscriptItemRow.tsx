@@ -386,7 +386,11 @@ export function TranscriptItemRow(props: {
                 blueprintState?.bindBlueprintPath(blueprintPath);
                 blueprintState?.openReview({ blueprintPath });
               }}
-              onApprove={() => blueprintState?.approve(blueprintPath)}
+              onApprove={() =>
+                blueprintState?.approve(blueprintPath, {
+                  reviewedContent: loadedContent ?? wireContent,
+                })
+              }
               onReject={() => {
                 blueprintState?.bindBlueprintPath(blueprintPath);
                 blueprintState?.reject();
