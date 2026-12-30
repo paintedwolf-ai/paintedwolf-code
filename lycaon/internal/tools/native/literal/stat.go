@@ -295,7 +295,7 @@ func (inv *invocation) entry(operand string, follow bool) (fseffect.EntryStat, b
 		return st, true, nil
 	}
 	err = projectpaths.PathOperationError(operand, err)
-	if reason, ok := ordinary(err); ok {
+	if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, operand, err); ok {
 		inv.fail(inv.entryFailureStatus(), operand, reason)
 		return fseffect.EntryStat{}, false, nil
 	}

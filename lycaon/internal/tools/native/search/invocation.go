@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -133,31 +131,6 @@ func capitalizeFirst(s string) string {
 		return s
 	}
 	return string(s[0]-'a'+'A') + s[1:]
-}
-
-// ordinary classifies an input failure the utility reports on stderr and
-// survives. Authority, budget and platform refusals stay typed stops.
-func ordinary(err error) (string, bool) {
-	if reject := toolrejection.AsToolReject(err); reject != nil {
-		switch reject.Code {
-		case policycode.ReadPathNotFound:
-			return projectpaths.UtilityMessage(syscall.ENOENT), true
-		case policycode.ReadIsDirectory:
-			return projectpaths.UtilityMessage(syscall.EISDIR), true
-		}
-		return "", false
-	}
-	var pathErr *projectpaths.PathError
-	if errors.As(err, &pathErr) {
-		return "", false
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return projectpaths.UtilityMessage(syscall.ENOENT), true
-	}
-	if permMsg, ok := projectpaths.PermissionUtilityMessage(err); ok {
-		return permMsg, true
-	}
-	return "", false
 }
 
 // patternRejection carries a search pattern or budget stop as its public code.

@@ -32,6 +32,16 @@ type Refusal struct {
 	Errno syscall.Errno `json:"-"`
 }
 
+// Facts supplies the same diagnostics before approval and after execution.
+func (r Refusal) Facts() map[string]any {
+	return map[string]any{
+		"path":                         r.Path,
+		"system_refusal_kind":          string(r.Kind),
+		"refused_by_file_permissions":  r.Kind == KindFilePermissions,
+		"refused_by_system_protection": r.Kind == KindSystemProtection,
+	}
+}
+
 // Error carries a classified OS refusal alongside the underlying error.
 type Error struct {
 	Refusal Refusal
@@ -68,7 +78,10 @@ func Classify(err error, path string) (Refusal, bool) {
 	case errors.Is(err, syscall.EACCES):
 		return Refusal{Kind: KindFilePermissions, Path: path, Errno: syscall.EACCES}, true
 	case errors.Is(err, syscall.EPERM):
-		kind := classifyEPERM(path)
+		kind := KindSystemRefused
+		if filepath.IsAbs(path) {
+			kind = classifyEPERM(path)
+		}
 		return Refusal{Kind: kind, Path: path, Errno: syscall.EPERM}, true
 	case errors.Is(err, fs.ErrPermission):
 		return Refusal{Kind: KindSystemRefused, Path: path}, true

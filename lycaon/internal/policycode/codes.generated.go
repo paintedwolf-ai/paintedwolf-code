@@ -11,6 +11,7 @@ var (
 	AmbientGroundingEscalated                   = Code{"AMBIENT_GROUNDING_ESCALATED", api.ToolResultUiVisibilityBenign}
 	AmbientUngroundedCompletion                 = Code{"AMBIENT_UNGROUNDED_COMPLETION", api.ToolResultUiVisibilityBenign}
 	ApprovalCanceled                            = Code{"approval_canceled", api.ToolResultUiVisibilityNormal}
+	ApprovalCreationUnavailable                 = Code{"APPROVAL_CREATION_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	ApprovalDenied                              = Code{"approval_denied", api.ToolResultUiVisibilityNormal}
 	ApprovalExpired                             = Code{"approval_expired", api.ToolResultUiVisibilityNormal}
 	ApprovalRuleDenied                          = Code{"APPROVAL_RULE_DENIED", api.ToolResultUiVisibilityNormal}
@@ -588,6 +589,7 @@ var (
 	SynthHandleNotInLegs                        = Code{"SYNTH_HANDLE_NOT_IN_LEGS", api.ToolResultUiVisibilityBenign}
 	SynthNoNewEvidence                          = Code{"SYNTH_NO_NEW_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	SynthUrlNotObserved                         = Code{"SYNTH_URL_NOT_OBSERVED", api.ToolResultUiVisibilityBenign}
+	SystemPathRefused                           = Code{"SYSTEM_PATH_REFUSED", api.ToolResultUiVisibilityBenign}
 	TaskReviewFreshWorkspaceRequired            = Code{"TASK_REVIEW_FRESH_WORKSPACE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	TaskScopeProfileReadOnly                    = Code{"TASK_SCOPE_PROFILE_READ_ONLY", api.ToolResultUiVisibilityBenign}
 	TaskScopeReadMutationDenied                 = Code{"TASK_SCOPE_READ_MUTATION_DENIED", api.ToolResultUiVisibilityBenign}

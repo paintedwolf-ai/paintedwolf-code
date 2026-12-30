@@ -172,7 +172,7 @@ func missingComponent(err error) bool {
 // utilityPathError turns a missing, non-directory, unreadable or looping
 // path into the utility's own diagnostic, printed with status 1; host
 // refusals and other errors return unchanged.
-func utilityPathError(operand string, err error) error {
+func (p *ProgramPaths) utilityPathError(operand string, err error) error {
 	var message string
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -182,7 +182,7 @@ func utilityPathError(operand string, err error) error {
 	case errors.Is(err, syscall.ELOOP):
 		message = UtilityMessage(syscall.ELOOP)
 	default:
-		if permMsg, ok := PermissionUtilityMessage(err); ok {
+		if permMsg, ok := permissionMessage(p.context.Effects.Out, operand, err); ok {
 			message = permMsg
 			break
 		}

@@ -13,6 +13,11 @@
       "emit": "guard:ambient_grounding",
       "summary": "{% if paintedwolf.missing_summary_count %}Finished worker rounds without a summary on this session: {{ paintedwolf.missing_summary_count }}{% if paintedwolf.missing_summary_workers %} ({{ paintedwolf.missing_summary_workers }}){% endif %}.{% else %}The last citation audit did not trace every cited reference to observed evidence.{% endif %}"
     },
+    "APPROVAL_CREATION_UNAVAILABLE": {
+      "category": "recoverable",
+      "emit": "guard:sandbox_approval",
+      "summary": "No access was granted for `{{ paintedwolf.path }}`."
+    },
     "APPROVAL_RULE_DENIED": {
       "branch_instruction": "Branch on Code APPROVAL_RULE_DENIED. Say what was denied and which rule denied it, then continue with the part of the task that does not need this action.",
       "category": "blocked",
@@ -3397,6 +3402,11 @@
       "category": "recoverable",
       "emit": "guard:coordinator_synthesis",
       "summary": "Synthesis cited {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report."
+    },
+    "SYSTEM_PATH_REFUSED": {
+      "category": "recoverable",
+      "emit": "guard:system_path_refused",
+      "summary": "The operating system refused an operation on `{{ paintedwolf.path }}`."
     },
     "TASK_REVIEW_FRESH_WORKSPACE_REQUIRED": {
       "branch_instruction": "Start a new reviewer worker with the registered work identity; retain earlier reviews as evidence.",

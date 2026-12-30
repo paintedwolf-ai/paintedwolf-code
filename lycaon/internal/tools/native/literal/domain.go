@@ -53,7 +53,7 @@ func (inv *invocation) domainPath(required bool) (string, bool, error) {
 func (inv *invocation) bindDomainPath(value string) (string, bool, error) {
 	bound, err := inv.paths.Bind(inv.ctx, value, false)
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, value, err); ok {
 			inv.fail(1, value, reason)
 			return "", false, nil
 		}
@@ -204,7 +204,7 @@ func validateRepoMapPath(ctx context.Context, paths *projectpaths.ProgramPaths, 
 		path = option.Values[0].Value
 	}
 	bound, err := paths.Bind(ctx, path, false)
-	if _, ok := ordinary(err); ok {
+	if _, ok := projectpaths.UtilityFailure(nil, path, err); ok {
 		return nil
 	}
 	if err != nil {
