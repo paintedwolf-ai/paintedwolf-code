@@ -1025,6 +1025,7 @@ var conventionRules = []invariants.Invariant{
 	{Name: "convention-put-replaces-whole-document", Claim: "Put replaces the whole document.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionPutReplacesWholeDocument},
 	{Name: "convention-patch-merges", Claim: "Patch operations declare merge semantics.", Anchors: []invariants.Anchor{openAPI}, Check: apiConventionPatchMerges,
 		Exempt: []invariants.Exemption{
+			{Call: "check", Finding: "violation", Key: "updateSessionQueue.op", Reason: "queue mutations dispatch by required op"},
 			{Call: "check", Finding: "violation", Key: "updateStandingWatch.revision", Reason: "the shipped Watch route uses revision for concurrency"},
 			{Call: "check", Finding: "violation", Key: "updateWatchDelivery.delivery", Reason: "switching Watch delivery requires its new value"},
 		}},
