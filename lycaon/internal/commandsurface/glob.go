@@ -184,6 +184,18 @@ type globber struct {
 	visitsLeft int
 }
 
+// globRefusal marks a directory refusal that may be skipped after a wildcard
+// when another candidate matches, and surfaced only when written literally
+// before the first wildcard or when nothing matches.
+type globRefusal interface {
+	GlobRefusal() bool
+}
+
+func isGlobRefusal(err error) bool {
+	var r globRefusal
+	return errors.As(err, &r) && r.GlobRefusal()
+}
+
 // expand matches one pattern component by component.
 func (g *globber) expand(pattern string) ([]string, error) {
 	dirOnly := strings.HasSuffix(pattern, "/")
@@ -194,12 +206,23 @@ func (g *globber) expand(pattern string) ([]string, error) {
 		pattern = strings.TrimLeft(pattern, "/")
 	}
 	components := strings.Split(pattern, "/")
+	seenWildcard := false
+	var deferredRefusal error
 	for k, component := range components {
+		if component == "**" || GlobActive(component) {
+			seenWildcard = true
+		}
 		last := k == len(components)-1
 		var next []string
 		for _, base := range candidates {
 			found, err := g.component(base, component, last && !dirOnly)
 			if err != nil {
+				if seenWildcard && isGlobRefusal(err) {
+					if deferredRefusal == nil {
+						deferredRefusal = err
+					}
+					continue
+				}
 				return nil, err
 			}
 			next = append(next, found...)
@@ -209,6 +232,9 @@ func (g *globber) expand(pattern string) ([]string, error) {
 		}
 		candidates = next
 		if len(candidates) == 0 {
+			if deferredRefusal != nil {
+				return nil, deferredRefusal
+			}
 			return nil, nil
 		}
 	}

@@ -24,11 +24,6 @@ func osDefaultWriteRoots() []string {
 	return append(standardCacheDataRoots(), platformUserCache())
 }
 
-// DefaultReadRoots returns the standing OS folders readable outside the project.
-func DefaultReadRoots() []string {
-	return osDefaultWriteRoots()
-}
-
 // DefaultWriteRootHolds reports whether path lies at or under an OS default
 // write root.
 func DefaultWriteRootHolds(path string) bool {
@@ -220,6 +215,12 @@ func NativeFilesystemRootForPath(roots, granted []string, sessionScratch, path s
 		}
 	}
 	return best, nil
+}
+
+// NativeFilesystemReadRoots returns the filesystem roots admitted for reads by
+// NativeFilesystemRootForPath.
+func NativeFilesystemReadRoots(roots, granted []string, sessionScratch string) ([]string, error) {
+	return filesystemRoots(roots, granted, sessionScratch, osDefaultWriteRoots(), platformRealization.pathAliases)
 }
 
 // UnrecordedRoots are the host folders whose changes source history never

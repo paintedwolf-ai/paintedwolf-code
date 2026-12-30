@@ -10,13 +10,13 @@ import (
 )
 
 // Kind names which operating-system layer refused a filesystem operation,
-// derived strictly from OS facts (errno, file mode, file flags, mount flags).
-// When the OS does not distinguish the cause, KindSystemRefused is reported.
+// derived strictly from OS facts (errno, file flags, mount flags, and kernel
+// access checks). When the OS does not distinguish the cause,
+// KindSystemRefused is reported.
 type Kind string
 
 const (
 	KindNone             Kind = ""
-	KindOSPrivacy        Kind = "os_privacy"
 	KindFilePermissions  Kind = "file_permissions"
 	KindSystemProtection Kind = "system_protection"
 	KindSystemRefused    Kind = "system_refused"
@@ -27,9 +27,9 @@ var ErrRefused = errors.New("operating system refused operation")
 
 // Refusal is one classified OS-level refusal for a path.
 type Refusal struct {
-	Kind  Kind
-	Path  string
-	Errno syscall.Errno
+	Kind  Kind          `json:"kind"`
+	Path  string        `json:"path,omitempty"`
+	Errno syscall.Errno `json:"-"`
 }
 
 // Error carries a classified OS refusal alongside the underlying error.
@@ -77,9 +77,9 @@ func Classify(err error, path string) (Refusal, bool) {
 	}
 }
 
-// CheckCreateInDir checks from metadata alone (lstat and statfs, never opening
-// or listing the directory) whether creating an entry inside parentDir is known
-// to be refused by the operating system.
+// CheckCreateInDir asks the operating system (via statfs, lstat, and
+// faccessat with AT_EACCESS, never opening or listing the directory) whether
+// creating an entry inside parentDir is known to be refused.
 func CheckCreateInDir(parentDir string) (Refusal, bool) {
 	clean := filepath.Clean(parentDir)
 	if clean == "" || !filepath.IsAbs(clean) {

@@ -80,44 +80,51 @@ func relativeUnderAnchor(anchor, abs string) (string, bool) {
 	return filepath.ToSlash(filepath.Join(absParts[len(anchorParts):]...)), true
 }
 
-func lookupGrantedAccess(tctx tools.ToolContext, abs string, write bool) (Access, bool) {
-	accesses := append([]pathgrant.Path(nil), tctx.Files.ApprovedFileAccess...)
+// grantedAccessEntries is the single source of granted path entries for both
+// lookupGrantedAccess and wildcard parent-chain discovery.
+func grantedAccessEntries(tctx tools.ToolContext, write bool) []pathgrant.Path {
+	entries := append([]pathgrant.Path(nil), tctx.Files.ApprovedFileAccess...)
 	if tctx.Files.FileChangeReview != nil {
-		accesses = append(accesses, tctx.Files.PreparedFileAccess...)
+		entries = append(entries, tctx.Files.PreparedFileAccess...)
 	}
+	if tctx.Files.PathGrantsSource != nil {
+		entries = append(entries, tctx.Files.PathGrantsSource(tctx.ChatSessionID(), strings.TrimSpace(tctx.Identity.ProjectID))...)
+		return entries
+	}
+	entries = append(entries, tctx.Files.PathGrants...)
+	if !write {
+		for _, root := range tctx.Files.ReadRoots {
+			if canonicalRoot := pathgrant.Canonical(root); canonicalRoot != "" {
+				entries = append(entries, pathgrant.Path{Path: canonicalRoot, Access: pathgrant.AccessRead, Tree: true})
+			}
+		}
+	}
+	return entries
+}
+
+// grantedReadRootPaths returns the paths of all read-capable grants for tctx.
+func grantedReadRootPaths(tctx tools.ToolContext) []string {
+	entries := grantedAccessEntries(tctx, false)
+	out := make([]string, 0, len(entries))
+	for _, g := range entries {
+		if p := strings.TrimSpace(g.Path); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func lookupGrantedAccess(tctx tools.ToolContext, abs string, write bool) (Access, bool) {
 	reqAccess := pathgrant.AccessRead
 	if write {
 		reqAccess = pathgrant.AccessWrite
 	}
 	protectedTarget := targetProtectedForAccess(abs, write)
-	for _, access := range accesses {
-		if !grantPermitsTarget(access, abs, reqAccess, protectedTarget) {
-			continue
-		}
-		return Access{Path: pathgrant.Canonical(access.Path), Tree: access.Tree}, true
-	}
-	if tctx.Files.PathGrantsSource != nil {
-		for _, grant := range tctx.Files.PathGrantsSource(tctx.ChatSessionID(), strings.TrimSpace(tctx.Identity.ProjectID)) {
-			if !grantPermitsTarget(grant, abs, reqAccess, protectedTarget) {
-				continue
-			}
-			return Access{Path: pathgrant.Canonical(grant.Path), Tree: grant.Tree}, true
-		}
-		return Access{}, false
-	}
-	for _, grant := range tctx.Files.PathGrants {
+	for _, grant := range grantedAccessEntries(tctx, write) {
 		if !grantPermitsTarget(grant, abs, reqAccess, protectedTarget) {
 			continue
 		}
 		return Access{Path: pathgrant.Canonical(grant.Path), Tree: grant.Tree}, true
-	}
-	if !write {
-		for _, root := range tctx.Files.ReadRoots {
-			canonicalRoot := pathgrant.Canonical(root)
-			if canonicalRoot != "" && confine.PathAtOrUnder(abs, canonicalRoot) {
-				return Access{Path: canonicalRoot, Tree: true}, true
-			}
-		}
 	}
 	return Access{}, false
 }

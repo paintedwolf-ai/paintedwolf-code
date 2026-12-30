@@ -161,39 +161,18 @@ func (g GlobFiles) rootParent(path string) bool {
 	return ok
 }
 
-// readableRootPaths collects every root that read binding can admit so
-// wildcard walks pass through their ancestors to reach them.
+// readableRootPaths derives wildcard ancestor-chain roots from the same
+// admission sources as ResolveRead (action roots, host data, native filesystem
+// read roots, and granted access entries).
 func readableRootPaths(tc tools.ToolContext) []string {
 	out := append([]string(nil), actionRootPaths(tc)...)
-	for _, p := range []string{tc.Host.SessionScratchDir, tc.Host.HostDataDir} {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
+	if host := strings.TrimSpace(tc.Host.HostDataDir); host != "" {
+		out = append(out, host)
 	}
-	out = append(out, tc.Files.GrantedWriteRoots...)
-	out = append(out, tc.Files.ReadRoots...)
-	for _, g := range tc.Files.ApprovedFileAccess {
-		if p := strings.TrimSpace(g.Path); p != "" {
-			out = append(out, p)
-		}
+	if nativeRoots, err := confine.NativeFilesystemReadRoots(workspaceRoots(tc), tc.Files.GrantedWriteRoots, tc.Host.SessionScratchDir); err == nil {
+		out = append(out, nativeRoots...)
 	}
-	if tc.Files.FileChangeReview != nil {
-		for _, g := range tc.Files.PreparedFileAccess {
-			if p := strings.TrimSpace(g.Path); p != "" {
-				out = append(out, p)
-			}
-		}
-	}
-	grants := tc.Files.PathGrants
-	if tc.Files.PathGrantsSource != nil {
-		grants = tc.Files.PathGrantsSource(tc.ChatSessionID(), strings.TrimSpace(tc.Identity.ProjectID))
-	}
-	for _, g := range grants {
-		if p := strings.TrimSpace(g.Path); p != "" {
-			out = append(out, p)
-		}
-	}
-	out = append(out, confine.DefaultReadRoots()...)
+	out = append(out, grantedReadRootPaths(tc)...)
 	return out
 }
 
@@ -220,15 +199,22 @@ func globOperand(path string) string {
 	return path
 }
 
+type globRefusalError struct{ err error }
+
+func (e globRefusalError) Error() string    { return e.err.Error() }
+func (e globRefusalError) Unwrap() error    { return e.err }
+func (globRefusalError) GlobRefusal() bool  { return true }
+
 // globDirRefusal also keeps structured read refusals on the directory being
-// walked so a refused folder surfaces its refusal instead of a missing match.
+// walked so a refused folder surfaces its refusal when written before the
+// first wildcard or when nothing matches.
 func globDirRefusal(err error) error {
 	if refusal := globRefusal(err); refusal != nil {
 		return refusal
 	}
 	var reject *toolrejection.ToolReject
 	if errors.As(err, &reject) {
-		return err
+		return globRefusalError{err: err}
 	}
 	return nil
 }

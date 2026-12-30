@@ -30,7 +30,6 @@ func TestApprovalSetupErrorReturnsTyped422InsteadOf500(t *testing.T) {
 		kind               osrefusal.Kind
 		wantActionContains string
 	}{
-		{"os_privacy", osrefusal.KindOSPrivacy, "System Settings"},
 		{"file_permissions", osrefusal.KindFilePermissions, "permissions"},
 		{"system_protection", osrefusal.KindSystemProtection, "Choose another option"},
 		{"system_refused", osrefusal.KindSystemRefused, "Choose another option"},

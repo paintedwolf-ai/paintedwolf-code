@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"testing"
 
@@ -15,10 +14,6 @@ import (
 
 func TestClassifyDistinguishesErrnoFacts(t *testing.T) {
 	dir := t.TempDir()
-	wantEPERM := KindSystemRefused
-	if runtime.GOOS == "darwin" {
-		wantEPERM = KindOSPrivacy
-	}
 	for _, tc := range []struct {
 		name      string
 		err       error
@@ -31,7 +26,7 @@ func TestClassifyDistinguishesErrnoFacts(t *testing.T) {
 		{"not exist", os.ErrNotExist, dir, KindNone, 0, false},
 		{"erofs", fmt.Errorf("mkdir: %w", syscall.EROFS), dir, KindSystemProtection, syscall.EROFS, true},
 		{"eacces", fmt.Errorf("open: %w", syscall.EACCES), dir, KindFilePermissions, syscall.EACCES, true},
-		{"eperm with path", fmt.Errorf("open: %w", syscall.EPERM), dir, wantEPERM, syscall.EPERM, true},
+		{"eperm with path", fmt.Errorf("open: %w", syscall.EPERM), dir, KindSystemRefused, syscall.EPERM, true},
 		{"eperm without path", fmt.Errorf("open: %w", syscall.EPERM), "", KindSystemRefused, syscall.EPERM, true},
 		{"generic permission", fs.ErrPermission, dir, KindSystemRefused, 0, true},
 	} {

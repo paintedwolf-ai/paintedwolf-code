@@ -25,12 +25,8 @@ func checkCreateInDir(parentDir string) (Refusal, bool) {
 	if err := unix.Statfs(parentDir, &fsStat); err == nil && fsStat.Flags&unix.ST_RDONLY != 0 {
 		return Refusal{Kind: KindSystemProtection, Path: parentDir, Errno: syscall.EROFS}, true
 	}
-	var st unix.Stat_t
-	if err := unix.Lstat(parentDir, &st); err != nil {
-		return Refusal{}, false
-	}
-	if !modePermitsCreate(st.Mode, st.Uid, st.Gid) {
-		return Refusal{Kind: KindFilePermissions, Path: parentDir, Errno: syscall.EACCES}, true
+	if err := unix.Faccessat(unix.AT_FDCWD, parentDir, unix.W_OK|unix.X_OK, unix.AT_EACCESS); err != nil {
+		return Classify(err, parentDir)
 	}
 	return Refusal{}, false
 }

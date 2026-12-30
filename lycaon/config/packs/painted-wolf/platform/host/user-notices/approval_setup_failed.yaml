@@ -2,21 +2,15 @@ surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
 title: "Approval could not be set up"
 message: >-
-  {% if path %}Could not set up the approved {{ entry_kind | default:"folder" }} at {{ path }}{% if refusal_kind == "os_privacy" %} because macOS privacy settings blocked access{% elif refusal_kind == "file_permissions" %} because file permissions do not allow creating it{% elif refusal_kind == "system_protection" %} because the location is system-protected or read-only{% elif refusal_kind == "system_refused" %} because the operating system refused the operation{% endif %}.{% else %}The approved filesystem setup could not be applied.{% endif %} Nothing was allowed or run, and the request is still waiting for your decision.
+  {% if path %}Could not set up the approved {{ entry_kind | default:"folder" }} at {{ path }}{% if refusal_kind == "file_permissions" %} because file permissions or user flags do not allow creating it{% elif refusal_kind == "system_protection" %} because the location is system-protected or read-only{% elif refusal_kind == "system_refused" %} because the operating system refused the operation{% endif %}.{% else %}The approved filesystem setup could not be applied.{% endif %} Nothing was allowed or run, and the request is still waiting for your decision.
 suggested_action: >-
-  {% if refusal_kind == "os_privacy" %}Allow access in System Settings → Privacy & Security, choose another option, or reject the request.{% elif refusal_kind == "file_permissions" %}Adjust permissions on the parent folder, choose another option, or reject the request.{% elif refusal_kind == "system_protection" %}This location cannot be changed here. Choose another option or reject the request.{% else %}Choose another option or reject the request.{% endif %}
+  {% if refusal_kind == "file_permissions" %}Adjust permissions or flags on the parent folder, choose another option, or reject the request.{% elif refusal_kind == "system_protection" %}This location cannot be changed here. Choose another option or reject the request.{% else %}Choose another option or reject the request.{% endif %}
 retryable: false
 context_schema:
   optional: [path, entry_kind, refusal_kind, reason, checkpoint_pending]
 scenarios:
   - id: default
     vars: {}
-  - id: os_privacy
-    vars:
-      path: /Users/person/Library/Mail/out
-      entry_kind: folder
-      refusal_kind: os_privacy
-      checkpoint_pending: true
   - id: file_permissions
     vars:
       path: /opt/locked/out
