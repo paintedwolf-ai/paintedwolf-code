@@ -1670,6 +1670,7 @@ WHERE r.job_id = ?1 AND m.recipient_role = 'worker'
       SELECT MAX(md.delivered_through_seq)
       FROM worker_message_deliveries md
       WHERE md.worker_id = w.id AND md.recipient_session_id = w.child_session_id
+        AND (md.generation / 4294967296) = r.ordinal
   ), 0)
 ORDER BY m.seq
 `

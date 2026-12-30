@@ -60,6 +60,12 @@ func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 	if len(missed) != 0 {
 		t.Fatalf("delivered instruction reported not applied: %+v", missed)
 	}
+	// Delivering round 2's instruction must not erase round 1's missed instruction.
+	missedRound1, err := f.store.NotApplied(t.Context(), f.coord, w.WorkerID, 1)
+	testutil.FailErr(t, "round 1 still not applied after round 2 delivery", err)
+	if len(missedRound1) != 1 || missedRound1[0].Body != "check the encoder too" {
+		t.Fatalf("round 1 not applied after round 2 delivery = %+v, want [check the encoder too]", missedRound1)
+	}
 }
 
 // A brief or agent change commits with the round, and the child session's
