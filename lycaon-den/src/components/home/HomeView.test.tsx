@@ -2,7 +2,7 @@ import { assertNamedControl } from "../../test/controls.ts";
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { applyWebEngineFact } from "../../platform/desktop/webkit-atspi-workaround.ts";
 import { loadFailed, loaded } from "../../store/load-state.ts";
-import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { ALL_PROJECTS_PAGE_SIZE } from "../../home/home-model.ts";
 import type { ProjectSummary } from "../../project/project-summary.ts";
@@ -12,13 +12,38 @@ import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx
 import type { ResidentPresence } from "../../ui/resident-surfaces.ts";
 import type { SessionMode } from "../../api/types.ts";
 import type { FrozenComposition } from "../../home/home-composition.ts";
+import type { HomeIdeaAttachment } from "../../home/idea-attachments.ts";
+import type { DroppedItem } from "../../platform/files/file-drop.ts";
 import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
 import { memoryHomeOutbox } from "../../home/launch/home-outbox-memory.ts";
+
+const intakeHooks = vi.hoisted(() => ({
+  intakeOverride: null as
+    | ((items: readonly DroppedItem[], existing: readonly HomeIdeaAttachment[]) => Promise<HomeIdeaAttachment[]>)
+    | null,
+  revoked: [] as HomeIdeaAttachment[],
+}));
+
+vi.mock("../../home/idea-attachments.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../home/idea-attachments.ts")>();
+  return {
+    ...actual,
+    intakeHomeIdeaDrop: (items: readonly DroppedItem[], existing: readonly HomeIdeaAttachment[]) =>
+      intakeHooks.intakeOverride ? intakeHooks.intakeOverride(items, existing) : actual.intakeHomeIdeaDrop(items, existing),
+    revokeHomeIdeaAttachment: (item: HomeIdeaAttachment) => {
+      intakeHooks.revoked.push(item);
+      actual.revokeHomeIdeaAttachment(item);
+    },
+  };
+});
+
 import { HomeView } from "./HomeView.tsx";
 
 type Submitted = FrozenComposition & { mode: SessionMode };
 
 beforeEach(() => {
+  intakeHooks.intakeOverride = null;
+  intakeHooks.revoked = [];
   resetAppStateSnapshotForTests();
   syncChatPrefsFromSnapshot();
   resetHomeLaunchesForTest(memoryHomeOutbox());
@@ -544,5 +569,119 @@ describe("HomeView project identity", () => {
     expect(onRename).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onRename).toHaveBeenCalledWith("p1", "Unsaved café rename");
+  });
+});
+
+describe("HomeView draft intake identity", () => {
+  function pasteFile(target: HTMLElement, file: File) {
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: { files: [file], items: [{ kind: "file", getAsFile: () => file }] },
+    });
+    target.dispatchEvent(event);
+  }
+
+  function makeAttachment(id: string, name: string): HomeIdeaAttachment {
+    return {
+      id,
+      kind: "web-file",
+      name,
+      file: new File(["bytes"], name, { type: "image/png" }),
+      mime: "image/png",
+      byteLength: 5,
+      previewUrl: `blob:${id}`,
+    };
+  }
+
+  it("discards and revokes stale intake after submit without clearing or contaminating the next draft", async () => {
+    setDefaultMode("agent");
+    let resolveIntake!: (items: HomeIdeaAttachment[]) => void;
+    let intakeStarted = false;
+    intakeHooks.intakeOverride = () => {
+      intakeStarted = true;
+      return new Promise<HomeIdeaAttachment[]>((resolve) => {
+        resolveIntake = resolve;
+      });
+    };
+    const submitted: Submitted[] = [];
+    render(() => (
+      <HomeView
+        summaries={[]}
+        section="recents"
+        registry={loaded(null)}
+        {...homeHandlers}
+        onSubmitIdea={(draft) => submitted.push(draft)}
+      />
+    ));
+
+    const input = screen.getByTestId("home-idea-input") as HTMLTextAreaElement;
+    pasteFile(input, new File(["a"], "stale.png", { type: "image/png" }));
+    await waitFor(() => expect(intakeStarted).toBe(true));
+    fireEvent.input(input, { target: { value: "First draft" } });
+    flush();
+    fireEvent.click(screen.getByTestId("home-idea-send"));
+    flush();
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]?.text).toBe("First draft");
+    expect(submitted[0]?.attachments).toEqual([]);
+
+    // User starts typing the next draft before the first draft's intake settles.
+    fireEvent.input(input, { target: { value: "Second draft" } });
+    flush();
+
+    const stale = makeAttachment("att-stale", "stale.png");
+    resolveIntake([stale]);
+    await waitFor(() => expect(intakeHooks.revoked).toContain(stale));
+
+    // Next draft text is preserved and does not inherit stale attachment.
+    expect(input.value).toBe("Second draft");
+    expect(screen.queryByTestId("home-idea-attachment-chip")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("home-idea-send"));
+    flush();
+    expect(submitted).toHaveLength(2);
+    expect(submitted[1]?.text).toBe("Second draft");
+    expect(submitted[1]?.attachments).toEqual([]);
+  });
+
+  it("preserves same-draft intake completion including after a no-op submit attempt", async () => {
+    setDefaultMode("agent");
+    let resolveIntake!: (items: HomeIdeaAttachment[]) => void;
+    let intakeStarted = false;
+    intakeHooks.intakeOverride = () => {
+      intakeStarted = true;
+      return new Promise<HomeIdeaAttachment[]>((resolve) => {
+        resolveIntake = resolve;
+      });
+    };
+    const submitted: Submitted[] = [];
+    render(() => (
+      <HomeView
+        summaries={[]}
+        section="recents"
+        registry={loaded(null)}
+        {...homeHandlers}
+        onSubmitIdea={(draft) => submitted.push(draft)}
+      />
+    ));
+
+    const input = screen.getByTestId("home-idea-input") as HTMLTextAreaElement;
+    pasteFile(input, new File(["a"], "keep.png", { type: "image/png" }));
+    await waitFor(() => expect(intakeStarted).toBe(true));
+
+    // Empty submit attempt is a no-op and must not rotate the active draft identity.
+    fireEvent.keyDown(input, { key: "Enter" });
+    flush();
+    expect(submitted).toHaveLength(0);
+
+    const kept = makeAttachment("att-keep", "keep.png");
+    resolveIntake([kept]);
+    await waitFor(() => expect(screen.queryByTestId("home-idea-attachment-chip")).not.toBeNull());
+    expect(intakeHooks.revoked).not.toContain(kept);
+
+    fireEvent.click(screen.getByTestId("home-idea-send"));
+    flush();
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]?.attachments.map((a) => a.name)).toEqual(["keep.png"]);
   });
 });

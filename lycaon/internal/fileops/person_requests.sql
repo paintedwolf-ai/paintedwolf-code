@@ -2,4 +2,4 @@
    -- codegen:SourceFileRequestState.active:start
    'queued', 'running'
    -- codegen:SourceFileRequestState.active:end
- ) THEN 0 ELSE 1 END,COALESCE(completed_at, created_at) DESC,id LIMIT 100
+ ) THEN 0 ELSE 1 END,strftime('%Y-%m-%dT%H:%M:%f', COALESCE(completed_at, created_at)) DESC,COALESCE(completed_at, created_at) DESC,id LIMIT 100

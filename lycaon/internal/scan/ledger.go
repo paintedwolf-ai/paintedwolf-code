@@ -48,8 +48,10 @@ func (s *IgnoreStore) FindingLedger(ctx context.Context, canonicalPath string, r
 	if order.descending {
 		descending = "1"
 	}
+	asOf := time.Now().UTC()
+	filter.AsOfDate = asOf.Format(time.DateOnly)
 	scope := pagecursor.Scope(canonicalPath, filter.FilterJson, string(order.key), descending)
-	out, err := findingLedgerPageWithQueries(ctx, s.tx.queries, filter, order, scope, req.Cursor, req.Limit)
+	out, err := findingLedgerPageWithQueries(ctx, s.tx.queries, filter, order, scope, req.Cursor, req.Limit, asOf)
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +73,17 @@ func (s *IgnoreStore) FindingLedgerExport(
 	req api.FindingLedgerQueryRequest,
 	maxEntries int,
 ) ([]api.FindingLedgerEntry, error) {
+	return s.findingLedgerExportAt(ctx, canonicalPath, req, maxEntries, MaxLedgerPageSize, time.Now().UTC())
+}
+
+func (s *IgnoreStore) findingLedgerExportAt(
+	ctx context.Context,
+	canonicalPath string,
+	req api.FindingLedgerQueryRequest,
+	maxEntries int,
+	pageSize int,
+	asOf time.Time,
+) ([]api.FindingLedgerEntry, error) {
 	if s == nil {
 		return nil, fmt.Errorf("scan store not configured")
 	}
@@ -80,10 +93,15 @@ func (s *IgnoreStore) FindingLedgerExport(
 	if maxEntries <= 0 {
 		return nil, fmt.Errorf("invalid finding ledger export limit %d", maxEntries)
 	}
+	if pageSize <= 0 || pageSize > MaxLedgerPageSize {
+		pageSize = MaxLedgerPageSize
+	}
+	asOf = asOf.UTC()
 	filter, err := newLedgerFilter(canonicalPath, req)
 	if err != nil {
 		return nil, err
 	}
+	filter.AsOfDate = asOf.Format(time.DateOnly)
 	order, err := ledgerSortOrder(req.Sort, req.Order)
 	if err != nil {
 		return nil, err
@@ -101,8 +119,8 @@ func (s *IgnoreStore) FindingLedgerExport(
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.tx.queries.WithTx(tx)
 
-	return collectLedgerExportPages(ctx, maxEntries, func(ctx context.Context, cursor string, pageSize int) (*api.FindingLedgerResponse, error) {
-		return findingLedgerPageWithQueries(ctx, qtx, filter, order, scope, cursor, pageSize)
+	return collectLedgerExportPages(ctx, maxEntries, func(ctx context.Context, cursor string, _ int) (*api.FindingLedgerResponse, error) {
+		return findingLedgerPageWithQueries(ctx, qtx, filter, order, scope, cursor, pageSize, asOf)
 	})
 }
 
@@ -176,6 +194,7 @@ func findingLedgerPageWithQueries(
 	scope string,
 	cursor string,
 	limit int,
+	asOf time.Time,
 ) (*api.FindingLedgerResponse, error) {
 	offset := 0
 	if cursor != "" {
@@ -196,7 +215,7 @@ func findingLedgerPageWithQueries(
 		return nil, fmt.Errorf("count finding ledger: %w", err)
 	}
 	total := int(total64)
-	entries, err := ledgerPageWithQueries(ctx, queries, filter, order, limit, offset)
+	entries, err := ledgerPageWithQueries(ctx, queries, filter, order, limit, offset, asOf)
 	if err != nil {
 		return nil, err
 	}
@@ -214,14 +233,15 @@ func findingLedgerPageWithQueries(
 	return out, nil
 }
 
-func ledgerPageWithQueries(ctx context.Context, queries *db.Queries, filter db.CountFindingLedgerParams, order ledgerOrder, limit, offset int) ([]api.FindingLedgerEntry, error) {
+func ledgerPageWithQueries(ctx context.Context, queries *db.Queries, filter db.CountFindingLedgerParams, order ledgerOrder, limit, offset int, asOf time.Time) ([]api.FindingLedgerEntry, error) {
 	descending := int64(0)
 	if order.descending {
 		descending = 1
 	}
 	rows, err := queries.ListFindingLedger(ctx, db.ListFindingLedgerParams{
 		CanonicalPath: filter.CanonicalPath, FilterJson: filter.FilterJson,
-		SortKey: string(order.key), SortDescending: descending,
+		AsOfDate: filter.AsOfDate,
+		SortKey:  string(order.key), SortDescending: descending,
 		PageLimit: int64(limit), PageOffset: int64(offset),
 	})
 	if err != nil {
@@ -229,7 +249,7 @@ func ledgerPageWithQueries(ctx context.Context, queries *db.Queries, filter db.C
 	}
 	out := make([]api.FindingLedgerEntry, 0, len(rows))
 	for _, row := range rows {
-		entry, err := ledgerEntryFrom(row)
+		entry, err := ledgerEntryFrom(row, asOf)
 		if err != nil {
 			return nil, err
 		}
@@ -238,7 +258,7 @@ func ledgerPageWithQueries(ctx context.Context, queries *db.Queries, filter db.C
 	return out, nil
 }
 
-func ledgerEntryFrom(row db.ListFindingLedgerRow) (api.FindingLedgerEntry, error) {
+func ledgerEntryFrom(row db.ListFindingLedgerRow, asOf time.Time) (api.FindingLedgerEntry, error) {
 	var finding api.SecurityFinding
 	if err := json.Unmarshal([]byte(row.FindingJson), &finding); err != nil {
 		return api.FindingLedgerEntry{}, fmt.Errorf("decode ledger finding %s: %w", row.Fingerprint, err)
@@ -273,7 +293,7 @@ func ledgerEntryFrom(row db.ListFindingLedgerRow) (api.FindingLedgerEntry, error
 			ExecutionMoved: row.LeftExecution != "" && row.SeriesExecution != "" && row.LeftExecution != row.SeriesExecution,
 		}
 	}
-	if ignore := ledgerIgnoreFrom(row); ignore != nil {
+	if ignore := ledgerIgnoreFrom(row, asOf); ignore != nil {
 		entry.Ignore = ignore
 	}
 	return entry, nil
@@ -293,7 +313,7 @@ func ledgerLastSeen(state api.FindingLedgerState, lastEvent time.Time, seriesCom
 }
 
 // Keep lapsed ignore decisions to explain reopened findings.
-func ledgerIgnoreFrom(row db.ListFindingLedgerRow) *api.FindingIgnore {
+func ledgerIgnoreFrom(row db.ListFindingLedgerRow, asOf time.Time) *api.FindingIgnore {
 	if strings.TrimSpace(row.IgnoreEntryID) == "" {
 		return nil
 	}
@@ -304,7 +324,7 @@ func ledgerIgnoreFrom(row db.ListFindingLedgerRow) *api.FindingIgnore {
 		Justification: api.FindingIgnoreJustification(row.IgnoreJustification),
 		ExpiresOn:     strings.TrimSpace(row.IgnoreExpires),
 	}
-	ignore.Expired = scanignore.IgnoreEntry{Expires: ignore.ExpiresOn}.Expired(time.Now().UTC())
+	ignore.Expired = scanignore.IgnoreEntry{Expires: ignore.ExpiresOn}.Expired(asOf)
 	return ignore
 }
 

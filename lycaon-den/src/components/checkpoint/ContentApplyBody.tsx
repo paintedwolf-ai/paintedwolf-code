@@ -7,7 +7,7 @@ import { openFilesSurface } from "../../platform/navigation/open-files-surface.t
 import { resolveSourceRequest } from "../../platform/navigation/open-source.ts";
 import { ActionsZone, approvalKeyHandler, RedirectRail, ShellCard, ShellHeader, ShellScroll, useApprovalCollapse } from "./ApprovalShell.tsx";
 import { checkpointRowLabel } from "./checkpoint-row-label.ts";
-import type { ApprovalCardProps } from "./approval-card-types.ts";
+import type { ApprovalCardProps, ContentSkipSelection } from "./approval-card-types.ts";
 
 export function ContentApplyBody(props: ApprovalCardProps) {
   const copy = APPROVALS_COPY.card;
@@ -21,15 +21,29 @@ export function ContentApplyBody(props: ApprovalCardProps) {
   const hasHunks = () => hunks().length > 0;
   const idsForSelection = (ids: ReadonlySet<string>) => hunks().filter((hunk) => ids.has(hunk.id)).map((hunk) => hunk.id);
   const selectedCount = () => idsForSelection(selectedHunks()).length;
+  const hasSelection = () => !hasHunks() || selectedCount() > 0;
+
+  const buildSelection = (): ContentSkipSelection | null => {
+    const all = hunks();
+    if (all.length === 0) return { decision: "approve" };
+    const ids = idsForSelection(selection);
+    if (ids.length === 0) return null;
+    if (ids.length < all.length) {
+      return { decision: "approve_partial", approvedHunks: ids };
+    }
+    return { decision: "approve" };
+  };
 
   const approve = () => {
-    const ids = idsForSelection(selection);
-    if (ids.length === 0) return;
-    if (ids.length < hunks().length) {
-      props.onContentApply({ decision: "approve_partial", approvedHunks: ids });
-    } else {
-      props.onContentApply({ decision: "approve" });
-    }
+    const body = buildSelection();
+    if (!body) return;
+    props.onContentApply(body);
+  };
+
+  const skip = (mode: "day" | "always") => {
+    const body = buildSelection();
+    if (!body) return;
+    props.onSkipReviewPath?.(mode, body);
   };
 
   const no = (withGuidance: boolean) =>
@@ -61,7 +75,7 @@ export function ContentApplyBody(props: ApprovalCardProps) {
 
   const onCardKeyDown = approvalKeyHandler({
     enabled: () =>
-      !props.resolving && !collapse.minimized() && idsForSelection(selection).length > 0,
+      !props.resolving && !collapse.minimized() && (!hasHunks() || idsForSelection(selection).length > 0),
     onPrimary: approve,
     onNo: () => no(false),
     get onGrantMenu() { return props.onSkipReviewPath ? () => setSkipOpen(true) : undefined; },
@@ -154,12 +168,10 @@ export function ContentApplyBody(props: ApprovalCardProps) {
                   meta: copy.grantMenu.skipAlwaysMeta,
                 },
               ]}
-              disabled={props.resolving}
+              disabled={props.resolving || !hasSelection()}
               open={skipOpen()}
               onOpenChange={setSkipOpen}
-              onPick={(mode) =>
-                props.onSkipReviewPath?.(mode === "day" ? "day" : "always")
-              }
+              onPick={(mode) => skip(mode === "day" ? "day" : "always")}
               testid="content-apply-skip-face"
             />
           </Show>
@@ -167,7 +179,7 @@ export function ContentApplyBody(props: ApprovalCardProps) {
         primary={{
           label: copy.apply,
           onPrimary: approve,
-          disabled: selectedCount() === 0,
+          disabled: !hasSelection(),
           testid: "content-apply-approve",
         }}
       />

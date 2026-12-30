@@ -33,6 +33,9 @@ func ObservedCitations(ev Ledger) []ObservedCitation {
 		out = append(out, c)
 	}
 	for _, handle := range HandlesSorted(ev) {
+		if ev.BodyUnavailable(handle) {
+			continue
+		}
 		rec, ok := ev.Handles[handle]
 		if !ok {
 			continue
@@ -42,6 +45,7 @@ func ObservedCitations(ev Ledger) []ObservedCitation {
 			add(ObservedCitation{Token: u, URL: u, Kind: ObservedCitationKindURL, Fidelity: tier})
 		}
 		pathLineSeen := map[string]struct{}{}
+		pathsWithGrepLines := map[string]struct{}{}
 		for path, lines := range rec.grepLines {
 			path = fileNorm.Normalize(path)
 			ptier := pathTrustOnRecord(rec, path)
@@ -54,6 +58,7 @@ func ObservedCitations(ev Ledger) []ObservedCitation {
 				}
 				token := pathLineCitationKey(path, line)
 				pathLineSeen[path+"|"+token] = struct{}{}
+				pathsWithGrepLines[path] = struct{}{}
 				add(ObservedCitation{
 					Token:    token,
 					Path:     path,
@@ -63,7 +68,9 @@ func ObservedCitations(ev Ledger) []ObservedCitation {
 				})
 			}
 		}
-		for _, path := range IndexedPathsForRecord(rec) {
+		primaryPath := fileNorm.Normalize(rec.Path)
+		indexedPaths := IndexedPathsForRecord(rec)
+		for _, path := range indexedPaths {
 			path = fileNorm.Normalize(path)
 			ptier := pathTrustOnRecord(rec, path)
 			if ptier == "" {
@@ -74,10 +81,13 @@ func ObservedCitations(ev Ledger) []ObservedCitation {
 					ptier = t
 				}
 			}
-			hasLines := false
-			if len(rec.LineRanges) > 0 {
+			_, hasLines := pathsWithGrepLines[path]
+			if len(rec.grepLines) == 0 && len(rec.LineRanges) > 0 && (primaryPath == "" && len(indexedPaths) == 1 || path == primaryPath) {
 				for _, rng := range rec.LineRanges {
 					for line := rng.Start; line <= rng.End; line++ {
+						if line <= 0 {
+							continue
+						}
 						token := pathLineCitationKey(path, line)
 						if _, ok := pathLineSeen[path+"|"+token]; ok {
 							continue

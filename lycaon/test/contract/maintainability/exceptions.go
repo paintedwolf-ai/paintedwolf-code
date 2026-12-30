@@ -19,6 +19,13 @@ type artifactException struct {
 	Reason   string `json:"reason"`
 }
 
+var exceptionTopLevelKeys = map[string]bool{
+	"category": true,
+	"artifact": true,
+	"cap":      true,
+	"reason":   true,
+}
+
 func loadExceptions(tree *workingTree, policy *sizebudget.Policy) error {
 	if policy.Exceptions == nil {
 		policy.Exceptions = map[string]map[string]sizebudget.Exception{}
@@ -33,6 +40,9 @@ func loadExceptions(tree *workingTree, policy *sizebudget.Policy) error {
 		raw, err := tree.read(path)
 		if err != nil {
 			return fmt.Errorf("read exception: %w", err)
+		}
+		if err := validateStrictJSONKeys(raw, exceptionTopLevelKeys); err != nil {
+			return fmt.Errorf("decode exception %s: %w", path, err)
 		}
 		var record artifactException
 		decoder := json.NewDecoder(bytes.NewReader(raw))

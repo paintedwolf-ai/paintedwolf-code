@@ -207,3 +207,184 @@ func TestEditorConfigReportsLineWidthAndContributingFiles(t *testing.T) {
 		t.Fatalf("off kept width %d", got.Settings.LineWidth)
 	}
 }
+
+func padToSize(prefix, padChar, suffix string, targetBytes int) string {
+	pad := targetBytes - len(prefix) - len(suffix)
+	if pad < 0 {
+		panic("padToSize: targetBytes smaller than prefix+suffix")
+	}
+	return prefix + strings.Repeat(padChar, pad) + suffix
+}
+
+func TestOversizedConfigFileStopsSearchAcrossAllParsers(t *testing.T) {
+	cases := []struct {
+		name      string
+		tool      api.FormatTool
+		fileName  string
+		targetRel string
+		parent    string
+		atLimit   string
+		wantWidth int
+	}{
+		{
+			name:      "json",
+			tool:      api.FormatToolPrettier,
+			fileName:  ".prettierrc.json",
+			targetRel: "sub/a.ts",
+			parent:    `{"printWidth": 120}`,
+			atLimit:   padToSize(`{"printWidth": 90`, " ", `}`, MaxFileBytes),
+			wantWidth: 90,
+		},
+		{
+			name:      "jsonc",
+			tool:      api.FormatToolBiome,
+			fileName:  "biome.jsonc",
+			targetRel: "sub/a.ts",
+			parent:    `{"formatter": {"lineWidth": 120}}`,
+			atLimit:   padToSize(`{"formatter": {"lineWidth": 90}} //`, "x", ``, MaxFileBytes),
+			wantWidth: 90,
+		},
+		{
+			name:      "yaml",
+			tool:      api.FormatToolPrettier,
+			fileName:  ".prettierrc.yaml",
+			targetRel: "sub/a.ts",
+			parent:    "printWidth: 120\n",
+			atLimit:   padToSize("printWidth: 90\n#", "x", "", MaxFileBytes),
+			wantWidth: 90,
+		},
+		{
+			name:      "yaml-documents",
+			tool:      api.FormatToolClangFormat,
+			fileName:  ".clang-format",
+			targetRel: "sub/a.cc",
+			parent:    "ColumnLimit: 120\n",
+			atLimit:   padToSize("ColumnLimit: 90\n#", "x", "", MaxFileBytes),
+			wantWidth: 90,
+		},
+		{
+			name:      "toml",
+			tool:      api.FormatToolRustfmt,
+			fileName:  "rustfmt.toml",
+			targetRel: "sub/lib.rs",
+			parent:    "max_width = 120\n",
+			atLimit:   padToSize("max_width = 90\n#", "x", "", MaxFileBytes),
+			wantWidth: 90,
+		},
+		{
+			name:      "toml-sectioned-pyproject",
+			tool:      api.FormatToolBlack,
+			fileName:  "pyproject.toml",
+			targetRel: "sub/a.py",
+			parent:    "[tool.black]\nline-length = 120\n",
+			atLimit:   padToSize("[tool.black]\nline-length = 90\n#", "x", "", MaxFileBytes),
+			wantWidth: 90,
+		},
+		{
+			name:      "ini",
+			tool:      api.FormatToolSqlfluff,
+			fileName:  ".sqlfluff",
+			targetRel: "sub/a.sql",
+			parent:    "[sqlfluff]\nmax_line_length = 120\n",
+			atLimit:   padToSize("[sqlfluff]\nmax_line_length = 90\n#", "x", "", MaxFileBytes),
+			wantWidth: 90,
+		},
+		{
+			name:      "keyvalue",
+			tool:      api.FormatToolScalafmt,
+			fileName:  ".scalafmt.conf",
+			targetRel: "sub/A.scala",
+			parent:    "maxColumn = 120\n",
+			atLimit:   padToSize("maxColumn = 90\n#", "x", "", MaxFileBytes),
+			wantWidth: 90,
+		},
+		{
+			name:      "elixir-formatter",
+			tool:      api.FormatToolMixFormat,
+			fileName:  ".formatter.exs",
+			targetRel: "sub/a.ex",
+			parent:    "[line_length: 120]\n",
+			atLimit:   padToSize("[line_length: 90]\n#", "x", "", MaxFileBytes),
+			wantWidth: 90,
+		},
+		{
+			name:      "xml-phpcs",
+			tool:      api.FormatToolPhpcs,
+			fileName:  "phpcs.xml",
+			targetRel: "sub/a.php",
+			parent:    `<ruleset><rule ref="Generic.Files.LineLength"><properties><property name="lineLimit" value="120"/></properties></rule></ruleset>`,
+			atLimit:   padToSize(`<ruleset><rule ref="Generic.Files.LineLength"><properties><property name="lineLimit" value="90"/></properties></rule><!--`, "x", `--></ruleset>`, MaxFileBytes),
+			wantWidth: 90,
+		},
+		{
+			name:      "xml-checkstyle",
+			tool:      api.FormatToolCheckstyle,
+			fileName:  "checkstyle.xml",
+			targetRel: "sub/A.java",
+			parent:    `<module name="Checker"><module name="LineLength"><property name="max" value="120"/></module></module>`,
+			atLimit:   padToSize(`<module name="Checker"><module name="LineLength"><property name="max" value="90"/></module><!--`, "x", `--></module>`, MaxFileBytes),
+			wantWidth: 90,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if len(c.atLimit) != MaxFileBytes {
+				t.Fatalf("atLimit len = %d, want %d", len(c.atLimit), MaxFileBytes)
+			}
+			got, ok := resolveTool(t, map[string]string{
+				c.fileName:          c.parent,
+				"sub/" + c.fileName: c.atLimit,
+			}, c.targetRel, c.tool)
+			if !ok || got.Settings.LineWidth != c.wantWidth || got.Configs[0] != "sub/"+c.fileName {
+				t.Fatalf("at limit: got %+v (ok=%v), want width %d from sub/%s", got, ok, c.wantWidth, c.fileName)
+			}
+
+			tooLarge := c.atLimit + " "
+			if got, ok := resolveTool(t, map[string]string{
+				c.fileName:          c.parent,
+				"sub/" + c.fileName: tooLarge,
+			}, c.targetRel, c.tool); ok {
+				t.Fatalf("one byte above limit: got %+v, want not usable (no defaults, no parent fallback)", got)
+			}
+		})
+	}
+}
+
+func TestElixirFormatterRequiresCompleteNumberAndJSONCComments(t *testing.T) {
+	// Expression `80 + 20` is not a complete integer literal, so it must not be read as 80.
+	got, ok := resolveTool(t, map[string]string{
+		".formatter.exs": "[line_length: 80 + 20]\n",
+	}, "a.ex", api.FormatToolMixFormat)
+	if !ok || got.Settings.LineWidth != 98 {
+		t.Fatalf("line_length: 80 + 20 gave %+v (ok=%v), want default 98 (not 80)", got, ok)
+	}
+	got, ok = resolveTool(t, map[string]string{
+		".formatter.exs": "[line_length: 100 # width\n]\n",
+	}, "a.ex", api.FormatToolMixFormat)
+	if !ok || got.Settings.LineWidth != 100 {
+		t.Fatalf("complete number with comment gave %+v (ok=%v), want 100", got, ok)
+	}
+
+	// Unterminated block comment in JSONC must be refused.
+	if got, ok := resolveTool(t, map[string]string{
+		"biome.jsonc": `{"formatter": {"lineWidth": 100}} /* unterminated`,
+	}, "a.ts", api.FormatToolBiome); ok {
+		t.Fatalf("unterminated JSONC comment gave %+v, want refusal", got)
+	}
+
+	// Block comment splitting digits must separate tokens with a space, not join 1/*x*/20 into 120.
+	if got, ok := resolveTool(t, map[string]string{
+		"biome.jsonc": `{"formatter": {"lineWidth": 1/*x*/20}}`,
+	}, "a.ts", api.FormatToolBiome); ok {
+		t.Fatalf("1/*x*/20 in JSONC gave %+v, want refusal", got)
+	}
+
+	// Valid block comment separating tokens still works.
+	got, ok = resolveTool(t, map[string]string{
+		"biome.jsonc": `{"formatter": /* ok */ {"lineWidth": 110, /* trailing */}}`,
+	}, "a.ts", api.FormatToolBiome)
+	if !ok || got.Settings.LineWidth != 110 {
+		t.Fatalf("valid JSONC block comments gave %+v (ok=%v), want 110", got, ok)
+	}
+}

@@ -406,3 +406,52 @@ func TestEntryFrameAndTrustedPathRefuseMismatchedObjects(t *testing.T) {
 		t.Fatal("opened a directory where a regular file is required")
 	}
 }
+
+func TestBrokerReportsTypedNotFoundForMissingProgram(t *testing.T) {
+	_, client, _ := startTestBrokerAgent(t)
+	null, err := os.Open("/dev/null")
+	testutil.FailErr(t, "open /dev/null", err)
+	defer func() { _ = null.Close() }()
+
+	tmp := t.TempDir()
+	missingAbs := filepath.Join(tmp, "missing-dpkg-query")
+	notExec := filepath.Join(tmp, "not-executable")
+	testutil.FailErr(t, "write non-executable file", os.WriteFile(notExec, []byte("#!/bin/sh\n"), 0o644))
+	existingProg, err := lookPath("sh", []string{"PATH=/usr/bin:/bin"})
+	testutil.FailErr(t, "resolve sh", err)
+	missingDir := filepath.Join(tmp, "missing-workdir")
+
+	cases := []struct {
+		name      string
+		argv      []string
+		dir       string
+		wantCode  string
+		wantError bool
+	}{
+		{name: "missing absolute path", argv: []string{missingAbs, "-S", "/opt/bin"}, dir: "/", wantCode: launchbroker.ErrorCodeNotFound, wantError: true},
+		{name: "missing bare name on PATH", argv: []string{"definitely-missing-package-manager"}, dir: "/", wantCode: launchbroker.ErrorCodeNotFound, wantError: true},
+		{name: "non-executable file is not not_found", argv: []string{notExec}, dir: "/", wantCode: "", wantError: true},
+		{name: "program exists, folder missing", argv: []string{existingProg, "-c", "true"}, dir: missingDir, wantCode: "", wantError: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			channel, err := launchbroker.Send(client, launchbroker.Request{
+				Argv:        tc.argv,
+				Environment: []string{"PATH=" + tmp},
+				Dir:         tc.dir,
+			}, null, null, null)
+			testutil.FailErr(t, "send request", err)
+			defer func() { _ = channel.Close() }()
+
+			ev, err := launchbroker.ReadEvent(channel)
+			testutil.FailErr(t, "read event", err)
+			if tc.wantError && ev.Error == "" {
+				t.Fatalf("event = %+v, want non-empty Error", ev)
+			}
+			if ev.ErrorCode != tc.wantCode {
+				t.Fatalf("event.ErrorCode = %q, want %q (event=%+v)", ev.ErrorCode, tc.wantCode, ev)
+			}
+		})
+	}
+}

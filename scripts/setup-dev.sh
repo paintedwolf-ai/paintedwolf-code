@@ -9,28 +9,41 @@ if [[ "${1:-}" == "--ci-inputs" ]]; then
   exec bash "$ROOT/scripts/ci_policy/provision.sh" "$@"
 fi
 
-if [[ "${1:-}" == "--frontend" ]]; then
-  (cd "${ROOT}/lycaon-den" && bun install --frozen-lockfile)
+if [[ $# -gt 0 ]]; then
+  do_frontend=0
+  do_notices_tools=0
+  do_shell_resources=0
+  do_workspace_cache=0
+  do_release_cache=0
+  for arg in "$@"; do
+    case "${arg}" in
+      --frontend) do_frontend=1 ;;
+      --notices-tools) do_notices_tools=1 ;;
+      --shell-resources) do_shell_resources=1 ;;
+      --workspace-cache) do_workspace_cache=1 ;;
+      --release-cache) do_release_cache=1 ;;
+      *)
+        echo "usage: ./task setup-dev [-- --ci-inputs|--frontend|--shell-resources|--notices-tools|--workspace-cache|--release-cache]" >&2
+        exit 2
+        ;;
+    esac
+  done
+  if (( do_frontend )); then
+    (cd "${ROOT}/lycaon-den" && bun install --frozen-lockfile)
+  fi
+  if (( do_notices_tools )); then
+    bash "${ROOT}/scripts/licenses-notices.sh" --tools
+  fi
+  if (( do_shell_resources )); then
+    bash "${ROOT}/scripts/licenses-notices.sh"
+  fi
+  if (( do_workspace_cache )); then
+    bash "${ROOT}/scripts/warm-workspace-build.sh"
+  fi
+  if (( do_release_cache )); then
+    bash "${ROOT}/scripts/warm-release-build.sh"
+  fi
   exit 0
-fi
-
-if [[ "${1:-}" == "--shell-resources" ]]; then
-  exec bash "${ROOT}/scripts/licenses-notices.sh"
-fi
-
-if [[ "${1:-}" == "--notices-tools" ]]; then
-  exec bash "${ROOT}/scripts/licenses-notices.sh" --tools
-fi
-
-if [[ "${1:-}" == "--workspace-cache" ]]; then
-  exec bash "${ROOT}/scripts/warm-workspace-build.sh"
-fi
-if [[ "${1:-}" == "--release-cache" ]]; then
-  exec bash "${ROOT}/scripts/warm-release-build.sh"
-fi
-if [[ $# != 0 ]]; then
-  echo "usage: ./task setup-dev [-- --ci-inputs|--frontend|--shell-resources|--notices-tools|--workspace-cache|--release-cache]" >&2
-  exit 2
 fi
 
 version_at_least() {

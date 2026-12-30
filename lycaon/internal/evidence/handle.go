@@ -43,10 +43,13 @@ func ResolveHandleTokens(ev Ledger, tokens []string) []string {
 // When kinds is empty, any kind matches.
 func HandleForPath(ev Ledger, path string, kinds ...string) (string, bool) {
 	path = NormalizeLedgerPath(path)
-	if path == "" || ev.ByPath == nil {
+	if path == "" {
 		return "", false
 	}
-	handles := ev.ByPath[path]
+	handles := ev.byPathOrder[path]
+	if len(handles) == 0 {
+		handles = ev.ByPath[path]
+	}
 	if len(handles) == 0 {
 		return "", false
 	}
@@ -159,6 +162,16 @@ func NamespaceLedger(ev Ledger, legID string) Ledger {
 	}
 	for path, tier := range ev.PathFidelity {
 		out.PathFidelity[path] = mergePathFidelity(out.PathFidelity[path], tier)
+	}
+	if len(ev.unavailableBodies) > 0 {
+		out.unavailableBodies = make(map[string]struct{}, len(ev.unavailableBodies))
+		for handle := range ev.unavailableBodies {
+			if prefixed, ok := handleMap[handle]; ok {
+				out.unavailableBodies[prefixed] = struct{}{}
+			} else if trimmed := strings.TrimSpace(handle); trimmed != "" {
+				out.unavailableBodies[legID+":"+trimmed] = struct{}{}
+			}
+		}
 	}
 	return out
 }

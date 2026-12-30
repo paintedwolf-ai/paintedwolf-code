@@ -90,9 +90,10 @@ func inferPlanPhase(milestones PlanMilestones, text string, skipped SkippedPhase
 		if !ok {
 			return 0, nil, fmt.Errorf("plan milestone %q has no host completion predicate", m.ID)
 		}
-		items[i] = checkItem{label: m.Label, done: skipped.has(m.SkippedBy)}
-		in := planMilestoneInput{text: text, skipped: skipped.has(m.SkippedBy), snap: snap}
-		if reached == len(milestones) && !complete(in) {
+		isSkipped := skipped.has(m.SkippedBy)
+		items[i] = checkItem{label: m.Label, done: isSkipped}
+		in := planMilestoneInput{text: text, snap: snap}
+		if reached == len(milestones) && !isSkipped && !complete(in) {
 			reached = i
 		}
 	}

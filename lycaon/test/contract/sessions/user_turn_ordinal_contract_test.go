@@ -7,16 +7,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// turnOrdinalTranscript holds one row of every shape that decides whether a
-// user-role message opens a turn, so the SQL and Go counters are compared over
-// the disagreements rather than over the easy case.
+// turnOrdinalTranscript interleaves assistant, continuation, internal host, and
+// workflow boundary rows between visible user turns so UserTurnOrdinal (count)
+// and UserIntentBoundary (index after the newest visible user intent) diverge.
 func turnOrdinalTranscript() []wire.Message {
 	now := time.Now().UTC()
 	msg := func(m wire.Message) wire.Message {
@@ -30,23 +29,26 @@ func turnOrdinalTranscript() []wire.Message {
 		return m
 	}
 	return []wire.Message{
-		// Counts: three plain user turns.
+		// Turn 1 (index 0).
 		msg(wire.Message{Role: wire.MessageRoleUser}),
-		msg(wire.Message{Role: wire.MessageRoleUser, Visibility: wire.MessageVisibilityTranscript}),
-		msg(wire.Message{Role: wire.MessageRoleUser}),
-		// Does not count: explicit user direction delivered inside the open turn.
-		msg(wire.Message{Role: wire.MessageRoleUser, Kind: wire.MessageKindUserContinuation}),
-		// Does not count: assistant and tool rows.
+		// Interleaved assistant row (index 1).
 		msg(wire.Message{Role: wire.MessageRoleAssistant, Origin: wire.MessageOriginModel, Authority: wire.ContentAuthorityNone}),
-		// Does not count: an internal host row (kick, ambient boundary).
+		// Interleaved continuation inside open turn (index 2).
+		msg(wire.Message{Role: wire.MessageRoleUser, Kind: wire.MessageKindUserContinuation}),
+		// Turn 2 (index 3).
+		msg(wire.Message{Role: wire.MessageRoleUser, Visibility: wire.MessageVisibilityTranscript}),
+		// Interleaved internal host row (index 4).
 		msg(wire.Message{
 			Role:       wire.MessageRoleUser,
 			Origin:     wire.MessageOriginHost,
 			Authority:  wire.ContentAuthoritySystem,
 			Visibility: wire.MessageVisibilityInternal,
 		}),
-		// Does not count: workflow span bookkeeping, by kind with and without its payload.
+		// Interleaved workflow span bookkeeping without payload (index 5).
 		msg(wire.Message{Role: wire.MessageRoleUser, Kind: wire.MessageKindWorkflowBoundary}),
+		// Turn 3 (index 6) -> UserIntentBoundary is 7, UserTurnOrdinal is 3.
+		msg(wire.Message{Role: wire.MessageRoleUser}),
+		// Trailing workflow boundary with payload (index 7).
 		msg(wire.Message{
 			Role:             wire.MessageRoleUser,
 			Kind:             wire.MessageKindWorkflowBoundary,
@@ -57,25 +59,21 @@ func turnOrdinalTranscript() []wire.Message {
 
 // The source ledger stamps api.UserTurnOrdinal on every write and the session
 // wire publishes it, so a client can address "the turn I am in". The SQL count
-// behind Session.current_turn has to agree with the Go predicate exactly, or the
-// review lens asks for a turn no row was written against.
+// behind Session.current_turn has to agree with the Go predicate exactly, and
+// remain distinct from UserIntentBoundary's transcript index.
 func TestUserTurnOrdinalSQLMatchesGoPredicate(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	sqlDB := testdbfixture.Open(t, "user-turn-contract.db")
 
 	sqlStore := store.NewSQL(sqlDB)
-	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
 
 	sqlSess, err := sqlStore.Sessions.Create(ctx, wire.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	contractcheck.FailErr(t, "create sql session", err)
-	memSess, err := sessionStore.Sessions.Create(ctx, wire.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	contractcheck.FailErr(t, "create memory session", err)
 
 	transcript := turnOrdinalTranscript()
 	contractcheck.FailErr(t, "append sql messages", sqlStore.Transcript.AppendMessages(ctx, sqlSess.ID, transcript...))
-	contractcheck.FailErr(t, "append memory messages", sessionStore.Transcript.AppendMessages(ctx, memSess.ID, transcript...))
 
 	want := 0
 	for _, msg := range transcript {
@@ -86,19 +84,15 @@ func TestUserTurnOrdinalSQLMatchesGoPredicate(t *testing.T) {
 	if want != 3 {
 		t.Fatalf("fixture drifted: user intents = %d, want 3 user turns", want)
 	}
+	if gotBoundary := wire.UserIntentBoundary(transcript); gotBoundary != 7 || gotBoundary == want {
+		t.Fatalf("UserIntentBoundary = %d, want 7 (distinct from UserTurnOrdinal %d)", gotBoundary, want)
+	}
 
 	gotSQLSource, err := sqlStore.Transcript.ReadSourceTurn(ctx, sqlSess.ID, 0)
 	gotSQL := gotSQLSource.Number
 	contractcheck.FailErr(t, "sql user turn ordinal", err)
 	if gotSQL != want {
 		t.Fatalf("SQL CountSessionUserTurns = %d, user intents = %d", gotSQL, want)
-	}
-
-	gotMemSource, err := sessionStore.Transcript.ReadSourceTurn(ctx, memSess.ID, 0)
-	gotMem := gotMemSource.Number
-	contractcheck.FailErr(t, "memory user turn ordinal", err)
-	if gotMem != want {
-		t.Fatalf("memory UserTurnOrdinal = %d, user intents = %d", gotMem, want)
 	}
 
 	// The same number reaches the wire, which is what a turn scope cites back.

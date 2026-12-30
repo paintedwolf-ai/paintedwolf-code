@@ -1,17 +1,18 @@
 package hostresources
 
 import (
+	"errors"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/exec"
 )
 
 // Resolve executable directories at invocation time so helper lookup follows moved binaries.
-func (s *Service) execPathExtra(ids []string, resolved map[string]State) []string {
-	byID := s.definitionsByID()
+func (s *Service) execPathExtra(byID map[string]Definition, ids []string, resolved map[string]State) []string {
 	var out []string
 	seen := map[string]struct{}{}
 	for _, id := range ids {
@@ -130,25 +131,43 @@ func lookPathIn(dirs []string, stat func(string) (os.FileInfo, error)) func(stri
 			return "", osexec.ErrNotFound
 		}
 		if strings.ContainsRune(name, filepath.Separator) {
-			if executableFile(name, stat) {
+			ok, err := executableFile(name, stat)
+			if ok {
 				return name, nil
+			}
+			if err != nil {
+				return "", err
 			}
 			return "", osexec.ErrNotFound
 		}
+		var firstErr error
 		for _, dir := range dirs {
 			candidate := filepath.Join(dir, name)
-			if executableFile(candidate, stat) {
+			ok, err := executableFile(candidate, stat)
+			if ok {
 				return candidate, nil
 			}
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		if firstErr != nil {
+			return "", firstErr
 		}
 		return "", osexec.ErrNotFound
 	}
 }
 
-func executableFile(path string, stat func(string) (os.FileInfo, error)) bool {
+func executableFile(path string, stat func(string) (os.FileInfo, error)) (bool, error) {
 	info, err := stat(path)
-	if err != nil || info.IsDir() {
-		return false
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		return false, err
 	}
-	return info.Mode().Perm()&0o111 != 0
+	if info.IsDir() {
+		return false, nil
+	}
+	return info.Mode().Perm()&0o111 != 0, nil
 }

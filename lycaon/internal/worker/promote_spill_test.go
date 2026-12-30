@@ -218,7 +218,7 @@ func makeSyntheticMergeResult(mode string, status api.WorkerMergeStatus, cleanCo
 	return out
 }
 
-func assertOverlayResultInvariants(t *testing.T, out api.WorkerMergeResult, proj worker.OverlayToolResult) []byte {
+func assertOverlayResultInvariants(t *testing.T, out api.WorkerMergeResult, proj tooloutput.OverlayToolResult) []byte {
 	t.Helper()
 	raw, err := json.Marshal(proj)
 	testutil.FailErr(t, "marshal OverlayToolResult", err)
@@ -319,7 +319,7 @@ func assertOverlayResultInvariants(t *testing.T, out api.WorkerMergeResult, proj
 	return raw
 }
 
-func mustProjectOverlay(t *testing.T, out api.WorkerMergeResult) worker.OverlayToolResult {
+func mustProjectOverlay(t *testing.T, out api.WorkerMergeResult) tooloutput.OverlayToolResult {
 	t.Helper()
 	proj, err := worker.ProjectOverlayToolResult(out)
 	testutil.FailErr(t, "ProjectOverlayToolResult", err)
@@ -914,7 +914,7 @@ func TestTwoFilteredPreviewsOfSameOverlayDoNotOverwriteSpills(t *testing.T) {
 	hostDir := project.HostDataDir(dataDir, testdbseed.DefaultProjectID)
 	for _, check := range []struct {
 		name   string
-		proj   worker.OverlayToolResult
+		proj   tooloutput.OverlayToolResult
 		prefix string
 		scope  bool
 	}{

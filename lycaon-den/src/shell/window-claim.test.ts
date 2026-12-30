@@ -67,4 +67,34 @@ describe("window claim", () => {
       dispose();
     });
   });
+
+  it("ignores a stale refusal that settles after a newer width re-armed the claim", async () => {
+    let resolveFirst!: (outcome: string) => void;
+    widenWindowBy.mockImplementationOnce(
+      () => new Promise<string>((resolve) => { resolveFirst = resolve; }),
+    );
+    await createRoot(async (dispose) => {
+      const [viewport, setViewport] = createSignal(1000);
+      const claim = createWindowClaim({
+        deficitPx: () => 201,
+        rearmOn: viewport,
+      });
+      claim.claim();
+      await Promise.resolve();
+      // Window width changes before the earlier resize request resolves.
+      flush(() => setViewport(1400));
+      resolveFirst("no-room");
+      await Promise.resolve();
+      flush();
+      expect(claim.refusals()).toBe(0);
+
+      // A fresh refusal at the new width is still counted.
+      widenWindowBy.mockResolvedValueOnce("no-room");
+      claim.claim();
+      await Promise.resolve();
+      flush();
+      expect(claim.refusals()).toBe(1);
+      dispose();
+    });
+  });
 });

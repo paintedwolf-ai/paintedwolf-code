@@ -164,16 +164,18 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 	out.PhysicalWrites = writes
 	out.UnattributedEdits = unattributed
 
-	if out.Comparison == "comparable" {
-		st.window[st.next] = promptCacheSample{usage.PromptTokens, usage.CacheReadInputTokens, usage.CacheCreationInputTokens}
-		st.next = (st.next + 1) % promptCacheWindowSize
-		st.count = min(st.count+1, promptCacheWindowSize)
-	} else {
-		st.window, st.next, st.count = [promptCacheWindowSize]promptCacheSample{}, 0, 0
+	if !isLate {
+		if out.Comparison == "comparable" {
+			st.window[st.next] = promptCacheSample{usage.PromptTokens, usage.CacheReadInputTokens, usage.CacheCreationInputTokens}
+			st.next = (st.next + 1) % promptCacheWindowSize
+			st.count = min(st.count+1, promptCacheWindowSize)
+		} else {
+			st.window, st.next, st.count = [promptCacheWindowSize]promptCacheSample{}, 0, 0
+		}
 	}
 	out.Window = st.summary()
 	out.Alert = cacheWindowAlert(out.Window)
-	out.Warn = out.Alert != "" && out.Alert != st.alert
+	out.Warn = !isLate && out.Alert != "" && out.Alert != st.alert
 
 	// A late completion, retry, refresh, or failed/unreported attempt cannot
 	// overwrite the committed foreground history baseline.
@@ -207,7 +209,9 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 			}
 		}
 	}
-	st.alert = out.Alert
+	if !isLate {
+		st.alert = out.Alert
+	}
 	t.sessions.Store(key, st)
 	return out
 }

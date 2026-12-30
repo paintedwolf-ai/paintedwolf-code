@@ -22,6 +22,10 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	expectedDigest, hasDigest, ok := s.Projects.queryDependentsDigest(w, r)
+	if !ok {
+		return
+	}
 	if _, ok := s.Projects.requireProject(w, r, id); !ok {
 		return
 	}
@@ -52,9 +56,22 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if dependents.HasAny() && !force {
-		s.Projects.writeRootBusy(w, dependents)
-		return
+	if dependents.HasAny() {
+		if !force {
+			s.Projects.writeRootBusy(w, dependents)
+			return
+		}
+		if hasDigest {
+			liveDigest, err := dependents.Digest()
+			if err != nil {
+				s.responses.InternalError(w, r, err)
+				return
+			}
+			if expectedDigest != liveDigest {
+				s.Projects.writeRootBusy(w, dependents)
+				return
+			}
+		}
 	}
 	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(r.Context(), id, []string{detachedPath})
 	if err != nil {

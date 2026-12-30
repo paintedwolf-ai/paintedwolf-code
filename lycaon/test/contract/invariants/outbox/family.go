@@ -36,8 +36,8 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 
 	// Path reservations.
-	{Key: "internal/call/sql_store.go:InsertReservation", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},
-	{Key: "internal/call/sql_store.go:DeleteReservation", Reason: "releases one path reservation"},
+	{Key: "internal/call/manager_impl.go:Reserve", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},
+	{Key: "internal/call/manager_impl.go:Release", Reason: "releases one path reservation"},
 	{Key: "internal/call/sql_store.go:DeleteAllReservationsForAgent", Reason: "clears an agent's path reservations"},
 
 	// Project rows carry storage and allocation bookkeeping beside the wire.
@@ -71,7 +71,6 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/store/sql_prompt_submission.go:claimPromptSubmissionsTx", Reason: "claims queued receipts for one dispatch; the queue snapshot is published through PublishQueue"},
 	{Key: "internal/session/store/sql_prompt_submission.go:finishPromptSubmission", Reason: "finishes a claimed submission"},
 	{Key: "internal/session/store/sql_prompt_submission.go:CancelQueuedPromptSubmissions", Reason: "cancels queued receipts; the queue snapshot is published through PublishQueue"},
-	{Key: "internal/session/store/sql_prompt_submission.go:UpdateQueuedPromptSubmissionInputs", Reason: "edits queued receipt inputs; the queue snapshot is published through PublishQueue"},
 	{Key: "internal/session/store/sql_prompt_attachment.go:InterruptPromptSubmissionsBySession", Reason: "interrupts a stopped session's receipts; the stop path publishes the queue snapshot"},
 	{Key: "internal/session/store/sql_prompt_attachment.go:InterruptRunningPromptSubmissionsBySession", Reason: "interrupts a stopped session's running receipt; the stop path publishes the queue snapshot"},
 	{Key: "internal/session/store/sql_prompt_attachment.go:ReturnStoppedPromptSubmissions", Reason: "lets a stopped session's unopened receipts wait again; the stop path publishes the queue snapshot"},

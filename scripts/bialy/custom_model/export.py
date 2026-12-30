@@ -90,8 +90,13 @@ def export_owned(model_path, run, out):
     if location != out / "model":
         os.rename(location, out / "model")
         sync_directory(out)
-    if not (out / "behavior.json").exists():
-        atomic_json(out / "behavior.json", json.loads((staged / "behavior.json").read_text()))
+    checked_behavior = json.loads((staged / "behavior.json").read_text())
+    behavior_path = out / "behavior.json"
+    if behavior_path.exists():
+        if json.loads(behavior_path.read_text()) != checked_behavior:
+            raise ValueError("existing behavior.json disagrees with checked staged behavior")
+    else:
+        atomic_json(behavior_path, checked_behavior)
     if template_sha256((out / "model/chat_template.jinja").read_text()) != rendering["template_sha256"]:
         raise ValueError("merged checkpoint does not carry the template its rows were rendered with")
     manifest = {"schema":"pw-custom-merge/2", "training_sha256":digest(result), **rendering,

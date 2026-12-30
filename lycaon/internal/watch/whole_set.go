@@ -96,6 +96,7 @@ func commitRegisteredWatchTx(
 	now time.Time,
 	initialMatches []MatchInput,
 	coordGuard *awaitstore.ParentGenerationGuard,
+	sourceLostOnInit bool,
 ) (RegisterReceipt, Registration, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -116,13 +117,15 @@ func commitRegisteredWatchTx(
 			return RegisterReceipt{}, Registration{}, false, err
 		}
 	}
-	receipt, reg, replayed, err := registerWatchTx(ctx, tx, normalized, now, initialMatches)
+	receipt, reg, replayed, err := registerWatchTx(ctx, tx, normalized, now, initialMatches, sourceLostOnInit)
 	if err != nil {
 		return RegisterReceipt{}, Registration{}, false, err
 	}
 	if !replayed {
-		if err := reserveSampledAlternatives(ctx, tx, reg.Conditions); err != nil {
-			return RegisterReceipt{}, Registration{}, false, err
+		if reg.Lifecycle.State == StateLive {
+			if err := reserveSampledAlternatives(ctx, tx, reg.Conditions); err != nil {
+				return RegisterReceipt{}, Registration{}, false, err
+			}
 		}
 		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision); err != nil {
 			return RegisterReceipt{}, Registration{}, false, err

@@ -77,7 +77,18 @@ func (s *Handler) writeMutationGuardOrCommandError(
 	fallbackMessage string,
 	err error,
 ) {
-	writeCheckoutMutationError(s, w, r, fallbackCode, fallbackMessage, err)
+	writeCheckoutMutationError(s, w, r, fallbackCode, nil, fallbackMessage, err)
+}
+
+func (s *Handler) writeMutationGuardOrCommandErrorDetails(
+	w http.ResponseWriter,
+	r *http.Request,
+	fallbackCode wire.ApiErrorCode,
+	details map[string]any,
+	fallbackMessage string,
+	err error,
+) {
+	writeCheckoutMutationError(s, w, r, fallbackCode, details, fallbackMessage, err)
 }
 
 func resolveCheckoutProject(
@@ -347,6 +358,7 @@ func writeCheckoutMutationError(
 	w http.ResponseWriter,
 	r *http.Request,
 	fallbackCode wire.ApiErrorCode,
+	details map[string]any,
 	fallbackMessage string,
 	err error,
 ) {
@@ -358,6 +370,6 @@ func writeCheckoutMutationError(
 	case errors.Is(err, git.ErrExpectedHeadMismatch):
 		s.responses.Fail(w, wire.ApiErrorCodeGitStateChanged, GitStateChangedMsg)
 	default:
-		s.gitCommandFailed(w, r, fallbackCode, fallbackMessage, err)
+		s.gitCommandFailedDetails(w, r, fallbackCode, details, fallbackMessage, err)
 	}
 }

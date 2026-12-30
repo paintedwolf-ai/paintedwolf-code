@@ -1,5 +1,6 @@
 import { preflightReport } from "../../../platform/persistence/preflight-report.ts";
 import {
+  preflightRefreshFailed,
   preflightRefreshing,
   refreshPreflight,
 } from "../../../platform/persistence/preflight-store.ts";
@@ -51,6 +52,11 @@ export function PreflightProbeList(): JSX.Element {
       >
         {(loaded) => (
           <>
+            <Show when={preflightRefreshFailed()}>
+              <p class="den-settings-hint" role="alert" data-testid="preflight-recheck-failed">
+                Couldn’t refresh readiness checks. Showing the last recorded result.
+              </p>
+            </Show>
             <p class="den-settings-hint" data-testid="preflight-overall">
               Overall: {loaded().overall}
             </p>

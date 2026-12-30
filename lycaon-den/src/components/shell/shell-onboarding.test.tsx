@@ -70,4 +70,26 @@ describe("shell onboarding authority", () => {
     const { appStore } = mountGate(); flush(() => appStore.actions.setSidecarStatus("disconnected")); expect(screen.getByTestId("onboarding-first-run-pending")).toBeTruthy();
     expect(screen.queryByTestId("workspace")).toBeNull(); expect(seams.dismiss).toHaveBeenCalled();
   });
+
+  it("keeps provider status unknown on a failed read and classifies after a retried read succeeds", async () => {
+    seams.providers.mockRejectedValueOnce(new Error("host read failed"));
+    const { controller, appStore } = mountGate();
+    appStore.actions.setSidecarStatus("connected");
+    await waitFor(() => expect(seams.providers).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 0));
+    flush();
+
+    expect(controller.modelsChecked()).toBe(false);
+    expect(controller.providerGap()).toBeUndefined();
+    expect(controller.showNoProviderBanner()).toBe(false);
+
+    // Reconnect retries the failed read and classifies confirmed empty configuration
+    seams.providers.mockResolvedValueOnce({ providers: [] });
+    flush(() => appStore.actions.setSidecarStatus("disconnected"));
+    flush(() => appStore.actions.setSidecarStatus("connected"));
+    await waitFor(() => expect(controller.modelsChecked()).toBe(true));
+    expect(seams.providers).toHaveBeenCalledTimes(2);
+    expect(controller.providerGap()).toBe("no_provider");
+    expect(controller.showNoProviderBanner()).toBe(true);
+  });
 });

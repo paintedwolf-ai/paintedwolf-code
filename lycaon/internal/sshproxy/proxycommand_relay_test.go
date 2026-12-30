@@ -70,3 +70,61 @@ func newTestBrokerFor(decide egressproxy.EndpointDecider, resolve egressproxy.Pe
 	b.SetPeerResolver(resolve)
 	return b
 }
+
+func TestRelayClientStdioEndsWhenServerClosesFirst(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	testutil.FailErr(t, "listen", err)
+	defer func() { _ = ln.Close() }()
+
+	go func() {
+		srv, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		_, _ = io.WriteString(srv, "server-done")
+		_ = srv.Close()
+	}()
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", ln.Addr().String())
+	testutil.FailErr(t, "dial", err)
+
+	// Blocking stdin pipe that never closes simulates an open SSH client stdin.
+	inReader, inWriter := io.Pipe()
+	defer func() {
+		_ = inWriter.Close()
+		_ = inReader.Close()
+	}()
+
+	var out bytes.Buffer
+	err = relayClientStdio(t.Context(), conn, inReader, &out)
+	testutil.FailErr(t, "relayClientStdio", err)
+	if out.String() != "server-done" {
+		t.Fatalf("out = %q, want server-done", out.String())
+	}
+}
+
+func TestRelayClientStdioAllowsClientHalfCloseBeforeServerReplies(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	testutil.FailErr(t, "listen", err)
+	defer func() { _ = ln.Close() }()
+
+	go func() {
+		srv, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = srv.Close() }()
+		req, _ := io.ReadAll(srv)
+		_, _ = io.WriteString(srv, "echo:"+string(req))
+	}()
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", ln.Addr().String())
+	testutil.FailErr(t, "dial", err)
+
+	var out bytes.Buffer
+	err = relayClientStdio(t.Context(), conn, bytes.NewBufferString("client-payload"), &out)
+	testutil.FailErr(t, "relayClientStdio", err)
+	if out.String() != "echo:client-payload" {
+		t.Fatalf("out = %q, want echo:client-payload", out.String())
+	}
+}

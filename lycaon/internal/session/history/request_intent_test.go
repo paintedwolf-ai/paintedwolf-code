@@ -96,6 +96,32 @@ func TestRestoredRequestNamesOmittedHistory(t *testing.T) {
 	}
 }
 
+func TestRestoredRequestNamesDisjointOmittedRangesAroundKeptRow(t *testing.T) {
+	opener := api.Message{ID: "request", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Build a game"}
+	omittedLeft := api.Message{ID: "omitted-left", Ord: 3, Role: api.MessageRoleAssistant, Content: "Left omitted work"}
+	keptMiddle := api.Message{ID: "kept-middle", Ord: 4, Role: api.MessageRoleAssistant, Content: "Kept middle work"}
+	omittedRight := api.Message{ID: "omitted-right", Ord: 5, Role: api.MessageRoleAssistant, Content: "Right omitted work"}
+	latest := api.Message{ID: "latest", Ord: 6, Role: api.MessageRoleAssistant, Content: "Recent work"}
+	source := []api.Message{opener, omittedLeft, keptMiddle, omittedRight, latest}
+	req := modelcall.CompletionRequest{Messages: []api.Message{keptMiddle, latest}}
+
+	_, restored, err := prepareRequestHistory(t.Context(), nil, &api.Session{}, source, req)
+	testutil.FailErr(t, "restore request with omissions on both sides of kept row", err)
+
+	if len(restored.Messages) != 5 {
+		t.Fatalf("restored length = %d, want 5 ([opener, notice 3..3, kept 4, notice 5..5, latest 6]): %+v", len(restored.Messages), restored.Messages)
+	}
+	if restored.Messages[0].ID != opener.ID || restored.Messages[2].ID != keptMiddle.ID || restored.Messages[4].ID != latest.ID {
+		t.Fatalf("unexpected non-notice message order: %+v", restored.Messages)
+	}
+	if restored.Messages[1].HostSignalID != formatOmissionSignal(3, 3) {
+		t.Fatalf("left omission signal = %q, want %q", restored.Messages[1].HostSignalID, formatOmissionSignal(3, 3))
+	}
+	if restored.Messages[3].HostSignalID != formatOmissionSignal(5, 5) {
+		t.Fatalf("right omission signal = %q, want %q", restored.Messages[3].HostSignalID, formatOmissionSignal(5, 5))
+	}
+}
+
 func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	svc, sqlStore, sess := newTurnSession(t, cfg)

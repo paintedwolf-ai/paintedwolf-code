@@ -25,6 +25,27 @@ var ErrWorkerChildLifecycle = errors.New("worker child sessions have no chat lif
 // ErrSessionWorktreeBound protects a checkout bound to a session.
 var ErrSessionWorktreeBound = errors.New("unbind this chat's worktree before deleting it")
 
+// ErrSessionBackgroundChanged reports live background processes outside the confirmed set.
+var ErrSessionBackgroundChanged = bgprocess.ErrSessionBackgroundChanged
+
+// ErrInvalidDeleteAdmission rejects malformed deletion admission parameters.
+var ErrInvalidDeleteAdmission = errors.New("invalid background_admission parameters")
+
+// DeleteAdmissionMode selects how DeleteWithOptions admits live background work.
+type DeleteAdmissionMode string
+
+const (
+	DeleteAdmissionLegacy    DeleteAdmissionMode = ""
+	DeleteAdmissionReviewed  DeleteAdmissionMode = "reviewed"
+	DeleteAdmissionUncertain DeleteAdmissionMode = "uncertain"
+)
+
+// DeleteOptions carries optional conditional admission for live background processes.
+type DeleteOptions struct {
+	BackgroundAdmission         DeleteAdmissionMode
+	ExpectedBackgroundProcesses []string
+}
+
 // ErrInvalidSessionListCursor rejects a page cursor that does not belong to
 // the query. It wraps the pagecursor.ErrInvalid or pagecursor.ErrExpired failure.
 var ErrInvalidSessionListCursor = errors.New("invalid session list cursor")
@@ -134,8 +155,31 @@ func (m *Service) changeLifecycle(ctx context.Context, id string, write func(id 
 
 // Delete disposes live children before removing session history.
 func (m *Service) Delete(ctx context.Context, id string) error {
+	return m.DeleteWithOptions(ctx, id, DeleteOptions{})
+}
+
+// DeleteWithOptions disposes live children after verifying any conditional background admission.
+func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteOptions) error {
 	if m == nil || (m.sessionStore == nil) {
 		return fmt.Errorf("session manager not configured")
+	}
+	mode := DeleteAdmissionMode(strings.TrimSpace(string(opts.BackgroundAdmission)))
+	switch mode {
+	case DeleteAdmissionLegacy, DeleteAdmissionUncertain:
+		if len(opts.ExpectedBackgroundProcesses) > 0 {
+			return fmt.Errorf("%w: expected_background_processes requires background_admission=reviewed", ErrInvalidDeleteAdmission)
+		}
+	case DeleteAdmissionReviewed:
+	default:
+		return fmt.Errorf("%w: unsupported background_admission %q", ErrInvalidDeleteAdmission, mode)
+	}
+	expected := make(map[string]struct{}, len(opts.ExpectedBackgroundProcesses))
+	for _, raw := range opts.ExpectedBackgroundProcesses {
+		handle := strings.TrimSpace(raw)
+		if handle == "" {
+			return fmt.Errorf("%w: expected_background_processes entries must be non-empty", ErrInvalidDeleteAdmission)
+		}
+		expected[handle] = struct{}{}
 	}
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -169,6 +213,16 @@ func (m *Service) Delete(ctx context.Context, id string) error {
 	scratchNames, err := m.scratchNames(ctx, tree)
 	if err != nil {
 		return err
+	}
+	if m.processes != nil {
+		scopeIDs := make([]string, 0, len(tree)+1)
+		scopeIDs = append(scopeIDs, id)
+		scopeIDs = append(scopeIDs, tree...)
+		releaseFence, err := m.processes.BeginSessionDeletion(scopeIDs, mode == DeleteAdmissionReviewed, expected)
+		if err != nil {
+			return err
+		}
+		defer releaseFence()
 	}
 	ctx = bgprocess.WithTerminationReason(ctx, bgprocess.TerminationChatDeleted)
 	if m.workers != nil {

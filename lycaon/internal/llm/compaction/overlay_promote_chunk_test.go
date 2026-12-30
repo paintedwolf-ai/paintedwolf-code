@@ -2,11 +2,14 @@ package compaction
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,10 +20,11 @@ func TestIsOverlayPromoteConflictProtected(t *testing.T) {
 		body       string
 		structural bool
 	}{
-		{body: `{"job_id":"job-1","conflict_digest":[{"path":"a.go","summary":["L1-2"]}]}`, structural: true},
-		{body: `{"job_id":"job-1","conflict_digest":[{"path":"a.go","summary":["literal } brace"]}]}`, structural: true},
-		{body: `{"job_id":"job-1","clean_paths":["a.go"]}`},
-		{body: `{"job_id":"job-1","clean_paths":["OVERLAY_PROMOTE_SPILL"]}`},
+		{body: `{"result_handle":"h-1","mode":"preview","conflict_digest":[{"path":"a.go","summary":["L1-2"]}]}`, structural: true},
+		{body: `{"result_handle":"h-1","mode":"preview","conflict_digest":[{"path":"a.go","summary":["literal } brace"]}]}`, structural: true},
+		{body: `{"result_handle":"h-1","mode":"preview","not_clean":[{"path":"a.go","status":"conflict"}]}`, structural: true},
+		{body: `{"result_handle":"h-1","mode":"preview","status_counts":{"clean":1}}`},
+		{body: `{"result_handle":"h-1","mode":"preview","promote_after":["OVERLAY_PROMOTE_SPILL"]}`},
 		{body: "not json OVERLAY_PROMOTE_SPILL"},
 	}
 	for _, payload := range payloads {
@@ -34,15 +38,18 @@ func TestIsOverlayPromoteConflictProtected(t *testing.T) {
 }
 
 func TestTrimOverlayPromoteChunkDropsDigestSummariesKeepsSpill(t *testing.T) {
-	in := api.WorkerMergeResult{
-		JobID:      "job-1",
-		Mode:       "preview",
-		SpillPath:  "promote-spills/job-1.json",
-		CleanPaths: []string{"util.go"},
-		PathStatus: []api.WorkerPromotePathStatus{
-			{Path: "util.go", Status: api.WorkerPromotePathOutcomeClean},
+	in := tooloutput.OverlayToolResult{
+		ResultHandle: "ov-1",
+		Mode:         "preview",
+		SpillPath:    "promote-spills/ov-1.json",
+		StatusCounts: map[api.WorkerPromotePathOutcome]int{
+			api.WorkerPromotePathOutcomeClean:    1,
+			api.WorkerPromotePathOutcomeConflict: 1,
+		},
+		NotClean: []api.WorkerPromotePathStatus{
 			{Path: "router.go", Status: api.WorkerPromotePathOutcomeConflict, HunkCount: 4},
 		},
+		NotCleanOmitted: 2,
 		ConflictDigest: []api.WorkerPromoteConflictDigest{{
 			Path:        "router.go",
 			Summary:     []string{"L10-12: primary: p | branch: b", "L20-22: primary: x | branch: y"},
@@ -62,13 +69,72 @@ func TestTrimOverlayPromoteChunkDropsDigestSummariesKeepsSpill(t *testing.T) {
 	if !strings.Contains(out, "branch line") {
 		t.Fatalf("branch_delta must be preserved in %q", out)
 	}
-	if !strings.Contains(out, "promote-spills/job-1.json") {
+	if !strings.Contains(out, "promote-spills/ov-1.json") {
 		t.Fatalf("missing spill_path in %q", out)
 	}
-	if !strings.Contains(out, "util.go") || !strings.Contains(out, "router.go") {
-		t.Fatalf("missing path_status paths in %q", out)
+	if !strings.Contains(out, `"result_handle":"ov-1"`) {
+		t.Fatalf("missing result_handle in %q", out)
+	}
+	if !strings.Contains(out, `"not_clean_omitted":2`) {
+		t.Fatalf("missing not_clean_omitted in %q", out)
+	}
+	if !strings.Contains(out, "router.go") {
+		t.Fatalf("missing not_clean path in %q", out)
 	}
 	if !strings.Contains(out, "OVERLAY_PROMOTE_SPILL") {
 		t.Fatalf("guidance banners must be preserved: %q", out[len(out)-120:])
+	}
+}
+
+func TestTrimOverlayPromoteChunkPreservesSiblingReadStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		unread *api.WorkerSiblingsUnread
+	}{
+		{"all read", nil},
+		{"list unavailable", &api.WorkerSiblingsUnread{ListUnread: true}},
+		{"results unavailable", &api.WorkerSiblingsUnread{Results: []string{"first", "second"}, Omitted: 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := tooloutput.OverlayToolResult{
+				ResultHandle:   "selected",
+				Mode:           "preview",
+				SiblingsUnread: tc.unread,
+				ConflictDigest: []api.WorkerPromoteConflictDigest{{
+					Path:        "router.go",
+					BranchDelta: strings.Repeat("x", 2*overlayPromoteChunkBranchDeltaMax),
+				}},
+			}
+			raw, err := json.Marshal(in)
+			testutil.FailErr(t, "marshal overlay preview", err)
+			out, ok := TrimOverlayPromoteChunk(string(raw))
+			if !ok || len(out) >= len(raw) {
+				t.Fatalf("expected shorter preview, got %d bytes from %d", len(out), len(raw))
+			}
+			_, body, _, ok := hostmarker.SplitToolJSONBody(out)
+			if !ok {
+				t.Fatal("shortened preview has no JSON body")
+			}
+			var got tooloutput.OverlayToolResult
+			testutil.FailErr(t, "decode shortened preview", json.Unmarshal([]byte(body), &got))
+			if !reflect.DeepEqual(got.SiblingsUnread, tc.unread) {
+				t.Errorf("sibling read status = %+v, want %+v", got.SiblingsUnread, tc.unread)
+			}
+		})
+	}
+}
+
+func TestOverlayPromoteChunkMinimalIsolatesSiblingReadStatus(t *testing.T) {
+	in := tooloutput.OverlayToolResult{
+		SiblingsUnread: &api.WorkerSiblingsUnread{Results: []string{"pending"}, Omitted: 1},
+	}
+	got := overlayPromoteChunkMinimal(in)
+	if !reflect.DeepEqual(got.SiblingsUnread, in.SiblingsUnread) {
+		t.Fatalf("sibling read status = %+v, want %+v", got.SiblingsUnread, in.SiblingsUnread)
+	}
+	got.SiblingsUnread.Omitted++
+	got.SiblingsUnread.Results[0] = "changed"
+	if in.SiblingsUnread.Omitted != 1 || in.SiblingsUnread.Results[0] != "pending" {
+		t.Fatalf("changing shortened result changed original sibling status: %+v", in.SiblingsUnread)
 	}
 }

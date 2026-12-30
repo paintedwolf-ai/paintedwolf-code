@@ -2,7 +2,7 @@
 
 import { fileEditPreviewFixture } from "../../test/file-edit-fixture.ts";
 import { flushScrollportFrameForTests } from "../../platform/scrolling/scrollport-frame.ts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import { transcriptItemContainsMessage } from "../transcript/projection/transcript-item-anchors.ts";
@@ -10,7 +10,11 @@ import { createTranscriptViewportController } from "./transcript-viewport.tsx";
 import { registerTranscriptViewport } from "./transcript-viewport.tsx";
 import { transcriptViewportForSession } from "./transcript-viewport.tsx";
 
-import { installViewportFixtureCleanup, userItem, toolItem, virtualWindow, streamFixture, followingFixture } from "./transcript-viewport-test-fixture.ts";
+import { persistTranscriptViewportSnapshot, transcriptViewportSnapshot } from "./transcript-viewport-state.ts";
+import {
+  installViewportFixtureCleanup, userItem, toolItem, virtualWindow, streamFixture, followingFixture,
+  rowsWindow, runtime, frame,
+} from "./transcript-viewport-test-fixture.ts";
 installViewportFixtureCleanup();
 describe("transcript viewport reveal", () => {
   function revealFixture() {
@@ -39,10 +43,47 @@ describe("transcript viewport reveal", () => {
     await expect(controller.revealAnchor(
       { chicklet: "tool", anchorId: "chosen" },
       { align: "start", element: () => row },
-    )).resolves.toBe(true);
+    )).resolves.toBe("revealed");
     expect(scrollToIndex).not.toHaveBeenCalled();
     expect(scrollToOffset).toHaveBeenCalledWith(220, { glide: false });
     expect(controller.following()).toBe(false);
+  });
+
+  it.each(["found", "missing", "rejected"])("keeps a newer jump when the saved row load finishes (%s)", async (outcome) => {
+    const id = "restore-then-jump";
+    persistTranscriptViewportSnapshot(id, {
+      position: { rowKey: "r3", rowOffsetPx: 10 }, openKeys: [],
+    });
+    const { controller, stream, scrollTo } = followingFixture(id, { scrollTop: 0 });
+    let resident = false;
+    let finish: () => void = () => { throw new Error("Restore has not started"); };
+    const ensureRowLoaded = vi.fn(() => new Promise<void>((resolve, reject) => {
+      finish = () => {
+        resident = outcome === "found";
+        if (outcome === "rejected") reject(new Error("History unavailable"));
+        else resolve();
+      };
+    }));
+    controller.attachVirtualWindow(rowsWindow(stream, (key) => key !== "r3" || resident, {
+      ensureRowLoaded,
+      ensureAnchorLoaded: () => outcome === "found" ? Promise.resolve() : frame(),
+      scrollToIndex: (index) => scrollTo(index * 100),
+    }));
+    onTestFinished(controller.bindRuntime(runtime(id)));
+    expect(ensureRowLoaded).toHaveBeenCalledExactlyOnceWith("r3");
+    const jump = controller.revealAnchor({ chicklet: "message", anchorId: "r9" });
+    // A missing saved row would jump to latest while the new jump is in flight.
+    if (outcome !== "found") finish();
+    await expect(jump).resolves.toBe("revealed");
+    expect(stream.scrollTop).toBe(900);
+
+    // A late saved row would scroll away from the newly reached destination.
+    if (outcome === "found") finish();
+    await frame();
+    expect(stream.scrollTop).toBe(900);
+    expect(controller.following()).toBe(false);
+    controller.saveSession();
+    expect(transcriptViewportSnapshot(id)?.position).toEqual({ rowKey: "r9", rowOffsetPx: 0 });
   });
 
   it("does not scroll an obsolete walk step after its history load finishes", async () => {
@@ -63,8 +104,28 @@ describe("transcript viewport reveal", () => {
     abort.abort();
     await controller.revealAnchor({ chicklet: "message", anchorId: "new" });
     finishLoad();
-    await expect(oldReveal).resolves.toBe(false);
+    await expect(oldReveal).resolves.toBe("superseded");
     expect(scrollToIndex.mock.calls).toEqual([[1, { align: "start" }]]);
+  });
+
+  it("retains the cause of a load failure only for the current jump", async () => {
+    const controller = createTranscriptViewportController({ sessionId: () => "s1" });
+    const failure = new Error("history unavailable");
+    const scrollToIndex = vi.fn();
+    controller.attachVirtualWindow(virtualWindow({
+      items: () => [userItem("new")],
+      scrollToIndex,
+      ensureAnchorLoaded: async (anchor) => {
+        if (anchor.anchorId === "old") throw failure;
+      },
+    }));
+    const old = { chicklet: "message", anchorId: "old" } as const;
+    const previous = controller.revealAnchor(old);
+    const next = controller.revealAnchor({ chicklet: "message", anchorId: "new" });
+    await expect(previous).resolves.toBe("superseded");
+    await expect(next).resolves.toBe("revealed");
+    await expect(controller.revealAnchor(old)).rejects.toBe(failure);
+    expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(0, { align: "start" });
   });
 
   it("finds later writes inside a folded diff", async () => {
@@ -83,8 +144,8 @@ describe("transcript viewport reveal", () => {
       }],
       scrollToIndex,
     }));
-    await expect(controller.revealAnchor({ chicklet: "tool", anchorId: "call-second" })).resolves.toBe(true);
-    await expect(controller.revealAnchor({ chicklet: "message", anchorId: "second-write" })).resolves.toBe(true);
+    await expect(controller.revealAnchor({ chicklet: "tool", anchorId: "call-second" })).resolves.toBe("revealed");
+    await expect(controller.revealAnchor({ chicklet: "message", anchorId: "second-write" })).resolves.toBe("revealed");
     expect(scrollToIndex.mock.calls).toEqual([[1, { align: "start" }], [1, { align: "start" }]]);
   });
 
@@ -110,7 +171,7 @@ describe("transcript viewport reveal", () => {
     controller.activateSession("s2", "s1");
     finishLoad?.();
 
-    await expect(revealing).resolves.toBe(false);
+    await expect(revealing).resolves.toBe("superseded");
     expect(scrollToIndex).not.toHaveBeenCalled();
   });
 
@@ -130,7 +191,7 @@ describe("transcript viewport reveal", () => {
           chicklet: "tool",
           anchorId: "call-9",
         }),
-      ).resolves.toBe(true);
+      ).resolves.toBe("revealed");
       expect(ensureAnchorLoaded).toHaveBeenCalledOnce();
       expect(scrollToIndex).toHaveBeenCalledWith(1, { align: "start" });
     } finally {
@@ -147,7 +208,7 @@ describe("transcript viewport reveal", () => {
     const revealing = controller.revealAnchor({ chicklet: "tool", anchorId: "call-late" });
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     items = [userItem("a"), toolItem("b", "call-late")];
-    await expect(revealing).resolves.toBe(true);
+    await expect(revealing).resolves.toBe("revealed");
     expect(scrollToIndex).toHaveBeenCalledWith(1, { align: "start" });
   });
 

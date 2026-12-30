@@ -139,6 +139,17 @@ type Page struct {
 // count and byte budget, always delivering at least one message when unread
 // messages exist so oversized bodies never stall delivery.
 func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID string, generation int64, limit, maxBytes int) (Page, error) {
+	return s.openPage(ctx, actor, workerID, generation, limit, maxBytes, true)
+}
+
+// OpenPageFitting opens or replays an undelivered page only when it fits within
+// maxBytes without an oversized single-message exception. When unread messages
+// exist but the first exceeds maxBytes, it leaves the page unopened and sets More.
+func (s *Store) OpenPageFitting(ctx context.Context, actor Actor, workerID string, generation int64, limit, maxBytes int) (Page, error) {
+	return s.openPage(ctx, actor, workerID, generation, limit, maxBytes, false)
+}
+
+func (s *Store) openPage(ctx context.Context, actor Actor, workerID string, generation int64, limit, maxBytes int, allowOversized bool) (Page, error) {
 	if err := actor.check(); err != nil {
 		return Page{}, err
 	}
@@ -195,6 +206,15 @@ func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID strin
 		if err != nil {
 			return Page{}, err
 		}
+		if !allowOversized {
+			totalBytes := 0
+			for _, m := range msgs {
+				totalBytes += messageByteLen(m)
+			}
+			if totalBytes > maxBytes {
+				return Page{More: true}, nil
+			}
+		}
 		return Page{ID: state.PageID, Messages: msgs, More: more}, tx.Commit()
 	}
 	rows, err := q.ListWorkerMessagesAfter(ctx, db.ListWorkerMessagesAfterParams{
@@ -216,12 +236,15 @@ func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID strin
 		}
 		m := messageFromRow(row)
 		msgBytes := messageByteLen(m)
-		if len(page.Messages) > 0 && usedBytes+msgBytes > maxBytes {
+		if (len(page.Messages) > 0 || !allowOversized) && usedBytes+msgBytes > maxBytes {
 			page.More = true
 			break
 		}
 		page.Messages = append(page.Messages, m)
 		usedBytes += msgBytes
+	}
+	if len(page.Messages) == 0 {
+		return Page{More: page.More}, nil
 	}
 	lastSeq := page.Messages[len(page.Messages)-1].Seq
 	if _, err := q.OpenWorkerMessagePage(ctx, db.OpenWorkerMessagePageParams{

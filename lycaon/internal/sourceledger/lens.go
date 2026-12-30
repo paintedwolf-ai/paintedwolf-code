@@ -390,7 +390,7 @@ func (s *Walk) SessionAuthoredPaths(ctx context.Context, projectID, sessionID, r
 	seen := make(map[string]struct{}, len(rows)*2)
 	for _, row := range rows {
 		for _, candidate := range []string{row.FromPath, row.Path} {
-			if candidate = strings.TrimSpace(candidate); candidate != "" {
+			if candidate != "" {
 				if _, ok := seen[candidate]; !ok {
 					seen[candidate] = struct{}{}
 					out = append(out, candidate)

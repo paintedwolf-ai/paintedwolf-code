@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -19,48 +20,116 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func readZipUnique(raw []byte) (map[string][]byte, error) {
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return nil, err
+	}
+	files := make(map[string][]byte, len(zr.File))
+	for _, f := range zr.File {
+		if _, dup := files[f.Name]; dup {
+			return nil, fmt.Errorf("duplicate archive member %q", f.Name)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("open zip member %s: %w", f.Name, err)
+		}
+		data, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read zip member %s: %w", f.Name, err)
+		}
+		files[f.Name] = data
+	}
+	return files, nil
+}
+
 func loadFrozenFixtureZip(t *testing.T) map[string][]byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "source-fixtures.zip"))
 	contractcheck.FailErr(t, "read testdata/source-fixtures.zip", err)
-	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	contractcheck.FailErr(t, "open testdata/source-fixtures.zip", err)
-	files := make(map[string][]byte, len(zr.File))
-	for _, f := range zr.File {
-		rc, err := f.Open()
-		contractcheck.FailErr(t, "open zip member "+f.Name, err)
-		data, err := io.ReadAll(rc)
-		_ = rc.Close()
-		contractcheck.FailErr(t, "read zip member "+f.Name, err)
-		files[f.Name] = data
-	}
+	files, err := readZipUnique(raw)
+	contractcheck.FailErr(t, "read unique zip members from testdata/source-fixtures.zip", err)
 	return files
+}
+
+func verifyFrozenProgramManifest(files map[string][]byte, rawSources []byte) error {
+	var sources map[string]struct {
+		Capture string `json:"capture"`
+		Source  string `json:"source"`
+		SHA256  string `json:"sha256"`
+	}
+	if err := json.Unmarshal(rawSources, &sources); err != nil {
+		return fmt.Errorf("parse sources.json: %w", err)
+	}
+	expectedPrograms := make(map[string]struct{}, len(sources))
+	for dir, meta := range sources {
+		member := dir + "/" + meta.Source
+		expectedPrograms[member] = struct{}{}
+		data, ok := files[member]
+		if !ok {
+			return fmt.Errorf("missing frozen program %s in source-fixtures.zip", member)
+		}
+		sum := sha256.Sum256(data)
+		if got := hex.EncodeToString(sum[:]); got != meta.SHA256 {
+			return fmt.Errorf("program %s digest mismatch: want %s, got %s", member, meta.SHA256, got)
+		}
+	}
+	var archivePrograms []string
+	for name := range files {
+		if strings.HasSuffix(name, ".py") {
+			archivePrograms = append(archivePrograms, name)
+		}
+	}
+	sort.Strings(archivePrograms)
+	for _, member := range archivePrograms {
+		if _, ok := expectedPrograms[member]; !ok {
+			return fmt.Errorf("unlisted frozen program %s in source-fixtures.zip is missing from sources.json", member)
+		}
+	}
+	return nil
+}
+
+func TestVerifyFrozenFixturesRejectsUnlistedProgramAndDuplicateZipMembers(t *testing.T) {
+	t.Parallel()
+	files := loadFrozenFixtureZip(t)
+	rawSources, err := os.ReadFile(filepath.Join("testdata", "sources.json"))
+	contractcheck.FailErr(t, "read testdata/sources.json", err)
+	contractcheck.FailErr(t, "verify real frozen program manifest", verifyFrozenProgramManifest(files, rawSources))
+
+	// Removing an entry from sources.json must fail when its program remains in the archive.
+	var trimmed map[string]json.RawMessage
+	contractcheck.FailErr(t, "decode sources.json", json.Unmarshal(rawSources, &trimmed))
+	delete(trimmed, "workbook")
+	trimmedJSON, err := json.Marshal(trimmed)
+	contractcheck.FailErr(t, "marshal trimmed sources.json", err)
+	if err := verifyFrozenProgramManifest(files, trimmedJSON); err == nil || !strings.Contains(err.Error(), "workbook/program.py") {
+		t.Fatalf("expected unlisted program error for workbook/program.py, got %v", err)
+	}
+
+	// Duplicate member names in a zip archive must be refused.
+	var dupBuf bytes.Buffer
+	zw := zip.NewWriter(&dupBuf)
+	for _, body := range []string{"print(1)\n", "print(2)\n"} {
+		w, err := zw.Create("dup/program.py")
+		contractcheck.FailErr(t, "create zip member", err)
+		_, err = w.Write([]byte(body))
+		contractcheck.FailErr(t, "write zip member", err)
+	}
+	contractcheck.FailErr(t, "close zip writer", zw.Close())
+	if _, err := readZipUnique(dupBuf.Bytes()); err == nil || !strings.Contains(err.Error(), "duplicate archive member") {
+		t.Fatalf("expected duplicate archive member error, got %v", err)
+	}
 }
 
 func TestFrozenSourceFixturesIntegrityAndOracles(t *testing.T) {
 	t.Parallel()
 	files := loadFrozenFixtureZip(t)
 
-	// 1. Verify every retained agent program SHA-256 against testdata/sources.json.
+	// 1. Verify every retained agent program SHA-256 and exact manifest membership against testdata/sources.json.
 	rawSources, err := os.ReadFile(filepath.Join("testdata", "sources.json"))
 	contractcheck.FailErr(t, "read testdata/sources.json", err)
-	var sources map[string]struct {
-		Capture string `json:"capture"`
-		Source  string `json:"source"`
-		SHA256  string `json:"sha256"`
-	}
-	contractcheck.FailErr(t, "parse testdata/sources.json", json.Unmarshal(rawSources, &sources))
-	for dir, meta := range sources {
-		member := dir + "/" + meta.Source
-		data, ok := files[member]
-		if !ok {
-			t.Fatalf("missing frozen program %s in source-fixtures.zip", member)
-		}
-		sum := sha256.Sum256(data)
-		if got := hex.EncodeToString(sum[:]); got != meta.SHA256 {
-			t.Fatalf("program %s digest mismatch: want %s, got %s", member, meta.SHA256, got)
-		}
-	}
+	contractcheck.FailErr(t, "verify frozen program manifest", verifyFrozenProgramManifest(files, rawSources))
 
 	// 2. Dependency review fixture: exact 8 rows (3 uv.lock + 5 requirements-cuda.txt), 0 discrepancies.
 	depExp, err := ComputeDepDiff(

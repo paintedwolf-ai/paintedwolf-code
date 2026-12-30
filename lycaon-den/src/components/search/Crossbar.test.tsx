@@ -1094,6 +1094,178 @@ describe("source lane keyboard", () => {
     await screen.findByTestId("contribution-command-flow");
     expect(onEscalate).not.toHaveBeenCalled();
   });
+
+  it("waits for the current source query before activating when Enter is pressed over stale results", async () => {
+    const activation: ContributionCommand = {
+      id: "acme/issues:open",
+      provider: "acme/issues",
+      title: "Open issue",
+      category: "Issues",
+      icon: "tool",
+      executor: "host",
+      invocation: "project",
+      action_kind: "mcp_tool",
+      result_treatment: "discard",
+      input: [{ id: "issue-id", title: "Issue", type: "string", required: true }],
+    };
+    const frame: ContributionFrameResponse = {
+      frame_revision: "frame-source",
+      commands: [activation],
+      menus: [], keybindings: [], binding_defaults: [], editor_actions: [], themes: [],
+      configuration: [], requirements: [], operations: [], notes: [],
+      search_sources: [{
+        id: "acme/issues:search", provider: "acme/issues", label: "Issues", prefix: "issues",
+        requirement: "acme/issues:tracker", tool: "search", min_query_length: 2,
+        max_results: 20, ready: true, activation_command: activation.id,
+      }],
+    };
+    seedContributionFrameForTest(frame);
+
+    let resolveB!: (value: { frame_revision: string; source_id: string; provider: string; results: Array<{ id: string; title: string; arguments: Record<string, string> }> }) => void;
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-source" }));
+    const searchContributionSource = vi.fn((_pid: string, _sourceId: string, body: { query: string }) => {
+      if (body.query === "aa") {
+        return Promise.resolve({
+          frame_revision: "frame-source",
+          source_id: "acme/issues:search",
+          provider: "tracker",
+          results: [{ id: "I-A", title: "Old result A", arguments: { "issue-id": "I-A" } }],
+        });
+      }
+      return new Promise((resolve) => { resolveB = resolve; });
+    });
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({
+      search: vi.fn(async () => ({ hits: [] })),
+      searchContributionSource,
+      invokeProjectCommand,
+      resolveContributionChoices: vi.fn(async () => ({ choices: [] })),
+    }));
+
+    render(() => (
+      <Crossbar
+        open
+        originProjectId="p1"
+        contributionActions={{ phase: "ready", commands: [activation] }}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+        onNavigateHit={vi.fn()}
+      />
+    ));
+
+    // 1. Results for A arrive.
+    const input = screen.getByTestId("crossbar-input");
+    fireEvent.input(input, { target: { value: "issues: aa" } });
+    await screen.findByText("Old result A");
+
+    // 2. Type B and press Enter at once while B is still waiting.
+    fireEvent.input(input, { target: { value: "issues: bb" } });
+    invokeCommand("list.confirm");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+
+    // 3. B arrives: Enter's pending activation runs with B's result, never A's.
+    await waitFor(() => expect(resolveB).toBeDefined());
+    resolveB({
+      frame_revision: "frame-source",
+      source_id: "acme/issues:search",
+      provider: "tracker",
+      results: [{ id: "I-B", title: "New result B", arguments: { "issue-id": "I-B" } }],
+    });
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
+    expect(invokeProjectCommand).toHaveBeenCalledWith(
+      "p1",
+      "acme/issues:open",
+      expect.objectContaining({ args: { "issue-id": "I-B" } }),
+    );
+  });
+
+  it("ignores clicks on stale source results while a newer source query is pending", async () => {
+    const activation: ContributionCommand = {
+      id: "acme/issues:open",
+      provider: "acme/issues",
+      title: "Open issue",
+      icon: "issue",
+      executor: "host",
+      invocation: "project",
+      action_kind: "mcp_tool",
+      result_treatment: "discard",
+      input: [{ id: "issue-id", title: "Issue", type: "string", required: true }],
+    };
+    const frame: ContributionFrameResponse = {
+      frame_revision: "frame-source-click",
+      commands: [activation],
+      menus: [], keybindings: [], binding_defaults: [], editor_actions: [], themes: [],
+      configuration: [], requirements: [], operations: [], notes: [],
+      search_sources: [{
+        id: "acme/issues:search", provider: "acme/issues", label: "Issues", prefix: "issues",
+        requirement: "acme/issues:tracker", tool: "search", min_query_length: 2,
+        max_results: 20, ready: true, activation_command: activation.id,
+      }],
+    };
+    seedContributionFrameForTest(frame);
+
+    let resolveB!: (value: { frame_revision: string; source_id: string; provider: string; results: Array<{ id: string; title: string; arguments: Record<string, string> }> }) => void;
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-source-click" }));
+    const searchContributionSource = vi.fn((_pid: string, _sourceId: string, body: { query: string }) => {
+      if (body.query === "aa") {
+        return Promise.resolve({
+          frame_revision: "frame-source-click",
+          source_id: "acme/issues:search",
+          provider: "tracker",
+          results: [{ id: "I-A", title: "Old result A", arguments: { "issue-id": "I-A" } }],
+        });
+      }
+      return new Promise((resolve) => { resolveB = resolve; });
+    });
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({
+      search: vi.fn(async () => ({ hits: [] })),
+      searchContributionSource,
+      invokeProjectCommand,
+      resolveContributionChoices: vi.fn(async () => ({ choices: [] })),
+    }));
+
+    render(() => (
+      <Crossbar
+        open
+        originProjectId="p1"
+        contributionActions={{ phase: "ready", commands: [activation] }}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+        onNavigateHit={vi.fn()}
+      />
+    ));
+
+    const input = screen.getByTestId("crossbar-input");
+    fireEvent.input(input, { target: { value: "issues: aa" } });
+    const staleRow = await screen.findByText("Old result A");
+
+    // Edit the query to bb and immediately click the still-rendered row from aa.
+    fireEvent.input(input, { target: { value: "issues: bb" } });
+    fireEvent.click(staleRow);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+
+    // Once bb's results arrive, clicking the fresh row works normally.
+    await waitFor(() => expect(resolveB).toBeDefined());
+    resolveB({
+      frame_revision: "frame-source-click",
+      source_id: "acme/issues:search",
+      provider: "tracker",
+      results: [{ id: "I-B", title: "New result B", arguments: { "issue-id": "I-B" } }],
+    });
+    const freshRow = await screen.findByText("New result B");
+    fireEvent.click(freshRow);
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
+    expect(invokeProjectCommand).toHaveBeenCalledWith(
+      "p1",
+      "acme/issues:open",
+      expect.objectContaining({ args: { "issue-id": "I-B" } }),
+    );
+  });
 });
 
 describe("in-flight search invalidation", () => {
@@ -1349,6 +1521,65 @@ describe("selection identity across async rows", () => {
       });
       const emptyText = screen.getByTestId("crossbar-hit-status").textContent ?? "";
       expect(emptyText).not.toBe(unavailableText);
+    } finally {
+      resetProjectFilesForTests();
+      resetSourceSymbolsCacheForTests();
+    }
+  });
+
+  it("distinguishes stale file revision and unmatched symbol filter from a file with no symbols", async () => {
+    const { openFilesBuffer, resetProjectFilesForTests } = await import("../../files/documents/project-files-buffer-lifecycle.ts");
+    const { applyFilesBufferLoad } = await import("../../files/documents/project-files-buffer-io.ts");
+    const { resetSourceSymbolsCacheForTests } = await import("../../files/source/source-symbols-cache.ts");
+    resetProjectFilesForTests();
+    resetSourceSymbolsCacheForTests();
+
+    const list = vi.fn()
+      .mockResolvedValueOnce({ sha256: "sha-disk-changed", symbols: [{ name: "fn", kind: "function", line: 1 }], truncated: false })
+      .mockResolvedValueOnce({ sha256: "sha-populated", symbols: [{ name: "alphaFn", kind: "function", line: 4 }], truncated: false });
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ listProjectSourceSymbols: list }));
+
+    const openFile = (pid: string, path: string, sha256: string) => {
+      const key = openFilesBuffer(pid, { rootId: "r1", rootLabel: "Repo", path, intent: "permanent" });
+      applyFilesBufferLoad(pid, key, {
+        file_id: `f-${pid}`, version_id: "", workspace_id: "ws", workspace_kind: "project",
+        path, content: "export function alphaFn() {}\n", sha256, encoding: "utf-8", writable: true,
+        over_limit: false, binary: false, size_bytes: 29,
+      });
+    };
+
+    try {
+      openFile("proj-ui-stale", "src/stale.ts", "sha-buffer-old");
+      openFile("proj-ui-filter", "src/filter.ts", "sha-populated");
+
+      const [pid, setPid] = createSignal<string | null>("proj-ui-stale");
+      render(() => (
+        <Crossbar
+          open
+          seed="@"
+          originProjectId={pid()}
+          contributionActions={{ phase: "ready", commands: [] }}
+          onClose={vi.fn()}
+          onEscalate={vi.fn()}
+          onNavigateHit={vi.fn()}
+        />
+      ));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("crossbar-hit-status").dataset.symbolStatus).toBe("stale");
+      });
+      const staleText = screen.getByTestId("crossbar-hit-status").textContent ?? "";
+      expect(staleText).not.toBe("No symbols in this file");
+
+      setPid("proj-ui-filter");
+      const input = screen.getByTestId("crossbar-input");
+      fireEvent.input(input, { target: { value: "@zzzz-unmatched" } });
+      await waitFor(() => {
+        expect(screen.getByTestId("crossbar-hit-status").dataset.symbolStatus).toBe("ready");
+      });
+      const filterMissText = screen.getByTestId("crossbar-hit-status").textContent ?? "";
+      expect(filterMissText).not.toBe("No symbols in this file");
+      expect(filterMissText).not.toBe(staleText);
     } finally {
       resetProjectFilesForTests();
       resetSourceSymbolsCacheForTests();

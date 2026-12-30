@@ -377,6 +377,7 @@ fn open_item_window(
         }
         // Destroyed windows leave their pending drags for cleanup.
         let _ = discard_pending_drags_for(&app_on_destroy, &label_on_destroy);
+        drag::window_destroyed(&label_on_destroy);
         #[cfg(target_os = "linux")]
         native_drag::window_destroyed(&app_on_destroy, &label_on_destroy);
         if let Ok(mut targets) = FILE_TAB_DROP_TARGETS.lock() {

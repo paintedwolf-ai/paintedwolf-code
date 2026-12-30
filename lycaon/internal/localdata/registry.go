@@ -204,13 +204,13 @@ func (r *Registry) Status(ctx context.Context, id string) (Status, error) {
 		st.Present = pathExists(enginepaths.VerifyDetectPathUnder(r.baseDir))
 		st.Bytes, err = scanScratchBytes(r.baseDir)
 	case BucketWorkerBranches:
+		var branches WorkerBranches
 		if r.workerBranchesStatus != nil {
-			var branches WorkerBranches
 			branches, err = r.workerBranchesStatus(ctx)
-			st.Present, st.Bytes, st.Unavailable = branches.Present, branches.Bytes, branches.Unavailable
-			break
+		} else {
+			branches, err = r.workerBranchesWithoutEngine(ctx)
 		}
-		st, err = r.workerBranchesWithoutEngine(ctx)
+		st.Present, st.Bytes, st.Unavailable = branches.Present, branches.Bytes, branches.Unavailable
 	case BucketSessionScratch:
 		st.Present, st.Bytes, err = scratch.New(r.baseDir).Inventory(ctx)
 	default:
@@ -231,36 +231,36 @@ func purgeWorkerPlacements(ctx context.Context, base string) error {
 	return err
 }
 
-func (r *Registry) workerBranchesWithoutEngine(ctx context.Context) (Status, error) {
-	st := Status{ID: BucketWorkerBranches}
+func (r *Registry) workerBranchesWithoutEngine(ctx context.Context) (WorkerBranches, error) {
+	var branches WorkerBranches
 	p := enginepaths.WorkerBranchesRootUnder(r.baseDir)
-	st.Present = dirNonEmpty(p)
+	branches.Present = dirNonEmpty(p)
 	bytes, err := dirOrFileBytes(p)
 	if err != nil {
-		return st, err
+		return branches, err
 	}
-	st.Bytes = bytes
+	branches.Bytes = bytes
 	volumes, err := workerplacement.OpenVolumes(r.baseDir)
 	if errors.Is(err, workerplacement.ErrUnknownRegistryFormat) {
-		return st, nil
+		return branches, nil
 	}
 	if err != nil {
-		return st, err
+		return branches, err
 	}
 	defer volumes.Close()
 	for _, branch := range volumes.PlacedBranches() {
 		if !branch.Available {
-			st.Unavailable++
+			branches.Unavailable++
 			continue
 		}
 		bytes, err := volumes.TreeBytes(ctx, branch)
 		if err != nil {
-			return st, err
+			return branches, err
 		}
-		st.Present = st.Present || bytes > 0
-		st.Bytes += bytes
+		branches.Present = branches.Present || bytes > 0
+		branches.Bytes += bytes
 	}
-	return st, nil
+	return branches, nil
 }
 
 func (r *Registry) debugLogsPresent() bool {

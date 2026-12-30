@@ -1,6 +1,6 @@
 export type BlueprintReviewView = "preview" | "code";
 
-const LEADING_FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/;
+const LEADING_FRONTMATTER_RE = /^---\r?\n(?:[\s\S]*?\r?\n)?---\r?\n?/;
 
 /** Removes frontmatter already represented by compact card chrome. */
 export function blueprintPreviewSource(content: string): string {

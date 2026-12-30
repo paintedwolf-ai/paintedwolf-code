@@ -22,13 +22,29 @@ describe("applyProjectSourceLoadFailure", () => {
       PROJECT,
       key,
       new LycaonApiError("refused", 415, "unsupported_encoding", {
-        details: { detected: "unknown" },
+        details: { detected: "shift_jis" },
       }),
     );
     const buf = projectFilesState(PROJECT).byKey[key]!;
     expect(buf.kind).toBe("info");
-    expect(buf.unsupportedEncodingDetected).toBe("unknown");
+    expect(buf.unsupportedEncodingDetected).toBe("shift_jis");
     expect(buf.loadError).toBeNull();
+
+    const fallbackKey = openFilesBuffer(PROJECT, {
+      intent: "permanent",
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "fallback.txt",
+    });
+    applyProjectSourceLoadFailure(
+      PROJECT,
+      fallbackKey,
+      new LycaonApiError("refused", 415, "unsupported_encoding"),
+    );
+    const fallbackBuf = projectFilesState(PROJECT).byKey[fallbackKey]!;
+    expect(fallbackBuf.kind).toBe("info");
+    expect(fallbackBuf.unsupportedEncodingDetected).toBe("unknown");
+    expect(fallbackBuf.loadError).toBeNull();
   });
 
   it("keeps ordinary failures as loadError strings", () => {

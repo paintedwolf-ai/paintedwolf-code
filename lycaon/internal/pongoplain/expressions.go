@@ -277,10 +277,12 @@ func splitForClause(rest string) ([]string, string, error) {
 				return nil, "", fmt.Errorf("missing loop variable before 'in'")
 			}
 			iter := strings.TrimSpace(rest[tk.end:])
-			for _, mod := range []string{"reversed", "sorted"} {
-				if strings.HasSuffix(iter, " "+mod) {
-					iter = strings.TrimSpace(strings.TrimSuffix(iter, " "+mod))
-				}
+			// Match tracked_tags.go: optional "reversed" followed by optional "sorted".
+			if strings.HasSuffix(iter, " sorted") {
+				iter = strings.TrimSpace(strings.TrimSuffix(iter, " sorted"))
+			}
+			if strings.HasSuffix(iter, " reversed") {
+				iter = strings.TrimSpace(strings.TrimSuffix(iter, " reversed"))
 			}
 			if iter == "" {
 				return nil, "", fmt.Errorf("missing collection expression after 'in'")

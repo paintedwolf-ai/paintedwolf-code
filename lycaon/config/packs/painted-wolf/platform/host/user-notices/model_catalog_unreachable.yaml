@@ -3,11 +3,10 @@ surfaces:
 notification: { tier: non_catastrophic, scope: session }
 title: Could not refresh the model list
 message: >-
-  The provider did not answer, so the model list could not be refreshed. The
-  models already saved for this AI provider are still listed and still work.
+  The provider did not answer, so the model list could not be refreshed. Any
+  models already saved for this AI provider remain listed.
 suggested_action: >-
-  Check your connection, then try again. You can keep using the saved models
-  in the meantime.
+  Check your connection and provider settings, then try refreshing again.
 scenarios:
   - id: default
     vars: {}

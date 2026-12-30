@@ -342,7 +342,11 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 	if len(banner) == maxBytes {
 		return banner, banner
 	}
-	bodyBudget := maxBytes - len(banner) - 2 // reserve "\n\n" separator
+	suffix := ""
+	if banner != "" {
+		suffix = "\n\n" + banner
+	}
+	bodyBudget := maxBytes - len(suffix)
 	if bodyBudget <= 0 {
 		return banner, banner
 	}
@@ -351,11 +355,11 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 		jsonCandidate = structuredSource
 	}
 	if tooloutput.IsStructuredToolJSON(jsonCandidate) {
-		if len(jsonCandidate) <= bodyBudget && len(jsonCandidate)+2+len(banner) <= maxBytes {
-			return jsonCandidate + "\n\n" + banner, banner
+		if len(jsonCandidate) <= bodyBudget {
+			return jsonCandidate + suffix, banner
 		}
-		if fitted, ok := tooloutput.FitWireJSON(jsonCandidate, bodyBudget); ok && len(fitted)+2+len(banner) <= maxBytes {
-			return fitted + "\n\n" + banner, banner
+		if fitted, ok := tooloutput.FitWireJSON(jsonCandidate, bodyBudget); ok && len(fitted) <= bodyBudget {
+			return fitted + suffix, banner
 		}
 		// If the verbose banner leaves too little room for valid structured JSON,
 		// try progressively shorter structured spill banners while preserving both
@@ -399,18 +403,11 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 		// Never byte-cut known structured JSON; signal caller to emit explicit refusal.
 		return "", ""
 	}
-	base := strings.TrimSuffix(preview, runeclamp.TruncatedSuffix)
-	const suffix = runeclamp.TruncatedSuffix
-	var cut string
-	if bodyBudget <= len(suffix) {
-		cut = runeclamp.CutBytes(base, bodyBudget)
-	} else {
-		cut = runeclamp.CutBytes(base, bodyBudget-len(suffix)) + suffix
-	}
+	cut := runeclamp.FitMarkedBytes(preview, bodyBudget, runeclamp.TruncatedSuffix)
 	if strings.TrimSpace(cut) == "" {
 		return banner, banner
 	}
-	return cut + "\n\n" + banner, banner
+	return cut + suffix, banner
 }
 
 // structuredJSONCarriesSpillLocator reports whether content's top-level tool

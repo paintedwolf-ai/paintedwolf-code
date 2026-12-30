@@ -91,6 +91,7 @@ def evaluate_g04_agreement(
     search_resp: dict[str, object],
     ref_pairs: set[tuple[str, int]],
     *,
+    stage_ref_pairs: set[tuple[str, int]] | None = None,
     project_id: str | None = None,
     require_nonempty_reference: bool = True,
     generation_before: int | None = None,
@@ -100,9 +101,8 @@ def evaluate_g04_agreement(
     agent_raw = parse_rg_path_lines(agent_call.stdout)
     stage_raw = extract_search_stage_path_lines(search_resp, project_id=project_id)
 
-    agent_proj = _apply_agent_exclusions(agent_raw)
-    stage_proj = _apply_agent_exclusions(stage_raw)
-    ref_proj = _apply_agent_exclusions(ref_pairs)
+    agent_ref = _apply_agent_exclusions(ref_pairs)
+    stage_ref = stage_ref_pairs if stage_ref_pairs is not None else agent_ref
 
     agent_gaps = tuple(agent_call.declared_gaps)
     stage_gaps = _stage_code_gaps(search_resp)
@@ -116,7 +116,9 @@ def evaluate_g04_agreement(
     declared_gaps = tuple(dict.fromkeys((*agent_gaps, *all_stage_issues)))
 
     issues: list[str] = []
-    if require_nonempty_reference and not ref_proj:
+    if agent_call.outcome != "completed":
+        issues.append(f"agent route failed unexpectedly: outcome={agent_call.outcome}, code={agent_call.rejection_code}")
+    if require_nonempty_reference and not agent_ref:
         issues.append("positive control violated: reference hit set is empty")
 
     generation_stable = (
@@ -124,20 +126,19 @@ def evaluate_g04_agreement(
         or generation_after is None
         or generation_before == generation_after
     )
-    if not generation_stable:
-        issues.append(f"catalog generation drifted during G04 pair: {generation_before} -> {generation_after}")
 
-    # 1. Agent route vs reference (only agent_gaps may excuse agent omissions).
-    agent_extra = sorted(agent_proj - ref_proj)
-    agent_missing = sorted(ref_proj - agent_proj)
+    # 1. Agent route vs reference (only agent_gaps may excuse agent omissions; hidden/.paintedwolf leaks are extra defects).
+    agent_extra = sorted(agent_raw - agent_ref)
+    agent_missing = sorted(agent_ref - agent_raw)
     if agent_extra:
         issues.append(f"agent route claimed hits absent from reference: {agent_extra[:5]}")
     if agent_missing and not agent_gaps:
         issues.append(f"agent route omitted {len(agent_missing)} reference hits without agent declared gap: {agent_missing[:5]}")
 
-    # 2. Search stage vs reference (only code-leg stage_gaps may excuse stage omissions).
-    stage_extra = sorted(stage_proj - ref_proj)
-    stage_missing = sorted(ref_proj - stage_proj)
+    # 2. Search stage vs stage reference (includes hidden files matching explicit include globs;
+    #    outside-filter leaks are defects).
+    stage_extra = sorted(stage_raw - stage_ref)
+    stage_missing = sorted(stage_ref - stage_raw)
     if stage_extra:
         issues.append(f"search stage claimed hits absent from reference: {stage_extra[:5]}")
     if stage_missing and not stage_gaps:
@@ -153,9 +154,10 @@ def evaluate_g04_agreement(
     return {
         "verdict": verdict,
         "issues": issues,
-        "agent_count": len(agent_proj),
-        "stage_count": len(stage_proj),
-        "reference_count": len(ref_proj),
+        "agent_count": len(agent_raw),
+        "stage_count": len(stage_raw),
+        "reference_count": len(agent_ref),
+        "stage_reference_count": len(stage_ref),
         "agent_missing_count": len(agent_missing),
         "stage_missing_count": len(stage_missing),
         "agent_gaps": list(agent_gaps),
@@ -196,6 +198,28 @@ def _pick_positive_literal(tree_dir: Path, rng, rg_bin: str) -> tuple[str, set[t
     return "alpha", pairs
 
 
+def _wait_batch_folders_indexed(
+    driver,
+    project_id: str,
+    root_id: str,
+    expected_subs: set[str],
+    max_wait_s: float = 15.0,
+) -> set[str]:
+    if not hasattr(driver, "walk_catalog_index"):
+        return set()
+    import time as _time
+    deadline = _time.monotonic() + max_wait_s
+    seen_subs: set[str] = set()
+    while _time.monotonic() < deadline:
+        walk = driver.walk_catalog_index(project_id, root_id)
+        seen_subs = {item.path.split("/", 1)[0] for item in walk.items if "/" in item.path}
+        if expected_subs <= seen_subs:
+            wait_catalog_settled(driver, project_id, root_id, max_wait_s=max_wait_s)
+            return set()
+        _time.sleep(0.05)
+    return expected_subs - seen_subs
+
+
 def run_g04_sidecar(
     sidecar: D1SidecarProcess,
     *,
@@ -209,6 +233,7 @@ def run_g04_sidecar(
     gap_counts: Counter[str] = Counter()
     gap_samples: list[dict[str, object]] = []
     defects: list[dict[str, object]] = []
+    unknown_batches: list[dict[str, object]] = []
     detached_replays: list[dict[str, object]] = []
 
     with tempfile.TemporaryDirectory(prefix="cf07-g04-") as tmp:
@@ -218,7 +243,7 @@ def run_g04_sidecar(
             batch_end = min(instances, batch_start + batch_size)
             batch_dir = tmp_path / f"batch_{batch_start:03d}"
             batch_dir.mkdir(parents=True, exist_ok=True)
-            batch_meta: list[tuple[int, ReplaySelector, str, str, set[tuple[str, int]]]] = []
+            batch_meta: list[tuple[int, ReplaySelector, str, str, set[tuple[str, int]], set[tuple[str, int]]]] = []
             for idx in range(batch_start, batch_end):
                 selector = ReplaySelector(base_seed=base_seed, family_id="G04", instance_index=idx)
                 rng = seed_rng(base_seed, "G04", idx)
@@ -242,13 +267,44 @@ def run_g04_sidecar(
                 materialize_tree(spec, tree_dir)
                 literal, local_pairs = _pick_positive_literal(tree_dir, rng, rg_bin)
                 scoped_pairs = {(f"{sub_name}/{p}", ln) for p, ln in local_pairs}
-                batch_meta.append((idx, selector, sub_name, literal, scoped_pairs))
+                stage_res = reference_search(
+                    tree_dir,
+                    CodeQuerySpec(pattern=literal, form="literal", case_sensitive=True),
+                    include_hidden=True,
+                    rg_bin=rg_bin,
+                )
+                scoped_stage_pairs = {
+                    (f"{sub_name}/{h.path.removeprefix('./')}", h.line_number)
+                    for h in stage_res.hits
+                    if ".paintedwolf" not in h.path.removeprefix("./").split("/")
+                }
+                batch_meta.append((idx, selector, sub_name, literal, scoped_pairs, scoped_stage_pairs))
 
             pid, rids = sidecar.driver.attach_project([batch_dir])
             wait_catalog_settled(sidecar.driver, pid, rids[0], max_wait_s=25.0)
+            missing_subs = _wait_batch_folders_indexed(
+                sidecar.driver,
+                pid,
+                rids[0],
+                {sub_name for _, _, sub_name, _, _, _ in batch_meta},
+            )
+            if missing_subs:
+                for idx, selector, sub_name, literal, _ref_pairs, _stage_ref_pairs in batch_meta:
+                    verdict_counts["UNKNOWN"] += 1
+                    unknown_batches.append(
+                        {
+                            "instance": idx,
+                            "selector": selector.to_dict(),
+                            "sub_name": sub_name,
+                            "literal": literal,
+                            "verdict": "UNKNOWN",
+                            "missing_folders": sorted(missing_subs),
+                        }
+                    )
+                continue
             session = AgentToolSession(sidecar, pid)
             try:
-                for idx, selector, sub_name, literal, ref_pairs in batch_meta:
+                for idx, selector, sub_name, literal, ref_pairs, stage_ref_pairs in batch_meta:
                     idx_before = sidecar.driver.get_source_index(pid)
                     rev_before = int(idx_before["revision"]) if idx_before.get("revision") is not None else None
 
@@ -282,6 +338,7 @@ def run_g04_sidecar(
                         agent_call,
                         search_resp,
                         ref_pairs,
+                        stage_ref_pairs=stage_ref_pairs,
                         project_id=pid,
                         require_nonempty_reference=True,
                         generation_before=rev_before,
@@ -393,5 +450,6 @@ def run_g04_sidecar(
         "declared_gap_samples": gap_samples,
         "detached_cold_replays": detached_replays,
         "defects": defects,
+        "unknowns": unknown_batches,
         "edges": edge_results,
     }

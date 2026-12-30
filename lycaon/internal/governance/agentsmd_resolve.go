@@ -2,6 +2,8 @@ package governance
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -212,24 +214,33 @@ func loadAgentsMDIfPresent(absRoot string, relSlash string, loadContent bool, ma
 }
 
 func readAgentsMDBody(absRoot string, relSlash string, maxBodyBytes int) (string, error) {
+	content, _, err := readAgentsMDBodyAndDigest(absRoot, relSlash, maxBodyBytes)
+	return content, err
+}
+
+func readAgentsMDBodyAndDigest(absRoot string, relSlash string, maxBodyBytes int) (string, string, error) {
 	file, err := fseffect.OpenRead(fseffect.Location{Root: absRoot, Rel: relSlash})
 	if err != nil {
-		return "", fmt.Errorf("open AGENTS.md %q: %w", relSlash, err)
+		return "", "", fmt.Errorf("open AGENTS.md %q: %w", relSlash, err)
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		return "", fmt.Errorf("stat AGENTS.md %q: %w", relSlash, err)
+		return "", "", fmt.Errorf("stat AGENTS.md %q: %w", relSlash, err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("AGENTS.md %q is not a regular file", relSlash)
+		return "", "", fmt.Errorf("AGENTS.md %q is not a regular file", relSlash)
 	}
+	hasher := sha256.New()
 	limit := int64(agentsMDReadBoundBytes(maxBodyBytes)) + 1
-	data, err := io.ReadAll(io.LimitReader(file, limit))
+	data, err := io.ReadAll(io.LimitReader(io.TeeReader(file, hasher), limit))
 	if err != nil {
-		return "", fmt.Errorf("read AGENTS.md %q: %w", relSlash, err)
+		return "", "", fmt.Errorf("read AGENTS.md %q: %w", relSlash, err)
 	}
-	return string(data), nil
+	if _, err := io.Copy(hasher, file); err != nil {
+		return "", "", fmt.Errorf("digest AGENTS.md %q: %w", relSlash, err)
+	}
+	return string(data), hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
 func normalizeAgentsMDMaxBodyBytes(maxBodyBytes int) int {

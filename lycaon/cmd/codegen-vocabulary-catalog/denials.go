@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"go/format"
 	"os"
@@ -12,6 +11,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/releasecontract"
 )
 
 // denialCatalog is internal/vocabulary/denied_terms.yaml.
@@ -101,7 +102,7 @@ func loadRetiredWorkflowTerms(path string) (map[string][]string, error) {
 			WorkflowTerms map[string][]string `json:"workflow_terms"`
 		} `json:"vocabularies"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := releasecontract.DecodeUniqueJSON(raw, &doc); err != nil {
 		return nil, fmt.Errorf("decode retirements: %w", err)
 	}
 	for term, successors := range doc.Vocabularies.WorkflowTerms {

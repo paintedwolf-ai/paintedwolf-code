@@ -115,6 +115,7 @@ def check_change_feed(
 
     logged_counts: Counter[tuple[str, str]] = Counter()
     logged_ops: dict[tuple[str, str], set[str]] = {}
+    logged_op_lists: dict[tuple[str, str], list[str]] = {}
     logged_first_seq: dict[tuple[str, str], int] = {}
     logged_last_seq: dict[tuple[str, str], int] = {}
 
@@ -125,6 +126,7 @@ def check_change_feed(
         for k in keys:
             logged_counts[k] += 1
             logged_ops.setdefault(k, set()).add(entry.op)
+            logged_op_lists.setdefault(k, []).append(entry.op)
             if k not in logged_first_seq:
                 logged_first_seq[k] = entry.seq
             logged_last_seq[k] = entry.seq
@@ -139,6 +141,14 @@ def check_change_feed(
         for (r, p), c in sorted(observed_counts.items())
         if (r, p) in logged_counts and c > logged_counts[(r, p)]
     ]
+    observed_op_counts = Counter((e.root_id, e.path, e.op) for e in answer.events if answer.claims_operation or e.op)
+    for (r, p, op), count in sorted(observed_op_counts.items()):
+        key = (r, p)
+        if key not in logged_op_lists:
+            continue
+        compatible = sum(1 for lop in logged_op_lists[key] if op in COMPATIBLE_FEED_OPS.get(lop, {lop}))
+        if compatible > 0 and count > compatible:
+            wrong.append(f"duplicated_op_change:{r}:{p} op={op} observed={count} compatible_logged={compatible}")
 
     seen_effects: set[str] = set()
     prev_max_seq = 0

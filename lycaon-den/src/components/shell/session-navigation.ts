@@ -19,7 +19,10 @@ import { deleteSession, retireSessionLocally, setSessionArchived, type LocalReti
 import { resolveSidebarPick } from "../../chat/session/sidebar-pick.ts";
 import { focusItemWindow, itemWindowViews, openItemWindow } from "../../platform/windows/item-windows.ts";
 import { workspaceContextIsOpen } from "../../platform/windows/workspace-view-registry.ts";
-import { confirmChatDelete } from "../../session/confirm-chat-delete.ts";
+import {
+  confirmChatDeleteWithAdmission,
+  deleteSessionAdmissionFor,
+} from "../../session/confirm-chat-delete.ts";
 import { type SwitchKind } from "../../store/shell-store.ts";
 import { assertHydratedForeground, createSessionCreation, stageSwitchKind } from "./session-creation.ts";
 import { type ShellPaneVisibility } from "./shell-pane-visibility.ts";
@@ -163,9 +166,9 @@ export function createSessionNavigation(options: Pick<ShellScope,
     options.closeCrossbar();
     options.closeLauncher();
     options.showProjects();
-    // A failed creation returns Home, where no composer should take a pending focus request.
-    void startEmptySession({ kind: "new-project" }).then(() => {
-      if (options.activeChat()) options.focusComposer();
+    // Only focus the composer when this creation still owns the active chat.
+    void startEmptySession({ kind: "new-project" }).then((created) => {
+      if (created && options.activeChat()) options.focusComposer();
     });
   });
 
@@ -180,7 +183,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
     activeChat: activeChatScope,
     recents: options.recents,
     retireEntity: (scope, retireOptions) => getEntityRetire()?.session(scope, retireOptions),
-    resumeSession: (next, options) => resumeSession(next, options),
+    resumeSession: async (next, opts) => { await resumeSession(next, opts); },
     evictConversation: (projectId, sessionId) => {
       options.shell.evictConversation(projectId, sessionId);
       if (options.appStore.state.currentSession?.id === sessionId) {
@@ -218,24 +221,34 @@ export function createSessionNavigation(options: Pick<ShellScope,
   };
 
   const deleteSidebarSession = async (row: SidebarChatRow) => {
-    if (
-      !(await confirmChatDelete({
+    for (;;) {
+      const admission = await confirmChatDeleteWithAdmission({
         count: 1,
         projectId: row.projectId,
         chats: [{ sessionId: row.sessionId, title: row.title }],
         client: getLycaonClient(),
         onOpenRunning: options.openRunning,
-      }))
-    ) {
-      return;
+      });
+      if (!admission) return;
+      let backgroundChanged = false;
+      const deleted = await deleteSession(
+        sessionRetirementDeps(),
+        sidebarRowAsRecent(row),
+        {
+          admission: deleteSessionAdmissionFor(admission, row.sessionId),
+          onBackgroundChanged: () => {
+            backgroundChanged = true;
+          },
+        },
+      );
+      if (deleted || !backgroundChanged) return;
     }
-    await deleteSession(sessionRetirementDeps(), sidebarRowAsRecent(row));
   };
 
   const resumeSession = async (
     row: RecentSession,
     opts?: { kind?: SwitchKind; stageSwitchDone?: boolean; keepStage?: boolean },
-  ) => navigateSessionFromActivity(async () => {
+  ): Promise<boolean | void> => navigateSessionFromActivity(async () => {
     const navigationGeneration = shellSessionSwitchGeneration.next();
     // A conversation column keeps its split companion during navigation.
     const keepStage = opts?.keepStage ?? options.conversationInLayout();
@@ -257,7 +270,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
       !options.appStore.state.chatHydrationLock &&
       currentId === row.sessionId
     ) {
-      return;
+      return true;
     }
     let client = getLycaonClient();
     if (!client) {
@@ -267,14 +280,15 @@ export function createSessionNavigation(options: Pick<ShellScope,
         client = null;
       }
     }
-    if (!shellSessionSwitchGeneration.isLatest(navigationGeneration)) return;
+    if (!shellSessionSwitchGeneration.isLatest(navigationGeneration)) return false;
     const hadClient = Boolean(client);
     const scope: SessionScope = {
       projectId: row.projectId,
       sessionId: row.sessionId,
     };
-    await runResumeSession({
+    const applied = await runResumeSession({
       generation: shellSessionSwitchGeneration,
+      claimedGeneration: navigationGeneration,
       scope,
       kind,
       deps: {
@@ -304,6 +318,9 @@ export function createSessionNavigation(options: Pick<ShellScope,
     if (!hadClient && !keepStage) {
       options.showProjects();
     }
+    if (!applied || !shellSessionSwitchGeneration.isLatest(navigationGeneration)) return false;
+    const settled = activeChatScope();
+    return settled?.projectId === scope.projectId && settled.sessionId === scope.sessionId;
   }, (opts?.keepStage ?? options.conversationInLayout()) ? row.projectId : undefined);
 
   /** Resolve a sidebar pick from local and peer visibility. */
@@ -402,9 +419,11 @@ export function createSessionNavigation(options: Pick<ShellScope,
       options.focusComposer();
       return;
     }
-    await startEmptySession({ kind: "new-session", projectId });
+    const created = await startEmptySession({ kind: "new-session", projectId });
+    if (!created) return false;
     void options.projectSessions.refresh();
     options.focusComposer();
+    return true;
   }, options.conversationInLayout() ? projectId : undefined);
 
   return {

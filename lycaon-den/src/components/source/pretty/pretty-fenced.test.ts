@@ -24,27 +24,34 @@ function parsedState(doc: string): EditorState {
   }
 }
 
-function breakCount(state: EditorState): number {
+function breakCount(state: EditorState, from = 0, to = state.doc.length): number {
   let count = 0;
-  state.facet(prettyLayoutDecorations).between(0, state.doc.length, (from, to, value) => {
-    if (from === to && value.spec.widget) count += 1;
+  state.facet(prettyLayoutDecorations).between(from, to, (start, end, value) => {
+    if (start === end && value.spec.widget) count += 1;
   });
   return count;
 }
 
 describe("Markdown fenced code improvements", () => {
   it("lays out blockquoted and 6-space list-indented fences", () => {
+    const firstBody = '> {"a":1,"b":{"c":2,"d":[3,4]}}';
+    const secondBody =
+      "      const config = { alpha: compute(firstArgument, secondArgument, thirdArgument, fourthArgument), beta: [10, 20, 30, 40, 50, 60], gamma: { nestedFlag: true, retryLimit: 99, label: 'demo' }, delta: combine(fifthArgument, sixthArgument, seventhArgument) };";
     const doc = [
       "> ```json",
-      '> {"a":1,"b":{"c":2,"d":[3,4]}}',
+      firstBody,
       "> ```",
       "",
       "- item",
       "      ```ts",
-      `      const x = { a: "${"v".repeat(250)}", b: [1, 2, 3] };`,
+      secondBody,
       "      ```",
     ].join("\n");
-    expect(breakCount(parsedState(doc))).toBeGreaterThan(2);
+    const state = parsedState(doc);
+    const firstFrom = doc.indexOf(firstBody);
+    const secondFrom = doc.indexOf(secondBody);
+    expect(breakCount(state, firstFrom, firstFrom + firstBody.length)).toBeGreaterThan(0);
+    expect(breakCount(state, secondFrom, secondFrom + secondBody.length)).toBeGreaterThan(0);
   });
 
   it("lays out JSON containers inside unlabelled fences while leaving prose fences untouched", () => {

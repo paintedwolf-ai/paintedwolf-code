@@ -2,13 +2,17 @@ package instructions_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/instructions"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
@@ -55,5 +59,49 @@ func TestAnAdmittedPromptIsStoredOnceHoweverOftenItsTurnOpens(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReplayAfterFileCapturedPreservesCheckpointManifest(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	projectDir := t.TempDir()
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(projectDir, "main.go"), []byte("before"), 0o644))
+
+	database := testdbfixture.OpenPath(t, filepath.Join(dataDir, "replay-cp.db"))
+	testdbseed.InsertSessionWithRoot(t, database, "session", testdbseed.DefaultProjectID, projectDir)
+	repos := sessionstore.NewSQL(database)
+	repos.SetDataDir(dataDir)
+	workspace := sessionscope.New(repos.Sessions)
+	workspace.DataDir = dataDir
+	captures := checkpointcontrol.NewCapture(dataDir, repos.Sessions, repos.Checkpoints, workspace)
+	messages := transcript.New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, nil)
+	service := instructions.New(repos.Sessions, repos.Transcript, messages, captures,
+		func(context.Context, string) error { return nil })
+
+	in := promptinput.Input{TurnKind: turnkind.User, SubmissionID: uuid.NewString(), Text: "Edit main.go"}
+	anchorID, err := service.Apply(t.Context(), "session", in)
+	testutil.FailErr(t, "first apply", err)
+
+	// Capture a file during the turn, then mutate it on disk.
+	captures.RecordPrimaryMutation(t.Context(), "session", "", "main.go")
+	testutil.FailErr(t, "mutate file", os.WriteFile(filepath.Join(projectDir, "main.go"), []byte("after"), 0o644))
+
+	// Replaying the same prompt must resume the existing checkpoint rather than overwriting it with an empty manifest.
+	replayID, err := service.Apply(t.Context(), "session", in)
+	testutil.FailErr(t, "replay apply", err)
+	if replayID != anchorID {
+		t.Fatalf("replay anchor = %q, want %q", replayID, anchorID)
+	}
+	cpStore, err := captures.ForSession(t.Context(), "session")
+	testutil.FailErr(t, "checkpoint store", err)
+	manifest, err := cpStore.Load(t.Context(), "session", anchorID)
+	testutil.FailErr(t, "load manifest", err)
+	entry, ok := manifest.Paths["main.go"]
+	if !ok {
+		t.Fatalf("replay wiped captured file from manifest: %+v", manifest.Paths)
+	}
+	if entry.Size != int64(len("before")) {
+		t.Fatalf("captured size = %d, want %d", entry.Size, len("before"))
 	}
 }

@@ -189,7 +189,11 @@ with open(os.environ['FIXTURE_MUTATIONS'],'a')as stream:stream.write('groupadd\\
                 file = tools / name
                 file.write_text('#!/bin/sh\nprintf "%s %s\\n" "' + name + '" "$*" >> "$FIXTURE_CALLS"\nif [ "$2" = status ]; then exit "$FIXTURE_ACTIVE"; fi\n')
                 file.chmod(0o755)
-            hook = (ROOT / "packaging/linux/arch/painted-wolf-code.install").read_text()
+            from verification_tests.distribution.maintainer_fixture import program
+            generations = root / "pw-generations"
+            generations.write_text('#!/bin/sh\nexit 0\n')
+            generations.chmod(0o755)
+            hook = program((ROOT / "packaging/linux/arch/painted-wolf-code.install").read_text(), root, generations)
             hook = hook.replace("/run/systemd/system", str(root / "systemd"))
             hook = hook.replace("/run/openrc", str(root / "openrc"))
             file = root / "hook.sh"

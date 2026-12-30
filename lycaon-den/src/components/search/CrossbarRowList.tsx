@@ -63,6 +63,7 @@ export type CrossbarRowListProps = {
   coverageNote: string;
   lineTarget: CrossbarLineTarget | null;
   symbolStatus?: CrossbarSymbolStatus;
+  hasFileSymbols?: boolean;
   projectRoots?: readonly Pick<ProjectRoot, "id" | "label">[];
   contributionActions?: CrossbarCommandState;
   activeSource: ContributionSearchSource | null;
@@ -115,10 +116,15 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
     if (arm.kind === "file-symbols") {
       if (!props.lineTarget) return "Open a file to list its symbols";
       if (props.symbolStatus === "loading") return "Loading symbols…";
+      if (props.symbolStatus === "stale") {
+        return "Symbols are not available for this version of the file";
+      }
       if (props.symbolStatus === "unavailable") {
         return "Symbols are unavailable for this file";
       }
-      return "No symbols in this file";
+      return props.hasFileSymbols
+        ? "No symbols match that filter"
+        : "No symbols in this file";
     }
     if (crossbarAwaitsSymbolName(props.query, props.mode)) return "Type a symbol name";
     if (arm.kind === "line") {

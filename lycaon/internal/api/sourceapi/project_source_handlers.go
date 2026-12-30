@@ -453,6 +453,8 @@ func (s *Workspace) writeSourceReadError(w http.ResponseWriter, r *http.Request,
 // a file the reader could open.
 func (s *Analysis) writeSourceAnalysisError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, projectsource.ErrSourceTextTooLarge):
+		s.responses.Fail(w, wire.ApiErrorCodeSourceTextTooLarge, "the file exceeds the supported text size for analysis")
 	case errors.Is(err, repomap.ErrDefinitionIncomplete):
 		w.Header().Set("Retry-After", "30")
 		s.responses.Fail(w, wire.ApiErrorCodeSourceAnalysisIncomplete, "the outline exceeded its analysis budget; the file is still available")

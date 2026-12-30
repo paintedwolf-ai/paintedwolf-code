@@ -70,6 +70,8 @@ describe("Composer", () => {
     fireEvent.contextMenu(input, { clientX: 12, clientY: 12 });
     fireEvent.click(await screen.findByTestId("composer-mark-secret"));
     await screen.findByTestId("mark-secret-dialog");
+    expect(screen.getByTestId("mark-secret-scope-hint").textContent).toContain("only this chat");
+    expect(screen.getByTestId("mark-secret-scope-hint").textContent).not.toContain("every chat in this project");
     fireEvent.input(screen.getByTestId("mark-secret-name"), {
       target: { value: "PIN" },
     });
@@ -115,6 +117,8 @@ describe("Composer", () => {
     fireEvent.contextMenu(input, { clientX: 12, clientY: 12 });
     fireEvent.click(await screen.findByTestId("composer-mark-secret"));
     await screen.findByTestId("mark-secret-dialog");
+    expect(screen.getByTestId("mark-secret-scope-hint").textContent).toContain("only this chat");
+    expect(screen.getByTestId("mark-secret-scope-hint").textContent).not.toContain("every chat in this project");
     fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "sample" } });
     fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "editing" } });
     const submit = screen.getByTestId("mark-secret-submit") as HTMLButtonElement;
@@ -167,6 +171,8 @@ describe("Composer", () => {
     fireEvent.contextMenu(input, { clientX: 12, clientY: 12 });
     fireEvent.click(await screen.findByTestId("composer-mark-secret"));
     await screen.findByTestId("mark-secret-dialog");
+    expect(screen.getByTestId("mark-secret-scope-hint").textContent).toContain("only this chat");
+    expect(screen.getByTestId("mark-secret-scope-hint").textContent).not.toContain("every chat in this project");
     fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "PIN" } });
     fireEvent.input(screen.getByTestId("mark-secret-purpose"), {
       target: { value: "test credential" },

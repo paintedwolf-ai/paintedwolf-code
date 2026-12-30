@@ -185,8 +185,13 @@ func (c *Config) SetField(key, value string) error {
 	if !ok {
 		return fmt.Errorf("unknown setting %q (try: %s)", key, strings.Join(ConfigKeys(), ", "))
 	}
-	if err := f.set(c, value); err != nil {
+	next := *c
+	if err := f.set(&next, value); err != nil {
 		return err
 	}
-	return c.validate()
+	if err := next.validate(); err != nil {
+		return err
+	}
+	*c = next
+	return nil
 }

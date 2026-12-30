@@ -239,6 +239,45 @@ def copy_image_inputs(scripts_out: Path) -> None:
     shutil.copy2(SCRIPT_DIR.parents[1] / "lycaon/internal/pythonruntime/wasi-imports.json", scripts_out)
 
 
+def validate_lgpl_sources(lock: dict[str, Any]) -> None:
+    """Verify LGPL distributions and lgpl_sources match 1-to-1 by name and version."""
+    distributions = lock.get("distributions") or []
+    required: set[tuple[str, str]] = set()
+    dup_required: list[tuple[str, str]] = []
+    for d in distributions:
+        decision = guest_license(d, distributions)
+        if decision == GuestLicense.REFUSED:
+            raise RuntimeError(f"Disallowed GPL-only distribution in lock: {d['name']} ({d['license']})")
+        if decision != GuestLicense.LGPL_SOURCE:
+            continue
+        key = (d["name"], d["version"])
+        if key in required:
+            dup_required.append(key)
+        required.add(key)
+
+    bundled: set[tuple[str, str]] = set()
+    dup_bundled: list[tuple[str, str]] = []
+    for entry in lock.get("lgpl_sources") or []:
+        key = (entry["distribution"], entry["version"])
+        if key in bundled:
+            dup_bundled.append(key)
+        bundled.add(key)
+
+    problems: list[str] = []
+    if dup_required:
+        problems.append(f"duplicate LGPL distributions={sorted(set(dup_required))}")
+    if dup_bundled:
+        problems.append(f"duplicate lgpl_sources={sorted(set(dup_bundled))}")
+    missing = sorted(required - bundled)
+    if missing:
+        problems.append(f"missing lgpl_sources={missing}")
+    extra = sorted(bundled - required)
+    if extra:
+        problems.append(f"extra lgpl_sources={extra}")
+    if problems:
+        raise RuntimeError("LGPL distribution/source mismatch: " + "; ".join(problems))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build Portable Python LGPL-3.0 compliance pack")
     ap.add_argument("--lock", type=Path, default=SCRIPT_DIR / "lock.json")
@@ -255,6 +294,7 @@ def main() -> None:
     args = ap.parse_args()
 
     lock = json.loads(args.lock.read_text(encoding="utf-8"))
+    validate_lgpl_sources(lock)
     out_dir: Path = args.out_dir
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -291,10 +331,11 @@ def main() -> None:
         shutil.copy2(src_path, dest_path)
     shutil.copytree(SCRIPT_DIR.parent / "license_policy", scripts_out / "license_policy", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__"))
-    for name in ("build-image.py", "image_assets.py", "lock.json", "stage-bundled.sh", "LGPL_COMPLIANCE.md"):
+    for name in ("build-image.py", "image_assets.py", "stage-bundled.sh", "LGPL_COMPLIANCE.md"):
         src = SCRIPT_DIR / name
         if src.is_file():
             shutil.copy2(src, scripts_out / name)
+    shutil.copy2(args.lock, scripts_out / "lock.json")
     copy_image_inputs(scripts_out)
     if args.bundled_manifest.is_file():
         shutil.copy2(args.bundled_manifest, scripts_out / "bundled-manifest.yaml")

@@ -53,3 +53,60 @@ func TestProjectToolMetaForModelKeepsEmptyAnnotationsEmpty(t *testing.T) {
 		t.Fatalf("empty annotations = description %q schema %#v", projected.Description, projected.ArgsSchema)
 	}
 }
+
+func TestProjectToolMetaForModelWalksByPositionAndPreservesLiteralValues(t *testing.T) {
+	raw := tools.ToolMeta{
+		Name:              "mcp_config",
+		Description:       "Configure item",
+		UntrustedMetadata: true,
+		ArgsSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"examples": map[string]any{
+					"type":        "string",
+					"description": "Parameter named examples must be labeled",
+					"title":       "Examples param",
+					"examples":    []any{map[string]any{"title": "literal-example-title", "description": "literal-example-desc"}},
+				},
+				"preset": map[string]any{
+					"description": "Preset selector",
+					"enum":        []any{map[string]any{"title": "raw-enum-title", "description": "raw-enum-desc"}},
+					"const":       map[string]any{"title": "raw-const-title", "description": "raw-const-desc"},
+					"default":     map[string]any{"title": "raw-default-title", "description": "raw-default-desc"},
+				},
+			},
+		},
+	}
+
+	projected := ProjectToolMetaForModel(raw)
+	props := projected.ArgsSchema["properties"].(map[string]any)
+
+	examplesProp := props["examples"].(map[string]any)
+	if !strings.HasPrefix(examplesProp["description"].(string), "Data from tool (tool_metadata):\n") {
+		t.Fatalf("parameter named examples description was not labeled: %q", examplesProp["description"])
+	}
+	if !strings.HasPrefix(examplesProp["title"].(string), "Data from tool (tool_metadata):\n") {
+		t.Fatalf("parameter named examples title was not labeled: %q", examplesProp["title"])
+	}
+	exVal := examplesProp["examples"].([]any)[0].(map[string]any)
+	if exVal["title"] != "literal-example-title" || exVal["description"] != "literal-example-desc" {
+		t.Fatalf("examples literal mutated: %#v", exVal)
+	}
+
+	preset := props["preset"].(map[string]any)
+	if !strings.HasPrefix(preset["description"].(string), "Data from tool (tool_metadata):\n") {
+		t.Fatalf("preset description not labeled: %q", preset["description"])
+	}
+	enumObj := preset["enum"].([]any)[0].(map[string]any)
+	if enumObj["title"] != "raw-enum-title" || enumObj["description"] != "raw-enum-desc" {
+		t.Fatalf("enum object literal mutated: %#v", enumObj)
+	}
+	constObj := preset["const"].(map[string]any)
+	if constObj["title"] != "raw-const-title" || constObj["description"] != "raw-const-desc" {
+		t.Fatalf("const object literal mutated: %#v", constObj)
+	}
+	defaultObj := preset["default"].(map[string]any)
+	if defaultObj["title"] != "raw-default-title" || defaultObj["description"] != "raw-default-desc" {
+		t.Fatalf("default object literal mutated: %#v", defaultObj)
+	}
+}

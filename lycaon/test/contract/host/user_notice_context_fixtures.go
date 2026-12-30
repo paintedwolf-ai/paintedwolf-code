@@ -31,11 +31,14 @@ var errFixtureProbeFailed = errors.New("preflight fixture: forced probe failure"
 // OS_BELOW_FLOOR reports want/got for an old OS and only a reason when unreadable.
 func preflightDetailFixtures(t testingT) map[string]map[string]any {
 	t.Helper()
-	configDir := filepath.Join(t.TempDir(), "lycaon-usernotice-context")
+	return preflightDetailFixturesInRoot(t.TempDir())
+}
+
+func preflightFixtureEnvs(root string) []preflight.Env {
+	configDir := filepath.Join(root, "lycaon-usernotice-context")
 
 	base := func() preflight.Env {
 		return preflight.Env{
-			ConfigDir:     configDir,
 			FreeBytes:     func(string) (uint64, error) { return 1 << 20, nil },
 			ProviderCount: func() int { return 0 },
 			ResolveGitEngine: func() error {
@@ -44,6 +47,9 @@ func preflightDetailFixtures(t testingT) map[string]map[string]any {
 			ResolveScanner: func() (string, string, error) { return "", "checksum", errFixtureProbeFailed },
 			CheckBrowser: func(context.Context) (preflight.BrowserReason, error) {
 				return preflight.ReasonBrowserManagedCacheMissing, errFixtureProbeFailed
+			},
+			ExtensionRecoveryConflicts: func() []string {
+				return []string{filepath.Join(configDir, "extensions.yaml")}
 			},
 		}
 	}
@@ -68,8 +74,18 @@ func preflightDetailFixtures(t testingT) map[string]map[string]any {
 		return true, map[string]string{"reason": "timeout", "provider_id": "ollama-1"}
 	}
 
+	envs := []preflight.Env{belowFloor, unreadable, fileLimit, liteDown}
+	// Derive ConfigDir from the private root after all variant edits so no variant
+	// can redirect probe writes outside the isolated fixture root.
+	for i := range envs {
+		envs[i].ConfigDir = configDir
+	}
+	return envs
+}
+
+func preflightDetailFixturesInRoot(root string) map[string]map[string]any {
 	out := map[string]map[string]any{}
-	for _, env := range []preflight.Env{belowFloor, unreadable, fileLimit, liteDown} {
+	for _, env := range preflightFixtureEnvs(root) {
 		results, _ := preflight.Default().Run(context.Background(), env)
 		for _, res := range results {
 			if res.Code == "" {

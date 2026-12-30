@@ -97,9 +97,10 @@ describe("diffs page command routing", () => {
       kind: "git", rootId: "r1", spec: "a1b2c3d", label: "a1b2c3d Commit",
       beforeCommit: "b".repeat(40), afterCommit: "a1b2c3d".padEnd(40, "0"),
     };
+    let turnFiles = [file("a.go")];
     const listProjectSourceWalk = vi.fn(async (_projectId: string, opts?: { baseline?: string }) => ({
       baseline: opts?.baseline ?? "presentation",
-      files: [file("a.go")], turns: [], commands: [], git_changes: [],
+      files: turnFiles, turns: [], commands: [], git_changes: [],
       commit_available: true,
     }));
     const turnClient = stubFilesClient({
@@ -143,13 +144,17 @@ describe("diffs page command routing", () => {
     // Idle both resident pages, invalidate caches as if source moved while idle, then reactivate.
     setPresence("idle");
     flush();
+    turnFiles = [file("a.go"), file("b.go")];
     invalidateTurnDiffs("p1");
     resetGitDiffsForTests();
     setPresence("active");
     flush();
 
-    // Mutable turn page revalidates on activation; immutable git page stays cached.
+    // Mutable turn page revalidates on activation and displays the new file; immutable git page stays cached.
     await waitFor(() => expect(listProjectSourceWalk).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect(within(screen.getByTestId("turn-resident")).getByTestId("diffs-page").textContent).toContain("b.go");
+    });
     expect(getProjectSourceRevisionReview).toHaveBeenCalledTimes(1);
   });
 });

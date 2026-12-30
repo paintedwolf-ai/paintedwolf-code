@@ -65,7 +65,6 @@ func runPaste(inv *invocation) error {
 
 func pasteSerial(inv *invocation, readers []*records, delimiters [][]byte) error {
 	for _, reader := range readers {
-		var line []byte
 		for n := 0; ; n++ {
 			record, err := reader.next()
 			if errors.Is(err, io.EOF) {
@@ -75,11 +74,19 @@ func pasteSerial(inv *invocation, readers []*records, delimiters [][]byte) error
 				return err
 			}
 			if n > 0 {
-				line = append(line, delimiters[(n-1)%len(delimiters)]...)
+				if delim := delimiters[(n-1)%len(delimiters)]; len(delim) > 0 {
+					if _, err := inv.out.Write(delim); err != nil {
+						return err
+					}
+				}
 			}
-			line = append(line, record...)
+			if len(record) > 0 {
+				if _, err := inv.out.Write(record); err != nil {
+					return err
+				}
+			}
 		}
-		if err := writeRecord(inv.out, line, '\n'); err != nil {
+		if _, err := inv.out.Write([]byte{'\n'}); err != nil {
 			return err
 		}
 	}

@@ -30,7 +30,7 @@ func TestRestorePendingCancelsOrphanedToolApprovalAndKeepsLiveOnes(t *testing.T)
 			SessionID: "sess-orphan",
 			ProjectID: testdbseed.DefaultProjectID,
 			Kind:      api.CheckpointKindToolApproval,
-			Status:    hitl.DecisionStatusPending,
+			Status:    api.CheckpointStatusPending,
 			Type:      hitl.DecisionTypeApprove,
 			Title:     "Orphaned approval",
 			ToolName:  "command",
@@ -42,7 +42,7 @@ func TestRestorePendingCancelsOrphanedToolApprovalAndKeepsLiveOnes(t *testing.T)
 			SessionID: "sess-orphan",
 			ProjectID: testdbseed.DefaultProjectID,
 			Kind:      api.CheckpointKindToolApproval,
-			Status:    hitl.DecisionStatusPending,
+			Status:    api.CheckpointStatusPending,
 			Type:      hitl.DecisionTypeApprove,
 			Title:     "Live approval",
 			ToolName:  "command",
@@ -70,7 +70,7 @@ func TestRestorePendingCancelsOrphanedToolApprovalAndKeepsLiveOnes(t *testing.T)
 
 	gotOrphan, err := restarted.PollCheckpoint(ctx, "cp-orphan")
 	testutil.FailErr(t, "poll orphaned checkpoint", err)
-	if gotOrphan.Status != hitl.DecisionStatusCanceled {
+	if gotOrphan.Status != api.CheckpointStatusCanceled {
 		t.Fatalf("expected orphaned checkpoint canceled, got %q", gotOrphan.Status)
 	}
 	if gotOrphan.ResolvedBy != authzledger.ResolvedByHostStop {
@@ -89,7 +89,7 @@ func TestRestorePendingCancelsOrphanedToolApprovalAndKeepsLiveOnes(t *testing.T)
 	// Unrelated valid pending approval stays pending.
 	gotLive, err := restarted.PollCheckpoint(ctx, "cp-live")
 	testutil.FailErr(t, "poll live checkpoint", err)
-	if gotLive.Status != hitl.DecisionStatusPending {
+	if gotLive.Status != api.CheckpointStatusPending {
 		t.Fatalf("expected unrelated live checkpoint to remain pending, got %q", gotLive.Status)
 	}
 }

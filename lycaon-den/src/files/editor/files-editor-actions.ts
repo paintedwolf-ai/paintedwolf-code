@@ -35,6 +35,7 @@ import {
 } from "./files-secret-actions.ts";
 import { addEditorSelectionToChat, editorSelectionRange } from "./files-selection-to-chat.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { isOutsideRoot } from "../source/outside-namespace.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { SECRET_SPAN_STATE } from "../../api/vocab.generated.ts";
@@ -166,6 +167,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
       path: buf.path,
       line,
       dirty: buf.dirty,
+      scope: "project",
       preview: (trim) => selection.preview(c, trim),
       mark: async (args) => {
         const secret = await selection.mark(c, { ...args, operationId: crypto.randomUUID() });
@@ -200,10 +202,12 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
       projectId: pid,
       sessionId,
       rootId: buf.rootId,
+      worktreeId: bufferCheckoutWorktreeId(pid, buf, activeProjectWorktreeIds(pid)),
       isOutside,
       fileId: isOutside ? buf.fileId ?? undefined : undefined,
       path: buf.path,
       bufferKey: buf.key,
+      documentId: buf.documentId,
       rootLabel: buf.rootLabel,
       multiRoot: filesRoots().length > 1,
       view,
@@ -353,7 +357,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
               fact: secretSpanFact(span),
               state: span.state,
               reference: span.reference,
-              siblings: siblingSecretSpans(getSecretSpanMarks(view), span).length,
+              siblings: siblingSecretSpans(getSecretSpanMarks(view), span, view.state.doc).length,
             }
           : null,
         ...(!historical && (span || selectionEligible)

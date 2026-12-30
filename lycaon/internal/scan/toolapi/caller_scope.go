@@ -162,7 +162,7 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 	if !counts.Known {
 		scoped.Findings = nil
 		scoped.FindingsCount = 0
-		scoped.FindingsStored = 0
+		scoped.FindingsStored = nil
 		scoped.FindingsByLevel = nil
 		scoped.Guidance = nil
 		scoped.CoverageStatus = ""

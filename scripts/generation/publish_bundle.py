@@ -23,6 +23,7 @@ import vocab_catalog
 MODELS = vocab_catalog.nativegen_tier_ids()
 DEVICES = ("mlx", "vulkan")
 CONTENT_TYPES = {".json": "application/json", ".jinja": "text/plain; charset=utf-8"}
+LOAD_PROBE_SCHEMA = "pw-load-probe/1"
 
 
 def verified(model_bundle, bundle, authority, model, device, run=subprocess.run):
@@ -32,7 +33,39 @@ def verified(model_bundle, bundle, authority, model, device, run=subprocess.run)
     return json.loads(result.stdout)
 
 
-def publish(model_bundle, bundle, authority, model, device, put=ROOT / "scripts/release-r2-immutable-put.sh", run=subprocess.run):
+def verify_load_probe(load_probe, bundle, signed, model, device):
+    """Require a passing pw-load-probe/1 receipt matching this verified bundle."""
+    if load_probe is None:
+        raise ValueError("publishing requires a passing %s receipt" % LOAD_PROBE_SCHEMA)
+    try:
+        receipt = json.loads(Path(load_probe).read_text())
+    except (OSError, ValueError) as exc:
+        raise ValueError("cannot read load probe receipt: %s" % exc) from exc
+    if not isinstance(receipt, dict) or receipt.get("schema") != LOAD_PROBE_SCHEMA:
+        raise ValueError("load probe receipt must have schema %s" % LOAD_PROBE_SCHEMA)
+    if receipt.get("passed") is not True or receipt.get("failure") is not None:
+        raise ValueError("load probe receipt did not pass")
+    manifest_bytes = (bundle / "manifest.json").read_bytes()
+    if json.loads(manifest_bytes) != signed:
+        raise ValueError("the signed manifest changed after verification")
+    manifest = signed["manifest"]
+    artifact_digest = manifest.get("artifact", {}).get("digest")
+    if not artifact_digest:
+        raise ValueError("verified manifest is missing artifact digest")
+    expected = {
+        "model": model,
+        "bundle": device,
+        "revision": manifest["revision"],
+        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "artifact_sha256": artifact_digest,
+    }
+    mismatched = [field for field, value in expected.items() if receipt.get(field) != value]
+    if mismatched:
+        raise ValueError("load probe receipt does not match bundle: " + ", ".join(mismatched))
+
+
+def publish(model_bundle, bundle, authority, model, device, load_probe=None,
+            put=ROOT / "scripts/release-r2-immutable-put.sh", run=subprocess.run):
     """Upload a verified bundle; returns the object keys in upload order."""
     if model not in MODELS or device not in DEVICES:
         raise ValueError("a student bundle is one of %s on %s" % (", ".join(MODELS), " or ".join(DEVICES)))
@@ -41,6 +74,7 @@ def publish(model_bundle, bundle, authority, model, device, put=ROOT / "scripts/
     manifest = signed["manifest"]
     if manifest["model"] != model or manifest["device"] != device:
         raise ValueError("the verified bundle is for another model or device")
+    verify_load_probe(load_probe, bundle, signed, model, device)
     prefix = "models/%s/%s/%s" % (model, device, manifest["revision"])
     names = [manifest["artifact"]["name"], *(payload["name"] for payload in manifest.get("files") or [])]
     keys = []
@@ -72,13 +106,16 @@ def main():
     parser.add_argument("--authority", required=True, type=Path, help="the release-key registry")
     parser.add_argument("--model", required=True, choices=MODELS)
     parser.add_argument("--device", required=True, choices=DEVICES)
+    parser.add_argument("--load-probe", type=Path, help="passing pw-load-probe/1 receipt for this bundle")
     parser.add_argument("--print-pin", action="store_true", help="verify and print an application release pin without uploading")
     args = parser.parse_args()
     if args.print_pin:
         signed = verified(args.model_bundle, args.bundle, args.authority, args.model, args.device)
         print(json.dumps(release_pin(args.bundle, signed), indent=2))
         return
-    for key in publish(args.model_bundle, args.bundle, args.authority, args.model, args.device):
+    if args.load_probe is None:
+        parser.error("--load-probe is required when uploading a bundle")
+    for key in publish(args.model_bundle, args.bundle, args.authority, args.model, args.device, args.load_probe):
         print(key)
 
 

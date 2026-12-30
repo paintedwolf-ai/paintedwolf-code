@@ -29,20 +29,53 @@ is_engine_pid() {
   esac
 }
 
+_arg_targets_dir() {
+  local args="$1" dir="$2" token trimmed
+  local -a tokens=()
+  read -r -a tokens <<<"${args}"
+  for token in ${tokens[@]+"${tokens[@]}"}; do
+    trimmed="${token#*=}"
+    trimmed="${trimmed#\"}"
+    trimmed="${trimmed%\"}"
+    trimmed="${trimmed#\'}"
+    trimmed="${trimmed%\'}"
+    if [[ "${trimmed}" == "${dir}" || "${trimmed}" == "${dir}/"* ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Development-server arguments can omit the checkout path.
 is_den_vite_pid() {
-  local pid="$1" base args cwd
+  local pid="$1" base args cwd is_vite=0
   base="$(_listen_pid_base "${pid}")"
   case "${base}" in
     bun|node|vite) ;;
     *) return 1 ;;
   esac
   args="$(ps -p "${pid}" -ww -o args= 2>/dev/null || true)"
-  if [[ "${args}" == *"${_LISTEN_DEN}"* ]]; then
+  if [[ "${base}" == "vite" ]]; then
+    is_vite=1
+  else
+    local token
+    local -a tokens=()
+    read -r -a tokens <<<"${args}"
+    for token in ${tokens[@]+"${tokens[@]}"}; do
+      case "${token}" in
+        vite|*/vite|*/vite.js|*/vite.mjs|*/vite.cjs)
+          is_vite=1
+          break
+          ;;
+      esac
+    done
+  fi
+  (( is_vite == 1 )) || return 1
+  if _arg_targets_dir "${args}" "${_LISTEN_DEN}"; then
     return 0
   fi
   cwd="$(_listen_pid_cwd "${pid}")"
-  [[ -n "${cwd}" && "${cwd}" == "${_LISTEN_DEN}"* ]]
+  [[ -n "${cwd}" && ( "${cwd}" == "${_LISTEN_DEN}" || "${cwd}" == "${_LISTEN_DEN}/"* ) ]]
 }
 
 _listen_pids() {

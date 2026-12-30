@@ -121,4 +121,40 @@ describe("project removal review",()=>{
     expect(openedRunning).toBe(1);
     await expect(result).resolves.toBeNull();
   });
+
+  it("shows running background commands and Open Running even when assessment failed", async () => {
+    let openedRunning = 0;
+    let review!: ReturnType<typeof createProjectRemovalReview>;
+    render(() => {
+      review = createProjectRemovalReview();
+      return <ProjectRemovalDialog review={review} />;
+    });
+    const result = flush(() => review.show(
+      null,
+      "Beta",
+      () => {
+        openedRunning += 1;
+      },
+      [
+        {
+          process_id: "bg_9",
+          project_id: "p",
+          session_id: "s-9",
+          session_title: "Worker chat",
+          session_archived: false,
+          command: "python3 -m http.server 9000",
+          working_dir: ".",
+          started_at: "2026-10-30T12:00:00Z",
+          running: true,
+          ports: ["127.0.0.1:9000"],
+        },
+      ],
+    ));
+    const section = screen.getByTestId("project-removal-background-processes");
+    expect(section.querySelectorAll("li")).toHaveLength(1);
+    expect(section.textContent).toContain("python3 -m http.server 9000 (127.0.0.1:9000) — Worker chat");
+    fireEvent.click(screen.getByTestId("project-removal-open-running"));
+    expect(openedRunning).toBe(1);
+    await expect(result).resolves.toBeNull();
+  });
 });

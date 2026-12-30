@@ -29,6 +29,7 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 		{"review without artifacts", UserInputRequest{Prompt: "q", Purpose: "review"}, "ASK_USER_PURPOSE_INVALID"},
 		{"unknown purpose", UserInputRequest{Prompt: "q", Purpose: "vote"}, "ASK_USER_PURPOSE_INVALID"},
 		{"review options forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, Options: []string{"Approve", "Reject"}, ResponseType: api.FeedbackResponseSingleChoice}, "ASK_USER_REVIEW_OPTIONS"},
+		{"multi-artifact review options forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a", "b", "c"}, Options: []string{"Approve", "Reject"}, ResponseType: api.FeedbackResponseSingleChoice}, "ASK_USER_REVIEW_OPTIONS"},
 		{"review multi_choice forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, ResponseType: api.FeedbackResponseMultiChoice}, "ASK_USER_REVIEW_OPTIONS"},
 		{"compare without artifacts", UserInputRequest{Prompt: "q", Purpose: "compare"}, "ASK_USER_COMPARE_ARITY"},
 		{"compare one artifact", UserInputRequest{Prompt: "q", Purpose: "compare", Artifacts: []string{"a"}}, "ASK_USER_COMPARE_ARITY"},

@@ -110,7 +110,6 @@ func (s *SQLStore) announceTx(ctx context.Context, tx *sql.Tx, projectID, rootSe
 		Project:        strings.TrimSpace(projectID),
 		Session:        rootSession,
 		Facet:          "shared_findings",
-		EventID:        "shared_findings:" + FormatFindingID(rootSession, seq),
 		EntityRevision: uint64(seq),
 	}
 	if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicFindings, key, api.FindingsEvent{Revision: uint64(seq)}); err != nil {

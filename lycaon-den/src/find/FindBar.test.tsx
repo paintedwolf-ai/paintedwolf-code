@@ -1,5 +1,5 @@
 import { assertNamedControl } from "../test/controls.ts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { createEffect, flush, untrack } from "solid-js";
 import { EditorState } from "@codemirror/state";
@@ -12,11 +12,27 @@ import {
   openFind,
   registerFindableView,
   resetFindControllerForTests,
+  selectAllFindMatches,
   setFindQuery,
   setPrimaryFindableView,
 } from "./find-controller.ts";
 import { registerFindRevealHost } from "./find-reveal.ts";
 import { FIND_MARK_ATTR } from "./find-match.ts";
+import {
+  attachDispatcher,
+  claimShortcutBoundary,
+  registerCommandHandler,
+  resetDispatcherForTests,
+  setDispatcherContextForTests,
+  setDispatcherPlatformForTests,
+  setShortcutOverrides,
+} from "../shortcuts/dispatcher.ts";
+import { resetFocusRegionsForTests } from "../shortcuts/focus-region.ts";
+import {
+  seedStockFrame,
+  stockBindingId,
+} from "../contributions/stock-frame-test.ts";
+import type { TauriPlatform } from "../platform/runtime.ts";
 
 function FindBarStubHost(props: { corpus: string }) {
   let corpusEl: HTMLDivElement | undefined;
@@ -114,7 +130,7 @@ function FindBarCollapsedHost() {
   );
 }
 
-function FindBarEditorHost(props: { doc: string }) {
+function FindBarEditorHost(props: { doc: string; onView?: (view: EditorView) => void }) {
   let view: EditorView | undefined;
 
   createEffect(() => true, () => untrack(() => {
@@ -127,6 +143,7 @@ function FindBarEditorHost(props: { doc: string }) {
       }),
       parent,
     });
+    props.onView?.(view);
     const unregister = registerFindableView({
       id: "files-editor",
       provider: "codemirror",
@@ -148,6 +165,8 @@ function FindBarEditorHost(props: { doc: string }) {
 
 afterEach(() => {
   resetFindControllerForTests();
+  resetDispatcherForTests();
+  resetFocusRegionsForTests();
   document.body.replaceChildren();
 });
 
@@ -261,5 +280,301 @@ describe("FindBar", () => {
     expect(document.querySelector(".cm-content")?.textContent).toContain(
       "omega",
     );
+  });
+});
+
+describe("FindBar shortcut dispatch", () => {
+  const SAMPLE_DOC = "alpha beta alpha gamma alpha";
+  const MATCH_RANGES = [
+    [0, 5],
+    [11, 16],
+    [23, 28],
+  ];
+
+  async function mountWithDispatcher(opts: {
+    platform: TauriPlatform;
+    filesStageActive?: boolean;
+    overrides?: Record<string, string>;
+  }) {
+    const filesActive = opts.filesStageActive ?? true;
+    setDispatcherPlatformForTests(opts.platform);
+    seedStockFrame({ filesStageActive: filesActive });
+    setDispatcherContextForTests(() => ({
+      filesStageActive: filesActive,
+      overlayActive: false,
+      composerFocused: false,
+    }));
+    if (opts.overrides) {
+      setShortcutOverrides(opts.overrides);
+    }
+    const detach = attachDispatcher();
+    const unregSelectAll = registerCommandHandler("find.selectAllMatches", () => {
+      selectAllFindMatches();
+    });
+    let editorView: EditorView | undefined;
+    render(() => (
+      <FindBarEditorHost
+        doc={SAMPLE_DOC}
+        onView={(v) => {
+          editorView = v;
+        }}
+      />
+    ));
+    await screen.findByTestId("find-bar");
+    fireEvent.click(screen.getByTestId("find-bar-replace-toggle"));
+    flush();
+    const queryInput = screen.getByTestId("find-bar-input") as HTMLInputElement;
+    const replaceInput = screen.getByTestId(
+      "find-bar-replacement",
+    ) as HTMLInputElement;
+    fireEvent.input(queryInput, { target: { value: "alpha" } });
+    flush();
+    fireEvent.input(replaceInput, { target: { value: "omega" } });
+    flush();
+    return {
+      view: editorView!,
+      queryInput,
+      replaceInput,
+      cleanup: () => {
+        unregSelectAll();
+        detach();
+      },
+    };
+  }
+
+  function selectedRanges(view: EditorView): Array<[number, number]> {
+    return view.state.selection.ranges.map((r) => [r.from, r.to]);
+  }
+
+  it.each([
+    {
+      platform: "macos" as TauriPlatform,
+      field: "query" as const,
+      chord: { key: "Enter", code: "Enter", metaKey: true, altKey: true },
+    },
+    {
+      platform: "macos" as TauriPlatform,
+      field: "replace" as const,
+      chord: { key: "Enter", code: "Enter", metaKey: true, altKey: true },
+    },
+    {
+      platform: "linux" as TauriPlatform,
+      field: "query" as const,
+      chord: { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true },
+    },
+    {
+      platform: "linux" as TauriPlatform,
+      field: "replace" as const,
+      chord: { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true },
+    },
+    {
+      platform: "windows" as TauriPlatform,
+      field: "replace" as const,
+      chord: { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true },
+    },
+  ])(
+    "selects all matches without editing on $platform from $field input",
+    async ({ platform, field, chord }) => {
+      const ctx = await mountWithDispatcher({ platform });
+      try {
+        const target = field === "query" ? ctx.queryInput : ctx.replaceInput;
+        target.focus();
+        fireEvent.keyDown(target, chord);
+        flush();
+
+        expect(ctx.view.state.doc.toString()).toBe(SAMPLE_DOC);
+        expect(selectedRanges(ctx.view)).toEqual(MATCH_RANGES);
+        expect(findController.isOpen()).toBe(false);
+      } finally {
+        ctx.cleanup();
+      }
+    },
+  );
+
+  it("honors a custom remap in both fields while still blocking non-find editor commands", async () => {
+    const editorSelectAll = vi.fn();
+    const unregEditor = registerCommandHandler("editor.selectAll", editorSelectAll);
+    const ctx = await mountWithDispatcher({
+      platform: "macos",
+      overrides: {
+        [stockBindingId("find-select-all-matches")]: "Shift+Enter",
+      },
+    });
+    try {
+      ctx.queryInput.focus();
+      // Non-find editing command must stay blocked inside FindBar inputs.
+      fireEvent.keyDown(ctx.queryInput, {
+        key: "a",
+        code: "KeyA",
+        metaKey: true,
+      });
+      expect(editorSelectAll).not.toHaveBeenCalled();
+
+      // Remapped Shift+Enter yields to the dispatcher instead of running findPrev.
+      fireEvent.keyDown(ctx.queryInput, {
+        key: "Enter",
+        code: "Enter",
+        shiftKey: true,
+      });
+      flush();
+
+      expect(ctx.view.state.doc.toString()).toBe(SAMPLE_DOC);
+      expect(selectedRanges(ctx.view)).toEqual(MATCH_RANGES);
+      expect(findController.isOpen()).toBe(false);
+    } finally {
+      unregEditor();
+      ctx.cleanup();
+    }
+  });
+
+  it("honors a custom remap from the replace input without editing", async () => {
+    const ctx = await mountWithDispatcher({
+      platform: "macos",
+      overrides: {
+        [stockBindingId("find-select-all-matches")]: "Mod+Enter",
+      },
+    });
+    try {
+      ctx.replaceInput.focus();
+      fireEvent.keyDown(ctx.replaceInput, {
+        key: "Enter",
+        code: "Enter",
+        metaKey: true,
+      });
+      flush();
+
+      expect(ctx.view.state.doc.toString()).toBe(SAMPLE_DOC);
+      expect(selectedRanges(ctx.view)).toEqual(MATCH_RANGES);
+      expect(findController.isOpen()).toBe(false);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
+  it("does not edit or select all when shortcut is disabled or on wrong platform", async () => {
+    const ctx = await mountWithDispatcher({
+      platform: "macos",
+      filesStageActive: false,
+    });
+    try {
+      ctx.replaceInput.focus();
+      // Advertised macOS chord while command is disabled by when-fact.
+      fireEvent.keyDown(ctx.replaceInput, {
+        key: "Enter",
+        code: "Enter",
+        metaKey: true,
+        altKey: true,
+      });
+      // Linux chord on macOS and Shift+Enter in replace input.
+      fireEvent.keyDown(ctx.replaceInput, {
+        key: "Enter",
+        code: "Enter",
+        ctrlKey: true,
+        shiftKey: true,
+      });
+      fireEvent.keyDown(ctx.replaceInput, {
+        key: "Enter",
+        code: "Enter",
+        shiftKey: true,
+      });
+      flush();
+
+      expect(ctx.view.state.doc.toString()).toBe(SAMPLE_DOC);
+      expect(selectedRanges(ctx.view)).toHaveLength(1);
+      expect(findController.isOpen()).toBe(true);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
+  it("does not edit or select all when shortcuts are suspended by a boundary", async () => {
+    const activeCtx = await mountWithDispatcher({ platform: "macos" });
+    const releaseBoundary = claimShortcutBoundary();
+    try {
+      activeCtx.replaceInput.focus();
+      fireEvent.keyDown(activeCtx.replaceInput, {
+        key: "Enter",
+        code: "Enter",
+        metaKey: true,
+        altKey: true,
+      });
+      flush();
+
+      expect(activeCtx.view.state.doc.toString()).toBe(SAMPLE_DOC);
+      expect(selectedRanges(activeCtx.view)).toHaveLength(1);
+      expect(findController.isOpen()).toBe(true);
+    } finally {
+      releaseBoundary();
+      activeCtx.cleanup();
+    }
+  });
+
+  it("ignores IME composition Enter in query and replace inputs", async () => {
+    const ctx = await mountWithDispatcher({ platform: "macos" });
+    try {
+      const beforeRanges = selectedRanges(ctx.view);
+      const beforeCount = screen.getByTestId("find-bar-count").textContent;
+
+      ctx.queryInput.focus();
+      fireEvent.keyDown(ctx.queryInput, {
+        key: "Enter",
+        code: "Enter",
+        isComposing: true,
+      });
+      fireEvent.keyDown(ctx.queryInput, {
+        key: "Enter",
+        code: "Enter",
+        keyCode: 229,
+      });
+      ctx.replaceInput.focus();
+      fireEvent.keyDown(ctx.replaceInput, {
+        key: "Enter",
+        code: "Enter",
+        isComposing: true,
+      });
+      fireEvent.keyDown(ctx.replaceInput, {
+        key: "Enter",
+        code: "Enter",
+        keyCode: 229,
+      });
+      flush();
+
+      expect(ctx.view.state.doc.toString()).toBe(SAMPLE_DOC);
+      expect(selectedRanges(ctx.view)).toEqual(beforeRanges);
+      expect(screen.getByTestId("find-bar-count").textContent).toBe(beforeCount);
+      expect(findController.isOpen()).toBe(true);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+
+  it("navigates on bare/Shift Enter in query and performs exactly one edit on bare Enter in replace", async () => {
+    const ctx = await mountWithDispatcher({ platform: "macos" });
+    try {
+      ctx.queryInput.focus();
+      expect(screen.getByTestId("find-bar-count").textContent).toMatch(/1 of 3/);
+      fireEvent.keyDown(ctx.queryInput, { key: "Enter", code: "Enter" });
+      flush();
+      expect(screen.getByTestId("find-bar-count").textContent).toMatch(/2 of 3/);
+      expect(ctx.view.state.doc.toString()).toBe(SAMPLE_DOC);
+
+      fireEvent.keyDown(ctx.queryInput, {
+        key: "Enter",
+        code: "Enter",
+        shiftKey: true,
+      });
+      flush();
+      expect(screen.getByTestId("find-bar-count").textContent).toMatch(/1 of 3/);
+      expect(ctx.view.state.doc.toString()).toBe(SAMPLE_DOC);
+
+      ctx.replaceInput.focus();
+      fireEvent.keyDown(ctx.replaceInput, { key: "Enter", code: "Enter" });
+      flush();
+      expect(ctx.view.state.doc.toString()).toBe(
+        "omega beta alpha gamma alpha",
+      );
+    } finally {
+      ctx.cleanup();
+    }
   });
 });

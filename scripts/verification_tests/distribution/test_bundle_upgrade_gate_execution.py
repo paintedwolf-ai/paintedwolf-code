@@ -140,9 +140,17 @@ class GateTests(unittest.TestCase):
         gate.verify_requests(log, case, 0)
         with self.assertRaises(ValueError):
             gate.verify_requests(log, case, 1)
-        log.write_text("\n".join(json.dumps({"path": route, "status": 404}) for route in routes))
-        with self.assertRaises(ValueError):
-            gate.verify_requests(log, case, 0)
+        for index, route in enumerate(routes):
+            with self.subTest(missing=route):
+                remaining = [r for i, r in enumerate(routes) if i != index]
+                log.write_text("\n".join(json.dumps({"path": r, "status": 200}) for r in remaining))
+                with self.assertRaises(ValueError):
+                    gate.verify_requests(log, case, 0)
+            with self.subTest(not_found=route):
+                entries = [{"path": r, "status": 404 if i == index else 200} for i, r in enumerate(routes)]
+                log.write_text("\n".join(json.dumps(entry) for entry in entries))
+                with self.assertRaises(ValueError):
+                    gate.verify_requests(log, case, 0)
 
     def test_native_rejections_fail_staging_without_waiting_for_a_timeout(self):
         from release_upgrade.case import staged

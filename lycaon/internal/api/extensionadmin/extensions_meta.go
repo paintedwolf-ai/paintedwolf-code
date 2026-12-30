@@ -112,13 +112,15 @@ func metaPackSummaryWire(m extpacks.MetaPackSummary) wire.ExtensionMetaPackSumma
 	}
 }
 
-// buildExtensionsCatalogView serves cached reads.
+// buildExtensionsCatalogView serves cached reads with fresh project reference counts.
 func (s *Catalog) buildExtensionsCatalogView(r *http.Request) (wire.ExtensionsCatalogView, error) {
 	projectDir, err := s.Mutations.optionalExtensionsProjectDir(r)
 	if err != nil {
 		return wire.ExtensionsCatalogView{}, err
 	}
 	if cached, ok := s.extensionsOverview.get(projectDir); ok {
+		cached.Packs = append([]wire.ExtensionPackSummary(nil), cached.Packs...)
+		s.annotatePackProvenance(r.Context(), &cached)
 		return cached, nil
 	}
 	return s.buildExtensionsCatalogViewFresh(r)

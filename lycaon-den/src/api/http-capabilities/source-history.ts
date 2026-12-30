@@ -137,7 +137,7 @@ export interface SourceHistoryClient {
   getProjectSourceComparison(
     projectId: string,
     target: SourceRangeTarget,
-    opts?: { sessionId?: string },
+    opts?: { sessionId?: string; worktreeId?: string },
   ): Promise<SourceComparison>;
   getProjectSourceAttribution(
     projectId: string,
@@ -148,11 +148,19 @@ export interface SourceHistoryClient {
   getAgentPresence(projectId: string): Promise<AgentPresenceSnapshot>;
 }
 
-function sourceComparisonQuery(target: SourceRangeTarget, sessionId?: string): string {
+function sourceComparisonQuery(target: SourceRangeTarget, opts?: { sessionId?: string; worktreeId?: string }): string {
+  const sessionId = opts?.sessionId;
   return formatQuery("reviewedThroughOrdinal" in target
             ? { file_id: target.fileId, reviewed_through_ordinal: target.reviewedThroughOrdinal, session_id: sessionId }
             : "path" in target
-            ? { path: target.path, root_id: target.rootId, baseline: "commit", expected_head: target.expectedHead, session_id: sessionId }
+            ? {
+                path: target.path,
+                root_id: target.rootId,
+                baseline: "commit",
+                expected_head: target.expectedHead,
+                session_id: sessionId,
+                worktree_id: opts?.worktreeId,
+              }
             : "effectId" in target
             ? { effect_id: target.effectId, session_id: sessionId }
             : "versionId" in target
@@ -290,7 +298,7 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
         method: "DELETE",
       }),
     getProjectSourceComparison: (projectId, target, opts) =>
-      j(`/v1/projects/${projectId}/source/comparison${sourceComparisonQuery(target, opts?.sessionId)}`),
+      j(`/v1/projects/${projectId}/source/comparison${sourceComparisonQuery(target, opts)}`),
     getProjectSourceAttribution: (projectId, opts) =>
       j(
         `/v1/projects/${projectId}/source/attribution${formatQuery({

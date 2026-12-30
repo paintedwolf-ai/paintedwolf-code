@@ -46,26 +46,46 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 		}
 	}
 	admission := fullPassAdmission{c: c}
-	c.mu.Lock()
-	if workflowRunID := strings.TrimSpace(bind.WorkflowRunID); workflowRunID != "" && bind.WorkflowEntryID > 0 {
-		existing, err := c.fullPasses.FullPassesForWorkflowEntry(ctx, workflowRunID, bind.WorkflowEntryID)
-		if err != nil {
-			c.mu.Unlock()
-			return scanbase.FullPass{}, err
+	var passID string
+	var existingPass *scanbase.FullPass
+	admit := func(admitCtx context.Context) error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if workflowRunID := strings.TrimSpace(bind.WorkflowRunID); workflowRunID != "" && bind.WorkflowEntryID > 0 {
+			existing, getErr := c.fullPasses.FullPassesForWorkflowEntry(admitCtx, workflowRunID, bind.WorkflowEntryID)
+			if getErr != nil {
+				return getErr
+			}
+			if len(existing) > 0 {
+				p := existing[0]
+				existingPass = &p
+				return nil
+			}
 		}
-		if len(existing) > 0 {
-			c.mu.Unlock()
-			return existing[0], nil
+		id, admitErr := admission.admitLocked(admitCtx, canonical, allPaths, scannerIDs, trigger, bind)
+		if admitErr != nil {
+			return admitErr
 		}
-	}
-	passID, err := admission.admitLocked(ctx, canonical, allPaths, scannerIDs, trigger, bind)
-	if err == nil {
 		// Bound before dispatch can start the pass, so its scans carry the binding.
-		err = c.fullPasses.BindFullPassRequester(ctx, passID, bind)
+		if bindErr := c.fullPasses.BindFullPassRequester(admitCtx, id, bind); bindErr != nil {
+			return bindErr
+		}
+		passID = id
+		return nil
 	}
-	c.mu.Unlock()
-	if err != nil {
+	if bind.GuardAdmission != nil {
+		allowed, guardErr := bind.GuardAdmission(ctx, admit)
+		if guardErr != nil {
+			return scanbase.FullPass{}, guardErr
+		}
+		if !allowed {
+			return scanbase.FullPass{}, scanbase.ErrWorkflowAdmissionStale
+		}
+	} else if err := admit(ctx); err != nil {
 		return scanbase.FullPass{}, err
+	}
+	if existingPass != nil {
+		return *existingPass, nil
 	}
 	for _, cp := range allPaths {
 		admission.preemptPathScans(ctx, cp, passID)

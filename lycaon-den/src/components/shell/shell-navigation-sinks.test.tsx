@@ -17,7 +17,7 @@ const seams = vi.hoisted(() => ({
   attachment: null as unknown as Parameters<typeof registerComposerAttachmentSink>[0],
   status: null as Parameters<typeof setStatusChipNavigationSink>[0], notice: null as Parameters<typeof setShellNoticeActionSinks>[0],
   detach: vi.fn(), itemMirror: vi.fn(), workspaceMirror: vi.fn(),
-  revealChicklet: vi.fn((_getContainer: () => HTMLElement | null, _target: unknown) => Promise.resolve(true)),
+  revealChicklet: vi.fn((_getContainer: () => HTMLElement | null, _target: unknown) => Promise.resolve("revealed" as const)),
 }));
 vi.mock("../../chat/transcript/presentation/transcript-reveal.ts", () => ({
   revealChicklet: (getContainer: () => HTMLElement | null, target: unknown) => seams.revealChicklet(getContainer, target),

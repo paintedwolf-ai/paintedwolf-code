@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { LycaonApiError } from "../../api/http.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import type { RecentSession } from "../../../shared/app-state-types.ts";
 import {
   deleteSession,
@@ -58,6 +60,32 @@ describe("session retirement", () => {
     const deleted = fixture();
     await expect(deleteSession(deleted.deps, target)).resolves.toBe(true);
     expect(deleted.deps.retireLocally).toHaveBeenCalledWith(target, { confirmedDeletion: true });
+  });
+
+  it("forwards delete admission options and notifies onBackgroundChanged without reporting an error on 409", async () => {
+    const conflict = new LycaonApiError(
+      "Background work changed",
+      409,
+      API_ERROR_CODE.SESSION_BACKGROUND_CHANGED,
+    );
+    const { client, deps } = fixture({
+      deleteSession: vi.fn().mockRejectedValue(conflict),
+    });
+    const onBackgroundChanged = vi.fn();
+    const admission = {
+      backgroundAdmission: "reviewed" as const,
+      expectedBackgroundProcesses: ["p1"],
+    };
+
+    await expect(
+      deleteSession(deps, target, { admission, onBackgroundChanged }),
+    ).resolves.toBe(false);
+
+    expect(client.deleteSession).toHaveBeenCalledWith("sess-1", admission);
+    expect(onBackgroundChanged).toHaveBeenCalledOnce();
+    expect(deps.reportError).not.toHaveBeenCalled();
+    expect(deps.removeProjectRow).not.toHaveBeenCalled();
+    expect(deps.retireLocally).not.toHaveBeenCalled();
   });
 
   it("pins through the sidebar row's pending edit, then refreshes", async () => {

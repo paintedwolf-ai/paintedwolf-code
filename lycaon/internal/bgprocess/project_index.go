@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
@@ -16,6 +17,77 @@ import (
 
 // ErrTeardownInProgress reports that the target project, session, or workspace root is being torn down.
 var ErrTeardownInProgress = errors.New("workspace teardown in progress")
+
+// ErrSessionBackgroundChanged reports that live background work in the session tree
+// is not covered by the person's confirmed set.
+var ErrSessionBackgroundChanged = errors.New("session background processes changed")
+
+func isVisibleBackgroundProcess(proc *Process) bool {
+	return proc != nil && !proc.silent && !proc.discarded
+}
+
+func isLiveVisibleBackgroundProcess(proc *Process) bool {
+	return isVisibleBackgroundProcess(proc) && proc.running
+}
+
+// BeginSessionDeletion atomically verifies under processTable.mu that every live
+// visible background process attributed to sessionIDs is in expectedHandles
+// (when checkExpected is true) and fences new starts until release runs.
+func (r *Registry) BeginSessionDeletion(
+	sessionIDs []string,
+	checkExpected bool,
+	expectedHandles map[string]struct{},
+) (func(), error) {
+	if r == nil || r.jobs == nil {
+		return func() {}, nil
+	}
+	scope := make(map[string]struct{}, len(sessionIDs))
+	for _, sid := range sessionIDs {
+		sid = strings.TrimSpace(sid)
+		if sid != "" {
+			scope[sid] = struct{}{}
+		}
+	}
+	if len(scope) == 0 {
+		return func() {}, nil
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	if checkExpected {
+		for _, procs := range r.jobs.projectProcs {
+			for handle, proc := range procs {
+				if !isLiveVisibleBackgroundProcess(proc) {
+					continue
+				}
+				_, inSession := scope[proc.SessionID]
+				_, inRoot := scope[proc.RootSessionID]
+				if !inSession && !inRoot {
+					continue
+				}
+				if _, expected := expectedHandles[handle]; !expected {
+					return nil, ErrSessionBackgroundChanged
+				}
+			}
+		}
+	}
+	marked := make([]string, 0, len(scope))
+	for sid := range scope {
+		if !r.jobs.deletingSessions[sid] {
+			r.jobs.deletingSessions[sid] = true
+			marked = append(marked, sid)
+		}
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.jobs.mu.Lock()
+			defer r.jobs.mu.Unlock()
+			for _, sid := range marked {
+				delete(r.jobs.deletingSessions, sid)
+			}
+		})
+	}, nil
+}
 
 // ProjectBackgroundPublisher emits project-scoped background process lifecycle events.
 type ProjectBackgroundPublisher func(ctx context.Context, ev api.ProjectBackgroundEvent)
@@ -367,7 +439,7 @@ func (r *Registry) ListProjectBackground(ctx context.Context, projectID string) 
 	procs := r.jobs.projectProcs[projectID]
 	pending := make([]pendingProjectRow, 0, len(procs))
 	for _, proc := range procs {
-		if proc == nil || proc.silent || proc.discarded {
+		if !isVisibleBackgroundProcess(proc) {
 			continue
 		}
 		pending = append(pending, snapshotProjectRowLocked(r.jobs, proc))
@@ -386,7 +458,7 @@ func (r *Registry) AllRunningBackgroundProcesses(ctx context.Context) []ProjectP
 	var pending []pendingProjectRow
 	for _, procs := range r.jobs.projectProcs {
 		for _, proc := range procs {
-			if proc == nil || !proc.running || proc.silent || proc.discarded {
+			if !isLiveVisibleBackgroundProcess(proc) {
 				continue
 			}
 			pending = append(pending, snapshotProjectRowLocked(r.jobs, proc))
@@ -413,7 +485,7 @@ func (r *Registry) ProjectProcessesUnderRoot(
 	var pending []pendingProjectRow
 	for sessionID, procs := range r.jobs.sessions {
 		for handle, proc := range procs {
-			if proc == nil || !proc.running || proc.silent || proc.discarded {
+			if !isLiveVisibleBackgroundProcess(proc) {
 				continue
 			}
 			if !matchesProjectOrSessions(proc, sessionID, projectID, sessionIDs) {

@@ -1,8 +1,8 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
-title: Choose a project folder
-message: That path cannot be used as a project folder.
-suggested_action: Choose an existing folder and try again.
+title: Invalid path
+message: That path cannot be used here. It may be malformed, missing, or outside the project folder.
+suggested_action: Choose a valid path inside an existing folder and try again.
 scenarios:
   - id: default
     vars: {}

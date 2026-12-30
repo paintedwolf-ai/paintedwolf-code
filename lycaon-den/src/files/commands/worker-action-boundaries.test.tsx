@@ -189,7 +189,7 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       expect(invokeCommand("files.markSecret")).toBe("ran");
       expect(invokeCommand("files.addSelectionToChat")).toBe("ran");
       expect(performSave).toHaveBeenCalledExactlyOnceWith("file:pf-1");
-      expect(runFileRevert).toHaveBeenCalledExactlyOnceWith("r1", "src/project-live.ts");
+      expect(runFileRevert).toHaveBeenCalledExactlyOnceWith("r1", "src/project-live.ts", scope.activeBuffer());
       expect(openMarkSecretDialog).toHaveBeenCalledOnce();
       expect(handoffSelectionToChat).toHaveBeenCalledOnce();
     } finally {

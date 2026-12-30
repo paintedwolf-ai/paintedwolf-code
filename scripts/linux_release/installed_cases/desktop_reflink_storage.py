@@ -46,6 +46,15 @@ FICLONE_IOCTL = 0x40049409
 REFLINK_FSTYPES = frozenset({"btrfs", "xfs"})
 
 
+def _decode_mount_field(field: str) -> str:
+    """Decode octal escape sequences used in /proc/mounts paths (e.g., \\040)."""
+    return (field
+            .replace("\\040", " ")
+            .replace("\\011", "\t")
+            .replace("\\012", "\n")
+            .replace("\\134", "\\"))
+
+
 def _mount_fstype(path: Path, proc_mounts: Path = Path("/proc/mounts")) -> str:
     """Resolve the kernel filesystem type for path from /proc/mounts."""
     resolved = str(path.resolve())
@@ -59,7 +68,7 @@ def _mount_fstype(path: Path, proc_mounts: Path = Path("/proc/mounts")) -> str:
         parts = line.split()
         if len(parts) < 3:
             continue
-        mount_pt, fstype = parts[1], parts[2]
+        mount_pt, fstype = _decode_mount_field(parts[1]), parts[2]
         if resolved == mount_pt or resolved.startswith(mount_pt.rstrip("/") + "/"):
             if len(mount_pt) >= len(best_mount):
                 best_mount = mount_pt

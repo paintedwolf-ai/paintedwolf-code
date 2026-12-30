@@ -76,7 +76,11 @@ func uniqOutput(inv *invocation, operands commandprogram.Fields, run func(*nativ
 	if err != nil {
 		return err
 	}
-	return inv.settleStage(stage, run(nativeutility.NewOutput(inv.ctx, stage, "stream_bytes", inv.limit("stream_bytes"))))
+	err = run(nativeutility.NewOutput(inv.ctx, stage, "stream_bytes", inv.limit("stream_bytes")))
+	if errors.Is(err, errMissingInput) {
+		return stage.Abandon(context.WithoutCancel(inv.ctx))
+	}
+	return inv.settleStage(stage, err)
 }
 
 // effectMode names the mode the catalog's declared conditions select. sed's

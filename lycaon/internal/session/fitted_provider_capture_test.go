@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -242,6 +243,7 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 	mgr := session.NewHost(st, session.Models{Client: client, Limits: limits}, reg)
 	mgr.SetProjectRegistry(project.NewSQLRegistry(sqlDB))
 	mgr.SetProgressStore(prog)
+	mgr.Workers.State.SetWorkerFacts(workeroutcomes.WorkerFactsPort{Records: workerrecords.New(sqlDB)})
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: fittedSessionHardContextTokens, HardCeilingPct: 100, TargetPct: 1})
@@ -398,6 +400,11 @@ func seedArgs(labels ...string) map[string]any {
 
 func deliverRealWorkerKick(t *testing.T, h fittedSessionHarness, jobID, digest string, vars map[string]any) {
 	t.Helper()
+	_, err := h.store.DB().ExecContext(t.Context(), `
+		INSERT OR IGNORE INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES (?, ?, ?, 'implementer', 'complete', 'prompt', 'brief', '2026-12-12T20:48:00Z')`,
+		jobID, h.sess.ProjectID, h.sess.ID)
+	testutil.FailErr(t, "seed worker_jobs "+jobID, err)
 	h.jobs.deliver(t, h.mgr, h.sess.ID, jobID, digest, vars)
 }
 
@@ -967,6 +974,11 @@ func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 	}
 	if !hasLiveInst || kickRowID == "" {
 		t.Fatalf("background chunk compaction stripped live kick instruction (hasLiveInst=%v) or result-late-1 data (kickRowID=%q) before first decision", hasLiveInst, kickRowID)
+	}
+	var savedWorkerJobID string
+	testutil.FailErr(t, "query kick worker_job_id", h.store.DB().QueryRowContext(ctx, `SELECT COALESCE(worker_job_id, '') FROM messages WHERE id = ?`, kickRowID).Scan(&savedWorkerJobID))
+	if savedWorkerJobID != "job-late" {
+		t.Fatalf("saved kick message %s worker_job_id = %q, want %q", kickRowID, savedWorkerJobID, "job-late")
 	}
 
 	// Join post-reply background compaction before the follow-up turn.

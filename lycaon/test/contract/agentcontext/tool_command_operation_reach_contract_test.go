@@ -53,26 +53,7 @@ func effectiveOARBlockPlane(t *testing.T) (*oar.RuleSet, *oar.GuardPipeline, *oa
 
 	pipeline := oar.NewGuardPipeline(rs, loader, oar.NewCounterStore())
 	pipeline.SetDetectors(oar.HostDetectors(nil))
-	for _, anchor := range []string{
-		oar.AnchorToolHandler,
-		oar.AnchorToolRejected,
-		oar.AnchorToolPreInvoke,
-		oar.AnchorSessionPreInvoke,
-		oar.AnchorCoordinatorPreInvoke,
-		oar.AnchorCoordinatorPostTurn,
-		oar.AnchorCoordinatorCloseoutCheck,
-		oar.AnchorCoordinatorMidTurnNote,
-		oar.AnchorToolPost,
-		oar.AnchorCredentialAssignment,
-		oar.AnchorReferencePublication,
-		oar.AnchorWorkerFinalize,
-		oar.AnchorWorkerReportCheck,
-		oar.AnchorContentInput,
-		oar.AnchorContentOutput,
-		oar.AnchorContentToolResult,
-	} {
-		pipeline.EnableAnchor(anchor)
-	}
+	oar.EnableHostAnchors(pipeline)
 	renderer := oar.NewRenderer(formatter, contractNudgeFormatter{f: formatter})
 	return rs, pipeline, renderer, &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: renderer}
 }

@@ -107,11 +107,13 @@ func hostConfigQuery(ctx context.Context, key string, argv func(cfgPath string) 
 		out, _ := cached.([]byte)
 		return out, len(out) > 0
 	}
-	out, ok := runHostConfigQuery(ctx, cfgPath, argv)
+	out, ok, cacheable := runHostConfigQuery(ctx, cfgPath, argv)
 	if !ok {
 		out = nil
 	}
-	hostConfigCache.Store(cacheKey, out)
+	if cacheable {
+		hostConfigCache.Store(cacheKey, out)
+	}
 	return out, len(out) > 0
 }
 
@@ -125,15 +127,16 @@ func fileFingerprint(path string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// runHostConfigQuery reports unavailable or unset values as false.
-func runHostConfigQuery(ctx context.Context, cfgPath string, argv func(cfgPath string) []string) ([]byte, bool) {
+// runHostConfigQuery reports unavailable or unset values as false, and marks
+// only completed answers (exit 0 or exit 1 for an unset key) as cacheable.
+func runHostConfigQuery(ctx context.Context, cfgPath string, argv func(cfgPath string) []string) ([]byte, bool, bool) {
 	bin, err := gitengine.BinaryPath()
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	toolchain, err := toolchainEnv(bin)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, hostConfigQueryTimeout)
@@ -142,7 +145,7 @@ func runHostConfigQuery(ctx context.Context, cfgPath string, argv func(cfgPath s
 	// An empty directory excludes repository-local configuration.
 	dir, err := os.MkdirTemp("", "lycaon-gitcfg-*")
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
@@ -153,10 +156,16 @@ func runHostConfigQuery(ctx context.Context, cfgPath string, argv func(cfgPath s
 		MaxOutputBytes: 64 << 10,
 		AppendEnv:      append(noAskpassEnv(), toolchain...),
 	})
-	if err != nil || code != 0 {
-		return nil, false
+	if err != nil {
+		return nil, false, false
 	}
-	return out, true
+	if code == 0 {
+		return out, true, true
+	}
+	if code == 1 {
+		return nil, false, true
+	}
+	return nil, false, false
 }
 
 func userGlobalGitConfigPath() string {

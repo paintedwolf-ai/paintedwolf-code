@@ -28,7 +28,8 @@ class InstalledProductTests(unittest.TestCase):
         return {"schema_version": 1, "status": "passed", "goos": "linux", "goarch": "amd64",
                 "engine_root": binding["install_root"] + "/engine-root", "confined": True,
                 "binary": next(iter(binding["images"])), "binary_sha256": "b" * 64, "binary_bytes": 4096,
-                "cases": [{"file": file, "passed": True, "findings": 0} for file in sorted(products.SCANNER_FILES)]}
+                "cases": [{"file": file, "passed": True, "findings": count}
+                          for file, count in sorted(products.SCANNER_EXPECTED_FINDINGS.items())]}
 
     def test_scanner_requires_actual_confined_native_identity_and_all_product_cases(self):
         binding = self.binding()
@@ -40,6 +41,12 @@ class InstalledProductTests(unittest.TestCase):
             changed = {**report, field: value}
             with self.subTest(field=field), self.assertRaises(ValueError):
                 products.scanner_report(json.dumps(changed).encode(), binding)
+        contradictory = copy.deepcopy(report)
+        for entry in contradictory["cases"]:
+            if entry["file"] == "main.rs":
+                entry["findings"] = 0
+        with self.assertRaises(ValueError):
+            products.scanner_report(json.dumps(contradictory).encode(), binding)
         report["cases"][0]["passed"] = False
         with self.assertRaises(ValueError):
             products.scanner_report(json.dumps(report).encode(), binding)

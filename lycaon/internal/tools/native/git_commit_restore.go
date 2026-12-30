@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -50,6 +51,13 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 		}
 	}
 	if err := m.Git.Restore(ctx, gitRoot, opts); err != nil {
+		var limitErr *git.RestorePathLimitError
+		if errors.As(err, &limitErr) {
+			return nil, &toolrejection.ToolReject{
+				Code: policycode.GitRestoreBulkDenied,
+				Data: map[string]any{"max_paths": limitErr.Max, "requested": limitErr.Count},
+			}
+		}
 		return nil, err
 	}
 	for _, path := range restored {

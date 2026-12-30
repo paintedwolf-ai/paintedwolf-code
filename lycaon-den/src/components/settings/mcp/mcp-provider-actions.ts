@@ -13,9 +13,9 @@ export const projectDeviceManaged = (provider: McpProvider) =>
   Boolean(provider.token_present) ||
   Boolean(provider.headers_present));
 
-type McpProviderActionsOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "providers" | "providerWriter" | "reloadProviders" | "catchNotice" | "setOperationError">;
+type McpProviderActionsOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "providers" | "providerWriter" | "beginProviderMutation" | "reloadProviders" | "catchNotice" | "setOperationError">;
 
-export function createMcpProviderActions({ currentClient, projectId, providers, providerWriter, reloadProviders, catchNotice, setOperationError }: McpProviderActionsOptions) {
+export function createMcpProviderActions({ currentClient, projectId, providers, providerWriter, beginProviderMutation, reloadProviders, catchNotice, setOperationError }: McpProviderActionsOptions) {
   const [checkRows, setCheckRows] = createSignal<McpCheckRow[] | undefined>();
   const [checkRunning, setCheckRunning] = createSignal(false);
   const [checkError, setCheckError] = createSignal<AppNotice | undefined>();
@@ -25,6 +25,7 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     boolean | undefined
   >();
   let overrideGeneration = 0;
+  let togglingToken = 0;
   const projectOverridePersisted = () =>
     providers().some((s) => s.source === APPROVAL_FIELD_SOURCE.OVERRIDE);
 
@@ -56,23 +57,35 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     body: UpdateMcpProviderRequest,
   ) => {
     const setProviders = providerWriter();
+    const startClient = currentClient();
+    const startProjectId = projectId();
+    const slot = beginProviderMutation(startProjectId, provider.id);
+    const sameScope = () =>
+      currentClient() === startClient && projectId() === startProjectId;
+    const myToggleToken = ++togglingToken;
     setTogglingId(provider.id);
     setOperationError(undefined);
     try {
-      const updated = await currentClient().updateMcpProvider(
+      const updated = await startClient.updateMcpProvider(
         provider.id,
         body,
-        projectId(),
+        startProjectId,
       );
+      if (!slot.markApplied()) return undefined;
       setProviders((prev) =>
         prev.map((s) => (s.id === updated.id ? updated : s)),
       );
       return updated;
     } catch (err) {
-      setOperationError(catchNotice(err));
+      if (sameScope()) {
+        setOperationError(catchNotice(err));
+      }
       return undefined;
     } finally {
-      setTogglingId(undefined);
+      if (togglingToken === myToggleToken) {
+        setTogglingId(undefined);
+      }
+      slot.finish(startClient, setProviders);
     }
   };
 

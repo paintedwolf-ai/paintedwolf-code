@@ -128,7 +128,11 @@ if [[ "${LYCAON_E2E_SHARD_CHILD:-0}" != "1" ]]; then
       printf '%s\n' "${LYCAON_E2E_SPEC_TIMINGS}" > "${prepared}/spec-timings.json"
       deal_args+=(--timings "${prepared}/spec-timings.json")
     fi
-    PLAYWRIGHT_E2E=web bunx playwright test --project=web "$@" --list --reporter=json \
+    list_args=()
+    if [[ -n "${LYCAON_E2E_GREP:-}" ]]; then
+      list_args+=(--grep "${LYCAON_E2E_GREP}")
+    fi
+    PLAYWRIGHT_E2E=web bunx playwright test --project=web ${list_args[@]+"${list_args[@]}"} "$@" --list --reporter=json \
       | python3 "${E2E_DIR}/deal-test-files.py" "${total_shards}" "${prepared}/test-lists" ${deal_args[@]+"${deal_args[@]}"}
     pids=()
     stop_shards() {
@@ -217,15 +221,17 @@ cp "${CONFIG_FIXTURE}/providers.local.yaml" "${CONFIG_FIXTURE}/model-policy.yaml
 
 cleanup_done=0
 cleanup() {
+  local exit_code=$?
   if [[ "${cleanup_done}" == "1" ]]; then
     return
   fi
   cleanup_done=1
-  bash "${E2E_DIR}/docker-stack-down.sh" || true
+  local teardown_status=0
+  bash "${E2E_DIR}/docker-stack-down.sh" || teardown_status=$?
   if [[ -n "${owned_prepared}" ]]; then
     rm -rf "${owned_prepared}"
   fi
-  if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" && -n "${owned_state_dir}" ]]; then
+  if [[ "${teardown_status}" == "0" && "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" && -n "${owned_state_dir}" ]]; then
     chmod -R u+w "${owned_state_dir}" 2>/dev/null || true
     rm -rf "${owned_state_dir}"
   fi
@@ -237,6 +243,9 @@ cleanup() {
     if [[ -z "${LYCAON_E2E_OUTPUT_DIR:-}" ]]; then
       rm -rf "${ROOT}/lycaon-den/playwright-report"
     fi
+  fi
+  if [[ "${exit_code}" == "0" && "${teardown_status}" != "0" ]]; then
+    exit "${teardown_status}"
   fi
 }
 trap cleanup EXIT INT TERM

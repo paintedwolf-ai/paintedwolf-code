@@ -25,7 +25,7 @@ type Projects interface {
 type Service struct {
 	workflowToolAccess    WorkflowToolAccessView
 	postures              *PostureRegistry
-	postureOverlay        scopedstore.LRU[*PostureRegistry]
+	postureOverlay        scopedstore.LRU[cachedPostureOverlay]
 	trustSurfaces         *settings.TrustSurfacesStore
 	store                 SessionReader
 	catalog               *catalog.Service

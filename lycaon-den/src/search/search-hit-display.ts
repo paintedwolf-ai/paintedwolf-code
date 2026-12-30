@@ -56,17 +56,36 @@ function kindDisplayLabel(hit: SearchHit): string {
   return raw ? formatSentenceCase(raw) : "Hit";
 }
 
-function openIntentFor(hit: SearchHit): "chat" | "open" {
+export type SearchHitOpenAction =
+  | { kind: "chat" }
+  | { kind: "file"; projectId: string; rootId?: string; path: string; line?: number }
+  | { kind: "url"; url: string }
+  | { kind: "navigate" };
+
+export function resolveSearchHitOpenAction(hit: SearchHit): SearchHitOpenAction {
   const kind = normalizeSearchHitKind(hit.hit_kind);
   const target = kind ? SEARCH_HIT_KIND_META[kind].openTarget : "chat_if_session";
-  switch (target) {
-    case "chat":
-      return "chat";
-    case "chat_if_session":
-      return hit.session_id?.trim() ? "chat" : "open";
-    case "open":
-      return "open";
+  const hasSession = Boolean(hit.session_id?.trim());
+  if ((target === "chat" || target === "chat_if_session") && hasSession) {
+    return { kind: "chat" };
   }
+  const projectId = hit.project_id?.trim() ?? "";
+  const path = hit.path?.trim() || undefined;
+  const line = hit.line && hit.line > 0 ? hit.line : undefined;
+  if (path && projectId) {
+    return {
+      kind: "file",
+      projectId,
+      rootId: hit.root_id?.trim() || undefined,
+      path,
+      line,
+    };
+  }
+  const url = hit.url?.trim() || undefined;
+  if (url) {
+    return { kind: "url", url };
+  }
+  return target === "chat" ? { kind: "chat" } : { kind: "navigate" };
 }
 
 function openLabelFor(intent: "chat" | "open"): string {
@@ -117,14 +136,16 @@ export function searchHitDisplay(hit: SearchHit): SearchHitDisplay {
   const line = hit.line && hit.line > 0 ? hit.line : undefined;
   const title = softTitle(hit.title);
   const matches = hit.title_highlights?.length ? highlightIndexes(hit.title, hit.title_highlights) : [];
+  const openAction = resolveSearchHitOpenAction(hit);
+  const openIntent: "chat" | "open" = openAction.kind === "chat" ? "chat" : "open";
   const display: SearchHitDisplay = {
     title,
     ...(matches.length ? { titleMatches: matches.filter((index) => index < title.length) } : {}),
     context: hit.context?.trim() || undefined,
     preview: previewForHit(hit),
     kindLabel: kindDisplayLabel(hit),
-    openIntent: openIntentFor(hit),
-    openLabel: openLabelFor(openIntentFor(hit)),
+    openIntent,
+    openLabel: openLabelFor(openIntent),
     pivotPath: path,
     openPath: path ? { path, line } : undefined,
     openUrl: hit.url?.trim() || undefined,

@@ -7,6 +7,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
+import { e2eChord } from "./shortcuts.ts";
 import {
   openProjectFilesFixture,
   webE2e,
@@ -316,8 +317,7 @@ webE2e("file truth: remembered byte order survives refresh and reopening", async
   await expect(host.locator(".cm-content")).toContainText("changed externally", { timeout: 15_000 });
   await page.getByTestId("files-tab-close").click();
   await expect(host).toHaveCount(0);
-  const mod = (await page.evaluate(() => "__TAURI_INTERNALS__" in window)) ? "ControlOrMeta" : "Meta";
-  await page.keyboard.press(`${mod}+Shift+T`);
+  await page.keyboard.press(e2eChord("Mod+Shift+T").press);
   await expect(host).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("files-editor-encoding-chip").filter({ visible: true })).toHaveText("UTF-16 LE");
   await expect(host.locator(".cm-content")).toContainText("changed externally");

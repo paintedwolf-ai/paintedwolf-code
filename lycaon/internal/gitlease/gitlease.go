@@ -42,21 +42,37 @@ func Path(ctx context.Context, path string) (func(), error) {
 	return acquire(ctx, filepath.Clean(key))
 }
 
-// CloneSource leases local source repositories; remote sources need no local lease.
-func CloneSource(ctx context.Context, source string) (func(), error) {
+// CloneSource resolves local clone sources once against runDir (the directory
+// where Git runs) and leases the source repository; remote sources are returned
+// unchanged and need no local lease.
+func CloneSource(ctx context.Context, runDir, source string) (string, func(), error) {
 	path, ok := gitargv.LocalCloneSourcePath(source)
 	if !ok {
-		return func() {}, nil
+		return source, func() {}, nil
+	}
+	resolved := source
+	if !filepath.IsAbs(path) {
+		if runDir != "" {
+			path = filepath.Join(runDir, path)
+		}
+		if abs, err := filepath.Abs(path); err == nil {
+			path = abs
+		}
+		resolved = path
 	}
 	key, err := repositoryKey(ctx, path)
 	if err != nil {
 		// Cancellation stops the operation; other lookup failures are reported by clone.
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
+			return "", nil, ctxErr
 		}
-		return func() {}, nil
+		return resolved, func() {}, nil
 	}
-	return acquire(ctx, key)
+	release, err := acquire(ctx, key)
+	if err != nil {
+		return "", nil, err
+	}
+	return resolved, release, nil
 }
 
 // acquire expects a canonical repository or destination key.

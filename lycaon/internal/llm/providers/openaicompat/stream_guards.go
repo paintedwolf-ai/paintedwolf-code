@@ -61,6 +61,6 @@ func (p *Provider) retryStreamAfterFormattedError(ctx context.Context, req model
 	if retryErr != nil {
 		return nil, err, true
 	}
-	markReasoningFallback(p.id, req.Model, next)
+	markReasoningFallback(p.id, model, next)
 	return ch, nil, true
 }

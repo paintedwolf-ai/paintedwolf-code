@@ -74,6 +74,7 @@ export const API_ERROR_CODE_GROUPS = {
   checkpoint_not_found: [],
   approval_grant_not_found: [],
   session_not_idle: [],
+  session_background_changed: [],
   prompt_recovery_stale: [],
   rewind_anchor_not_found: [],
   rewind_anchor_ineligible: [],

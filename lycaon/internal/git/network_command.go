@@ -57,7 +57,7 @@ func CloneCommand(ctx context.Context, url, destDir string, flags []string, stdo
 		return nil, -1, fmt.Errorf("resolve clone parent: %w", err)
 	}
 	destDir = filepath.Join(parent, filepath.Base(destDir))
-	releaseSource, err := gitlease.CloneSource(ctx, url)
+	resolvedURL, releaseSource, err := gitlease.CloneSource(ctx, parent, url)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -71,8 +71,8 @@ func CloneCommand(ctx context.Context, url, destDir string, flags []string, stdo
 	if err != nil {
 		return nil, -1, err
 	}
-	args := append(append([]string{"clone"}, flags...), "--", url, destDir)
-	opts := networkOpts(url, NetworkCommandTimeout)
+	args := append(append([]string{"clone"}, flags...), "--", resolvedURL, destDir)
+	opts := networkOpts(resolvedURL, NetworkCommandTimeout)
 	opts.ExtraConfig = []string{"color.ui=false", "fetch.recurseSubmodules=false", "submodule.recurse=false"}
 	diagnostics, code, err := gitexec.RunTo(ctx, parent, args, opts, stdout)
 	if err != nil {

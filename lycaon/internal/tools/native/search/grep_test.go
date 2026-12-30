@@ -52,6 +52,24 @@ func runForms(t *testing.T, cases []formCase) {
 	}
 }
 
+func TestGrepAlternationMarkersAndFoldedBackrefs(t *testing.T) {
+	runForms(t, []formCase{
+		{name: "word boundary before bar with literal", argv: []string{"grep", "-E", "-o", `(\b|_)foo`}, stdin: "foo _foo barfoo\n", stdout: "foo\n_foo\n"},
+		{name: "word boundary after bar with literal", argv: []string{"grep", "-E", "-o", `(_|\b)foo`}, stdin: "foo _foo barfoo\n", stdout: "foo\n_foo\n"},
+		{name: "word boundary before bar with set", argv: []string{"grep", "-E", "-o", `(\b|[0-9])foo`}, stdin: "foo 7foo barfoo\n", stdout: "foo\n7foo\n"},
+		{name: "word boundary before bar with dot", argv: []string{"grep", "-E", "-o", `(\b|.)foo`}, stdin: "foo xfoo\n", stdout: "foo\nxfoo\n"},
+		{name: "non-word boundary before bar", argv: []string{"grep", "-E", "-o", `(\B|-)foo`}, stdin: "barfoo -foo foo\n", stdout: "foo\n-foo\n"},
+		{name: "word start before bar", argv: []string{"grep", "-E", "-o", `(\<|-)foo`}, stdin: "foo -foo barfoo\n", stdout: "foo\n-foo\n"},
+		{name: "word end before bar", argv: []string{"grep", "-E", "-o", `foo(\>|-)`}, stdin: "foo foo- foobar\n", stdout: "foo\nfoo-\n"},
+		{name: "backref before bar with literal", argv: []string{"grep", "-E", "-o", `(a)(\1|b)`}, stdin: "aa ab ac\n", stdout: "aa\nab\n"},
+		{name: "backref after bar with literal", argv: []string{"grep", "-E", "-o", `(a)(b|\1)`}, stdin: "aa ab ac\n", stdout: "aa\nab\n"},
+		{name: "backref before bar folded", argv: []string{"grep", "-E", "-i", "-o", `(a)(\1|b)`}, stdin: "aA aB aC\n", stdout: "aA\naB\n"},
+		{name: "word boundary before bar folded", argv: []string{"grep", "-E", "-i", "-o", `(\b|_)foo`}, stdin: "FOO _FOO barFOO\n", stdout: "FOO\n_FOO\n"},
+		{name: "folded backref Greek final sigma", argv: []string{"grep", "-i", "-o", `\(Σ\)\1`}, stdin: "Σς\n", stdout: "Σς\n"},
+		{name: "exact backref Greek final sigma no match", argv: []string{"grep", "-o", `\(Σ\)\1`}, stdin: "Σς\n", status: 1},
+	})
+}
+
 func TestGrepFormsProduceExactBytes(t *testing.T) {
 	runForms(t, []formCase{
 		{name: "catalog example", argv: []string{"grep", "-n", "--", "alpha", "./input"}, stdout: "1:alpha\n"},

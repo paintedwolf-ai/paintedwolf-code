@@ -8,10 +8,13 @@ import os
 from pathlib import Path, PurePosixPath
 import platform
 import posixpath
+import selectors
+import signal
 import stat
 import struct
 import subprocess
 import tempfile
+import time
 
 from ..payload import load as load_payload
 from ..payload_inventory import Executable, PackageManifest
@@ -31,6 +34,62 @@ SETUID_LAUNCHER = Path("/") / RELATIVE_SETUID_LAUNCHER
 MANIFEST_LIMIT = 16 << 20
 # The order binds captured pipes to their retained log files.
 PROCESS_STREAMS = ("stdout", "stderr")
+
+
+def run_bounded(arguments: list[str], *, limit: int, timeout: float,
+                env: dict[str, str] | None = None) -> bytes:
+    """Run a command with both a stdout byte limit and a wall-clock timeout."""
+    process = subprocess.Popen(
+        arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, env=env, start_new_session=True,
+    )
+    assert process.stdout is not None
+    chunks = bytearray()
+    deadline = time.monotonic() + timeout
+    completed = False
+    try:
+        os.set_blocking(process.stdout.fileno(), False)
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"command timed out after {timeout}s")
+                events = selector.select(timeout=remaining)
+                if not events:
+                    raise TimeoutError(f"command timed out after {timeout}s")
+                for key, _ in events:
+                    try:
+                        block = os.read(key.fileobj.fileno(), min(65536, limit + 1 - len(chunks)))
+                    except BlockingIOError:
+                        continue
+                    if not block:
+                        selector.unregister(key.fileobj)
+                        continue
+                    chunks.extend(block)
+                    if len(chunks) > limit:
+                        raise ValueError(f"command output exceeded {limit} bytes")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"command timed out after {timeout}s")
+        try:
+            rc = process.wait(timeout=remaining)
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError(f"command timed out after {timeout}s") from exc
+        completed = True
+    finally:
+        if not completed:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                process.kill()
+            process.wait()
+        process.stdout.close()
+    if rc != 0:
+        raise subprocess.CalledProcessError(rc, arguments, output=bytes(chunks))
+    return bytes(chunks)
 
 
 def file_identity(path: Path) -> dict:

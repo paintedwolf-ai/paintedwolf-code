@@ -389,3 +389,62 @@ func seedAgentUpgradeNoticeSessions(t *testing.T, ctx context.Context, dir, dbPa
 	testutil.FailErr(t, "close store before next turn", sqlDB1.Close())
 	return ctx, sess.ID, ordinary.ID
 }
+
+func TestAgentEnabledNudgeSeparatesHeldCallsFromRunningCommands(t *testing.T) {
+	cases := []struct {
+		name            string
+		presence        toolcontract.ResourcePresence
+		wantRunningJobs bool
+		wantHeldCalls   bool
+	}{
+		{
+			name:            "held_calls_only",
+			presence:        toolcontract.ResourcePresence{HeldCalls: true},
+			wantRunningJobs: false,
+			wantHeldCalls:   true,
+		},
+		{
+			name:            "running_commands_only",
+			presence:        toolcontract.ResourcePresence{CommandJobs: true},
+			wantRunningJobs: true,
+			wantHeldCalls:   false,
+		},
+		{
+			name:            "both",
+			presence:        toolcontract.ResourcePresence{CommandJobs: true, HeldCalls: true},
+			wantRunningJobs: true,
+			wantHeldCalls:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotVars map[string]any
+			loop := NewPromptLoopForTest(PromptLoopDeps{
+				Context: ContextDeps{
+					LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
+						return tc.presence
+					},
+				},
+				Closeout: CloseoutDeps{
+					RenderHostKick: func(_ context.Context, _ prompts.Reader, _ string, vars map[string]any) (string, error) {
+						gotVars = vars
+						return "rendered", nil
+					},
+				},
+			})
+			state := &promptLoopTurnState{}
+			sess := &api.Session{ID: "sess-1", Mode: api.SessionModeAgent, AgentType: "coordinator"}
+			_, err := loop.appendAgentEnabledNudge(t.Context(), sess, sess.ID, "implement", state)
+			testutil.FailErr(t, "appendAgentEnabledNudge", err)
+
+			if got, _ := gotVars["has_running_jobs"].(bool); got != tc.wantRunningJobs {
+				t.Fatalf("has_running_jobs = %v, want %v (vars=%+v)", got, tc.wantRunningJobs, gotVars)
+			}
+			gotHeld, hasKey := gotVars["has_held_calls"].(bool)
+			if !hasKey || gotHeld != tc.wantHeldCalls {
+				t.Fatalf("has_held_calls = (%v, present=%v), want %v (vars=%+v)", gotHeld, hasKey, tc.wantHeldCalls, gotVars)
+			}
+		})
+	}
+}

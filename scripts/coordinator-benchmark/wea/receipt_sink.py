@@ -253,11 +253,24 @@ def _validate_native_receipt_identity(
     *,
     default_schema: str | None,
     default_tier: str | None,
+    expected_schema: str | None = None,
+    expected_tier: str | None = None,
 ) -> tuple[str, str]:
-    """Require explicit native schema/tier and reject browser-driven receipts."""
-    schema = receipt.get("schema") or default_schema
-    tier = receipt.get("tier") or default_tier
-    if not isinstance(schema, str) or not schema.strip() or not isinstance(tier, str) or not tier.strip():
+    """Require explicit native schema/tier, enforce optional expected identity, and reject browser proof."""
+    raw_schema = receipt.get("schema")
+    raw_tier = receipt.get("tier")
+    if "schema" in receipt and raw_schema is not None and (not isinstance(raw_schema, str) or not raw_schema.strip()):
+        raise ValueError("native receipt schema must be a non-empty string when present")
+    if "tier" in receipt and raw_tier is not None and (not isinstance(raw_tier, str) or not raw_tier.strip()):
+        raise ValueError("native receipt tier must be a non-empty string when present")
+
+    schema = raw_schema.strip() if isinstance(raw_schema, str) and raw_schema.strip() else (
+        default_schema.strip() if isinstance(default_schema, str) and default_schema.strip() else ""
+    )
+    tier = raw_tier.strip() if isinstance(raw_tier, str) and raw_tier.strip() else (
+        default_tier.strip() if isinstance(default_tier, str) and default_tier.strip() else ""
+    )
+    if not schema or not tier:
         raise ValueError(
             "emit_native_receipt requires explicit schema and tier; refusing to default to a native schema"
         )
@@ -270,7 +283,51 @@ def _validate_native_receipt_identity(
         raise ValueError(
             f"browser-driven receipt ({schema!r}, tier={tier!r}) cannot be emitted as native desktop proof"
         )
+    if expected_schema is not None and schema != expected_schema:
+        raise ValueError(
+            f"native receipt schema {schema!r} does not match expected schema {expected_schema!r}"
+        )
+    if expected_tier is not None and tier != expected_tier:
+        raise ValueError(
+            f"native receipt tier {tier!r} does not match expected tier {expected_tier!r}"
+        )
     return schema, tier
+
+
+def screen_native_receipt(
+    receipt: Mapping[str, Any],
+    *,
+    default_schema: str | None = None,
+    default_tier: str | None = None,
+    expected_schema: str | None = None,
+    expected_tier: str | None = None,
+    allowlist: Iterable[str] = PUBLIC_NATIVE_RECEIPT_KEYS,
+    forbidden_values: Iterable[str] = (),
+) -> CheckedReceipt:
+    """Validate native identity, project resolved schema/tier, and screen an allowlisted receipt."""
+    schema, tier = _validate_native_receipt_identity(
+        receipt,
+        default_schema=default_schema,
+        default_tier=default_tier,
+        expected_schema=expected_schema,
+        expected_tier=expected_tier,
+    )
+    normalized = {**receipt, "schema": schema, "tier": tier}
+    checked = serialize_and_screen(
+        normalized,
+        failure_receipt=canary_failure_receipt(
+            normalized,
+            default_schema=schema,
+            default_tier=tier,
+        ),
+        allowlist=allowlist,
+        forbidden_values=forbidden_values,
+    )
+    if checked.payload.get("passed") is True and (
+        checked.payload.get("schema") != schema or checked.payload.get("tier") != tier
+    ):
+        raise ValueError("passing native receipt failed to retain validated schema and tier after projection")
+    return checked
 
 
 def emit_native_receipt(
@@ -279,23 +336,19 @@ def emit_native_receipt(
     *,
     default_schema: str | None = None,
     default_tier: str | None = None,
+    expected_schema: str | None = None,
+    expected_tier: str | None = None,
     allowlist: Iterable[str] = PUBLIC_NATIVE_RECEIPT_KEYS,
     forbidden_values: Iterable[str] = (),
     emit_stdout: bool = False,
 ) -> dict[str, Any]:
     """Serialize, screen, persist, and optionally emit an allowlisted native desktop receipt."""
-    schema, tier = _validate_native_receipt_identity(
+    checked = screen_native_receipt(
         receipt,
         default_schema=default_schema,
         default_tier=default_tier,
-    )
-    checked = serialize_and_screen(
-        receipt,
-        failure_receipt=canary_failure_receipt(
-            receipt,
-            default_schema=schema,
-            default_tier=tier,
-        ),
+        expected_schema=expected_schema,
+        expected_tier=expected_tier,
         allowlist=allowlist,
         forbidden_values=forbidden_values,
     )

@@ -113,9 +113,11 @@ class GB03WorkItem:
 
 def parse_families_arg(raw: str) -> tuple[str, ...]:
     """Parse and validate `--families` comma-separated list."""
-    if not raw or not raw.strip():
+    if not raw:
         return GB03_FAMILY_IDS
     parts = [p.strip().upper() for p in raw.split(",") if p.strip()]
+    if not parts:
+        raise ValueError("Empty GB03 family list")
     unknown = [p for p in parts if p not in GB03_FAMILY_IDS]
     if unknown:
         raise ValueError(f"Unknown GB03 family IDs: {unknown}; valid={GB03_FAMILY_IDS}")
@@ -135,6 +137,8 @@ def select_gb03_work_items(
     shards: int = 1,
 ) -> tuple[GB03WorkItem, ...]:
     """Deterministically enumerate and shard GB03 sidecar work items."""
+    if not families:
+        raise ValueError("Empty GB03 family list")
     if shards < 1:
         raise ValueError(f"shards must be >= 1, got {shards}")
     if shard < 0 or shard >= shards:
@@ -331,11 +335,15 @@ def run_gb03_full_sidecar(
                 divergences.append(div)
 
     per_family: dict[str, dict[str, int]] = {}
+    unavailable_slots: list[str] = []
     for rep in slots_report:
         fam = str(rep["family_id"])
-        bucket = per_family.setdefault(fam, {"executed": 0, "passed": 0, "divergences": 0})
+        bucket = per_family.setdefault(fam, {"executed": 0, "passed": 0, "unavailable": 0, "divergences": 0})
         bucket["executed"] += 1
-        if rep.get("passed"):
+        if rep.get("status") == "unavailable":
+            bucket["unavailable"] += 1
+            unavailable_slots.append(str(rep["selector"]))
+        elif rep.get("passed"):
             bucket["passed"] += 1
         else:
             bucket["divergences"] += 1
@@ -359,6 +367,8 @@ def run_gb03_full_sidecar(
         "run_manifest": manifest.to_dict(),
         "executed_slots": len(slots_report),
         "passed_slots": sum(1 for r in slots_report if r.get("passed")),
+        "unavailable_count": len(unavailable_slots),
+        "unavailable_slots": unavailable_slots,
         "divergence_count": len(divergences),
         "per_family": per_family,
         "slots": slots_report,
@@ -402,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
         poll_timeout=args.poll_timeout,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "slots"}, indent=2, sort_keys=True))
-    return 0
+    return 0 if summary["divergence_count"] == 0 else 1
 
 
 if __name__ == "__main__":

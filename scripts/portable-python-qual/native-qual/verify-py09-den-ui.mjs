@@ -9,9 +9,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
-const require = createRequire(path.join(process.cwd(), "package.json"));
-const { chromium } = require("@playwright/test");
+export function hasReopenedActivity(denText, executionId = "") {
+  return (
+    denText.includes("PY09 witness completed") ||
+    denText.includes("PY09_RETAINED_STDOUT_BEGIN") ||
+    (Boolean(executionId) && denText.includes(executionId))
+  );
+}
 
 function arg(name) {
   const idx = process.argv.indexOf(name);
@@ -20,6 +26,10 @@ function arg(name) {
   }
   return process.argv[idx + 1];
 }
+
+async function main() {
+const require = createRequire(path.join(process.cwd(), "package.json"));
+const { chromium } = require("@playwright/test");
 
 const uiUrl = arg("--ui-url");
 const projectId = arg("--project-id");
@@ -135,11 +145,7 @@ try {
   let denText = "";
   while (Date.now() < denDeadline) {
     denText = await page.locator("body").innerText();
-    if (
-      denText.includes("PY09 witness completed") ||
-      denText.includes("py09_witness.py") ||
-      denText.includes("PY09_RETAINED_STDOUT_BEGIN")
-    ) {
+    if (hasReopenedActivity(denText, executionId)) {
       break;
     }
     await page.waitForTimeout(1000);
@@ -147,11 +153,7 @@ try {
   await page.screenshot({ path: path.join(outDir, "den-reopened-session.png"), fullPage: true });
   fs.writeFileSync(path.join(outDir, "den-reopened-dom.txt"), denText, "utf-8");
 
-  const denHasActivity =
-    denText.includes("PY09 witness completed") ||
-    denText.includes("py09_witness.py") ||
-    denText.includes("PY09_RETAINED_STDOUT_BEGIN") ||
-    denText.includes(executionId);
+  const denHasActivity = hasReopenedActivity(denText, executionId);
 
   // Switch to Files surface using the exact data-testid="project-files-entry" (or fallback).
   const filesEntry = page.getByTestId("project-files-entry").first();
@@ -206,4 +208,9 @@ try {
   }
 } finally {
   await browser.close();
+}
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  await main();
 }

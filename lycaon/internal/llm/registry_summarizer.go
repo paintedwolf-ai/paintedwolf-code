@@ -204,6 +204,9 @@ func (r *RegistrySummarizer) summarizeWith(ctx context.Context, p modelcall.Prov
 		req.ResponseFormat = nil
 		resp, err = r.completeUtility(ctx, p, model, req)
 		if err != nil {
+			if SecretScreenBlocked(err) {
+				return "", err
+			}
 			return "", originalErr
 		}
 	}

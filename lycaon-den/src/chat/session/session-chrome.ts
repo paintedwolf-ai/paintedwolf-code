@@ -16,6 +16,7 @@ import type { AppStore } from "../../store/app-state-model.ts";
 import type { Session, SessionBootstrap } from "../../api/types.ts";
 import { noticeReporterFor } from "../../platform/connection/app-connection.ts";
 import { sessionScope } from "../../notices/notice-scope.ts";
+import type { ContinuationSnapshotFetch } from "../../notices/continuation-notices.ts";
 
 type SessionChromeHydration = {
   epoch: number;
@@ -67,10 +68,11 @@ export function installSessionBootstrapChrome(
   appStore: AppStore,
   bootstrap: SessionBootstrap,
   session = bootstrap.session,
+  continuationFetch?: ContinuationSnapshotFetch,
 ): number {
   hydrationForEpoch(appStore, session.id, appStore.state.sessionViewEpoch + 1).hydrated = true;
   applyCachedSessionMode(session.id, session);
-  appStore.actions.installSessionBootstrap(bootstrap, session);
+  appStore.actions.installSessionBootstrap(bootstrap, session, continuationFetch);
   hydrationFor(appStore, session.id).hydrated = true;
   return appStore.state.sessionViewEpoch;
 }

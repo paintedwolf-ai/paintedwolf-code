@@ -77,4 +77,17 @@ describe("S-expression and EDN layout", () => {
 
     expect(breaks(open("(defn f [x]\n  (+ x 1))\n", "ok.clj"))).toEqual([]);
   });
+
+  it("does not split or double-count a 3000-character string that crosses a scan checkpoint", () => {
+    const longStr = "a".repeat(3000);
+    const src = `(list "prefix" "${longStr}" "suffix")\n`;
+    const state = open(src, "core.clj");
+    const strStart = src.indexOf(`"${longStr}"`);
+    const strEnd = strStart + longStr.length + 2;
+    const pos = breaks(state);
+    const breaksInsideString = pos.filter((p) => p > strStart && p < strEnd);
+    expect(breaksInsideString).toEqual([]);
+    const rendered = writtenOut(state);
+    expect(rendered).toContain(`"${longStr}"`);
+  });
 });

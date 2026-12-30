@@ -15,8 +15,24 @@ import (
 // RepairPendingOutputs replays only unacknowledged immutable outputs.
 // Its work is bounded by interrupted/degraded projections, not project history.
 func (m *Service) RepairPendingOutputs(ctx context.Context) error {
+	return m.repairPendingOutputPages(ctx, m.turnStore.ListPendingModelOutputProjections)
+}
+
+// RepairPendingOutputsForSession replays unacknowledged immutable outputs for
+// one session without touching other sessions.
+func (m *Service) RepairPendingOutputsForSession(ctx context.Context, sessionID string) error {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil
+	}
+	return m.repairPendingOutputPages(ctx, func(ctx context.Context) ([]store.PendingModelOutputProjection, error) {
+		return m.turnStore.ListPendingModelOutputProjectionsForSession(ctx, sessionID)
+	})
+}
+
+func (m *Service) repairPendingOutputPages(ctx context.Context, list func(context.Context) ([]store.PendingModelOutputProjection, error)) error {
 	for {
-		pending, err := m.turnStore.ListPendingModelOutputProjections(ctx)
+		pending, err := list(ctx)
 		if err != nil {
 			return fmt.Errorf("list pending model output projections: %w", err)
 		}

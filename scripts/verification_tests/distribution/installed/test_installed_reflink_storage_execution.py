@@ -77,11 +77,14 @@ class ReflinkStorageHelperTests(unittest.TestCase):
             mounts = Path(tmp) / "mounts"
             mounts.write_text(
                 "/dev/sda1 / ext4 rw 0 0\n"
-                "/dev/loop0 /mnt/reflink btrfs rw 0 0\n",
+                "/dev/loop0 /mnt/reflink btrfs rw 0 0\n"
+                "/dev/loop1 /mnt/fast\\040disk btrfs rw 0 0\n",
                 encoding="utf-8",
             )
             self.assertEqual(drs._mount_fstype(Path("/tmp"), proc_mounts=mounts), "ext4")
             self.assertEqual(drs._mount_fstype(Path("/mnt/reflink/sub"), proc_mounts=mounts), "btrfs")
+            self.assertEqual(drs._mount_fstype(Path("/mnt/fast disk/sub"), proc_mounts=mounts), "btrfs")
+            self.assertEqual(drs._mount_fstype(Path("/mnt/fast/sub"), proc_mounts=mounts), "ext4")
             self.assertEqual(drs._mount_fstype(Path("/tmp"), proc_mounts=Path(tmp) / "missing"), "unknown")
 
     def test_resolve_ext4_root_checks_home_when_tmp_is_tmpfs(self) -> None:

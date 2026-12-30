@@ -7,7 +7,7 @@ import type { SettingsStore } from "../../store/settings-store.ts";
 import {
   assignmentPatch,
   cloneModelPolicy,
-  modelPoliciesEqual,
+  hasAssignmentChanges,
   policyHasModelAssignments,
 } from "../../settings/providers/models-editor-model.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
@@ -92,21 +92,25 @@ export function ModelsEditor(props: Props) {
       const policy = draft();
       const stored = props.settingsStore.state.modelPolicy;
       if (!policy || !stored) return false;
-      return !modelPoliciesEqual({ ...policy, thinking_overrides: [] }, { ...stored, thinking_overrides: [] });
+      return hasAssignmentChanges(policy, stored);
     },
     save: async () => {
       const policy = draft();
       if (!policy) return;
       props.settingsStore.actions.setError(undefined);
+      const { projectId } = projectScope();
       try {
-        const { projectId } = projectScope();
         const patch = assignmentPatch(policy, props.settingsStore.state.modelPolicy);
         const updated = await props.client.updateModelPolicySettings(patch, projectId);
-        props.settingsStore.actions.setModelPolicy(updated);
+        if (projectScope().projectId === projectId) {
+          props.settingsStore.actions.setModelPolicy(updated);
+        }
       } catch (err) {
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : String(err),
-        );
+        if (projectScope().projectId === projectId) {
+          props.settingsStore.actions.setError(
+            err instanceof Error ? err.message : String(err),
+          );
+        }
       }
     },
   });
@@ -206,9 +210,9 @@ export function ModelsEditor(props: Props) {
           try {
             const assignments = draft();
             const stored = props.settingsStore.state.modelPolicy;
-            const changed = assignments && stored && !modelPoliciesEqual({ ...assignments, thinking_overrides: [] }, { ...stored, thinking_overrides: [] });
+            const patch = assignments && stored ? assignmentPatch(assignments, stored) : {};
             const updated = await props.client.updateModelPolicySettings({
-              ...(changed ? assignmentPatch(assignments, stored) : {}),
+              ...patch,
               thinking_overrides,
             }, projectId);
             if (projectScope().projectId === projectId) props.settingsStore.actions.setModelPolicy(updated);

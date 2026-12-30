@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -45,13 +46,20 @@ def executed(root: Path, targets: list, receipts=RECEIPTS) -> argparse.Namespace
 
 class QualificationSelectionTests(unittest.TestCase):
     def test_api_reads_bounded_json_from_the_github_cli(self):
-        with patch.object(producer.subprocess, "run", return_value=argparse.Namespace(returncode=0, stdout=b'{"id": 7}')) as run:
+        with patch.object(producer, "run_bounded", return_value=b'{"id": 7}') as run:
             self.assertEqual(producer.api("repos/owner/repo"), {"id": 7})
-        self.assertEqual(run.call_args.args[0], ["gh", "api", "repos/owner/repo"])
-        for result in [argparse.Namespace(returncode=1, stdout=b"{}"),
-                       argparse.Namespace(returncode=0, stdout=b"[" + b"0," * (8 << 20) + b"0]")]:
-            with patch.object(producer.subprocess, "run", return_value=result), self.assertRaises(ValueError):
-                producer.api("repos/owner/repo")
+        run.assert_called_once_with(["gh", "api", "repos/owner/repo"], limit=16 << 20, timeout=180)
+        for error in (
+            TimeoutError("command timed out after 180s"),
+            ValueError("command output exceeded 16777216 bytes"),
+            subprocess.CalledProcessError(1, ["gh", "api", "repos/owner/repo"]),
+            OSError("gh unavailable"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                with patch.object(producer, "run_bounded", side_effect=error), \
+                        self.assertRaises(ValueError) as raised:
+                    producer.api("repos/owner/repo")
+                self.assertIs(raised.exception.__cause__, error)
 
     def test_selected_inputs_need_exactly_the_declared_root_entries(self):
         with tempfile.TemporaryDirectory() as temporary:

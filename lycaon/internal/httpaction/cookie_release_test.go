@@ -3,6 +3,7 @@ package httpaction
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/pkg/api"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -525,14 +526,14 @@ func (r *cookieGrantReview) RequestCheckpoint(_ context.Context, req hitl.Checkp
 			}
 		}
 	}
-	return &hitl.CheckpointResponse{CheckpointID: "cookie-card", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cookie-card", Status: api.CheckpointStatusPending}, nil
 }
 
 func (r *cookieGrantReview) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
 	if r.mode == "withhold" {
-		return &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
+		return &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
 	}
-	return &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+	return &hitl.CheckpointResponse{Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
 }
 
 func (*cookieGrantReview) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {

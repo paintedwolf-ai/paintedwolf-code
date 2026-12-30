@@ -1,5 +1,9 @@
 steps:
   - tool: "scan_query"
     args:
+      view: "accounting"
+    say: "For omitted ids, use {% if load %}{{ load }}, then {% endif %}{{ call }} on the run's scan_ids; groups with status \"unaccounted\" and candidate false were left unaccounted by the just-refused submission."
+  - tool: "scan_query"
+    args:
       view: "groups"
-    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} only to read a group's findings."
+    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} on the run's scan_ids to read omitted group rows (scanner, rule, and locations)."

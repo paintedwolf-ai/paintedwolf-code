@@ -74,7 +74,10 @@ func newGraphResolver(ctx context.Context, projectDir string) *graphResolver {
 
 func resolveReleaseGraph(ctx context.Context, source, constraint, projectDir string) (map[string]packageCandidate, string, error) {
 	r := newGraphResolver(ctx, projectDir)
-	source = strings.TrimSpace(source)
+	source, err := normalizeInstallSource(source)
+	if err != nil {
+		return nil, "", err
+	}
 	constraint = strings.TrimSpace(constraint)
 	if constraint == "" {
 		constraint = "*"
@@ -624,17 +627,18 @@ func releaseRefs(ctx context.Context, source string) ([]string, error) {
 	if err := gitargv.ValidateCloneURL(source); err != nil {
 		return nil, err
 	}
+	runDir := os.TempDir()
 	// Version resolution reads the same refs a clone would; against a local
 	// source that read races this host's own writes exactly the same way.
-	releaseSource, err := gitlease.CloneSource(ctx, source)
+	resolvedSource, releaseSource, err := gitlease.CloneSource(ctx, runDir, source)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseSource()
 	networkCtx, cancel := gitNetworkContext(ctx)
 	defer cancel()
-	out, code, err := gitexec.Run(networkCtx, os.TempDir(), []string{"ls-remote", "--tags", "--refs", "--", source}, gitexec.Opts{
-		Profile: gitexec.ProfileNetwork, RemoteURL: source, Timeout: 10 * time.Minute,
+	out, code, err := gitexec.Run(networkCtx, runDir, []string{"ls-remote", "--tags", "--refs", "--", resolvedSource}, gitexec.Opts{
+		Profile: gitexec.ProfileNetwork, RemoteURL: resolvedSource, Timeout: 10 * time.Minute,
 	})
 	if err != nil {
 		return nil, err

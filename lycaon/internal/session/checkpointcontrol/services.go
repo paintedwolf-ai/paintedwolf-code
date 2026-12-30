@@ -50,7 +50,7 @@ func NewCapture(dataDir string, sessionStore Sessions, references checkpoint.Ref
 
 // Runtime connects rewind settlement to the domains whose volatile state it invalidates.
 type Runtime struct {
-	WorkersInFlight  func(context.Context, *api.Session) int
+	WorkersInFlight  func(context.Context, *api.Session) (int, bool)
 	ResetWorkers     func(context.Context, *api.Session, string)
 	ResetCoordinator func(context.Context, string)
 	ResetTurnLedgers func(string, string)

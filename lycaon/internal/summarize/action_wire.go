@@ -87,11 +87,29 @@ func (a NextAction) CommandFollowup() (NextAction, error) {
 		case "list_dir":
 			command = "ls -a -- " + path
 		case "summarize":
-			if len(a.Paths) != 0 || a.Path == "" {
-				return NextAction{}, fmt.Errorf("native summary follow-up requires one path")
+			paths := a.Paths
+			if a.Path != "" {
+				if len(paths) == 0 {
+					paths = []string{a.Path}
+				} else {
+					paths = append([]string{a.Path}, paths...)
+				}
 			}
-			command = "summarize --path " + path
-			for _, option := range []struct{ name, value string }{{"--focus", a.Task}, {"--cursor", a.Cursor}} {
+			if len(paths) == 0 {
+				return NextAction{}, fmt.Errorf("native summary follow-up requires at least one path")
+			}
+			command = "summarize"
+			for _, p := range paths {
+				if p == "" {
+					return NextAction{}, fmt.Errorf("native summary follow-up requires non-empty path")
+				}
+				quoted, err := quoteActionOperand(p)
+				if err != nil {
+					return NextAction{}, err
+				}
+				command += " --path " + quoted
+			}
+			for _, option := range []struct{ name, value string }{{"--focus", a.Task}, {"--pattern", a.Pattern}, {"--cursor", a.Cursor}} {
 				if option.value == "" {
 					continue
 				}

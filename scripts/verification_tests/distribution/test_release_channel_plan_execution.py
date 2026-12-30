@@ -37,6 +37,17 @@ class SharedChannelPlanTests(unittest.TestCase):
                 select("stable", "1.0.0", 2, "a" * 40)
             read.assert_called_once_with("release-metadata/1.0.0/channel-plan.json")
 
+        def fail_preview(key):
+            if "/preview/" in key:
+                raise ValueError("preview storage unavailable")
+            if "/stable/" in key:
+                return {"version": "0.9.0"}
+            return None
+
+        with patch.object(distribution, "read_storage", side_effect=fail_preview):
+            with self.assertRaisesRegex(ValueError, "preview storage unavailable"):
+                select("stable", "1.0.0", 2, "a" * 40)
+
     def test_website_cli_confirms_only_selected_channels(self):
         from release_distribution_contract import confirmation
         for preview, expected in [('1.2.3-rc.1', ['stable', 'preview']), ('1.3.0-rc.1', ['stable'])]:

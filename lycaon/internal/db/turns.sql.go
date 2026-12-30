@@ -587,6 +587,52 @@ func (q *Queries) ListPendingModelOutputs(ctx context.Context) ([]ModelOutputs, 
 	return items, nil
 }
 
+const listPendingModelOutputsForSession = `-- name: ListPendingModelOutputsForSession :many
+SELECT output.id, output.turn_attempt_id, output.session_id, output.project_id, output.iteration, output.scripted, output.message_id, output.provider_id, output.model, output.content_blob_sha256, output.finish_reason, output.created_at, output.settled_at
+FROM model_outputs output
+LEFT JOIN model_output_projections projection ON projection.model_output_id = output.id
+WHERE output.session_id = ? AND projection.model_output_id IS NULL
+ORDER BY output.settled_at, output.id
+LIMIT 256
+`
+
+func (q *Queries) ListPendingModelOutputsForSession(ctx context.Context, sessionID string) ([]ModelOutputs, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingModelOutputsForSession, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ModelOutputs
+	for rows.Next() {
+		var i ModelOutputs
+		if err := rows.Scan(
+			&i.ID,
+			&i.TurnAttemptID,
+			&i.SessionID,
+			&i.ProjectID,
+			&i.Iteration,
+			&i.Scripted,
+			&i.MessageID,
+			&i.ProviderID,
+			&i.Model,
+			&i.ContentBlobSha256,
+			&i.FinishReason,
+			&i.CreatedAt,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingPromptOpenings = `-- name: ListPendingPromptOpenings :many
 SELECT receipt.id, receipt.status,
        CAST(COALESCE(member.turn_id, message.id, '') AS TEXT) AS opening,

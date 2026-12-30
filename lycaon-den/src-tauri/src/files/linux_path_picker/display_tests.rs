@@ -3,7 +3,9 @@
 
 use super::super::pick_path::{PickFilter, PickOptions, PickTarget};
 use super::{show, Selection, Shown};
-use crate::test_support::private_display::{fixture_command, run_fixture, start_xvfb};
+use crate::test_support::private_display::{
+    fixture_command, mark_fixture_completed, run_fixture, start_xvfb,
+};
 use crate::test_support::TempDir;
 use gtk::prelude::*;
 use gtk::ResponseType;
@@ -38,7 +40,9 @@ fn protected_chooser_child() {
     folder_accepts_the_current_folder_without_byte_access(&parent, root.path());
     open_returns_read_access_and_refuses_a_folder(&parent, root.path(), &file);
     save_offers_the_name_confirms_overwrite_and_returns_write_access(&parent, root.path());
+    save_existing_file_prompts_for_overwrite_and_stays_usable_on_decline(&parent, root.path());
     closing_the_chooser_is_a_cancellation(&parent);
+    mark_fixture_completed();
 }
 
 fn options(target: PickTarget) -> PickOptions {
@@ -97,6 +101,14 @@ fn open_returns_read_access_and_refuses_a_folder(parent: &gtk::Window, root: &Pa
     assert_eq!(reply.try_recv().unwrap(), Ok(Some(file.to_path_buf())));
 }
 
+fn find_confirmation_dialog(parent: &gtk::Dialog) -> Option<gtk::Dialog> {
+    gtk::Window::list_toplevels().into_iter().find_map(|window| {
+        let dialog = window.downcast::<gtk::Dialog>().ok()?;
+        (dialog.is_visible() && dialog.transient_for().as_ref() == Some(parent.upcast_ref()))
+            .then_some(dialog)
+    })
+}
+
 fn save_offers_the_name_confirms_overwrite_and_returns_write_access(parent: &gtk::Window, root: &Path) {
     let (shown, reply) = open(parent, PickTarget::Save { file_name: "draft é.md".into() });
     assert_eq!(shown.chooser.action(), gtk::FileChooserAction::Save);
@@ -106,7 +118,44 @@ fn save_offers_the_name_confirms_overwrite_and_returns_write_access(parent: &gtk
     let target = root.join("draft é.md");
     settle(|| shown.chooser.filename().as_deref() == Some(target.as_path()));
     shown.dialog.response(ResponseType::Accept);
+    assert!(
+        find_confirmation_dialog(&shown.dialog).is_none(),
+        "a new file name should not show an overwrite prompt"
+    );
     assert_eq!(reply.try_recv().unwrap(), Ok(Some(target)));
+}
+
+fn save_existing_file_prompts_for_overwrite_and_stays_usable_on_decline(parent: &gtk::Window, root: &Path) {
+    let existing = root.join("existing.md");
+    std::fs::write(&existing, b"original").unwrap();
+
+    let (shown, reply) = open(parent, PickTarget::Save { file_name: "existing.md".into() });
+    assert_eq!(shown.chooser.action(), gtk::FileChooserAction::Save);
+    shown.chooser.set_current_folder(root);
+    settle(|| shown.chooser.filename().as_deref() == Some(existing.as_path()));
+
+    // First accept on an existing file must ask before returning a path.
+    shown.dialog.response(ResponseType::Accept);
+    assert!(
+        reply.try_recv().is_err(),
+        "saving over an existing file returned without overwrite confirmation"
+    );
+    assert!(shown.dialog.is_visible(), "chooser closed before overwrite confirmation");
+    settle(|| find_confirmation_dialog(&shown.dialog).is_some());
+    let confirm = find_confirmation_dialog(&shown.dialog).expect("overwrite confirmation dialog");
+
+    // Declining keeps the chooser open and usable with no path returned.
+    confirm.response(ResponseType::Cancel);
+    settle(|| find_confirmation_dialog(&shown.dialog).is_none());
+    assert!(reply.try_recv().is_err(), "declining overwrite returned a path");
+    assert!(shown.dialog.is_visible(), "chooser closed after declining overwrite");
+
+    // Accepting again and confirming overwrite returns the path.
+    shown.dialog.response(ResponseType::Accept);
+    settle(|| find_confirmation_dialog(&shown.dialog).is_some());
+    let confirm = find_confirmation_dialog(&shown.dialog).expect("second overwrite confirmation dialog");
+    confirm.response(ResponseType::Accept);
+    assert_eq!(reply.try_recv().unwrap(), Ok(Some(existing)));
 }
 
 fn closing_the_chooser_is_a_cancellation(parent: &gtk::Window) {

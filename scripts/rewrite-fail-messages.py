@@ -121,13 +121,85 @@ def infer_step(lines: list[str], fatal_idx: int) -> str:
     return UNKNOWN_STEP
 
 
+BARE_FATAL_MULTILINE_RE = re.compile(r"(?<![\w.])((?:\w+\.)*\w+)\.Fatal\(\s*err\s*,?\s*\)")
+
+
+def _strip_go_literals_and_comments(content: str) -> str:
+    """Replace Go comments and string/rune literals with spaces, preserving newlines."""
+    out: list[str] = []
+    i, n = 0, len(content)
+    while i < n:
+        ch = content[i]
+        nxt = content[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            out.append("  ")
+            i += 2
+            while i < n and content[i] != "\n":
+                out.append(" ")
+                i += 1
+        elif ch == "/" and nxt == "*":
+            out.append("  ")
+            i += 2
+            while i < n:
+                if content[i] == "*" and i + 1 < n and content[i + 1] == "/":
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append("\n" if content[i] == "\n" else " ")
+                i += 1
+        elif ch == '"':
+            out.append(" ")
+            i += 1
+            while i < n:
+                if content[i] == "\\" and i + 1 < n:
+                    out.append(" ")
+                    out.append("\n" if content[i + 1] == "\n" else " ")
+                    i += 2
+                    continue
+                c = content[i]
+                out.append("\n" if c == "\n" else " ")
+                i += 1
+                if c == '"':
+                    break
+        elif ch == "`":
+            out.append(" ")
+            i += 1
+            while i < n:
+                c = content[i]
+                out.append("\n" if c == "\n" else " ")
+                i += 1
+                if c == "`":
+                    break
+        elif ch == "'":
+            out.append(" ")
+            i += 1
+            while i < n:
+                if content[i] == "\\" and i + 1 < n:
+                    out.append("  ")
+                    i += 2
+                    continue
+                c = content[i]
+                out.append("\n" if c == "\n" else " ")
+                i += 1
+                if c == "'":
+                    break
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def bare_failures(content: str) -> list[int]:
     """Return the 1-based lines that fail a test with an unlabeled error."""
+    stripped = _strip_go_literals_and_comments(content)
     found = []
-    for number, line in enumerate(content.splitlines(), 1):
-        if line.lstrip().startswith("//"):
+    seen = set()
+    for match in BARE_FATAL_MULTILINE_RE.finditer(stripped):
+        if match.group(1) == "log":
             continue
-        if any(m.group(1) != "log" for m in BARE_FATAL_RE.finditer(line)):
+        number = stripped.count("\n", 0, match.start()) + 1
+        if number not in seen:
+            seen.add(number)
             found.append(number)
     return found
 

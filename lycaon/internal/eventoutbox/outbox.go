@@ -267,6 +267,16 @@ func (o *Outbox) drain(ctx context.Context) error {
 		}
 		o.epoch.Add(1)
 		key := events.PublishKey{Project: entry.projectID, Session: entry.sessionID, Facet: entry.facet, EventID: entry.eventID, EntityRevision: entry.revision}
+		if entry.topic != "" && json.Valid(entry.data) && entry.eventID != "" && events.ValidatePublishScope(entry.topic, key) != nil {
+			migrated := key
+			migrated.EventID = uuid.NewString()
+			if events.ValidatePublishScope(entry.topic, migrated) == nil {
+				key = migrated
+				if _, err := o.db.ExecContext(ctx, `UPDATE event_outbox SET event_id = ? WHERE id = ?`, key.EventID, entry.id); err != nil {
+					return err
+				}
+			}
+		}
 		if entry.topic == "" || !json.Valid(entry.data) || events.ValidatePublishScope(entry.topic, key) != nil {
 			if err := o.remove(ctx, entry.id); err != nil {
 				return err

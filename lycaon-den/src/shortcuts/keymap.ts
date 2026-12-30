@@ -1,4 +1,4 @@
-import { COMMAND_SCOPES, type CommandScope } from "../../shared/shell-vocabulary.generated.ts";
+import { COMMAND_SCOPE, COMMAND_SCOPES, type CommandScope } from "../../shared/shell-vocabulary.generated.ts";
 import {
   chordHasNonShiftModifier,
   normalizeBinding,
@@ -173,7 +173,12 @@ export function resolveKeymap(
       const values: string[] = [];
       for (const raw of rawBindings) {
         const binding = resolveDeclaredBinding(raw, leaderChord, allowed);
-        if (binding && !values.includes(binding)) values.push(binding);
+        if (!binding) continue;
+        // Sequences never start while an overlay is open.
+        if (declaration.scope === COMMAND_SCOPE.OVERLAY && parseBinding(binding)?.kind === "sequence") {
+          continue;
+        }
+        if (!values.includes(binding)) values.push(binding);
       }
       return values;
     };

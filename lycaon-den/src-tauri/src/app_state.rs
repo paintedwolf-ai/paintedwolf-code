@@ -166,19 +166,60 @@ fn delete_app_state_slice(dir: &Path, key: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn merge_display_slice(
+    dir: &Path,
+    incoming: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let Some(incoming_map) = incoming.as_object() else {
+        return Ok(incoming.clone());
+    };
+    let path = app_state_slices_dir(dir).join(app_state_slice_name("display"));
+    let mut merged = match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|v| v.get("value").cloned())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(error) => return Err(error.to_string()),
+    };
+    for (k, v) in incoming_map {
+        if v.is_null() {
+            merged.remove(k);
+        } else {
+            merged.insert(k.clone(), v.clone());
+        }
+    }
+    Ok(serde_json::Value::Object(merged))
+}
+
+fn resolve_and_apply_app_state_patch_at(
+    dir: &Path,
+    patch: &serde_json::Map<String, serde_json::Value>,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    validate_app_state_patch(patch)?;
+    let mut applied = serde_json::Map::with_capacity(patch.len());
+    for (key, value) in patch {
+        if value.is_null() {
+            delete_app_state_slice(dir, key)?;
+            applied.insert(key.clone(), serde_json::Value::Null);
+        } else if key == "display" {
+            let merged = merge_display_slice(dir, value)?;
+            write_app_state_slice(dir, key, &merged)?;
+            applied.insert(key.clone(), merged);
+        } else {
+            write_app_state_slice(dir, key, value)?;
+            applied.insert(key.clone(), value.clone());
+        }
+    }
+    Ok(applied)
+}
+
 pub(crate) fn apply_app_state_patch_at(
     dir: &Path,
     patch: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), String> {
-    validate_app_state_patch(patch)?;
-    for (key, value) in patch {
-        if value.is_null() {
-            delete_app_state_slice(dir, key)?;
-        } else {
-            write_app_state_slice(dir, key, value)?;
-        }
-    }
-    Ok(())
+    resolve_and_apply_app_state_patch_at(dir, patch).map(|_| ())
 }
 
 #[cfg(test)]
@@ -232,8 +273,7 @@ pub(crate) async fn patch_app_state(
             let merged = views::merge_window_intents(current, requested, &label)?;
             patch.insert("filesTreeIntent".to_string(), merged);
         }
-        apply_app_state_patch_at(&dir, &patch)?;
-        Ok::<_, String>(patch)
+        resolve_and_apply_app_state_patch_at(&dir, &patch)
     })
     .await
     .map_err(|e| format!("app_state_write_did_not_complete: {e}"))??;

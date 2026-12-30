@@ -153,6 +153,10 @@ values:
     status: 409
     comment: >-
       rewind refused while a turn or worker is still running
+  - id: session_background_changed
+    status: 409
+    comment: >-
+      session deletion refused because live background processes differ from the confirmed set
   - id: prompt_recovery_stale
     status: 409
     comment: >-

@@ -4,7 +4,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (m *ApprovalAuthority) notifyToolApprovalTerminal(row StoredCheckpoint, status DecisionStatus) {
+func (m *ApprovalAuthority) notifyToolApprovalTerminal(row StoredCheckpoint, status api.CheckpointStatus) {
 	if m == nil || m.onToolApprovalTerminal == nil || row.Kind != api.CheckpointKindToolApproval {
 		return
 	}
@@ -19,7 +19,7 @@ func (m *ApprovalAuthority) notifyToolApprovalTerminal(row StoredCheckpoint, sta
 	m.onToolApprovalTerminal(chat, key, status)
 }
 
-func (m *ApprovalAuthority) SetToolApprovalTerminalHook(fn func(chatSessionID, grantKey string, status DecisionStatus)) {
+func (m *ApprovalAuthority) SetToolApprovalTerminalHook(fn func(chatSessionID, grantKey string, status api.CheckpointStatus)) {
 	if m == nil {
 		return
 	}

@@ -1,12 +1,17 @@
 """Hosted CI structure: required aggregates, draft admission, certification, caches and pinned actions."""
+from functools import cache
 import json
 from pathlib import Path
+import runpy
 import unittest
 
 import yaml
 
+from ci_policy import hosted_plan
+from verification_lifecycle.worktree_inputs import required_worktree_inputs
+import verification_plan
 from verification_tests.ci.workflows import (PINNED, ROOT, action, actions, evaluate, invocation, load, render,
-                                             taskfile, truthy, workflow, workflows)
+                                             scalar, taskfile, truthy, workflow, workflows)
 
 
 def event(name, **values):
@@ -338,6 +343,108 @@ class RehearsalConcurrencyLaws(unittest.TestCase):
         arm64 = render(concurrency["group"], event("workflow_dispatch", **{"inputs.architecture": "arm64"}))
         self.assertNotEqual(amd64, arm64)
         self.assertNotIn("maintenance", {amd64, arm64})
+
+
+@cache
+def _action_defaults(name):
+    inputs = load(f".github/actions/{name}/action.yml").get("inputs", {})
+    return {key: scalar(spec.get("default")) for key, spec in inputs.items()}
+
+
+def _commands(step, context):
+    """Expand local actions in execution order, including their own consumers."""
+    if step.action().startswith("./.github/actions/"):
+        name = step.action().removeprefix("./.github/actions/")
+        supplied = {key: scalar(render(value, context)) for key, value in step.inputs.items()}
+        nested = {**context, "inputs": {**_action_defaults(name), **supplied}}
+        for child in action(name):
+            if truthy(evaluate(child.condition or "true", nested)):
+                yield from _commands(child, nested)
+    else:
+        for argv in step.commands():
+            yield step, argv
+
+
+class WorktreeInputLaws(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.plan = verification_plan.catalog()
+        cls.task_names = staticmethod(runpy.run_path(str(ROOT / "scripts/test-execution.py"))["task_names"])
+
+    def check_inputs(self, job, label, context, runs=()):
+        provided = {}
+        dispatched = False
+        for step in job.steps:
+            if step.action() == "actions/checkout" and not step.inputs.get("path"):
+                provided.clear()
+            # Ordinary jobs may have runtime guards. A conditional provider
+            # is sufficient only under the same guard. Matrix rows are concrete.
+            guard = step.condition.removeprefix("${{").removesuffix("}}").strip()
+            if runs:
+                if not truthy(evaluate(guard or "true", context)):
+                    continue
+                guard = ""
+            for source, argv in _commands(step, context):
+                if argv[:2] == ["bun", "install"] and source.raw.get("working-directory") == "lycaon-den":
+                    provided.setdefault("node_modules", set()).add(guard)
+                    continue
+                if runs and invocation(argv)[0] in {"ci_policy.offline", "scripts/ci_verification.py"}:
+                    dispatched = True
+                    for names, cli in runs:
+                        self.require_inputs(label, provided, guard, names, cli)
+                    continue
+                # An env or sudo wrapper can precede the checkout's launcher.
+                if "./task" in argv:
+                    args = argv[argv.index("./task") + 1:]
+                elif argv[0] == "task":
+                    args = argv[1:]
+                else:
+                    continue
+                names = self.task_names(args)
+                if not names:
+                    continue
+                cli = args[args.index("--") + 1:] if "--" in args else []
+                self.require_inputs(label, provided, guard, names, cli)
+                if "gitengine:fetch" in names:
+                    provided.setdefault("gitengine", set()).add(guard)
+                if "setup-dev" in names:
+                    if "--frontend" in cli:
+                        provided.setdefault("node_modules", set()).add(guard)
+                    if "--shell-resources" in cli:
+                        provided.setdefault("shell_resources", set()).add(guard)
+        if runs:
+            self.assertTrue(dispatched, label)
+
+    def require_inputs(self, label, provided, guard, names, cli):
+        needed, _ = required_worktree_inputs(names, cli, data=self.plan)
+        for item in needed:
+            with self.subTest(job=label, tasks=names, missing=item):
+                self.assertTrue({"", guard}.intersection(provided.get(item, ())),
+                                f"{label}: ./task {' '.join(names)} missing earlier {item}")
+
+    def test_every_workflow_job_stages_declared_worktree_inputs_before_calling_task(self):
+        for spec in workflows():
+            for name, job in spec.jobs.items():
+                if spec.path == ".github/workflows/verification.yml" and name == "verify":
+                    continue  # Expanded per matrix row below.
+                matrix = job.raw.get("strategy", {}).get("matrix", {})
+                runners = matrix.get("runner") if isinstance(matrix, dict) else None
+                for runner in runners or [job.raw.get("runs-on")]:
+                    system = "macOS" if "macos" in str(runner).lower() else "Linux"
+                    self.check_inputs(job, f"{spec.path}::{name}", {"runner": {"os": system}})
+
+    def test_hosted_verification_lanes_provision_declared_worktree_inputs(self):
+        job = workflow("verification").jobs["verify"]
+        lanes = hosted_plan.lanes()
+        for profile in sorted(hosted_plan.PROFILES):
+            for row in hosted_plan.matrix(profile)["include"]:
+                lane = lanes[row["lane"]]
+                system = "macOS" if row["runner"].startswith("macos") else "Linux"
+                context = {"matrix": row, "inputs": {"profile": profile}, "runner": {"os": system}}
+                runs = [([call[0]], lane.get("arguments") or call[2:])
+                        for call in hosted_plan.profile_invocations(lane, profile)]
+                runs.extend(([call[0]], call[2:]) for call in hosted_plan.admission_runs(lane, None))
+                self.check_inputs(job, f"verification.yml::{row['lane']} ({profile})", context, runs)
 
 
 if __name__ == "__main__":

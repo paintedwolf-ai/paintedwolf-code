@@ -313,18 +313,29 @@ function applyProjectWatchesSnapshot(s: ProjectState, snap: ProjectWatchSnapshot
   for (const [id, w] of s.agent) if (preserve(id)) agent.set(id, w);
   for (const item of snap.watches) {
     const id = item.watch_id;
-    if (s.deleted.has(id) || preserve(id)) continue;
+    if (s.deleted.has(id)) continue;
     const routed = projectWatchPayload(item);
     if (routed?.kind === "standing") {
-      const previous = s.standing.get(id);
+      const previous = standing.get(id) ?? s.standing.get(id);
       const incoming = routed.watch;
-      const next = previous && incoming.revision < previous.revision ? previous : incoming;
+      const keepPrevious =
+        previous != null &&
+        (incoming.revision < previous.revision ||
+          (preserve(id) && incoming.revision <= previous.revision));
+      const next = keepPrevious ? previous : incoming;
       standing.set(id, next);
       s.revisions.set(id, next.revision);
       s.runs.mergeStanding(next);
     } else if (routed?.kind === "agent") {
+      const previous = agent.get(id) ?? s.agent.get(id);
+      if (preserve(id) && previous && routed.watch.revision <= previous.revision) {
+        continue;
+      }
       const watch = upsertSessionWatchInternal(routed.watch);
-      if (!watch || watch.state !== "live") continue;
+      if (!watch || watch.state !== "live") {
+        agent.delete(id);
+        continue;
+      }
       agent.set(id, watch);
       s.revisions.set(id, watch.revision);
     }
@@ -369,6 +380,11 @@ function applySessionWatchesSnapshot(s: SessionState, snap: AgentWatchListRespon
     if (accepted) watches.set(watch.handle, accepted);
   }
   s.watches = watches;
+}
+
+export function hasProjectWatchesState(projectId: string): boolean {
+  const pid = projectId.trim();
+  return pid !== "" && projectStates.has(pid);
 }
 
 export function upsertStandingWatchInStore(sw: StandingWatch): void {

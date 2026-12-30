@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { e2eChord } from "./shortcuts.ts";
 import {
   apiConfig,
   bootstrapChatSession,
@@ -105,10 +106,8 @@ webE2e.describe("macOS accessibility", () => {
     const opener = page.getByTestId("project-search-entry");
     await expect(opener).toBeVisible();
     // The Crossbar front door is the keyboard chord; the sidebar entry is the pane.
-    const mod = (await page.evaluate(() => "__TAURI_INTERNALS__" in window))
-      ? "ControlOrMeta"
-      : "Meta";
-    await page.keyboard.press(`${mod}+k`);
+    const openCrossbar = e2eChord("Mod+K");
+    await page.keyboard.press(openCrossbar.press);
 
     const crossbar = page.getByTestId("crossbar");
     await expect(crossbar).toBeVisible({ timeout: 15_000 });
@@ -138,7 +137,7 @@ webE2e.describe("macOS accessibility", () => {
     await expect(searchSurface).toHaveAttribute("inert", "");
     await expect(config).toHaveClass(/project-cluster__icon-btn--active/);
 
-    await page.keyboard.press(`${mod}+k`);
+    await page.keyboard.press(openCrossbar.press);
     await expect(page.getByTestId("crossbar")).toBeVisible({ timeout: 15_000 });
     await page.getByTestId("crossbar-input").fill("kind:code");
     await page.getByTestId("crossbar-escalate").click();

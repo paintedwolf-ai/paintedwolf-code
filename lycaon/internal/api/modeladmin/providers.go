@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
-	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -235,12 +234,6 @@ func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id strin
 		models = append([]modelinfo.Entry(nil), existing.Models...)
 	}
 	// Discovery supplies models when no override is stored.
-	var httpRetryOverride *providerretry.ProviderHTTPRetry
-	if hasExisting && existing.HTTPRetryOverride {
-		cloned := existing.HTTPRetry.Clone()
-		httpRetryOverride = &cloned
-	}
-
 	maxConcurrent := existing.MaxConcurrentRequests
 	if f.sent("max_concurrent_requests") {
 		maxConcurrent = f.maxConcurrentRequests
@@ -249,20 +242,30 @@ func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id strin
 			return
 		}
 	}
-	entry := llm.ProviderEntry{
-		MaxConcurrentRequests:       maxConcurrent,
-		ID:                          id,
-		Kind:                        kind,
-		Label:                       label,
-		BaseURL:                     baseURL,
-		EndpointStyle:               endpointStyle,
-		APIKeyEnv:                   apiKeyEnv,
-		RequiresAPIKey:              requiresAPIKey,
-		Models:                      models,
-		HTTPRetryOverride:           httpRetryOverride,
-		RejectionReasons:            existing.LocalRejectionReasons(),
-		ReasoningWire:               existing.LocalReasoningWire(),
-		AdaptiveOrchestrationEffort: existing.LocalAdaptiveOrchestrationEffort,
+	var entry llm.ProviderEntry
+	if hasExisting {
+		entry = llm.ProviderEntryOf(existing)
+		entry.ID = id
+		entry.Kind = kind
+		entry.Label = label
+		entry.BaseURL = baseURL
+		entry.EndpointStyle = endpointStyle
+		entry.APIKeyEnv = apiKeyEnv
+		entry.RequiresAPIKey = requiresAPIKey
+		entry.Models = models
+		entry.MaxConcurrentRequests = maxConcurrent
+	} else {
+		entry = llm.ProviderEntry{
+			MaxConcurrentRequests: maxConcurrent,
+			ID:                    id,
+			Kind:                  kind,
+			Label:                 label,
+			BaseURL:               baseURL,
+			EndpointStyle:         endpointStyle,
+			APIKeyEnv:             apiKeyEnv,
+			RequiresAPIKey:        requiresAPIKey,
+			Models:                models,
+		}
 	}
 	trust, operation, err := s.providerSecretScreenTrust(entry, existing, f.sent("secret_screen_trusted"), f.secretScreenTrusted)
 	if err != nil {

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -46,7 +45,30 @@ func requireStandingProjectID(raw string) (string, error) {
 	return projectID, nil
 }
 
+func standingScheduleStillLive(ctx context.Context, q db.DBTX, sw StandingWatch, now time.Time) bool {
+	if len(sw.Conditions) == 0 {
+		return false
+	}
+	for _, c := range sw.Conditions {
+		if !watchkind.Is(c.Kind, watchkind.IsScheduled) {
+			return true
+		}
+	}
+	after := now.UTC()
+	if reg, err := loadRegistrationByIDTx(ctx, q, sw.WatchID); err == nil {
+		if last, err := time.Parse(time.RFC3339Nano, reg.Cursors[standingLastEvalCursorKey]); err == nil && last.After(after) {
+			after = last
+		}
+	}
+	next, err := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, after, 1)
+	return err == nil && len(next) > 0
+}
+
 func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingWatchInput, now time.Time) (preparedStandingInput, error) {
+	return normalizeStandingInputWithOptions(ctx, e, in, now, false)
+}
+
+func normalizeStandingInputWithOptions(ctx context.Context, e *StandingEngine, in StandingWatchInput, now time.Time, allowInheritedElapsedAt bool) (preparedStandingInput, error) {
 	projectID, err := requireStandingProjectID(in.ProjectID)
 	if err != nil {
 		return preparedStandingInput{}, err
@@ -83,7 +105,7 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 	allTimers := true
 	normConds := make([]awaitstore.Condition, len(in.Conditions))
 	for i, c := range in.Conditions {
-		nc, cErr := validateStandingCondition(fmt.Sprintf("conditions[%d]", i), c, auth, tz, loc, now)
+		nc, cErr := validateStandingConditionWithOptions(fmt.Sprintf("conditions[%d]", i), c, auth, tz, loc, now, allowInheritedElapsedAt)
 		if cErr != nil {
 			return preparedStandingInput{}, cErr
 		}
@@ -191,6 +213,10 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 }
 
 func validateStandingCondition(prefix string, c awaitstore.Condition, auth Authority, defaultTZ string, defaultLoc *time.Location, now time.Time) (awaitstore.Condition, error) {
+	return validateStandingConditionWithOptions(prefix, c, auth, defaultTZ, defaultLoc, now, false)
+}
+
+func validateStandingConditionWithOptions(prefix string, c awaitstore.Condition, auth Authority, defaultTZ string, defaultLoc *time.Location, now time.Time, allowInheritedElapsedAt bool) (awaitstore.Condition, error) {
 	switch strings.TrimSpace(c.Kind) {
 	case "timer":
 		if tz := strings.TrimSpace(c.TimeZone); tz != "" && tz != defaultTZ {
@@ -217,7 +243,7 @@ func validateStandingCondition(prefix string, c awaitstore.Condition, auth Autho
 			if err != nil {
 				return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".at", Message: "at must be YYYY-MM-DDTHH:MM or RFC 3339"}
 			}
-			if atInstant.Before(now.Truncate(time.Minute).Add(time.Minute)) {
+			if !allowInheritedElapsedAt && atInstant.Before(now.Truncate(time.Minute).Add(time.Minute)) {
 				return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".at", Message: "at must be at least one minute ahead"}
 			}
 			out.At = strings.TrimSpace(c.At)
@@ -313,9 +339,16 @@ func isValidHHMM(tm string) bool {
 	if len(tm) != 5 || tm[2] != ':' {
 		return false
 	}
-	hh, errH := strconv.Atoi(tm[:2])
-	mm, errM := strconv.Atoi(tm[3:])
-	return errH == nil && errM == nil && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59
+	if !isASCIIDigit(tm[0]) || !isASCIIDigit(tm[1]) || !isASCIIDigit(tm[3]) || !isASCIIDigit(tm[4]) {
+		return false
+	}
+	hh := int(tm[0]-'0')*10 + int(tm[1]-'0')
+	mm := int(tm[3]-'0')*10 + int(tm[4]-'0')
+	return hh <= 23 && mm <= 59
+}
+
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
 }
 
 func insertStandingWatchTx(

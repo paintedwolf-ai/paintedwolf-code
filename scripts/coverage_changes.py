@@ -89,25 +89,27 @@ def judge(area, units, floor):
 
 # Go
 
-def exempt_packages():
-    out = []
-    for line in (GO_DIR / "coverage-exempt.txt").read_text().splitlines():
-        line = line.split("#", 1)[0].strip()
-        if line:
-            out.append(line)
-    return out
+def exempt_packages(packages=None, module=None, tiers=None):
+    return coverage_policy.exempt_packages(
+        GO_DIR,
+        module or verification_plan.module_path(),
+        packages=packages,
+        excluded_tiers=tiers,
+    )
 
 
 def go_packages():
     fields = ("{{.ImportPath}}\t{{.Dir}}\t{{join .Imports \" \"}}\t{{join .TestImports \" \"}} {{join .XTestImports \" \"}}"
-              "\t{{len .TestGoFiles}} {{len .XTestGoFiles}}")
+              "\t{{len .TestGoFiles}} {{len .XTestGoFiles}}\t{{len .GoFiles}} {{len .CgoFiles}}\t{{join .IgnoredGoFiles \" \"}}")
     listing = subprocess.run(["go", "list", "-e", "-f", fields, "./..."], cwd=GO_DIR, capture_output=True, text=True, check=True)
     packages = {}
     for row in listing.stdout.splitlines():
-        path, directory, imports, test_imports, tests = row.split("\t")
+        path, directory, imports, test_imports, tests, sources, ignored = row.split("\t")
+        ignored_non_test = any(not name.endswith("_test.go") for name in ignored.split() if name.endswith(".go"))
         packages[path] = {"dir": Path(directory).resolve().relative_to(ROOT).as_posix(),
                           "imports": set(imports.split()), "test_imports": set(test_imports.split()),
-                          "tested": sum(map(int, tests.split())) > 0}
+                          "tested": sum(map(int, tests.split())) > 0,
+                          "has_go_sources": sum(map(int, sources.split())) > 0 or ignored_non_test}
     return packages
 
 
@@ -337,14 +339,15 @@ def go_units(touched, blocks, lines, module):
     return units
 
 
-def go_touched(changed, packages, tiers):
+def go_touched(changed, packages, tiers, *, module=None, exempt=None):
     """Production units eligible for changed coverage, shared with ready test partitioning."""
     by_dir = {info["dir"]: path for path, info in packages.items()}
-    exempt = exempt_packages()
+    if exempt is None:
+        exempt = exempt_packages(packages=packages, module=module, tiers=tiers)
     touched = {}
     for path in changed:
         package = by_dir.get(Path(path).parent.as_posix())
-        if package is None or tiers.search(package) or any(package.endswith("/" + e) for e in exempt):
+        if package is None or tiers.search(package) or package in exempt:
             continue
         touched.setdefault(package, []).append(path)
     return touched

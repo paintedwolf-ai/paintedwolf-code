@@ -151,6 +151,10 @@ export type AgentFilePresence = {
   labels: readonly string[];
   /** Some fact about the file stays shown after it ends. */
   lingers: boolean;
+  /** The chat whose involvement lingers once live-only states end. */
+  lingeringHighlight: AgentChat | null;
+  /** Facts that stay shown after live-only states end. */
+  lingeringLabels: readonly string[];
 };
 
 const OPERATION_VERB: Record<AgentIntentOperation, string> = {
@@ -241,12 +245,16 @@ export function projectAgentFiles(
       || a.order - b.order);
     const strongest = list[0]!.state ? list[0]! : null;
     const byOrder = [...list].sort((a, b) => a.order - b.order);
+    const lingeringFacts = list.filter((fact) => fact.lingers);
+    const lingeringByOrder = byOrder.filter((fact) => fact.lingers);
     files.set(key, {
       state: strongest?.state ?? null,
       stateChat: strongest?.chat ?? null,
       highlight: byOrder[0]!.chat,
       labels: list.map((fact) => fact.label),
-      lingers: list.some((fact) => fact.lingers),
+      lingers: lingeringFacts.length > 0,
+      lingeringHighlight: lingeringByOrder[0]?.chat ?? null,
+      lingeringLabels: lingeringFacts.map((fact) => fact.label),
     });
   }
   return files;

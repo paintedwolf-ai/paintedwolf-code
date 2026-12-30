@@ -390,6 +390,60 @@ describe("worktree choice per chat", () => {
     expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBe("wt-b");
   });
 
+  it("does not clear a valid pick B when another refused pick A was changed to C during the request", async () => {
+    const appStore = createAppStore();
+    const client = stubClient({
+      listGitWorktrees: vi.fn(async (_p: string, repoId: string) => ({
+        repo_id: repoId,
+        project_checkout_id: "wt-primary",
+        worktrees:
+          repoId === "repo-2"
+            ? [
+                {
+                  worktree_id: "wt-b",
+                  kind: "managed" as const,
+                  path: "/repos/b",
+                  branch: "b",
+                  detached: false,
+                  locked: false,
+                  prunable: false,
+                  available: true,
+                  managed: true,
+                  is_project_checkout: false,
+                  bound_to_session: false,
+                  created_by_chat: false,
+                  used_by_chat: false,
+                  worker_ids: [],
+                  status_cached: false,
+                },
+              ]
+            : [],
+      })),
+    });
+    const scope = createWorktreeChoiceScope({ appStore, client: () => client, activeProjectId: () => P, loadRepos: async () => [] });
+    onTestFinished(scope.dispose);
+
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-a");
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-2", "wt-b");
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    flush();
+
+    let rejectWrite!: (err: unknown) => void;
+    const run = vi.fn(() => new Promise<string>((_res, rej) => { rejectWrite = rej; }));
+    const pending = recoverPickRefusal("write", { projectId: P, worktreeIds: ["wt-a", "wt-b"] }, run);
+
+    // During the request, A (gone) is changed to C while B remains valid.
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-c");
+    flush();
+
+    rejectWrite(refusal());
+    await expect(pending).rejects.toBeInstanceOf(LycaonApiError);
+    flush();
+
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBe("wt-c");
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-2", "chat-a")).toBe("wt-b");
+  });
+
   it("drops stale pickNavigatedWorktree after chat switch, A->B->A navigation, or newer pick during lookup", async () => {
     const appStore = createAppStore();
     let resolveList!: () => void;
@@ -537,5 +591,99 @@ describe("worktree choice per chat", () => {
     await navNewerPick;
     flush();
     expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBe("wt-newer");
+  });
+
+  it("clears a worktree pick only from an inventory requested after the pick was made", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    let releaseFirst!: () => void;
+    let calls = 0;
+    const staleView = {
+      repo_id: "repo-1",
+      project_checkout_id: "wt-main",
+      worktrees: [{ worktree_id: "wt-main", branch: "main", available: true }],
+    };
+    const client = stubClient({
+      listGitWorktrees: vi.fn(() => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise((resolve) => {
+            releaseFirst = () => resolve(staleView);
+          });
+        }
+        return Promise.resolve(staleView);
+      }) as never,
+    });
+    const scope = createWorktreeChoiceScope({
+      appStore,
+      client: () => client,
+      activeProjectId: () => null,
+      loadRepos: async () => [],
+    });
+    onTestFinished(scope.dispose);
+
+    // Start inventory load BEFORE the user picks wt-newer.
+    const earlierLoad = loadWorktreeInventory(client, P, "chat-a", "repo-1");
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-newer");
+    flush();
+
+    // Earlier list resolves without wt-newer: must NOT clear the newer pick.
+    releaseFirst();
+    await earlierLoad;
+    flush();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBe("wt-newer");
+
+    // A fresh list requested AFTER the pick resolves without wt-newer: DOES clear it.
+    await loadWorktreeInventory(client, P, "chat-a", "repo-1");
+    flush();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBeUndefined();
+  });
+
+  it("recovers a refused pick in one repo despite a pick change in another, and never retries unchanged", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-a", "wt-a-dead");
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-b", "wt-b-1");
+    flush();
+
+    const client = stubClient({
+      listGitWorktrees: vi.fn(async (_pid: string, repoId: string) => ({
+        repo_id: repoId,
+        project_checkout_id: `${repoId}-main`,
+        worktrees: [{ worktree_id: `${repoId}-main`, branch: "main", available: true }],
+      })) as never,
+    });
+    const scope = createWorktreeChoiceScope({
+      appStore,
+      client: () => client,
+      activeProjectId: () => null,
+      loadRepos: async () => [],
+    });
+    onTestFinished(scope.dispose);
+
+    // 1. Changing repo-b's pick while repo-a's read fails must NOT block recovery for repo-a.
+    const runA = vi.fn(async (sent: CarriedWorktrees) => {
+      if (sent === "wt-a-dead") {
+        appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-b", "wt-b-2");
+        flush();
+        throw refusal();
+      }
+      return sent ?? "default";
+    });
+    await expect(
+      recoverPickRefusal("read", { projectId: P, worktreeIds: "wt-a-dead", chatId: "chat-a" }, runA),
+    ).resolves.toBe("default");
+    expect(runA).toHaveBeenCalledTimes(2);
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-a", "chat-a")).toBeUndefined();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-b", "chat-a")).toBe("wt-b-2");
+
+    // 2. When no carried pick can be dropped, recoverPickRefusal must not repeat the refused request unchanged.
+    const runUnchanged = vi.fn(async () => {
+      throw refusal();
+    });
+    await expect(
+      recoverPickRefusal("read", { projectId: P, worktreeIds: "wt-never-stored", chatId: "chat-a" }, runUnchanged),
+    ).rejects.toBeInstanceOf(LycaonApiError);
+    expect(runUnchanged).toHaveBeenCalledTimes(1);
   });
 });

@@ -192,16 +192,24 @@ func collectMutationTools(msgs []api.Message) []string {
 				pending[id] = strings.TrimSpace(tc.Name)
 			}
 		case api.MessageRoleTool:
-			if toolMessageFailed(msg) {
-				pending = map[string]string{}
+			if msg.ToolResult == nil {
 				continue
 			}
-			for _, name := range pending {
-				if toolcontract.ChangesFiles(name) {
-					seen[name] = struct{}{}
-				}
+			id := strings.TrimSpace(msg.ToolResult.ToolCallID)
+			if id == "" {
+				continue
 			}
-			pending = map[string]string{}
+			name, ok := pending[id]
+			if !ok {
+				continue
+			}
+			delete(pending, id)
+			if toolMessageFailed(msg) {
+				continue
+			}
+			if toolcontract.ChangesFiles(name) {
+				seen[name] = struct{}{}
+			}
 		case api.MessageRoleUser, api.MessageRoleSystem:
 		}
 	}

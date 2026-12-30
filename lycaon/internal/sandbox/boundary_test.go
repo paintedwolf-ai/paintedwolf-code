@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 func TestReadScopeRequiresRequestedAndReachedNames(t *testing.T) {
@@ -276,4 +277,42 @@ func TestAssertWriteScopeTurnWritePin(t *testing.T) {
 	unpinned := context.Background()
 	testutil.FailErr(t, "unpinned write allowed",
 		b.AssertWriteScope(unpinned, root, "src/anything.go", "implement"))
+
+	// Literal dynamic-route paths survive downstream AssertWriteScope enforcement
+	// without widening to bracket-matched siblings or whitespace-padded names.
+	escaped, ok := pathglob.EscapeLiteral("pages/[id]/index.ts")
+	if !ok {
+		t.Fatal("EscapeLiteral rejected pages/[id]/index.ts")
+	}
+	escapedDir, ok := pathglob.EscapeLiteral("pages/[id]")
+	if !ok {
+		t.Fatal("EscapeLiteral rejected pages/[id]")
+	}
+	routePinned := WithTurnWritePin(context.Background(), TurnWritePin{
+		RootPath: root,
+		Globs:    []string{escaped},
+	})
+	testutil.FailErr(t, "literal dynamic route allowed",
+		b.AssertWriteScope(routePinned, root, "pages/[id]/index.ts", "implement"))
+	for _, denied := range []string{"pages/i/index.ts", "pages/d/index.ts", "pages/[id]/sibling.ts", "pages/[id]/index.ts "} {
+		testutil.FailErr(t, "unpinned control for "+denied,
+			b.AssertWriteScope(unpinned, root, denied, "implement"))
+		if err := b.AssertWriteScope(routePinned, root, denied, "implement"); err == nil {
+			t.Fatalf("literal dynamic route pin unexpectedly allowed %q", denied)
+		}
+	}
+
+	routeSiblingPinned := WithTurnWritePin(context.Background(), TurnWritePin{
+		RootPath: root,
+		Globs:    []string{escaped, escapedDir + "/*"},
+	})
+	testutil.FailErr(t, "literal dynamic route sibling allowed",
+		b.AssertWriteScope(routeSiblingPinned, root, "pages/[id]/sibling.ts", "implement"))
+	for _, denied := range []string{"pages/i/sibling.ts", "pages/[id]/nested/deep.ts"} {
+		testutil.FailErr(t, "unpinned control for "+denied,
+			b.AssertWriteScope(unpinned, root, denied, "implement"))
+		if err := b.AssertWriteScope(routeSiblingPinned, root, denied, "implement"); err == nil {
+			t.Fatalf("literal dynamic route sibling pin unexpectedly allowed %q", denied)
+		}
+	}
 }

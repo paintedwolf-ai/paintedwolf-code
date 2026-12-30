@@ -59,6 +59,8 @@ type WorkflowRuntimeSnapshot struct {
 	CloseoutRetries int
 	// PhaseHumanApproval reports that the current phase declares human_approval.
 	PhaseHumanApproval bool
+	// PhaseRequireThreatModel reports that the current phase declares fanout.require_threat_model.
+	PhaseRequireThreatModel bool
 	// ReportRating is the rating a report document answers, when the workflow
 	// declares one.
 	CoverageReview    string
@@ -146,23 +148,24 @@ type ReportRatingView struct {
 
 // ActiveWorkflowInjectData is the pongo data model for inject/active-workflow.md.
 type ActiveWorkflowInjectData struct {
-	ReportDocumentEnabled bool
-	CoverageReview        string
-	ReportRating          *ReportRatingView
-	WorkflowID            string
-	WorkflowVersion       string
-	RunID                 string
-	RunStatus             string
-	CurrentPhase          string
-	CompleteWhen          string
-	Topology              string
-	TopologyPhaseID       string
-	RequiresIsolation     bool
-	CoordinatorBrief      string
-	FanoutPlan            string
-	FailedLeaves          []string
-	UnsatisfiedGateLeaves []string
-	GateObligations       []prompts.GateObligation
+	ReportDocumentEnabled   bool
+	PhaseRequireThreatModel bool
+	CoverageReview          string
+	ReportRating            *ReportRatingView
+	WorkflowID              string
+	WorkflowVersion         string
+	RunID                   string
+	RunStatus               string
+	CurrentPhase            string
+	CompleteWhen            string
+	Topology                string
+	TopologyPhaseID         string
+	RequiresIsolation       bool
+	CoordinatorBrief        string
+	FanoutPlan              string
+	FailedLeaves            []string
+	UnsatisfiedGateLeaves   []string
+	GateObligations         []prompts.GateObligation
 	// AllowedAgents is the effective dispatchable roster.
 	// ExcludedAgents includes each dispatch rejection code.
 	AllowedAgents     []string
@@ -208,22 +211,23 @@ func BuildActiveWorkflowInjectData(frame CoordinatorTurnFrame) ActiveWorkflowInj
 		excluded = append([]ExcludedAgent(nil), frame.Roster.Excluded...)
 	}
 	out := ActiveWorkflowInjectData{
-		WorkflowID:            strings.TrimSpace(runCtx.WorkflowID),
-		WorkflowVersion:       strings.TrimSpace(runCtx.WorkflowVersion),
-		RunID:                 strings.TrimSpace(runCtx.RunID),
-		ReportDocumentEnabled: snap.ReportDocumentEnabled,
-		CoverageReview:        snap.CoverageReview,
-		ReportRating:          snap.ReportRating,
-		RunStatus:             strings.TrimSpace(runCtx.RunStatus),
-		CurrentPhase:          strings.TrimSpace(runCtx.CurrentPhase),
-		Topology:              strings.TrimSpace(snap.Topology),
-		RequiresIsolation:     runCtx.RequiresIsolation,
-		CoordinatorBrief:      strings.TrimSpace(runCtx.CoordinatorBrief),
-		FanoutPlan:            strings.TrimSpace(snap.FanoutPlan),
-		FailedLeaves:          failed,
-		AllowedAgents:         allowed,
-		ExcludedAgents:        excluded,
-		BlueprintApproval:     cloneBlueprintApprovalView(snap.BlueprintApproval),
+		WorkflowID:              strings.TrimSpace(runCtx.WorkflowID),
+		WorkflowVersion:         strings.TrimSpace(runCtx.WorkflowVersion),
+		RunID:                   strings.TrimSpace(runCtx.RunID),
+		ReportDocumentEnabled:   snap.ReportDocumentEnabled,
+		PhaseRequireThreatModel: snap.PhaseRequireThreatModel,
+		CoverageReview:          snap.CoverageReview,
+		ReportRating:            snap.ReportRating,
+		RunStatus:               strings.TrimSpace(runCtx.RunStatus),
+		CurrentPhase:            strings.TrimSpace(runCtx.CurrentPhase),
+		Topology:                strings.TrimSpace(snap.Topology),
+		RequiresIsolation:       runCtx.RequiresIsolation,
+		CoordinatorBrief:        strings.TrimSpace(runCtx.CoordinatorBrief),
+		FanoutPlan:              strings.TrimSpace(snap.FanoutPlan),
+		FailedLeaves:            failed,
+		AllowedAgents:           allowed,
+		ExcludedAgents:          excluded,
+		BlueprintApproval:       cloneBlueprintApprovalView(snap.BlueprintApproval),
 	}
 	if runCtx.PendingFeedback != nil {
 		out.PendingFeedback = &PendingFeedbackView{
@@ -342,6 +346,7 @@ func AttachGateObligations(ctx context.Context, data ActiveWorkflowInjectData, c
 	if data.PhaseExit != nil {
 		extras = feedback.WithReviewAgents(extras, data.PhaseExit.ReviewAgents)
 	}
+	extras = feedback.WithRequireThreatModel(extras, data.PhaseRequireThreatModel)
 	extras = feedback.WithReaderFacts(extras, readerFacts)
 	rows := catalog.ProjectObligations(ctx, leaves, advanceWhenGateMet, extras)
 	if len(rows) == 0 {

@@ -1503,10 +1503,13 @@ tasks:
     dir: '{{.GO_DIR}}'
     sources:
       - config/packs/painted-wolf/platform/tools/tool-presentation.yaml
+      - config/packs/painted-wolf/platform/tools/native-tools.yaml
+      - config/packs/painted-wolf/platform/tools/native-operations.yaml
       - config/packs/painted-wolf/platform/tools/schemas/*.yaml
       - config/packs/painted-wolf/platform/tools/operation-schemas/*.yaml
       - ../schemas/agent-public-retirements.json
       - cmd/codegen-tool-presentation/**/*
+      - internal/nativemanifest/**/*
     generates:
       - ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
       - internal/toolpresentation/visibility.generated.go
@@ -1700,7 +1703,7 @@ tasks:
         stage="$(mktemp "${output}.XXXXXX")"
         trap 'rm -f "$stage"; snapshot_publish_finish' EXIT
         bun build lycaon-den/src/platform/semantic-driver/inject.ts \
-          --minify --target=browser --outfile="$stage"
+          --minify --target=browser --format=iife --outfile="$stage"
         snapshot_publish_file "$stage" "$output"
         SCRIPT
 

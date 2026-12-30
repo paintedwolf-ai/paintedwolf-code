@@ -462,7 +462,7 @@ func (b *WriteRootCheckpointBroker) recordRuleDeny(
 }
 
 func resolvedUserGuidance(final *hitl.CheckpointResponse) string {
-	if final == nil || final.Result == nil || final.Status != hitl.DecisionStatusRejected || final.ResolvedBy != authzledger.ResolvedByHuman {
+	if final == nil || final.Result == nil || final.Status != api.CheckpointStatusRejected || final.ResolvedBy != authzledger.ResolvedByHuman {
 		return ""
 	}
 	return strings.TrimSpace(final.Result.Comments)

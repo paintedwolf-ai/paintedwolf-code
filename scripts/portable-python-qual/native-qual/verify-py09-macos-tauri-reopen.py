@@ -178,8 +178,8 @@ WKWEBVIEW_DRIVER_JS = r"""
       denDom = document.body?.innerText || "";
       if (
         denDom.includes("PY09 native desktop witness completed") ||
-        denDom.includes("py09_witness.py") ||
-        denDom.includes("PY09_RETAINED_STDOUT_BEGIN")
+        denDom.includes("PY09_RETAINED_STDOUT_BEGIN") ||
+        denDom.includes("PY09_DEN_WITNESS_OK_NATIVE_AOT")
       ) {
         break;
       }
@@ -187,8 +187,8 @@ WKWEBVIEW_DRIVER_JS = r"""
     }
     const denHasSession =
       denDom.includes("PY09 native desktop witness completed") ||
-      denDom.includes("py09_witness.py") ||
-      denDom.includes("PY09_RETAINED_STDOUT_BEGIN");
+      denDom.includes("PY09_RETAINED_STDOUT_BEGIN") ||
+      denDom.includes("PY09_DEN_WITNESS_OK_NATIVE_AOT");
 
     // 6. Switch to Files surface via data-testid="project-files-entry" and click py09-den-witness.txt
     const filesEntry = document.querySelector('[data-testid="project-files-entry"]');

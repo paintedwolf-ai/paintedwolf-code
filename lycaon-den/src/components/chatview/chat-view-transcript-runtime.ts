@@ -47,12 +47,16 @@ export function createChatViewTranscript(props: ChatViewProps, viewport: Viewpor
     if (!target || !streamEl()) return;
     const viewport = transcriptViewportForSession(props.sessionId);
     if (!viewport) return;
-    void viewport.revealAnchor({
+    const pending = viewport.revealAnchor({
       chicklet: "message",
       anchorId: target,
-    }, { align: "start" }).then(() => {
+    }, { align: "start" });
+    const sequence = viewport.revealSequence();
+    void pending.then((result) => {
+      if (result === "superseded") return;
       // Alignment waits for the virtual row to mount.
       const attempt = (left: number): void => {
+        if (viewport.revealSequence() !== sequence || transcriptViewportForSession(props.sessionId) !== viewport) return;
         const host = streamEl();
         if (!host) return;
         const el = host.querySelector<HTMLElement>(`#msg-${target}`);

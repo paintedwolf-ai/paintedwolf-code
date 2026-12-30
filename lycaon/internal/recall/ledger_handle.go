@@ -11,13 +11,13 @@ import (
 // ledgerHandleHits resolves exact handle: queries against evidence_records for
 // evidence kinds that the catalog declares no tool produces (so they have no
 // transcript tool-result row) and that carry a preserved body blob.
-func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp search.SearchInterpretation, limit int) ([]search.Hit, error) {
+func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp search.SearchInterpretation, limit int) ([]search.Hit, bool, error) {
 	if len(interp.FTSTerms) > 0 || len(interp.Filters) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	allowedKinds := evidence.ActiveBinding().NonToolKinds()
 	if len(allowedKinds) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	allowedSet := make(map[string]struct{}, len(allowedKinds))
 	for _, k := range allowedKinds {
@@ -28,7 +28,7 @@ func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp sear
 	var requestedKinds []string
 	for _, f := range interp.Filters {
 		if f.Negated {
-			return nil, nil
+			return nil, false, nil
 		}
 		switch strings.ToLower(strings.TrimSpace(f.Field)) {
 		case "handle":
@@ -40,11 +40,11 @@ func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp sear
 				requestedKinds = append(requestedKinds, v)
 			}
 		default:
-			return nil, nil
+			return nil, false, nil
 		}
 	}
 	if len(handles) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 
 	kinds := allowedKinds
@@ -56,7 +56,7 @@ func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp sear
 			}
 		}
 		if len(kinds) == 0 {
-			return nil, nil
+			return nil, false, nil
 		}
 	}
 
@@ -73,7 +73,7 @@ func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp sear
 	scopeWhere, scopeArgs := scope.ScopeSQL("er.project_id", "er.session_id", "sess.root_session_id")
 	where = append(where, scopeWhere...)
 	args = append(args, scopeArgs...)
-	args = append(args, limit)
+	args = append(args, limit+1)
 
 	query := `SELECT er.session_id, er.handle, er.kind, COALESCE(er.path, ''), COALESCE(er.url, '')
 		FROM evidence_records er
@@ -83,7 +83,7 @@ func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp sear
 		LIMIT ?`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -91,7 +91,7 @@ func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp sear
 	for rows.Next() {
 		var sessionID, handle, kind, path, rawURL string
 		if err := rows.Scan(&sessionID, &handle, &kind, &path, &rawURL); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		out = append(out, search.Hit{
 			ID:        "evidence:" + sessionID + ":" + handle,
@@ -104,7 +104,14 @@ func (s *Service) ledgerHandleHits(ctx context.Context, scope Scope, interp sear
 			Source:    search.SourceTool,
 		})
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	truncated := len(out) > limit
+	if truncated {
+		out = out[:limit]
+	}
+	return out, truncated, nil
 }
 
 func sqlPlaceholders(n int) string {

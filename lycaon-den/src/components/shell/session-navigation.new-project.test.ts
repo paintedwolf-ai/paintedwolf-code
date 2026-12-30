@@ -2,7 +2,7 @@
 import { createRoot } from "solid-js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
-const creation = vi.hoisted(() => ({ start: vi.fn(async (): Promise<void> => undefined), opened: true }));
+const creation = vi.hoisted(() => ({ start: vi.fn(async (): Promise<boolean> => true), opened: true }));
 vi.mock("./session-creation.ts", async (original) => ({
   ...(await original<typeof import("./session-creation.ts")>()),
   createSessionCreation: () => creation.start,
@@ -31,12 +31,12 @@ describe("new project", () => {
   it("focuses the new chat's composer once the project exists", async () => {
     const { navigation, calls } = mount();
     creation.opened = true;
-    let finish!: () => void;
-    creation.start.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    let finish!: (created: boolean) => void;
+    creation.start.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finish = resolve; }));
     navigation.newProject();
     expect(creation.start).toHaveBeenCalledWith({ kind: "new-project" });
     expect(calls.focusComposer).not.toHaveBeenCalled();
-    finish();
+    finish(true);
     await Promise.resolve();
     await Promise.resolve();
     expect(calls.focusComposer).toHaveBeenCalledOnce();
@@ -45,6 +45,16 @@ describe("new project", () => {
   it("leaves focus alone when creation returned Home", async () => {
     const { navigation, calls } = mount();
     creation.opened = false;
+    navigation.newProject();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls.focusComposer).not.toHaveBeenCalled();
+  });
+
+  it("leaves focus alone when creation is superseded or cancelled before opening", async () => {
+    const { navigation, calls } = mount();
+    creation.opened = true;
+    creation.start.mockResolvedValueOnce(false);
     navigation.newProject();
     await Promise.resolve();
     await Promise.resolve();

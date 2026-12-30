@@ -66,6 +66,7 @@
         {
           "code": 1,
           "error": "error",
+          "error_code": "error_code",
           "exited": true,
           "git_helper": {
             "verified": true

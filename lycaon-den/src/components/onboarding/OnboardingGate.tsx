@@ -40,13 +40,21 @@ export function OnboardingGate(props: Props) {
   const [checkedHere, setCheckedHere] = createSignal(false);
   const [includesModel, setIncludesModel] = createSignal(false);
   const [dismissing, setDismissing] = createSignal(false);
+  const [dismissError, setDismissError] = createSignal<string | null>(null);
   let dismissalActive = false;
   const runDismissal = async (finish: () => Promise<void>) => {
     if (dismissalActive) return;
     dismissalActive = true;
     setDismissing(true);
+    setDismissError(null);
     try {
       await finish();
+    } catch (err) {
+      setDismissError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Could not save setup completion.",
+      );
     } finally {
       dismissalActive = false;
       setDismissing(false);
@@ -101,8 +109,14 @@ export function OnboardingGate(props: Props) {
     },
   );
 
-  const advance = () => setPage("welcome");
-  const goBack = () => setPage((p) => p === "welcome" ? "layout" : "local_model");
+  const advance = () => {
+    setDismissError(null);
+    setPage("welcome");
+  };
+  const goBack = () => {
+    setDismissError(null);
+    setPage((p) => p === "welcome" ? "layout" : "local_model");
+  };
 
   const finishOnboarding = () => runDismissal(completeFirstRunSetup);
 
@@ -305,6 +319,17 @@ export function OnboardingGate(props: Props) {
                 </DenButton>
               </div>
             </OnboardingStepPage>
+          </Show>
+          <Show when={dismissError()}>
+            {(message) => (
+              <p
+                class="den-settings-warn"
+                data-testid="onboarding-dismiss-error"
+                role="alert"
+              >
+                {message()}
+              </p>
+            )}
           </Show>
         </div>
       </main>

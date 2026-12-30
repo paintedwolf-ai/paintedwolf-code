@@ -37,16 +37,19 @@ func policyFailures(err error) []*agentpolicy.ScopeError {
 	return []*agentpolicy.ScopeError{{Cause: err}}
 }
 
-func failedMutation(err error, mutations []agentpolicy.Scope) bool {
+func failedMutation(err error, mutations []agentpolicy.Scope) (string, bool) {
 	for _, failure := range policyFailures(err) {
 		if failure.Scope.RootID == "" {
-			return len(mutations) > 0
+			if len(mutations) > 0 {
+				return mutations[0].Path, true
+			}
+			return "", false
 		}
 		for _, scope := range mutations {
 			if scope == failure.Scope {
-				return true
+				return scope.Path, true
 			}
 		}
 	}
-	return false
+	return "", false
 }

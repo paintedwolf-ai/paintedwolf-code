@@ -130,6 +130,56 @@ func TestDefectiveObservationControls(t *testing.T) {
 			t.Fatalf("expected file_content pass, got %s", got)
 		}
 	})
+
+	t.Run("zero commit receipt fails exactly_once_publication", func(t *testing.T) {
+		t.Parallel()
+		spec, obs := baselineCleanCase()
+		obs.Receipts = []PublicationReceipt{
+			{OperationID: "op-1", TargetPath: "out.txt", CommitCount: 0, Witnessed: true, PublishedRevision: 2},
+		}
+		report := Grade(spec, obs)
+		if got := report.Verdict(GuaranteeExactlyOncePublication).Status; got != VerdictFail {
+			t.Fatalf("expected exactly_once_publication fail for CommitCount=0, got %s", got)
+		}
+	})
+
+	t.Run("missing receipt for expected file fails exactly_once_publication", func(t *testing.T) {
+		t.Parallel()
+		spec, obs := baselineCleanCase()
+		obs.Receipts = nil
+		report := Grade(spec, obs)
+		if got := report.Verdict(GuaranteeExactlyOncePublication).Status; got != VerdictFail {
+			t.Fatalf("expected exactly_once_publication fail when expected file has no receipt, got %s", got)
+		}
+	})
+
+	t.Run("activity for different file does not satisfy expected file attribution", func(t *testing.T) {
+		t.Parallel()
+		spec, obs := baselineCleanCase()
+		obs.Activities = []ActivityRecord{
+			{TargetPath: "other.txt", OperationKind: "python_write", Interpreter: "portable_python"},
+		}
+		report := Grade(spec, obs)
+		if got := report.Verdict(GuaranteePythonOperationAttribution).Status; got != VerdictFail {
+			t.Fatalf("expected python_operation_attribution fail when expected file lacks activity, got %s", got)
+		}
+	})
+
+	t.Run("no-write run without receipts or activities is not applicable", func(t *testing.T) {
+		t.Parallel()
+		spec, obs := baselineCleanCase()
+		spec.ExpectedFiles = nil
+		obs.Receipts = nil
+		obs.Activities = nil
+		obs.FinalFiles = nil
+		report := Grade(spec, obs)
+		if got := report.Verdict(GuaranteeExactlyOncePublication).Status; got != VerdictNotApplicable {
+			t.Fatalf("expected exactly_once_publication not_applicable for no-write run, got %s", got)
+		}
+		if got := report.Verdict(GuaranteePythonOperationAttribution).Status; got != VerdictNotApplicable {
+			t.Fatalf("expected python_operation_attribution not_applicable for no-write run, got %s", got)
+		}
+	})
 }
 
 func TestPackageLaunchNegativeControls(t *testing.T) {

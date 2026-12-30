@@ -2,13 +2,43 @@ package projectsource
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 )
+
+func verifySourceFileSHA256(absPath, wantSHA string) error {
+	f, err := os.Open(absPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ErrSourceWriteConflict
+		}
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return ErrSourceWriteConflict
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != wantSHA {
+		return ErrSourceWriteConflict
+	}
+	return nil
+}
 
 func (s *SourceMutationService) Rename(ctx context.Context, operationID string, p ProjectSource, req SourceRenameRequest) (*SourceLifecycleResult, error) {
 	return s.lifecycle(ctx, operationID, p, sourcePlanRename, req.RootID, req.From, req.To, false, req.SessionID, req.Turn, req.Prepare)
@@ -126,10 +156,20 @@ func (s *SourceMutationService) Delete(ctx context.Context, operationID string, 
 	}
 	defer releaseHistory()
 
-	digest, err := sourceMutationDigest(struct {
-		ProjectID, RootID, Path, SessionID string
-		Recursive                          bool
-	}{p.SourceID(), req.RootID, req.Path, req.SessionID, req.Recursive})
+	baseSHA := strings.ToLower(strings.TrimSpace(req.BaseSHA256))
+	var digest string
+	if baseSHA != "" {
+		digest, err = sourceMutationDigest(struct {
+			ProjectID, RootID, Path, BaseSHA256, SessionID string
+			Recursive                                      bool
+		}{p.SourceID(), req.RootID, req.Path, baseSHA, req.SessionID, req.Recursive})
+	} else {
+		// Preserve legacy operation digest when optional base_sha256 guard is omitted.
+		digest, err = sourceMutationDigest(struct {
+			ProjectID, RootID, Path, SessionID string
+			Recursive                          bool
+		}{p.SourceID(), req.RootID, req.Path, req.SessionID, req.Recursive})
+	}
 	if err != nil {
 		return err
 	}
@@ -142,6 +182,14 @@ func (s *SourceMutationService) Delete(ctx context.Context, operationID string, 
 		if statErr != nil {
 			return nil, statErr
 		}
+		if baseSHA != "" {
+			if !info.Mode().IsRegular() {
+				return nil, ErrSourceWriteConflict
+			}
+			if shaErr := verifySourceFileSHA256(abs, baseSHA); shaErr != nil {
+				return nil, shaErr
+			}
+		}
 		if info.IsDir() && !req.Recursive {
 			entries, readErr := os.ReadDir(abs)
 			if readErr != nil {
@@ -152,7 +200,7 @@ func (s *SourceMutationService) Delete(ctx context.Context, operationID string, 
 			}
 		}
 		plan := &sourceMutationPlan{
-			sourceMutationContent:     sourceMutationContent{BeforeSize: info.Size()},
+			sourceMutationContent:     sourceMutationContent{BeforeSize: info.Size(), BaseSHA256: baseSHA},
 			sourceMutationRecovery:    sourceMutationRecovery{NativeTrash: &sourceTrashRecovery{}, Disposal: sourceDisposalTrash},
 			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.SourceID(), WorkspaceID: p.WorkspaceID(), SessionID: req.SessionID, Turn: req.Turn},
 			Kind:                      "delete",

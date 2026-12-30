@@ -53,10 +53,13 @@ export function createSeenMarker(deps: SeenMarkerDeps): () => void {
     createEffect(() => [deps.readable(), deps.revision()] as const, ([sessionId, revision]) => {
       const becameReadable = sessionId !== null && sessionId !== readableBefore;
       readableBefore = sessionId;
-      if (!sessionId) return;
+      if (!sessionId) {
+        marked = "";
+        return;
+      }
       if (becameReadable) untrack(() => deps.onReadable?.(sessionId));
       const key = `${sessionId}:${revision}`;
-      if (key === marked) return;
+      if (!becameReadable && key === marked) return;
       marked = key;
       post(sessionId);
     }, { schedule: true });

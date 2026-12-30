@@ -3,6 +3,7 @@ import errno
 import json
 from pathlib import Path
 import struct
+import sys
 import threading
 import unittest
 from unittest.mock import patch
@@ -48,7 +49,7 @@ class InstalledSecurityTests(unittest.TestCase):
                 security.inhibitors()
 
     def test_successful_cli_requires_owned_inhibitor_and_release(self):
-        for observed_pid in [123, 456]:
+        for observed_pid, linger, want in [(123, False, 'passed'), (456, False, 'failed'), (123, True, 'failed')]:
             active = threading.Event()
             observed = threading.Event()
             def product(*args, **kwargs):
@@ -60,17 +61,19 @@ class InstalledSecurityTests(unittest.TestCase):
                         'stdout': b'', 'stderr': b'success'}
             def observer():
                 if not active.is_set():
+                    if linger and observed.is_set():
+                        return [['sleep', '', '', 'block', 1000, observed_pid]]
                     return []
                 row = ['sleep', '', '', 'block', 1000, observed_pid]
                 observed.set()
                 return [row]
-            with self.subTest(observed_pid=observed_pid), patch.object(security, 'run', side_effect=product), \
+            with self.subTest(observed_pid=observed_pid, linger=linger), patch.object(security, 'run', side_effect=product), \
                     patch.object(security, 'inhibitors', side_effect=observer), patch.object(
                     security, 'execution_session', return_value={'Remote': False, 'Active': True, 'Type': 'wayland'}), \
                     patch.object(security.os, 'getuid', return_value=1000):
                 status, facts, streams = security.inhibitor_lifetime({})
-                self.assertEqual(status, 'passed' if observed_pid == 123 else 'failed')
-                self.assertEqual(facts['after'], [])
+                self.assertEqual(status, want)
+                self.assertEqual(bool(facts['after']), linger)
 
     def test_memory_observer_never_reads_content_and_refuses_unexpected_errors(self):
         for code in [errno.EPERM, errno.EACCES]:
@@ -147,3 +150,17 @@ class InstalledSecurityTests(unittest.TestCase):
             self.assertEqual(status, 'unverified')
             self.assertEqual(facts['execution_session'], session)
             product.assert_not_called()
+
+    def test_observe_enforces_real_child_timeout_and_output_bound(self):
+        self.assertEqual(
+            security.observe([sys.executable, '-c', 'import sys; sys.stdout.write("ok")'], timeout=5, limit=1024),
+            b'ok',
+        )
+        with self.assertRaises(OSError):
+            security.observe([sys.executable, '-c', 'import signal; signal.pause()'], timeout=0.2, limit=1024)
+        with self.assertRaises(OSError):
+            security.observe(
+                [sys.executable, '-c', 'import sys\nwhile True:\n sys.stdout.buffer.write(b"x" * 4096)\n sys.stdout.buffer.flush()'],
+                timeout=5,
+                limit=1024,
+            )

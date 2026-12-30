@@ -14,8 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -198,5 +201,32 @@ func TestRewindClearsTheProgressChecklist(t *testing.T) {
 		Update: []progress.UpdateRowSpec{{ID: "p1", State: &done}},
 	}, progress.ApplyOptions{}); !errors.As(err, &rejected) || rejected.Code != policycode.ProgressItemNotFound {
 		t.Fatalf("pre-rewind p1 update err = %v, want PROGRESS_ITEM_NOT_FOUND", err)
+	}
+}
+
+func TestHostRewindRefusesPreviewAndApplyWhenWorkerStateReadFails(t *testing.T) {
+	ctx := t.Context()
+	rawDB := testdbfixture.Open(t, "host-rewind-unknown-workers.db")
+	repos := sessionstore.NewSQL(rawDB)
+	mgr := NewHost(repos, Models{Limits: settings.DefaultSessionLimits()}, nil)
+
+	sessionID := "sess-unknown-workers"
+	testdbseed.InsertSession(t, rawDB, sessionID, testdbseed.DefaultProjectID)
+	anchor := api.Message{
+		ID: "u-anchor", Role: api.MessageRoleUser, Content: "hello",
+		Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser,
+		TrustTier: api.ContentTrustTierTrusted,
+	}
+	testutil.FailErr(t, "append anchor", repos.Transcript.AppendMessages(ctx, sessionID, anchor))
+
+	// Enable worker tracking with an unreadable worker ledger so
+	// workerState.ForSession returns WorkersInFlight==0 with WorkerReadUnknown==true.
+	mgr.Workers.State.SetWorkerEnabled(true)
+
+	if _, err := mgr.Chats.Rewinds.PreviewRewind(ctx, sessionID, anchor.ID); !errors.Is(err, checkpointcontrol.ErrSessionNotIdle) {
+		t.Fatalf("PreviewRewind with unreadable worker list = %v, want ErrSessionNotIdle", err)
+	}
+	if _, err := mgr.Chats.Rewinds.RewindToPrompt(ctx, uuid.NewString(), sessionID, anchor.ID, "dummy-digest"); !errors.Is(err, checkpointcontrol.ErrSessionNotIdle) {
+		t.Fatalf("RewindToPrompt with unreadable worker list = %v, want ErrSessionNotIdle", err)
 	}
 }

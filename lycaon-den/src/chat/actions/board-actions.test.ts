@@ -537,6 +537,23 @@ describe("board+git coalesce helpers", () => {
     );
     expect(mapped.files).toEqual(files);
     expect(mapped.staged_count).toBe(2);
+    expect(mapped.provisional).toBe(true);
+    expect(
+      shouldSkipGitStatusFetch(
+        {
+          available: true,
+          repo_id: "rtest",
+          label: "app",
+          branch: "main",
+          dirty: true,
+          staged_count: 2,
+          unstaged_count: 0,
+          others: [],
+          others_truncated: 0,
+        },
+        mapped,
+      ),
+    ).toBe(false);
   });
 
   it("badge falls back to staged+unstaged when file list is empty", () => {

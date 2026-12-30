@@ -113,3 +113,45 @@ class ShellResourcesTests(unittest.TestCase):
             self.assertTrue(os.access(bin_dir / "cargo-about", os.X_OK))
             self.assertEqual([line.split()[0] for line in calls.read_text().splitlines()], ["go", "go", "cargo"])
 
+    def test_combined_frontend_and_shell_resources_runs_both_in_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts, bin_dir = root / "scripts", root / "bin"
+            scripts.mkdir()
+            bin_dir.mkdir()
+            native = root / "lycaon-den/src-tauri"
+            native.mkdir(parents=True)
+            shutil.copyfile(Path(__file__).resolve().parents[2] / "setup-dev.sh", scripts / "setup-dev.sh")
+            notices = native / "THIRD-PARTY-NOTICES.md"
+            bun = bin_dir / "bun"
+            bun.write_text(
+                '#!/bin/bash\nset -eu\n'
+                f'printf "bun %s\\n" "$*" >> "{root}/operations"\n'
+                f'mkdir -p "{root}/lycaon-den/node_modules"\n')
+            bun.chmod(0o755)
+            (scripts / "licenses-notices.sh").write_text(
+                '#!/bin/bash\nset -eu\n'
+                'root="$(cd "$(dirname "$0")/.." && pwd)"\n'
+                'test -d "$root/lycaon-den/node_modules"\n'
+                'printf "notices\\n" >> "$root/operations"\n'
+                'printf "qualified notices" > "$root/lycaon-den/src-tauri/THIRD-PARTY-NOTICES.md"\n')
+            env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+            for args in (["--frontend", "--shell-resources"], ["--shell-resources", "--frontend"]):
+                with self.subTest(args=args):
+                    result = subprocess.run(["bash", str(scripts / "setup-dev.sh"), *args],
+                                            env=env, text=True, capture_output=True, check=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(notices.read_text(), "qualified notices")
+                    self.assertEqual((root / "operations").read_text().splitlines(),
+                                     ["bun install --frozen-lockfile", "notices"])
+                    (root / "operations").unlink()
+                    notices.unlink()
+                    shutil.rmtree(root / "lycaon-den/node_modules")
+
+            rejected = subprocess.run(["bash", str(scripts / "setup-dev.sh"), "--frontend", "--unknown"],
+                                      env=env, text=True, capture_output=True, check=False)
+            self.assertEqual(rejected.returncode, 2)
+            self.assertFalse((root / "operations").exists())
+            self.assertFalse(notices.exists())
+

@@ -115,7 +115,7 @@ func (c *CoordinatorImpl) Query(ctx context.Context, req QueryRequest) (*api.Sca
 			},
 		}
 	}
-	if scan.FindingSetID != "" && scan.FindingsStored > 0 {
+	if scan.FindingSetID != "" && scan.FindingsStored != nil && *scan.FindingsStored > 0 {
 		var out *api.ScanQueryResponse
 		if req.IntroducedSince != nil {
 			// Introduction filters require history stored separately from the finding index.

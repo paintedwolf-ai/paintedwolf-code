@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -585,6 +586,59 @@ func TestCodeOnlyBannerRequiresDeclaredStructuredSpillLocator(t *testing.T) {
 	}
 	if gotCapped, _ := fitTruncatedToolOutputWithBanner(declaredWithLocator, declaredWithLocator, "TOOL_OUTPUT_SPILL_CAPPED", verboseHint, cappedFacts, tightDeclaredCap); gotCapped != "" {
 		t.Fatalf("capped spill must not downgrade to code-only banner, got %q", gotCapped)
+	}
+}
+
+func TestToolOutputRefitPreservesTruncation(t *testing.T) {
+	const mark = runeclamp.TruncatedSuffix
+	const hint = "spill available"
+	prefix := strings.Repeat("a", 100)
+	sess := &api.Session{ID: "refit-sess", ProjectID: "refit-proj"}
+	for _, notice := range []struct{ name, code string }{
+		{"plain", ""},
+		{"notice", policycode.ToolOutputTruncated.String()},
+	} {
+		banner := guidance.AppendOutputBanner("", notice.code, hint)
+		for _, tc := range []struct {
+			name, body string
+			budget     int
+			want       string
+		}{
+			{"just_over", prefix + mark, len(prefix) + len(mark) - 5, prefix[:95] + mark},
+			{"far_over", prefix + "界" + prefix + mark, len(prefix) + len(mark) + 1, prefix + mark},
+			{"mark_only", prefix + mark, len(mark), mark},
+			{"mark_too_large", "abc" + mark, len(mark) - 1, "abc"},
+			{"marked_fits", prefix + mark, len(prefix) + len(mark), prefix + mark},
+			{"whole_fits", prefix, len(prefix), prefix},
+			{"first_cut", prefix, 50 + len(mark), prefix[:50] + mark},
+		} {
+			input := guidance.AppendOutputBanner(tc.body, notice.code, hint)
+			want := guidance.AppendOutputBanner(tc.want, notice.code, hint)
+			limit := tc.budget + len(input) - len(tc.body)
+			t.Run(notice.name+"/"+tc.name+"/preview", func(t *testing.T) {
+				got, gotBanner := fitTruncatedToolOutputWithBanner(tc.body, "", notice.code, hint, compactSpillFacts{}, limit)
+				if got != want || gotBanner != banner {
+					t.Fatalf("preview = %q, banner = %q, want %q and %q", got, gotBanner, want, banner)
+				}
+			})
+			t.Run(notice.name+"/"+tc.name+"/committed", func(t *testing.T) {
+				msg := api.Message{
+					ID: "m", Role: api.MessageRoleTool, Origin: api.MessageOriginTool,
+					Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted,
+					Content:    input,
+					ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "tc", Content: input, Outcome: api.ToolResultOutcomeCompleted},
+				}
+				wireLimit := limit + toolWireProjectionBytes(msg) - len(input)
+				loop, _ := newFramingBoundaryPromptLoop(t, wireLimit)
+				testutil.FailErr(t, "committed wire cap", loop.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msg, banner))
+				if msg.Content != want || msg.ToolResult.Content != want || msg.ToolResult.Outcome != api.ToolResultOutcomeCompleted {
+					t.Fatalf("message = %q, result = %q (%v), want completed %q", msg.Content, msg.ToolResult.Content, msg.ToolResult.Outcome, want)
+				}
+				if got := toolWireProjectionBytes(msg); got > wireLimit {
+					t.Fatalf("projected wire bytes = %d exceed %d", got, wireLimit)
+				}
+			})
+		}
 	}
 }
 

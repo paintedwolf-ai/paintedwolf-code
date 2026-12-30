@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/search"
@@ -151,11 +152,8 @@ func (s *Handler) searchOriginExists(w http.ResponseWriter, r *http.Request, ori
 	if origin == "" {
 		return true
 	}
-	if _, err := s.projectRegistry.Get(r.Context(), origin); err != nil {
-		s.responses.Fail(w, wire.ApiErrorCodeProjectNotFound, "origin project not found")
-		return false
-	}
-	return true
+	_, ok := requestscope.ProjectByID(s.projectRegistry, s.responses, w, r, origin)
+	return ok
 }
 
 // globalSearchPages continues a search inside the cached result generation

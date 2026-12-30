@@ -115,13 +115,17 @@ func ReadBisect(ctx context.Context, dir string) (BisectState, error) {
 // ordinary file is an error, as Git would wait for a pipe there.
 func readBisectRefsFast(dir string, state *BisectState) (bool, error) {
 	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.CommonDir == "" {
+	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
 		return false, nil
 	}
 	if hasBisect, err := packedRefsHave(repo.CommonDir, "refs/bisect/"); err != nil || hasBisect {
 		return false, nil //nolint:nilerr // Fall back to Git when packed-refs cannot be read directly.
 	}
-	refsDir := filepath.Join(repo.CommonDir, "refs", "bisect")
+	refsRoot := repo.CommonDir
+	if isPerWorktreeRef("refs/bisect/") {
+		refsRoot = repo.GitDir
+	}
+	refsDir := filepath.Join(refsRoot, "refs", "bisect")
 	entries, err := os.ReadDir(refsDir)
 	if os.IsNotExist(err) {
 		return true, nil
@@ -193,8 +197,12 @@ func WriteBisect(ctx context.Context, dir string, files map[string]string, appen
 	}
 	repo, hasRepo := gitrepo.Discover(dir)
 	for ref, oid := range refs {
-		if hasRepo && repo.CommonDir != "" && strings.HasPrefix(ref, "refs/bisect/") && !strings.Contains(ref, "..") && validObjectID(oid) {
-			if _, err := fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.Location{Root: repo.CommonDir, Rel: filepath.FromSlash(ref)}, Source: strings.NewReader(oid + "\n"), Mode: 0o644, DirMode: 0o755, PreserveMode: true}); err == nil {
+		refsRoot := repo.CommonDir
+		if isPerWorktreeRef(ref) {
+			refsRoot = repo.GitDir
+		}
+		if hasRepo && refsRoot != "" && strings.HasPrefix(ref, "refs/bisect/") && !strings.Contains(ref, "..") && validObjectID(oid) {
+			if _, err := fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.Location{Root: refsRoot, Rel: filepath.FromSlash(ref)}, Source: strings.NewReader(oid + "\n"), Mode: 0o644, DirMode: 0o755, PreserveMode: true}); err == nil {
 				continue
 			}
 		}
@@ -244,18 +252,22 @@ var clearBisectRefsAfterReadDir func()
 
 func clearBisectRefsFast(dir string) bool {
 	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.CommonDir == "" {
+	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
 		return false
 	}
 	if hasBisect, err := packedRefsHave(repo.CommonDir, "refs/bisect/"); err != nil || hasBisect {
 		return false
 	}
-	commonRoot, err := os.OpenRoot(repo.CommonDir)
+	refsRoot := repo.CommonDir
+	if isPerWorktreeRef("refs/bisect/") {
+		refsRoot = repo.GitDir
+	}
+	bisectBaseRoot, err := os.OpenRoot(refsRoot)
 	if err != nil {
 		return false
 	}
-	defer func() { _ = commonRoot.Close() }()
-	refsInfo, err := commonRoot.Lstat("refs")
+	defer func() { _ = bisectBaseRoot.Close() }()
+	refsInfo, err := bisectBaseRoot.Lstat("refs")
 	if errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
@@ -263,14 +275,14 @@ func clearBisectRefsFast(dir string) bool {
 		return false
 	}
 	bisectRel := filepath.Join("refs", "bisect")
-	bisectInfo, err := commonRoot.Lstat(bisectRel)
+	bisectInfo, err := bisectBaseRoot.Lstat(bisectRel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
 	if err != nil || !bisectInfo.IsDir() {
 		return false
 	}
-	bisectRoot, err := commonRoot.OpenRoot(bisectRel)
+	bisectRoot, err := bisectBaseRoot.OpenRoot(bisectRel)
 	if err != nil {
 		return false
 	}

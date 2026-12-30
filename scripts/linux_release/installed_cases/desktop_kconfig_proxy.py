@@ -196,9 +196,13 @@ def execute_inherited_and_immutable_kconfig(binding: dict, root: Path) -> dict:
             _write_layer(user, "")
             r_malformed = _run_pw_system_proxy(pw_bin, "https://external.example/", env)
             observations["malformed_inherited_refusal"] = r_malformed
-            if r_malformed["exit_code"] == 0 or r_malformed["stdout"] == "direct":
+            if (
+                r_malformed["exit_code"] <= 0
+                or r_malformed["stdout"] == "direct"
+                or "proxy type" not in (r_malformed.get("stderr") or "").lower()
+            ):
                 raise CaseFailed(
-                    f"malformed inherited kconfig did not fail closed: {r_malformed!r}"
+                    f"malformed inherited kconfig did not fail closed with proxy-type refusal: {r_malformed!r}"
                 )
             observations["sub_assertions"]["malformed_inherited_refusal"] = "passed"
 

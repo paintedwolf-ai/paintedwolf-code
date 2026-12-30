@@ -34,16 +34,45 @@ def plural(count, noun):
 
 def source_stamp(root):
     """The content an agent wants verified: the commit plus every uncommitted difference."""
+    root_path = Path(root)
     git = ["git", "--no-optional-locks", "-C", str(root)]
     try:
         head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, timeout=60)
         changes = subprocess.run([*git, "status", "--porcelain", "-z", "--untracked-files=normal"],
                                  capture_output=True, timeout=300)
+        diff_work = subprocess.run([*git, "diff", "--no-ext-diff", "--binary"], capture_output=True, timeout=300)
+        diff_index = subprocess.run([*git, "diff", "--cached", "--no-ext-diff", "--binary"],
+                                    capture_output=True, timeout=300)
+        untracked = subprocess.run([*git, "ls-files", "-z", "--others", "--exclude-standard"],
+                                   capture_output=True, timeout=300)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if head.returncode or changes.returncode:
+    if head.returncode or changes.returncode or diff_work.returncode or diff_index.returncode or untracked.returncode:
         return None
-    return hashlib.sha256(head.stdout + b"\0" + changes.stdout).hexdigest()
+    digest = hashlib.sha256()
+    digest.update(head.stdout)
+    digest.update(b"\0")
+    digest.update(changes.stdout)
+    digest.update(b"\0")
+    digest.update(diff_work.stdout)
+    digest.update(b"\0")
+    digest.update(diff_index.stdout)
+    for entry in untracked.stdout.split(b"\0"):
+        if not entry:
+            continue
+        rel = entry.decode("utf-8", errors="surrogateescape")
+        candidate = root_path / rel
+        digest.update(b"\0U:")
+        digest.update(entry)
+        digest.update(b"\0")
+        try:
+            if candidate.is_file() and not candidate.is_symlink():
+                with candidate.open("rb") as handle:
+                    while chunk := handle.read(65536):
+                        digest.update(chunk)
+        except OSError:
+            pass
+    return digest.hexdigest()
 
 
 def observed_stamps(queue, roots, now):

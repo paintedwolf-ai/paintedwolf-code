@@ -16,16 +16,26 @@ export function bindReaderFind(options: {
   const id = `source-find:${crypto.randomUUID()}`;
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal<string>();
-  let active = -1;
+  let requested = -1;
+  let revealAttempt = 0;
   createEffect(options.host, (root) => {
     if (!root) return;
     return registerFindRevealHost({ id, hostEl: () => root, isCollapsed: options.collapsed ?? (() => false), revealForFind: options.expand ?? (() => () => {}),
       remoteMatches: matches,
       revealRemoteMatch: index => {
-        if (active === index) return;
-        active = index;
+        if (requested === index) return;
         const match = matches()[index];
-        if (match) void Promise.resolve(options.reveal(match.row, match)).catch(cause => setError(String(cause)));
+        if (!match) return;
+        requested = index;
+        const attempt = ++revealAttempt;
+        setError(undefined);
+        void Promise.resolve(options.reveal(match.row, match))
+          .catch(cause => {
+            if (attempt === revealAttempt) {
+              requested = -1;
+              setError(String(cause));
+            }
+          });
       },
     });
   });
@@ -41,7 +51,7 @@ export function bindReaderFind(options: {
       return { query, caseSensitive, open, access, inScope };
     },
     ({ query, caseSensitive, open, access, inScope }) => {
-      active = -1; setMatches([]); setPending(false); setError(undefined);
+      requested = -1; revealAttempt++; setMatches([]); setPending(false); setError(undefined);
       if (!open || !query || !access || !inScope) return;
       setPending(true);
       const abort = new AbortController();

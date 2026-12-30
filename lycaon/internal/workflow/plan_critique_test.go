@@ -2,13 +2,17 @@ package workflow
 
 import (
 	"context"
-	"os"
-	"path/filepath"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/boolexpr"
+	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -86,29 +90,68 @@ func TestPlanCritiqueFireFromApprove(t *testing.T) {
 	}
 }
 
-func TestPlanReviewPhaseSkippedLeafNotInApproveReadiness(t *testing.T) {
-	root := filepath.Join("..", "..")
-	var hits []string
-	for _, rel := range []string{
-		"config/packs/painted-wolf/plan/workflows/plan/workflow.yaml",
-		"config/packs/painted-wolf/platform/host/posture-rules",
-		"config/packs/painted-wolf/platform/guidance/gate-feedback",
-	} {
-		_ = filepath.Walk(filepath.Join(root, rel), func(path string, info os.FileInfo, err error) error {
-			if err != nil || info.IsDir() || !strings.HasSuffix(path, ".yaml") {
-				return nil
-			}
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return nil
-			}
-			if strings.Contains(string(raw), "plan_stub_valid and (phase_skipped:review") {
-				hits = append(hits, path)
-			}
-			return nil
-		})
+func TestPlanApproveReadinessPermitsApprovalWithoutReviewSkip(t *testing.T) {
+	reg, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "RegistryFromDirs", err)
+	m, err := reg.Get("plan", "1.0.1")
+	testutil.FailErr(t, "Get plan", err)
+	approve, ok := m.PhaseByID("approve")
+	if !ok || approve.HumanApproval == nil {
+		t.Fatalf("missing approve human_approval config: %+v", approve)
 	}
-	if len(hits) > 0 {
-		t.Fatalf("approve readiness must not OR phase_skipped:review: %v", hits)
+	expr, err := boolexpr.Parse(approve.HumanApproval.Readiness)
+	testutil.FailErr(t, "boolexpr.Parse readiness", err)
+	idents := boolexpr.CollectIdents(expr)
+	for _, ident := range idents {
+		if strings.HasPrefix(ident, "phase_skipped:") {
+			t.Fatalf("approve readiness must not require %q; idents=%v", ident, idents)
+		}
+	}
+
+	mgr, sessStore, blueprintMgr, projectDir := testManagerWithRegistry(t)
+	ctx := context.Background()
+	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
+		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "test request",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+	run = completePlanIntakeT(ctx, t, mgr, run)
+	run, err = completePlanResearchAtDepthNone(ctx, mgr, run)
+	testutil.FailErr(t, "completePlanResearchAtDepthNone", err)
+	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
+	run, err = advancePlanThroughExpand(ctx, mgr, run)
+	testutil.FailErr(t, "advancePlanThroughExpand", err)
+	if run.CurrentPhase != "approve" {
+		t.Fatalf("phase = %q want approve", run.CurrentPhase)
+	}
+
+	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "GetScaffoldVars", err)
+	if conditions.DotPathTruthy(vars, "phase_skipped.review") {
+		t.Fatal("phase_skipped.review must remain unset on direct expand -> approve")
+	}
+	ui, err := mgr.Presentation.ComputeRunUI(ctx, run)
+	testutil.FailErr(t, "ComputeRunUI", err)
+	if ui == nil || !ui.HumanApprovalAwaiting {
+		t.Fatal("expected human_approval_awaiting without phase_skipped.review")
+	}
+
+	// Negative control: clearing plan content blocks readiness even if phase_skipped.review is set.
+	bp, err := blueprintMgr.Get(ctx, testdbseed.DefaultProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "blueprintMgr.Get", err)
+	_, err = blueprintMgr.Store.UpdateContent(ctx, testdbseed.DefaultProjectID, run.BlueprintPath, "# Empty\n", blueprint.ContentDigest(bp.Content))
+	testutil.FailErr(t, "clear blueprint", err)
+	varsWithSkip := runstate.SetHostVar(vars, "phase_skipped.review", true)
+	testutil.FailErr(t, "CommitState with review skip", mgr.Store.State.CommitState(ctx, run, projectDir, varsWithSkip))
+	if _, err := syncHumanApprovalForTest(workflowCaller(t, sessStore), mgr, run.ID, projectDir); !errors.Is(err, runstate.ErrHumanApprovalNotReady) {
+		t.Fatalf("SyncHumanApproval with invalid stub err = %v want ErrHumanApprovalNotReady", err)
+	}
+
+	// Restore valid stub without phase_skipped.review: approval succeeds and advances to execute.
+	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
+	testutil.FailErr(t, "CommitState without review skip", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
+	approved, err := syncHumanApprovalForTest(workflowCaller(t, sessStore), mgr, run.ID, projectDir)
+	testutil.FailErr(t, "SyncHumanApproval", err)
+	if approved.CurrentPhase != "execute" {
+		t.Fatalf("phase after approval = %q want execute", approved.CurrentPhase)
 	}
 }

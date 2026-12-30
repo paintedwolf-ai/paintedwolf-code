@@ -2,6 +2,9 @@ package projectcontrol
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -105,6 +108,50 @@ func (d RootDependents) waitsFor() project.PromotionWait {
 	return project.PromotionWaitNone
 }
 
+// Digest returns a canonical SHA-256 hex digest over the reviewed identities of
+// every dependent category so a forced detach can verify the live dependent set
+// under admission still matches what the caller confirmed.
+func (d RootDependents) Digest() (string, error) {
+	canonical := struct {
+		Workers             []string `json:"workers"`
+		Overlays            []string `json:"overlays"`
+		Sessions            []string `json:"sessions"`
+		Documents           []string `json:"documents"`
+		BackgroundProcesses []string `json:"background_processes"`
+	}{
+		Workers:   uniqueSortedStrings(len(d.Workers), func(i int) string { return d.Workers[i].JobID }),
+		Overlays:  uniqueSortedStrings(len(d.Overlays), func(i int) string { return d.Overlays[i].OverlayID + "\x00" + d.Overlays[i].JobID }),
+		Sessions:  uniqueSortedStrings(len(d.Sessions), func(i int) string { return d.Sessions[i].SessionID }),
+		Documents: uniqueSortedStrings(len(d.Documents), func(i int) string { return d.Documents[i].DocumentID + "\x00" + d.Documents[i].Path }),
+		BackgroundProcesses: uniqueSortedStrings(len(d.BackgroundProcesses), func(i int) string {
+			p := d.BackgroundProcesses[i]
+			processID := p.ProcessID
+			if processID == "" {
+				processID = p.Handle
+			}
+			return p.SessionID + "\x00" + processID
+		}),
+	}
+	encoded, err := json.Marshal(canonical)
+	if err != nil {
+		return "", fmt.Errorf("marshal root dependents digest: %w", err)
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func uniqueSortedStrings(n int, item func(int) string) []string {
+	if n == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, n)
+	for i := range n {
+		out = append(out, item(i))
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // Details returns the enumerated dependents for structured root_busy rejects.
 func (d RootDependents) Details() map[string]any {
 	workers := make([]map[string]any, 0, len(d.Workers))
@@ -160,7 +207,12 @@ func (d RootDependents) Details() map[string]any {
 		}
 		backgroundProcesses = append(backgroundProcesses, entry)
 	}
+	digest, err := d.Digest()
+	if err != nil {
+		digest = ""
+	}
 	return map[string]any{
+		"dependents_digest":    digest,
 		"workers":              workers,
 		"overlays":             overlays,
 		"sessions":             sessions,

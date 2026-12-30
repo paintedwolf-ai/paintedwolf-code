@@ -34,7 +34,11 @@ if os.environ.get('FAIL_BUILD'):
     sys.exit(23)
 target = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / 'release'
 target.mkdir(parents=True, exist_ok=True)
-(target / 'dependency').write_text('retained')
+sentinel = target / 'dependency'
+if os.environ['SOURCE'] == 'first':
+    sentinel.write_text('retained-from-first')
+else:
+    assert sentinel.read_text() == 'retained-from-first'
 (target / 'pw-document-core').write_text(os.environ['SOURCE'])
 ''')
             cargo.chmod(0o755)
@@ -55,10 +59,11 @@ target.mkdir(parents=True, exist_ok=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(second.read_text(), "second")
             self.assertEqual(Path(first.stdout.strip()).read_text(), "first")
-            self.assertEqual((compiler / "document-core/release/dependency").read_text(), "retained")
+            self.assertEqual((compiler / "document-core/release/dependency").read_text(), "retained-from-first")
             failed = run("--output", str(second), FAIL_BUILD="1", SOURCE="third")
             self.assertEqual(failed.returncode, 23, failed.stderr)
             self.assertEqual(second.read_text(), "second")
+            self.assertEqual((compiler / "document-core/release/dependency").read_text(), "retained-from-first")
             self.assertFalse((compiler / "document-core-build.lockdir").exists())
             self.assertFalse((root / "unrelated").exists())
             self.assertEqual(run("--unknown").returncode, 2)

@@ -35,6 +35,7 @@ function dirStateIncludesPatch(
 
 type TreeEditingOptions = {
   projectId: () => string;
+  workspaceId?: () => string;
   displayModel: () => DisplayRowModel;
   disclose: (rootId: string, dir: string, open: boolean) => Promise<unknown>;
   createEntry: FilesTreeProps["createEntry"];
@@ -122,9 +123,13 @@ export function createFilesTreeEditing(options: TreeEditingOptions) {
       return;
     }
     const originProject = options.projectId();
+    const originWorkspace = options.workspaceId?.() ?? "";
     const dirKey = filesTreeDirKey(rootId, dir);
     const draftGen = draftGenerations.get(dirKey) ?? 0;
-    const isOriginProject = () => !disposed && options.projectId() === originProject;
+    const isOriginProject = () =>
+      !disposed &&
+      options.projectId() === originProject &&
+      (options.workspaceId?.() ?? "") === originWorkspace;
     const isCurrentDraft = () => isOriginProject() && (draftGenerations.get(dirKey) ?? 0) === draftGen;
     patchDir(rootId, dir, {
       creating: true,
@@ -178,10 +183,12 @@ export function createFilesTreeEditing(options: TreeEditingOptions) {
       return false;
     }
     const originProject = options.projectId();
+    const originWorkspace = options.workspaceId?.() ?? "";
     const opGen = renameGeneration;
     const isCurrentRename = () =>
       !disposed &&
       options.projectId() === originProject &&
+      (options.workspaceId?.() ?? "") === originWorkspace &&
       renameGeneration === opGen &&
       renaming() === activeTarget &&
       activeTarget.rootId === rootId &&

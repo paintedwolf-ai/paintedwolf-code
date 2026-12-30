@@ -8,14 +8,14 @@ import (
 )
 
 type aiPricingRow struct {
-	ProviderSlug     string  `json:"provider_slug"`
-	ModelName        string  `json:"model_name"`
-	CanonicalSlug    string  `json:"canonical_slug"`
-	Metric           string  `json:"metric"`
-	Unit             string  `json:"unit"`
-	PriceNumeric     float64 `json:"price_numeric"`
-	LatestObservedAt string  `json:"latest_observed_at"`
-	Currency         string  `json:"currency"`
+	ProviderSlug     string   `json:"provider_slug"`
+	ModelName        string   `json:"model_name"`
+	CanonicalSlug    string   `json:"canonical_slug"`
+	Metric           string   `json:"metric"`
+	Unit             string   `json:"unit"`
+	PriceNumeric     *float64 `json:"price_numeric"`
+	LatestObservedAt string   `json:"latest_observed_at"`
+	Currency         string   `json:"currency"`
 }
 
 type aiPricingPage struct {
@@ -67,13 +67,16 @@ func parseAIPricingPages(bodies [][]byte) (RateTable, error) {
 			if !strings.EqualFold(strings.TrimSpace(row.Currency), "USD") {
 				return RateTable{}, fmt.Errorf("ai-pricing-fyi: unsupported currency %q", row.Currency)
 			}
+			if row.PriceNumeric == nil {
+				continue
+			}
 			ak := row.ProviderSlug + "\x00" + modelID
 			a := byKey[ak]
 			if a == nil {
 				a = &accum{rate: Rate{Currency: "USD"}, slug: row.ProviderSlug, model: modelID}
 				byKey[ak] = a
 			}
-			per1k := row.PriceNumeric / 1000
+			per1k := *row.PriceNumeric / 1000
 			switch row.Metric {
 			case "input_token":
 				a.rate.InputPer1K = &per1k

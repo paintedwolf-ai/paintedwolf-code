@@ -116,7 +116,7 @@ func (m *recordingCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.C
 	m.plans = append(m.plans, plan)
 	return &hitl.CheckpointResponse{
 		CheckpointID: id,
-		Status:       hitl.DecisionStatusPending,
+		Status:       api.CheckpointStatusPending,
 	}, nil
 }
 
@@ -132,7 +132,7 @@ func (m *recordingCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID 
 	if m.decline {
 		return &hitl.CheckpointResponse{
 			CheckpointID: checkpointID,
-			Status:       hitl.DecisionStatusRejected,
+			Status:       api.CheckpointStatusRejected,
 			ResolvedBy:   "human",
 			Result:       &hitl.DecisionResult{Approved: false},
 		}, nil
@@ -145,7 +145,7 @@ func (m *recordingCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID 
 	m.installAuthority(req, plan, chosen)
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		ResolvedBy:   "human",
 		Result: &hitl.DecisionResult{
 			Approved: true,

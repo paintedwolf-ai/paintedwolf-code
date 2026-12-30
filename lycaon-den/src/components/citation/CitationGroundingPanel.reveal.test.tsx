@@ -52,7 +52,7 @@ function mountRevealViewport(sessionId: string, toolCallId: string) {
   const controller = createTranscriptViewportController({ sessionId: () => sessionId });
   controller.attachStream(stream);
   const releaseController = registerTranscriptViewport(controller);
-  const revealAnchor = vi.spyOn(controller, "revealAnchor").mockResolvedValue(true);
+  const revealAnchor = vi.spyOn(controller, "revealAnchor").mockResolvedValue("revealed");
   vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
 
   return {

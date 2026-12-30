@@ -9,7 +9,10 @@ import {
 } from "../chat/session/session-chat-cache.ts";
 import { forgetPersistedLastSessionSnapshot } from "../chat/session/session-chat-persist.ts";
 import type { SessionChatScope } from "../chat/session/session-chat-snapshot.ts";
-import { forgetTranscriptViewport } from "../chat/stream/transcript-viewport-state.ts";
+import {
+  forgetTranscriptViewport,
+  forgetTranscriptViewportsForProject,
+} from "../chat/stream/transcript-viewport-state.ts";
 import { dropPersistedTranscriptRowHeights } from "../chat/transcript/layout/transcript-row-heights-persist.ts";
 import { cancelNotificationsForSessions } from "../platform/desktop/notifications.ts";
 import { forgetBackgroundProcessSession } from "../chat/tool/background-process-store.ts";
@@ -65,6 +68,7 @@ export function createEntityRetire(deps: EntityRetireDeps): EntityRetire {
       deps.attention.dropProject(id);
       dropFilesBuffersForProject(id);
       dropSessionChatCacheForProject(id);
+      forgetTranscriptViewportsForProject(id);
       for (const sessionId of sessionIds) retireChat({ projectId: id, sessionId }, true);
       void cancelNotificationsForSessions(sessionIds);
     },

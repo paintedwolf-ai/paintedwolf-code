@@ -41,7 +41,27 @@ func inspect(path string, item comment, opts options) []finding {
 }
 
 func suppressed(text, rule string) bool {
-	return strings.Contains(strings.ToLower(text), "commentlint:allow "+strings.ToLower(rule))
+	lower := strings.ToLower(text)
+	target := strings.ToLower(rule)
+	const prefix = "commentlint:allow "
+	for offset := 0; offset < len(lower); {
+		idx := strings.Index(lower[offset:], prefix)
+		if idx < 0 {
+			return false
+		}
+		rest := strings.TrimLeft(lower[offset+idx+len(prefix):], " \t")
+		if strings.HasPrefix(rest, target) {
+			if len(rest) == len(target) || !isRuleNameByte(rest[len(target)]) {
+				return true
+			}
+		}
+		offset += idx + len(prefix)
+	}
+	return false
+}
+
+func isRuleNameByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == ':' || b == '_'
 }
 
 func longestLine(text string) (line, length int) {

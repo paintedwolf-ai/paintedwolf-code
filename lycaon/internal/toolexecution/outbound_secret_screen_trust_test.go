@@ -162,13 +162,13 @@ func (m *guardrailsHITL) RequestCheckpoint(_ context.Context, req hitl.Checkpoin
 	*m.events = append(*m.events, "card")
 	m.reqs = append(m.reqs, req)
 	m.mu.Unlock()
-	return &hitl.CheckpointResponse{CheckpointID: "chk-secret", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "chk-secret", Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *guardrailsHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
-		Status:       hitl.DecisionStatusRejected,
+		Status:       api.CheckpointStatusRejected,
 		Result:       &hitl.DecisionResult{Approved: false},
 	}, nil
 }

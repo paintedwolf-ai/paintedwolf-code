@@ -13,6 +13,8 @@ use gtk::gdk;
 use gtk::glib::translate::ToGlibPtr;
 use gtk::prelude::*;
 
+#[cfg_attr(not(test), link(name = "pw_toplevel_drag", kind = "static"))]
+#[cfg_attr(test, link(name = "pw_toplevel_drag_test", kind = "static"))]
 extern "C" {
     fn pw_toplevel_drag_init(display: *mut c_void) -> libc::c_int;
     fn pw_toplevel_drag_arm_source();

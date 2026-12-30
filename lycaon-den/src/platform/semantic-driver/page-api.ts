@@ -416,7 +416,12 @@ export function installIdleHooks(): void {
   const obs = new MutationObserver(() => {
     window.__lycaonMutations = (window.__lycaonMutations ?? 0) + 1;
   });
-  obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+  obs.observe(document.documentElement ?? document, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    characterData: true,
+  });
 }
 
 const EDITABLE_SELECTOR = "input:not([type=hidden]), textarea, [contenteditable=''], [contenteditable=true]";
@@ -578,8 +583,30 @@ export function installLycaonDriver(): LycaonDriverApi {
         };
       }
       el.focus();
+      if (!el.isConnected || isDisabled(el)) {
+        return { ok: false, error: "control not enabled", locators: locatorView(opts), state: readCompactState() };
+      }
+      const postFocusOptions = [...el.options];
+      if (!postFocusOptions.includes(option)) {
+        return {
+          ok: false,
+          error: "no matching option",
+          options: postFocusOptions.slice(0, 20).map((o) => ({ value: o.value, label: o.label, disabled: isOptionDisabled(o) })),
+          locators: locatorView(opts),
+          state: readCompactState(),
+        };
+      }
+      if (isOptionDisabled(option)) {
+        return {
+          ok: false,
+          error: "option not enabled",
+          option: { value: option.value, label: option.label },
+          locators: locatorView(opts),
+          state: readCompactState(),
+        };
+      }
       if (el.multiple) {
-        for (const candidate of allOptions) {
+        for (const candidate of postFocusOptions) {
           candidate.selected = candidate === option;
         }
       } else {
@@ -587,10 +614,12 @@ export function installLycaonDriver(): LycaonDriverApi {
       }
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      const selected = el.options[el.selectedIndex] ?? option;
+      const selectedEl = el.selectedIndex >= 0 ? (el.options[el.selectedIndex] ?? null) : null;
       return {
         ok: true,
-        selected: { value: selected.value, label: selected.label, index: selected.index },
+        selected: selectedEl
+          ? { value: selectedEl.value, label: selectedEl.label, index: selectedEl.index }
+          : null,
         state: readCompactState(),
       };
     },

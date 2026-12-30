@@ -150,6 +150,8 @@ export interface AppState {
   gitScopePin?: GitScope | null;
   /** Window-local picks keyed by `gitWorktreeTargetKey`. A repository without a pick shows its default. */
   gitWorktreeTargets: Record<string, string>;
+  /** Monotonic per-target sequence recorded when a pick changes, keyed by `gitWorktreeTargetKey`. */
+  gitWorktreeTargetVersions: Record<string, number>;
   /** Monotonic generation incremented when a window worktree pick changes. */
   gitWorktreeEpoch: number;
   queueDraft?: QueueDraft;
@@ -205,7 +207,11 @@ export type AppStoreActions = {
   setCurrentSession: (session?: Session) => void;
   invalidateSessionViewRequests: () => void;
   /** Install one authoritative session and all bootstrap-supplied chrome in one commit. */
-  installSessionBootstrap: (bootstrap: SessionBootstrap, session?: Session) => void;
+  installSessionBootstrap: (
+    bootstrap: SessionBootstrap,
+    session?: Session,
+    continuationFetch?: import("../notices/continuation-notices.ts").ContinuationSnapshotFetch,
+  ) => void;
   /** Install a live-tail baseline while retaining newer local rows. */
   installTranscriptBaseline: (
     sessionId: string,
@@ -275,6 +281,8 @@ export type AppStoreActions = {
   ) => void;
   mergeCheckpoint: (event: CheckpointEvent) => void;
   setBoard: (board?: BoardView) => void;
+  markBoardEventScheduled: (board?: BoardView) => void;
+  cancelPendingBoardEvent: () => void;
   setBoardLoad: (sessionId: string, epoch: number, eventEpoch: number, load: LoadState<true>) => void;
   setBoardSnapshot: (
     sessionId: string,

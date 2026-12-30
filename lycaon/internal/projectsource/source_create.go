@@ -41,10 +41,21 @@ type SourceEntryCreateRequest struct {
 	Kind SourceEntryKind
 	// RootID selects one attached root.
 	RootID string
+	// Content holds optional initial text for file creations (nil means empty).
+	Content *string
+	// Encoding names the text encoding when Content is set.
+	Encoding string
 	// SessionID affiliates the create with a chat.
 	SessionID string
 	// Turn is the chat's current turn.
 	Turn int
+}
+
+// SourceEntryCreateResult reports the created path and, for files, the committed digest and size.
+type SourceEntryCreateResult struct {
+	Path      string `json:"path"`
+	SHA256    string `json:"sha256,omitempty"`
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
 }
 
 // resolveFreeSourcePath resolves an unoccupied jailed target.

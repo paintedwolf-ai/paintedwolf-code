@@ -8,7 +8,7 @@ import type { SourceChange } from "../../api/types.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
 import { retargetOpenFilesUnderPath } from "./project-files-retarget.ts";
-import { activeProjectWorktreeIds, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds, linkedCheckoutWorktreeId, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
 
 export type LifecycleClient = Pick<
   LycaonClient,
@@ -62,7 +62,7 @@ export function resolveRootRenameCheckout(projectId: string, rootId: string): Re
   if (rootCheckout) {
     return {
       known: true,
-      worktreeId: rootCheckout.branchId === "" ? undefined : rootCheckout.worktreeId?.trim() || undefined,
+      worktreeId: linkedCheckoutWorktreeId(rootCheckout),
     };
   }
   const picked = activeProjectWorktreeIds(projectId);

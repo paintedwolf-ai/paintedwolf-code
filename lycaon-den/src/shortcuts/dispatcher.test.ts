@@ -32,6 +32,7 @@ import {
 import { STOCK_FRAME } from "../contributions/stock-frame.generated.ts";
 import { seedContributionFrameForTest, resetContributionStoreForTest } from "../contributions/contribution-store.ts";
 import { setShellFactState } from "../contributions/shell-facts.ts";
+import { registerFocusRegion, releaseFocusRegion } from "./focus-region.ts";
 import type { KeyboardEventLike } from "./chord.ts";
 
 // Most cases use open availability.
@@ -272,6 +273,129 @@ describe("dispatchKeyboardEvent", () => {
     expect(select).not.toHaveBeenCalled();
     expect(dispatchKeyboardEvent(evt({ key: "a", code: "KeyA", metaKey: true, target: content })).handled).toBe(true);
     expect(select).toHaveBeenCalledOnce();
+  });
+
+  it("keeps both single-key and sequence editing shortcuts out of the Find input while allowing them in the editor", () => {
+    setDispatcherContextForTests(() => ({ filesStageActive: true, overlayActive: false, composerFocused: false }));
+    const toUpper = vi.fn();
+    registerCommandHandler("editor.toUpperCase", toUpper);
+    const findInput = document.createElement("input");
+    const editor = document.createElement("div");
+    editor.className = "cm-content";
+    editor.setAttribute("contenteditable", "true");
+
+    // Single-key binding on macOS: Mod+Alt+U
+    setDispatcherPlatformForTests("macos");
+    expect(dispatchKeyboardEvent(evt({ key: "u", code: "KeyU", metaKey: true, altKey: true, target: findInput })).handled).toBe(false);
+    expect(toUpper).not.toHaveBeenCalled();
+    expect(dispatchKeyboardEvent(evt({ key: "u", code: "KeyU", metaKey: true, altKey: true, target: editor })).handled).toBe(true);
+    expect(toUpper).toHaveBeenCalledTimes(1);
+
+    // Two-key sequence binding on Windows: Leader (Ctrl+;) then U
+    setDispatcherPlatformForTests("windows");
+    expect(dispatchKeyboardEvent(evt({ key: ";", code: "Semicolon", ctrlKey: true, target: findInput })).handled).toBe(true);
+    expect(dispatchKeyboardEvent(evt({ key: "u", code: "KeyU", target: findInput })).commandId).toBeNull();
+    expect(toUpper).toHaveBeenCalledTimes(1);
+
+    expect(dispatchKeyboardEvent(evt({ key: ";", code: "Semicolon", ctrlKey: true, target: editor })).handled).toBe(true);
+    expect(dispatchKeyboardEvent(evt({ key: "u", code: "KeyU", target: editor })).commandId).toBe(stockId("editor-to-upper-case"));
+    expect(toUpper).toHaveBeenCalledTimes(2);
+  });
+
+  it("permits find editing commands inside the find focus region but not unrelated inputs", () => {
+    setDispatcherPlatformForTests("macos");
+    seedStockFrame({ filesStageActive: true });
+    setDispatcherContextForTests(() => ({
+      filesStageActive: true,
+      overlayActive: false,
+      composerFocused: false,
+    }));
+    const selectAllMatches = vi.fn();
+    const editorSelectAll = vi.fn();
+    registerCommandHandler("find.selectAllMatches", selectAllMatches);
+    registerCommandHandler("editor.selectAll", editorSelectAll);
+
+    const findBar = document.createElement("div");
+    const findInput = document.createElement("input");
+    findBar.appendChild(findInput);
+    const unrelatedInput = document.createElement("input");
+    document.body.append(findBar, unrelatedInput);
+
+    const claim = {};
+    registerFocusRegion("find", findBar, claim);
+    try {
+      expect(
+        dispatchKeyboardEvent(
+          evt({ key: "Enter", code: "Enter", metaKey: true, altKey: true, target: unrelatedInput }),
+        ).handled,
+      ).toBe(false);
+      expect(selectAllMatches).not.toHaveBeenCalled();
+
+      expect(
+        dispatchKeyboardEvent(
+          evt({ key: "a", code: "KeyA", metaKey: true, target: findInput }),
+        ).handled,
+      ).toBe(false);
+      expect(editorSelectAll).not.toHaveBeenCalled();
+
+      expect(
+        dispatchKeyboardEvent(
+          evt({ key: "Enter", code: "Enter", metaKey: true, altKey: true, target: findInput }),
+        ).handled,
+      ).toBe(true);
+      expect(selectAllMatches).toHaveBeenCalledOnce();
+    } finally {
+      releaseFocusRegion("find", claim);
+      findBar.remove();
+      unrelatedInput.remove();
+    }
+  });
+
+  it("resolves a remapped find command inside the find region even when an editor-only command shares the chord", () => {
+    setDispatcherPlatformForTests("macos");
+    seedStockFrame({ filesStageActive: true });
+    setDispatcherContextForTests(() => ({
+      filesStageActive: true,
+      overlayActive: false,
+      composerFocused: false,
+    }));
+    setShortcutOverrides({
+      [stockBindingId("find-select-all-matches")]: "Mod+Enter",
+    });
+    const selectAllMatches = vi.fn();
+    const insertBlankLine = vi.fn();
+    registerCommandHandler("find.selectAllMatches", selectAllMatches);
+    registerCommandHandler("editor.insertBlankLine", insertBlankLine);
+
+    const findBar = document.createElement("div");
+    const replaceInput = document.createElement("input");
+    findBar.appendChild(replaceInput);
+    const editor = document.createElement("div");
+    editor.className = "cm-content";
+    editor.setAttribute("contenteditable", "true");
+    document.body.append(findBar, editor);
+    const claim = {};
+    registerFocusRegion("find", findBar, claim);
+    try {
+      const findResult = dispatchKeyboardEvent(
+        evt({ key: "Enter", code: "Enter", metaKey: true, target: replaceInput }),
+      );
+      expect(findResult.handled).toBe(true);
+      expect(findResult.commandId).toBe(stockId("find-select-all-matches"));
+      expect(selectAllMatches).toHaveBeenCalledOnce();
+      expect(insertBlankLine).not.toHaveBeenCalled();
+
+      // Inside the editor itself, both bindings accept .cm-content and remain ambiguous.
+      const editorResult = dispatchKeyboardEvent(
+        evt({ key: "Enter", code: "Enter", metaKey: true, target: editor }),
+      );
+      expect(editorResult.handled).toBe(false);
+      expect(editorResult.commandId).toBeNull();
+    } finally {
+      releaseFocusRegion("find", claim);
+      findBar.remove();
+      editor.remove();
+    }
   });
 
   it("keeps overlay scope until its last claim releases", () => {

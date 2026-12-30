@@ -224,7 +224,7 @@ func newTB06Env(t *testing.T, withGit bool) *tb06Env {
 		sourceRw,
 		nil,
 		checkpointcontrol.Runtime{
-			WorkersInFlight:  func(context.Context, *api.Session) int { return 0 },
+			WorkersInFlight:  func(context.Context, *api.Session) (int, bool) { return 0, false },
 			ResetWorkers:     func(context.Context, *api.Session, string) {},
 			ResetCoordinator: func(context.Context, string) {},
 			ResetTurnLedgers: func(string, string) {},
@@ -957,6 +957,12 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 	}
 
 	reachedBlockers := []string{}
+	var (
+		cleanRewindVerified  bool
+		idempotentRetryClean bool
+		midwayCompensationOK bool
+		restartNoDupVersions bool
+	)
 
 	t.Run("blocker_working_file_changed", func(t *testing.T) {
 		env := newTB06Env(t, false)
@@ -979,8 +985,8 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 			_, err := env.rewinds.RewindToPrompt(ctx, uuid.NewString(), env.sessionID, anchor, preview.PlanDigest)
 			return err
 		})
+		reachedBlockers = append(reachedBlockers, "working_file_changed")
 	})
-	reachedBlockers = append(reachedBlockers, "working_file_changed")
 
 	t.Run("blocker_later_change", func(t *testing.T) {
 		env := newTB06Env(t, false)
@@ -1002,8 +1008,8 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 			_, err := env.sourceRw.Prepare(ctx, env.project(t), env.sessionID, []string{anchor})
 			return err
 		})
+		reachedBlockers = append(reachedBlockers, "later_change")
 	})
-	reachedBlockers = append(reachedBlockers, "later_change")
 
 	t.Run("blocker_intervening_change", func(t *testing.T) {
 		env := newTB06Env(t, false)
@@ -1031,8 +1037,8 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 			_, err := env.sourceRw.Prepare(ctx, env.project(t), env.sessionID, []string{a1, a2})
 			return err
 		})
+		reachedBlockers = append(reachedBlockers, "intervening_change")
 	})
-	reachedBlockers = append(reachedBlockers, "intervening_change")
 
 	t.Run("blocker_command_authorship_unavailable", func(t *testing.T) {
 		env := newTB06Env(t, false)
@@ -1056,8 +1062,8 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 			_, err := env.sourceRw.Prepare(ctx, env.project(t), env.sessionID, []string{anchor})
 			return err
 		})
+		reachedBlockers = append(reachedBlockers, "command_authorship_unavailable")
 	})
-	reachedBlockers = append(reachedBlockers, "command_authorship_unavailable")
 
 	t.Run("blocker_unsaved_agent_change", func(t *testing.T) {
 		env := newTB06Env(t, false)
@@ -1077,8 +1083,8 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 			_, err := env.sourceRw.Prepare(ctx, env.project(t), env.sessionID, []string{anchor})
 			return err
 		})
+		reachedBlockers = append(reachedBlockers, "unsaved_agent_change")
 	})
-	reachedBlockers = append(reachedBlockers, "unsaved_agent_change")
 
 	t.Run("blocker_version_unavailable", func(t *testing.T) {
 		env := newTB06Env(t, false)
@@ -1097,8 +1103,8 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 			_, err := env.sourceRw.Prepare(ctx, env.project(t), env.sessionID, []string{anchor})
 			return err
 		})
+		reachedBlockers = append(reachedBlockers, "version_unavailable")
 	})
-	reachedBlockers = append(reachedBlockers, "version_unavailable")
 
 	t.Run("blocker_workspace_unavailable", func(t *testing.T) {
 		env := newTB06Env(t, false)
@@ -1115,8 +1121,8 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 			_, err := env.sourceRw.Prepare(ctx, projMissingRoot, env.sessionID, []string{anchor})
 			return err
 		})
+		reachedBlockers = append(reachedBlockers, "workspace_unavailable")
 	})
-	reachedBlockers = append(reachedBlockers, "workspace_unavailable")
 
 	t.Run("blocker_destination_occupied", func(t *testing.T) {
 		env := newTB06Env(t, false)
@@ -1134,8 +1140,8 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 			_, err := env.sourceRw.Prepare(ctx, env.project(t), env.sessionID, []string{anchor})
 			return err
 		})
+		reachedBlockers = append(reachedBlockers, "destination_occupied")
 	})
-	reachedBlockers = append(reachedBlockers, "destination_occupied")
 
 	t.Run("blocker_unrecorded_change_and_stale_plan_digest", func(t *testing.T) {
 		env := newTB06Env(t, false)
@@ -1172,8 +1178,8 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 		if len(unrecPreview.Issues) != 1 || unrecPreview.Issues[0].Code != "unrecorded_change" || unrecPreview.PlanDigest != "" {
 			t.Fatalf("expected unrecorded_change issue with empty digest, got %+v", unrecPreview)
 		}
+		reachedBlockers = append(reachedBlockers, "unrecorded_change", "plan_changed")
 	})
-	reachedBlockers = append(reachedBlockers, "unrecorded_change", "plan_changed")
 
 	// Clean rewind + idempotent retry (no duplicate versions or partial suffix).
 	t.Run("clean_rewind_and_idempotent_retry", func(t *testing.T) {
@@ -1227,6 +1233,7 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 			t.Fatalf("created.txt was not removed by rewind")
 		}
 		countsAfterFirst := tb06TableCountsRO(t, ctx, env.dbPath, trackedTables)
+		cleanRewindVerified = true
 
 		// Idempotent replay with same operation_id MUST NOT create duplicate versions/effects.
 		replay, err := env.rewinds.RewindToPrompt(ctx, opID, env.sessionID, anchor, preview.PlanDigest)
@@ -1240,6 +1247,7 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 		if !tb06EqualCountMaps(countsAfterFirst, countsAfterReplay) {
 			t.Fatalf("idempotent retry duplicated rows: first=%v replay=%v", countsAfterFirst, countsAfterReplay)
 		}
+		idempotentRetryClean = true
 	})
 
 	// Failed rewind midway -> Rollback compensates completed file 0 without partial suffix.
@@ -1293,6 +1301,7 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 		if !ok2 || sha2 != tb06SHA256Bytes([]byte("two")) {
 			t.Fatalf("f2 altered during failed rewind: exists=%v sha=%s", ok2, sha2)
 		}
+		midwayCompensationOK = true
 	})
 
 	// Restarted rewind mid-apply -> resumes from persisted Operation without duplicate versions.
@@ -1375,17 +1384,27 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 		if _, exists := tb06SHA256File(t, f2); exists {
 			t.Fatalf("r2.txt still exists after resumed rewind")
 		}
+		restartNoDupVersions = true
 	})
 
 	sort.Strings(reachedBlockers)
+	receipt := map[string]any{
+		"blockers_reached": reachedBlockers,
+	}
+	if cleanRewindVerified {
+		receipt["clean_rewind_verified"] = true
+	}
+	if idempotentRetryClean {
+		receipt["idempotent_retry_clean"] = true
+	}
+	if midwayCompensationOK {
+		receipt["midway_compensation_ok"] = true
+	}
+	if restartNoDupVersions {
+		receipt["restart_no_dup_versions"] = true
+	}
 	env := newTB06Env(t, false)
-	env.logReceipt(t, "E06", map[string]any{
-		"blockers_reached":        reachedBlockers,
-		"clean_rewind_verified":   true,
-		"idempotent_retry_clean":  true,
-		"midway_compensation_ok":  true,
-		"restart_no_dup_versions": true,
-	})
+	env.logReceipt(t, "E06", receipt)
 }
 
 // TestWEATB06E07FilesMarksAndCounts exercises E07 (headless API/DB projection):
@@ -1468,6 +1487,71 @@ func TestWEATB06E07FilesMarksAndCounts(t *testing.T) {
 	}
 	defer ro.Close()
 
+	type walkExpect struct {
+		fileID      string
+		unpresented int64
+	}
+	readSQLPresentationCounts := func() map[string]int64 {
+		rows, qerr := ro.QueryContext(ctx, `
+			SELECT file_id, COUNT(*)
+			FROM source_agent_presentations
+			WHERE project_id = ?
+			GROUP BY file_id
+		`, env.projectID)
+		if qerr != nil {
+			t.Fatalf("query per-file presentation counts: %v", qerr)
+		}
+		defer rows.Close()
+		out := make(map[string]int64)
+		for rows.Next() {
+			var fid string
+			var cnt int64
+			if serr := rows.Scan(&fid, &cnt); serr != nil {
+				t.Fatalf("scan per-file presentation count: %v", serr)
+			}
+			out[fid] = cnt
+		}
+		if rerr := rows.Err(); rerr != nil {
+			t.Fatalf("iterate per-file presentation counts: %v", rerr)
+		}
+		return out
+	}
+	assertWalkFiles := func(step string, got []sourceledger.WalkFile, wantCounts map[string]int64, knownIDs map[string]string) map[string]walkExpect {
+		sqlCounts := readSQLPresentationCounts()
+		if len(got) != len(wantCounts) {
+			t.Fatalf("%s: marked files = %d, want %d", step, len(got), len(wantCounts))
+		}
+		seen := make(map[string]walkExpect, len(got))
+		for _, f := range got {
+			if f.Path == "worker_only.go" {
+				t.Fatalf("%s: worker branch file leaked into trunk Files marks", step)
+			}
+			wantCount, ok := wantCounts[f.Path]
+			if !ok {
+				t.Fatalf("%s: unexpected marked path %q", step, f.Path)
+			}
+			if f.FileID == "" {
+				t.Fatalf("%s: marked file %q has empty FileID", step, f.Path)
+			}
+			if wantID, hasID := knownIDs[f.Path]; hasID && f.FileID != wantID {
+				t.Fatalf("%s: file %q ID = %q, want %q", step, f.Path, f.FileID, wantID)
+			}
+			if f.UnpresentedAgentEffects != wantCount {
+				t.Fatalf("%s: file %q UnpresentedAgentEffects = %d, want %d", step, f.Path, f.UnpresentedAgentEffects, wantCount)
+			}
+			if sqlCount := sqlCounts[f.FileID]; sqlCount != f.UnpresentedAgentEffects {
+				t.Fatalf("%s: file %q (%s) walk unpresented=%d != SQL count=%d", step, f.Path, f.FileID, f.UnpresentedAgentEffects, sqlCount)
+			}
+			seen[f.Path] = walkExpect{fileID: f.FileID, unpresented: f.UnpresentedAgentEffects}
+		}
+		for path := range wantCounts {
+			if _, ok := seen[path]; !ok {
+				t.Fatalf("%s: expected marked path %q missing from walk", step, path)
+			}
+		}
+		return seen
+	}
+
 	var independentTrunkFiles, independentAgentFiles, independentAgentEffects int
 	if err := ro.QueryRowContext(ctx, `
 		SELECT COUNT(DISTINCT e.file_id)
@@ -1492,6 +1576,19 @@ func TestWEATB06E07FilesMarksAndCounts(t *testing.T) {
 		t.Fatalf("unpresented agent files=%d effects=%d, want 2 files / 3 effects", independentAgentFiles, independentAgentEffects)
 	}
 
+	initialWant := map[string]int64{
+		"ai_a.go":  2,
+		"ai_b.go":  1,
+		"ext_c.go": 0,
+	}
+	walk1Map := assertWalkFiles("start", walk1.Files, initialWant, nil)
+	knownIDs := map[string]string{
+		"ai_a.go":  walk1Map["ai_a.go"].fileID,
+		"ai_b.go":  walk1Map["ai_b.go"].fileID,
+		"ext_c.go": walk1Map["ext_c.go"].fileID,
+	}
+	assertWalkFiles("second_read", walk2.Files, initialWant, knownIDs)
+
 	// Open each marked file and verify it reaches the exact comparison that marked it.
 	expectedAfter := map[string]string{
 		"ai_a.go":  "package a\n// v2\n",
@@ -1499,8 +1596,9 @@ func TestWEATB06E07FilesMarksAndCounts(t *testing.T) {
 		"ext_c.go": "package c\n",
 	}
 	for _, f := range walk1.Files {
-		if f.Path == "worker_only.go" {
-			t.Fatalf("worker branch file leaked into trunk Files marks")
+		want, ok := expectedAfter[f.Path]
+		if !ok {
+			t.Fatalf("marked file %q missing from expectedAfter", f.Path)
 		}
 		comp, err := env.ledger.Comparisons.CompareScope(
 			ctx, env.projectID, sourcebranch.Trunk,
@@ -1513,7 +1611,7 @@ func TestWEATB06E07FilesMarksAndCounts(t *testing.T) {
 		if !comp.InRange {
 			t.Fatalf("marked file %s did not open an in-range comparison", f.Path)
 		}
-		if want, ok := expectedAfter[f.Path]; ok && comp.After.Content != want {
+		if comp.After.Content != want {
 			t.Fatalf("comparison for %s after=%q want %q", f.Path, comp.After.Content, want)
 		}
 	}
@@ -1541,9 +1639,10 @@ func TestWEATB06E07FilesMarksAndCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryWalk after look: %v", err)
 	}
-	if len(walkAfterLook.Files) != 2 {
-		t.Fatalf("marked files after look = %d, want 2", len(walkAfterLook.Files))
-	}
+	assertWalkFiles("after_look", walkAfterLook.Files, map[string]int64{
+		"ai_b.go":  1,
+		"ext_c.go": 0,
+	}, knownIDs)
 	var remainingAgentFiles, remainingAgentEffects int
 	if err := ro.QueryRowContext(ctx, `
 		SELECT COUNT(DISTINCT file_id), COUNT(*) FROM source_agent_presentations WHERE project_id = ?
@@ -1562,9 +1661,7 @@ func TestWEATB06E07FilesMarksAndCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryWalk after withdraw: %v", err)
 	}
-	if len(walkAfterWithdraw.Files) != 3 {
-		t.Fatalf("marked files after withdraw = %d, want 3", len(walkAfterWithdraw.Files))
-	}
+	assertWalkFiles("after_withdrawal", walkAfterWithdraw.Files, initialWant, knownIDs)
 
 	env.logReceipt(t, "E07", map[string]any{
 		"initial_marked_files":       len(walk1.Files),

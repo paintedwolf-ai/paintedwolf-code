@@ -97,7 +97,7 @@ jobs:
       - name: Install the native repository tools
         uses: ./.github/actions/setup-apt
         with:
-          packages: apt-utils rpm createrepo-c dnf libarchive-tools gnupg openssl
+          packages: apt-utils rpm createrepo-c dnf libarchive-tools gnupg openssl zstd
           recommends: 'false'
 
       - name: Write isolated R2 rehearsal configuration

@@ -8,9 +8,9 @@ import { classifyMcpHttpUrl } from "../../../settings/mcp/mcp-http-url.ts";
 import { type ConnectionDraft, emptyConnectionDraft, draftFromProvider, connectionBodyFromDraft } from "./mcp-connection-draft.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
 
-type McpConnectionEditorOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "providerWriter" | "catchNotice">;
+type McpConnectionEditorOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "providerWriter" | "beginProviderMutation" | "catchNotice" | "setOperationError">;
 
-export function createMcpConnectionEditor({ currentClient, projectId, projectLocal, providerWriter, catchNotice }: McpConnectionEditorOptions) {
+export function createMcpConnectionEditor({ currentClient, projectId, projectLocal, providerWriter, beginProviderMutation, catchNotice, setOperationError }: McpConnectionEditorOptions) {
   const [connectionDraft, setConnectionDraftSignal] = createSignal<ConnectionDraft>(
     emptyConnectionDraft(),
   );
@@ -49,35 +49,49 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
       }
       httpURL = classified.url;
     }
+    const startClient = currentClient();
+    const startProjectId = projectId();
+    const slot = beginProviderMutation(startProjectId, provider.id);
+    const sameScope = () =>
+      currentClient() === startClient && projectId() === startProjectId;
     const saveEpoch = draftEpoch;
     activeSaveEpoch = saveEpoch;
     setConnectionBusy(true);
     setConnectionError(undefined);
     try {
-      const updated = await currentClient().updateMcpProvider(
+      const updated = await startClient.updateMcpProvider(
         provider.id,
         connectionBodyFromDraft(
           draft,
           httpURL,
           providerLocksCredentialWire(provider),
         ),
-        projectId(),
+        startProjectId,
       );
+      if (!slot.markApplied()) return;
       setProviders((prev) =>
         prev.map((s) => (s.id === updated.id ? updated : s)),
       );
-      if (draftEpoch === saveEpoch) {
+      if (sameScope() && draftEpoch === saveEpoch) {
         setConnectionDraftSignal(draftFromProvider(updated));
       }
     } catch (err) {
+      if (!sameScope()) return;
+      const notice = catchNotice(err);
       if (draftEpoch === saveEpoch) {
-        setConnectionError(catchNotice(err));
+        setConnectionError(notice);
+      } else {
+        setOperationError({
+          ...notice,
+          title: `${provider.id}: ${notice.title}`,
+        });
       }
     } finally {
       if (activeSaveEpoch === saveEpoch) {
         activeSaveEpoch = null;
         setConnectionBusy(false);
       }
+      slot.finish(startClient, setProviders);
     }
   };
 

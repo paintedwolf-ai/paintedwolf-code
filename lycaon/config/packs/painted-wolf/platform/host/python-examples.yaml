@@ -713,7 +713,7 @@ examples:
           t = e['timings']
           # Exclude unavailable (-1) values and do not double-count ssl inside connect; omit headers/cookies
           totals.append(sum(t[k] for k in ('blocked', 'dns', 'connect', 'send', 'wait', 'receive') if t.get(k, -1) >= 0))
-          if 300 <= e['response']['status'] < 400:
+          if e['response']['status'] in (301, 302, 303, 307, 308):
               redirects.append((e['response']['status'], e['request']['url'], e['response']['redirectURL']))
   - id: rotated-compressed-logs
     title: "Read rotated gzip and bz2 logs with bounded expansion"

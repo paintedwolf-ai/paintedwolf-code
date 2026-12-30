@@ -39,6 +39,8 @@ type StorePlanLeg struct {
 	Post *StorePostFilter
 	// PostScanCap bounds rows examined before post-filtering.
 	PostScanCap int
+	// ExcludeHit drops hits before Cap is applied.
+	ExcludeHit func(Hit) bool
 }
 
 // CodeRoot identifies an attached root for search and replacement.

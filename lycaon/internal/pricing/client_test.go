@@ -52,8 +52,9 @@ func TestRegistryHonorsConfiguredFetchTimeout(t *testing.T) {
 
 func TestPaginatedPricingKeepsAggregateByteLimit(t *testing.T) {
 	rows := make([]aiPricingRow, aiPricingPageSize)
+	price2 := 2.0
 	for i := range rows {
-		rows[i] = aiPricingRow{ProviderSlug: "openai", ModelName: fmt.Sprintf("model-%d", i), Metric: "input_token", Unit: "per_1m_tokens", PriceNumeric: 2, Currency: "USD"}
+		rows[i] = aiPricingRow{ProviderSlug: "openai", ModelName: fmt.Sprintf("model-%d", i), Metric: "input_token", Unit: "per_1m_tokens", PriceNumeric: &price2, Currency: "USD"}
 	}
 	first, err := json.Marshal(aiPricingPage{Data: rows})
 	testutil.FailErr(t, "marshal full page", err)

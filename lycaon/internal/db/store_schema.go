@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -44,6 +45,10 @@ func mustSchemaVersion(raw []byte) int {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&lock); err != nil || lock.Version < 1 {
+		panic(fmt.Sprintf("schema_version_lock.json must hold one positive schema_version: %s", raw))
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		panic(fmt.Sprintf("schema_version_lock.json must hold one positive schema_version: %s", raw))
 	}
 	return lock.Version

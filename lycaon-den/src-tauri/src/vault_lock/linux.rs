@@ -144,8 +144,8 @@ impl Monitor {
         self.inner.sources.lock().unwrap().clone()
     }
 
-    /// Reconnects a closed bus, or rereads every source after an event that
-    /// left the observations stale.
+    /// Reconnects a closed bus, rereads stale sources, or retries a missing
+    /// idle observer while the session needs one.
     pub(super) fn tick(&self) {
         if self.inner.refreshing.get() {
             return;
@@ -157,8 +157,35 @@ impl Monitor {
         };
         if reconnect || self.inner.refresh_requested.replace(false) {
             self.refresh();
+        } else {
+            self.retry_idle_observer();
         }
         self.poll_idle();
+    }
+
+    /// Retries starting the idle observer on a tick when the session still
+    /// needs one after a previous loss or failed attempt.
+    fn retry_idle_observer(&self) {
+        let inner = &self.inner;
+        if inner.observer.borrow().is_some() {
+            return;
+        }
+        let mut next = inner.current();
+        let Some(session_type) = next
+            .session
+            .as_ref()
+            .filter(|_| next.step_away_mode() != StepAwayMode::LockObserved)
+            .map(|session| session.session_type.clone())
+        else {
+            return;
+        };
+        let desktop = inner.buses.borrow().desktop.clone();
+        let facts = self.observe_idle(Some(&session_type), desktop.as_ref());
+        if next.idle == facts {
+            return;
+        }
+        next.idle = facts;
+        inner.apply(next, LockReason::Away);
     }
 
     /// Reads the idle observer; a lost one locks and is replaced on the next
