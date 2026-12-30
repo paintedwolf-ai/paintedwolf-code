@@ -176,14 +176,6 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, attached []string,
 			total += size
 			continue
 		}
-		if entry.unattached {
-			if removeErr := removeTreeStore(file); removeErr != nil {
-				errs = append(errs, removeErr)
-				continue
-			}
-			removed++
-			continue
-		}
 		lastUsed, _, statErr := statTreeStore(file)
 		if statErr != nil {
 			if !errors.Is(statErr, os.ErrNotExist) {
@@ -191,7 +183,7 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, attached []string,
 			}
 			continue
 		}
-		if lastUsed.Before(cutoff) {
+		if entry.unattached || lastUsed.Before(cutoff) {
 			if removeErr := removeTreeStore(file); removeErr != nil {
 				errs = append(errs, removeErr)
 				continue
@@ -299,7 +291,7 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	c.mu.Lock()
 	c.trees = nil
 	c.mu.Unlock()
-	c.clearDeclarationStores(ctx)
+	c.declManager().Clear(ctx)
 	if clearStorage == nil {
 		return nil
 	}
@@ -325,7 +317,10 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	retirement := c.beginRootRetirement("", rootPath, true, false, false)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
-	return errors.Join(c.releaseDeclarationRoot(ctx, rootPath), retirement.finish(ctx))
+	// Include nested stores held by this attachment, after the last tree walk
+	// that could have started another warm.
+	retirement.retireDecls = func() error { return c.declManager().ReleaseRoot(ctx, rootPath) }
+	return retirement.finish(ctx)
 }
 
 type retiredTreeEntry struct {
@@ -697,10 +692,7 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 		case <-done:
 		}
 	}
-	if err := c.drainDeclarations(ctx); err != nil {
-		return err
-	}
-	return nil
+	return c.declManager().Drain(ctx)
 }
 
 // TreeStores owns rebuildable disk generations and their writer lifetimes.

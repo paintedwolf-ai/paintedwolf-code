@@ -367,10 +367,6 @@ func (c *TreeStores) SetDeclarationExtractor(extractor declindex.DeclarationExtr
 	c.declManager().SetExtractor(extractor)
 }
 
-func (c *TreeStores) defaultDeclarationExtractor() declindex.DeclarationExtractor {
-	return c.declManager().DefaultExtractor()
-}
-
 type cleanDeclIndex struct {
 	reader *IndexReader
 	proof  ScopeCoverageProof
@@ -554,13 +550,6 @@ func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
 	})
 }
 
-func (c *TreeStores) drainDeclarations(ctx context.Context) error {
-	return c.declManager().Drain(ctx)
-}
-
-func (c *TreeStores) clearDeclarationStores(ctx context.Context) {
-	c.declManager().Clear(ctx)
-}
 // ReadFacts gives read one current state of the stored facts of req's files.
 func (c *TreeStores) ReadFacts(ctx context.Context, req DeclarationQuery, facts declindex.FactQuery, read func(declindex.FactSnapshot) error) (declindex.DeclarationResult, error) {
 	if err := ctx.Err(); err != nil {
@@ -591,11 +580,4 @@ func (c *TreeStores) FillFacts(ctx context.Context, req DeclarationQuery, facts 
 	c.declManager().Warm(ctx, declarationTree(req.ProjectID, root), req.Extractor, func(runCtx context.Context) {
 		_, _ = c.ReadFacts(runCtx, req, facts, func(declindex.FactSnapshot) error { return nil })
 	})
-}
-func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) error {
-	return c.declManager().ReleaseRoot(ctx, rootPath)
-}
-
-func (c *TreeStores) suspendProjectDeclarations(projectID string) {
-	c.declManager().SuspendProject(projectID)
 }

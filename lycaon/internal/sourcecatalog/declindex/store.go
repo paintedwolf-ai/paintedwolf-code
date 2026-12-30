@@ -112,17 +112,6 @@ func FileAttachment(name string) string {
 	return attachment
 }
 
-// Files returns the files of the registered stores, open or not.
-func (m *Manager) Files() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	files := make([]string, 0, len(m.stores))
-	for _, s := range m.stores {
-		files = append(files, s.file)
-	}
-	return files
-}
-
 // StoreFor returns or creates the declaration Store of tree.
 func (m *Manager) StoreFor(ctx context.Context, tree Tree) (*Store, error) {
 	key, projectID, rootID, rootPath := tree.Key, tree.ProjectID, tree.RootID, tree.RootPath
@@ -335,29 +324,8 @@ func (m *Manager) closeIdleDBs() {
 	}
 }
 
-// RetentionSource describes the declaration store directory and file suffix
-// for unified rebuildable-store retention.
-type RetentionSource struct {
-	Dir    string
-	Suffix string
-}
-
-// RetentionSource returns the declaration store directory and file suffix.
-func (m *Manager) RetentionSource() (RetentionSource, error) {
-	if m == nil || m.host.DirPath == nil {
-		return RetentionSource{}, nil
-	}
-	dir, err := m.host.DirPath()
-	if err != nil {
-		return RetentionSource{}, err
-	}
-	return RetentionSource{
-		Dir:    dir,
-		Suffix: declarationFileSuffix,
-	}, nil
-}
-
-// OpenFiles returns the set of declaration DB file paths currently registered in memory.
+// OpenFiles protects files in use or being retired. An idle, closed store
+// retains its registration, but must pass AwaitFile before reopening.
 func (m *Manager) OpenFiles() map[string]struct{} {
 	if m == nil {
 		return nil
@@ -369,7 +337,10 @@ func (m *Manager) OpenFiles() map[string]struct{} {
 	}
 	open := make(map[string]struct{}, len(m.stores))
 	for _, s := range m.stores {
-		if s != nil {
+		s.dbMu.Lock()
+		busy := s.db != nil || s.dbSwitching || s.dbClosing || s.IsRetired()
+		s.dbMu.Unlock()
+		if busy {
 			open[s.file] = struct{}{}
 		}
 	}
@@ -511,13 +482,6 @@ func (m *Manager) ReleaseRoot(_ context.Context, rootPath string) error {
 	return m.retire(func(s *Store) bool {
 		return s.attached == rootPath || filepath.Clean(s.rootPath) == rootPath
 	}, true, false, false)
-}
-
-// SuspendProject retires all stores belonging to projectID without unlinking DB files.
-func (m *Manager) SuspendProject(projectID string) {
-	_ = m.retire(func(s *Store) bool {
-		return s.projectID == projectID
-	}, false, false, false)
 }
 
 func bindingMatcher(projectID, rootPath string) func(*Store) bool {

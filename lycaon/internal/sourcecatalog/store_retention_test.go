@@ -398,13 +398,19 @@ func TestReconcileRemovesParkedAndDetachedDeclarationStoreAndKeepsInUse(t *testi
 	// Even after parking cat2, the freshly stamped active declaration DB stays
 	// within retention.
 	cat2.Trees.SuspendProjectStores(ctx, "p1")
-	removed, err = cat2.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
+	removed, err = cat2.Trees.reconcileTreeStores(ctx, []string{rootActive.Path}, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile recently-used parked declaration store", err)
 	if removed != 0 {
 		t.Fatalf("removed = %d, want 0 for recently-stamped declaration DB", removed)
 	}
 	if _, statErr := os.Stat(activeFile); statErr != nil {
 		t.Fatalf("recently-stamped declaration DB was removed: %v", statErr)
+	}
+
+	removed, err = cat2.Trees.ReconcileTreeStores(ctx, nil)
+	testutil.FailErr(t, "reconcile after last attachment leaves", err)
+	if _, statErr := os.Stat(activeFile); removed != 1 || !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("detached store: removed=%d stat=%v", removed, statErr)
 	}
 }
 
@@ -1509,5 +1515,39 @@ func TestSuspendSkipsFencedFolderAndSuspendsUnfencedFolder(t *testing.T) {
 		if _, statErr := os.Stat(file); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("expected %s deleted after ReleaseTreeRoot, stat err=%v", file, statErr)
 		}
+	}
+}
+
+func TestRetentionReclaimsClosedDeclarationsWithoutLosingLiveRoots(t *testing.T) {
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	var roots []string
+	var first DeclarationQuery
+	var oldest string
+	for i := range defaultRootRecordLimit + 1 {
+		root := Root{ID: fmt.Sprint(i), Path: t.TempDir()}
+		roots = append(roots, root.Path)
+		writeDeclFile(t, root.Path, "a.go", "DECL function Saved\n")
+		q := DeclarationQuery{Root: root, ProjectID: "p", Extractor: &stubDeclExtractor{version: "retention"}}
+		_, err := catalog.Trees.EnumerateDeclarations(ctx, q)
+		testutil.FailErr(t, "read source", err)
+		if i == 0 {
+			store, err := catalog.Trees.declManager().StoreFor(ctx, declarationTree("p", root))
+			testutil.FailErr(t, "find oldest store", err)
+			first, oldest = q, store.File()
+		}
+	}
+	aged := time.Now().Add(-48 * time.Hour)
+	testutil.FailErr(t, "age closed database", os.Chtimes(oldest, aged, aged))
+	n, err := catalog.Trees.reconcileTreeStores(ctx, roots, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30})
+	testutil.FailErr(t, "reclaim", err)
+	if _, statErr := os.Stat(oldest); n != 1 || !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("reclaimed %d stores, oldest stat %v", n, statErr)
+	}
+	writeDeclFile(t, first.Root.Path, "a.go", "DECL function Current\n")
+	res, err := catalog.Trees.EnumerateDeclarations(ctx, first)
+	testutil.FailErr(t, "reopen", err)
+	if len(res.Rows) != 1 || res.Rows[0].Name != "Current" || res.FilesScanned != 1 {
+		t.Fatalf("reopened declarations = %+v", res)
 	}
 }
