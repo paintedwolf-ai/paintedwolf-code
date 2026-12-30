@@ -31,7 +31,7 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	case "apply", "drop", "pop":
 		id := firstOrDefault(rest, "stash@{0}")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: sub, Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if (res.Attempted || err == nil) && (err != nil || !res.Status.Succeeded()) {
+		if (res.Attempted || res.RehearsalFailed || err == nil) && (err != nil || !res.Status.Succeeded()) {
 			stateStash(tc, sub, res)
 		}
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
@@ -74,7 +74,7 @@ func stateStash(tc tools.ToolContext, action string, result git.OperationResult)
 	}
 	out.Facts = out.Facts.WithFeedback(policycode.GitStashUnfinished, map[string]any{
 		"git_stash_unfinished":   true,
-		"git_stash_rehearsal":    result.Observation() == "rehearsal",
+		"git_stash_rehearsal":    result.RehearsalFailed,
 		"git_stash_unobserved":   result.Observation() == "unobserved",
 		"git_stash_pop":          action == "pop",
 		"git_stash_drop":         action == "drop",

@@ -25,19 +25,20 @@ import (
 // later than the command of the previous step. A nil act only waits for it. An
 // error keeps the command from running.
 type gitStep struct {
-	before string
-	act    func() error
+	before    string
+	act       func() error
+	rehearsal bool
 }
 
 // operateWithSteps runs an operation with work of others between its commands.
 // The launch helper holds each Git process until its step has ended. The
-// rehearsal precedes the review, so the steps do not see it.
+// rehearsal precedes the review, so only rehearsal steps see it.
 func operateWithSteps(ctx context.Context, t *testing.T, dir string, req OperationRequest, steps ...gitStep) (OperationResult, error) {
 	t.Helper()
 	live := false
 	plan := lyexec.HostLaunch("git")
 	plan.RecordStart = func(pid int) error {
-		if !live || len(steps) == 0 {
+		if len(steps) == 0 || live == steps[0].rehearsal {
 			return nil
 		}
 		command, err := exec.Command("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
@@ -414,7 +415,7 @@ func TestStashResultBringsBackAnEntryThatCouldNotBePutBack(t *testing.T) {
 
 func TestStashConflictRequiresALiveObservation(t *testing.T) {
 	t.Parallel()
-	for _, phase := range []string{"refused", "changed", "unobserved", "applied"} {
+	for _, phase := range []string{"scratch", "refused", "changed", "unobserved", "applied"} {
 		t.Run(phase, func(t *testing.T) {
 			t.Parallel()
 			dir := operationFixture(t)
@@ -427,6 +428,15 @@ func TestStashConflictRequiresALiveObservation(t *testing.T) {
 			var err error
 			wantEffect := toolcontract.EffectCompleted
 			switch phase {
+			case "scratch":
+				wantEffect = toolcontract.EffectNone
+				result, err = operateWithSteps(t.Context(), t, dir, req,
+					gitStep{before: "stash apply", rehearsal: true},
+					gitStep{before: "status --porcelain", rehearsal: true, act: func() error { return refusal }})
+				if err == nil || result.Attempted || result.Observation() != "rehearsal" {
+					t.Fatalf("scratch read returned %+v, %v", result, err)
+				}
+				requireFile(t, dir, "shared.txt", "committed\n")
 			case "refused", "changed":
 				wantEffect = toolcontract.EffectNone
 				req.Review = func(context.Context, []RestoreFile) error {

@@ -503,7 +503,7 @@ func TestStashFeedbackRespectsTheOperationBoundary(t *testing.T) {
 		result git.OperationResult
 		want   string
 	}{
-		{"failed rehearsal", git.OperationResult{Status: git.OperationFailed, AfterObserved: true}, "rehearsal"},
+		{"failed rehearsal", git.OperationResult{Status: git.OperationFailed, RehearsalFailed: true}, "rehearsal"},
 		{"failed observation", git.OperationResult{Status: git.OperationFailed, Attempted: true, Stash: git.StashResult{Step: git.StashPartlyApplied}}, "unobserved"},
 		{"live conflict", git.OperationResult{Status: git.OperationConflicts, Attempted: true, AfterObserved: true, Stash: git.StashResult{Step: git.StashPartlyApplied}}, ""},
 	} {
@@ -512,6 +512,9 @@ func TestStashFeedbackRespectsTheOperationBoundary(t *testing.T) {
 			h.owners.Git = stubOperateBackend{
 				Backend: h.owners.Git,
 				fn: func(context.Context, string, git.OperationRequest) (git.OperationResult, error) {
+					if tc.want != "" {
+						return tc.result, errors.New("repository read failed")
+					}
 					return tc.result, nil
 				},
 			}

@@ -90,14 +90,15 @@ type OperationResult struct {
 	Paths         []string        `json:"reviewed_paths"`
 	Diagnostics   string          `json:"diagnostics,omitempty"`
 	// Stash is what a stash operation did once it was attempted.
-	Stash StashResult `json:"-"`
+	Stash           StashResult `json:"-"`
+	RehearsalFailed bool        `json:"-"`
 }
 
 // Observation distinguishes an unsuccessful rehearsal from an attempt
 // whose outcome could not be read in the working tree.
 func (r OperationResult) Observation() string {
 	switch {
-	case !r.Attempted && r.AfterObserved:
+	case r.RehearsalFailed:
 		return "rehearsal"
 	case r.Attempted && !r.AfterObserved:
 		return "unobserved"
@@ -188,12 +189,13 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 		return result, operationRefusal("repository_root_required")
 	}
 	prepared, err := prepareLeasedOperation(ctx, repo, req)
-	if err != nil {
+	if prepared == nil {
 		return result, err
 	}
 	defer prepared.close()
-	if prepared.result.Status == OperationFailed {
-		return prepared.result, nil
+	if err != nil || prepared.result.Status == OperationFailed {
+		prepared.result.RehearsalFailed = true
+		return prepared.result, err
 	}
 	// The rehearsal describes the proposed change. Only a live observation
 	// can report a completed operation or conflicts in this checkout.
