@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -54,5 +55,31 @@ func TestNetworkReadsMarkOnlyWrittenStreams(t *testing.T) {
 	run.finishOpTracker(t.Context(), direct, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
 	if !run.provenance.directExternalOutput || !slices.Equal(run.provenance.externalURLs, urls) {
 		t.Fatalf("written output not marked: %+v", run.provenance.externalURLs)
+	}
+}
+
+// A program that fetched something itself may have put it in every file and
+// stream it wrote. A local service is no outside source.
+func TestAProgramsOwnDownloadsMarkEverythingItWrote(t *testing.T) {
+	root := t.TempDir()
+	const address = "https://data.example.test/table.csv"
+	for _, external := range []bool{true, false} {
+		run := &programRun{tc: tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}}}
+		written, printed := filepath.Join(root, "table.csv"), run.normalizeProvenancePath("", filepath.Join(root, "printed.txt"))
+		tracker := run.beginOpTracker()
+		exchange := evidence.ExchangeProvenance{External: external, AnyOutput: true}
+		var want []string
+		if external {
+			want = []string{address}
+			exchange.ObservedURLs = want
+		}
+		tracker.addExchange(exchange)
+		run.observeContentFlow(t.Context(), tracker, evidence.ContentFlow{Files: []string{written}})
+		run.finishOpTracker(t.Context(), tracker, outputStreamClass{redirectPath: printed, redirectOperator: ">"}, true, outputStreamClass{}, false)
+		for _, path := range []string{run.normalizeProvenancePath("", written), printed} {
+			if got := run.provenance.custodyFiles[path]; !slices.Equal(got, want) {
+				t.Errorf("external %v: origin of %s = %v, want %v", external, path, got, want)
+			}
+		}
 	}
 }
