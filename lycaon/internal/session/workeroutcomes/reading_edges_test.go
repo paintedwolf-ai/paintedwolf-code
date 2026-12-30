@@ -276,7 +276,7 @@ func TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait(t *testing.T)
 		`UPDATE worker_jobs SET result_json = '{"status":"needs_decision"}' WHERE id = ?`, jobID)
 	testutil.FailErr(t, "set needs_decision payload", err)
 	_, err = f.db.ExecContext(t.Context(),
-		`INSERT INTO worker_decisions (id, job_id, child_session_id, question, options_json, created_at) VALUES ('dec-obs-1', ?, 'c-dec-obs', 'Proceed?', '[]', '2026-05-01T10:00:00Z')`, jobID)
+		`INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at, id) VALUES ('c-dec-obs', ?, '{"question":"Proceed?"}', '2026-05-01T10:00:00Z', 'dec-obs-1')`, jobID)
 	testutil.FailErr(t, "insert decision row", err)
 
 	// Before delivery: both RuntimeOccupied and WholeSetWait treat it as active.
