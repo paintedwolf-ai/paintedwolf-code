@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -246,39 +248,140 @@ func TestValidateHostTurnOrigins(t *testing.T) {
 	})
 }
 
+func parseRenderedTSTransitions(t *testing.T, ts, constName string) map[string][]string {
+	t.Helper()
+	header := "const " + constName + "_TRANSITIONS = {\n"
+	start := strings.Index(ts, header)
+	if start < 0 {
+		t.Fatalf("missing %s_TRANSITIONS table:\n%s", constName, ts)
+	}
+	body := ts[start+len(header):]
+	end := strings.Index(body, "} as const satisfies")
+	if end < 0 {
+		t.Fatalf("unterminated %s_TRANSITIONS table:\n%s", constName, ts)
+	}
+	got := map[string][]string{}
+	for _, rawLine := range strings.Split(strings.TrimSpace(body[:end]), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		key, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			t.Fatalf("malformed transition line %q", line)
+		}
+		rest = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), ","))
+		var targets []string
+		testutil.FailErr(t, "decode transition targets "+key, json.Unmarshal([]byte(rest), &targets))
+		got[strings.TrimSpace(key)] = targets
+	}
+	return got
+}
+
 func TestRenderTSStateMachineProjectsForApplyingClients(t *testing.T) {
-	e := EnumDef{
-		Name: "SessionStatus",
-		Values: []EnumValue{
-			{ID: "preparing"}, {ID: "idle"}, {ID: "busy"}, {ID: "error"},
+	cases := []struct {
+		name          string
+		enum          EnumDef
+		constName     string
+		wantEnterable map[string]bool
+	}{
+		{
+			name: "SessionStatus",
+			enum: EnumDef{
+				Name: "SessionStatus",
+				Values: []EnumValue{
+					{ID: "preparing"}, {ID: "idle"}, {ID: "busy"}, {ID: "error"},
+				},
+				StateMachine: &StateMachine{
+					Initial: []string{"preparing", "idle"},
+					Transitions: map[string][]string{
+						"preparing": {"idle", "error"},
+						"idle":      {"busy", "error"},
+						"busy":      {"idle", "error"},
+						"error":     {"idle", "busy"},
+					},
+				},
+			},
+			constName: "SESSION_STATUS",
+			// preparing is initial-only (stale snapshot rejected); idle, busy
+			// (reachable via skipped step preparing->idle->busy), and error are enterable.
+			wantEnterable: map[string]bool{
+				"preparing": false,
+				"idle":      true,
+				"busy":      true,
+				"error":     true,
+			},
 		},
-		StateMachine: &StateMachine{
-			Initial: []string{"preparing", "idle"},
-			Transitions: map[string][]string{
-				"preparing": {"idle", "error"},
-				"idle":      {"busy", "error"},
-				"busy":      {"idle", "error"},
-				"error":     {"idle", "busy"},
+		{
+			name: "JobPhase with terminal sinks and skipped steps",
+			enum: EnumDef{
+				Name: "JobPhase",
+				Values: []EnumValue{
+					{ID: "queued"}, {ID: "running"}, {ID: "done"}, {ID: "failed"},
+				},
+				StateMachine: &StateMachine{
+					Initial: []string{"queued"},
+					Transitions: map[string][]string{
+						"queued":  {"running"},
+						"running": {"done", "failed"},
+						"done":    {},
+						"failed":  {},
+					},
+				},
+			},
+			constName: "JOB_PHASE",
+			wantEnterable: map[string]bool{
+				"queued":  false,
+				"running": true,
+				"done":    true,
+				"failed":  true,
 			},
 		},
 	}
-	out := string(renderTSStateMachine(e))
 
-	if !strings.Contains(out, "Object.values(SESSION_STATUS_TRANSITIONS).flat()") {
-		t.Fatalf("enterable set is not derived from the transition table:\n%s", out)
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := string(renderTSStateMachine(tc.enum))
+			transitions := parseRenderedTSTransitions(t, out, tc.constName)
+			if len(transitions) != len(tc.enum.Values) {
+				t.Fatalf("emitted %d states, want %d: %+v", len(transitions), len(tc.enum.Values), transitions)
+			}
+			enterable := map[string]bool{}
+			for _, v := range tc.enum.Values {
+				wantTargets := tc.enum.StateMachine.Transitions[v.ID]
+				if wantTargets == nil {
+					wantTargets = []string{}
+				}
+				gotTargets, ok := transitions[v.ID]
+				if !ok || !slices.Equal(gotTargets, wantTargets) {
+					t.Fatalf("transitions[%q] = %v (present=%v), want %v", v.ID, gotTargets, ok, wantTargets)
+				}
+				for _, target := range gotTargets {
+					enterable[target] = true
+				}
+			}
+			for state, want := range tc.wantEnterable {
+				if enterable[state] != want {
+					t.Errorf("isEnterable%s(%q) = %v, want %v (transitions=%+v)", tc.enum.Name, state, enterable[state], want, transitions)
+				}
+			}
 
-	// Clients may skip intermediate states already validated by the store.
-	for _, absent := range []string{"isInitialSessionStatus", "canTransitionSessionStatus"} {
-		if strings.Contains(out, absent) {
-			t.Fatalf("client projection should not carry %s", absent)
-		}
-	}
-	if !strings.Contains(out, "export function isEnterableSessionStatus") {
-		t.Fatalf("client projection missing isEnterableSessionStatus:\n%s", out)
-	}
-	if strings.Count(out, "export ") != 1 {
-		t.Fatalf("client projection should export exactly one symbol:\n%s", out)
+			if !strings.Contains(out, "Object.values("+tc.constName+"_TRANSITIONS).flat()") {
+				t.Fatalf("enterable set is not derived from the transition table:\n%s", out)
+			}
+			// Clients may skip intermediate states already validated by the store.
+			for _, absent := range []string{"isInitial" + tc.enum.Name, "canTransition" + tc.enum.Name} {
+				if strings.Contains(out, absent) {
+					t.Fatalf("client projection should not carry %s", absent)
+				}
+			}
+			if !strings.Contains(out, "export function isEnterable"+tc.enum.Name) {
+				t.Fatalf("client projection missing isEnterable%s:\n%s", tc.enum.Name, out)
+			}
+			if strings.Count(out, "export ") != 1 {
+				t.Fatalf("client projection should export exactly one symbol:\n%s", out)
+			}
+		})
 	}
 }
 
