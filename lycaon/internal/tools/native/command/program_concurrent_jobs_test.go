@@ -42,16 +42,14 @@ func TestConcurrentProgramsKeepTheirOwnBareWaitJobs(t *testing.T) {
 		ctx    context.Context
 		handle string
 	}{{firstCtx, first}, {secondCtx, second}} {
-		got, err := jobs.Unwaited(check.ctx)
-		testutil.FailErr(t, "read own wait set", err)
+		got := jobs.UnjoinedFromCall(check.ctx)
 		if !slices.Equal(got, []string{check.handle}) {
 			t.Fatalf("wait set %v, want only %s", got, check.handle)
 		}
 	}
 	nextCtx, err := jobs.BeginProgram(t.Context(), ProgramJobOrigin{Tool: "command", ToolCallID: "inspect", RootSessionID: "session"})
 	testutil.FailErr(t, "begin inspection program", err)
-	got, err := jobs.Unwaited(nextCtx)
-	testutil.FailErr(t, "read session wait set", err)
+	got := jobs.UnjoinedFromCall(nextCtx)
 	if len(got) != 0 {
 		t.Errorf("bare wait reached earlier programs: %v", got)
 	}

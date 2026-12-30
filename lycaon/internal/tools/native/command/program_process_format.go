@@ -43,7 +43,7 @@ func parsePsColumns(spec string) ([]psColumn, error) {
 
 // A dash denotes a fact the snapshot did not observe. Native jobs have no OS
 // process statistics, and a PID alone never establishes session ownership.
-func writePsCustomFormat(ctx context.Context, out *strings.Builder, cols []psColumn, visible []hostprocess.VisibleProcess, statuses []jobStatus, ownedByPID map[int]jobStatus, jobs *SessionJobs) {
+func writePsCustomFormat(ctx context.Context, out *strings.Builder, cols []psColumn, visible []hostprocess.VisibleProcess, statuses []jobStatus, ownedByPID map[int]jobStatus) {
 	// Zero marks memory the host could not read.
 	memoryTotal, _ := hostos.Host{}.PhysicalMemory(ctx)
 	now := time.Now()
@@ -124,7 +124,7 @@ func writePsCustomFormat(ctx context.Context, out *strings.Builder, cols []psCol
 			case "command", "args", "cmd":
 				value = proc.Command
 				if owned {
-					value += fmt.Sprintf(" [session job #%d %d running]", jobs.Number(job.Handle), jobs.publicID(job.Handle))
+					value += fmt.Sprintf(" [session job #%d %d running]", job.Number, job.PublicID)
 				}
 			}
 			values[i] = value
@@ -132,7 +132,7 @@ func writePsCustomFormat(ctx context.Context, out *strings.Builder, cols []psCol
 		out.WriteString(strings.Join(values, " ") + "\n")
 	}
 	for _, job := range statuses {
-		if represented[job.Handle] {
+		if represented[job.Handle] || job.PublicID == 0 {
 			continue
 		}
 		values := make([]string, len(cols))
@@ -140,11 +140,11 @@ func writePsCustomFormat(ctx context.Context, out *strings.Builder, cols []psCol
 			value := "-"
 			switch col.name {
 			case "pid":
-				value = strconv.Itoa(jobs.publicID(job.Handle))
+				value = strconv.Itoa(job.PublicID)
 			case "comm":
 				value = job.Name
 			case "command", "args", "cmd":
-				value = fmt.Sprintf("[%d] %d running %s [session job]", jobs.Number(job.Handle), jobs.publicID(job.Handle), job.CommandLine)
+				value = fmt.Sprintf("[%d] %d running %s [session job]", job.Number, job.PublicID, job.CommandLine)
 			}
 			values[i] = value
 		}
