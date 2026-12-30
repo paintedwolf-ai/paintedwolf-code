@@ -94,10 +94,6 @@ export function createProjectsStore(
   let freshRegistryRead = false;
   const edits = new Map<string, { latest: object; pending: Set<object> }>();
 
-  function bumpProject(id: string): void {
-    projectVersions.set(id, (projectVersions.get(id) ?? 0) + 1);
-  }
-
   function syncClient(client: LycaonClient): void {
     if (registryClient !== client) {
       registryClient = client;
@@ -110,17 +106,29 @@ export function createProjectsStore(
       registryVersion++;
     }
   }
-  sse.onProjectEvent((event) => {
+
+  function invalidateRegistry(): void {
+    registryVersion++;
     freshRegistryRead = true;
-    freshProjectReads.add(event.id);
+  }
+
+  // Versions fence reads already in this store. The next GET must also
+  // bypass requests started by other callers before the change.
+  function invalidateProject(id: string): void {
+    const client = getClient();
+    if (client) syncClient(client);
+    invalidateRegistry();
+    projectVersions.set(id, (projectVersions.get(id) ?? 0) + 1);
+    freshProjectReads.add(id);
+  }
+
+  sse.onProjectEvent((event) => {
     if (event.action === PROJECT_EVENT_ACTION.DELETED) {
       drop(event.id);
       return;
     }
-    if (event.project) {
-      freshProjectReads.add(event.project.id);
-      upsert(event.project);
-    }
+    if (event.project?.id !== event.id) invalidateProject(event.id);
+    if (event.project) upsert(event.project);
   });
 
   /** A person's edit shown over host rows until the host answers it. */
@@ -134,12 +142,11 @@ export function createProjectsStore(
   }
 
   function upsert(project: Project): void {
-    write(withHold(project));
+    invalidateProject(project.id);
+    install(withHold(project));
   }
 
-  function write(project: Project): void {
-    registryVersion++;
-    bumpProject(project.id);
+  function install(project: Project): void {
     syncProjectOutsideRoots([project]);
     const without = state.projects.filter((p) => p.id !== project.id);
     const next = sortRecentFirst([project, ...without]);
@@ -150,8 +157,7 @@ export function createProjectsStore(
   }
 
   function drop(id: string): void {
-    registryVersion++;
-    bumpProject(id);
+    invalidateProject(id);
     projectReads.delete(id);
     holds.delete(id);
     edits.delete(id);
@@ -254,7 +260,9 @@ export function createProjectsStore(
               bypass = true;
               continue;
             }
-            upsert(project);
+            // A completed row read can supersede a list, but is not a new edit.
+            invalidateRegistry();
+            install(withHold(project));
             return api.byId(id);
           } catch (err) {
             if (!isCurrent()) return api.byId(id);
@@ -289,14 +297,11 @@ export function createProjectsStore(
       patch: Partial<Project>,
       send: () => Promise<Project>,
     ): Promise<void> {
+      invalidateProject(id);
       const token = {};
       const operation = edits.get(id) ?? { latest: token, pending: new Set<object>() };
       operation.latest = token;
       operation.pending.add(token);
-      freshRegistryRead = true;
-      freshProjectReads.add(id);
-      registryVersion++;
-      bumpProject(id);
       edits.set(id, operation);
       const client = getClient();
       const current = api.byId(id);
@@ -305,7 +310,7 @@ export function createProjectsStore(
         holds.set(id, {
           patch: { ...earlier?.patch, ...patch }, token, base: earlier?.base ?? current,
         });
-        write({ ...current, ...patch });
+        install({ ...current, ...patch });
       }
       const isCurrent = () => edits.get(id) === operation && operation.latest === token && getClient() === client;
       try {
@@ -313,8 +318,7 @@ export function createProjectsStore(
         if (!isCurrent()) {
           const hold = holds.get(id);
           if (edits.get(id) === operation && getClient() === client && hold) {
-            hold.base = updated;
-            write({ ...updated, ...hold.patch });
+            upsert(updated);
           }
           return;
         }
@@ -324,7 +328,7 @@ export function createProjectsStore(
         const hold = holds.get(id);
         if (isCurrent() && hold?.token === token) {
           holds.delete(id);
-          write(hold.base);
+          upsert(hold.base);
         }
         if (isCurrent()) {
           const pending = [...operation.pending].filter((entry) => entry !== token);
