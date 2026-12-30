@@ -51,6 +51,14 @@ func TestResolveOptionalObjectTellsAbsentFromUnreadable(t *testing.T) {
 		"packed branch": {selector: "refs/heads/main", want: "main", prepare: func(t *testing.T, dir string) {
 			gittest.Run(t, dir, "pack-refs", "--all")
 		}},
+		"bare repository": {selector: "main", want: "main", repository: func(t *testing.T) string {
+			dir := t.TempDir()
+			gittest.Run(t, dir, "clone", "--bare", operationFixture(t), ".")
+			return dir
+		}},
+		"unresolved common directory": {selector: "main", fail: true, prepare: func(t *testing.T, dir string) {
+			operationWrite(t, dir, ".git/commondir", "missing-directory\n")
+		}},
 		"unreadable branch": {selector: "refs/heads/main", fail: true, prepare: func(t *testing.T, dir string) {
 			lockFile(t, dir, ".git/refs/heads/main")
 		}},

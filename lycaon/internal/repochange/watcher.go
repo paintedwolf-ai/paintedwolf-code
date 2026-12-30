@@ -91,17 +91,17 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 	}
 	rootInfo, _ := os.Stat(root)
 	w := &worktreeWatcher{
-		scope:       sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
-		root:        root,
-		watcher:     fw,
-		budget:      budget,
-		maxDirs:     maxDirs,
-		recursive:   descriptors.RecursiveWatch,
-		done:        make(chan struct{}),
-		watched:     map[string]int{},
-		rootInfo:    rootInfo,
-		refs:        refObserver{root: root, repositories: repositories, work: repositories.work},
-		syncCh:      make(chan chan SettleStatus),
+		scope:     sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
+		root:      root,
+		watcher:   fw,
+		budget:    budget,
+		maxDirs:   maxDirs,
+		recursive: descriptors.RecursiveWatch,
+		done:      make(chan struct{}),
+		watched:   map[string]int{},
+		rootInfo:  rootInfo,
+		refs:      refObserver{root: root, repositories: repositories, work: repositories.work},
+		syncCh:    make(chan chan SettleStatus),
 	}
 	w.mountMissing = watchMountOutage(root, physicalRoot)
 	if w.addMeasuredDir(root) != addRegistered {

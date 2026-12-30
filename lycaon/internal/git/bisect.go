@@ -114,8 +114,8 @@ func ReadBisect(ctx context.Context, dir string) (BisectState, error) {
 // readBisectRefsFast reports false when Git has to answer. A ref that is no
 // ordinary file is an error, as Git would wait for a pipe there.
 func readBisectRefsFast(dir string, state *BisectState) (bool, error) {
-	repo, err := gitrepo.Discover(dir)
-	if err != nil || repo.GitDir == "" || repo.CommonDir == "" {
+	repo, _ := gitrepo.Discover(dir)
+	if repo.GitDir == "" || repo.CommonDir == "" {
 		return false, nil
 	}
 	if hasBisect, err := packedRefsHave(repo.CommonDir, "refs/bisect/"); err != nil || hasBisect {

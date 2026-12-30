@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -57,6 +58,7 @@ type repositoryFixture struct {
 type folderStream struct {
 	*errorTestWatcher
 	fixture *repositoryFixture
+	watched map[string]struct{}
 }
 
 func (s *folderStream) Add(folder string) error {
@@ -67,7 +69,23 @@ func (s *folderStream) Add(folder string) error {
 		return errors.New("registration refused")
 	}
 	_, err := os.Lstat(folder)
+	if err == nil {
+		s.watched[folder] = struct{}{}
+	}
 	return err
+}
+
+func (s *folderStream) Remove(folder string) error {
+	s.fixture.mu.Lock()
+	defer s.fixture.mu.Unlock()
+	delete(s.watched, folder)
+	return nil
+}
+
+func (s *folderStream) WatchList() []string {
+	s.fixture.mu.Lock()
+	defer s.fixture.mu.Unlock()
+	return slices.Collect(maps.Keys(s.watched))
 }
 
 func newRepositoryFixture(t *testing.T) *repositoryFixture {
@@ -75,8 +93,11 @@ func newRepositoryFixture(t *testing.T) *repositoryFixture {
 	f := &repositoryFixture{t: t, added: map[string]int{}}
 	f.watches = newRepositoryWatches(descriptors.MaxWatchDirectories, nil, &f.work)
 	f.watches.recursive = false
-	f.watches.open = func(string) (PlatformWatcher, error) {
-		stream := &folderStream{errorTestWatcher: newScriptedWatcher(), fixture: f}
+	f.watches.open = func(root string) (PlatformWatcher, error) {
+		stream := &folderStream{errorTestWatcher: newScriptedWatcher(), fixture: f, watched: map[string]struct{}{}}
+		if f.watches.recursive {
+			stream.watched[root] = struct{}{}
+		}
 		f.mu.Lock()
 		f.stream = stream
 		f.mu.Unlock()

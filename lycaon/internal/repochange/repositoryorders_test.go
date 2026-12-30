@@ -117,10 +117,14 @@ func (r *orderedRun) follows() []func(fsnotify.Op) {
 	}
 	for _, folder := range slices.Sorted(maps.Keys(r.watches.byFolder)) {
 		repository := r.watches.byFolder[folder]
-		seen := pathWithin(folder, r.path)
-		if !r.watches.recursive {
-			seen = repository.follows(filepath.Dir(r.path)) || repository.follows(r.path)
-		}
+		// A recursive stream opens on the shared repository and can add
+		// other roots when a checkout points to storage elsewhere.
+		seen := slices.ContainsFunc(repository.stream.WatchList(), func(root string) bool {
+			if r.watches.recursive {
+				return pathWithin(root, r.path)
+			}
+			return root == filepath.Dir(r.path) || root == r.path
+		})
 		if seen {
 			told = append(told, func(op fsnotify.Op) {
 				repository.observe(r.t.Context(), fsnotify.Event{Name: r.path, Op: op})

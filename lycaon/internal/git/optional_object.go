@@ -30,8 +30,8 @@ func ResolveOptionalObject(ctx context.Context, dir, selector string) (string, e
 func objectFromFiles(dir, selector string) (oid string, known bool, err error) {
 	oid, commitOnly := strings.CutSuffix(selector, "^{commit}")
 	if !validObjectID(oid) {
-		repo, err := gitrepo.Discover(dir)
-		if err != nil || repo.CommonDir == "" {
+		repo, _ := gitrepo.Discover(dir)
+		if repo.CommonDir == "" {
 			return "", false, nil
 		}
 		if oid != "HEAD" && !FullReference(oid) {
@@ -96,8 +96,12 @@ func gitFailure(ctx context.Context, action string, out []byte, code int) error 
 // link. Git would follow it out of the repository.
 func refuseLinks(dir, selector string) error {
 	repo, err := gitrepo.Discover(dir)
-	if err != nil {
+	if errors.Is(err, gitrepo.ErrNotRepository) {
+		// Git can also resolve selectors in a bare repository.
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	for _, ref := range referencePlaces(selectorName(selector)) {
 		var err error
