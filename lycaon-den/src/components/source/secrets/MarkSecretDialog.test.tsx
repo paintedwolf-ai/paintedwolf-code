@@ -468,4 +468,50 @@ describe("MarkSecretDialog layout", () => {
       "The file is not modified",
     );
   });
+
+  it("delivers an unresolved cleanup warning after dismissal without resetting a newer dialog", async () => {
+    let rejectFirst!: (err: unknown) => void;
+    const markFirst = vi.fn(() => new Promise<string>((_res, rej) => { rejectFirst = rej; }));
+    const markSecond = vi.fn(async () => "KEY_B");
+    const onError = vi.fn();
+    const onMarked = vi.fn();
+    const targetA = target({ path: "Message draft", scope: "chat", mark: markFirst });
+    const targetB = target({ path: ".env", scope: "project", mark: markSecond });
+    const [activeTarget, setActiveTarget] = createSignal<MarkSecretTarget | null>(targetA);
+
+    render(() => (
+      <MarkSecretDialog
+        target={activeTarget()}
+        onClose={() => setActiveTarget(null)}
+        onMarked={onMarked}
+        onError={onError}
+      />
+    ));
+
+    await screen.findByTestId("mark-secret-dialog");
+    await waitFor(() => expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("36 characters"));
+    fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "KEY_A" } });
+    fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Purpose A" } });
+    flush();
+    fireEvent.click(screen.getByTestId("mark-secret-submit"));
+    await waitFor(() => expect(markFirst).toHaveBeenCalledTimes(1));
+
+    // Dismiss A and open B before A settles with an unresolved cleanup failure.
+    flush(() => setActiveTarget(null));
+    flush(() => setActiveTarget(targetB));
+    await screen.findByTestId("mark-secret-dialog");
+    await waitFor(() => expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("36 characters"));
+    fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "KEY_B" } });
+    fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Purpose B" } });
+    flush();
+
+    rejectFirst(new MarkSecretFailure(SECRET_SPAN_COPY.markLeftSecretActive, { unresolvedCleanup: true }));
+    await waitFor(() => expect(onError).toHaveBeenCalledExactlyOnceWith(SECRET_SPAN_COPY.markLeftSecretActive));
+
+    // Dialog B remains intact with its inputs and submits cleanly.
+    expect((screen.getByTestId("mark-secret-name") as HTMLInputElement).value).toBe("KEY_B");
+    expect((screen.getByTestId("mark-secret-submit") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("mark-secret-submit"));
+    await waitFor(() => expect(onMarked).toHaveBeenCalledExactlyOnceWith("KEY_B"));
+  });
 });

@@ -559,16 +559,19 @@ it("keeps select-all copy and handle.content aligned with the still-painted dele
 
   const editor = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
   editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
-  let copied = "";
-  const copyEvent = new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
-  Object.defineProperty(copyEvent, "clipboardData", {
-    value: { setData: (_type: string, value: string) => { copied = value; } },
-  });
-  editor.contentDOM.dispatchEvent(copyEvent);
-  await waitFor(() => expect(firstContent).toHaveBeenCalledTimes(2));
+  const writeText = vi.fn(async (_text: string) => undefined);
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    const copyEvent = new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    editor.contentDOM.dispatchEvent(copyEvent);
+    await waitFor(() => expect(firstContent).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("before-only\n"));
+  } finally {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+  }
   expect(firstContent).toHaveBeenLastCalledWith("before");
   expect(secondContent).not.toHaveBeenCalled();
-  expect(copied === "" || copied === "before-only\n").toBe(true);
 
   releaseSecondPresentation();
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("second-after"));

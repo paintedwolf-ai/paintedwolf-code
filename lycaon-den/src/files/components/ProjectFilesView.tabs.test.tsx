@@ -10,7 +10,7 @@ import { applyFilesBufferLoad, applyFilesBufferDraft } from "../documents/projec
 import { setFilesBufferPinned } from "../documents/project-files-buffers.ts";
 import { updateFileTabDropTarget } from "../../platform/windows/item-windows.ts";
 import { beginShellLayoutBusy, endShellLayoutBusy, resetShellLayoutBusyForTests } from "../../shell/shell-layout-busy.ts";
-import { projectFilesState } from "../documents/files-buffer-state.ts";
+import { filesBufferText, projectFilesState } from "../documents/files-buffer-state.ts";
 import { readSourceText } from "../../test/stylesheet-source.ts";
 
 const { fileTabDragListeners } = filesViewTestFakes();
@@ -62,6 +62,8 @@ describe("ProjectFilesView stage chrome", () => {
     resetShellLayoutBusyForTests();
     beginShellLayoutBusy();
     window.dispatchEvent(new Event("resize"));
+    // Flush queued rAF/timers while layout is still busy to prove no measurement runs.
+    await new Promise((resolve) => setTimeout(resolve, 60));
     expect(getRect).not.toHaveBeenCalled();
     expect(updateTarget).not.toHaveBeenCalled();
 
@@ -241,7 +243,8 @@ describe("ProjectFilesView stage chrome", () => {
     const appStore = createAppStore();
     appStore.actions.setSidecarStatus("connected");
     const keys: string[] = [];
-    for (const path of ["a.ts", "b.ts", "c.ts"]) {
+    const drafts = new Map<string, string>();
+    for (const [path, draft] of [["a.ts", "draft-alpha"], ["b.ts", "draft-beta"], ["c.ts", "draft-gamma"]] as const) {
       const key = openFilesBuffer(PROJECT, {
         intent: "permanent",
         rootId: "r1",
@@ -260,8 +263,9 @@ describe("ProjectFilesView stage chrome", () => {
         size_bytes: 4,
         sha256: "sha",
       });
-      applyFilesBufferDraft(PROJECT, key, "dirty");
+      applyFilesBufferDraft(PROJECT, key, draft);
       keys.push(key);
+      drafts.set(key, draft);
     }
 
     const { unmount } = render(() => (
@@ -289,6 +293,11 @@ describe("ProjectFilesView stage chrome", () => {
     fireEvent.click(screen.getByTestId("editor-unsaved-cancel"));
     flush();
     expect(projectFilesState(PROJECT).order).toHaveLength(3);
+    for (const [key, expectedDraft] of drafts) {
+      const buf = projectFilesState(PROJECT).byKey[key];
+      expect(buf?.dirty).toBe(true);
+      expect(buf ? filesBufferText(buf) : "").toBe(expectedDraft);
+    }
     expect(screen.queryByTestId("editor-unsaved-dialog")).toBeNull();
     unmount();
   });

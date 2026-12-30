@@ -497,3 +497,111 @@ it("distinguishes own in-flight discard from true supersession and ignores stale
   expect(setSaveError).not.toHaveBeenCalled();
   expect(confirmations.confirm()).toEqual({ intent: "close", key: second });
 });
+
+it("rejected discard cancels only its own waiting editor action without cancelling a newer one", async () => {
+  const first = dirtyFile("drafts/first.md");
+  const second = dirtyFile("drafts/second.md");
+  let rejectFirstDiscard!: (err: Error) => void;
+  let resolveSecondDiscard!: () => void;
+  let step = 0;
+  const discardBuffer = vi.fn(() => {
+    step++;
+    if (step === 1) return new Promise<void>((_res, rej) => { rejectFirstDiscard = rej; });
+    return new Promise<void>((res) => { resolveSecondDiscard = res; });
+  });
+  const setSaveError = vi.fn();
+  const confirmations = createRoot((dispose) => {
+    onTestFinished(dispose);
+    return createFileConfirmations({
+      projectId: () => project,
+      state: () => projectFilesState(project),
+      closeBuffer: (key, options) => closeFilesBuffer(project, key, options),
+      closeBuffers: (keys, options) => closeFilesBuffers(project, keys, options),
+      reloadBuffer: vi.fn(),
+      discardBuffer,
+      performSave: vi.fn(async () => true),
+      saveable: () => true,
+      setSaveError,
+    });
+  });
+
+  const actionA = confirmations.ensureCleanDiskForEditorAction(first);
+  flush();
+  confirmations.onConfirmDiscard();
+  flush();
+
+  // Start a newer editor action B before A's discard rejects.
+  const actionB = confirmations.ensureCleanDiskForEditorAction(second);
+  flush();
+  confirmations.onConfirmDiscard();
+  flush();
+
+  rejectFirstDiscard(new Error("first discard failed"));
+  await expect(actionA).resolves.toBe("cancel");
+  expect(setSaveError).not.toHaveBeenCalled();
+
+  resolveSecondDiscard();
+  await expect(actionB).resolves.toBe("proceed");
+});
+
+it("confirming a foreign-delete bulk close closes only the asked-about buffers, keeping other checkouts and worker files open", async () => {
+  const primary = openFilesBuffer(project, {
+    intent: "permanent",
+    rootId: root,
+    rootLabel: "repo",
+    path: "shared.ts",
+    branchId: "",
+  });
+  applyFilesBufferLoad(project, primary, {
+    file_id: "", version_id: "", workspace_id: "workspace", workspace_kind: "project",
+    path: "shared.ts", content: "base", writable: true, size_bytes: 4, sha256: "base",
+    over_limit: false, binary: false,
+  });
+  applyFilesBufferDraft(project, primary, "draft");
+  const siblingKey = openFilesBuffer(project, {
+    intent: "permanent",
+    rootId: root,
+    rootLabel: "repo",
+    path: "shared.ts",
+    branchId: "worktree:wt-sibling",
+    worktreeId: "wt-sibling",
+  });
+  const workerKey = openFilesBuffer(project, {
+    intent: "permanent",
+    rootId: root,
+    rootLabel: "repo",
+    path: "shared.ts",
+    jobId: "job-1",
+    workspaceKey: "worker:job-1",
+  });
+  expect(primary).not.toBe(siblingKey);
+  expect(primary).not.toBe(workerKey);
+
+  const confirmations = createRoot((dispose) => {
+    onTestFinished(dispose);
+    return createFileConfirmations({
+      projectId: () => project,
+      state: () => projectFilesState(project),
+      closeBuffer: (key, options) => closeFilesBuffer(project, key, options),
+      closeBuffers: (keys, options) => closeFilesBuffers(project, keys, options),
+      reloadBuffer: vi.fn(),
+      discardBuffer: vi.fn(async () => undefined),
+      performSave: vi.fn(async () => true),
+      saveable: () => true,
+      setSaveError: vi.fn(),
+    });
+  });
+
+  confirmations.setBulkClose({
+    keys: [primary],
+    dirtyKeys: [primary],
+  });
+  confirmations.setConfirm({ intent: "bulk-close", fileNames: ["shared.ts"] });
+  flush();
+  confirmations.onConfirmDiscard();
+  flush();
+
+  expect(projectFilesState(project).byKey[primary]).toBeUndefined();
+  expect(projectFilesState(project).byKey[siblingKey]).toBeDefined();
+  expect(projectFilesState(project).byKey[workerKey]).toBeDefined();
+});
