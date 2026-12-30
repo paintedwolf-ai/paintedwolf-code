@@ -12,7 +12,7 @@ import { resetComposerDocumentStoreForTests } from "./composer-document-store.ts
 import { promptPartsFromPendingAttachments } from "./prompt-parts.ts";
 import { retainedComposerAttachment } from "./composer-attachment-persistence.ts";
 import { attachmentChipDetail, attachmentPreviewSnippet, countsAsImage, revokeComposerAttachment } from "./composer-attachments.ts";
-import { pendingAttachmentsFromRestore } from "../transcript/content/restore-attachments.ts";
+import { restorePendingAttachments } from "../transcript/content/restore-attachments.ts";
 import { projectUserMessageParts, transcriptChipTarget } from "../transcript/content/user-message-parts.ts";
 
 vi.mock("../../platform/files/read-path-bytes.ts", () => ({ readPathBytes: vi.fn(), importPathKind: vi.fn() }));
@@ -123,7 +123,7 @@ describe("live file references", () => {
     const projected = projectUserMessageParts("", parts);
     expect(projected.chips[0]).toMatchObject({ kind: "external-file", detail: "/outside/shot.png" });
     expect(transcriptChipTarget(projected.chips[0]!)).toBeNull();
-    const pending = pendingAttachmentsFromRestore({ ...destination, project: undefined, contentParts: parts, artifactIds: ["derived", "independent"] });
+    const pending = restorePendingAttachments({ ...destination, project: undefined, contentParts: parts, artifactIds: ["derived", "independent"] }).pending;
     expect(pending).toMatchObject([{ kind: "artifact", artifactId: "independent" }, { kind: "external-file", path: "/outside/shot.png", mediaType: "image/png" }]);
     expect(promptPartsFromPendingAttachments(pending).references).toEqual([
       { kind: "artifact", project_id: "project", artifact_id: "independent" },
@@ -134,14 +134,14 @@ describe("live file references", () => {
   it("restores uploaded image blobs once, preserving an unrelated artifact", () => {
     const parts = [{ content: "upload", origin: "attachment" as const, authority: "none" as const, trust_tier: "untrusted" as const,
       source: "shot.png", media_type: "image/png", attachment_kind: "image" as const, blob_id: "a".repeat(64), size_bytes: 10, artifact_id: "upload-derived" }];
-    const pending = pendingAttachmentsFromRestore({ ...destination, project: undefined, contentParts: parts, artifactIds: ["upload-derived", "independent"] });
+    const pending = restorePendingAttachments({ ...destination, project: undefined, contentParts: parts, artifactIds: ["upload-derived", "independent"] }).pending;
     expect(pending).toMatchObject([{ kind: "artifact", artifactId: "independent" }, { kind: "image", blobId: "a".repeat(64) }]);
   });
 
   it("restores an external folder without requiring a project root", () => {
     const parts = [{ content: "folder", origin: "retrieval" as const, authority: "none" as const, trust_tier: "untrusted" as const,
       reference_kind: "external_folder" as const, path: "/outside/folder" }];
-    expect(pendingAttachmentsFromRestore({ ...destination, project: undefined, contentParts: parts })).toMatchObject([{ kind: "external-folder", path: "/outside/folder" }]);
+    expect(restorePendingAttachments({ ...destination, project: undefined, contentParts: parts }).pending).toMatchObject([{ kind: "external-folder", path: "/outside/folder" }]);
   });
 
   it("releases locally measured path image previews", () => {
@@ -448,7 +448,7 @@ describe("live file references", () => {
         path: "./@assets/notes.txt",
       },
     ];
-    const restored = pendingAttachmentsFromRestore({ ...destination, project, contentParts: parts });
+    const restored = restorePendingAttachments({ ...destination, project, contentParts: parts }).pending;
     const persisted = restored.map((a) => retainedComposerAttachment(a, "project")!);
     expect(promptPartsFromPendingAttachments(persisted).references).toEqual([
       { kind: "path-file", project_id: "project", root_id: "root-b", path: "@assets/notes.txt" },
