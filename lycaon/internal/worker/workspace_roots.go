@@ -38,11 +38,11 @@ func TaskRootRefs(ctx context.Context, task *api.WorkerTask, projects ProjectSto
 		return refs
 	}
 	if strings.TrimSpace(task.ParentSessionID) == "" && projects != nil && strings.TrimSpace(task.ProjectID) != "" {
-		if p, err := projects.Get(ctx, task.ProjectID); err == nil && p != nil {
-			if refs := project.RootRefsFrom(p); len(refs) > 0 {
-				return refs
-			}
+		p, err := projects.Get(ctx, task.ProjectID)
+		if err != nil || p == nil {
+			return nil
 		}
+		return project.RootRefsFrom(p)
 	}
 	path := strings.TrimSpace(task.WorkspacePath)
 	rootID := strings.TrimSpace(task.WorkspaceRootID)

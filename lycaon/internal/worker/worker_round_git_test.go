@@ -62,7 +62,7 @@ func TestEveryRoundOfAWorkerCommitsInItsFolder(t *testing.T) {
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child"})
 	testutil.FailErr(t, "create worker", err)
 	child := &api.Session{ID: "child", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", WorkspacePath: dir, WorkspaceRootID: "root-id"}
-	mutations := native.GitMutations{Git: git.NewManager(), PrivateGit: privateGit, Boundary: sandbox.NewBoundary(
+	mutations := native.GitMutations{Git: git.NewManagerAt(t.TempDir()), PrivateGit: privateGit, Boundary: sandbox.NewBoundary(
 		sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true},
 		[]sandbox.ToolProfile{{ID: "implementer", Tools: map[string]bool{"write": true, "git_commit": true}}})}
 
@@ -104,7 +104,7 @@ func TestEveryRoundOfAWorkerCommitsInItsFolder(t *testing.T) {
 		return err
 	})
 	commitInRound("job-2", func() error {
-		_, err := records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "go on"})
+		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local", Instruction: "go on"})
 		return err
 	})
 }

@@ -47,7 +47,7 @@ func TestRecordedLaneAfterRestart(t *testing.T) {
 	testutil.FailErr(t, "damage branch record", os.WriteFile(filepath.Join(metaDir, "state.json"), []byte("{"), 0o600))
 	f.db = testdbfixture.OpenPath(t, path)
 	f.records = workerrecords.New(f.db)
-	f.svc.Reader = workerops.NewReader(f.records, f.jobs, f.dec, nil)
+	f.svc.Reader = workerops.NewReader(f.records, f.jobs, f.dec, nil, nil)
 	board := workerroster.Source{Reader: f.svc.Reader}
 	rows, err := board.Board(t.Context(), "coord")
 	testutil.FailErr(t, "board", err)

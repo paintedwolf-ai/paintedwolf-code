@@ -32,7 +32,7 @@ const (
 
 // WorkerToolDeps wires the worker tools.
 type WorkerToolDeps struct {
-	Lanes *WorkerLanes
+	Lanes            *WorkerLanes
 	Ops              *workerops.Service
 	Queue            WorkerQueue
 	Tasks            WorkerTasks
@@ -176,7 +176,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			taskScope.Paths = append([]string(nil), w.Files...)
 		}
 		if taskScope.Mode == api.TaskScopeModeWrite && len(tctx.Source.Roots) > 0 {
-			if deps.Lanes == nil || deps.Lanes.Lanes == nil {
+			if deps.Lanes == nil || deps.Lanes.Lanes == nil || deps.Lanes.lineage == nil {
 				return api.WorkerTask{}, fmt.Errorf("worker lanes unavailable")
 			}
 			lanes := deps.Lanes

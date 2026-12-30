@@ -38,6 +38,7 @@ import (
 )
 
 type workerToolsFixture struct {
+	lanes      *WorkerLanes
 	db         *db.Store
 	queue      *SQLQueue
 	promotions *PromotionStore
@@ -76,7 +77,10 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
-	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}))
+	manager := workspace.NewManager(t.TempDir(), workspace.HostSelector(), workspace.Filesystem{})
+	f.lanes = &WorkerLanes{Lanes: workerlane.New(manager, f.records), Records: f.records, State: workerlane.NewM14State(services.Tasks)}
+	f.queue.Branches.SetWorkerLanes(f.lanes)
+	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Lanes: f.lanes, Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}))
 	return f
 }
 
@@ -194,6 +198,7 @@ func TestInstructWorkerWithNewBriefPassesUpdatedCharter(t *testing.T) {
 	var gotInstructions string
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterWorkerTools(reg, WorkerToolDeps{
+		Lanes: f.lanes,
 		Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)),
 		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
 			gotCharter = brief
@@ -462,6 +467,7 @@ func TestPrerequisiteFollowsTheProducersLatestRound(t *testing.T) {
 func TestTaskStartsANamedWorker(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
+		Lanes: f.lanes,
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
 		Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 	}))
@@ -600,8 +606,7 @@ func TestStackedLaneStartsOnTheBaseResult(t *testing.T) {
 		Name: "stacked", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: "result-job-1",
 	})
 	testutil.FailErr(t, "create stacked worker", err)
-	svc := workerlane.New(workspace.NewManager(t.TempDir(), workspace.HostSelector(), workspace.Filesystem{}), f.records)
-	facts, err := svc.FactsFor(t.Context(), nil, nil, reconstructible{}, f.coord, stacked.WorkerID, workerlane.Assignment{Write: true})
+	facts, err := f.lanes.Lanes.FactsFor(t.Context(), nil, nil, reconstructible{}, f.coord, stacked.WorkerID, workerlane.Assignment{Write: true})
 	testutil.FailErr(t, "stacked facts", err)
 	if facts.BaseResultID != "result-job-1" || facts.BaseCheckpoint != "checkpoint-1" || !facts.HasUnlandedBase() {
 		t.Fatalf("stacked facts = %+v", facts)
@@ -635,6 +640,7 @@ func (unreadableStoppedWorker) WorkerStoppedWithWorkLeft(context.Context, worker
 func TestReviewStartsAndReportsAnUnreadableSubjectWorker(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
+		Lanes: f.lanes,
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records,
 		Reviews: unreadableStoppedWorker{f.ops}, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 	}))
@@ -660,6 +666,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	var accounted []string
 	f.ops.Accounted = func(_ string, jobs []string) { accounted = append(accounted, jobs...) }
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
+		Lanes: f.lanes,
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(),
 		WorkerRecords: f.records, Reviews: f.ops, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 	}))
@@ -824,6 +831,7 @@ func TestInstructWorkerComposesAssignmentPrompt(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	failNext := true
 	testutil.FailErr(t, "register", RegisterWorkerTools(reg, WorkerToolDeps{
+		Lanes: f.lanes,
 		Ops:   f.ops,
 		Queue: f.queue,
 		Tasks: f.queue.reads,

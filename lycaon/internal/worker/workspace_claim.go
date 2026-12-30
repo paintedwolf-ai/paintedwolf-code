@@ -123,7 +123,7 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		return nil
 	}
 	b.mu.Lock()
-	ws, projects, sessionRoots, baselines, lanes := b.workerWorkspace, b.projects, b.sessionRoots, b.baselines, b.lanes
+	ws, projects, sessionRoots, baselines := b.workerWorkspace, b.projects, b.sessionRoots, b.baselines
 	b.mu.Unlock()
 	if ws == nil || baselines == nil {
 		return ErrWorkerBranchClaimFailed

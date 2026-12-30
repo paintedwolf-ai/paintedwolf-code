@@ -246,11 +246,11 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	if sel.FromCheckpoint != "" && req.Facts.HasUnlandedBase() {
 		prepBaseResultID = req.Facts.BaseResultID
 	}
-	if latest.BindingGeneration > req.Facts.Generation && req.Facts.Generation > 0 && !replay {
-		return Binding{}, fmt.Errorf("worker lane changed during preparation")
-	}
-	if replay && latest.BaseResultID == prepBaseResultID && latest.StartLeftOut == req.Facts.StartLeftOut {
-		return Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration, Action: sel.Action}, nil
+	if latest.BindingGeneration > req.Facts.Generation && !replay {
+		latest, replay, err = s.current(ctx, req.Actor, req.WorkerID, nil)
+		if err != nil {
+			return Binding{}, err
+		}
 	}
 	targetRoots := req.Roots
 	targetActiveRootID := req.ActiveRootID
@@ -264,6 +264,18 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 			targetActiveRootID = primaryRootID(subjectRoots)
 		} else if err := s.verifyCheckpointMatchesRoots(ctx, sel.FromCheckpoint, req.Facts.BaseResultID, req.Roots); err != nil {
 			return Binding{}, err
+		}
+	}
+	if replay && latest.BaseResultID == prepBaseResultID && latest.StartLeftOut == req.Facts.StartLeftOut {
+		matched, priorRoots, err := LaneMatchesRoots(latest.PreparationRef, targetRoots)
+		if err != nil {
+			return Binding{}, workspaceMismatchForReadErr(latest.PreparationRef, targetRoots, err)
+		}
+		if matched {
+			return Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration, Action: sel.Action}, nil
+		}
+		if req.Facts.HoldsOpenWork() {
+			return Binding{}, workspaceMismatchForFacts(priorRoots, targetRoots, req.Facts)
 		}
 	}
 	generation := latest.BindingGeneration + 1
