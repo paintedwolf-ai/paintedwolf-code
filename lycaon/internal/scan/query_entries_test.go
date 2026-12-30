@@ -72,6 +72,15 @@ func TestFindingEntryQueryBoundsPageWithoutLosingFindings(t *testing.T) {
 	if len(last.Findings) != 5 || last.Truncated || last.NextCursor != "" {
 		t.Fatalf("last page = %+v", last)
 	}
+	combined := append(append([]api.SecurityFinding(nil), first.Findings...), last.Findings...)
+	if len(combined) != len(findings) {
+		t.Fatalf("combined findings = %d, want %d", len(combined), len(findings))
+	}
+	for i, want := range findings {
+		if got := combined[i].Fingerprints.Primary; got != want.Fingerprints.Primary {
+			t.Fatalf("finding[%d] fingerprint = %q, want %q", i, got, want.Fingerprints.Primary)
+		}
+	}
 }
 
 func seedFindingEntryQuery(t *testing.T, findings []api.SecurityFinding) (*SQLStore, *api.CodeScan) {
