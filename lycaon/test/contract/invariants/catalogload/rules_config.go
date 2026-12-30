@@ -105,7 +105,7 @@ var rulesConfig = []invariants.Invariant{{
 					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s rule %s: whitelist: %v", name, rule.ID, err)
 				}
 				for _, id := range boolexpr.CollectIdents(tree) {
-					if !strings.HasPrefix(id, "posture_is_") && !knownWhenKey(reg, id) {
+					if !knownWhenKey(reg, id) {
 						r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s rule %s: canonical %q names the unknown key %s", name, rule.ID, canon, id)
 					}
 				}

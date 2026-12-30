@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 

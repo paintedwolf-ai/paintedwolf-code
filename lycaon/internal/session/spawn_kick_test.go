@@ -123,13 +123,13 @@ func TestSpawnChildMissingKickTemplateSoftFails(t *testing.T) {
 	}
 }
 
-func TestListToolsForPromptSpecHidesDelegation(t *testing.T) {
+func TestListToolsForPromptSpecOffersWorkersNotDelegation(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureSpec)
 	ctx := context.Background()
 	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
 	testutil.FailErr(t, "list tools", err)
-	if hasTool(listed, "task") || hasTool(listed, "plan_from_blueprint") {
-		t.Fatalf("spec posture must hide delegation tools, got %v", toolNames(listed))
+	if !hasTool(listed, "task") || hasTool(listed, "plan_from_blueprint") {
+		t.Fatalf("spec posture must offer research workers and hide delegation tools, got %v", toolNames(listed))
 	}
 	assertPromptCommand(t, listed)
 	if !hasTool(listed, "workflow_compose") {
