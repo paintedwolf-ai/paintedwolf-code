@@ -197,7 +197,7 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 		}
 	}
 	for _, ins := range inserts {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at, expires_at, authority_format, authority_digest, authority_body)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at, expires_at, authority_format, authority_digest, authority_body)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ins.chatSessionID, ins.id, ins.checkpointID, ins.deltaJSON, ins.createdAt, ins.expiresAt, ins.authorityFormat, ins.authorityDigest, ins.authorityBody); err != nil {
 			return err
