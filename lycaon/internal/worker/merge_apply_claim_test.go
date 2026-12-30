@@ -522,7 +522,12 @@ func TestPromoteOverlayUnfinishedTransactionKeepsResultAndLandsAfterRecovery(t *
 	testutil.FailErr(t, "PreviewForSession", err)
 
 	// Leave an unsettled promotion journal on disk as if an earlier landing stopped before recovery.
-	txDir := promoteTransactionDir(dataDir, jobID)
+	task, ok := q.reads.Get(jobID)
+	if !ok {
+		t.Fatalf("missing seeded worker task %s", jobID)
+	}
+	hostDataDir := svc.hostDataDirFor(task)
+	txDir := promoteTransactionDir(hostDataDir, jobID)
 	_, err = checkpoint.BeginTransaction(checkpoint.TransactionConfig{
 		Dir: txDir,
 		ID:  promoteTransactionID(jobID),
@@ -554,12 +559,12 @@ func TestPromoteOverlayUnfinishedTransactionKeepsResultAndLandsAfterRecovery(t *
 	if strings.Contains(rendered, "reject_overlay") || strings.Contains(rendered, "re-dispatch") {
 		t.Fatalf("refusal text for unfinished transaction offered discard or re-dispatch: %s", rendered)
 	}
-	task, ok := q.reads.Get(jobID)
+	task, ok = q.reads.Get(jobID)
 	if !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("worker task status after refused landing = %+v, want pending", task)
 	}
 
-	found, err := recoverPromoteTransaction(ctx, dataDir, jobID, PromoteRootsForTask(task, nil), task)
+	found, err := recoverPromoteTransaction(ctx, hostDataDir, jobID, PromoteRootsForTask(task, nil), task)
 	testutil.FailErr(t, "recoverPromoteTransaction", err)
 	if !found {
 		t.Fatal("recoverPromoteTransaction did not find seeded unfinished transaction")
