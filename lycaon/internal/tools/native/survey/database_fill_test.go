@@ -1,14 +1,19 @@
 package survey
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // A new source uses the same committed facts as the first question.
@@ -34,5 +39,79 @@ func TestWholeQuestionReadsEveryImport(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type heldExtractor struct {
+	declindex.DeclarationExtractor
+	reached, resume chan struct{}
+}
+
+func (e heldExtractor) ExtractDeclarations(ctx context.Context, path string, content []byte) declindex.DeclarationExtraction {
+	if path == "second.py" {
+		close(e.reached)
+		select {
+		case <-e.resume:
+		case <-ctx.Done():
+		}
+	}
+	return e.DeclarationExtractor.ExtractDeclarations(ctx, path, content)
+}
+
+func TestQuestionsJoinTheSameRead(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	root := t.TempDir()
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	catalog := sourcecatalog.New()
+	defer func() { testutil.FailErr(t, "drain", catalog.Drain(t.Context())) }()
+	writeSurveyFixtureFile(t, root, "first.py", []byte("import decimal\n"))
+	first, seed, _ := scopedSource(t, root, tc)
+	first.Catalog = catalog
+	_, _, err := seed.LoadQuestion(t.Context(), []string{"imports"}, relation.Question{})
+	testutil.FailErr(t, "first import", err)
+	writeSurveyFixtureFile(t, root, "second.py", []byte("import bisect\n"))
+	req, facts := first.factQuery()
+	held := heldExtractor{req.Extractor, make(chan struct{}), make(chan struct{})}
+	resume := sync.OnceFunc(func() { close(held.resume) })
+	defer resume()
+	req.Extractor = held
+	catalog.Trees.FillFacts(t.Context(), req, facts)
+	testutil.AwaitClosed(t, "reading second file", held.reached)
+
+	type result struct {
+		rows int
+		ok   bool
+		err  error
+	}
+	for _, stop := range []bool{true, false} {
+		view, source, _ := scopedSource(t, root, tc)
+		view.Catalog = catalog
+		reused := workcount.For("catalog_declaration_files_reused")
+		before := reused.Count(view.Root.ID)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan result, 1)
+		go func() {
+			answer, ok, err := source.LoadQuestion(ctx, []string{"imports"}, relation.Question{})
+			done <- result{len(answer.Tables["imports"]), ok, err}
+		}()
+		testutil.WaitFor(t, "question sees first file", func() bool {
+			return len(done) > 0 || reused.Count(view.Root.ID) > before
+		})
+		if stop {
+			cancel()
+		} else {
+			resume()
+		}
+		got := testutil.Receive(t, "answer", done)
+		cancel()
+		if stop {
+			var progress *relation.Filling
+			if got.ok || got.rows != 0 || !errors.Is(got.err, context.Canceled) || !errors.As(got.err, &progress) || progress.Read != 1 || progress.Total != 2 {
+				t.Fatalf("stop gave %+v, progress %+v", got, progress)
+			}
+		} else if got.err != nil || !got.ok || got.rows != 2 {
+			t.Fatalf("completed read gave %+v", got)
+		}
 	}
 }

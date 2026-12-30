@@ -18,11 +18,11 @@ func TestGraphErrorKinds(t *testing.T) {
 	stopped := errors.Join(&relation.Filling{Read: 2, Total: 3}, context.Canceled)
 	limit := &hardening.Limit{Time: 15 * time.Second}
 	for err, want := range map[error]ErrorKind{
-		graph.ErrLimit:              BudgetExceeded,
-		graphsql.ErrGeneration:      Stale,
-		graph.ErrRevoked:            SourceChanged,
-		stopped:                     Interrupted,
-		errors.Join(limit, stopped): Filling,
+		graph.ErrLimit:                       BudgetExceeded,
+		graphsql.ErrGeneration:               Stale,
+		graph.ErrRevoked:                     SourceChanged,
+		stopped:                              Interrupted,
+		errors.Join(limit, stopped):          Filling,
 		errors.Join(limit, context.Canceled): BudgetExceeded,
 	} {
 		wrapped := &StatementError{Index: 1, Err: fmt.Errorf("vtab: %w", err)}

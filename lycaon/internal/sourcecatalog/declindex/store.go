@@ -563,14 +563,14 @@ type Store struct {
 	// finishing last can never overwrite rows published by a newer scan.
 	genSeq atomic.Uint64
 
-	mu              sync.Mutex
-	retired         bool
-	retiring        bool
-	retireUnlink    bool
-	retireUnlinked  bool
-	retireErr       error
-	retireDone      chan struct{}
-	touched         time.Time
+	mu             sync.Mutex
+	retired        bool
+	retiring       bool
+	retireUnlink   bool
+	retireUnlinked bool
+	retireErr      error
+	retireDone     chan struct{}
+	touched        time.Time
 	// invalidationSeq counts from zero in each Store, so it is never stored.
 	invalidationSeq uint64
 	dirtyAllSeq     uint64

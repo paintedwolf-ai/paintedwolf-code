@@ -49,8 +49,8 @@ type FactQuery struct {
 	MaxUnread int
 	// WaitForFill leaves every missing file to the shared background read.
 	WaitForFill bool
-	read      func(FactSnapshot) error
-	unread    *filefacts.Unread
+	read        func(FactSnapshot) error
+	unread      *filefacts.Unread
 }
 
 // keepsFailures reports whether files that failed and have not changed stay
