@@ -72,7 +72,6 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 	f.ops = &workerops.Service{
 		Reader:           workerops.Reader{Records: f.records, Jobs: f.queue.reads, Decisions: f.decisions},
 		Agents:           prompts.AgentMutationCapable,
-		WakeParked:       func(context.Context, string) error { return nil },
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}))

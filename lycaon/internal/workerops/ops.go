@@ -2,6 +2,7 @@ package workerops
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,9 +101,22 @@ type RoundJob struct {
 	ScopeMode    string
 }
 
-// Enqueuer enqueues a round's job on the worker's child session and returns
-// its id; a replayed call returns the job it enqueued before.
-type Enqueuer func(ctx context.Context, job RoundJob) (jobID, executionTarget string, err error)
+// JobInsert inserts the round's worker job row inside the workerrecords
+// transaction that records the round.
+type JobInsert func(ctx context.Context, tx *sql.Tx) error
+
+// JobTxHooks inserts the round's worker job row and stages its outbox event
+// inside the workerrecords transaction that records the round.
+type JobTxHooks struct {
+	Insert   JobInsert
+	Announce JobInsert
+}
+
+// Enqueuer prepares and admits a round's job on the worker's child session,
+// then runs write with the prepared job id, execution target, and transactional
+// hooks, returning the stored worker task (whether freshly written or observed
+// as an existing receipt when write was skipped).
+type Enqueuer func(ctx context.Context, job RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks JobTxHooks) error) (api.WorkerTask, error)
 
 // AgentLane reports whether an agent writes, and whether it is known.
 type AgentLane func(agentType string) (write, ok bool)
@@ -134,11 +148,6 @@ type Service struct {
 	// Accounted hears of results an operation accounted for, by job, so the
 	// checklist latch can release them.
 	Accounted func(sessionID string, jobIDs []string)
-	// Release makes a round's job, enqueued held, claimable once the round
-	// is recorded.
-	Release func(ctx context.Context, jobID string) error
-	// Cancel ends a job queued for a round that was not admitted.
-	Cancel func(ctx context.Context, jobID string, result *api.WorkerResult) error
 	// ResumeReadyWaits resumes workers whose waits are over, which an unread
 	// instruction makes them. The queue asks on its own; asking after a stored
 	// instruction only has the worker read it sooner.
@@ -249,25 +258,43 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			return Receipt{}, refusal(snap, workerstate.OpInstruct)
 		}
 	}
-	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
-	if err != nil {
-		return Receipt{}, err
-	}
-	start, err := s.Reader.Records.AdmitRound(ctx, actor, op, w.ID, workerrecords.RoundSpec{
-		JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-		ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
-	})
-	if err != nil {
-		if workerrecords.AdmissionRefused(err) {
-			// The job was queued held for this round, so nothing else will end it.
-			err = errors.Join(err, s.Cancel(context.WithoutCancel(ctx), jobID, nil))
+	var (
+		receipt Receipt
+		wrote   bool
+	)
+	if _, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope}, func(ctx context.Context, jobID, target string, hooks JobTxHooks) error {
+		res, err := s.Reader.Records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{
+			Actor:            actor,
+			RoundOp:          op,
+			ExistingWorkerID: w.ID,
+			RoundSpec: workerrecords.RoundSpec{
+				StartedBy: api.WorkerRoundStartedByInstruction,
+				JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+				ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
+			},
+			InsertJob:   hooks.Insert,
+			AnnounceJob: hooks.Announce,
+		})
+		if err != nil {
+			return err
 		}
+		receipt = s.started(actor, w, res.Round)
+		wrote = true
+		return nil
+	}); err != nil {
 		return Receipt{}, staleRound(w.Name, err)
 	}
-	if in.AgentType != "" {
-		w.AgentType = in.AgentType
+	if !wrote {
+		prior, ok, err := s.replay(ctx, actor, op, snap)
+		if err != nil {
+			return Receipt{}, err
+		}
+		if !ok {
+			return Receipt{}, workerrecords.ErrOperationConflict
+		}
+		return prior, nil
 	}
-	return s.started(ctx, actor, w, start)
+	return receipt, nil
 }
 
 // answeredResult is the unaccounted result an instruction to a delivered
@@ -280,17 +307,13 @@ func answeredResult(snap Snapshot) string {
 	return result.ResultID
 }
 
-// started carries out what follows from a recorded round. Every step reads the
-// stored state, so a repeated instruction carries out what the first left.
-func (s *Service) started(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, start workerrecords.RoundReceipt) (Receipt, error) {
+// Replaying a commit also finishes its checklist notification.
+func (s *Service) started(actor workerrecords.Actor, w workerrecords.Worker, start workerrecords.RoundReceipt) Receipt {
 	s.accounted(actor.SessionID, start.AccountedJob)
-	if err := s.Release(ctx, start.JobID); err != nil {
-		return Receipt{}, err
-	}
 	return Receipt{
 		Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal,
-		JobID: start.JobID, AgentType: w.AgentType, InstructionSeq: start.InstructionSeq, Accounted: start.Accounted,
-	}, nil
+		WorkerID: start.WorkerID, JobID: start.JobID, ChildSessionID: start.ChildSessionID, AgentType: start.AgentType, InstructionSeq: start.InstructionSeq, Accounted: start.Accounted,
+	}
 }
 
 // queued carries out what follows from an instruction recorded on a running
@@ -299,7 +322,7 @@ func (s *Service) queued(ctx context.Context, w workerrecords.Worker, m workerre
 	s.askForReadyWaits(ctx)
 	return Receipt{
 		Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal,
-		JobID: m.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq,
+		JobID: m.JobID, AgentType: m.AgentType, InstructionSeq: m.Seq,
 	}
 }
 
@@ -319,8 +342,7 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if start.WorkerID != "" && start.WorkerID != snap.Worker.ID {
 			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
-		receipt, err := s.started(ctx, actor, snap.Worker, start)
-		return receipt, err == nil, err
+		return s.started(actor, snap.Worker, start), true, nil
 	case "append_message":
 		var m workerrecords.MessageReceipt
 		if err := json.Unmarshal(raw, &m); err != nil {
