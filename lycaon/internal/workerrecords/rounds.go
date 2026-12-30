@@ -575,7 +575,6 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 	}
 	return StartWorkerResult{Worker: workerReceipt, Round: roundReceipt}, nil
 }
-}
 
 // Rounds lists a worker's rounds in order.
 func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Round, error) {
@@ -602,7 +601,6 @@ func listRounds(ctx context.Context, q *db.Queries, workerID string) ([]Round, e
 	for _, r := range rows {
 		round := resultRound(r)
 		round.ResultID = r.ResultID
->>>>>>> 53e5657f863b376f6e661da68da0ad3bf9a88e27
 		out = append(out, round)
 	}
 	return out, nil
