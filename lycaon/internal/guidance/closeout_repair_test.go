@@ -46,7 +46,7 @@ func TestCitationRepairNamesRejectedOccurrencesAndOffersExactToolReceipts(t *tes
 // attached folder holds it, and names none that cannot be opened.
 func TestUnverifiableCitationNamesItsFile(t *testing.T) {
 	app, docs := t.TempDir(), t.TempDir()
-	for _, file := range []string{filepath.Join(app, "main.go"), filepath.Join(docs, "guide $1.md")} {
+	for _, file := range []string{filepath.Join(app, "main.go"), filepath.Join(app, "unobserved.go"), filepath.Join(docs, "guide $1.md")} {
 		testutil.FailErr(t, "write cited file", os.WriteFile(file, []byte("one\n"), 0o600))
 	}
 	roots := evidence.CitationRoots{ActiveRootID: "app", ProjectDir: app, Roots: []projectroot.RootRef{
@@ -79,6 +79,40 @@ func TestUnverifiableCitationNamesItsFile(t *testing.T) {
 			}
 		})
 	}
+	t.Run("mixed draft picks first eligible unverifiable file and skips unobserved/missing", func(t *testing.T) {
+		cUnobserved := citationmd.Citation{Path: "unobserved.go", Line: 1}
+		cMissing := citationmd.Citation{Path: "gone.go", Line: 9}
+		cFirst := citationmd.Citation{Path: "main.go", Line: 9}
+		cSecond := citationmd.Citation{Path: "@docs/guide $1.md", Line: 9}
+		draft := CloseoutDraft{Occurrences: []DraftOccurrence{
+			{Occurrence: citationmd.Occurrence{Index: 1, Citation: &cUnobserved}, Owner: DraftFieldSynthesis},
+			{Occurrence: citationmd.Occurrence{Index: 2, Citation: &cMissing}, Owner: DraftFieldSynthesis},
+			{Occurrence: citationmd.Occurrence{Index: 3, Citation: &cFirst}, Owner: DraftFieldSynthesis},
+			{Occurrence: citationmd.Occurrence{Index: 4, Citation: &cSecond}, Owner: DraftFieldSynthesis},
+		}}
+		resolved := DraftCitationResolution{Occurrences: []OccurrenceResolution{
+			{OccurrenceIndex: 1, Outcome: CitationNotObserved},
+			{OccurrenceIndex: 2, Outcome: CitationUnverifiable},
+			{OccurrenceIndex: 3, Outcome: CitationUnverifiable},
+			{OccurrenceIndex: 4, Outcome: CitationUnverifiable},
+		}}
+		got, _ := CloseoutRepairHintData(roots, draft, resolved, CloseoutEvidence{Ledger: ev}, nil)["citation_file"].(string)
+		if got != `"$app/main.go"` {
+			t.Fatalf("mixed draft citation_file = %q, want %q", got, `"$app/main.go"`)
+		}
+	})
+	t.Run("unobserved existing file alone yields no citation_file", func(t *testing.T) {
+		cUnobserved := citationmd.Citation{Path: "unobserved.go", Line: 1}
+		draft := CloseoutDraft{Occurrences: []DraftOccurrence{
+			{Occurrence: citationmd.Occurrence{Index: 1, Citation: &cUnobserved}, Owner: DraftFieldSynthesis},
+		}}
+		resolved := DraftCitationResolution{Occurrences: []OccurrenceResolution{
+			{OccurrenceIndex: 1, Outcome: CitationNotObserved},
+		}}
+		if got, _ := CloseoutRepairHintData(roots, draft, resolved, CloseoutEvidence{Ledger: ev}, nil)["citation_file"].(string); got != "" {
+			t.Fatalf("unobserved-only citation_file = %q, want empty", got)
+		}
+	})
 }
 
 func TestHistoricalCitationKeepsExactObservationAndNamespace(t *testing.T) {

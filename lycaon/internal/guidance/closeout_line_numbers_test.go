@@ -362,9 +362,9 @@ func TestRepairOffersWhatTheCoordinatorCanSend(t *testing.T) {
 
 func TestHostClosingStatesStateAndClaimsNothing(t *testing.T) {
 	t.Parallel()
-	ev := evidence.AssembleLedger(catNumbered(1, "a.go", 1))
-	got := HostClosingMarkdownKnown("the limit was reached", ev, true, "- [ ] audit a.go")
-	for _, want := range []string{"ended without a final answer", "the limit was reached", "Nothing below is a finding", "a.go", "- [ ] audit a.go"} {
+	ev := evidence.AssembleLedger(catNumbered(1, "observed_only.go", 1))
+	got := HostClosingMarkdownKnown("the limit was reached", ev, true, "- [ ] audit checklist_only.go")
+	for _, want := range []string{"ended without a final answer", "the limit was reached", "Nothing below is a finding", "observed_only.go", "- [ ] audit checklist_only.go"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("closing lacks %q: %s", want, got)
 		}
