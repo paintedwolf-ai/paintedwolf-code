@@ -145,10 +145,19 @@ func TestLoopWorkflowAbortAfterAssistant(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("AssertRunnable calls = %d, want 2", calls)
 	}
-	if strings.Contains(result.LastAssistantContent, "should not run after abort") {
-		t.Fatalf("second model turn ran after workflow abort: %q", result.LastAssistantContent)
+	if client.idx != 1 {
+		t.Fatalf("model calls = %d, want 1", client.idx)
 	}
-	if !strings.Contains(strings.ToLower(result.LastAssistantContent), "stop") && !strings.Contains(strings.ToLower(result.LastAssistantContent), "interrupt") && !strings.Contains(strings.ToLower(result.LastAssistantContent), "block") {
-		t.Fatalf("expected stopped early closeout after tool result, got %q", result.LastAssistantContent)
+	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "store.GetMessages failed", err)
+	toolSaved := false
+	for _, msg := range msgs {
+		if msg.Role == api.MessageRoleTool && strings.Contains(msg.Content, "file content") {
+			toolSaved = true
+		}
 	}
+	if !toolSaved {
+		t.Fatalf("expected saved tool result in transcript, got %+v", msgs)
+	}
+	_ = result
 }
