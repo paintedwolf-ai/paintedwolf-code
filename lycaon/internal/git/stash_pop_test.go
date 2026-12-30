@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -82,5 +83,48 @@ func TestManagerPopStashAppliesAndDropsOnCleanApply(t *testing.T) {
 	testutil.FailErr(t, "list stashes after clean pop", err)
 	if len(entriesAfter) != 0 {
 		t.Fatalf("stashes after clean pop = %+v, want empty", entriesAfter)
+	}
+}
+
+func TestManagerPopStashForwardsReinstateIndex(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		reinstateIndex bool
+		wantStaged     bool
+	}{
+		{name: "reinstate_index_true", reinstateIndex: true, wantStaged: true},
+		{name: "reinstate_index_false", reinstateIndex: false, wantStaged: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, mgr := initPopStashTestRepo(t)
+			testutil.FailErr(t, "write staged version", os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("staged version\n"), 0o644))
+			gittest.Run(t, dir, "add", "shared.txt")
+			testutil.FailErr(t, "write worktree version", os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("worktree version\n"), 0o644))
+			gittest.Run(t, dir, "stash", "push", "-m", "indexed-stash", "--", "shared.txt")
+
+			res, err := PopStashWith(t.Context(), dir, "", tc.reinstateIndex, mgr.Operate)
+			testutil.FailErr(t, "PopStashWith", err)
+			if !res.Applied.Status.Succeeded() || !res.DropAttempted || !res.Dropped.Status.Succeeded() {
+				t.Fatalf("PopStash = %+v, want succeeded apply and drop", res)
+			}
+
+			gotWorktree, err := os.ReadFile(filepath.Join(dir, "shared.txt"))
+			testutil.FailErr(t, "read worktree shared.txt", err)
+			if string(gotWorktree) != "worktree version\n" {
+				t.Fatalf("worktree shared.txt = %q, want worktree version", string(gotWorktree))
+			}
+
+			stagedFiles := strings.TrimSpace(gittest.Run(t, dir, "diff", "--cached", "--name-only"))
+			if tc.wantStaged {
+				if stagedFiles != "shared.txt" {
+					t.Fatalf("staged files = %q, want shared.txt when reinstateIndex=true", stagedFiles)
+				}
+				if gotIndex := gittest.Run(t, dir, "show", ":shared.txt"); gotIndex != "staged version\n" {
+					t.Fatalf("index shared.txt = %q, want staged version", gotIndex)
+				}
+			} else if stagedFiles != "" {
+				t.Fatalf("staged files = %q, want empty when reinstateIndex=false", stagedFiles)
+			}
+		})
 	}
 }
