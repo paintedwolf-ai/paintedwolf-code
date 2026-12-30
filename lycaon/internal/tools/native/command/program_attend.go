@@ -160,7 +160,11 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 						continue
 					}
 				}
-				return r.continueProgram(callCtx, e, ending, startedAt)
+				res, err := r.continueProgram(callCtx, e, ending, startedAt)
+				if err == nil {
+					stateProgramFeedback(e)
+				}
+				return res, err
 			}
 		case blocked := <-e.park.parks:
 			if parked, ok, _ := r.parkProgram(callCtx, e, ending, blocked); ok {
