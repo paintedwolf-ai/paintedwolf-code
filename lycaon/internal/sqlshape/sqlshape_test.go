@@ -197,8 +197,9 @@ func TestAnalyzeQuestionKindsAndColumnApplicability(t *testing.T) {
 		t.Fatalf("got refusal %+v, want column_not_applicable", ref)
 	}
 
-	// An id alone does not name the kind -> kind_required
-	_, ref = Analyze(
+	// An id alone defers kind resolution to IDKinds: first pass collects BoundIDs,
+	// second pass refuses an unknown id with target_unbound.
+	analysis, ref := Analyze(
 		AnalyzeRequest{
 			SQL:    "SELECT id FROM tasks WHERE id = ? AND state = 'done'",
 			Mode:   ModeSatisfied,
@@ -207,8 +208,24 @@ func TestAnalyzeQuestionKindsAndColumnApplicability(t *testing.T) {
 		cat,
 		AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "tasks", Column: "id"}, {Schema: "main", Relation: "tasks", Column: "state"}}},
 	)
-	if ref == nil || ref.Reason != RefusalKindRequired {
-		t.Fatalf("got refusal %+v, want kind_required", ref)
+	if ref != nil || len(analysis.BoundIDs["tasks"]) != 1 {
+		t.Fatalf("pass 1 got refusal %+v, bound %+v, want nil refusal and 1 bound id", ref, analysis.BoundIDs)
+	}
+	_, ref = Analyze(
+		AnalyzeRequest{
+			SQL:    "SELECT id FROM tasks WHERE id = ? AND state = 'done'",
+			Mode:   ModeSatisfied,
+			Params: []ParamValue{TextParam("missing-id")},
+		},
+		cat,
+		AuthorizerFacts{
+			Compiled: true,
+			Reads:    []AuthorizerRead{{Schema: "main", Relation: "tasks", Column: "id"}, {Schema: "main", Relation: "tasks", Column: "state"}},
+			IDKinds:  map[string]string{},
+		},
+	)
+	if ref == nil || ref.Reason != RefusalTargetUnbound {
+		t.Fatalf("got refusal %+v, want target_unbound", ref)
 	}
 }
 
