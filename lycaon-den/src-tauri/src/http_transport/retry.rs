@@ -378,7 +378,10 @@ mod tests {
         let counter = attempts.clone();
         let entered_backoff = Arc::new(tokio::sync::Notify::new());
         let signal_backoff = entered_backoff.clone();
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let start = Instant::now();
+        let second_attempt_at = Arc::new(std::sync::Mutex::new(None));
+        let record_second = second_attempt_at.clone();
+        let deadline = start + Duration::from_secs(30);
         let handle = tokio::spawn(async move {
             run_with_retry(
                 RetryPolicy {
@@ -393,6 +396,7 @@ mod tests {
                 move |attempt| {
                     let counter = counter.clone();
                     let signal_backoff = signal_backoff.clone();
+                    let record_second = record_second.clone();
                     async move {
                         counter.fetch_add(1, Ordering::SeqCst);
                         if attempt == 1 {
@@ -402,6 +406,7 @@ mod tests {
                                 Some(Duration::from_secs(3)),
                             ))
                         } else {
+                            *record_second.lock().unwrap() = Some(Instant::now());
                             Ok("recovered")
                         }
                     }
@@ -415,6 +420,11 @@ mod tests {
         tokio::time::advance(Duration::from_secs(1)).await;
         assert_eq!(handle.await.unwrap(), Ok("recovered"));
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            second_attempt_at.lock().unwrap().unwrap().duration_since(start),
+            Duration::from_secs(3),
+            "second attempt must run at the exact Retry-After delay"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -425,7 +435,8 @@ mod tests {
         let signal_backoff = entered_backoff.clone();
         let attempts = Arc::new(AtomicUsize::new(0));
         let counter = attempts.clone();
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(30);
 
         let handle = tokio::spawn(async move {
             run_with_retry(
@@ -457,6 +468,11 @@ mod tests {
         tokio::time::advance(CANCEL_POLL_INTERVAL).await;
         assert_eq!(handle.await.unwrap(), Err("cancelled"));
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "cancellation must complete during backoff, not after full 5s delay (elapsed {:?})",
+            start.elapsed()
+        );
     }
 
     #[tokio::test]
