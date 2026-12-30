@@ -848,14 +848,14 @@ type ScanRunsRow struct {
 	DetailPrunedAt       *string
 	LongRunningAt        *string
 	CreatedAt            *string
-	StartedAt            string
+	StartedAt            *string
 	CompletedAt          *string
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
 func (r ScanRunsRow) values() []any {
-	return []any{r.ScanId, text(r.PassId), r.Scanner, text(r.RootId), text(r.CanonicalPath), r.State, r.CoverageState, r.FingerprintScheme, text(r.TargetKind), text(r.TargetPaths), text(r.DeletedPaths), text(r.Categories), text(r.ScanScope), text(r.FindingSetId), text(r.ExecutionFingerprint), text(r.SourceCaptureQuality), text(r.SourceAdmissionMode), integer(r.FindingsStored), integer(r.FindingsMerged), text(r.FailureCode), text(r.Error), text(r.HeadSha), text(r.SourceSnapshotId), text(r.ReplacementScanId), text(r.WorkflowRunId), text(r.DelegationId), text(r.SessionId), text(r.Trigger), text(r.DetailPrunedAt), text(r.LongRunningAt), text(r.CreatedAt), r.StartedAt, text(r.CompletedAt)}
+	return []any{r.ScanId, text(r.PassId), r.Scanner, text(r.RootId), text(r.CanonicalPath), r.State, r.CoverageState, r.FingerprintScheme, text(r.TargetKind), text(r.TargetPaths), text(r.DeletedPaths), text(r.Categories), text(r.ScanScope), text(r.FindingSetId), text(r.ExecutionFingerprint), text(r.SourceCaptureQuality), text(r.SourceAdmissionMode), integer(r.FindingsStored), integer(r.FindingsMerged), text(r.FailureCode), text(r.Error), text(r.HeadSha), text(r.SourceSnapshotId), text(r.ReplacementScanId), text(r.WorkflowRunId), text(r.DelegationId), text(r.SessionId), text(r.Trigger), text(r.DetailPrunedAt), text(r.LongRunningAt), text(r.CreatedAt), text(r.StartedAt), text(r.CompletedAt)}
 }
 func (r ScanRunsRow) isUntrusted() bool { return r.RowUntrusted }
 

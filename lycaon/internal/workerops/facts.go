@@ -28,8 +28,8 @@ type Decisions interface {
 	Get(ctx context.Context, childSessionID string) (api.WorkerDecisionRequest, bool, error)
 }
 
-// Readiness reports a worker whose lane or latest landing needs recovery.
-type Readiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (recovery bool, err error)
+// Readiness reports why a worker's lane or latest landing needs recovery.
+type Readiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error)
 
 // Landings finds landings that have not settled.
 type Landings interface {
@@ -47,7 +47,7 @@ type Reader struct {
 	// Landings finds landings under way. Nil knows only the job's own.
 	Landings Landings
 	// ApprovalWait reports a tool approval pending in the child session.
-	ApprovalWait func(ctx context.Context, childSessionID string) bool
+	ApprovalWait func(ctx context.Context, childSessionID string) (bool, error)
 }
 
 // Snapshot is one worker with its rounds, dispositions and derived state.
@@ -517,7 +517,11 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 		}
 	}
 	if child != "" && r.ApprovalWait != nil {
-		out.ApprovalWait = r.ApprovalWait(ctx, child)
+		waiting, err := r.ApprovalWait(ctx, child)
+		if err != nil {
+			return nil, err
+		}
+		out.ApprovalWait = waiting
 	}
 	return out, nil
 }

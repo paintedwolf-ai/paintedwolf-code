@@ -665,62 +665,6 @@ func (s *Service) Asking(ctx context.Context, actor workerrecords.Actor, name st
 	return latest.JobID, unlock, nil
 }
 
-// ErrReviewNoChanges refuses a review of a result whose round changed nothing:
-// there is no sealed checkpoint to read.
-var ErrReviewNoChanges = errors.New("review subject has no changes")
-
-// ReviewSettledError refuses a review of a result whose changes were already
-// landed or rejected: nothing is left to review.
-type ReviewSettledError struct {
-	Worker string
-	Change string
-}
-
-func (e *ReviewSettledError) Error() string {
-	return "result of worker " + e.Worker + " was already " + e.Change
-}
-
-// Review names the subject a review of resultID binds: a settled result with
-// changes neither landed nor rejected, whatever its worker is doing now. It
-// records nothing; ReviewStarted accounts for the result once the reviewer's
-// round is admitted.
-func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error) {
-	ref, err := s.Reader.Records.Result(ctx, actor, resultID)
-	if err != nil {
-		return workerrecords.ReviewSubject{}, err
-	}
-	w, err := s.Reader.Records.Worker(ctx, actor, ref.WorkerID)
-	if err != nil {
-		return workerrecords.ReviewSubject{}, err
-	}
-	snap, err := s.Reader.Read(ctx, actor, w)
-	if err != nil {
-		return workerrecords.ReviewSubject{}, err
-	}
-	subject := workerrecords.ReviewSubject{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID}
-	for _, r := range snap.Rounds {
-		if r.ResultID == ref.ResultID {
-			subject.CheckpointID = r.CheckpointID
-		}
-	}
-	if subject.CheckpointID == "" {
-		return workerrecords.ReviewSubject{}, ErrReviewNoChanges
-	}
-	switch change := snap.Dispositions[ref.ResultID].ChangeState; change {
-	case workerrecords.ChangeLanded, workerrecords.ChangeRejected:
-		return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, Change: change}
-	}
-	rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
-	if err != nil {
-		return workerrecords.ReviewSubject{}, err
-	}
-	ops := workerstate.DeriveResult(snap.Facts, rf)
-	if !slices.Contains(ops, workerstate.OpReview) {
-		return workerrecords.ReviewSubject{}, resultRefusal(snap, ref.ResultID, rf, ops, workerstate.OpReview)
-	}
-	return subject, nil
-}
-
 // ReviewStarted accounts for the reviewed result: starting its review is how
 // the coordinator dealt with it. A replay finds it accounted already.
 func (s *Service) ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error {

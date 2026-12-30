@@ -352,7 +352,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			return
 		}
 		if reason == api.WakeReasonLookupFailed && admErr != nil {
-			l.deferForReadRetry(ctx, sessionID, pending, admErr)
+			l.holdUnread(ctx, sessionID, pending, admErr)
 			return
 		}
 		pending.ticket.Record(state, reason, "", "")

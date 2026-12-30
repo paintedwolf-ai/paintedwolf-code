@@ -1569,6 +1569,39 @@ func (q *Queries) IsSettlementAdmittedRoundJob(ctx context.Context, jobID string
 	return column_1, err
 }
 
+const listOpenWorkerLaneRefs = `-- name: ListOpenWorkerLaneRefs :many
+SELECT p.preparation_ref
+FROM worker_workspace_preparations p
+JOIN workers w ON w.id = p.worker_id
+WHERE w.closed_at IS NULL
+  AND p.preparation_ref != ''
+  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id)
+`
+
+// The current lane of every open worker.
+func (q *Queries) ListOpenWorkerLaneRefs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenWorkerLaneRefs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var preparation_ref string
+		if err := rows.Scan(&preparation_ref); err != nil {
+			return nil, err
+		}
+		items = append(items, preparation_ref)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
@@ -2736,6 +2769,7 @@ const readWorkerRoundByJob = `-- name: ReadWorkerRoundByJob :one
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
+       r.started_by, r.next_round, r.next_refused,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.job_id = ?
@@ -2758,6 +2792,9 @@ type ReadWorkerRoundByJobRow struct {
 	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
 	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
 	Brief               string         `json:"brief"`
+	StartedBy           string         `json:"started_by"`
+	NextRound           sql.NullInt64  `json:"next_round"`
+	NextRefused         string         `json:"next_refused"`
 	ResultID            string         `json:"result_id"`
 }
 
@@ -2781,6 +2818,9 @@ func (q *Queries) ReadWorkerRoundByJob(ctx context.Context, jobID string) (ReadW
 		&i.StartCheckpointID,
 		&i.LegacyFolderHolders,
 		&i.Brief,
+		&i.StartedBy,
+		&i.NextRound,
+		&i.NextRefused,
 		&i.ResultID,
 	)
 	return i, err

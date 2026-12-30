@@ -76,7 +76,15 @@ func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
 	workerFinished := anchor.InformRender(anchor.WorkerTaskFinished)
 	return func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.ReviewLoopContinue) || anchor.SameInform(id, anchor.ReviewLoopDecide) {
-			return m.workflows != nil && !m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
+			if m.workflows == nil {
+				return false
+			}
+			pending, err := m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
+			if err != nil {
+				slog.WarnContext(ctx, "preserve review kick after active review read failure", "session_id", sessionID, "error", err)
+				return false
+			}
+			return !pending
 		}
 		if id == roundNotice {
 			if m.rounds == nil {
@@ -350,8 +358,8 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
 	}
 	if !sess.IsWorkerChild() {
-		paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
-		if len(paths) > 0 {
+		paths, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
+		if err == nil && len(paths) > 0 {
 			rc.PromotedPaths = paths
 		}
 	}
