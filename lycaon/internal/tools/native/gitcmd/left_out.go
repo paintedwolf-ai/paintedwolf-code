@@ -287,6 +287,7 @@ func (r leavingRead) catFile(ctx context.Context, out io.Writer) ([]byte, int, e
 // shownObject is what one operand of git show or git cat-file selects.
 type shownObject struct {
 	word, label string
+	tagged      bool
 	// tree is set for a tree, whose entries lie in base.
 	tree, base string
 	// blob is contents alone.
@@ -306,6 +307,14 @@ func (r leavingRead) shownObject(ctx context.Context, word string) (shownObject,
 		return shown, err
 	}
 	shown.known = true
+	if r.p.command.spec.Name == "git show" {
+		target, err := git.ResolveOptionalObject(ctx, r.dir, object+"^{}")
+		if err != nil || target == "" {
+			return shown, err
+		}
+		shown.tagged = object != target
+		object = target
+	}
 	blob, err := git.ResolveOptionalObject(ctx, r.dir, object+"^{blob}")
 	if err != nil || blob == object {
 		shown.blob = blob == object
@@ -367,16 +376,7 @@ func (r leavingRead) showSection(ctx context.Context, options []string, section 
 		return append(args, paths...)
 	}
 	if section[0].tree != "" {
-		lines := &keptLines{out: out, end: '\n'}
-		if r.files != nil {
-			var err error
-			lines, err = r.treeLines(ctx, section[0].listing(), r.treeFolders(section[0]), holding(r.files.ForNames()), out)
-			if err != nil {
-				return nil, 0, err
-			}
-		}
-		lines.header, lines.label = 2, section[0].label
-		return r.run(ctx, form(section), nil, lines)
+		return r.showTree(ctx, section[0], form(section), out)
 	}
 	changes := slices.DeleteFunc(slices.Clone(section), func(o shownObject) bool { return o.blob })
 	if r.files == nil || len(changes) == 0 || has(r.p.Argv, "-s") {
@@ -433,12 +433,23 @@ func (r leavingRead) shownObjects(ctx context.Context) (options []string, object
 func (r leavingRead) treeLines(ctx context.Context, args []string, folders []string, files sandbox.LeftOutFiles, out io.Writer) (*keptLines, error) {
 	lines := &keptLines{out: out, end: '\n'}
 	var names bytes.Buffer
-	if _, status, err := r.list(ctx, args, &names); err != nil || status != 0 {
-		// Git reports its own error for the form as written.
-		return lines, err
+	if _, status, err := r.list(ctx, args, &names); err != nil {
+		return nil, err
+	} else if status != 0 {
+		return nil, fmt.Errorf("list Git tree: status %d", status)
 	}
-	for _, name := range strings.Split(strings.TrimSuffix(names.String(), "\x00"), "\x00") {
-		lines.keep = append(lines.keep, !leaveTreeEntry(files, folders, name))
+	for name := range strings.SplitSeq(names.String(), "\x00") {
+		if name == "" {
+			continue
+		}
+		keep := !leaveTreeEntry(files, folders, name)
+		lines.keep = append(lines.keep, keep)
+		if r.p.command.spec.Name == "git show" {
+			// Unlike ls-tree, show writes the name verbatim.
+			for range strings.Count(name, "\n") {
+				lines.keep = append(lines.keep, keep)
+			}
+		}
 	}
 	return lines, nil
 }
@@ -467,7 +478,9 @@ func (k *keptLines) Write(raw []byte) (int, error) {
 				record = fmt.Appendf(nil, "tree %s\n", k.label)
 			}
 			k.header--
-		} else if len(k.keep) > 0 {
+		} else if len(k.keep) == 0 {
+			return 0, fmt.Errorf("more Git tree entries than listed")
+		} else {
 			kept := k.keep[0]
 			if k.keep = k.keep[1:]; !kept {
 				continue

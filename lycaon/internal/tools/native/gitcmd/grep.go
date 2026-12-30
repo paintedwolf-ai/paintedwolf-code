@@ -440,6 +440,10 @@ func resolveTree(ctx context.Context, dir, word string) (object, tree string, er
 	if err != nil || object == "" {
 		return "", "", err
 	}
+	object, err = git.ResolveOptionalObject(ctx, dir, object+"^{}")
+	if err != nil || object == "" {
+		return "", "", err
+	}
 	tree, err = git.ResolveOptionalObject(ctx, dir, object+"^{tree}")
 	return object, tree, err
 }

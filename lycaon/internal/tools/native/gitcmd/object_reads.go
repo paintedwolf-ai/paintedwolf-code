@@ -1,7 +1,10 @@
 package gitcmd
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"path/filepath"
 	"slices"
 
@@ -32,7 +35,13 @@ func (p Prepared) reviewObjects(ctx context.Context, tc tools.ToolContext, root 
 		if _, seen := places[object]; seen {
 			continue
 		}
-		names, unknown, err := git.ObjectPaths(ctx, root, object)
+		// A pretty-printed tag shows its annotation alone. The other
+		// forms follow every tag to the object whose files they read.
+		target := object
+		if p.command.spec.Name != "git cat-file" {
+			target += "^{}"
+		}
+		names, unknown, err := git.ObjectPaths(ctx, root, target)
 		if err != nil {
 			return nil, err
 		}
@@ -77,7 +86,7 @@ func (r leavingRead) treeFolders(shown shownObject) []string {
 	if _, named := revisionPath(shown.word); named {
 		return []string{shown.base}
 	}
-	return r.places.folders(shown.tree, r.root)
+	return r.places.folders(shown.word, r.root)
 }
 
 // A subtree comparison reports names relative to each side. Excluding a
@@ -99,4 +108,36 @@ func (r leavingRead) heldDifference(name string) string {
 		return name
 	}
 	return ""
+}
+
+// A tag can add any number of lines before the tree. Count them on the
+// pinned selection. No part of the annotation identifies a tree entry.
+func (r leavingRead) showTree(ctx context.Context, object shownObject, args []string, out io.Writer) ([]byte, int, error) {
+	var files sandbox.LeftOutFiles
+	if r.files != nil {
+		files = holding(r.files.ForNames())
+	}
+	lines, err := r.treeLines(ctx, object.listing(), r.treeFolders(object), files, out)
+	if err != nil {
+		return nil, 0, err
+	}
+	lines.header, lines.label = 2, object.label
+	if object.tagged {
+		var count lineCount
+		if diagnostics, status, err := r.run(ctx, args, nil, &count); err != nil || status != 0 {
+			return diagnostics, status, err
+		}
+		lines.header = int(count) - len(lines.keep)
+		if lines.header < 2 {
+			return nil, 0, fmt.Errorf("incomplete Git tree listing for %s", object.word)
+		}
+	}
+	return r.run(ctx, args, nil, lines)
+}
+
+type lineCount int
+
+func (n *lineCount) Write(p []byte) (int, error) {
+	*n += lineCount(bytes.Count(p, []byte{'\n'}))
+	return len(p), nil
 }
