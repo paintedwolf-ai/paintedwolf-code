@@ -280,3 +280,45 @@ func TestCloseoutBreakerCountsRepairExhaustedCloseoutsInFlagAndBlockModes(t *tes
 		}
 	})
 }
+
+func TestAmbientGroundingStreakAndTotalAreSeparateCounts(t *testing.T) {
+	cfg := grounding.DefaultGroundingConfig()
+	cfg.CircuitBreaker.MaxConsecutiveUngrounded = 2
+	cfg.CircuitBreaker.MaxUngroundedWarnings = 3
+	gapIn := AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "finished-job", Status: api.WorkerStatusComplete}}}
+	gapVerdict := grounding.GroundingVerdict{OK: false, Code: policycode.AmbientUngroundedCompletion.String()}
+	cleanVerdict := grounding.GroundingVerdict{OK: true}
+
+	t.Run("gap clean gap does not trip consecutive limit", func(t *testing.T) {
+		coord := NewAmbientGroundingCoordinator(nil, nil, cfg, nil, nil)
+		coord.Pipeline = groundingTestPipeline(t)
+		const sid = "ambient-gap-clean-gap"
+		key := ambientStateKey(sid)
+		testutil.FailErr(t, "gap 1", coord.applyOARAmbientGrounding(t.Context(), sid, key, gapIn, gapVerdict))
+		testutil.FailErr(t, "clean", coord.applyOARAmbientGrounding(t.Context(), sid, key, AmbientGroundingInput{}, cleanVerdict))
+		testutil.FailErr(t, "gap 2", coord.applyOARAmbientGrounding(t.Context(), sid, key, gapIn, gapVerdict))
+		st := coord.State.Get(key)
+		if st.ConsecutiveWarnings != 1 || st.TotalWarnings != 2 {
+			t.Fatalf("state after gap-clean-gap = %+v, want consecutive=1 total=2", st)
+		}
+		if grounding.Flagged(st, cfg) {
+			t.Fatalf("gap-clean-gap flagged early: %+v", st)
+		}
+	})
+
+	t.Run("gap gap trips consecutive limit", func(t *testing.T) {
+		coord := NewAmbientGroundingCoordinator(nil, nil, cfg, nil, nil)
+		coord.Pipeline = groundingTestPipeline(t)
+		const sid = "ambient-gap-gap"
+		key := ambientStateKey(sid)
+		testutil.FailErr(t, "gap 1", coord.applyOARAmbientGrounding(t.Context(), sid, key, gapIn, gapVerdict))
+		testutil.FailErr(t, "gap 2", coord.applyOARAmbientGrounding(t.Context(), sid, key, gapIn, gapVerdict))
+		st := coord.State.Get(key)
+		if st.ConsecutiveWarnings != 2 || st.TotalWarnings != 2 {
+			t.Fatalf("state after gap-gap = %+v, want consecutive=2 total=2", st)
+		}
+		if !grounding.Flagged(st, cfg) {
+			t.Fatalf("gap-gap should be flagged: %+v", st)
+		}
+	})
+}
