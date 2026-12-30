@@ -181,14 +181,23 @@ func prepareRecoveredView(
 		return nil, err
 	}
 	if err := finishRecoveredView(ctx, c, adp, prepReq, view, fill); err != nil {
-		settleCtx := context.WithoutCancel(ctx)
-		_, releaseErr := adp.Release(settleCtx, view.ViewID)
-		if c.cfg.GitManager != nil {
-			releaseErr = errors.Join(releaseErr, c.cfg.GitManager.ReleaseView(view.ViewID))
-		}
-		return nil, errors.Join(err, releaseErr)
+		return nil, errors.Join(err, releaseUnownedRecoveredView(ctx, c, adp, workerID, view.ViewID))
 	}
 	return view, nil
+}
+
+// releaseUnownedRecoveredView tears down a freshly prepared view that recovery could not finish
+// recording, releasing its adapter view, Git view, and any stored mount identity.
+func releaseUnownedRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapter, workerID, viewID string) error {
+	settleCtx := context.WithoutCancel(ctx)
+	var releaseErr error
+	if adp != nil {
+		_, releaseErr = adp.Release(settleCtx, viewID)
+	}
+	if c.cfg.GitManager != nil {
+		releaseErr = errors.Join(releaseErr, c.cfg.GitManager.ReleaseView(viewID))
+	}
+	return errors.Join(releaseErr, forgetSettledView(c, workerID, viewID))
 }
 
 func finishRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapter, req adapter.PrepareRequest, view *adapter.PreparedView, fill func(*adapter.PreparedView) error) error {

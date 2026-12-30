@@ -223,36 +223,31 @@ func (m *Manager) RepoMetrics(viewID, repoRel string) (InitMetrics, bool) {
 
 // ReleaseView releases active view leases from the retained store without invalidating
 // any retained checkpoint leases.
+// ReleaseView releases a view's mount bindings, secondary views, and active repository leases.
+// The view remains registered in m.views until its secondary views and leases are released so a
+// failed release can be retried cleanly.
 func (m *Manager) ReleaseView(viewID string) error {
 	m.mu.Lock()
 	view, ok := m.views[viewID]
 	if ok {
-		delete(m.views, viewID)
-		// A later view of the same worker or folder keeps its entries.
-		if m.viewsByWorker[view.workerID] == view {
-			delete(m.viewsByWorker, view.workerID)
-		}
-		if wt := canonicalCleanPath(view.worktreeDir); wt != "" && m.viewsByWorktree[wt] == view {
-			delete(m.viewsByWorktree, wt)
-		}
 		delete(m.mountBindings, mountBindingKey(view.viewID, view.rootID))
 	}
 	var secondaries []string
 	for id, candidate := range m.views {
-		if candidate.coreViewID == viewID {
+		if candidate.coreViewID == viewID && id != viewID {
 			secondaries = append(secondaries, id)
 		}
 	}
 	m.mu.Unlock()
+	var releaseErrs []error
 	for _, id := range secondaries {
 		if err := m.ReleaseView(id); err != nil {
-			return err
+			releaseErrs = append(releaseErrs, err)
 		}
 	}
 	if !ok {
-		return nil
+		return errors.Join(releaseErrs...)
 	}
-	unregisterActiveView(view)
 	view.mu.Lock()
 	type repoLease struct {
 		repo    *initializedRepo
@@ -265,7 +260,6 @@ func (m *Manager) ReleaseView(viewID string) error {
 		}
 	}
 	view.mu.Unlock()
-	var releaseErrs []error
 	for _, rl := range leases {
 		if err := m.store.ReleaseLease(rl.leaseID); err != nil {
 			releaseErrs = append(releaseErrs, err)
@@ -277,7 +271,23 @@ func (m *Manager) ReleaseView(viewID string) error {
 		}
 		view.mu.Unlock()
 	}
-	return errors.Join(releaseErrs...)
+	if len(releaseErrs) > 0 {
+		return errors.Join(releaseErrs...)
+	}
+	unregisterActiveView(view)
+	m.mu.Lock()
+	if m.views[viewID] == view {
+		delete(m.views, viewID)
+	}
+	// A later view of the same worker or folder keeps its entries.
+	if m.viewsByWorker[view.workerID] == view {
+		delete(m.viewsByWorker, view.workerID)
+	}
+	if wt := canonicalCleanPath(view.worktreeDir); wt != "" && m.viewsByWorktree[wt] == view {
+		delete(m.viewsByWorktree, wt)
+	}
+	m.mu.Unlock()
+	return nil
 }
 
 func getManagedView(m *Manager, viewID string) (*managedView, error) {

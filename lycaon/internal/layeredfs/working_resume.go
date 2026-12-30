@@ -176,10 +176,13 @@ func decodeWorkingRecord(raw []byte) (workingRecord, int, bool) {
 		return workingRecord{}, 0, false
 	}
 	size := int(binary.BigEndian.Uint32(raw[0:4]))
-	if size > len(raw)-workingRecordHeader {
+	if size <= 0 || size > len(raw)-workingRecordHeader {
 		return workingRecord{}, 0, false
 	}
 	payload := raw[workingRecordHeader : workingRecordHeader+size]
+	if payload[0] != '{' {
+		return workingRecord{}, 0, false
+	}
 	if crc32.Checksum(payload, workingLogCRC) != binary.BigEndian.Uint32(raw[4:8]) {
 		return workingRecord{}, 0, false
 	}

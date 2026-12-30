@@ -151,11 +151,10 @@ func finishRecovery(
 	j.ActivePaths = nil
 	j.ActiveUnknownScope = false
 	releaseUnowned := func(cause error) (*RecoveryResult, error) {
-		if view.Resumed != nil || req.Adapter == nil {
+		if view.Resumed != nil {
 			return nil, cause
 		}
-		_, relErr := req.Adapter.Release(ctx, view.ViewID)
-		return nil, errors.Join(cause, relErr)
+		return nil, errors.Join(cause, releaseUnownedRecoveredView(ctx, c, req.Adapter, req.WorkerID, view.ViewID))
 	}
 	if err := c.SaveWorkerJournal(j); err != nil {
 		return releaseUnowned(err)
