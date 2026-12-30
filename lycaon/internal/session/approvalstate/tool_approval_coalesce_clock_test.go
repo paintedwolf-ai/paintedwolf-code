@@ -140,6 +140,38 @@ func TestToolApprovalCoalesceAbandonedReservationTimesOutAfter10s(t *testing.T) 
 	if got := <-callerB; got != ToolApprovalCoalesceMint {
 		t.Fatalf("caller B after 10s abandonment = %v, want Mint", got)
 	}
+
+	// Caller B registers its newer checkpoint; a late RegisterPending from Caller A must not
+	// overwrite Caller B's checkpoint.
+	rt.RegisterPending(chat, key, "cp-newer", "tc-b")
+	rt.RegisterPending(chat, key, "cp-stale", "tc-a")
+	joinAction, joinID, err := rt.Begin(chat, key)
+	if err != nil || joinAction != ToolApprovalCoalesceJoin || joinID != "cp-newer" {
+		t.Fatalf("after late RegisterPending: action=%v id=%q err=%v, want Join cp-newer", joinAction, joinID, err)
+	}
+
+	// Reservation tokens also protect an unfilled newer reservation from a late AbortMintFor or RegisterPendingFor.
+	rt.ClearPending(chat, key)
+	a1, _, tok1, err := rt.BeginReservation(chat, key)
+	if err != nil || a1 != ToolApprovalCoalesceMint || tok1 == 0 {
+		t.Fatalf("BeginReservation 1: action=%v tok=%d err=%v", a1, tok1, err)
+	}
+	advance(mintWaitTimeout)
+	a2, _, tok2, err := rt.BeginReservation(chat, key)
+	if err != nil || a2 != ToolApprovalCoalesceMint || tok2 == 0 || tok2 == tok1 {
+		t.Fatalf("BeginReservation 2: action=%v tok1=%d tok2=%d err=%v", a2, tok1, tok2, err)
+	}
+	rt.AbortMintFor(chat, key, tok1)
+	if rt.RegisterPendingFor(chat, key, tok1, "cp-stale-2", "tc-a") {
+		t.Fatal("stale reservation token unexpectedly registered pending checkpoint")
+	}
+	if !rt.RegisterPendingFor(chat, key, tok2, "cp-fresh-2", "tc-b") {
+		t.Fatal("current reservation token failed to register pending checkpoint")
+	}
+	joinAction, joinID, err = rt.Begin(chat, key)
+	if err != nil || joinAction != ToolApprovalCoalesceJoin || joinID != "cp-fresh-2" {
+		t.Fatalf("after token-guarded register: action=%v id=%q err=%v, want Join cp-fresh-2", joinAction, joinID, err)
+	}
 }
 
 func mustChatKey(t *testing.T, raw string) identitykey.Key {
