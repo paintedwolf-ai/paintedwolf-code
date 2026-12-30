@@ -160,8 +160,8 @@ func (j *journey) boot() {
 		relation.Columns, relation.Keys = []string{"seq", "epoch"}, nil
 	}
 	elapsed := sqlshape.RelationSpec{
-		Name: "elapsed", Watchable: true, Kind: sqlshape.RelationState, RevisionScope: sqlshape.ScopeSession, SubscriptionScoped: true,
-		Columns: []string{"ms"}, ClockColumns: []sqlshape.ClockColumnSpec{{Column: "ms", Clock: sqlshape.ClockWall}},
+		Name: "elapsed", Watchable: true, Kind: sqlshape.RelationState, RevisionScope: sqlshape.ScopeSession,
+		Columns: []string{"ms"}, ClockColumns: []sqlshape.ClockColumnSpec{{Column: "ms"}},
 	}
 	retained := NewSQLRetainedBodyStore(j.database, j.clock, unscreened)
 	j.arbiter = NewSQLDeliveryArbiter(j.database, retained, nil)
@@ -215,7 +215,10 @@ func (steppedEvaluator) Close() error { return nil }
 func (e steppedEvaluator) Evaluate(_ context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error) {
 	e.j.at("read the revision")
 	snap := EvalSnapshot{VisibilityFingerprint: route.VisibilityFingerprint, Columns: []string{"id"}, Complete: !e.j.incomplete, RowsHold: sub.Analysis.RowsHold, Position: e.j.position(), WallClock: e.j.clock.Now()}
-	after, owed := sub.OccurrencesToRead("epoch")
+	if e.j.elapsed > 0 {
+ snap.ClockValues = []ClockValue{{Relation:"elapsed", Column:"ms", Ms:snap.WallClock.Sub(sub.AnchorTime).Milliseconds()}}
+ }
+ after, owed := sub.OccurrencesToRead("epoch")
 	rows := e.j.rows
 	latest := int64(rows)
 	e.j.at("read the rows")

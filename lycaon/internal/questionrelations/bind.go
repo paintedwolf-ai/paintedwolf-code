@@ -47,10 +47,7 @@ type ReaderContext struct {
 	Tx     *sql.Tx
 	Reach  recordrelations.Reach
 	Guards GuardFacts
-	Now    func() time.Time
-	// DefaultZone is the host's IANA zone name, for calendar reads that name no
-	// zone. Empty means that the host does not say which zone it uses.
-	DefaultZone string
+	Clock Clock
 	// Release, when non-nil, is invoked by BindReaders after the relation read.
 	// It does nothing while Tx belongs to the statement.
 	Release func()
@@ -63,10 +60,10 @@ func (rc ReaderContext) release() {
 }
 
 func (rc ReaderContext) nowUTC() time.Time {
-	if rc.Now != nil {
-		return rc.Now().UTC()
+	if rc.Clock.Now.IsZero() {
+		return time.Now().UTC()
 	}
-	return time.Now().UTC()
+	return rc.Clock.Now.UTC()
 }
 
 func (rc ReaderContext) sessionID() string {
@@ -98,8 +95,8 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 	readers.WorkerDetails = bindReader(getCtx, complete(ReadWorkerDetails))
 	readers.ScanDetails = bindReader(getCtx, complete(ReadScanDetails))
 	readers.DecisionDetails = bindReader(getCtx, complete(ReadDecisionDetails))
-	readers.Elapsed = bindReader(getCtx, complete(func(context.Context, ReaderContext, recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
-		return ReadElapsed(), nil
+	readers.Elapsed = bindReader(getCtx, complete(func(_ context.Context, rc ReaderContext, _ recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
+		return ReadElapsed(rc), nil
 	}))
 	readers.Calendar = bindReader(getCtx, complete(func(_ context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.CalendarRow, error) {
 		return ReadCalendar(rc, req)

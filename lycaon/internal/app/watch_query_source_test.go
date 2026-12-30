@@ -1,6 +1,7 @@
 package app
 
 import (
+	"time"
 	"context"
 	"database/sql"
 	"errors"
@@ -36,7 +37,13 @@ const watchFingerprint = "live"
 
 // watchReadFixture evaluates watches over one session's managed databases with
 // record readers the test supplies.
+type steppedClock struct{ now time.Time }
+
+func (c *steppedClock) Now() time.Time      { return c.now }
+func (c *steppedClock) Mono() time.Duration { return time.Duration(c.now.UnixNano()) }
+
 type watchReadFixture struct {
+	clock *steppedClock
 	store     *db.Store
 	boundary  *sandbox.Boundary
 	tools     tools.ToolContext
@@ -79,7 +86,7 @@ func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.R
 	}
 
 	f := &watchReadFixture{
-		store: store, boundary: boundary, catalog: queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{}),
+		store: store, boundary: boundary, catalog: newWatchCatalog(), clock: &steppedClock{now: time.Date(2026, 3, 6, 12, 0, 0, 0, time.UTC)},
 		route: queryengine.RouteContext{ProjectID: proj.ID, SessionID: sess.ID, OwnerID: sess.ID, Role: "coordinator", VisibilityFingerprint: watchFingerprint},
 		tools: tools.ToolContext{
 			Identity: tools.InvocationIdentity{ProjectID: proj.ID, SessionID: sess.ID, RootSessionID: sess.ID, Agent: "coordinator"},
@@ -115,7 +122,7 @@ func boundaryReading(kinds ...recordrelations.Kind) *sandbox.Boundary {
 
 func (f *watchReadFixture) newEvaluator() *appWatchQueryEvaluator {
 	return newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
-		hostDB: f.store, catalog: f.catalog,
+		hostDB: f.store, catalog: f.catalog, clock:f.clock,
 		open: func(ctx context.Context, _ queryengine.RouteContext) (*watchSource, error) {
 			return newWatchSource(ctx, f.tools, f.boundary)
 		},

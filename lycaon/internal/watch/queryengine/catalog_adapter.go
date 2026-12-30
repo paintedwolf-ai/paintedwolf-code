@@ -14,6 +14,7 @@ type CatalogAdapterOptions struct {
 	// Relations overrides recordrelations.All() when non-nil (useful for tests
 	// or custom catalog snapshots).
 	Relations []recordrelations.Relation
+	Kinds map[recordrelations.Name][]sqlshape.KindSpec
 }
 
 // RecordRelationsCatalog adapts recordrelations into sqlshape.CatalogView
@@ -41,6 +42,12 @@ func NewRecordRelationsCatalog(opts CatalogAdapterOptions) *RecordRelationsCatal
 	var effects []sqlshape.DeliveryEffect
 	for _, r := range rels {
 		spec := relationToSpec(r)
+		for _, kind := range opts.Kinds[r.Name] {
+			if spec.Kinds == nil {
+				spec.QuestionRelation, spec.Kinds = true, map[string]sqlshape.KindSpec{}
+			}
+			spec.Kinds[kind.Kind] = kind
+		}
 		byName[strings.ToLower(string(r.Name))] = spec
 		if spec.NonWatchableReason == sqlshape.NonWatchableFeedsDelivery {
 			effects = append(effects, sqlshape.DeliveryEffect{Relation: string(r.Name)})
@@ -86,9 +93,10 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 	spec.RevisionScope = sqlshape.RevisionScope(w.RevisionScope)
 	spec.OccurrenceKey = w.OccurrenceKey
 	spec.EpochColumn = w.Epoch
-	spec.SupportsSinceOpen = w.SinceOpen != nil
+	if open := w.SinceOpen; open != nil {
+		spec.SinceOpen = &sqlshape.SinceOpenSpec{EventKind: open.EventValue, StateKey: open.StateKey, StateRelation: string(open.StateRelation), OpenState: open.OpenState}
+	}
 	spec.CoalesceNewest = w.Coalesce == "newest"
-	spec.SubscriptionScoped = w.SubscriptionScoped
 	spec.SnapshotScoped = slices.Clone(w.SnapshotScoped)
 
 	for _, inp := range w.RevisionInputs {
@@ -99,8 +107,6 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 		if inp.Contract == recordrelations.WatchContractClock && inp.ClockColumn != "" {
 			spec.ClockColumns = append(spec.ClockColumns, sqlshape.ClockColumnSpec{
 				Column:              inp.ClockColumn,
-				Clock:               sqlshape.ClockKind(inp.ClockKind),
-				StoredInstantColumn: inp.StoredInstant,
 			})
 		}
 	}
@@ -121,7 +127,6 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 			}
 			spec.Kinds[ke.Kind] = sqlshape.KindSpec{
 				Kind:                ke.Kind,
-				Roles:               slices.Clone(ke.Roles),
 				RevisionInputs:      inputs,
 				InapplicableColumns: slices.Clone(ke.InapplicableColumns),
 			}

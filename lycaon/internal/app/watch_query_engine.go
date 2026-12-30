@@ -1,6 +1,8 @@
 package app
 
 import (
+	"github.com/lycaon/lycaon/internal/sqlshape"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"context"
 	"fmt"
 	"slices"
@@ -56,7 +58,7 @@ func (b *serveBuilder) wireWatchQueries() *queryengine.Engine {
 // that held it ends, and when its subscription starts to wake.
 func newWatchQueries(database *db.Store, keyDirectory string, recipients *watchRecipients, watches *watch.Store) *watchQueries {
 	clock := watch.RealClock{}
-	catalog := queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{})
+	catalog := newWatchCatalog()
 	retained := queryengine.NewSQLRetainedBodyStore(database, clock, recipients.screen)
 	store := queryengine.NewSQLStore(database, retained)
 	arbiter := queryengine.NewSQLDeliveryArbiter(database, retained, func(env queryengine.DeliveryEnvelope) { watches.OfferAmbientWake(env.RecipientSessionID) })
@@ -68,7 +70,7 @@ func newWatchQueries(database *db.Store, keyDirectory string, recipients *watchR
 		}
 		return recipients.route(ctx, sub.Route)
 	}
-	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{hostDB: database, catalog: catalog, open: recipients.open, liveResolve: liveRoute})
+	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{clock: clock, hostDB: database, catalog: catalog, open: recipients.open, liveResolve: liveRoute})
 	queries := &watchQueries{store: store, evaluator: evaluator, arbiter: arbiter, recipients: recipients, wake: make(chan struct{}, 1)}
 	evaluator.followed.changed = queries.Noticed
 	queries.engine = queryengine.NewEngine(queryengine.Config{
@@ -198,4 +200,27 @@ func (k *watchKeys) HostWatchKey(ctx context.Context) ([]byte, error) {
 		k.key = key
 	}
 	return slices.Clone(k.key), nil
+}
+
+func newWatchCatalog() *queryengine.RecordRelationsCatalog {
+	return queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{
+		Kinds: map[recordrelations.Name][]sqlshape.KindSpec{recordrelations.Events: eventKinds()},
+	})
+}
+
+func eventKinds() []sqlshape.KindSpec {
+	var out []sqlshape.KindSpec
+	for kind, event := range questionledgers.EventKindSpecs() {
+		spec := sqlshape.KindSpec{Kind: kind}
+		for column, filled := range map[string]bool{
+			"task_id": event.HasTaskID, "requirement_id": event.HasRequirementID, "task_outcome": event.HasTaskOutcome,
+			"requirement_state": event.HasRequirementState, "reason": event.HasReason,
+		} {
+			if !filled {
+				spec.InapplicableColumns = append(spec.InapplicableColumns, column)
+			}
+		}
+		out = append(out, spec)
+	}
+	return out
 }

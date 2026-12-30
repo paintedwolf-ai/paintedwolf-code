@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
+func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, auth AuthorizerFacts, out *Analysis, rc *refusalCollector) {
 	if req.Mode == ModeOccurrence {
 		checkOccurrenceAST(req, ast, specs, out, rc)
 	}
@@ -17,7 +17,7 @@ func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, 
 	}
 
 	for _, br := range ast.Branches {
-		checkSelectBranch(req, br, nil, specs, out, rc)
+		checkSelectBranch(req, br, nil, specs, auth, out, rc)
 	}
 
 	if len(ast.Branches) > 0 {
@@ -42,19 +42,19 @@ func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, 
 	}
 }
 
-func checkSelectBranch(req AnalyzeRequest, br *SelectBranch, outerAliases map[string]string, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
+func checkSelectBranch(req AnalyzeRequest, br *SelectBranch, outerAliases map[string]string, specs map[string]RelationSpec, auth AuthorizerFacts, out *Analysis, rc *refusalCollector) {
 	if br == nil {
 		return
 	}
 	aliases := mergeAliases(outerAliases, branchAliases(br))
 	checkBranchExpressions(req, br, aliases, specs, out, rc)
-	checkBranchQuestionKinds(req, br, aliases, specs, out, rc)
-	checkBranchCalendar(req, br, specs, out, rc)
+	checkBranchQuestionKinds(req, br, aliases, specs, auth, out, rc)
+	checkBranchCalendar(req, br, aliases, specs, out, rc)
 
 	// Recursively analyze every nested EXISTS subquery with outer + inner scope.
 	visitNested := func(e Expr) {
 		walkExprShallowExists(e, func(sub *SelectBranch) {
-			checkSelectBranch(req, sub, aliases, specs, out, rc)
+			checkSelectBranch(req, sub, aliases, specs, auth, out, rc)
 		})
 	}
 	for _, item := range br.Columns {
@@ -135,7 +135,8 @@ func checkOccurrenceAST(req AnalyzeRequest, ast *QueryAST, specs map[string]Rela
 	if !ok {
 		return
 	}
-	if spec.Kind != RelationOccurrence {
+	out.SinceOptions = spec.SinceOptions()
+	if spec.Kind != RelationOccurrence || req.Since != "" && !slices.Contains(out.SinceOptions, req.Since) {
 		rc.add(Refusal{Reason: RefusalOccurrenceSource, Relation: relName})
 		return
 	}
@@ -166,6 +167,7 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 	hasAggregate := false
 	for _, item := range br.Columns {
 		if item.Star {
+			checkStarClock(req, item.TableStar, aliases, specs, rc)
 			checkStarSnapshotScoped(item.TableStar, aliases, specs, rc)
 			continue
 		}
@@ -303,7 +305,7 @@ func orderByCoversUniqueKey(orderBy []OrderItem, aliases map[string]string, spec
 	return namesKeyOfEach(slices.Collect(maps.Values(aliases)), orderedCols, specs)
 }
 
-func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
+func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, auth AuthorizerFacts, out *Analysis, rc *refusalCollector) {
 	conjuncts := topLevelConjuncts(br.Where)
 	for _, tr := range branchTables(br) {
 		rel := qualifiedReadKey(tr.Schema, tr.Name)
@@ -314,6 +316,7 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 		alias := tr.EffectiveName()
 		var kinds []string
 		foundKind := false
+		boundIDAttempted := false
 		for _, c := range conjuncts {
 			if _, vals, matched := matchColumnEqOrIn(c, alias, rel, "kind", aliases, specs, req.Params); matched {
 				for _, v := range vals {
@@ -324,11 +327,25 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 				}
 			}
 			if _, vals, matched := matchColumnEqOrIn(c, alias, rel, "id", aliases, specs, req.Params); matched {
-				out.BoundIDs[rel] = append(out.BoundIDs[rel], vals...)
+				boundIDAttempted = true
+				for _, v := range vals {
+					out.BoundIDs[rel] = append(out.BoundIDs[rel], v)
+					if auth.IDKinds == nil {
+						continue
+					}
+					if kind, ok := auth.IDKinds[IDKey(rel, v)]; ok {
+						kinds = append(kinds, kind)
+						foundKind = true
+					} else {
+						rc.add(Refusal{Reason: RefusalTargetUnbound, Relation: rel, Column: "id"})
+					}
+				}
 			}
 		}
 		if !foundKind {
-			rc.add(Refusal{Reason: RefusalKindRequired, Relation: rel})
+			if !boundIDAttempted {
+				rc.add(Refusal{Reason: RefusalKindRequired, Relation: rel})
+			}
 			continue
 		}
 		for _, k := range kinds {
@@ -341,6 +358,7 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 		for _, k := range kinds {
 			ks, exists := spec.Kinds[k]
 			if !exists {
+				rc.add(Refusal{Reason: RefusalKindRequired, Relation: rel, Kind: k})
 				continue
 			}
 			for _, col := range whereCols {
@@ -787,4 +805,12 @@ func allColsInSet(cols []string, set map[string]bool) bool {
 		}
 	}
 	return len(cols) > 0
+}
+
+func checkStarClock(req AnalyzeRequest, table string, aliases map[string]string, specs map[string]RelationSpec, rc *refusalCollector) {
+	for alias, rel := range aliases {
+		if clocks := specs[rel].ClockColumns; req.Mode != ModeSatisfied && len(clocks) > 0 && (table == "" || strings.EqualFold(table, alias)) {
+			rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: clocks[0].Column})
+		}
+	}
 }

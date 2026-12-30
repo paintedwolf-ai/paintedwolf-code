@@ -51,7 +51,7 @@ func testCatalog() *stubCatalog {
 				RevisionScope:     ScopeSession,
 				OccurrenceKey:     "seq",
 				EpochColumn:       "epoch",
-				SupportsSinceOpen: true,
+				SinceOpen: &SinceOpenSpec{},
 				QuestionRelation:  true,
 				Columns:           []string{"seq", "epoch", "kind", "task_id", "requirement_id"},
 				RevisionInputs:    []RevisionInput{{Store: "main", Table: "event_log", Contract: ContractTransactional}},
@@ -84,9 +84,9 @@ func testCatalog() *stubCatalog {
 				Watchable:          true,
 				Kind:               RelationState,
 				RevisionScope:      ScopeSession,
-				SubscriptionScoped: true,
+				
 				Columns:            []string{"ms"},
-				ClockColumns:       []ClockColumnSpec{{Column: "ms", Clock: ClockWall}},
+				ClockColumns:       []ClockColumnSpec{{Column: "ms"}},
 			},
 			"process_details": {
 				Name:          "process_details",
@@ -95,7 +95,7 @@ func testCatalog() *stubCatalog {
 				RevisionScope: ScopeSession,
 				Columns:       []string{"id", "quiet_ms", "ended_at"},
 				Keys:          []KeySpec{{Columns: []string{"id"}, Stability: KeyStable, Disclosure: KeyDisclosureRetained}},
-				ClockColumns:  []ClockColumnSpec{{Column: "quiet_ms", Clock: ClockMonotonic, StoredInstantColumn: "last_write_mono"}},
+				ClockColumns:  []ClockColumnSpec{{Column: "quiet_ms"}},
 				RevisionInputs: []RevisionInput{
 					{Store: "memory", Table: "bgprocess", Contract: ContractTransactional},
 				},

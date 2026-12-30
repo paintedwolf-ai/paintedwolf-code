@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"fmt"
 	"net"
 	"net/url"
@@ -396,21 +397,11 @@ func parseTimerCondition(prefix string, obj map[string]any, now, effectiveExpiry
 }
 
 func resolveTimerLocation(field string, raw any) (string, *time.Location, error) {
-	if raw == nil {
-		name := time.Local.String()
-		if name == "" || name == "Local" {
-			name = "UTC"
-		}
-		if loc, lErr := time.LoadLocation(name); lErr == nil {
-			return name, loc, nil
-		}
-		return "UTC", time.UTC, nil
-	}
 	tz, ok := raw.(string)
-	tz = strings.TrimSpace(tz)
-	if !ok || tz == "" || strings.EqualFold(tz, "Local") {
+	if raw != nil && (!ok || strings.TrimSpace(tz) == "" || strings.EqualFold(strings.TrimSpace(tz), "Local")) {
 		return "", nil, invalidField(field, "time_zone must be a valid IANA time zone name")
 	}
+	tz = hostzone.Resolve(tz)
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
 		return "", nil, invalidField(field, fmt.Sprintf("unknown IANA time_zone %q", tz))

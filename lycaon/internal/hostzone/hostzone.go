@@ -45,3 +45,16 @@ func known(name string) string {
 	}
 	return name
 }
+
+// Resolve names the local zone even on a host without a zone database name.
+// Explicit zone names still need validation by time.LoadLocation.
+func Resolve(requested string) string {
+	name := strings.TrimSpace(requested)
+	if name != "" && !strings.EqualFold(name, "Local") {
+		return name
+	}
+	if local := Name(); local != "" {
+		return local
+	}
+	return "UTC"
+}

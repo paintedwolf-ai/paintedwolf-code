@@ -95,12 +95,11 @@ func (s *Subscription) startAt(position PositionVector, mark OccurrenceWatermark
 	from := mark.LatestSeq
 	switch s.Request.Since {
 	case sqlshape.SinceRetained:
-		from = 0
 		if mark.OldestRetainedSeq > 0 {
 			from = mark.OldestRetainedSeq - 1
 		}
 	case sqlshape.SinceOpen:
-		for _, seq := range mark.OpenKeys {
+		for _, seq := range mark.OpenSeqs {
 			s.Occurrences.Owed = append(s.Occurrences.Owed, Row{OccurrenceEpoch: mark.Epoch, OccurrenceSeq: seq})
 		}
 	case sqlshape.SinceStart:
@@ -158,33 +157,14 @@ func (s *Subscription) takeBaseline(key []byte, snap EvalSnapshot) {
 	s.Baseline.Digest = ResultDigest(snap.Columns, s.Baseline.Rows)
 }
 
-// updateDueTime sets when time next changes the answer of s. A look that armed
-// it again also counts what became due since the last fire, which is due at once.
 func (s *Subscription) updateDueTime(snap EvalSnapshot, awaited bool) {
-	if !s.Analysis.HasClockInput {
-		s.DueAt = nil
-		return
+	// A rearming read used zero elapsed time. Count the next interval from
+	// the fire, including time that passed while the result was being sent.
+	if awaited { snap.WallClock = s.AnchorTime }
+	s.DueAt = nil
+	if dueAt, ok := ComputeDueTime(s.Analysis.ClockComparisons, snap); ok {
+		s.DueAt = &dueAt
 	}
-	anchor, after := s.AnchorTime, snap.WallClock
-	switch {
-	case s.awaitsEmpty():
-		anchor = time.Time{}
-	case awaited:
-		after = anchor
-	}
-	dueAt, ok := ComputeDueTime(
-		s.Analysis.ClockComparisons,
-		snap.ClockRows,
-		snap.NextGeneratedDue,
-		after,
-		snap.MonoClock,
-		anchor,
-	)
-	if !ok {
-		s.DueAt = nil
-		return
-	}
-	s.DueAt = &dueAt
 }
 
 // cloneForCandidate returns a deep copy, on which an evaluation settles before

@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -302,11 +303,7 @@ func ConvertAgentTimerForStanding(cond awaitstore.Condition, repeat bool, anchor
 		rounded = rounded.Add(time.Minute)
 	}
 	out.At = rounded.Format(time.RFC3339)
-	if strings.TrimSpace(timeZone) != "" {
-		out.TimeZone = strings.TrimSpace(timeZone)
-	} else {
-		out.TimeZone = "UTC"
-	}
+	out.TimeZone = hostzone.Resolve(timeZone)
 	return out
 }
 

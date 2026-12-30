@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"context"
 	"database/sql"
 
@@ -11,7 +12,6 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -245,10 +245,7 @@ func standingSessionTargetCheck(b *serveBuilder, ctx context.Context, projectID,
 }
 
 func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, string) {
-	tz := time.Local.String()
-	if tz == "" || strings.EqualFold(tz, "Local") {
-		tz = "UTC"
-	}
+	tz := hostzone.Resolve("")
 
 	modelID := ""
 	if b.providers.Service != nil && b.providers.Service.Policy != nil {

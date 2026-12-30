@@ -2,6 +2,10 @@ package app
 
 import (
 	"context"
+	"cmp"
+	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/hostzone"
+	"github.com/lycaon/lycaon/internal/questionrelations"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -20,6 +24,7 @@ import (
 )
 
 type appWatchEvaluatorConfig struct {
+	clock watch.Clock
 	hostDB      *db.Store
 	catalog     sqlshape.CatalogView
 	open        func(ctx context.Context, route queryengine.RouteContext) (*watchSource, error)
@@ -92,7 +97,10 @@ func (e *appWatchQueryEvaluator) Authorize(ctx context.Context, route queryengin
 		defer func() { _ = reader.Close() }()
 		var facts sqlshape.AuthorizerFacts
 		if _, facts, err = prepareWatch(reader, req); err == nil {
-			return facts, nil
+			if analysis, refusal := sqlshape.Analyze(req, e.catalog, facts); refusal == nil && len(analysis.BoundIDs) != 0 {
+				facts.IDKinds, err = reader.idKinds(analysis.BoundIDs)
+			}
+			return facts, err
 		}
 	}
 	err = reader.failure(ctx, err)
@@ -257,9 +265,11 @@ type occurrenceSource struct {
 	schema          string
 	name            recordrelations.Name
 	sequence, epoch string
+	zone *time.Location
+	open *sqlshape.SinceOpenSpec
 }
 
-func (e *appWatchQueryEvaluator) occurrenceSource(analysis *sqlshape.Analysis) (occurrenceSource, error) {
+func (e *appWatchQueryEvaluator) occurrenceSource(analysis *sqlshape.Analysis, epoch string) (occurrenceSource, error) {
 	if len(analysis.ReadRelations) == 0 {
 		return occurrenceSource{}, errors.New("occurrence statement reads no relation")
 	}
@@ -268,12 +278,21 @@ func (e *appWatchQueryEvaluator) occurrenceSource(analysis *sqlshape.Analysis) (
 	if !ok || spec.OccurrenceKey == "" {
 		return occurrenceSource{}, fmt.Errorf("occurrence metadata unavailable for %s.%s", schema, name)
 	}
-	return occurrenceSource{schema: strings.ToLower(schema), name: recordrelations.Name(spec.Name), sequence: spec.OccurrenceKey, epoch: spec.EpochColumn}, nil
+	source := occurrenceSource{schema: strings.ToLower(schema), name: recordrelations.Name(spec.Name), sequence: spec.OccurrenceKey, epoch: spec.EpochColumn, open: spec.SinceOpen}
+	if spec.Generated {
+		loc, err := time.LoadLocation(hostzone.Resolve(cmp.Or(analysis.GeneratedZone, epoch)))
+		if err != nil { return occurrenceSource{}, err }
+		source.zone = loc
+	}
+	return source, nil
 }
 
 // occurrenceWatermark reads how far an occurrence relation reaches. A bound that
 // cannot be read is not known, which is neither an empty relation nor a loss.
-func (r *watchReader) occurrenceWatermark(source occurrenceSource) (queryengine.OccurrenceWatermark, error) {
+func (r *watchReader) occurrenceWatermark(source occurrenceSource, now time.Time) (queryengine.OccurrenceWatermark, error) {
+	if source.zone != nil {
+		return queryengine.OccurrenceWatermark{Epoch: source.zone.String(), LatestSeq: questionrelations.LastDueMinute(source.zone, now)}, nil
+	}
 	bounds, err := r.Bounds(source.schema, source.name)
 	if err != nil {
 		return queryengine.OccurrenceWatermark{}, fmt.Errorf("%w: how far %s reaches is not known: %w", queryengine.ErrAuthorityOutage, source.name, err)
@@ -300,10 +319,11 @@ func (e *appWatchQueryEvaluator) OpenWatermark(ctx context.Context, route querye
 	}
 	var err error
 	if analysis.Mode == sqlshape.ModeOccurrence {
-		if mark.source, err = e.occurrenceSource(analysis); err != nil {
+		if mark.source, err = e.occurrenceSource(analysis, ""); err != nil {
 			return nil, err
 		}
 	}
+	if req.Since != sqlshape.SinceOpen { mark.source.open = nil }
 	if mark.reader, err = e.openReader(ctx, route, req); err != nil {
 		return nil, watchReadError(ctx, err)
 	}
@@ -315,7 +335,8 @@ func (m *watchWatermark) Read(ctx context.Context) (queryengine.PositionVector, 
 	if err != nil || m.source.name == "" {
 		return pos, queryengine.OccurrenceWatermark{}, err
 	}
-	mark, err := m.reader.occurrenceWatermark(m.source)
+	mark, err := m.reader.occurrenceWatermark(m.source, m.evaluator.clock.Now())
+	if err == nil && m.source.open != nil { mark.OpenSeqs, err = m.reader.openOccurrences(m.source) }
 	return pos, mark, err
 }
 
@@ -333,6 +354,8 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 	if sub == nil || sub.Analysis == nil {
 		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: "missing subscription analysis"}
 	}
+	clock := &questionrelations.Clock{Now: e.clock.Now(), Since: sub.AnchorTime}
+	ctx = questionrelations.WithClock(ctx, clock)
 	ctx, ended := e.followed.begin(ctx, sub)
 	defer func() { ended(err) }()
 	source, err := e.open(ctx, route)
@@ -354,7 +377,7 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
 	}
 	defer func() { _ = reader.Close() }()
-	snap, err := e.evaluate(ctx, reader, sub)
+	snap, err := e.evaluate(ctx, reader, clock, sub)
 	if err = reader.failure(ctx, err); err != nil {
 		return queryengine.EvalSnapshot{}, err
 	}
@@ -416,7 +439,7 @@ func readCompleteBranches(ctx context.Context, source *watchSource, req sqlshape
 	return nil
 }
 
-func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchReader, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchReader, clock *questionrelations.Clock, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
 	req := sub.Request
 	if sub.Analysis.EvaluatedSQL != "" {
 		req.SQL = sub.Analysis.EvaluatedSQL
@@ -434,7 +457,7 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 	if _, err := queryengine.AnalyzeStored(req, e.catalog, facts); err != nil {
 		return queryengine.EvalSnapshot{}, err
 	}
-	snap := queryengine.EvalSnapshot{AttachmentIDs: reader.attachments, WallClock: time.Now().UTC()}
+	snap := queryengine.EvalSnapshot{AttachmentIDs: reader.attachments, WallClock: clock.Now.UTC()}
 	if snap.Position, err = e.positions(ctx, reader, sub.Route, sub.Analysis.RevisionInputs); err != nil {
 		return snap, err
 	}
@@ -445,18 +468,27 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 	}
 	var occurrence occurrenceSource
 	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
-		if occurrence, err = e.occurrenceSource(sub.Analysis); err != nil {
+		if occurrence, err = e.occurrenceSource(sub.Analysis, sub.Occurrences.Epoch); err != nil {
 			return snap, err
 		}
-		mark, err := reader.occurrenceWatermark(occurrence)
+		mark, err := reader.occurrenceWatermark(occurrence, clock.Now)
 		if err != nil {
 			return snap, err
 		}
 		snap.OccurrenceEpoch, snap.OldestRetainedSeq, snap.LatestOccurrenceSeq = mark.Epoch, mark.OldestRetainedSeq, mark.LatestSeq
 	}
+	if snap.ClockValues, err = reader.clockValues(sub.Analysis.ClockComparisons); err != nil {
+		return snap, err
+	}
 	args := watchArgs(req.Params)
 	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
 		after, owed := sub.OccurrencesToRead(snap.OccurrenceEpoch)
+		if occurrence.zone != nil {
+			clock.Zone, clock.After, clock.Until = occurrence.zone.String(), clock.Now, clock.Now
+			if after != 0 {
+				clock.After = questionrelations.MinuteDue(occurrence.zone, after)
+			}
+		}
 		owedJSON, err := json.Marshal(owed)
 		if err != nil {
 			return snap, err
@@ -473,6 +505,9 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 	snap.Columns = answer.columns
 	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(answer.rows) == queryengine.OccurrencePageSize
 	snap.Rows = watchRows(answer.columns, answer.rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
+	if occurrence.zone != nil {
+		if err := nextGenerated(reader, clock, prepared, args, occurrence, sub.ExpiresAt, &snap); err != nil { return snap, err }
+	}
 	// A write only adds later rows to the occurrences of one epoch.
 	snap.Stands = sub.Analysis.Mode == sqlshape.ModeOccurrence &&
 		!slices.ContainsFunc(snap.Rows, func(r queryengine.Row) bool { return r.OccurrenceEpoch != snap.OccurrenceEpoch })
@@ -600,7 +635,7 @@ func (e *appWatchQueryEvaluator) CheckKnownKeys(ctx context.Context, route query
 				return nil, err
 			}
 			if len(answer.rows) > 0 || !reader.IncompleteEvidence() {
-				known[relation+":"+sqlshape.FormatSQLLiteral(id)] = len(answer.rows) > 0
+				known[sqlshape.IDKey(relation, id)] = len(answer.rows) > 0
 			}
 		}
 	}
@@ -631,4 +666,98 @@ func anyToParamValue(v any) sqlshape.ParamValue {
 	default:
 		return sqlshape.TextParam(fmt.Sprint(x))
 	}
+}
+
+func (r *watchReader) openOccurrences(source occurrenceSource) ([]int64, error) {
+	open := source.open
+	prepared, err := r.Prepare("SELECT " + quoteSQLIdent(source.sequence) + " FROM " + quoteSQLIdent(source.schema)+"."+quoteSQLIdent(string(source.name)) +
+		" WHERE kind = ? AND " + quoteSQLIdent(open.StateKey) + " IN (SELECT id FROM " + quoteSQLIdent(open.StateRelation) + " WHERE state = ?)")
+	if err != nil {
+		return nil, err
+	}
+	answer, err := r.query(prepared, open.EventKind, open.OpenState)
+	if err != nil {
+		return nil, err
+	}
+	var out []int64
+	for _, row := range answer.rows {
+		if sequence, ok := row[0].(int64); ok {
+			out = append(out, sequence)
+		}
+	}
+	return out, nil
+}
+
+func nextGenerated(reader *watchReader, clock *questionrelations.Clock, prepared *shell.Prepared, args []any, source occurrenceSource, expires time.Time, snap *queryengine.EvalSnapshot) error {
+	for i := range snap.Rows {
+		due := questionrelations.MinuteDue(source.zone, snap.Rows[i].OccurrenceSeq)
+		snap.Rows[i].DueInstant = &due
+	}
+	snap.GeneratedUntil = clock.Now.AddDate(0, 0, queryengine.MaxGeneratedDays)
+	if !expires.IsZero() && expires.Before(snap.GeneratedUntil) {
+		snap.GeneratedUntil = expires
+	}
+	clock.After, clock.Until = clock.Now, snap.GeneratedUntil
+	answer, err := reader.query(prepared, args...)
+	if err != nil {
+		return err
+	}
+	for _, row := range watchRows(answer.columns, answer.rows, source, false, false) {
+		if due := questionrelations.MinuteDue(source.zone, row.OccurrenceSeq); snap.NextGenerated.IsZero() || due.Before(snap.NextGenerated) {
+			snap.NextGenerated = due
+		}
+	}
+	return nil
+}
+
+func (r *watchReader) clockValues(comparisons []sqlshape.ClockComparison) ([]queryengine.ClockValue, error) {
+	var out []queryengine.ClockValue
+	seen := map[[2]string]bool{}
+	for _, compared := range comparisons {
+		if key := [2]string{compared.Relation, compared.Column}; !seen[key] {
+			seen[key] = true
+			column := quoteSQLIdent(compared.Column)
+			prepared, err := r.Prepare("SELECT DISTINCT " + column + " FROM " + quoteRelation(compared.Relation) + " WHERE " + column + " IS NOT NULL")
+			if err != nil {
+				return nil, err
+			}
+			answer, err := r.query(prepared)
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range answer.rows {
+				if ms, ok := row[0].(int64); ok {
+					out = append(out, queryengine.ClockValue{Relation: compared.Relation, Column: compared.Column, Ms: ms})
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func (r *watchReader) idKinds(bound map[string][]sqlshape.ParamValue) (map[string]string, error) {
+	kinds := map[string]string{}
+	for relation, ids := range bound {
+		prepared, err := r.Prepare("SELECT kind FROM " + quoteRelation(relation) + " WHERE id = ? LIMIT 1")
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			answer, err := r.query(prepared, id.Any())
+			if err != nil {
+				return nil, err
+			}
+			if len(answer.rows) == 1 {
+				kinds[sqlshape.IDKey(relation, id)], _ = answer.rows[0][0].(string)
+			} else if r.IncompleteEvidence() {
+				return nil, fmt.Errorf("%w: %s is incomplete", queryengine.ErrAuthorityOutage, relation)
+			}
+		}
+	}
+	return kinds, nil
+}
+
+func quoteRelation(key string) string {
+	schema, name := splitQualifiedRel(key)
+	return quoteSQLIdent(schema) + "." + quoteSQLIdent(name)
 }

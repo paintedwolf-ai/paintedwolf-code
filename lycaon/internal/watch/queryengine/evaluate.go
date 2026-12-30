@@ -60,6 +60,7 @@ func (v *evaluations) initial(ctx context.Context, sub *Subscription) ([]Deliver
 		refusal, err := refusedEvaluation(err)
 		return nil, refusal, err
 	}
+	if refusal := neverDue(snap); refusal != nil { return nil, refusal, nil }
 	valid, err := v.authority.evaluator.ValidateBasis(ctx, sub.Route, snap)
 	if err != nil {
 		return nil, nil, err

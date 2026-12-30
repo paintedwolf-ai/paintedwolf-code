@@ -71,6 +71,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		return PreviewResult{Refusal: refusal}, nil
 	}
 
+	if refusal := neverDue(snap); refusal != nil { return PreviewResult{Refusal:refusal},nil }
 	stores := make([]StoreKey, 0, len(analysis.RevisionInputs))
 	for _, inp := range analysis.RevisionInputs {
 		stores = append(stores, StoreKey{Database: inp.Database, Root: inp.Root, Store: inp.Store, Table: inp.Table})
@@ -99,22 +100,14 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		res.KeyCount = len(snap.Rows)
 	} else if analysis.Mode == sqlshape.ModeOccurrence {
 		res.RowCount = len(snap.Rows)
-		res.SinceOptions = []sqlshape.Since{sqlshape.SinceStart, sqlshape.SinceRetained}
-		for _, rel := range analysis.ReadRelations {
-			if spec, ok := e.authority.catalog.LookupRelation("main", rel); ok && spec.SupportsSinceOpen {
-				res.SinceOptions = append(res.SinceOptions, sqlshape.SinceOpen)
-				break
-			}
-		}
+		res.SinceOptions = analysis.SinceOptions
 		if snap.LatestOccurrenceSeq >= snap.OldestRetainedSeq && snap.OldestRetainedSeq > 0 {
 			res.BacklogSize = snap.LatestOccurrenceSeq - snap.OldestRetainedSeq + 1
 		}
 	}
 
-	if analysis.HasClockInput {
-		if dueAt, ok := ComputeDueTime(analysis.ClockComparisons, snap.ClockRows, snap.NextGeneratedDue, snap.WallClock, snap.MonoClock, tempSub.AnchorTime); ok {
-			res.DueAt = &dueAt
-		}
+	if dueAt, ok := ComputeDueTime(analysis.ClockComparisons, snap); ok {
+		res.DueAt = &dueAt
 	}
 	if known, kErr := e.authority.evaluator.CheckKnownKeys(ctx, route, req, analysis); kErr == nil && len(known) > 0 {
 		res.KnownKeys = known

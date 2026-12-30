@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	MaxGeneratedDays = 400
 	MaxEvaluationRows = 10_000
 	// OccurrencePageSize is how many occurrences one evaluation reads.
 	OccurrencePageSize    = 1_000
@@ -189,9 +190,6 @@ type Row struct {
 	OccurrenceEpoch string                `json:"occurrence_epoch,omitempty"`
 	OccurrenceSeq   int64                 `json:"occurrence_seq,omitempty"`
 	DueInstant      *time.Time            `json:"due_instant,omitempty"`
-	StoredWall      *time.Time            `json:"stored_wall,omitempty"`
-	StoredMono      *time.Duration        `json:"stored_mono,omitempty"`
-	Enrichment      map[string]any        `json:"enrichment,omitempty"`
 }
 
 // size is what the values of the row take when they are stored or printed.
@@ -228,7 +226,6 @@ type EvalSnapshot struct {
 	ViewDigests           map[string]string
 	AttachmentIDs         map[string]string
 	WallClock             time.Time
-	MonoClock             time.Duration
 	// Occurrence metadata at this snapshot.
 	OccurrenceEpoch string
 	// Stands says that a write during the read leaves the snapshot true: it was
@@ -237,11 +234,20 @@ type EvalSnapshot struct {
 	OldestRetainedSeq   int64
 	LatestOccurrenceSeq int64
 	HasMorePages        bool
-	// Produced clock rows (including rows filtered out by other WHERE predicates)
-	// so due-time calculation covers every produced row.
-	ClockRows []Row
-	// NextGeneratedDue is the next due instant for a generated relation (calendar).
-	NextGeneratedDue *time.Time
+	// ClockValues holds every value of the clock columns the statement compares,
+	// also those of rows that its other conditions leave out.
+	ClockValues []ClockValue
+	// NextGenerated is when a generated relation next has a row of the
+	// statement. Without one, GeneratedUntil is how far the search went.
+	NextGenerated  time.Time
+	GeneratedUntil time.Time
+}
+
+// ClockValue is one value of a clock column, read at the snapshot's WallClock.
+type ClockValue struct {
+	Relation string
+	Column   string
+	Ms       int64
 }
 
 // decides reports whether the snapshot says if the condition holds. Rows that
@@ -260,7 +266,7 @@ type OccurrenceWatermark struct {
 	Epoch             string
 	LatestSeq         int64
 	OldestRetainedSeq int64
-	OpenKeys          []int64 // for --since open
+	OpenSeqs          []int64 // for --since open
 }
 
 // RouteContext identifies the recipient's authority and visibility scope.

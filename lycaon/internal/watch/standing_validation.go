@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -95,9 +96,7 @@ func normalizeStandingInputWithOptions(ctx context.Context, e *StandingEngine, i
 	if tz == "" {
 		tz = defTZ
 	}
-	if tz == "" || strings.EqualFold(tz, "Local") {
-		tz = "UTC"
-	}
+	tz = hostzone.Resolve(tz)
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
 		return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "time_zone", Message: "time_zone must be a valid IANA zone"}

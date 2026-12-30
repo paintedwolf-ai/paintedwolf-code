@@ -66,13 +66,6 @@ const (
 	ContractClock         SourceContract = "clock"
 )
 
-// ClockKind identifies whether a clock column reads wall or monotonic time.
-type ClockKind string
-
-const (
-	ClockWall      ClockKind = "wall"
-	ClockMonotonic ClockKind = "monotonic"
-)
 
 // RevisionScope is the visibility/ordering scope of a watchable relation.
 type RevisionScope string
@@ -138,6 +131,8 @@ const (
 	RefusalColumnNotApplicable   RefusalReason = "column_not_applicable"
 	RefusalSnapshotScopedID      RefusalReason = "snapshot_scoped_id"
 	RefusalClockDependent        RefusalReason = "clock_dependent"
+	RefusalTargetUnbound RefusalReason = "target_unbound"
+	RefusalNeverDue RefusalReason = "never_due"
 	RefusalTimeShape             RefusalReason = "time_shape"
 	RefusalOccurrenceSource      RefusalReason = "occurrence_source"
 	RefusalOccurrenceShape       RefusalReason = "occurrence_shape"
@@ -171,6 +166,8 @@ var refusalPrecedence = []RefusalReason{
 	RefusalSnapshotScopedID,
 	RefusalClockDependent,
 	RefusalTimeShape,
+	RefusalTargetUnbound,
+	RefusalNeverDue,
 	RefusalOccurrenceSource,
 	RefusalOccurrenceShape,
 	RefusalOrderSensitive,
@@ -195,6 +192,7 @@ func RefusalRank(r RefusalReason) int {
 // Refusal is a structured admission refusal carrying WATCH_QUERY_UNWATCHABLE.
 // It carries typed facts only; packs own all user- and model-facing prose.
 type Refusal struct {
+	HorizonDays int `json:"horizon_days,omitempty"`
 	Reason         RefusalReason      `json:"reason"`
 	Relation       string             `json:"relation,omitempty"`
 	CatalogReason  NonWatchableReason `json:"catalog_reason,omitempty"`
@@ -235,8 +233,8 @@ type RevisionInput struct {
 // ClockColumnSpec declares a column whose value is computed from the host clock.
 type ClockColumnSpec struct {
 	Column              string    `json:"column"`
-	Clock               ClockKind `json:"clock"`
-	StoredInstantColumn string    `json:"stored_instant_column,omitempty"`
+
+
 }
 
 // KeySpec declares one unique key on a relation.
@@ -249,7 +247,7 @@ type KeySpec struct {
 // KindSpec describes one kind value of a question relation (tasks, events, requirements).
 type KindSpec struct {
 	Kind                string          `json:"kind"`
-	Roles               []string        `json:"roles,omitempty"`
+
 	RevisionInputs      []RevisionInput `json:"revision_inputs,omitempty"`
 	ApplicableColumns   map[string]bool `json:"applicable_columns,omitempty"`
 	InapplicableColumns []string        `json:"inapplicable_columns,omitempty"`
@@ -268,11 +266,11 @@ type RelationSpec struct {
 	RevisionScope      RevisionScope
 	RevisionInputs     []RevisionInput
 	Generated          bool
-	SubscriptionScoped bool
+
 	CoalesceNewest     bool
 	OccurrenceKey      string
 	EpochColumn        string
-	SupportsSinceOpen  bool
+	SinceOpen *SinceOpenSpec
 	Keys               []KeySpec
 	SnapshotScoped     []string
 	ClockColumns       []ClockColumnSpec
@@ -296,16 +294,33 @@ type CatalogView interface {
 	DeliveryEffects(destination string) []DeliveryEffect
 }
 
-// CalendarPredicate captures one column equality/predicate on a generated calendar relation.
-type CalendarPredicate struct {
-	Column string
-	Op     string
-	Value  ParamValue
+// SinceOpenSpec names the occurrences that a watch from the open ones replays:
+// those of EventKind whose StateKey is the key of a StateRelation row in OpenState.
+type SinceOpenSpec struct {
+	EventKind     string
+	StateKey      string
+	StateRelation string
+	OpenState     string
 }
+
+func (spec RelationSpec) SinceOptions() []Since {
+	out := []Since{SinceStart}
+	if !spec.Generated {
+		out = append(out, SinceRetained)
+	}
+	if spec.SinceOpen != nil {
+		out = append(out, SinceOpen)
+	}
+	return out
+}
+
+// IDKey names one bound ID of a question relation.
+func IDKey(relation string, id ParamValue) string { return relation + ":" + FormatSQLLiteral(id) }
 
 // AuthorizerFacts holds the structured facts SQLite's authorizer reported while
 // preparing the statement (judgment 1: May it run?).
 type AuthorizerFacts struct {
+	IDKinds map[string]string
 	Compiled bool
 	// Stopped marks a statement whose compilation ended at a read or a function
 	// that Withheld or Functions names, so the rest of its reads is not known.
@@ -369,8 +384,8 @@ type ClockComparison struct {
 	Column              string     `json:"column"`
 	Op                  string     `json:"op"`
 	Value               ParamValue `json:"value"`
-	Clock               ClockKind  `json:"clock"`
-	StoredInstantColumn string     `json:"stored_instant_column,omitempty"`
+
+
 }
 
 // AnalyzeRequest is the complete input to Analyze.
@@ -393,6 +408,7 @@ type AnalyzeRequest struct {
 
 // Analysis is the typed result of an admitted subscription statement.
 type Analysis struct {
+	SinceOptions []Since
 	NormalizedSQL    string
 	EvaluatedSQL     string // augmented with seq, epoch for occurrence mode when omitted
 	Mode             Mode
@@ -412,5 +428,6 @@ type Analysis struct {
 	RowsHold           bool
 	OrderByColumns     []string
 	ProjectedColumns   []string
-	CalendarPredicates []CalendarPredicate
+	Generated string
+	GeneratedZone string
 }
