@@ -525,3 +525,192 @@ func TestSectionCoordinatesForZeroOneAndTwoExtraSections(t *testing.T) {
 	testutil.FailErr(t, "2 extra", err)
 	assertSections("2 extra", f2.Sections, []SectionKind{SectionProject, SectionOutside, SectionWorkers})
 }
+
+func TestOpenWorkerFolderRemountsAfterRecovery(t *testing.T) {
+	view, _ := viewFixture(t)
+	resolver, key, rootID, _ := installTestWorker(t, view)
+
+	testutil.FailErr(t, "open worker", view.Toggle(t.Context(), nil, Address{WorkspaceKey: key, Root: key, Path: "."}, false))
+	if resolver.activeLeases.Load() != 1 {
+		t.Fatalf("active leases after open = %d, want 1", resolver.activeLeases.Load())
+	}
+
+	_, err := view.ReplaceWorkerWorkspaces(t.Context(), "chat", []WorkerWorkspace{{
+		WorkspaceKey: key, Label: "worker", State: workerworkspace.StateRecovering, Incarnation: "inc_1",
+		Roots: []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
+	}})
+	testutil.FailErr(t, "transition to recovering", err)
+	if resolver.activeLeases.Load() != 0 {
+		t.Fatalf("active leases while recovering = %d, want 0", resolver.activeLeases.Load())
+	}
+
+	_, err = view.ReplaceWorkerWorkspaces(t.Context(), "chat", []WorkerWorkspace{{
+		WorkspaceKey: key, Label: "worker", State: workerworkspace.StateReady, Incarnation: "inc_1",
+		Roots: []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
+	}})
+	testutil.FailErr(t, "transition back to ready", err)
+	if resolver.activeLeases.Load() != 1 {
+		t.Fatalf("active leases after recovery = %d, want 1 (open worker folder must remount)", resolver.activeLeases.Load())
+	}
+}
+
+type gatedWorkerResolver struct {
+	mu           sync.Mutex
+	activeLeases atomic.Int64
+	resolveHook  func(ctx context.Context, ws WorkerWorkspace) error
+	byInc        map[string]struct {
+		branchRoot string
+		roots      []projectroot.RootRef
+	}
+}
+
+func (r *gatedWorkerResolver) ResolveLive(ctx context.Context, _ pagedview.Scope, _ string, ws WorkerWorkspace) (*MountedWorkerWorkspace, error) {
+	if r.resolveHook != nil {
+		if err := r.resolveHook(ctx, ws); err != nil {
+			return nil, err
+		}
+	}
+	r.mu.Lock()
+	entry, ok := r.byInc[ws.Incarnation]
+	r.mu.Unlock()
+	if !ok {
+		return nil, ErrUnknownRoot
+	}
+	r.activeLeases.Add(1)
+	var once sync.Once
+	return &MountedWorkerWorkspace{
+		BranchRoot:  entry.branchRoot,
+		Incarnation: ws.Incarnation,
+		Roots:       append([]projectroot.RootRef(nil), entry.roots...),
+		Release:     func() { once.Do(func() { r.activeLeases.Add(-1) }) },
+		Compute: func(context.Context) (*workerworkspace.ChangeMarks, error) {
+			return workerworkspace.BuildChangeMarks(workspace.WorkerTreeChangeSet{}), nil
+		},
+	}, nil
+}
+
+func TestCanceledWorkerToggleDoesNotMutateDisclosureRules(t *testing.T) {
+	view, _ := viewFixture(t)
+	key, rootID := uuid.NewString(), uuid.NewString()
+	wsDir := t.TempDir()
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(wsDir, "file.go"), []byte("x\n"), 0o600))
+
+	entered := make(chan struct{})
+	var blockFirst atomic.Bool
+	blockFirst.Store(true)
+	resolver := &gatedWorkerResolver{
+		byInc: map[string]struct {
+			branchRoot string
+			roots      []projectroot.RootRef
+		}{
+			"inc_1": {branchRoot: wsDir, roots: []projectroot.RootRef{{ID: rootID, Label: "repo", Path: wsDir, IsPrimary: true}}},
+		},
+		resolveHook: func(ctx context.Context, _ WorkerWorkspace) error {
+			if blockFirst.CompareAndSwap(true, false) {
+				close(entered)
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			return nil
+		},
+	}
+	view.SetWorkerWorkspaceResolver(resolver)
+	_, err := view.ReplaceWorkerWorkspaces(t.Context(), "chat", []WorkerWorkspace{{
+		WorkspaceKey: key, Label: "worker", State: workerworkspace.StateReady, Incarnation: "inc_1",
+		Roots: []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
+	}})
+	testutil.FailErr(t, "install worker", err)
+
+	view.mu.Lock()
+	revBefore := view.revision
+	view.mu.Unlock()
+
+	cancelCtx, cancel := context.WithCancel(t.Context())
+	toggleDone := make(chan error, 1)
+	go func() {
+		toggleDone <- view.Toggle(cancelCtx, nil, Address{WorkspaceKey: key, Root: key, Path: "."}, false)
+	}()
+	testutil.AwaitClosed(t, "ResolveLive entered", entered)
+	cancel()
+	if err := <-toggleDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Toggle err = %v, want context.Canceled", err)
+	}
+
+	view.mu.Lock()
+	revAfter := view.revision
+	isOpen := view.rules.At(Address{WorkspaceKey: key, Root: key, Path: "."}).Open
+	view.mu.Unlock()
+	if revAfter != revBefore || isOpen {
+		t.Fatalf("canceled toggle mutated state: revChanged=%v isOpen=%v, want false/false", revAfter != revBefore, isOpen)
+	}
+
+	// Retrying Toggle must open and mount the worker (not invert to closed).
+	testutil.FailErr(t, "retry Toggle", view.Toggle(t.Context(), nil, Address{WorkspaceKey: key, Root: key, Path: "."}, false))
+	if resolver.activeLeases.Load() != 1 {
+		t.Fatalf("active leases after retry = %d, want 1", resolver.activeLeases.Load())
+	}
+}
+
+func TestEnsureWorkerMountRejectsStaleIncarnationReplacedDuringResolve(t *testing.T) {
+	view, _ := viewFixture(t)
+	key := uuid.NewString()
+	rootA, rootB := uuid.NewString(), uuid.NewString()
+	dirA, dirB := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(dirA, "a.go"), []byte("a\n"), 0o600))
+	testutil.FailErr(t, "write b.go", os.WriteFile(filepath.Join(dirB, "b.go"), []byte("b\n"), 0o600))
+
+	enteredA, releaseA := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(releaseA) })
+	t.Cleanup(releaseOnce)
+	resolver := &gatedWorkerResolver{
+		byInc: map[string]struct {
+			branchRoot string
+			roots      []projectroot.RootRef
+		}{
+			"inc_A": {branchRoot: dirA, roots: []projectroot.RootRef{{ID: rootA, Label: "repo", Path: dirA, IsPrimary: true}}},
+			"inc_B": {branchRoot: dirB, roots: []projectroot.RootRef{{ID: rootB, Label: "repo", Path: dirB, IsPrimary: true}}},
+		},
+		resolveHook: func(_ context.Context, ws WorkerWorkspace) error {
+			if ws.Incarnation == "inc_A" {
+				close(enteredA)
+				<-releaseA
+			}
+			return nil
+		},
+	}
+	view.SetWorkerWorkspaceResolver(resolver)
+	_, err := view.ReplaceWorkerWorkspaces(t.Context(), "chat", []WorkerWorkspace{{
+		WorkspaceKey: key, Label: "worker-A", State: workerworkspace.StateReady, Incarnation: "inc_A",
+		Roots: []workerworkspace.Root{{CapturedRootID: rootA, Label: "repo", IsPrimary: true}},
+	}})
+	testutil.FailErr(t, "install worker A", err)
+
+	toggleDone := make(chan error, 1)
+	go func() {
+		toggleDone <- view.Toggle(t.Context(), nil, Address{WorkspaceKey: key, Root: key, Path: "."}, false)
+	}()
+	testutil.AwaitClosed(t, "ResolveLive A entered", enteredA)
+
+	// Replace A with B while A is still resolving (no installed mount yet).
+	_, err = view.ReplaceWorkerWorkspaces(t.Context(), "chat", []WorkerWorkspace{{
+		WorkspaceKey: key, Label: "worker-B", State: workerworkspace.StateReady, Incarnation: "inc_B",
+		Roots: []workerworkspace.Root{{CapturedRootID: rootB, Label: "repo", IsPrimary: true}},
+	}})
+	testutil.FailErr(t, "replace A with B", err)
+	releaseOnce()
+	testutil.FailErr(t, "toggle completed", <-toggleDone)
+
+	view.mu.Lock()
+	mount := view.workerMounts[key]
+	view.mu.Unlock()
+	if mount == nil || mount.incarnation != "inc_B" {
+		inc := "<nil>"
+		if mount != nil {
+			inc = mount.incarnation
+		}
+		t.Fatalf("installed mount incarnation = %s, want inc_B", inc)
+	}
+	if resolver.activeLeases.Load() != 1 {
+		t.Fatalf("active leases = %d, want 1 (stale A lease must be released)", resolver.activeLeases.Load())
+	}
+}
