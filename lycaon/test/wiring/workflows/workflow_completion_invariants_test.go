@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -129,7 +130,7 @@ func TestWorkflowCatalogCompletionAuthorityInvariant(t *testing.T) {
 
 		// When worker_cycle_ready is met and delivery gates are not, root may
 		// finish the phase while the child may not.
-		cycleReadyVars := runstate.SatisfyGateInVars(map[string]any{}, "worker_cycle_ready")
+		cycleReadyVars := workflow.SetWorkerCycleEvalVars(map[string]any{}, "job-1", "complete")
 		testutil.FailErr(t, "satisfy worker_cycle_ready on root", h.Workflows.Manager.Store.State.UpdateVars(ctx, rootRun, dir, cycleReadyVars))
 		testutil.FailErr(t, "satisfy worker_cycle_ready on child", h.Workflows.Manager.Store.State.UpdateVars(ctx, childRun, dir, cycleReadyVars))
 		rootMet, rootCheck, err := h.Workflows.Manager.Phases.Gates.PhaseGateMet(ctx, implManifest, rootRun, cycleReadyVars)
