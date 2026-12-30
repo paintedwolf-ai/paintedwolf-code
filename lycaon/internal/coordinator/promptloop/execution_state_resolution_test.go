@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -82,6 +83,9 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		rootDigestB = "root-digest-b"
 	)
 	checkArgs := map[string]any{"command": "go test ./...", "cwd": ".", "verification": true}
+	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
+	testutil.FailErr(t, "load anchor registry", err)
+	t.Cleanup(anchor.SetAnchorsFor(func(context.Context, string) *anchor.Registry { return anchorReg }))
 	renderer := promptstest.InjectRenderer(t)
 
 	findReceipt := func(t *testing.T, history []api.Message, callID string) *api.InvocationReceipt {
