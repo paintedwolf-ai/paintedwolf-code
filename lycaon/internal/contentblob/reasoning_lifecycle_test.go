@@ -97,8 +97,11 @@ func TestProjectRemovalReclaimsRetainedReasoning(t *testing.T) {
 	var sha string
 	testutil.FailErr(t, "read project envelope", database.QueryRowContext(t.Context(), `SELECT content_blob_sha256 FROM model_outputs WHERE id=?`, output).Scan(&sha))
 	managed, operation := projectremoval.ManagedFiles{DataDir: dataDir}, uuid.NewString()
-	testutil.FailErr(t, "prepare project removal", managed.Prepare(t.Context(), session.ProjectID, operation))
-	testutil.FailErr(t, "delete owning project", project.NewSQLRegistry(database).Delete(t.Context(), session.ProjectID))
+	registry := project.NewSQLRegistry(database)
+	row, err := registry.GetForRemoval(t.Context(), session.ProjectID)
+	testutil.FailErr(t, "load project for removal", err)
+	testutil.FailErr(t, "prepare project removal", managed.Prepare(t.Context(), row, operation))
+	testutil.FailErr(t, "delete owning project", registry.Delete(t.Context(), session.ProjectID))
 	state, err := managed.Remove(t.Context(), session.ProjectID, operation, true)
 	testutil.FailErr(t, "remove project files", err)
 	if state != api.ManagedFilesStateRemoved {
