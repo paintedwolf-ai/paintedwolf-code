@@ -99,18 +99,5 @@ class Smoke(unittest.TestCase):
             export(model_path,root/"sft",root/"merged",resume=True)
             export(model_path,root/"sft",root/"merged",resume=True)
 
-    def test_bialy_train_multilabel_unlabeled_row_does_not_count_as_correct(self):
-        import sys
-        bialy_dir = str(Path(__file__).resolve().parents[1])
-        if bialy_dir not in sys.path:
-            sys.path.insert(0, bialy_dir)
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("bialy_train", Path(bialy_dir) / "train.py")
-        bialy_train = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(bialy_train)
-        self.assertEqual(bialy_train.score_multilabel_row([1.0, -1.0], [1.0, 0.0], [0.0, 0.0]), (0, 0))
-        self.assertEqual(bialy_train.score_multilabel_row([1.0, -1.0], [1.0, 0.0], [1.0, 1.0]), (1, 1))
-        self.assertEqual(bialy_train.score_multilabel_row([-1.0, -1.0], [1.0, 0.0], [1.0, 1.0]), (0, 1))
-
 if __name__ == "__main__":
     unittest.main()

@@ -321,6 +321,12 @@ class DecideScriptsMainTest(unittest.TestCase):
             self.assertIn("type_emb.weight", tensors)
             self.assertIn("scorer.weight", tensors)
 
+    def test_train_multilabel_unlabeled_row_does_not_count_as_correct(self):
+        with bialy_scripts() as scripts:
+            self.assertEqual(scripts.train.score_multilabel_row([1.0, -1.0], [1.0, 0.0], [0.0, 0.0]), (0, 0))
+            self.assertEqual(scripts.train.score_multilabel_row([1.0, -1.0], [1.0, 0.0], [1.0, 1.0]), (1, 1))
+            self.assertEqual(scripts.train.score_multilabel_row([-1.0, -1.0], [1.0, 0.0], [1.0, 1.0]), (0, 1))
+
 
 if __name__ == "__main__":
     unittest.main()
