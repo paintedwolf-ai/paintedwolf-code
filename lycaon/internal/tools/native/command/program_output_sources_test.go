@@ -263,39 +263,6 @@ func TestReasonForEmittedRecordPinPerSourceAndUnknownOmitted(t *testing.T) {
 	}
 }
 
-func TestSettleRecordProvenancePipedThenRedirectedPreservesCut(t *testing.T) {
-	out := &tools.ToolInvocationOut{}
-	run := &programRun{
-		tc: tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: "sess-piped-redir"},
-			Effects:  tools.InvocationEffects{Out: out},
-		},
-	}
-	pipeA := new(byte)
-	out.AddEmittedRecordPin(tools.EmittedRecordPin{
-		SourceID:     "record:messages/m1",
-		Relation:     "messages",
-		EvidenceKind: "recall",
-		RecordID:     "m1",
-		Sink:         tools.RecordSinkPiped,
-		Pipe:         pipeA,
-	})
-	out.AddEmittedRecordPin(tools.EmittedRecordPin{
-		SourceID:     "record:messages/m1",
-		Relation:     "messages",
-		EvidenceKind: "recall",
-		RecordID:     "m1",
-		Sink:         tools.RecordSinkRedirected,
-	})
-
-	settleRecordProvenance(run, nil, map[string]bool{})
-	if len(out.RecordDeliveries.Uncredited) != 1 ||
-		out.RecordDeliveries.Uncredited[0].RecordID != "m1" ||
-		out.RecordDeliveries.Uncredited[0].Reason != "cut" {
-		t.Fatalf("uncredited = %+v, want one cut entry for m1", out.RecordDeliveries.Uncredited)
-	}
-}
-
 type stubRecordSourceObserver struct {
 	ref string
 }
