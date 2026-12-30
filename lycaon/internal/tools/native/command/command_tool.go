@@ -275,5 +275,6 @@ func StampSourceRun(tctx tools.ToolContext, res *hostcmd.Result, verdict string,
 		Verdict:        verdict,
 		SourceRevision: outcome.SourceRevision, SourceRootDigest: outcome.SourceRootDigest, Cwd: outcome.Cwd,
 		UserIntentID: tctx.Turn.UserIntentID, WorkflowRunID: tctx.Turn.WorkflowRunID,
+		VerificationStart: outcome.VerificationStart,
 	}
 }

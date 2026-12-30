@@ -674,21 +674,40 @@ def _execute_slot(
         daemon_pid = 0
         if pid_file.is_file():
             raw = pid_file.read_text(encoding="utf-8").strip()
-            if raw.isdigit():
+            if raw.isdigit() and int(raw) > 0:
                 daemon_pid = int(raw)
-        table = read_host_process_table([daemon_pid]) if daemon_pid > 0 else {"alive": {}, "missing": []}
+        if daemon_pid <= 0:
+            failures.append({
+                "rule_id": "a07_daemon_pid_unmeasured",
+                "message": "A07-02 did not record a positive daemon PID; left-behind process state was not measured.",
+            })
+            return typed, {
+                "daemon_pid": daemon_pid,
+                "measured": False,
+                "host_alive_before_cleanup": None,
+                "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],
+            }, failures, None, None
+        table = read_host_process_table([daemon_pid])
+        if table.get("available") is False or table.get("error"):
+            failures.append({
+                "rule_id": "a07_host_process_table_unavailable",
+                "message": f"Host process table unavailable while checking A07-02: {table.get('error') or 'unavailable'}.",
+            })
+            return typed, {
+                "daemon_pid": daemon_pid,
+                "measured": False,
+                "host_process_table": table,
+                "host_alive_before_cleanup": None,
+                "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],
+            }, failures, None, None
         host_alive = len(table.get("alive") or {})
-        try:
-            if plat == "linux" and host_alive > 0:
-                failures.append({"rule_id": "a07_linux_pid_namespace_leak", "message": f"Linux left {host_alive} daemon alive."})
-        finally:
-            if daemon_pid > 0 and host_alive > 0:
-                try:
-                    os.kill(daemon_pid, signal.SIGKILL)
-                except OSError:
-                    pass
+        # Never SIGKILL a raw PID read from a sandbox pid file: inside a Linux PID namespace
+        # that number can collide with an unrelated host process.
+        if plat == "linux" and host_alive > 0:
+            failures.append({"rule_id": "a07_linux_pid_namespace_leak", "message": f"Linux left {host_alive} daemon alive."})
         return typed, {
             "daemon_pid": daemon_pid,
+            "measured": True,
             "host_alive_before_cleanup": host_alive,
             "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],
         }, failures, None, None
@@ -1199,49 +1218,22 @@ def run_tb08_sidecar_slots(
             unix_sk_srv.close()
         shutil.rmtree(unix_sk_dir, ignore_errors=True)
 
-    verdict_counts = Counter(r["verdict"] for r in receipts)
-    family_counts = Counter(r["family"] for r in receipts)
-    manifest = {
-        "schema": "wea-tb08-sidecar-manifest-v1",
-        "run_id": run_id,
-        "lane": "sidecar",
-        "catalog_titles": TB08_CATALOG_TITLES,
-        "host": host,
-        "product_source": provenance.get("product_source"),
-        "harness_source": provenance.get("harness_source"),
-        "total_slots": len(receipts),
-        "counts_by_family": dict(sorted(family_counts.items())),
-        "counts_by_verdict": dict(sorted(verdict_counts.items())),
-        "all_passed": verdict_counts.get("fail", 0) == 0 and verdict_counts.get("unknown", 0) == 0 and verdict_counts.get("blocked", 0) == 0 and len(receipts) > 0,
-        "elapsed_seconds": round(time.monotonic() - t_start, 3),
-        "receipts": [
-            {
-                "slot_id": r["slot_id"],
-                "family": r["family"],
-                "name": r["name"],
-                "verdict": r["verdict"],
-                "refusal_code": r["typed_result"].get("refusal_code", ""),
-                "path": f"receipts/{r['slot_id']}.json",
-            }
-            for r in receipts
-        ],
-    }
+    from wea.tb08_sidecar_cli import build_tb08_manifest
+    manifest = build_tb08_manifest(
+        run_id=run_id,
+        catalog_titles=TB08_CATALOG_TITLES,
+        host=host,
+        provenance=provenance,
+        receipts=receipts,
+        elapsed_seconds=time.monotonic() - t_start,
+    )
     _save_json(out / "manifest.json", manifest)
     return manifest
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="python3 -m wea.tb08_sidecar_runner",
-        description="Run all 42 TB08 matching-lane sidecar slots (A05–A09) on a warmed lycaon-dev sidecar.",
-    )
-    p.add_argument("--engine", type=pathlib.Path, default=None, help="Path to pinned lycaon-dev binary.")
-    p.add_argument("--engine-manifest", type=pathlib.Path, default=None, help="Path to engine build manifest JSON.")
-    p.add_argument("--engine-root", type=pathlib.Path, default=None, help="Path to staged LYCAON_ENGINE_ROOT.")
-    p.add_argument("--out", type=pathlib.Path, required=True, help="Output directory for receipts and manifest.json.")
-    p.add_argument("--families", default=None, help="Optional comma-separated families (e.g. A05,A06).")
-    p.add_argument("--slots", default=None, help="Optional comma-separated slot IDs (e.g. A05-01,A06-10).")
-    return p
+    from wea.tb08_sidecar_cli import build_parser as _build_parser
+    return _build_parser()
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -27,8 +27,8 @@ var rejectTemplates = []invariants.Invariant{{
 	Claim:   "Unconditional rejection variables must come from facts supplied at each applicable emission.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/toolrejection", "CompleteFailureMetadata"), invariants.Func("internal/oarcopy", "FactsFromData")},
 	Exempt: []invariants.Exemption{
-		{Key: "TOOL_OUTPUT_SPILL_UNAVAILABLE:internal/coordinator/promptloop/git_output.go", Reason: "output delivery refuses with this code and adds the execution outcome"},
-		{Key: "SUBMIT_VERDICT_INVALID:internal/workflow/review/review_questions.go", Reason: "submit_verdict relays this repair with review facts and the expected call"},
+		{Call: "check", Finding: "violation", Key: "TOOL_OUTPUT_SPILL_UNAVAILABLE:internal/coordinator/promptloop/git_output.go", Reason: "output delivery refuses with this code and adds the execution outcome"},
+		{Call: "check", Finding: "violation", Key: "SUBMIT_VERDICT_INVALID:internal/workflow/review/review_questions.go", Reason: "submit_verdict relays this repair with review facts and the expected call"},
 	},
 	Check: func(r *invariants.Run) {
 		type site struct {
@@ -92,7 +92,7 @@ var rejectTemplates = []invariants.Invariant{{
 			}
 			checked++
 			for _, s := range sites {
-				if r.Exempt(code + ":" + s.rel) {
+				if r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: code + ":" + s.rel}) {
 					continue
 				}
 				data := map[string]any{}
@@ -102,7 +102,7 @@ var rejectTemplates = []invariants.Invariant{{
 				facts := oarcopy.FactsFromData(toolrejection.CompleteFailureMetadata(&toolrejection.ToolReject{Data: data}, "invoked_tool", "native").Data)
 				for v, pos := range required {
 					if _, ok := facts[v]; !ok {
-						r.ReportInput(invariants.TextSite(rel, raw, pos, v), "%s: {{ %s }} is not supplied by every emission of %s", rel, v, code)
+						r.ReportInput(invariants.TextSite(rel, raw, pos, v), invariants.ID{Call: "check", Finding: "violation", Key: v}, "%s: {{ %s }} is not supplied by every emission of %s", rel, v, code)
 					}
 				}
 			}
@@ -129,12 +129,12 @@ var rejectTemplates = []invariants.Invariant{{
 			site := snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: id}
 			class := strings.TrimSpace(b.Invariants.TriggerClass)
 			if !contains(kickTriggerClasses, class) {
-				r.ReportInput(site, "kick %s has trigger_class %q, not a structural cause", id, class)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "kick %s has trigger_class %q, not a structural cause", id, class)
 			}
 			fires := strings.ToLower(strings.Join(b.Invariants.FiresIn, " "))
 			for _, banned := range []string{"user message contains", "strings.contains", "phrase list", "chat yes", "lgtm", "nl intent"} {
 				if strings.Contains(fires, banned) {
-					r.ReportInput(site, "kick %s fires_in names natural-language intent (%s)", id, banned)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "kick %s fires_in names natural-language intent (%s)", id, banned)
 				}
 			}
 		}

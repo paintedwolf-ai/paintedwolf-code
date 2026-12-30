@@ -165,5 +165,5 @@ func checkMapLiteralIdentity(r *invariants.Run, pkg *invariants.TypedPackage, f 
 }
 
 func reportIdentityViolation(r *invariants.Run, f *invariants.GoFile, pos token.Pos, format string, args ...any) {
-	r.ReportAt(pos, f.Site(pos), format, args...)
+	r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, format, args...)
 }

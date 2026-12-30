@@ -53,7 +53,7 @@ func newWorkerProgramFixture(t *testing.T, privateGit *privategit.Manager, tools
 		summarize:  summarizeTool,
 		repo:       surveyRepo,
 		catalog:    catalog,
-		git:        git.NewManager(),
+		git:        git.NewManagerAt(t.TempDir()),
 		privateGit: privateGit,
 		registry:   f.Runtime.Registry,
 		operations: mutation.Operations{

@@ -68,16 +68,35 @@ class LinuxInstalledResultsTests(unittest.TestCase):
                     "identity": {"kind": "file", "sha256": "b" * 64}}
         self.final = {"format_version": 1, "source_commit": SOURCE, "artifacts": [artifact]}
         self.campaign = {**copy.deepcopy(self.final), "results": []}
-        proof = {"path": "native.txt", "sha256": hashlib.sha256(self.proof.read_bytes()).hexdigest()}
         capabilities = {item["id"] for item in self.catalog["capabilities"]}
         for row in expand(self.catalog):
+            cases = []
+            for case in row["cases"]:
+                rel = f"{row['capability']}/{case}/execution.json"
+                dest = self.root / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                journal = {
+                    "format_version": 1,
+                    "source_commit": SOURCE,
+                    "artifact": artifact,
+                    "capability": row["capability"],
+                    "case": case,
+                    "status": "passed",
+                    "observations": {},
+                }
+                raw = (json.dumps(journal, sort_keys=True) + "\n").encode("utf-8")
+                dest.write_bytes(raw)
+                cases.append({
+                    "id": case,
+                    "status": "passed",
+                    "evidence": [{"path": rel, "sha256": hashlib.sha256(raw).hexdigest()}],
+                })
             self.campaign["results"].append({
                 "row_id": row["id"], "source_commit": SOURCE, "artifact_id": "candidate",
                 "tier": row["tier"], "execution": "native", "status": "passed",
                 "environment_facts": {key: "recorded fixture fact"
                                       for key in self.catalog["recorded_environment_facts"]},
-                "cases": [{"id": case, "status": "passed", "evidence": [proof]}
-                          for case in row["cases"]],
+                "cases": cases,
                 "variants": passed_variants(environment, row["capability"], capabilities),
             })
 
@@ -187,7 +206,8 @@ class LinuxInstalledResultsTests(unittest.TestCase):
         self.assertFalse(self.report()["accepted"])
 
     def test_retained_bytes_and_directory_boundary_are_verified(self):
-        self.proof.write_text("changed\n")
+        first_path = self.root / self.campaign["results"][0]["cases"][0]["evidence"][0]["path"]
+        first_path.write_text("changed\n")
         with self.assertRaises(ValueError):
             self.report()
         record = self.campaign["results"][0]["cases"][0]["evidence"][0]

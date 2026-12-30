@@ -3,6 +3,7 @@ import { wireProject } from "./mocks/project-fixture.ts";
 import {
   longestMatchingRoot,
   normalizeRepoRelativePath,
+  relativeUnderRoot,
   resolveProjectFile,
 } from "./project-path.ts";
 
@@ -214,6 +215,27 @@ describe("resolveProjectFile", () => {
     expect(got).toEqual({
       absolutePath: "C:\\Users\\me\\repo\\src\\a.ts",
       rootId: "win",
+    });
+  });
+
+  it("always preserves trailing whitespace in paths while rejecting blank-only paths", () => {
+    const project = wireProject("/Users/me/repo");
+    expect(resolveProjectFile(project, "brief.pdf ", "macos")).toEqual({
+      absolutePath: "/Users/me/repo/brief.pdf ",
+      rootId: "proj-1-root",
+    });
+    expect(resolveProjectFile(project, "/Users/me/repo/brief.pdf ", "macos")).toEqual({
+      absolutePath: "/Users/me/repo/brief.pdf ",
+      rootId: "proj-1-root",
+    });
+    expect(resolveProjectFile(twoRoots, "@app/brief.pdf ", "macos")).toEqual({
+      absolutePath: "/Users/me/app/brief.pdf ",
+      rootId: "root-app",
+    });
+    expect(relativeUnderRoot("/Users/me/repo/brief.pdf ", "/Users/me/repo", "macos")).toBe("brief.pdf ");
+    expect(longestMatchingRoot("/Users/me/repo/brief.pdf ", twoRoots.roots, "macos")?.id).toBe("root-main");
+    expect(resolveProjectFile(project, "   ", "macos")).toEqual({
+      error: "empty_path",
     });
   });
 

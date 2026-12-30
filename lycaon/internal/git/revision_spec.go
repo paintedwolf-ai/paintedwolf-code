@@ -204,7 +204,7 @@ func localBranchTip(ctx context.Context, dir, name string) (string, bool, error)
 	if code != 0 {
 		return "", false, fmt.Errorf("git for-each-ref exited %d", code)
 	}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range strings.Split(string(out), "\n") {
 		oid, refname, ok := strings.Cut(line, " ")
 		if ok && refname == ref && validObjectID(oid) {
 			// A branch can name a non-commit object; only commits compare.
@@ -244,7 +244,7 @@ func currentBranchRef(ctx context.Context, dir string) (string, error) {
 	if code != 0 {
 		return "", nil
 	}
-	return strings.TrimSpace(string(out)), nil
+	return gitLine(out), nil
 }
 
 // mergeBase is not found for unrelated histories.

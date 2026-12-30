@@ -28,9 +28,10 @@ const (
 	MaxSchema            = 10_000_000
 	MaxTriggerSteps      = 65_000
 
-	MaxTicks          = 25_000 // One tick per 1,000 VM instructions.
-	StorageDeadline   = 5 * time.Second
-	StatementDeadline = 15 * time.Second
+	MaxTicks            = 25_000 // One tick per 1,000 VM instructions.
+	StorageDeadline     = 5 * time.Second
+	StatementDeadline   = 15 * time.Second
+	PreparationDeadline = 5 * time.Minute
 )
 
 // Limit is the bound of the host that ended a statement: its time, or its work

@@ -92,6 +92,31 @@ var ErrGeneration = errors.New("graph generation changed")
 // is dropped and the statement analyzed again with the image's room already
 // held, so the files that fit are kept and the rest are omitted with
 // resource_limit. Only when no room remains is every input omitted.
+func (m *Module) shedLoad(s *scope, load loader, names []string) (relation.Snapshot, func(), error) {
+	limited, ok := s.source.(relation.LimitedSource)
+	if !ok {
+		return relation.Snapshot{}, nil, graph.ErrLimit
+	}
+	if limited.Trim() {
+		m.work.Trimmed++
+		snapshot, err := load(m.statement, names)
+		if err == nil {
+			if snapshot.ID == "" || (s.id != "" && s.id != snapshot.ID) {
+				return relation.Snapshot{}, nil, ErrGeneration
+			}
+			release, resErr := m.reserve(m.statement, s, snapshot)
+			if errors.Is(resErr, graph.ErrLimit) {
+				return m.shed(s, load, names, snapshot)
+			}
+			return snapshot, release, resErr
+		}
+		if !errors.Is(err, graph.ErrLimit) {
+			return relation.Snapshot{}, nil, err
+		}
+	}
+	return m.loadLimited(s, limited, names, "")
+}
+
 func (m *Module) shed(s *scope, load loader, names []string, loaded relation.Snapshot) (relation.Snapshot, func(), error) {
 	limited, ok := s.source.(relation.LimitedSource)
 	if !ok {
@@ -105,16 +130,57 @@ func (m *Module) shed(s *scope, load loader, names []string, loaded relation.Sna
 		}
 		limited.Trim()
 	}
+	return m.loadLimited(s, limited, names, loaded.ID)
+}
+
+func (m *Module) loadLimited(s *scope, limited relation.LimitedSource, names []string, wantID string) (relation.Snapshot, func(), error) {
 	snapshot, err := limited.LoadLimited(m.statement, names)
 	if err != nil {
 		return relation.Snapshot{}, nil, err
 	}
-	if snapshot.ID != loaded.ID {
+	if snapshot.ID == "" || (wantID != "" && snapshot.ID != wantID) || (s.id != "" && s.id != snapshot.ID) {
 		return relation.Snapshot{}, nil, ErrGeneration
 	}
 	m.work.Limited++
 	release, err := m.reserve(m.statement, s, snapshot)
+	if errors.Is(err, graph.ErrLimit) && len(snapshot.Tables["diagnostics"]) > 1 {
+		compact := collapseLimitedSnapshot(snapshot)
+		release, err = m.reserve(m.statement, s, compact)
+		if err == nil {
+			return compact, release, nil
+		}
+	}
 	return snapshot, release, err
+}
+
+// collapseLimitedSnapshot reduces per-file resource_limit rows to one root-level
+// omission per affected relation when even the per-file omission tables exceed
+// remaining working memory.
+func collapseLimitedSnapshot(s relation.Snapshot) relation.Snapshot {
+	tables := make(map[string][][]any, len(s.Tables))
+	for k, v := range s.Tables {
+		tables[k] = v
+	}
+	var cov [][]any
+	var diag [][]any
+	seenRel := map[string]bool{}
+	for _, r := range s.Tables["coverage"] {
+		rel, _ := r[1].(string)
+		if rel == "files" {
+			cov = append(cov, r)
+			continue
+		}
+		if rel == "" || seenRel[rel] {
+			continue
+		}
+		seenRel[rel] = true
+		cov = append(cov, []any{"", rel, int64(0), int64(0), nil})
+		diag = append(diag, []any{"resource_limit", "parse", rel, nil, nil, nil, nil, nil, nil})
+	}
+	tables["coverage"] = cov
+	tables["diagnostics"] = diag
+	s.Tables = tables
+	return s
 }
 
 // within reloads with room for the image held first. Omitting a file adds

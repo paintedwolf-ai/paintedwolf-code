@@ -387,26 +387,7 @@ func WithVars(data map[string]any) KickOption {
 }
 
 func cloneKickMeta(m kickMeta) kickMeta {
-	out := kickMeta{
-		subject:           m.subject,
-		workerDigest:      m.workerDigest,
-		workerAttempt:     m.workerAttempt,
-		evidenceDigest:    m.evidenceDigest,
-		commandCompletion: m.commandCompletion,
-		commandRefusal:    m.commandRefusal,
-		observation:       m.observation,
-		topologyOutput:    m.topologyOutput,
-		scanID:            m.scanID,
-		scanStatus:        m.scanStatus,
-		scanCategories:    m.scanCategories,
-		scanFindingsCount: m.scanFindingsCount,
-		batchSeq:          m.batchSeq,
-		batchSeqSet:       m.batchSeqSet,
-		fanoutPlanText:    m.fanoutPlanText,
-		maxFanoutLegs:     m.maxFanoutLegs,
-		renderTarget:      m.renderTarget,
-		currentRoots:      m.currentRoots,
-	}
+	out := m
 	if m.completedAt != nil {
 		t := m.completedAt.UTC()
 		out.completedAt = &t
@@ -420,15 +401,21 @@ func cloneKickMeta(m kickMeta) kickMeta {
 		for k, v := range m.workerDecisionRequest {
 			out.workerDecisionRequest[k] = v
 		}
+	} else {
+		out.workerDecisionRequest = nil
 	}
 	if len(m.promotedPaths) > 0 {
 		out.promotedPaths = append([]string(nil), m.promotedPaths...)
+	} else {
+		out.promotedPaths = nil
 	}
 	if len(m.vars) > 0 {
 		out.vars = make(map[string]any, len(m.vars))
 		for k, v := range m.vars {
 			out.vars[k] = v
 		}
+	} else {
+		out.vars = nil
 	}
 	return out
 }

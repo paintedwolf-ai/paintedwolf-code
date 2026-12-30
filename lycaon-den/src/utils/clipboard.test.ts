@@ -15,16 +15,18 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import {
-  copyTextToClipboard,
+  copyToClipboard,
   readClipboardImage,
   readClipboardText,
   writeClipboardText,
 } from "./clipboard.ts";
+import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
 
 describe("clipboard", () => {
   afterEach(() => {
     isTauriRuntime.mockReturnValue(false);
     invoke.mockReset();
+    registerNoticePublisher(null);
     vi.unstubAllGlobals();
   });
 
@@ -51,8 +53,10 @@ describe("clipboard", () => {
     isTauriRuntime.mockReturnValue(true);
     invoke.mockResolvedValue(undefined);
     const text = "DB_PASSWORD=person-chosen-value";
-    await copyTextToClipboard(text);
+    const onCopied = vi.fn();
+    await expect(copyToClipboard(text, { onCopied })).resolves.toBe(true);
     expect(invoke.mock.calls).toEqual([["write_clipboard_text", { text }]]);
+    expect(onCopied).toHaveBeenCalledOnce();
   });
 
   it("reads navigator.clipboard outside the desktop shell", async () => {
@@ -85,10 +89,18 @@ describe("clipboard", () => {
     await expect(readClipboardText()).resolves.toEqual({ readable: false });
   });
 
-  it("keeps best-effort copies non-throwing when the host refuses the write", async () => {
+  it("publishes one short notice and skips onCopied when the host refuses the write", async () => {
+    const store = createNoticeStore();
+    registerNoticePublisher(store);
     isTauriRuntime.mockReturnValue(true);
     invoke.mockRejectedValue(new Error("denied"));
-    await expect(copyTextToClipboard("src/main.ts")).resolves.toBeUndefined();
+    const onCopied = vi.fn();
+    await expect(copyToClipboard("src/main.ts", { label: "path", onCopied })).resolves.toBe(false);
+    expect(onCopied).not.toHaveBeenCalled();
+    const notices = [...store.index().values()].flat();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.title).toBe("Copy failed");
+    expect(notices[0]?.message).toBe("Could not copy path to the clipboard.");
   });
 
   it("reads the clipboard image through the Linux shell only", async () => {

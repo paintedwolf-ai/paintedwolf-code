@@ -232,7 +232,7 @@ func openAPISourceNoOrphanDefinitions(r *invariants.Run) {
 	for _, def := range tree.definitions {
 		if !openAPIDefinitionLive(reached, def) {
 			node, _ := openAPINodeAt(tree.docs[def.File], openAPIPointerTokens(def.Pointer))
-			r.ReportInput(snib.InputSite{File: "docs/openapi/" + def.File, Line: node.Line, Key: def.Pointer}, "docs/openapi/%s is unreachable from root.yaml", def)
+			r.ReportInput(snib.InputSite{File: "docs/openapi/" + def.File, Line: node.Line, Key: def.Pointer}, invariants.ID{Call: "check", Finding: "violation", Key: def.Pointer}, "docs/openapi/%s is unreachable from root.yaml", def)
 		}
 	}
 }
@@ -240,7 +240,7 @@ func openAPISourceNoOrphanDefinitions(r *invariants.Run) {
 func openAPISourceRefsResolve(r *invariants.Run) {
 	_, dangling := sourceTree(r).reachable()
 	for _, ref := range dangling {
-		r.ReportInput(ref.site, "docs/openapi $ref resolves to nothing: %s", ref.message)
+		r.ReportInput(ref.site, invariants.ID{Call: "check", Finding: "violation", Key: ref.site.Key}, "docs/openapi $ref resolves to nothing: %s", ref.message)
 	}
 }
 
@@ -249,7 +249,7 @@ func openAPISourceFragmentsAllLive(r *invariants.Run) {
 	reached, _ := tree.reachable()
 	for file := range tree.docs {
 		if file != openAPISourceRoot && len(reached[file]) == 0 {
-			r.ReportInput(snib.InputSite{File: "docs/openapi/" + file, Line: tree.docs[file].Line, Key: file}, "docs/openapi/%s has nothing reachable from root.yaml", file)
+			r.ReportInput(snib.InputSite{File: "docs/openapi/" + file, Line: tree.docs[file].Line, Key: file}, invariants.ID{Call: "check", Finding: "violation", Key: file}, "docs/openapi/%s has nothing reachable from root.yaml", file)
 		}
 	}
 }

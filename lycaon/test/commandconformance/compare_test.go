@@ -67,6 +67,10 @@ func TestMatchDropsTheReferenceShellsLineNumber(t *testing.T) {
 	if matched, diffs := Match(Observation{Status: 127, Stderr: []byte("bash: tool: command not found\n")}, refs); matched != referenceuserland.GNU {
 		t.Fatalf("shell error did not match gnu: %v", diffs)
 	}
+	// Exact stderr matches before shell-line prefix stripping.
+	if matched, diffs := Match(Observation{Status: 127, Stderr: []byte("/bin/bash: line 3: tool: command not found\n")}, refs); matched != referenceuserland.GNU {
+		t.Fatalf("exact stderr did not match gnu: %v", diffs)
+	}
 	// Only the shell's own prefix is rewritten, not text a program printed.
 	if matched, _ := Match(Observation{Status: 127, Stderr: []byte("bash: tool: command not found\n")}, map[referenceuserland.ID]Snapshot{
 		referenceuserland.GNU: {Status: 127, Stderr: Text("printed /bin/bash: line 3: tool: command not found\n")},

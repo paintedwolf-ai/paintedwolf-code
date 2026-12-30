@@ -37,7 +37,7 @@ function mountStage(surfaceKey: string) {
   const shell = createShellStore("connected");
   shell.commitStageScope({ projectId: "project", sessionId: "session" });
   const callbacks = {
-    navigateFromSearch: vi.fn(async () => undefined), startEmptySession: vi.fn(async () => true),
+    navigateFromSearch: vi.fn(async () => true), startEmptySession: vi.fn(async () => true),
     openSettings: vi.fn(), openStageWithPlacement: vi.fn((_stage, _arrival, open?: () => void) => open?.()),
     openSearch: vi.fn(), openMoveDialog: vi.fn(), setFoldersPanelProjectId: vi.fn(),
     toggleStar: vi.fn(async () => undefined), renameProject: vi.fn(async () => undefined),

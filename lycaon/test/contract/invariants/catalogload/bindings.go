@@ -109,7 +109,7 @@ var bindingClosure = []invariants.Invariant{{
 				catalogued[id] = true
 				sites[id] = snib.InputSite{File: anchorCatalog, Line: rows.Node.Content[i].Line, Key: id}
 				if a.Envelope.Kind == 0 {
-					r.ReportInput(sites[id], "anchor %s declares no envelope", id)
+					r.ReportInput(sites[id], invariants.ID{Call: "check", Finding: "violation", Key: sites[id].Key}, "anchor %s declares no envelope", id)
 				}
 			}
 		}
@@ -122,22 +122,22 @@ var bindingClosure = []invariants.Invariant{{
 			site := sites[string(b.On)]
 			if !catalogued[string(b.On)] {
 				site = snib.InputSite{File: anchorCatalog, Line: rows.Node.Line, Key: string(b.On)}
-				r.ReportInput(site, "%s binding on %s fires on an uncatalogued anchor", kind, b.On)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s binding on %s fires on an uncatalogued anchor", kind, b.On)
 			}
 			if b.Render == "" {
 				if kind == "inform" {
-					r.ReportInput(site, "inform binding on %s renders nothing", b.On)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "inform binding on %s renders nothing", b.On)
 				}
 				return
 			}
 			if b.HintCode != "" {
 				if _, ok := reg.HintMessage(b.HintCode); !ok {
-					r.ReportInput(site, "%s binding on %s references missing or empty hint %s", kind, b.On, b.HintCode)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s binding on %s references missing or empty hint %s", kind, b.On, b.HintCode)
 				}
 				return
 			}
 			if _, err := catalogfixture.StockGuidancePath(b.Render); err != nil {
-				r.ReportInput(site, "%s binding on %s renders the missing template %s", kind, b.On, b.Render)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s binding on %s renders the missing template %s", kind, b.On, b.Render)
 			}
 		}
 		for _, b := range reg.AllInform() {
@@ -162,7 +162,7 @@ var bindingClosure = []invariants.Invariant{{
 		for _, rel := range r.Glob(guidanceDir + "/*.md") {
 			stem := strings.TrimSuffix(rel[strings.LastIndex(rel, "/")+1:], ".md")
 			if !renders[stem] {
-				r.ReportInput(snib.InputSite{File: rel, Key: stem}, "%s has no inform binding that renders it", rel)
+				r.ReportInput(snib.InputSite{File: rel, Key: stem}, invariants.ID{Call: "check", Finding: "violation", Key: stem}, "%s has no inform binding that renders it", rel)
 			}
 		}
 	},

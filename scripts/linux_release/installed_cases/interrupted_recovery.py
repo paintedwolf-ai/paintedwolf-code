@@ -78,7 +78,7 @@ def stored(directory, manifest):
     return revision, project[0]
 
 
-def incompatible_copy(directory, manifest, target, original_name, marker):
+def incompatible_copy(directory, manifest, target, original_name, marker, artifact: Path | None = None):
     if stored(directory, manifest) != (target, original_name):
         raise CaseFailed('migrated corpus changed before the recovery fixture')
     with closing(sqlite3.connect(directory / 'store.db')) as database:
@@ -87,6 +87,8 @@ def incompatible_copy(directory, manifest, target, original_name, marker):
         database.commit()
     if stored(directory, manifest) != (2147483647, marker):
         raise CaseFailed('isolated incompatible fixture did not retain its negative control')
+    if artifact is not None:
+        artifact.write_bytes(b'corrupted-artifact-' + marker.encode('utf-8') + b'\n')
 
 
 def captured_engines(app, generation, expected):
@@ -215,7 +217,7 @@ def run(binding):
     except (FileNotFoundError, ProcessLookupError):
         pass
     marker = 'recovery-negative-control-' + uuid4().hex
-    incompatible_copy(directory, manifest, migrated, original_name, marker)
+    incompatible_copy(directory, manifest, migrated, original_name, marker, artifact=artifact)
     restore = InstalledApp(binding)
     try:
         restore.launch()

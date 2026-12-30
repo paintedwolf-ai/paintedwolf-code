@@ -6,13 +6,13 @@ import { setPreflightReport } from "../../platform/persistence/preflight-report.
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
-import { ingestDropClassification, addToChat, registerComposerAttachmentSink, resetComposerAttachmentSinkForTests } from "./add-to-chat.ts";
+import { ingestDropClassification, addToChat, addSelectedTextToChat, registerComposerAttachmentSink, resetComposerAttachmentSinkForTests } from "./add-to-chat.ts";
 import { pendingAttachmentsForSession, resetComposerAttachmentsForTests, addPendingAttachments } from "./composer-attachment-store.ts";
 import { resetComposerDocumentStoreForTests } from "./composer-document-store.ts";
 import { promptPartsFromPendingAttachments } from "./prompt-parts.ts";
 import { retainedComposerAttachment } from "./composer-attachment-persistence.ts";
 import { attachmentChipDetail, attachmentPreviewSnippet, countsAsImage, revokeComposerAttachment } from "./composer-attachments.ts";
-import { pendingAttachmentsFromRestore } from "../transcript/content/restore-attachments.ts";
+import { restorePendingAttachments } from "../transcript/content/restore-attachments.ts";
 import { projectUserMessageParts, transcriptChipTarget } from "../transcript/content/user-message-parts.ts";
 
 vi.mock("../../platform/files/read-path-bytes.ts", () => ({ readPathBytes: vi.fn(), importPathKind: vi.fn() }));
@@ -123,7 +123,7 @@ describe("live file references", () => {
     const projected = projectUserMessageParts("", parts);
     expect(projected.chips[0]).toMatchObject({ kind: "external-file", detail: "/outside/shot.png" });
     expect(transcriptChipTarget(projected.chips[0]!)).toBeNull();
-    const pending = pendingAttachmentsFromRestore({ ...destination, project: undefined, contentParts: parts, artifactIds: ["derived", "independent"] });
+    const pending = restorePendingAttachments({ ...destination, project: undefined, contentParts: parts, artifactIds: ["derived", "independent"] }).pending;
     expect(pending).toMatchObject([{ kind: "artifact", artifactId: "independent" }, { kind: "external-file", path: "/outside/shot.png", mediaType: "image/png" }]);
     expect(promptPartsFromPendingAttachments(pending).references).toEqual([
       { kind: "artifact", project_id: "project", artifact_id: "independent" },
@@ -134,14 +134,14 @@ describe("live file references", () => {
   it("restores uploaded image blobs once, preserving an unrelated artifact", () => {
     const parts = [{ content: "upload", origin: "attachment" as const, authority: "none" as const, trust_tier: "untrusted" as const,
       source: "shot.png", media_type: "image/png", attachment_kind: "image" as const, blob_id: "a".repeat(64), size_bytes: 10, artifact_id: "upload-derived" }];
-    const pending = pendingAttachmentsFromRestore({ ...destination, project: undefined, contentParts: parts, artifactIds: ["upload-derived", "independent"] });
+    const pending = restorePendingAttachments({ ...destination, project: undefined, contentParts: parts, artifactIds: ["upload-derived", "independent"] }).pending;
     expect(pending).toMatchObject([{ kind: "artifact", artifactId: "independent" }, { kind: "image", blobId: "a".repeat(64) }]);
   });
 
   it("restores an external folder without requiring a project root", () => {
     const parts = [{ content: "folder", origin: "retrieval" as const, authority: "none" as const, trust_tier: "untrusted" as const,
       reference_kind: "external_folder" as const, path: "/outside/folder" }];
-    expect(pendingAttachmentsFromRestore({ ...destination, project: undefined, contentParts: parts })).toMatchObject([{ kind: "external-folder", path: "/outside/folder" }]);
+    expect(restorePendingAttachments({ ...destination, project: undefined, contentParts: parts }).pending).toMatchObject([{ kind: "external-folder", path: "/outside/folder" }]);
   });
 
   it("releases locally measured path image previews", () => {
@@ -448,12 +448,93 @@ describe("live file references", () => {
         path: "./@assets/notes.txt",
       },
     ];
-    const restored = pendingAttachmentsFromRestore({ ...destination, project, contentParts: parts });
+    const restored = restorePendingAttachments({ ...destination, project, contentParts: parts }).pending;
     const persisted = restored.map((a) => retainedComposerAttachment(a, "project")!);
     expect(promptPartsFromPendingAttachments(persisted).references).toEqual([
       { kind: "path-file", project_id: "project", root_id: "root-b", path: "@assets/notes.txt" },
       { kind: "path-file", project_id: "project", root_id: "root-b", path: "@assets/@assets/notes.txt" },
       { kind: "path-file", project_id: "project", root_id: "root-a", path: "./@assets/notes.txt" },
+    ]);
+  });
+
+  it("sends the exact bytes and reference path of brief.pdf with trailing space instead of sibling brief.pdf", async () => {
+    const trimmedBytes = new TextEncoder().encode("%PDF-1.4\nTRIMMED-SIBLING-BYTES\n");
+    const trailingBytes = new TextEncoder().encode("%PDF-1.4\nTRAILING-SPACE-BYTES\n");
+    const disk = new Map<string, Uint8Array>([
+      ["/repo/brief.pdf", trimmedBytes],
+      ["/repo/brief.pdf ", trailingBytes],
+    ]);
+    vi.mocked(readPathBytes).mockImplementation(async (absPath) => {
+      const data = disk.get(absPath);
+      if (!data) throw new Error(`missing file: ${JSON.stringify(absPath)}`);
+      return data;
+    });
+
+    const uploadedByBlobId = new Map<string, { filename: string; body: string }>();
+    let blobSeq = 0;
+    upload.mockImplementation(async (_projectId, filename, _mime, file: File) => {
+      const body = new TextDecoder().decode(new Uint8Array(await file.arrayBuffer()));
+      const blobId = String(++blobSeq).repeat(64);
+      uploadedByBlobId.set(blobId, { filename, body });
+      return {
+        blob_id: blobId,
+        filename,
+        kind: "document",
+        mime: "application/pdf",
+        bytes: file.size,
+      };
+    });
+
+    const roots = [{ id: "root-a", path: "/repo" }];
+    const added = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "brief.pdf ", name: "brief.pdf " },
+      { destination, roots },
+    );
+    expect(added).toEqual({ ok: true, destination });
+    expect(readPathBytes).toHaveBeenCalledWith(
+      "/repo/brief.pdf ",
+      "project",
+      mockAttachmentCapabilities.max_upload_bytes,
+    );
+
+    const staged = pendingAttachmentsForSession("chat");
+    const pathChip = staged.find((item) => item.kind === "path-file");
+    expect(pathChip).toMatchObject({ kind: "path-file", path: "brief.pdf ", name: "brief.pdf " });
+
+    const wire = promptPartsFromPendingAttachments(staged);
+    expect(wire.references).toEqual([
+      { kind: "path-file", project_id: "project", root_id: "root-a", path: "brief.pdf " },
+    ]);
+    expect(wire.attachments).toHaveLength(1);
+    const serverPayload = uploadedByBlobId.get(wire.attachments[0]!.blob_id);
+    expect(serverPayload?.body).toBe("%PDF-1.4\nTRAILING-SPACE-BYTES\n");
+
+    // Native drop of the same trailing-space file also preserves exact bytes and path.
+    const dropDestination = { projectId: "project", sessionId: "chat-drop-space" };
+    const dropped = await ingestDropClassification(
+      { kind: "projected-file", projectId: "project", rootId: "root-a", path: "brief.pdf ", absolutePath: "/repo/brief.pdf " },
+      dropDestination,
+      ["/repo"],
+    );
+    expect(dropped).toEqual({ ok: true });
+    const dropWire = promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat-drop-space"));
+    expect(dropWire.references).toEqual([
+      { kind: "path-file", project_id: "project", root_id: "root-a", path: "brief.pdf " },
+    ]);
+    expect(dropWire.attachments).toHaveLength(1);
+    expect(uploadedByBlobId.get(dropWire.attachments[0]!.blob_id)?.body).toBe("%PDF-1.4\nTRAILING-SPACE-BYTES\n");
+
+    // Selected text from a trailing-space file preserves its exact path reference.
+    const selDestination = { projectId: "project", sessionId: "chat-sel-space" };
+    const selResult = await addSelectedTextToChat(
+      "important clause",
+      null,
+      { projectId: "project", rootId: "root-a", path: "brief.pdf ", text: "important clause" },
+      { destination: selDestination },
+    );
+    expect(selResult).toEqual({ ok: true, destination: selDestination });
+    expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat-sel-space")).references).toEqual([
+      { kind: "path-file", project_id: "project", root_id: "root-a", path: "brief.pdf " },
     ]);
   });
 });

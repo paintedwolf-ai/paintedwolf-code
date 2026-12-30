@@ -29,7 +29,7 @@ func TestRouteInputs(t *testing.T) {
 			input:   source,
 			valid:   server,
 			invalid: strings.Replace(server, " }", "; s.GET(\"/extra\") }", 1),
-			sites:   []invariants.Finding{{File: "internal/api/routes.go", Line: 3, Key: "GET /extra"}},
+			sites:   []invariants.Finding{{File: "lycaon/internal/api/routes.go", Line: 3, Column: 54, Key: "GET /extra"}},
 		},
 		{
 			name: "routes-have-operation-ids", input: spec,
@@ -96,24 +96,24 @@ func dynamic() string { return "reason" }
 		input:   "docs/openapi.yaml",
 		valid:   spec + "{'400': {}}}}}\n",
 		invalid: spec + "{'200': {}}}}}\n",
-		sites:   []invariants.Finding{{File: "internal/api/server.go", Line: 5, Key: "saveTask"}},
+		sites:   []invariants.Finding{{File: "lycaon/internal/api/server.go", Line: 5, Column: 55, Key: "saveTask"}},
 	}
-	const server = "internal/api/server.go"
-	const source = "lycaon/" + server
+	const server = "lycaon/internal/api/server.go"
+	const source = server
 	body := base.files[source]
 	base.files[base.input] = base.valid
-	derived := func(needle, replacement, key string, line int) inputPair {
+	derived := func(needle, replacement, key string, line, col int) inputPair {
 		return inputPair{name: base.name, files: base.files, input: source, valid: body, invalid: strings.Replace(body, needle, replacement, 1),
-			sites: []invariants.Finding{{File: server, Line: line, Key: key}}}
+			sites: []invariants.Finding{{File: server, Line: line, Column: col, Key: key}}}
 	}
 	const notice = notices + "invalid_request.yaml"
 	const httpNotice = noticeCopy + "surfaces: [http]\n"
 	checkInputs(t, specsync.Family, []inputPair{
 		base,
-		derived("save, handle)", "save, handle); s.registerV1Operation(operation{}, handle)", "registration:setupRoutes", 5),
-		derived("wire.Invalid", "wire.ApiErrorCode(dynamic())", "code:handle", 7),
-		derived("wire.Invalid", `wire.Invalid, Details: map[string]any{"reason": "required"}`, "invalid_request.reason", 5),
-		derived("wire.Invalid", `wire.Invalid, Details: map[string]any{dynamic(): "required"}`, "details:handle", 7),
+		derived("save, handle)", "save, handle); s.registerV1Operation(operation{}, handle)", "registration:setupRoutes", 5, 92),
+		derived("wire.Invalid", "wire.ApiErrorCode(dynamic())", "code:handle", 7, 72),
+		derived("wire.Invalid", `wire.Invalid, Details: map[string]any{"reason": "required"}`, "invalid_request.reason", 5, 55),
+		derived("wire.Invalid", `wire.Invalid, Details: map[string]any{dynamic(): "required"}`, "details:handle", 7, 92),
 		{name: base.name, files: base.files, input: notice, valid: httpNotice, invalid: httpNotice + "context_schema: {optional: [reason]}",
 			sites: []invariants.Finding{{File: notice, Line: 1, Key: "invalid_request.reason"}}},
 	})

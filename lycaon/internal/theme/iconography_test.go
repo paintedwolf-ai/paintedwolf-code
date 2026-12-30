@@ -157,6 +157,41 @@ func TestParseIconGeometryAcceptsTheSupportedSVGPathGrammar(t *testing.T) {
 	}
 }
 
+func TestParseIconGeometryRejectsMalformedSVGPathSeparatorsAndArcFlags(t *testing.T) {
+	t.Parallel()
+
+	for name, path := range map[string]string{
+		"comma before lineto":    "M1 1,L2 2",
+		"comma before closepath": "M1 1L2 2, Z",
+		"decimal large-arc flag": "M1 1A2 2 0 1.0 0 3 3",
+		"decimal sweep flag":     "M1 1A2 2 0 0 0.0 3 3",
+		"signed arc flag":        "M1 1A2 2 0 +1 0 3 3",
+		"negative zero arc flag": "M1 1A2 2 0 -0 1 3 3",
+		"exponent arc flag":      "M1 1A2 2 0 1e0 0 3 3",
+	} {
+		t.Run("reject/"+name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := parseIconGeometry(`<path d="` + path + `"/>`); err == nil {
+				t.Errorf("accepted malformed SVG path %q", path)
+			}
+		})
+	}
+
+	for name, path := range map[string]string{
+		"adjacent command without comma": "M1 1L2 2",
+		"comma between coordinates":      "M1,1 L2,2",
+		"lexical zero and one arc flags": "M1 1A2 2 0 1 0 3 3",
+		"comma-separated arc flags":      "M1 1A2,2 0 0,1 3,3",
+	} {
+		t.Run("accept/"+name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := parseIconGeometry(`<path d="` + path + `"/>`); err != nil {
+				t.Errorf("rejected valid SVG path %q: %v", path, err)
+			}
+		})
+	}
+}
+
 // Accept transforms commonly emitted with grouped geometry.
 func TestParseIconGeometryAcceptsTransforms(t *testing.T) {
 	t.Parallel()

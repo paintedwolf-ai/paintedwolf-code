@@ -46,7 +46,7 @@ var commandDoors = []invariants.Invariant{{
 		invariants.Func("internal/toolhost", "databaseOperation"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/toolhost/command_database.go:databaseOperation", Reason: "authorizes the database before it seals the batch"},
+		{Call: "check", Finding: "violation", Key: "internal/toolhost/command_database.go:databaseOperation", Reason: "authorizes the database before it seals the batch"},
 	},
 	Check: func(r *invariants.Run) {
 		const proofPkg = "github.com/lycaon/lycaon/internal/toolcontract"
@@ -55,10 +55,10 @@ var commandDoors = []invariants.Invariant{{
 				continue
 			}
 			if f.DotImports(proofPkg) {
-				r.ReportAt(f.Syntax().Name.Pos(), f.Rel, "dot-imports the package that seals database batches")
+				r.ReportAt(f.Syntax().Name.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "dot-imports the package that seals database batches")
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, commandSite(f, ref.Pos), "seals a session database batch outside databaseOperation")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: commandSite(f, ref.Pos)}, "seals a session database batch outside databaseOperation")
 			}, invariants.Identity{Pkg: proofPkg, Name: "BoundDatabaseBatch"})
 		}
 	},
@@ -70,7 +70,7 @@ var commandDoors = []invariants.Invariant{{
 		invariants.Func(commandEvaluatorDir, "frame.dispatch"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/commandprogram/evaluate_simple.go:frame.dispatch", Reason: "routes the operand before it runs the command"},
+		{Call: "check", Finding: "violation", Key: "internal/commandprogram/evaluate_simple.go:frame.dispatch", Reason: "routes the operand before it runs the command"},
 	},
 	Check: func(r *invariants.Run) {
 		requireCommandMethodBoundary(r, commandEvaluatorDir, "OperandRouting", "DeviceOperand", commandEvaluatorDir, "frame.dispatch")
@@ -83,13 +83,13 @@ var commandDoors = []invariants.Invariant{{
 		invariants.Func("internal/exec", "StartPipelineAsync"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/tools/native/command/program_external.go:ExternalStages.Launch", Reason: "verifies launch inputs and confinement before dispatch"},
-		{Key: "internal/tools/native/command/program_external.go:ExternalStages.Installed", Reason: "looks a program up with the launch environment and starts nothing"},
-		{Key: "internal/tools/native/command/program_external.go:programEnvironment", Reason: "reads the environment a launch would have, for shell expansion"},
-		{Key: "internal/tools/native/command/program_external.go:materializeExternalArgv", Reason: "creates the pipes that Launch then passes to the process"},
-		{Key: "internal/tools/native/command/package_boundary.go:agentCommandLaunch", Reason: "builds the launch plan that Launch and terminal capture start under"},
-		{Key: "internal/tools/native/command/command_io.go:CommandIO", Reason: "checks the names in a requested environment"},
-		{Key: "internal/tools/native/command/command_not_found.go:resolvableNeighbours", Reason: "lists programs on PATH with a similar name for the rejection"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/program_external.go:ExternalStages.Launch", Reason: "verifies launch inputs and confinement before dispatch"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/program_external.go:ExternalStages.Installed", Reason: "looks a program up with the launch environment and starts nothing"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/program_external.go:programEnvironment", Reason: "reads the environment a launch would have, for shell expansion"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/program_external.go:materializeExternalArgv", Reason: "creates the pipes that Launch then passes to the process"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/package_boundary.go:agentCommandLaunch", Reason: "builds the launch plan that Launch and terminal capture start under"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/command_io.go:CommandIO", Reason: "checks the names in a requested environment"},
+		{Call: "check", Finding: "violation", Key: "internal/tools/native/command/command_not_found.go:resolvableNeighbours", Reason: "lists programs on PATH with a similar name for the rejection"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools/native/command") {
@@ -100,14 +100,14 @@ var commandDoors = []invariants.Invariant{{
 				path, err := strconv.Unquote(spec.Path.Value)
 				for _, pkg := range commandExternalStartPkgs {
 					if err == nil && path == pkg {
-						r.ReportAt(spec.Pos(), f.Rel, "dot-imports %s: external process starts must route through ExternalStages.Launch", pkg)
+						r.ReportAt(spec.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "dot-imports %s: external process starts must route through ExternalStages.Launch", pkg)
 					}
 				}
 			}
 			for _, pkg := range commandExternalStartPkgs {
 				r.PackageRefs(f, f.Syntax(), pkg, func(ref invariants.Reference) {
 					if ref.ObjKind == invariants.ObjFunc {
-						r.ReportAt(ref.Pos, commandSite(f, ref.Pos), "uses %s outside ExternalStages.Launch; if it starts no process, exempt this function and say what it does", ref.Object)
+						r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: commandSite(f, ref.Pos)}, "uses %s outside ExternalStages.Launch; if it starts no process, exempt this function and say what it does", ref.Object)
 					}
 				})
 			}
@@ -125,7 +125,7 @@ var commandDoors = []invariants.Invariant{{
 		for _, pkg := range r.TypedPackages("internal/commandprogram", "internal/tools/native/command") {
 			for _, f := range pkg.Files {
 				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-					r.ReportAt(ref.Pos, commandSite(f, ref.Pos), "uses %s directly: Portable Command read credit must route through the tools delivery helpers", ref.Object)
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: commandSite(f, ref.Pos)}, "uses %s directly: Portable Command read credit must route through the tools delivery helpers", ref.Object)
 				}, credits...)
 			}
 		}
@@ -164,7 +164,7 @@ func checkCommandFilePorts(r *invariants.Run) {
 			t = ptr.Elem()
 		}
 		if fileAccess(t) || types.Identical(t, scope.Lookup("FrameFiles").Type()) || types.Identical(t, scope.Lookup("FileIO").Type()) {
-			r.ReportAt(field.Pos(), "EvaluationPorts."+field.Name(), "obtain file operations from the current dispatch frame")
+			r.ReportAt(field.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "EvaluationPorts." + field.Name()}, "obtain file operations from the current dispatch frame")
 		}
 	}
 }

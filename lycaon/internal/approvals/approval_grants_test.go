@@ -148,6 +148,58 @@ func TestApprovalGrantsMapsStructuredSubjectsAndSocketUnavailable(t *testing.T) 
 	}
 }
 
+func TestApprovalGrantsProjectsRealEnforcementReach(t *testing.T) {
+	now := time.Now().UTC()
+	cases := []struct {
+		id        string
+		scope     hitl.ApprovalGrantScope
+		category  hitl.ApprovalGrantCategory
+		projectID string
+		wantReach wire.ApprovalGrantReach
+	}{
+		{"host-resource-from-a", hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategoryHostResource, "project-a", wire.ApprovalGrantReachAllProjects},
+		{"path-from-a", hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategoryPath, "project-a", wire.ApprovalGrantReachAllProjects},
+		{"local-port-from-a", hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategoryLocalPort, "project-a", wire.ApprovalGrantReachAllProjects},
+		{"socket-path-from-a", hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategorySocketPath, "project-a", wire.ApprovalGrantReachAllProjects},
+		{"secret-redact-from-a", hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategorySecretRedact, "project-a", wire.ApprovalGrantReachAllProjects},
+		{"host-bound-to-a", hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategoryHost, "project-a", wire.ApprovalGrantReachProject},
+		{"mcp-bound-to-a", hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategoryMCP, "project-a", wire.ApprovalGrantReachProject},
+		{"package-coord-bound-to-a", hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategoryPackageCoordinate, "project-a", wire.ApprovalGrantReachProject},
+		{"secret-bound-to-a", hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategorySecret, "project-a", wire.ApprovalGrantReachProject},
+		{"agent-policy-chat-only", hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategoryAgentPolicy, "project-a", wire.ApprovalGrantReachChat},
+		{"host-global", hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategoryHost, "", wire.ApprovalGrantReachAllProjects},
+		{"project-scope", hitl.ApprovalGrantScopeProject, hitl.ApprovalGrantCategoryHostResource, "project-a", wire.ApprovalGrantReachProject},
+		{"chat-scope", hitl.ApprovalGrantScopeChat, hitl.ApprovalGrantCategoryHostResource, "project-a", wire.ApprovalGrantReachChat},
+	}
+	input := make([]hitl.ApprovalGrant, 0, len(cases))
+	for _, tc := range cases {
+		input = append(input, hitl.ApprovalGrant{
+			ID:        tc.id,
+			Scope:     tc.scope,
+			ProjectID: tc.projectID,
+			Predicate: hitl.ApprovalGrantPredicate{Category: tc.category, Pattern: "example"},
+			GrantedAt: now,
+		})
+	}
+	got := approvals.ApprovalGrants(input)
+	if len(got) != len(cases) {
+		t.Fatalf("got %d grants, want %d", len(got), len(cases))
+	}
+	byID := make(map[string]wire.ApprovalGrant, len(got))
+	for _, row := range got {
+		byID[row.ID] = row
+	}
+	for _, tc := range cases {
+		row, ok := byID[tc.id]
+		if !ok {
+			t.Fatalf("missing grant %s", tc.id)
+		}
+		if row.Reach != tc.wantReach {
+			t.Errorf("%s (%s/%s, project=%q): reach = %q, want %q", tc.id, tc.scope, tc.category, tc.projectID, row.Reach, tc.wantReach)
+		}
+	}
+}
+
 func TestApprovalGrantsRendersExecutionCapabilitySubjectsInPlainWords(t *testing.T) {
 	now := time.Now().UTC()
 	cases := []struct {

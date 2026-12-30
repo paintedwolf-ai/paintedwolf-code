@@ -46,12 +46,14 @@ type liveAction uint8
 
 const (
 	liveKeep liveAction = iota
+	liveExtend
 	liveTrim
 	liveDrop
 )
 
-// liveReuse decides whether the current live analysis can serve (want, prefix),
-// must be trimmed back to liveMark, or must be dropped without rollback.
+// liveReuse decides whether the current live analysis already answers
+// (want, prefix), can be extended in place, must be trimmed back to liveMark,
+// or must be dropped without rollback.
 func (s *Source) liveReuse(want demand, prefix string) liveAction {
 	if s.live == nil || s.live.answers(want, prefix) {
 		return liveKeep
@@ -62,7 +64,7 @@ func (s *Source) liveReuse(want demand, prefix string) liveAction {
 	case s.live.prefix != prefix:
 		return liveDrop
 	default:
-		return liveKeep
+		return liveExtend
 	}
 }
 
@@ -84,7 +86,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string) error 
 	// A differently scoped analysis spends the budget differently, so
 	// reusing it would make one statement's rows depend on earlier ones.
 	switch s.liveReuse(want, prefix) {
-	case liveKeep:
+	case liveKeep, liveExtend:
 	case liveTrim:
 		s.live = nil
 		s.rollback(s.liveMark)

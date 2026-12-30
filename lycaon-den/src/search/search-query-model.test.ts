@@ -239,6 +239,30 @@ describe("search-query-model", () => {
     expect(appendPivotFilter(q, "session", "abc")).toBe(q);
   });
 
+  it("round-trips appended pivot filters with spaces, quotes, parens, and operators through scanSearchQuery", async () => {
+    const { scanSearchQuery } = await import("./search-query-syntax.ts");
+    const allowed = new Set(DSL_FIELD_ALLOWLIST);
+    const values = [
+      "src/my dir/file.ts",
+      'say "hi" \\ bye',
+      "don't/stop.ts",
+      "src/routes/(auth)/login.ts",
+      "AND",
+      "OR",
+      "NOT",
+      "a:b",
+      "-flag",
+    ];
+    for (const value of values) {
+      const q = appendPivotFilter("auth", "path", value);
+      const filters = scanSearchQuery(q, allowed).filter((t) => t.kind === "filter");
+      expect(filters, `value=${JSON.stringify(value)} query=${JSON.stringify(q)}`).toHaveLength(1);
+      expect(filters[0]?.field).toBe("path");
+      expect(filters[0]?.value).toBe(value);
+      expect(appendPivotFilter(q, "path", value)).toBe(q);
+    }
+  });
+
   it("groups hits with origin project first", () => {
     const groups = groupHitsByProject(
       [

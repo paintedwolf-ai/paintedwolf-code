@@ -7,6 +7,7 @@ import { MCP_SETTINGS_COPY } from "../../../settings/mcp/mcp-settings-copy.ts";
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
 import { APPROVAL_FIELD_SOURCE } from "../../../api/vocab.generated.ts";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 
 export const projectDeviceManaged = (provider: McpProvider) =>
 (provider.transport === "stdio" ||
@@ -16,6 +17,7 @@ export const projectDeviceManaged = (provider: McpProvider) =>
 type McpProviderActionsOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "providers" | "providerWriter" | "beginProviderMutation" | "reloadProviders" | "catchNotice" | "setOperationError">;
 
 export function createMcpProviderActions({ currentClient, projectId, providers, providerWriter, beginProviderMutation, reloadProviders, catchNotice, setOperationError }: McpProviderActionsOptions) {
+  const isMounted = createMountedGuard();
   const [checkRows, setCheckRows] = createSignal<McpCheckRow[] | undefined>();
   const [checkRunning, setCheckRunning] = createSignal(false);
   const [checkError, setCheckError] = createSignal<AppNotice | undefined>();
@@ -77,9 +79,15 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
       );
       return updated;
     } catch (err) {
-      if (sameScope()) {
-        setOperationError(catchNotice(err));
-      }
+      const notice = catchNotice(err);
+      reportSettingsWriteError({
+        setting: `MCP provider (${provider.id})`,
+        message: notice.message,
+        error: err,
+        isVisible: () => isMounted() && sameScope(),
+        cancelled: currentClient() !== startClient,
+        showInline: () => setOperationError(notice),
+      });
       return undefined;
     } finally {
       if (togglingToken === myToggleToken) {
@@ -136,18 +144,28 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
         }
       }
       if (!stillOwned()) return;
-      await reloadProviders();
+      await reloadProviders().catch(() => undefined);
     } catch (err) {
-      if (!stillOwned()) return;
-      setOperationError(catchNotice(err));
-      setProjectOverrideDraft(undefined);
-      if (mutated) {
-        try {
-          if (stillOwned()) await reloadProviders();
-        } catch {
-          // Keep the primary override mutation error visible if reconciliation reload also fails.
+      const notice = catchNotice(err);
+      if (stillOwned()) {
+        setProjectOverrideDraft(undefined);
+        if (mutated) {
+          try {
+            if (stillOwned()) await reloadProviders();
+          } catch {
+            // Keep the primary override mutation error visible if reconciliation reload also fails.
+          }
         }
       }
+      reportSettingsWriteError({
+        setting: "MCP project override",
+        message: notice.message,
+        error: err,
+        isVisible: () => isMounted() && stillOwned(),
+        superseded: isMounted() && overrideGeneration !== generation && currentClient() === startClient && projectId() === startProjectId,
+        cancelled: currentClient() !== startClient,
+        showInline: () => setOperationError(notice),
+      });
     } finally {
       if (stillOwned()) setBusyOverride(false);
     }
@@ -176,15 +194,25 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
       destructive: true,
     });
     if (!confirmed) return;
+    const startClient = currentClient();
+    const startProjectId = projectId();
     setTogglingId(provider.id);
     setOperationError(undefined);
     try {
-      await currentClient().deleteMcpProvider(provider.id, projectId());
-      await reloadProviders();
+      await startClient.deleteMcpProvider(provider.id, startProjectId);
+      await reloadProviders().catch(() => undefined);
     } catch (err) {
-      setOperationError(catchNotice(err));
+      const notice = catchNotice(err);
+      reportSettingsWriteError({
+        setting: `MCP provider removal (${provider.id})`,
+        message: notice.message,
+        error: err,
+        isVisible: () => isMounted() && currentClient() === startClient && projectId() === startProjectId,
+        cancelled: currentClient() !== startClient,
+        showInline: () => setOperationError(notice),
+      });
     } finally {
-      setTogglingId(undefined);
+      if (isMounted()) setTogglingId(undefined);
     }
   };
 

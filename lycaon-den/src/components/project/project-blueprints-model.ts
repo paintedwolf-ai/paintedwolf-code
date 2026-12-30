@@ -1,10 +1,11 @@
+import { SCHEMA_BOUNDS } from "../../api/schema-bounds.generated.ts";
 import type { BlueprintSummary, WorkflowSummary } from "../../api/types.ts";
 
 /** Cap mirror of host MAX_PROJECT_BLUEPRINTS — list is already clamped server-side. */
 export const PROJECT_BLUEPRINTS_LIST_CAP = 100;
 
-/** Display-title max length (mirrors host MaxBlueprintTitleLen). */
-export const BLUEPRINT_TITLE_MAX_LEN = 120;
+/** Display-title max length from the API schema. */
+export const BLUEPRINT_TITLE_MAX_LEN = SCHEMA_BOUNDS.UpdateBlueprintRequest.title.maxLength;
 
 export type BlueprintListSortKey = "title" | "updated";
 export type BlueprintListSortDir = "asc" | "desc";

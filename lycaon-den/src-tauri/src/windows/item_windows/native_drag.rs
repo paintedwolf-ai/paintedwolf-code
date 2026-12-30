@@ -99,6 +99,8 @@ fn tab_event(phase: &str, token: &str, view: &ItemWindowView, x: f64, y: f64, tr
         project_id: view.project_id.clone(),
         root_id: view.root_id.clone().unwrap_or_default(),
         path: view.path.clone().unwrap_or_default(),
+        worktree_id: view.worktree_id.clone(),
+        branch_id: view.branch_id.clone(),
         title: view.title.clone(),
         position_x: x,
         position_y: y,
@@ -178,6 +180,8 @@ fn deliver(app: &AppHandle, token: &str, delivery: Delivery) {
                     None,
                     view.root_id.clone(),
                     view.path.clone(),
+                    view.worktree_id.clone(),
+                    view.branch_id.clone(),
                     None,
                     view.title.clone(),
                     None,
@@ -205,6 +209,8 @@ pub fn ipc_begin_native_file_tab_drag(
     project_id: String,
     root_id: String,
     path: String,
+    worktree_id: Option<String>,
+    branch_id: Option<String>,
     title: String,
 ) -> Result<String, String> {
     if !valid_id(&project_id) || !valid_id(&root_id) || path.trim().is_empty() {
@@ -226,6 +232,8 @@ pub fn ipc_begin_native_file_tab_drag(
             session_id: None,
             root_id: Some(root_id),
             path: Some(path),
+            worktree_id: worktree_id.filter(|v| !v.trim().is_empty()),
+            branch_id: branch_id.filter(|v| !v.trim().is_empty()),
             stage_id: None,
         };
         transfers().begin(token.clone(), &initiator, view).map_err(refused)?;
@@ -282,6 +290,8 @@ fn carry_window(app: AppHandle, token: String) {
             None,
             view.root_id.clone(),
             view.path.clone(),
+            view.worktree_id.clone(),
+            view.branch_id.clone(),
             None,
             view.title.clone(),
             None,

@@ -7,10 +7,12 @@ import { classifyMcpHttpUrl } from "../../../settings/mcp/mcp-http-url.ts";
 
 import { type ConnectionDraft, emptyConnectionDraft, draftFromProvider, connectionBodyFromDraft } from "./mcp-connection-draft.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 
 type McpConnectionEditorOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "providerWriter" | "beginProviderMutation" | "catchNotice" | "setOperationError">;
 
 export function createMcpConnectionEditor({ currentClient, projectId, projectLocal, providerWriter, beginProviderMutation, catchNotice, setOperationError }: McpConnectionEditorOptions) {
+  const isMounted = createMountedGuard();
   const [connectionDraft, setConnectionDraftSignal] = createSignal<ConnectionDraft>(
     emptyConnectionDraft(),
   );
@@ -76,16 +78,24 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
         setConnectionDraftSignal(draftFromProvider(updated));
       }
     } catch (err) {
-      if (!sameScope()) return;
       const notice = catchNotice(err);
-      if (draftEpoch === saveEpoch) {
-        setConnectionError(notice);
-      } else {
-        setOperationError({
-          ...notice,
-          title: `${provider.id}: ${notice.title}`,
-        });
-      }
+      reportSettingsWriteError({
+        setting: `MCP connection (${provider.id})`,
+        message: notice.message,
+        error: err,
+        isVisible: () => isMounted() && sameScope(),
+        cancelled: currentClient() !== startClient,
+        showInline: () => {
+          if (draftEpoch === saveEpoch) {
+            setConnectionError(notice);
+          } else {
+            setOperationError({
+              ...notice,
+              title: `${provider.id}: ${notice.title}`,
+            });
+          }
+        },
+      });
     } finally {
       if (activeSaveEpoch === saveEpoch) {
         activeSaveEpoch = null;

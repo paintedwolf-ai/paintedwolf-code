@@ -143,3 +143,43 @@ func TestForwardedAttachmentExternalFolderUsesStampedPath(t *testing.T) {
 		t.Fatalf("hint = %q", attachment.Hint())
 	}
 }
+
+func TestForwardedAttachmentPreservesTrailingWhitespace(t *testing.T) {
+	payload, ok := promptattach.ForwardedAttachmentFromPart(api.MessageContentPart{
+		Origin:    api.MessageOriginAttachment,
+		Source:    "brief.pdf ",
+		MediaType: "application/pdf",
+		Path:      "prompt-attachments/deadbeef/brief.pdf ",
+		SizeBytes: 128,
+	})
+	if !ok {
+		t.Fatal("expected forwarded payload attachment")
+	}
+	if payload.Filename != "brief.pdf " || payload.Path != "prompt-attachments/deadbeef/brief.pdf " {
+		t.Fatalf("payload identity trimmed: %+v", payload)
+	}
+
+	pathFile, ok := promptattach.ForwardedAttachmentFromPart(api.MessageContentPart{
+		Origin:        api.MessageOriginRetrieval,
+		ReferenceKind: api.MessageReferenceKindPathFile,
+		Source:        "brief.pdf ",
+		Path:          "brief.pdf ",
+	})
+	if !ok {
+		t.Fatal("expected forwarded path-file attachment")
+	}
+	if pathFile.Path != "brief.pdf " || pathFile.Filename != "brief.pdf " {
+		t.Fatalf("path-file identity trimmed: %+v", pathFile)
+	}
+	if pathFile.Hint() != "[User attached file: brief.pdf ]" {
+		t.Fatalf("hint = %q", pathFile.Hint())
+	}
+
+	if _, ok := promptattach.ForwardedAttachmentFromPart(api.MessageContentPart{
+		Origin:        api.MessageOriginRetrieval,
+		ReferenceKind: api.MessageReferenceKindPathFile,
+		Path:          "   ",
+	}); ok {
+		t.Fatal("blank-only path should be rejected")
+	}
+}

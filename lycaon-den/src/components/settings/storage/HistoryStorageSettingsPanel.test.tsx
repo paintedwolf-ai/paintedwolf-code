@@ -5,7 +5,14 @@ import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import type { HistoryRetentionPolicy, HistoryRetentionRequest, HistoryStorageStatus } from "../../../api/types.ts";
 import { HistoryStorageSettingsPanel } from "./HistoryStorageSettingsPanel.tsx";
 import { stubClient } from "../../../test/client-fixture.ts";
-import { HISTORY_CLASSES } from "../../../settings/storage/history-storage-model.ts";
+
+const EXPECTED_HISTORY_CLASSES = [
+  { id: "recordings", bytes: 1024, usage: "1.0 KiB", loss: "Replay of removed recordings" },
+  { id: "checkpoints", bytes: 2048, usage: "2.0 KiB", loss: "Rewind to removed checkpoints" },
+  { id: "source_revisions", bytes: 3072, usage: "3.0 KiB", loss: "Opening removed historical file versions" },
+  { id: "scan_detail", bytes: 4096, usage: "4.0 KiB", loss: "Detailed results from removed scans" },
+  { id: "receipt_detail", bytes: 5120, usage: "5.0 KiB", loss: "Individual model call details" },
+] as const;
 
 const confirm = vi.fn(async (..._args: unknown[]) => true);
 vi.mock("../../../platform/interaction/confirm-dialog.ts", () => ({ confirmDestructive: (...args: unknown[]) => confirm(...args) }));
@@ -38,18 +45,23 @@ describe("HistoryStorageSettingsPanel", () => {
   it("places the host’s class measurements beside each existing retention control", async () => {
     const client = clientFixture();
     const status = await client.getHistoryStorage();
-    client.getHistoryStorage = vi.fn(async () => ({ ...status, classes: HISTORY_CLASSES.map(({ id }, index) => ({ class: id, content_bytes: (index + 1) * 1024 })) }));
+    client.getHistoryStorage = vi.fn(async () => ({
+      ...status,
+      classes: EXPECTED_HISTORY_CLASSES.map(({ id, bytes }) => ({ class: id, content_bytes: bytes })),
+    }));
     render(() => <HistoryStorageSettingsPanel client={client} />);
-    for (const [index, row] of HISTORY_CLASSES.entries()) {
+    for (const row of EXPECTED_HISTORY_CLASSES) {
       const usage = await screen.findByTestId(`history-${row.id}-usage`);
-      expect(usage.textContent).toContain(`${(index + 1).toFixed(1)} KiB`);
+      expect(usage.textContent).toContain(row.usage);
       expect(screen.getByTestId(`history-${row.id}-mode`)).toBeTruthy();
     }
     expect(client.updateHistoryStorage).not.toHaveBeenCalled();
   });
 
   afterEach(() => { cleanup(); confirm.mockClear(); });
-  it.each(HISTORY_CLASSES.flatMap((row) => ["save", "prune"].map((action) => ({ ...row, action }))))("separates preserved data from $id losses when choosing $action", async ({ id, loss, action }) => {
+  it.each(
+    EXPECTED_HISTORY_CLASSES.flatMap((row) => ["save", "prune"].map((action) => ({ ...row, action }))),
+  )("separates preserved data from $id losses when choosing $action", async ({ id, loss, action }) => {
     const client = clientFixture({ [id]: { mode: "max_age", max_age_days: 30 } });
     render(() => <HistoryStorageSettingsPanel client={client} />);
     await preview();
@@ -59,7 +71,7 @@ describe("HistoryStorageSettingsPanel", () => {
     const message = (confirm.mock.calls[0]![0] as { message: string }).message;
     expect(message).toContain(`Lost capabilities: ${loss}.`);
     expect(message).not.toContain("remain will no longer");
-    for (const other of HISTORY_CLASSES.filter((row) => row.id !== id)) expect(message).not.toContain(other.loss);
+    for (const other of EXPECTED_HISTORY_CLASSES.filter((row) => row.id !== id)) expect(message).not.toContain(other.loss);
     expect(client.pruneHistory).not.toHaveBeenCalled();
     expect(client.updateHistoryStorage).not.toHaveBeenCalled();
   });

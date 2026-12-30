@@ -298,6 +298,9 @@ func (p *pointerBuilder) pointer(d *document, i int) string {
 			d.gap(i, "edges", "duplicate_key")
 		}
 		p.keys[k] = true
+		if !d.analysis.request["nodes"] {
+			return ""
+		}
 		return p.segment(d, i, prefix, pointerEscape.Replace(key))
 	}
 	if d.unit.nodes[parent].Kind == "array" {

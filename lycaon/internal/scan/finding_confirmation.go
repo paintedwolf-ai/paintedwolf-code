@@ -28,7 +28,7 @@ func (s *FindingStore) FindingsNeedingConfirmation(ctx context.Context, job *api
 	for offset := int64(0); ; offset += MaxLedgerPageSize {
 		rows, err := s.tx.queries.ListFindingLedger(ctx, db.ListFindingLedgerParams{
 			CanonicalPath: filter.CanonicalPath, FilterJson: filter.FilterJson,
-			AsOfDate: filter.AsOfDate,
+			AsOfDate:  filter.AsOfDate,
 			PageLimit: MaxLedgerPageSize, PageOffset: offset,
 		})
 		if err != nil {

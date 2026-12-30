@@ -33,7 +33,7 @@ func read(r *row, other review) string {
 				return
 			}
 			invariantstest.Expect(t, result, invariantstest.Violates, 0)
-			invariantstest.ExpectSite(t, result.Violations, "internal/consumer/history.go", 6, "internal/consumer/history.go:read")
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/consumer/history.go", 6, 11, invariants.ID{Call: "check", Finding: "violation", Key: "internal/consumer/history.go:read"})
 		})
 	}
 }

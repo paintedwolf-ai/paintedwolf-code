@@ -52,7 +52,7 @@ func checkAnalysisImports(r *invariants.Run) {
 					for parent := via[dir]; parent != ""; parent = via[parent] {
 						chain = parent + " -> " + chain
 					}
-					r.ReportAt(spec.Pos(), f.Rel+":"+child, "shared analysis reaches its consumer: %s", chain)
+					r.ReportAt(spec.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel + ":" + child}, "shared analysis reaches its consumer: %s", chain)
 				default:
 					if _, ok := via[child]; !ok {
 						via[child] = dir

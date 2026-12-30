@@ -35,8 +35,11 @@ type cacheRate struct {
 
 func cachePath(dir, id string) string {
 	safe := stringsSafeFile(id)
-	sum := sha256.Sum256([]byte(id))
-	return filepath.Join(dir, safe+"-"+hex.EncodeToString(sum[:6])+".json")
+	if id == "" || safe != id {
+		sum := sha256.Sum256([]byte(id))
+		return filepath.Join(dir, safe+"-"+hex.EncodeToString(sum[:6])+".json")
+	}
+	return filepath.Join(dir, safe+".json")
 }
 
 func stringsSafeFile(id string) string {

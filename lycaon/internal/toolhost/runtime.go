@@ -56,6 +56,9 @@ type RuntimeConfig struct {
 	Rerank decide.Reranker
 	// PrivateGit is the manager worker Git tools run their prepared views through.
 	PrivateGit *privategit.Manager
+	// GitCommitRecords is the folder that names the commits being made; without
+	// it the Git tools refuse to commit files.
+	GitCommitRecords string
 	// PortablePython optionally wires a compiled Portable Python service into the direct `python` tool.
 	PortablePython *portablepython.Service
 }
@@ -86,7 +89,7 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	}
 	commandRunner := hostcmd.NewRunner()
 
-	gitMgr := git.NewManager()
+	gitMgr := git.NewManagerAt(cfg.GitCommitRecords)
 	surveyCat, err := survey.LoadCatalog(survey.CatalogDir())
 	if err != nil {
 		return nil, fmt.Errorf("survey catalog: %w", err)

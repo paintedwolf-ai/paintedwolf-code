@@ -108,11 +108,8 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	view, ok := scope.(frameScope)
 	f := view.frame
 	// Every statement settles its substitutions before returning.
-	if !ok || f.e != e || !f.inStatement {
+	if !ok || f.e != e || !f.inStatement || f.procSubst == nil {
 		return nil, errors.New("process substitution scope is not a statement frame of this evaluation")
-	}
-	if f.procSubst == nil {
-		f.procSubst = &procSubstScope{}
 	}
 	part := request.Unit
 	op := part.Operator
@@ -224,12 +221,13 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 		return nil
 	}
 	s.mu.Lock()
+	if len(s.entries) == 0 {
+		s.mu.Unlock()
+		return nil
+	}
 	entries := append([]*procSubstEntry(nil), s.entries...)
 	s.entries = nil
 	s.mu.Unlock()
-	if len(entries) == 0 {
-		return nil
-	}
 	stop, stopped := f.state.latch.Stop()
 	var incomplete error
 	if stmtErr != nil || stopped {

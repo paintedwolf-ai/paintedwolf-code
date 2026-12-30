@@ -216,7 +216,10 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
                                 if via_gui:
                                     polls = _transcript_identities(app)
                                     transcript_objects.append(None if polls is None else len(set().union(*polls)))
-                                    if polls is not None and _rerendered(polls):
+                                    if polls is None:
+                                        failures.append({"analog": "prompt.settle.transcript-unreadable",
+                                                         "sample_index": index})
+                                    elif _rerendered(polls):
                                         failures.append({"analog": "prompt.settle.transcript-rerendered",
                                                          "sample_index": index, "dropped": _rerendered(polls)})
                             engine_edges.append(edges)

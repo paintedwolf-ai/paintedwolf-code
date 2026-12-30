@@ -636,9 +636,32 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		}
 	}
 
+	startedAt := s.clock.Now().UTC()
 	execCtx, err := s.prepareAndLimitRunTime(execCtx, run.stopLatch, &run.limits, end)
 	if err != nil {
 		return nil, err
+	}
+	if execCtx.Err() != nil {
+		stop := pythonruntime.TerminalStop{
+			Code:   policycode.PythonCancelled,
+			Reason: context.Cause(execCtx).Error(),
+		}
+		if run.stopLatch != nil {
+			if existing := run.stopLatch.Stop(); existing != nil {
+				stop = *existing
+			}
+		}
+		resp := &ToolResponse{
+			ExecutionID:       run.execID,
+			Backend:           s.runtime.Info().Backend,
+			ExitCode:          1,
+			CleanCompletion:   false,
+			Stop:              &stop,
+			AdmissionEvidence: run.memAdm,
+			DocumentEvidence:  run.memDoc,
+		}
+		s.finalizeResponse(ctx, run, resp, startedAt)
+		return resp, nil
 	}
 
 	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(run.http, run.execID, run.req.CallID, run.observer, run.admEvidence, run.stopLatch)
@@ -694,7 +717,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		inv.TempHostFS = tempHostFS
 	}
 	workspace := s.attachWorkspace(execCtx, run.req, &inv, run.stopLatch, run.observer)
-	startedAt := s.clock.Now().UTC()
+	startedAt = s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
 		return s.runWithWorkspace(execCtx, inv, workspace)

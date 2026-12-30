@@ -761,6 +761,7 @@ describe("FilesTree Workers section UI", () => {
         selectedEntry={{ rootId: "r1", path: "src/imports.ts", kind: "file", workspaceKey: "ws-nav" }}
         onSelectEntry={vi.fn()}
         onOpenFile={onOpenFile}
+        onRevertFile={vi.fn()}
         onRowMenu={onRowMenu}
         createEntry={vi.fn(async () => "x")}
       />

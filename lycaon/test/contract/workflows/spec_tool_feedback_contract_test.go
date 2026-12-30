@@ -58,8 +58,11 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 	stubComplete := "---\ntitle: Ship it\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan implementation scope\n\n**Size:** s\n\n## Plan breaking changes\n\nnone\n\n## Approach\n\nship it\n"
 	scopeBreaking := stubComplete
 	expandPlan := scopeBreaking + "\n\n## Plan review depth\n\ndual\n\n<!-- lycaon:tasks\n[{\"id\":\"t1\",\"title\":\"Ship\"}]\n-->"
-	stubMissingScope := "---\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan breaking changes\n\nnone\n"
-	stubMissingBreaking := "---\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan implementation scope\n\n**Size:** s\n"
+	stubMissingScope := strings.Replace(stubComplete, "\n## Plan implementation scope\n\n**Size:** s\n", "\n", 1)
+	stubMissingBreaking := strings.Replace(stubComplete, "\n## Plan breaking changes\n\nnone\n", "\n", 1)
+	if stubMissingScope == stubComplete || stubMissingBreaking == stubComplete {
+		t.Fatal("failed to remove single section from complete stub")
+	}
 	allowed := []string{"plan-writer", "repo-researcher", "plan-reviewer", "implementer"}
 
 	scenarios := []specRejectScenario{

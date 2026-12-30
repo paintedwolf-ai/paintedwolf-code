@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
@@ -239,13 +240,5 @@ func formatPythonFoldersDisplay(folderVars []string) string {
 }
 
 func clampUTF8WithOmission(s string, budget int) string {
-	if len(s) <= budget {
-		return s
-	}
-	contentBudget := max(budget-len(pythonDisplayOmission), 0)
-	n := contentBudget
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + pythonDisplayOmission
+	return runeclamp.FitBytesWithMarker(s, budget, pythonDisplayOmission)
 }

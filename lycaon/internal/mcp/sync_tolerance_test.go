@@ -195,3 +195,43 @@ func TestSyncToolsIsolatesConflictingEvidenceKindShapes(t *testing.T) {
 		t.Fatalf("beta LastSyncError after alpha disabled = %q, want empty", got)
 	}
 }
+
+func TestSyncToolsIsolatesCrossProviderToolNameClash(t *testing.T) {
+	conn := &mcptest.Connector{
+		Tools: map[string][]*sdkmcp.Tool{
+			"a":       {{Name: "b_check", Description: "from a"}},
+			"a_b":     {{Name: "check", Description: "clashes with a + b_check"}},
+			"healthy": {{Name: "ping", Description: "healthy provider"}},
+		},
+	}
+	reg := newTestRegistry(t, conn, "healthy", "a_b", "a")
+	toolReg := tools.NewDefaultRegistry()
+	reg.Tools.SetToolRegistry(toolReg)
+
+	for _, id := range []string{"a", "a_b", "healthy"} {
+		if err := reg.Administration.SetProviderEnabled(context.Background(), mcp.CallScope{}, id, true, ""); err != nil {
+			t.Fatalf("SetProviderEnabled(%s) returned error: %v", id, err)
+		}
+	}
+
+	if err := reg.Tools.SyncTools(context.Background()); err != nil {
+		t.Fatalf("SyncTools failed on cross-provider tool name clash: %v", err)
+	}
+
+	registered := reg.Catalog.RegisteredMCPTools()
+	if !slices.Contains(registered, "mcp_a_b_check") {
+		t.Fatalf("expected earlier provider a tool mcp_a_b_check to publish, got %v", registered)
+	}
+	if !slices.Contains(registered, "mcp_healthy_ping") {
+		t.Fatalf("expected healthy provider tool mcp_healthy_ping to publish, got %v", registered)
+	}
+	if got := reg.Catalog.LastSyncError("a"); got != "" {
+		t.Fatalf("provider a LastSyncError = %q, want empty", got)
+	}
+	if got := reg.Catalog.LastSyncError("healthy"); got != "" {
+		t.Fatalf("provider healthy LastSyncError = %q, want empty", got)
+	}
+	if got := reg.Catalog.LastSyncError("a_b"); got == "" {
+		t.Fatal("expected non-empty LastSyncError for clashing provider a_b")
+	}
+}

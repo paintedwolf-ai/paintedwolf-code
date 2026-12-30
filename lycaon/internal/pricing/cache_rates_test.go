@@ -3,7 +3,9 @@ package pricing
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -100,5 +102,53 @@ func TestDiskCacheSeparatesPunctuationIDsAndVerifiesSourceID(t *testing.T) {
 
 	if _, ok, err := readDiskCache(dir, "a.b"); err != nil || ok {
 		t.Fatalf("readDiskCache accepted mismatched source_id: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestDiskCacheReadsExistingCleanIDFilename(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	raw, err := json.Marshal(map[string]any{
+		"format":              2,
+		"source_id":           "litellm",
+		"fetched_at":          now.Format(time.RFC3339Nano),
+		"source_last_updated": now.Format(time.RFC3339Nano),
+		"status":              "ok",
+		"rates": []map[string]any{
+			{
+				"kind":     "anthropic",
+				"model_id": "claude-sonnet-4-6",
+				"rate": map[string]any{
+					"input_per_1k":          0.003,
+					"output_per_1k":         0.015,
+					"cache_read_per_1k":     0.0003,
+					"cache_write_per_1k":    0.00375,
+					"cache_write_1h_per_1k": 0.006,
+					"currency":              "USD",
+				},
+			},
+		},
+	})
+	testutil.FailErr(t, "marshal litellm cache", err)
+	literalPath := filepath.Join(dir, "litellm.json")
+	testutil.FailErr(t, "write literal litellm.json", os.WriteFile(literalPath, raw, 0o600))
+
+	if gotPath := cachePath(dir, "litellm"); gotPath != literalPath {
+		t.Fatalf("cachePath(dir, litellm) = %q, want %q", gotPath, literalPath)
+	}
+
+	table, ok, err := readDiskCache(dir, "litellm")
+	testutil.FailErr(t, "read literal litellm.json", err)
+	if !ok {
+		t.Fatalf("readDiskCache(dir, litellm) returned ok=false")
+	}
+	rate, present := table.Rates[RateKey{Kind: "anthropic", ModelID: "claude-sonnet-4-6"}]
+	if !present ||
+		rate.InputPer1K == nil || *rate.InputPer1K != 0.003 ||
+		rate.OutputPer1K == nil || *rate.OutputPer1K != 0.015 ||
+		rate.CacheReadPer1K == nil || *rate.CacheReadPer1K != 0.0003 ||
+		rate.CacheWritePer1K == nil || *rate.CacheWritePer1K != 0.00375 ||
+		rate.CacheWrite1HPer1K == nil || *rate.CacheWrite1HPer1K != 0.006 {
+		t.Fatalf("read literal litellm.json rate = %+v, present=%v", rate, present)
 	}
 }

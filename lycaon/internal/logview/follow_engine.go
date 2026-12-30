@@ -48,10 +48,11 @@ type FollowEngine struct {
 	seenSession     map[string]bool
 	seenMsg         map[string]bool // tool/reject/say/user message IDs already emitted (or baselined)
 	primed          map[string]bool // a session whose backlog has been baselined
-	emitAll         bool            // BuildEventLog: emit the whole history, not just new activity
-	primeConfigured bool            // true once PrimeLLM establishes the attach boundary
-	primedComplete  bool            // true when pre-attach priming scanned from byte 0
-	attachTime      time.Time       // attach timestamp for bounded-cap fallback on unprimed sessions
+	bodies          captureBodyResolver
+	emitAll         bool      // BuildEventLog: emit the whole history, not just new activity
+	primeConfigured bool      // true once PrimeLLM establishes the attach boundary
+	primedComplete  bool      // true when pre-attach priming scanned from byte 0
+	attachTime      time.Time // attach timestamp for bounded-cap fallback on unprimed sessions
 }
 
 // BuildEventLog produces the full chronological event stream for a capture (every
@@ -229,11 +230,12 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 				ts = rec.TS
 			}
 			suppress := baselineAll || (capFallback && (m.TS.IsZero() || m.TS.Before(e.attachTime)))
+			content := e.bodies.resolve(messageText(m.Content))
 			switch m.Role {
 			case "assistant":
 				pending = append(pending, m.ToolCalls...)
 				// The model's prose — its reasoning and conclusions — is a step too.
-				if text := strings.TrimSpace(messageText(m.Content)); text != "" {
+				if text := strings.TrimSpace(content); text != "" {
 					if e.claim(m.ID) && !suppress {
 						out = append(out, Event{Time: ts, Kind: EventSay, Agent: rec.AgentType, SessionID: sid,
 							Turn: rec.Iteration, MsgID: m.ID, Summary: truncate(oneLine(text), 96)})
@@ -249,9 +251,9 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 				if !e.claim(m.ID) || suppress {
 					continue
 				}
-				out = append(out, toolEvent(rec.AgentType, sid, rec.Iteration, m.ID, ts, call, messageText(m.Content)))
+				out = append(out, toolEvent(rec.AgentType, sid, rec.Iteration, m.ID, ts, call, content))
 			case "user":
-				if ev, ok := userEvent(rec.AgentType, sid, rec.Iteration, m.ID, ts, messageText(m.Content)); ok {
+				if ev, ok := userEvent(rec.AgentType, sid, rec.Iteration, m.ID, ts, content); ok {
 					if e.claim(m.ID) && !suppress {
 						out = append(out, ev)
 					}
