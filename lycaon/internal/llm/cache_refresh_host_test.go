@@ -367,7 +367,9 @@ func newParkedIdentityFixture(t *testing.T) *parkedIdentityFixture {
 	registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 	feed, err := modelfeed.New(modelfeed.Options{
 		CacheDir: t.TempDir(),
-		GetBytes: func(context.Context, string) ([]byte, error) { return []byte(`{}`), nil },
+		GetBytes: func(context.Context, string) ([]byte, error) {
+			return []byte(`{"anthropic":{"models":{"` + parkedIdentityModel + `":{}}}}`), nil
+		},
 	})
 	testutil.FailErr(t, "open model feed", err)
 	registry.SetModelFeed(t.Context(), feed)
