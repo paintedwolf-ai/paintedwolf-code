@@ -319,6 +319,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	if !won {
 		t.Fatal("job 1 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 	names1, ok, err := e.records.NamesByJob(t.Context(), job1.ID)
 	testutil.FailErr(t, "names job 1", err)
 	if !ok || names1.Handle == "" {
@@ -396,6 +397,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	if !won {
 		t.Fatal("job 2 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 2", e.queue.MarkOutcomeDelivered(t.Context(), job2.ID))
 	names2, _, err := e.records.NamesByJob(t.Context(), job2.ID)
 	testutil.FailErr(t, "names job 2", err)
 
@@ -436,6 +438,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 1 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 	names1, _, err := e.records.NamesByJob(t.Context(), job1.ID)
 	testutil.FailErr(t, "names job 1", err)
 	_, _, err = e.invoke(t, "promote_overlay", "promote-r1", map[string]any{"overlay_id": names1.Handle})
@@ -458,6 +461,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 2 completion lost claim")
 	}
+	testutil.FailErr(t, "deliver job 2", e.queue.MarkOutcomeDelivered(t.Context(), job2.ID))
 
 	_, effects3, err := e.invoke(t, InstructWorkerTool, "instruct-r3", map[string]any{
 		"worker": "fixer", "instructions": "also add extra.go",
@@ -565,6 +569,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	if !won {
 		t.Fatal("complete lost claim")
 	}
+	testutil.FailErr(t, "deliver job 1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 
 	// Inject workspace preparation failure during promote_overlay's idle refresh:
 	// promotion still commits landed files, surfaces Error, and next round retries preparation only.

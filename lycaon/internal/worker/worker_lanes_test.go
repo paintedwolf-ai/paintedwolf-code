@@ -94,6 +94,7 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail round 1: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver round 1", q.MarkOutcomeDelivered(t.Context(), first.ID))
 	if _, err := os.Stat(filepath.Join(first.WorkspaceRoot, "notes.txt")); err != nil {
 		t.Fatalf("a failed round destroyed its worker's lane: %v", err)
 	}
@@ -428,6 +429,7 @@ func (f laneRounds) complete(t *testing.T, task *api.WorkerTask) {
 	if err != nil || !ok || got.Status != api.WorkerStatusComplete {
 		t.Fatalf("poller completion for %s: %+v, %v", task.ID, got, err)
 	}
+	testutil.FailErr(t, "deliver "+task.ID, q.MarkOutcomeDelivered(t.Context(), task.ID))
 }
 
 func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
