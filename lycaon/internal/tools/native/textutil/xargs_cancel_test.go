@@ -44,7 +44,8 @@ func (r *heldXargsInput) Close() error { r.closed = true; return nil }
 type heldXargsChildren struct {
 	input                        *heldXargsInput
 	parallel                     int
-	independent                  bool
+	secondMode                   string
+	secondErr                    error
 	secondStarted, secondStopped chan struct{}
 }
 
@@ -53,10 +54,14 @@ func (r *heldXargsChildren) RunNested(ctx context.Context, _ commandprogram.Oper
 		close(r.secondStarted)
 		<-ctx.Done()
 		close(r.secondStopped)
-		if r.independent {
-			return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.WritePathDenied, EffectCertainty: toolcontract.EffectNone}, errors.New("independent refusal")
+		switch r.secondMode {
+		case "refused":
+			return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.WritePathDenied, EffectCertainty: toolcontract.EffectNone}, r.secondErr
+		case "failed":
+			return toolcontract.ProducerResult{Status: 7, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectCompleted}, r.secondErr
+		default:
+			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 		}
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 	}
 	<-r.input.blocked
 	if r.parallel > 1 {
@@ -71,13 +76,14 @@ func (r *heldXargsChildren) RunNested(ctx context.Context, _ commandprogram.Oper
 
 func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		parallel int
-		denied   bool
+		name       string
+		parallel   int
+		secondMode string
 	}{
-		{"serial", 1, false},
-		{"interrupted sibling", 2, false},
-		{"independent refusal", 2, true},
+		{"serial", 1, ""},
+		{"interrupted sibling", 2, ""},
+		{"independent refusal", 2, "refused"},
+		{"independent failure", 2, "failed"},
 	} {
 		parallel := tc.parallel
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,8 +92,9 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 			if parallel == 2 {
 				text += "two\n"
 			}
+			secondErr := errors.New("independent " + tc.secondMode)
 			input := &heldXargsInput{first: strings.NewReader(text), blocked: make(chan struct{}), canceled: make(chan struct{})}
-			children := &heldXargsChildren{independent: tc.denied, input: input, parallel: parallel, secondStarted: make(chan struct{}), secondStopped: make(chan struct{})}
+			children := &heldXargsChildren{secondMode: tc.secondMode, secondErr: secondErr, input: input, parallel: parallel, secondStarted: make(chan struct{}), secondStopped: make(chan struct{})}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			inv := &invocation{ctx: ctx, owners: h.owners, ports: h.ports(), request: commandprogram.OperationRequest{Argv: commandprogram.Fields{{Value: "xargs"}}}, streams: commandprogram.Streams{Input: input, Error: io.Discard}}
@@ -106,7 +113,8 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 			if !errors.Is(cause, commandprogram.ErrConsumerClosed) {
 				t.Fatalf("early close: %v", cause)
 			}
-			if !tc.denied {
+			switch tc.secondMode {
+			case "":
 				stages := []commandprogram.PipelineStageOutcome{
 					{ExecutionID: "xargs", Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true, Closure: commandprogram.NativeConsumerClosure(output, cause, "xargs", "head")},
 					{ExecutionID: "head", Result: toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true},
@@ -116,17 +124,36 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 				if result.Status != 0 || !result.PublicationEligible {
 					t.Fatalf("lost consumer closure: %+v", result)
 				}
-			}
-			if tc.denied {
+				if parallel == 1 {
+					if inv.stoppedBatch == nil || inv.stoppedBatch.Terminal != toolcontract.ProducerFailed || !inv.stoppedBatch.StopCode.IsZero() {
+						t.Fatalf("serial writer lost its pipe error: %+v", inv.stoppedBatch)
+					}
+				} else if inv.stoppedBatch != nil {
+					t.Fatalf("cleanup changed the pipeline result: %+v", inv.stoppedBatch)
+				}
+			case "refused":
+				if !errors.Is(cause, secondErr) {
+					t.Fatalf("independent refusal error lost: %v", cause)
+				}
 				if inv.stoppedBatch == nil || inv.stoppedBatch.StopCode != policycode.WritePathDenied {
 					t.Fatalf("independent refusal lost: %+v", inv.stoppedBatch)
 				}
-			} else if parallel == 1 {
-				if inv.stoppedBatch == nil || inv.stoppedBatch.Terminal != toolcontract.ProducerFailed || !inv.stoppedBatch.StopCode.IsZero() {
-					t.Fatalf("serial writer lost its pipe error: %+v", inv.stoppedBatch)
+			case "failed":
+				if !errors.Is(cause, secondErr) {
+					t.Fatalf("independent failure error lost: %v", cause)
 				}
-			} else if inv.stoppedBatch != nil {
-				t.Fatalf("cleanup changed the pipeline result: %+v", inv.stoppedBatch)
+				if inv.stoppedBatch == nil || inv.stoppedBatch.Terminal != toolcontract.ProducerFailed || inv.stoppedBatch.Status != 7 || inv.stoppedBatch.EffectCertainty != toolcontract.EffectCompleted {
+					t.Fatalf("independent failure lost: %+v", inv.stoppedBatch)
+				}
+				stages := []commandprogram.PipelineStageOutcome{
+					{ExecutionID: "xargs", Result: *inv.stoppedBatch, RequiredInputComplete: true, Closure: commandprogram.NativeConsumerClosure(output, cause, "xargs", "head")},
+					{ExecutionID: "head", Result: toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true},
+				}
+				result, err := commandprogram.SettlePipeline("early", stages, &commandprogram.OutcomeLatch{})
+				testutil.FailErr(t, "settle independent failure", err)
+				if result.Status != 7 || result.Complete || result.PublicationEligible {
+					t.Fatalf("independent child failure settled as consumer closure: %+v", result)
+				}
 			}
 			select {
 			case <-input.canceled:
