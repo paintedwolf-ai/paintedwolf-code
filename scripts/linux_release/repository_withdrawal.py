@@ -709,16 +709,15 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
                                 upload(auth_remote, ch_dir / authority, True)
                                 verify(f"{base}/{auth_remote}", ch_dir / authority, True)
                             p_key = pending_key(row["family"], row["channel"], row["architecture"], storage_prefix=storage_prefix)
-                            completed_plan = {
-                                "format_version": 1,
-                                "generation": active_state["generation"],
-                                "activation_sha256": hashlib.sha256(encoded(active_state)).hexdigest(),
-                                "expected": active_state.get("previous"),
-                                "operation": active_state["operation"],
-                                "storage_prefix": storage_prefix,
-                                "base_url": base_url,
-                                "phase": "activate",
-                            }
+                            completed_plan = activation_plan(
+                                active_state,
+                                active_state.get("previous"),
+                                storage_prefix,
+                                base_url,
+                                "activate",
+                                None,
+                                None,
+                            )
                             completed = abort_dir / "pending-completed.json"
                             completed.write_bytes(encoded(activation_marker_record(completed_plan, "completed")))
                             upload(p_key, completed, True)
