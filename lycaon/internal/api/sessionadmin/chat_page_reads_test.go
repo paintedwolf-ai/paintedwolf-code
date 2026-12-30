@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -113,12 +114,15 @@ func (f fixedFrame) BuildCoordinatorTurnFrame(context.Context, string, *wire.Ses
 	return inject.CoordinatorTurnFrame{RunContext: f.run}, f.err
 }
 
-// A run that cannot continue was read: its chat opens and names it.
+// A run that cannot continue was read, and so was one whose host hold is
+// unread: its chat opens and names it, so that a person can leave it.
 func TestSessionBootstrapNamesARunThatCannotContinue(t *testing.T) {
 	run := wire.CoordinatorRunContext{RunID: "run-1", WorkflowID: "review", CurrentPhase: "check"}
 	for name, refusal := range map[string]error{
 		"blocked review":       &runstate.NotRunnableError{RunID: run.RunID, Reason: runstate.ReviewBlockedReason},
 		"unavailable workflow": &runstate.WorkflowVersionUnavailableError{WorkflowID: run.WorkflowID, Version: "1"},
+		"missing phase":        &workflowdef.PhaseMissingError{WorkflowID: run.WorkflowID, Version: "1", Phase: run.CurrentPhase},
+		"unread host hold":     &runstate.HostHoldUnreadError{Cause: runstate.Unread("host obligations of phase", errUnreadable)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server, _, sess := contractfixture.NewCheckpointHandlerFixture(t)

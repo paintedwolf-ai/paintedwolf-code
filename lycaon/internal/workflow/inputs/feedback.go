@@ -51,8 +51,11 @@ func (m *Feedback) TryResolveUserFeedback(ctx context.Context, sessionID, messag
 	if err != nil {
 		return err
 	}
-	def, ok := manifest.PhaseByID(active.CurrentPhase)
-	if !ok || !runstate.IntakeContainsKey(def, key) {
+	def, err := manifest.CurrentPhase(active)
+	if err != nil {
+		return err
+	}
+	if !runstate.IntakeContainsKey(def, key) {
 		return nil
 	}
 	_, err = m.resolveUserFeedback(ctx, authorPersonID, sessionID, active.ID, active.CurrentPhase, strings.TrimSpace(message))
@@ -203,7 +206,11 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	def, ok := manifest.PhaseByID(phaseID)
 	if !ok {
 		// Declared intake cards use the intake key as PhaseID.
-		if cur, ok2 := manifest.PhaseByID(run.CurrentPhase); ok2 && runstate.IntakeContainsKey(cur, phaseID) {
+		cur, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return nil, err
+		}
+		if runstate.IntakeContainsKey(cur, phaseID) {
 			return m.resolveIntakeDecision(ctx, answerer.ID, sessionID, run, cur, phaseID, choices)
 		}
 		return m.resolveSyntheticToolDecision(ctx, answerer.ID, sessionID, runID, phaseID, choices, comment)

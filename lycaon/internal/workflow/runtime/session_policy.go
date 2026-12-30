@@ -1,7 +1,7 @@
 package runtime
 
 import (
-	"fmt"
+	"errors"
 	workflowfacts "github.com/lycaon/lycaon/internal/session/workflowfacts"
 
 	"context"
@@ -28,22 +28,19 @@ func runArchive(manifest workflowdef.Manifest) string {
 }
 
 // AgentToolAccess returns the active workflow's explicit breadth for an agent.
-func (m *SessionPolicy) AgentToolAccess(ctx context.Context, sessionID, agentType string) sandbox.ToolAccess {
-	if m == nil || sessionID == "" || strings.TrimSpace(agentType) == "" {
-		return sandbox.ToolAccessProfile
+func (m *SessionPolicy) AgentToolAccess(ctx context.Context, sessionID, agentType string) (sandbox.ToolAccess, error) {
+	agentType = strings.TrimSpace(agentType)
+	if agentType == "" {
+		return sandbox.ToolAccessProfile, nil
 	}
-	active, err := m.activeRunForPolicy(ctx, sessionID)
-	if err != nil || active == nil {
-		return sandbox.ToolAccessProfile
-	}
-	manifest, err := m.Resolver.ForRun(ctx, active)
+	active, manifest, err := m.activeManifest(ctx, sessionID)
 	if err != nil {
-		return sandbox.ToolAccessProfile
+		return "", err
 	}
-	if manifest.AgentToolAccess[strings.TrimSpace(agentType)] == sandbox.ToolAccessAll {
-		return sandbox.ToolAccessAll
+	if active == nil || manifest.AgentToolAccess[agentType] != sandbox.ToolAccessAll {
+		return sandbox.ToolAccessProfile, nil
 	}
-	return sandbox.ToolAccessProfile
+	return sandbox.ToolAccessAll, nil
 }
 
 // AssertSessionRunnable checks the workflow governing this session.
@@ -53,7 +50,7 @@ func (m *SessionPolicy) AssertSessionRunnable(ctx context.Context, sessionID str
 	}
 	mode, err := m.sessionMode(ctx, sessionID)
 	if err != nil {
-		return err
+		return runstate.Unread("chat mode", err)
 	}
 	active, err := m.activeRunForPolicy(ctx, sessionID)
 	if err != nil {
@@ -65,7 +62,7 @@ func (m *SessionPolicy) AssertSessionRunnable(ctx context.Context, sessionID str
 		}
 		sess, err := m.Sessions.Get(ctx, sessionID)
 		if err != nil {
-			return err
+			return runstate.Unread("session of workflow", err)
 		}
 		if sess != nil && sess.IsWorkerChild() {
 			return nil
@@ -76,19 +73,18 @@ func (m *SessionPolicy) AssertSessionRunnable(ctx context.Context, sessionID str
 }
 
 // AllowedAgents returns the workflow roster, including contributed agents for ambient runs.
-func (m *SessionPolicy) AllowedAgents(ctx context.Context, sessionID string) []string {
-	if m == nil || sessionID == "" {
-		return nil
+func (m *SessionPolicy) AllowedAgents(ctx context.Context, sessionID string) ([]string, error) {
+	active, manifest, err := m.activeManifest(ctx, sessionID)
+	if err != nil {
+		return nil, err
 	}
-	active, err := m.activeRunForPolicy(ctx, sessionID)
-	if err != nil || active == nil {
-		return spawn.AmbientAllowedAgents()
+	if active == nil {
+		return spawn.AmbientAllowedAgents(), nil
 	}
-	manifest, err := m.Resolver.ForRun(ctx, active)
-	if err != nil || len(manifest.AllowedAgents) == 0 {
-		return nil
+	if len(manifest.AllowedAgents) == 0 {
+		return nil, nil
 	}
-	return m.RosterFor(active, manifest)
+	return m.RosterFor(active, manifest), nil
 }
 
 // RosterFor supplies the task roster shared by dispatch and prompt assembly.
@@ -107,7 +103,7 @@ func (m *SessionPolicy) CurrentPhase(ctx context.Context, sessionID string) (str
 	}
 	active, err := m.activeRunForPolicy(ctx, sessionID)
 	if err != nil {
-		return "", fmt.Errorf("read active workflow run: %w", err)
+		return "", err
 	}
 	if active == nil {
 		return "", nil
@@ -116,23 +112,9 @@ func (m *SessionPolicy) CurrentPhase(ctx context.Context, sessionID string) (str
 }
 
 // ActivePhaseHasReviewLoop reports whether the active phase declares a review_loop.
-func (m *SessionPolicy) ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool {
-	if m == nil || sessionID == "" {
-		return false
-	}
-	active, err := m.activeRunForPolicy(ctx, sessionID)
-	if err != nil || active == nil {
-		return false
-	}
-	manifest, err := m.Resolver.ForRun(ctx, active)
-	if err != nil {
-		return false
-	}
-	def, ok := manifest.PhaseByID(active.CurrentPhase)
-	if !ok || def.ReviewLoop == nil {
-		return false
-	}
-	return true
+func (m *SessionPolicy) ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) (bool, error) {
+	_, _, phase, err := m.activePhase(ctx, sessionID)
+	return phase.ReviewLoop != nil, err
 }
 
 // activeManifest returns the session's active run and its workflow, nil when no
@@ -142,31 +124,41 @@ func (m *SessionPolicy) activeManifest(ctx context.Context, sessionID string) (*
 		return nil, workflowdef.Manifest{}, nil
 	}
 	active, err := m.activeRunForPolicy(ctx, sessionID)
-	if err != nil {
-		return nil, workflowdef.Manifest{}, fmt.Errorf("read active workflow run: %w", err)
-	}
-	if active == nil {
-		return nil, workflowdef.Manifest{}, nil
+	if err != nil || active == nil {
+		return nil, workflowdef.Manifest{}, err
 	}
 	manifest, err := m.Resolver.ForRun(ctx, active)
 	if err != nil {
-		return nil, workflowdef.Manifest{}, fmt.Errorf("read workflow of run: %w", err)
+		return nil, workflowdef.Manifest{}, runstate.Unread("workflow of run", err)
 	}
 	return active, manifest, nil
 }
 
+// activePhase returns the session's active run, its workflow and the phase it is
+// in. The run is nil and the phase empty when no run is active.
+func (m *SessionPolicy) activePhase(ctx context.Context, sessionID string) (*api.WorkflowRun, workflowdef.Manifest, workflowdef.PhaseDef, error) {
+	active, manifest, err := m.activeManifest(ctx, sessionID)
+	if err != nil || active == nil {
+		return nil, workflowdef.Manifest{}, workflowdef.PhaseDef{}, err
+	}
+	phase, err := manifest.CurrentPhase(active)
+	if err != nil {
+		return nil, workflowdef.Manifest{}, workflowdef.PhaseDef{}, err
+	}
+	return active, manifest, phase, nil
+}
+
 // ReportPhase reports whether the active run still has to reach its report phase.
 func (m *SessionPolicy) ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error) {
-	active, manifest, err := m.activeManifest(ctx, sessionID)
+	active, manifest, current, err := m.activePhase(ctx, sessionID)
 	if err != nil || active == nil {
 		return workflowfacts.ReportPhase{}, err
 	}
 	state := workflowfacts.ReportPhase{Phase: strings.TrimSpace(active.CurrentPhase)}
-	current, found := manifest.PhaseByID(active.CurrentPhase)
 	for _, phase := range manifest.PhaseDefs {
 		if workflowdef.PhaseHasGate(phase, "topology_report_delivered") {
 			state.Declared = true
-			state.Ahead = !found || !workflowdef.PhaseHasGate(current, "topology_report_delivered")
+			state.Ahead = !workflowdef.PhaseHasGate(current, "topology_report_delivered")
 			break
 		}
 	}
@@ -176,17 +168,17 @@ func (m *SessionPolicy) ReportPhase(ctx context.Context, sessionID string) (work
 // PendingObligations names the unsettled obligations of the active phase. One
 // that could not be read is an error unless another is known to be unsettled.
 func (m *SessionPolicy) PendingObligations(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error) {
-	active, manifest, err := m.activeManifest(ctx, sessionID)
+	active, _, current, err := m.activePhase(ctx, sessionID)
 	if err != nil || active == nil {
 		return workflowfacts.PendingObligations{}, err
 	}
 	pending := workflowfacts.PendingObligations{Phase: strings.TrimSpace(active.CurrentPhase)}
-	if current, ok := manifest.PhaseByID(active.CurrentPhase); !ok || !current.HasOnEnterObligations() {
+	if !current.HasOnEnterObligations() {
 		return pending, nil
 	}
 	checks, err := m.Checks.ObligationChecks(ctx, active)
 	if err != nil {
-		return workflowfacts.PendingObligations{}, fmt.Errorf("read phase obligations: %w", err)
+		return workflowfacts.PendingObligations{}, runstate.Unread("phase obligations", err)
 	}
 	var unread error
 	for _, check := range checks {
@@ -199,51 +191,44 @@ func (m *SessionPolicy) PendingObligations(ctx context.Context, sessionID string
 		}
 	}
 	if len(pending.Kinds) == 0 && unread != nil {
-		return workflowfacts.PendingObligations{}, fmt.Errorf("read phase obligations: %w", unread)
+		return workflowfacts.PendingObligations{}, runstate.Unread("phase obligations", unread)
 	}
 	return pending, nil
 }
 
 // ActiveReviewVerdictPending reports an unsatisfied review-loop evidence gate.
 func (m *SessionPolicy) ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error) {
-	active, manifest, err := m.activeManifest(ctx, sessionID)
+	active, _, phase, err := m.activePhase(ctx, sessionID)
 	if err != nil || active == nil || active.Status != api.WorkflowRunStatusRunning {
 		return false, err
 	}
-	def, ok := manifest.PhaseByID(active.CurrentPhase)
-	if !ok || def.ReviewLoop == nil {
+	if phase.ReviewLoop == nil {
 		return false, nil
 	}
-	key := strings.TrimSpace(def.ReviewLoop.EvidenceKey)
+	key := strings.TrimSpace(phase.ReviewLoop.EvidenceKey)
 	if key == "" {
 		return false, nil
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
 	if err != nil {
-		return false, fmt.Errorf("read review verdict: %w", err)
+		return false, runstate.Unread("review verdict", err)
 	}
 	return !workflowgates.SatisfiedInVars(vars, "evidence_passed:"+key), nil
 }
 
-// ActiveManifest returns coordinator_profile and rules from the active workflow manifest.
-func (m *SessionPolicy) ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, bool) {
-	if m == nil || sessionID == "" {
-		return workflowfacts.ActiveWorkflowManifest{}, false
-	}
-	active, err := m.activeRunForPolicy(ctx, sessionID)
+// ActiveManifest returns coordinator_profile and rules from the active workflow
+// manifest, the zero value when no run is active.
+func (m *SessionPolicy) ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, error) {
+	active, manifest, phase, err := m.activePhase(ctx, sessionID)
 	if err != nil || active == nil {
-		return workflowfacts.ActiveWorkflowManifest{}, false
-	}
-	manifest, err := m.Resolver.ForRun(ctx, active)
-	if err != nil {
-		return workflowfacts.ActiveWorkflowManifest{}, false
+		return workflowfacts.ActiveWorkflowManifest{}, err
 	}
 	return workflowfacts.ActiveWorkflowManifest{
 		CoordinatorProfile: strings.TrimSpace(manifest.CoordinatorProfile),
 		Rules:              append([]string(nil), manifest.Rules...),
-		HostPhaseAdvance:   workflowdef.PhaseHostPhaseAdvance(manifest, active.CurrentPhase),
+		HostPhaseAdvance:   workflowdef.EffectiveAdvancePolicy(manifest, phase) == api.AdvanceWhenGateMetAuto,
 		Archive:            runArchive(manifest),
-	}, true
+	}, nil
 }
 
 // ResolvedRequest returns the active run's resolved request. An unreadable run is an error,
@@ -254,7 +239,7 @@ func (m *SessionPolicy) ResolvedRequest(ctx context.Context, sessionID string) (
 	}
 	active, vars, err := m.Runs.ActiveStateBySession(ctx, sessionID)
 	if err != nil {
-		return workflowfacts.ResolvedWorkflowRequest{}, fmt.Errorf("read active workflow run: %w", err)
+		return workflowfacts.ResolvedWorkflowRequest{}, runstate.Unread("active workflow run", err)
 	}
 	if active == nil {
 		return workflowfacts.ResolvedWorkflowRequest{}, nil
@@ -277,7 +262,7 @@ func (m *SessionPolicy) requestOpeningMessageID(ctx context.Context, run *api.Wo
 	for run.StartMessageID == "" && run.ParentRunID != nil {
 		parent, err := m.Runs.Get(ctx, *run.ParentRunID)
 		if err != nil {
-			return "", fmt.Errorf("read parent workflow run %s: %w", *run.ParentRunID, err)
+			return "", runstate.Unread("parent workflow run "+*run.ParentRunID, err)
 		}
 		run = parent
 	}
@@ -289,14 +274,20 @@ func (m *SessionPolicy) AssertRunnable(ctx context.Context, runID string) error 
 		return nil
 	}
 	run, err := m.Runs.Get(ctx, runID)
-	if err != nil {
+	if errors.Is(err, runstate.ErrNotFound) {
 		return err
+	}
+	if err != nil {
+		return runstate.Unread("workflow run", err)
 	}
 	switch run.Status {
 	case api.WorkflowRunStatusRunning:
 		if m != nil && m.Resolver != nil {
-			_, err := m.Resolver.ForRun(ctx, run)
-			return err
+			manifest, err := m.Resolver.ForRun(ctx, run)
+			if err == nil {
+				_, err = manifest.CurrentPhase(run)
+			}
+			return runstate.Unread("workflow of run", err)
 		}
 		return nil
 	case api.WorkflowRunStatusPaused:
@@ -343,7 +334,8 @@ func (m *SessionPolicy) HumanApprovalAwaiting(ctx context.Context, sessionID str
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 	if err != nil {
-		return false, err
+		return false, runstate.Unread("approval of phase", err)
 	}
-	return m.Approvals.AwaitsHumanApproval(ctx, run, vars)
+	awaiting, err := m.Approvals.AwaitsHumanApproval(ctx, run, vars)
+	return awaiting, runstate.Unread("approval of phase", err)
 }

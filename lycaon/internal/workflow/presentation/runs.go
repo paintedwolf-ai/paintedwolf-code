@@ -138,8 +138,11 @@ func (m *Runs) topologyLegsUI(ctx context.Context, run *api.WorkflowRun, manifes
 }
 
 func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api.WorkflowRun, ui *api.WorkflowRunUi, manifest workflowdef.Manifest) error {
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || len(def.Transitions) == 0 {
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return err
+	}
+	if len(def.Transitions) == 0 {
 		return nil
 	}
 	for _, edge := range def.Transitions {
