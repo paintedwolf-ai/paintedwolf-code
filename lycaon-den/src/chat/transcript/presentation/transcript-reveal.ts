@@ -24,7 +24,9 @@ type PinnedRevealTool = {
 const [pinnedTool, setPinnedTool] = createSignal<PinnedRevealTool | null>(null);
 export const pinnedRevealTool = pinnedTool;
 
-const activeNavigationDisclosureOwner = new WeakMap<TranscriptViewportController, symbol>();
+const activeNavigationDisclosureOwner = new WeakMap<TranscriptViewportController, number>();
+const latestRevealCallBySession = new Map<string, number>();
+let nextRevealSeq = 0;
 
 const DEFAULT_TIMEOUT_MS = 6000;
 
@@ -174,15 +176,26 @@ export async function revealChicklet(
 ): Promise<boolean> {
   const anchor = target.anchor;
   if (!anchor?.anchorId.trim()) return false;
+  const callSeq = ++nextRevealSeq;
+  latestRevealCallBySession.set(target.sessionId, callSeq);
+  const isLatestCall = () => latestRevealCallBySession.get(target.sessionId) === callSeq;
+  const releaseCall = () => {
+    if (isLatestCall()) latestRevealCallBySession.delete(target.sessionId);
+  };
   const controller = opts.waitForMount
     ? await waitForRevealController(target.sessionId, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
     : transcriptViewportForSession(target.sessionId);
-  if (!controller || opts.isCurrent?.() === false) return false;
-  const disclosureToken = Symbol("transcript-reveal");
-  const ownsDisclosures = () => activeNavigationDisclosureOwner.get(controller) === disclosureToken;
+  if (!controller || opts.isCurrent?.() === false || !isLatestCall()) {
+    releaseCall();
+    return false;
+  }
+  const ownsDisclosures = () => activeNavigationDisclosureOwner.get(controller) === callSeq;
+  const canClaimDisclosures = () =>
+    isLatestCall() && callSeq >= (activeNavigationDisclosureOwner.get(controller) ?? 0);
   const clearOwnedDisclosures = () => {
     if (ownsDisclosures()) {
       activeNavigationDisclosureOwner.delete(controller);
+      releaseCall();
       controller.clearNavigationDisclosures();
     }
   };
@@ -201,10 +214,12 @@ export async function revealChicklet(
 
   if (!(await controller.revealAnchor(anchor, { align: "start" }))) {
     clearPin();
+    releaseCall();
     return false;
   }
-  if (!controllerStillTargetsSession()) {
+  if (!canClaimDisclosures() || !controllerStillTargetsSession()) {
     clearPin();
+    releaseCall();
     return false;
   }
   let element = await waitForRevealElement(
@@ -212,14 +227,15 @@ export async function revealChicklet(
     anchor,
     opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   );
-  if (!element || !controllerStillTargetsSession()) {
+  if (!element || !canClaimDisclosures() || !controllerStillTargetsSession()) {
     clearPin();
+    releaseCall();
     return false;
   }
 
   const applyDisclosures = (el: HTMLElement) => {
     const keys = disclosureKeys(el);
-    activeNavigationDisclosureOwner.set(controller, disclosureToken);
+    activeNavigationDisclosureOwner.set(controller, callSeq);
     controller.setNavigationDisclosures(keys);
     if (anchor.persistExpansion) {
       for (const key of keys) controller.disclosures.setUserOpen(key, true);

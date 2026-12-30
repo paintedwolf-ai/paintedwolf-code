@@ -251,6 +251,79 @@ describe("transcript reveal", () => {
     }
   });
 
+  it("lets the later call win even when the earlier call's row mounts afterwards", async () => {
+    const cardA = transcriptDisclosureKey.checkpoint("card-order-a");
+    const cardB = transcriptDisclosureKey.checkpoint("card-order-b");
+    const stream = document.createElement("div");
+    stream.className = "den-chat-stream";
+    stream.dataset.sessionId = "s-call-order";
+    const body = document.createElement("div");
+    body.className = "den-chat-stream-body";
+
+    const rowB = document.createElement("div");
+    rowB.dataset.msgId = "m2";
+    rowB.dataset.disclosureKey = cardB;
+    rowB.className = "transcript-viewport-row";
+    rowB.textContent = "second";
+    body.append(rowB);
+    stream.append(body);
+    document.body.append(stream);
+
+    const controller = createTranscriptViewportController({ sessionId: () => "s-call-order" });
+    controller.attachStream(stream);
+    const releaseController = registerTranscriptViewport(controller);
+    const releaseView = controller.attachVirtualWindow({
+      items: () => [
+        { kind: "user", key: "m1", text: "first" },
+        { kind: "user", key: "m2", text: "second" },
+      ],
+      readingPosition: () => null,
+      offsetForPosition: () => null,
+      scrollToIndex: vi.fn(),
+      scrollToOffset: vi.fn(),
+      ensureAnchorLoaded: async () => {},
+      ensureRowLoaded: async () => {},
+      readingDay: () => null,
+      measureOrigin: () => {},
+    });
+    vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
+
+    try {
+      // Earlier call starts first while m1 is not in the DOM yet, and reaches waitForRevealElement.
+      const earlierReveal = revealChicklet(stream, {
+        sessionId: "s-call-order",
+        anchor: { chicklet: "message", anchorId: "m1" },
+      }, { timeoutMs: 1000 });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // Later call starts second and its row is already mounted.
+      const laterReveal = revealChicklet(stream, {
+        sessionId: "s-call-order",
+        anchor: { chicklet: "message", anchorId: "m2" },
+      }, { timeoutMs: 1000 });
+
+      await expect(laterReveal).resolves.toBe(true);
+      expect(controller.disclosures.isOpen(cardB)).toBe(true);
+
+      // Now m1 finally appears in the DOM; the superseded earlier call must not take ownership.
+      const rowA = document.createElement("div");
+      rowA.dataset.msgId = "m1";
+      rowA.dataset.disclosureKey = cardA;
+      rowA.className = "transcript-viewport-row";
+      rowA.textContent = "first";
+      body.prepend(rowA);
+
+      await expect(earlierReveal).resolves.toBe(false);
+      expect(controller.disclosures.isOpen(cardB)).toBe(true);
+      expect(controller.disclosures.isOpen(cardA)).toBe(false);
+      expect(document.activeElement).toBe(rowB);
+    } finally {
+      releaseView();
+      releaseController();
+    }
+  });
+
   it("still closes the first reveal's disclosure when a later reveal fails before opening cards", async () => {
     vi.useFakeTimers();
     const cardA = transcriptDisclosureKey.checkpoint("card-a");

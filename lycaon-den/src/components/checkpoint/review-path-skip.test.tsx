@@ -104,6 +104,17 @@ describe("canSafelySkipReviewPath", () => {
       { tool: "write", path: "**", disabled_until_at: "2026-12-29T00:00:00.000Z" },
     ];
     expect(canSafelySkipReviewPath(rules, "write", "notes.txt", fixedNow)).toBe(true);
+    expect(
+      canSafelySkipReviewPath(rules, "write", "notes.txt", fixedNow, [
+        { tool: "write", path: "notes.txt" },
+      ]),
+    ).toBe(false);
+    expect(
+      canSafelySkipReviewPath(rules, "write", "notes.txt", fixedNow, [
+        { tool: "edit", path: "**" },
+        { tool: "write", path: "notes.txt", disabled_until_at: "2026-12-29T00:00:00.000Z" },
+      ]),
+    ).toBe(true);
   });
 });
 
@@ -112,6 +123,8 @@ describe("content apply skip UI and submission", () => {
     const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
     const getReviewSettings = vi.fn().mockResolvedValue({
       review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "**" }],
+      owned_review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "**" }],
+      inherited_review_paths: [],
     });
     mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, getReviewSettings }));
 
@@ -131,11 +144,37 @@ describe("content apply skip UI and submission", () => {
     });
   });
 
+  it("does not offer skip for an inherited rule or an owned rule covered by an active inherited rule", async () => {
+    const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
+    const getReviewSettings = vi.fn().mockResolvedValue({
+      review_paths: [{ tool: "edit", path: "notes.txt" }],
+      owned_review_paths: [],
+      inherited_review_paths: [{ tool: "edit", path: "notes.txt" }],
+    });
+    const first = mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, getReviewSettings }));
+    await waitFor(() => expect(getReviewSettings).toHaveBeenCalledWith("project"));
+    flush();
+    expect(screen.queryByTestId("content-apply-skip-face")).toBeNull();
+    first.unmount();
+
+    const getCoveredSettings = vi.fn().mockResolvedValue({
+      review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "**" }],
+      owned_review_paths: [{ tool: "edit", path: "notes.txt" }],
+      inherited_review_paths: [{ tool: "edit", path: "**" }],
+    });
+    mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, getReviewSettings: getCoveredSettings }));
+    await waitFor(() => expect(getCoveredSettings).toHaveBeenCalledWith("project"));
+    flush();
+    expect(screen.queryByTestId("content-apply-skip-face")).toBeNull();
+  });
+
   it.each(["day", "always"] as const)("forwards exact selected hunk IDs and calls narrow skipReviewPath on %s", async (mode) => {
     const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
     const skipReviewPath = vi.fn().mockResolvedValue({});
     const getReviewSettings = vi.fn().mockResolvedValue({
       review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "other.txt" }],
+      owned_review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "other.txt" }],
+      inherited_review_paths: [],
     });
     mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, skipReviewPath, getReviewSettings }));
 
@@ -176,6 +215,8 @@ describe("content apply skip UI and submission", () => {
     const skipReviewPath = vi.fn().mockResolvedValue({});
     const getReviewSettings = vi.fn().mockResolvedValue({
       review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "other.txt" }],
+      owned_review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "other.txt" }],
+      inherited_review_paths: [],
     });
     const base = contentCheckpoint();
     const noHunks: PendingCheckpoint = {

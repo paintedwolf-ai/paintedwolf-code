@@ -1180,6 +1180,91 @@ describe("source lane keyboard", () => {
       expect.objectContaining({ args: { "issue-id": "I-B" } }),
     );
   });
+
+  it("ignores clicks on stale source results while a newer source query is pending", async () => {
+    const activation: ContributionCommand = {
+      id: "acme/issues:open",
+      provider: "acme/issues",
+      title: "Open issue",
+      icon: "issue",
+      executor: "host",
+      invocation: "project",
+      action_kind: "mcp_tool",
+      result_treatment: "discard",
+      input: [{ id: "issue-id", title: "Issue", type: "string", required: true }],
+    };
+    const frame: ContributionFrameResponse = {
+      frame_revision: "frame-source-click",
+      commands: [activation],
+      menus: [], keybindings: [], binding_defaults: [], editor_actions: [], themes: [],
+      configuration: [], requirements: [], operations: [], notes: [],
+      search_sources: [{
+        id: "acme/issues:search", provider: "acme/issues", label: "Issues", prefix: "issues",
+        requirement: "acme/issues:tracker", tool: "search", min_query_length: 2,
+        max_results: 20, ready: true, activation_command: activation.id,
+      }],
+    };
+    seedContributionFrameForTest(frame);
+
+    let resolveB!: (value: { frame_revision: string; source_id: string; provider: string; results: Array<{ id: string; title: string; arguments: Record<string, string> }> }) => void;
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-source-click" }));
+    const searchContributionSource = vi.fn((_pid: string, _sourceId: string, body: { query: string }) => {
+      if (body.query === "aa") {
+        return Promise.resolve({
+          frame_revision: "frame-source-click",
+          source_id: "acme/issues:search",
+          provider: "tracker",
+          results: [{ id: "I-A", title: "Old result A", arguments: { "issue-id": "I-A" } }],
+        });
+      }
+      return new Promise((resolve) => { resolveB = resolve; });
+    });
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({
+      search: vi.fn(async () => ({ hits: [] })),
+      searchContributionSource,
+      invokeProjectCommand,
+      resolveContributionChoices: vi.fn(async () => ({ choices: [] })),
+    }));
+
+    render(() => (
+      <Crossbar
+        open
+        originProjectId="p1"
+        contributionActions={{ phase: "ready", commands: [activation] }}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+        onNavigateHit={vi.fn()}
+      />
+    ));
+
+    const input = screen.getByTestId("crossbar-input");
+    fireEvent.input(input, { target: { value: "issues: aa" } });
+    const staleRow = await screen.findByText("Old result A");
+
+    // Edit the query to bb and immediately click the still-rendered row from aa.
+    fireEvent.input(input, { target: { value: "issues: bb" } });
+    fireEvent.click(staleRow);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+
+    // Once bb's results arrive, clicking the fresh row works normally.
+    await waitFor(() => expect(resolveB).toBeDefined());
+    resolveB({
+      frame_revision: "frame-source-click",
+      source_id: "acme/issues:search",
+      provider: "tracker",
+      results: [{ id: "I-B", title: "New result B", arguments: { "issue-id": "I-B" } }],
+    });
+    const freshRow = await screen.findByText("New result B");
+    fireEvent.click(freshRow);
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
+    expect(invokeProjectCommand).toHaveBeenCalledWith(
+      "p1",
+      "acme/issues:open",
+      expect.objectContaining({ args: { "issue-id": "I-B" } }),
+    );
+  });
 });
 
 describe("in-flight search invalidation", () => {

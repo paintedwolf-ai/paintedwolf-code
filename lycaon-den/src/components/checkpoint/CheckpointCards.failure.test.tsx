@@ -32,7 +32,11 @@ function mountCards(cards: PendingCheckpoint[], client: LycaonClient) {
 
 it("submits an applied file change as that checkpoint's decision", async () => {
   const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
-  const getReviewSettings = vi.fn().mockResolvedValue({ review_paths: [] });
+  const getReviewSettings = vi.fn().mockResolvedValue({
+    review_paths: [],
+    owned_review_paths: [],
+    inherited_review_paths: [],
+  });
   mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, getReviewSettings }));
   fireEvent.click(screen.getByTestId("content-apply-approve"));
   await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledOnce());
@@ -45,6 +49,8 @@ it("removes the exact path review rule when review is skipped permanently", asyn
   const skipReviewPath = vi.fn().mockResolvedValue({});
   const getReviewSettings = vi.fn().mockResolvedValue({
     review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "other.txt" }],
+    owned_review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "other.txt" }],
+    inherited_review_paths: [],
   });
   mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, skipReviewPath, getReviewSettings }));
   const skipFace = await screen.findByTestId("content-apply-skip-face");
