@@ -133,14 +133,14 @@ describe("FilesEditor", () => {
   it("keeps routine synchronization silent and exposes blocked editing", () => {
     const loaded = loadedBuffer();
     const [buffer, setBuffer] = createSignal<FileBuffer>({ ...loaded, editorSynchronization: "preserving" });
-    render(() => <FilesEditor {...editorProps(buffer())} />);
+    render(() => <FilesEditor {...editorProps(loaded)} buffer={buffer()} editable={!buffer().editorEditingBlock} />);
     expect(screen.queryByTestId("files-editor-synchronization")).toBeNull();
     setBuffer({ ...loaded, editorSynchronization: "pending" });
     expect(screen.queryByTestId("files-editor-synchronization")).toBeNull();
-    setBuffer({ ...loaded, editorSynchronization: "error", editorEditingBlock: "storage" });
+    setBuffer({ ...loaded, editorOpening: undefined, editorSynchronization: "error", editorEditingBlock: "storage" });
     flush();
     expect(screen.getByTestId("files-editor-mode").getAttribute("data-editor-identity")).toBe("editing-paused");
-    setBuffer({ ...loaded, editorSynchronization: "accepted", editorEditingBlock: undefined });
+    setBuffer({ ...loaded, editorOpening: undefined, editorSynchronization: "accepted", editorEditingBlock: undefined });
     flush();
     expect(document.querySelector(".den-files-editor__status")?.getAttribute("data-editor-identity")).toBe("editing");
   });

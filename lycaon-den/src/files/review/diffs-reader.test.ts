@@ -10,10 +10,13 @@ import type { SourceComparisonFrame } from "../../api/types.ts";
 import type { SourceComparisonSession } from "../../api/source-comparison-session.ts";
 import { clearEditorViewportPool } from "../../components/source/editor/editor-viewport-pool.ts";
 import { mockReaderViewport } from "../../test/reader-viewport-mock.ts";
-import { writeClipboardText } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { resetScrollActivityForTests, setupScrollActivity } from "../../platform/scrolling/scroll-activity.ts";
 
-vi.mock("../../utils/clipboard.ts", () => ({ writeClipboardText: vi.fn(async () => {}) }));
+vi.mock("../../utils/clipboard.ts", () => ({
+  copyToClipboard: vi.fn(async () => true),
+  writeClipboardText: vi.fn(async () => {}),
+}));
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -571,7 +574,7 @@ it("rescales loaded windows when the line height changes", async () => {
 
 it("binds copy access to the painted revision across pending, rejected, stale, and committed reloads", async () => {
   cleanup.push(mockReaderViewport());
-  const copied = vi.mocked(writeClipboardText);
+  const copied = vi.mocked(copyToClipboard);
   copied.mockClear();
 
   const frameA = frameOf("v-rev-a", ["alpha line\n"], 1);

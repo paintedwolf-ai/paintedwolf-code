@@ -80,8 +80,9 @@ export function createFileDocumentMetadata(projectId: string, client: () => Lyca
   publishers.set(projectId, republish);
   createEffect(
     () => {
-      void client();
+      const connected = client() != null;
       return {
+        connected,
         reachable: reachable(),
         retainedClients: isTauriRuntime() && itemWindowInventoryReady()
           ? [...new Set(["window:main", clientIdentity(), ...itemWindowViews().map(view => `window:${view.label}`)])].sort()
@@ -91,7 +92,12 @@ export function createFileDocumentMetadata(projectId: string, client: () => Lyca
     },
     (inputs, previous) => {
       // The host may sweep this window's marks during an outage.
-      if (inputs.reachable && previous?.reachable === false) acknowledged = "";
+      if (
+        (inputs.reachable && previous?.reachable === false) ||
+        (inputs.connected && previous?.connected === false)
+      ) {
+        acknowledged = "";
+      }
       retainedClients = inputs.retainedClients;
       desired = inputs.desired;
       queueMicrotask(schedule);

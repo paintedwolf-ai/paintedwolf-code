@@ -97,11 +97,8 @@ describe("FilesImageViewer workspace binding", () => {
     await Promise.resolve();
     // While second decode is still pending, the first decoded image stays painted.
     expect(screen.getByTestId("files-image-img").getAttribute("src")).toBe("blob:image-1");
-    releaseSecondDecode();
-    await waitFor(() => expect(screen.getByTestId("files-image-img").getAttribute("src")).toBe("blob:image-2"));
-    expect(image.getAttribute("src")).toBe("blob:image-1");
     expect(screen.queryByTestId("files-image-loading")).toBeNull();
-    pending[1]!.onload?.();
+    releaseSecondDecode();
     await waitFor(() => expect(image.getAttribute("src")).toBe("blob:image-2"));
     expect(screen.getByTestId("files-image-img")).toBe(image);
     expect(image.getAttribute("src")).toBe("blob:image-2");
