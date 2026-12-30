@@ -455,3 +455,46 @@ func TestPathGrantRecordMigrationDeduplicatesRewritesNativeBodyAndEnforcesCheck(
 	}
 	requireAuthorityVocabularyCoverage(t, covered)
 }
+
+func TestPathGrantRecordDeduplicatesExpandedPathsAcrossSameCheckpoint(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		multiID, soloID string
+	}{
+		{"multi_before_solo", "grant_1", "grant_2"},
+		{"solo_before_multi", "grant_2", "grant_1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openPathGrantMigrationFixtureDB(t)
+			root := pathgrant.Canonical(t.TempDir())
+			pathA := filepath.Join(root, "a.txt")
+			pathB := filepath.Join(root, "b.txt")
+
+			multiDelta := fmt.Sprintf(`{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q,%q],"grant":{"id":%q,"scope":"chat","predicate":{"category":"read_path","pattern":%q}}}`, pathA, pathB, tc.multiID, pathA)
+			soloDelta := fmt.Sprintf(`{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q],"grant":{"id":%q,"scope":"chat","predicate":{"category":"read_path","pattern":%q}}}`, pathB, tc.soloID, pathB)
+			otherDelta := fmt.Sprintf(`{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q],"grant":{"id":"grant_other","scope":"chat","predicate":{"category":"read_path","pattern":%q}}}`, pathB, pathB)
+
+			for _, seed := range []struct{ id, cp, delta string }{
+				{tc.multiID, "cp-same", multiDelta},
+				{tc.soloID, "cp-same", soloDelta},
+				{"grant_other", "cp-other", otherDelta},
+			} {
+				_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES ('chat-1', ?, ?, ?, '2026-10-01T00:00:00Z')`,
+					seed.id, seed.cp, seed.delta)
+				testutil.FailErr(t, "seed "+seed.id, err)
+			}
+
+			tx, err := db.BeginTx(t.Context(), nil)
+			testutil.FailErr(t, "begin", err)
+			testutil.FailErr(t, "apply PathGrantRecord", migrations.PathGrantRecord().Apply(t.Context(), tx))
+			testutil.FailErr(t, "commit", tx.Commit())
+
+			var sameCount, otherCount int
+			testutil.FailErr(t, "count cp-same", db.QueryRow(`SELECT COUNT(*) FROM chat_grants WHERE checkpoint_id = 'cp-same'`).Scan(&sameCount))
+			testutil.FailErr(t, "count cp-other", db.QueryRow(`SELECT COUNT(*) FROM chat_grants WHERE checkpoint_id = 'cp-other'`).Scan(&otherCount))
+			if sameCount != 2 || otherCount != 1 {
+				t.Fatalf("cp-same=%d cp-other=%d, want 2 and 1", sameCount, otherCount)
+			}
+		})
+	}
+}
