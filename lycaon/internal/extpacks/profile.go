@@ -132,9 +132,6 @@ func resolvePackRoot(packID string) (string, error) {
 	}
 	if locked.Kind == PackKindPath {
 		src := locked.Source
-		if locked.Kind != PackKindPath {
-			src = strings.TrimSpace(locked.Source)
-		}
 		if src == "" {
 			return "", fmt.Errorf("%w: pack %s", ErrLinkedSourceMissing, packID)
 		}
