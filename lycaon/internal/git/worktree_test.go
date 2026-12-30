@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -308,11 +309,14 @@ func TestLandWorktree_conflictAborts(t *testing.T) {
 	branch := "session/conflict"
 	testutil.FailErr(t, "add", mgr.AddWorktree(ctx, dir, wt, branch, base))
 
+	const spaced = "wide\u3000name.txt"
 	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("base-side\n"), 0o644))
-	_, commitErr4 := mgr.Commit(ctx, dir, GitCommitOpts{Message: "base edit", Paths: []string{"a.txt"}})
+	testutil.FailErr(t, "write second base file", os.WriteFile(filepath.Join(dir, spaced), []byte("base-side\n"), 0o644))
+	_, commitErr4 := mgr.Commit(ctx, dir, GitCommitOpts{Message: "base edit", Paths: []string{"a.txt", spaced}})
 	testutil.FailErr(t, "commit base", commitErr4)
 	testutil.FailErr(t, "write wt", os.WriteFile(filepath.Join(wt, "a.txt"), []byte("wt-side\n"), 0o644))
-	_, commitErr5 := mgr.Commit(ctx, wt, GitCommitOpts{Message: "wt edit", Paths: []string{"a.txt"}})
+	testutil.FailErr(t, "write second wt file", os.WriteFile(filepath.Join(wt, spaced), []byte("wt-side\n"), 0o644))
+	_, commitErr5 := mgr.Commit(ctx, wt, GitCommitOpts{Message: "wt edit", Paths: []string{"a.txt", spaced}})
 	testutil.FailErr(t, "commit wt", commitErr5)
 
 	_, err = mgr.LandWorktree(ctx, WorktreeLandRequest{BaseDir: dir, BaseBranch: base, WorktreePath: wt, Branch: branch})
@@ -320,17 +324,8 @@ func TestLandWorktree_conflictAborts(t *testing.T) {
 	if !errors.As(err, &conflict) {
 		t.Fatalf("want MergeConflictError, got %v", err)
 	}
-	if len(conflict.Paths) == 0 {
-		t.Fatal("expected conflicting paths")
-	}
-	found := false
-	for _, p := range conflict.Paths {
-		if p == "a.txt" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("paths = %v want a.txt", conflict.Paths)
+	if want := []string{"a.txt", spaced}; !slices.Equal(conflict.Paths, want) {
+		t.Fatalf("paths = %q, want %q", conflict.Paths, want)
 	}
 	if conflict.Code() != policycode.GitMergeConflict {
 		t.Fatalf("code = %q", conflict.Code())

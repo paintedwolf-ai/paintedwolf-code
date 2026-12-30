@@ -1,6 +1,7 @@
 package git
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,7 @@ func TestClearBisectRefsFastConfinesSymlinks(t *testing.T) {
 		refFile := filepath.Join(bisectDir, "bad")
 		testutil.FailErr(t, "write bisect ref", os.WriteFile(refFile, []byte("1111111111111111111111111111111111111111\n"), 0o600))
 
-		if !clearBisectRefsFast(repoDir) {
+		if _, cleared := clearBisectRefsFast(repoDir); !cleared {
 			t.Fatal("clearBisectRefsFast returned false for normal refs/bisect")
 		}
 		if _, err := os.Stat(refFile); !os.IsNotExist(err) {
@@ -42,7 +43,7 @@ func TestClearBisectRefsFastConfinesSymlinks(t *testing.T) {
 		testutil.FailErr(t, "write victim", os.WriteFile(victim, []byte("keep"), 0o600))
 		testutil.FailErr(t, "symlink refs/bisect", os.Symlink(outside, filepath.Join(gitDir, "refs", "bisect")))
 
-		if clearBisectRefsFast(repoDir) {
+		if _, cleared := clearBisectRefsFast(repoDir); cleared {
 			t.Fatal("clearBisectRefsFast accepted symlinked refs/bisect")
 		}
 		if _, err := os.Stat(victim); err != nil {
@@ -61,7 +62,7 @@ func TestClearBisectRefsFastConfinesSymlinks(t *testing.T) {
 		testutil.FailErr(t, "remove refs", os.RemoveAll(filepath.Join(gitDir, "refs")))
 		testutil.FailErr(t, "symlink refs", os.Symlink(outside, filepath.Join(gitDir, "refs")))
 
-		if clearBisectRefsFast(repoDir) {
+		if _, cleared := clearBisectRefsFast(repoDir); cleared {
 			t.Fatal("clearBisectRefsFast accepted symlinked refs directory")
 		}
 		if _, err := os.Stat(victim); err != nil {
@@ -95,7 +96,7 @@ func TestClearBisectRefsFastConfinesSymlinks(t *testing.T) {
 		}
 		t.Cleanup(func() { clearBisectRefsAfterReadDir = prevHook })
 
-		if !clearBisectRefsFast(repoDir) {
+		if _, cleared := clearBisectRefsFast(repoDir); !cleared {
 			t.Fatal("clearBisectRefsFast returned false during handle-pinned removal")
 		}
 		if !swapped {
@@ -118,7 +119,7 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 		packed := "# pack-refs with: peeled fully-peeled sorted\n" + oid + " refs/heads/packed\n"
 		testutil.FailErr(t, "write packed-refs", os.WriteFile(filepath.Join(gitDir, "packed-refs"), []byte(packed), 0o600))
 
-		got, ok, err := ResolveFullRef(repoDir, "refs/heads/packed")
+		got, ok, err := ResolveFullRef(t.Context(), repoDir, "refs/heads/packed")
 		testutil.FailErr(t, "ResolveFullRef packed", err)
 		if !ok || got != oid {
 			t.Fatalf("ResolveFullRef(packed) = (%q, %v) want (%q, true)", got, ok, oid)
@@ -126,7 +127,7 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 
 		packedWithBisect := packed + oid + " refs/bisect/bad\n"
 		testutil.FailErr(t, "write packed-refs with bisect", os.WriteFile(filepath.Join(gitDir, "packed-refs"), []byte(packedWithBisect), 0o600))
-		if clearBisectRefsFast(repoDir) {
+		if _, cleared := clearBisectRefsFast(repoDir); cleared {
 			t.Fatal("clearBisectRefsFast returned true when packed-refs contains refs/bisect/")
 		}
 		var state BisectState
@@ -141,10 +142,10 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 		testutil.FailErr(t, "write external packed-refs", os.WriteFile(outside, []byte(oid+" refs/heads/packed\n"), 0o600))
 		testutil.FailErr(t, "symlink packed-refs", os.Symlink(outside, filepath.Join(gitDir, "packed-refs")))
 
-		if _, _, err := ResolveFullRef(repoDir, "refs/heads/packed"); err == nil {
-			t.Fatal("ResolveFullRef followed symlinked packed-refs")
+		if _, _, err := ResolveFullRef(t.Context(), repoDir, "refs/heads/packed"); !errors.Is(err, ErrUnsafeGitStorage) {
+			t.Fatalf("ResolveFullRef with symlinked packed-refs = %v, want ErrUnsafeGitStorage", err)
 		}
-		if clearBisectRefsFast(repoDir) {
+		if _, cleared := clearBisectRefsFast(repoDir); cleared {
 			t.Fatal("clearBisectRefsFast ignored symlinked packed-refs error")
 		}
 		var state BisectState
@@ -162,10 +163,11 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 		oversized := strings.Repeat(oid+" refs/heads/branch\n", 10)
 		testutil.FailErr(t, "write oversized packed-refs", os.WriteFile(filepath.Join(gitDir, "packed-refs"), []byte(oversized), 0o600))
 
-		if _, _, err := ResolveFullRef(repoDir, "refs/heads/branch"); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		repo := gitrepo.Repo{Root: repoDir, GitDir: gitDir, CommonDir: gitDir}
+		if _, err := resolveRef(repo, "refs/heads/branch"); err == nil || !strings.Contains(err.Error(), "exceeds") {
 			t.Fatalf("oversized packed-refs err = %v want exceeds error", err)
 		}
-		if clearBisectRefsFast(repoDir) {
+		if _, cleared := clearBisectRefsFast(repoDir); cleared {
 			t.Fatal("clearBisectRefsFast ignored oversized packed-refs error")
 		}
 		var state BisectState
@@ -174,7 +176,7 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 		}
 	})
 
-	t.Run("linked worktree resolves common packed-refs and clears common bisect refs", func(t *testing.T) {
+	t.Run("linked worktree resolves common packed-refs and clears only its own bisect refs", func(t *testing.T) {
 		_, commonGitDir := initMinimalGitRepo(t)
 		testutil.FailErr(t, "write common packed-refs", os.WriteFile(
 			filepath.Join(commonGitDir, "packed-refs"),
@@ -190,19 +192,26 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 		testutil.FailErr(t, "write commondir", os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o600))
 		testutil.FailErr(t, "write wt HEAD", os.WriteFile(filepath.Join(wtGitDir, "HEAD"), []byte("ref: refs/heads/shared\n"), 0o600))
 
+		ownRef := filepath.Join(wtGitDir, "refs", "bisect", "bad")
+		testutil.FailErr(t, "mkdir worktree refs/bisect", os.MkdirAll(filepath.Dir(ownRef), 0o755))
+		testutil.FailErr(t, "write worktree bisect ref", os.WriteFile(ownRef, []byte(oid+"\n"), 0o600))
+
 		wtDir := t.TempDir()
 		testutil.FailErr(t, "write wt .git file", os.WriteFile(filepath.Join(wtDir, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o600))
 
-		got, ok, err := ResolveFullRef(wtDir, "refs/heads/shared")
+		got, ok, err := ResolveFullRef(t.Context(), wtDir, "refs/heads/shared")
 		testutil.FailErr(t, "ResolveFullRef in linked worktree", err)
 		if !ok || got != oid {
 			t.Fatalf("linked worktree ResolveFullRef = (%q, %v) want (%q, true)", got, ok, oid)
 		}
-		if !clearBisectRefsFast(wtDir) {
+		if _, cleared := clearBisectRefsFast(wtDir); !cleared {
 			t.Fatal("clearBisectRefsFast failed in linked worktree")
 		}
-		if _, err := os.Stat(bisectRef); !os.IsNotExist(err) {
-			t.Fatalf("expected common bisect ref removed from linked worktree, stat err = %v", err)
+		if _, err := os.Stat(ownRef); !os.IsNotExist(err) {
+			t.Fatalf("bisect ref of the linked worktree is left, stat err = %v", err)
+		}
+		if _, err := os.Stat(bisectRef); err != nil {
+			t.Fatalf("bisect ref of the main worktree is gone: %v", err)
 		}
 	})
 }
@@ -227,6 +236,13 @@ func TestResolveRefConfinesSymlinksCapsSizeAndStopsCycles(t *testing.T) {
 	testutil.FailErr(t, "write cycle-b", os.WriteFile(filepath.Join(headsDir, "cycle-b"), []byte("ref: refs/heads/cycle-a\n"), 0o600))
 	if _, err := resolveRef(repo, "refs/heads/cycle-a"); err == nil || !strings.Contains(err.Error(), "depth limit") {
 		t.Fatalf("cyclic symref err = %v want depth limit error", err)
+	}
+
+	// A loose file that holds no object hides an older packed value.
+	testutil.FailErr(t, "write damaged ref", os.WriteFile(filepath.Join(headsDir, "damaged"), []byte("damaged\n"), 0o600))
+	testutil.FailErr(t, "write packed-refs", os.WriteFile(filepath.Join(gitDir, "packed-refs"), []byte(oid+" refs/heads/damaged\n"), 0o600))
+	if got, exists, err := ResolveFullRef(t.Context(), repoDir, "refs/heads/damaged"); err == nil {
+		t.Fatalf("damaged ref = %q, %t, want an error", got, exists)
 	}
 
 	// Symlink ref pointing outside .git must be refused.

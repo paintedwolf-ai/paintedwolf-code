@@ -179,6 +179,7 @@ func TestCommandWindowRetainsGitOnlyHistoryAfterSettlementAndRecovery(t *testing
 	store.Git.SetGitReader(reader)
 	window := openTestWindow(t, store, ctx, root, "git reset --soft HEAD^")
 	reader.states[root] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "after"}
+	reader.logs = map[string][]gitstate.RefLogEntry{root: {{Commit: "after", When: time.Now(), Subject: "reset: moving to HEAD^"}}}
 	// No file changed and no watcher pass ran: settlement must observe HEAD.
 	err := store.Commands.settleCommandWindow(ctx, window.window, time.Now())
 	testutil.FailErr(t, "settle command ref movement", err)
@@ -192,6 +193,22 @@ func TestCommandWindowRetainsGitOnlyHistoryAfterSettlementAndRecovery(t *testing
 	testutil.FailErr(t, "read retained command", err)
 	if row.State != "ended" {
 		t.Fatalf("command state = %s", row.State)
+	}
+}
+
+func TestCommandIsNotNamedForAnEarlierMovement(t *testing.T) {
+	store, ctx, root := openLedgerOnDisk(t)
+	reader := &fakeGitReader{states: map[string]gitstate.State{root: {Repo: gitstate.RepoPresent, HeadCommit: "before"}}}
+	store.Git.SetGitReader(reader)
+	window := openTestWindow(t, store, ctx, root, "make")
+	reader.states[root] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "after"}
+	reader.logs = map[string][]gitstate.RefLogEntry{root: {{Commit: "after", When: time.Now().Add(-time.Hour), Subject: "commit: Earlier"}}}
+	err := store.Commands.settleCommandWindow(ctx, window.window, time.Now())
+	testutil.FailErr(t, "settle command", err)
+	changes, err := store.Git.GitTransitionsBetween(ctx, "p1", 0, 0, 10)
+	testutil.FailErr(t, "read movements", err)
+	if len(changes) != 1 || changes[0].ToCommit != "after" || changes[0].SessionID != "" || changes[0].CommandWindowID != "" {
+		t.Fatalf("movements = %+v, want one that names nobody", changes)
 	}
 }
 

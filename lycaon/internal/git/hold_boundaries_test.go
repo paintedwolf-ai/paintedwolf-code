@@ -38,7 +38,7 @@ func TestBisectReadAndClearBoundaries(t *testing.T) {
 	if _, _, err := readBisectFile(ctx, nonRepo, "BISECT_START"); !errors.Is(err, ErrNotRepository) {
 		t.Fatalf("readBisectFile non-repo err = %v, want ErrNotRepository", err)
 	}
-	if err := ClearBisect(ctx, nonRepo); err == nil {
+	if _, err := ClearBisect(ctx, nonRepo); err == nil {
 		t.Fatal("ClearBisect non-repo succeeded, want error")
 	}
 
@@ -83,7 +83,8 @@ func TestBisectReadAndClearBoundaries(t *testing.T) {
 	testutil.FailErr(t, "remove packed-refs", os.Remove(filepath.Join(gitDir, "packed-refs")))
 
 	// ClearBisect removes only fixed bisectFiles and preserves non-bisect files.
-	testutil.FailErr(t, "ClearBisect", ClearBisect(ctx, repoDir))
+	_, err = ClearBisect(ctx, repoDir)
+	testutil.FailErr(t, "ClearBisect", err)
 	if _, err := os.Stat(filepath.Join(gitDir, "BISECT_START")); !os.IsNotExist(err) {
 		t.Fatalf("BISECT_START still exists after ClearBisect: %v", err)
 	}

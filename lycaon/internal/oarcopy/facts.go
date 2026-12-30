@@ -168,6 +168,14 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 	}
 	if reason != "" {
 		out["paintedwolf.rejection_reason"] = reason
+		switch reason {
+		case "linked_storage_missing":
+			out["paintedwolf.git_linked_storage_missing"] = true
+		case "storage_link_not_followed":
+			out["paintedwolf.git_storage_link_not_followed"] = true
+		case "marks_of_another_bisect":
+			out["paintedwolf.git_marks_of_another_bisect"] = true
+		}
 	}
 	if kind, ok := data["kind"].(string); ok && kind == "redirect" {
 		out["paintedwolf.redirect"] = true

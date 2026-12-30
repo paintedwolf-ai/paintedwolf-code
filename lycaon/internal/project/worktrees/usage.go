@@ -379,10 +379,10 @@ func (inv *Inventory) matchAttachedRepository(ctx context.Context, projectID, co
 	commonCanon := canonicalPath(commonDir)
 	for _, root := range roots {
 		repo, ok := gitrepo.Discover(root.Path)
-		if !ok || repo.Root == "" || repo.CommonDir == "" {
+		if !ok || repo.Root == "" || repo.RegistryDir == "" {
 			continue
 		}
-		if canonicalPath(repo.CommonDir) != commonCanon {
+		if canonicalPath(repo.RegistryDir) != commonCanon {
 			continue
 		}
 		toplevel := canonicalPath(repo.Root)

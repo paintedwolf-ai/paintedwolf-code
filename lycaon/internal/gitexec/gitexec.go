@@ -58,6 +58,8 @@ type Opts struct {
 	// ReflogAction names the command Git records its ref updates under; empty
 	// keeps Git's own.
 	ReflogAction string
+	// EnglishMessages keeps Git's messages untranslated, for a caller that reads one.
+	EnglishMessages bool
 }
 
 // hostConfigReader reads user transport and signing configuration.

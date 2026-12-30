@@ -1,14 +1,18 @@
 package gitcmd
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -374,32 +378,61 @@ func TestSymlinkedWorkspaceRootResolvesRepoRelativeOperands(t *testing.T) {
 func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name         string
-		status       git.OperationStatus
-		diag         string
-		exitCode     int
-		wantErr      bool
-		wantStatus   int
-		wantEffect   toolcontract.EffectCertainty
-		wantStdout   string
-		wantStderr   string
-		wantPopDrops bool
+		name          string
+		status        git.OperationStatus
+		stash         git.StashResult
+		afterObserved bool
+		diag          string
+		exitCode      int
+		wantErr       bool
+		wantStatus    int
+		wantEffect    toolcontract.EffectCertainty
+		wantStdout    string
+		wantStderr    string
 	}{
 		{
-			name: "completed_drop_prints_dropped", status: git.OperationCompleted,
-			wantStatus: 0, wantEffect: toolcontract.EffectCompleted, wantStdout: "Dropped stash@{0} (deadbeefcafe)", wantPopDrops: true,
+			name: "completed", status: git.OperationCompleted, diag: "Dropped stash@{0} (deadbeefcafe)",
+			wantStatus: 0, wantEffect: toolcontract.EffectCompleted, wantStdout: "Dropped stash@{0} (deadbeefcafe)",
 		},
 		{
 			name: "no_op", status: git.OperationNoOp, diag: "nothing to drop",
-			wantStatus: 0, wantEffect: toolcontract.EffectNone, wantStdout: "nothing to drop", wantPopDrops: true,
+			wantStatus: 0, wantEffect: toolcontract.EffectNone, wantStdout: "nothing to drop",
 		},
 		{
 			name: "conflicts", status: git.OperationConflicts, diag: "CONFLICT in a.txt", exitCode: 1,
 			wantStatus: 1, wantEffect: toolcontract.EffectCompleted, wantStderr: "CONFLICT in a.txt",
 		},
 		{
-			name: "failed", status: git.OperationFailed, diag: "stash failed", exitCode: 2,
+			name: "failed_without_change", status: git.OperationFailed, afterObserved: true, diag: "stash failed", exitCode: 2,
 			wantStatus: 2, wantEffect: toolcontract.EffectNone, wantStderr: "stash failed",
+		},
+		{
+			name: "failed_without_post_state", status: git.OperationFailed, diag: "stash failed", exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectUnknown, wantStderr: "stash failed",
+		},
+		{
+			name: "failed_after_the_drop", status: git.OperationFailed, stash: git.StashResult{Step: git.StashDropped}, exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectCompleted,
+		},
+		{
+			name: "failed_after_dropping_another_entry", status: git.OperationFailed, stash: git.StashResult{Lost: []git.StashEntry{{OID: "deadbeefcafe"}}, NotPutBack: true}, exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectCompleted,
+		},
+		{
+			name: "failed_after_putting_another_entry_back", status: git.OperationFailed, stash: git.StashResult{PutBack: "deadbeefcafe"}, exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectCompleted,
+		},
+		{
+			name: "failed_with_the_entry_still_listed", status: git.OperationFailed, stash: git.StashResult{Step: git.StashStillListed}, exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectUnknown,
+		},
+		{
+			name: "failed_with_unknown_drop", status: git.OperationFailed, stash: git.StashResult{Step: git.StashDropUnknown}, exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectUnknown,
+		},
+		{
+			name: "failed_at_an_undeclared_step", status: git.OperationFailed, stash: git.StashResult{Step: "undeclared"}, exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectUnknown,
 		},
 		{
 			name: "undeclared_status_fails_with_unknown_effect", status: git.OperationStatus("undeclared"),
@@ -412,18 +445,17 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			origGit := h.owners.Git
-			var actions []string
 			h.owners.Git = stubOperateBackend{
 				Backend: origGit,
-				fn: func(_ context.Context, _ string, req git.OperationRequest) (git.OperationResult, error) {
-					actions = append(actions, req.Action)
+				fn: func(context.Context, string, git.OperationRequest) (git.OperationResult, error) {
 					return git.OperationResult{
-						Available:   true,
-						Status:      tc.status,
-						Attempted:   true,
-						ExitCode:    tc.exitCode,
-						Diagnostics: tc.diag,
-						Before:      git.RepositoryState{Stash: "deadbeefcafe"},
+						Available:     true,
+						Status:        tc.status,
+						Attempted:     true,
+						AfterObserved: tc.afterObserved,
+						ExitCode:      tc.exitCode,
+						Diagnostics:   tc.diag,
+						Stash:         tc.stash,
 					}, nil
 				},
 			}
@@ -444,15 +476,93 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 			if tc.wantStderr != "" && !strings.Contains(drop.stderr, tc.wantStderr) {
 				t.Fatalf("drop stderr = %q, want substring %q", drop.stderr, tc.wantStderr)
 			}
+		})
+	}
+}
 
-			actions = nil
-			pop := h.exec("git", "stash", "pop")
-			if (pop.err != nil) != tc.wantErr {
-				t.Fatalf("pop err = %v, wantErr=%v", pop.err, tc.wantErr)
-			}
-			dropped := len(actions) == 2 && actions[0] == "apply" && actions[1] == "drop"
-			if dropped != tc.wantPopDrops {
-				t.Fatalf("pop actions = %v, wantPopDrops=%v", actions, tc.wantPopDrops)
+func TestStashPopDropsOnlyTheEntryItApplied(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	other := filepath.Join(t.TempDir(), "other")
+	h.git("worktree", "add", "-q", "-b", "other", other)
+	h.git("stash", "push", "-q", "-u", "-m", "popped")
+	popped := strings.TrimSpace(h.git("rev-parse", "stash@{0}"))
+	// Another checkout stashes its own work as soon as an operation has ended.
+	backend, stashed := h.owners.Git, ""
+	h.owners.Git = stubOperateBackend{Backend: backend, fn: func(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error) {
+		res, err := backend.Operate(ctx, dir, req)
+		if stashed == "" {
+			testutil.FailErr(t, "write other work", os.WriteFile(filepath.Join(other, "a.txt"), []byte("work of the other checkout\n"), 0o644))
+			h.git("-C", other, "stash", "push", "-q", "-m", "other")
+			stashed = strings.TrimSpace(h.git("rev-parse", "stash@{0}"))
+		}
+		return res, err
+	}}
+	if pop := h.exec("git", "stash", "pop"); pop.err != nil || pop.result.Status != 0 {
+		t.Fatalf("stash pop: %+v %v %s", pop.result, pop.err, pop.stderr)
+	}
+	left := strings.Fields(h.git("reflog", "show", "--format=%H", "refs/stash"))
+	if !slices.Equal(left, []string{stashed}) {
+		t.Fatalf("stash entries = %v, want only %s of the other checkout, not %s", left, stashed, popped)
+	}
+}
+
+func TestStashPopReportsAnEntryItCouldNotDrop(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.git("stash", "push", "-q", "-u")
+	entry := h.git("rev-parse", "stash@{0}")
+	testutil.FailErr(t, "lock the stash", os.WriteFile(filepath.Join(h.root, ".git", "refs", "stash.lock"), nil, 0o644))
+	h.tc.Effects.Out = &tools.ToolInvocationOut{}
+	pop := h.exec("git", "stash", "pop")
+	if pop.err != nil || pop.result.Status == 0 || pop.result.EffectCertainty != toolcontract.EffectCompleted {
+		t.Fatalf("stash pop with a locked stash: %+v %v %s", pop.result, pop.err, pop.stderr)
+	}
+	told := h.tc.Effects.Out.Facts.FeedbackFor(policycode.GitStashUnfinished).Details
+	if told["git_stash_applied"] != true || told["git_stash_dropped"] != false || told["git_stash_in_part"] != false {
+		t.Fatalf("the agent is told %+v", told)
+	}
+	_, err := os.Stat(filepath.Join(h.root, "new.txt"))
+	testutil.FailErr(t, "find the applied file", err)
+	if got := h.git("rev-parse", "stash@{0}"); got != entry {
+		t.Fatalf("stash entry = %q, want %q", got, entry)
+	}
+}
+
+func TestSettleOperateReportsOperationEffect(t *testing.T) {
+	t.Parallel()
+	before := git.RepositoryState{Branch: "main", Head: "aaa", Index: "idx1"}
+	changed := git.RepositoryState{Branch: "topic", Head: "bbb", Index: "idx2"}
+	for name, tc := range map[string]struct {
+		res  git.OperationResult
+		err  error
+		want toolcontract.EffectCertainty
+	}{
+		"recording fails after completion": {
+			res:  git.OperationResult{Attempted: true, Status: git.OperationCompleted, Before: before, After: changed, AfterObserved: true},
+			err:  errors.New("record Git history: closed"),
+			want: toolcontract.EffectCompleted,
+		},
+		"command fails after a change": {
+			res:  git.OperationResult{Attempted: true, Status: git.OperationFailed, ExitCode: 1, Before: before, After: changed, AfterObserved: true},
+			want: toolcontract.EffectCompleted,
+		},
+		"command fails without a change": {
+			res:  git.OperationResult{Attempted: true, Status: git.OperationFailed, ExitCode: 1, Before: before, After: before, AfterObserved: true},
+			want: toolcontract.EffectNone,
+		},
+		"unreadable post-state": {
+			res:  git.OperationResult{Attempted: true, Status: git.OperationFailed, Before: before, AfterObserved: false},
+			err:  errors.New("effect attempted; final Git state unavailable"),
+			want: toolcontract.EffectUnknown,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var outBuf, errBuf bytes.Buffer
+			got, _ := settleOperate(t.Context(), Prepared{command: &command{}}, tc.res, &meteredOutput{ctx: t.Context(), w: &outBuf}, &errBuf, false, tc.err)
+			if got.EffectCertainty != tc.want {
+				t.Fatalf("EffectCertainty = %q, want %q", got.EffectCertainty, tc.want)
 			}
 		})
 	}

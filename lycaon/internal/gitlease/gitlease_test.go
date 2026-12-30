@@ -101,3 +101,15 @@ func TestRepositoryAndPathLeasesReleaseTheirKeys(t *testing.T) {
 		t.Fatalf("released leases left %d keys behind", held)
 	}
 }
+
+func TestCheckoutsWithTheSameStorageTakeTheSameLease(t *testing.T) {
+	source, dir := initRepo(t), filepath.Join(t.TempDir(), "workdir")
+	gittest.NewWorkdir(t, source, dir)
+	want, err := repositoryKey(t.Context(), source)
+	testutil.FailErr(t, "resolve source key", err)
+	got, err := repositoryKey(t.Context(), dir)
+	testutil.FailErr(t, "resolve checkout key", err)
+	if got != want {
+		t.Fatalf("lease = %q, want %q", got, want)
+	}
+}
