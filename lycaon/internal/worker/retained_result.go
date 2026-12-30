@@ -2,9 +2,11 @@ package worker
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -60,4 +62,101 @@ func (k keptChanges) recoveryNotice() string {
 		return ""
 	}
 	return strings.TrimSpace(k.notice.Message + " " + k.notice.SuggestedAction)
+}
+
+func extractWriteLossDetails(err error) []string {
+	if err == nil {
+		return nil
+	}
+	var details []string
+	var walk func(error)
+	walk = func(e error) {
+		if e == nil {
+			return
+		}
+		if loss, ok := e.(*adapter.ReleaseWriteLossError); ok {
+			added := false
+			for _, d := range loss.Details {
+				if d = strings.TrimSpace(d); d != "" {
+					details = append(details, d)
+					added = true
+				}
+			}
+			if !added {
+				details = append(details, loss.Error())
+			}
+			return
+		}
+		if joined, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, child := range joined.Unwrap() {
+				walk(child)
+			}
+			return
+		}
+		if unwrapped := errors.Unwrap(e); unwrapped != nil {
+			walk(unwrapped)
+		}
+	}
+	walk(err)
+	return details
+}
+
+func isOnlyWriteLoss(err error) bool {
+	if err == nil {
+		return false
+	}
+	var check func(error) (hasLoss, hasOther bool)
+	check = func(e error) (bool, bool) {
+		if e == nil {
+			return false, false
+		}
+		if _, ok := e.(*adapter.ReleaseWriteLossError); ok {
+			return true, false
+		}
+		if joined, ok := e.(interface{ Unwrap() []error }); ok {
+			var hasLoss, hasOther bool
+			for _, child := range joined.Unwrap() {
+				l, o := check(child)
+				hasLoss = hasLoss || l
+				hasOther = hasOther || o
+			}
+			return hasLoss, hasOther
+		}
+		if unwrapped := errors.Unwrap(e); unwrapped != nil {
+			return check(unwrapped)
+		}
+		return false, true
+	}
+	hasLoss, hasOther := check(err)
+	return hasLoss && !hasOther
+}
+
+func writeLossWorkerLabel(task *api.WorkerTask) string {
+	if task == nil {
+		return "This worker"
+	}
+	if name := strings.TrimSpace(task.WorkerName); name != "" {
+		return "Worker " + name
+	}
+	agent := strings.TrimSpace(task.AgentType)
+	id := strings.TrimSpace(task.ID)
+	switch {
+	case agent != "" && id != "":
+		return fmt.Sprintf("Worker %s (%s)", id, agent)
+	case id != "":
+		return "Worker " + id
+	case agent != "":
+		return "The " + agent + " worker"
+	default:
+		return "This worker"
+	}
+}
+
+func addWriteLossNotice(result *api.WorkerResult, task *api.WorkerTask, details []string) {
+	if result == nil || len(details) == 0 {
+		return
+	}
+	notice := fmt.Sprintf("%s was canceled, but some of its last changes could not be written to disk (%s).",
+		writeLossWorkerLabel(task), strings.Join(details, "; "))
+	result.Summary = strings.TrimSpace(result.Summary + "\n\n" + notice)
 }

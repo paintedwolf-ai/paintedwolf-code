@@ -289,7 +289,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID, reason string, res
 	return q.finalizeCanceled(ctx, jobID, reason, result)
 }
 
-func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, result *api.WorkerResult) (resultErr error) {
+func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, result *api.WorkerResult) error {
 	// Read the workspace before the cancel clears it.
 	task, ok, err := q.store.readTask(ctx, jobID)
 	if err != nil {
@@ -299,21 +299,18 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 		return fmt.Errorf("job not found: %s", jobID)
 	}
 	if task.Status.IsTerminal() {
+		q.clearCancelWriteLoss(jobID)
 		copyCanceledResult(task, result)
 		return nil
 	}
 	var kept keptChanges
-	var settlement workspace.RuntimeSettlement
-	defer func() {
-		settlement.Err = resultErr
-		resultErr = settlement.Report()
-	}()
 	save := func() error {
 		inspected := false
-		settlement = q.Branches.settleCanceledRuntime(ctx, jobID, func() {
+		settlement := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
 			kept = q.Branches.keepChanges(ctx, task, false)
 			inspected = true
 		})
+		q.recordCancelWriteLoss(jobID, extractWriteLossDetails(settlement.Report()))
 		if settlement.Err == nil && !inspected && task.WorkspaceRoot != "" {
 			inspect, kindErr := needsRoundInspection(task)
 			if kindErr != nil {
@@ -345,6 +342,7 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 	}
 	kept.describe(q.failureCatalog, task.WorkspaceRoot)
 	kept.addRecoveryNotice(&stopped)
+	addWriteLossNotice(&stopped, task, q.recordCancelWriteLoss(jobID, nil))
 	var won bool
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
 		won, err = q.store.CancelJob(ctx, jobID, &stopped, kept)
@@ -352,6 +350,7 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 	}); err != nil {
 		return err
 	}
+	q.clearCancelWriteLoss(jobID)
 	if !won {
 		current, found, err := q.store.readTask(ctx, jobID)
 		if err == nil && found {
