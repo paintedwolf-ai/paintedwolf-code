@@ -124,7 +124,13 @@ func (m *Service) runHostReceipt(ctx context.Context, row *store.PromptSubmissio
 		}
 		return nil, errors.Join(err, claimErr)
 	}
-	claimed, won, err := m.submissionStore.ClaimPromptSubmission(ctx, row.ID)
+	var claimed *store.PromptSubmission
+	var won bool
+	turn, err := m.claimFromDraft(ctx, row.SessionID, []string{row.ID}, func() (bool, error) {
+		var claimErr error
+		claimed, won, claimErr = m.submissionStore.ClaimPromptSubmission(ctx, row.ID)
+		return won || (resumed && claimed != nil && claimed.Status == store.PromptSubmissionRunning), claimErr
+	})
 	if err != nil {
 		lock.Unlock()
 		if owesTurn(row) {
@@ -136,5 +142,5 @@ func (m *Service) runHostReceipt(ctx context.Context, row *store.PromptSubmissio
 		lock.Unlock()
 		return Result(claimed)
 	}
-	return m.runClaimed(ctx, claimed, lock)
+	return m.runClaimed(ctx, turn, claimed, lock)
 }
