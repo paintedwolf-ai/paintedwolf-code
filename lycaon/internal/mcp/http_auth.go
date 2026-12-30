@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -28,8 +27,6 @@ func HTTPAuthHeaders(entry MCPProviderEntry) http.Header {
 	}
 	return h
 }
-
-var errCallSessionMissing = errors.New("tool request rejected for missing session")
 
 type callAttemptKey struct{}
 

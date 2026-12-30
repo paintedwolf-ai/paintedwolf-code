@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -90,11 +91,16 @@ func TestMCPCallToolDoesNotRetryUncertainMidFlightErrors(t *testing.T) {
 
 type loopbackConnector struct {
 	server *httptest.Server
+	active *atomic.Pointer[mcp.ProviderSession]
 }
 
 func (c loopbackConnector) Connect(ctx context.Context, entry mcp.MCPProviderEntry, opts mcp.ConnectOpts) (mcp.ProviderSession, error) {
 	client := mcp.SDKConnector{HTTPClient: c.server.Client()}
-	return client.Connect(ctx, mcp.MCPProviderEntry{ID: entry.ID, URL: c.server.URL}, opts)
+	session, err := client.Connect(ctx, mcp.MCPProviderEntry{ID: entry.ID, URL: c.server.URL}, opts)
+	if err == nil {
+		c.active.Store(&session)
+	}
+	return session, err
 }
 
 func TestToolSessionRecoveryCountsRemoteEffects(t *testing.T) {
@@ -102,14 +108,17 @@ func TestToolSessionRecoveryCountsRemoteEffects(t *testing.T) {
 		name     string
 		missing  int32
 		drop     bool
+		overlap  bool
 		requests int32
 		effects  int32
 	}{
-		{"expired", 1, false, 2, 1},
-		{"expired-again", 2, false, 2, 0},
-		{"lost-reply", 0, true, 1, 1},
+		{"expired", 1, false, false, 2, 1},
+		{"expired-again", 2, false, false, 2, 0},
+		{"lost-reply", 0, true, false, 1, 1},
+		{"other-request-expired", 0, true, true, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var active atomic.Pointer[mcp.ProviderSession]
 			var calls, effects, sessions atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost {
@@ -131,6 +140,10 @@ func TestToolSessionRecoveryCountsRemoteEffects(t *testing.T) {
 					w.Header().Set("Mcp-Session-Id", fmt.Sprint(sessions.Add(1)))
 					result = `{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}`
 				case "tools/list":
+					if tc.overlap && effects.Load() != 0 {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
 					result = `{"tools":[{"name":"ping","inputSchema":{"type":"object"}}]}`
 				case "tools/call":
 					if calls.Add(1) <= tc.missing {
@@ -138,6 +151,13 @@ func TestToolSessionRecoveryCountsRemoteEffects(t *testing.T) {
 						return
 					}
 					effects.Add(1)
+					if tc.overlap {
+						ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+						defer cancel()
+						if _, err := (*active.Load()).ListTools(ctx); !errors.Is(err, sdkmcp.ErrSessionMissing) {
+							t.Errorf("concurrent list rejection: %v", err)
+						}
+					}
 					if tc.drop {
 						panic(http.ErrAbortHandler)
 					}
@@ -153,7 +173,7 @@ func TestToolSessionRecoveryCountsRemoteEffects(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, request.ID, result)
 			}))
 			t.Cleanup(server.Close)
-			reg := newTestRegistry(t, loopbackConnector{server})
+			reg := newTestRegistry(t, loopbackConnector{server, &active})
 			scope := mcp.CallScope{}
 			testutil.FailErr(t, "enable", reg.Administration.SetProviderEnabled(t.Context(), scope, "svca", true, ""))
 			out, err := reg.Calls.CallTool(t.Context(), scope, "svca", "ping", nil)

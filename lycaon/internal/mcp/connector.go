@@ -9,6 +9,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -303,7 +304,10 @@ func spawnEnvFor(entryEnv map[string]string, hostEnv []string) stdioEnv {
 	return stdioEnv{base: base, host: hostEnv}
 }
 
+var errCallNotExecuted = errors.New("tool request did not run")
+
 type sdkSession struct {
+	closing atomic.Bool
 	session *sdkmcp.ClientSession
 	cmd     *osexec.Cmd
 	// releaseEgress drops the confined server's proxy-token registration. Nil for
@@ -322,6 +326,9 @@ func (s *sdkSession) ListTools(ctx context.Context) ([]*sdkmcp.Tool, error) {
 }
 
 func (s *sdkSession) CallTool(ctx context.Context, name string, args map[string]any) (*sdkmcp.CallToolResult, error) {
+	if s.closing.Load() {
+		return nil, errors.Join(errCallNotExecuted, sdkmcp.ErrConnectionClosed)
+	}
 	attempt := new(callAttempt)
 	ctx = context.WithValue(ctx, callAttemptKey{}, attempt)
 	result, err := s.session.CallTool(ctx, &sdkmcp.CallToolParams{
@@ -329,12 +336,13 @@ func (s *sdkSession) CallTool(ctx context.Context, name string, args map[string]
 		Arguments: args,
 	})
 	if attempt.missing.Load() && errors.Is(err, sdkmcp.ErrSessionMissing) {
-		return nil, errors.Join(errCallSessionMissing, err)
+		return nil, errors.Join(errCallNotExecuted, err)
 	}
 	return result, err
 }
 
 func (s *sdkSession) Close() error {
+	s.closing.Store(true)
 	err := s.session.Close()
 	if s.closeTransport != nil {
 		_ = s.closeTransport()

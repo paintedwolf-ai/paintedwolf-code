@@ -132,6 +132,7 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 		}
 	}
 	br := r.breakerFor(providerID)
+	var uncertain bool
 	raw, err := br.Execute(func() (any, error) {
 		sess := verified
 		if sess == nil {
@@ -146,7 +147,7 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 		}
 		res, err := sess.CallTool(ctx, toolName, args)
 		if err != nil {
-			if errors.Is(err, errCallSessionMissing) && ctx.Err() == nil {
+			if errors.Is(err, errCallNotExecuted) && ctx.Err() == nil {
 				r.Connections.closeMatchingSession(sessionRef{scope: scope.sessionKey(), providerID: providerID}, sess)
 				if scope.AskMode {
 					sess, err = r.verifyAskDefinition(ctx, scope, entry, toolName)
@@ -160,15 +161,7 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 			}
 			if err != nil {
 				r.Connections.evictDeadSession(scope, providerID, sess, err)
-				if toolrejection.AsToolReject(err) == nil && !errors.Is(err, errCallSessionMissing) {
-					err = toolrejection.Restate(err, &toolrejection.ToolReject{
-						Code:        policycode.McpTransportUnavailable,
-						MCPServerID: providerID,
-						Data: map[string]any{
-							"provider": providerID, "tool": toolName, "mcp_outcome_unknown": true,
-						},
-					})
-				}
+				uncertain = toolrejection.AsToolReject(err) == nil && !errors.Is(err, errCallNotExecuted)
 				return "", err
 			}
 		}
@@ -190,6 +183,15 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 		return ExtractToolResultText(res), nil
 	})
 	if err != nil {
+		if uncertain {
+			return "", toolrejection.Restate(err, &toolrejection.ToolReject{
+				Code:        policycode.McpTransportUnavailable,
+				MCPServerID: providerID,
+				Data: map[string]any{
+					"provider": providerID, "tool": toolName, "mcp_outcome_unknown": true,
+				},
+			})
+		}
 		return "", breakerReject(providerID, toolName, err)
 	}
 	text, _ := raw.(string)
