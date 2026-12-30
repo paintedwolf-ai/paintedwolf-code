@@ -2375,6 +2375,7 @@
         "user_continuation",
         "worker_assignment",
         "worker_decision_answer",
+        "person_decision",
         "closeout_blocked",
         "prompt_not_restored"
       ],
