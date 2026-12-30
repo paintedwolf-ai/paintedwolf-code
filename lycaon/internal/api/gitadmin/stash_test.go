@@ -83,24 +83,23 @@ func postStashRequest(t *testing.T, h *Handler, projID, repoID string, payload w
 	return w
 }
 
-type interleavingStashManager struct {
+type stubStashOperator struct {
 	*git.Manager
-	afterApply func()
+	operate func(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error)
 }
 
-func (m *interleavingStashManager) Operate(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error) {
-	res, err := m.Manager.Operate(ctx, dir, req)
-	if err == nil && res.Status != git.OperationFailed && req.Kind == "stash" && req.Action == "apply" && m.afterApply != nil {
-		m.afterApply()
+func (m *stubStashOperator) Operate(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error) {
+	if m.operate != nil {
+		return m.operate(ctx, dir, req)
 	}
-	return res, err
+	return m.Manager.Operate(ctx, dir, req)
 }
 
-func TestStashPopDropsOnlyResolvedOIDWhenAnotherStashInterleaves(t *testing.T) {
+func TestHandleGitStashPopDelegatesToOperateWithDefaultRef(t *testing.T) {
 	dir, mgr := initRealGitRepoForTest(t)
 	proj := &project.Project{
-		ID:    "proj-pop-race",
-		Name:  "PopRace",
+		ID:    "proj-pop-delegate",
+		Name:  "PopDelegate",
 		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
 	}
 	repos := git.DiscoverRepos(t.Context(), proj.SourceRoots())
@@ -108,27 +107,17 @@ func TestStashPopDropsOnlyResolvedOIDWhenAnotherStashInterleaves(t *testing.T) {
 		t.Fatalf("expected 1 repo, got %d", len(repos))
 	}
 
-	// Push stash A (modifies base.txt).
 	testutil.FailErr(t, "write A", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("from-stash-A\n"), 0o644))
 	testutil.FailErr(t, "stash A", mgr.Stash(t.Context(), dir, "stash-A"))
 
-	oidA, err := git.ResolveOptionalObject(t.Context(), dir, "stash@{0}")
-	testutil.FailErr(t, "resolve stash A", err)
-	if oidA == "" {
-		t.Fatal("expected resolved OID for stash A")
-	}
-
-	var oidB string
-	wrapped := &interleavingStashManager{
+	var seen git.OperationRequest
+	calls := 0
+	wrapped := &stubStashOperator{
 		Manager: mgr,
-		afterApply: func() {
-			// Push a new stash B after HandleGitStash applies stash A and before it drops.
-			testutil.FailErr(t, "write B", os.WriteFile(filepath.Join(dir, "other.txt"), []byte("from-stash-B\n"), 0o644))
-			runGitCmd(t, dir, "add", "other.txt")
-			runGitCmd(t, dir, "stash", "push", "-m", "stash-B", "--", "other.txt")
-			var rErr error
-			oidB, rErr = git.ResolveOptionalObject(t.Context(), dir, "stash@{0}")
-			testutil.FailErr(t, "resolve stash B", rErr)
+		operate: func(ctx context.Context, repoDir string, req git.OperationRequest) (git.OperationResult, error) {
+			calls++
+			seen = req
+			return mgr.Operate(ctx, repoDir, req)
 		},
 	}
 
@@ -140,19 +129,18 @@ func TestStashPopDropsOnlyResolvedOIDWhenAnotherStashInterleaves(t *testing.T) {
 		responses:       &httpio.Responder{Notices: loadNoticeCatalogForTest(t), Logger: slog.Default()},
 	}
 
-	// Send the pop through HandleGitStash; without OID pinning, drop(stash@{0}) drops stash B.
 	w := postStashRequest(t, h, proj.ID, repos[0].ID, wire.GitStashRequest{Action: "pop"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("HandleGitStash pop status = %d, want 200 (body=%s)", w.Code, w.Body.String())
 	}
-	if oidB == "" || oidB == oidA {
-		t.Fatalf("expected distinct interleaved stash B OID, got oidA=%q oidB=%q", oidA, oidB)
+	if calls != 1 || seen.Kind != "stash" || seen.Action != "pop" || seen.Ref != "stash@{0}" {
+		t.Fatalf("Operate called %d times with %+v, want 1 call with stash/pop/stash@{0}", calls, seen)
 	}
 
 	remaining, err := mgr.ListStashes(t.Context(), dir, 0, 10)
 	testutil.FailErr(t, "list stashes", err)
-	if len(remaining) != 1 || remaining[0].OID != oidB {
-		t.Fatalf("remaining stashes = %+v, want only new stash B (%s) and old stash A (%s) gone", remaining, oidB, oidA)
+	if len(remaining) != 0 {
+		t.Fatalf("remaining stashes = %+v, want empty", remaining)
 	}
 
 	gotBase, err := os.ReadFile(filepath.Join(dir, "base.txt"))
@@ -315,5 +303,153 @@ func TestHandleGitStashPopPreservesStashAndReportsConflict(t *testing.T) {
 	testutil.FailErr(t, "list stashes after conflicting pop", err)
 	if len(remaining) != 1 || remaining[0].OID != wantOID {
 		t.Fatalf("remaining stashes = %+v, want conflicting stash %q preserved", remaining, wantOID)
+	}
+}
+
+func TestHandleGitStashApplyReportsConflict(t *testing.T) {
+	dir, mgr := initRealGitRepoForTest(t)
+	proj := &project.Project{
+		ID:    "proj-apply-conflict",
+		Name:  "ApplyConflict",
+		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
+	}
+	repos := git.DiscoverRepos(t.Context(), proj.SourceRoots())
+	if len(repos) != 1 {
+		t.Fatalf("expected 1 repo, got %d", len(repos))
+	}
+
+	testutil.FailErr(t, "write stashed change", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("stashed-version\n"), 0o644))
+	testutil.FailErr(t, "push stash", mgr.Stash(t.Context(), dir, "conflict-stash"))
+	testutil.FailErr(t, "write conflicting commit", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("committed-conflict\n"), 0o644))
+	runGitCmd(t, dir, "add", "base.txt")
+	runGitCmd(t, dir, "commit", "-m", "conflicting base.txt change")
+
+	h := &Handler{
+		ProjectRegistry: &stubProjectRegistry{project: proj},
+		Board:           &board.SnapshotBuilder{Git: mgr},
+		git:             mgr,
+		responses:       &httpio.Responder{Notices: loadNoticeCatalogForTest(t), Logger: slog.Default()},
+	}
+
+	w := postStashRequest(t, h, proj.ID, repos[0].ID, wire.GitStashRequest{Action: "apply", Ref: "stash@{0}"})
+	if w.Code == http.StatusOK {
+		t.Fatalf("conflicting apply returned HTTP 200, want error with conflict details (body=%s)", w.Body.String())
+	}
+	var body wire.ErrorResponse
+	testutil.FailErr(t, "decode apply conflict response", json.Unmarshal(w.Body.Bytes(), &body))
+	if body.Code != wire.ApiErrorCodeGitStashFailed {
+		t.Fatalf("code = %q, want %q", body.Code, wire.ApiErrorCodeGitStashFailed)
+	}
+	if body.Details["action"] != "apply" || body.Details["status"] != string(git.OperationConflicts) {
+		t.Fatalf("apply conflict details = %#v, want action=apply and status=conflicts", body.Details)
+	}
+	rawConflicts, ok := body.Details["conflicts"].([]any)
+	if !ok || len(rawConflicts) == 0 || rawConflicts[0] != "base.txt" {
+		t.Fatalf("apply conflict paths = %#v, want [base.txt]", body.Details["conflicts"])
+	}
+}
+
+func TestHandleGitStashReadsStashResultOutcomes(t *testing.T) {
+	dir, mgr := initRealGitRepoForTest(t)
+	proj := &project.Project{
+		ID:    "proj-stash-result",
+		Name:  "StashResult",
+		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
+	}
+	repos := git.DiscoverRepos(t.Context(), proj.SourceRoots())
+	if len(repos) != 1 {
+		t.Fatalf("expected 1 repo, got %d", len(repos))
+	}
+
+	cases := []struct {
+		name              string
+		action            string
+		res               git.OperationResult
+		wantCompletedStep any
+		wantSubstr        string
+	}{
+		{
+			name:              "pop applied then another entry put back",
+			action:            "pop",
+			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, PutBack: "deadbeef"}},
+			wantCompletedStep: "apply",
+			wantSubstr:        "put it back",
+		},
+		{
+			name:              "pop applied then another entry lost and not put back",
+			action:            "pop",
+			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashApplied, Lost: []git.StashEntry{{OID: "deadbeef"}}, NotPutBack: true}},
+			wantCompletedStep: "apply",
+			wantSubstr:        "could not put it back",
+		},
+		{
+			name:              "pop applied then another command changed list",
+			action:            "pop",
+			res:               git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed, Lost: []git.StashEntry{{OID: "deadbeef"}}}},
+			wantCompletedStep: "apply",
+			wantSubstr:        "changed the stash list",
+		},
+		{
+			name:       "drop another entry put back",
+			action:     "drop",
+			res:        git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed, PutBack: "deadbeef"}},
+			wantSubstr: "put it back",
+		},
+		{
+			name:       "drop another entry lost and not put back",
+			action:     "drop",
+			res:        git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Lost: []git.StashEntry{{OID: "deadbeef"}}, NotPutBack: true}},
+			wantSubstr: "could not put it back",
+		},
+		{
+			name:       "drop still listed",
+			action:     "drop",
+			res:        git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashStillListed}},
+			wantSubstr: "still listed",
+		},
+		{
+			name:       "drop unknown",
+			action:     "drop",
+			res:        git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashDropUnknown}},
+			wantSubstr: "confirm",
+		},
+		{
+			name:       "apply partly applied",
+			action:     "apply",
+			res:        git.OperationResult{Status: git.OperationFailed, Stash: git.StashResult{Step: git.StashPartlyApplied}},
+			wantSubstr: "partly applied",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{
+				ProjectRegistry: &stubProjectRegistry{project: proj},
+				Board:           &board.SnapshotBuilder{Git: mgr},
+				git:             mgr,
+				stashOps: &stubStashOperator{
+					Manager: mgr,
+					operate: func(context.Context, string, git.OperationRequest) (git.OperationResult, error) {
+						return tc.res, nil
+					},
+				},
+				responses: &httpio.Responder{Logger: slog.Default()},
+			}
+			w := postStashRequest(t, h, proj.ID, repos[0].ID, wire.GitStashRequest{Action: tc.action, Ref: "stash@{0}"})
+			if w.Code == http.StatusOK {
+				t.Fatalf("status = 200, want error")
+			}
+			var body wire.ErrorResponse
+			testutil.FailErr(t, "decode response", json.Unmarshal(w.Body.Bytes(), &body))
+			if body.Details["action"] != tc.action {
+				t.Fatalf("action = %#v, want %q", body.Details["action"], tc.action)
+			}
+			if body.Details["completed_step"] != tc.wantCompletedStep {
+				t.Fatalf("completed_step = %#v, want %#v", body.Details["completed_step"], tc.wantCompletedStep)
+			}
+			if !strings.Contains(body.Message, tc.wantSubstr) {
+				t.Fatalf("message = %q, want substring %q", body.Message, tc.wantSubstr)
+			}
+		})
 	}
 }

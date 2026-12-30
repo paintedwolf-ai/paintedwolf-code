@@ -293,6 +293,9 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 				if !result.Attempted || result.Status != tc.status || result.Stash.Step != tc.step || len(result.Stash.Lost) != 0 {
 					t.Fatalf("result = attempted %t, %s %+v, want %s %q: %s", result.Attempted, result.Status, result.Stash, tc.status, tc.step, result.Diagnostics)
 				}
+				if tc.status == OperationConflicts && !slices.Contains(result.After.Conflicts, "shared.txt") {
+					t.Fatalf("conflicts = %v, want shared.txt", result.After.Conflicts)
+				}
 			}
 			if kept := slices.Contains(stashObjects(listStashes(t, dir)), own); kept != tc.kept {
 				t.Fatalf("the entry is listed: %t, want %t", kept, tc.kept)
