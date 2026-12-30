@@ -250,7 +250,7 @@ func TestReleasedWaitOverlayPriority(t *testing.T) {
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(ctx, "s07") })
 	deps := busyWaitLoopDeps()
-	deps.HostWakeOverlayPromoteDue = func(context.Context, string) bool { return true }
+	deps.HostWakeOverlayPromoteDue = func(context.Context, string) (bool, error) { return true, nil }
 	rec := attachRecorder(&deps)
 	loop.SetDeps(deps)
 	res, err := runReleasedWait(t, loop, nil, "s07", map[string]any{
@@ -359,7 +359,7 @@ func TestReleasedWaitWorkerReusedSecondJob(t *testing.T) {
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(ctx, "s12") })
 	deps := busyWaitLoopDeps()
-	deps.WorkerName = func(context.Context, string) string { return "worker-alpha" }
+	deps.WorkerName = func(context.Context, string) (string, error) { return "worker-alpha", nil }
 	rec := attachRecorder(&deps)
 	loop.SetDeps(deps)
 	res, err := runReleasedWait(t, loop, nil, "s12", map[string]any{
