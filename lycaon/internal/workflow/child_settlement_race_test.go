@@ -233,7 +233,12 @@ func TestInvokeOnPhaseEnterRaceWhenAutoAdvanceAlreadyFinishedChild(t *testing.T)
 		startDone <- err
 	}()
 
-	parentID := <-hookEntered
+	var parentID string
+	select {
+	case parentID = <-hookEntered:
+	case startErr := <-startDone:
+		t.Fatalf("StartHuman returned early before entering phase_a hook: %v", startErr)
+	}
 
 	// Before the initial ReconcileRun runs, auto-advance starts child-x and child-x completes.
 	_, err := f.mgr.Phases.TryAutoAdvance(ctx, parentID)
@@ -248,7 +253,7 @@ func TestInvokeOnPhaseEnterRaceWhenAutoAdvanceAlreadyFinishedChild(t *testing.T)
 
 	// Now release StartHuman so its delayed ReconcileRun runs.
 	close(releaseHook)
-	testutil.FailErr(t, "StartHuman after child already finished", <-startDone)
+	testutil.FailErr(t, "StartHuman after child already finished", testutil.Receive(t, "StartHuman after child finished", startDone))
 
 	if count := countChildrenByParent(t, f.wfStore, f.sess.ID, parentID); count != 1 {
 		t.Fatalf("child count = %d, want 1 (must not start duplicate child)", count)
@@ -323,14 +328,19 @@ func TestInvokeOnPhaseEnterRaceWhenParentAlreadyMovedToNextPhase(t *testing.T) {
 		startDone <- err
 	}()
 
-	parentID := <-hookEntered
+	var parentID string
+	select {
+	case parentID = <-hookEntered:
+	case startErr := <-startDone:
+		t.Fatalf("StartHuman returned early before entering phase_a hook: %v", startErr)
+	}
 
 	// Move parent to phase_b before phase_a's ReconcileRun runs.
 	_, err := f.mgr.Phases.FireTransition(ctx, parentID, "skip_to_b", workflowdef.TransitionActorHuman)
 	testutil.FailErr(t, "transition to phase_b", err)
 
 	close(releaseHook)
-	testutil.FailErr(t, "StartHuman after parent moved to phase_b", <-startDone)
+	testutil.FailErr(t, "StartHuman after parent moved to phase_b", testutil.Receive(t, "StartHuman after move", startDone))
 
 	if count := countChildrenByParent(t, f.wfStore, f.sess.ID, parentID); count != 0 {
 		t.Fatalf("child count = %d, want 0 (must not start phase_a child in phase_b)", count)

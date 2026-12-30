@@ -84,12 +84,14 @@ func TestPlanApprovalAdvancesWhenReady(t *testing.T) {
 	}
 
 	wakeCount := 0
+	var wokenRunID string
 	mgr.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error) {
 		if active.SessionID != run.SessionID {
 			t.Fatalf("wake hook session=%q", active.SessionID)
 		}
 		if req.NudgeCoordinator {
 			wakeCount++
+			wokenRunID = active.ID
 			return WakeOutcomeWoken, nil
 		}
 		return WakeOutcomeHeld, nil
@@ -101,8 +103,8 @@ func TestPlanApprovalAdvancesWhenReady(t *testing.T) {
 	if synced.CurrentPhase == "approve" {
 		t.Fatal("ready approve must auto-advance past approve")
 	}
-	if wakeCount != 1 {
-		t.Fatalf("approval that synchronously starts a child must wake the active child; got %d", wakeCount)
+	if wakeCount != 1 || wokenRunID == "" || wokenRunID == run.ID {
+		t.Fatalf("approval that synchronously starts a child must wake the active child once; got count=%d runID=%q parentID=%q", wakeCount, wokenRunID, run.ID)
 	}
 	_, err = mgr.Approvals.ApprovePlan(ctx, run.ProjectID, run.BlueprintPath, projectDir, run.ID, unchanged.Revision, workflowdef.HashBlueprintContent(reviewed.Content))
 	testutil.FailErr(t, "repeat ApprovePlan", err)

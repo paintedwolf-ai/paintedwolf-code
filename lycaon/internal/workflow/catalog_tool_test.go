@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
+	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	"github.com/lycaon/lycaon/internal/workflow/drafts/draftstest"
 )
 
@@ -19,7 +20,9 @@ func TestWorkflowCatalogSummariesTool(t *testing.T) {
 	templates, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
 	testutil.FailErr(t, "load workflow templates", err)
 	reg := tools.NewDefaultRegistry()
-	store := draftstest.NewStore(t)
+	store := draftstest.NewStore(t, "sess-1", "sess-other")
+	testutil.FailErr(t, "seed sess-1 draft", store.Upsert(context.Background(), "sess-1", []byte("id: own-draft\nversion: 1.0.0\nname: Own Draft\nphases:\n  - id: step\n    activity_label: Step\n"), workflowdrafts.Coordinator, nil))
+	testutil.FailErr(t, "seed sess-other draft", store.Upsert(context.Background(), "sess-other", []byte("id: other-draft\nversion: 1.0.0\nname: Other Draft\nphases:\n  - id: step\n    activity_label: Step\n"), workflowdrafts.Coordinator, nil))
 	resolver := workflowcatalog.Resolver{SessionStore: store}
 	if err := workflow.RegisterCatalogSummariesTool(reg, resolver, store, templates); err != nil {
 		testutil.FailErr(t, "workflow.RegisterCatalogSummariesTool failed", err)
@@ -72,5 +75,13 @@ func TestWorkflowCatalogSummariesTool(t *testing.T) {
 	}
 	if !hasBugbash || !hasOptions {
 		t.Fatalf("bundled_workflows missing launch workflows: bugbash=%v options=%v", hasBugbash, hasOptions)
+	}
+	sessAny, ok := payload["session_workflows"].([]any)
+	if !ok || len(sessAny) != 1 {
+		t.Fatalf("session_workflows = %#v, want exactly 1 draft scoped to sess-1", payload["session_workflows"])
+	}
+	sessRow, _ := sessAny[0].(map[string]any)
+	if sessRow["id"] != "own-draft" {
+		t.Fatalf("session_workflows[0].id = %v, want own-draft (must not leak sess-other)", sessRow["id"])
 	}
 }

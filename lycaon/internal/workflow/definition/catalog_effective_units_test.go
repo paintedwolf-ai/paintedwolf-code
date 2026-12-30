@@ -61,3 +61,46 @@ func TestCatalogWorkflowsHonorDisabledUnit(t *testing.T) {
 		t.Fatal("disabling one unit must not drop unrelated workflows")
 	}
 }
+
+func TestSealedWorkflowArchivesMatchExactExpectedSet(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	stock := extpackstest.StockCatalog(t)
+	manifests, sources, err := workflowdef.LoadPackManifestsForCatalog(stock)
+	testutil.FailErr(t, "LoadPackManifestsForCatalog", err)
+
+	var archived []string
+	for key, src := range sources {
+		if src.Origin == workflowdef.OriginArchive {
+			if !manifests[key].Retired {
+				t.Fatalf("archived manifest %s must be marked Retired", key)
+			}
+			archived = append(archived, key)
+		}
+	}
+	if len(archived) == 0 {
+		t.Fatal("expected sealed archived workflow manifests in stock catalog")
+	}
+	// Verify every archived unit in the stock catalog is accounted for 1-to-1.
+	want := map[string]bool{}
+	for _, unitID := range stock.LoadedUnitIDs() {
+		archiveKey, rest, ok := extpacks.SplitArchiveUnitID(unitID)
+		if !ok || rest != "workflow" {
+			continue
+		}
+		data, _, ok := stock.UnitContent(unitID)
+		if !ok {
+			continue
+		}
+		m, err := workflowdef.ParseManifestYAML(data)
+		testutil.FailErr(t, "ParseManifestYAML "+archiveKey, err)
+		want[workflowdef.ManifestKey(m.ID, m.Version)] = true
+	}
+	if len(archived) != len(want) {
+		t.Fatalf("archived manifests = %v (count %d), want exact set of %d archived catalog units", archived, len(archived), len(want))
+	}
+	for _, key := range archived {
+		if !want[key] {
+			t.Fatalf("unexpected archived manifest %s not in catalog archive units", key)
+		}
+	}
+}
