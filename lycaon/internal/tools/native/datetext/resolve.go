@@ -76,6 +76,14 @@ func (it items) resolve(now time.Time, loc *time.Location) (time.Time, error) {
 		zone = time.FixedZone("", int(it.offset))
 	}
 	base := now.In(zone)
+	if !it.date.set && !it.clock.set && !it.weekday.set && it.rels &&
+		it.rel.years == 0 && it.rel.months == 0 && it.rel.days == 0 {
+		t, err := addElapsedSeconds(base, it.rel.seconds)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return t.In(loc), nil
+	}
 	year, month, day := base.Date()
 	hour, minute, sec := base.Clock()
 	nanos := base.Nanosecond()
@@ -143,7 +151,15 @@ func applyRelative(year int, month time.Month, day, hour, minute, sec, nanos int
 	} else {
 		t = time.Date(year+int(rel.years), month+time.Month(rel.months), day+int(rel.days), hour, minute, sec, nanos, zone)
 	}
-	t, err := addSeconds(t, rel.seconds)
+	t, err := addElapsedSeconds(t, rel.seconds)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t, nil
+}
+
+func addElapsedSeconds(t time.Time, seconds int64) (time.Time, error) {
+	t, err := addSeconds(t, seconds)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -154,8 +170,8 @@ func applyRelative(year int, month time.Month, day, hour, minute, sec, nanos int
 }
 
 // checkRelativeRange rejects calendar offsets whose result would overflow
-// time.Date's day/second arithmetic or fall outside the supported year range.
-func checkRelativeRange(baseYear int, rel relative) error {
+// time.Date's day/second arithmetic before computing the exact date.
+func checkRelativeRange(_ int, rel relative) error {
 	if rel.years < -maxRelYears || rel.years > maxRelYears {
 		return ErrInvalid
 	}
@@ -163,10 +179,6 @@ func checkRelativeRange(baseYear int, rel relative) error {
 		return ErrInvalid
 	}
 	if rel.days < -maxRelDays || rel.days > maxRelDays {
-		return ErrInvalid
-	}
-	estYear := int64(baseYear) + rel.years + rel.months/12 + rel.days/365
-	if estYear < minCalendarYear-2 || estYear > maxCalendarYear+2 {
 		return ErrInvalid
 	}
 	return nil
