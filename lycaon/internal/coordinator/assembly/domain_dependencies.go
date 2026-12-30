@@ -61,9 +61,7 @@ type promptProjection interface {
 	coordinatorProfile(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (surface.TurnProfile, surface.ImplementSessionState)
 	invalidateState()
 	loadExecutionModeState(string) surface.ExecutionModeState
-	loadedTools(*api.Session) map[string]bool
 	resolveTurnRoster(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (*inject.AgentRoster, error)
-	sessionCatalogView(context.Context, *api.Session) *catalogview.View
 	sessionState(context.Context, *api.Session) surface.ImplementSessionState
 	stampCurrentState(*inject.CoordinatorTurnFrame)
 	taskOffered(*api.Session, string, int) bool
