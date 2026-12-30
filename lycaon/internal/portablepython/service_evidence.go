@@ -270,10 +270,13 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 		resp.Stop = &cp
 	}
 
-	// Enforce inline budget and retain overflow in RetainedArtifactStore.
-	if len(screenedStdout) > budget {
-		resp.StdoutTruncated = true
-		if summary, ok := s.retainTruncatedOutput(ctx, "stdout", pythonevidence.PutRequest{
+	// Enforce inline budget and retain overflow in RetainedArtifactStore through
+	// one shared path for stdout and stderr.
+	retainStream := func(stream, text string) string {
+		if s.retainedStore == nil {
+			return ""
+		}
+		putReq := pythonevidence.PutRequest{
 			SessionID:         scope.SessionID,
 			CheckoutID:        req.CheckoutID,
 			Actor:             scope.Actor,
@@ -282,15 +285,21 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 			ParentOperationID: parentOpID,
 			Producer:          pythonevidence.ProducerPython,
 			MediaType:         "text/plain",
-			Data:              []byte(screenedStdout),
+			Data:              []byte(text),
+		}
+		summary, err := s.retainedStore.Put(ctx, putReq)
+		if errors.Is(err, pythonevidence.ErrArtifactStoreFull) && s.retainedStore.EvictFor(ctx, int64(len(putReq.Data))) > 0 {
+			summary, err = s.retainedStore.Put(ctx, putReq)
+		}
+		if err != nil {
+			logPersistErr(ctx, scr, resp.ExecutionID, "retained_"+stream, err)
+			return ""
+		}
+		if persist, ok := s.receiptSink.(interface {
+			PersistRetainedArtifact(context.Context, pythonevidence.RetainedArtifactSummary) error
 		}); ok {
-			resp.RetainedStdoutArtifactID = summary.ArtifactID
-			if persist, ok := s.receiptSink.(interface {
-				PersistRetainedArtifact(context.Context, pythonevidence.RetainedArtifactSummary) error
-			}); ok {
-				if err := persist.PersistRetainedArtifact(ctx, summary); err != nil {
-					slog.Warn("persist retained python artifact summary failed", "execution_id", resp.ExecutionID, "artifact_id", summary.ArtifactID, "error", err)
-				}
+			if err := persist.PersistRetainedArtifact(ctx, summary); err != nil {
+				logPersistErr(ctx, scr, resp.ExecutionID, "retained_"+stream+"_summary", err)
 			}
 		}
 		return summary.ArtifactID
@@ -306,19 +315,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 
 	if len(screenedStderr) > budget {
 		resp.StderrTruncated = true
-		if summary, ok := s.retainTruncatedOutput(ctx, "stderr", pythonevidence.PutRequest{
-			SessionID:         scope.SessionID,
-			CheckoutID:        req.CheckoutID,
-			Actor:             scope.Actor,
-			View:              scope.View,
-			ExecutionID:       resp.ExecutionID,
-			ParentOperationID: parentOpID,
-			Producer:          pythonevidence.ProducerPython,
-			MediaType:         "text/plain",
-			Data:              []byte(screenedStderr),
-		}); ok {
-			resp.RetainedStderrArtifactID = summary.ArtifactID
-		}
+		resp.RetainedStderrArtifactID = retainStream("stderr", screenedStderr)
 		resp.Stderr = screenedStderr[:budget]
 	} else {
 		resp.Stderr = screenedStderr
@@ -368,19 +365,4 @@ func (s runEvidenceScreen) ScreenText(text string) (string, int) {
 		count++
 	}
 	return out, count
-}
-
-func (s *Service) retainTruncatedOutput(ctx context.Context, stream string, req pythonevidence.PutRequest) (pythonevidence.RetainedArtifactSummary, bool) {
-	if s.retainedStore == nil {
-		return pythonevidence.RetainedArtifactSummary{}, false
-	}
-	summary, err := s.retainedStore.Put(ctx, req)
-	if errors.Is(err, pythonevidence.ErrArtifactStoreFull) && s.retainedStore.EvictFor(ctx, int64(len(req.Data))) > 0 {
-		summary, err = s.retainedStore.Put(ctx, req)
-	}
-	if err != nil {
-		slog.Warn("retain truncated python output failed", "stream", stream, "execution_id", req.ExecutionID, "error", err)
-		return pythonevidence.RetainedArtifactSummary{}, false
-	}
-	return summary, true
 }
