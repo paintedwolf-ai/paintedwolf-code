@@ -22,16 +22,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestNarrowScanHidesWholeScanNumbersAndHiddenDeltaPaths(t *testing.T) {
-	ctx := t.Context()
-	rawDB := testdbfixture.Open(t, "narrow-scan-scope.db")
-	sqlStore := scanbase.NewSQLStore(rawDB)
-	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
-
-	rootDir := t.TempDir()
-	canon, err := scanbase.CanonicalPath(rootDir)
-	testutil.FailErr(t, "CanonicalPath", err)
-
+func seedNarrowScanFixture(t *testing.T, ctx context.Context, sqlStore *scanbase.SQLStore, canon string) (api.CodeScan, api.SecurityFinding) {
+	t.Helper()
 	t0 := time.Date(2026, 4, 2, 22, 0, 0, 0, time.UTC)
 
 	visFinding := api.SecurityFinding{
@@ -119,6 +111,67 @@ func TestNarrowScanHidesWholeScanNumbersAndHiddenDeltaPaths(t *testing.T) {
 			"findings_merged": 3,
 		},
 	}))
+	return rec, visFinding
+}
+
+func assertNarrowScanLimited(t *testing.T, label string, got api.CodeScan, raw string) {
+	t.Helper()
+	if got.FindingsCount != 1 {
+		t.Fatalf("%s limited findings_count = %d, want 1", label, got.FindingsCount)
+	}
+	if got.FindingsMerged != 0 {
+		t.Fatalf("%s limited findings_merged = %d, want 0 (omitted)", label, got.FindingsMerged)
+	}
+	if got.FindingsByKind["sast"] != 1 || got.FindingsByKind["sca"] != 0 || len(got.FindingsByKind) != 1 {
+		t.Fatalf("%s limited findings_by_kind = %+v, want map[sast:1]", label, got.FindingsByKind)
+	}
+	if got.UnmappedCount != 1 {
+		t.Fatalf("%s limited unmapped_count = %d, want 1", label, got.UnmappedCount)
+	}
+	if got.Delta == nil {
+		t.Fatalf("%s limited delta is nil, want delta without counts and without hidden paths", label)
+	}
+	if got.Delta.Counts != nil {
+		t.Fatalf("%s limited delta.counts = %+v, want nil", label, got.Delta.Counts)
+	}
+	if len(got.Delta.UnavailablePaths) != 1 || got.Delta.UnavailablePaths[0] != "visible/skip.go" {
+		t.Fatalf("%s limited delta.unavailable_paths = %+v, want [visible/skip.go]", label, got.Delta.UnavailablePaths)
+	}
+	if strings.Contains(raw, "secret/") {
+		t.Fatalf("%s limited raw JSON leaked hidden path: %s", label, raw)
+	}
+}
+
+func assertNarrowScanUnlimited(t *testing.T, label string, got api.CodeScan) {
+	t.Helper()
+	if got.FindingsCount != 3 || got.FindingsMerged != 3 {
+		t.Fatalf("%s unlimited counts = (count=%d merged=%d), want (3, 3)", label, got.FindingsCount, got.FindingsMerged)
+	}
+	if got.FindingsByKind["sast"] != 2 || got.FindingsByKind["sca"] != 1 {
+		t.Fatalf("%s unlimited findings_by_kind = %+v, want sast=2 sca=1", label, got.FindingsByKind)
+	}
+	if got.UnmappedCount != 2 {
+		t.Fatalf("%s unlimited unmapped_count = %d, want 2", label, got.UnmappedCount)
+	}
+	if got.Delta == nil || got.Delta.Counts == nil || got.Delta.Counts.Introduced != 2 || got.Delta.Counts.Fixed != 1 || got.Delta.Counts.Persisted != 1 {
+		t.Fatalf("%s unlimited delta.counts = %+v, want {2,1,1}", label, got.Delta)
+	}
+	if len(got.Delta.UnavailablePaths) != 2 {
+		t.Fatalf("%s unlimited delta.unavailable_paths = %+v, want 2 paths", label, got.Delta.UnavailablePaths)
+	}
+}
+
+func TestNarrowScanHidesWholeScanNumbersAndHiddenDeltaPaths(t *testing.T) {
+	ctx := t.Context()
+	rawDB := testdbfixture.Open(t, "narrow-scan-scope.db")
+	sqlStore := scanbase.NewSQLStore(rawDB)
+	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
+
+	rootDir := t.TempDir()
+	canon, err := scanbase.CanonicalPath(rootDir)
+	testutil.FailErr(t, "CanonicalPath", err)
+
+	rec, visFinding := seedNarrowScanFixture(t, ctx, sqlStore, canon)
 
 	limitedScope := CallerScope{
 		Enforced: true, ProjectID: "proj-n",
@@ -137,53 +190,6 @@ func TestNarrowScanHidesWholeScanNumbersAndHiddenDeltaPaths(t *testing.T) {
 			RootID: "root-n", Incarnation: "inc-1", CanonicalPath: canon,
 			Inventory: scanfindings.InventoryScope{RootPath: canon, Restricted: false},
 		}},
-	}
-
-	assertLimited := func(t *testing.T, label string, got api.CodeScan, raw string) {
-		t.Helper()
-		if got.FindingsCount != 1 {
-			t.Fatalf("%s limited findings_count = %d, want 1", label, got.FindingsCount)
-		}
-		if got.FindingsMerged != 0 {
-			t.Fatalf("%s limited findings_merged = %d, want 0 (omitted)", label, got.FindingsMerged)
-		}
-		if got.FindingsByKind["sast"] != 1 || got.FindingsByKind["sca"] != 0 || len(got.FindingsByKind) != 1 {
-			t.Fatalf("%s limited findings_by_kind = %+v, want map[sast:1]", label, got.FindingsByKind)
-		}
-		if got.UnmappedCount != 1 {
-			t.Fatalf("%s limited unmapped_count = %d, want 1", label, got.UnmappedCount)
-		}
-		if got.Delta == nil {
-			t.Fatalf("%s limited delta is nil, want delta without counts and without hidden paths", label)
-		}
-		if got.Delta.Counts != nil {
-			t.Fatalf("%s limited delta.counts = %+v, want nil", label, got.Delta.Counts)
-		}
-		if len(got.Delta.UnavailablePaths) != 1 || got.Delta.UnavailablePaths[0] != "visible/skip.go" {
-			t.Fatalf("%s limited delta.unavailable_paths = %+v, want [visible/skip.go]", label, got.Delta.UnavailablePaths)
-		}
-		if strings.Contains(raw, "secret/") {
-			t.Fatalf("%s limited raw JSON leaked hidden path: %s", label, raw)
-		}
-	}
-
-	assertUnlimited := func(t *testing.T, label string, got api.CodeScan) {
-		t.Helper()
-		if got.FindingsCount != 3 || got.FindingsMerged != 3 {
-			t.Fatalf("%s unlimited counts = (count=%d merged=%d), want (3, 3)", label, got.FindingsCount, got.FindingsMerged)
-		}
-		if got.FindingsByKind["sast"] != 2 || got.FindingsByKind["sca"] != 1 {
-			t.Fatalf("%s unlimited findings_by_kind = %+v, want sast=2 sca=1", label, got.FindingsByKind)
-		}
-		if got.UnmappedCount != 2 {
-			t.Fatalf("%s unlimited unmapped_count = %d, want 2", label, got.UnmappedCount)
-		}
-		if got.Delta == nil || got.Delta.Counts == nil || got.Delta.Counts.Introduced != 2 || got.Delta.Counts.Fixed != 1 || got.Delta.Counts.Persisted != 1 {
-			t.Fatalf("%s unlimited delta.counts = %+v, want {2,1,1}", label, got.Delta)
-		}
-		if len(got.Delta.UnavailablePaths) != 2 {
-			t.Fatalf("%s unlimited delta.unavailable_paths = %+v, want 2 paths", label, got.Delta.UnavailablePaths)
-		}
 	}
 
 	for _, tc := range []struct {
@@ -220,11 +226,11 @@ func TestNarrowScanHidesWholeScanNumbersAndHiddenDeltaPaths(t *testing.T) {
 		testutil.FailErr(t, tc.name+" unmarshal summary", json.Unmarshal([]byte(sumRaw), &sumResp))
 
 		if tc.limited {
-			assertLimited(t, "scan_list", listResp.Scans[0], listRaw)
-			assertLimited(t, "scan_summary", sumResp, sumRaw)
+			assertNarrowScanLimited(t, "scan_list", listResp.Scans[0], listRaw)
+			assertNarrowScanLimited(t, "scan_summary", sumResp, sumRaw)
 		} else {
-			assertUnlimited(t, "scan_list", listResp.Scans[0])
-			assertUnlimited(t, "scan_summary", sumResp)
+			assertNarrowScanUnlimited(t, "scan_list", listResp.Scans[0])
+			assertNarrowScanUnlimited(t, "scan_summary", sumResp)
 		}
 	}
 
