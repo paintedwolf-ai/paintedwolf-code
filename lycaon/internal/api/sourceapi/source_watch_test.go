@@ -332,7 +332,9 @@ func TestStopProjectWatchSealsCallbackInventoryAndRetainsDrainingGroupOnCancel(t
 		if repochange.Coverage(root).Watching {
 			t.Fatal("held change callback reopened root watch during StopProjectWatch")
 		}
-		if !server.Watch.ensureWorkspaceWatch(t.Context(), p) || !repochange.Coverage(root).Watching {
+		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		waitWatchJobDrained(t, server.Watch, p.ID)
+		if !repochange.Coverage(root).Watching {
 			t.Fatal("new start after StopProjectWatch did not watch folder again")
 		}
 	})
@@ -396,7 +398,9 @@ func TestStopProjectWatchSealsCallbackInventoryAndRetainsDrainingGroupOnCancel(t
 		if repochange.Coverage(root).Watching {
 			t.Fatal("root watch remained open after second StopProjectWatch")
 		}
-		if !server.Watch.ensureWorkspaceWatch(t.Context(), p) || !repochange.Coverage(root).Watching {
+		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		waitWatchJobDrained(t, server.Watch, p.ID)
+		if !repochange.Coverage(root).Watching {
 			t.Fatal("new start after second StopProjectWatch did not watch folder again")
 		}
 	})

@@ -77,11 +77,10 @@ func publishWatchCoverageForTest(ctx context.Context, w *Watch, p *project.Proje
 		return
 	}
 	w.watchBindingMu.Lock()
-	if w.suspendedWatches[p.ID] > 0 {
+	if w.watchBlockedLocked(p.ID) {
 		w.watchBindingMu.Unlock()
 		return
 	}
-	delete(w.watchStopped, p.ID)
 	current, err := w.ProjectRegistry.Get(ctx, p.ID)
 	if err != nil || current == nil || current.RootsGeneration != p.RootsGeneration {
 		w.watchBindingMu.Unlock()
@@ -283,6 +282,7 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 	}
 
 	// Reopening the stopped project while still degraded must emit its first notice cleanly.
+	server.Watch.admitWatchStart(proj.ID, true)
 	publishWatchCoverageForTest(t.Context(), server.Watch, &projBoth)
 	if got := len(sink.snapshot()); got != 3 {
 		t.Fatalf("got %d events after project reopen, want 3", got)

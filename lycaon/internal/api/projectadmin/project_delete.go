@@ -65,7 +65,7 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 		}
 		release()
 		if resumeWatch != nil && !deleted {
-			s.sourceWatch.ScheduleSourceWatch(context.WithoutCancel(ctx), id)
+			s.sourceWatch.ScheduleSourceWatchIfActive(context.WithoutCancel(ctx), id)
 		}
 	}()
 	p, err := project.GetForRemoval(ctx, s.Registry, id)

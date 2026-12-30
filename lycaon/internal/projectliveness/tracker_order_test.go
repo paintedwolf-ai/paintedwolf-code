@@ -295,3 +295,42 @@ func TestParkNowAfterCloseReturnsFalseWithoutMutation(t *testing.T) {
 		t.Fatalf("expected no lifecycle callbacks after Close, got %v", h.events)
 	}
 }
+
+func TestEvictionProtectsActiveSessionClaim(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newOrderedTestHandler()
+		now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+		clock := func() time.Time {
+			now = now.Add(time.Second)
+			return now
+		}
+		tr := New(Config{
+			ParkGrace:         time.Hour,
+			MaxActiveProjects: 2,
+			Handler:           h,
+			Now:               clock,
+		})
+		defer tr.Close()
+
+		// p-session is oldest but holds an active session claim.
+		relSession := tr.ClaimSession("p-session", "sess-1")
+		defer relSession()
+
+		// p-idle is newer and has no active claims.
+		relIdle := tr.ClaimWorkspace("p-idle")
+		relIdle()
+
+		// Claiming p-new exceeds MaxActiveProjects (3 > 2); eviction must
+		// spare p-session and evict p-idle instead.
+		relNew := tr.ClaimWorkspace("p-new")
+		defer relNew()
+		synctest.Wait()
+
+		if tr.IsParked("p-session") {
+			t.Fatal("expected eviction to respect active session claim on p-session")
+		}
+		if !tr.IsParked("p-idle") {
+			t.Fatal("expected idle project p-idle to be evicted instead of p-session")
+		}
+	})
+}

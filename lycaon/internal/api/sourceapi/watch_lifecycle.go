@@ -9,8 +9,7 @@ func (s *Watch) Stop(ctx context.Context) {
 	}
 	s.clearAllWatchCoverage()
 	s.watchBindingMu.Lock()
-	s.watchStopped = nil
-	s.watchLifecycleEpoch = nil
+	s.watchStates = nil
 	s.watchBindingMu.Unlock()
 	s.watchWork.Stop()
 	s.stopAllProjectWatchWork()
