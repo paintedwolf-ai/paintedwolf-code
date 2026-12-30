@@ -68,6 +68,7 @@ mockedBackendE2e.describe("store incompatible recovery", () => {
     async ({ page }) => {
       const snapshotAt = "2026-08-01T10:14:22Z";
       let restored = false;
+      let restorePosts = 0;
       await page.route("**/health", async (route) => {
         await route.fulfill({
           status: 200,
@@ -95,6 +96,11 @@ mockedBackendE2e.describe("store incompatible recovery", () => {
         });
       });
       await page.route("**/v1/backup/restore/recovery-snapshot", async (route) => {
+        if (route.request().method() !== "POST") {
+          await route.fulfill({ status: 405, body: "" });
+          return;
+        }
+        restorePosts += 1;
         restored = true;
         await route.fulfill({
           status: 200,
@@ -156,9 +162,11 @@ mockedBackendE2e.describe("store incompatible recovery", () => {
       const stopCenter = stopBox!.y + stopBox!.height / 2;
       expect(Math.abs(stopCenter - hostCenter)).toBeLessThanOrEqual(2);
 
+      expect(restorePosts).toBe(0);
       const projects = waitForReadyProjectList(page);
       await page.getByTestId("critical-stop-primary").click();
       await projects;
+      expect(restorePosts).toBe(1);
       await expectHomeAfterRecovery(page);
     },
   );
@@ -194,6 +202,10 @@ mockedBackendE2e.describe("store incompatible recovery", () => {
         });
       });
       await page.route("**/v1/store/reset", async (route) => {
+        if (route.request().method() !== "POST") {
+          await route.fulfill({ status: 405, body: "" });
+          return;
+        }
         resetRequests += 1;
         reset = true;
         await route.fulfill({
@@ -237,10 +249,22 @@ mockedBackendE2e.describe("store incompatible recovery", () => {
 
       const stop = page.getByTestId("critical-stop");
       await expect(stop).toBeVisible({ timeout: 30_000 });
+      expect(resetRequests).toBe(0);
+
       await page.getByTestId("critical-stop-secondary").click();
       const dialog = page.getByTestId("confirm-destructive-dialog");
       await expect(dialog).toBeVisible();
       await expect(dialog).toContainText("A recovery copy is saved first.");
+      expect(resetRequests).toBe(0);
+      await page.getByTestId("confirm-destructive-cancel").click();
+      await expect(dialog).toHaveCount(0);
+      await settleFrames(page);
+      expect(resetRequests).toBe(0);
+      await expect(stop).toBeVisible();
+
+      await page.getByTestId("critical-stop-secondary").click();
+      await expect(dialog).toBeVisible();
+      expect(resetRequests).toBe(0);
       const projects = waitForReadyProjectList(page);
       await page.getByTestId("confirm-destructive-ok").click();
 
