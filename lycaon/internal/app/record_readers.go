@@ -82,7 +82,7 @@ func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, 
 	})
 }
 
-// bindGit attaches one visible root's Git history and status, read from
+// bindGit attaches one visible root's files, Git history and status, read from
 // the checkout this invocation works in, and the session's worktree when the
 // root lies in it.
 func (r recordReaders) bindGit(ctx context.Context, tctx tools.ToolContext, rootID, _ string, readers *recordrelations.Readers) {
@@ -91,7 +91,9 @@ func (r recordReaders) bindGit(ctx context.Context, tctx tools.ToolContext, root
 		return
 	}
 	root := tctx.Source.Roots[i]
-	sourcerelations.BindGit(ctx, readers, tctx, root, rootReadable(r.host, tctx, root))
+	readable := rootReadable(r.host, tctx, root)
+	sourcerelations.BindGit(ctx, readers, tctx, root, readable)
+	sourcerelations.BindFiles(ctx, readers, tctx, root, readable)
 	rootSession := tctx.ChatSessionID()
 	coordinationrecords.Bind(readers, coordinationrecords.Deps{GitWorktree: func(ctx context.Context) (*api.BoardGitWorktree, error) {
 		binding, bound, err := r.sessions.Manager.Workspace.SessionBinding(ctx, rootSession)
@@ -148,16 +150,16 @@ func (r recordReaders) bindSource(_ context.Context, tctx tools.ToolContext, roo
 
 func (r recordReaders) workerRecordsByJob(ctx context.Context, jobIDs []string) (map[string]string, error) {
 	out := make(map[string]string, len(jobIDs))
-	if r.workers == nil || r.workers.Tasks == nil {
+	if r.boards == nil || r.boards.WorkerRecords == nil {
 		return out, nil
 	}
 	for _, id := range jobIDs {
-		task, found, err := r.workers.Tasks.ReadTask(ctx, id)
+		round, found, err := r.boards.WorkerRecords.RoundByJob(ctx, id)
 		if err != nil {
 			return nil, err
 		}
-		if found && task != nil && task.WorkerRecordID != "" {
-			out[id] = task.WorkerRecordID
+		if found {
+			out[id] = round.WorkerID
 		}
 	}
 	return out, nil

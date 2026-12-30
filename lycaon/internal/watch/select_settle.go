@@ -182,8 +182,12 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 				return SelectResult{}, false, filterErr
 			} else if hidden {
 				existing.OverflowNotice = nil
-				existing.Winner = buildWatchWinner(existing.Matches, existing.Terminal, existing.ActiveHandles, existing.DeliveryID, nil)
 			}
+			id := existing.DeliveryID
+			if existing.Terminal != nil {
+				id = existing.Terminal.ReceiptID
+			}
+			existing.Winner, err = buildWatchWinner(existing.Matches, existing.Terminal, existing.ActiveHandles, id, existing.OverflowNotice)
 		}
 		return existing, ok, err
 	}
@@ -228,7 +232,10 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 			}
 		}
 		active := activeHandleNames(regs)
-		winner := buildWatchWinner(claimed, nil, active, deliveryID, overflow)
+		winner, err := buildWatchWinner(claimed, nil, active, deliveryID, overflow)
+		if err != nil {
+			return SelectResult{}, false, err
+		}
 		res := SelectResult{
 			Parked:         false,
 			DeliveryID:     deliveryID,
@@ -266,7 +273,10 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 		}
 		active := activeHandleNames(regs)
 		deliveryID := uuid.NewString()
-		winner := buildWatchWinner(nil, term, active, receiptID, nil)
+		winner, err := buildWatchWinner(nil, term, active, receiptID, nil)
+		if err != nil {
+			return SelectResult{}, false, err
+		}
 		res := SelectResult{
 			Parked:        false,
 			DeliveryID:    deliveryID,
@@ -421,7 +431,7 @@ type watchWinnerReport struct {
 	Overflow      *OverflowSummary   `json:"overflow,omitempty"`
 }
 
-func buildWatchWinner(matches []RecordedMatch, term *TerminalSelection, active []string, receiptID string, overflow *OverflowSummary) awaitstore.Condition {
+func buildWatchWinner(matches []RecordedMatch, term *TerminalSelection, active []string, receiptID string, overflow *OverflowSummary) (awaitstore.Condition, error) {
 	handles := make([]string, 0, len(matches)+1)
 	seen := map[string]bool{}
 	outcome := awaitstore.OutcomeMatched
@@ -435,22 +445,24 @@ func buildWatchWinner(matches []RecordedMatch, term *TerminalSelection, active [
 			handles = append(handles, m.Handle)
 		}
 	}
+	visible := presentMatches(matches)
 	reportBytes, err := json.Marshal(watchWinnerReport{
 		DeliveryID:    receiptID,
 		ActiveHandles: active,
-		Matches:       presentMatches(matches),
+		Matches:       visible,
 		Terminal:      term,
 		Overflow:      overflow,
 	})
 	if err != nil {
-		reportBytes = []byte("{}")
+		return awaitstore.Condition{}, err
 	}
 	return awaitstore.Condition{
-		Kind:    ConditionWatchMatch,
-		Outcome: outcome,
-		Handles: handles,
-		Report:  string(reportBytes),
-	}
+		Kind:           ConditionWatchMatch,
+		Outcome:        outcome,
+		Handles:        handles,
+		Report:         string(reportBytes),
+		ReceiptHandles: matchReceiptHandles(visible),
+	}, nil
 }
 
 func loadPendingMatchesTx(ctx context.Context, tx *sql.Tx, watchID string) ([]RecordedMatch, error) {

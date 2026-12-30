@@ -2,6 +2,7 @@ package orchestration_test
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"slices"
 	"sync"
 	"testing"
@@ -158,6 +159,7 @@ func (f *reworkFixture) newOrchestrator(t *testing.T) (*orchestration.Orchestrat
 	t.Helper()
 	ctx := t.Context()
 	topoRuntime := workertopology.New(f.records, f.queue, f.tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 	rec := &reworkWorkers{
 		TopologyWorkers: topoRuntime,
 		onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {

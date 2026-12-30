@@ -1,0 +1,24 @@
+spec_version: "1.0"
+id: WATCH_SUBSCRIPTIONS_FULL
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - command
+requires_facts: [paintedwolf.rejection_code, paintedwolf.watch_reclaimable_handles]
+when: paintedwolf.rejection_code == "WATCH_SUBSCRIPTIONS_FULL"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:watch
+message: This session already watches as many queries as it may
+what: Nothing was started, because this session already watches as many queries as it may.
+cause: 'These are the queries that it watches: {{ paintedwolf.watch_reclaimable_handles }}.'
+why: Each live watch reserves space for its results.
+fix: If a listed watch is no longer needed, use subscribe --stop with its handle before trying again. Otherwise keep the existing watches.
+instead: Do not assume that the query is being watched
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: coordinator
+      tool: command
+      watch_reclaimable_handles: [w_0b6c1f, w_52d9ae]

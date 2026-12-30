@@ -58,7 +58,7 @@ func ObserveProcessWait(sessionID string, winner awaitstore.Condition, observe f
 func WaitEndedText(winner awaitstore.Condition) string {
 	var prefix strings.Builder
 	if strings.TrimSpace(winner.Kind) == watch.ConditionWatchMatch {
-		for _, h := range watch.WinnerMatchReceiptHandles(winner.Report) {
+		for _, h := range winner.ReceiptHandles {
 			prefix.WriteString("[")
 			prefix.WriteString(h)
 			prefix.WriteString("]\n")

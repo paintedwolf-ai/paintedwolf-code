@@ -20,6 +20,7 @@ const SessionBytes int64 = 256 << 20
 type diskUsage struct {
 	files           map[string]int64
 	writers         map[string]bool
+	attempted       map[string]bool
 	total, reserved int64
 }
 
@@ -149,6 +150,10 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	if _, err := sidecars(filepath.Join(d.dir, key+".sqlite")); err != nil {
 		return err
 	}
+	if u.attempted == nil {
+		u.attempted = map[string]bool{}
+	}
+	u.attempted[key] = true
 	if err := commit(); err != nil {
 		return err
 	}

@@ -210,5 +210,5 @@ func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	if started {
 		s.begin(ctx, b.first, text[b.start:])
 	}
-	return s.statement(ctx, text, toks)
+	return s.statement(ctx, text, toks, nil)
 }

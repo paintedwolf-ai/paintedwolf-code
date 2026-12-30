@@ -5,7 +5,6 @@ package recordsql
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -169,6 +168,17 @@ func (m *Module) Bind(alias string, readers *recordrelations.Readers) error {
 		m.origins[alias] = Origin{RootID: alias}
 	}
 	return nil
+}
+
+// Unserved reports a record relation that has no reader in one schema alias.
+func (m *Module) Unserved(alias, object string) bool {
+	rel, ok := m.objects[object]
+	return ok && !m.readers[alias].Serves(rel.catalog.Name)
+}
+
+// Bounds reads how far a numbered relation reaches for the readers of alias.
+func (m *Module) Bounds(ctx context.Context, alias string, name recordrelations.Name) (recordrelations.Bounds, error) {
+	return m.readers[alias].Bounds(ctx, name)
 }
 
 // BindReach attaches the pinned Reach for one schema alias.
@@ -400,133 +410,6 @@ type table struct {
 	rel   relation
 }
 
-// costMissing keeps a plan without a required value last. When SQLite has
-// no other plan, Filter reports the missing value instead of reading.
-const costMissing = 1e12
-
-// readPlan is what BestIndex hands to Filter: the columns of the leading
-// arguments, the lower bounds or the limit and offset that follow them, and the
-// order.
-type readPlan struct {
-	Equal  []int   `json:"e,omitempty"`
-	Above  []bound `json:"a,omitempty"`
-	Limit  bool    `json:"l,omitempty"`
-	Offset bool    `json:"o,omitempty"`
-	Order  []order `json:"b,omitempty"`
-}
-
-// bound is a lower bound on a visible integer column.
-type bound struct {
-	Column  int  `json:"c"`
-	AtLeast bool `json:"e,omitempty"`
-}
-
-type order struct {
-	Column int  `json:"c"`
-	Desc   bool `json:"d,omitempty"`
-}
-
-// BestIndex consumes every usable equality, and every lower bound on a visible
-// integer column. Omit stays false, so SQLite rechecks each constraint against
-// the returned rows.
-func (t *table) BestIndex(info *vtab.IndexInfo) error {
-	pinned := map[int]bool{}
-	var plan readPlan
-	arg := 0
-	for i, c := range info.Constraints {
-		if !c.Usable || c.Op != vtab.OpEQ || pinned[c.Column] || c.Column < 0 || c.Column >= len(t.rel.object.Columns) {
-			continue
-		}
-		if t.rel.object.Columns[c.Column].Type == "TEXT" && c.Collation != "" && c.Collation != "BINARY" {
-			continue
-		}
-		pinned[c.Column] = true
-		info.Constraints[i].ArgIndex = arg
-		if t.rel.object.Columns[c.Column].Hidden {
-			info.Constraints[i].Omit = true
-		}
-		arg++
-		plan.Equal = append(plan.Equal, c.Column)
-	}
-	t.planFirst(info, &plan, arg)
-	if !plan.Limit {
-		t.planBounds(info, &plan, arg)
-	}
-	encoded, err := json.Marshal(plan)
-	if err != nil {
-		return err
-	}
-	info.IdxStr = string(encoded)
-	info.EstimatedCost, info.EstimatedRows = 1000, 1000
-	if len(plan.Equal) > 0 {
-		info.EstimatedCost, info.EstimatedRows = 10, 10
-	}
-	if t.missing(pinned) != "" {
-		info.IdxNum = 1
-		info.EstimatedCost = costMissing
-	}
-	return nil
-}
-
-// planFirst takes the statement's limit when every other condition is one the
-// reader is given. With any other condition SQLite drops rows after the read,
-// and the first rows read are not the first rows of the answer.
-func (t *table) planFirst(info *vtab.IndexInfo, plan *readPlan, arg int) {
-	limit, offset := -1, -1
-	for i, c := range info.Constraints {
-		switch {
-		case c.Op == vtab.OpLIMIT && c.Usable:
-			limit = i
-		case c.Op == vtab.OpOFFSET && c.Usable:
-			offset = i
-		case c.ArgIndex < 0:
-			return
-		}
-	}
-	if limit < 0 {
-		return
-	}
-	for _, by := range info.OrderBy {
-		if by.Column < 0 || by.Column >= len(t.rel.object.Columns) {
-			return
-		}
-		plan.Order = append(plan.Order, order{Column: by.Column, Desc: by.Desc})
-	}
-	plan.Limit = true
-	info.Constraints[limit].ArgIndex = arg
-	if offset >= 0 {
-		plan.Offset = true
-		info.Constraints[offset].ArgIndex = arg + 1
-	}
-}
-
-// planBounds tells the reader each lower bound. A reader does not filter by it,
-// so a statement with one never hands over its limit.
-func (t *table) planBounds(info *vtab.IndexInfo, plan *readPlan, arg int) {
-	bounded := map[int]bool{}
-	for i, c := range info.Constraints {
-		if !c.Usable || (c.Op != vtab.OpGT && c.Op != vtab.OpGE) || bounded[c.Column] || c.Column < 0 || c.Column >= len(t.rel.object.Columns) {
-			continue
-		}
-		if column := t.rel.object.Columns[c.Column]; column.Type != "INTEGER" || column.Hidden {
-			continue
-		}
-		bounded[c.Column] = true
-		info.Constraints[i].ArgIndex = arg
-		arg++
-		plan.Above = append(plan.Above, bound{Column: c.Column, AtLeast: c.Op == vtab.OpGE})
-	}
-}
-
-func (t *table) missing(pinned map[int]bool) string {
-	for _, q := range t.rel.catalog.Requires {
-		if !pinned[t.rel.object.Position(q.Column)] {
-			return q.Column
-		}
-	}
-	return ""
-}
-
 func (t *table) Open() (vtab.Cursor, error) {
 	if t.m.statement == nil {
 		return nil, errors.New("record read was not prepared")
@@ -649,70 +532,6 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	return nil
 }
 
-// request decodes a plan and its arguments.
-func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Request, error) {
-	cols := t.rel.object.Columns
-	req := recordrelations.Request{Equal: map[string]any{}, Above: map[string]int64{}}
-	var plan readPlan
-	if err := json.Unmarshal([]byte(encoded), &plan); err != nil {
-		return req, fmt.Errorf("invalid record filter: %w", err)
-	}
-	args := len(plan.Equal) + len(plan.Above)
-	for _, given := range []bool{plan.Limit, plan.Offset} {
-		if given {
-			args++
-		}
-	}
-	if args != len(vals) {
-		return req, errors.New("invalid record filter")
-	}
-	for i, col := range plan.Equal {
-		if col < 0 || col >= len(cols) {
-			return req, errors.New("invalid record filter")
-		}
-		req.Equal[cols[col].Name] = vals[i]
-		if text, ok := vals[i].(string); ok && t.m.stated[text] {
-			req.Stated = append(req.Stated, cols[col].Name)
-		}
-	}
-	for i, by := range plan.Above {
-		if by.Column < 0 || by.Column >= len(cols) {
-			return req, errors.New("invalid record filter")
-		}
-		// A bound of another type orders by SQLite's rules, which SQLite applies.
-		if above, ok := vals[len(plan.Equal)+i].(int64); ok && above > math.MinInt64 {
-			if by.AtLeast {
-				above--
-			}
-			req.Above[cols[by.Column].Name] = above
-		}
-	}
-	req.Columns = t.m.readCols[t.rel.object.Name]
-	if !plan.Limit {
-		return req, nil
-	}
-	count, whole := vals[len(plan.Equal)].(int64)
-	var skip int64
-	if plan.Offset {
-		var ok bool
-		skip, ok = vals[len(plan.Equal)+1].(int64)
-		whole = whole && ok
-	}
-	skip = max(skip, 0)
-	// SQLite reads a negative limit as no limit.
-	if !whole || count < 0 || count > math.MaxInt64-skip {
-		return req, nil
-	}
-	req.First = &recordrelations.First{Count: count + skip}
-	for _, by := range plan.Order {
-		if by.Column < 0 || by.Column >= len(cols) {
-			return req, errors.New("invalid record order")
-		}
-		req.First.By = append(req.First.By, recordrelations.Order{Column: cols[by.Column].Name, Desc: by.Desc})
-	}
-	return req, nil
-}
-
 func (t *table) hasUntrustedRead() bool {
 	if len(t.rel.catalog.Untrusted) == 0 || t.m.readCols == nil {
 		return false
@@ -820,6 +639,9 @@ func readCacheKey(alias, object string, req recordrelations.Request) string {
 		writeLenStr(fmt.Sprintf("%d %+v", req.First.Count, req.First.By))
 	} else {
 		writeLenStr("")
+	}
+	for _, pattern := range req.Patterns {
+		writeLenStr(fmt.Sprintf("%t:%s", pattern.Glob, pattern.Text))
 	}
 	for _, column := range slices.Sorted(maps.Keys(req.Above)) {
 		writeLenStr(fmt.Sprintf("%s>%d", column, req.Above[column]))

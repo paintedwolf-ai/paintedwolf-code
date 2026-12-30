@@ -643,6 +643,11 @@
       "emit": "guard:content_apply",
       "summary": "The user reviewed the proposed edit to `{{ paintedwolf.path }}` and rejected it at the edit-review checkpoint."
     },
+    "COORDINATION_RECORDS_PROFILE_REQUIRED": {
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.agent_type %}Agent {{ paintedwolf.agent_type }} uses profile {{ paintedwolf.records_profile }}{% else %}Profile {{ paintedwolf.records_profile }}{% endif %}, which omits {{ paintedwolf.records_kind }} records."
+    },
     "COORDINATOR_APPROVAL_SEAL_FAILED": {
       "category": "control-plane",
       "summary": "[host:coordinator-authz-seal-failed]\n\nThe previous turn did not start: the host could not record the effective approval grants (authorization context seal failed). Never run privileged tools without that record. Wait for host recovery. Tell the user the app could not record approvals and work has stopped until it recovers. Do not claim a restart will repair it or describe the store, logs, or approval machinery."
@@ -3685,6 +3690,12 @@
       "emit": "guard:wait",
       "summary": "Wait condition {{ paintedwolf.condition }} is unavailable in profile {{ paintedwolf.tool_profile }}."
     },
+    "WAIT_HANDLE_DRAINED": {
+      "branch_instruction": "Do not wait on {{ paintedwolf.handle }} again",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "The wait ended at once, because nothing more can come from {{ paintedwolf.handle }}."
+    },
     "WAIT_HIDDEN_TEXT": {
       "branch_instruction": "{% if paintedwolf.mid_turn_evidence_unreadable %}Do not rewrite citations to clear this{% else %}Empty text does not clear this. Keep the same wait conditions and add the cited update.{% endif %}",
       "category": "recoverable",
@@ -3733,11 +3744,35 @@
       "emit": "guard:watch",
       "summary": "Handle {{ paintedwolf.handle }} does not name a watch owned by this session or worker job."
     },
+    "WATCH_QUERY_EVALUATION_FAILED": {
+      "branch_instruction": "Do not assume that the query is being watched",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "Nothing is being watched, because the answer of the query could not be read ({{ paintedwolf.rejection_reason }})."
+    },
+    "WATCH_QUERY_UNWATCHABLE": {
+      "branch_instruction": "Do not repeat the same refused query unchanged",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "The host refused this query before starting a watch."
+    },
     "WATCH_REPEAT_UNSUPPORTED": {
       "branch_instruction": "Do not mark one-shot completion conditions as repeating",
       "category": "recoverable",
       "emit": "guard:watch",
       "summary": "Cannot set repeat=true when every condition alternative is terminal and cannot recur."
+    },
+    "WATCH_RESULT_UNREADABLE": {
+      "branch_instruction": "Do not take this for a query without changes, and do not subscribe a second time",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "The wait ended without an answer, because the host could not read its records."
+    },
+    "WATCH_SUBSCRIPTIONS_FULL": {
+      "branch_instruction": "Do not assume that the query is being watched",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "Nothing was started, because this session already watches as many queries as it may."
     },
     "WATCH_TERMINAL": {
       "branch_instruction": "Do not call `watch_control` with `operation=\"set_delivery\"` on an ended watch",

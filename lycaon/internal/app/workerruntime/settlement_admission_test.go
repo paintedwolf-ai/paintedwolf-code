@@ -3,6 +3,7 @@ package workerruntime
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"testing"
 	"time"
 
@@ -63,6 +64,7 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	database := testdbfixture.Open(t, "settlement-admission.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	rt := New(database, nil, worker.WorkersConfig{})
+	rt.Topology.Coordination = admissiontest.Allow()
 	actor := workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"}
 
 	// Without Plan wired, admission passes cleanly.
@@ -88,6 +90,20 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	if err != nil || ref != "" {
 		t.Fatalf("plain worker = (%q, %v), want none", ref, err)
 	}
+
+	for _, denied := range []string{"coordinator", "worker"} {
+		rt.Topology.Coordination.Allows = func(_ context.Context, _ string, profile string, _ bool) (bool, bool) { return profile != denied, true }
+		reason, err := rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: w.WorkerID})
+		if err != nil || reason != wire.WorkerRoundNextRefusedCoordinationProfileRequired {
+			t.Errorf("with %s withdrawn: reason %q error %v", denied, reason, err)
+		}
+	}
+	rt.Topology.Coordination.Allows = func(context.Context, string, string, bool) (bool, bool) { return false, false }
+	reason, err := rt.checkSettlementAdmission(t.Context(), worker.SettlementAdmissionRequest{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: w.WorkerID})
+	if err == nil || reason != "" {
+		t.Errorf("unavailable profile became a durable refusal: %q, %v", reason, err)
+	}
+	rt.Topology.Coordination = admissiontest.Allow()
 
 	// Blueprint worker whose approval is missing is refused with approval_withdrawn.
 	bp, err := rt.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create-bp"}, workerrecords.WorkerSpec{
@@ -180,6 +196,7 @@ func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 			repos := sessionstore.NewSQL(database)
 			spendSvc := spendguard.New(repos.Sessions, fixedSpendLimits{ceilingUSD: tc.ceilingUSD}, fixedSpendCosts{spentUSD: tc.spentUSD})
 			rt := New(database, nil, worker.WorkersConfig{})
+			rt.Topology.Coordination = admissiontest.Allow()
 			rt.SetDependencies(Dependencies{
 				Storage: persistence.Runtime{
 					Database: database,
@@ -265,6 +282,7 @@ func TestCheckSettlementAdmissionUnresolvableRunRefusedWorkflowStopped(t *testin
 			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 			testdbseed.InsertWorkflowRun(t, database, "run-gone", "parent", testdbseed.DefaultProjectID)
 			rt := New(database, nil, worker.WorkersConfig{})
+			rt.Topology.Coordination = admissiontest.Allow()
 			deps := plantest.Deps(rt.Records)
 			deps.Runs = stubWorkflowRuns{err: tc.err}
 			rt.Plan = plantest.New(t, deps)

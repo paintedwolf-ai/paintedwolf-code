@@ -5,10 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
@@ -24,7 +22,6 @@ import (
 
 // Bind the questions to the same reach and statement snapshot as other records.
 func newQuestionReadersBinder(database db.Handle) func(*recordrelations.Reach, *recordrelations.Readers) {
-	zone := hostzone.Name()
 	guards := questionrelations.GuardFacts{
 		WorkerCycleIsIdle: func(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
 			return workerCycleIsIdle(ctx, db.HandleOnTx(database, tx), sessionID)
@@ -36,11 +33,10 @@ func newQuestionReadersBinder(database db.Handle) func(*recordrelations.Reach, *
 		questionrelations.BindReaders(readers, func(ctx context.Context, read func(questionrelations.ReaderContext) error) error {
 			return db.InReadSnapshot(ctx, database, func(tx *sql.Tx) error {
 				return read(questionrelations.ReaderContext{
-					Tx:          tx,
-					Reach:       *reach,
-					Guards:      guards,
-					Now:         func() time.Time { return recordrelations.StatementTime(ctx) },
-					DefaultZone: zone,
+					Tx:     tx,
+					Reach:  *reach,
+					Guards: guards,
+					Clock:  questionrelations.ClockFrom(ctx),
 				})
 			})
 		})

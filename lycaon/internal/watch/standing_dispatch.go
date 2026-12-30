@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"slices"
 	"strings"
 	"time"
@@ -293,7 +294,7 @@ func (e *StandingEngine) resumeRun(ctx context.Context, expected, sessionID stri
 	if err := requireActor(ctx, tx, projectID, owner, watchID); err != nil {
 		return err
 	}
-	if stopped, err := isStoppedTx(ctx, tx, sessionID); err != nil {
+	if stopped, err := SessionStoppedTx(ctx, tx, sessionID); err != nil {
 		return err
 	} else if stopped || isTreeStopping(e.store, sessionID) {
 		return ErrSessionStopped
@@ -693,7 +694,7 @@ func lookupProjectDefaults(ctx context.Context, e *StandingEngine, roots []strin
 	if fn := e.callbacks().ProjectDefaults; fn != nil {
 		return fn(ctx, roots)
 	}
-	return "", "", "UTC"
+	return "", "", hostzone.Resolve("")
 }
 
 func emitStandingNotice(ctx context.Context, e *StandingEngine, projectID, watchID, watchName, code, reason string, clear bool) {

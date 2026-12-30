@@ -5,6 +5,7 @@ package orchestration_test
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -44,6 +45,7 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	records := workerrecords.New(sqlDB)
 	wireIsolatedWorkspaceFixture(t, sqlDB, records, queue, tasks)
 	rt := workertopology.New(records, queue, tasks)
+	rt.Coordination = admissiontest.Allow()
 
 	var claimMu sync.Mutex
 	const legs = 2

@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"reflect"
 	"strconv"
 	"strings"
@@ -66,7 +69,7 @@ func newFixture(t *testing.T) *fixture {
 	records := workerrecords.New(sqlDB)
 	f := &fixture{db: sqlDB, records: records, jobs: jobs{}, dec: decisions{},
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
-	f.svc = &workerops.Service{
+	f.svc = &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader: workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
 		ResumeReadyWaits: func(context.Context) (int, error) {
 			f.passes++
@@ -737,5 +740,40 @@ func TestInstructRunningWorkerRefusedMessageRollsBackCharter(t *testing.T) {
 	testutil.FailErr(t, "reload worker after ok instruction", err)
 	if reloaded.Charter.Goal != "updated goal" {
 		t.Fatalf("charter goal = %q after accepted instruction, want %q", reloaded.Charter.Goal, "updated goal")
+	}
+}
+
+func TestInstructionRechecksBothProfilesButReplaysCommittedWork(t *testing.T) {
+	for _, blocked := range []string{"coordinator", "worker"} {
+		t.Run(blocked, func(t *testing.T) {
+			f := newFixture(t)
+			f.job(t, "job-1", api.WorkerStatusRunning, "")
+			_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+			testutil.FailErr(t, "admit", err)
+			in := workerops.Instruction{Worker: "surveyor", Instructions: "read the encoder"}
+			first, err := f.instruct(t, "first", in, f.enqueue("unused"))
+			testutil.FailErr(t, "first", err)
+			f.svc.Coordination.Allows = func(_ context.Context, session, profile string, _ bool) (bool, bool) {
+				return profile != blocked, session == f.coord.SessionID
+			}
+			replay, err := f.instruct(t, "first", in, f.enqueue("unused"))
+			testutil.FailErr(t, "replay", err)
+			if replay.Outcome != first.Outcome || replay.Round != first.Round {
+				t.Fatalf("replay %+v, first %+v", replay, first)
+			}
+			in.Instructions = "read the decoder"
+			_, err = f.instruct(t, "second", in, f.enqueue("unused"))
+			reject := toolrejection.AsToolReject(err)
+			if reject == nil || reject.Code != policycode.CoordinationRecordsProfileRequired || reject.Data["records_profile"] != blocked {
+				t.Fatalf("wrong refusal for %s: %v", blocked, err)
+			}
+			f.svc.Coordination = admissiontest.Allow()
+			in.Instructions = "read the parser"
+			retry, err := f.instruct(t, "second", in, f.enqueue("unused"))
+			testutil.FailErr(t, "send after restoring profile", err)
+			if retry.Outcome != api.WorkerInstructOutcomeQueued || len(f.enqueued) != 0 {
+				t.Fatalf("retry %+v started %v", retry, f.enqueued)
+			}
+		})
 	}
 }

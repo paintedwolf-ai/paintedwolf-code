@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 554f047ad10d6aea923ffa54968b671f9f3cad10fd8ce3593cdf48c38c9dadbf
+DDL SHA-256 3d47c6903dd3fc4629f4b64544b68beee2f83f273f112f404c4b61d286caa0ae
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -295,6 +295,12 @@ CREATE TABLE git_refs(root_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT N
 
 ```sql
 CREATE TABLE git_status(root_id TEXT NOT NULL, path TEXT NOT NULL, index_status TEXT NOT NULL, worktree_status TEXT NOT NULL, has_editor_draft INTEGER NOT NULL, PRIMARY KEY(root_id,path));
+```
+
+## observed_files
+
+```sql
+CREATE TABLE observed_files(root_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER, mode TEXT, content_sha256 TEXT, PRIMARY KEY(root_id,path));
 ```
 
 ## git_worktree

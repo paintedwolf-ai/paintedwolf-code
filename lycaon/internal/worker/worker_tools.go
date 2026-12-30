@@ -80,8 +80,9 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			return "", err
 		}
 		in := workerops.Instruction{
-			AskMode: tctx.Source.AskMode,
-			Worker:  strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
+			CallerProfile: tctx.ProfileID(),
+			AskMode:       tctx.Source.AskMode,
+			Worker:        strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
 			Goal: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),
 		}
 		if !tctx.Turn.TurnWorkerRoster.Unreadable && tctx.Turn.TurnWorkerRoster.Known {
@@ -188,22 +189,22 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			return api.WorkerTask{}, outcome.ToolError()
 		}
 		task := api.WorkerTask{
-			ID:               uuid.NewString(),
-			ParentSessionID:  w.SessionID,
-			ChildSessionID:   w.ChildSessionID,
-			AgentType:        agent,
-			Prompt:           job.Instructions,
-			Brief:            charter.Goal,
-			Scope:            taskScope,
-			Files:            append([]string(nil), w.Files...),
-			WorkflowRunID:    w.WorkflowRunID,
-			WorkflowPhase:    w.WorkflowPhase,
-			WorkflowWorkID:   w.WorkflowWorkID,
-			ProjectID:        scope.ProjectID,
-			WorkspaceRootID:  scope.WorkspaceRootID,
-			WorkspacePath:    scope.WorkspacePath,
-			SpawnReason:      api.SpawnReasonHumanRequest,
-			Status:           api.WorkerStatusPending,
+			ID:              uuid.NewString(),
+			ParentSessionID: w.SessionID,
+			ChildSessionID:  w.ChildSessionID,
+			AgentType:       agent,
+			Prompt:          job.Instructions,
+			Brief:           charter.Goal,
+			Scope:           taskScope,
+			Files:           append([]string(nil), w.Files...),
+			WorkflowRunID:   w.WorkflowRunID,
+			WorkflowPhase:   w.WorkflowPhase,
+			WorkflowWorkID:  w.WorkflowWorkID,
+			ProjectID:       scope.ProjectID,
+			WorkspaceRootID: scope.WorkspaceRootID,
+			WorkspacePath:   scope.WorkspacePath,
+			SpawnReason:     api.SpawnReasonHumanRequest,
+			Status:          api.WorkerStatusPending,
 			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
 			SourceCall: api.WorkerSourceCall{
 				ID:         strings.TrimSpace(tctx.Identity.ToolCallID),

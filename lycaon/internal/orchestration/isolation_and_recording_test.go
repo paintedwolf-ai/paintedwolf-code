@@ -3,6 +3,7 @@ package orchestration_test
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -100,6 +101,7 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 
 			makeOrch := func(mode string) *orchestration.OrchestratorImpl {
 				rt := workertopology.New(f.records, f.queue, f.tasks)
+				rt.Coordination = admissiontest.Allow()
 				agentReg := orchestration.NewMemoryAgentRegistry()
 				testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
 				w := &isolatedDispatchWorkers{
@@ -599,6 +601,7 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 
 		// Pre-create and settle the single stage before runPipeline reads records.
 		rt := workertopology.New(f.records, f.queue, f.tasks)
+		rt.Coordination = admissiontest.Allow()
 		batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
 			SessionID: f.sess.ID, ProjectID: f.sess.ProjectID, WorkspacePath: f.dir,
 			Task: "pre-settled", Pattern: orchestration.TopologyPipeline, Status: orchestration.TopologyBatchActive,
@@ -661,6 +664,7 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 			// Settle prep first; for "build", also settle build in SQLite while
 			// runPipeline is transitioning between readings.
 			rt := workertopology.New(f.records, f.queue, f.tasks)
+			rt.Coordination = admissiontest.Allow()
 			batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
 				SessionID: f.sess.ID, ProjectID: f.sess.ProjectID, WorkspacePath: f.dir,
 				Task: "between-readings", Pattern: orchestration.TopologyPipeline, Status: orchestration.TopologyBatchActive,
@@ -726,6 +730,8 @@ func TestPipelineReentersPhaseDuringLastWave(t *testing.T) {
 			testutil.FailErr(t, "start run", err)
 
 			rt := workertopology.New(f.records, f.queue, f.tasks)
+
+			rt.Coordination = admissiontest.Allow()
 			var mu sync.Mutex
 			dispatches := map[string]int{}
 			reworkedOnce := false

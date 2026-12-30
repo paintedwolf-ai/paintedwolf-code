@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"log/slog"
 	"maps"
 	"strings"
@@ -214,6 +215,7 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 
 	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
 		if rc == nil || rc.IsRunStart() || !def.TopologyBound() {
@@ -453,6 +455,7 @@ pack:
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 
 	workersHook := &hookTopologyWorkers{
 		TopologyWorkers: topoRuntime,
@@ -573,6 +576,7 @@ controls:
 
 				// First runtime creates workers and stops before dispatching (simulating restart).
 				firstRT := workertopology.New(records, queue, tasks)
+				firstRT.Coordination = admissiontest.Allow()
 				stopBeforeDispatch := &hookTopologyWorkers{
 					TopologyWorkers: firstRT,
 					onDispatch: func(_ context.Context, _, _ string) (*orchestration.TopologyUnit, error) {
@@ -610,6 +614,7 @@ controls:
 
 				// New runtime after restart with empty in-memory batches map and real queue.
 				freshRT := workertopology.New(records, queue, tasks)
+				freshRT.Coordination = admissiontest.Allow()
 				var checkedPaths []string
 				var mu sync.Mutex
 				freshWorkers := &hookTopologyWorkers{
@@ -848,6 +853,7 @@ func TestUpdateUnitOnClosedWorkerReturnsErrTopologyUnitNotFound(t *testing.T) {
 	records := workerrecords.New(sqlDB)
 	services := worker.NewSQLServices(sqlDB, 4)
 	rt := workertopology.New(records, services.Queue, services.Tasks)
+	rt.Coordination = admissiontest.Allow()
 
 	run, err := wfMgr.Starts.StartHuman(ctx, f.sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "update closed worker",
