@@ -3,12 +3,11 @@
 package textutil
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,57 +16,120 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// pipedStdin is stdin from a producer whose bytes [0,len) map to source
-// bytes [100,100+len) of one capture.
+// pipedStdin is stdin from a producer whose bytes carry settled mappings from
+// genuine source fixtures.
 type pipedStdin struct {
 	io.Reader
-	length int64
+	mappings []toolcontract.StreamSourceMapping
 }
 
 func (pipedStdin) Close() error { return nil }
 
 func (p pipedStdin) SettledSourceMappings(context.Context) ([]toolcontract.StreamSourceMapping, error) {
-	digest := sha256.Sum256(bytes.Repeat([]byte{'x'}, 200))
-	pin := toolcontract.SourcePin{SourceID: "piped-source", Revision: "piped-revision", Representation: toolcontract.LogicalUTF8LF, SHA256: hex.EncodeToString(digest[:]), StartByte: 0, EndByte: 200}
-	return []toolcontract.StreamSourceMapping{{Source: pin, SourceStartByte: 100, SourceEndByte: 100 + p.length, OutputStartByte: 0, OutputEndByte: p.length}}, nil
+	return slices.Clone(p.mappings), nil
 }
 
-func newPipedStdin(text string) pipedStdin {
-	return pipedStdin{Reader: strings.NewReader(text), length: int64(len(text))}
-}
-
-// sourceRanges lists each mapping as output and source byte ranges.
-func sourceRanges(mappings []toolcontract.StreamSourceMapping) [][4]int64 {
-	out := make([][4]int64, len(mappings))
-	for i, m := range mappings {
-		out[i] = [4]int64{m.OutputStartByte, m.OutputEndByte, m.SourceStartByte, m.SourceEndByte}
+func fixtureSourcePin(id, revision string, rep toolcontract.SourceRepresentation, body string) toolcontract.SourcePin {
+	digest := sha256.Sum256([]byte(body))
+	return toolcontract.SourcePin{
+		SourceID:       id,
+		Revision:       revision,
+		Representation: rep,
+		SHA256:         hex.EncodeToString(digest[:]),
+		StartByte:      0,
+		EndByte:        int64(len(body)),
 	}
-	return out
 }
 
-// Records sed prints unchanged from mapped stdin keep their producer's
-// source; edited records stay unmapped.
+// Records sed prints unchanged from mapped stdin keep their exact producer
+// identity and bytes; edited records stay unmapped even at equal length.
 func TestSedCarriesPipedStdinMappings(t *testing.T) {
-	const text = "one\ntwo\nthree\n"
+	const (
+		bodyA = "prefix-a\none\ntwo\nsuffix-a\n"
+		bodyB = "head-b\nthree\ntail-b\n"
+	)
+	pinA := fixtureSourcePin("source-a", "rev-a", toolcontract.LogicalUTF8LF, bodyA)
+	pinB := fixtureSourcePin("source-b", "rev-b", toolcontract.UTF8SourceBytes, bodyB)
+	bodies := map[toolcontract.SourcePin]string{pinA: bodyA, pinB: bodyB}
+
+	text := bodyA[9:17] + bodyB[7:13] // "one\ntwo\nthree\n"
+	inputMappings := []toolcontract.StreamSourceMapping{
+		{Source: pinA, SourceStartByte: 9, SourceEndByte: 17, OutputStartByte: 0, OutputEndByte: 8},
+		{Source: pinB, SourceStartByte: 7, SourceEndByte: 13, OutputStartByte: 8, OutputEndByte: 14},
+	}
+
 	for _, c := range []struct {
-		script string
-		want   [][4]int64
+		script       string
+		wantOutput   string
+		wantMappings []toolcontract.StreamSourceMapping
+		unmappedGap  [2]int64
 	}{
-		{"sed -n 2p", [][4]int64{{0, 4, 104, 108}}},
-		{"sed 2d", [][4]int64{{0, 4, 100, 104}, {4, 10, 108, 114}}},
-		{"sed s/two/2/", [][4]int64{{0, 4, 100, 104}, {6, 12, 108, 114}}},
+		{
+			script:     "sed -n 2p",
+			wantOutput: "two\n",
+			wantMappings: []toolcontract.StreamSourceMapping{
+				{Source: pinA, SourceStartByte: 13, SourceEndByte: 17, OutputStartByte: 0, OutputEndByte: 4},
+			},
+		},
+		{
+			script:     "sed 2d",
+			wantOutput: "one\nthree\n",
+			wantMappings: []toolcontract.StreamSourceMapping{
+				{Source: pinA, SourceStartByte: 9, SourceEndByte: 13, OutputStartByte: 0, OutputEndByte: 4},
+				{Source: pinB, SourceStartByte: 7, SourceEndByte: 13, OutputStartByte: 4, OutputEndByte: 10},
+			},
+		},
+		{
+			script:     "sed s/two/2/",
+			wantOutput: "one\n2\nthree\n",
+			wantMappings: []toolcontract.StreamSourceMapping{
+				{Source: pinA, SourceStartByte: 9, SourceEndByte: 13, OutputStartByte: 0, OutputEndByte: 4},
+				{Source: pinB, SourceStartByte: 7, SourceEndByte: 13, OutputStartByte: 6, OutputEndByte: 12},
+			},
+			unmappedGap: [2]int64{4, 6},
+		},
+		{
+			script:     "sed s/two/TWO/",
+			wantOutput: "one\nTWO\nthree\n",
+			wantMappings: []toolcontract.StreamSourceMapping{
+				{Source: pinA, SourceStartByte: 9, SourceEndByte: 13, OutputStartByte: 0, OutputEndByte: 4},
+				{Source: pinB, SourceStartByte: 7, SourceEndByte: 13, OutputStartByte: 8, OutputEndByte: 14},
+			},
+			unmappedGap: [2]int64{4, 8},
+		},
 	} {
-		h := newHarness(t)
-		request, release := h.bind(c.script)
-		var output mappedSedOutput
-		result, err := h.owners.Builtins(h.ports())["sed"].Invoke(t.Context(), request, commandprogram.Streams{Input: newPipedStdin(text), Output: &output, Error: io.Discard})
-		release()
-		testutil.FailErr(t, c.script, err)
-		if result.Status != 0 {
-			t.Fatalf("%s: %+v", c.script, result)
-		}
-		if got := sourceRanges(output.mappings); fmt.Sprint(got) != fmt.Sprint(c.want) {
-			t.Fatalf("%s printed %q with mappings %v, want %v", c.script, output.String(), got, c.want)
-		}
+		t.Run(c.script, func(t *testing.T) {
+			h := newHarness(t)
+			request, release := h.bind(c.script)
+			var output mappedSedOutput
+			stdin := pipedStdin{Reader: strings.NewReader(text), mappings: inputMappings}
+			result, err := h.owners.Builtins(h.ports())["sed"].Invoke(t.Context(), request, commandprogram.Streams{Input: stdin, Output: &output, Error: io.Discard})
+			release()
+			testutil.FailErr(t, c.script, err)
+			if result.Status != 0 {
+				t.Fatalf("%s: %+v", c.script, result)
+			}
+			gotOutput := output.String()
+			if gotOutput != c.wantOutput {
+				t.Fatalf("%s: output %q, want %q", c.script, gotOutput, c.wantOutput)
+			}
+			if !slices.Equal(output.mappings, c.wantMappings) {
+				t.Fatalf("%s: mappings %+v, want %+v", c.script, output.mappings, c.wantMappings)
+			}
+			for _, m := range output.mappings {
+				src, ok := bodies[m.Source]
+				if !ok {
+					t.Fatalf("%s: mapping carries unknown source pin %+v", c.script, m.Source)
+				}
+				gotSlice := gotOutput[m.OutputStartByte:m.OutputEndByte]
+				wantSlice := src[m.SourceStartByte:m.SourceEndByte]
+				if gotSlice != wantSlice {
+					t.Fatalf("%s: mapped output %q != source slice %q for %+v", c.script, gotSlice, wantSlice, m)
+				}
+				if c.unmappedGap[1] > c.unmappedGap[0] && m.OutputStartByte < c.unmappedGap[1] && m.OutputEndByte > c.unmappedGap[0] {
+					t.Fatalf("%s: mapping %+v overlaps edited gap %v", c.script, m, c.unmappedGap)
+				}
+			}
+		})
 	}
 }
