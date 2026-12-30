@@ -526,7 +526,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	if err != nil {
 		return promoteWork{}, err
 	}
-	lease, err := s.holdBranch(ctx, overlayID)
+	lease, err := s.holdBranch(ctx, chat, task)
 	if err != nil {
 		return promoteWork{}, err
 	}
