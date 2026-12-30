@@ -1,7 +1,8 @@
 import { stubClient } from "../test/client-fixture.ts";
 import type { LycaonClient } from "../api/client.ts";
 import type { Project } from "../api/types.ts";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLycaonClient } from "../api/client-impl.ts";
 import { errorOf, isLoaded, isResolved } from "./load-state.ts";
 import { createProjectsStore, type SseBus } from "./projects-store.ts";
 import { wireProject } from "../api/mocks/project-fixture.ts";
@@ -691,5 +692,131 @@ describe("project request ordering", () => {
     answerOldEdit({ ...initial, name: "StaleOldEditAnswer" });
     await pendingEdit;
     expect(store.byId("p1")?.name).toBe("FreshFromNewClient");
+  });
+});
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("projects-store shared-read freshness", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("bypasses a held shared read when refreshProject replaces an in-flight read and installs the newer answer", async () => {
+    const { bus } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial" };
+    const stale = { ...initial, name: "Stale" };
+    const fresh = { ...initial, name: "Fresh" };
+    let resolveFirst!: (response: Response) => void;
+    let resolveSecond!: (response: Response) => void;
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveSecond = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const first = store.refreshProject("p1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const second = store.refreshProject("p1");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    resolveFirst(jsonResponse(stale));
+    await first;
+    expect(store.byId("p1")?.name).toBe("Initial");
+
+    resolveSecond(jsonResponse(fresh));
+    await second;
+    expect(store.byId("p1")?.name).toBe("Fresh");
+  });
+
+  it("bypasses a held shared read when refreshProject follows a project event", async () => {
+    const { bus, emit } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial" };
+    const eventRow = { ...initial, name: "FromEvent" };
+    const stale = { ...initial, name: "StalePreEvent" };
+    const fresh = { ...initial, name: "FreshPostEvent" };
+    let resolveFirst!: (response: Response) => void;
+    let resolveSecond!: (response: Response) => void;
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveSecond = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const prior = client.getProject("p1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    emit({ id: "p1", action: "updated", project: eventRow });
+    const refreshed = store.refreshProject("p1");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    resolveFirst(jsonResponse(stale));
+    await prior;
+    expect(store.byId("p1")?.name).toBe("FromEvent");
+
+    resolveSecond(jsonResponse(fresh));
+    await refreshed;
+    expect(store.byId("p1")?.name).toBe("FreshPostEvent");
+  });
+
+  it("bypasses a held shared read when refresh replaces an in-flight registry read", async () => {
+    const { bus } = createBus();
+    const stale = { ...wireProject("/a", "p1"), name: "StaleList" };
+    const fresh = { ...wireProject("/a", "p1"), name: "FreshList" };
+    let resolveFirst!: (response: Response) => void;
+    let resolveSecond!: (response: Response) => void;
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveSecond = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+    const store = createProjectsStore(() => client, bus);
+
+    const first = store.refresh(client);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const second = store.refresh(client);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    resolveFirst(jsonResponse({ projects: [stale] }));
+    await first;
+    expect(store.byId("p1")).toBeUndefined();
+
+    resolveSecond(jsonResponse({ projects: [fresh] }));
+    await second;
+    expect(store.byId("p1")?.name).toBe("FreshList");
+  });
+
+  it("shares one in-flight request across two reads without an event", async () => {
+    const { bus } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial" };
+    const shared = { ...initial, name: "SharedAnswer" };
+    let resolveFetch!: (response: Response) => void;
+    const fetchMock = vi.fn(
+      () => new Promise<Response>((resolve) => { resolveFetch = resolve; }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const external = client.getProject("p1");
+    const refreshed = store.refreshProject("p1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolveFetch(jsonResponse(shared));
+    const [externalResult, storeResult] = await Promise.all([external, refreshed]);
+    expect(externalResult.name).toBe("SharedAnswer");
+    expect(storeResult?.name).toBe("SharedAnswer");
+    expect(store.byId("p1")?.name).toBe("SharedAnswer");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

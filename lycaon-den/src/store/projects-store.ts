@@ -15,6 +15,8 @@ import {
 } from "./load-state.ts";
 import { PROJECT_EVENT_ACTION } from "../api/vocab.generated.ts";
 
+const FRESH_READ = { bypassSharedRead: true } as const;
+
 export type ProjectsStoreState = {
   /** Projects from the cache or registry. */
   projects: Project[];
@@ -88,6 +90,8 @@ export function createProjectsStore(
   let registryClient = getClient();
   const projectVersions = new Map<string, number>();
   const projectReads = new Map<string, object>();
+  const freshProjectReads = new Set<string>();
+  let freshRegistryRead = false;
   const edits = new Map<string, { latest: object; pending: Set<object> }>();
 
   function bumpProject(id: string): void {
@@ -100,16 +104,21 @@ export function createProjectsStore(
       holds.clear();
       edits.clear();
       projectReads.clear();
+      freshProjectReads.clear();
+      freshRegistryRead = false;
       clientEpoch++;
       registryVersion++;
     }
   }
   sse.onProjectEvent((event) => {
+    freshRegistryRead = true;
+    freshProjectReads.add(event.id);
     if (event.action === PROJECT_EVENT_ACTION.DELETED) {
       drop(event.id);
       return;
     }
     if (event.project) {
+      freshProjectReads.add(event.project.id);
       upsert(event.project);
     }
   });
@@ -172,6 +181,7 @@ export function createProjectsStore(
       syncClient(client);
       const epoch = clientEpoch;
       const clientCurrent = options?.captureClientGuard?.(client);
+      const replaced = registryRead !== undefined;
       const request = {};
       registryRead = request;
       const isCurrent = () =>
@@ -179,23 +189,40 @@ export function createProjectsStore(
         getClient() === connection &&
         clientEpoch === epoch &&
         (clientCurrent ? clientCurrent() : true);
-      while (isCurrent()) {
-        const version = registryVersion;
-        try {
-          const projects = await client.listProjects();
-          if (!isCurrent()) return state.projects;
-          // Re-read when events or local edits supersede the list snapshot.
-          if (version !== registryVersion) continue;
-          api.load(projects);
-          return state.projects;
-        } catch (err) {
-          if (!isCurrent()) return state.projects;
-          if (version !== registryVersion) continue;
-          setRegistryView((draft) => { draft.registry = loadFailed(err, draft.registry); });
-          throw err;
+      try {
+        let bypass = replaced;
+        while (isCurrent()) {
+          const version = registryVersion;
+          if (freshRegistryRead) {
+            freshRegistryRead = false;
+            bypass = true;
+          }
+          try {
+            const projects = bypass
+              ? await client.listProjects(FRESH_READ)
+              : await client.listProjects();
+            if (!isCurrent()) return state.projects;
+            // Re-read when events or local edits supersede the list snapshot.
+            if (version !== registryVersion) {
+              bypass = true;
+              continue;
+            }
+            api.load(projects);
+            return state.projects;
+          } catch (err) {
+            if (!isCurrent()) return state.projects;
+            if (version !== registryVersion) {
+              bypass = true;
+              continue;
+            }
+            setRegistryView((draft) => { draft.registry = loadFailed(err, draft.registry); });
+            throw err;
+          }
         }
+        return state.projects;
+      } finally {
+        if (registryRead === request) registryRead = undefined;
       }
-      return state.projects;
     },
     async refreshProject(id: string): Promise<Project | undefined> {
       const client = getClient();
@@ -203,6 +230,7 @@ export function createProjectsStore(
       syncClient(client);
       const epoch = clientEpoch;
       const clientCurrent = options?.captureClientGuard?.(client);
+      const replaced = projectReads.has(id);
       const readToken = {};
       projectReads.set(id, readToken);
       const isCurrent = () =>
@@ -212,18 +240,28 @@ export function createProjectsStore(
         projectReads.get(id) === readToken &&
         api.byId(id) !== undefined;
       try {
+        let bypass = replaced;
         while (isCurrent()) {
           const version = projectVersions.get(id) ?? 0;
           const loadedAt = loadEpoch;
+          if (freshProjectReads.delete(id)) bypass = true;
           try {
-            const project = await client.getProject(id);
+            const project = bypass
+              ? await client.getProject(id, FRESH_READ)
+              : await client.getProject(id);
             if (!isCurrent()) return api.byId(id);
-            if ((projectVersions.get(id) ?? 0) !== version || loadEpoch !== loadedAt) continue;
+            if ((projectVersions.get(id) ?? 0) !== version || loadEpoch !== loadedAt) {
+              bypass = true;
+              continue;
+            }
             upsert(project);
             return api.byId(id);
           } catch (err) {
             if (!isCurrent()) return api.byId(id);
-            if ((projectVersions.get(id) ?? 0) !== version || loadEpoch !== loadedAt) continue;
+            if ((projectVersions.get(id) ?? 0) !== version || loadEpoch !== loadedAt) {
+              bypass = true;
+              continue;
+            }
             throw err;
           }
         }
@@ -255,6 +293,8 @@ export function createProjectsStore(
       const operation = edits.get(id) ?? { latest: token, pending: new Set<object>() };
       operation.latest = token;
       operation.pending.add(token);
+      freshRegistryRead = true;
+      freshProjectReads.add(id);
       registryVersion++;
       bumpProject(id);
       edits.set(id, operation);
