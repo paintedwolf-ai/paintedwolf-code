@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/app/boards"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -32,7 +33,7 @@ func TestTranscriptRelationsAnswerThroughSQL(t *testing.T) {
 	st := store.NewSQL(sqlDB)
 	st.SetDataDir(dir)
 
-	handle, content, err := st.Evidence.CommitEvidenceToolResult(ctx, "sess-coord", dir, "verify", map[string]any{"pattern": "s"}, "first\nsecond")
+	handle, content, err := st.Evidence.CommitEvidenceToolOutput(ctx, "sess-coord", dir, "verify", map[string]any{"pattern": "s"}, evidence.ToolOutput{Body: "first\nsecond"}, "")
 	testutil.FailErr(t, "record result", err)
 	testutil.FailErr(t, "append result", st.Transcript.AppendMessages(ctx, "sess-coord", api.Message{
 		ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: content, EvidenceHandles: []string{handle},
@@ -105,7 +106,7 @@ func TestResultsFollowTheFoldersOfTheirProject(t *testing.T) {
 		for _, folder := range folders {
 			paths = append(paths, "@"+folder+"/in-"+folder+".go")
 		}
-		handle, patched, err := st.Evidence.CommitEvidenceToolResult(ctx, session, dir, "code_rewrite", map[string]any{"paths": paths}, "rewritten")
+		handle, patched, err := st.Evidence.CommitEvidenceToolOutput(ctx, session, dir, "code_rewrite", map[string]any{"paths": paths}, evidence.ToolOutput{Body: "rewritten"}, "")
 		testutil.FailErr(t, "record result", err)
 		testutil.FailErr(t, "append result", st.Transcript.AppendMessages(ctx, session, api.Message{
 			ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: patched, EvidenceHandles: []string{handle},

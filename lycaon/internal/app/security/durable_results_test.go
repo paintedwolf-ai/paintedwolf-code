@@ -61,7 +61,7 @@ func newRecordedResults(t *testing.T) *recordedResults {
 // deliver records a result and stores the message that cites it, as a turn does.
 func (r *recordedResults) deliver(sessionID, tool string, args map[string]any, content string) string {
 	r.t.Helper()
-	handle, patched, err := r.store.Evidence.CommitEvidenceToolResult(r.t.Context(), sessionID, r.dataDir, tool, args, content)
+	handle, patched, err := r.store.Evidence.CommitEvidenceToolOutput(r.t.Context(), sessionID, r.dataDir, tool, args, evidence.ToolOutput{Body: content}, "")
 	testutil.FailErr(r.t, "record "+tool+" result", err)
 	if handle == "" {
 		r.t.Fatalf("%s recorded no result", tool)
@@ -334,7 +334,7 @@ func TestAResultIsScreenedAgainAsItIsRecorded(t *testing.T) {
 	r := newRecordedResults(t)
 	const token = "orchard-known-token-93bc"
 	r.learn("Known token", token)
-	_, _, err := r.store.Evidence.CommitEvidenceToolResult(t.Context(), "root-1", r.dataDir, "command", map[string]any{"command": "show token"}, jsonText(t, map[string]any{"exit_code": 0, "stdout": token}))
+	_, _, err := r.store.Evidence.CommitEvidenceToolOutput(t.Context(), "root-1", r.dataDir, "command", map[string]any{"command": "show token"}, evidence.ToolOutput{Body: jsonText(t, map[string]any{"exit_code": 0, "stdout": token})}, "")
 	testutil.FailErr(t, "record result", err)
 	observation := deliveredPage(t, "notes-"+token+".txt", token+"\n")
 	handle, err := r.store.Evidence.CommitDeliveredSource(t.Context(), "root-1", observation)

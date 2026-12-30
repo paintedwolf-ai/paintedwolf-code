@@ -249,7 +249,7 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 	}}})
 	printed := "cat src/unseen.go\nsrc/unseen.go:42: claimed text"
 	portable := api.Message{Content: printed, ToolResult: &api.ToolResult{Content: printed, CommandProgram: &api.CommandProgramReceipt{ID: "program-receipt", ParentReceiptID: "actual-model-parent"}}}
-	err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "external -- fixture-program"}, &portable, true, printed, "", nil, "")
+	err := loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "external -- fixture-program"}, &portable, true, evidenceLayout{})
 	if err != nil {
 		t.Fatalf("commit portable result: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 		t.Fatal("portable external stdout populated legacy source evidence")
 	}
 	legacy := api.Message{Content: printed, ToolResult: &api.ToolResult{Content: printed}}
-	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat src/unseen.go"}, &legacy, true, printed, "", nil, "")
+	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat src/unseen.go"}, &legacy, true, evidenceLayout{})
 	if err != nil {
 		t.Fatalf("preserve current restricted command: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 			CommandProgram: &api.CommandProgramReceipt{ID: "program-receipt", ParentReceiptID: "actual-model-parent"},
 		},
 	}
-	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat main.go"}, &delivered, true, delivered.Content, "", nil, "")
+	err = loop.Batch.tagToolHandleOnCommit(t.Context(), "session", &api.Session{ID: "session"}, "command", map[string]any{"command": "cat main.go"}, &delivered, true, evidenceLayout{})
 	if err != nil {
 		t.Fatalf("commit portable source delivery result: %v", err)
 	}

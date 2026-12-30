@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
@@ -765,8 +766,7 @@ func TestCitationRecoveryReadsTheCitedRow(t *testing.T) {
 	rules, err := loader.LoadEffectivePolicy()
 	testutil.FailErr(t, "load policy", err)
 	f := wireRecordsSQLiteFixture(t, evidenceReaders("session", ""))
-	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	reach := toolreach.Offered([]string{"command"}).WithProgramTable(programs.WithRecordRelations(func(string, string) bool { return true }))
+	reach := promptstest.RecordsReach(t, recordrelations.Reach{}, "command")
 	ctx := toolreach.WithRequest(t.Context(), reach)
 	for _, code := range []policycode.Code{
 		policycode.SynthCitationUnverifiable, policycode.SubmitVerdictCitationUngrounded,
@@ -792,7 +792,7 @@ func TestCitationRecoveryReadsTheCitedRow(t *testing.T) {
 			script, _ := steps.Calls[0].Args["command"].(string)
 			out, delivered := runRecordsCommand(t, f, script)
 			if out.Status != 0 || len(delivered) != 1 || delivered[0].SourceDelivery == nil ||
-				delivered[0].SourceDelivery.Source.SourceID != "m1" {
+				delivered[0].SourceDelivery.Source.SourceID != "record:messages/m1" {
 				t.Fatalf("recovery %q returned status %d and records %+v", script, out.Status, delivered)
 			}
 		})

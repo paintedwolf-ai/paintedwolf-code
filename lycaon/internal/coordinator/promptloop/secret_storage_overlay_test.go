@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/mcp"
@@ -242,7 +244,6 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 			toolName:       "read",
 			toolArgs:       raw.ToolResult.ToolArgs,
 			toolMsg:        raw,
-			evidenceBody:   raw.ToolResult.Content,
 			handleEligible: true,
 		}, &last, st,
 	)
@@ -284,16 +285,20 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 		}}}},
 	} {
 		rendered := mcp.RenderToolResult(response)
+		const note = "fixture host note"
+		run := toolInvocation{content: guidance.JoinBodyAndFeedback(rendered.Body, note), feedback: note}
+		run.captures.mcpEvidence = rendered.MCP
+		framed := datamark.Frame("fixture", run.content, time.Now())
 		msg := api.Message{
-			ID: id, Role: api.MessageRoleTool, Content: rendered.Body,
-			ToolResult: &api.ToolResult{Tool: "mcp_custom_fetch", Content: rendered.Body, Outcome: api.ToolResultOutcomeCompleted},
+			ID: id, Role: api.MessageRoleTool, Origin: api.MessageOriginRetrieval, Content: framed,
+			ToolResult: &api.ToolResult{Tool: "mcp_custom_fetch", Content: framed, Outcome: api.ToolResultOutcomeCompleted},
 		}
 		recordedEvidence = ""
 		_, err := loop.Batch.persistClassifiedToolOutcome(t.Context(), sess.ID, sess, nil, toolCallOutcome{
-			toolName: msg.ToolResult.Tool, toolMsg: msg, evidenceBody: rendered.Body, mcpEvidence: rendered.MCP, handleEligible: true,
+			toolName: msg.ToolResult.Tool, toolMsg: msg, layout: run.evidenceLayout(), handleEligible: true,
 		}, &last, &promptLoopTurnState{})
 		testutil.FailErr(t, "store "+id, err)
-		if recordedEvidence == "" || strings.Contains(recordedEvidence, storageBoundarySecret) || strings.Contains(recordedEvidence, "hidden ") {
+		if recordedEvidence == "" || strings.Contains(recordedEvidence, note) || strings.Contains(recordedEvidence, storageBoundarySecret) || strings.Contains(recordedEvidence, "hidden ") {
 			t.Fatalf("%s did not record only screened and delivered content", id)
 		}
 	}

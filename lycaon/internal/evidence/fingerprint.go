@@ -26,7 +26,7 @@ type ResourceSpan struct {
 	End   int
 }
 
-// ToolOutput is the structured input to BuildEvidenceRecordFromOutput carrying
+// ToolOutput is the structured input to BuildEvidenceRecord carrying
 // the tool's raw body (without any appended host feedback note) and optional
 // protocol parts.
 type ToolOutput struct {
@@ -34,23 +34,9 @@ type ToolOutput struct {
 	MCP  *MCPContent
 }
 
-// BuildEvidenceRecord constructs one evidence row from a captured tool result.
-// Paths resolve against projectDir alone; use BuildEvidenceRecordRooted when
-// the session's workspace roots are available.
-func BuildEvidenceRecord(projectDir, toolName string, args map[string]any, content string) Record {
-	return BuildEvidenceRecordFromOutput(CitationRoots{ProjectDir: projectDir}, toolName, args, ToolOutput{Body: content})
-}
-
-// BuildEvidenceRecordRooted constructs one evidence row from a captured tool
-// result, resolving every observed path to its durable (root, scope-relative)
-// identity under the session's workspace roots.
-func BuildEvidenceRecordRooted(roots CitationRoots, toolName string, args map[string]any, content string) Record {
-	return BuildEvidenceRecordFromOutput(roots, toolName, args, ToolOutput{Body: content})
-}
-
-// BuildEvidenceRecordFromOutput constructs one evidence row from a tool's
+// BuildEvidenceRecord constructs one evidence row from a tool's
 // unenriched body and any structured protocol payload carried alongside it.
-func BuildEvidenceRecordFromOutput(roots CitationRoots, toolName string, args map[string]any, out ToolOutput) Record {
+func BuildEvidenceRecord(roots CitationRoots, toolName string, args map[string]any, out ToolOutput) Record {
 	rec := buildEvidenceRecord(roots, toolName, args, out)
 	if rec.Kind == "" {
 		return Record{}

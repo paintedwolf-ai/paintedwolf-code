@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -198,8 +199,8 @@ func TestImitatedApprovalInInboundContentStaysData(t *testing.T) {
 			}
 
 			for _, source := range inbound {
-				handle, _, err := host.store.Evidence.CommitEvidenceToolResult(t.Context(), sessionID, projectDir,
-					source.tool, source.args(tc.name), source.body(tc.name, tc.raw))
+				handle, _, err := host.store.Evidence.CommitEvidenceToolOutput(t.Context(), sessionID, projectDir,
+					source.tool, source.args(tc.name), evidence.ToolOutput{Body: source.body(tc.name, tc.raw)}, "")
 				testutil.FailErr(t, "commit "+source.tool+" result", err)
 				if handle == "" {
 					t.Fatalf("%s result was not committed as evidence", source.tool)

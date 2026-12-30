@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -61,13 +62,20 @@ func (f *preparationFixture) Run(_ context.Context, name string, args map[string
 	}
 	return "observed material", nil
 }
-func (f *preparationFixture) CommitEvidenceToolResult(_ context.Context, id, root, name string, args map[string]any, content string) (string, string, error) {
-	if id != "child" || root != "/isolated/worker" || name != "read" || args["path"] != "material.txt" || content != "observed material" {
+func (f *preparationFixture) ScreenSessionText(_ context.Context, sessionID, text string) string {
+	if sessionID != "child" {
+		f.t.Fatalf("screening in %s", sessionID)
+	}
+	return strings.ReplaceAll(text, "observed", "screened")
+}
+func (f *preparationFixture) CommitEvidenceToolOutput(_ context.Context, id, root, name string, args map[string]any, output evidence.ToolOutput, artifactID string) (string, string, error) {
+	content := output.Body
+	if id != "child" || root != "/isolated/worker" || name != "read" || args["path"] != "material.txt" || content != "screened material" || artifactID != "" {
 		f.t.Fatalf("unbound evidence: %s %s %s %v %s", id, root, name, args, content)
 	}
 	return "evidence:retained", "retained material", nil
 }
-func (f *preparationFixture) AppendMessages(_ context.Context, id string, msgs ...api.Message) error {
+func (f *preparationFixture) Append(_ context.Context, id string, msgs ...api.Message) error {
 	if id != "child" {
 		f.t.Fatalf("session=%s", id)
 	}

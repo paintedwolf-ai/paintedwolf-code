@@ -196,7 +196,7 @@ func TestEvaluateWorkerCitations_visualIntentIsSurfaceUngrounded(t *testing.T) {
 }
 
 func TestEvaluateWorkerCitations_pageMeasureUngrounded(t *testing.T) {
-	page := evidence.BuildEvidenceRecord("/tmp/proj", "capture_page", map[string]any{"url": "http://x"}, `{"log":["ok"],"snapshot":{"role":"document"}}`)
+	page := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: "/tmp/proj"}, "capture_page", map[string]any{"url": "http://x"}, evidence.ToolOutput{Body: `{"log":["ok"],"snapshot":{"role":"document"}}`})
 	ev := evidence.Ledger{Handles: map[string]evidence.Record{"page#1": page}}
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, []guidance.WorkerFindingInput{
 		{Evidence: "page#1", Line: 1, Excerpt: `"width": 120`},
@@ -205,7 +205,7 @@ func TestEvaluateWorkerCitations_pageMeasureUngrounded(t *testing.T) {
 		t.Fatalf("eval = %+v want %s", eval, policycode.PageMeasureUngrounded)
 	}
 
-	geom := evidence.BuildEvidenceRecord("/tmp/proj", "measure_page", map[string]any{"selectors": []any{"#box-a"}}, `{"elements":[{"selector":"#box-a","rect":{"width":120}}]}`)
+	geom := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: "/tmp/proj"}, "measure_page", map[string]any{"selectors": []any{"#box-a"}}, evidence.ToolOutput{Body: `{"elements":[{"selector":"#box-a","rect":{"width":120}}]}`})
 	ev2 := evidence.Ledger{Handles: map[string]evidence.Record{
 		"page#1":          page,
 		"page_geometry#1": geom,
@@ -256,9 +256,9 @@ func TestEvaluateSurfaceClaimComplete_pageSatisfies(t *testing.T) {
 }
 
 func TestEvaluateSurfaceClaimComplete_tuiSatisfies(t *testing.T) {
-	render := evidence.BuildEvidenceRecord("/tmp/proj", "render_view", nil, `{"ok":true}`)
-	tui := evidence.BuildEvidenceRecord("/tmp/proj", "terminal_snapshot", map[string]any{"id": "pty-1"},
-		`{"surface":"tui","state":{},"snapshot":{"lines":["TITLE"]},"log":[]}`)
+	render := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: "/tmp/proj"}, "render_view", nil, evidence.ToolOutput{Body: `{"ok":true}`})
+	tui := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: "/tmp/proj"}, "terminal_snapshot", map[string]any{"id": "pty-1"},
+		evidence.ToolOutput{Body: `{"surface":"tui","state":{},"snapshot":{"lines":["TITLE"]},"log":[]}`})
 	ev := evidence.Ledger{Handles: map[string]evidence.Record{
 		"render#1": render,
 		"tui#1":    tui,
@@ -302,8 +302,8 @@ func TestPrependHandleTag(t *testing.T) {
 // A layout number absent from the cited page capture is PAGE_MEASURE_UNGROUNDED
 // even when unrelated page_geometry records exist elsewhere in the session.
 func TestEvaluateWorkerCitations_pageMeasureFabricatedWithGeometryPresent(t *testing.T) {
-	page := evidence.BuildEvidenceRecord("/tmp/proj", "capture_page", map[string]any{"url": "http://x"}, `{"log":["ok"],"snapshot":{"role":"document"}}`)
-	geom := evidence.BuildEvidenceRecord("/tmp/proj", "measure_page", map[string]any{"selectors": []any{"#box-a"}}, `{"elements":[{"selector":"#box-a","rect":{"width":120}}]}`)
+	page := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: "/tmp/proj"}, "capture_page", map[string]any{"url": "http://x"}, evidence.ToolOutput{Body: `{"log":["ok"],"snapshot":{"role":"document"}}`})
+	geom := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: "/tmp/proj"}, "measure_page", map[string]any{"selectors": []any{"#box-a"}}, evidence.ToolOutput{Body: `{"elements":[{"selector":"#box-a","rect":{"width":120}}]}`})
 	ev := evidence.Ledger{Handles: map[string]evidence.Record{
 		"page#1":          page,
 		"page_geometry#1": geom,
@@ -318,12 +318,12 @@ func TestEvaluateWorkerCitations_pageMeasureFabricatedWithGeometryPresent(t *tes
 }
 
 func TestEvaluateWorkerCitations_surfaceSnapshotRefusalScope(t *testing.T) {
-	tui := evidence.BuildEvidenceRecord("/tmp/proj", "terminal_snapshot", map[string]any{"id": "pty-1"},
-		`{"surface":"tui","state":{},"snapshot":{"lines":["4 tests succeeded"]},"log":[]}`)
-	page := evidence.BuildEvidenceRecord("/tmp/proj", "capture_page", map[string]any{"url": "http://127.0.0.1/"},
-		`{"log":["ok"],"snapshot":{"role":"document","name":"Settings Dashboard"}}`)
-	geom := evidence.BuildEvidenceRecord("/tmp/proj", "measure_page", map[string]any{"selectors": []any{"#box"}},
-		`{"elements":[{"selector":"#box","rect":{"width":120}}]}`)
+	tui := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: "/tmp/proj"}, "terminal_snapshot", map[string]any{"id": "pty-1"},
+		evidence.ToolOutput{Body: `{"surface":"tui","state":{},"snapshot":{"lines":["4 tests succeeded"]},"log":[]}`})
+	page := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: "/tmp/proj"}, "capture_page", map[string]any{"url": "http://127.0.0.1/"},
+		evidence.ToolOutput{Body: `{"log":["ok"],"snapshot":{"role":"document","name":"Settings Dashboard"}}`})
+	geom := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: "/tmp/proj"}, "measure_page", map[string]any{"selectors": []any{"#box"}},
+		evidence.ToolOutput{Body: `{"elements":[{"selector":"#box","rect":{"width":120}}]}`})
 	ev := evidence.Ledger{Handles: map[string]evidence.Record{
 		"tui#1":           tui,
 		"page#1":          page,

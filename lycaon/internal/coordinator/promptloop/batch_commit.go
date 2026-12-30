@@ -32,7 +32,7 @@ func (l *toolBatch) persistClassifiedToolOutcome(
 	bindReviewResult(&out.toolMsg, st)
 	stored, transient := l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	st.noteDeliveryCoverage(out.deliveries)
-	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.evidenceBody, out.hostFeedback, out.mcpEvidence, out.outputBanner, st); err != nil {
+	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.layout, out.outputBanner, st); err != nil {
 		return history, err
 	}
 	history, err := l.Projection.appendStorageSafeMessages(ctx, sessionID, history, []api.Message{stored}, []*api.Message{transient}, st)
@@ -54,13 +54,14 @@ func (l *toolBatch) enrichToolRow(
 	stored *api.Message,
 	transient **api.Message,
 	handleEligible bool,
-	evidenceBody string,
-	hostFeedback string,
-	mcpEvidence *evidence.MCPContent,
+	layout evidenceLayout,
 	outputBanner string,
 	st *promptLoopTurnState,
 ) error {
-	if err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible, evidenceBody, hostFeedback, mcpEvidence, outputBanner); err != nil {
+	if transient != nil && *transient != nil {
+		layout.mcp = nil
+	}
+	if err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible, layout); err != nil {
 		return err
 	}
 	st.stateDeliveryCoverage(stored)
@@ -164,7 +165,7 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	// Handles mint as calls finish, so a parallel batch numbers them in
 	// completion order; the result is never stored untagged.
 	commit.st.noteDeliveryCoverage(out.deliveries)
-	if err := l.enrichToolRow(ctx, commit.sessionID, commit.sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.evidenceBody, out.hostFeedback, out.mcpEvidence, out.outputBanner, commit.st); err != nil {
+	if err := l.enrichToolRow(ctx, commit.sessionID, commit.sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.layout, out.outputBanner, commit.st); err != nil {
 		return err
 	}
 	rows, transients := []api.Message{stored}, []*api.Message{transient}
@@ -225,8 +226,46 @@ func stampCommitOrderTS(msg *api.Message, last *time.Time) {
 	msg.CreatedAt = now
 }
 
+// evidenceLayout carries the boundary and protocol offsets without retaining
+// a second copy of the unscreened result.
+type evidenceLayout struct {
+	note     string
+	endsLine bool
+	mcp      *evidence.MCPContent
+}
+
+func (run *toolInvocation) evidenceLayout() evidenceLayout {
+	if run.outputBanner != "" {
+		return evidenceLayout{note: run.outputBanner}
+	}
+	return evidenceLayout{
+		note:     run.feedback,
+		endsLine: strings.HasSuffix(run.content, "\n"),
+		mcp:      run.captures.mcpEvidence,
+	}
+}
+
+func (layout evidenceLayout) body(content string, origin api.MessageOrigin) (string, bool) {
+	if origin.IsExternallyAuthored() {
+		if body, ok := datamark.Unwrap(content); ok {
+			content = body
+			if !layout.endsLine {
+				content = strings.TrimSuffix(content, "\n")
+			}
+		}
+	}
+	if layout.note == "" {
+		return content, true
+	}
+	if content == layout.note {
+		return "", true
+	}
+	// A change to the note itself invalidates the boundary.
+	return strings.CutSuffix(content, "\n\n"+layout.note)
+}
+
 // tagToolHandleOnCommit persists the evidence record and stamps the host handle on the tool result.
-func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, msg *api.Message, eligible bool, evidenceBody, hostFeedback string, mcpEvidence *evidence.MCPContent, outputBanner string) error {
+func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, msg *api.Message, eligible bool, layout evidenceLayout) error {
 	if msg == nil {
 		return nil
 	}
@@ -240,30 +279,9 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 	if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Content) != "" {
 		content = msg.ToolResult.Content
 	}
-	// Evidence borrows bytes only from the screened message. A changed
-	// projection invalidates protocol offsets from the original response.
-	evBody := content
-	if msg.Origin.IsExternallyAuthored() {
-		if body, ok := datamark.Unwrap(content); ok {
-			evBody = strings.TrimSuffix(body, "\n")
-		}
-	}
-	suffix := hostFeedback
-	if outputBanner != "" {
-		suffix = outputBanner
-	}
-	if suffix != "" {
-		if evBody == suffix {
-			evBody = ""
-		} else if body, ok := strings.CutSuffix(evBody, "\n\n"+suffix); ok {
-			evBody = body
-		} else {
-			// Screening changed the note itself. Its boundary is unknown.
-			return nil
-		}
-	}
-	if evBody != evidenceBody {
-		mcpEvidence = nil
+	evBody, ok := layout.body(content, msg.Origin)
+	if !ok {
+		return nil
 	}
 	handle := ""
 	patchedBody := evBody
@@ -275,14 +293,14 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 		var err error
 		handle, patchedBody, err = l.Tools.Deps.CommitEvidenceToolResult(ctx, sessionID, sess, toolName, args, evidence.ToolOutput{
 			Body: evBody,
-			MCP:  mcpEvidence,
+			MCP:  layout.mcp,
 		}, artifactID)
 		if err != nil {
 			return fmt.Errorf("record %s evidence: %w", toolName, err)
 		}
 	}
 	if patchedBody != evBody {
-		content = guidance.JoinBodyAndFeedback(patchedBody, suffix)
+		content = guidance.JoinBodyAndFeedback(patchedBody, layout.note)
 	}
 	if handle == "" {
 		return nil
