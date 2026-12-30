@@ -292,7 +292,19 @@ func (p *handlerErrorProgram) fallbackEdgeAttainable(
 					}
 					return
 				case *ssa.FieldAddr:
-					// Reading an error field from a struct in the HTTP layer.
+					// Follow local stores into the struct field; if none are visible, report unresolved.
+					stored := false
+					if frefs := target.Referrers(); frefs != nil {
+						for _, fref := range *frefs {
+							if st, ok := fref.(*ssa.Store); ok && st.Addr == target {
+								stored = true
+								checkValue(st.Val, fn)
+							}
+						}
+					}
+					if !stored {
+						unresolved = append(unresolved, p.site(v, fn))
+					}
 					return
 				}
 			}
