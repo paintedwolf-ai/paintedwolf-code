@@ -83,10 +83,16 @@ func (f *failOnceAdvanceTopology) TryAutoAdvanceWithEntry(ctx context.Context, r
 	f.failNextAdvance = nil
 	f.mu.Unlock()
 	if err != nil {
-		run, _ := f.inner.Runs.Get(ctx, runID)
+		run, getErr := f.inner.Runs.Get(ctx, runID)
+		if getErr != nil {
+			return nil, 0, errors.Join(err, getErr)
+		}
 		var entryID int64
 		if run != nil {
-			vars, _ := f.inner.Runs.GetScaffoldVars(ctx, run.ID)
+			vars, varsErr := f.inner.Runs.GetScaffoldVars(ctx, run.ID)
+			if varsErr != nil {
+				return run, 0, errors.Join(err, varsErr)
+			}
 			entryID = runstate.PhaseWakeFromVars(vars, run).EntryID
 		}
 		return run, entryID, err
@@ -157,6 +163,46 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 		Catalog: func() (*extpacks.EffectiveCatalog, error) { return stock, nil },
 	})
 	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec}
+}
+
+func reconstructTopologyServicesForRestart(t *testing.T, prev *topologyAdvanceFixture, rec *recordingTopologyWorkers) (*workflow.Manager, *workflowadmin.Topology) {
+	t.Helper()
+	ctx := t.Context()
+	fresh := reconstructRoutesFixtureOnSameDB(t, prev.routesFixture)
+	wfMgr := fresh.handler.RunControl.Workflows
+	condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry on restart", err)
+	wfMgr.SetConditionRegistry(condReg)
+
+	sqlDB := fresh.sessions.DB()
+	records := workerrecords.New(sqlDB)
+	services := worker.NewSQLServices(sqlDB, 10)
+	queue, tasks := services.Queue, services.Tasks
+	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
+	topoRuntime := workertopology.New(records, queue, tasks)
+
+	rec.TopologyWorkers = topoRuntime
+	rec.dispatchAndSettle = func(dCtx context.Context, batchID, unitID string, result wire.WorkerResult) (*orchestration.TopologyUnit, error) {
+		return workertopologytest.DispatchAndSettle(dCtx, topoRuntime, queue, tasks, batchID, unitID, result)
+	}
+
+	stock := extpackstest.StockCatalog(t)
+	agentReg := orchestration.NewMemoryAgentRegistry()
+	testutil.FailErr(t, "load agent registry on restart", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
+
+	fresh.handler.Topology.Orchestrator = orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+		Workers: rec,
+		Agents:  agentReg,
+		Workflows: &orchestration.WorkflowRunLifecycle{
+			Runs:     wfMgr.Store.Runs,
+			Starts:   wfMgr.Starts,
+			Controls: wfMgr.Controls,
+			Policy:   wfMgr.Policy,
+			Topology: wfMgr.Phases,
+		},
+		Catalog: func() (*extpacks.EffectiveCatalog, error) { return stock, nil },
+	})
+	return wfMgr, fresh.handler.Topology
 }
 
 func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testing.T) {
@@ -875,17 +921,17 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 		t.Fatalf("run after retry exhaustion = (%q, %q), want (hunt, running)", heldRun.CurrentPhase, heldRun.Status)
 	}
 
-	// Simulate restart: RecoverOpenRuns replays the recorded hunt
-	// stages, advances to triage, and completes through to expand.
-	wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
-		if err := f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r); err != nil {
+	// Simulate a real restart: construct fresh workflow manager and topology handler over the same SQLite DB.
+	restartedMgr, restartedTopo := reconstructTopologyServicesForRestart(t, f, rec)
+	restartedMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if err := restartedTopo.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r); err != nil {
 			return workflow.WakeOutcomeError, err
 		}
 		return workflow.WakeOutcomeHeld, nil
 	}
-	testutil.FailErr(t, "RecoverOpenRuns after retry exhaustion", wfMgr.Children.RecoverOpenRuns(ctx))
+	testutil.FailErr(t, "RecoverOpenRuns after retry exhaustion", restartedMgr.Children.RecoverOpenRuns(ctx))
 	testutil.WaitFor(t, "restarted run advances through triage to expand", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		cur, getErr := restartedMgr.Store.Runs.Get(ctx, run.ID)
 		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
 	})
 	if got := rec.dispatched(); len(got) != 4 {
@@ -953,14 +999,10 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 
 	// Start topology; hunt finishes and advance is held at revision R1, enqueuing a held wake.
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
-	select {
-	case <-wakeReached:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for held wake to reach actionability check")
-	}
+	testutil.AwaitClosed(t, "held wake reached actionability check", wakeReached)
 
-	// Before the held wake is checked, advance the run out of hunt and re-enter
-	// hunt via a higher revision (simulating returning to the same phase).
+	// Before the held wake is checked, advance the run out of hunt AND re-enter
+	// hunt under a newer entry ID so suppression must compare EntryID (not just phase).
 	_, err = wfMgr.Phases.Advance(ctx, run.ID)
 	testutil.FailErr(t, "advance out of hunt", err)
 	advancedRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
@@ -968,13 +1010,22 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 	if advancedRun.Revision <= run.Revision {
 		t.Fatalf("expected revision to advance beyond %d, got %d", run.Revision, advancedRun.Revision)
 	}
+	reenteredVars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "get scaffold vars before re-entry", err)
+	reentryID := advancedRun.Revision + 1
+	reenteredVars = runstate.StampPhaseWake(reenteredVars, runstate.PhaseWakeRecord{
+		EntryID:       reentryID,
+		Kind:          runstate.PhaseWakeReenter,
+		Phase:         "hunt",
+		PreviousPhase: advancedRun.CurrentPhase,
+		WakeOwed:      true,
+	})
+	testutil.FailErr(t, "stamp re-entered hunt phase_wake", wfMgr.Store.State.UpdateVars(ctx, advancedRun, f.workDir, reenteredVars))
+	_, err = f.sessions.DB().ExecContext(ctx, `UPDATE workflow_runs SET current_phase = 'hunt', revision = ? WHERE id = ?`, reentryID, run.ID)
+	testutil.FailErr(t, "move run back into hunt with new entry ID", err)
 
 	close(gate)
-	select {
-	case <-delivered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for delayed held wake evaluation")
-	}
+	testutil.AwaitClosed(t, "delayed held wake evaluation", delivered)
 
 	mu.Lock()
 	gotPrompted := prompted

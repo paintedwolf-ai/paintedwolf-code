@@ -99,8 +99,20 @@ func (e Envelope) KickOptions() []kick.KickOption {
 	if e.BatchSeqSet {
 		opts = append(opts, kick.WithBatchSeq(e.BatchSeq))
 	}
-	if len(e.Vars) > 0 {
-		opts = append(opts, kick.WithVars(e.Vars))
+	vars := e.Vars
+	if e.AdvanceHeld != nil {
+		merged := make(map[string]any, len(e.Vars)+2)
+		for k, v := range e.Vars {
+			merged[k] = v
+		}
+		merged["advance_held"] = true
+		if phase := strings.TrimSpace(e.AdvanceHeld.PhaseID); phase != "" {
+			merged["advance_held_phase"] = phase
+		}
+		vars = merged
+	}
+	if len(vars) > 0 {
+		opts = append(opts, kick.WithVars(vars))
 	}
 	if len(e.WorkerDecisionRequest) > 0 {
 		req := workerDecisionFromMap(e.WorkerDecisionRequest)

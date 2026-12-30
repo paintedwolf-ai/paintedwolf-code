@@ -34,11 +34,22 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 	t.Run("unbound_phase_returns_nil_without_starting", func(t *testing.T) {
 		f := newTopologyAdvanceFixture(t, "")
 		ctx := t.Context()
-		run := &wire.WorkflowRun{
-			ID: "run-unbound", SessionID: f.sess.ID, WorkflowID: "bugbash",
-			WorkflowVersion: "1.1.1", CurrentPhase: "expand", Status: wire.WorkflowRunStatusRunning,
+		wfMgr := f.handler.RunControl.Workflows
+		run, err := wfMgr.Starts.StartHuman(ctx, f.sess.ID, wire.StartWorkflowRunRequest{
+			WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+		})
+		testutil.FailErr(t, "StartHuman bugbash", err)
+		// Advance past bound phases ("hunt", "triage") to unbound phase "expand".
+		_, err = wfMgr.Phases.Advance(ctx, run.ID)
+		testutil.FailErr(t, "advance to triage", err)
+		_, err = wfMgr.Phases.Advance(ctx, run.ID)
+		testutil.FailErr(t, "advance to expand", err)
+		unbound, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload unbound run", err)
+		if unbound.CurrentPhase != "expand" {
+			t.Fatalf("CurrentPhase = %q, want expand", unbound.CurrentPhase)
 		}
-		testutil.FailErr(t, "unbound phase start", f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run))
+		testutil.FailErr(t, "unbound phase start", f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, unbound))
 		if got := f.rec.dispatched(); len(got) != 0 {
 			t.Fatalf("dispatched stages for unbound phase = %v, want none", got)
 		}
@@ -63,6 +74,9 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 		testutil.FailErr(t, "reload run with open request", err)
 		if got.Status != wire.WorkflowRunStatusRunning {
 			t.Fatalf("status with open request = %q, want running (not held)", got.Status)
+		}
+		if dispatched := f.rec.dispatched(); len(dispatched) != 0 {
+			t.Fatalf("dispatched stages while request open = %v, want none", dispatched)
 		}
 	})
 

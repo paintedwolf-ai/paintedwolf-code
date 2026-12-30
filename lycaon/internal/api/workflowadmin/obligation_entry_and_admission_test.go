@@ -569,13 +569,20 @@ func testObligationAdmissionCancelSerializesWithGuard(t *testing.T) {
 		t.Fatalf("EnsureOnEnter returned before entering admission guard: %v", err)
 	}
 
-	// Start Cancel while GuardAdmission holds the per-run lock inside RequestFull.
+	// Start Cancel while GuardAdmission holds the per-run lock inside RequestFull,
+	// and synchronize until Cancel has actually entered Controls before releasing.
+	cancelReached := make(chan struct{})
+	origCtrlRuns := wfMgr.Controls.Runs
+	wfMgr.Controls.Runs = &notifyGetRunsRepo{RunsRepository: origCtrlRuns, entered: cancelReached}
+	defer func() { wfMgr.Controls.Runs = origCtrlRuns }()
+
 	cancelDone := make(chan error, 1)
 	go func() {
 		_, cErr := wfMgr.Controls.Cancel(ctx, run.ID, "")
 		cancelDone <- cErr
 	}()
 
+	testutil.AwaitClosed(t, "Cancel entered before session lock", cancelReached)
 	// Cancel cannot complete before GuardAdmission releases the per-run lock.
 	select {
 	case err := <-cancelDone:
@@ -600,7 +607,7 @@ func testObligationAdmissionCancelSerializesWithGuard(t *testing.T) {
 }
 
 func testObligationAdmissionSimultaneousEnsure(t *testing.T) {
-	f, scanStore, _, _, run, def, _ := setupObligationAdmissionFixture(t, "simultaneous-ensure-flow")
+	f, scanStore, _, gated, run, def, _ := setupObligationAdmissionFixture(t, "simultaneous-ensure-flow")
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
 
@@ -614,20 +621,41 @@ func testObligationAdmissionSimultaneousEnsure(t *testing.T) {
 	})
 	testutil.FailErr(t, "commit entry2", wfMgr.Store.State.UpdateVars(ctx, run, f.workDir, vars2))
 
-	var wg sync.WaitGroup
-	errs := make(chan error, 2)
-	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs <- wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def)
-		}()
+	// Hold the first EnsureOnEnter inside GuardAdmission so the second EnsureOnEnter
+	// is forced to contend on the session lock before the first finishes.
+	gated.mu.Lock()
+	gated.armedInside = true
+	gated.mu.Unlock()
+
+	err1 := make(chan error, 1)
+	go func() {
+		err1 <- wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def)
+	}()
+	select {
+	case <-gated.insideObserved:
+	case e := <-err1:
+		t.Fatalf("first EnsureOnEnter returned before entering admission guard: %v", e)
 	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		testutil.FailErr(t, "simultaneous EnsureOnEnter", err)
+
+	secondReached := make(chan struct{})
+	origObRuns := wfMgr.Obligations.Runs
+	wfMgr.Obligations.Runs = &notifyGetRunsRepo{RunsRepository: origObRuns, entered: secondReached}
+	defer func() { wfMgr.Obligations.Runs = origObRuns }()
+
+	err2 := make(chan error, 1)
+	go func() {
+		err2 <- wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def)
+	}()
+	testutil.AwaitClosed(t, "second EnsureOnEnter contended on admission", secondReached)
+	select {
+	case e := <-err2:
+		t.Fatalf("second EnsureOnEnter completed while first still held admission lock (err=%v)", e)
+	default:
 	}
+
+	close(gated.insideRelease)
+	testutil.FailErr(t, "first EnsureOnEnter", <-err1)
+	testutil.FailErr(t, "second EnsureOnEnter", <-err2)
 	passes2, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry2)
 	testutil.FailErr(t, "passes2", err)
 	if len(passes2) != 1 {
@@ -1196,6 +1224,18 @@ func testTransientGetScaffoldVarsErrorOnResumedEntry(t *testing.T) {
 	if len(passes) != 1 {
 		t.Fatalf("passes after retry = %d, want 1", len(passes))
 	}
+}
+
+type notifyGetRunsRepo struct {
+	runstate.RunsRepository
+	once    sync.Once
+	entered chan struct{}
+}
+
+func (r *notifyGetRunsRepo) Get(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
+	run, err := r.RunsRepository.Get(ctx, runID)
+	r.once.Do(func() { close(r.entered) })
+	return run, err
 }
 
 type notifyCleanupRunReader struct {
