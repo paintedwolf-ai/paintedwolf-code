@@ -215,6 +215,11 @@ func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation,
 // runProducer opens the evaluator's descriptor scope only after reached-owner
 // admission and accepted-draft preparation. Capture then owns the actual streams.
 func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, stderr *trackingWriter, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
+	tracker := d.run.beginOpTracker()
+	ctx, err = d.run.observeSources(ctx, tracker)
+	if err != nil {
+		return ownerFailure(err), err
+	}
 	if err := d.publication.publishAccepted(ctx, request.Invocation); err != nil {
 		result := ownerFailure(err)
 		// Preparation has its own child receipt; this producer never ran.
@@ -223,8 +228,6 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	}
 	ctx, releasePins := tools.WithDraftPins(ctx)
 	defer releasePins()
-	tracker := d.run.beginOpTracker()
-	ctx = d.run.observeSources(ctx, tracker)
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)

@@ -68,7 +68,8 @@ func TestAProgramsOwnDownloadsMarkEverythingItWrote(t *testing.T) {
 	for _, external := range []bool{true, false} {
 		run := &programRun{tc: tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}}}
 		tracker := run.beginOpTracker()
-		ctx := run.observeSources(t.Context(), tracker)
+		ctx, err := run.observeSources(t.Context(), tracker)
+		testutil.FailErr(t, "observe sources", err)
 		exchange := evidence.ExchangeProvenance{External: external, AnyOutput: true}
 		var want []string
 		if external {

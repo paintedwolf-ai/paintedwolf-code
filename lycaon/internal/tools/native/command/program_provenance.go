@@ -259,15 +259,17 @@ func (r *programRun) captureBeforeCustody(ctx context.Context, tracker *opProven
 }
 
 // observeSources lets an operation report what it reads, receives and changes.
-func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTracker) context.Context {
-	_, _, _ = r.captureBeforeCustody(ctx, tracker)
+func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTracker) (context.Context, error) {
+	if _, _, err := r.captureBeforeCustody(ctx, tracker); err != nil {
+		return ctx, unreadableOrigins(ctx, err)
+	}
 	changes := r.fileChangeObserver(ctx, tracker)
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
 	ctx = evidence.WithContentReadObserver(ctx, func(path string) { r.recordReadPath(ctx, tracker, r.normalizeProvenancePath(path)) })
 	ctx = evidence.WithContentOriginsReader(ctx, tracker.contentOrigins)
 	ctx = evidence.WithUnpackFilesObserver(ctx, r.unpackFilesObserver(ctx))
-	return evidence.WithFileChangeObserver(ctx, changes)
+	return evidence.WithFileChangeObserver(ctx, changes), nil
 }
 
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
@@ -436,11 +438,12 @@ func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools
 	run := &programRun{tc: tc, custody: r.Provenance}
 	run.provenance.fallback = r.Provenance
 	run.provenance.directWriteID = uuid.NewString()
-	if _, _, err := run.storedCustody(ctx); err != nil {
-		return ctx, nil, unreadableOrigins(ctx, err)
-	}
 	tracker := run.beginOpTracker()
-	return run.observeSources(ctx, tracker), func() error {
+	observed, err := run.observeSources(ctx, tracker)
+	if err != nil {
+		return ctx, nil, err
+	}
+	return observed, func() error {
 		endCtx := context.WithoutCancel(ctx)
 		run.finishOpTracker(endCtx, tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
 		prov, err := run.programHTTPProvenance(endCtx)
