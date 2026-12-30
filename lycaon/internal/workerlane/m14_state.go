@@ -2,7 +2,9 @@ package workerlane
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -53,6 +55,9 @@ func (s M14State) PromotionUnsettled(ctx context.Context, jobID string) (bool, e
 func (s M14State) Readiness(_ context.Context, root string) (bool, error) {
 	snap, ok := s.BranchState(root)
 	if !ok {
+		if _, err := os.Lstat(root); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
 		return false, nil
 	}
 	return snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation, nil

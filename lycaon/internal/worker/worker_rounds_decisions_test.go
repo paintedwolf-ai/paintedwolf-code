@@ -1353,6 +1353,7 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-replace", "implement", workID
 			return nil
@@ -1464,6 +1465,7 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 		WorkerRecords: f.records,
 		Reviews:       f.ops,
 		Plan:          plan,
+		ComposePrompt: testComposePrompt,
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-planned", "implement", workID
 			return nil

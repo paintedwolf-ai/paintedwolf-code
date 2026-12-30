@@ -546,8 +546,12 @@ func (s *Service) historyResultStates(ctx context.Context, actor workerrecords.A
 	if err != nil {
 		return nil, nil, err
 	}
+	allRounds, err := s.Reader.Records.Rounds(ctx, actor, snap.Worker.ID)
+	if err != nil {
+		return nil, nil, err
+	}
 	evalSnap := snap
-	evalSnap.Rounds = rounds
+	evalSnap.Rounds = allRounds
 	evalSnap.Dispositions = make(map[string]workerrecords.Disposition, len(dispositions))
 	for _, d := range dispositions {
 		evalSnap.Dispositions[d.ResultID] = d
