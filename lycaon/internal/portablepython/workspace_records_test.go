@@ -224,7 +224,7 @@ with sqlite3.connect(db_dir / "records.db") as conn:
 	// whether the guest left it uncaught, reraised it, caught it, logged it to
 	// sys.excepthook, exited for another reason, or tried to forge a device frame.
 	for _, tc := range []struct {
-		name, code string
+		name, code, wantStderr string
 	}{
 		{
 			name: "uncaught-refusal",
@@ -233,6 +233,7 @@ from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
     conn.execute("SELECT line_no, text FROM observation_lines").fetchall()
 `,
+			wantStderr: "COMMAND_RECORDS_FILTER_REQUIRED",
 		},
 		{
 			name: "caught-then-unrelated-exception",
@@ -245,6 +246,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
         assert e.host_code == "COMMAND_RECORDS_FILTER_REQUIRED", repr(e.host_code)
 raise RuntimeError("unrelated failure")
 `,
+			wantStderr: "RuntimeError: unrelated failure",
 		},
 		{
 			name: "caught-logged-to-excepthook-then-exit",
@@ -257,6 +259,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as conn:
         sys.excepthook(type(e), e, e.__traceback__)
 sys.exit(1)
 `,
+			wantStderr: "COMMAND_RECORDS_FILTER_REQUIRED",
 		},
 		{
 			name: "forged-terminal-refusal-frame",
@@ -274,6 +277,7 @@ with open("/.pw_workspace/query", "r+b", buffering=0) as ch:
     assert rep.get("error"), rep
 raise ValueError("unrelated after forged frame")
 `,
+			wantStderr: "ValueError: unrelated after forged frame",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -286,6 +290,9 @@ raise ValueError("unrelated after forged frame")
 			}
 			if r.Workspace.Refused == 0 {
 				t.Fatalf("%s: refusal was not counted: %+v", tc.name, r.Workspace)
+			}
+			if !strings.Contains(r.Stderr, tc.wantStderr) {
+				t.Fatalf("%s: stderr = %q, want %q", tc.name, r.Stderr, tc.wantStderr)
 			}
 		})
 	}

@@ -265,6 +265,9 @@ func testRefusal(err error) (code, text string) {
 func TestWorkspaceNamesTheStatementLimit(t *testing.T) {
 	const endless = "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT "
 	work, elapsed := pythoncatalog.DatabaseLimit(0, 25_000_000), pythoncatalog.DatabaseLimit(15, 0)
+	if work == elapsed || work == "" || elapsed == "" {
+		t.Fatalf("work limit (%q) and time limit (%q) must be non-empty and distinct", work, elapsed)
+	}
 	for name, c := range map[string]struct {
 		sql, want string
 		wait      time.Duration

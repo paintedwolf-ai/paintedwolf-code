@@ -168,8 +168,15 @@ except FileNotFoundError:
 		t.Fatalf("case-insensitive stat failed: exit=%d stop=%+v stdout=%q stderr=%q", statOut.ExitCode, statOut.Stop, statOut.Stdout, statOut.Stderr)
 	}
 
+	// Positive control: when authorized, os.listdir("$db") returns the authorized database.
+	listOkOut := run(`import os; print(os.listdir("$db"))`)
+	if listOkOut.ExitCode != 0 || listOkOut.Stop != nil || !strings.Contains(listOkOut.Stdout, "App.db") {
+		t.Fatalf("authorized listdir failed: exit=%d stop=%+v stdout=%q stderr=%q", listOkOut.ExitCode, listOkOut.Stop, listOkOut.Stdout, listOkOut.Stderr)
+	}
+
 	listErrCode := `
-import os
+import os, stat
+assert stat.S_ISDIR(os.stat("$db").st_mode)
 try:
     got = os.listdir("$db")
     print("unexpected:", got)

@@ -345,18 +345,23 @@ with sqlite3.connect("$db/src.db") as db:
 func TestWorkspaceGuestRevocation(t *testing.T) {
 	for _, failure := range []string{"query", "settlement"} {
 		t.Run(failure, func(t *testing.T) {
+			rootDir := t.TempDir()
 			h := &guestAuthority{revokeAfterLoad: failure == "query", failClose: failure == "settlement"}
-			resp := runAuthorizedGuest(t, t.TempDir(), `
+			resp := runAuthorizedGuest(t, rootDir, `
 import sqlite3
 db=sqlite3.connect("$db/src.db")
 try:
     print(db.execute("SELECT path FROM calls").fetchall())
+    open("staged.txt", "w").write("unsettled")
 except sqlite3.Error as e:
     assert "private-a" not in str(e) and "/.pw_workspace/query" not in str(e)
     print("denied")
 `, h)
 			if !h.loaded.Load() || resp.CleanCompletion || resp.ExitCode != 0 || (failure == "query" && resp.Stdout != "denied\n") || (failure == "settlement" && resp.Workspace.Rows != 1) {
 				t.Fatalf("loaded=%v clean=%v exit=%d usage=%+v out=%q stderr=%q", h.loaded.Load(), resp.CleanCompletion, resp.ExitCode, resp.Workspace, resp.Stdout, resp.Stderr)
+			}
+			if _, statErr := os.Stat(filepath.Join(rootDir, "staged.txt")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("%s: staged file leaked to host root on revoked/failed close: err=%v", failure, statErr)
 			}
 		})
 	}
