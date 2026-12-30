@@ -24,7 +24,7 @@ func startDetached(t *testing.T, script string) (*Detached, string) {
 	cmd.Env = append(os.Environ(), "READY="+ready)
 	started, err := StartDetached(cmd, 200*time.Millisecond)
 	testutil.FailErr(t, "start", err)
-	t.Cleanup(started.Stop)
+	t.Cleanup(func() { started.Stop() })
 	return started, ready
 }
 

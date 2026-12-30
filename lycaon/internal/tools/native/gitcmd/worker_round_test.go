@@ -53,11 +53,12 @@ func newSecondRoundHarness(t *testing.T) *harness {
 	privateGit, err := workspace.OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
 	manager := workspace.NewManager(branches, adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()), workspace.Filesystem{}).WithPrivateGit(privateGit)
-	queue := worker.NewSQLServices(sqlDB, 4).Queue
+	services := worker.NewSQLServices(sqlDB, 4)
+	queue := services.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
-	queue.Branches.SetWorkerLanes(&worker.WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(queue)})
+	queue.Branches.SetWorkerLanes(&worker.WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(services.Tasks)})
 	service := workerworkspace.New(nil, nil, func(string) (tools.BranchWorkspace, error) { return testutil.CompleteBranchWorkspace{}, nil })
 	t.Cleanup(service.Close)
 	service.SetBranches(queue.Branches)
@@ -115,7 +116,7 @@ func TestEveryGitToolReachesTheRepositoryOfALaterRound(t *testing.T) {
 		"history": func(t *testing.T, h *harness, _ native.GitMutations) error {
 			recorded := &recordedRoots{}
 			h.tc.Source.GitMutations = recorded
-			if _, err := tools.GitHistoryContext(t.Context(), h.tc); err != nil {
+			if _, err := tools.GitHistoryContext(t.Context(), h.tc, h.root); err != nil {
 				return err
 			}
 			if !slices.Contains(recorded.paths, h.root) {

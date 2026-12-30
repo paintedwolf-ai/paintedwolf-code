@@ -70,16 +70,20 @@ func (s *Store) Background(ctx context.Context, run Run) error {
 		err := tx.QueryRowContext(ctx, `
 			UPDATE process_runs SET backgrounded = 1
 			WHERE handle = ? AND attempt = ? AND incarnation = ? AND backgrounded = 0
-			RETURNING session_id, backgrounded, ended_at, COALESCE(sub_state, ''), COALESCE(reason, ''), COALESCE(refusals, 0)
-		`, run.Handle, run.Attempt, s.incarnation).Scan(&to.session, &to.backgrounded, &endedAt, &end.SubState, &end.Reason, &end.UnshownRefusals)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && !endedAt.Valid) {
+			RETURNING session_id, backgrounded, ended_at, COALESCE(outcome, ''), COALESCE(sub_state, ''), COALESCE(reason, ''), COALESCE(refusals, 0)
+		`, run.Handle, run.Attempt, s.incarnation).Scan(&to.session, &to.backgrounded, &endedAt, &end.Outcome, &end.SubState, &end.Reason, &end.UnshownRefusals)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && end.Outcome == "") {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if end.At, err = db.ParseTime(endedAt.String); err != nil {
-			return err
+		if endedAt.Valid {
+			if end.At, err = db.ParseTime(endedAt.String); err != nil {
+				return err
+			}
+		} else {
+			end.At = time.Now()
 		}
 		return openOwed(ctx, tx, to, run, end)
 	})

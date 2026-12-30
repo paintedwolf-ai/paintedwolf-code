@@ -351,7 +351,7 @@ func TestPTYCloseReportsWhatTheStopLeftRunning(t *testing.T) {
 			kind: processKindPTY, mode: JobModeBackground, running: true,
 			processRuntimeState: processRuntimeState{done: make(chan struct{})},
 			processIOState: processIOState{
-				buffer: NewRingBuffer(DefaultRingBufferBytes), pty: leftoverPTY{},
+				buffer: newRingBuffer(DefaultRingBufferBytes, &outputSequence{}, func() time.Duration { return 0 }), pty: leftoverPTY{},
 				ptyOutputDone: make(chan struct{}), screen: newPTYScreen(80, 24),
 			},
 		}

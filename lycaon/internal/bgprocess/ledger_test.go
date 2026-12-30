@@ -92,7 +92,7 @@ func TestProgramJobCarriesItsStagesSettledRefusals(t *testing.T) {
 		t.Fatalf("completion refusals = %+v", completions)
 	}
 	jobs := r.LedgerJobs("session")
-	if len(jobs) != 1 || !jobs[0].Exited || jobs[0].ExitCode != 1 || jobs[0].Refusals != len(refusals.Refusals) {
+	if len(jobs) != 1 || !jobs[0].Exited || jobs[0].ExitCode != 1 || jobs[0].Refusals == nil || *jobs[0].Refusals != len(refusals.Refusals) {
 		t.Fatalf("ledger = %+v", jobs)
 	}
 }
