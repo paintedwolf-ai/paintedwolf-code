@@ -1,4 +1,25 @@
+import { API_OPERATIONS } from "../../src/api/operations.generated.ts";
+
 const SRC = "src/**/*.{ts,tsx}";
+
+// POST operations that only read, check, test, or preview without mutating host state.
+const READ_ONLY_POST_OPERATIONS = new Set([
+  "checkMcpProviders",
+  "checkScanners",
+  "importDetectionPack",
+  "previewHistoryRetention",
+  "refreshHostResources",
+  "refreshProviderModels",
+  "resolveSocketGrant",
+  "testProvider",
+  "testWebResearchProvider",
+]);
+
+const SETTINGS_WRITE_OPERATIONS = Object.entries(API_OPERATIONS)
+  .filter(([name, op]) => op.method !== "GET" && !READ_ONLY_POST_OPERATIONS.has(name))
+  .map(([name]) => name)
+  .sort()
+  .join("|");
 
 /** Native bridges, persistence and navigation each have one module that reaches them. */
 export default [
@@ -278,7 +299,8 @@ export default [
     files: ["src/components/settings/**/*.{ts,tsx}"],
     ignores: ["src/components/settings/settings-write-error.ts"],
     syntax: [
-      "CallExpression[callee.property.name=/^(updateApprovalsSettings|updateDetectionPack|deleteDetectionPack|updateExtensionConfiguration|updateExtensionMetaPack|updateExtensionPack|updateExtensionUnit|deleteExtensionMetaPack|deleteExtensionPack|installExtensionMetaPack|installExtensionPack|applyExtensionMetaPack|applyExtensionPackProfile|reloadExtensionPack|updateHistoryStorage|pruneHistory|createHistoryProtection|deleteHistoryProtection|updateHostResource|updateLimitsSettings|updateMcpProvider|createMcpProvider|deleteMcpProvider|refreshMcpProvider|startMcpOAuth|cancelMcpOAuth|completeMcpOAuth|revokeMcpOAuth|updateModelPolicySettings|updatePowerSettings|updatePricingSettings|refreshPricingSource|updateProjectScanner|deleteProjectScanners|createScanner|deleteScanner|replaceScannerSlot|updateSecurityScannersSettings|createProvider|updateProvider|deleteProvider|replaceProviderCredential|deleteProviderCredential|selectLocalModel|deleteLocalModel|cancelLocalModelTransfer|repairLocalGeneration|loadLocalGeneration|updateReviewSettings|updateTrustSettings|updateWebResearchProvider|updateWebResearchSettings|replaceWebResearchCredential|deleteWebResearchCredential|createApprovalGrant|revokeApprovalGrants|revokeElevatedAccess|clearLocalData)$/]:not(Property[key.name='write'] *)",
+      `CallExpression[callee.property.name=/^(${SETTINGS_WRITE_OPERATIONS})$/]:not(Property[key.name='write'] *)`,
+      "CallExpression[callee.property.name='importDetectionPack']:not(Property[key.name='write'] *):not(:has(Property[key.name='dry_run'][value.value=true]))",
     ],
     seed: {
       file: "src/components/settings/security/DeviceTrustPanel.tsx",
@@ -288,6 +310,16 @@ export default [
       {
         file: "src/components/settings/security/DeviceTrustPanel.tsx",
         code: `export const save = (writer: { run(spec: unknown): Promise<unknown> }, client: { updateTrustSettings(body: unknown): Promise<unknown> }) => writer.run({ setting: "Device trust", write: () => client.updateTrustSettings({}) });`,
+        errors: 0,
+      },
+      {
+        file: "src/components/settings/security/DetectionPackImportDialog.tsx",
+        code: `export const commit = (client: { importDetectionPack(body: unknown): Promise<unknown> }) => client.importDetectionPack({ path: "/pack", dry_run: false });`,
+        errors: 1,
+      },
+      {
+        file: "src/components/settings/security/DetectionPackImportDialog.tsx",
+        code: `export const preview = (client: { importDetectionPack(body: unknown): Promise<unknown> }) => client.importDetectionPack({ path: "/pack", dry_run: true });`,
         errors: 0,
       },
     ],

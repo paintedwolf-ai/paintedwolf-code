@@ -63,11 +63,12 @@ export function DataSettingsPanel(props: Props) {
     setStatusMessage(undefined);
     await writer.run({
       setting: "Backup restore",
-      write: async ({ client: c }) => {
+      write: async ({ client: c, markAnswered }) => {
         if (!c) return;
         const result = await runRestoreBackup(c, beginTransfer());
         if (result.kind === "failed") {
           setStagedMessage(undefined);
+          markAnswered();
           throw new Error(result.detail);
         }
         if (result.kind === "staged") {
@@ -78,6 +79,7 @@ export function DataSettingsPanel(props: Props) {
             await restartAppBackend();
             setStagedMessage(DATA_SETTINGS_COPY.restoreRestarted);
           } catch (err) {
+            markAnswered();
             throw err instanceof Error
               ? err
               : new Error(DATA_SETTINGS_COPY.restoreRestartFailed);

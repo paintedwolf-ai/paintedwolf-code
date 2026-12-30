@@ -408,13 +408,13 @@ export function ScannersSettingsPanel(props: Props) {
             parallelism: runtime.parallelism,
           },
         }),
-      onSuccess: (_res, attempt) => {
+      reload: async (_res, attempt) => {
+        await reload();
         if (!attempt.isCurrent() || opGen !== scopeGen) return;
         setCustomOpen(false);
         setCustomDraft(emptyCustomDraft());
         setCommandText("");
       },
-      reload: () => reload(),
       isVisible: () => !disposed && opGen === scopeGen,
       formatError: (err) => catchNotice(err, C.createError).message,
       showInline: (message, err, phase) =>

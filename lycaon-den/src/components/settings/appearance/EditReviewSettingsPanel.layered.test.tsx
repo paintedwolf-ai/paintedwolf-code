@@ -139,9 +139,11 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
     fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/edited.ts" } });
     flush();
 
-    await waitFor(() => expect(getReviewSettings).toHaveBeenCalledWith("proj-1"));
-    expect(settingsStore.state.review?.revision).toBe("rev-after-skip");
-    expect(settingsStore.state.error).toContain("review settings changed");
+    await waitFor(() => {
+      expect(getReviewSettings).toHaveBeenCalledWith("proj-1");
+      expect(settingsStore.state.review?.revision).toBe("rev-after-skip");
+      expect(settingsStore.state.error).toContain("review settings changed");
+    });
   });
 
   it("does not carry drafts across scope switches", async () => {
@@ -1163,6 +1165,93 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       expect(updateReviewSettings).toHaveBeenNthCalledWith(
         2,
         { review_paths: [{ tool: "write", path: "src/a.ts" }], expected_revision: "rev-2" },
+        "proj-1",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps conflict refresh counted as part of the in-flight save so the next save uses the refreshed revision", async () => {
+    vi.useFakeTimers();
+    try {
+      let releaseRefresh!: (res: ReviewSettingsResponse) => void;
+      const getReviewSettings = vi.fn().mockImplementationOnce(
+        () =>
+          new Promise<ReviewSettingsResponse>((resolve) => {
+            releaseRefresh = resolve;
+          }),
+      );
+      const updateReviewSettings = vi
+        .fn()
+        .mockRejectedValueOnce(
+          new LycaonApiError("conflict", 409, API_ERROR_CODE.SOURCE_WRITE_CONFLICT),
+        )
+        .mockResolvedValueOnce({
+          scope: "project",
+          review_paths: [{ tool: "write", path: "src/c.ts" }],
+          owned_review_paths: [{ tool: "write", path: "src/c.ts" }],
+          inherited_review_paths: [],
+          revision: "rev-3",
+          merged_from: ["bundled", "project"],
+        });
+      const client = stubClient({ updateReviewSettings, getReviewSettings });
+      const appStore = createAppStore();
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview({
+        scope: "project",
+        review_paths: [{ tool: "write", path: "src/a.ts" }],
+        owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
+        inherited_review_paths: [],
+        revision: "rev-1",
+        merged_from: ["bundled", "project"],
+      });
+      const projects = mockProjectsStore([
+        { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
+      ] as never);
+
+      render(() => (
+        <EditReviewSettingsPanel
+          client={client}
+          appStore={appStore}
+          settingsStore={settingsStore}
+          projects={projects}
+          projectId="proj-1"
+          alwaysProjectScope
+        />
+      ));
+      flush();
+
+      // Trigger first edit -> conflicts on rev-1 and starts conflict refresh.
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/b.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(450);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+      expect(getReviewSettings).toHaveBeenCalledTimes(1);
+
+      // While conflict refresh is pending, autoSave must still treat the save as in-flight (no second save).
+      await vi.advanceTimersByTimeAsync(450);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+
+      // Conflict refresh finishes with rev-2 -> subsequent edit saves with rev-2 (not stale rev-1).
+      releaseRefresh({
+        scope: "project",
+        review_paths: [{ tool: "write", path: "src/remote.ts" }],
+        owned_review_paths: [{ tool: "write", path: "src/remote.ts" }],
+        inherited_review_paths: [],
+        revision: "rev-2",
+        merged_from: ["bundled", "project"],
+      });
+      await vi.advanceTimersByTimeAsync(50);
+
+      fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/c.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(updateReviewSettings).toHaveBeenCalledTimes(2);
+      expect(updateReviewSettings).toHaveBeenNthCalledWith(
+        2,
+        { review_paths: [{ tool: "write", path: "src/c.ts" }], expected_revision: "rev-2" },
         "proj-1",
       );
     } finally {

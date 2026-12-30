@@ -147,17 +147,47 @@ export function EditReviewSettingsPanel(props: Props) {
     inFlightScopeKey = saveScopeKey;
     inFlightPayloadJson = JSON.stringify(payloadRules);
     let nextReviewForTrailing: ReviewSettingsResponse | undefined;
+    let conflictRefresh: ReviewSettingsResponse | undefined;
     await writer.run({
       setting: "Review settings",
       isVisible: () => writer.isMounted() && activeScopeKey() === saveScopeKey,
-      write: ({ client: startClient }) =>
-        startClient.updateReviewSettings(
-          {
-            review_paths: payloadRules,
-            ...(expectedRevision ? { expected_revision: expectedRevision } : {}),
-          },
-          projectId,
-        ),
+      write: async ({ client: startClient }) => {
+        try {
+          return await startClient.updateReviewSettings(
+            {
+              review_paths: payloadRules,
+              ...(expectedRevision ? { expected_revision: expectedRevision } : {}),
+            },
+            projectId,
+          );
+        } catch (err) {
+          if (
+            activeScopeKey() === saveScopeKey &&
+            err instanceof LycaonApiError &&
+            err.code === API_ERROR_CODE.SOURCE_WRITE_CONFLICT
+          ) {
+            try {
+              conflictRefresh = await startClient.getReviewSettings(projectId);
+            } catch {
+              // Keep conflict error visible even if reload fails.
+            }
+          }
+          throw err;
+        }
+      },
+      onError: () => {
+        if (activeScopeKey() === saveScopeKey) {
+          failedVersion = savedVersion;
+          if (conflictRefresh) {
+            baseRulesJson = JSON.stringify(ownedRulesOf(conflictRefresh));
+            if (draftVersion === savedVersion) {
+              draftBaseRevision = conflictRefresh.revision;
+              lastSyncedVersion = savedVersion;
+            }
+            props.settingsStore.actions.setReview(conflictRefresh);
+          }
+        }
+      },
       onSuccess: (updated) => {
         nextReviewForTrailing = updated;
         if (activeScopeKey() === saveScopeKey) {
@@ -167,23 +197,6 @@ export function EditReviewSettingsPanel(props: Props) {
             lastSyncedVersion = savedVersion;
           }
           props.settingsStore.actions.setReview(updated);
-        }
-      },
-      onError: (err, { client: startClient }) => {
-        if (activeScopeKey() === saveScopeKey) {
-          failedVersion = savedVersion;
-          if (err instanceof LycaonApiError && err.code === API_ERROR_CODE.SOURCE_WRITE_CONFLICT) {
-            void startClient.getReviewSettings(projectId).then((refreshed) => {
-              if (activeScopeKey() === saveScopeKey) {
-                baseRulesJson = JSON.stringify(ownedRulesOf(refreshed));
-                if (draftVersion === savedVersion) {
-                  draftBaseRevision = refreshed.revision;
-                  lastSyncedVersion = savedVersion;
-                }
-                props.settingsStore.actions.setReview(refreshed);
-              }
-            }).catch(() => undefined);
-          }
         }
       },
       onFinally: () => {

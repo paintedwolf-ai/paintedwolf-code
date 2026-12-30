@@ -114,12 +114,12 @@ export function createMcpAddProvider({ currentClient, projectId, projectLocal, c
           typeof startProjectId === "string" ? startProjectId : undefined,
         ),
       onSuccess: () => {
-        setAddOpen(false);
-        setAddStep("pick");
+        selectProviderId(id);
       },
       reload: async () => {
         await reloadProviders();
-        selectProviderId(id);
+        setAddOpen(false);
+        setAddStep("pick");
       },
       onFinally: () => {
         if (writer.isMounted()) setAddBusy(false);
@@ -142,13 +142,13 @@ export function createMcpAddProvider({ currentClient, projectId, projectLocal, c
           { source: "recipe", recipe_id: recipe.id },
           typeof startProjectId === "string" ? startProjectId : undefined,
         ),
-      onSuccess: () => {
+      onSuccess: (created) => {
+        selectProviderId(created.id);
+      },
+      reload: async () => {
+        await reloadProviders();
         setAddOpen(false);
         setAddStep("pick");
-      },
-      reload: async (created) => {
-        await reloadProviders();
-        selectProviderId(created.id);
       },
       onFinally: () => {
         if (writer.isMounted()) setAddBusy(false);
