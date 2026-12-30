@@ -66,8 +66,17 @@ function reportAuxiliaryChromeError(session: Session, err: unknown): void {
   noticeReporterFor(sessionScope(session.project_id, session.id)).reportError(err);
 }
 
-const latestReplayTokenByStore = new WeakMap<AppStore, number>();
+const latestReplayTokenByStore = new WeakMap<AppStore, Map<string, number>>();
 let bootstrapInstallSerial = 0;
+
+function latestReplayTokensFor(appStore: AppStore): Map<string, number> {
+  let tokens = latestReplayTokenByStore.get(appStore);
+  if (!tokens) {
+    tokens = new Map();
+    latestReplayTokenByStore.set(appStore, tokens);
+  }
+  return tokens;
+}
 
 /** Install store-backed bootstrap slices and return the resulting view epoch. */
 export function installSessionBootstrapChrome(
@@ -85,7 +94,7 @@ export function installSessionBootstrapChrome(
 
 /**
  * Installs a bootstrap snapshot, runs `hydrate`, and guarantees cursor replay
- * on every exit unless a later-installed bootstrap for the same store has
+ * on every exit unless a later-installed bootstrap for the same chat has
  * already replayed from its own cursor.
  */
 export async function applySessionBootstrapWithReplay<T>(
@@ -100,12 +109,14 @@ export async function applySessionBootstrapWithReplay<T>(
   },
 ): Promise<T> {
   const installToken = ++bootstrapInstallSerial;
+  const session = opts.session ?? bootstrap.session;
+  const sessionKey = session.id.trim();
   let epoch: number;
   try {
     epoch = installSessionBootstrapChrome(
       appStore,
       bootstrap,
-      opts.session ?? bootstrap.session,
+      session,
       opts.continuationFetch,
     );
   } finally {
@@ -114,12 +125,13 @@ export async function applySessionBootstrapWithReplay<T>(
   try {
     return await opts.hydrate(epoch);
   } finally {
+    const tokens = latestReplayTokensFor(appStore);
     if (
       opts.resumeEvents !== false &&
       bootstrap.event_cursor &&
-      (latestReplayTokenByStore.get(appStore) ?? 0) < installToken
+      (tokens.get(sessionKey) ?? 0) < installToken
     ) {
-      latestReplayTokenByStore.set(appStore, installToken);
+      tokens.set(sessionKey, installToken);
       (opts.resumeAfter ?? resumeProjectEventsAfter)(bootstrap.event_cursor);
     }
   }

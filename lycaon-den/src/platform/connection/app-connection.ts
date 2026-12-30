@@ -199,7 +199,7 @@ export function attachKnownBackend(
   void invalidateContributionFrame();
   appStore.actions.setSidecarStatus("connecting");
   const generation = host.generation;
-  const verified = host.handshake(client, generation).then(async (hostInfo) => {
+  const verified = host.handshake(client, generation).then((hostInfo) => {
     host.assertCurrent(generation, client);
     if (!hostInfo.compatible) {
       appStore.actions.setSidecarStatus("connected");
@@ -209,13 +209,11 @@ export function attachKnownBackend(
     resubscribeForegroundProjectEvents(appStore);
     const current = appStore.state.currentSession;
     if (current?.id) {
-      try {
-        await reconcileActiveScope(appStore, client, projectsRegistry(), {
-          onSessionGone: handleSessionGone,
-          resumeVisible: true,
-          shouldApply: () => generation === host.generation && host.client === client,
-        });
-      } catch (err) {
+      void reconcileActiveScope(appStore, client, projectsRegistry(), {
+        onSessionGone: handleSessionGone,
+        resumeVisible: true,
+        shouldApply: () => generation === host.generation && host.client === client,
+      }).catch((err) => {
         if (
           generation === host.generation &&
           host.client === client &&
@@ -223,7 +221,7 @@ export function attachKnownBackend(
         ) {
           noticeReporterFor(sessionScope(current.project_id, current.id)).reportError(err);
         }
-      }
+      });
     }
     return true;
   }).catch(() => {
