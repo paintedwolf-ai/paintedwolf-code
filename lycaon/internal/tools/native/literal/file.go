@@ -171,6 +171,10 @@ func elfExecutable(data []byte) bool {
 	return (class == 1 || class == 2) && (encoding == 1 || encoding == 2) && version == 1
 }
 
+// FileHeaderBytes is the maximum prefix read for file signature inspection,
+// including the PE header offset ceiling (e_lfanew + 24 <= FileHeaderBytes).
+const FileHeaderBytes = 64 << 10
+
 // peExecutable requires MZ, a bounded e_lfanew, the PE signature, and a complete
 // 20-byte COFF file header following the signature.
 func peExecutable(data []byte) bool {
@@ -178,7 +182,7 @@ func peExecutable(data []byte) bool {
 		return false
 	}
 	offset := int64(binary.LittleEndian.Uint32(data[0x3c:]))
-	return offset >= 0x40 && offset+24 <= int64(len(data)) && bytes.Equal(data[offset:offset+4], []byte("PE\x00\x00"))
+	return offset >= 0x40 && offset+24 <= FileHeaderBytes && offset+24 <= int64(len(data)) && bytes.Equal(data[offset:offset+4], []byte("PE\x00\x00"))
 }
 
 func runFile(inv *invocation) error {
@@ -245,7 +249,7 @@ func (inv *invocation) identifyOperand(field commandprogram.Field) (identificati
 	if err != nil || in == nil {
 		return identification{}, false, err
 	}
-	const headerBytes = (64 << 10) + utf8.UTFMax
+	const headerBytes = FileHeaderBytes + utf8.UTFMax
 	if memory := inv.owners.Revisions.Memory; memory != nil {
 		release, err := memory.Reserve(inv.ctx, headerBytes+1)
 		if err != nil {
