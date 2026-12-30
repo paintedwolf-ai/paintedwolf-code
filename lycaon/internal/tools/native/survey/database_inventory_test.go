@@ -39,7 +39,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{}}
 			tc.Source.EditorDocuments = docs
 			for _, name := range []string{"pkg/dirty.py", "pkg/new.py", "ignored/new.py", "pkg/local-new.py", "pkg/private/new.py", "pkg/.secret.py"} {
-				docs.drafts[name] = tools.EditorDocumentText{ID: name, Path: name, RootID: "r1", Revision: 2, Text: "draft", Dirty: true, Absent: name != "pkg/dirty.py" && name != "pkg/.secret.py"}
+				docs.drafts[name] = tools.EditorDocumentText{ID: name, Path: name, RootID: "r1", Revision: 2, Text: "draft", Absent: name != "pkg/dirty.py" && name != "pkg/.secret.py"}
 			}
 			v, _, _ := scopedSource(t, root, tc)
 			catalog := sourcecatalog.New()

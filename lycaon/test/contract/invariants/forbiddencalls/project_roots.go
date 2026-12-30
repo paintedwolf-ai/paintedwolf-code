@@ -68,7 +68,7 @@ var projectRoots = []invariants.Invariant{{
 				if sel.Sel.Name == "RootRefsFrom" && r.Exempt(f.Site(call.Pos())) {
 					return
 				}
-				r.ReportAt(call.Pos(), "calls %s inside internal/worker; read the job's recorded roots via TaskRootRefs", sel.Sel.Name)
+				r.ReportAt(call.Pos(), f.Site(call.Pos()), "calls %s inside internal/worker; read the job's recorded roots via TaskRootRefs", sel.Sel.Name)
 			})
 		}
 	},

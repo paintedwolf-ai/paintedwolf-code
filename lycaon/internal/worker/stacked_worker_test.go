@@ -1170,9 +1170,7 @@ func TestStackedMultiAncestorUndoDropPersistsAcrossAllContributors(t *testing.T)
 		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "original\n")
 		assertFileHolds(t, filepath.Join(f.source, next.file), next.want)
 	}
-	}
 }
-
 
 func TestOpenLiveOverlayPredicateMatchesFilterLiveOverlays(t *testing.T) {
 	ctx := t.Context()

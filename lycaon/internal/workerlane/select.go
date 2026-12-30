@@ -158,7 +158,7 @@ func (f Facts) HasUnlandedBase() bool {
 // HoldsOpenWork reports whether the lane still holds unsettled changes that
 // belong to its existing folders and must be settled before switching folders.
 func (f Facts) HoldsOpenWork() bool {
-	if f.PromotionUnsettled || f.RecoveryRequired || f.HoldersUnresolved || f.HasUnlandedBase() || f.BaseState == BaseStateUnknown {
+	if f.PromotionUnsettled || f.RecoveryRequired || f.HasUnlandedBase() || f.BaseState == BaseStateUnknown {
 		return true
 	}
 	switch f.LastChange {

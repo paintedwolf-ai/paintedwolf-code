@@ -376,7 +376,6 @@ func TestTopLevelInitMarkerDoesNotRevokeReads(t *testing.T) {
 								RootID:   tc.Source.Roots[0].ID,
 								Revision: 1,
 								Text:     "",
-								Dirty:    true,
 								Absent:   true,
 							},
 						},

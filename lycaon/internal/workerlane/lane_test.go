@@ -592,32 +592,32 @@ func TestResultUnchangedProofAndContradictions(t *testing.T) {
 		wantErr    bool
 	}{
 		{
-			name: "complete_aborted_with_report_is_unchanged",
+			name:   "complete_aborted_with_report_is_unchanged",
 			status: "complete", merge: "aborted", resultJSON: `{"status":"complete","summary":"no edits"}`,
 			want: true,
 		},
 		{
-			name: "failed_aborted_is_never_unchanged",
+			name:   "failed_aborted_is_never_unchanged",
 			status: "failed", merge: "aborted", resultJSON: `{"status":"failed","summary":"err"}`,
 			want: false,
 		},
 		{
-			name: "canceled_aborted_is_never_unchanged",
+			name:   "canceled_aborted_is_never_unchanged",
 			status: "canceled", merge: "aborted", resultJSON: `{"status":"canceled","summary":"stopped"}`,
 			want: false,
 		},
 		{
-			name: "complete_aborted_missing_report_is_not_proof",
+			name:   "complete_aborted_missing_report_is_not_proof",
 			status: "complete", merge: "aborted", resultJSON: "",
 			want: false,
 		},
 		{
-			name: "complete_aborted_with_sealed_overlay_is_contradiction_error",
+			name:   "complete_aborted_with_sealed_overlay_is_contradiction_error",
 			status: "complete", merge: "aborted", overlayID: "ov-1", resultJSON: `{"status":"complete"}`,
 			wantErr: true,
 		},
 		{
-			name: "complete_aborted_with_changed_paths_is_contradiction_error",
+			name:   "complete_aborted_with_changed_paths_is_contradiction_error",
 			status: "complete", merge: "aborted", resultJSON: `{"status":"complete","change_report":{"changed_paths":["a.go"]}}`,
 			wantErr: true,
 		},

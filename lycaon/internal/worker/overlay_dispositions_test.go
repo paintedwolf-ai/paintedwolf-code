@@ -154,7 +154,6 @@ func (l overlayPendingSessionLister) ListLiveOverlaysForSession(ctx context.Cont
 // Changed-path proof, grounding, and baseline enforcement
 // =============================================================================
 
-
 // Host changed-path proof equals independent outside diff across create, edit,
 // rename, delete, gitignored, and binary files regardless of what the worker reports;
 // empty/read-only leg reports no changed paths; absent/unreadable baseline blocks promotion.
@@ -349,7 +348,6 @@ func TestOverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
 
 // Dispositions (landed, rejected, shelved) and typed refusals
 // =============================================================================
-
 
 type overlayDispositionHarness struct {
 	*overlaySQLFixture
@@ -601,7 +599,6 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 
 // Verification receipts & multi-worker overlay merge plan
 // =============================================================================
-
 
 // A mutable preview requires matching settled checks and fresh trunk observations.
 func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {

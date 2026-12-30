@@ -42,6 +42,15 @@ func (d *databaseDrafts) OpenDocument(_ context.Context, _ string, _ sourcebranc
 	return doc, ok, nil
 }
 
+func (d *databaseDrafts) DraftFile(_ context.Context, _, documentID string, _ int64) (tools.EditorDraftFile, error) {
+	for _, doc := range d.drafts {
+		if doc.ID == documentID {
+			return tools.EditorDraftFile{Document: doc, Content: doc.Text, Bytes: []byte(doc.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
+}
+
 func TestDatabaseDraftInventory(t *testing.T) {
 	root := t.TempDir()
 	for name, text := range map[string]string{"saved.py": "published", ".gitignore": "ignored*.py\n", "ignored.py": "excluded"} {
@@ -52,7 +61,7 @@ func TestDatabaseDraftInventory(t *testing.T) {
 	docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{}}
 	tc.Source.EditorDocuments = docs
 	for _, name := range []string{"draft.py", "saved.py", "ignored_draft.py", ".hidden.py"} {
-		docs.drafts[name] = tools.EditorDocumentText{ID: name, Path: name, RootID: "r1", Revision: 1, Text: "one", Absent: name != "saved.py", Dirty: true}
+		docs.drafts[name] = tools.EditorDocumentText{ID: name, Path: name, RootID: "r1", Revision: 1, Text: "one", Absent: name != "saved.py"}
 	}
 	boundary := testfixture.Boundary(t)
 	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
@@ -242,7 +251,7 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 				tc := testfixture.Context(root)
 				tc.Identity.ProjectID = "p"
 				docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{}}
-				draft := tools.EditorDocumentText{RootID: "r1", ID: "editor", Path: "open.py", Dirty: true, Absent: true, Text: "def live(): pass\n", Revision: 1}
+				draft := tools.EditorDocumentText{RootID: "r1", ID: "editor", Path: "open.py", Absent: true, Text: "def live(): pass\n", Revision: 1}
 				if phase == "revision" || phase == "retired" || phase == "reopened" {
 					docs.drafts[draft.Path] = draft
 				}

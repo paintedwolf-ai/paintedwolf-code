@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -404,19 +405,37 @@ func (a realEditorDocuments) OpenDocument(ctx context.Context, projectID string,
 	if err != nil || !ok {
 		return tools.EditorDocumentText{}, false, err
 	}
-	sha, err := d.DraftSHA256()
-	if err != nil {
-		return tools.EditorDocumentText{}, false, err
+	if d.IsItsFile() {
+		base := d.BaseSHA256
+		if d.Absent {
+			base = ""
+		}
+		return tools.EditorDocumentText{
+			ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
+			Revision: d.Revision, Text: d.Draft, SHA256: d.BaseSHA256, BaseSHA256: base,
+			Encoding: d.Encoding, EOL: d.EOL, IsItsFile: true, Diverged: d.Diverged, Absent: d.Absent, ReadWhole: true,
+		}, true, nil
 	}
+	file, err := a.DraftFile(ctx, projectID, d.ID, 0)
+	return file.Document, err == nil, err
+}
+
+func (a realEditorDocuments) DraftFile(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	file, err := a.service.DraftFile(ctx, projectID, documentID, revision)
+	if err != nil {
+		return tools.EditorDraftFile{}, err
+	}
+	d := file.Document
 	base := d.BaseSHA256
 	if d.Absent {
 		base = ""
 	}
-	return tools.EditorDocumentText{
+	doc := tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
-		Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: base,
-		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, ReadWhole: true,
-	}, true, nil
+		Revision: d.Revision, Text: d.Draft, SHA256: textfile.SHA256(file.Bytes), BaseSHA256: base,
+		Encoding: d.Encoding, EOL: d.EOL, IsItsFile: d.IsItsFile(), Diverged: d.Diverged, Absent: d.Absent, ReadWhole: true,
+	}
+	return tools.EditorDraftFile{Document: doc, Content: file.Content, Bytes: file.Bytes}, nil
 }
 
 func (a realEditorDocuments) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
@@ -444,15 +463,17 @@ func (a realEditorDocuments) ApplyAgentEdit(ctx context.Context, projectID strin
 			return tools.EditorDocumentApplied{}, err
 		}
 	}
-	sha, err := res.Document.DraftSHA256()
-	if err != nil {
-		return tools.EditorDocumentApplied{}, err
+	sha := res.Document.BaseSHA256
+	if !res.Document.IsItsFile() {
+		if file, ferr := a.service.DraftFile(ctx, projectID, res.Document.ID, res.Document.Revision); ferr == nil {
+			sha = textfile.SHA256(file.Bytes)
+		}
 	}
 	return tools.EditorDocumentApplied{
 		Document: tools.EditorDocumentText{
 			ID: res.Document.ID, FileID: res.Document.FileID, RootID: res.Document.RootID, Path: res.Document.Path,
 			Revision: res.Document.Revision, Text: res.Document.Draft, SHA256: sha, BaseSHA256: res.Document.BaseSHA256,
-			Encoding: res.Document.Encoding, EOL: res.Document.EOL, Dirty: res.Document.Dirty, Diverged: res.Document.Diverged, Absent: res.Document.Absent, ReadWhole: true,
+			Encoding: res.Document.Encoding, EOL: res.Document.EOL, IsItsFile: res.Document.IsItsFile(), Diverged: res.Document.Diverged, Absent: res.Document.Absent, ReadWhole: true,
 		},
 		Saved: res.Saved, HeldVersionID: res.HeldVersionID, PublicationError: res.PublicationError,
 	}, nil

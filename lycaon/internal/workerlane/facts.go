@@ -208,16 +208,29 @@ func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, 
 	case ChangeShelved:
 		f.BaseState = BaseStateShelved
 	case ChangeNone:
-		if baseRounds, rErr := s.records.Rounds(ctx, actor, ref.WorkerID); rErr == nil {
-			for _, r := range baseRounds {
-				if r.JobID == ref.JobID {
-					if h, hErr := r.ResultBase(); hErr == nil && h.Changed() {
-						f.BaseState = BaseStateOpen
-						return nil
-					}
-					break
-				}
+		baseRounds, err := s.records.Rounds(ctx, actor, ref.WorkerID)
+		if err != nil {
+			return err
+		}
+		for _, r := range baseRounds {
+			if r.JobID != ref.JobID {
+				continue
 			}
+			h, hErr := r.ResultBase()
+			if hErr == nil {
+				if h.Changed() {
+					f.BaseState = BaseStateOpen
+				} else {
+					f.BaseState = BaseStateUnchanged
+				}
+				return nil
+			}
+			if !errors.Is(hErr, workerrecords.ErrSourceUnavailable) {
+				f.BaseState = BaseStateUnknown
+				f.BaseUnknownReason = hErr.Error()
+				return nil
+			}
+			break
 		}
 		unchanged, uErr := s.records.ResultUnchanged(ctx, ref.JobID)
 		if uErr != nil {

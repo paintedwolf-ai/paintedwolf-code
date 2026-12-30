@@ -61,7 +61,7 @@ func TestModuleEvidence(t *testing.T) {
 			tc.Identity.ProjectID = "p"
 			if test.name == "draft" {
 				tc.Source.EditorDocuments = &databaseDrafts{drafts: map[string]tools.EditorDocumentText{
-					"go.mod": {ID: "mod", Path: "go.mod", RootID: "r1", Revision: 1, Text: strings.Replace(manifest, "v1.2.3", test.version, 1), Dirty: true},
+					"go.mod": {ID: "mod", Path: "go.mod", RootID: "r1", Revision: 1, Text: strings.Replace(manifest, "v1.2.3", test.version, 1)},
 				}}
 			}
 			view, src, _ := scopedSource(t, root, tc)
