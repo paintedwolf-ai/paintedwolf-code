@@ -581,3 +581,89 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
             text=True,
         )
         self.assertNotEqual(damaged.returncode, 0, "damaged failed-tests file must fail finalize")
+
+    def test_repeat_requires_one_passed_subtest_per_dynamic_failure(self):
+        mode_file = self.root / "repeat-two-dynamic-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package repdynamicpair\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestDynamicPair(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tswitch strings.TrimSpace(string(mode)) {\n'
+            '\tcase "fail":\n'
+            '\t\tt.Run("run-11111111-1111-1111-1111-111111111111", func(t *testing.T) { t.Fatal("first failed") })\n'
+            '\t\tt.Run("run-22222222-2222-2222-2222-222222222222", func(t *testing.T) { t.Fatal("second failed") })\n'
+            '\tcase "exact-second":\n'
+            '\t\tt.Run("run-22222222-2222-2222-2222-222222222222", func(t *testing.T) {})\n'
+            '\tcase "one":\n'
+            '\t\tt.Run("run-33333333-3333-3333-3333-333333333333", func(t *testing.T) {})\n'
+            '\tcase "two":\n'
+            '\t\tt.Run("run-33333333-3333-3333-3333-333333333333", func(t *testing.T) {})\n'
+            '\t\tt.Run("run-44444444-4444-4444-4444-444444444444", func(t *testing.T) {})\n'
+            "\t}\n"
+            "}\n"
+        )
+        self._commit_package_source("repdynamicpair", "dynamic_pair_test.go", source, "Add paired dynamic subtest fixture")
+        self._run_initial_failure("repdynamicpair")
+
+        # Exact match settles its own failure first, leaving the other failure open.
+        mode_file.write_text("exact-second")
+        exact_only = self._run_replay()
+        self.assertNotEqual(exact_only.returncode, 0, exact_only.stdout + "\n" + exact_only.stderr)
+        self.assertIn("run-11111111-1111-1111-1111-111111111111", exact_only.stdout + "\n" + exact_only.stderr)
+
+        # Fresh failure with two dynamic subtests: one dynamic pass leaves one open, two passes go green.
+        mode_file.write_text("fail")
+        self._run_initial_failure("repdynamicpair")
+        mode_file.write_text("one")
+        one_pass = self._run_replay()
+        self.assertNotEqual(one_pass.returncode, 0, one_pass.stdout + "\n" + one_pass.stderr)
+        combined = one_pass.stdout + "\n" + one_pass.stderr
+        self.assertIn("cannot be confirmed", combined)
+        self.assertIn("run-22222222-2222-2222-2222-222222222222", combined)
+
+        mode_file.write_text("two")
+        two_passes = self._run_replay()
+        self.assertEqual(two_passes.returncode, 0, two_passes.stdout + "\n" + two_passes.stderr)
+
+    def test_repeat_rejects_eight_digit_date_substitution(self):
+        mode_file = self.root / "repeat-eight-digit-date-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package repcompactdate\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestCompactDate(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tif strings.TrimSpace(string(mode)) == "fail" {\n'
+            '\t\tt.Run("20250101", func(t *testing.T) { t.Fatal("compact date failed") })\n'
+            "\t\treturn\n"
+            "\t}\n"
+            '\tt.Run("20250102", func(t *testing.T) {})\n'
+            "}\n"
+        )
+        self._commit_package_source("repcompactdate", "compact_date_test.go", source, "Add compact date fixture")
+        self._run_initial_failure("repcompactdate")
+
+        mode_file.write_text("pass")
+        replay = self._run_replay()
+        self.assertNotEqual(replay.returncode, 0, replay.stdout + "\n" + replay.stderr)
+        self.assertIn("20250101", replay.stdout + "\n" + replay.stderr)
+
+    def test_repeat_rejects_missing_or_damaged_manifest_lists(self):
+        source = (
+            'package repbadmanifest\n\nimport "testing"\n\n'
+            'func TestBadManifest(t *testing.T) { t.Fatal("boom") }\n'
+        )
+        self._commit_package_source("repbadmanifest", "bad_manifest_test.go", source, "Add damaged manifest fixture")
+        manifest_path, original = self._run_initial_failure("repbadmanifest")
+
+        missing = {k: v for k, v in original.items() if k not in ("failed_tests", "failed_packages_without_tests")}
+        manifest_path.write_text(json.dumps(missing), encoding="utf-8")
+        replay_missing = self._run_replay()
+        self.assertNotEqual(replay_missing.returncode, 0, replay_missing.stdout + "\n" + replay_missing.stderr)
+
+        damaged = {**original, "failed_tests": "not-a-list"}
+        manifest_path.write_text(json.dumps(damaged), encoding="utf-8")
+        replay_damaged = self._run_replay()
+        self.assertNotEqual(replay_damaged.returncode, 0, replay_damaged.stdout + "\n" + replay_damaged.stderr)
