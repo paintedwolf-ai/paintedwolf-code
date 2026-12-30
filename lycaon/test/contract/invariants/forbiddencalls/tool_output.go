@@ -21,7 +21,7 @@ var toolOutput = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Rel, "json.%s on a path to model context; use literaljson.Marshal", ref.Object.Name)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "json.%s on a path to model context; use literaljson.Marshal", ref.Object.Name)
 			}, jsonTargets...)
 		}
 	},
@@ -30,8 +30,8 @@ var toolOutput = []invariants.Invariant{{
 	Claim:   "Tool results echo repository bytes, so compaction routes by tool identity, never by a marker the output may quote.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/llm/compaction")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/llm/compaction/chunk_compactor.go:strategyFor:Contains", Reason: "reads the banner of an earlier compaction, after tool results have taken their own route"},
-		{Key: "internal/llm/compaction/tool_compaction_banner.go:withoutPriorCompactionBanner:Index", Reason: "removes a banner before the JSON body and selects no route"},
+		{Call: "check", Finding: "violation", Key: "internal/llm/compaction/chunk_compactor.go:(*ChunkCompactor).strategyFor:Contains", Reason: "reads the banner of an earlier compaction, after tool results have taken their own route"},
+		{Call: "check", Finding: "violation", Key: "internal/llm/compaction/tool_compaction_banner.go:withoutPriorCompactionBanner:Index", Reason: "removes a banner before the JSON body and selects no route"},
 	},
 	Check: func(r *invariants.Run) {
 		var searches []invariants.Identity
@@ -41,7 +41,7 @@ var toolOutput = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal/llm/compaction") {
 			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a matcher value contains no routing marker"), func(call *ast.CallExpr, id invariants.Identity) {
 				if _, constant := invariants.PolicyCodeID(r, f, r.Argument(call, 1)); constant {
-					r.ReportAt(call.Pos(), f.Site(call.Pos())+":"+id.Name, "strings.%s looks for a fixed marker in content; route by tool identity", id.Name)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos()) + ":" + id.Name}, "strings.%s looks for a fixed marker in content; route by tool identity", id.Name)
 				}
 			}, searches...)
 		}
@@ -51,11 +51,11 @@ var toolOutput = []invariants.Invariant{{
 	Claim:   "Tool visuals attach in one place, promptloop, through AttachToolResult, whose returned content the tool result carries.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/visual", "AttachToolResult")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/coordinator/promptloop/tool_result_message.go", Reason: "the one tool-result path that attaches visuals"},
-		{Key: "internal/visual/sidecar.go:AttachToolResult", Reason: "stamps the tool call when attaching the result"},
-		{Key: "internal/visual/store.go:LiveToolRecordingMeta", Reason: "uses the invocation ID supplied by the caller for a live recording preview"},
-		{Key: "internal/visual/store.go:prepareEntry", Reason: "preserves the existing tool call ID from entry.Meta while validating the stored bytes"},
-		{Key: "internal/visual/storage_state.go:metaFromRecord", Reason: "restores the stamp from persisted metadata"},
+		{Call: "check", Finding: "violation", Key: "internal/coordinator/promptloop/tool_result_message.go", Reason: "the one tool-result path that attaches visuals"},
+		{Call: "check", Finding: "violation", Key: "internal/visual/sidecar.go:AttachToolResult", Reason: "stamps the tool call when attaching the result"},
+		{Call: "check", Finding: "violation", Key: "internal/visual/store.go:LiveToolRecordingMeta", Reason: "uses the invocation ID supplied by the caller for a live recording preview"},
+		{Call: "check", Finding: "violation", Key: "internal/visual/store.go:prepareEntry", Reason: "preserves the existing tool call ID from entry.Meta while validating the stored bytes"},
+		{Call: "check", Finding: "violation", Key: "internal/visual/storage_state.go:metaFromRecord", Reason: "restores the stamp from persisted metadata"},
 	},
 	Check: func(r *invariants.Run) {
 		producers := 0
@@ -70,19 +70,19 @@ var toolOutput = []invariants.Invariant{{
 					}
 					for _, rhs := range node.Rhs {
 						if isAttachToolResultCall(rhs) {
-							r.ReportAt(rhs.Pos(), f.Rel, "attaches a tool visual outside promptloop")
+							r.ReportAt(rhs.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "attaches a tool visual outside promptloop")
 						}
 						if id, ok := node.Lhs[0].(*ast.Ident); ok && id.Name == "_" && isAttachToolResultCall(rhs) {
-							r.ReportAt(rhs.Pos(), f.Site(rhs.Pos())+":discard", "discards AttachToolResult's stamped content")
+							r.ReportAt(rhs.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(rhs.Pos()) + ":discard"}, "discards AttachToolResult's stamped content")
 						}
 					}
 				case *ast.ExprStmt:
 					if isAttachToolResultCall(node.X) {
-						r.ReportAt(node.Pos(), f.Site(node.Pos())+":discard", "discards AttachToolResult's stamped content")
+						r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(node.Pos()) + ":discard"}, "discards AttachToolResult's stamped content")
 					}
 				case *ast.CompositeLit:
 					if invariants.TypeName(node.Type) == "VisualArtifact" && setsField(node, "ToolCallID") {
-						r.ReportAt(node.Pos(), f.Site(node.Pos()), "VisualArtifact{ToolCallID: ...} bypasses the AttachToolResult stamp")
+						r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(node.Pos())}, "VisualArtifact{ToolCallID: ...} bypasses the AttachToolResult stamp")
 					}
 				}
 				return true
@@ -151,16 +151,16 @@ func isAttachToolResultCall(expr ast.Expr) bool {
 
 // literalJSONExempt emit JSON that never reaches model context.
 var literalJSONExempt = []invariants.Exemption{
-	{Key: "internal/scan/output/ledger_export.go", Reason: "HTTP SARIF/OpenVEX attachment exports; not model tool output"},
-	{Key: "internal/scan/bundled/build_identity.go", Reason: "packaged build identity hashing"},
-	{Key: "internal/scan/bundled/consumer_finalize.go", Reason: "consumer finalization record artifact"},
-	{Key: "internal/scan/bundled/consumer_qualification.go", Reason: "consumer qualification report artifact"},
-	{Key: "internal/scan/bundled/release_audit.go", Reason: "offline release audit artifact"},
-	{Key: "internal/scan/bundled/release_evidence.go", Reason: "authenticated release evidence artifact"},
-	{Key: "internal/scan/dedup.go", Reason: "internal dedup hash; payload never reaches LLM"},
-	{Key: "internal/scan/findings/inventory_revision.go", Reason: "inventory revision hash; payload never reaches LLM"},
-	{Key: "internal/scan/store_results.go", Reason: "SQL persistence; payload never reaches LLM directly"},
-	{Key: "internal/scan/store_execution.go", Reason: "SQL persistence of runtime policy and progress; payload never reaches LLM directly"},
-	{Key: "internal/scan/result_spill.go", Reason: "oversized result_json spill file + SQLite stub; never LLM wire"},
-	{Key: "internal/browser/filmstrip.go", Reason: "zip manifest for Den asset pack; not tool_result JSON"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/output/ledger_export.go", Reason: "HTTP SARIF/OpenVEX attachment exports; not model tool output"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/bundled/build_identity.go", Reason: "packaged build identity hashing"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/bundled/consumer_finalize.go", Reason: "consumer finalization record artifact"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/bundled/consumer_qualification.go", Reason: "consumer qualification report artifact"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/bundled/release_audit.go", Reason: "offline release audit artifact"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/bundled/release_evidence.go", Reason: "authenticated release evidence artifact"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/dedup.go", Reason: "internal dedup hash; payload never reaches LLM"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/findings/inventory_revision.go", Reason: "inventory revision hash; payload never reaches LLM"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/store_results.go", Reason: "SQL persistence; payload never reaches LLM directly"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/store_execution.go", Reason: "SQL persistence of runtime policy and progress; payload never reaches LLM directly"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/result_spill.go", Reason: "oversized result_json spill file + SQLite stub; never LLM wire"},
+	{Call: "check", Finding: "violation", Key: "internal/browser/filmstrip.go", Reason: "zip manifest for Den asset pack; not tool_result JSON"},
 }

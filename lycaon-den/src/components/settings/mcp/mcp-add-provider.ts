@@ -7,12 +7,14 @@ import { classifyMcpHttpUrl } from "../../../settings/mcp/mcp-http-url.ts";
 
 import { type AddDraft, emptyAddDraft, parseEnvText } from "./mcp-connection-draft.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 
 type McpAddProviderOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "catchNotice" | "reloadProviders"> & {
   selectProviderId: (id: string) => void;
 };
 
 export function createMcpAddProvider({ currentClient, projectId, projectLocal, catchNotice, reloadProviders, selectProviderId }: McpAddProviderOptions) {
+  const isMounted = createMountedGuard();
   const [addOpen, setAddOpen] = createSignal(false);
   const [addStep, setAddStep] = createSignal<"pick" | "custom">("pick");
   const [addCustomClass, setAddCustomClass] = createSignal<"local" | "web">(
@@ -94,15 +96,24 @@ export function createMcpAddProvider({ currentClient, projectId, projectLocal, c
           });
         }
       }
-      await currentClient().createMcpProvider(body, projectId());
+      const startClient = currentClient();
+      const startProjectId = projectId();
+      await startClient.createMcpProvider(body, startProjectId);
       setAddOpen(false);
       setAddStep("pick");
-      await reloadProviders();
+      await reloadProviders().catch(() => undefined);
       selectProviderId(id);
     } catch (err) {
-      setAddError(catchNotice(err));
+      const notice = catchNotice(err);
+      reportSettingsWriteError({
+        setting: "MCP provider",
+        message: notice.message,
+        error: err,
+        isVisible: isMounted,
+        showInline: () => setAddError(notice),
+      });
     } finally {
-      setAddBusy(false);
+      if (isMounted()) setAddBusy(false);
     }
   };
 
@@ -112,18 +123,28 @@ export function createMcpAddProvider({ currentClient, projectId, projectLocal, c
       selectProviderId(recipe.id);
       return;
     }
+    const startClient = currentClient();
+    const startProjectId = projectId();
     setAddBusy(true);
     setAddError(undefined);
     try {
-      const created = await currentClient().createMcpProvider({ source: "recipe", recipe_id: recipe.id }, projectId());
+      const created = await startClient.createMcpProvider({ source: "recipe", recipe_id: recipe.id }, startProjectId);
       setAddOpen(false);
       setAddStep("pick");
-      await reloadProviders();
+      await reloadProviders().catch(() => undefined);
       selectProviderId(created.id);
     } catch (err) {
-      setAddError(catchNotice(err));
+      const notice = catchNotice(err);
+      reportSettingsWriteError({
+        setting: `MCP recipe (${recipe.id})`,
+        message: notice.message,
+        error: err,
+        isVisible: () => isMounted() && currentClient() === startClient && projectId() === startProjectId,
+        cancelled: currentClient() !== startClient,
+        showInline: () => setAddError(notice),
+      });
     } finally {
-      setAddBusy(false);
+      if (isMounted()) setAddBusy(false);
     }
   };
 

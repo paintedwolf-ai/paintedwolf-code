@@ -861,6 +861,7 @@ export function installHarnessDriver(): void {
       liveResolve,
       waitForIdle: api.waitForIdle,
       sendPrompt: api.sendPrompt,
+      llmAuto: () => harnessLlm.auto(),
       llmManual: harnessLlm.manual,
       llmRespond: harnessLlm.respond,
     };

@@ -121,7 +121,6 @@ type CapabilityGrantStore interface {
 	RetireSocketGrant(chatSessionID, grantID, bindingKey string)
 	HasOnceGrant(key string) bool
 	ConsumeOnceGrant(key string, check func(ApprovalGrant) error) (ApprovalGrant, bool, error)
-	RevokeOnceGrantByKey(key string) bool
 	ControlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit
 	ReleaseRun(chatSessionID string)
 	ReleaseOnceCategory(chatSessionID string, category ApprovalGrantCategory)

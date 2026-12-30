@@ -3,6 +3,7 @@ package catalogload
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -18,21 +19,27 @@ import (
 const anchorCatalog = "lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml"
 const guidanceDir = "lycaon/config/packs/painted-wolf/platform/guidance"
 
-// bindings returns the anchor registry with every stock workflow's injects
-// indexed beside the builtin bindings.
-func bindings(r *invariants.Run) *anchor.Registry {
-	return invariants.Part(r.Corpus, "anchor bindings", func() (*anchor.Registry, error) {
-		reg, err := anchor.LoadRegistryFromConfigRoot()
+// stockBindings holds the anchor registry and every stock workflow's injects.
+type stockBindings struct {
+	*anchor.Registry
+	workflow []*anchor.Binding
+}
+
+func bindings(r *invariants.Run) stockBindings {
+	return invariants.Part(r.Corpus, "anchor bindings", func() (stockBindings, error) {
+		var out stockBindings
+		var err error
+		out.Registry, err = anchor.LoadRegistryFromConfigRoot()
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		packs, err := extpacks.DiscoverStock()
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		roots := extpacks.KindDirs(packs, "workflows")
 		if len(roots) == 0 {
-			return nil, fmt.Errorf("no stock workflow directories")
+			return out, fmt.Errorf("no stock workflow directories")
 		}
 		manifests := 0
 		for _, root := range roots {
@@ -67,18 +74,18 @@ func bindings(r *invariants.Run) *anchor.Registry {
 					if b.Selector.Workflow == nil && workflow != "" {
 						b.Selector.Workflow = &workflow
 					}
-					reg.IndexBinding(b)
+					out.workflow = append(out.workflow, b)
 				}
 				return nil
 			})
 			if err != nil {
-				return nil, err
+				return out, err
 			}
 		}
 		if manifests == 0 {
-			return nil, fmt.Errorf("no workflow.yaml in the stock workflow directories")
+			return out, fmt.Errorf("no workflow.yaml in the stock workflow directories")
 		}
-		return reg, nil
+		return out, nil
 	})
 }
 
@@ -102,7 +109,7 @@ var bindingClosure = []invariants.Invariant{{
 				catalogued[id] = true
 				sites[id] = snib.InputSite{File: anchorCatalog, Line: rows.Node.Content[i].Line, Key: id}
 				if a.Envelope.Kind == 0 {
-					r.ReportInput(sites[id], "anchor %s declares no envelope", id)
+					r.ReportInput(sites[id], invariants.ID{Call: "check", Finding: "violation", Key: sites[id].Key}, "anchor %s declares no envelope", id)
 				}
 			}
 		}
@@ -115,29 +122,29 @@ var bindingClosure = []invariants.Invariant{{
 			site := sites[string(b.On)]
 			if !catalogued[string(b.On)] {
 				site = snib.InputSite{File: anchorCatalog, Line: rows.Node.Line, Key: string(b.On)}
-				r.ReportInput(site, "%s binding on %s fires on an uncatalogued anchor", kind, b.On)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s binding on %s fires on an uncatalogued anchor", kind, b.On)
 			}
 			if b.Render == "" {
 				if kind == "inform" {
-					r.ReportInput(site, "inform binding on %s renders nothing", b.On)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "inform binding on %s renders nothing", b.On)
 				}
 				return
 			}
 			if b.HintCode != "" {
 				if _, ok := reg.HintMessage(b.HintCode); !ok {
-					r.ReportInput(site, "%s binding on %s references missing or empty hint %s", kind, b.On, b.HintCode)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s binding on %s references missing or empty hint %s", kind, b.On, b.HintCode)
 				}
 				return
 			}
 			if _, err := catalogfixture.StockGuidancePath(b.Render); err != nil {
-				r.ReportInput(site, "%s binding on %s renders the missing template %s", kind, b.On, b.Render)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s binding on %s renders the missing template %s", kind, b.On, b.Render)
 			}
 		}
 		for _, b := range reg.AllInform() {
 			check(b, "inform")
 		}
-		for _, b := range reg.BindingsOn(anchor.PhaseEntered) {
-			check(b, "phase.entered")
+		for _, b := range slices.Concat(reg.BindingsOn(anchor.PhaseEntered), reg.workflow) {
+			check(b, "workflow")
 		}
 	},
 }, {
@@ -147,7 +154,7 @@ var bindingClosure = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		reg := bindings(r)
 		renders := map[string]bool{}
-		for _, b := range append(reg.AllInform(), reg.BindingsOn(anchor.PhaseEntered)...) {
+		for _, b := range slices.Concat(reg.AllInform(), reg.BindingsOn(anchor.PhaseEntered), reg.workflow) {
 			if b != nil && b.Render != "" && b.HintCode == "" {
 				renders[b.Render] = true
 			}
@@ -155,7 +162,7 @@ var bindingClosure = []invariants.Invariant{{
 		for _, rel := range r.Glob(guidanceDir + "/*.md") {
 			stem := strings.TrimSuffix(rel[strings.LastIndex(rel, "/")+1:], ".md")
 			if !renders[stem] {
-				r.ReportInput(snib.InputSite{File: rel, Key: stem}, "%s has no inform binding that renders it", rel)
+				r.ReportInput(snib.InputSite{File: rel, Key: stem}, invariants.ID{Call: "check", Finding: "violation", Key: stem}, "%s has no inform binding that renders it", rel)
 			}
 		}
 	},

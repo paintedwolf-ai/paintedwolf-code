@@ -39,8 +39,10 @@ def execute(binding, capability, case, evidence_root: Path):
         for name, role, arguments, expected_exit in PROBES:
             result = run(binding, role, list(arguments))
             observed = {"probe": name, "role": role, "arguments": list(arguments), "expected_exit": expected_exit}
+            raw_channels = {}
             for channel in PROCESS_STREAMS:
                 raw = result.pop(channel)
+                raw_channels[channel] = raw
                 stream = "helpers-" + channel
                 offset = len(streams[stream])
                 remaining = max(0, min((8 << 20) - offset, (24 << 20) - sum(map(len, streams.values()))))
@@ -49,8 +51,17 @@ def execute(binding, capability, case, evidence_root: Path):
                                      "truncated": len(raw) > remaining}
                 observations["output_limit"] |= len(raw) > remaining
             observed.update(result)
+            content_ok = True
+            if name == "vault-helper":
+                combined = (raw_channels["stdout"] + raw_channels["stderr"]).decode("utf-8", "replace").lower()
+                content_ok = "usage" in combined and "-socket" in combined
+            elif name == "ocr-language-data":
+                lines = [line.strip() for line in raw_channels["stdout"].decode("utf-8", "replace").splitlines() if line.strip()]
+                langs = [line for line in lines if not line.lower().startswith("list of available languages")]
+                content_ok = bool(langs)
+            observed["content_ok"] = content_ok
             observed["passed"] = (result["exit_code"] == expected_exit and not result["timed_out"]
-                                  and not result["output_limit"])
+                                  and not result["output_limit"] and content_ok)
             passed &= observed["passed"]
             observations["probes"].append(observed)
         if not passed or observations["output_limit"]:

@@ -89,6 +89,7 @@ type openCommandWindow struct {
 	turn           int
 	toolCallID     string
 	toolName       string
+	started        time.Time
 	// startSnapshotID anchors subsequent changes. It moves when the window
 	// re-anchors and when a pass settles drift the window did not claim.
 	startSnapshotID string
@@ -211,6 +212,7 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 		jobID:          strings.TrimSpace(in.JobID),
 		sessionScratch: strings.TrimSpace(in.SessionScratch),
 		turn:           in.Turn, toolCallID: strings.TrimSpace(in.ToolCallID), toolName: in.ToolName,
+		started:         time.Now().UTC(),
 		startSnapshotID: snapshotID,
 		settled:         make(chan struct{}),
 		active:          true,
@@ -288,7 +290,7 @@ func (s *Commands) insertWindow(ctx context.Context, w *openCommandWindow, comma
 		ID: w.id, ProjectID: w.projectID,
 		SessionID: w.sessionID, Turn: int64(w.turn), ToolCallID: w.toolCallID,
 		ToolName: w.toolName, CommandLine: commandLine, Ordinal: ordinal,
-		StartedTs: time.Now().UTC().Format(time.RFC3339Nano),
+		StartedTs: w.started.Format(time.RFC3339Nano),
 	}); err != nil {
 		return err
 	}

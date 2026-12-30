@@ -26,7 +26,7 @@ var guidanceCodes = []invariants.Invariant{
 					}
 					for _, m := range promptCodeRE.FindAllStringSubmatch(line, -1) {
 						if _, ok := cfg.HintCodes[m[1]]; !ok {
-							r.ReportInput(snib.InputSite{File: "lycaon/config/packs/painted-wolf/platform/agents/prompts/" + f.Rel, Line: i + 1, Key: m[1]}, "prompts/%s names unregistered Code: %s", f.Rel, m[1])
+							r.ReportInput(snib.InputSite{File: "lycaon/config/packs/painted-wolf/platform/agents/prompts/" + f.Rel, Line: i + 1, Key: m[1]}, invariants.ID{Call: "check", Finding: "violation", Key: m[1]}, "prompts/%s names unregistered Code: %s", f.Rel, m[1])
 						}
 					}
 				}
@@ -43,7 +43,7 @@ var guidanceCodes = []invariants.Invariant{
 				for i, rule := range rulesCfg.Rules {
 					code := rule.Then.Deny.Code
 					if _, known := cfg.HintCodes[code]; !known && !postureNamespaced(code) {
-						r.ReportInput(postureSite(r, name, i, rule.ID), "%s rule %s denies with unknown code %q", name, rule.ID, code)
+						r.ReportInput(postureSite(r, name, i, rule.ID), invariants.ID{Call: "check", Finding: "violation", Key: postureSite(r, name, i, rule.ID).Key}, "%s rule %s denies with unknown code %q", name, rule.ID, code)
 					}
 				}
 			}
@@ -56,7 +56,7 @@ var guidanceCodes = []invariants.Invariant{
 		Check: func(r *invariants.Run) {
 			for code, entry := range invariants.HintConfig(r.Corpus).HintCodes {
 				if strings.TrimSpace(entry.Message) == "" && strings.TrimSpace(entry.What) == "" {
-					r.ReportInput(invariants.HintSite(r, code), "policy %s has neither a message nor a what", code)
+					r.ReportInput(invariants.HintSite(r, code), invariants.ID{Call: "check", Finding: "violation", Key: invariants.HintSite(r, code).Key}, "policy %s has neither a message nor a what", code)
 				}
 			}
 		},

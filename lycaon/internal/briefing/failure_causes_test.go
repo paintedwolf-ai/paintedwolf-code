@@ -219,10 +219,11 @@ func TestQueueExpiryPreservesQueueExpiredCodeAndSectionSummary(t *testing.T) {
 	testutil.FailErr(t, "submit queued", err)
 
 	now = now.Add(15 * time.Second)
-	scheduler.ExpireQueued("p")
-	expired := receive(t, log.seen)
 	close(blocker.release)
-	_ = receive(t, log.seen)
+	expired := receive(t, log.seen)
+	if expired.ErrorCode == "" {
+		expired = receive(t, log.seen)
+	}
 
 	if blocker.calls.Load() != 1 {
 		t.Fatalf("expired queued job invoked generator: calls=%d", blocker.calls.Load())

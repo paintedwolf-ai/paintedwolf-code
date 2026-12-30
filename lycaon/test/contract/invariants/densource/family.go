@@ -51,7 +51,7 @@ func denNamesNoCloseoutSurface(r *invariants.Run) {
 		for _, id := range closeout {
 			for _, quote := range []string{"'", "\"", "`"} {
 				if at := strings.Index(text, quote+id+quote); at >= 0 {
-					r.ReportInput(invariants.TextSite("lycaon-den/src/"+f.Rel, text, at, id), "Den names %s instead of using provisional_hidden", id)
+					r.ReportInput(invariants.TextSite("lycaon-den/src/"+f.Rel, text, at, id), invariants.ID{Call: "check", Finding: "violation", Key: id}, "Den names %s instead of using provisional_hidden", id)
 				}
 			}
 		}
@@ -116,9 +116,9 @@ func settingsPointersNameRealSections(r *invariants.Run) {
 				where := dir + "/" + f.Rel
 				switch tabs, checked := tabsOf[p.section]; {
 				case !slices.Contains(sections, p.section):
-					r.ReportInput(snib.InputSite{File: where, Line: p.line, Key: pointerLead + p.section}, "%s: \"Settings → %s\" names no section; sections: %s", where, p.section, strings.Join(sections, ", "))
+					r.ReportInput(snib.InputSite{File: where, Line: p.line, Key: pointerLead + p.section}, invariants.ID{Call: "check", Finding: "violation", Key: pointerLead + p.section}, "%s: \"Settings → %s\" names no section; sections: %s", where, p.section, strings.Join(sections, ", "))
 				case checked && p.tab != "" && !slices.Contains(tabs, p.tab):
-					r.ReportInput(snib.InputSite{File: where, Line: p.line, Key: p.section + pointerSep + p.tab}, "%s: \"Settings → %s → %s\" names no tab under %s; tabs: %s", where, p.section, p.tab, p.section, strings.Join(tabs, ", "))
+					r.ReportInput(snib.InputSite{File: where, Line: p.line, Key: p.section + pointerSep + p.tab}, invariants.ID{Call: "check", Finding: "violation", Key: p.section + pointerSep + p.tab}, "%s: \"Settings → %s → %s\" names no tab under %s; tabs: %s", where, p.section, p.tab, p.section, strings.Join(tabs, ", "))
 				}
 			}
 		}

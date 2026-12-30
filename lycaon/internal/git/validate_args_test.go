@@ -24,7 +24,7 @@ func TestCommitStagesDashPrefixedPathAsLiteral(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "-dash.txt"), []byte("x"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	if _, err := mgr.Commit(context.Background(), dir, GitCommitOpts{Message: "add literal dash path", Paths: []string{"-dash.txt"}}); err != nil {
 		testutil.FailErr(t, "Commit with dash-prefixed path", err)
 	}
@@ -38,7 +38,7 @@ func TestCommitStagesDashPrefixedPathAsLiteral(t *testing.T) {
 func TestDiffStatRejectsFlagLikeRef(t *testing.T) {
 	t.Parallel()
 	dir := initScratchRepo(t)
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	if _, err := mgr.DiffStat(context.Background(), dir, GitDiffOpts{BaseRef: "--output=/tmp/pwned"}); err == nil {
 		t.Fatal("DiffStat(--output=…) = nil, want error")
 	}
@@ -66,7 +66,7 @@ func TestValidateGitRefRejectsFlagLike(t *testing.T) {
 
 func TestCloneRejectsExtTransportBeforeExec(t *testing.T) {
 	t.Parallel()
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	err := mgr.Clone(context.Background(), "ext::sh -c 'echo pwned'", t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "unsafe git transport") {
 		t.Fatalf("Clone(ext::) = %v, want unsafe-transport error", err)
@@ -75,7 +75,7 @@ func TestCloneRejectsExtTransportBeforeExec(t *testing.T) {
 
 func TestCheckoutRejectsFlagLikeBranch(t *testing.T) {
 	t.Parallel()
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	if err := mgr.Checkout(context.Background(), t.TempDir(), "--orphan"); err == nil {
 		t.Fatal("Checkout(--orphan) = nil, want error")
 	}

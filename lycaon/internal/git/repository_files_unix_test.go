@@ -48,12 +48,12 @@ func TestStatusAndBisectReadOrdinaryFilesOnly(t *testing.T) {
 			return sha
 		}
 	}
-	upstream := func() string {
-		divergence, err := git.ReadAheadBehind(loose)
+	config := func() string {
+		raw, err := gitrepo.File(filepath.Join(metadata, "config")).Read(gitrepo.MaxConfigBytes)
 		if err != nil {
 			return ""
 		}
-		return divergence.Upstream
+		return string(raw)
 	}
 	session := func() string {
 		state, err := git.ReadBisect(t.Context(), loose)
@@ -70,7 +70,7 @@ func TestStatusAndBisectReadOrdinaryFilesOnly(t *testing.T) {
 		"HEAD":          {filepath.Join(metadata, "HEAD"), gitrepo.MaxRefBytes, head(loose)},
 		"branch":        {filepath.Join(metadata, "refs", "heads", branch), gitrepo.MaxRefBytes, head(loose)},
 		"packed refs":   {filepath.Join(packed, ".git", "packed-refs"), 32 << 20, head(packed)},
-		"configuration": {filepath.Join(metadata, "config"), gitrepo.MaxConfigBytes, upstream},
+		"configuration": {filepath.Join(metadata, "config"), gitrepo.MaxConfigBytes, config},
 		"bisect start":  {filepath.Join(metadata, "BISECT_START"), gitrepo.MaxConfigBytes, session},
 		"bisect terms":  {filepath.Join(metadata, "BISECT_TERMS"), gitrepo.MaxConfigBytes, session},
 		"bisect names":  {filepath.Join(metadata, "BISECT_NAMES"), gitrepo.MaxConfigBytes, session},

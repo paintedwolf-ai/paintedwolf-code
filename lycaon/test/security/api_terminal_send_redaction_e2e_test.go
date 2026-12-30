@@ -44,9 +44,7 @@ func TestTerminalSendInputRedactedOnObserverPaths(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create session", err)
-	if err := h.Sessions.Manager.Chats.SetAgentType(ctx, sess.ID, "implementer"); err != nil {
-		testutil.FailErr(t, "SetAgentType", err)
-	}
+	h.SetAgentType(t, sess.ID, "implementer")
 	activation := h.Sessions.Manager.Coordinator.Loading.Ledger
 	activation.Activate(sess.ID, []string{"terminal_send"}, "type into the terminal")
 

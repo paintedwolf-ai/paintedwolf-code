@@ -105,7 +105,10 @@ fn path_kind_at(
 #[cfg(unix)]
 fn path_traverses_symbolic_link(path: &PathBuf, project_roots: &[String]) -> bool {
     for root_raw in project_roots {
-        let root = PathBuf::from(root_raw.trim());
+        if root_raw.trim().is_empty() {
+            continue;
+        }
+        let root = PathBuf::from(root_raw);
         if !root.is_absolute() {
             continue;
         }
@@ -133,11 +136,10 @@ fn path_traverses_symbolic_link(path: &PathBuf, project_roots: &[String]) -> boo
 }
 
 fn import_path_kind_at(abs_path: &str) -> Result<String, String> {
-    let trimmed = abs_path.trim();
-    if trimmed.is_empty() {
+    if abs_path.trim().is_empty() {
         return Err("path is required".to_string());
     }
-    let path = PathBuf::from(trimmed);
+    let path = PathBuf::from(abs_path);
     if !path.is_absolute() {
         return Err("path must be absolute".to_string());
     }
@@ -259,7 +261,10 @@ fn read_path_bytes_at(
 fn open_jailed_file(abs_path: &str, project_roots: &[String]) -> Result<File, PathBytesError> {
     let path = require_absolute_path(abs_path)?;
     for root_raw in project_roots {
-        let root = PathBuf::from(root_raw.trim());
+        if root_raw.trim().is_empty() {
+            continue;
+        }
+        let root = PathBuf::from(root_raw);
         if !root.is_absolute() {
             continue;
         }
@@ -380,14 +385,13 @@ fn open_jailed_file(_abs_path: &str, _project_roots: &[String]) -> Result<File, 
 }
 
 fn require_absolute_path(abs_path: &str) -> Result<PathBuf, PathBytesError> {
-    let trimmed = abs_path.trim();
-    if trimmed.is_empty() {
+    if abs_path.trim().is_empty() {
         return Err(PathBytesError::new(
             "unsupported_attachment",
             "path is required",
         ));
     }
-    let path = PathBuf::from(trimmed);
+    let path = PathBuf::from(abs_path);
     if !path.is_absolute() {
         return Err(PathBytesError::new(
             "unsupported_attachment",
@@ -401,11 +405,10 @@ fn require_jailed_absolute(
     abs_path: &str,
     project_roots: &[String],
 ) -> Result<PathBuf, PathValidationError> {
-    let trimmed = abs_path.trim();
-    if trimmed.is_empty() {
+    if abs_path.trim().is_empty() {
         return Err(PathValidationError::Required);
     }
-    let path = PathBuf::from(trimmed);
+    let path = PathBuf::from(abs_path);
     if !path.is_absolute() {
         return Err(PathValidationError::NotAbsolute);
     }
@@ -550,5 +553,71 @@ mod tests {
                 .expect("classify missing import path"),
             "missing"
         );
+    }
+
+    #[test]
+    fn preserves_trailing_whitespace_for_distinct_siblings_and_sibling_roots() {
+        let dir = TempDir::new("exact-whitespace-identity");
+        let plain_root = dir.path().join("proj");
+        let space_root = dir.path().join("proj ");
+        fs::create_dir(&plain_root).expect("create plain root");
+        fs::create_dir(&space_root).expect("create space root");
+
+        let plain_file = plain_root.join("report");
+        let space_file = plain_root.join("report ");
+        let space_root_file = space_root.join("only-in-space-root.txt");
+        fs::write(&plain_file, b"plain-bytes").expect("write plain");
+        fs::write(&space_file, b"space-bytes").expect("write space");
+        fs::write(&space_root_file, b"space-root-bytes").expect("write space root file");
+
+        let roots = vec![plain_root.to_string_lossy().to_string()];
+        // Exact sibling file payload bytes under attached root.
+        assert_eq!(
+            read_path_bytes_at(&plain_file.to_string_lossy(), &roots, 1024).expect("read plain"),
+            b"plain-bytes"
+        );
+        assert_eq!(
+            read_path_bytes_at(&space_file.to_string_lossy(), &roots, 1024).expect("read space"),
+            b"space-bytes"
+        );
+        // Active containment: sibling root `proj ` is NOT admitted by attached `proj`.
+        let outside = read_path_bytes_at(&space_root_file.to_string_lossy(), &roots, 1024)
+            .expect_err("sibling space root must stay outside plain root jail");
+        assert_eq!(outside.code, "unsupported_attachment");
+
+        // Attaching `proj ` admits its own file without admitting `proj`.
+        let space_roots = vec![space_root.to_string_lossy().to_string()];
+        assert_eq!(
+            read_path_bytes_at(&space_root_file.to_string_lossy(), &space_roots, 1024)
+                .expect("read under space root"),
+            b"space-root-bytes"
+        );
+        let outside_plain = read_path_bytes_at(&plain_file.to_string_lossy(), &space_roots, 1024)
+            .expect_err("plain root file must stay outside space root jail");
+        assert_eq!(outside_plain.code, "unsupported_attachment");
+
+        // File size restriction remains active on trailing-space files.
+        let too_large = read_path_bytes_at(&space_file.to_string_lossy(), &roots, 4)
+            .expect_err("max_bytes must still be enforced");
+        assert_eq!(too_large.code, "attachment_too_large");
+
+        // When only the trimmed sibling exists, import_path_kind_at reports missing without substitution.
+        let only_trimmed_dir = TempDir::new("only-trimmed-sibling");
+        fs::write(only_trimmed_dir.path().join("only"), b"trimmed").expect("write only");
+        assert_eq!(
+            import_path_kind_at(&only_trimmed_dir.path().join("only ").to_string_lossy())
+                .expect("missing trailing sibling"),
+            "missing"
+        );
+
+        // Symlink traversal under a trailing-space root remains rejected even when target is inside the same root.
+        #[cfg(unix)]
+        {
+            let linked = space_root.join("sym.txt");
+            std::os::unix::fs::symlink(&space_root_file, &linked).expect("create symlink");
+            let sym_err = path_kind_at(&linked.to_string_lossy(), &space_roots)
+                .expect_err("symlink under space root must be rejected");
+            assert_eq!(sym_err, PathValidationError::SymbolicLink);
+        }
     }
 }

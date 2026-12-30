@@ -13,9 +13,10 @@ import {
 import { kindIsAmbientOnly, kindOffersCredentialChoice } from "../../../settings/providers/provider-credential-modes.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
 import { PROVIDER_ENDPOINT_STYLE } from "../../../api/vocab.generated.ts";
+import { SCHEMA_BOUNDS } from "../../../api/schema-bounds.generated.ts";
 
-/** Provider labels share the project label limit. */
-export const PROVIDER_LABEL_MAX = 64;
+/** Provider display-name max length from the API schema. */
+export const PROVIDER_LABEL_MAX = SCHEMA_BOUNDS.UpdateProviderRequest.label.maxLength;
 
 export type ProviderCardDraft = {
   apiKey: string;

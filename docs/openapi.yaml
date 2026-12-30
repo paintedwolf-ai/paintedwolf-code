@@ -19982,6 +19982,7 @@ components:
           format: date-time
     UpdateBlueprintRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       description: |
         Partial update — supply content and/or title (at least one). Title writes frontmatter. A provisional mint retargets onto the declared title once; `path` on the response is identity after that write.
@@ -26053,6 +26054,7 @@ components:
       type: object
       additionalProperties: false
       required:
+        - op
         - expected_revision
       properties:
         mode:
@@ -26489,10 +26491,10 @@ components:
         reason:
           type: string
           description: |
-            Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict.
+            Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict, merge_failed, ignored_files_in_the_way.
         conflicts:
           type: array
-          description: Repo-toplevel-relative conflict paths when reason is conflict.
+          description: Repo-toplevel-relative paths. The conflicts when reason is conflict; the ignored files the merge would replace when reason is ignored_files_in_the_way.
           items:
             type: string
       required:
@@ -27528,6 +27530,7 @@ components:
       required:
         - id
         - scope
+        - reach
         - category
         - subject
         - title
@@ -27550,6 +27553,10 @@ components:
           description: Opaque id bound to the complete authority and security witness.
         scope:
           $ref: '#/components/schemas/ApprovalGrantScope'
+        reach:
+          $ref: '#/components/schemas/ApprovalGrantReach'
+          description: |
+            Host-classified enforcement reach of the lease across chats and projects. Filter, scope label, and device-scope note read only this field.
         category:
           $ref: '#/components/schemas/ApprovalGrantCategory'
         subject:
@@ -28709,6 +28716,7 @@ components:
             $ref: '#/components/schemas/ProviderModelConfig'
     UpdateProviderRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       additionalProperties: false
       properties:
@@ -28721,6 +28729,7 @@ components:
           type:
             - string
             - 'null'
+          maxLength: 64
           description: Human-facing display name. Null restores the instance id.
         api_key_env:
           type:
@@ -32473,6 +32482,7 @@ components:
           $ref: '#/components/schemas/SessionStandingWatchOrigin'
     UpdateSessionRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       minProperties: 1
       maxProperties: 1
@@ -38435,6 +38445,7 @@ components:
           description: Initialise a git repository in the staged workspace before installation.
     UpdateProjectRootRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       additionalProperties: false
       properties:
@@ -45332,6 +45343,14 @@ components:
         detail:
           type: string
           description: What was wrong, for display beside the part.
+    ApprovalGrantReach:
+      type: string
+      description: |
+        Real enforcement reach of an approval lease: chat (bound to one chat), project (bound to project_id, including project-bound device leases), or all_projects (device lease valid in every project).
+      enum:
+        - chat
+        - project
+        - all_projects
     SocketCapabilityAuthority:
       type: string
       enum:

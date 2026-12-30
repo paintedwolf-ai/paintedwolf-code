@@ -20,48 +20,10 @@ import { createMcpClient } from "./http-capabilities/mcp.ts";
 import { createStorageClient } from "./http-capabilities/storage.ts";
 import { createWatchesClient } from "./http-capabilities/watches.ts";
 
-function abortReason(signal: AbortSignal): Error {
-  return signal.reason instanceof Error
-    ? signal.reason
-    : new DOMException("The operation was aborted.", "AbortError");
-}
-
-function raceAbort<T>(shared: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(abortReason(signal));
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(abortReason(signal));
-    signal.addEventListener("abort", onAbort, { once: true });
-    shared.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-  });
-}
-
 /** Creates an HTTP client that attaches the connection bearer. */
 export function createLycaonClient(connection: BackendConnection): LycaonClient {
-  const getFlights = new Map<string, Promise<unknown>>();
-  const j = <T>(path: string, init?: JsonRequestInit): Promise<T> => {
-    const method = (init?.method ?? "GET").toUpperCase();
-    if (method !== "GET") return lycaonJson<T>(connection, path, init);
-    if (init?.bypassSharedRead) {
-      // Bound pre-invalidation flight lifetime and bypass in-flight GET coalescing.
-      getFlights.delete(path);
-      return lycaonJson<T>(connection, path, init);
-    }
-    const signal = init?.signal;
-    if (signal) {
-      // Cancellation affects this caller, not the shared read.
-      const shared = getFlights.get(path);
-      return shared
-        ? raceAbort(shared as Promise<T>, signal)
-        : lycaonJson<T>(connection, path, init);
-    }
-    const existing = getFlights.get(path);
-    if (existing) return existing as Promise<T>;
-    const flight = lycaonJson<T>(connection, path, init).finally(() => {
-      if (getFlights.get(path) === flight) getFlights.delete(path);
-    });
-    getFlights.set(path, flight);
-    return flight;
-  };
+  const j = <T>(path: string, init?: JsonRequestInit): Promise<T> =>
+    lycaonJson<T>(connection, path, init);
   return {
     ...createSourceViewsClient(j),
     ...createHostClient(j),

@@ -375,6 +375,31 @@ class BucketTransportTests(unittest.TestCase):
                 call(None)
                 cleanup.assert_not_called()
 
+    def test_public_optional_bytes_returns_bytes_none_on_404_and_raises_on_other_errors(self):
+        import urllib.error
+        from scripts.linux_release import r2_objects
+
+        url = "https://downloads.example.invalid/mutable.json"
+        with patch.object(r2_objects, "fetch_bytes", return_value=b'{"ok":true}') as fetch:
+            self.assertEqual(r2_objects.public_optional_bytes(url, max_bytes=4096), b'{"ok":true}')
+            fetch.assert_called_once()
+            self.assertEqual(fetch.call_args.kwargs["max_bytes"], 4096)
+            self.assertIn("no-store", fetch.call_args.kwargs["headers"]["Cache-Control"])
+
+        not_found = urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        with patch.object(r2_objects, "fetch_bytes", side_effect=not_found):
+            self.assertIsNone(r2_objects.public_optional_bytes(url))
+
+        server_error = urllib.error.HTTPError(url, 503, "Service Unavailable", {}, None)
+        with patch.object(r2_objects, "fetch_bytes", side_effect=server_error):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                r2_objects.public_optional_bytes(url)
+            self.assertEqual(ctx.exception.code, 503)
+
+        with patch.object(r2_objects, "fetch_bytes", side_effect=OSError("connection reset")):
+            with self.assertRaises(OSError):
+                r2_objects.public_optional_bytes(url)
+
 
 class RetainedPrefixListingTests(unittest.TestCase):
     def test_s3_and_cloudflare_pagination_cover_the_same_immediate_prefixes(self):
