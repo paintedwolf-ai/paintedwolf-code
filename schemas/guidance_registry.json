@@ -1957,16 +1957,16 @@
       "summary": "The worker overlay was not promoted because validation of {{ paintedwolf.path }} did not succeed."
     },
     "OVERLAY_PROMOTE_TARGET_MISMATCH": {
-      "branch_instruction": "Branch on Code; do not retry landing into a mismatched workspace",
+      "branch_instruction": "Check the destination before retrying.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} was kept pending because target folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %} does not match this chat's current workspace{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "The result is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
     },
     "OVERLAY_PROMOTE_TARGET_UNAVAILABLE": {
-      "branch_instruction": "Branch on Code; restore the target folder before retrying or dispose of the result",
+      "branch_instruction": "Restore access or shelve the result.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} was kept pending because target folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %} is {% if paintedwolf.root_status %}{{ paintedwolf.root_status }}{% else %}unavailable{% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}."
+      "summary": "The result is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
     },
     "OVERLAY_REBASE_CONFLICT": {
       "branch_instruction": "Branch on Code; resolve every conflicting path, instruct the child worker, or reject the child before promoting",
@@ -3869,10 +3869,10 @@
       "summary": "An attempted file mutation has no confirmed artifact in this worker's completion evidence."
     },
     "WORKER_LANE_WORKSPACE_MISMATCH": {
-      "branch_instruction": "Branch on Code; settle the existing work or start a new worker for the new folder",
+      "branch_instruction": "Use a separate worker for a different workspace.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}This worker{% endif %} cannot start another round in this chat's current workspace because its lane still holds unsettled work for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "The worker did not start a new round{% if paintedwolf.base_overlay_id %} on result `{{ paintedwolf.base_overlay_id }}`{% endif %}."
     },
     "WORKER_MESSAGE_TOO_LARGE": {
       "branch_instruction": "On WORKER_MESSAGE_TOO_LARGE, shorten `{{ paintedwolf.rejection_field }}` to at most {{ paintedwolf.cap }} UTF-8 bytes{% if paintedwolf.can_write %}, or put longer content in a file or artifact reference{% endif %}.",

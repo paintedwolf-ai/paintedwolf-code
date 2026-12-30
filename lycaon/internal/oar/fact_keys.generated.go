@@ -702,6 +702,7 @@ var (
 	KeyReproducedSourcePath                     = NewFactKey[string]("paintedwolf.reproduced_source_path", oarcore.TypeString)
 	KeyReproducedSourceStartLine                = NewFactKey[int64]("paintedwolf.reproduced_source_start_line", oarcore.TypeInt)
 	KeyRequested                                = NewFactKey[string]("paintedwolf.requested", oarcore.TypeString)
+	KeyRequestedPath                            = NewFactKey[string]("paintedwolf.requested_path", oarcore.TypeString)
 	KeyResource                                 = NewFactKey[string]("paintedwolf.resource", oarcore.TypeString)
 	KeyResourceLimit                            = NewFactKey[bool]("paintedwolf.resource_limit", oarcore.TypeBool)
 	KeyResourceUnit                             = NewFactKey[string]("paintedwolf.resource_unit", oarcore.TypeString)
