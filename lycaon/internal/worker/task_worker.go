@@ -47,7 +47,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 	if err := accountReplayedReview(ctx, deps, tctx, prior.ID); err != nil {
 		return "", true, runstate.RefuseToolCall("task", err)
 	}
-	out, err := taskEnqueueOutput(tctx, scope, *prior, name)
+	out, err := taskEnqueueOutput(tctx, scope, *prior, name, api.ResultWorkerState{})
 	return out, true, err
 }
 

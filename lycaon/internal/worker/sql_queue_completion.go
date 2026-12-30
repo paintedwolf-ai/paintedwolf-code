@@ -69,7 +69,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 func (b *BranchService) resultChangedPaths(ctx context.Context, task *api.WorkerTask, checkpointID, overlayPath string) ([]string, error) {
 	roots := b.rootRefs(ctx, task)
 	if strings.TrimSpace(checkpointID) != "" {
-		return session.CheckpointChangedPaths(task, roots, checkpointID)
+		return session.InspectOverlayChanges(ctx, task, roots, checkpointID)
 	}
 	if strings.TrimSpace(overlayPath) != "" {
 		return session.InspectOverlayChanges(ctx, task, roots, "")

@@ -208,9 +208,11 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			WorkspacePath:    scope.WorkspacePath,
 			SpawnReason:      api.SpawnReasonHumanRequest,
 			Status:           api.WorkerStatusHeld,
-			ExecutionTarget:  DefaultExecutionTarget(deps.Workers),
-			SourceToolCallID: strings.TrimSpace(tctx.Identity.ToolCallID),
-			SourceArgsDigest: digest,
+			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
+			SourceCall: api.WorkerSourceCall{
+				ID:         strings.TrimSpace(tctx.Identity.ToolCallID),
+				ArgsDigest: digest,
+			},
 		}
 		if err := ApplyEnqueueDefaults(&task, scope, deps.Workers); err != nil {
 			return "", "", err
