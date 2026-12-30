@@ -61,7 +61,7 @@ func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox
 func resolveGitReviewTarget(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, file git.RestoreFile) (projectpaths.Resolved, error) {
 	allowBlockedParent := file.IndexOnly && !file.After.Exists
 	resolved, err := projectpaths.ResolveWriteRootRelative(ctx, boundary, tc, file.Path, allowBlockedParent, func(r projectpaths.Resolved) error {
-		return assertResolvedProfileWriteScope(ctx, boundary, tc, r, r.ScopeRel, tool)
+		return assertResolvedProfileWriteGlobs(ctx, boundary, tc, r, r.ScopeRel, tool)
 	})
 	if err != nil {
 		relSlash := filepath.ToSlash(file.Path)

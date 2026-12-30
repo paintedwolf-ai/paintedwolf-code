@@ -79,10 +79,12 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 }
 
 // ResolveWriteRootRelative resolves relPath relative to the call's HostWriteRoot
-// through ResolveWrite and an optional profile-scope check. When allowBlockedParent
-// is true and direct resolution fails, it locates the blocking regular-file
-// (non-symlink, non-directory) ancestor first, checks and records only that one,
-// and derives the child under it.
+// by resolving its parent folder with all write-scope checks, appending the
+// final path name without following it, deriving ScopeRel the same way, and
+// running the optional profile-scope check on that exact path. When
+// allowBlockedParent is true and direct resolution fails, it locates the
+// blocking regular-file (non-symlink, non-directory) ancestor first, checks and
+// records only that one, and derives the child under it.
 func ResolveWriteRootRelative(
 	ctx context.Context,
 	b *sandbox.Boundary,
@@ -94,42 +96,91 @@ func ResolveWriteRootRelative(
 	if sandbox.HasParentTraversal(relPath) {
 		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
 	}
+	if strings.ContainsRune(relPath, 0) {
+		return Resolved{}, fmt.Errorf("path contains NUL byte")
+	}
 	writeRoot := tools.HostWriteRoot(tctx)
 	if writeRoot == "" {
 		return Resolved{}, noRootsReject()
 	}
-	resolveAndCheck := func(abs string) (Resolved, error) {
-		resolved, err := ResolveWrite(ctx, b, tctx, abs)
+	cleanRel := filepath.ToSlash(filepath.Clean(relPath))
+	if cleanRel == "" || cleanRel == "." || cleanRel == "/" || strings.HasPrefix(cleanRel, "../") || cleanRel == ".." {
+		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
+	}
+	if class, denied := repositoryMetadataClass(cleanRel); denied {
+		return Resolved{}, gitInternalsWriteReject(relPath, class)
+	}
+	resolveEntry := func(entryRel string) (Resolved, error) {
+		parentRel := filepath.ToSlash(filepath.Dir(entryRel))
+		baseName := filepath.Base(entryRel)
+		parentAbs := writeRoot
+		if parentRel != "." {
+			parentAbs = filepath.Join(writeRoot, filepath.FromSlash(parentRel))
+		}
+		parentResolved, err := resolveMutationScope(ctx, b, tctx, parentAbs)
 		if err != nil {
 			return Resolved{}, err
 		}
+		child := appendUnfollowedChild(tctx, parentResolved, baseName)
+		if strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" && len(tctx.Source.Roots) > 1 && projectroot.IsRootScopedBranchRel(child.ScopeRel) {
+			if _, ok := projectroot.RootForBranchRel(tctx.Source.Roots, child.ScopeRel); !ok {
+				return Resolved{}, rootResolveErr(tctx, fmt.Errorf("%w: branch location %q does not match an attached root", projectroot.ErrUnknownRootLabel, relPath), relPath)
+			}
+		}
+		if reject := controlPlaneReject(tctx, child.Abs, sandbox.PathOpWrite); reject != nil {
+			return Resolved{}, reject
+		}
+		if settingsoverlay.IsRecoveryRelPath(child.ScopeRel) || settingsoverlay.HasRecoverySegment(child.Abs) {
+			return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
+		}
+		if class, denied := repositoryMetadataClass(child.ScopeRel); denied {
+			return Resolved{}, gitInternalsWriteReject(child.DisplayPath, class)
+		}
+		if err := checkResolvedLink(ctx, tctx, child); err != nil {
+			return Resolved{}, err
+		}
 		if check != nil {
-			if err := check(resolved); err != nil {
+			if err := check(child); err != nil {
 				return Resolved{}, err
 			}
 		}
-		return resolved, nil
+		RecordResolvedMutation(ctx, tctx, child)
+		return child, nil
 	}
-	absolute := filepath.Join(writeRoot, filepath.FromSlash(relPath))
-	resolved, err := resolveAndCheck(absolute)
+	resolved, err := resolveEntry(cleanRel)
 	if err == nil || !allowBlockedParent {
 		return resolved, err
 	}
-	cleanRel := filepath.ToSlash(filepath.Clean(relPath))
-	for ancestor := filepath.Dir(cleanRel); ancestor != "." && ancestor != "/" && ancestor != ""; ancestor = filepath.Dir(ancestor) {
+	for ancestor := filepath.ToSlash(filepath.Dir(cleanRel)); ancestor != "." && ancestor != "/" && ancestor != ""; ancestor = filepath.ToSlash(filepath.Dir(ancestor)) {
 		ancestorAbs := filepath.Join(writeRoot, filepath.FromSlash(ancestor))
 		info, lerr := os.Lstat(ancestorAbs)
 		if lerr != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
 			continue
 		}
-		ancestorResolved, ancestorErr := resolveAndCheck(ancestorAbs)
+		ancestorResolved, ancestorErr := resolveEntry(ancestor)
 		if ancestorErr != nil {
 			return Resolved{}, ancestorErr
 		}
 		rel := strings.TrimPrefix(cleanRel, ancestor+"/")
-		return ChildResolved(tctx, ancestorResolved, filepath.FromSlash(rel)), nil
+		return appendUnfollowedChild(tctx, ancestorResolved, rel), nil
 	}
 	return Resolved{}, err
+}
+
+func appendUnfollowedChild(tctx tools.ToolContext, parent Resolved, rel string) Resolved {
+	cleanRel := filepath.ToSlash(filepath.Clean(rel))
+	abs := filepath.Join(parent.Abs, filepath.FromSlash(cleanRel))
+	scopeRel := cleanRel
+	if parent.ScopeRel != "" && parent.ScopeRel != "." {
+		scopeRel = filepath.ToSlash(filepath.Join(parent.ScopeRel, filepath.FromSlash(cleanRel)))
+	}
+	display := QualifyAbs(tctx, parent.Root, abs)
+	if strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" {
+		display = workerBranchDisplayPath(tctx, scopeRel)
+	}
+	child := parent
+	child.Abs, child.DisplayPath, child.ScopeRel = abs, display, scopeRel
+	return child
 }
 
 // ResolveReview resolves a path inside the attached roots that the caller may
