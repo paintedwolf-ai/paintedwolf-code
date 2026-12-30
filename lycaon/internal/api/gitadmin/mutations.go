@@ -71,14 +71,7 @@ func (s *Handler) gitCommandFailedDetails(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if code == wire.ApiErrorCodeGitStashFailed {
-			merged := map[string]any{}
-			for k, v := range details {
-				merged[k] = v
-			}
-			for k, v := range opDetails {
-				merged[k] = v
-			}
-			s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, merged, message)
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, opDetails, message)
 			return
 		}
 	}

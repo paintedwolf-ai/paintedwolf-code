@@ -17,6 +17,7 @@ context_schema:
     - base_branch
     - current
     - conflicts
+    - conflicts_unavailable
     - git_line
     - landed
     - commits

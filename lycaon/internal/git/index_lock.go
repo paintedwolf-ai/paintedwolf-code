@@ -120,7 +120,7 @@ func (m *gitCommitManager) lockIndex(dir string) (*indexLock, error) {
 // unfinishedCommit returns the process ID of the Git that a lock of ours still
 // waits for, or 0.
 func (m *gitCommitManager) unfinishedCommit(lockPath string) int {
-	token, err := os.ReadFile(lockPath)
+	token, err := gitrepo.File(lockPath).Read(gitrepo.MaxRefBytes)
 	if err != nil || len(token) == 0 || bytes.ContainsAny(token, "/\\.\x00") {
 		return 0
 	}
@@ -255,7 +255,7 @@ func (l *indexLock) settle(effect gitstate.Effect) error {
 // advance brings the checkout's index to what the commit calls for. An entry
 // somebody changed since then stays as it is.
 func (l *indexLock) advance(effect gitstate.Effect) error {
-	held, err := os.ReadFile(l.lockPath())
+	held, err := gitrepo.File(l.lockPath()).Read(gitrepo.MaxRefBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		// Somebody removed the lock of a process that was gone.
 		if err := l.take(); err != nil {
@@ -347,7 +347,7 @@ func (l *indexLock) giveBack() error {
 			return err
 		}
 	}
-	held, err := os.ReadFile(l.lockPath())
+	held, err := gitrepo.File(l.lockPath()).Read(gitrepo.MaxRefBytes)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -433,7 +433,7 @@ func warnUnsettled(ctx context.Context, token string, err error) {
 func (m *gitCommitManager) readRecord(token string) (*indexLock, error) {
 	lock := &indexLock{records: m.lockRecords, did: m.did}
 	lock.Token = token
-	raw, err := os.ReadFile(lock.recordPath())
+	raw, err := gitrepo.File(lock.recordPath()).Read(gitrepo.MaxConfigBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -493,12 +493,12 @@ func copyIndexFile(index, path string) error {
 }
 
 func sameFile(a, b string) (bool, error) {
-	first, err := os.ReadFile(a)
+	first, err := gitrepo.File(a).Read(256 << 20)
 	missing := errors.Is(err, fs.ErrNotExist)
 	if err != nil && !missing {
 		return false, err
 	}
-	second, err := os.ReadFile(b)
+	second, err := gitrepo.File(b).Read(256 << 20)
 	if errors.Is(err, fs.ErrNotExist) {
 		return missing, nil
 	}

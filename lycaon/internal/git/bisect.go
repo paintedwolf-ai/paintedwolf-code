@@ -346,7 +346,7 @@ func clearBisectRefsFast(dir string) (deleted []BisectMark, cleared bool) {
 		}
 	}
 	for _, entry := range entries {
-		object, err := bisectRoot.ReadFile(entry.Name())
+		object, err := gitrepo.ReadFileIn(bisectRoot, entry.Name(), gitrepo.MaxRefBytes)
 		if err == nil {
 			err = bisectRoot.Remove(entry.Name())
 		}

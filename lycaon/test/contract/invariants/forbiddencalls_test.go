@@ -62,7 +62,8 @@ func TestGitChangesRuleFindsEachInterruptibleChange(t *testing.T) {
 	tree := map[string]string{
 		"lycaon/internal/gitstate/mutation.go": "package gitstate\n\nimport \"context\"\n\ntype Effect struct{ context.Context }\n\nfunc BeginMutation(ctx context.Context) Effect { return Effect{ctx} }\n\nfunc Rehearse(ctx context.Context) Effect { return Effect{ctx} }\n",
 		"lycaon/internal/gitlease/lease.go":    "package gitlease\n\nimport \"context\"\n\nfunc Repository(context.Context) {}\n\nfunc Path(context.Context) {}\n",
-		"lycaon/internal/gitexec/gitexec.go":   "package gitexec\n\nimport \"context\"\n\nfunc Run(context.Context, string, []string) {}\n\nfunc Change(context.Context, string, []string) {}\n",
+		"lycaon/internal/gitexec/gitexec.go":   "package gitexec\n\nimport \"context\"\n\nfunc Run(context.Context, string, []string) {}\n\nfunc RunTo(context.Context, string, []string) {}\n\nfunc RunRecords(context.Context, string, []string) {}\n\nfunc Change(context.Context, string, []string) {}\n",
+		"lycaon/internal/git/doors.go":         "package git\n\nimport \"context\"\n\nfunc restoreGit(context.Context, string, any, ...string) {}\n\nfunc gitPaths(context.Context, string, ...string) {}\n\nfunc bisectLines(context.Context, string, []string) {}\n",
 	}
 	rule.Exempt = nil
 	for name, tc := range map[string]struct {
@@ -109,9 +110,9 @@ func TestIgnoredFilesRuleFindsAChangeThatNeverAsks(t *testing.T) {
 			t.Parallel()
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
 				"lycaon/internal/gitstate/mutation.go": "package gitstate\n\nfunc BeginMutation() {}\n",
-				"lycaon/internal/gitexec/gitexec.go":   "package gitexec\n\nfunc Change(string, string, []string) {}\n",
+				"lycaon/internal/gitexec/gitexec.go":   "package gitexec\n\nfunc Change(string, string, []string) {}\n\nfunc ChangeTo(string, string, []string) {}\n",
 				"lycaon/internal/git/change.go": "package git\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/gitexec\"\n\t\"github.com/lycaon/lycaon/internal/gitstate\"\n)\n\n" +
-					"var _ = gitexec.Change\n\nfunc refuseReplacingIgnored() {}\n\nfunc helper(dir string) { gitexec.Change(dir, dir, []string{\"restore\"}) }\n\n" +
+					"var _ = gitexec.Change\n\nfunc refuseReplacingIgnored() {}\n\nfunc changeGit(string, string, any, ...string) {}\n\nfunc helper(dir string) { gitexec.Change(dir, dir, []string{\"restore\"}) }\n\n" +
 					"func change(dir string, args []string, handed func()) {\n\t" + tc.body + "\n}\n",
 			}), rule), tc.want, 0)
 		})

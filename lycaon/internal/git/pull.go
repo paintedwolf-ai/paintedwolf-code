@@ -156,7 +156,7 @@ func markedForMerge(ctx context.Context, dir string, operands []string) (PullSou
 	if !ok {
 		return PullSource{}, ErrNotRepository
 	}
-	raw, err := os.ReadFile(filepath.Join(repo.GitDir, "FETCH_HEAD"))
+	raw, err := gitrepo.File(filepath.Join(repo.GitDir, "FETCH_HEAD")).Read(gitrepo.MaxConfigBytes)
 	if err != nil && !os.IsNotExist(err) {
 		return PullSource{}, fmt.Errorf("read what the fetch marked for merging: %w", err)
 	}

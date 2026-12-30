@@ -253,7 +253,7 @@ func (p *operationPlan) pinRebasedBranches(ctx context.Context, dir string) erro
 	}
 	// update-refs lists the other branches: a name, then its old and new commit.
 	for _, name := range []string{"rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/update-refs"} {
-		content, err := os.ReadFile(filepath.Join(repo.GitDir, filepath.FromSlash(name)))
+		content, err := gitrepo.File(filepath.Join(repo.GitDir, filepath.FromSlash(name))).Read(gitrepo.MaxRefBytes)
 		if os.IsNotExist(err) {
 			continue
 		}

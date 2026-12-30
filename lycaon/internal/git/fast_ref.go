@@ -246,7 +246,7 @@ func looseThenPacked(repo gitrepo.Repo, ref string, packed func(commonDir, ref s
 // references in files. The setting that names another storage counts wherever and
 // however it is written; Git then answers.
 func keepsReferencesInFiles(repo gitrepo.Repo) bool {
-	config, err := os.ReadFile(filepath.Join(repo.CommonDir, "config"))
+	config, err := gitrepo.File(filepath.Join(repo.CommonDir, "config")).Read(gitrepo.MaxConfigBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
