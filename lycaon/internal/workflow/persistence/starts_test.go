@@ -19,6 +19,7 @@ func TestActivateStartRollsBackCancellationWhenInsertFails(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, sqlDB, "session-replace", testdbseed.DefaultProjectID)
 	store := workflowpersistence.New(sqlDB)
+	store.Transactions.SetEventOutbox(eventoutbox.New(sqlDB, nil))
 	ctx := context.Background()
 	active := &api.WorkflowRun{
 		SessionID: "session-replace", WorkflowID: "first", WorkflowVersion: "1.0.0",
@@ -37,6 +38,14 @@ func TestActivateStartRollsBackCancellationWhenInsertFails(t *testing.T) {
 	testutil.FailErr(t, "Get active", err)
 	if got.Status != api.WorkflowRunStatusRunning || got.Revision != active.Revision {
 		t.Fatalf("failed replacement changed active run: %+v", got)
+	}
+	var outboxCount, cmdCount int
+	testutil.FailErr(t, "count outbox events", sqlDB.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM event_outbox WHERE session_id = ?`, active.SessionID).Scan(&outboxCount))
+	testutil.FailErr(t, "count workflow commands", sqlDB.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM workflow_commands WHERE operation_id = ?`, "start-operation").Scan(&cmdCount))
+	if outboxCount != 0 || cmdCount != 0 {
+		t.Fatalf("failed ActivateStart left side effects: outbox=%d commands=%d, want 0 and 0", outboxCount, cmdCount)
 	}
 }
 func TestWorkflowStartReplaysExactReceiptAndMutationsOutboxState(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
 func TestVerdictInvalidDetailsPreservesClaimRepairFacts(t *testing.T) {
@@ -24,5 +25,27 @@ func TestVerdictInvalidDetailsPreservesClaimRepairFacts(t *testing.T) {
 	ordinary := verdictInvalidDetails("{}", errors.New("wrong field"))
 	if ordinary["reason"] != "wrong field" {
 		t.Fatalf("lost ordinary error: %+v", ordinary)
+	}
+}
+
+func TestVerdictGroundingRejectDetailsPreservesUncreditedReasonAndQuery(t *testing.T) {
+	out := runstate.ReviewOutcome{
+		UngroundedCount:  1,
+		UncreditedReason: "stale_snapshot",
+		UncreditedQuery:  "grep Foo",
+	}
+	details := verdictGroundingRejectDetails("{}", out)
+	if details["citation_uncredited_reason"] != "stale_snapshot" || details["citation_uncredited_query"] != "grep Foo" {
+		t.Fatalf("verdictGroundingRejectDetails lost uncredited reason/query: %+v", details)
+	}
+	withoutQuery := verdictGroundingRejectDetails("{}", runstate.ReviewOutcome{
+		UngroundedCount:  1,
+		UncreditedReason: "not_in_ledger",
+	})
+	if withoutQuery["citation_uncredited_reason"] != "not_in_ledger" {
+		t.Fatalf("missing citation_uncredited_reason: %+v", withoutQuery)
+	}
+	if _, hasQuery := withoutQuery["citation_uncredited_query"]; hasQuery {
+		t.Fatalf("empty uncredited query should be omitted: %+v", withoutQuery)
 	}
 }

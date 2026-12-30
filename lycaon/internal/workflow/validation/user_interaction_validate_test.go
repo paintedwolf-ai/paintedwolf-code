@@ -43,7 +43,7 @@ func TestIntakeGateMissingAdviceIsAcceptedByValidator(t *testing.T) {
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:           "intake",
-				Intake:       []string{"security_scope"},
+				Intake:       []string{"change_size"},
 				CompleteWhen: vocabulary.CompleteWhenGatesSatisfied,
 				Next:         "done",
 			},
@@ -67,19 +67,17 @@ func TestIntakeGateMissingAdviceIsAcceptedByValidator(t *testing.T) {
 	var advisedGate string
 	switch {
 	case strings.Contains(diag.Replacement, "hitl_consulted"):
-		advisedGate = "hitl_consulted:security_scope"
-	case strings.Contains(diag.Replacement, "user_decision_received:security_scope"):
-		advisedGate = "user_decision_received:security_scope"
+		advisedGate = "hitl_consulted:change_size"
+	case strings.Contains(diag.Replacement, "user_decision_received:change_size"):
+		advisedGate = "user_decision_received:change_size"
 	default:
 		t.Fatalf("diagnostic replacement did not name a usable gate: %q", diag.Replacement)
 	}
 
 	m.PhaseDefs[0].Gates = []string{advisedGate}
 	retryErrs := ValidatePrimitiveManifest(m)
-	for _, e := range retryErrs {
-		if e.Code == "intake_gate_missing" {
-			t.Fatalf("applying advised gate %q still failed with intake_gate_missing (replacement was %q): %+v", advisedGate, diag.Replacement, retryErrs)
-		}
+	if len(retryErrs) != 0 {
+		t.Fatalf("applying advised gate %q still produced validation errors (replacement was %q): %+v", advisedGate, diag.Replacement, retryErrs)
 	}
 }
 

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
@@ -25,6 +26,8 @@ func TestAskInjectSurvivesConcurrentBatchWrites(t *testing.T) {
 
 	// Turn-boundary writers hammering the same run vars.
 	stop := make(chan struct{})
+	firstWrite := make(chan struct{})
+	var writes atomic.Int64
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -36,10 +39,15 @@ func TestAskInjectSurvivesConcurrentBatchWrites(t *testing.T) {
 				return
 			default:
 			}
-			_ = mgr.Batch.ApplyCoordinatorBatchEvent(ctx, "sess-1", batch.EventVisibleUserMessage, seq)
+			if err := mgr.Batch.ApplyCoordinatorBatchEvent(ctx, "sess-1", batch.EventVisibleUserMessage, seq); err == nil {
+				if writes.Add(1) == 1 {
+					close(firstWrite)
+				}
+			}
 			seq++
 		}
 	}()
+	testutil.AwaitClosed(t, "initial concurrent batch write", firstWrite)
 
 	handle, err := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{
 		Prompt:       "Which layout should the CLI use?",
@@ -48,6 +56,9 @@ func TestAskInjectSurvivesConcurrentBatchWrites(t *testing.T) {
 	testutil.FailErr(t, "RequestUserInput", err)
 	close(stop)
 	wg.Wait()
+	if writes.Load() == 0 {
+		t.Fatal("no batch writes succeeded during RequestUserInput")
+	}
 
 	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)

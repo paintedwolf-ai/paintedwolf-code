@@ -455,10 +455,16 @@ func requireEvaluation(t *testing.T, got workflowphases.TransitionEvaluation, re
 		if check.State != workflowphases.CheckMet && !slices.Contains(reasons, check.Reason) {
 			t.Fatalf("%s %s gives %s, want only %v", check.Kind, check.Subject, check.Reason, reasons)
 		}
+		if check.State != workflowphases.CheckMet && check.State != check.Reason.State() {
+			t.Fatalf("%s %s state = %s, want %s for reason %s", check.Kind, check.Subject, check.State, check.Reason.State(), check.Reason)
+		}
+		if check.State != workflowphases.CheckMet && (check.Kind == "" || check.Subject == "") {
+			t.Fatalf("failed check missing kind or subject: %+v", check)
+		}
 	}
 	for _, want := range reasons {
 		if !slices.ContainsFunc(got.Checks, func(check workflowphases.TransitionCheck) bool {
-			return check.Reason == want && check.State == want.State() && check.Subject != ""
+			return check.Reason == want && check.State == want.State() && check.Kind != "" && check.Subject != ""
 		}) {
 			t.Fatalf("no %s check in %+v", want, got.Checks)
 		}
@@ -531,6 +537,9 @@ func (h *transitionHarness) requireRouteFollowsEvaluation(t *testing.T, route tr
 			// The entered phase may start a child run that needs its own approval.
 			if err != nil && !errors.Is(err, runstate.ErrInheritedBlueprintNotApproved) {
 				testutil.FailErr(t, "take a met transition", err)
+			}
+			if after.CurrentPhase != route.target {
+				t.Fatalf("met transition landed on %q, want declared target %q", after.CurrentPhase, route.target)
 			}
 			return
 		}
