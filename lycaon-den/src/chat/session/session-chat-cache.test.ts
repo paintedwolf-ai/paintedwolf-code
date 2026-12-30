@@ -167,6 +167,7 @@ describe("session-chat-cache", () => {
     putSessionChatCache(sampleSnapshot("sess-c", 3, "proj-2"));
     dropSessionChatCacheForProject("proj-1");
     expect(getSessionChatCache({ projectId: "proj-1", sessionId: "sess-a" })).toBeUndefined();
+    expect(getSessionChatCache({ projectId: "proj-1", sessionId: "sess-b" })).toBeUndefined();
     expect(getSessionChatCache({ projectId: "proj-2", sessionId: "sess-c" })).toBeDefined();
   });
 

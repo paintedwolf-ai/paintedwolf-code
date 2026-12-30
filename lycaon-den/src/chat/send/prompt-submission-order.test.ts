@@ -105,15 +105,16 @@ describe("prompt submission order", () => {
     const second = send("second").catch((error: unknown) => error);
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
     await stopChatActivity(store, client, "session", "project", "/tmp/project", []);
+    // Later sends must progress immediately after cancellation without waiting for old gated work.
+    await send("after stop");
+    expect(client.sendPrompt).toHaveBeenCalledWith("session", expect.objectContaining({ text: "after stop" }));
     gate.resolve();
     for (const result of await Promise.all([first, second])) {
       expect(result).toBeInstanceOf(DOMException);
       expect((result as DOMException).name).toBe("AbortError");
     }
-    expect(client.sendPrompt).not.toHaveBeenCalled();
+    expect(client.sendPrompt).toHaveBeenCalledTimes(1);
     expect(store.state.pendingSends.session).toBeUndefined();
-    await send("after stop");
-    expect(client.sendPrompt).toHaveBeenCalledWith("session", expect.objectContaining({ text: "after stop" }));
   });
 
   it("does not submit optimistic entries removed while preparation waits", async () => {
