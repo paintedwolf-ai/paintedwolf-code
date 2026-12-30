@@ -1086,4 +1086,111 @@ describe("workflow-spans", () => {
       grant_scope: "chat",
     });
   });
+
+  it("keeps a message without an ordinal last even when an open approval sorts the block", () => {
+    const messages: Message[] = [
+      {
+        id: "m1",
+        ord: 1,
+        role: "user",
+        origin: "user",
+        authority: "user",
+        trust_tier: "trusted",
+        content: "start",
+        workflow_run_id: ambientRun.id,
+        created_at: "t",
+      },
+      {
+        id: "m2",
+        ord: 2,
+        role: "assistant",
+        origin: "model",
+        authority: "none",
+        trust_tier: "trusted",
+        content: "need approval",
+        workflow_run_id: ambientRun.id,
+        tool_calls: [{ id: "call-approve", name: "command", args: { command: "git push" } }],
+        created_at: "t",
+      },
+      {
+        id: "m-unnumbered",
+        role: "assistant",
+        origin: "model",
+        authority: "none",
+        trust_tier: "trusted",
+        content: "newest unnumbered",
+        workflow_run_id: ambientRun.id,
+        created_at: "t",
+      },
+    ];
+    const blocks = buildChatTranscriptBlocks(messages, [ambientRun], ambientRun, {
+      pendingCheckpoints: [
+        {
+          checkpointId: "chk-open",
+          sessionId: "s-open",
+          kind: "tool_approval",
+          status: "pending",
+          tool_approval: {
+            ...toolApprovalFixture({ tool: "command" }),
+            tool_call_id: "call-approve",
+          },
+        },
+      ],
+    });
+    expect(blocks).toHaveLength(1);
+    const keys = blocks[0]!.items.map((item) => item.key);
+    expect(keys.indexOf("m-unnumbered")).toBe(keys.length - 1);
+    expect(keys.indexOf("m1")).toBe(0);
+  });
+
+  it("places a paged tool result whose assistant message is not loaded in its own resumed stretch", () => {
+    const messages: Message[] = [
+      {
+        id: "p1",
+        ord: 1,
+        role: "user",
+        origin: "user",
+        authority: "user",
+        trust_tier: "trusted",
+        content: "open",
+        workflow_run_id: ambientRun.id,
+        created_at: "t",
+      },
+      {
+        id: "c2",
+        ord: 2,
+        role: "assistant",
+        origin: "model",
+        authority: "none",
+        trust_tier: "trusted",
+        content: "child",
+        workflow_run_id: catalogRun.id,
+        created_at: "t",
+      },
+      {
+        id: "r3",
+        ord: 3,
+        role: "tool",
+        origin: "tool",
+        authority: "none",
+        trust_tier: "untrusted",
+        content: "done",
+        workflow_run_id: ambientRun.id,
+        tool_result: {
+          assistant_message_id: "unloaded-assistant",
+          tool_call_id: "orphan-call",
+          tool: "command",
+          outcome: "completed",
+          content: "done",
+        },
+        created_at: "t",
+      },
+    ];
+    const blocks = buildChatTranscriptBlocks(messages, [ambientRun, catalogRun], ambientRun, {
+      verboseMode: true,
+    });
+    expect(blocks.map((block) => block.runId)).toEqual([ambientRun.id, catalogRun.id, ambientRun.id]);
+    expect(blocks[0]!.items.map((item) => item.key)).toEqual(["p1"]);
+    expect(blocks[2]!.items.some((item) => item.kind === "tool" && item.part.messageId === "r3")).toBe(true);
+  });
 });
