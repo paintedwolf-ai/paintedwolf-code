@@ -1,6 +1,7 @@
 package jobstate
 
 import (
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -40,4 +41,20 @@ func (reader Reader) resolveWorkerWorkspace(row db.WorkerJobs, task *api.WorkerT
 		task.WorkspaceRoot = root
 	}
 	return nil
+}
+
+// BranchRoot resolves a stored worker branch relpath to its physical directory.
+func (reader Reader) BranchRoot(relpath sql.NullString) (string, error) {
+	rel := db.StringFromNull(relpath)
+	if rel == "" {
+		return "", nil
+	}
+	if !filepath.IsLocal(rel) || !strings.HasPrefix(rel, enginepaths.WorkerBranchesDirName+"/") || strings.Contains(rel, "\\") {
+		return "", fmt.Errorf("%w: invalid worker branch reference", db.ErrDamaged)
+	}
+	dataDir, err := reader.DataDir()
+	if err != nil {
+		return "", err
+	}
+	return workerplacement.PhysicalFromLogical(dataDir, rel)
 }

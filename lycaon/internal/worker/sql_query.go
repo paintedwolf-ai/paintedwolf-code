@@ -119,7 +119,7 @@ func (s *SQLStore) GetPendingOutcome(ctx context.Context, jobID string) (Pending
 		return PendingOutcome{}, false, err
 	}
 	if !row.OutcomeID.Valid || strings.TrimSpace(row.OutcomeID.String) == "" {
-		return PendingOutcome{}, false, db.Damaged(fmt.Errorf("worker job %s missing %s outcome row", jobID, row.OutcomeKind))
+		return PendingOutcome{}, false, fmt.Errorf("%w: worker job %s missing %s outcome row", db.ErrDamaged, jobID, row.OutcomeKind)
 	}
 	task, ok, err := s.readTask(ctx, jobID)
 	if err != nil || !ok {
@@ -209,7 +209,7 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 	case scope.workflowRunID != "":
 		rows, err = s.queries.ListWorkflowWorkerJobs(ctx, db.ListWorkflowWorkerJobsParams{WorkflowRunID: db.NullString(scope.workflowRunID), StatusesJson: raw.String})
 	case scope.workspaceKey != "":
-		rows, err = s.queries.ListWorkspaceWorkerJobs(ctx, db.ListWorkspaceWorkerJobsParams{WorkspaceKey: scope.workspaceKey, StatusesJson: raw.String})
+		rows, err = s.queries.ListWorkerJobs(ctx, raw.String)
 	case scope.projectID != "":
 		rows, err = s.queries.ListProjectWorkerJobs(ctx, db.ListProjectWorkerJobsParams{ProjectID: scope.projectID, StatusesJson: raw.String})
 	default:
@@ -223,7 +223,7 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 		if scope.cancellationRequestedOnly && !r.CancelRequestedAt.Valid {
 			continue
 		}
-		if (scope.projectID != "" && r.ProjectID != scope.projectID) || (scope.workflowRunID != "" && r.WorkflowRunID.String != scope.workflowRunID) {
+		if (scope.projectID != "" && r.ProjectID != scope.projectID) || (scope.workflowRunID != "" && r.WorkflowRunID.String != scope.workflowRunID) || (scope.workspaceKey != "" && r.WorkspaceKey != scope.workspaceKey) {
 			continue
 		}
 		task, err := s.jobs.FromRow(ctx, s.db, r)
