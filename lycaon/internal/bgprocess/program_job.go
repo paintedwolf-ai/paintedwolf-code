@@ -126,6 +126,10 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 	go func() {
 		settled, err := spec.Run(runCtx, stdout, stderr)
 		exitCode := settled.ExitCode
+		failed := exitCode != 0 || err != nil
+		if settled.ActivityState != "" {
+			failed = settled.ActivityState != api.CommandActivityStateCompleted || err != nil
+		}
 		cancel(nil)
 		finishedAt := settled.FinishedAt
 		if finishedAt.IsZero() {
@@ -133,7 +137,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		}
 		settleCtx := context.WithoutCancel(ctx)
 		r.Output.settle(settleCtx, proc, jobExit{
-			code: exitCode, stopCode: settled.ProgramStop.Code, failure: hostcmd.ExecFailureOf(err), at: finishedAt,
+			code: exitCode, failed: failed, stopCode: settled.ProgramStop.Code, failure: hostcmd.ExecFailureOf(err), at: finishedAt,
 			observation: settled.Observation, returned: settled.EndReturned,
 			publish: func() {
 				r.jobs.noteStopLocked(proc, err)
@@ -142,7 +146,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 				proc.resources.programStop = settled.ProgramStop
 				proc.resources.releaseNotices = settled.ReleaseNotices
 				proc.programReceipt = settled.ProgramReceipt
-				proc.Stages[0].ExitCode, proc.Stages[0].Failed = &exitCode, exitCode != 0
+				proc.Stages[0].ExitCode, proc.Stages[0].Failed = &exitCode, failed
 				if settled.PersonWait != nil {
 					proc.completedPersonWait = settled.PersonWait
 				}

@@ -163,6 +163,10 @@ func (r *Terminal) waitPTY(ctx context.Context, proc *Process) {
 		return
 	}
 	waitErr := proc.pty.Wait()
+	r.jobs.mu.Lock()
+	proc.settling = true
+	finishedAt := time.Now().UTC()
+	r.jobs.mu.Unlock()
 	// Process exit can precede the final terminal read.
 	select {
 	case <-proc.ptyOutputDone:
@@ -191,7 +195,7 @@ func (r *Terminal) waitPTY(ctx context.Context, proc *Process) {
 		proc.hasExit = true
 		proc.livenessUnknown = false
 		proc.exitCode = exitCode
-		proc.finishedAt = time.Now().UTC()
+		proc.finishedAt = finishedAt
 		if !proc.stopped || proc.reason == "" {
 			proc.reason = TerminationExited
 		}

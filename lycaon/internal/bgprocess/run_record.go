@@ -100,6 +100,7 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 
 // jobExit is what the host saw when a job ended.
 type jobExit struct {
+	failed   bool
 	code     int
 	signal   string
 	timedOut bool
@@ -144,7 +145,7 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	r.jobs.mu.Unlock()
 	r.finishOutput(ctx, proc)
 
-	end := processruns.Exited(exit.code == 0 && exit.failure == nil)
+	end := processruns.Exited(!exit.failed && exit.failure == nil)
 	failure := ""
 	if reason != TerminationExited {
 		end = processruns.Stopped(reason.RunReason())

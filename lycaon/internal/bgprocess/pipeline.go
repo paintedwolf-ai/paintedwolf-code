@@ -202,7 +202,7 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 	}
 
 	r.Output.settle(ctx, proc, jobExit{
-		code: exitCode, signal: exitSignal, timedOut: res != nil && res.TimedOut, failure: failure, at: time.Now().UTC(),
+		code: exitCode, failed: exitCode != 0, signal: exitSignal, timedOut: res != nil && res.TimedOut, failure: failure, at: time.Now().UTC(),
 		publish: func() {
 			proc.Stages, proc.settledProcesses = finalStages, settledProcesses
 			r.jobs.noteStopLocked(proc, runErr)
