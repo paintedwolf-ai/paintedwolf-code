@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -94,8 +95,8 @@ func TestRecoverOpenRunsChildFailureReloadDistinguishesTransientFromMissing(t *t
 			CurrentPhase:    "work",
 			Revision:        1,
 		}
-		testutil.FailErr(t, "create parent", wfStore.State.CreateState(ctx, parent, sess.WorkspacePath, SetChildRunIDVar(nil, childID)))
-		testutil.FailErr(t, "create child", wfStore.State.CreateState(ctx, child, sess.WorkspacePath, nil))
+		testutil.FailErr(t, "create parent", runstatetest.Start(ctx, wfStore, parent, sess.WorkspacePath, SetChildRunIDVar(nil, childID)))
+		testutil.FailErr(t, "create child", runstatetest.Start(ctx, wfStore, child, sess.WorkspacePath, nil))
 		return ctx, mgr, wfStore, parentID, childID
 	}
 
