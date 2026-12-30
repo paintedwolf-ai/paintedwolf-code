@@ -200,13 +200,8 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if stagedStatOK {
 			var currentStat unix.Stat_t
 			if err := unix.Fstatat(parent.fd, tmpName, &currentStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
-				stagingUnchanged = currentStat.Dev == stagedStat.Dev &&
-					currentStat.Ino == stagedStat.Ino &&
-					currentStat.Mode == stagedStat.Mode &&
-					currentStat.Nlink == 1 &&
-					currentStat.Size == result.Bytes &&
-					currentStat.Mtim == stagedStat.Mtim &&
-					currentStat.Ctim == stagedStat.Ctim
+				stagingUnchanged = matchesStagedContent(&currentStat, &stagedStat, result.Bytes) &&
+					currentStat.Nlink == 1 && currentStat.Ctim == stagedStat.Ctim
 			}
 		}
 		if req.ReviewStaged != nil && !stagingUnchanged {
@@ -238,11 +233,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if stagingUnchanged {
 			var postStat unix.Stat_t
 			if err := unix.Fstatat(parent.fd, parent.name, &postStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
-				verifiedFast = postStat.Dev == stagedStat.Dev &&
-					postStat.Ino == stagedStat.Ino &&
-					postStat.Mode == stagedStat.Mode &&
-					postStat.Size == result.Bytes &&
-					postStat.Mtim == stagedStat.Mtim
+				verifiedFast = matchesStagedContent(&postStat, &stagedStat, result.Bytes)
 			}
 		}
 		if !verifiedFast {
@@ -254,6 +245,13 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		return result, injectAt(inject, stageVerified)
 	}
 	return staged, result, nil
+}
+
+// The rename itself can change ctime. Check it and the link count separately
+// while the staged name is still held.
+func matchesStagedContent(current, staged *unix.Stat_t, size int64) bool {
+	return current.Dev == staged.Dev && current.Ino == staged.Ino &&
+		current.Mode == staged.Mode && current.Size == size && current.Mtim == staged.Mtim
 }
 
 func commitStagedFile(parent *openedParent, tmpName string, noReplace bool) error {

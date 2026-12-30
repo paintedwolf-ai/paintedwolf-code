@@ -179,8 +179,8 @@ func globOperand(path string) string {
 
 type globRefusalError struct{ err error }
 
-func (e globRefusalError) Error() string    { return e.err.Error() }
-func (e globRefusalError) Unwrap() error    { return e.err }
+func (e globRefusalError) Error() string   { return e.err.Error() }
+func (e globRefusalError) Unwrap() error   { return e.err }
 func (globRefusalError) GlobRefusal() bool { return true }
 
 // Only path refusals may yield to a permitted sibling. Resource limits and

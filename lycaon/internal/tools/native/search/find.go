@@ -14,8 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
-	"mvdan.cc/sh/v3/pattern"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"mvdan.cc/sh/v3/pattern"
 )
 
 // Boolean nodes short-circuit before reaching predicates or actions.
