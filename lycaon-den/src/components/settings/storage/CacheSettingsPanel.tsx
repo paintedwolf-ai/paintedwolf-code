@@ -4,7 +4,7 @@ import { For, Show, createSignal } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { LocalDataBucketStatus } from "../../../api/types.ts";
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import {
   CACHE_SETTINGS_COPY,
   cacheBucketCopy,
@@ -20,7 +20,6 @@ type Props = {
 
 /** Advanced → Cache: measures and clears the storage groups the host lists. */
 export function CacheSettingsPanel(props: Props) {
-  const isMounted = createMountedGuard();
   const query = createSurfaceQuery({
     name: "local-data",
     source: () => props.client ? { client: props.client, key: "device" } : null,
@@ -31,8 +30,19 @@ export function CacheSettingsPanel(props: Props) {
   const [busyId, setBusyId] = createSignal<string | null>(null);
   const [statusMessage, setStatusMessage] = createSignal<string | undefined>();
   const [actionError, setActionError] = createSignal<string | undefined>();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    showInline: setActionError,
+    formatError: (err) => (err instanceof Error ? err.message : CACHE_SETTINGS_COPY.clearError),
+  });
 
-  const reload = query.refresh;
+  const reload = async () => {
+    const next = await query.refresh();
+    if (next === undefined && query.cause() !== undefined) {
+      throw query.cause();
+    }
+    return next;
+  };
 
   const confirmClear = (
     title: string,
@@ -52,46 +62,36 @@ export function CacheSettingsPanel(props: Props) {
     okLabel: string,
     confirmMsg: string,
   ) => {
-    const c = props.client;
     const targetCount = bucketIds.length;
-    if (!c || targetCount === 0) return;
+    if (!props.client || targetCount === 0) return;
     if (!(await confirmClear(title, confirmMsg, okLabel))) return;
 
     const busyKey = targetCount > 1 ? "__all__" : (bucketIds[0] ?? "__all__");
     setBusyId(busyKey);
     setActionError(undefined);
     setStatusMessage(undefined);
-    try {
-      const res = await c.clearLocalData({ buckets: bucketIds });
-      const failed = res.results.filter((result) => !result.ok);
-      if (failed.length > 0) {
-        const msg =
-          failed.map((r) => r.message || r.code || r.id).join("; ") ||
-          CACHE_SETTINGS_COPY.clearError;
-        reportSettingsWriteError({
-          setting: "Local data",
-          message: msg,
-          isVisible: isMounted,
-          cancelled: props.client !== c,
-          showInline: setActionError,
-        });
-      } else {
+    await writer.run({
+      setting: "Local data",
+      write: async ({ client: c }) => {
+        if (!c) return;
+        const res = await c.clearLocalData({ buckets: bucketIds });
+        const failed = res.results.filter((result) => !result.ok);
+        if (failed.length > 0) {
+          const msg =
+            failed.map((r) => r.message || r.code || r.id).join("; ") ||
+            CACHE_SETTINGS_COPY.clearError;
+          void reload().catch(() => undefined);
+          throw new Error(msg);
+        }
+      },
+      onSuccess: () => {
         setStatusMessage(CACHE_SETTINGS_COPY.cleared);
-      }
-      await reload().catch(() => undefined);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : CACHE_SETTINGS_COPY.clearError;
-      reportSettingsWriteError({
-        setting: "Local data",
-        message: msg,
-        error: err,
-        isVisible: isMounted,
-        cancelled: props.client !== c,
-        showInline: setActionError,
-      });
-    } finally {
-      if (isMounted()) setBusyId(null);
-    }
+      },
+      reload: () => reload(),
+      onFinally: () => {
+        if (writer.isMounted()) setBusyId(null);
+      },
+    });
   };
 
   const onClearBucket = (bucket: LocalDataBucketStatus) => {

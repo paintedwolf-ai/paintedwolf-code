@@ -9,7 +9,7 @@ import { ProviderSecretTrust } from "./ProviderSecretTrust.tsx";
 import { LocalModelSelector } from "./LocalModelSelector.tsx";
 import type { SettingsClient } from "../../../api/http-capabilities/settings.ts";
 import { LOCAL_RUNTIME_STATE } from "../../../api/vocab.generated.ts";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 
 type Props = {
   client: SettingsClient;
@@ -29,27 +29,21 @@ export function LocalGenerationCard(props: Props) {
   const [canceling, setCanceling] = createSignal(false);
   const [cancelError, setCancelError] = createSignal("");
   const failure = () => cancelError() || (memoryBlocked() ? undefined : props.failure());
-  const isMounted = createMountedGuard();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    showInline: setCancelError,
+  });
   const cancelLoad = async () => {
-    const c = props.client;
     setCanceling(true);
     setCancelError("");
-    try {
-      await c.cancelLocalModelTransfer(props.provider().id);
-      await props.onRefresh().catch(() => undefined);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      reportSettingsWriteError({
-        setting: "Local model transfer cancellation",
-        message: msg,
-        error,
-        isVisible: isMounted,
-        cancelled: props.client !== c,
-        showInline: setCancelError,
-      });
-    } finally {
-      if (isMounted()) setCanceling(false);
-    }
+    await writer.run({
+      setting: "Local model transfer cancellation",
+      write: ({ client: c }) => c.cancelLocalModelTransfer(props.provider().id),
+      reload: () => props.onRefresh(),
+      onFinally: () => {
+        if (writer.isMounted()) setCanceling(false);
+      },
+    });
   };
   const detail = () => failure() || status()?.detail;
   createEffect(view, (currentView) => {

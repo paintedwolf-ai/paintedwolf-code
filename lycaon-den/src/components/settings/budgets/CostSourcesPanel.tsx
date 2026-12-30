@@ -2,7 +2,7 @@ import { settingAnchor, settingLabel } from "../../../settings/settings-registry
 import { For, Show, createSignal, snapshot } from "solid-js";
 import { LatestOperation } from "../../../shared/latest-operation.ts";
 import type { LycaonClient } from "../../../api/client.ts";
-import { reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import type {
   PricingSourceMeta,
   SettingsPricing,
@@ -76,7 +76,15 @@ function pricingSaveStateFor(store: SettingsStore): PricingSaveState {
  * background and reports progress through `refreshing`.
  */
 export function CostSourcesPanel(props: Props) {
-  const isErrorVisible = useSettingsErrorVisible();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    surface: "stage",
+    showInline: (m) => {
+      pricingSaveStateFor(props.settingsStore).lastError = m;
+      props.settingsStore.actions.setError(m);
+    },
+    formatError: (err) => (err instanceof Error ? err.message : C.saveError),
+  });
   const [refreshingId, setRefreshingId] = createSignal<string | undefined>();
   const [needsSource, setNeedsSource] = createSignal(false);
 
@@ -103,36 +111,28 @@ export function CostSourcesPanel(props: Props) {
     setNeedsSource(false);
     clearOwnError(saveState);
     props.settingsStore.actions.setPricing(withPendingPricing(cur, next));
-    const c = props.client;
     saveState.saves = saveState.saves.then(async () => {
-      try {
-        const updated = await c.updatePricingSettings(next);
-        saveState.confirmed = structuredClone(updated);
-        if (token.isCurrent()) {
-          props.settingsStore.actions.setPricing(updated);
-          clearOwnError(saveState);
-        }
-      } catch (err) {
-        if (token.isCurrent() && saveState.confirmed) {
-          props.settingsStore.actions.setPricing(saveState.confirmed);
-        }
-        const message = err instanceof Error ? err.message : C.saveError;
-        reportSettingsWriteError({
-          setting: "Pricing source",
-          message,
-          error: err,
-          isVisible: isErrorVisible,
-          superseded: !token.isCurrent(),
-          cancelled: props.client !== c,
-          showInline: (m) => {
-            saveState.lastError = m;
-            props.settingsStore.actions.setError(m);
-          },
-        });
-      } finally {
-        token.finish();
-        saveState.pendingSaves--;
-      }
+      await writer.run({
+        setting: "Pricing source",
+        isSuperseded: () => !token.isCurrent(),
+        write: ({ client: c }) => c.updatePricingSettings(next),
+        onSuccess: (updated) => {
+          saveState.confirmed = structuredClone(updated);
+          if (token.isCurrent()) {
+            props.settingsStore.actions.setPricing(updated);
+            clearOwnError(saveState);
+          }
+        },
+        onError: () => {
+          if (token.isCurrent() && saveState.confirmed) {
+            props.settingsStore.actions.setPricing(saveState.confirmed);
+          }
+        },
+        onFinally: () => {
+          token.finish();
+          saveState.pendingSaves--;
+        },
+      });
     });
   };
 
@@ -158,32 +158,25 @@ export function CostSourcesPanel(props: Props) {
   };
 
   const onRefresh = async (id: string) => {
-    const c = props.client;
     setRefreshingId(id);
     props.settingsStore.actions.setError(undefined);
-    try {
-      const meta = await c.refreshPricingSource(id);
-      const cur = pricing();
-      if (!cur) return;
-      props.settingsStore.actions.setPricing({
-        ...cur,
-        available_sources: cur.available_sources.map((s) =>
-          s.id === id ? meta : s,
-        ),
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : C.saveError;
-      reportSettingsWriteError({
-        setting: "Pricing source refresh",
-        message: msg,
-        error: err,
-        isVisible: isErrorVisible,
-        cancelled: props.client !== c,
-        showInline: (m) => props.settingsStore.actions.setError(m),
-      });
-    } finally {
-      setRefreshingId(undefined);
-    }
+    await writer.run({
+      setting: "Pricing source refresh",
+      write: ({ client: c }) => c.refreshPricingSource(id),
+      onSuccess: (meta) => {
+        const cur = pricing();
+        if (!cur) return;
+        props.settingsStore.actions.setPricing({
+          ...cur,
+          available_sources: cur.available_sources.map((s) =>
+            s.id === id ? meta : s,
+          ),
+        });
+      },
+      onFinally: () => {
+        setRefreshingId(undefined);
+      },
+    });
   };
 
   return (

@@ -1,20 +1,31 @@
 import { createSignal } from "solid-js";
 import type { CreateMcpProviderRequest, McpRecipe } from "../../../api/types.ts";
-import type { AppNotice } from "../../../notices/notice-model.ts";
+import { noticeFromInput, type AppNotice } from "../../../notices/notice-model.ts";
+import { APP_SCOPE } from "../../../notices/notice-scope.ts";
 import { applyCredentialWire } from "../../../settings/mcp/mcp-provider-model.ts";
 
 import { classifyMcpHttpUrl } from "../../../settings/mcp/mcp-http-url.ts";
 
 import { type AddDraft, emptyAddDraft, parseEnvText } from "./mcp-connection-draft.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 
 type McpAddProviderOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "catchNotice" | "reloadProviders"> & {
   selectProviderId: (id: string) => void;
 };
 
 export function createMcpAddProvider({ currentClient, projectId, projectLocal, catchNotice, reloadProviders, selectProviderId }: McpAddProviderOptions) {
-  const isMounted = createMountedGuard();
+  const writer = createSettingsWriter({
+    client: currentClient,
+    projectId,
+    formatError: (err) => catchNotice(err).message,
+    showInline: (message, err, phase) =>
+      setAddError(
+        phase === "write"
+          ? catchNotice(err)
+          : noticeFromInput({ severity: "error", title: message, message }, APP_SCOPE),
+      ),
+  });
   const [addOpen, setAddOpen] = createSignal(false);
   const [addStep, setAddStep] = createSignal<"pick" | "custom">("pick");
   const [addCustomClass, setAddCustomClass] = createSignal<"local" | "web">(
@@ -64,57 +75,56 @@ export function createMcpAddProvider({ currentClient, projectId, projectLocal, c
 
   const saveAdd = async () => {
     const d = addDraft();
+    const id = d.id.trim();
+    const body: CreateMcpProviderRequest = {
+      source: "custom",
+      id,
+      enabled: false,
+    };
+    if (d.transport === "stdio") {
+      body.command = d.command.trim();
+      if (d.args.length) body.args = [...d.args];
+      const env = parseEnvText(d.envText);
+      if (env) body.env = env;
+    } else {
+      const loopbackOnly =
+        projectLocal() || addCustomClass() === "local";
+      const classified = classifyMcpHttpUrl(d.url, loopbackOnly);
+      if (!classified.ok) {
+        return;
+      }
+      if (addCustomClass() === "web" && classified.kind === "loopback") {
+        return;
+      }
+      body.url = classified.url;
+      if (addCustomClass() !== "local" && d.token.trim()) {
+        body.token = d.token.trim();
+        applyCredentialWire(body, d.credentialWire, d.credentialHeader, {
+          omitDefault: true,
+        });
+      }
+    }
     setAddBusy(true);
     setAddError(undefined);
-    try {
-      const id = d.id.trim();
-      const body: CreateMcpProviderRequest = {
-        source: "custom",
-        id,
-        enabled: false,
-      };
-      if (d.transport === "stdio") {
-        body.command = d.command.trim();
-        if (d.args.length) body.args = [...d.args];
-        const env = parseEnvText(d.envText);
-        if (env) body.env = env;
-      } else {
-        const loopbackOnly =
-          projectLocal() || addCustomClass() === "local";
-        const classified = classifyMcpHttpUrl(d.url, loopbackOnly);
-        if (!classified.ok) {
-          return;
-        }
-        if (addCustomClass() === "web" && classified.kind === "loopback") {
-          return;
-        }
-        body.url = classified.url;
-        if (addCustomClass() !== "local" && d.token.trim()) {
-          body.token = d.token.trim();
-          applyCredentialWire(body, d.credentialWire, d.credentialHeader, {
-            omitDefault: true,
-          });
-        }
-      }
-      const startClient = currentClient();
-      const startProjectId = projectId();
-      await startClient.createMcpProvider(body, startProjectId);
-      setAddOpen(false);
-      setAddStep("pick");
-      await reloadProviders().catch(() => undefined);
-      selectProviderId(id);
-    } catch (err) {
-      const notice = catchNotice(err);
-      reportSettingsWriteError({
-        setting: "MCP provider",
-        message: notice.message,
-        error: err,
-        isVisible: isMounted,
-        showInline: () => setAddError(notice),
-      });
-    } finally {
-      if (isMounted()) setAddBusy(false);
-    }
+    await writer.run({
+      setting: "MCP provider",
+      write: ({ client: startClient, projectId: startProjectId }) =>
+        startClient.createMcpProvider(
+          body,
+          typeof startProjectId === "string" ? startProjectId : undefined,
+        ),
+      onSuccess: () => {
+        setAddOpen(false);
+        setAddStep("pick");
+      },
+      reload: async () => {
+        await reloadProviders();
+        selectProviderId(id);
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setAddBusy(false);
+      },
+    });
   };
 
   const addRecipe = async (recipe: McpRecipe) => {
@@ -123,29 +133,27 @@ export function createMcpAddProvider({ currentClient, projectId, projectLocal, c
       selectProviderId(recipe.id);
       return;
     }
-    const startClient = currentClient();
-    const startProjectId = projectId();
     setAddBusy(true);
     setAddError(undefined);
-    try {
-      const created = await startClient.createMcpProvider({ source: "recipe", recipe_id: recipe.id }, startProjectId);
-      setAddOpen(false);
-      setAddStep("pick");
-      await reloadProviders().catch(() => undefined);
-      selectProviderId(created.id);
-    } catch (err) {
-      const notice = catchNotice(err);
-      reportSettingsWriteError({
-        setting: `MCP recipe (${recipe.id})`,
-        message: notice.message,
-        error: err,
-        isVisible: () => isMounted() && currentClient() === startClient && projectId() === startProjectId,
-        cancelled: currentClient() !== startClient,
-        showInline: () => setAddError(notice),
-      });
-    } finally {
-      if (isMounted()) setAddBusy(false);
-    }
+    await writer.run({
+      setting: `MCP recipe (${recipe.id})`,
+      write: ({ client: startClient, projectId: startProjectId }) =>
+        startClient.createMcpProvider(
+          { source: "recipe", recipe_id: recipe.id },
+          typeof startProjectId === "string" ? startProjectId : undefined,
+        ),
+      onSuccess: () => {
+        setAddOpen(false);
+        setAddStep("pick");
+      },
+      reload: async (created) => {
+        await reloadProviders();
+        selectProviderId(created.id);
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setAddBusy(false);
+      },
+    });
   };
 
   return { addOpen, addStep, setAddStep, addCustomClass, setAddCustomClass, recipes, addDraft, setAddDraft, addError, setAddError, addBusy, addReady, openAdd, closeAdd, saveAdd, addRecipe };

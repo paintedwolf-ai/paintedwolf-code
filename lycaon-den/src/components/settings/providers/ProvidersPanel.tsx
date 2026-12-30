@@ -90,7 +90,7 @@ export function ProvidersPanel(props: Props) {
     removeProviderFromSettings: (id) => props.onRemoveProvider(id),
   });
   const localGeneration = createLocalGenerationActions(
-    () => props.client,
+    currentClient,
     (providers) => props.settingsStore.actions.setProviders(providers),
   );
   const kinds = () => props.settingsStore.state.providerKinds ?? [];

@@ -1,14 +1,26 @@
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { McpProvider, McpToolInfo } from "../../../api/types.ts";
 
+import { noticeFromInput } from "../../../notices/notice-model.ts";
+import { APP_SCOPE } from "../../../notices/notice-scope.ts";
 import { type LoadState, loadFailed, loaded, unloaded } from "../../../store/load-state.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 
 type McpProviderToolsOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "providers" | "providerWriter" | "catchNotice" | "setOperationError">;
 
 export function createMcpProviderTools({ currentClient, projectId, providers, providerWriter, catchNotice, setOperationError }: McpProviderToolsOptions) {
-  const isMounted = createMountedGuard();
+  const writer = createSettingsWriter({
+    client: currentClient,
+    projectId,
+    formatError: (err) => catchNotice(err).message,
+    showInline: (message, err, phase) =>
+      setOperationError(
+        phase === "write"
+          ? catchNotice(err)
+          : noticeFromInput({ severity: "error", title: message, message }, APP_SCOPE),
+      ),
+  });
   const [toolsOpenId, setToolsOpenId] = createSignal<string | undefined>();
   // Listing failures remain distinct from an empty tool list.
   const [toolsById, setToolsById] = createSignal<Record<string, LoadState<McpToolInfo[]>>>(
@@ -75,32 +87,25 @@ export function createMcpProviderTools({ currentClient, projectId, providers, pr
   };
 
   const resyncProvider = async (provider: McpProvider) => {
-    const startClient = currentClient();
-    const startProjectId = projectId();
     const setProviders = providerWriter();
     setResyncingId(provider.id);
     setOperationError(undefined);
-    try {
-      const updated = await startClient.refreshMcpProvider(
-        provider.id,
-        startProjectId,
-      );
-      setProviders((prev) =>
-        prev.map((s) => (s.id === updated.id ? updated : s)),
-      );
-    } catch (err) {
-      const notice = catchNotice(err);
-      reportSettingsWriteError({
-        setting: `MCP resync (${provider.id})`,
-        message: notice.message,
-        error: err,
-        isVisible: () => isMounted() && currentClient() === startClient && projectId() === startProjectId,
-        cancelled: currentClient() !== startClient,
-        showInline: () => setOperationError(notice),
-      });
-    } finally {
-      if (isMounted()) setResyncingId(undefined);
-    }
+    await writer.run({
+      setting: `MCP resync (${provider.id})`,
+      write: ({ client: startClient, projectId: startProjectId }) =>
+        startClient.refreshMcpProvider(
+          provider.id,
+          typeof startProjectId === "string" ? startProjectId : undefined,
+        ),
+      onSuccess: (updated) => {
+        setProviders((prev) =>
+          prev.map((s) => (s.id === updated.id ? updated : s)),
+        );
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setResyncingId(undefined);
+      },
+    });
   };
 
   return { toolsOpenId, setToolsOpenId, toolsById, toolsLoadingId, resyncingId, observeProviderTools, toggleTools, resyncProvider };

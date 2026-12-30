@@ -24,7 +24,7 @@ import {
   type WebResearchProviderId,
 } from "../../../settings/web-research-catalog.generated.ts";
 import { WEB_RESEARCH_SETTINGS_COPY } from "../../../settings/research/web-research-settings-copy.ts";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
@@ -256,65 +256,48 @@ export function WebResearchProvidersPanel(props: Props) {
 
   const reload = () => refreshStatus();
 
-  const isMounted = createMountedGuard();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+  });
 
   const saveCredential = async (meta: WebResearchProviderMeta) => {
     const key = card(meta.id).apiKey.trim();
     if (!credentialSlot(meta) || !key) return;
-    const c = props.client;
     patchCard(meta.id, { savingKey: true, error: undefined });
-    try {
-      await c.replaceWebResearchCredential(meta.id, key);
-      invalidateCredentialTests(meta.id);
-      try {
-        await refreshStatus();
-      } catch {
-        // Save already succeeded; keep credential cleared on reload failure.
-      }
-      patchCard(meta.id, { apiKey: "", savingKey: false });
-    } catch (err) {
-      const msg = err instanceof Error
-        ? err.message
-        : WEB_RESEARCH_SETTINGS_COPY.saveError;
-      patchCard(meta.id, { savingKey: false });
-      reportSettingsWriteError({
-        setting: "Web research credential",
-        message: msg,
-        error: err,
-        isVisible: isMounted,
-        cancelled: props.client !== c,
-        showInline: (m) => patchCard(meta.id, { error: m }),
-      });
-    }
+    await writer.run({
+      setting: "Web research credential",
+      write: ({ client: c }) => c.replaceWebResearchCredential(meta.id, key),
+      formatError: (err) =>
+        err instanceof Error ? err.message : WEB_RESEARCH_SETTINGS_COPY.saveError,
+      showInline: (m) => patchCard(meta.id, { error: m }),
+      onSuccess: () => {
+        invalidateCredentialTests(meta.id);
+        patchCard(meta.id, { apiKey: "" });
+      },
+      reload: () => refreshStatus(),
+      onFinally: () => {
+        patchCard(meta.id, { savingKey: false });
+      },
+    });
   };
 
   const clearCredential = async (meta: WebResearchProviderMeta) => {
     if (!credentialSlot(meta)) return;
-    const c = props.client;
     patchCard(meta.id, { savingKey: true, error: undefined });
-    try {
-      await c.deleteWebResearchCredential(meta.id);
-      invalidateCredentialTests(meta.id);
-      try {
-        await refreshStatus();
-      } catch {
-        // Clear already succeeded; avoid misreporting reload failure as a failed save.
-      }
-      patchCard(meta.id, { savingKey: false });
-    } catch (err) {
-      const msg = err instanceof Error
-        ? err.message
-        : WEB_RESEARCH_SETTINGS_COPY.clearError;
-      patchCard(meta.id, { savingKey: false });
-      reportSettingsWriteError({
-        setting: "Web research credential",
-        message: msg,
-        error: err,
-        isVisible: isMounted,
-        cancelled: props.client !== c,
-        showInline: (m) => patchCard(meta.id, { error: m }),
-      });
-    }
+    await writer.run({
+      setting: "Web research credential",
+      write: ({ client: c }) => c.deleteWebResearchCredential(meta.id),
+      formatError: (err) =>
+        err instanceof Error ? err.message : WEB_RESEARCH_SETTINGS_COPY.clearError,
+      showInline: (m) => patchCard(meta.id, { error: m }),
+      onSuccess: () => {
+        invalidateCredentialTests(meta.id);
+      },
+      reload: () => refreshStatus(),
+      onFinally: () => {
+        patchCard(meta.id, { savingKey: false });
+      },
+    });
   };
 
   const saveConfig = async (meta: WebResearchProviderMeta) => {
@@ -326,40 +309,35 @@ export function WebResearchProvidersPanel(props: Props) {
     if (meta.kind === WEB_RESEARCH_PROVIDER_KIND.KEYLESS_ENDPOINT) {
       config.endpoint = draft.endpoint.trim();
     }
-    const c = props.client;
     patchCard(meta.id, { savingConfig: true, error: undefined });
-    try {
-      await c.updateWebResearchProvider(meta.id, {
-        config,
-      });
-      invalidateTest(meta.id);
-      let next: WebResearchProvidersResponse | undefined;
-      try {
-        next = await refreshStatus();
-      } catch {
-        // Save already succeeded; keep submitted draft values on reload failure.
-      }
-      const saved = next?.providers.find((provider) => provider.id === meta.id);
-      const savedDraft = saved ? cardFromMeta(saved) : undefined;
-      patchCard(meta.id, {
-        savingConfig: false,
-        endpoint: savedDraft?.endpoint ?? draft.endpoint.trim(),
-        extra: savedDraft?.extra ?? { ...draft.extra },
-      });
-    } catch (err) {
-      const msg = err instanceof Error
-        ? err.message
-        : WEB_RESEARCH_SETTINGS_COPY.configError;
-      patchCard(meta.id, { savingConfig: false });
-      reportSettingsWriteError({
-        setting: "Web research provider",
-        message: msg,
-        error: err,
-        isVisible: isMounted,
-        cancelled: props.client !== c,
-        showInline: (m) => patchCard(meta.id, { error: m }),
-      });
-    }
+    await writer.run({
+      setting: "Web research provider",
+      write: ({ client: c }) => c.updateWebResearchProvider(meta.id, { config }),
+      formatError: (err) =>
+        err instanceof Error ? err.message : WEB_RESEARCH_SETTINGS_COPY.configError,
+      showInline: (m) => patchCard(meta.id, { error: m }),
+      onSuccess: () => {
+        invalidateTest(meta.id);
+        patchCard(meta.id, {
+          endpoint: draft.endpoint.trim(),
+          extra: { ...draft.extra },
+        });
+      },
+      reload: async () => {
+        const next = await refreshStatus();
+        const saved = next?.providers.find((provider) => provider.id === meta.id);
+        const savedDraft = saved ? cardFromMeta(saved) : undefined;
+        if (savedDraft) {
+          patchCard(meta.id, {
+            endpoint: savedDraft.endpoint,
+            extra: savedDraft.extra,
+          });
+        }
+      },
+      onFinally: () => {
+        patchCard(meta.id, { savingConfig: false });
+      },
+    });
   };
 
   const testProvider = async (meta: WebResearchProviderMeta) => {

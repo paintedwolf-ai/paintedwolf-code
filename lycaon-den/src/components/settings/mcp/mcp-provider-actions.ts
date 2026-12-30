@@ -1,13 +1,14 @@
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { McpCheckRow, McpProvider, UpdateMcpProviderRequest } from "../../../api/types.ts";
-import type { AppNotice } from "../../../notices/notice-model.ts";
+import { noticeFromInput, type AppNotice } from "../../../notices/notice-model.ts";
+import { APP_SCOPE } from "../../../notices/notice-scope.ts";
 import { catalogProviders, providersForScope } from "../../../settings/mcp/mcp-provider-model.ts";
 import { MCP_SETTINGS_COPY } from "../../../settings/mcp/mcp-settings-copy.ts";
 
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
 import { APPROVAL_FIELD_SOURCE } from "../../../api/vocab.generated.ts";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 
 export const projectDeviceManaged = (provider: McpProvider) =>
 (provider.transport === "stdio" ||
@@ -17,7 +18,17 @@ export const projectDeviceManaged = (provider: McpProvider) =>
 type McpProviderActionsOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "providers" | "providerWriter" | "beginProviderMutation" | "reloadProviders" | "catchNotice" | "setOperationError">;
 
 export function createMcpProviderActions({ currentClient, projectId, providers, providerWriter, beginProviderMutation, reloadProviders, catchNotice, setOperationError }: McpProviderActionsOptions) {
-  const isMounted = createMountedGuard();
+  const writer = createSettingsWriter({
+    client: currentClient,
+    projectId,
+    formatError: (err) => catchNotice(err).message,
+    showInline: (message, err, phase) =>
+      setOperationError(
+        phase === "write"
+          ? catchNotice(err)
+          : noticeFromInput({ severity: "error", title: message, message }, APP_SCOPE),
+      ),
+  });
   const [checkRows, setCheckRows] = createSignal<McpCheckRow[] | undefined>();
   const [checkRunning, setCheckRunning] = createSignal(false);
   const [checkError, setCheckError] = createSignal<AppNotice | undefined>();
@@ -62,39 +73,33 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     const startClient = currentClient();
     const startProjectId = projectId();
     const slot = beginProviderMutation(startProjectId, provider.id);
-    const sameScope = () =>
-      currentClient() === startClient && projectId() === startProjectId;
     const myToggleToken = ++togglingToken;
     setTogglingId(provider.id);
     setOperationError(undefined);
-    try {
-      const updated = await startClient.updateMcpProvider(
-        provider.id,
-        body,
-        startProjectId,
-      );
-      if (!slot.markApplied()) return undefined;
-      setProviders((prev) =>
-        prev.map((s) => (s.id === updated.id ? updated : s)),
-      );
-      return updated;
-    } catch (err) {
-      const notice = catchNotice(err);
-      reportSettingsWriteError({
-        setting: `MCP provider (${provider.id})`,
-        message: notice.message,
-        error: err,
-        isVisible: () => isMounted() && sameScope(),
-        cancelled: currentClient() !== startClient,
-        showInline: () => setOperationError(notice),
-      });
-      return undefined;
-    } finally {
-      if (togglingToken === myToggleToken) {
-        setTogglingId(undefined);
-      }
-      slot.finish(startClient, setProviders);
-    }
+    let applied: McpProvider | undefined;
+    await writer.run({
+      setting: `MCP provider (${provider.id})`,
+      write: ({ client: c, projectId: pId }) =>
+        c.updateMcpProvider(
+          provider.id,
+          body,
+          typeof pId === "string" ? pId : undefined,
+        ),
+      onSuccess: (updated) => {
+        if (!slot.markApplied()) return;
+        setProviders((prev) =>
+          prev.map((s) => (s.id === updated.id ? updated : s)),
+        );
+        applied = updated;
+      },
+      onFinally: () => {
+        if (togglingToken === myToggleToken) {
+          setTogglingId(undefined);
+        }
+        slot.finish(startClient, setProviders);
+      },
+    });
+    return applied;
   };
 
   const toggleEnabled = async (provider: McpProvider, enabled: boolean) => {
@@ -110,65 +115,56 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
   const applyProjectOverride = async (enabled: boolean) => {
     if (enabled === projectOverrideEnabled()) return;
     const generation = ++overrideGeneration;
-    const startClient = currentClient();
-    const startProjectId = projectId();
-    const stillOwned = () =>
-      overrideGeneration === generation &&
-      currentClient() === startClient &&
-      projectId() === startProjectId;
     setProjectOverrideDraft(enabled);
     setBusyOverride(true);
     setOperationError(undefined);
     let mutated = false;
-    try {
-      const list = providersForScope(catalogProviders(providers()), true);
-      if (!enabled) {
-        for (const provider of list.filter((s) => s.source === APPROVAL_FIELD_SOURCE.OVERRIDE)) {
-          if (!stillOwned()) return;
-          await startClient.deleteMcpProvider(
-            provider.id,
-            startProjectId,
-          );
-          mutated = true;
-        }
-      } else {
-        for (const provider of list) {
-          if (provider.enabled && projectDeviceManaged(provider)) continue;
-          if (!stillOwned()) return;
-          await startClient.updateMcpProvider(
-            provider.id,
-            { enabled: provider.enabled },
-            startProjectId,
-          );
-          mutated = true;
-        }
-      }
-      if (!stillOwned()) return;
-      await reloadProviders().catch(() => undefined);
-    } catch (err) {
-      const notice = catchNotice(err);
-      if (stillOwned()) {
-        setProjectOverrideDraft(undefined);
-        if (mutated) {
-          try {
-            if (stillOwned()) await reloadProviders();
-          } catch {
-            // Keep the primary override mutation error visible if reconciliation reload also fails.
+    await writer.run({
+      setting: "MCP project override",
+      isSuperseded: () =>
+        writer.isMounted() && overrideGeneration !== generation,
+      isVisible: () => writer.isMounted() && overrideGeneration === generation,
+      write: async ({ client: startClient, projectId: startProjectId, isCurrent }) => {
+        const list = providersForScope(catalogProviders(providers()), true);
+        const pId = typeof startProjectId === "string" ? startProjectId : undefined;
+        if (!enabled) {
+          for (const provider of list.filter((s) => s.source === APPROVAL_FIELD_SOURCE.OVERRIDE)) {
+            if (!isCurrent() || overrideGeneration !== generation) return false;
+            await startClient.deleteMcpProvider(provider.id, pId);
+            mutated = true;
+          }
+        } else {
+          for (const provider of list) {
+            if (provider.enabled && projectDeviceManaged(provider)) continue;
+            if (!isCurrent() || overrideGeneration !== generation) return false;
+            await startClient.updateMcpProvider(
+              provider.id,
+              { enabled: provider.enabled },
+              pId,
+            );
+            mutated = true;
           }
         }
-      }
-      reportSettingsWriteError({
-        setting: "MCP project override",
-        message: notice.message,
-        error: err,
-        isVisible: () => isMounted() && stillOwned(),
-        superseded: isMounted() && overrideGeneration !== generation && currentClient() === startClient && projectId() === startProjectId,
-        cancelled: currentClient() !== startClient,
-        showInline: () => setOperationError(notice),
-      });
-    } finally {
-      if (stillOwned()) setBusyOverride(false);
-    }
+        return true;
+      },
+      reload: async (completed) => {
+        if (!completed || overrideGeneration !== generation) return;
+        await reloadProviders();
+      },
+      onError: (_err, attempt) => {
+        if (attempt.isCurrent() && overrideGeneration === generation) {
+          setProjectOverrideDraft(undefined);
+          if (mutated) {
+            void reloadProviders().catch(() => undefined);
+          }
+        }
+      },
+      onFinally: (attempt) => {
+        if (attempt.isCurrent() && overrideGeneration === generation) {
+          setBusyOverride(false);
+        }
+      },
+    });
   };
 
   const testConnection = async () => {
@@ -194,26 +190,20 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
       destructive: true,
     });
     if (!confirmed) return;
-    const startClient = currentClient();
-    const startProjectId = projectId();
     setTogglingId(provider.id);
     setOperationError(undefined);
-    try {
-      await startClient.deleteMcpProvider(provider.id, startProjectId);
-      await reloadProviders().catch(() => undefined);
-    } catch (err) {
-      const notice = catchNotice(err);
-      reportSettingsWriteError({
-        setting: `MCP provider removal (${provider.id})`,
-        message: notice.message,
-        error: err,
-        isVisible: () => isMounted() && currentClient() === startClient && projectId() === startProjectId,
-        cancelled: currentClient() !== startClient,
-        showInline: () => setOperationError(notice),
-      });
-    } finally {
-      if (isMounted()) setTogglingId(undefined);
-    }
+    await writer.run({
+      setting: `MCP provider removal (${provider.id})`,
+      write: ({ client: startClient, projectId: startProjectId }) =>
+        startClient.deleteMcpProvider(
+          provider.id,
+          typeof startProjectId === "string" ? startProjectId : undefined,
+        ),
+      reload: () => reloadProviders(),
+      onFinally: () => {
+        if (writer.isMounted()) setTogglingId(undefined);
+      },
+    });
   };
 
   return { checkRows, setCheckRows, checkRunning, checkError, togglingId, busyOverride, projectOverrideEnabled, observeOverride, toggleEnabled, toggleAlwaysLoad, applyProjectOverride, testConnection, deleteProvider };

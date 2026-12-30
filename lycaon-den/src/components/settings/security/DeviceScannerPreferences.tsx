@@ -30,8 +30,10 @@ export function renderDeviceScannerPreferences(
           disabled={saving()}
           data-testid="scanners-main"
           onChange={(e) => {
+            const next = e.currentTarget.checked;
+            e.currentTarget.checked = cfg().enabled;
             void persistProduct({
-              enabled: e.currentTarget.checked,
+              enabled: next,
               landed_change_scope: cfg().landed_change_scope,
               source_verify: cfg().source_verify,
             });

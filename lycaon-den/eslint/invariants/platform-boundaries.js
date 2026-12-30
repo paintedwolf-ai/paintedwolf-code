@@ -253,4 +253,43 @@ export default [
     imports: [{ from: "src/notifications/**" }, { from: "src/notices/**" }, { from: "src/attention/**" }],
     seed: { code: `import * as attention from "../../attention/attention-model.ts"; export { attention };` },
   },
+  {
+    name: "settings-writes-use-shared-helper",
+    message: "Start settings writes through createSettingsWriter or runSettingsWrite instead of hand-rolling mount/visibility guards.",
+    files: ["src/components/settings/**/*.{ts,tsx}"],
+    ignores: [
+      "src/components/settings/settings-write-error.ts",
+      "src/components/settings/SettingsStagePanel.tsx",
+    ],
+    imports: [
+      {
+        from: "src/components/settings/settings-write-error.ts",
+        names: ["createMountedGuard", "useSettingsErrorVisible"],
+      },
+    ],
+    seed: {
+      file: "src/components/settings/security/DeviceTrustPanel.tsx",
+      code: `import { createMountedGuard } from "../settings-write-error.ts"; export { createMountedGuard };`,
+    },
+  },
+  {
+    name: "settings-client-writes-go-through-writer",
+    message: "Run settings client writes inside createSettingsWriter / runSettingsWrite (`write:` callback) so connection, project, reload, and unmount outcomes are handled consistently.",
+    files: ["src/components/settings/**/*.{ts,tsx}"],
+    ignores: ["src/components/settings/settings-write-error.ts"],
+    syntax: [
+      "CallExpression[callee.property.name=/^(updateApprovalsSettings|updateDetectionPack|deleteDetectionPack|updateExtensionConfiguration|updateExtensionMetaPack|updateExtensionPack|updateExtensionUnit|deleteExtensionMetaPack|deleteExtensionPack|installExtensionMetaPack|installExtensionPack|applyExtensionMetaPack|applyExtensionPackProfile|reloadExtensionPack|updateHistoryStorage|pruneHistory|createHistoryProtection|deleteHistoryProtection|updateHostResource|updateLimitsSettings|updateMcpProvider|createMcpProvider|deleteMcpProvider|refreshMcpProvider|startMcpOAuth|cancelMcpOAuth|completeMcpOAuth|revokeMcpOAuth|updateModelPolicySettings|updatePowerSettings|updatePricingSettings|refreshPricingSource|updateProjectScanner|deleteProjectScanners|createScanner|deleteScanner|replaceScannerSlot|updateSecurityScannersSettings|createProvider|updateProvider|deleteProvider|replaceProviderCredential|deleteProviderCredential|selectLocalModel|deleteLocalModel|cancelLocalModelTransfer|repairLocalGeneration|loadLocalGeneration|updateReviewSettings|updateTrustSettings|updateWebResearchProvider|updateWebResearchSettings|replaceWebResearchCredential|deleteWebResearchCredential|createApprovalGrant|revokeApprovalGrants|revokeElevatedAccess|clearLocalData)$/]:not(Property[key.name='write'] *)",
+    ],
+    seed: {
+      file: "src/components/settings/security/DeviceTrustPanel.tsx",
+      code: `export const save = (client: { updateTrustSettings(body: unknown): Promise<unknown> }) => client.updateTrustSettings({});`,
+    },
+    cases: [
+      {
+        file: "src/components/settings/security/DeviceTrustPanel.tsx",
+        code: `export const save = (writer: { run(spec: unknown): Promise<unknown> }, client: { updateTrustSettings(body: unknown): Promise<unknown> }) => writer.run({ setting: "Device trust", write: () => client.updateTrustSettings({}) });`,
+        errors: 0,
+      },
+    ],
+  },
 ];

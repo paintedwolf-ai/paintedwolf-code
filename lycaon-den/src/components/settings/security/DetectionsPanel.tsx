@@ -8,7 +8,7 @@ import type {
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
 import { pickProjectFolder } from "../../../platform/files/folder.ts";
 import { DETECTIONS_COPY } from "../../../settings/security/approvals-settings-copy.ts";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DetectionPackImportDialog } from "./DetectionPackImportDialog.tsx";
@@ -119,53 +119,49 @@ export function DetectionsPanel(props: Props) {
   const [importPath, setImportPath] = createSignal<string | null>(null);
 
 
-  const isMounted = createMountedGuard();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+  });
 
   const onToggle = async (pack: DetectionPack, next: boolean) => {
-    const c = props.client;
     setBusyId(pack.id);
     setSaveError(undefined);
     setPacks((prev) =>
       prev.map((p) => (p.id === pack.id ? { ...p, enabled: next } : p)),
     );
-    try {
-      const updated = await c.updateDetectionPack(pack.id, { enabled: next });
-      setPacks((prev) => prev.map((p) => (p.id === pack.id ? updated : p)));
-    } catch (err) {
-      setPacks((prev) => prev.map((p) => (p.id === pack.id ? pack : p)));
-      reportSettingsWriteError({
-        setting: "Detection pack",
-        message: DETECTIONS_COPY.saveError,
-        error: err,
-        isVisible: isMounted,
-        cancelled: props.client !== c,
-        showInline: setSaveError,
-      });
-    } finally {
-      if (isMounted()) setBusyId(undefined);
-    }
+    await writer.run({
+      setting: "Detection pack",
+      write: ({ client: c }) => c.updateDetectionPack(pack.id, { enabled: next }),
+      formatError: () => DETECTIONS_COPY.saveError,
+      showInline: setSaveError,
+      onSuccess: (updated) => {
+        setPacks((prev) => prev.map((p) => (p.id === pack.id ? updated : p)));
+      },
+      onError: () => {
+        setPacks((prev) => prev.map((p) => (p.id === pack.id ? pack : p)));
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setBusyId(undefined);
+      },
+    });
   };
 
   const onRemove = async (pack: DetectionPack) => {
     if (!(await confirmRemove(pack.label))) return;
-    const c = props.client;
     setBusyId(pack.id);
     setRemoveError(undefined);
-    try {
-      await c.deleteDetectionPack(pack.id);
-      setPacks((prev) => prev.filter((p) => p.id !== pack.id));
-    } catch (err) {
-      reportSettingsWriteError({
-        setting: "Detection pack removal",
-        message: DETECTIONS_COPY.removeError,
-        error: err,
-        isVisible: isMounted,
-        cancelled: props.client !== c,
-        showInline: setRemoveError,
-      });
-    } finally {
-      if (isMounted()) setBusyId(undefined);
-    }
+    await writer.run({
+      setting: "Detection pack removal",
+      write: ({ client: c }) => c.deleteDetectionPack(pack.id),
+      formatError: () => DETECTIONS_COPY.removeError,
+      showInline: setRemoveError,
+      onSuccess: () => {
+        setPacks((prev) => prev.filter((p) => p.id !== pack.id));
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setBusyId(undefined);
+      },
+    });
   };
 
   const onAddPack = async () => {

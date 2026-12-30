@@ -5,12 +5,18 @@ import { assertNamedControl } from "../../../test/controls.ts";
 import { APP_SCOPE, noticeScopeKey } from "../../../notices/notice-scope.ts";
 import { createNoticeStore, registerNoticePublisher } from "../../../notices/notice-store.ts";
 import { stubClient } from "../../../test/client-fixture.ts";
-import type { HostResourcesResponse, TrustSettingsResponse } from "../../../api/types.ts";
+import type {
+  HostResourcesResponse,
+  ScannerListResponse,
+  SecurityScannersSettingsResponse,
+  TrustSettingsResponse,
+} from "../../../api/types.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { resetSurfaceQueriesForTests } from "../../../ui/surface-query.ts";
 import { HostResourcesSettingsPanel } from "./HostResourcesSettingsPanel.tsx";
 import { DeviceTrustPanel } from "./DeviceTrustPanel.tsx";
 import { ApprovalsPanel } from "./ApprovalsPanel.tsx";
+import { ScannersSettingsPanel } from "./ScannersSettingsPanel.tsx";
 
 const hostResourcesFixture: HostResourcesResponse = {
   version: 1,
@@ -203,5 +209,72 @@ describe("Security settings failed writes report after unmount", () => {
         },
       ]);
     });
+  });
+
+  it("ScannersSettingsPanel persistProduct reports failed write after unmount and failed reload after good save", async () => {
+    const productFixture: SecurityScannersSettingsResponse = {
+      enabled: true,
+      merged_from: [],
+      landed_change_scope: "path_scoped",
+      source_verify: "stat",
+    };
+    const scannersFixture: ScannerListResponse = {
+      scanners: [],
+      rejected: {},
+      user_scanners_path: "~/.config/paintedwolf/scanners.yaml",
+    };
+
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+
+    const pending = deferred<SecurityScannersSettingsResponse>();
+    const client = stubClient({
+      listScanners: vi.fn().mockResolvedValue(scannersFixture),
+      listScannerCatalog: vi.fn().mockResolvedValue({ scanners: [] }),
+      getSecurityScannersSettings: vi.fn().mockResolvedValue(productFixture),
+      updateSecurityScannersSettings: vi.fn().mockReturnValue(pending.promise),
+    });
+
+    const { unmount } = render(() => <ScannersSettingsPanel client={client} />);
+    const toggle = await screen.findByTestId("scanners-main");
+    fireEvent.click(toggle);
+
+    unmount();
+    pending.reject(new Error("scanners write failed"));
+
+    await waitFor(() => {
+      expect(appNotices(notices)).toMatchObject([
+        {
+          severity: "error",
+          title: "Failed to save Security scanners",
+        },
+      ]);
+    });
+
+    // Reload failure after a good save is reported inline instead of swallowed.
+    const noticesReload = createNoticeStore();
+    registerNoticePublisher(noticesReload);
+    const listScanners = vi
+      .fn()
+      .mockResolvedValueOnce(scannersFixture)
+      .mockRejectedValueOnce(new Error("reload scanners failed"));
+    const clientReload = stubClient({
+      listScanners,
+      listScannerCatalog: vi.fn().mockResolvedValue({ scanners: [] }),
+      getSecurityScannersSettings: vi.fn().mockResolvedValue(productFixture),
+      updateSecurityScannersSettings: vi.fn().mockResolvedValue({
+        ...productFixture,
+        enabled: false,
+      }),
+    });
+
+    render(() => <ScannersSettingsPanel client={clientReload} />);
+    fireEvent.click(await screen.findByTestId("scanners-main"));
+
+    await waitFor(() => {
+      const alert = screen.getByTestId("scanners-save-error");
+      expect(alert.textContent).toContain("could not be refreshed");
+    });
+    expect(appNotices(noticesReload)).toHaveLength(0);
   });
 });

@@ -2,7 +2,7 @@ import { usePresentationParticipant } from "../../../ui/presentation-context.tsx
 import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { DenButton } from "../../primitives/DenButton.tsx";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import {
   installShellCommand,
   shellCommandStatus,
@@ -13,10 +13,12 @@ import { settingAnchor, settingLabel } from "../../../settings/settings-registry
 
 /** Settings → Advanced: install or remove the `pw` shell command. */
 export function ShellCommandPanel(): JSX.Element {
-  const isMounted = createMountedGuard();
   const [status, setStatus] = createSignal<ShellCommandStatus | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
+  const writer = createSettingsWriter({
+    showInline: setError,
+  });
 
   usePresentationParticipant("shell-command-state", () => status() !== null || error() !== null);
 
@@ -34,21 +36,19 @@ export function ShellCommandPanel(): JSX.Element {
   const run = async (action: () => Promise<ShellCommandStatus>) => {
     setBusy(true);
     setError(null);
-    try {
-      setStatus(await action());
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      reportSettingsWriteError({
-        setting: "Shell command",
-        message: msg,
-        error: e,
-        isVisible: isMounted,
-        showInline: setError,
-      });
-      await refresh(false);
-    } finally {
-      if (isMounted()) setBusy(false);
-    }
+    await writer.run({
+      setting: "Shell command",
+      write: () => action(),
+      onSuccess: (next) => {
+        setStatus(next);
+      },
+      onError: () => {
+        void refresh(false);
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setBusy(false);
+      },
+    });
   };
 
   const s = status;
