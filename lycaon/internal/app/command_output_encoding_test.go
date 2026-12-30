@@ -220,7 +220,7 @@ func TestAFileShownByACommandCanBeEdited(t *testing.T) {
 					size := int64(len(shown))
 					tools.RememberCommandSourceDelivery(t.Context(), f.tctx, memory, toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: size, OutputEndByte: size}, shown)
 					edited := strings.ReplaceAll(strings.Replace(text, "one", "ONE", 1), "\r\n", "\n")
-					_, err = f.write.Run(t.Context(), map[string]any{"path": "a.txt", "content": edited}, f.tctx)
+					_, err = f.write.Apply(t.Context(), native.WriteInput{Path: "a.txt", Content: edited}, f.tctx)
 					testutil.FailErr(t, "edit what was shown", err)
 					want := strings.Replace(text, "one", "ONE", 1)
 					if ending == "mixed" {
@@ -325,7 +325,7 @@ func TestAnEditFollowsTheSaveOfTheTextItRead(t *testing.T) {
 	testutil.FailErr(t, "read", err)
 	f.adapter.RememberAgentRead(f.project.ID, f.session, read)
 	f.personSaves(t, "a.txt")
-	_, err = f.write.Run(t.Context(), map[string]any{"path": "a.txt", "content": "one\nTWO\nthree\nfour\n"}, f.tctx)
+	_, err = f.write.Apply(t.Context(), native.WriteInput{Path: "a.txt", Content: "one\nTWO\nthree\nfour\n"}, f.tctx)
 	testutil.FailErr(t, "edit", err)
 	if got := f.disk(t, "a.txt"); !strings.HasPrefix(got, "one\r\nTWO\nthree\r\nfour") {
 		t.Fatalf("a.txt holds %q", got)

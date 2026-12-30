@@ -154,15 +154,16 @@ func TestEditorDocumentInventoryMatchesPinnedRevisions(t *testing.T) {
 		if len(states) != 1 || states[0] != want {
 			t.Fatalf("inventory %+v, want %+v", states, want)
 		}
-		pinned, err := adapter.ReadPinnedDocument(ctx, p.ID, states[0].ID, states[0].Revision)
+		pinnedFile, err := adapter.DraftFile(ctx, p.ID, states[0].ID, states[0].Revision)
 		testutil.FailErr(t, "read inventoried revision", err)
+		pinned := pinnedFile.Document
 		live, open, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, doc.Path)
 		testutil.FailErr(t, "open same revision", err)
 		if !open {
 			t.Fatal("inventoried document unavailable")
 		}
 		for _, view := range []tools.EditorDocumentText{pinned, live} {
-			if view.Text != content || !view.Dirty || view.ID != want.ID || view.RootID != want.RootID ||
+			if view.Text != content || view.IsItsFile || view.ID != want.ID || view.RootID != want.RootID ||
 				view.Path != want.Path || view.Revision != want.Revision || view.BaseSHA256 != want.BaseSHA256 || view.Absent != want.Absent {
 				t.Fatalf("document metadata differs from inventory for revision %d", doc.Revision)
 			}

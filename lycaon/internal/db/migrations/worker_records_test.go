@@ -40,8 +40,7 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 			heartbeat_at TEXT,
 			lease_expires_at TEXT,
 			created_at TEXT NOT NULL,
-			completed_at TEXT,
-			workspace_relpath TEXT
+			completed_at TEXT
 		);
 		CREATE TABLE worker_results (
 			id TEXT PRIMARY KEY,
