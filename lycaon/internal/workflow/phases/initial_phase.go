@@ -99,7 +99,6 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 	}
 	var advanced *api.WorkflowRun
 	var advancedEntryID int64
-	var err error
 	if m.Settlement != nil {
 		advanced, advancedEntryID, err = m.Settlement.ReconcileInitial(ctx, run.ID, cancelPreceding)
 	} else {

@@ -398,18 +398,16 @@ func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session, i
 				for _, id := range reading.PendingOverlayJobs {
 					task, ok := m.workers.Get(id)
 					if !ok || task == nil {
-						reading, readErr = unknownReadFailed(sess.ProjectID, sess.ID, "pending worker unavailable", nil)
+						reading, state.WorkersUnread = unknownReadFailed(sess.ProjectID, sess.ID, "pending worker unavailable", nil)
 					} else {
-						var changed []string
-						changed, readErr = m.overlayChanges(ctx, task, nil)
-						if readErr == nil {
+						changed, err := m.overlayChanges(ctx, task, nil)
+						if err == nil {
 							paths = append(paths, changed...)
 							continue
 						}
-						reading, readErr = unknownReadFailed(sess.ProjectID, sess.ID, "inspect pending changes", readErr)
+						reading, state.WorkersUnread = unknownReadFailed(sess.ProjectID, sess.ID, "inspect pending changes", err)
 					}
-					state.WorkerReadUnknown = true
-					return SessionReading{State: state, Parent: reading, ParentErr: readErr}
+					return SessionReading{State: state, Parent: reading}
 				}
 				state.PendingOverlayPaths = paths
 			}
