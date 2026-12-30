@@ -187,30 +187,37 @@ func validateJournalRefs(tx transactionJournal) error {
 	if len(tx.Refs) == 0 {
 		return nil
 	}
+	primary := tx.Checkpoint.PrimaryRootID
+	if err := store.bindPriorRefs(&m, tx.Roots, primary); err != nil {
+		return err
+	}
 	allowed := map[string]string{}
-	addAllowed := func(rootID string, named map[string]string) error {
+	prior := map[string]string{}
+	addAllowed := func(rootID string, named, previous map[string]string) error {
 		for name, oid := range named {
 			suffix, err := ValidateGitRefName(name)
 			if err != nil {
 				return err
 			}
 			clean := strings.ToLower(strings.TrimSpace(oid))
-			allowed[rootID+"\x00refs/lycaon/workers/"+m.WorkerID+"/"+suffix] = clean
+			key := rootID + "\x00refs/lycaon/workers/" + m.WorkerID + "/" + suffix
+			allowed[key] = clean
+			prior[key] = previous[name]
 			allowed[rootID+"\x00refs/lycaon/checkpoints/"+m.CheckpointID+"/"+suffix] = clean
 		}
 		return nil
 	}
-	if err := addAllowed(tx.Checkpoint.PrimaryRootID, m.PrivateGit.Refs); err != nil {
+	if err := addAllowed(primary, m.PrivateGit.Refs, m.PrivateGit.PriorLandedRefs); err != nil {
 		return err
 	}
 	for rootID, root := range m.PrivateGit.Roots {
-		if err := addAllowed(rootID, root.Refs); err != nil {
+		if err := addAllowed(rootID, root.Refs, root.PriorLandedRefs); err != nil {
 			return err
 		}
 	}
 	for _, ref := range tx.Refs {
 		key := ref.RootID + "\x00" + ref.Name
-		if _, known := tx.Roots[ref.RootID]; !known || allowed[key] != ref.After || !isHexOID(ref.After) || (ref.Before != "" && ref.Before != ref.After) {
+		if _, known := tx.Roots[ref.RootID]; !known || allowed[key] != ref.After || !isHexOID(ref.After) || (ref.Before != "" && ref.Before != ref.After && ref.Before != prior[key]) {
 			return ErrInvalidManifest
 		}
 	}
