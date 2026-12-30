@@ -158,9 +158,11 @@ func (st *compileState) compileFilter(f FilterExpr, negated bool) error {
 	value := strings.TrimSpace(f.Value)
 	st.filters = append(st.filters, InterpretedFilter{Field: field, Value: value, Negated: negated})
 
-	if err := checkFilterVocabulary(field, value, f.Offset); err != nil {
+	canonical, err := checkFilterVocabulary(field, value, f.Offset)
+	if err != nil {
 		return err
 	}
+	value = canonical
 
 	if field == "project" {
 		if negated {
@@ -230,18 +232,19 @@ func (st *compileState) setProjectScope(scope ProjectScopeMode, slug, projectID 
 }
 
 // checkFilterVocabulary rejects values outside a field's closed vocabulary,
-// carried in the shared grammar catalog Den also lints against.
-func checkFilterVocabulary(field, value string, offset int) error {
+// carried in the shared grammar catalog Den also lints against, and returns
+// the canonical spelling from the catalog.
+func checkFilterVocabulary(field, value string, offset int) (string, error) {
 	allowed := dslFieldValues[field]
 	if len(allowed) == 0 {
-		return nil
+		return value, nil
 	}
 	for _, v := range allowed {
 		if strings.EqualFold(value, v) {
-			return nil
+			return v, nil
 		}
 	}
-	return newParseError(offset, api.SearchParseErrorKindInvalidValue, field,
+	return "", newParseError(offset, api.SearchParseErrorKindInvalidValue, field,
 		fmt.Sprintf("unknown %s value %q — one of %s", field, value, strings.Join(allowed, ", ")))
 }
 
@@ -264,6 +267,20 @@ func filterValuesEqual(field, a, b string) bool {
 	return strings.EqualFold(a, b)
 }
 
+// filtersCompatible reports whether two positive values for a single-valued
+// field can both match one hit. kind:scan tests the scanner sub-kind column on
+// finding rows, so it combines with kind:finding.
+func filtersCompatible(field, a, b string) bool {
+	if filterValuesEqual(field, a, b) {
+		return true
+	}
+	if field == "kind" {
+		return (strings.EqualFold(a, scanKind) && strings.EqualFold(b, HitKindFinding)) ||
+			(strings.EqualFold(a, HitKindFinding) && strings.EqualFold(b, scanKind))
+	}
+	return false
+}
+
 // checkFilterContradictions flags queries that are provably empty: equality
 // filters ANDed with a different value, or a filter both required and negated.
 // Only pure-AND context counts — alternatives under OR are fine.
@@ -272,29 +289,36 @@ func checkFilterContradictions(n Node) error {
 	collectConjunctiveFilters(n, false, byField)
 	for field, entries := range byField {
 		// Single-valued fields come from the shared grammar catalog: two
-		// different required values can never match one hit.
+		// incompatible required values can never match one hit.
 		_, equality := dslSingleValuedFields[field]
-		var positive *conjunctiveFilter
+		var positives []conjunctiveFilter
 		for i := range entries {
 			e := entries[i]
 			if e.negated {
 				continue
 			}
-			if positive != nil && equality && !filterValuesEqual(field, positive.value, e.value) {
-				return newParseError(e.offset, api.SearchParseErrorKindInvalidValue, field, fmt.Sprintf(
-					"%s:%s and %s:%s cannot both match one hit — join alternatives with OR, e.g. (%s:%s OR %s:%s)",
-					field, positive.value, field, e.value, field, positive.value, field, e.value))
+			if equality {
+				for _, prev := range positives {
+					if !filtersCompatible(field, prev.value, e.value) {
+						return newParseError(e.offset, api.SearchParseErrorKindInvalidValue, field, fmt.Sprintf(
+							"%s:%s and %s:%s cannot both match one hit — join alternatives with OR, e.g. (%s:%s OR %s:%s)",
+							field, prev.value, field, e.value, field, prev.value, field, e.value))
+					}
+				}
 			}
-			if positive == nil {
-				positive = &entries[i]
-			}
+			positives = append(positives, e)
 		}
 		for _, e := range entries {
-			if !e.negated || positive == nil || !filterValuesEqual(field, positive.value, e.value) {
+			if !e.negated {
 				continue
 			}
-			return newParseError(e.offset, api.SearchParseErrorKindInvalidValue, field, fmt.Sprintf(
-				"%s:%s is both required and negated — remove one of the two", field, e.value))
+			for _, pos := range positives {
+				if !filterValuesEqual(field, pos.value, e.value) {
+					continue
+				}
+				return newParseError(e.offset, api.SearchParseErrorKindInvalidValue, field, fmt.Sprintf(
+					"%s:%s is both required and negated — remove one of the two", field, e.value))
+			}
 		}
 	}
 	return nil
