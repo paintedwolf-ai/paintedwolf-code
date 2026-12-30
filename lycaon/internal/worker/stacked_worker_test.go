@@ -182,8 +182,9 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	testutil.FailErr(t, "claims", err)
 	childRound, hasChildRound, err := workerrecords.New(fixture.db).RoundByJob(t.Context(), child.ID)
 	testutil.FailErr(t, "lookup child round", err)
+	childViewID := filepath.Base(child.WorkspaceRoot)
 	isChildHolder := func(workerID string) bool {
-		return workerID == child.ID || (hasChildRound && workerID == childRound.WorkerID)
+		return workerID == child.ID || workerID == childViewID || (hasChildRound && workerID == childRound.WorkerID)
 	}
 	pinned := false
 	for _, claim := range claims {
