@@ -63,6 +63,10 @@ func TestASlowStatementHoldsUpNoOtherSession(t *testing.T) {
 	var running sync.WaitGroup
 	eng.StartEvaluations(t.Context(), &running)
 	<-entered
+	reads := func(input sqlshape.RevisionInput) bool { return input.Table == "scan_findings" }
+	if got := eng.ProjectsReading(reads); !slices.Equal(got, []string{"p"}) {
+		t.Errorf("projects following scans while reading = %v", got)
+	}
 	if first := <-told; first != "other" {
 		t.Fatalf("%s was told while its statement ran", first)
 	}
@@ -83,6 +87,14 @@ func TestASlowStatementHoldsUpNoOtherSession(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"first", "second"}) {
 		t.Fatalf("after the slow statement %v were told", got)
+	}
+	eng.ForgetSession("slow")
+	if got := eng.ProjectsReading(reads); !slices.Equal(got, []string{"p"}) {
+		t.Errorf("losing two readers also lost the other session: %v", got)
+	}
+	eng.ForgetSession("quick")
+	if got := eng.ProjectsReading(reads); len(got) != 0 {
+		t.Errorf("still following scans after the last reader left: %v", got)
 	}
 }
 

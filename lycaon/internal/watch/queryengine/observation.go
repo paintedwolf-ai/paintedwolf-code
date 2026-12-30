@@ -17,8 +17,8 @@ func (e *Engine) Live(watchID string) bool {
 // ProjectsReading lists the projects in which a live subscription has an input
 // that matches.
 func (e *Engine) ProjectsReading(matches func(sqlshape.RevisionInput) bool) []string {
-	e.live.live.mu.Lock()
-	defer e.live.live.mu.Unlock()
+	e.live.mu.Lock()
+	defer e.live.mu.Unlock()
 	var projects []string
 	for _, sub := range e.live.byID {
 		if sub.Analysis == nil || sub.State == StateTerminal || sub.Route.ProjectID == "" || slices.Contains(projects, sub.Route.ProjectID) {
