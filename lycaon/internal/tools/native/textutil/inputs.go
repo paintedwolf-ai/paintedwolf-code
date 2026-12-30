@@ -185,8 +185,9 @@ func ordinary(err error) (string, bool) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return projectpaths.UtilityMessage(syscall.ENOENT), true
-	case errors.Is(err, fs.ErrPermission):
-		return projectpaths.UtilityMessage(syscall.EACCES), true
+	}
+	if permMsg, ok := projectpaths.PermissionUtilityMessage(err); ok {
+		return permMsg, true
 	}
 	if errors.Is(err, syscall.EISDIR) {
 		return projectpaths.UtilityMessage(syscall.EISDIR), true

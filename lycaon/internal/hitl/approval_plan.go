@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -199,6 +200,9 @@ func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreati
 	info, err := os.Lstat(parent)
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("missing existing parent directory for %s", shallowest)
+	}
+	if ref, refused := osrefusal.CheckCreateInDir(parent); refused {
+		return nil, &osrefusal.Error{Refusal: ref, Err: ref.Errno}
 	}
 	parentID, err := fspath.EntryIdentity(parent)
 	if err != nil {

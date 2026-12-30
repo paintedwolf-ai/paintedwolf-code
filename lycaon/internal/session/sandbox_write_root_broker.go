@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scopedstore"
@@ -193,7 +195,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if len(pathSubject.Create) > 0 {
 		var createErr error
 		creations, createErr = hitl.ApprovedCreationsForSubject(pathSubject)
-		if createErr != nil && in.CreateDirectory {
+		if createErr != nil && (in.CreateDirectory || errors.Is(createErr, osrefusal.ErrRefused)) {
 			return out, createErr
 		}
 	}

@@ -179,11 +179,13 @@ func utilityPathError(operand string, err error) error {
 		message = UtilityMessage(syscall.ENOENT)
 	case errors.Is(err, syscall.ENOTDIR):
 		message = UtilityMessage(syscall.ENOTDIR)
-	case errors.Is(err, fs.ErrPermission):
-		message = UtilityMessage(syscall.EACCES)
 	case errors.Is(err, syscall.ELOOP):
 		message = UtilityMessage(syscall.ELOOP)
 	default:
+		if permMsg, ok := PermissionUtilityMessage(err); ok {
+			message = permMsg
+			break
+		}
 		return err
 	}
 	return &UtilityError{Operand: operand, Message: message}

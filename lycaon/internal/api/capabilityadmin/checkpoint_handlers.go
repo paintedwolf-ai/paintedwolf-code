@@ -158,7 +158,25 @@ func (s *CheckpointActions) writeCheckpointResolveError(w http.ResponseWriter, r
 	}
 	var socketError *confine.SocketResolveError
 	var capacity *toolcontract.ProgramMemoryLimitError
+	var setupErr *ApprovalSetupError
 	switch {
+	case errors.As(err, &setupErr):
+		entryKind := "folder"
+		if setupErr.File {
+			entryKind = "file"
+		}
+		details := map[string]any{
+			"path":               setupErr.Path,
+			"entry_kind":         entryKind,
+			"checkpoint_pending": true,
+		}
+		if setupErr.Refusal.Kind != "" {
+			details["refusal_kind"] = string(setupErr.Refusal.Kind)
+		}
+		if setupErr.Reason != "" {
+			details["reason"] = setupErr.Reason
+		}
+		s.responses.FailDetails(w, wire.ApiErrorCodeApprovalSetupFailed, details, "Approval could not be set up. Nothing was allowed or run, and the request is still waiting for your decision.")
 	case errors.As(err, &capacity):
 		s.responses.FailDetails(w, wire.ApiErrorCodeApprovalCapacityExceeded, map[string]any{"limit_id": capacity.LimitID, "maximum": capacity.Maximum, "observed": capacity.Observed}, "Approval authority exceeds the decision capacity.")
 	case errors.Is(err, socketref.ErrUnbound) || errors.As(err, &socketError):

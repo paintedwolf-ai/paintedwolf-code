@@ -164,8 +164,9 @@ func ordinary(err error) (failureReason, bool) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return reasonNotFound, true
-	case errors.Is(err, fs.ErrPermission):
-		return reasonPermission, true
+	}
+	if permMsg, ok := projectpaths.PermissionUtilityMessage(err); ok {
+		return failureReason(permMsg), true
 	}
 	return "", false
 }
