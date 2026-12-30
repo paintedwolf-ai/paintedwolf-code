@@ -169,7 +169,7 @@ func TestClosingLastOutsideTabReleasesInSeparateTransactions(t *testing.T) {
 		_, err = seedTx.ExecContext(ctx, `
 			INSERT INTO source_versions (id, file_id, project_id, operation_id, root_id, path, state, content_sha256, byte_size, capture_state, capture_quality, created_ts, seq)
 			VALUES (?, ?, ?, 'extra-op', ?, ?, 'content', ?, 4, 'metadata_only', 'exact', ?, ?)`,
-			vid, fid, p.ID, rootID, fname, fmt.Sprintf("%064x", i+1), now, i+1)
+			vid, fid, p.ID, rootID, fname, fmt.Sprintf("%064x", i+1), now, i+1000)
 		testutil.FailErr(t, "insert source version", err)
 		_, err = seedTx.ExecContext(ctx, `
 			INSERT INTO source_effects (id, project_id, operation_id, file_id, after_version_id, root_id, path, op, entry_kind, ordinal, created_ts)

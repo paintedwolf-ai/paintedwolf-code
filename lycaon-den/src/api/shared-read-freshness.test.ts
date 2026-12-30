@@ -318,13 +318,11 @@ describe("connection-scoped shared read freshness", () => {
   it("evicts in-flight folder detect reads when a project root is attached or detached", async () => {
     const beforeDetect: FolderDetect = {
       path: "/site/new-folder",
-      is_git_repo: true,
-      suggested_name: "new-folder",
-      existing_project_id: undefined,
+      project_id: undefined,
     };
     const afterDetect: FolderDetect = {
       ...beforeDetect,
-      existing_project_id: "p1",
+      project_id: "p1",
     };
 
     let releaseFirstDetect!: (res: Response) => void;
@@ -362,7 +360,7 @@ describe("connection-scoped shared read freshness", () => {
     const freshDetectPromise = client.detectFolder("/site/new-folder");
     expect(detectCalls).toBe(2);
     const freshDetect = await freshDetectPromise;
-    expect(freshDetect.existing_project_id).toBe("p1");
+    expect(freshDetect.project_id).toBe("p1");
 
     releaseFirstDetect(new Response(JSON.stringify(beforeDetect), {
       status: 200,
@@ -376,13 +374,11 @@ describe("connection-scoped shared read freshness", () => {
     const after = makeProject("p1", [], null, 2);
     const beforeDetect: FolderDetect = {
       path: "/site/r1",
-      is_git_repo: true,
-      suggested_name: "r1",
-      existing_project_id: "p1",
+      project_id: "p1",
     };
     const afterDetect: FolderDetect = {
       ...beforeDetect,
-      existing_project_id: undefined,
+      project_id: undefined,
     };
 
     let releaseProjectGet!: (res: Response) => void;
@@ -466,7 +462,7 @@ describe("connection-scoped shared read freshness", () => {
       freshDetectPromise,
     ]);
     expect(freshProject.roots).toHaveLength(0);
-    expect(freshDetect.existing_project_id).toBeUndefined();
+    expect(freshDetect.project_id).toBeUndefined();
 
     releaseProjectGet(new Response(JSON.stringify(before), {
       status: 200,

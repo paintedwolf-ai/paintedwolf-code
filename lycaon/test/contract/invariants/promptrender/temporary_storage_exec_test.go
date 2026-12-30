@@ -134,7 +134,7 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 	}
 	// Every Portable Python program in the independent catalog must be observed
 	// in the matrix claims and executed in the guest above.
-	catalogPrograms := toolcontract.PortablePythonPrograms(nil)
+	catalogPrograms = toolcontract.PortablePythonPrograms(nil)
 	if len(catalogPrograms) == 0 {
 		t.Fatal("independent Portable Python catalog returned no programs")
 	}
