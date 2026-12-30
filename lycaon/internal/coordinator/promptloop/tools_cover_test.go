@@ -29,7 +29,6 @@ func TestApplyToolResultSidecars_autoDesignatesCover(t *testing.T) {
 	var msg api.Message
 	for _, maxBytes := range []int{16, 4096} {
 		loop, _ := newFramingBoundaryPromptLoop(t, maxBytes)
-		loop.Tools.Context.Deps.RootSessionID = func(context.Context, string) string { return sess.ID }
 		loop.Tools.Deps.VisualStore = store
 		loop.Tools.Deps.DesignateProjectCover = designate
 		run := toolInvocation{content: `{"mime":"image/png"}`, captures: toolCaptures{visual: capture}}

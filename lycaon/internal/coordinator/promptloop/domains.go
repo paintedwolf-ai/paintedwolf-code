@@ -50,7 +50,6 @@ type WorkerToolAffordances struct {
 type ContextDeps struct {
 	Limits                func(context.Context, *api.Session) (settings.SessionLimits, error)
 	Tools                 tools.ToolRegistry
-	RootSessionID         func(ctx context.Context, sessionID string) string
 	ResolveEffectiveMode  func(ctx context.Context, sessionID string) (store.RootAuthority, error)
 	ActivateAgentWorkflow func(ctx context.Context, sessionID string) error
 	RefreshRoundMachine   func(context.Context, *api.Session, string) inject.Machine

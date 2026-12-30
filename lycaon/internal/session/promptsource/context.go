@@ -106,10 +106,6 @@ func (m *Context) Build() promptloop.ContextDeps {
 		},
 		ActivateAgentWorkflow: m.ActivateAgentWorkflow,
 		RefreshRoundMachine:   m.Profiles.CompileMachine,
-		RootSessionID: func(ctx context.Context, sessionID string) string {
-			root, _ := sessiontree.RootOf(ctx, m.Sessions, sessionID)
-			return root
-		},
 		Policy: m.Guards.Policy(),
 		ProjectRootCount: func(ctx context.Context, sess *api.Session) int {
 			_, count, _, _ := m.Workspace.PromptRootRows(ctx, sess)

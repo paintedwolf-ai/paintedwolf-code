@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -301,7 +302,7 @@ func (l *modelTurn) buildTurnCandidate(
 			SessionID:            sessionID,
 			ProjectID:            sess.ProjectID,
 			ProjectDir:           l.Context.primaryProjectRoot(ctx, sess),
-			RootSessionID:        rootModelRequestSessionID(sess, sessionID),
+			RootSessionID:        sessiontree.Root(sess),
 			AgentType:            sess.AgentType,
 			ParentSessionID:      sess.ParentSessionID,
 			ProfileID:            profileID,

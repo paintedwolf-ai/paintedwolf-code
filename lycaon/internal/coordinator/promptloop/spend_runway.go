@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerhttp"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -392,27 +393,12 @@ func (l *modelTurn) recordUsage(
 	}); err != nil {
 		return err
 	}
-	if l.Projection.Deps.Events != nil {
-		// Worker usage updates the root session rollup.
-		scopeID := l.costRollupScopeID(ctx, sess)
+	if scopeID := sessiontree.Root(sess); scopeID != "" && l.Projection.Deps.Events != nil {
 		if summary, err := l.Deps.Cost.Summary(ctx, api.CostScopeSession, scopeID, ""); err == nil {
 			l.Projection.Deps.Events.PublishCost(ctx, sessionProjectKey(sess), scopeID, cost.CostEventFromSummary(summary))
 		}
 	}
 	return nil
-}
-
-// costRollupScopeID returns the top-level session.
-func (l *modelTurn) costRollupScopeID(ctx context.Context, sess *api.Session) string {
-	if strings.TrimSpace(sess.ParentSessionID) == "" {
-		return sess.ID
-	}
-	if l.Context.Deps.RootSessionID != nil {
-		if root := strings.TrimSpace(l.Context.Deps.RootSessionID(ctx, sess.ID)); root != "" {
-			return root
-		}
-	}
-	return strings.TrimSpace(sess.ParentSessionID)
 }
 
 // recordAbandonedTurnUsage preserves observable usage after failure.
