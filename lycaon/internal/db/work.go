@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 
 	"github.com/lycaon/lycaon/internal/workcount"
 	"modernc.org/sqlite"
@@ -124,11 +125,29 @@ var (
 	appDriverErr  error
 )
 
+// TitleFold gives title ordering, filtering and cursors the same comparison key.
+// Prefer a lower-case member so ordinary titles keep their existing order.
+func TitleFold(title string) string {
+	return strings.Map(func(r rune) rune {
+		key := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if unicode.IsLower(next) != unicode.IsLower(key) {
+				if unicode.IsLower(next) {
+					key = next
+				}
+			} else if next < key {
+				key = next
+			}
+		}
+		return key
+	}, title)
+}
+
 func appSQLiteDriver() (*sqlite.Driver, error) {
 	appDriverOnce.Do(func() {
 		drv := &sqlite.Driver{}
 		if err := drv.RegisterDeterministicScalarFunction(
-			"unicode_lower",
+			"title_fold",
 			1,
 			func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 				if len(args) != 1 || args[0] == nil {
@@ -136,15 +155,15 @@ func appSQLiteDriver() (*sqlite.Driver, error) {
 				}
 				switch v := args[0].(type) {
 				case string:
-					return strings.ToLower(v), nil
+					return TitleFold(v), nil
 				case []byte:
-					return strings.ToLower(string(v)), nil
+					return TitleFold(string(v)), nil
 				default:
-					return strings.ToLower(fmt.Sprint(v)), nil
+					return TitleFold(fmt.Sprint(v)), nil
 				}
 			},
 		); err != nil {
-			appDriverErr = fmt.Errorf("register unicode_lower function: %w", err)
+			appDriverErr = fmt.Errorf("register title_fold function: %w", err)
 			return
 		}
 		appDriver = drv
