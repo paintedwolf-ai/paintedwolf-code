@@ -26,18 +26,15 @@ func TestSQLProgressSnapshotReadsCommittedStateWhileWriteTxIsOpen(t *testing.T) 
 	}
 
 	// Hold an uncommitted write transaction open on a dedicated connection.
-	writerConn, err := database.DB().Conn(t.Context())
-	testutil.FailErr(t, "open writer conn", err)
-	defer func() { _ = writerConn.Close() }()
-	_, err = writerConn.ExecContext(t.Context(), `BEGIN IMMEDIATE`)
-	testutil.FailErr(t, "begin immediate", err)
+	writerTx, err := database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin writer tx", err)
 	committed := false
 	defer func() {
 		if !committed {
-			_, _ = writerConn.ExecContext(context.Background(), `ROLLBACK`)
+			_ = writerTx.Rollback()
 		}
 	}()
-	_, err = writerConn.ExecContext(t.Context(),
+	_, err = writerTx.ExecContext(t.Context(),
 		`UPDATE session_progress_headers SET document_version = 2 WHERE session_id = ?`, "session")
 	testutil.FailErr(t, "uncommitted header update", err)
 
@@ -50,8 +47,7 @@ func TestSQLProgressSnapshotReadsCommittedStateWhileWriteTxIsOpen(t *testing.T) 
 		t.Fatalf("snapshot during open write tx = (ver=%d rows=%+v), want ver=1 Committed item", snap.DocumentVersion(), snap.Rows)
 	}
 
-	_, err = writerConn.ExecContext(t.Context(), `COMMIT`)
-	testutil.FailErr(t, "commit writer", err)
+	testutil.FailErr(t, "commit writer", writerTx.Commit())
 	committed = true
 
 	after, err := store.Snapshot(t.Context(), "session")

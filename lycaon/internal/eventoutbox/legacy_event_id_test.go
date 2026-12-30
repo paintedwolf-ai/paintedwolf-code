@@ -15,7 +15,7 @@ func TestLegacyNonUUIDWaitingRowMigratesOnceAndPreservesUUIDAcrossRestart(t *tes
 	// 1. Seed a waiting legacy row with old shared_findings:<chat>:<number> event_id.
 	_, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO event_outbox(topic, project_id, session_id, facet, event_id, entity_revision, data_json, created_at)
-		VALUES (?, ?, ?, '', ?, 1, '{"ok":true}', '2026-12-29T00:00:00Z')`,
+		VALUES (?, ?, ?, 'shared_findings', ?, 1, '{"ok":true}', '2026-12-29T00:00:00Z')`,
 		string(api.EventTopicFindings), "proj-1", "sess-1", "shared_findings:sess-1:1")
 	testutil.FailErr(t, "insert legacy row", err)
 
@@ -51,7 +51,7 @@ func TestLegacyNonUUIDWaitingRowMigratesOnceAndPreservesUUIDAcrossRestart(t *tes
 	validID := uuid.NewString()
 	_, err = sqlDB.ExecContext(ctx, `
 		INSERT INTO event_outbox(topic, project_id, session_id, facet, event_id, entity_revision, data_json, created_at)
-		VALUES (?, ?, ?, '', ?, 1, '{"ok":true}', '2026-12-29T00:00:01Z')`,
+		VALUES (?, ?, ?, 'shared_findings', ?, 1, '{"ok":true}', '2026-12-29T00:00:01Z')`,
 		string(api.EventTopicFindings), "proj-1", "sess-1", validID)
 	testutil.FailErr(t, "insert valid uuid row", err)
 
