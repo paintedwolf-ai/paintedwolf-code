@@ -217,25 +217,9 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		}
 	}
 	reader := declaredRequestReader(t)
-	if readerVars, err := prompts.Vars(reader, nil); err == nil {
-		for k := range readerVars {
-			allowed[k] = true
-		}
-	}
-	// Live render-context keys supplied outside catalog.yaml envelope.vars.
-	for _, k := range []string{
-		"active_root", "after_count", "after_omitted_count", "allowed_top_level_keys", "attempt",
-		"can_recall", "changes", "changes_omitted", "command_completion", "command_refusal", "current_phase",
-		"document_citation_targets", "document_issues", "drafted_synthesis", "label", "leg_id",
-		"max_attempts", "mints", "new_primary",
-		"observed_handles_omitted", "observed_handles_sample",
-		"observed_paths_omitted", "observed_paths_sample",
-		"observed_urls_omitted", "observed_urls_sample",
-		"offenders_omitted", "offenders_sample", "offending_keys", "overlays", "pinned_body_chars",
-		"primary_changed", "progress_closure_armed", "progress_open_items",
-		"repair_observations", "repair_targets", "resume_work_allowed", "retained_document",
-		"run_report", "session_folder_changed", "workers",
-	} {
+	readerVars, err := prompts.Vars(reader, nil)
+	testutil.FailErr(t, "prompts.Vars", err)
+	for k := range readerVars {
 		allowed[k] = true
 	}
 
