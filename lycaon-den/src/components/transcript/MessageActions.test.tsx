@@ -471,4 +471,27 @@ describe("SessionRecoverDialog", () => {
     fireEvent.click(closeBtn);
     expect(onCancel).toHaveBeenCalledOnce();
   });
+
+  it("offers Reload chat instead of Rewind when an unfinished rewind expired after reload", () => {
+    const onConfirm = vi.fn();
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "" }}
+        expired
+        canDiscard
+        canClose
+        onDiscard={() => {}}
+        onRefresh={() => {}}
+        error="This rewind is older than 24 hours and may have already completed on the host."
+        onConfirm={onConfirm}
+        onCancel={() => {}}
+      />
+    ));
+    const button = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(button.textContent?.trim()).toBe("Reload chat");
+    expect(screen.queryByText("Refresh preview")).toBeNull();
+    fireEvent.click(button);
+    expect(onConfirm).toHaveBeenCalledOnce();
+  });
 });

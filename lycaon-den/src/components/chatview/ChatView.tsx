@@ -133,9 +133,10 @@ export function ChatView(props: ChatViewProps) {
   const { sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner } = composer;
 
   const recoveryState = createChatViewRecovery(props, { chatLive, sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner, setComposerRehydrate, setComposerRefocus });
-  const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, canReplayRecovery, committedContinueOnly, replacesUnsentComposer, confirmWillSend, hasUnfinishedRewind, canDiscardRecovery, showUnfinishedBanner, recoverError, committedRecovery, confirmRecovery, cancelRecovery, discardRecovery, reopenRecovery } = recoveryState;
-  createEffect(showUnfinishedBanner, (shown) => {
-    if (shown) announce("A rewind in this chat is unfinished.");
+  const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, canReplayRecovery, expiredRecovery, committedContinueOnly, replacesUnsentComposer, confirmWillSend, hasUnfinishedRewind, canDiscardRecovery, bannerKind, showUnfinishedBanner, recoverError, committedRecovery, confirmRecovery, cancelRecovery, discardRecovery, reopenRecovery } = recoveryState;
+  createEffect(bannerKind, (kind) => {
+    if (kind === "unfinished") announce("A rewind in this chat is unfinished.");
+    else if (kind === "expired") announce("A previous rewind may have been done.");
   });
 
   const gitBinding = createChatGitBinding({
@@ -232,10 +233,16 @@ export function ChatView(props: ChatViewProps) {
             <div
               class="den-chat-unfinished-rewind"
               role="region"
-              aria-label="Unfinished rewind"
+              aria-label={bannerKind() === "running" ? "Rewind in progress" : "Unfinished rewind"}
               data-testid="chat-unfinished-rewind-banner"
             >
-              <span>A rewind in this chat is unfinished.</span>
+              <span>
+                {bannerKind() === "running"
+                  ? "Rewinding this chat…"
+                  : bannerKind() === "expired"
+                    ? "A previous rewind may have been done."
+                    : "A rewind in this chat is unfinished."}
+              </span>
               <button
                 type="button"
                 class="den-link-btn"
@@ -254,6 +261,7 @@ export function ChatView(props: ChatViewProps) {
           busy={recoverBusy()}
           stopsLive={chatLive()}
           committed={Boolean(committedRecovery())}
+          expired={expiredRecovery()}
           continueOnly={committedContinueOnly()}
           canReplay={canReplayRecovery()}
           replacesUnsentComposer={replacesUnsentComposer()}

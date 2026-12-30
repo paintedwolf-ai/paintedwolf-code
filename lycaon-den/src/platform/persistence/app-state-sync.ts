@@ -7,6 +7,7 @@ import {
 } from "../../settings/appearance/appearance-prefs.ts";
 import { onContributionFrameChange } from "../../contributions/contribution-store.ts";
 import { syncComposerDraftsFromSnapshot } from "../../chat/composer/composer-drafts.ts";
+import { syncUnfinishedRewindsFromSnapshot } from "../../chat/recovery/session-recovery.ts";
 import { loadTranscriptRowHeightsFromSnapshot } from "../../chat/transcript/layout/transcript-row-heights-persist.ts";
 import { syncFilesHotExitFromSnapshot } from "../../files/documents/files-hot-exit.ts";
 import { syncFilesTreeViewFromSnapshot } from "../../files/tree/files-tree-view-state.ts";
@@ -66,6 +67,7 @@ export function applyBootAppStateSnapshot(): void {
   applyDevicePrefsFromSnapshot();
   loadTranscriptRowHeightsFromSnapshot();
   syncComposerDraftsFromSnapshot();
+  syncUnfinishedRewindsFromSnapshot();
   syncFilesHotExitFromSnapshot();
   syncSessionFidelityFromSnapshot();
   syncFilesTreeViewFromSnapshot();
