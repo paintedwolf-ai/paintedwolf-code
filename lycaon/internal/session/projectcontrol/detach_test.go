@@ -258,7 +258,7 @@ func TestRemovalNamesTheCommandsItStopsEvenWithoutAttachedFolders(t *testing.T) 
 		{ID: "outer", Path: outer, IsPrimary: true},
 		{ID: "inner", Path: inner},
 	}}
-	s := New(nil, nil, nil, nil, nil, nil, nil)
+	s := New(&detachSessions{}, nil, nil, nil, nil, nil, nil)
 	s.SetProjects(detachProjects{p})
 	s.SetProcesses(reg)
 	insideJob := start(p.ID, inner)
@@ -277,7 +277,17 @@ func TestRemovalNamesTheCommandsItStopsEvenWithoutAttachedFolders(t *testing.T) 
 	leaves := func([]string) error { return nil }
 	_, err = s.ForceCancelForRootDetach(ctx, p.ID, "outer", bound, leaves)
 	testutil.FailErr(t, "end folder work", err)
-	p.Roots = nil
+	for len(p.Roots) > 0 {
+		before := p.SourceRoots()
+		removed := p.Roots[0]
+		p.Roots = p.Roots[1:]
+		if len(p.Roots) > 0 {
+			p.Roots[0].IsPrimary = true
+		}
+		after := p.SourceRoots()
+		s.ReassignSessionsAfterRootDetach(ctx, p.ID, removed.ID, after)
+		s.QueueFolderRemoval(ctx, p.ID, before, after)
+	}
 	left, err := s.ProjectDependents(ctx, p.ID)
 	testutil.FailErr(t, "inventory without folders", err)
 	if len(left.BackgroundProcesses) != 1 || left.BackgroundProcesses[0].ProcessID != outsideJob || left.waitsFor() != project.PromotionWaitNone {
