@@ -12,6 +12,7 @@ import (
 
 	"github.com/fsnotify/fsevents"
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 )
@@ -172,5 +173,37 @@ func awaitWatcherEvent(ctx context.Context, w PlatformWatcher, target string) er
 		case <-ctx.Done():
 			return fmt.Errorf("context ended before event for %q (%w); resyncs=%d received=%+v", target, ctx.Err(), resyncs, seen)
 		}
+	}
+}
+
+func TestExternalStreamsLastUntilTheirFinalRegistration(t *testing.T) {
+	leases := func() int { return descriptors.Process().Snapshot().ByClass[descriptors.Watch] }
+	before := leases()
+	w, err := newPlatformWatcher(t.TempDir())
+	testutil.FailErr(t, "open shared stream", err)
+	t.Cleanup(func() { _ = w.Close() })
+	shared := leases()
+	for range 2 {
+		dir := t.TempDir()
+		alias := filepath.Join(t.TempDir(), "alias")
+		testutil.FailErr(t, "link private directory", os.Symlink(dir, alias))
+		testutil.FailErr(t, "register directory", w.Add(dir))
+		private := leases()
+		testutil.FailErr(t, "register alias", w.Add(alias))
+		if private <= shared || leases() != private {
+			t.Fatal("the directory and its alias should use one additional stream")
+		}
+		testutil.FailErr(t, "remove directory registration", w.Remove(dir))
+		head := filepath.Join(alias, "HEAD")
+		testutil.FailErr(t, "switch branches through alias", os.WriteFile(head, []byte("first"), 0o600))
+		wantWatcherEvent(t, w, head)
+		testutil.FailErr(t, "remove last registration", w.Remove(alias))
+		if got := leases(); got != shared {
+			t.Fatalf("watch leases before joining %d, after leaving %d", shared, got)
+		}
+	}
+	testutil.FailErr(t, "close shared stream", w.Close())
+	if got := leases(); got != before {
+		t.Fatalf("watch leases before opening %d, after closing %d", before, got)
 	}
 }

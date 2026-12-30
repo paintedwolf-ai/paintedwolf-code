@@ -104,3 +104,35 @@ func TestClosingOneCheckoutKeepsTheSharedRegistry(t *testing.T) {
 		}
 	}
 }
+
+func TestReplacementOfPrivateGitStorage(t *testing.T) {
+	f := newRepositoryFixture(t)
+	main, _ := linkedStorage(t, f, 0)
+	reader := f.checkout(main)
+	repo, dir := reader.repository, reader.surfaces.gitDir
+	aside := filepath.Join(main, "aside")
+	before := f.added[dir]
+	testutil.FailErr(t, "move checkout directory", os.Rename(dir, aside))
+	testutil.FailErr(t, "put checkout directory back", os.Rename(aside, dir))
+	head := filepath.Join(dir, "HEAD")
+	testutil.FailErr(t, "switch branches", os.WriteFile(head, []byte("first"), 0o600))
+	repo.observe(t.Context(), fsnotify.Event{Name: dir, Op: fsnotify.Rename})
+	if takeChange(reader) != HeadMoved || f.added[dir] == before {
+		t.Fatal("the checkout did not compare and register its replacement")
+	}
+	testutil.FailErr(t, "move checkout away", os.Rename(dir, aside))
+	repo.observe(t.Context(), fsnotify.Event{Name: dir, Op: fsnotify.Remove})
+	if repo.follows(dir) || takeChange(reader) != HeadMoved {
+		t.Fatal("the checkout did not retire its missing directory")
+	}
+	testutil.FailErr(t, "return checkout", os.Rename(aside, dir))
+	reader.arm(t.Context())
+	if reader.repository == nil || !reader.repository.follows(dir) || takeChange(reader) != HeadMoved {
+		t.Fatal("the checkout did not resume when its directory returned")
+	}
+	testutil.FailErr(t, "switch again", os.WriteFile(head, []byte("second"), 0o600))
+	reader.repository.observe(t.Context(), fsnotify.Event{Name: head, Op: fsnotify.Write})
+	if takeChange(reader) != HeadMoved {
+		t.Fatal("missed a change after returning")
+	}
+}
