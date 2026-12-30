@@ -231,10 +231,10 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 		return err
 	}
 	change := PlannedChange{
-		Path:         target.Path,
-		Action:       ActionWriteRegular,
-		Mode:         before.Mode,
-		SourcePath:   origPath,
+		Path:       target.Path,
+		Action:     ActionWriteRegular,
+		Mode:       before.Mode,
+		SourceRoot: txn.originalsDir(), SourcePath: origPath,
 		SourceSize:   before.Size,
 		MergedSHA256: before.SHA256,
 		Xattrs:       before.Xattrs,

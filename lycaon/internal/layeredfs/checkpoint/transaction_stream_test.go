@@ -70,10 +70,10 @@ func TestTransactionStreamsLargeSourceAndRollbackWithoutBufferingFile(t *testing
 	runtime.ReadMemStats(&before)
 
 	err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{{
-		Path:         layeredfs.QualifiedPath{RootID: "primary", Rel: "large.bin"},
-		Action:       ActionWriteRegular,
-		Mode:         0o644,
-		SourcePath:   sourcePath,
+		Path:       layeredfs.QualifiedPath{RootID: "primary", Rel: "large.bin"},
+		Action:     ActionWriteRegular,
+		Mode:       0o644,
+		SourceRoot: staging, SourcePath: sourcePath,
 		SourceSize:   fileSize,
 		MergedSHA256: newSHA,
 	}}, nil)
@@ -112,10 +112,10 @@ func TestTransactionStreamDetectsCorruptSourceBeforeRename(t *testing.T) {
 	testutil.FailErr(t, "BeginTransaction", err)
 
 	err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{{
-		Path:         layeredfs.QualifiedPath{RootID: "primary", Rel: "asset.bin"},
-		Action:       ActionWriteRegular,
-		Mode:         0o644,
-		SourcePath:   sourcePath,
+		Path:       layeredfs.QualifiedPath{RootID: "primary", Rel: "asset.bin"},
+		Action:     ActionWriteRegular,
+		Mode:       0o644,
+		SourceRoot: staging, SourcePath: sourcePath,
 		SourceSize:   int64(len("tampered")),
 		MergedSHA256: sha256Hex([]byte("expected")),
 	}}, nil)
@@ -146,7 +146,7 @@ func TestTransactionStreamWithoutPresetDigestAndMissingPaths(t *testing.T) {
 		Path:       layeredfs.QualifiedPath{RootID: "primary", Rel: "plain.bin"},
 		Action:     ActionWriteRegular,
 		Mode:       0o644,
-		SourcePath: sourcePath,
+		SourceRoot: staging, SourcePath: sourcePath,
 	}}, nil)
 	testutil.FailErr(t, "ApplyChanges without preset digest", err)
 	got, err := os.ReadFile(targetPath)
@@ -171,7 +171,7 @@ func TestTransactionStreamWithoutPresetDigestAndMissingPaths(t *testing.T) {
 		Path:       layeredfs.QualifiedPath{RootID: "primary", Rel: "plain.bin"},
 		Action:     ActionWriteRegular,
 		Mode:       0o644,
-		SourcePath: filepath.Join(staging, "does-not-exist"),
+		SourceRoot: staging, SourcePath: filepath.Join(staging, "does-not-exist"),
 	}}, nil)
 	if err == nil {
 		t.Fatal("ApplyChanges missing source = nil, want error")

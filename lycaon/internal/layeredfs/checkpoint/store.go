@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // RetentionRecord tracks the immutable blobs and private Git objects pinned by a checkpoint.
@@ -173,18 +174,42 @@ func (s *Store) VerifyBlob(sha string, expectedSize int64) (string, error) {
 
 // ReadBlob reads and verifies the full contents of a content-addressed blob.
 func (s *Store) ReadBlob(sha string) ([]byte, error) {
+	return s.ReadBlobLimited(sha, -1)
+}
+
+// ReadBlobLimited verifies a pinned body within a caller's byte limit.
+func (s *Store) ReadBlobLimited(sha string, limit int64) ([]byte, error) {
 	if sha == "" {
 		return nil, ErrMissingBaseBlob
 	}
 	if !isHexSHA256(sha) {
 		return nil, fmt.Errorf("%w: invalid blob sha256 %q", ErrCorruptBlob, sha)
 	}
-	raw, err := os.ReadFile(s.BlobPath(sha))
+	f, err := os.Open(s.BlobPath(sha))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%w: %s", ErrMissingBaseBlob, sha)
 		}
 		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	var reader io.Reader = f
+	if limit >= 0 {
+		info, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if info.Size() > limit {
+			return nil, textfile.ErrRawTooLarge
+		}
+		reader = io.LimitReader(f, limit+1)
+	}
+	raw, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	if limit >= 0 && int64(len(raw)) > limit {
+		return nil, textfile.ErrRawTooLarge
 	}
 	sum := sha256.Sum256(raw)
 	if hex.EncodeToString(sum[:]) != sha {

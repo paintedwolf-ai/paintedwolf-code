@@ -146,8 +146,8 @@ func captureRegularBody(txnDir, originalsDir string, keepOriginals bool, file *o
 	return sha, nil
 }
 
-func streamFileDigest(path string) (string, int64, error) {
-	f, err := os.Open(path)
+func (ch PlannedChange) streamFileDigest() (string, int64, error) {
+	f, err := ch.openSource()
 	if err != nil {
 		return "", 0, err
 	}
@@ -391,7 +391,7 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 			sha, size := ch.MergedSHA256, ch.SourceSize
 			if sha == "" {
 				var err error
-				sha, size, err = streamFileDigest(ch.SourcePath)
+				sha, size, err = ch.streamFileDigest()
 				if err != nil {
 					return err
 				}

@@ -52,6 +52,7 @@ type PlannedChange struct {
 	Mode              fs.FileMode              `json:"mode,omitempty"`
 	MergedBytes       []byte                   `json:"merged_bytes,omitempty"`
 	MergedSHA256      string                   `json:"merged_sha256,omitempty"`
+	SourceRoot        string                   `json:"-"`
 	SourcePath        string                   `json:"source_path,omitempty"`
 	SourceSize        int64                    `json:"source_size,omitempty"`
 	LinkTarget        string                   `json:"link_target,omitempty"`

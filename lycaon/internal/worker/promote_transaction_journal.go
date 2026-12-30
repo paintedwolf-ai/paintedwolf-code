@@ -94,14 +94,14 @@ func recoverShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, t
 			return true, err
 		}
 		snapshot, err := promote.observeProject(task, identity)
-		current, exists, mode := snapshot.content, snapshot.exists, snapshot.mode
+
 		if err != nil {
 			return true, err
 		}
-		if promoteStateMatches(exists, mode, current, mutation.OriginalExists, os.FileMode(mutation.OriginalMode), contentSHA256(mutation.Original)) {
+		if promoteDigestMatches(snapshot.exists, snapshot.mode, snapshot.sha256, mutation.OriginalExists, os.FileMode(mutation.OriginalMode), contentSHA256(mutation.Original)) {
 			continue
 		}
-		if !promoteStateMatches(exists, mode, current, mutation.TargetExists, os.FileMode(mutation.TargetMode), mutation.TargetSHA256) {
+		if !promoteDigestMatches(snapshot.exists, snapshot.mode, snapshot.sha256, mutation.TargetExists, os.FileMode(mutation.TargetMode), mutation.TargetSHA256) {
 			return true, fmt.Errorf("cannot recover promote transaction: %q diverged after interruption", mutation.Path)
 		}
 		restores = append(restores, mutation)

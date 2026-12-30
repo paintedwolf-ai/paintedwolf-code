@@ -84,7 +84,8 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 		change := checkpoint.PlannedChange{Path: path, Action: checkpoint.ActionDelete}
 		if plan.targetExists {
 			change.Action = checkpoint.ActionWriteRegular
-			if plan.targetSourcePath != "" {
+			if plan.targetSHA256 != "" && plan.target == nil {
+				change.SourceRoot = promote.BranchRoot
 				change.SourcePath = plan.targetSourcePath
 				change.SourceSize = plan.targetSize
 				change.MergedSHA256 = plan.targetSHA256
@@ -171,7 +172,7 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 		}
 		return nil
 	}
-	snap, err := inspectPromoteFile(identity.Primary, -1)
+	snap, err := promote.observeProject(task, identity)
 	if err != nil {
 		return err
 	}
@@ -235,10 +236,6 @@ func recoverPromoteTransaction(ctx context.Context, dataDir, jobID string, promo
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(task, promote.Roots),
 	})
 	return shipped || found, err
-}
-
-func promoteStateMatches(exists bool, mode os.FileMode, content []byte, wantExists bool, wantMode os.FileMode, wantSHA string) bool {
-	return promoteDigestMatches(exists, mode, contentSHA256(content), wantExists, wantMode, wantSHA)
 }
 
 func promoteDigestMatches(exists bool, mode os.FileMode, sha string, wantExists bool, wantMode os.FileMode, wantSHA string) bool {

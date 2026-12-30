@@ -86,12 +86,26 @@ func (tree *promotionTargets) applyPlannedChange(ch PlannedChange) error {
 	}
 }
 
+func (ch PlannedChange) openSource() (*os.File, error) {
+	rel, err := filepath.Rel(ch.SourceRoot, ch.SourcePath)
+	if err != nil {
+		return nil, err
+	}
+	root, err := fseffect.OpenReadRoot(ch.SourceRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	file, _, err := root.OpenCanonicalFile(rel)
+	return file, err
+}
+
 func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedChange) error {
 	var data []byte
 	var srcFile *os.File
 	if ch.SourcePath != "" {
 		var err error
-		srcFile, err = os.Open(ch.SourcePath)
+		srcFile, err = ch.openSource()
 		if err != nil {
 			return err
 		}

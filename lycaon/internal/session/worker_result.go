@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -159,7 +160,7 @@ func (r *WorkerResult) PublishedBytes(ctx context.Context, rootID, rel string) (
 			if entry.Kind != layeredfs.EntryRegular {
 				return nil, false, fmt.Errorf("no regular file for %q in worker checkpoint", rel)
 			}
-			data, err := r.store.ReadBlob(entry.Final.SHA256)
+			data, err := r.store.ReadBlobLimited(entry.Final.SHA256, workspacebaseline.MaxContentBytes)
 			return data, err == nil, err
 		}
 		return nil, false, fmt.Errorf("path %q absent from worker checkpoint", rel)
@@ -174,6 +175,9 @@ func (r *WorkerResult) PublishedBytes(ctx context.Context, rootID, rel string) (
 	}
 	if change.Final.Deleted {
 		return nil, false, nil
+	}
+	if change.Final.Size > workspacebaseline.MaxContentBytes {
+		return nil, false, textfile.ErrRawTooLarge
 	}
 	if change.Final.Opaque || change.Final.SHA256 == "" {
 		return nil, false, fmt.Errorf("no captured regular file for %q", rel)

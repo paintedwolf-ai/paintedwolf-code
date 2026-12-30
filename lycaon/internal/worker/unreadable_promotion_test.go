@@ -3,6 +3,7 @@ package worker
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -552,8 +554,8 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 				runtime.ReadMemStats(&before)
 				_, err := preparePromoteResolutions(ctx, promoteWork{task: task}, []string{"big.dat"}, map[string]api.WorkerPromoteResolution{"big.dat": res})
 				runtime.ReadMemStats(&after)
-				if err == nil {
-					t.Fatalf("preparePromoteResolutions above limit (%s) = nil, want refusal", mode)
+				if !errors.Is(err, textfile.ErrRawTooLarge) {
+					t.Fatalf("above limit (%s) = %v, want oversized refusal", mode, err)
 				}
 				if allocDelta := after.TotalAlloc - before.TotalAlloc; allocDelta >= largeSize/2 {
 					t.Fatalf("refused %s allocated %d bytes for %d-byte file", mode, allocDelta, largeSize)
@@ -725,5 +727,45 @@ func TestPromoteThreeWayOriginalAboveAndBelowLimit(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestLandingRejectsChangedLargeFilesAndUnrootedParents(t *testing.T) {
+	primary, branch := t.TempDir(), t.TempDir()
+	const size = promoteConflictMaxFileBytes + 1
+	projectFile, workerFile := filepath.Join(primary, "big.dat"), filepath.Join(branch, "big.dat")
+	original := writeLargeFixtureFile(t, projectFile, size, 'A')
+	baseline := testbaseline.Capture(t, "root", primary)
+	writeLargeFixtureFile(t, workerFile, size, 'W')
+	task := newLargePromoteTask(t, primary, branch, baseline)
+	result, err := OpenPromoteResult(t.Context(), task, nil)
+	testutil.FailErr(t, "open branch", err)
+	for _, side := range []string{"project", "worker"} {
+		if side == "worker" {
+			testutil.FailErr(t, "small project", os.WriteFile(projectFile, []byte("small"), 0o600))
+		}
+		if a, b, _, err := result.ReadPairBytes(t.Context(), "big.dat"); !errors.Is(err, textfile.ErrRawTooLarge) || a != nil || b != nil {
+			t.Fatalf("oversized %s pair returned lengths %d,%d and %v", side, len(a), len(b), err)
+		}
+	}
+	writeLargeFixtureFile(t, projectFile, size, 'A')
+	assessment, err := AssessPromotePaths3Way(t.Context(), nil, task.ParentSessionID, task, []string{"big.dat"})
+	testutil.FailErr(t, "assess", err)
+	plans, err := prepareMergeMutations(assessment)
+	testutil.FailErr(t, "prepare", err)
+	writeLargeFixtureFile(t, workerFile, size, 'X')
+	if err := verifyPromoteOriginals(t.Context(), result.PromoteRoots, task, plans); err == nil {
+		t.Fatal("changed worker was accepted")
+	}
+	if got, _ := digestLargeFixtureFile(t, projectFile); got != original {
+		t.Fatal("project file changed")
+	}
+	outside := t.TempDir()
+	testutil.FailErr(t, "link parent", os.Symlink(outside, filepath.Join(primary, "link")))
+	if err := result.writePrimaryBytes(task, "link/new/file", []byte("x"), nil, nil); err == nil {
+		t.Fatal("recovery through link succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "new")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected directory outside project: %v", err)
 	}
 }

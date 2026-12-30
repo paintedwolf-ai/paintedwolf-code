@@ -2,15 +2,11 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -143,16 +139,9 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 		}
 	}
 	original, originalExists, originalMode := project.content, project.exists, project.mode
-	originalSize, originalSHA := project.size, project.sha256
-	if originalExists && originalSize == 0 && len(original) > 0 {
-		originalSize = int64(len(original))
-	}
-	if originalExists && originalSHA == "" {
-		originalSHA = contentSHA256(original)
-	}
 	plan := promoteMutation{
 		path: path, rootID: identity.RootID, notFile: special,
-		original: original, originalSize: originalSize, originalSHA256: originalSHA,
+		original: original, originalSize: project.size, originalSHA256: project.sha256,
 		originalExists: originalExists, originalMode: originalMode, targetExists: true,
 	}
 	var baseline *workspacebaseline.Reader
@@ -180,12 +169,15 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 	case api.WorkerPromoteResolutionActionKeepTheirs:
 		if store == nil {
 			plan.target, plan.targetExists = plan.live.worker.content, plan.live.worker.exists
-			if baseline != nil && plan.targetExists && project.exists {
+			if plan.targetExists && (exceedsPromoteTextLimit(plan.live.worker.size) || exceedsPromoteTextLimit(project.size)) {
+				plan.target = nil
+				plan.targetSourcePath, plan.targetSHA256, plan.targetSize = plan.live.workerPath, plan.live.worker.sha256, plan.live.worker.size
+			} else if baseline != nil && plan.targetExists && project.exists {
 				v := assessFileContent(ctx, path, baseline, project, plan.live, plan.target, true)
 				if v.unread {
 					return promoteMutation{}, false, fmt.Errorf("cannot read merge inputs for %q", path)
 				}
-				if !v.isConflict && !v.noop {
+				if !v.isConflict && !v.noop && v.sourcePath == "" {
 					plan.target, err = textfile.EncodeBounded(v.merged, v.encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
 				}
 			}
@@ -193,6 +185,9 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 			plan.targetExists = false
 		}
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
+		if exceedsPromoteTextLimit(project.size) || len(res.Hunks) > 0 && plan.live != nil && exceedsPromoteTextLimit(plan.live.worker.size) {
+			return promoteMutation{}, false, fmt.Errorf("%w for %q: choose keep_theirs, keep_ours, or drop", textfile.ErrRawTooLarge, path)
+		}
 		if len(res.Hunks) > 0 {
 			plan.target, err = resolveHunkBytes(ctx, project, path, res.Hunks, shownFiles, store, entry, baseline, plan.live)
 		} else {
@@ -244,7 +239,7 @@ func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res
 		}
 		encoding = doc.Encoding()
 	}
-	return textfile.EncodeBounded(res.Content, encoding, resolvedTextLimits(original))
+	return textfile.EncodeBounded(res.Content, encoding, limits)
 }
 
 func resolveHunkBytes(
@@ -266,7 +261,7 @@ func resolveHunkBytes(
 	if !originalExists {
 		return nil, errHunkConflictReopen
 	}
-	doc, _, err := textfile.Open(original, resolvedTextLimits(original))
+	doc, _, err := textfile.Open(original, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
 	if err != nil {
 		if hasShown {
 			return nil, errHunkConflictReopen
@@ -288,7 +283,7 @@ func resolveHunkBytes(
 		if baseline == nil {
 			return nil, fmt.Errorf("hunk resolution for %q requires a workspace baseline", path)
 		}
-		wDoc, _, err := textfile.Open(live.worker.content, resolvedTextLimits(live.worker.content))
+		wDoc, _, err := textfile.Open(live.worker.content, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
 		if err != nil || (len(original) > 0 && wDoc.Encoding() != doc.Encoding()) {
 			return nil, errHunkConflictReopen
 		}
@@ -301,11 +296,11 @@ func resolveHunkBytes(
 		if entry.Deleted || entry.DirectoryReplaced || entry.Kind != layeredfs.EntryRegular || entry.Final.SHA256 == "" || len(entry.CandidateBases) != 0 {
 			return nil, errHunkConflictReopen
 		}
-		wRaw, err := store.ReadBlob(entry.Final.SHA256)
+		wRaw, err := store.ReadBlobLimited(entry.Final.SHA256, promoteConflictMaxFileBytes)
 		if err != nil {
 			return nil, err
 		}
-		wDoc, _, err := textfile.Open(wRaw, resolvedTextLimits(wRaw))
+		wDoc, _, err := textfile.Open(wRaw, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
 		if err != nil || (len(original) > 0 && wDoc.Encoding() != doc.Encoding()) {
 			return nil, errHunkConflictReopen
 		}
@@ -314,11 +309,11 @@ func resolveHunkBytes(
 		case entry.Base.Kind == layeredfs.EntryAbsent:
 			baseText = ""
 		case entry.Base.Kind == layeredfs.EntryRegular && entry.Base.SHA256 != "":
-			bRaw, err := store.ReadBlob(entry.Base.SHA256)
+			bRaw, err := store.ReadBlobLimited(entry.Base.SHA256, promoteConflictMaxFileBytes)
 			if err != nil {
 				return nil, err
 			}
-			bDoc, _, err := textfile.Open(bRaw, resolvedTextLimits(bRaw))
+			bDoc, _, err := textfile.Open(bRaw, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
 			if err != nil {
 				return nil, errHunkConflictReopen
 			}
@@ -334,7 +329,7 @@ func resolveHunkBytes(
 	if !clean {
 		return nil, errHunkConflictReopen
 	}
-	return textfile.EncodeBounded(string(merged), doc.Encoding(), resolvedTextLimits(original))
+	return textfile.EncodeBounded(string(merged), doc.Encoding(), textfile.LimitsForRaw(promoteConflictMaxFileBytes))
 }
 
 func splitLinesPreserveTerm(s string) []string {
@@ -365,66 +360,6 @@ func validateHunkRanges(lines []string, path string, hunks []api.WorkerPromoteHu
 		}
 	}
 	return ranges, nil
-}
-
-// inspectPromoteFile reads a file's metadata and SHA-256 without buffering files larger than maxInline.
-// When maxInline < 0, the file is always streamed and content is left nil.
-func inspectPromoteFile(path string, maxInline int64) (promotePrimarySnapshot, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
-			return promotePrimarySnapshot{}, nil
-		}
-		return promotePrimarySnapshot{}, err
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return promotePrimarySnapshot{}, err
-	}
-	if info.IsDir() {
-		return promotePrimarySnapshot{}, os.ErrNotExist
-	}
-	snap := promotePrimarySnapshot{
-		exists: true,
-		mode:   info.Mode().Perm(),
-		size:   info.Size(),
-	}
-	if maxInline >= 0 && info.Size() <= maxInline {
-		raw, readErr := io.ReadAll(io.LimitReader(f, maxInline+1))
-		if readErr != nil {
-			return promotePrimarySnapshot{}, readErr
-		}
-		if int64(len(raw)) <= maxInline {
-			snap.content = raw
-			snap.size = int64(len(raw))
-			snap.sha256 = contentSHA256(raw)
-			return snap, nil
-		}
-		h := sha256.New()
-		_, _ = h.Write(raw)
-		rest, copyErr := io.Copy(h, f)
-		if copyErr != nil {
-			return promotePrimarySnapshot{}, copyErr
-		}
-		snap.size = int64(len(raw)) + rest
-		snap.sha256 = hex.EncodeToString(h.Sum(nil))
-		return snap, nil
-	}
-	h := sha256.New()
-	n, copyErr := io.Copy(h, f)
-	if copyErr != nil {
-		return promotePrimarySnapshot{}, copyErr
-	}
-	snap.size = n
-	snap.sha256 = hex.EncodeToString(h.Sum(nil))
-	return snap, nil
-}
-
-// resolvedTextLimits leaves room for the project's file, whatever its size, and
-// for what a resolution adds to it.
-func resolvedTextLimits(original []byte) textfile.Limits {
-	return textfile.LimitsForRaw(int64(len(original)) + promoteConflictMaxFileBytes)
 }
 
 func promoteMutationPaths(plans []promoteMutation) []string {

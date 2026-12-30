@@ -533,7 +533,11 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		return ""
 	}
 	stored := func(side, sha string) string {
-		body, err := store.ReadBlob(sha)
+		body, err := store.ReadBlobLimited(sha, promoteConflictMaxFileBytes)
+		if errors.Is(err, textfile.ErrRawTooLarge) {
+			tooLarge = append(tooLarge, side)
+			return ""
+		}
 		return text(side, body, err == nil)
 	}
 	project := conf.TargetObservation.Kind == layeredfs.EntryRegular
@@ -544,7 +548,7 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		case exceedsPromoteTextLimit(prim.size) || exceedsPromoteTextLimit(int64(len(prim.content))):
 			tooLarge = append(tooLarge, "project")
 		default:
-			out.Primary = string(prim.content)
+			out.Primary = text("project", prim.content, true)
 		}
 	}
 	// A deleted path, a folder and a link have no content digest.
