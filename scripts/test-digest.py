@@ -124,17 +124,18 @@ def _write_failed_tests(
 
 
 # Subtest name patterns that indicate a value generated fresh on each run:
-# UUIDs, timestamps with time-of-day, >=10-digit epochs/nanoseconds, 0x pointer addresses,
-# >=8-char hex tokens containing both a digit and a hex letter (a-f), temp-dir suffixes, or host:port/pid markers.
+# UUIDs, timestamps with time-of-day (with optional fractional seconds and timezone),
+# >=10-digit epochs/nanoseconds, 0x pointer addresses, >=8-char hex tokens containing
+# both a digit and a hex letter (a-f), temp-dir suffixes, or host:port/pid markers.
 # Fixed calendar dates such as 2025-01-01 or 20250101 are intentionally excluded and require exact matches.
 _PER_RUN_SUBTEST_PATTERNS = (
     re.compile(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
-    re.compile(r"T\d{2}:\d{2}:\d{2}"),
+    re.compile(r"T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?"),
     re.compile(r"(?<!\d)\d{10,}(?!\d)"),
     re.compile(r"(?i)\b0x[0-9a-f]{6,}\b"),
-    re.compile(r"(?i)(?:^|[^0-9a-f])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}(?:$|[^0-9a-f])"),
-    re.compile(r"(?i)(?:^|[/_-])(?:tmp|temp|tempdir)[_-]?[0-9a-z]{6,}"),
-    re.compile(r"(?i)(?:pid=|port=|127\.0\.0\.1:\d+|localhost:\d+)"),
+    re.compile(r"(?i)(?<![0-9a-f])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}(?![0-9a-f])"),
+    re.compile(r"(?i)(?:(?<=^)|(?<=[/_-]))(?:tmp|temp|tempdir)[_-]?[0-9a-z]{6,}"),
+    re.compile(r"(?i)(?:pid=\d+|port=\d+|127\.0\.0\.1:\d+|localhost:\d+)"),
 )
 
 
@@ -405,8 +406,9 @@ def main(argv: list[str]) -> int:
     for pkg, test in failed_tests:
         by_pkg[pkg].append(test)
 
-    all_failed_pkgs = set(by_pkg) | failed_pkgs | build_failed_pkgs
-    pkg_only_failures = (failed_pkgs | build_failed_pkgs | (packages_seen - packages_finished)) - set(by_pkg)
+    unfinished_pkgs = packages_seen - packages_finished
+    all_failed_pkgs = set(by_pkg) | failed_pkgs | build_failed_pkgs | unfinished_pkgs
+    pkg_only_failures = ((failed_pkgs | build_failed_pkgs) - set(by_pkg)) | unfinished_pkgs
     replay_failures, open_failed_tests, open_failed_pkgs = (
         _check_replay_honesty(args.replay_manifest, passed_tests, skipped_reasons, passed_pkgs)
         if args.replay_manifest
