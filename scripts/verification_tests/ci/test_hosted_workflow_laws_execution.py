@@ -66,7 +66,9 @@ class RequiredAggregateLaws(unittest.TestCase):
         self.assertEqual(len(matrix), 1)
         execution = matrix[0]
         self.assertTrue(execution.needs)
-        self.assertEqual(set(jobs), {execution.name, *execution.needs})
+        downstream = {name for name, spec in jobs.items()
+                      if execution.name in spec.needs and not spec.continues}
+        self.assertEqual(set(jobs), {execution.name, *execution.needs, *downstream})
         self.assertFalse(any(job.continues for job in jobs.values()))
         # Only an empty selection skips execution; anything selected runs.
         outputs = lambda matrix: {"needs": {plan: {"outputs": {"matrix": matrix}} for plan in execution.needs}}
