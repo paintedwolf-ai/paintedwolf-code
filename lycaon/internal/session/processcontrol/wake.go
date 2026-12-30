@@ -3,7 +3,9 @@ package processcontrol
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -22,20 +24,13 @@ import (
 )
 
 // nudgeProcessWait wakes only the owning session's matching process subscription.
-func (m *Service) nudgeProcessWait(ctx context.Context, sessionID, handle string, wake anchor.ID, env anchor.Envelope) bool {
+func (m *Service) nudgeProcessWait(ctx context.Context, sessionID, handle string, env anchor.Envelope) bool {
 	if m == nil || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
 	waits, nudges := m.waits, m.nudges
 	if waits == nil || nudges == nil {
 		return false
-	}
-	if wake == anchor.ProcessRefused {
-		if !waits.SessionSleepingOnRefusal(sessionID, handle) {
-			return false
-		}
-		nudges.NudgeProcessRefused(ctx, sessionID, handle, env)
-		return true
 	}
 	if !waits.SessionSleepingOnProcess(sessionID, handle) {
 		return false
@@ -50,6 +45,9 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		defer completion.ReleaseNotices()
 	}
 	defer completion.IndexWatch.Release()
+	if m != nil && m.commandEnded != nil {
+		defer m.commandEnded(ctx, completion.ProjectID)
+	}
 	if m == nil || strings.TrimSpace(completion.SessionID) == "" {
 		return
 	}
@@ -123,7 +121,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if m.watches != nil {
 		_, _ = m.watches.RecordProcessDone(ctx, completion.SessionID, fact)
 	}
-	m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.ProcessFinished, anchor.Envelope{
+	m.nudgeProcessWait(ctx, completion.SessionID, completion.Handle, anchor.Envelope{
 		Subject: handle, CommandCompletionDigest: digest,
 	})
 }
@@ -162,27 +160,158 @@ func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, 
 	})
 }
 
+// refusalDelivery ties one offered refusal notice to the exact count rendered
+// into the text that reaches the model, advancing the watermark only on ack or
+// settled wait delivery.
+type refusalDelivery struct {
+	bg        *bgprocess.Registry
+	sessionID string
+	handle    string
+	mu        sync.Mutex
+	delivered int
+}
+
+func (d *refusalDelivery) recordRendered(total int) {
+	d.mu.Lock()
+	if total > d.delivered {
+		d.delivered = total
+	}
+	d.mu.Unlock()
+}
+
+func (d *refusalDelivery) Observe() {
+	if d == nil || d.bg == nil {
+		return
+	}
+	d.mu.Lock()
+	shown := d.delivered
+	d.mu.Unlock()
+	if shown > 0 {
+		d.bg.Output.ConfirmRefusalsDelivered(d.sessionID, d.handle, shown)
+	}
+}
+
+func (d *refusalDelivery) Observed() bool {
+	if d == nil || d.bg == nil {
+		return false
+	}
+	// Once the job leaves the registry (its completion already reported all
+	// refusals) or every refusal has already been delivered, suppress the kick.
+	_, total, unshown, ok := d.bg.RefusalObservation(d.sessionID, d.handle)
+	return !ok || (total > 0 && unshown <= 0)
+}
+
+func (m *Service) refusalEnvelope(notice bgprocess.RefusalNotice) anchor.Envelope {
+	delivery := &refusalDelivery{bg: m.Background, sessionID: notice.SessionID, handle: notice.Handle}
+	return anchor.Envelope{
+		Subject:                strings.TrimSpace(notice.Handle),
+		CommandExitObservation: delivery,
+		CommandRefusal: func(renderCtx context.Context) string {
+			return m.renderCommandRefusal(renderCtx, notice, delivery)
+		},
+	}
+}
+
+// NudgeUnshownProcessRefusal checks once after wait registration whether any
+// watched command already has unshown refusals and, if so, ends the wait via
+// the same refusal-nudge path as a live refusal notice.
+func (m *Service) NudgeUnshownProcessRefusal(ctx context.Context, sessionID string, handles []string, anyProcess bool) {
+	if m == nil || m.Background == nil || m.nudges == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	candidates := append([]string(nil), handles...)
+	if anyProcess {
+		for _, job := range m.Background.ActiveJobs(sessionID) {
+			if h := strings.TrimSpace(job.Handle); h != "" && !slices.Contains(candidates, h) {
+				candidates = append(candidates, h)
+			}
+		}
+	}
+	for _, handle := range candidates {
+		_, _, unshown, ok := m.Background.RefusalObservation(sessionID, handle)
+		if !ok || unshown <= 0 {
+			continue
+		}
+		notice, ok := m.Background.UnshownRefusalNotice(sessionID, handle)
+		if !ok {
+			continue
+		}
+		ticket := m.nudges.NudgeProcessRefused(ctx, notice.SessionID, notice.Handle, m.refusalEnvelope(notice))
+		if ticket == nil {
+			continue
+		}
+		if state, _, ok := ticket.State(); ok {
+			switch state {
+			case api.WakeStateRoutedToWait, api.WakeStateQueued, api.WakeStateDeferred, api.WakeStateDelivered, api.WakeStateConsumed:
+				return
+			case api.WakeStateReceived, api.WakeStateHeld, api.WakeStateSkipped, api.WakeStateDenied, api.WakeStateDropped, api.WakeStateSuperseded:
+				continue
+			}
+		}
+	}
+}
+
 // HandleCommandRefusal reports unshown refusals and wakes a matching process wait.
 func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) {
 	if m == nil || strings.TrimSpace(notice.SessionID) == "" {
 		return
 	}
-	sess, err := m.store.Get(ctx, notice.SessionID)
-	if err != nil || sess == nil {
+	env := m.refusalEnvelope(notice)
+	if m.nudges != nil {
+		if ticket := m.nudges.NudgeProcessRefused(ctx, notice.SessionID, notice.Handle, env); ticket != nil {
+			if state, reason, ok := ticket.State(); ok {
+				switch state {
+				case api.WakeStateRoutedToWait, api.WakeStateQueued, api.WakeStateDeferred, api.WakeStateDelivered, api.WakeStateConsumed:
+					return
+				case api.WakeStateDropped:
+					if reason == api.WakeReasonUserStopped || reason == api.WakeReasonSessionClosed {
+						return
+					}
+				case api.WakeStateReceived, api.WakeStateHeld, api.WakeStateSkipped, api.WakeStateDenied, api.WakeStateSuperseded:
+					// Not taken by a wait; fall through to queue guidance.
+				default:
+					return
+				}
+			}
+		}
+	}
+	if m.Guidance == nil {
 		return
 	}
-	digest := m.withPostToolGuidance(ctx, sess, notice.OriginTool, commandRefusalDigest(notice),
-		guidance.ToolResultFacts{Confine: notice.Observation})
-	env := anchor.Envelope{
-		Subject:              strings.TrimSpace(notice.Handle),
-		CommandRefusalDigest: digest,
+	m.Guidance.Emit(ctx, notice.SessionID, anchor.ProcessRefused, env)
+}
+
+func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice, delivery *refusalDelivery) string {
+	status, known := m.refusalJobStatus(notice.SessionID, notice.Handle)
+	var obs confine.Observation
+	var unshown int
+	if m.Background != nil {
+		liveObs, total, remaining, ok := m.Background.RefusalObservation(notice.SessionID, notice.Handle)
+		if !ok || (total > 0 && remaining <= 0) {
+			return ""
+		}
+		obs = liveObs
+		unshown = remaining
+		if delivery != nil && total > 0 {
+			delivery.recordRendered(total)
+		}
 	}
-	if m.nudgeProcessWait(ctx, notice.SessionID, notice.Handle, anchor.ProcessRefused, env) {
-		return
+	obs.Running = status.Running
+	digest := commandRefusalDigest(notice, obs, unshown, status, known)
+	if m.store != nil && m.ToolPolicy != nil {
+		if sess, err := m.store.Get(ctx, notice.SessionID); err == nil && sess != nil {
+			digest = m.withPostToolGuidance(ctx, sess, notice.OriginTool, digest,
+				guidance.ToolResultFacts{Confine: obs})
+		}
 	}
-	if !sess.IsWorkerChild() {
-		m.Guidance.Emit(ctx, notice.SessionID, anchor.ProcessRefused, env)
+	return digest
+}
+
+func (m *Service) refusalJobStatus(sessionID, handle string) (bgprocess.JobStatus, bool) {
+	if m == nil || m.Background == nil {
+		return bgprocess.JobStatus{}, false
 	}
+	return m.Background.JobStatus(sessionID, handle)
 }
 
 // withPostToolGuidance appends the policy guidance the observation raises for
@@ -192,12 +321,10 @@ func (m *Service) withPostToolGuidance(ctx context.Context, sess *api.Session, t
 	return out
 }
 
-const maxReportedCommandBytes = 1024
-
 func CommandCompletionDigest(completion bgprocess.Completion) string {
 	const (
 		maxTailBytes    = 4096
-		maxCommandBytes = maxReportedCommandBytes
+		maxCommandBytes = 1024
 	)
 	tail := truncateUTF8Tail(strings.TrimSpace(completion.Tail), maxTailBytes)
 	finishedAt := completion.FinishedAt.UTC().Format(time.RFC3339Nano)
@@ -218,6 +345,10 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 		if stop.Feedback != "" {
 			digest += "\n" + truncateUTF8Head(stop.Feedback, maxTailBytes)
 		}
+	}
+	// Rendered feedback already names them.
+	if rest := completion.ProgramStop.Unstarted; rest.Count > 0 && completion.ProgramStop.Feedback == "" {
+		digest += fmt.Sprintf("\nnot_started_count=%d not_started=%s", rest.Count, rest.First)
 	}
 	if receipt := completion.ProgramReceipt; receipt != nil {
 		if receipt.ProgramID != "" {
@@ -250,15 +381,24 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 	return digest
 }
 
-func commandRefusalDigest(notice bgprocess.RefusalNotice) string {
-	const maxCommandBytes = maxReportedCommandBytes
-	digest := fmt.Sprintf("handle=%s tool=%s mode=%s state=running elapsed=%s unshown_refusals=%d",
-		notice.Handle, notice.OriginTool, notice.Mode,
-		time.Since(notice.StartedAt).Round(time.Millisecond), notice.Unshown)
+func commandRefusalDigest(notice bgprocess.RefusalNotice, obs confine.Observation, unshown int, status bgprocess.JobStatus, known bool) string {
+	const maxCommandBytes = 1024
+	stateField := "state=unknown"
+	switch {
+	case status.Running:
+		stateField = "state=running"
+	case known && status.HasExit:
+		stateField = fmt.Sprintf("state=finished termination=%s exit_code=%d", status.TerminationReason, status.ExitCode)
+	case known:
+		stateField = "state=finished"
+	}
+	digest := fmt.Sprintf("handle=%s tool=%s mode=%s %s elapsed=%s unshown_refusals=%d",
+		notice.Handle, notice.OriginTool, notice.Mode, stateField,
+		time.Since(notice.StartedAt).Round(time.Millisecond), unshown)
 	if len(notice.Stages) > 0 {
 		digest += "\ncommand=" + truncateUTF8Head(notice.Stages[0].Command, maxCommandBytes)
 	}
-	return digest + sandboxRefusalLines(notice.Observation)
+	return digest + sandboxRefusalLines(obs)
 }
 
 // sandboxRefusalLines includes recovery options and reporting gaps.
@@ -276,8 +416,10 @@ func sandboxRefusalLines(obs confine.Observation) string {
 				b.WriteString(" grant=" + r.Grant)
 			}
 		}
-		if refusals.Omitted > 0 {
-			fmt.Fprintf(&b, "\nsandbox_refusals_omitted=%d", refusals.Omitted)
+		if refusals.Lost {
+			b.WriteString("\nsandbox_refusals_omitted=unknown")
+		} else if len(refusals.Omitted) > 0 {
+			fmt.Fprintf(&b, "\nsandbox_refusals_omitted=%d", len(refusals.Omitted))
 		}
 	}
 	if refusals.Witness != "" && refusals.Witness != confine.WitnessKernel {

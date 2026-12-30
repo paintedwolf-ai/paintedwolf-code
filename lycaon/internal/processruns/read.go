@@ -153,3 +153,37 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 	}
 	return all, rows.Err()
 }
+
+// EndedAttempt is one attempt's terminal record.
+// The time of a lost attempt is zero, because nobody knows it.
+type EndedAttempt struct {
+	End
+	Mode    string
+	Command string
+}
+
+// ReadEnded reads one attempt that has ended.
+func ReadEnded(ctx context.Context, conn db.DBTX, handle string, attempt int) (EndedAttempt, error) {
+	var (
+		run      EndedAttempt
+		exitCode sql.NullInt64
+		endedAt  sql.NullString
+	)
+	err := conn.QueryRowContext(ctx, `
+		SELECT mode, command, ended_at, sub_state, outcome, COALESCE(reason, ''), COALESCE(failure, ''),
+			exit_code, COALESCE(signal, ''), refusals
+		FROM process_runs WHERE handle = ? AND attempt = ? AND outcome IS NOT NULL
+	`, handle, attempt).Scan(&run.Mode, &run.Command, &endedAt, &run.SubState, &run.Outcome, &run.Reason, &run.Failure,
+		&exitCode, &run.Signal, &run.Refusals)
+	if err == nil && endedAt.Valid {
+		run.At, err = db.ParseTime(endedAt.String)
+	}
+	if err != nil {
+		return EndedAttempt{}, fmt.Errorf("read end of %s attempt %d: %w", handle, attempt, err)
+	}
+	if exitCode.Valid {
+		code := int(exitCode.Int64)
+		run.ExitCode = &code
+	}
+	return run, nil
+}

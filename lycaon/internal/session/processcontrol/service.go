@@ -60,10 +60,6 @@ func New(database db.Handle, sessions Sessions, verification Verification, polic
 	return s
 }
 
-func (s *Service) Observe(sessionID, handle string) {
-	s.observe(context.Background(), sessionID, handle)
-}
-
 func (s *Service) screenRunCommand(ctx context.Context, start processruns.Start) string {
 	var output *bgprocess.Output
 	if s.Background != nil {

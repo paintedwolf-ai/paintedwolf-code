@@ -65,12 +65,7 @@ func (m *Lifetime) ReclaimScratch(ctx context.Context) error {
 		if found {
 			return m.holdIdleScratch(id)
 		}
-		legacy, err := m.scratch.IsLegacySessionName(ctx, name)
-		if err != nil {
-			lookupErrors = append(lookupErrors, err)
-			return nil, false
-		}
-		return func() {}, !legacy
+		return func() {}, true
 	})
 	if programsLeft {
 		err = errors.Join(err, scratch.ErrProgramsLeft)
