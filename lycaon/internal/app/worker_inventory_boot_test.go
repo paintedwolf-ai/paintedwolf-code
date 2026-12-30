@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/branchretention"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -58,6 +59,9 @@ func TestBuildAndSweepSurviveUnreadableWorkerFolder(t *testing.T) {
 			t.Setenv("LYCAON_TEST", "1")
 
 			cfg := recoveryTestConfig(t)
+			seedStore, err := db.Open(cfg.DBPath)
+			testutil.FailErr(t, "seed store", err)
+			testutil.FailErr(t, "close seed store", seedStore.Close())
 			stateRoot := filepath.Dir(cfg.DBPath)
 			branchRoot := enginepaths.WorkerBranchesRootUnder(stateRoot)
 			mgr := workspace.NewManager(branchRoot, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
