@@ -118,12 +118,7 @@ func (s Settler) RecordPreSpawnRefusal(
 		if err != nil {
 			return err
 		}
-		for _, row := range applied.Snapshot.Rows {
-			if row.ID == binding.Objective.ItemID && row.Verification != nil {
-				decisionStatus = row.Verification.Decision.Status
-				break
-			}
-		}
+		decisionStatus = attemptDecisionStatus(applied.Snapshot.Rows, binding.Objective.ItemID, obs.ReceiptID)
 	}
 	if bindings := s.Recorder.VerificationBindings(); bindings != nil {
 		_, err := bindings.RecordVerificationSettlement(settleCtx, invocation.VerificationSettlement{
@@ -393,13 +388,22 @@ func (s Settler) evaluateExact(
 	if applyErr != nil {
 		return settlement, applyErr
 	}
-	for _, row := range applied.Snapshot.Rows {
-		if row.ID == o.ItemID && row.Verification != nil {
-			settlement.ObjectiveDecision = row.Verification.Decision.Status
-			break
+	settlement.ObjectiveDecision = attemptDecisionStatus(applied.Snapshot.Rows, o.ItemID, obs.ReceiptID)
+	return settlement, nil
+}
+
+// attemptDecisionStatus returns the objective decision only when it was recorded
+// for this attempt's receipt, avoiding copying an earlier attempt's status.
+func attemptDecisionStatus(rows []progress.Row, itemID, receiptID string) api.VerificationDecision {
+	if receiptID == "" {
+		return ""
+	}
+	for _, row := range rows {
+		if row.ID == itemID && row.Verification != nil && row.Verification.Decision.ReceiptID == receiptID {
+			return row.Verification.Decision.Status
 		}
 	}
-	return settlement, nil
+	return ""
 }
 
 func settlementObservedVerdict(sourceRun *tools.SourceRunCapture, outcome TerminalOutcome) api.VerificationObservedVerdict {
