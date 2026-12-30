@@ -44,7 +44,7 @@ func TestDiagnosticDetectsEachInjectedDisagreement(t *testing.T) {
 
 	reportPath := filepath.Join(t.TempDir(), "catalog-diagnostic.jsonl")
 	sampler := NewDiagnosticSampler()
-	report, err := catalog.Trees.SampleCatalogDiagnostic(t.Context(), "p", root, DiagnosticConfig{
+	report, err := sampleCatalogDiagnostic(catalog.Trees, t.Context(), "p", root, DiagnosticConfig{
 		Enabled:    true,
 		Subtree:    "src",
 		ReportPath: reportPath,
@@ -87,7 +87,7 @@ func TestDiagnosticRaisesNothingOnDeclaredGaps(t *testing.T) {
 		reader := waitIndex(t, catalog, root)
 		testutil.FailErr(t, "close reader", reader.Close())
 
-		report, err := catalog.Trees.SampleCatalogDiagnostic(t.Context(), "p", root, DiagnosticConfig{Enabled: true}, NewDiagnosticSampler())
+		report, err := sampleCatalogDiagnostic(catalog.Trees, t.Context(), "p", root, DiagnosticConfig{Enabled: true}, NewDiagnosticSampler())
 		testutil.FailErr(t, "sample bounded catalog", err)
 		if len(report.Disagreements) != 0 {
 			t.Fatalf("expected 0 disagreements on bounded/lazy gaps, got %+v", report.Disagreements)
@@ -110,7 +110,7 @@ func TestDiagnosticRaisesNothingOnDeclaredGaps(t *testing.T) {
 		_, err = db.ExecContext(t.Context(), "DELETE FROM nodes WHERE path='private/secret.txt'")
 		testutil.FailErr(t, "delete faulted child", err)
 
-		report, err := catalog.Trees.SampleCatalogDiagnostic(t.Context(), "p", root, DiagnosticConfig{Enabled: true}, NewDiagnosticSampler())
+		report, err := sampleCatalogDiagnostic(catalog.Trees, t.Context(), "p", root, DiagnosticConfig{Enabled: true}, NewDiagnosticSampler())
 		testutil.FailErr(t, "sample faulted catalog", err)
 		if len(report.Disagreements) != 0 {
 			t.Fatalf("expected 0 disagreements on faulted dir gap, got %+v", report.Disagreements)
@@ -177,7 +177,7 @@ func TestDiagnosticRaisesNothingOnDeclaredGaps(t *testing.T) {
 
 		for _, tc := range cases {
 			tc.mutate()
-			report, err := catalog.Trees.SampleCatalogDiagnostic(t.Context(), "p", root, DiagnosticConfig{Enabled: true}, NewDiagnosticSampler())
+			report, err := sampleCatalogDiagnostic(catalog.Trees, t.Context(), "p", root, DiagnosticConfig{Enabled: true}, NewDiagnosticSampler())
 			testutil.FailErr(t, "sample "+tc.name, err)
 			if len(report.Disagreements) != 0 {
 				t.Fatalf("%s: expected 0 disagreements, got %+v", tc.name, report.Disagreements)
@@ -205,7 +205,7 @@ func TestDiagnosticRetainedReportDoesNotGrowOnCleanOrDuplicateSamples(t *testing
 	}
 
 	for i := 0; i < 5; i++ {
-		clean, err := catalog.Trees.SampleCatalogDiagnostic(t.Context(), "p", root, cfg, sampler)
+		clean, err := sampleCatalogDiagnostic(catalog.Trees, t.Context(), "p", root, cfg, sampler)
 		testutil.FailErr(t, "clean sample", err)
 		if len(clean.Disagreements) != 0 {
 			t.Fatalf("clean sample raised disagreements: %+v", clean.Disagreements)
@@ -221,7 +221,7 @@ func TestDiagnosticRetainedReportDoesNotGrowOnCleanOrDuplicateSamples(t *testing
 	_, err = db.ExecContext(t.Context(), "DELETE FROM nodes WHERE regular=1")
 	testutil.FailErr(t, "delete all files", err)
 
-	first, err := catalog.Trees.SampleCatalogDiagnostic(t.Context(), "p", root, cfg, sampler)
+	first, err := sampleCatalogDiagnostic(catalog.Trees, t.Context(), "p", root, cfg, sampler)
 	testutil.FailErr(t, "first sample", err)
 	if len(first.Disagreements) != 5 || !first.Truncated || first.TotalObserved != 12 {
 		t.Fatalf("first bounded report = len:%d truncated:%v total:%d", len(first.Disagreements), first.Truncated, first.TotalObserved)
@@ -230,7 +230,7 @@ func TestDiagnosticRetainedReportDoesNotGrowOnCleanOrDuplicateSamples(t *testing
 	testutil.FailErr(t, "stat after first write", err)
 
 	for i := 0; i < 4; i++ {
-		dup, err := catalog.Trees.SampleCatalogDiagnostic(t.Context(), "p", root, cfg, sampler)
+		dup, err := sampleCatalogDiagnostic(catalog.Trees, t.Context(), "p", root, cfg, sampler)
 		testutil.FailErr(t, "duplicate sample", err)
 		if len(dup.Disagreements) != 0 || dup.DedupedCount != 12 {
 			t.Fatalf("duplicate sample = len:%d deduped:%d", len(dup.Disagreements), dup.DedupedCount)
@@ -248,7 +248,7 @@ func TestDiagnosticRetainedReportDoesNotGrowOnCleanOrDuplicateSamples(t *testing
 		store.mu.Lock()
 		store.status.Revision = rev
 		store.mu.Unlock()
-		_, err = catalog.Trees.SampleCatalogDiagnostic(t.Context(), "p", root, cfg, sampler)
+		_, err = sampleCatalogDiagnostic(catalog.Trees, t.Context(), "p", root, cfg, sampler)
 		testutil.FailErr(t, "sample distinct generation", err)
 	}
 
@@ -280,7 +280,7 @@ func TestDiagnosticWideDirectoryAndLargeCatalogRemainBounded(t *testing.T) {
 	reader := waitIndex(t, catalog, root)
 	testutil.FailErr(t, "close reader", reader.Close())
 
-	report, err := catalog.Trees.SampleCatalogDiagnostic(t.Context(), "p", root, DiagnosticConfig{
+	report, err := sampleCatalogDiagnostic(catalog.Trees, t.Context(), "p", root, DiagnosticConfig{
 		Enabled:    true,
 		Subtree:    "wide_pkg",
 		MaxDirs:    4,
@@ -311,7 +311,7 @@ func TestDiagnosticSymmetricTruncationGuardPreventsFalseMissing(t *testing.T) {
 	reader := waitIndex(t, catalog, root)
 	testutil.FailErr(t, "close reader", reader.Close())
 
-	report, err := catalog.Trees.SampleCatalogDiagnostic(t.Context(), "p", root, DiagnosticConfig{
+	report, err := sampleCatalogDiagnostic(catalog.Trees, t.Context(), "p", root, DiagnosticConfig{
 		Enabled:    true,
 		Subtree:    "pkg",
 		MaxDirs:    4,
@@ -435,10 +435,10 @@ func TestDiagnosticSkipsComparisonWhenLiveChangeOccursDuringSample(t *testing.T)
 	testutil.FailErr(t, "close reader", reader.Close())
 
 	writeIndexFile(t, root.Path, "src/concurrent_new.txt", "new")
-	workBefore, err := catalog.Trees.ProductWorkCounters(t.Context(), "p", root)
+	workBefore, err := productWorkCounters(catalog.Trees, t.Context(), "p", root)
 	testutil.FailErr(t, "work before", err)
 
-	report, err := catalog.Trees.sampleCatalogDiagnosticWithHook(
+	report, err := sampleCatalogDiagnosticWithHook(catalog.Trees,
 		t.Context(),
 		"p",
 		root,
@@ -456,7 +456,7 @@ func TestDiagnosticSkipsComparisonWhenLiveChangeOccursDuringSample(t *testing.T)
 	if len(report.Disagreements) != 0 {
 		t.Fatalf("live change during sample must not raise false disagreements, got %+v", report.Disagreements)
 	}
-	workAfter, err := catalog.Trees.ProductWorkCounters(t.Context(), "p", root)
+	workAfter, err := productWorkCounters(catalog.Trees, t.Context(), "p", root)
 	testutil.FailErr(t, "work after", err)
 	if workAfter != workBefore {
 		t.Fatalf("diagnostic modified ordinary product work counters: before=%+v after=%+v", workBefore, workAfter)
@@ -475,9 +475,9 @@ func TestDiagnosticDevBoundaryAndAsyncDispatch(t *testing.T) {
 		testutil.FailErr(t, "close reader", reader.Close())
 		testutil.FailErr(t, "drain catalog", catalog.Drain(t.Context()))
 
-		catalog.Trees.diagMu.Lock()
-		samplerInit := catalog.Trees.diagSampler != nil
-		catalog.Trees.diagMu.Unlock()
+		catalog.Trees.diagnostic.mu.Lock()
+		samplerInit := catalog.Trees.diagnostic.sampler != nil
+		catalog.Trees.diagnostic.mu.Unlock()
 		if samplerInit {
 			t.Fatal("diagnostic must remain disabled when LYCAON_DEV is not set")
 		}
@@ -496,9 +496,9 @@ func TestDiagnosticDevBoundaryAndAsyncDispatch(t *testing.T) {
 		testutil.FailErr(t, "close reader", reader.Close())
 		testutil.FailErr(t, "drain catalog", catalog.Drain(t.Context()))
 
-		catalog.Trees.diagMu.Lock()
-		samplerInit := catalog.Trees.diagSampler != nil
-		catalog.Trees.diagMu.Unlock()
+		catalog.Trees.diagnostic.mu.Lock()
+		samplerInit := catalog.Trees.diagnostic.sampler != nil
+		catalog.Trees.diagnostic.mu.Unlock()
 		if !samplerInit {
 			t.Fatal("expected LYCAON_DEV=1 + LYCAON_CATALOG_DIAGNOSTIC=1 to dispatch diagnostic sampler")
 		}
@@ -610,9 +610,9 @@ func TestDiagnosticRealDrainSealsDelayedPublicationAndWaitsForInFlight(t *testin
 		if aDone != nil {
 			t.Fatal("storeA has an active diagnostic after TreeStores.Drain returned")
 		}
-		catalog.Trees.diagMu.Lock()
-		stillActive := catalog.Trees.diagActive
-		catalog.Trees.diagMu.Unlock()
+		catalog.Trees.diagnostic.mu.Lock()
+		stillActive := catalog.Trees.diagnostic.active
+		catalog.Trees.diagnostic.mu.Unlock()
 		if stillActive {
 			t.Fatal("global diagnostic slot remained active after TreeStores.Drain returned")
 		}
@@ -886,12 +886,12 @@ func TestDiagnosticEnabledAndDisabledMatchAnswersAndProductWorkCounters(t *testi
 		testutil.FailErr(t, "coverage", err)
 		testutil.FailErr(t, "close reader", reader.Close())
 
-		report, err := catalog.Trees.SampleCatalogDiagnostic(t.Context(), "p", root, DiagnosticConfig{
+		report, err := sampleCatalogDiagnostic(catalog.Trees, t.Context(), "p", root, DiagnosticConfig{
 			Enabled: diagEnabled,
 		}, NewDiagnosticSampler())
 		testutil.FailErr(t, "diagnostic sample", err)
 
-		work, err := catalog.Trees.ProductWorkCounters(t.Context(), "p", root)
+		work, err := productWorkCounters(catalog.Trees, t.Context(), "p", root)
 		testutil.FailErr(t, "product work counters", err)
 
 		paths := make([]string, len(entries))
@@ -1025,4 +1025,43 @@ func TestDiagnosticFailedOpenCountsAgainstMaxDirsAndMissingStampSuppressesAssert
 			t.Fatal("verifyGenerationConsistency must reject an unknown/uncaptured directory stamp")
 		}
 	})
+}
+
+func productWorkCounters(c *TreeStores, ctx context.Context, projectID string, root Root) (WorkCounters, error) {
+	s, err := c.indexStore(ctx, projectID, root)
+	if err != nil {
+		return WorkCounters{}, err
+	}
+	return s.work.snapshot(), nil
+}
+
+func sampleCatalogDiagnostic(c *TreeStores,
+	ctx context.Context,
+	projectID string,
+	root Root,
+	cfg DiagnosticConfig,
+	sampler *DiagnosticSampler,
+) (*DiagnosticReport, error) {
+	if !cfg.Enabled {
+		return nil, nil
+	}
+	return sampleCatalogDiagnosticWithHook(c, ctx, projectID, root, cfg, sampler, nil)
+}
+
+func sampleCatalogDiagnosticWithHook(c *TreeStores,
+	ctx context.Context,
+	projectID string,
+	root Root,
+	cfg DiagnosticConfig,
+	sampler *DiagnosticSampler,
+	afterWalk func(),
+) (*DiagnosticReport, error) {
+	s, err := c.indexStore(ctx, projectID, root)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	status := s.status
+	s.mu.Unlock()
+	return sampleStoreDiagnosticWithHook(ctx, s, status, cfg, sampler, afterWalk)
 }

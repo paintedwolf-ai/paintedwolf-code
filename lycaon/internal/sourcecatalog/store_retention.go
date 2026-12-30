@@ -724,9 +724,7 @@ type TreeStores struct {
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider
 	sharedStructure sharedStructureCoordinator
-	diagMu          sync.Mutex
-	diagSampler     *DiagnosticSampler
-	diagActive      bool
+	diagnostic      diagnosticSlot
 	coverage        atomic.Pointer[func(CoverageChange)]
 	declOnce        sync.Once
 	decl            *declindex.Manager
