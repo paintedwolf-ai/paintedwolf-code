@@ -263,7 +263,24 @@ func AvailableFolders(stateRoot string) ([]Folder, error) {
 // PhysicalBranchRoot maps a job's logical address to where its tree lives. A tree
 // in the state folder wins over a record: restore put it there on purpose.
 func PhysicalBranchRoot(stateRoot, projectKey, jobID string) (root string, placed bool, err error) {
-	stateTree := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
+	base := enginepaths.WorkerBranchesRootUnder(stateRoot)
+	project := filepath.Join(base, projectKey)
+	stateTree := filepath.Join(project, jobID)
+	for _, path := range []string{base, project, stateTree} {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if !info.IsDir() {
+			return "", false, fmt.Errorf("worker branch path is not a directory: %s", path)
+		}
+		if path == stateTree {
+			return stateTree, false, nil
+		}
+	}
 	registry, err := Load(stateRoot)
 	if err != nil {
 		return "", false, err
@@ -275,11 +292,6 @@ func PhysicalBranchRoot(stateRoot, projectKey, jobID string) (root string, place
 	folder, ok := registry.folder(id)
 	if !ok {
 		return "", false, fmt.Errorf("%w: unregistered branch folder %q", ErrUnknownRegistryFormat, id)
-	}
-	if _, err := os.Lstat(stateTree); err == nil {
-		return stateTree, false, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", false, err
 	}
 	return filepath.Join(folder.BranchesRoot(), projectKey, jobID), true, nil
 }

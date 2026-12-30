@@ -219,21 +219,31 @@ func (l *exclusiveBranch) removeHeldLocks() error {
 
 // BranchTreePresent reports whether the branch tree is on disk and, when it
 // carries an eviction record, that the record says the snapshot is complete.
-// A tree with no record was never evicted and reads as present.
-func BranchTreePresent(branchRoot string) bool {
+// A tree with no record was never evicted and reads as present. An error
+// leaves it unknown whether the tree is there.
+func BranchTreePresent(branchRoot string) (bool, error) {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
-		return false
+		return false, err
 	}
 	info, err := os.Lstat(branchRoot)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return false
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false, errors.New("worker branch tree is not a physical directory")
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	if err != nil {
-		return errors.Is(err, os.ErrNotExist)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
 	}
-	return meta.folderState().finished()
+	if err != nil {
+		return false, err
+	}
+	return meta.folderState().finished(), nil
 }
 
 // HoldBranchAddress excludes both eviction and provisioning, even when

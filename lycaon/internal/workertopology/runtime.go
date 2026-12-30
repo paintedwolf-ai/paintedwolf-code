@@ -206,22 +206,20 @@ func (r *Runtime) loadOpenWorkflowUnits(ctx context.Context, workflowRunID strin
 	}
 	units := make([]orchestration.TopologyUnit, len(bound))
 	for i, w := range bound {
-		status, summary, jobID, wsID, wsRoot, pErr := r.projectWorkerUnit(ctx, w)
+		status, summary, jobID, pErr := r.projectWorkerUnit(ctx, w)
 		if pErr != nil {
 			return nil, nil, pErr
 		}
 		units[i] = orchestration.TopologyUnit{
-			ID:            w.ID,
-			WorkID:        w.WorkflowWorkID,
-			AgentType:     w.AgentType,
-			Prompt:        w.Charter.Goal,
-			Phase:         w.WorkflowPhase,
-			WorkspaceID:   wsID,
-			WorkspaceRoot: wsRoot,
-			WorkerID:      w.ID,
-			JobID:         jobID,
-			Status:        status,
-			Summary:       summary,
+			ID:        w.ID,
+			WorkID:    w.WorkflowWorkID,
+			AgentType: w.AgentType,
+			Prompt:    w.Charter.Goal,
+			Phase:     w.WorkflowPhase,
+			WorkerID:  w.ID,
+			JobID:     jobID,
+			Status:    status,
+			Summary:   summary,
 		}
 	}
 	return units, bound, nil
@@ -294,7 +292,7 @@ func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestratio
 		if err != nil {
 			return nil, err
 		}
-		status, summary, jobID, wsID, wsRoot, err := r.projectWorkerUnit(ctx, w)
+		status, summary, jobID, err := r.projectWorkerUnit(ctx, w)
 		if err != nil {
 			return nil, err
 		}
@@ -302,12 +300,6 @@ func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestratio
 		snapshot[i].Summary = summary
 		if jobID != "" {
 			snapshot[i].JobID = jobID
-		}
-		if wsID != "" {
-			snapshot[i].WorkspaceID = wsID
-		}
-		if wsRoot != "" {
-			snapshot[i].WorkspaceRoot = wsRoot
 		}
 	}
 	r.mu.Lock()

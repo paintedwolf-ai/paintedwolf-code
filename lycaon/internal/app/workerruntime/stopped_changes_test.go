@@ -371,7 +371,6 @@ func TestAResultNamesAWorkspaceOnlyWhileItAloneHoldsTheChanges(t *testing.T) {
 			f := newEngineFixture(t)
 			f.bindWorkspace(materializedSelector())
 			w := f.newLaneWorker()
-			w.engine.LaneRoots = w.records.OpenLaneRoots
 			root := w.startRound("job-1", "").WorkspaceRoot
 			writeTreeFile(t, root, "app.txt", "first round\n")
 			blockPublication(t, root)

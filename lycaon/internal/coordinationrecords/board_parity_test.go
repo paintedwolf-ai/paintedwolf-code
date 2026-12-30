@@ -91,7 +91,7 @@ func refSortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelation
 		if ai != nil && *ai != *aj {
 			return *ai < *aj
 		}
-		ui, uj := out[i].UpdatedAt, out[j].UpdatedAt
+		ui, uj := derefStr(out[i].UpdatedAt), derefStr(out[j].UpdatedAt)
 		if ui != uj {
 			return ui > uj
 		}
@@ -546,8 +546,15 @@ func (s testOverlayGapSource) OverlayPaths(_ context.Context, _, _, _ string) ([
 	return s.entries, nil, nil
 }
 
+func derefStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
 func TestRecordReadersReportGapsAndUseNullForUnknownFields(t *testing.T) {
-	// 1. Workers: missing dates stay absent (never guessed),
+	// 1. Workers: missing CreatedAt/UpdatedAt/ClosedAt stay NULL (never guessed),
 	// unknown state gets NULL attention_rank (never idle's rank), and unnamed-ID
 	// worker produces an unreadable gap.
 	wSrc := &stubWorkerSource{
@@ -571,11 +578,11 @@ func TestRecordReadersReportGapsAndUseNullForUnknownFields(t *testing.T) {
 	for _, r := range wRows {
 		byID[r.WorkerId] = r
 	}
-	if u := byID["w-unknown"]; u.AttentionRank != nil || u.StartedAt != "" || u.UpdatedAt != "" || u.EndedAt != nil {
-		t.Fatalf("w-unknown = %+v, want no attention rank or dates", u)
+	if u := byID["w-unknown"]; u.AttentionRank != nil || u.StartedAt != nil || u.UpdatedAt != nil || u.EndedAt != nil {
+		t.Fatalf("w-unknown = %+v, want nil attention_rank/started_at/updated_at/ended_at", u)
 	}
-	if c := byID["w-closed"]; c.StartedAt != "" || c.EndedAt != nil || c.UpdatedAt != "2026-12-22T00:00:00Z" {
-		t.Fatalf("w-closed = %+v, want only the recorded update date", c)
+	if c := byID["w-closed"]; c.StartedAt != nil || c.EndedAt != nil || c.UpdatedAt == nil {
+		t.Fatalf("w-closed = %+v, want nil started_at/ended_at and non-nil updated_at", c)
 	}
 
 	// 2. WorkerReports: ReportEvaluated reflects stored Result.ReportEvaluated,

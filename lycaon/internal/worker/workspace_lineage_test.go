@@ -70,7 +70,7 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 	checkpoints, formatErr := workspace.BranchUsesCheckpoints(task.WorkspaceRoot)
 	testutil.FailErr(t, "read folder format", formatErr)
 	attached := checkpoints || task.WorkspaceBaselinePath != ""
-	if task.WorkspaceRoot == "" || !workspace.BranchTreePresent(task.WorkspaceRoot) || !attached {
+	if present, readErr := workspace.BranchTreePresent(task.WorkspaceRoot); readErr != nil || task.WorkspaceRoot == "" || !present || !attached {
 		t.Fatalf("decision branch detached: %+v", task)
 	}
 	if task.MergeStatus != "" {

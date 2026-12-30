@@ -47,7 +47,7 @@ func TestSweepDoesNotAgeAMountThatGoesAway(t *testing.T) {
 		},
 	}
 	report, err := Sweep(t.Context(), deps, Config{IdleAge: time.Hour, BudgetBytes: 1 << 20, SweepInterval: time.Hour})
-	if err != nil || report.Skipped != 1 || report.EvictedIdle != 0 || !workspace.BranchTreePresent(root) {
+	if present, readErr := workspace.BranchTreePresent(root); readErr != nil || err != nil || report.Skipped != 1 || report.EvictedIdle != 0 || !present {
 		t.Fatalf("unmounted during sweep: %+v err=%v", report, err)
 	}
 }

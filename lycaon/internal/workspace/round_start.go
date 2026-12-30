@@ -38,7 +38,10 @@ func ReadBranchOrigin(branchRoot string) (BranchOrigin, error) {
 	if err != nil {
 		return BranchOrigin{}, fmt.Errorf("read branch origin: %w", err)
 	}
-	present := BranchTreePresent(branchRoot)
+	present, err := BranchTreePresent(branchRoot)
+	if err != nil {
+		return BranchOrigin{}, err
+	}
 	return BranchOrigin{
 		Chain: slices.Clone(meta.ParentCheckpointIDs),
 		Lost:  meta.LastPublishedCheckpointID == "" && !present,

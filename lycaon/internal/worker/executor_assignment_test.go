@@ -204,7 +204,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 			Brief:     "part 1 done",
 		},
 	}
-	comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, res, claimed.ClaimToken, api.WorkerMergeStatusPending, "", "cp-1", "")
+	comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, res, claimed.ClaimToken, api.WorkerMergeStatusPending, "", "cp-1", "")
 	testutil.FailErr(t, "complete job-1", err)
 	wantNextID := NextRoundJobID("job-1")
 	if !comp.Committed || comp.Suspended || comp.NextJobID != wantNextID || comp.NextRound != 2 || comp.NextRefused != "" {
@@ -296,7 +296,7 @@ func TestSettlementProvenanceAndBlockedFrame(t *testing.T) {
 			claimed := f.seedAndClaim(t, api.WorkerTask{
 				ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 			}, nil)
-			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
+			comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, api.WorkerResult{
 				Status:           tc.status,
 				Provenance:       tc.provenance,
 				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(tc.legStatus)},
@@ -347,7 +347,7 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 				return ref, nil
 			}
 			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
-			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
+			comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, api.WorkerResult{
 				Status:           string(api.WorkerSummaryStatusPartial),
 				Provenance:       api.WorkerResultProvenanceCompleteLeg,
 				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
@@ -367,7 +367,7 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 	t.Run("unsealed_write_result", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
 		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}, nil)
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
+		comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, api.WorkerResult{
 			Status:           string(api.WorkerSummaryStatusPartial),
 			Provenance:       api.WorkerResultProvenanceCompleteLeg,
 			CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
@@ -385,7 +385,7 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 			return "", storageErr
 		}
 		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
+		comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, api.WorkerResult{
 			Status:           string(api.WorkerSummaryStatusPartial),
 			Provenance:       api.WorkerResultProvenanceCompleteLeg,
 			CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
@@ -407,7 +407,7 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 	t.Run("claim_time_recheck_refuses_withdrawn_approval", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
 		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
+		comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, api.WorkerResult{
 			Status:           string(api.WorkerSummaryStatusPartial),
 			Provenance:       api.WorkerResultProvenanceCompleteLeg,
 			CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
@@ -444,7 +444,7 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 		f := newSettlementFixture(t, 1)
 		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
 		// Occupy the sole slot with another running job after job-1 settles.
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
+		comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, api.WorkerResult{
 			Status:           string(api.WorkerSummaryStatusPartial),
 			Provenance:       api.WorkerResultProvenanceCompleteLeg,
 			CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
@@ -732,7 +732,7 @@ func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
 	if tc.provenance != "" {
 		res.Provenance = tc.provenance
 	}
-	comp, err := f.q.store.CompleteJob(t.Context(), "job-1", res, claimed.ClaimToken, "", "", "", "")
+	comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, "job-1", res, claimed.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete job-1", err)
 	if tc.cancelRequested {
 		if comp.Committed {
@@ -799,7 +799,7 @@ func TestSettlementDrainsOverflowBacklogInBoundedRounds(t *testing.T) {
 	}
 
 	// Round 1 delivers complete without showing them -> opens round 2.
-	comp, err := f.q.store.CompleteJob(t.Context(), "job-1", deliveredResult("complete"), claimed.ClaimToken, "", "", "", "")
+	comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, "job-1", deliveredResult("complete"), claimed.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete round 1", err)
 	if comp.NextRound != 2 || comp.NextJobID == "" {
 		t.Fatalf("round 1 comp = %+v, want next round 2", comp)
@@ -831,7 +831,7 @@ func TestSettlementDrainsOverflowBacklogInBoundedRounds(t *testing.T) {
 		_, err = f.records.Messages.RecordReads(t.Context(), f.child, refs, workerrecords.ReadSourcePresented, "resp-"+jobID)
 		testutil.FailErr(t, "record reads "+jobID, err)
 
-		comp, err = f.q.store.CompleteJob(t.Context(), jobID, deliveredResult("complete"), tok, "", "", "", "")
+		comp, err = f.q.store.CompleteJob(t.Context(), deliveryPending, jobID, deliveredResult("complete"), tok, "", "", "", "")
 		testutil.FailErr(t, "complete "+jobID, err)
 		testutil.FailErr(t, "mark delivered "+jobID, f.q.MarkOutcomeDelivered(t.Context(), jobID))
 	}
@@ -1011,7 +1011,7 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 			}
 			outbox.failJobID = tc.failOutboxJob
 
-			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", "", "", "")
+			comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialResult, claimed.ClaimToken, "", "", "", "")
 			if err == nil || comp.Committed {
 				t.Fatalf("fault %s: comp=%+v err=%v, want rollback error", tc.name, comp, err)
 			}
@@ -1037,7 +1037,7 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 			}
 			outbox.failJobID = ""
 
-			comp, err = f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", "", "", "")
+			comp, err = f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialResult, claimed.ClaimToken, "", "", "", "")
 			testutil.FailErr(t, "retry settle after fault", err)
 			if !comp.Committed || comp.NextJobID != wantNextID || comp.NextRound != 2 || comp.NextRefused != "" {
 				t.Fatalf("retry settle = %+v, want next=%s round=2", comp, wantNextID)
@@ -1067,7 +1067,7 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 		if unsettledJobID != claimed.ID {
 			t.Fatalf("unsettledJobID = %q, want %q", unsettledJobID, claimed.ID)
 		}
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
+		comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
 		testutil.FailErr(t, "complete after stop recorded", err)
 		if !comp.Committed {
 			t.Fatalf("the delivery that overtook its stop did not commit")
@@ -1090,7 +1090,7 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 			ID:    "job-settle-first",
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 		}, nil)
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
+		comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
 		testutil.FailErr(t, "complete job-1", err)
 		if comp.NextJobID == "" {
 			t.Fatalf("expected round 2 admitted")
@@ -1120,7 +1120,7 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 		if !ok || runningSnapshot.Status != api.WorkerStatusRunning {
 			t.Fatalf("expected running snapshot")
 		}
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
+		comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
 		testutil.FailErr(t, "complete job-1", err)
 		if comp.NextJobID == "" {
 			t.Fatalf("expected continuation round 2")
@@ -1148,7 +1148,7 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 			ID:    "job-early-finished",
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 		}, nil)
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
+		comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
 		testutil.FailErr(t, "complete job-1", err)
 		if comp.NextJobID == "" {
 			t.Fatalf("expected round 2 admitted")
@@ -1179,7 +1179,7 @@ func TestAStopDoesNotReachTheNextRound(t *testing.T) {
 	}, nil)
 	f.instruct(t, "msg-before-stop", "earlier note")
 	f.requestStop(t)
-	comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
+	comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete after stop", err)
 	if comp.NextJobID != "" {
 		t.Fatalf("expected no next round while stopped, got %+v", comp)
@@ -1197,7 +1197,7 @@ func TestAStopDoesNotReachTheNextRound(t *testing.T) {
 	testutil.FailErr(t, "admit round after stop", err)
 	claimed2, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim job2", err)
-	comp2, err := f.q.store.CompleteJob(t.Context(), claimed2.ID, partialDeliveredResult("part 2"), claimed2.ClaimToken, "", "", "", "")
+	comp2, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed2.ID, partialDeliveredResult("part 2"), claimed2.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete job2", err)
 	if comp2.NextJobID == "" || comp2.NextRound != 3 {
 		t.Fatalf("expected continuation round 3, got %+v", comp2)
@@ -1237,7 +1237,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 	testutil.FailErr(t, "admit round 2", err)
 	claimed2, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim round 2", err)
-	_, err = f.q.store.CompleteJob(t.Context(), claimed2.ID, api.WorkerResult{
+	_, err = f.q.store.CompleteJob(t.Context(), deliveryPending, claimed2.ID, api.WorkerResult{
 		Status:     string(api.WorkerSummaryStatusFailed),
 		Provenance: api.WorkerResultProvenanceSpendLimit,
 		Summary:    "spend limit reached",
@@ -1287,7 +1287,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 	testutil.FailErr(t, "record round 4 opening reads", err)
 	claimed4, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim round 4", err)
-	comp4, err := f.q.store.CompleteJob(t.Context(), claimed4.ID, partialDeliveredResult("real part 1"), claimed4.ClaimToken, "", "", "", "")
+	comp4, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed4.ID, partialDeliveredResult("real part 1"), claimed4.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete round 4", err)
 	if comp4.NextJobID == "" || comp4.NextRefused != "" {
 		t.Fatalf("round 4 with 1 delivered result and results_ahead=1 must continue, got %+v", comp4)
@@ -1297,7 +1297,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 	// Round 5: worker delivers its second real partial result -> 2 > 1 -> results_waiting.
 	claimed5, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim round 5", err)
-	comp5, err := f.q.store.CompleteJob(t.Context(), claimed5.ID, partialDeliveredResult("real part 2"), claimed5.ClaimToken, "", "", "", "")
+	comp5, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed5.ID, partialDeliveredResult("real part 2"), claimed5.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete round 5", err)
 	if comp5.NextJobID != "" || comp5.NextRefused != api.WorkerRoundNextRefusedResultsWaiting {
 		t.Fatalf("round 5 with 2 delivered results and results_ahead=1 must refuse results_waiting, got %+v", comp5)
@@ -1329,7 +1329,7 @@ func TestLimitsBelongToWorkerAcrossRounds(t *testing.T) {
 		ID:    "job-guard-ended",
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	}, nil)
-	comp1, err := f.q.store.CompleteJob(t.Context(), claimed1.ID, api.WorkerResult{
+	comp1, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed1.ID, api.WorkerResult{
 		Status:     string(api.WorkerSummaryStatusFailed),
 		Provenance: "stopped",
 		Summary:    "repeat guard stopped round",
@@ -1352,7 +1352,7 @@ func TestLimitsBelongToWorkerAcrossRounds(t *testing.T) {
 	testutil.FailErr(t, "admit job2", err)
 	claimed2, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim job2", err)
-	comp2, err := f.q.store.CompleteJob(t.Context(), claimed2.ID, partialDeliveredResult("recovered and delivered part"), claimed2.ClaimToken, "", "", "", "")
+	comp2, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed2.ID, partialDeliveredResult("recovered and delivered part"), claimed2.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete job2", err)
 	if comp2.NextJobID == "" || comp2.NextRound != 3 {
 		t.Fatalf("recovered partial round must continue, got %+v", comp2)
@@ -1392,7 +1392,7 @@ func TestResultsAheadBoundsChain(t *testing.T) {
 						round, frame.ResultsAhead, frame.UnhandledResults, tc.wantLimit, round-1)
 				}
 
-				comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult(fmt.Sprintf("part %d", round)), claimed.ClaimToken, "", "", "", "")
+				comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialDeliveredResult(fmt.Sprintf("part %d", round)), claimed.ClaimToken, "", "", "", "")
 				testutil.FailErr(t, fmt.Sprintf("complete round %d", round), err)
 				markJobDelivered(t, f, claimed.ID)
 
@@ -1428,7 +1428,7 @@ func TestResultsAheadBoundsChain(t *testing.T) {
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 		}, nil)
 		for round := 1; round <= 4; round++ {
-			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult(fmt.Sprintf("part %d", round)), claimed.ClaimToken, "", "", "", "")
+			comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialDeliveredResult(fmt.Sprintf("part %d", round)), claimed.ClaimToken, "", "", "", "")
 			testutil.FailErr(t, fmt.Sprintf("complete round %d", round), err)
 			if comp.NextJobID == "" || comp.NextRefused != "" {
 				t.Fatalf("round %d: expected continuation when keeping up, got %+v", round, comp)
@@ -1475,7 +1475,7 @@ func TestSetResultsAheadWithoutSideEffects(t *testing.T) {
 		t.Fatalf("frame.ResultsAhead = %d, want 0", frame.ResultsAhead)
 	}
 
-	comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
+	comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete round 1", err)
 	if comp.NextJobID != "" || comp.NextRefused != api.WorkerRoundNextRefusedResultsWaiting {
 		t.Fatalf("expected results_waiting after lowering to 0, got %+v", comp)
@@ -1597,7 +1597,7 @@ func TestSettlementInterleavingsPreserveWorkingStateAndBlockDependents(t *testin
 			for pos, op := range sched {
 				switch op {
 				case stepSettle:
-					comp, err := f.q.store.CompleteJob(t.Context(), claimed1.ID, partialResult, claimed1.ClaimToken, "", "", "", "")
+					comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed1.ID, partialResult, claimed1.ClaimToken, "", "", "", "")
 					testutil.FailErr(t, "settle", err)
 					if !comp.Committed || comp.NextJobID != wantNextID {
 						t.Fatalf("settle = %+v, want next=%s", comp, wantNextID)
@@ -1645,7 +1645,7 @@ func TestClaimNextReturnsRetryAndFailErrors(t *testing.T) {
 	t.Run("retry_error_is_returned", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
 		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", "", "", "")
+		comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialResult, claimed.ClaimToken, "", "", "", "")
 		testutil.FailErr(t, "complete", err)
 		testutil.FailErr(t, "deliver", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
 
@@ -1670,7 +1670,7 @@ func TestClaimNextReturnsRetryAndFailErrors(t *testing.T) {
 	t.Run("fail_error_is_returned", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
 		claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialResult, claimed.ClaimToken, "", "", "", "")
+		comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, partialResult, claimed.ClaimToken, "", "", "", "")
 		testutil.FailErr(t, "complete", err)
 		testutil.FailErr(t, "deliver", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
 
@@ -1702,7 +1702,7 @@ func TestClaimNextBacksOffOnAdmissionCheckErrorAndRunsHealthyJobBehindIt(t *test
 
 	f := newSettlementFixture(t, 4)
 	claimed1 := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
-	comp, err := f.q.store.CompleteJob(t.Context(), claimed1.ID, partialResult, claimed1.ClaimToken, "", "", "", "")
+	comp, err := f.q.store.CompleteJob(t.Context(), deliveryPending, claimed1.ID, partialResult, claimed1.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete round 1", err)
 	testutil.FailErr(t, "deliver round 1", f.q.MarkOutcomeDelivered(t.Context(), "job-1"))
 
