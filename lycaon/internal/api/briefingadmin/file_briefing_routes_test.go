@@ -19,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/filebriefing"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -33,6 +35,7 @@ type briefingRoutes struct {
 	project   *project.Project
 	root      string
 	briefings *filebriefing.Service
+	ledger    *sourceledger.Store
 }
 
 // switchable answers the file summaries setting the service consults.
@@ -68,7 +71,7 @@ func newBriefingRoutes(t *testing.T, setting *switchable) briefingRoutes {
 	r := chi.NewRouter()
 	r.Get(briefingsPath, h.HandleGetFileBriefing)
 	r.Post(briefingsPath, h.HandleRequestFileBriefing)
-	return briefingRoutes{router: r, project: p, root: root, briefings: briefings}
+	return briefingRoutes{router: r, project: p, root: root, briefings: briefings, ledger: deps.Source.SourceLedger}
 }
 
 func (b briefingRoutes) url(projectID string) string {
@@ -226,5 +229,48 @@ func TestFileBriefingsOffOrStopping(t *testing.T) {
 	}
 	if got := errorCode(t, b.get(t, query)); got != wire.ApiErrorCodeFileBriefingUnavailable {
 		t.Fatalf("read while stopping = %q", got)
+	}
+}
+
+func TestFileBriefingUnsupportedEncodingMatchesCurrentAndVersion(t *testing.T) {
+	b := newBriefingRoutes(t, nil)
+	rootID := b.project.Roots[0].ID
+	latin1 := []byte("caf\xe9\n")
+	binaryBytes := []byte{0x00, 0x01, 0x02, 0x00, 0x03}
+
+	testutil.FailErr(t, "write latin1", os.WriteFile(filepath.Join(b.root, "latin1.txt"), latin1, 0o600))
+	testutil.FailErr(t, "record latin1 version", b.ledger.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "latin1.txt"},
+		ProjectID:      b.project.ID,
+		Op:             wire.SourceChangeOpCreate,
+		Origin:         wire.SourceChangeOriginUser,
+		OperationID:    "create-latin1",
+		After:          latin1,
+	}))
+	_, latin1Ver, err := b.ledger.History.ResolveFile(t.Context(), b.project.ID, sourcebranch.Trunk, rootID, "latin1.txt")
+	testutil.FailErr(t, "resolve latin1 version", err)
+
+	testutil.FailErr(t, "record binary version", b.ledger.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "blob.bin"},
+		ProjectID:      b.project.ID,
+		Op:             wire.SourceChangeOpCreate,
+		Origin:         wire.SourceChangeOriginUser,
+		OperationID:    "create-binary",
+		After:          binaryBytes,
+	}))
+	_, binVer, err := b.ledger.History.ResolveFile(t.Context(), b.project.ID, sourcebranch.Trunk, rootID, "blob.bin")
+	testutil.FailErr(t, "resolve binary version", err)
+
+	wCur := b.post(t, b.request(`"path":"latin1.txt","presentation":"current","trigger":"manual"`))
+	if got := errorCode(t, wCur); got != wire.ApiErrorCodeUnsupportedEncoding {
+		t.Fatalf("current latin1 code = %q, want %q (body %s)", got, wire.ApiErrorCodeUnsupportedEncoding, wCur.Body.String())
+	}
+	wVer := b.post(t, b.request(`"path":"latin1.txt","presentation":"version","version_id":"`+latin1Ver+`","trigger":"manual"`))
+	if got := errorCode(t, wVer); got != wire.ApiErrorCodeUnsupportedEncoding {
+		t.Fatalf("version latin1 code = %q, want %q (body %s)", got, wire.ApiErrorCodeUnsupportedEncoding, wVer.Body.String())
+	}
+	wBin := b.post(t, b.request(`"path":"blob.bin","presentation":"version","version_id":"`+binVer+`","trigger":"manual"`))
+	if got := errorCode(t, wBin); got != wire.ApiErrorCodeSourceBinary {
+		t.Fatalf("version binary control code = %q, want %q (body %s)", got, wire.ApiErrorCodeSourceBinary, wBin.Body.String())
 	}
 }
