@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package native_test
+package terminal_test
 
 import (
 	"context"
@@ -12,15 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/programtest"
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 )
 
@@ -32,8 +26,6 @@ func quoteFzfArgs(argv []string) string {
 	return strings.Join(out, " ")
 }
 
-// TestFzfRecordedSessionsUnderConfinement replays every recorded pty_interactive
-// fzf oracle through terminal_open under real OS confinement without fixed sleeps.
 func TestFzfRecordedSessionsUnderConfinement(t *testing.T) {
 	confine.EnableAutoConfine()
 	testutil.RequireConfinement(t, confine.Available())
@@ -68,16 +60,7 @@ func TestFzfRecordedSessionsUnderConfinement(t *testing.T) {
 			dir := t.TempDir()
 			testutil.FailErr(t, "write input", os.WriteFile(filepath.Join(dir, "input.txt"), stdinBytes, 0o600))
 
-			bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
-			bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
-			reg := tools.NewDefaultRegistry()
-			testutil.FailErr(t, "register terminal tools", native.RegisterTerminalSessionTools(reg, bg))
-
-			tctx := tools.ToolContext{
-				Identity: tools.InvocationIdentity{SessionID: "fzf-replay-" + oracle.ID, ProjectID: "fzf-replay"},
-				Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
-			}
+			reg, bg, tctx := newFzfTerminalFixture(t, dir, false, nil)
 			env := map[string]any{
 				"FZF_DEFAULT_COMMAND": "cat input.txt",
 				"FZF_DEFAULT_OPTS":    "",

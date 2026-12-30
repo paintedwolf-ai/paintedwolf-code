@@ -64,27 +64,11 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 			a.finish()
 		}
 	}()
-	pipes := make([]*BytePipe, len(stages)-1)
-	defer func() {
-		for _, pipe := range pipes {
-			if pipe != nil {
-				_ = pipe.CloseConsumer()
-				pipe.ReleaseMappings()
-			}
-		}
-	}()
-	for i := range pipes {
-		budget, err := NewByteBudget("stream_throughput_bytes", f.e.limits["stream_throughput_bytes"])
-		if err == nil {
-			pipes[i], err = NewBytePipe(pctx, budget, f.e.ports.Memory)
-		}
-		if err != nil {
-			return err
-		}
-		if isPrivateNegotiableLink(stages[i], stages[i+1]) {
-			pipes[i].EnableStageNegotiation()
-		}
+	pipes, err := openPipelineLinks(pctx, stages, f.e.limits["stream_throughput_bytes"], f.e.ports.Memory)
+	if err != nil {
+		return err
 	}
+	defer pipes.close()
 	stderr := &syncWriter{w: f.io.streams.Error}
 	frames := make([]*frame, len(stages))
 	latches := make([]*OutcomeLatch, len(stages))
@@ -281,6 +265,37 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 		out.result = stop.Result
 	}
 	return out
+}
+
+// A link owns the mappings it acquires, including during partial setup.
+type pipelineLinks []*BytePipe
+
+func openPipelineLinks(ctx context.Context, stages []commandsurface.Statement, limit int64, memory *toolcontract.ProgramMemory) (pipelineLinks, error) {
+	links := make(pipelineLinks, 0, len(stages)-1)
+	for i := 1; i < len(stages); i++ {
+		budget, err := NewByteBudget("stream_throughput_bytes", limit)
+		if err != nil {
+			links.close()
+			return nil, err
+		}
+		pipe, err := NewBytePipe(ctx, budget, memory)
+		if err != nil {
+			links.close()
+			return nil, err
+		}
+		if isPrivateNegotiableLink(stages[i-1], stages[i]) {
+			pipe.EnableStageNegotiation()
+		}
+		links = append(links, pipe)
+	}
+	return links, nil
+}
+
+func (links pipelineLinks) close() {
+	for _, pipe := range links {
+		_ = pipe.CloseConsumer()
+		pipe.ReleaseMappings()
+	}
 }
 
 func isPrivateNegotiableLink(left, right commandsurface.Statement) bool {

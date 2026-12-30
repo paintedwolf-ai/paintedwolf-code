@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package native_test
+package terminal_test
 
 import (
 	"context"
@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -27,6 +28,11 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 )
+
+func TestMain(m *testing.M) {
+	guidancetestsetup.Install()
+	os.Exit(m.Run())
+}
 
 func newFzfTerminalFixture(t *testing.T, dir string, localListen bool, listenPorts []uint16) (*tools.DefaultRegistry, *bgprocess.Registry, tools.ToolContext) {
 	t.Helper()
@@ -46,10 +52,7 @@ func newFzfTerminalFixture(t *testing.T, dir string, localListen bool, listenPor
 	return reg, bg, tctx
 }
 
-// TestTerminalFzfDecision216HelpAndRefusedOptions verifies that in a terminal:
-//   - --help prints the catalog help text
-//   - each of the six refused options is rejected by name with COMMAND_OPTION_UNSUPPORTED.
-func TestTerminalFzfDecision216HelpAndRefusedOptions(t *testing.T) {
+func TestTerminalFzfCatalogHelpAndRefusedOptions(t *testing.T) {
 	dir := t.TempDir()
 	reg, _, tctx := newFzfTerminalFixture(t, dir, false, nil)
 
@@ -145,9 +148,6 @@ func freeLoopbackPort(t *testing.T) uint16 {
 	return port
 }
 
-// TestTerminalFzfListenClosesWithTerminal verifies that under confinement:
-//   - with local-listen permission, fzf --listen binds loopback while open and stops accepting once terminal_close runs
-//   - without local-listen permission, fzf --listen cannot accept connections under confinement.
 func TestTerminalFzfListenClosesWithTerminal(t *testing.T) {
 	confine.EnableAutoConfine()
 	testutil.RequireConfinement(t, confine.Available())
