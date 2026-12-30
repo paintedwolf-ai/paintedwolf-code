@@ -291,9 +291,9 @@ func (m *Manager) Drain(ctx context.Context) error {
 	var pending []<-chan struct{}
 	for _, s := range m.stores {
 		s.mu.Lock()
-		if s.warming && s.warmCancel != nil {
-			s.warmCancel()
-			pending = append(pending, s.warmDone)
+		if s.fill != nil {
+			s.fill.cancel()
+			pending = append(pending, s.fill.done)
 		}
 		s.mu.Unlock()
 	}
@@ -390,9 +390,9 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 		s.retireUnlink = unlinkFiles && !s.retireUnlinked
 		s.retireErr = nil
 		s.retireDone = make(chan struct{})
-		if s.warming && s.warmCancel != nil {
-			s.warmCancel()
-			pending = append(pending, s.warmDone)
+		if s.fill != nil {
+			s.fill.cancel()
+			pending = append(pending, s.fill.done)
 		}
 		s.mu.Unlock()
 		entries = append(entries, retiringEntry{key: key, store: s})
@@ -576,9 +576,7 @@ type Store struct {
 	dirtyAllSeq     uint64
 	dirtyPathSeq    map[string]uint64
 	verifiedPathSeq map[string]uint64
-	warming         bool
-	warmDone        chan struct{}
-	warmCancel      context.CancelFunc
+	fill            *Fill
 	coverageID      uint64
 	coverage        *coverageSnapshot
 }
@@ -596,7 +594,7 @@ func (s *Store) IsRetired() bool {
 
 func (s *Store) isWarming() bool {
 	s.mu.Lock()
-	warming := s.warming
+	warming := s.fill != nil
 	s.mu.Unlock()
 	return warming
 }

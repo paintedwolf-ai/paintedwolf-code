@@ -62,12 +62,23 @@ func (q *storedQuestion) asks(ref filefacts.Reference) bool {
 	return q.names == nil || ref.Name == "" || q.names[strings.ToLower(lastSegment(ref.Name))]
 }
 
+func needsFacts(tables []string) bool {
+	return slices.ContainsFunc(tables, func(t string) bool {
+		return t != "files" && t != "coverage" && t != "diagnostics" && t != "snapshot" && t != "capabilities"
+	})
+}
+
+func needsAll(q relation.Question, tables []string) bool {
+	asked := storedQuestion{Question: q}
+	return q.Path == "" && q.Prefix == "" && asked.word() == "" && needsFacts(tables)
+}
+
 // need asks for the unread files that the question is about: all in its path,
 // and otherwise those that can declare, pass on or call the asked declaration.
 // Nothing less than every file answers a question over everything.
 func (s *Stored) need(q *storedQuestion, tables []string) error {
 	unread := s.facts.Unread
-	if unread.Left() == 0 || !slices.ContainsFunc(tables, func(t string) bool { return t != "files" && t != "coverage" && t != "diagnostics" }) {
+	if unread.Left() == 0 || !needsFacts(tables) {
 		return nil
 	}
 	if q.Path != "" || q.Prefix != "" {

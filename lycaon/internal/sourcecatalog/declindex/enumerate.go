@@ -24,64 +24,6 @@ var (
 	declFileOpens    = workcount.For("catalog_declaration_file_opens")
 )
 
-// Warm starts or coalesces a lazy background declaration scan for the given
-// root. It returns immediately and never blocks the caller.
-func (m *Manager) Warm(
-	ctx context.Context,
-	tree Tree,
-	extractor DeclarationExtractor,
-	run func(runCtx context.Context),
-) {
-	if m == nil || run == nil {
-		return
-	}
-	if extractor == nil {
-		extractor = m.DefaultExtractor()
-	}
-	if extractor == nil {
-		return
-	}
-	store, err := m.StoreFor(ctx, tree)
-	if err != nil {
-		return
-	}
-	store.mu.Lock()
-	if store.retired || store.warming {
-		store.mu.Unlock()
-		return
-	}
-	warmCtx, cancel := context.WithCancel(workcount.Detached(context.WithoutCancel(ctx)))
-	done := make(chan struct{})
-	store.warming = true
-	store.warmCancel = cancel
-	store.warmDone = done
-	store.mu.Unlock()
-
-	go func() {
-		defer func() {
-			store.mu.Lock()
-			store.warming = false
-			if store.warmCancel != nil {
-				store.warmCancel()
-				store.warmCancel = nil
-			}
-			close(done)
-			store.mu.Unlock()
-		}()
-		runCtx := warmCtx
-		if m.host.AdmitBackground != nil {
-			var release func()
-			var admitErr error
-			runCtx, release, admitErr = m.host.AdmitBackground(warmCtx, store.projectID, store.rootID, store.rootPath)
-			if admitErr != nil {
-				return
-			}
-			defer release()
-		}
-		run(runCtx)
-	}()
-}
-
 func checkWarmOnlyEarly(store *Store, req Query, parserVersion string) (DeclarationResult, bool) {
 	if !req.WarmOnly {
 		return DeclarationResult{}, false
@@ -505,7 +447,7 @@ func (m *Manager) reconcileStore(
 		}
 		return state, scan, nil
 	}
-	if most := req.facts.MaxUnread; most > 0 && len(stale) > most {
+	if most := req.facts.MaxUnread; req.facts.WaitForFill || most > 0 && len(stale) > most {
 		state.unread = stale
 		return state, scan, nil
 	}

@@ -60,8 +60,8 @@ x-paintedwolf-reasons:
       cause: "{% if paintedwolf.database_calls_needed %}The statement needs {{ paintedwolf.database_calls_needed }} calls resolved, and one statement can resolve {{ paintedwolf.database_calls_limit }}.{% else %}{% if paintedwolf.database_limit_seconds %}The statement reached its limit of {{ paintedwolf.database_limit_seconds }} seconds. Each statement has its own limit.{% else %}{% if paintedwolf.database_limit_instructions %}The statement reached its limit of {{ paintedwolf.database_limit_instructions }} SQLite instructions. Each statement has its own limit.{% else %}The operation reached a resource limit.{% endif %}{% endif %}{% endif %}"
       fix: Report the failed step and any confirmed effects.
     filling:
-      cause: "The project is being read for the first time: {{ paintedwolf.database_files_read }} of {{ paintedwolf.database_files_total }} files so far."
-      fix: Run it again once the initial read finishes, or narrow the statement.
+      cause: "The project read reached {{ paintedwolf.database_files_read }} of {{ paintedwolf.database_files_total }} files."
+      fix: Narrow the statement by path or name, or try again. The files already read are kept.
 x-paintedwolf-scenarios:
   - id: attach-refused
     vars:

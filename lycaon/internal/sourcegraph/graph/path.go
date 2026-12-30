@@ -213,7 +213,7 @@ func (s *Source) loadBound(ctx context.Context, view PrefixInventory, key string
 	if facts, ok := s.view.(FactView); ok {
 		s.dropInventory()
 		var out relation.Snapshot
-		ok, err := facts.ReadFacts(ctx, relation.Question{Prefix: prefix}, func(files []File, partial bool, reader *filefacts.Reader) error {
+		ok, err := facts.ReadFacts(ctx, FactQuestion{Question: relation.Question{Prefix: prefix}}, func(files []File, partial bool, reader *filefacts.Reader) error {
 			s.dropSubset()
 			defer rollbackSlice(&s.liveReleases, 0)
 			if err := s.chargeListing(ctx, &s.liveReleases, files); err != nil {

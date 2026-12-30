@@ -96,7 +96,7 @@ func storedView(t *testing.T, view prefixView) factView {
 
 // ReadFacts leaves a question to the other ways when the listing is cut short
 // and lacks files that the question means.
-func (v factView) ReadFacts(ctx context.Context, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) (bool, error) {
+func (v factView) ReadFacts(ctx context.Context, q graph.FactQuestion, read func([]graph.File, bool, *filefacts.Reader) error) (bool, error) {
 	files, err := v.Files(ctx, nil)
 	if err != nil && !errors.Is(err, graph.ErrInventoryPartial) {
 		return false, err

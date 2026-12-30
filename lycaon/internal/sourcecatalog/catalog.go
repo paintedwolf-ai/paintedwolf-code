@@ -570,14 +570,14 @@ func (c *TreeStores) ReadFacts(ctx context.Context, req DeclarationQuery, facts 
 }
 
 // FillFacts reads the files that req's stored facts lack in the background.
-func (c *TreeStores) FillFacts(ctx context.Context, req DeclarationQuery, facts declindex.FactQuery) {
+func (c *TreeStores) FillFacts(ctx context.Context, req DeclarationQuery, facts declindex.FactQuery) (*declindex.Fill, bool) {
 	cleaned, err := cleanRoots([]Root{req.Root})
 	if c == nil || err != nil {
-		return
+		return nil, false
 	}
 	root := cleaned[0]
-	facts.MaxUnread, req.backgroundWarm = 0, true
-	c.declManager().Warm(ctx, declarationTree(req.ProjectID, root), req.Extractor, func(runCtx context.Context) {
+	facts.MaxUnread, facts.WaitForFill, req.backgroundWarm = 0, false, true
+	return c.declManager().Warm(ctx, declarationTree(req.ProjectID, root), req.Extractor, func(runCtx context.Context) {
 		_, _ = c.ReadFacts(runCtx, req, facts, func(declindex.FactSnapshot) error { return nil })
 	})
 }

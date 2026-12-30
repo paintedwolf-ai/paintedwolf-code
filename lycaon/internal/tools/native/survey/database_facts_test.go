@@ -103,7 +103,7 @@ func TestFirstReadingSaysHowFarItIs(t *testing.T) {
 	view, _, _ := scopedSource(t, root, tc)
 	view.Catalog = catalog
 	ctx, stop := context.WithCancel(t.Context())
-	_, err := view.ReadFacts(ctx, relation.Question{}, func([]graph.File, bool, *filefacts.Reader) error {
+	_, err := view.ReadFacts(ctx, graph.FactQuestion{}, func([]graph.File, bool, *filefacts.Reader) error {
 		stop()
 		return ctx.Err()
 	})
@@ -145,7 +145,7 @@ func TestLateReportsKeepStoredFacts(t *testing.T) {
 					}
 					ask := func(during bool) ([]string, error) {
 						var names []string
-						answered, err := v.ReadFacts(t.Context(), relation.Question{}, func(_ []graph.File, _ bool, facts *filefacts.Reader) error {
+						answered, err := v.ReadFacts(t.Context(), graph.FactQuestion{All: true}, func(_ []graph.File, _ bool, facts *filefacts.Reader) error {
 							names = nil
 							heads, err := facts.Heads()
 							for _, h := range heads {

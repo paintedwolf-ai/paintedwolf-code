@@ -32,7 +32,7 @@ var errNotListed = errors.New("question spells out an unlisted file")
 // ReadFacts gives read the listed files and one state of their stored facts. It
 // can call read twice, and only the last call counts. It reports false when
 // the stored facts cannot answer the question.
-func (v *DatabaseView) ReadFacts(ctx context.Context, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) (bool, error) {
+func (v *DatabaseView) ReadFacts(ctx context.Context, q graph.FactQuestion, read func([]graph.File, bool, *filefacts.Reader) error) (bool, error) {
 	if v.Catalog == nil || v.Catalog.Trees == nil {
 		return false, nil
 	}
@@ -71,14 +71,14 @@ func (v *DatabaseView) confirmFacts(ctx context.Context) error {
 	if v.stored == nil || v.readingFacts {
 		return v.verifyRead(ctx, nil)
 	}
-	err := v.readFacts(ctx, relation.Question{}, func([]graph.File, bool, *filefacts.Reader) error { return nil })
+	err := v.readFacts(ctx, graph.FactQuestion{}, func([]graph.File, bool, *filefacts.Reader) error { return nil })
 	if errors.Is(err, declindex.ErrUnfilled) || errors.Is(err, errNotListed) || errors.Is(err, pagedview.ErrExpired) {
 		return graph.ErrRevoked
 	}
 	return err
 }
 
-func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) error {
+func (v *DatabaseView) readFacts(ctx context.Context, q graph.FactQuestion, read func([]graph.File, bool, *filefacts.Reader) error) error {
 	v.ensureScope()
 	if err := v.ignored.Err(); err != nil {
 		return err
@@ -93,17 +93,18 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 	sel := v.resolve(scanSelection{prefix: q.Prefix})
 	query, facts := v.factQuery()
 	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, true, maxUnreadFacts
-	var filling *relation.Filling
-	res, err := v.Catalog.Trees.ReadFacts(ctx, query, facts, func(s declindex.FactSnapshot) error {
-		filling = nil
-		if unread := s.Reader.Unread; unread.Left() > 0 {
-			filling = &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
+	facts.WaitForFill = q.All
+	var unread *filefacts.Unread
+	answer := func(s declindex.FactSnapshot) error {
+		unread = s.Reader.Unread
+		if q.All && unread.Left() > 0 {
+			return &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
 		}
 		files, partial, err := v.storedFiles(s)
 		if err != nil {
 			return err
 		}
-		if !v.lists(q, sel, files) {
+		if !v.lists(q.Question, sel, files) {
 			return errNotListed
 		}
 		if err := v.pinStored(files); err != nil {
@@ -112,14 +113,39 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 		v.readingFacts = true
 		defer func() { v.readingFacts = false }()
 		return read(files, partial, s.Reader)
-	})
-	if filling != nil || res.Retry {
-		v.fillFacts(ctx)
 	}
-	if filling != nil && ctx.Err() != nil {
-		return errors.Join(filling, ctx.Err())
+
+	// Leave the transaction and the pinned catalog before waiting. A warm
+	// read already in progress may cover a different set of files.
+	started := false
+	for {
+		res, err := v.Catalog.Trees.ReadFacts(ctx, query, facts, answer)
+		if unread.Left() == 0 {
+			if res.Retry {
+				v.fillFacts(ctx)
+			}
+			return err
+		}
+		var waiting *relation.Filling
+		if started && errors.As(err, &waiting) {
+			return graph.ErrRevoked
+		}
+		var fill *declindex.Fill
+		fill, started = v.fillFacts(ctx)
+		progress := &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
+		if ctx.Err() != nil {
+			return errors.Join(progress, ctx.Err())
+		}
+		if !errors.As(err, &waiting) || fill == nil {
+			return err
+		}
+		read, stopped := fill.Wait(ctx, unread)
+		if stopped != nil {
+			progress.Read += read
+			return errors.Join(progress, stopped)
+		}
+		unread = nil
 	}
-	return err
 }
 
 // factQuery selects the files that a question over everything can list. Only
@@ -137,11 +163,11 @@ func (v *DatabaseView) factQuery() (sourcecatalog.DeclarationQuery, declindex.Fa
 }
 
 // fillFacts outlives the question, so it has a view of its own.
-func (v *DatabaseView) fillFacts(ctx context.Context) {
+func (v *DatabaseView) fillFacts(ctx context.Context) (*declindex.Fill, bool) {
 	background := &DatabaseView{Root: v.Root, Tools: v.Tools, Scope: v.Scope}
 	background.ensureScope()
 	query, facts := background.factQuery()
-	v.Catalog.Trees.FillFacts(ctx, query, facts)
+	return v.Catalog.Trees.FillFacts(ctx, query, facts)
 }
 
 func (v *DatabaseView) draftText(ctx context.Context) (map[string][]byte, error) {

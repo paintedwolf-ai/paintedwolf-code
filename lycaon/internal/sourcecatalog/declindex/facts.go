@@ -47,6 +47,8 @@ type FactQuery struct {
 	// read is told which facts are missing, and is called again with those that
 	// it asks for with filefacts.ErrUnread. Zero reads all.
 	MaxUnread int
+	// WaitForFill leaves every missing file to the shared background read.
+	WaitForFill bool
 	read      func(FactSnapshot) error
 	unread    *filefacts.Unread
 }

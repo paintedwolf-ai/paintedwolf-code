@@ -8,6 +8,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -29,13 +32,13 @@ func TestWarmCoalescesWhileWorkerOwnsPublication(t *testing.T) {
 	})
 	testutil.AwaitClosed(t, "warm worker admitted", started)
 	store.mu.Lock()
-	done := store.warmDone
+	done := store.fill.done
 	store.mu.Unlock()
 	m.Warm(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root}, ext, func(context.Context) {
 		t.Error("second worker ran during active warm")
 	})
 	store.mu.Lock()
-	same := store.warming && done != nil && store.warmDone == done
+	same := store.fill != nil && done != nil && store.fill.done == done
 	store.mu.Unlock()
 	if !same {
 		t.Fatal("duplicate submission replaced the active worker")
@@ -43,7 +46,7 @@ func TestWarmCoalescesWhileWorkerOwnsPublication(t *testing.T) {
 	unblock()
 	testutil.AwaitClosed(t, "warm publication complete", done)
 	store.mu.Lock()
-	warming := store.warming
+	warming := store.fill != nil
 	store.mu.Unlock()
 	if warming {
 		t.Fatal("worker completed without releasing the warm slot")
@@ -131,8 +134,8 @@ func waitWarmForTest(t *testing.T, m *Manager, key string) {
 	}
 	store.mu.Lock()
 	var done <-chan struct{}
-	if store.warming {
-		done = store.warmDone
+	if store.fill != nil {
+		done = store.fill.done
 	}
 	store.mu.Unlock()
 	if done == nil {
@@ -347,5 +350,67 @@ func TestReleaseRootCancelsAndWaitsForInFlightWarm(t *testing.T) {
 	}
 	if err := os.RemoveAll(storeDir); err != nil {
 		t.Fatalf("RemoveAll(storeDir) after ReleaseRoot failed: %v", err)
+	}
+}
+
+// A question that leaves between commits counts only its own files. The
+// same worker finishes the next batch.
+func TestQuestionLeavesSharedRead(t *testing.T) {
+	m := newTestManager(t)
+	root := t.TempDir()
+	tree := Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root}
+	ext := factExtractor{"1"}
+	q := Query{ProjectID: "p", RootID: "r", RootPath: root, Extractor: ext, BackgroundWarm: true}
+	for _, path := range []string{"a.go", "b.go", "hidden.go"} {
+		testutil.FailErr(t, "write "+path, os.WriteFile(filepath.Join(root, path), []byte(path), 0o600))
+	}
+	first, next := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(next) })
+	defer resume()
+	fill, started := m.Warm(t.Context(), tree, ext, func(ctx context.Context) {
+		q.Admits = func(path string) bool { return path != "b.go" }
+		one, err := m.Enumerate(ctx, tree.Key, q)
+		if err != nil || one.FilesScanned != 2 {
+			t.Errorf("first batch %v, %v", one, err)
+		}
+		close(first)
+		<-next
+		q.Admits = nil
+		two, err := m.Enumerate(ctx, tree.Key, q)
+		if err != nil || two.FilesScanned != 1 || two.FilesReused != 2 {
+			t.Errorf("last batch %v, %v", two, err)
+		}
+	})
+	if !started {
+		t.Fatal("missing background read")
+	}
+	testutil.AwaitClosed(t, "first batch", first)
+	joined, started := m.Warm(t.Context(), tree, ext, func(context.Context) { t.Error("second read") })
+	if started || joined != fill {
+		t.Fatal("lost first batch")
+	}
+	unread := filefacts.NewUnread(2, []string{"a.go", "b.go"})
+	canceled, stop := context.WithCancel(t.Context())
+	stop()
+	expired, cancel := context.WithDeadline(t.Context(), time.Time{})
+	defer cancel()
+	for _, ctx := range []context.Context{canceled, expired} {
+		if read, err := joined.Wait(ctx, unread); read != 1 || err != ctx.Err() {
+			t.Fatalf("left after %d of 2 files with %v, want 1 and %v", read, err, ctx.Err())
+		}
+	}
+	resume()
+	_, err := joined.Wait(t.Context(), unread)
+	testutil.FailErr(t, "join", err)
+	q.BackgroundWarm = false
+	got, err := m.ReadFacts(t.Context(), tree.Key, q, FactQuery{WaitForFill: true}, func(s FactSnapshot) error {
+		if len(s.Files) != 3 || s.Reader.Unread.Left() != 0 {
+			t.Errorf("after shared read: %+v, missing %v", s.Files, s.Reader.Unread.Paths())
+		}
+		return nil
+	})
+	testutil.FailErr(t, "check facts", err)
+	if got.FilesScanned != 0 || got.FilesReused != 3 {
+		t.Fatalf("unchanged files: %+v", got)
 	}
 }
