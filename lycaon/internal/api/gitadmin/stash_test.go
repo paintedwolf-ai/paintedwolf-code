@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -406,5 +408,43 @@ func TestStashFailureCarriesRecoveryDetails(t *testing.T) {
 				t.Fatalf("refusal details lost: %+v", body.Details)
 			}
 		})
+	}
+}
+
+func TestRenderedRecoveryRestoresMissingStashes(t *testing.T) {
+	dir, mgr := initRealGitRepoForTest(t)
+	for _, subject := range []string{"one person's edit", "second & last"} {
+		testutil.FailErr(t, "edit base", os.WriteFile(filepath.Join(dir, "base.txt"), []byte(subject), 0o644))
+		runGitCmd(t, dir, "stash", "push", "-m", subject)
+	}
+	lost, err := mgr.ListStashes(t.Context(), dir, 0, 3)
+	testutil.FailErr(t, "list stashes", err)
+	if len(lost) != 2 {
+		t.Fatalf("stashes before loss: %+v", lost)
+	}
+	runGitCmd(t, dir, "stash", "clear")
+	slices.Reverse(lost)
+	h := &Handler{responses: &httpio.Responder{Notices: loadNoticeCatalogForTest(t), Logger: slog.Default()}}
+	w := httptest.NewRecorder()
+	res := git.OperationResult{Status: git.OperationFailed, Attempted: true, AfterObserved: true, Stash: git.StashResult{Lost: lost, Step: git.StashDropped}}
+	h.writeStashFailure(w, httptest.NewRequest(http.MethodPost, "/", nil), "drop", res, nil)
+	var body wire.ErrorResponse
+	testutil.FailErr(t, "read notice", json.Unmarshal(w.Body.Bytes(), &body))
+	_, commands, _ := strings.Cut(body.SuggestedAction, "\n")
+	lines := strings.Split(strings.TrimSpace(commands), "\n")
+	if len(lines) != len(lost) {
+		t.Fatalf("cannot run one command per entry: %q", body.SuggestedAction)
+	}
+	for _, line := range lines {
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", line)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		testutil.FailErr(t, "restore stash: "+string(out), err)
+	}
+	after, err := mgr.ListStashes(t.Context(), dir, 0, 3)
+	testutil.FailErr(t, "read restored entries", err)
+	slices.Reverse(lost)
+	if !slices.Equal(after, lost) {
+		t.Fatalf("recovered %+v, want %+v", after, lost)
 	}
 }

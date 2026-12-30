@@ -425,8 +425,10 @@ func TestStashConflictRequiresALiveObservation(t *testing.T) {
 			refusal := errors.New("refused")
 			var result OperationResult
 			var err error
+			wantEffect := toolcontract.EffectCompleted
 			switch phase {
 			case "refused", "changed":
+				wantEffect = toolcontract.EffectNone
 				req.Review = func(context.Context, []RestoreFile) error {
 					if phase == "refused" {
 						return refusal
@@ -450,6 +452,9 @@ func TestStashConflictRequiresALiveObservation(t *testing.T) {
 				if result.Status != OperationConflicts || !slices.Contains(result.After.Conflicts, "shared.txt") {
 					t.Fatalf("live conflict missing from %+v", result)
 				}
+			}
+			if got := result.Effect(); got != wantEffect {
+				t.Fatalf("effect %q, want %q for %+v", got, wantEffect, result)
 			}
 			if !slices.Contains(stashObjects(listStashes(t, dir)), own) {
 				t.Fatal("conflicting entry was dropped")
