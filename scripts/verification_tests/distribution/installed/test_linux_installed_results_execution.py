@@ -624,6 +624,7 @@ class LinuxInstalledResultsTests(unittest.TestCase):
 
     def test_retained_bytes_and_directory_boundary_are_verified(self):
         record = self.campaign["results"][0]["cases"][0]["evidence"][0]
+        original_bytes = (self.root / record["path"]).read_bytes()
         (self.root / record["path"]).write_text("changed\n", encoding="utf-8")
         with self.assertRaises(ValueError):
             self.report()
@@ -631,10 +632,13 @@ class LinuxInstalledResultsTests(unittest.TestCase):
             record["path"] = path
             with self.assertRaises(ValueError):
                 self.report()
-        record["path"] = "escape"
-        (self.root / "escape").symlink_to(Path(__file__).resolve())
-        with self.assertRaises(ValueError):
-            self.report()
+        with tempfile.TemporaryDirectory() as outside_dir:
+            outside = Path(outside_dir) / "matching-evidence.json"
+            outside.write_bytes(original_bytes)
+            record["path"] = "escape"
+            (self.root / "escape").symlink_to(outside)
+            with self.assertRaisesRegex(ValueError, "escapes"):
+                self.report()
 
     def test_nix_closure_binds_store_nar_and_lock_identity(self):
         identity = {"kind": "nix-closure", "sha256": "e" * 64,

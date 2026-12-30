@@ -278,8 +278,10 @@ class GenerationNoticesTests(unittest.TestCase):
             replacements.extend([
                 (f"### MLX {old_mlx_ver}", "### MLX 9.39.9"),
                 (old_mlx_commit, "1111111111111111111111111111111111111111"),
-                (old_gen_mlxc, "2222222222222222222222222222222222222222"),
-                (old_bialy_mlxc, "3333333333333333333333333333333333333333"),
+                (f"mlx-c {old_gen_mlxc} (generation engine)",
+                 "mlx-c 2222222222222222222222222222222222222222 (generation engine)"),
+                (f"mlx-c {old_bialy_mlxc} (decision engine / bialy)",
+                 "mlx-c 3333333333333333333333333333333333333333 (decision engine / bialy)"),
                 (old_gguf, "4444444444444444444444444444444444444444"),
                 (f"#### {{fmt}} {old_fmt}", "#### {fmt} 99.1.0"),
                 (f"#### JSON for Modern C++ {old_json_ver}", "#### JSON for Modern C++ 99.11.3"),
