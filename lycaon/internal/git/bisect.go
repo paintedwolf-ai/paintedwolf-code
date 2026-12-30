@@ -248,17 +248,13 @@ func writeBisect(effect gitstate.Effect, dir string, files map[string]string, ap
 // ClearBisect removes every session file and ref. It returns the marks it deleted,
 // also with an error.
 func ClearBisect(ctx context.Context, dir string) ([]BisectMark, error) {
-	release, err := gitlease.Repository(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	defer finish()
-	return clearBisect(effect, dir)
+	var deleted []BisectMark
+	err := changeBisect(ctx, dir, func(effect gitstate.Effect) error {
+		var clearErr error
+		deleted, clearErr = clearBisect(effect, dir)
+		return clearErr
+	})
+	return deleted, err
 }
 
 // clearBisect removes every session file and ref under an active mutation effect.
