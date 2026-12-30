@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -44,24 +43,16 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 		f.Fingerprints.Primary = id
 		return f
 	}
-	scan := api.CodeScan{ID: "scan-1", AssessmentID: "pass-1", CanonicalPath: root, ScannerID: "osv", Status: api.CodeScanStatusComplete, SourceSnapshotID: "snap-1", FindingsCount: 3, Findings: []api.SecurityFinding{
+	scan := answerScan("scan-1", "pass-1", "osv",
 		finding("go", "go.mod", "go", "example.org/lib", "1.2.3"),
 		finding("locked", "package-lock.json", "npm", "shared", "1.0.0"),
 		finding("unread", "old/package-lock.json", "npm", "shared", "1.0.0"),
-	}}
-	provider := &scanrecords.Provider{
-		Coordinator: &stubCoordinator{scans: map[string]api.CodeScan{"scan-1": scan}},
-		Passes: &stubPassStore{
-			passes: []scanbase.PassRecord{{
-				PassID: "pass-1", ProjectID: "p", HasFrozenRoots: true, State: "settled", Complete: true,
-				RequiredRoots: []scanbase.RequiredRoot{{RootID: "r", Incarnation: "i", ProjectID: "p", CanonicalPath: root}},
-			}},
-			passScans: map[string][]api.CodeScan{"pass-1": {scan}},
-		},
-		ScannedDigest: func(_ context.Context, _, _, path string) string { return textfile.StringSHA256(scanned[path]) },
-	}
+	)
+	provider := answerProvider(nil, answerPass{id: "pass-1", state: "settled", wanted: []string{"osv"}, scans: []api.CodeScan{scan}})
+	provider.ScannedDigest = func(_ context.Context, _, _, path string) string { return textfile.StringSHA256(scanned[path]) }
 	readers := &recordrelations.Readers{}
-	provider.BindRoot(readers, scanrecords.RootScope{Readable: allPaths, ProjectID: "p", RootID: "r", RootIncarnation: "i", CanonicalPath: root, Audience: "a",
+	provider.BindRoot(readers, scanrecords.RootScope{
+		Readable: allPaths, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: answerRoot, Audience: "coord",
 		CurrentFile: func(_ context.Context, path string) (string, string, error) {
 			body, err := os.ReadFile(filepath.Join(root, path))
 			return string(body), textfile.SHA256(body), err
@@ -106,7 +97,7 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 	write("package-lock.json", lock)
 	store := provider.Passes.(*stubPassStore)
 	provider.ScannedDigest = func(_ context.Context, revision, _, path string) string {
-		if revision == "snap-1" {
+		if revision == scan.SourceSnapshotID {
 			return textfile.StringSHA256(scanned[path])
 		}
 		return ""
