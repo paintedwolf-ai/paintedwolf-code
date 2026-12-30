@@ -80,7 +80,7 @@ class GoSourceImpactTests(unittest.TestCase):
         self.assertLess(go, every)
 
     def test_a_pull_request_of_prose_alone_leaves_the_static_job_as_its_only_check(self):
-        for paths in (["docs/git.md"], ["README.md", "lycaon/AGENTS.md", "docs/operations/release.md"]):
+        for paths in (["README.md"], ["README.md", "lycaon/AGENTS.md"]):
             with self.subTest(paths=paths):
                 self.assertEqual(hosted_plan.matrix("fast", scope=dict(full=False, paths=paths)), {"include": []})
                 self.assertEqual(hosted_plan.matrix("integration", scope=dict(full=False, paths=paths)), {"include": []})
@@ -89,6 +89,13 @@ class GoSourceImpactTests(unittest.TestCase):
                 self.assertFalse(impact.docs_only(paths))
                 self.assertTrue(hosted_plan.matrix("fast", scope=dict(full=impact.broad_scope(paths)[0], paths=paths))["include"])
                 self.assertTrue(hosted_plan.matrix("integration", scope=dict(full=impact.broad_scope(paths)[0], paths=paths))["include"])
+
+    def test_docs_markdown_change_runs_always_lanes_for_navigation_contracts(self):
+        paths = ["docs/authorization.md"]
+        self.assertEqual(impact.broad_scope(paths), (False, []))
+        self.assertFalse(impact.docs_only(paths))
+        self.assertTrue(hosted_plan.matrix("fast", scope=dict(full=False, paths=paths))["include"])
+        self.assertTrue(hosted_plan.matrix("integration", scope=dict(full=False, paths=paths))["include"])
 
     def test_files_that_run_every_lane_widen(self):
         for path in [".github/workflows/ci.yml", ".github/workflows/verification.yml",
