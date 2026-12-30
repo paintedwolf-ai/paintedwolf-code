@@ -155,12 +155,30 @@ func TestSQLDecisionRequiresRoundAndReturnsAcceptedID(t *testing.T) {
 
 	// Replace A with B: A is cleared, B is opened with retry_of = A and returned directly.
 	reqB := api.WorkerDecisionRequest{
-		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Ship C instead?",
+		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Ship C instead?", DecisionID: decA.DecisionID,
 		Options: []string{"C", "D"}, BlockerClass: api.WorkerBlockerDecision,
 	}
 	decB, err := s.Put(ctx, reqB)
 	testutil.FailErr(t, "put B", err)
 	if decB.DecisionID == "" || decB.DecisionID == decA.DecisionID {
 		t.Fatalf("decB = %+v, want distinct DecisionID from %q", decB, decA.DecisionID)
+	}
+}
+
+func TestAWorkerCannotReopenAQuestionAfterSettlement(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "store.db")
+	seedWorkerJobWithRound(t, database, "job", "parent", "child", 1)
+	_, err := database.ExecContext(ctx, "UPDATE worker_jobs SET status = 'canceled' WHERE id = 'job'")
+	testutil.FailErr(t, "cancel job", err)
+	s := NewSQL(database)
+	if _, err := s.Put(ctx, api.WorkerDecisionRequest{
+		ChildSessionID: "child", WorkerID: "job", Question: "Ship A or B?",
+		Options: []string{"A", "B"}, BlockerClass: api.WorkerBlockerDecision,
+	}); err == nil {
+		t.Fatal("accepted a decision from a canceled worker")
+	}
+	if _, pending, err := s.GetByJob(ctx, "job"); err != nil || pending {
+		t.Fatalf("pending = %v after cancellation, err = %v", pending, err)
 	}
 }

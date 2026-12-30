@@ -6,10 +6,6 @@ ALTER TABLE worker_results ADD COLUMN delivered_at TEXT;
 ALTER TABLE worker_decisions ADD COLUMN id TEXT NOT NULL DEFAULT '';
 ALTER TABLE worker_decisions ADD COLUMN delivered_at TEXT;
 
-UPDATE worker_decisions
-SET id = 'migrated-decision-' || job_id || '-' || child_session_id
-WHERE id = '';
-
 UPDATE worker_results
 SET delivered_at = (
     SELECT wod.delivered_at
