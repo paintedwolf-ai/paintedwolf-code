@@ -237,37 +237,6 @@ FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq < sqlc.arg(before_seq)
 ORDER BY seq DESC LIMIT sqlc.arg(page_limit);
 
--- name: GetWorkerMessageDelivery :one
-SELECT worker_id, recipient_session_id, generation, delivered_through_seq,
-       page_id, page_first_seq, page_last_seq, updated_at
-FROM worker_message_deliveries
-WHERE worker_id = ? AND recipient_session_id = ? AND generation = ?;
-
--- name: GetWorkerMessageDeliveredThrough :one
--- How far any earlier generation delivered a worker's messages to a session.
-SELECT CAST(COALESCE(MAX(delivered_through_seq), 0) AS INTEGER) AS delivered_through_seq
-FROM worker_message_deliveries WHERE worker_id = ? AND recipient_session_id = ?;
-
--- name: OpenWorkerMessagePage :execrows
-INSERT INTO worker_message_deliveries (
-    worker_id, recipient_session_id, generation, delivered_through_seq,
-    page_id, page_first_seq, page_last_seq, updated_at
-) VALUES (
-    sqlc.arg(worker_id), sqlc.arg(recipient_session_id), sqlc.arg(generation), 0,
-    sqlc.arg(page_id), sqlc.arg(page_first_seq), sqlc.arg(page_last_seq), sqlc.arg(updated_at)
-)
-ON CONFLICT (worker_id, recipient_session_id, generation) DO UPDATE SET
-    page_id = excluded.page_id, page_first_seq = excluded.page_first_seq,
-    page_last_seq = excluded.page_last_seq, updated_at = excluded.updated_at
-WHERE worker_message_deliveries.page_id = '';
-
--- name: CommitWorkerMessagePage :execrows
-UPDATE worker_message_deliveries
-SET delivered_through_seq = page_last_seq, page_id = '', page_first_seq = NULL, page_last_seq = NULL,
-    updated_at = sqlc.arg(updated_at)
-WHERE worker_id = sqlc.arg(worker_id) AND recipient_session_id = sqlc.arg(recipient_session_id)
-  AND generation = sqlc.arg(generation) AND page_id = sqlc.arg(page_id);
-
 -- name: DeleteRoundlessWorker :execrows
 DELETE FROM workers WHERE id = ?
   AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
