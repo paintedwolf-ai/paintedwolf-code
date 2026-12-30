@@ -62,12 +62,24 @@ def fetch_cve_cvss(cve_id: str) -> dict | None:
     vulns = data.get("vulnerabilities", [])
     if not vulns:
         return None
-    metrics = vulns[0].get("cve", {}).get("metrics", {})
+    target_id = normalize_id(cve_id)
+    matched = next(
+        (
+            item.get("cve", {})
+            for item in vulns
+            if normalize_id(str(item.get("cve", {}).get("id", ""))) == target_id
+        ),
+        None,
+    )
+    if matched is None:
+        print(f"NVD response did not contain requested advisory {target_id}", file=sys.stderr)
+        return None
+    metrics = matched.get("metrics", {})
     for key, cvss_type in NVD_METRICS:
         metric = primary_metric(metrics.get(key, []))
         vector = (metric or {}).get("cvssData", {}).get("vectorString")
         if vector:
-            return {"id": cve_id, "type": cvss_type, "vector": vector, "source": "nvd.cvss"}
+            return {"id": target_id, "type": cvss_type, "vector": vector, "source": "nvd.cvss"}
     return None
 
 
