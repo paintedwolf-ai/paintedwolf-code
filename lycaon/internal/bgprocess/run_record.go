@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // admit records a job's start and then places it in the table, so no reader can
@@ -31,9 +32,22 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, cap
 	if err != nil {
 		return err
 	}
-	if err := r.jobs.place(proc, workDir, capacity); err != nil {
+	// A host program is already starting. Publish it in both indexes together.
+	// Pipeline and terminal launches still wait for a child before indexing.
+	var event api.ProjectBackgroundEvent
+	var publish bool
+	r.jobs.mu.Lock()
+	err = r.jobs.placeLocked(proc, workDir, capacity)
+	if err == nil && proc.kind == processKindProgram {
+		event, publish = r.jobs.indexProjectProcessLocked(proc)
+	}
+	r.jobs.mu.Unlock()
+	if err != nil {
 		r.Output.recordEnd(ctx, proc, processruns.Unavailable(startFailureReason("", err)))
 		return err
+	}
+	if publish && r.Output.publishProject != nil {
+		r.Output.publishProject(context.WithoutCancel(ctx), event)
 	}
 	return nil
 }
@@ -60,6 +74,10 @@ func (r *processTable) refusalLocked(proc *Process, workDir string, capacity fun
 func (r *processTable) place(proc *Process, workDir string, capacity func() error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.placeLocked(proc, workDir, capacity)
+}
+
+func (r *processTable) placeLocked(proc *Process, workDir string, capacity func() error) error {
 	if err := r.refusalLocked(proc, workDir, capacity); err != nil {
 		return err
 	}

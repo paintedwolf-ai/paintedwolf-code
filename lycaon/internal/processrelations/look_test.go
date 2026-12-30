@@ -12,8 +12,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -184,4 +186,63 @@ func (f fixture) commandThatEndsLate(t *testing.T) (end func()) {
 	})
 	t.Cleanup(end)
 	return end
+}
+
+func TestStatementOutputKeepsHeldValueWhenCommandEndsBetweenReads(t *testing.T) {
+	const secret = "sk-proj-0123456789abcdef0123456789abcdef"
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Secret:         secret,
+			RuleID:         secretmatch.ManagedRuleID,
+			Title:          secretmatch.ManagedRuleTitle,
+			Source:         secretmatch.SourceRememberedMatch,
+			NonDisclosable: true,
+		}}
+	})
+	f := newFixture(t, bgprocess.DefaultConfig())
+	f.jobs.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
+
+	begun := "token " + secret[:20]
+	wrote, release := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	handle, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "serve",
+		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			_, err := io.WriteString(stdout, begun)
+			close(wrote)
+			<-release
+			return bgprocess.ProgramJobResult{}, err
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+	<-wrote
+
+	readers := f.readers("session")
+	statement := recordrelations.WithStatementScope(t.Context())
+
+	// First read in the statement captures the command while still running.
+	details, _, err := readers.ProcessDetails(statement, recordrelations.Request{})
+	testutil.FailErr(t, "read process_details", err)
+	if len(details) != 1 || details[0].EndedAt != nil {
+		t.Fatalf("expected running command in process_details, got %+v", details)
+	}
+
+	// Command finishes before the same statement reads output.
+	finish()
+	_, _, err = f.jobs.Lifecycle.Wait(context.WithoutCancel(t.Context()), "session", handle)
+	testutil.FailErr(t, "wait command", err)
+
+	// Output in the same statement must still see the pre-end running state
+	// (holding back the begun value with a settling gap).
+	rows, gaps, err := readers.Output(statement, recordrelations.Request{})
+	testutil.FailErr(t, "read output in same statement", err)
+	if len(rows) != 0 {
+		t.Fatalf("output rows in pre-end statement = %+v, want none (begun value held)", rows)
+	}
+	wantGaps := []recordrelations.Incomplete{{Reason: recordrelations.ReasonSettling, Subject: handle, Count: int64(len(begun))}}
+	if !reflect.DeepEqual(gaps, wantGaps) {
+		t.Fatalf("output gaps in pre-end statement = %+v, want %+v", gaps, wantGaps)
+	}
 }

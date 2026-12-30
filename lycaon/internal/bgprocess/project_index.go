@@ -54,7 +54,8 @@ func (r *Registry) BeginSessionDeletion(
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
 	if checkExpected {
-		for _, procs := range r.jobs.projectProcs {
+		// Admission precedes child launch and publication in the project index.
+		for _, procs := range r.jobs.sessions {
 			for handle, proc := range procs {
 				if !isLiveVisibleBackgroundProcess(proc) {
 					continue
@@ -674,20 +675,21 @@ func (r *ProcessLifecycle) DisposeProject(ctx context.Context, projectID string,
 	if reason == "" {
 		reason = TerminationReasonFromContext(ctx, TerminationProjectDeleted)
 	}
-	forgetSeq := deletesSessionSequence(reason)
+	// The project stop precedes the durable delete and may be rolled back.
+	// The owner of each deleted chat releases its sequence after commit.
 	r.jobs.mu.Lock()
 	r.jobs.deletingProjects[projectID] = true
 	for sessionID, procs := range r.jobs.sessions {
 		for _, proc := range procs {
 			if proc.ProjectID == projectID {
-				r.jobs.beginDrainLocked(sessionID, forgetSeq)
+				r.jobs.beginDrainLocked(sessionID, false)
 				break
 			}
 		}
 	}
 	for sessionID, forgetting := range r.jobs.forgetting {
 		if anyInProject(forgetting, projectID) {
-			r.jobs.beginDrainLocked(sessionID, forgetSeq)
+			r.jobs.beginDrainLocked(sessionID, false)
 		}
 	}
 	var drains []*sessionDrain

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -49,13 +50,19 @@ func (r *processTable) peekSequence(sessionID string) *outputSequence {
 // Forgotten reports the number of the last chunk of each job this run of the
 // app no longer holds, or zero for one that wrote nothing.
 func (r *Output) Forgotten(sessionID string) map[string]uint64 {
+	_, forgotten := r.Position(sessionID)
+	return forgotten
+}
+
+// Position captures the output number and the jobs already forgotten at it.
+func (r *Output) Position(sessionID string) (uint64, map[string]uint64) {
 	sequence := r.jobs.peekSequence(sessionID)
 	if sequence == nil {
-		return nil
+		return 0, nil
 	}
 	sequence.mu.Lock()
 	defer sequence.mu.Unlock()
-	return maps.Clone(sequence.forgotten)
+	return sequence.last, maps.Clone(sequence.forgotten)
 }
 
 // forget notes, for a job the table lets go, where its output ended.
@@ -147,8 +154,14 @@ func (r *Output) LastNumber(sessionID string) uint64 {
 // the value is complete or the output ends, because a delivered row cannot be
 // screened again.
 func (r *Output) Rows(ctx context.Context, sessionID string, last uint64, handles ...string) (OutputRows, error) {
+	return r.RowsAt(ctx, sessionID, last, nil, handles...)
+}
+
+// RowsAt uses the statement's job membership and running state. A nil map
+// requests the current jobs and the end state of their writers.
+func (r *Output) RowsAt(ctx context.Context, sessionID string, last uint64, running map[string]bool, handles ...string) (OutputRows, error) {
 	out := OutputRows{Epoch: r.epoch, Through: last}
-	for _, job := range r.jobs.outputJobs(sessionID, handles) {
+	for _, job := range r.jobs.outputJobs(sessionID, running, handles) {
 		rows, err := r.jobRows(ctx, job.proc, last, &job.OutputTask)
 		if err != nil {
 			return OutputRows{}, fmt.Errorf("read output of %s: %w", job.ID, err)
@@ -168,7 +181,7 @@ type outputJob struct {
 	proc *Process
 }
 
-func (r *processTable) outputJobs(sessionID string, handles []string) []outputJob {
+func (r *processTable) outputJobs(sessionID string, running map[string]bool, handles []string) []outputJob {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var jobs []outputJob
@@ -176,7 +189,13 @@ func (r *processTable) outputJobs(sessionID string, handles []string) []outputJo
 		if proc.kind == processKindPTY || len(handles) > 0 && !slices.Contains(handles, handle) {
 			continue
 		}
-		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.buffer.isClosed()}, proc: proc})
+		active, seen := running[handle]
+		if running == nil {
+			active = !proc.buffer.isClosed()
+		} else if !seen {
+			continue
+		}
+		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: !active}, proc: proc})
 	}
 	slices.SortFunc(jobs, func(a, b outputJob) int { return cmp.Compare(a.ID, b.ID) })
 	return jobs
@@ -202,9 +221,16 @@ func (r *Output) jobRows(ctx context.Context, proc *Process, last uint64, task *
 	first := projection.retained[0]
 	// The buffer may have dropped more since this window was taken.
 	task.Head, task.Evicted = first.Cursor, min(task.Evicted, first.Seq-1)
-	pending := projection.Next
-	if !task.Ended {
-		begun, err := r.begunValue(ctx, proc, joinOutputChunks(projection.retained))
+	// Screen the whole retained window, but a later write cannot complete a
+	// value that was still pending at the statement's output number.
+	retained := projection.retained
+	if n := sort.Search(len(retained), func(i int) bool { return retained[i].Seq > last }); n < len(retained) {
+		task.End, task.Held, task.Unfinished = retained[n].Cursor, retained[n].Cursor, 0
+		retained = retained[:n]
+	}
+	pending := task.End
+	if !task.Ended && len(retained) != 0 {
+		begun, err := r.begunValue(ctx, proc, joinOutputChunks(retained))
 		if err != nil {
 			return nil, err
 		}
@@ -215,11 +241,7 @@ func (r *Output) jobRows(ctx context.Context, proc *Process, last uint64, task *
 		screened[chunk.Seq] = chunk.Text
 	}
 	var rows []OutputRow
-	for _, chunk := range projection.retained {
-		if chunk.Seq > last {
-			task.End, task.Unfinished = chunk.Cursor, 0
-			break
-		}
+	for _, chunk := range retained {
 		end := chunk.Cursor + int64(len(chunk.Text))
 		if end > pending && task.HeldSeq == 0 {
 			task.Held, task.HeldSeq = chunk.Cursor, chunk.Seq
@@ -229,7 +251,6 @@ func (r *Output) jobRows(ctx context.Context, proc *Process, last uint64, task *
 		}
 		rows = append(rows, OutputRow{Seq: chunk.Seq, TaskID: task.ID, Offset: chunk.Cursor, EndOffset: end, Text: screened[chunk.Seq]})
 	}
-	task.Held = min(task.Held, task.End)
 	return rows, nil
 }
 

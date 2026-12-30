@@ -240,7 +240,7 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	if errors.Is(checkpointErr, checkpointcontrol.ErrCheckpointRootUnset) {
 		checkpointErr = nil
 	}
-	if err := m.sessionStore.Delete(ctx, id); err != nil {
+	if err := m.deleteStoredTree(ctx, id, tree); err != nil {
 		return err
 	}
 	if m.resources != nil {
@@ -264,6 +264,23 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	}
 	if m.events != nil {
 		m.events.PublishAttention(ctx)
+	}
+	return nil
+}
+
+// deleteStoredTree releases command history only after the tree is gone.
+// A finished worker's runtime may have been disposed long before its parent.
+func (m *Service) deleteStoredTree(ctx context.Context, id string, tree []string) error {
+	if err := m.sessionStore.Delete(ctx, id); err != nil {
+		return err
+	}
+	if m.processes != nil {
+		reason := bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationChatDeleted)
+		for _, sessionID := range tree {
+			if err := m.processes.Lifecycle.DisposeSession(ctx, sessionID, reason); err != nil {
+				slog.WarnContext(ctx, "release deleted chat output", "session_id", sessionID, "error", err)
+			}
+		}
 	}
 	return nil
 }
