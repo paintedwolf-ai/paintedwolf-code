@@ -23,34 +23,28 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type failingVisibleRegistry struct {
+type failingRegistry struct {
 	scanbase.CodeScannerRegistry
 	err error
 }
 
-func (r failingVisibleRegistry) ListVisible(...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
+func (r failingRegistry) List(...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
 	return nil, r.err
 }
 
 type singleReadChangingRegistry struct {
 	scanbase.CodeScannerRegistry
-	firstMetas       []scanbase.ScannerMeta
-	secondErr        error
-	listVisibleCalls int
-	listCalls        int
-}
-
-func (r *singleReadChangingRegistry) ListVisible(...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
-	r.listVisibleCalls++
-	if r.listVisibleCalls == 1 {
-		return r.firstMetas, nil
-	}
-	return nil, r.secondErr
+	firstMetas []scanbase.ScannerMeta
+	secondErr  error
+	listCalls  int
 }
 
 func (r *singleReadChangingRegistry) List(...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
 	r.listCalls++
-	return nil, nil
+	if r.listCalls == 1 {
+		return r.firstMetas, nil
+	}
+	return nil, r.secondErr
 }
 
 type missingSnapshotRequester struct {
@@ -208,17 +202,19 @@ func TestScanPackDistinguishesEmptyInventoryIncompatibleEngineInvalidCategoryAnd
 		t.Fatalf("invalid category returned %v, want %s", err, policycode.ScanPackCategoryInvalid)
 	}
 
-	// 4. List error must NOT be misclassified as empty visible inventory (ScanPackNoHostEngine).
+	// An unknown selection must not be reported as an empty inventory.
 	listErr := errors.New("corrupted user scanner config")
-	brokenReg := register(failingVisibleRegistry{
+	brokenReg := register(failingRegistry{
 		CodeScannerRegistry: &fanOutMockRegistry{},
 		err:                 listErr,
 	})
 	_, err = brokenReg.Run(context.Background(), "scan_pack", map[string]any{
 		"categories": []any{string(api.ScanCategorySecret)},
 	}, scanToolContext("sess-1", projectDir, "coordinator"))
-	if !errors.Is(err, listErr) || toolrejection.AsToolReject(err) != nil {
-		t.Fatalf("inventory load error returned %v, want wrapped list error without ScanPackNoHostEngine", err)
+	unread := toolrejection.AsToolReject(err)
+	if unread == nil || unread.Code != policycode.ScanPackNoHostEngine || unread.Data["scan_no_engines"] != false ||
+		unread.Data["scan_selection_fault"] != listErr.Error() {
+		t.Fatalf("inventory error lost its cause: %v", err)
 	}
 
 	// 4b. A failing or changing subsequent read must not alter the rejection metadata from the first snapshot.
@@ -240,8 +236,8 @@ func TestScanPackDistinguishesEmptyInventoryIncompatibleEngineInvalidCategoryAnd
 	if changingRej.Data["scan_no_engines"] != false || changingRej.Data["engines"] != "lycaon-sca" || changingRej.Data["valid_categories"] != "all, sca" {
 		t.Fatalf("changing inventory data = %+v", changingRej.Data)
 	}
-	if changing.listVisibleCalls != 1 || changing.listCalls != 0 {
-		t.Fatalf("expected single ListVisible read without List fallback, got ListVisible=%d List=%d", changing.listVisibleCalls, changing.listCalls)
+	if changing.listCalls != 1 {
+		t.Fatalf("read the scanner inventory %d times", changing.listCalls)
 	}
 
 	// 5. Control: matching secret engine succeeds.

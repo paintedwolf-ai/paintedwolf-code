@@ -20,10 +20,12 @@ func TestEnqueueMatchingScannersSetsScannerIDWhenUnambiguous(t *testing.T) {
 		&scantest.MockScanner{IDVal: "lycaon-secrets", CategoryList: []api.ScanCategory{api.ScanCategorySecret}},
 	}}
 
-	recs, err := scan.EnqueueMatchingScanners(context.Background(), coord, reg, scan.EnqueueRequest{
+	req := scan.EnqueueRequest{
 		ProjectDir: t.TempDir(),
 		Categories: []api.ScanCategory{api.ScanCategorySCA},
-	})
+	}
+	selection := scan.SelectedScanners(t.Context(), reg, req.ProjectDir).ForCategories(req.Categories)
+	recs, err := scan.EnqueueMatchingScanners(context.Background(), coord, selection.Scanners(scan.LogUnreadSelection(t.Context(), req.ProjectDir)), req)
 	testutil.FailErr(t, "EnqueueMatchingScanners failed", err)
 	if len(recs) != 1 {
 		t.Fatalf("scan count = %d, want 1", len(recs))

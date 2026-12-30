@@ -221,7 +221,6 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		}
 		out.Message = finishedPackCompleteMessage(out, out.CoverageStatus != api.ScanCoverageComplete, len(out.ScanIDs))
 	}
-	out.SelectionUnread = options.selectionFault
 	return encodeScanPackResult(out)
 }
 

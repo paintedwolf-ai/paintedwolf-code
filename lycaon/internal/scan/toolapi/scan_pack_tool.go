@@ -3,8 +3,6 @@ package toolapi
 import (
 	"context"
 	"errors"
-	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -41,63 +39,11 @@ func (v ResultViews) runScanPack(
 	if err != nil {
 		return "", err
 	}
-	selectionFault := ""
-	var selected []scanbase.ScannerMeta
-	var matchedAny bool
-	if _, isProjectReg := scannerReg.(scanbase.ProjectScannerRegistry); !isProjectReg {
-		if vl, ok := scannerReg.(interface {
-			ListVisible(...api.ScanCategory) ([]scanbase.ScannerMeta, error)
-		}); ok {
-			visible, listErr := vl.ListVisible()
-			if listErr != nil {
-				return "", fmt.Errorf("load scanner inventory: %w", listErr)
-			}
-			selected = visible
-			categories, err := scanbase.ParseScanCategoryArgs(args["categories"])
-			if err != nil {
-				return "", scanbase.FormatPackReject(&scanbase.PackReject{
-					Code: policycode.ScanPackCategoryInvalid,
-					Data: map[string]any{
-						"detail":           err.Error(),
-						"valid_categories": packCategoryHintList(selected),
-					},
-				}, rejectFmt)
-			}
-			for _, meta := range selected {
-				if len(categories) == 0 {
-					matchedAny = true
-					break
-				}
-				for _, want := range categories {
-					if slices.Contains(meta.Categories, want) {
-						matchedAny = true
-						break
-					}
-				}
-				if matchedAny {
-					break
-				}
-			}
-			if !matchedAny {
-				return "", scanbase.FormatPackReject(&scanbase.PackReject{
-					Code: policycode.ScanPackNoHostEngine,
-					Data: map[string]any{
-						"categories":           categoryStrings(categories),
-						"project_dir":          scanRootDisplay(tctx),
-						"engines":              strings.Join(ScannerIDs(selected), ", "),
-						"scan_no_engines":      len(ScannerIDs(selected)) == 0,
-						"scan_selection_fault": selectionFault,
-						"valid_categories":     packCategoryHintList(selected),
-					},
-				}, rejectFmt)
-			}
-		}
-	}
-	if !matchedAny {
-		selected = scanbase.SelectedScanners(ctx, scannerReg, projectDir).Scanners(func(cause *scancatalog.UnreadSelectionError) {
-			selectionFault = cause.Error()
-		})
-	}
+	selection := scanbase.SelectedScanners(ctx, scannerReg, projectDir)
+	var selectionFault string
+	selected := selection.Scanners(func(cause *scancatalog.UnreadSelectionError) {
+		selectionFault = cause.Error()
+	})
 	categories, err := scanbase.ParseScanCategoryArgs(args["categories"])
 	if err != nil {
 		return "", scanbase.FormatPackReject(&scanbase.PackReject{
@@ -108,20 +54,21 @@ func (v ResultViews) runScanPack(
 			},
 		}, rejectFmt)
 	}
-	if !matchedAny {
-		if _, err := scanbase.RequireSelectedScanners(ctx, scannerReg, projectDir, categories...); err != nil {
-			return "", scanbase.FormatPackReject(&scanbase.PackReject{
-				Code: policycode.ScanPackNoHostEngine,
-				Data: map[string]any{
-					"categories":           categoryStrings(categories),
-					"project_dir":          scanRootDisplay(tctx),
-					"engines":              strings.Join(ScannerIDs(selected), ", "),
-					"scan_no_engines":      len(ScannerIDs(selected)) == 0,
-					"scan_selection_fault": selectionFault,
-					"valid_categories":     packCategoryHintList(selected),
-				},
-			}, rejectFmt)
-		}
+	matching := selection.ForCategories(categories)
+	scanners := matching.Scanners(scanbase.LogUnreadSelection(ctx, projectDir))
+	if len(scanners) == 0 {
+		ids := ScannerIDs(selected)
+		return "", scanbase.FormatPackReject(&scanbase.PackReject{
+			Code: policycode.ScanPackNoHostEngine,
+			Data: map[string]any{
+				"categories":           categoryStrings(categories),
+				"project_dir":          scanRootDisplay(tctx),
+				"engines":              strings.Join(ids, ", "),
+				"scan_no_engines":      len(ids) == 0 && selectionFault == "",
+				"scan_selection_fault": selectionFault,
+				"valid_categories":     packCategoryHintList(selected),
+			},
+		}, rejectFmt)
 	}
 	paths, err := resolveScanPaths(ctx, args["paths"], tctx)
 	if err != nil {
@@ -136,7 +83,7 @@ func (v ResultViews) runScanPack(
 	options := ReceiptOptions{scope: scope, selectionFault: selectionFault}
 	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
 	if len(paths) > 0 {
-		ids, err := enqueuePathScanPack(ctx, coord, scannerReg, projectDir, categories, paths, sessionID)
+		ids, err := enqueuePathScanPack(ctx, coord, scanners, projectDir, paths, sessionID)
 		if err != nil {
 			return "", err
 		}
@@ -148,7 +95,7 @@ func (v ResultViews) runScanPack(
 		}
 		return v.waitForScanPackReceipt(ctx, ids, options, scanPackWaitDuration(args["timeout_ms"]))
 	}
-	pass, err := requestScanPackPass(ctx, scannerReg, full, projectDir, categories,
+	pass, err := full.RequestFull(ctx, projectDir, ScannerIDs(scanners), api.ScanTriggerScanPack,
 		scanbase.FullScanContext{SessionID: sessionID, ProjectID: strings.TrimSpace(tctx.Identity.ProjectID)})
 	if err != nil {
 		return "", err
@@ -256,9 +203,9 @@ func scanPackWaitDuration(raw any) time.Duration {
 }
 
 // enqueuePathScanPack creates ad hoc scans of explicit paths.
-func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, scannerReg scanbase.CodeScannerRegistry, projectDir string, categories []api.ScanCategory, paths []string, sessionID string) ([]string, error) {
-	records, err := scanbase.EnqueueMatchingScanners(ctx, coord, scannerReg, scanbase.EnqueueRequest{
-		ProjectDir: projectDir, Categories: categories, Paths: paths,
+func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, scanners []scanbase.ScannerMeta, projectDir string, paths []string, sessionID string) ([]string, error) {
+	records, err := scanbase.EnqueueMatchingScanners(ctx, coord, scanners, scanbase.EnqueueRequest{
+		ProjectDir: projectDir, Paths: paths,
 		SessionID: sessionID, Trigger: api.ScanTriggerScanPack,
 	})
 	if err != nil {
@@ -269,18 +216,4 @@ func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, sc
 		ids = append(ids, record.ID)
 	}
 	return ids, nil
-}
-
-// requestScanPackPass asks the cadence for a full pass by every selected scanner of the categories.
-func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, full scanbase.FullScanRequester, projectDir string, categories []api.ScanCategory, bind scanbase.FullScanContext) (scanbase.FullPass, error) {
-	selection, err := scanbase.RequireSelectedScanners(ctx, scannerReg, projectDir, categories...)
-	if err != nil {
-		return scanbase.FullPass{}, err
-	}
-	scanners := selection.Scanners(scanbase.LogUnreadSelection(ctx, projectDir))
-	scannerIDs := make([]string, 0, len(scanners))
-	for _, meta := range scanners {
-		scannerIDs = append(scannerIDs, meta.ID)
-	}
-	return full.RequestFull(ctx, projectDir, scannerIDs, api.ScanTriggerScanPack, bind)
 }

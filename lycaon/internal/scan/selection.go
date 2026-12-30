@@ -48,6 +48,23 @@ func (s Selection) Scanners(unread func(*scancatalog.UnreadSelectionError)) []Sc
 	return s.scanners
 }
 
+// ForCategories narrows a single selection without re-reading either catalog.
+func (s Selection) ForCategories(categories []api.ScanCategory) Selection {
+	if len(categories) == 0 {
+		return s
+	}
+	var matched []ScannerMeta
+	for _, scanner := range s.scanners {
+		for _, category := range categories {
+			if slices.Contains(scanner.Categories, category) {
+				matched = append(matched, scanner)
+				break
+			}
+		}
+	}
+	return Selection{scanners: matched, unread: s.unread}
+}
+
 // State answers for one scanner.
 func (s Selection) State(scannerID string) SelectionState {
 	switch {

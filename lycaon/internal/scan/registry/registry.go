@@ -232,21 +232,16 @@ func (r *Impl) List(categories ...api.ScanCategory) ([]scan.ScannerMeta, error) 
 	return scanners, nil
 }
 
-// ListVisible returns the enabled visible scanner inventory or any catalog load error.
-func (r *Impl) ListVisible(categories ...api.ScanCategory) ([]scan.ScannerMeta, error) {
-	return r.List(categories...)
-}
-
 // SelectForProject returns the selected scanners of the categories (empty = all).
 // While it can't be read, the scheduled scanners stay selected.
 func (r *Impl) SelectForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) scan.Selection {
 	return scan.Select(ctx, r.selection, projectDir, r.opts.ScheduledScanners, func(entry scancatalog.ScannerEntry) (scan.ScannerMeta, bool) {
 		s, ok := r.scannerRegistry().Get(entry.ID)
-		if !ok || (len(categories) > 0 && !categoryOverlap(s.Categories(), categories)) {
+		if !ok {
 			return scan.ScannerMeta{}, false
 		}
 		return scan.ScannerMeta{ID: s.ID(), Categories: s.Categories(), Name: s.ID(), Contract: entry.Contract()}, true
-	})
+	}).ForCategories(categories)
 }
 
 // RunBest selects the best enabled scanner for requested categories and runs it.
@@ -299,15 +294,4 @@ func scoreScanner(meta scan.ScannerMeta, want []api.ScanCategory) int {
 		}
 	}
 	return score
-}
-
-func categoryOverlap(have, want []api.ScanCategory) bool {
-	for _, w := range want {
-		for _, h := range have {
-			if h == w {
-				return true
-			}
-		}
-	}
-	return false
 }
