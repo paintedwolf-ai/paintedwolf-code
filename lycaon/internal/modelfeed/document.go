@@ -87,6 +87,9 @@ func parseDocument(raw []byte, fetchedAt time.Time, sourceURL string) (*Document
 	if err := json.Unmarshal(raw, &root); err != nil {
 		return nil, fmt.Errorf("modelfeed: decode root: %w", err)
 	}
+	if len(root) == 0 {
+		return nil, fmt.Errorf("modelfeed: document has no providers")
+	}
 	providers := make(map[string]Provider, len(root))
 	for key, blob := range root {
 		var p Provider
@@ -106,6 +109,9 @@ func parseDocument(raw []byte, fetchedAt time.Time, sourceURL string) (*Document
 			}
 		}
 		providers[key] = p
+	}
+	if len(providers) == 0 {
+		return nil, fmt.Errorf("modelfeed: document has no providers")
 	}
 	return &Document{
 		Providers: providers,

@@ -176,9 +176,10 @@ func (m *Rewinds) executeRewind(ctx context.Context, cpStore *sessioncheckpoint.
 	}
 	messages, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
+		_ = journal.Cleanup(cpStore)
 		return 0, err
 	}
-	currentDigest, err := rewindPlanDigest(messages, journal.Source)
+	currentDigest, err := rewindPlanDigest(sessionID, anchorMessageID, rewindModeBeforeTurn, messages, journal.Source)
 	if err != nil {
 		_ = journal.Cleanup(cpStore)
 		return 0, err
@@ -193,6 +194,7 @@ func (m *Rewinds) executeRewind(ctx context.Context, cpStore *sessioncheckpoint.
 		CheckpointAnchorIDs: anchorIDs,
 	})
 	if err != nil {
+		_ = journal.Cleanup(cpStore)
 		return 0, err
 	}
 	if err := m.rewindStore.SetRewindPhase(ctx, operationID, store.RewindApplying, ""); err != nil {
@@ -404,9 +406,12 @@ func (m *Rewinds) assertRewindIdle(ctx context.Context, sess *api.Session) error
 	default:
 		return fmt.Errorf("%w: status %s", ErrSessionNotIdle, sess.Status)
 	}
-	state := m.runtime.WorkersInFlight(ctx, sess)
-	if state > 0 {
-		return fmt.Errorf("%w: %d", ErrWorkersInFlight, state)
+	inFlight, unknown := m.runtime.WorkersInFlight(ctx, sess)
+	if unknown {
+		return fmt.Errorf("%w: worker state unknown", ErrSessionNotIdle)
+	}
+	if inFlight > 0 {
+		return fmt.Errorf("%w: %d", ErrWorkersInFlight, inFlight)
 	}
 	return nil
 }

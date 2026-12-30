@@ -464,7 +464,7 @@ func TestSandboxAskAnswerCarriesWhoEndedANonHumanRejection(t *testing.T) {
 		{authzledger.ResolvedByPolicy, isolation.PathDenialNonHumanRejected, authzledger.ResolvedByPolicy},
 		{authzledger.ResolvedByUserStop, isolation.PathDenialNonHumanRejected, authzledger.ResolvedByUserStop},
 	} {
-		got := sandboxAskAnswer(&hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: tc.resolvedBy})
+		got := sandboxAskAnswer(&hitl.CheckpointResponse{Status: api.CheckpointStatusRejected, ResolvedBy: tc.resolvedBy})
 		if !got.Denied || got.DenialCause != tc.cause || got.ResolvedBy != tc.recorded {
 			t.Errorf("%s: resolution = %+v, want cause %s resolved by %q", tc.resolvedBy, got, tc.cause, tc.recorded)
 		}

@@ -365,6 +365,7 @@ class TestGB04RunnersSerializationAndSharding(unittest.TestCase):
                         "outcome": "grounded",
                         "verdict": "matched",
                         "grounded": True,
+                        "resolved_handle": "read#1",
                         "parser": {
                             "occurrence_count": 1, "kind": "citation",
                             "citation": {"Handle": "read#1", "Path": "", "Line": 11, "EndLine": 0, "Excerpt": ""},

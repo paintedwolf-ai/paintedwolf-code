@@ -71,10 +71,13 @@ it("bounds pending symbol refreshes and permits a new explicit search", () => {
   const result = { issues: [{ reason: "symbol_pending" }] } as SearchResponse;
   const rerun = vi.fn(() => refresh.schedule(result, rerun));
   refresh.schedule(result, rerun);
+  expect(refresh.symbolExhausted()).toBe(false);
   vi.advanceTimersByTime(300_000);
   expect(rerun).toHaveBeenCalledTimes(20);
+  expect(refresh.symbolExhausted()).toBe(true);
   expect(vi.getTimerCount()).toBe(0);
   refresh.reset();
+  expect(refresh.symbolExhausted()).toBe(false);
   refresh.schedule(result, rerun);
   vi.advanceTimersByTime(750);
   expect(rerun).toHaveBeenCalledTimes(21);

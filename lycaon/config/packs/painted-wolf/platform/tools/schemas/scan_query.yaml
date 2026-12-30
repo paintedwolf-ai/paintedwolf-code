@@ -30,7 +30,7 @@ schema:
         type: string
     rule_id:
       type: string
-      description: Return only findings from this rule.
+      description: Filter by rule ID substring.
     path:
       type: string
       description: >-
@@ -73,7 +73,7 @@ schema:
       description: Maximum rows per page (host capped).
     dedupe:
       type: boolean
-      description: Collapse duplicate rule+path rows.
+      description: Dedupe by primary fingerprint (or rule/path/line if unkeyed).
     introduced_since:
       type: string
       description: "RFC 3339; findings first observed since this time."

@@ -66,7 +66,7 @@ func TestRedirectReadReviewInstallsOnlyApprovedAccess(t *testing.T) {
 				tc.result.FileAccess = access
 			}
 			var seen hitl.ProposedAction
-			cards := &invariantCheckpointMgr{status: hitl.DecisionStatusRejected}
+			cards := &invariantCheckpointMgr{status: api.CheckpointStatusRejected}
 			e := NewExecutor(nil, nil, "implement")
 			e.Approvals.checkpointMgr = cards
 			if !tc.noGate {

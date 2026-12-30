@@ -481,21 +481,53 @@ describe("ManagedSecretsPanel", () => {
     expect(clipboard.write).not.toHaveBeenCalled();
   });
 
-  it("copies only the highlighted characters, not the whole value", async () => {
+  it("copies only a real selection inside the revealed value and ignores empty or outside selections", async () => {
     revealResolves();
     await revealValue();
 
-    vi.spyOn(document, "getSelection").mockReturnValue({
-      toString: () => "nat",
-    } as unknown as Selection);
-    fireEvent.copy(screen.getByTestId("managed-secret-revealed-value"));
-    flush();
+    const code = screen.getByTestId("managed-secret-revealed-value");
+    const copyButton = screen.getByTestId("managed-secret-copy-value");
+    const selection = document.getSelection()!;
 
-    // The copy event already contains the selection.
+    // 1. Empty selection: must NOT copy the whole secret or show "Value copied".
+    selection.removeAllRanges();
+    fireEvent.copy(code);
+    flush();
     expect(clipboard.write).not.toHaveBeenCalled();
-    expect(screen.getByTestId("managed-secret-copy-value").textContent).toBe(
-      "Value copied",
-    );
+    expect(copyButton.textContent).not.toBe("Value copied");
+
+    // 2. Selection outside the revealed value: must NOT show "Value copied" or copy secret.
+    const outside = document.createElement("span");
+    outside.textContent = "unrelated text";
+    document.body.appendChild(outside);
+    try {
+      const outsideRange = document.createRange();
+      outsideRange.setStart(outside.firstChild!, 0);
+      outsideRange.setEnd(outside.firstChild!, 9);
+      selection.removeAllRanges();
+      selection.addRange(outsideRange);
+      fireEvent.copy(code);
+      flush();
+      expect(clipboard.write).not.toHaveBeenCalled();
+      expect(copyButton.textContent).not.toBe("Value copied");
+    } finally {
+      outside.remove();
+    }
+
+    // 3. Real selection inside the revealed value: reports "Value copied" without overwriting clipboard with full value.
+    const insideRange = document.createRange();
+    insideRange.setStart(code.firstChild!, 0);
+    insideRange.setEnd(code.firstChild!, 3);
+    selection.removeAllRanges();
+    selection.addRange(insideRange);
+    fireEvent.copy(code);
+    flush();
+    expect(clipboard.write).not.toHaveBeenCalled();
+    expect(copyButton.textContent).toBe("Value copied");
+
+    // 4. Only the Copy value button copies the whole value.
+    fireEvent.click(copyButton);
+    await waitFor(() => expect(clipboard.write).toHaveBeenCalledWith(REVEALED));
   });
 
   it("stores an entered value and never asks for it back", async () => {

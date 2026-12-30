@@ -574,4 +574,86 @@ describe("source-tree-store", () => {
     expect(browse).toHaveBeenCalledTimes(3);
     connection.disconnect();
   });
+
+  it("keeps a fourth active workspace connected to file changes and evicts when one is released", async () => {
+    const browseFor = (wsId: string) =>
+      vi.fn(async (_rootId: string, dir: string): Promise<SourceDirListing> => ({
+        workspace_id: wsId,
+        root_id: "root-1",
+        dir,
+        watch_complete: true,
+        entries: [{ name: "a.ts", is_dir: false }],
+      }));
+    const browses = [1, 2, 3, 4].map((n) => browseFor(`ws-${n}`));
+    const conns = [1, 2, 3, 4].map((n, i) =>
+      connectSourceTreeWorkspace({
+        projectId: PROJECT,
+        workspaceId: `ws-${n}`,
+        browse: browses[i]!,
+      }),
+    );
+
+    await Promise.all(conns.map((c) => c.load("root-1", ".")));
+
+    // All 4 active workspaces must stay registered and receive file changes.
+    applySourceTreeChanges(
+      event([change("b.ts", { op: "create", is_dir: false })], { workspace_id: "ws-4" }),
+    );
+    expect(conns[3]!.get("root-1", ".")?.listing.entries.map((e) => e.name)).toEqual(["a.ts", "b.ts"]);
+
+    // Releasing ws-1 shrinks the workspace map back to cap (3) by evicting ws-1.
+    conns[0]!.disconnect();
+    const reconnected = connectSourceTreeWorkspace({
+      projectId: PROJECT,
+      workspaceId: "ws-1",
+      browse: browses[0]!,
+    });
+    expect(reconnected.get("root-1", ".")).toBeUndefined();
+
+    reconnected.disconnect();
+    conns[1]!.disconnect();
+    conns[2]!.disconnect();
+    conns[3]!.disconnect();
+  });
+
+  it.each(["abandoned-first", "new-first"] as const)(
+    "reloads a folder deleted and recreated mid-load regardless of response order (%s)",
+    async (order) => {
+      let resolveFirst!: (value: SourceDirListing) => void;
+      let resolveSecond!: (value: SourceDirListing) => void;
+      const browse = vi.fn()
+        .mockImplementationOnce(() => new Promise<SourceDirListing>((r) => { resolveFirst = r; }))
+        .mockImplementationOnce(() => new Promise<SourceDirListing>((r) => { resolveSecond = r; }));
+      const conn = connectSourceTreeWorkspace({
+        projectId: PROJECT,
+        workspaceId: WORKSPACE,
+        browse,
+      });
+
+      const firstLoad = conn.load("root-1", "sub");
+      applySourceTreeChanges(event([change("sub", { op: "delete", is_dir: true })]));
+      applySourceTreeChanges(event([change("sub", { op: "create", is_dir: true })]));
+
+      const secondLoad = conn.load("root-1", "sub");
+      expect(browse).toHaveBeenCalledTimes(2);
+
+      const oldListing = listing("sub", [{ name: "stale.ts", is_dir: false }]);
+      const freshListing = listing("sub", [{ name: "fresh.ts", is_dir: false }]);
+
+      if (order === "abandoned-first") {
+        resolveFirst(oldListing);
+        await firstLoad;
+        resolveSecond(freshListing);
+        await secondLoad;
+      } else {
+        resolveSecond(freshListing);
+        await secondLoad;
+        resolveFirst(oldListing);
+        await firstLoad;
+      }
+
+      expect(conn.get("root-1", "sub")?.listing.entries.map((e) => e.name)).toEqual(["fresh.ts"]);
+      conn.disconnect();
+    },
+  );
 });

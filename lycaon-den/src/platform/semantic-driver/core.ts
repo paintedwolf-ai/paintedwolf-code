@@ -8,17 +8,16 @@ export function isVisible(el: Element | null): el is Element {
   if (!el || !(el instanceof Element)) return false;
   if (el instanceof HTMLElement) {
     if (el.offsetParent === null && el.getClientRects().length === 0) return false;
-    return true;
+  } else if (el.getClientRects().length === 0) {
+    return false;
   }
-  if (el instanceof SVGElement) {
-    if (el.getClientRects().length === 0) return false;
-    if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
-      const style = window.getComputedStyle(el);
-      if (style.display === "none" || style.visibility === "hidden") return false;
+  if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") {
+      return false;
     }
-    return true;
   }
-  return el.getClientRects().length > 0;
+  return true;
 }
 
 /** Set a field value and notify listeners. */
@@ -44,20 +43,25 @@ function cssEscape(value: string): string {
 }
 
 export function byTestid(testid: string): HTMLElement | null {
-  const el = document.querySelector<HTMLElement>(`[data-testid="${cssEscape(testid)}"]`);
-  return isVisible(el) ? el : null;
+  for (const el of document.querySelectorAll<HTMLElement>(`[data-testid="${cssEscape(testid)}"]`)) {
+    if (isVisible(el)) return el;
+  }
+  return null;
 }
 
 export function resolve(testidOrSelector: string): HTMLElement | null {
   const direct = byTestid(testidOrSelector);
   if (direct) return direct;
-  let el: HTMLElement | null = null;
+  let nodes: NodeListOf<HTMLElement>;
   try {
-    el = document.querySelector<HTMLElement>(testidOrSelector);
+    nodes = document.querySelectorAll<HTMLElement>(testidOrSelector);
   } catch {
-    el = null;
+    return null;
   }
-  return isVisible(el) ? el : null;
+  for (const el of nodes) {
+    if (isVisible(el)) return el;
+  }
+  return null;
 }
 
 const INTERACTIVE = "button, [role=button], a, [role=link], input, textarea, select, [data-testid]";

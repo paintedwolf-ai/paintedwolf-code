@@ -34,8 +34,8 @@ func optionsSelectionRequirements() []blueprintRequirement {
 	for _, key := range keys {
 		out = append(out, blueprintRequirement{name: key, label: key, met: func(text string) bool {
 			meta, _ := blueprintfile.SplitMarkdownFrontmatter(text)
-			raw, ok := meta[key]
-			return ok && strings.TrimSpace(fmt.Sprint(raw)) != ""
+			val, ok := meta[key].(string)
+			return ok && strings.TrimSpace(val) != ""
 		}})
 	}
 	return out

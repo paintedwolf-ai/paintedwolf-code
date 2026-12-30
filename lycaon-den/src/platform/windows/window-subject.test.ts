@@ -43,6 +43,22 @@ describe("windowSubject", () => {
     vi.unstubAllGlobals();
   });
 
+  it("preserves leading and trailing spaces in file subject paths", () => {
+    vi.stubGlobal("window", {
+      location: {
+        search: "?window_subject=file&project_id=project-1&root_id=root-1&path=a%20&view_id=7",
+      },
+    });
+    expect(windowSubject()).toEqual({
+      kind: "file",
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "a ",
+      viewId: "7",
+    });
+    vi.unstubAllGlobals();
+  });
+
   it("accepts a project-scoped Context subject without a session", () => {
     vi.stubGlobal("window", {
       location: {

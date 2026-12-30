@@ -6,7 +6,7 @@ import { createShellStore } from "../../store/shell-store.ts";
 import { pendingSettingReveal } from "../../settings/settings-reveal.ts";
 
 vi.mock("../../platform/connection/app-connection.ts", () => ({ noticeReporterFor: () => ({ reportError: vi.fn() }) }));
-vi.mock("../../chat/transcript/presentation/transcript-reveal.ts", () => ({ revealChicklet: vi.fn(async () => true) }));
+vi.mock("../../chat/transcript/presentation/transcript-reveal.ts", () => ({ revealChicklet: vi.fn(async () => "revealed" as const) }));
 
 describe("shell go-to routing", () => {
   it("retains routed return behavior across settings, stages, projects, and sessions", async () => {

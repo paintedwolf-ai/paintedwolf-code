@@ -48,7 +48,6 @@ describe("overlay.dismiss stack order", () => {
     });
     const detachDismiss = registerShellDismissCommand({
       recentSwitcher: () => undefined,
-      peerViewSwitcher: () => undefined,
       helpOpen: () => false,
       setHelpOpen: vi.fn(),
       crossbarOpen: () => false,
@@ -104,7 +103,6 @@ describe("the files floor of the dismissal chain", () => {
     const [openTab] = createSignal<TabId | null>(null);
     return {
       recentSwitcher: () => undefined,
-      peerViewSwitcher: () => undefined,
       helpOpen: () => false,
       setHelpOpen: vi.fn(),
       crossbarOpen: () => false,

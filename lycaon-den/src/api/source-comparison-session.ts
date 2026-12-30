@@ -104,11 +104,16 @@ export class SourceComparisonSession extends SourceViewSession<"comparison"> {
 
   async search(query: string, cursor: string | undefined, caseSensitive: boolean,
     signal?: AbortSignal): Promise<SourceComparisonSearchPage> {
-    await this.ready(signal);
-    const page = await this.readWithRecovery(async state => { const presentation = await this.acquirePresentation(state, false, signal); return this.client.searchSourceView(this.projectId, state.id,
-      { presentation_id: presentation.id, q: query, cursor, case_sensitive: caseSensitive, limit: 200 }, signal); }, signal);
-    if (page.kind !== SOURCE_VIEW_KIND.COMPARISON || page.view_id !== this.state()?.id) throw new Error("The source search has the wrong identity.");
-    return page;
+    const detach = this.attach();
+    try {
+      await this.ready(signal);
+      const page = await this.readWithRecovery(async state => { const presentation = await this.acquirePresentation(state, false, signal); return this.client.searchSourceView(this.projectId, state.id,
+        { presentation_id: presentation.id, q: query, cursor, case_sensitive: caseSensitive, limit: 200 }, signal); }, signal);
+      if (page.kind !== SOURCE_VIEW_KIND.COMPARISON || page.view_id !== this.state()?.id) throw new Error("The source search has the wrong identity.");
+      return page;
+    } finally {
+      detach();
+    }
   }
 
   /** Copy traverses a separate side presentation without disturbing the visible view. */

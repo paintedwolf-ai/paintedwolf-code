@@ -400,22 +400,58 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
       return { ok: true, scenario: name, state: deps.readState() };
     }
     case "mid-stream": {
-      await deps.llmManual();
+      const manual = await deps.llmManual();
+      if (!manual?.ok) {
+        return { ok: false, scenario: name, manual, state: deps.readState() };
+      }
       const sent = await deps.sendPrompt(
         typeof options.prompt === "string" ? options.prompt : "hold this turn for mid-stream",
       );
       if (!sent.ok) return { ok: false, scenario: name, sent, state: deps.readState() };
-      const pending = await harnessFetch("/harness/llm/pending?wait=15000");
+      const sid =
+        typeof deps.readState().sessionId === "string"
+          ? String(deps.readState().sessionId).trim()
+          : "";
+      if (!sid) {
+        return {
+          ok: false,
+          scenario: name,
+          sent,
+          error: "no active session for pending LLM lookup",
+          state: deps.readState(),
+        };
+      }
+      const pending = await harnessFetch(
+        `/harness/llm/pending?wait=15000&session_id=${encodeURIComponent(sid)}`,
+      );
       return { ok: true, scenario: name, sent, pending, state: deps.readState() };
     }
     case "plan-awaiting": {
       // Holds the plan prompt mid-completion for a manual response.
-      await deps.llmManual();
+      const manual = await deps.llmManual();
+      if (!manual?.ok) {
+        return { ok: false, scenario: name, manual, state: deps.readState() };
+      }
       const sent = await deps.sendPrompt(
         typeof options.prompt === "string" ? options.prompt : "/plan harness jump",
       );
       if (!sent.ok) return { ok: false, scenario: name, sent, state: deps.readState() };
-      const pending = await harnessFetch("/harness/llm/pending?wait=15000");
+      const sid =
+        typeof deps.readState().sessionId === "string"
+          ? String(deps.readState().sessionId).trim()
+          : "";
+      if (!sid) {
+        return {
+          ok: false,
+          scenario: name,
+          sent,
+          error: "no active session for pending LLM lookup",
+          state: deps.readState(),
+        };
+      }
+      const pending = await harnessFetch(
+        `/harness/llm/pending?wait=15000&session_id=${encodeURIComponent(sid)}`,
+      );
       return {
         ok: true,
         scenario: name,

@@ -2,6 +2,7 @@ package sourcecontracts
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -27,6 +28,8 @@ func TestProjectSourceLifecycleHistoryRoutes(t *testing.T) {
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
 		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
 	})
+	never := make(chan struct{})
+	srv.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return never }
 	root := t.TempDir()
 	p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root)
 	testutil.FailErr(t, "create project", err)

@@ -1,5 +1,11 @@
 import importlib.util
+import json
+import os
 from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location("e2e_shards", Path(__file__).resolve().parents[2] / "e2e/deal-test-files.py")
@@ -70,7 +76,79 @@ class HostedE2EPartitionTests(unittest.TestCase):
         self.assertEqual(run["env"]["LYCAON_E2E_JOB_SHARD"], "${{ matrix.shard }}/2")
         self.assertEqual(web["strategy"]["max-parallel"], "${{ inputs.web-parallel }}")
         listing = {"suites": [{"file": f"spec-{i}.ts"} for i in range(25)]}
-        selections = shards.deal(listing, 4)
-        files = [file for selection in selections for file in selection]
-        self.assertEqual(sorted(files), sorted(suite["file"] for suite in listing["suites"]))
-        self.assertEqual(len(files), len(set(files)))
+
+        with tempfile.TemporaryDirectory(prefix="e2e-shards-exec-") as tmp:
+            work = Path(tmp)
+            fixture = work / "repo"
+            (fixture / "scripts" / "e2e").mkdir(parents=True)
+            (fixture / "scripts" / "portable-python").mkdir(parents=True)
+            (fixture / "lycaon" / "config" / "runtime" / "scanners").mkdir(parents=True)
+            (fixture / "lycaon-den").mkdir(parents=True)
+            shutil.copy2(root / "scripts" / "e2e-den.sh", fixture / "scripts" / "e2e-den.sh")
+            shutil.copy2(root / "scripts" / "e2e" / "deal-test-files.py", fixture / "scripts" / "e2e" / "deal-test-files.py")
+
+            log_path = work / "invocations.jsonl"
+            listing_path = work / "listing.json"
+            listing_path.write_text(json.dumps(listing))
+
+            # Intercept only shard child re-invocation so the outer e2e-den.sh runs its real
+            # global_shard arithmetic and deal-test-files.py partition end-to-end.
+            (fixture / "scripts" / "e2e" / "env.sh").write_text(
+                f'PW_ARTIFACT_ROOT="{work / "artifacts"}"\n'
+                f'LYCAON_E2E_GO_CACHE_DIR="{work / "gocache"}"\n'
+                'LYCAON_E2E_SIDECAR_IMAGE="fixture-sidecar"\n'
+                'if [[ "${LYCAON_E2E_SHARD_CHILD:-0}" == "1" ]]; then\n'
+                '  test_list=""\n'
+                '  while (($# > 0)); do\n'
+                '    if [[ "$1" == "--test-list" ]]; then test_list="$2"; shift 2; continue; fi\n'
+                '    shift\n'
+                '  done\n'
+                '  python3 -c \'import json, os, pathlib, sys; '
+                'files = [l.strip() for l in pathlib.Path(sys.argv[1]).read_text().splitlines() if l.strip()]; '
+                'entry = {"job_shard": os.environ["LYCAON_E2E_JOB_SHARD"], '
+                '"global_shard": int(os.environ["LYCAON_E2E_SHARD_NAME"]), '
+                '"output_dir": os.environ["LYCAON_E2E_OUTPUT_DIR"], "files": files}; '
+                'open(sys.argv[2], "a").write(json.dumps(entry) + "\\n")\' '
+                f'"$test_list" "{log_path}"\n'
+                '  exit 0\n'
+                'fi\n'
+            )
+            (fixture / "scripts" / "e2e" / "docker-lib.sh").write_text("e2e_docker_available() { return 0; }\n")
+            (fixture / "scripts" / "e2e-sidecar-build.sh").write_text("exit 0\n")
+            (fixture / "scripts" / "portable-python" / "stage-bundled.sh").write_text("exit 0\n")
+            (fixture / "lycaon" / "config" / "runtime" / "scanners" / "bundled-manifest.yaml").write_text("artifacts: []\n")
+
+            tools = work / "bin"
+            tools.mkdir()
+            for name, body in (
+                ("bun", "#!/bin/sh\nexit 0\n"),
+                ("bunx", f'#!/bin/sh\ncat "{listing_path}"\n'),
+                ("docker", '#!/bin/sh\nif [ "$1" = "info" ]; then echo x86_64; fi\nexit 0\n'),
+            ):
+                tool = tools / name
+                tool.write_text(body)
+                tool.chmod(tool.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+            base_env = {
+                **os.environ,
+                "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', '')}",
+                "LYCAON_E2E_SHARDS": "2",
+                "LYCAON_E2E_PLAYWRIGHT_READY": "1",
+            }
+            for job_shard in ("1/2", "2/2"):
+                result = subprocess.run(
+                    ["bash", str(fixture / "scripts" / "e2e-den.sh")],
+                    env={**base_env, "LYCAON_E2E_JOB_SHARD": job_shard},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, f"job {job_shard} failed:\n{result.stderr}\n{result.stdout}")
+
+            records = [json.loads(line) for line in log_path.read_text().splitlines() if line.strip()]
+            self.assertEqual(
+                sorted((r["job_shard"], r["global_shard"]) for r in records),
+                [("1/2", 1), ("1/2", 2), ("2/2", 3), ("2/2", 4)],
+            )
+            files = [file for record in records for file in record["files"]]
+            self.assertEqual(sorted(files), sorted(suite["file"] for suite in listing["suites"]))
+            self.assertEqual(len(files), len(set(files)))

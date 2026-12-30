@@ -56,17 +56,24 @@ export function bindFilesBufferSynchronization(options: BufferSynchronization): 
         return;
       }
       if (versionForBuffer(buf) || buf.loading) return;
+      const originDocumentId = buf.documentId;
+      const originPayloadGeneration = buf.payloadGeneration;
+      const matchesOpening = (current: typeof buf | undefined) =>
+        current != null &&
+        !current.dirty &&
+        current.documentId === originDocumentId &&
+        current.payloadGeneration === originPayloadGeneration;
       void observeEditorDocument(projectId(), buf).then((document) => {
         if (!isCurrent()) return;
         const current = projectFilesState(projectId()).byKey[buf.key];
         // A clean diverged document needs its file presentation refreshed.
-        if (document?.diverged && current && !current.dirty) {
-          refreshBufferPresentation(current);
+        if (document?.diverged && matchesOpening(current)) {
+          refreshBufferPresentation(current!);
         }
       }).catch((error) => {
         if (!isCurrent()) return;
         const current = projectFilesState(projectId()).byKey[buf.key];
-        if (current && !current.dirty) applyProjectSourceLoadFailure(projectId(), buf.key, error);
+        if (matchesOpening(current)) applyProjectSourceLoadFailure(projectId(), buf.key, error);
       });
     },
     onDirtyDiskChange: (buf) => {

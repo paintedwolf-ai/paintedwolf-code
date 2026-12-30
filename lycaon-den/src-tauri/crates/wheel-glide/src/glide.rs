@@ -152,6 +152,12 @@ impl<T> Glides<T> {
     /// Adds a notch of `delta` points at `now` seconds.
     pub fn notch(&mut self, origin: Origin, delta: Vector, now: f64, template: T) {
         if let Some(glide) = self.active.iter_mut().find(|glide| glide.origin.near(&origin)) {
+            let elapsed = (now - glide.last_tick).max(0.0);
+            if elapsed > 0.0 {
+                let (step, _) = glide.advance(elapsed);
+                glide.carry = glide.carry.plus(step);
+                glide.last_tick = now;
+            }
             glide.requested = glide.requested.plus(delta);
             glide.remaining = glide.remaining.plus(delta);
             glide.notches += 1;
@@ -482,6 +488,29 @@ mod tests {
 
         assert_eq!(moved, 40);
         assert_eq!(reports.len(), 1);
+    }
+
+    #[test]
+    fn a_second_notch_after_a_stall_still_glides_its_own_distance() {
+        let mut glides = Glides::default();
+        let mut out = new_run();
+        glides.notch(origin(0.0), down(40.0), 0.0, 0);
+        // Stall for 0.3s before a second notch arrives at the same origin.
+        glides.notch(origin(0.0), down(40.0), 0.3, 0);
+        let first_reports =
+            glides.tick(0.3 + FRAME, |id, dx, dy| out.emissions.push((*id, dx, dy)));
+        let first_moved = out.total(0).1;
+
+        assert!(first_reports.is_empty(), "second notch should not land immediately on first frame");
+        assert!(
+            first_moved > 40 && first_moved < 60,
+            "first frame after stall should catch up first notch and ease into second, got {first_moved}"
+        );
+
+        run(&mut glides, 0.3 + FRAME, 1.3, &mut out);
+        assert_eq!(out.total(0), (0, 80));
+        assert_eq!(out.reports.len(), 1);
+        assert_eq!(out.reports[0].notches, 2);
     }
 
     #[test]

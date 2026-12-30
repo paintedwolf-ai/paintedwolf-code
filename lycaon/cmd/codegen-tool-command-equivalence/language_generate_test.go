@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,6 +44,18 @@ func TestLanguageCatalogRejectsIncompleteContracts(t *testing.T) {
 		{"missing effect mode", func(c *toolcontract.LanguageCatalog) { c.Commands[0].Effects[0].Mode = "" }},
 		{"unknown operation command", func(c *toolcontract.LanguageCatalog) { c.Tools[0].CommandForms = []string{"missing-command"} }},
 		{"unknown limit", func(c *toolcontract.LanguageCatalog) { c.Commands[0].Limits = append(c.Commands[0].Limits, "absent") }},
+		{"alias as required command", func(c *toolcontract.LanguageCatalog) {
+			for _, cmd := range c.Commands {
+				if len(cmd.Aliases) > 0 {
+					for i, req := range c.Language.RequiredCommands {
+						if req == cmd.Name {
+							c.Language.RequiredCommands[i] = cmd.Aliases[0]
+							return
+						}
+					}
+				}
+			}
+		}},
 		{"duplicate option", func(c *toolcontract.LanguageCatalog) {
 			for i := range c.Commands {
 				if len(c.Commands[i].Forms) > 0 {
@@ -76,6 +89,32 @@ func TestLanguageFixtureReferencesCannotSilentlyDisappear(t *testing.T) {
 	c.Fixtures = append(c.Fixtures, c.Fixtures[0])
 	if err := validateLanguageFixtures(c); err == nil {
 		t.Fatal("duplicate fixture admitted")
+	}
+}
+
+func TestValidateLanguageFixturesRejectsCrossCommandAndCrossLimitIDs(t *testing.T) {
+	c, err := loadLanguageCatalog(filepath.Join("..", ".."))
+	testutil.FailErr(t, "load", err)
+	if len(c.Commands) < 2 || len(c.Commands[1].FixtureIDs) == 0 {
+		t.Fatal("catalog must have at least two commands with fixtures")
+	}
+	crossCmd := c
+	crossCmd.Commands = slices.Clone(c.Commands)
+	crossCmd.Commands[0].FixtureIDs = slices.Clone(c.Commands[0].FixtureIDs)
+	crossCmd.Commands[0].FixtureIDs = append(crossCmd.Commands[0].FixtureIDs, c.Commands[1].FixtureIDs[0])
+	if err := validateLanguageFixtures(crossCmd); err == nil {
+		t.Fatal("fixture from another command was admitted")
+	}
+
+	if len(c.Language.Limits) < 2 || len(c.Language.Limits[1].BoundaryFixtures) == 0 {
+		t.Fatal("catalog must have at least two limits with boundary fixtures")
+	}
+	crossLim := c
+	crossLim.Language.Limits = slices.Clone(c.Language.Limits)
+	crossLim.Language.Limits[0].BoundaryFixtures = slices.Clone(c.Language.Limits[0].BoundaryFixtures)
+	crossLim.Language.Limits[0].BoundaryFixtures = append(crossLim.Language.Limits[0].BoundaryFixtures, c.Language.Limits[1].BoundaryFixtures[0])
+	if err := validateLanguageFixtures(crossLim); err == nil {
+		t.Fatal("boundary fixture from another limit was admitted")
 	}
 }
 

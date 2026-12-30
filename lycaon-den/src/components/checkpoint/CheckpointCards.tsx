@@ -17,6 +17,7 @@ import { ApprovalCard } from "./ApprovalCard.tsx";
 import { effectiveConsequence, isHighRiskBand } from "./approval-consequence.ts";
 import { setDockVisibleCheckpointId } from "../../chat/checkpoint/redirect-target.ts";
 import { createCheckpointDecisions } from "./checkpoint-decisions.ts";
+import { canSafelySkipReviewPath } from "./review-path-skip.ts";
 import { projectMatchesDir } from "../../api/project-path.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -148,6 +149,46 @@ export function CheckpointCards(props: Props) {
       projectMatchesDir(p, props.projectDir),
     )?.id;
 
+  const [skipEligibleId, setSkipEligibleId] = createSignal<string | null>(null);
+  createEffect(
+    () => {
+      const cp = expanded();
+      if (cp?.kind !== CHECKPOINT_KIND.CONTENT_APPLY) return null;
+      return {
+        id: cp.checkpointId,
+        pid: projectId(),
+        path: cp.content_apply?.path?.trim() ?? "",
+        tool: cp.content_apply?.tool?.trim() || "write",
+      };
+    },
+    (target) => {
+      setSkipEligibleId(null);
+      if (!target || !target.pid || !target.path) return;
+      let active = true;
+      try {
+        void Promise.resolve(untrack(() => props.client, false).getReviewSettings(target.pid))
+          .then((cfg) => {
+            if (
+              active &&
+              canSafelySkipReviewPath(
+                cfg.owned_review_paths,
+                target.tool,
+                target.path,
+                undefined,
+                cfg.inherited_review_paths,
+              )
+            ) {
+              setSkipEligibleId(target.id);
+            }
+          })
+          .catch(() => {});
+      } catch {
+        // Fail closed when review settings cannot be queried.
+      }
+      return () => { active = false; };
+    },
+  );
+
   const notices = useNotices();
 
   const decisions = createCheckpointDecisions({
@@ -226,8 +267,8 @@ export function CheckpointCards(props: Props) {
             }
             onContentApply={(body) => void decisions.onContentApply(checkpoint(), body)}
             onSkipReviewPath={
-              checkpoint().kind === CHECKPOINT_KIND.CONTENT_APPLY
-                ? (mode) => void decisions.skipReviewPath(checkpoint(), mode)
+              checkpoint().kind === CHECKPOINT_KIND.CONTENT_APPLY && skipEligibleId() === checkpoint().checkpointId
+                ? (mode, selection) => void decisions.skipReviewPath(checkpoint(), mode, selection)
                 : undefined
             }
             minimized={minimized()}

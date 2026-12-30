@@ -36,6 +36,53 @@ func TestValidateUserInteractionGatesRejectsMismatchedFeedbackPhase(t *testing.T
 	}
 }
 
+func TestIntakeGateMissingAdviceIsAcceptedByValidator(t *testing.T) {
+	m := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "intake-missing-gate",
+		Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:           "intake",
+				Intake:       []string{"security_scope"},
+				CompleteWhen: vocabulary.CompleteWhenGatesSatisfied,
+				Next:         "done",
+			},
+			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
+		},
+	})
+	errs := ValidatePrimitiveManifest(m)
+	var diag *api.ComposeValidationError
+	for i := range errs {
+		if errs[i].Code == "intake_gate_missing" {
+			diag = &errs[i]
+			break
+		}
+	}
+	if diag == nil {
+		t.Fatalf("expected intake_gate_missing diagnostic, got %+v", errs)
+	}
+
+	// Follow the diagnostic's Replacement advice: if it recommends hitl_consulted,
+	// try that (which fails); if it names user_decision_received:<key>, apply that gate.
+	var advisedGate string
+	switch {
+	case strings.Contains(diag.Replacement, "hitl_consulted"):
+		advisedGate = "hitl_consulted:security_scope"
+	case strings.Contains(diag.Replacement, "user_decision_received:security_scope"):
+		advisedGate = "user_decision_received:security_scope"
+	default:
+		t.Fatalf("diagnostic replacement did not name a usable gate: %q", diag.Replacement)
+	}
+
+	m.PhaseDefs[0].Gates = []string{advisedGate}
+	retryErrs := ValidatePrimitiveManifest(m)
+	for _, e := range retryErrs {
+		if e.Code == "intake_gate_missing" {
+			t.Fatalf("applying advised gate %q still failed with intake_gate_missing (replacement was %q): %+v", advisedGate, diag.Replacement, retryErrs)
+		}
+	}
+}
+
 func TestValidateUserInteractionGatesAcceptsHitlConsultedWithoutOnEnter(t *testing.T) {
 	m := workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID:      "freeform-hitl",
@@ -94,5 +141,42 @@ func TestValidateUserInteractionGatesRejectsDecisionMismatch(t *testing.T) {
 	}
 	if !strings.Contains(errs[0].Code, "decision_gate") {
 		t.Fatalf("errs = %+v", errs)
+	}
+}
+
+func TestValidateUserInteractionGatesReportsActualPredicateField(t *testing.T) {
+	m := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "field-accuracy",
+		Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:           "review",
+				EntryWhen:    "user_feedback_received:missing_entry",
+				CompleteWhen: vocabulary.CompleteWhenGatesSatisfied,
+				Gates:        []string{"user_feedback_received:missing_gate"},
+				Transitions: []workflowdef.PhaseTransitionDef{
+					{ID: "approve", To: "done", When: "user_decision:missing_choice,yes"},
+				},
+				Next: "done",
+			},
+			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
+		},
+	})
+	errs := ValidateUserInteractionGates(m)
+	gotFields := map[string]bool{}
+	for _, e := range errs {
+		gotFields[e.Field] = true
+	}
+	for _, want := range []string{
+		"phases[review].entry_when",
+		"phases[review].gates[0]",
+		"phases[review].transitions[approve].when",
+	} {
+		if !gotFields[want] {
+			t.Fatalf("expected diagnostic on field %q, got fields %+v (errs=%+v)", want, gotFields, errs)
+		}
+	}
+	if gotFields["phases[review].complete_when"] {
+		t.Fatalf("unexpected diagnostic attributed to phases[review].complete_when: %+v", errs)
 	}
 }

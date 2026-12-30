@@ -274,4 +274,52 @@ describe("project session presentation", () => {
     expect(store.state.projectId).toBe("b");
     expect(store.state.total).toBe(7);
   });
+
+  it("follows next_cursor to load pinned chats beyond the first 200", async () => {
+    const makeRow = (id: string, pinRank?: number) => ({
+      id,
+      project_id: "p-many",
+      owner_person_id: "me",
+      title: id,
+      posture: "spec" as const,
+      mode: "chat" as const,
+      started: true,
+      status: "idle" as const,
+      ...(pinRank !== undefined ? { pin_rank: pinRank } : {}),
+      message_count: 1,
+      created_at: "2026-01-01T00:00:00Z",
+      activity_at: "2026-01-01T00:00:00Z",
+    });
+    const page1Pinned = Array.from({ length: 200 }, (_, i) => makeRow(`pin-${i}`, i + 1));
+    const page2Pinned = Array.from({ length: 5 }, (_, i) => makeRow(`pin-${200 + i}`, 201 + i));
+    const unpinned = [makeRow("u-1"), makeRow("u-2")];
+
+    const listProjectSessions = vi.fn().mockImplementation(
+      (_projectId: string, opts: ListOpts & { cursor?: string }) => {
+        if (opts.pinned === true) {
+          if (!opts.cursor) {
+            return Promise.resolve({ sessions: page1Pinned, total: 205, next_cursor: "pin-page-2" });
+          }
+          if (opts.cursor === "pin-page-2") {
+            return Promise.resolve({ sessions: page2Pinned, total: 205 });
+          }
+        }
+        return Promise.resolve({ sessions: unpinned, total: 2 });
+      },
+    );
+    const client = { listProjectSessions };
+    const store = createProjectSessionsStore(
+      () => client as never,
+      { onSessionEvent: () => () => {} },
+    );
+    store.setProject("p-many");
+    await vi.waitFor(() => expect(store.state.loaded).toBe(true));
+    expect(store.state.total).toBe(207);
+    expect(store.state.rows.length).toBe(207);
+    expect(store.state.rows.some((r) => r.id === "pin-204")).toBe(true);
+    expect(listProjectSessions).toHaveBeenCalledWith(
+      "p-many",
+      expect.objectContaining({ pinned: true, cursor: "pin-page-2" }),
+    );
+  });
 });

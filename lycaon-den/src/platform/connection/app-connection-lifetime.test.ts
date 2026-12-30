@@ -190,10 +190,10 @@ describe("connection service lifetime", () => {
       lastSubscribeOptions?.onOpen?.("initial");
       lastSubscribeOptions?.onOpen?.("resume");
       lastSubscribeOptions?.onOpen?.("reconnect");
-      expect(events).toEqual([
+      await vi.waitFor(() => expect(events).toEqual([
         { projectId: "proj-42", detail: { kind: "resync" } },
         { projectId: "proj-42", detail: { kind: "resync" } },
-      ]);
+      ]));
     } finally {
       unsubscribe();
       stop();

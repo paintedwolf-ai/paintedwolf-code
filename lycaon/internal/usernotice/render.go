@@ -43,13 +43,8 @@ func RenderNoticeCopy(copy NoticeCopy, ctx map[string]any) NoticeCopy {
 	if len(copy.Actions) > 0 {
 		renderedActions = make([]string, 0, len(copy.Actions))
 		for _, a := range copy.Actions {
-			if strings.Contains(a, "{{") || strings.Contains(a, "{%") {
-				rendered := renderFieldTemplate(a, ctx)
-				if rendered != "" {
-					renderedActions = append(renderedActions, rendered)
-				}
-			} else if strings.TrimSpace(a) != "" {
-				renderedActions = append(renderedActions, a)
+			if rendered := renderFieldTemplate(a, ctx); rendered != "" {
+				renderedActions = append(renderedActions, rendered)
 			}
 		}
 	}

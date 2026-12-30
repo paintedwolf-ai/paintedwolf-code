@@ -216,6 +216,11 @@ func isSimpleRustCharLiteral(span string) bool {
 	return r != utf8.RuneError && size == len(inner) && r != '\'' && r != '\\' && r != '\n' && r != '\r'
 }
 
+func lineHasSlashBefore(text string, offset int) bool {
+	lineStart := strings.LastIndexByte(text[:offset], '\n') + 1
+	return strings.IndexByte(text[lineStart:offset], '/') >= 0
+}
+
 func quoteNeedsSyntaxValidation(language, text string, offset, next int, closed bool, lastSlashMarker int) bool {
 	if lastSlashMarker < offset {
 		return false
@@ -231,6 +236,9 @@ func quoteNeedsSyntaxValidation(language, text string, offset, next int, closed 
 	}
 	if isTemplateLanguage(language) {
 		if !closed {
+			return true
+		}
+		if lineHasSlashBefore(text, offset) {
 			return true
 		}
 		if language == "tsx" && text[offset] == '\'' && hasSlashCommentMarker(text[offset:next]) {

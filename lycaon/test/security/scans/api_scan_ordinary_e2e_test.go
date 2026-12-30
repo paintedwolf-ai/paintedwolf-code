@@ -6,10 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/security"
@@ -43,7 +45,7 @@ type ordinaryScanProject struct {
 
 func loadOrdinaryScanProject(t *testing.T) ordinaryScanProject {
 	t.Helper()
-	path := filepath.Join(security.ScanFixtureDir(t), "..", "opengrep-projects", "ordinary-javascript.yaml")
+	path := filepath.Join(security.TestdataDir(t), "opengrep-projects", "ordinary-javascript.yaml")
 	raw, err := os.ReadFile(path)
 	testutil.FailErr(t, "read ordinary project corpus", err)
 	var corpus struct {
@@ -75,8 +77,14 @@ func ordinaryScanExpectedDiagnostics(t *testing.T, fixture ordinaryScanProject) 
 
 func materializeOrdinaryScanProject(t *testing.T, fixture ordinaryScanProject) string {
 	t.Helper()
+	filePaths := slices.Sorted(maps.Keys(fixture.Files))
+	digestPaths := slices.Sorted(maps.Keys(fixture.Provenance.SourceSHA256))
+	if !slices.Equal(filePaths, digestPaths) {
+		t.Fatalf("ordinary project files %v do not match provenance digest paths %v", filePaths, digestPaths)
+	}
 	project := t.TempDir()
-	for path, source := range fixture.Files {
+	for _, path := range filePaths {
+		source := fixture.Files[path]
 		if !filepath.IsLocal(path) || filepath.ToSlash(filepath.Clean(path)) != path {
 			t.Fatalf("invalid ordinary project path %q", path)
 		}

@@ -68,7 +68,7 @@ class KWinProcessTests(unittest.TestCase):
                     plasma.process(4242, {'kwin_wayland_wrapper'})
                 with self.assertRaises(ValueError):
                     plasma.process(4243, {'kwin_wayland'})
-            with proc(root), patch.object(Executable, 'image', SimpleNamespace(**{**vars(IMAGE), 'st_uid': UID})), \
+            with proc(root), patch.object(Executable, 'image', SimpleNamespace(**{**vars(IMAGE), 'st_uid': 1000})), \
                     self.assertRaises(ValueError):
                 plasma.process(4242, {'kwin_wayland'})
             with proc(root), patch.object(Executable, 'image', SimpleNamespace(**{**vars(IMAGE), 'st_mode': stat.S_IFREG | 0o775})), \

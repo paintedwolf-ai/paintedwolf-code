@@ -28,9 +28,10 @@ export function isAbsolutePath(
 export function normalizePathForJail(
   path: string,
   platform: TauriPlatform | null = tauriPlatform(),
+  preserveWhitespace = false,
 ): string {
   const windows = platform === TAURI_PLATFORM.WINDOWS;
-  let p = path.trim();
+  let p = preserveWhitespace ? path : path.trim();
   if (windows) p = p.replace(/\//g, "\\");
   else p = p.replace(/\\/g, "/");
 
@@ -64,9 +65,10 @@ export function pathIsUnderProjectRoots(
   absolutePath: string,
   projectRoots: readonly string[],
   platform: TauriPlatform | null = tauriPlatform(),
+  preserveWhitespace = false,
 ): boolean {
   if (!isAbsolutePath(absolutePath, platform)) return false;
-  const path = normalizePathForJail(absolutePath, platform);
+  const path = normalizePathForJail(absolutePath, platform, preserveWhitespace);
   if (!path) return false;
   const windows = platform === TAURI_PLATFORM.WINDOWS;
   const cmp = (a: string, b: string) =>

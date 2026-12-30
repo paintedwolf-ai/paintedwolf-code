@@ -59,7 +59,14 @@ func (m *Service) AppendContinuation(ctx context.Context, sessionID string, in p
 		msg = rows[0]
 	} else if settle != nil || !errors.Is(err, store.ErrDuplicateMessageID) {
 		return api.Message{}, err
-	} else if stored, getErr := m.transcriptStore.GetMessage(ctx, sessionID, msg.ID); getErr == nil && stored.ID != "" {
+	} else {
+		stored, getErr := m.transcriptStore.GetMessage(ctx, sessionID, msg.ID)
+		if getErr != nil {
+			return api.Message{}, fmt.Errorf("reload duplicate continuation message %s: %w", msg.ID, getErr)
+		}
+		if stored.ID == "" {
+			return api.Message{}, fmt.Errorf("reload duplicate continuation message %s: %w", msg.ID, sql.ErrNoRows)
+		}
 		msg = stored
 	}
 	if m.workflows != nil && !in.IsRecoveryTurn() && api.IsUserInstructionMessage(msg) {

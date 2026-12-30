@@ -98,7 +98,7 @@ describe("app connection events", () => {
     lastSubscribeOptions?.onReconnectAttempt?.(1, 0);
     appStore.actions.setSidecarStatus("disconnected");
     lastSubscribeOptions?.onOpen?.("reconnect");
-    expect(appStore.state.sidecarStatus).toBe("connected");
+    await vi.waitFor(() => expect(appStore.state.sidecarStatus).toBe("connected"));
   });
 
   it("subscribes device-wide when no project is foreground", async () => {

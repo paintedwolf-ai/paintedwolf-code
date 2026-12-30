@@ -213,3 +213,42 @@ func TestSurveyWalkVisitsDeferredDirectoriesAfterTheirSiblings(t *testing.T) {
 		t.Fatalf("order = %s, want %s", got, want)
 	}
 }
+
+func TestSurveyWalkSubtreeCapReportsOnceAtExhaustedFolderDirectlyAndInSubfolder(t *testing.T) {
+	t.Run("reached directly in folder", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTree(t, dir, []string{
+			"big/a.go", "big/b.go", "big/c.go", "big/d.go", "big/e.go",
+			"neighbor/ok.go",
+		})
+		visited, boundaries := surveyWithBoundaries(t, dir, SurveyOptions{Budgets: SurveyBudgets{SubtreeEntries: 3}})
+		if !contains(visited, "neighbor/ok.go") {
+			t.Fatalf("neighbour folder must still be read; visited %v", visited)
+		}
+		if len(boundaries) != 1 || boundaries[0].Rel != "big" || boundaries[0].Reason != BoundarySubtreeCap {
+			t.Fatalf("boundaries = %+v, want single big/subtree_cap", boundaries)
+		}
+	})
+
+	t.Run("reached inside a subfolder", func(t *testing.T) {
+		dir := t.TempDir()
+		// Entering big/sub counts 1 against big, then 3 files inside big/sub
+		// exhaust big's SubtreeEntries=4 limit while walking inside big/sub
+		// (before big/sub's own SubtreeEntries=4 limit is reached).
+		writeTree(t, dir, []string{
+			"big/sub/f1.go", "big/sub/f2.go", "big/sub/f3.go", "big/sub/f4.go",
+			"big/z_after.go",
+			"neighbor/ok.go",
+		})
+		visited, boundaries := surveyWithBoundaries(t, dir, SurveyOptions{Budgets: SurveyBudgets{SubtreeEntries: 4}})
+		if !contains(visited, "neighbor/ok.go") {
+			t.Fatalf("neighbour folder must still be read; visited %v", visited)
+		}
+		if contains(visited, "big/z_after.go") {
+			t.Fatalf("exhausted folder must stop after limit; visited %v", visited)
+		}
+		if len(boundaries) != 1 || boundaries[0].Rel != "big" || boundaries[0].Reason != BoundarySubtreeCap {
+			t.Fatalf("boundaries = %+v, want single big/subtree_cap", boundaries)
+		}
+	})
+}

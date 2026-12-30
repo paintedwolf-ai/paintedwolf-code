@@ -19,26 +19,13 @@ func ProjectByURLID(registry project.Registry, responses *httpio.Responder, w ht
 		responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "id"}, "project id is required")
 		return nil, false
 	}
-	p, err := registry.Get(r.Context(), id)
-	if err != nil {
-		if errors.Is(err, project.ErrNotFound) {
-			responses.Fail(w, wire.ApiErrorCodeProjectNotFound, "project not found")
-			return nil, false
-		}
-		responses.InternalError(w, r, err)
-		return nil, false
-	}
-	return p, true
+	return ProjectByID(registry, responses, w, r, id)
 }
 
 func ProjectByID(registry project.Registry, responses *httpio.Responder, w http.ResponseWriter, r *http.Request, projectID string) (*project.Project, bool) {
 	p, err := registry.Get(r.Context(), projectID)
 	if err != nil {
-		if errors.Is(err, project.ErrNotFound) {
-			responses.Fail(w, wire.ApiErrorCodeProjectNotFound, "project not found")
-			return nil, false
-		}
-		responses.InternalError(w, r, err)
+		responses.ProjectLookupError(w, r, err)
 		return nil, false
 	}
 	return p, true
@@ -51,13 +38,8 @@ func ProjectIDQuery(registry project.Registry, responses *httpio.Responder, w ht
 		responses.FailDetails(w, wire.ApiErrorCodeInvalidQuery, map[string]any{"param": "project_id"}, "project_id is required")
 		return "", "", false
 	}
-	p, err := registry.Get(r.Context(), projectID)
-	if err != nil {
-		if errors.Is(err, project.ErrNotFound) {
-			responses.Fail(w, wire.ApiErrorCodeProjectNotFound, "project not found")
-			return "", "", false
-		}
-		responses.InternalError(w, r, err)
+	p, ok := ProjectByID(registry, responses, w, r, projectID)
+	if !ok {
 		return "", "", false
 	}
 	overlay, err := project.ResolveProjectOverlay(p, "")

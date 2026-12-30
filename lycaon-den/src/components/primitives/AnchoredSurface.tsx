@@ -254,11 +254,13 @@ function surfaceContainsTarget(surface: HTMLElement, target: EventTarget | null)
 
 // Passive tooltips never block Escape for interactive popovers.
 function isTopmostSurface(surface: HTMLElement): boolean {
+  if (!isPresented(surface)) return false;
   const selector = surface.getAttribute("role") === "tooltip"
     ? "[data-den-anchored-surface]"
     : '[data-den-anchored-surface]:not([role="tooltip"])';
-  const surfaces = document.querySelectorAll<HTMLElement>(selector);
-  return surfaces.item(surfaces.length - 1) === surface;
+  const surfaces = Array.from(document.querySelectorAll<HTMLElement>(selector))
+    .filter(isPresented);
+  return surfaces[surfaces.length - 1] === surface;
 }
 
 function yieldsEscapeToFocusedOverlay(

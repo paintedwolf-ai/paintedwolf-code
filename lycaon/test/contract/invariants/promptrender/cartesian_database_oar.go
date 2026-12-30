@@ -9,8 +9,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -45,7 +47,11 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	if !denied {
 		return fmt.Errorf("database program revocation lacks a callable command control")
 	}
-	stops, err := databaseStops()
+	queries, err := databaseRecommendations(s.Catalog)
+	if err != nil {
+		return err
+	}
+	stops, err := databaseStops(queries)
 	if err != nil {
 		return err
 	}
@@ -165,8 +171,47 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	return runDatabaseRedirects(ctx, s, h, cells, sum)
 }
 
-// listScansQuery is the read an unknown scan id recovers with.
-const listScansQuery = "SELECT scan_id, scanner, state FROM scan_runs ORDER BY created_at DESC LIMIT 20"
+// Use the same recovery queries for route checks and schema execution.
+// Dynamic record examples come from the record catalog and the refusal data.
+func databaseRecommendations(catalog *extpacks.EffectiveCatalog) (map[string][]string, error) {
+	queries := make(map[string][]string)
+	for _, id := range catalog.LoadedUnitIDs() {
+		if extpacks.KindRootForUnitID(id) != extpacks.NextStepsKindRoot {
+			continue
+		}
+		content, _, ok := catalog.UnitContent(id)
+		if !ok {
+			return nil, fmt.Errorf("missing next steps for %s", id)
+		}
+		ns, err := oar.DecodeNextSteps(content)
+		if err != nil {
+			return nil, fmt.Errorf("decode %s: %w", id, err)
+		}
+		queries[id] = sqliteQueries(ns.Steps)
+	}
+	for _, code := range []policycode.Code{policycode.ScanNotFound, policycode.ScanPassNotFound} {
+		if len(queries[extpacks.NextStepsUnitID(code.String())]) != 1 {
+			return nil, fmt.Errorf("%s needs one database recovery query", code)
+		}
+	}
+	return queries, nil
+}
+
+func sqliteQueries(steps []oar.NextStep) []string {
+	var queries []string
+	for _, step := range steps {
+		if step.Complete && len(step.Program) > 1 && step.Program[0] == "sqlite3" {
+			for i, word := range step.Program[1:] {
+				if slices.Contains(step.Operands, i+1) || strings.HasPrefix(word, "-") || strings.HasPrefix(word, ".") || strings.Contains(word, "{{") {
+					continue
+				}
+				queries = append(queries, word)
+			}
+		}
+		queries = append(queries, sqliteQueries(step.Or)...)
+	}
+	return queries
+}
 
 type databaseStopCase struct {
 	kind              shell.ErrorKind
@@ -185,8 +230,11 @@ type databaseStopCase struct {
 	rootsMore int
 }
 
-func databaseStops() ([]databaseStopCase, error) {
+func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
+	listScansQuery := queries[extpacks.NextStepsUnitID(policycode.ScanNotFound.String())][0]
+	listPassesQuery := queries[extpacks.NextStepsUnitID(policycode.ScanPassNotFound.String())][0]
 	missingScan := &scan.DrilldownReject{Code: policycode.ScanNotFound}
+	missingPass := &scan.DrilldownReject{Code: policycode.ScanPassNotFound}
 	unknownVersion := &sourcerelations.VersionError{Path: "src/server.go", Version: "v_unknown"}
 	versions, _ := unknownVersion.RejectData()["records_example"].(string)
 	cases := []databaseStopCase{
@@ -199,6 +247,8 @@ func databaseStops() ([]databaseStopCase, error) {
 		{kind: shell.Execution, saved: true, lostRows: true},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery, revoked: true},
+		{kind: shell.RecordsCoded, coded: missingPass, command: listPassesQuery},
+		{kind: shell.RecordsCoded, coded: missingPass, command: listPassesQuery, revoked: true},
 		{kind: shell.RecordsCoded, coded: unknownVersion, relation: string(recordrelations.SourceChanges), command: versions},
 		{kind: shell.RecordsCoded, coded: unknownVersion, relation: string(recordrelations.SourceChanges), command: versions, fallback: true},
 		{kind: shell.RecordsCoded, coded: &sourcerelations.VersionError{Path: "src/server.go", Version: "v_old", Lost: true}, relation: string(recordrelations.SourceChanges), command: versions, revoked: true},

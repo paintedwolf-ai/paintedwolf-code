@@ -111,7 +111,7 @@ export function WalkGitReview(props: Props) {
     const index = before ? displayed.value.commit.parents.indexOf(before) : -1;
     return index >= 0 ? index + 1 : 1;
   };
-  createEffect(() => [live(), props.projectId, props.sessionId, props.client, props.step.change.id, movement(), parent()], () => {
+  createEffect(() => [live(), props.projectId, props.sessionId, props.client, props.step.change.id, movement(), parent(), query.displayed()?.source.key], () => {
     cancelFileOpen();
     setLoadingMore(false); setOpening(null);
   });
@@ -148,7 +148,9 @@ export function WalkGitReview(props: Props) {
     try {
       const comparison = await loadComparisonSnapshot(source.client, source.projectId,
         { kind: "git_change", change_id: source.changeId, path: file.path, movement: source.opts.movement, parent: source.opts.parent }, source.opts.sessionId, controller.signal);
-      if (!controller.signal.aborted) props.onOpenGitFile(step, held, file, comparison);
+      if (!controller.signal.aborted && query.displayed()?.source.key === source.key) {
+        props.onOpenGitFile(step, held, file, comparison);
+      }
     } catch (failure) { if (!controller.signal.aborted) reportSurfaceFailure(GIT_REVIEW_FILE_FAILED, failureOf(failure), source.projectId); }
     finally {
       if (openRequest?.controller === controller) {

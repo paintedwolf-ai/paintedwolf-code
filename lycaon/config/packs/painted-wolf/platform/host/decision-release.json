@@ -87,7 +87,7 @@
       "handoff_release_all": "Release every path reservation held by the caller agent on the session plane.",
       "handoff_reserve": "Record session-folder-relative path reservations on the parent session plane (informational; merge resolves overlaps).",
       "held_result": "Read a held call by its handle, running or settled with its original outcome, codes, and result. wait_ms waits up to 30 s for a running call.",
-      "held_stop": "Cancel a running held call. Request once, then wait on the handle or read call_result.",
+      "held_stop": "Cancel a running held call. Request once, then wait on the handle or read held_result.",
       "http_request": "Send one bounded request to an API, webhook, or service endpoint and return its status, headers, and raw body.",
       "jq": "Query JSON, YAML, or TOML via sandboxed jq. Pass limit/offset for literal values[].",
       "jq_edit": "Update a JSON, YAML, or TOML document with a jq program and write the result in the same format, in place or to dest. The program returns the whole document (`.a.b = 1`, `del(.x)`, `.items |= map(...)`). Unchanged values keep their literals, key order, and YAML comments; syntax a rewrite would lose is refused (JQ_EDIT_LOSSY).",

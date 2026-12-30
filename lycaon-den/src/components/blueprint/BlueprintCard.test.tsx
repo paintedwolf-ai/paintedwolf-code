@@ -1,4 +1,4 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
 import type { BlueprintMeta } from "../../api/types.ts";
@@ -175,6 +175,31 @@ describe("BlueprintCard", () => {
     screen.getByTestId("blueprint-card-toggle").click();
     flush();
     expect(screen.getByTestId("blueprint-card-body")).toBeTruthy();
+  });
+
+  it("keeps a decided card folded when its text arrives", () => {
+    const [content, setContent] = createSignal<string | null>(null);
+    const view = blueprintCardViewFromMeta(meta({
+      status: "approved", phase: "building", can_approve: false, collapsed: true, show_actions: false,
+    }));
+    render(() => (
+      <BlueprintCard
+        anchorId="m-blueprint"
+        view={view}
+        blueprintName="Plan"
+        content={content()}
+        loading={content() === null}
+        warning={null}
+        onRevise={vi.fn()}
+        onOpen={vi.fn()}
+      />
+    ));
+    flush(() => setContent("## Goal\n\nBravo"));
+    expect(screen.queryByTestId("blueprint-card-body")).toBeNull();
+    expect(screen.queryByTestId("blueprint-approve")).toBeNull();
+    screen.getByTestId("blueprint-card-toggle").click();
+    flush();
+    expect(screen.getByTestId("blueprint-card-body").textContent).toContain("Bravo");
   });
 
   // A stub carries nothing beyond the title row, so there is nothing to toggle.

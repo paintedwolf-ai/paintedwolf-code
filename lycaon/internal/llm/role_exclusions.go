@@ -139,13 +139,7 @@ func MatchModelIDPattern(pattern, id string) (bool, error) {
 		if expr == "" {
 			return false, fmt.Errorf("empty re: pattern")
 		}
-		if !strings.HasPrefix(expr, "^") {
-			expr = "^" + expr
-		}
-		if !strings.HasSuffix(expr, "$") {
-			expr += "$"
-		}
-		re, err := regexp.Compile(expr)
+		re, err := regexp.Compile("^(?:" + expr + ")$")
 		if err != nil {
 			return false, err
 		}

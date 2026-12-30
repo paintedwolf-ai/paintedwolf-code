@@ -1,7 +1,8 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
 title: Nothing to cancel
-message: That message already reached the turn, so there is nothing left to cancel.
+message: There is no queued message waiting to be sent.
 suggested_action: Send a new message if you want to change direction.
 scenarios:
   - id: default
+    vars: {}

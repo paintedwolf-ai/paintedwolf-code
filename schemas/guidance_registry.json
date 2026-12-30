@@ -43,10 +43,10 @@
       "summary": "Artifact {{ paintedwolf.ref }} has unsupported preview type {{ paintedwolf.ask_artifact_mime }}."
     },
     "ASK_USER_COMPARE_ARITY": {
-      "branch_instruction": "Branch on Code ASK_USER_COMPARE_ARITY; narrow the comparison without discarding a material alternative",
+      "branch_instruction": "Branch on Code ASK_USER_COMPARE_ARITY; adjust the artifact count to between 2 and the comparison limit",
       "category": "recoverable",
       "emit": "guard:ask_user",
-      "summary": "The comparison includes {{ paintedwolf.ask_artifact_count }} distinct artifacts; the current limit is {{ paintedwolf.ask_artifact_limit }}."
+      "summary": "The comparison includes {{ paintedwolf.ask_artifact_count }} distinct artifacts; the allowed range is 2 to {{ paintedwolf.ask_artifact_limit }}."
     },
     "ASK_USER_COMPARE_OPTIONS": {
       "branch_instruction": "Branch on Code ASK_USER_COMPARE_OPTIONS; omit options and pass artifacts only",
@@ -122,10 +122,10 @@
       "summary": "The requested response_type {{ paintedwolf.response_type }} is not supported."
     },
     "ASK_USER_REVIEW_OPTIONS": {
-      "branch_instruction": "Branch on Code ASK_USER_REVIEW_OPTIONS; omit options and pass one artifact",
+      "branch_instruction": "Branch on Code ASK_USER_REVIEW_OPTIONS; keep all review artifacts and omit options",
       "category": "recoverable",
       "emit": "guard:ask_user",
-      "summary": "ask_user with 1 artifact synthesizes Approve / Request changes / Reject; caller must not pass options or multi_choice."
+      "summary": "ask_user for artifact review synthesizes Approve / Request changes / Reject; caller must not pass options or multi_choice."
     },
     "ASK_USER_SECRET_ARTIFACTS_FORBIDDEN": {
       "branch_instruction": "Correct the structured request without downgrading protected input",
@@ -1590,10 +1590,10 @@
       "summary": "MCP tool {{ tool }} failed with machine code {{ mcp_error_code }}.{% if paintedwolf.detail %} Detail: {{ paintedwolf.detail }}.{% endif %}"
     },
     "MCP_CONSENT_STATE_UNAVAILABLE": {
-      "branch_instruction": "Report the consent-storage failure and preserve the pending action",
+      "branch_instruction": "{% if paintedwolf.mcp_definition_changed %}Report the changed tool definition so the user can resync the provider and retry{% else %}{% if paintedwolf.mcp_tool_removed %}Report that the provider no longer offers this tool so the user can resync it{% else %}Report the consent-storage failure and preserve the pending action{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:mcp",
-      "summary": "The accepted tool definition could not be saved for MCP provider {{ paintedwolf.provider }}."
+      "summary": "{% if paintedwolf.mcp_definition_changed %}The live definition of MCP tool {{ tool }} on provider {{ paintedwolf.provider }} changed since the provider was last synced.{% else %}{% if paintedwolf.mcp_tool_removed %}MCP provider {{ paintedwolf.provider }} no longer offers tool {{ tool }}.{% else %}The accepted tool definition could not be saved for MCP provider {{ paintedwolf.provider }}.{% endif %}{% endif %}"
     },
     "MCP_TOOL_ERROR": {
       "branch_instruction": "Branch on Code; prefer peers that declare a code on IsError results",
@@ -2337,7 +2337,7 @@
       "summary": "{{ tool }} could not find old_string in render handle \"{{ paintedwolf.handle }}\"."
     },
     "REPLACE_LINES_BEYOND_EOF": {
-      "branch_instruction": "Branch on Code; lower the line range or re-read total_lines",
+      "branch_instruction": "Branch on Code; lower the line range within total_lines after a fresh read",
       "category": "recoverable",
       "emit": "guard:replace_lines",
       "summary": "The line-range replacement on {{ paintedwolf.path }} range {{ paintedwolf.start_line }}–{{ paintedwolf.end_line }} exceeds file length ({{ paintedwolf.total_lines }} lines)."

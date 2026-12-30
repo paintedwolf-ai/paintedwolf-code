@@ -142,8 +142,10 @@ func (s *conformanceSweep) probeSuccessPaths(ctx context.Context, stages ...succ
 		}
 		if op.keyed() {
 			s.checkIdempotent(ctx, ex)
+			s.outcomes.replayedOps[op.ID] = true
 			if op.ID == s.firstUseOp {
 				s.checkConcurrentFirstUse(ctx, ex)
+				s.outcomes.concurrentFirstUseOps[op.ID] = true
 			}
 			s.outcomes.replayed++
 		}
@@ -272,11 +274,23 @@ func (s *conformanceSweep) checkCoverage() {
 		}
 		s.findings.add(ruleOperationsSucceed, op.ID, "success", "never answered a success; last answer %s", s.outcomes.lastAnswer[op.ID])
 	}
-	keyed := 0
+	keyed, firstUseMatches := 0, 0
 	for _, op := range s.ops {
-		if op.keyed() {
-			keyed++
+		if !op.keyed() {
+			continue
 		}
+		keyed++
+		if !s.outcomes.replayedOps[op.ID] {
+			s.findings.add(ruleKeyedOperationsAreIdempotent, op.ID, "replay", "keyed operation was never replayed; last answer %s", s.outcomes.lastAnswer[op.ID])
+		}
+		if op.ID == s.firstUseOp {
+			firstUseMatches++
+		}
+	}
+	if firstUseMatches != 1 {
+		s.findings.add(ruleKeyedOperationsAreIdempotent, s.firstUseOp, "concurrent first use", "matched %d keyed operations, want exactly one", firstUseMatches)
+	} else if !s.outcomes.concurrentFirstUseOps[s.firstUseOp] {
+		s.findings.add(ruleKeyedOperationsAreIdempotent, s.firstUseOp, "concurrent first use", "concurrent first-use check never ran; last answer %s", s.outcomes.lastAnswer[s.firstUseOp])
 	}
 	s.findings.note("success path: %d of %d operations answered a validated success", covered, len(s.ops))
 	s.findings.note("idempotency: %d of %d keyed operations replayed", s.outcomes.replayed, keyed)

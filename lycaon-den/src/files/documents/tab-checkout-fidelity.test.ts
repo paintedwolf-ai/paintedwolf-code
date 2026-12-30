@@ -1,0 +1,245 @@
+// @vitest-environment jsdom
+import "../../test/document-outbox-fixture.ts";
+import { createRoot, flush } from "solid-js";
+import { afterEach, expect, it, vi } from "vitest";
+import { LycaonApiError } from "../../api/http.ts";
+import type { LycaonClient } from "../../api/client.ts";
+import type { SourceWorkspace } from "../../api/types.ts";
+import { createWorktreeChoiceScope, resetWorktreeInventoryForTests } from "../../components/git/worktree-inventory.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { catalogSession, worktreeEntry } from "../../test/worktree-catalog.ts";
+import { at, required } from "../../test/at.ts";
+import { DocumentFixture } from "../../test/document-fixture.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { filesControllerFixture, controllerSource } from "../../test/files-controller-fixture.ts";
+import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
+import { configureEditorDocuments, resetEditorDocumentsForTests } from "./editor-document.ts";
+import { createBufferLoading } from "./files-buffer-loading.ts";
+import { filesBufferText } from "./files-buffer-state.ts";
+import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
+import {
+  loadClosedBufferRingStore, parseClosedBufferRing, resetClosedBufferRingForTests, toClosedBufferRingStore,
+} from "../tabs/closed-buffer-ring.ts";
+import { createFilesTabCommands } from "../tabs/files-tab-commands.ts";
+
+const project = "tabs";
+const path = "same.ts";
+const branch = (id: string) => id === "main" ? "" : "worktree:" + id;
+const address = { rootId: "root", rootLabel: "Repo", path, intent: "permanent" as const };
+
+function workspace(...ids: string[]): SourceWorkspace {
+  return {
+    workspace_id: ids.join("+"), session_scoped: false,
+    roots: ids.map((id, i) => ({
+      id: i ? "other" : "root", path: "/" + id, branch_id: branch(id), repo_id: "repo-" + i, worktree_id: id,
+      watch: { state: "live", recursive: true, unwatched_directories: 0 },
+    })),
+    outside_root_id: "outside", inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
+  };
+}
+
+afterEach(() => {
+  resetWorktreeInventoryForTests();
+  resetEditorDocumentsForTests();
+  resetProjectFilesForTests();
+  resetClosedBufferRingForTests();
+});
+
+function fixture(shown: SourceWorkspace, stale = false, host?: DocumentFixture) {
+  const f = filesControllerFixture(project);
+  adoptFilesWorkspaceRoots(project, shown);
+  const openEditorDocument = vi.fn<LycaonClient["openEditorDocument"]>()
+    .mockRejectedValue(new LycaonApiError("Read only", 422, "source_read_only"));
+  const getProjectSource = vi.fn<LycaonClient["getProjectSource"]>(async (_pid, requested, opts) => {
+    const ids = typeof opts?.worktreeId === "string" ? [opts.worktreeId] : opts?.worktreeId ?? ["linked"];
+    const id = required(ids.find(wt => wt !== "second"));
+    return controllerSource("text in " + id, {
+      path: requested, file_id: "stable-" + id, workspace_id: stale ? "old" : [...ids].sort().join("+"), writable: false,
+    });
+  });
+  if (host) openEditorDocument.mockResolvedValue(host.snapshot());
+  const getSourceWorkspace = vi.fn<LycaonClient["getSourceWorkspace"]>(async (_pid, session, id) => {
+    const only = workspace(typeof id === "string" ? id : "main", session ? "second" : "other-main");
+    if (!session) at(only.roots, 1).branch_id = "";
+    return only;
+  });
+  const client = stubClient({ openEditorDocument, getProjectSource, getSourceWorkspace,
+    syncEditorDocument: host?.sync, submitEditorDocumentUpdate: host?.submit,
+    publishEditorDocumentPresence: vi.fn(async () => undefined), leaveEditorDocument: vi.fn(async () => undefined),
+    getProjectSourceFormatSettings: vi.fn(async () => ({ path, root_id: "root", sources: [], config_names: [] })),
+  });
+  const disconnect = host && configureEditorDocuments(project, () => client, f.scope.sourceSessionId, {
+    get: key => f.state().byKey[key], all: () => Object.values(f.state().byKey),
+  }, () => shown.workspace_id);
+  const refresh = vi.fn(() => false);
+  const { loader, dispose } = createRoot(dispose => ({
+    dispose, loader: createBufferLoading({
+      ...f.scope, client: () => client, live: () => true, filesWorkspaceId: () => shown.workspace_id,
+      dropFileVersionState: vi.fn(), loadVersionHistory: vi.fn(), setSaveError: vi.fn(), refreshProjectWorkspace: refresh,
+    }),
+  }));
+  const tabs = createFilesTabCommands({
+    ...f.scope, aimedKey: () => null, stripOrder: () => f.state().order, tabsElement: () => undefined,
+    setSaveError: vi.fn(), dropFileVersionState: vi.fn(), loadBuffer: loader.loadBuffer,
+    setBulkClose: vi.fn(), setConfirm: vi.fn(),
+  });
+  const buffer = () => at(Object.values(f.state().byKey), 0);
+  const load = async () => {
+    loader.loadBuffer(buffer());
+    await vi.waitFor(() => expect(!buffer().loading || refresh.mock.calls.length > 0).toBe(true));
+  };
+  return { buffer, load, tabs, refresh, openEditorDocument, getProjectSource, dispose: () => {
+    disconnect?.();
+    dispose();
+    host?.doc.destroy();
+  } };
+}
+
+it.each([["main", "linked"], ["linked", "main"]])("loads a restored %s tab while %s is shown", async (id, shown) => {
+  const f = fixture(workspace(shown));
+  try {
+    openFilesBuffer(project, { ...address, branchId: branch(id), worktreeId: id });
+    await f.load();
+    expect(filesBufferText(f.buffer())).toBe("text in " + id);
+    expect(f.buffer().key).toBe("file:stable-" + id);
+    expect(f.refresh).not.toHaveBeenCalled();
+  } finally { f.dispose(); }
+});
+
+it.each(["main", "linked"])("rejects a stale answer for the displayed %s checkout", async id => {
+  const f = fixture(workspace(id), true);
+  try {
+    openFilesBuffer(project, address);
+    await f.load();
+    expect(f.refresh).toHaveBeenCalledExactlyOnceWith("old");
+    expect(filesBufferText(f.buffer())).toBe("");
+  } finally { f.dispose(); }
+});
+
+it("opens a displayed file with both repositories in the workspace", async () => {
+  const f = fixture(workspace("linked", "second"));
+  try {
+    openFilesBuffer(project, address);
+    await f.load();
+    expect(f.openEditorDocument.mock.calls[0]?.[3]).toEqual(["linked", "second"]);
+    expect(f.getProjectSource.mock.calls[0]?.[2]?.worktreeId).toEqual(["linked", "second"]);
+    expect(f.refresh).not.toHaveBeenCalled();
+    expect(filesBufferText(f.buffer())).toBe("text in linked");
+  } finally { f.dispose(); }
+});
+
+it.each([
+  { own: "linked", refused: "second" },
+  { own: "linked", refused: "linked" },
+  { own: "main", refused: "second" },
+  { own: "main", refused: "main" },
+])("reads the $own tab only if it survives removal of $refused", async ({ own, refused }) => {
+  const shown = workspace(own, "second");
+  const f = fixture(shown);
+  const appStore = createAppStore();
+  const inventory = stubClient({
+    listGitWorktrees: async (_pid: string, repo: string) => {
+      const id = repo === "repo-0" ? own : "second";
+      return { repo_id: repo, worktrees: [worktreeEntry(id, { available: id !== refused,
+        is_project_checkout: id === "main", kind: id === "main" ? "primary" : "linked" })],
+        ...(id === "main" ? { project_checkout_id: "main", bound_worktree_id: "linked" } : {}) };
+    },
+  });
+  const scope = createWorktreeChoiceScope({ appStore, client: () => inventory, activeProjectId: () => null, loadRepos: async () => [] });
+  try {
+    appStore.actions.setCurrentSession(catalogSession("chat", project));
+    appStore.actions.setGitWorktreeTarget(project, "chat", "repo-0", own);
+    appStore.actions.setGitWorktreeTarget(project, "chat", "repo-1", "second");
+    flush();
+    openFilesBuffer(project, address);
+    f.getProjectSource.mockRejectedValueOnce(new LycaonApiError("Checkout removed", 409, "worktree_unavailable"));
+    f.getProjectSource.mockImplementationOnce(async (_pid, requested, opts) => {
+      // Publish the refreshed workspace before its source answer lands.
+      const next = workspace(own, "other-main");
+      at(next.roots, 1).branch_id = "";
+      adoptFilesWorkspaceRoots(project, next);
+      shown.workspace_id = next.workspace_id;
+      const ids = opts?.worktreeId;
+      const selected = typeof ids === "string" ? ids : ids?.[0];
+      return controllerSource("text in " + selected, { path: requested, workspace_id: next.workspace_id, writable: false });
+    });
+    await f.load();
+    const reads = f.getProjectSource.mock.calls.map(call => call[2]?.worktreeId);
+    expect(reads[0]).toEqual([own, "second"]);
+    expect(scope.pickedWorktreeIds(project)).toEqual([refused === own ? "second" : own]);
+    if (refused === own) {
+      expect(reads).toHaveLength(1);
+      expect(f.buffer().loadError).toBeTruthy();
+      expect(filesBufferText(f.buffer())).toBe("");
+    } else {
+      expect(reads.slice(1)).toEqual([[own]]);
+      expect(filesBufferText(f.buffer())).toBe("text in " + own);
+      expect(f.buffer().loadError).toBeNull();
+    }
+  } finally {
+    scope.dispose();
+    f.dispose();
+  }
+});
+
+it.each([["main", "linked"], ["linked", "main"]])("persists a closed %s tab and reopens it over %s", async (id, shown) => {
+  const f = fixture(workspace(shown));
+  try {
+    const key = openFilesBuffer(project, { ...address, branchId: branch(id), worktreeId: id, pinned: true,
+      checkoutLabel: "Checkout " + id, decodeAs: "utf-16le" });
+    await f.tabs.closeBuffer(key);
+    const saved = JSON.stringify(toClosedBufferRingStore());
+    resetClosedBufferRingForTests();
+    loadClosedBufferRingStore(parseClosedBufferRing(JSON.parse(saved)));
+    f.tabs.reopenClosedTab();
+    expect(f.buffer()).toMatchObject({ branchId: branch(id), worktreeId: id, pinned: true,
+      checkoutLabel: "Checkout " + id, encoding: "utf-16le" });
+    await f.load();
+    expect(filesBufferText(f.buffer())).toBe("text in " + id);
+  } finally { f.dispose(); }
+});
+
+it.each(["legacy", "primary"])("never falls back to the linked checkout for a %s entry without a checkout ID", async kind => {
+  const f = fixture(workspace("linked"));
+  try {
+    loadClosedBufferRingStore({ byProject: { [project]: [{
+      key: "primary", rootId: "root", path, ...(kind === "primary" ? { branchId: "" } : {}),
+    }] } });
+    f.tabs.reopenClosedTab();
+    await f.load();
+    expect(f.openEditorDocument).not.toHaveBeenCalled();
+    expect(f.getProjectSource).not.toHaveBeenCalled();
+    expect(f.buffer().loadError).toBeTruthy();
+    expect(filesBufferText(f.buffer())).toBe("");
+  } finally { f.dispose(); }
+});
+
+// A document ID restores one branch. The chat's selection for the other repository is absent.
+it.each([
+  { id: "linked", response: "linked+other-main", second: true, outcome: "load" },
+  { id: "main", response: "main+other-main", second: true, outcome: "load" },
+  { id: "linked", response: "old", second: false, outcome: "refresh" },
+  { id: "linked", response: "old", second: true, outcome: "refresh" },
+  { id: "linked", response: "main+other-main", second: true, outcome: "wrong branch" },
+])("restores $id by document ID with workspace $response and second pick $second ($outcome)", async ({ id, response, second, outcome }) => {
+  const host = new DocumentFixture("retained " + id, {
+    id: "retained", project_id: project, root_id: address.rootId, path, workspace_id: response,
+    branch_id: outcome === "wrong branch" ? "" : branch(id),
+  });
+  const f = fixture(second ? workspace(id, "second") : workspace(id), false, host);
+  try {
+    openFilesBuffer(project, { ...address, documentId: host.wire.id, worktreeId: id, branchId: branch(id) });
+    await f.load();
+    expect(f.openEditorDocument.mock.calls[0]?.[1].document_id).toBe(host.wire.id);
+    expect(f.getProjectSource).not.toHaveBeenCalled();
+    if (outcome === "load") {
+      expect(f.refresh).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(filesBufferText(f.buffer())).toBe("retained " + id));
+      expect(f.buffer()).toMatchObject({ documentId: host.wire.id, worktreeId: id, branchId: branch(id) });
+    } else {
+      expect(filesBufferText(f.buffer())).toBe("");
+      if (outcome === "refresh") expect(f.refresh).toHaveBeenCalledExactlyOnceWith(response);
+      else expect(f.buffer().loadError).toBeTruthy();
+    }
+  } finally { f.dispose(); }
+});

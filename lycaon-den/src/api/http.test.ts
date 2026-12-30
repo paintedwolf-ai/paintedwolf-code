@@ -313,6 +313,63 @@ describe("lycaonDownload", () => {
   });
 });
 
+describe("lycaonJson shared reads", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("shares ordinary concurrent GETs, bypasses on signal or bypassSharedRead, and keeps newer flights across superseded finalizers", async () => {
+    let resolveGen1!: (response: Response) => void;
+    let resolveGen2!: (response: Response) => void;
+    let calls = 0;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1;
+      expect("bypassSharedRead" in (init ?? {})).toBe(false);
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => { resolveGen1 = resolve; });
+      }
+      if (calls === 4) {
+        return new Promise<Response>((resolve) => { resolveGen2 = resolve; });
+      }
+      return Promise.resolve(new Response(JSON.stringify({ v: calls }), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "tok" };
+
+    // Generation 1: ordinary same-generation GETs share one fetch.
+    const gen1a = lycaonJson<{ v: number }>(connection, "/v1/settings/limits");
+    const gen1b = lycaonJson<{ v: number }>(connection, "/v1/settings/limits");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // AbortSignal bypasses sharedReads.
+    const signaled = await lycaonJson<{ v: number }>(connection, "/v1/settings/limits", {
+      signal: new AbortController().signal,
+    });
+    expect(signaled.v).toBe(2);
+
+    // bypassSharedRead bypasses AND evicts the superseded generation-1 flight.
+    const fresh = await lycaonJson<{ v: number }>(connection, "/v1/settings/limits", {
+      bypassSharedRead: true,
+    });
+    expect(fresh.v).toBe(3);
+
+    // Generation 2 starts a new shared read while generation 1 is still in flight.
+    const gen2a = lycaonJson<{ v: number }>(connection, "/v1/settings/limits");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    // Settling the superseded generation-1 flight must not evict generation 2's active entry.
+    resolveGen1(new Response(JSON.stringify({ v: 1 }), { status: 200 }));
+    expect(await Promise.all([gen1a, gen1b])).toEqual([{ v: 1 }, { v: 1 }]);
+
+    // A second generation-2 reader still coalesces onto gen2a.
+    const gen2b = lycaonJson<{ v: number }>(connection, "/v1/settings/limits");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    resolveGen2(new Response(JSON.stringify({ v: 4 }), { status: 200 }));
+    expect(await Promise.all([gen2a, gen2b])).toEqual([{ v: 4 }, { v: 4 }]);
+  });
+});
+
 describe("createLycaonClient", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

@@ -196,6 +196,13 @@ func planColumns(ms *measurer, headers []string, records []tableRecord, base, he
 		plan.labelPromoted = len(plan.promoted) > 1
 	}
 
+	if len(plan.inRow) > gridSize {
+		plan.promoted = append(plan.promoted, plan.inRow[gridSize:]...)
+		plan.inRow = plan.inRow[:gridSize]
+		sortAscending(plan.promoted)
+		plan.labelPromoted = len(plan.promoted) > 1
+	}
+
 	plan.widths = widthsFor(stats, plan.inRow)
 	return plan
 }
@@ -329,9 +336,6 @@ func columnCount(headers []string, records []tableRecord) int {
 		if len(rec.cells) > n {
 			n = len(rec.cells)
 		}
-	}
-	if n > gridSize {
-		n = gridSize
 	}
 	return n
 }

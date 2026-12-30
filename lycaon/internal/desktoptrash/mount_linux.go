@@ -5,14 +5,17 @@ package desktoptrash
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fileclone"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -23,6 +26,10 @@ import (
 const procSelfMountinfo = "/proc/self/mountinfo"
 
 var relocateGuarded = fseffect.RelocateGuarded
+var stageSubvolumeSource = fseffect.RelocateGuarded
+var removeSubvolumeSource = fseffect.RemoveTreeGuarded
+var afterSubvolumeClone func()
+var afterSubvolumeStage func()
 
 func resolveMountDir(dir string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(dir)
@@ -167,6 +174,68 @@ func relocateLinuxEntry(from, to fseffect.Location, identity string) error {
 	return relocateSameMountSubvolume(from, to, identity)
 }
 
+type copiedEntry struct {
+	rel      string
+	kind     os.FileMode
+	dev      uint64
+	ino      uint64
+	size     int64
+	mtimSec  int64
+	mtimNs   int64
+	ctimSec  int64
+	ctimNs   int64
+	link     string
+	children []copiedEntry
+}
+
+func snapshotEntry(rel string, info os.FileInfo, link string) (copiedEntry, error) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return copiedEntry{}, fseffect.ErrPostcondition
+	}
+	return copiedEntry{
+		rel:     rel,
+		kind:    info.Mode() & os.ModeType,
+		dev:     uint64(st.Dev),
+		ino:     st.Ino,
+		size:    st.Size,
+		mtimSec: st.Mtim.Sec,
+		mtimNs:  st.Mtim.Nsec,
+		ctimSec: st.Ctim.Sec,
+		ctimNs:  st.Ctim.Nsec,
+		link:    link,
+	}, nil
+}
+
+func sameSnapshot(a, b copiedEntry, allowRootCtimeChange bool) bool {
+	if a.kind != b.kind || a.dev != b.dev || a.ino != b.ino {
+		return false
+	}
+	switch a.kind {
+	case 0:
+		if a.size != b.size || a.mtimSec != b.mtimSec || a.mtimNs != b.mtimNs {
+			return false
+		}
+		return allowRootCtimeChange || (a.ctimSec == b.ctimSec && a.ctimNs == b.ctimNs)
+	case os.ModeSymlink:
+		if a.link != b.link {
+			return false
+		}
+		return allowRootCtimeChange || (a.ctimSec == b.ctimSec && a.ctimNs == b.ctimNs)
+	default:
+		return true
+	}
+}
+
+func cleanupClonedDestination(dstRoot *os.Root, to fseffect.Location) {
+	if id, err := fspath.EntryIdentity(filepath.Join(to.Root, to.Rel)); err == nil {
+		if fseffect.RemoveTreeGuarded(to, id) == nil {
+			return
+		}
+	}
+	_ = dstRoot.RemoveAll(to.Rel)
+}
+
 func relocateSameMountSubvolume(from, to fseffect.Location, identity string) error {
 	fromPath := filepath.Join(from.Root, from.Rel)
 	current, err := fspath.EntryIdentity(fromPath)
@@ -189,90 +258,215 @@ func relocateSameMountSubvolume(from, to fseffect.Location, identity string) err
 	if _, statErr := dstRoot.Lstat(to.Rel); statErr == nil {
 		return os.ErrExist
 	}
-	if err := cloneSubvolumeEntry(srcRoot, from.Rel, dstRoot, to.Rel); err != nil {
+	copied, err := cloneSubvolumeEntry(srcRoot, from.Rel, dstRoot, to.Rel)
+	if err != nil {
 		if !errors.Is(err, os.ErrExist) {
-			_ = dstRoot.RemoveAll(to.Rel)
+			cleanupClonedDestination(dstRoot, to)
 		}
 		return err
 	}
 	if err := fseffect.SyncDirectory(dstRoot, filepath.Dir(to.Rel)); err != nil {
-		_ = dstRoot.RemoveAll(to.Rel)
+		cleanupClonedDestination(dstRoot, to)
 		return err
+	}
+	if afterSubvolumeClone != nil {
+		afterSubvolumeClone()
 	}
 	after, err := fspath.EntryIdentity(fromPath)
 	if err != nil || !fspath.SameEntryAcrossRestart(identity, after) {
-		_ = dstRoot.RemoveAll(to.Rel)
+		cleanupClonedDestination(dstRoot, to)
 		if err != nil {
 			return err
 		}
 		return fseffect.ErrPostcondition
 	}
-	return fseffect.RemoveTreeGuarded(from, identity)
+	stagedRel := filepath.Join(filepath.Dir(from.Rel), ".pw-trash-remove-"+uuid.NewString())
+	stagedLoc := fseffect.Location{Root: from.Root, Rel: stagedRel}
+	stagedPath := filepath.Join(from.Root, stagedRel)
+	if err := stageSubvolumeSource(from, stagedLoc, identity); err != nil {
+		return rollbackStagedSubvolumeSource(dstRoot, from, to, stagedLoc, identity, err)
+	}
+	if afterSubvolumeStage != nil {
+		afterSubvolumeStage()
+	}
+	stagedIdentity, err := fspath.EntryIdentity(stagedPath)
+	if err != nil {
+		return rollbackStagedSubvolumeSource(dstRoot, from, to, stagedLoc, identity, err)
+	}
+	if err := verifyCopiedEntry(srcRoot, copied, stagedRel, true); err != nil {
+		return rollbackStagedSubvolumeSource(dstRoot, from, to, stagedLoc, identity, err)
+	}
+	if err := removeSubvolumeSource(stagedLoc, stagedIdentity); err != nil {
+		return fmt.Errorf("%w (%s): %w", ErrSubvolumeSourceCleanupIncomplete, stagedPath, err)
+	}
+	return nil
 }
 
-func cloneSubvolumeEntry(srcRoot *os.Root, srcRel string, dstRoot *os.Root, dstRel string) error {
+// rollbackStagedSubvolumeSource deletes the cloned destination only when the
+// original entry is confirmed back at from with its original identity.
+// Otherwise it attempts a non-replacing rename back from stagedLoc; if that
+// cannot restore from, the destination copy is preserved and an error naming
+// the private staged path is returned.
+func rollbackStagedSubvolumeSource(dstRoot *os.Root, from, to, stagedLoc fseffect.Location, originalIdentity string, cause error) error {
+	fromPath := filepath.Join(from.Root, from.Rel)
+	stagedPath := filepath.Join(stagedLoc.Root, stagedLoc.Rel)
+	if cur, err := fspath.EntryIdentity(fromPath); err == nil && fspath.SameEntryAcrossRestart(originalIdentity, cur) {
+		cleanupClonedDestination(dstRoot, to)
+		return cause
+	}
+	stagedID, stagedIDErr := fspath.EntryIdentity(stagedPath)
+	if stagedIDErr == nil && fspath.SameEntryAcrossRestart(originalIdentity, stagedID) {
+		restoreErr := fseffect.RelocateGuarded(stagedLoc, from, stagedID)
+		if cur, err := fspath.EntryIdentity(fromPath); err == nil && fspath.SameEntryAcrossRestart(originalIdentity, cur) {
+			cleanupClonedDestination(dstRoot, to)
+			return errors.Join(cause, restoreErr)
+		}
+		return fmt.Errorf("%w (%s): %w", ErrSubvolumeSourceLeftover, stagedPath, errors.Join(cause, restoreErr))
+	}
+	return fmt.Errorf("%w (%s): %w", ErrSubvolumeSourceLeftover, stagedPath, errors.Join(cause, stagedIDErr))
+}
+
+func cloneSubvolumeEntry(srcRoot *os.Root, srcRel string, dstRoot *os.Root, dstRel string) (copiedEntry, error) {
 	info, err := srcRoot.Lstat(srcRel)
 	if err != nil {
-		return err
+		return copiedEntry{}, err
 	}
 	switch {
 	case info.Mode()&os.ModeSymlink != 0:
 		link, err := srcRoot.Readlink(srcRel)
 		if err != nil {
-			return err
+			return copiedEntry{}, err
 		}
-		return dstRoot.Symlink(link, dstRel)
+		if err := dstRoot.Symlink(link, dstRel); err != nil {
+			return copiedEntry{}, err
+		}
+		return snapshotEntry(srcRel, info, link)
 	case info.IsDir():
 		return cloneSubvolumeDir(srcRoot, srcRel, dstRoot, dstRel, info)
 	case info.Mode().IsRegular():
 		return cloneSubvolumeFile(srcRoot, srcRel, dstRoot, dstRel, info)
 	default:
-		return unix.EXDEV
+		return copiedEntry{}, unix.EXDEV
 	}
 }
 
-func cloneSubvolumeDir(srcRoot *os.Root, srcRel string, dstRoot *os.Root, dstRel string, info os.FileInfo) error {
+func cloneSubvolumeDir(srcRoot *os.Root, srcRel string, dstRoot *os.Root, dstRel string, info os.FileInfo) (copiedEntry, error) {
+	entry, err := snapshotEntry(srcRel, info, "")
+	if err != nil {
+		return copiedEntry{}, err
+	}
 	if err := dstRoot.Mkdir(dstRel, 0o700); err != nil {
-		return err
+		return copiedEntry{}, err
 	}
 	srcDir, err := srcRoot.Open(srcRel)
 	if err != nil {
-		return err
+		return copiedEntry{}, err
 	}
 	names, readErr := srcDir.Readdirnames(-1)
 	if err := errors.Join(readErr, srcDir.Close()); err != nil {
-		return err
+		return copiedEntry{}, err
 	}
 	sort.Strings(names)
+	entry.children = make([]copiedEntry, 0, len(names))
 	for _, name := range names {
-		if err := cloneSubvolumeEntry(srcRoot, filepath.Join(srcRel, name), dstRoot, filepath.Join(dstRel, name)); err != nil {
-			return err
+		child, err := cloneSubvolumeEntry(srcRoot, filepath.Join(srcRel, name), dstRoot, filepath.Join(dstRel, name))
+		if err != nil {
+			return copiedEntry{}, err
 		}
+		entry.children = append(entry.children, child)
 	}
-	return syncClonedEntry(dstRoot, dstRel, info)
+	if err := syncClonedEntry(dstRoot, dstRel, info); err != nil {
+		return copiedEntry{}, err
+	}
+	return entry, nil
 }
 
-func cloneSubvolumeFile(srcRoot *os.Root, srcRel string, dstRoot *os.Root, dstRel string, info os.FileInfo) error {
+func cloneSubvolumeFile(srcRoot *os.Root, srcRel string, dstRoot *os.Root, dstRel string, info os.FileInfo) (copiedEntry, error) {
 	in, err := srcRoot.Open(srcRel)
 	if err != nil {
-		return err
+		return copiedEntry{}, err
 	}
 	defer func() { _ = in.Close() }()
+	beforeInfo, err := in.Stat()
+	if err != nil {
+		return copiedEntry{}, err
+	}
+	before, err := snapshotEntry(srcRel, beforeInfo, "")
+	if err != nil {
+		return copiedEntry{}, err
+	}
 	cloned, err := fileclone.CloneInto(in, dstRoot, dstRel)
 	if err != nil {
-		return err
+		return copiedEntry{}, err
 	}
 	if !cloned {
 		out, err := dstRoot.OpenFile(dstRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			return err
+			return copiedEntry{}, err
 		}
 		_, copyErr := io.Copy(out, in)
 		if err := errors.Join(copyErr, out.Close()); err != nil {
+			return copiedEntry{}, err
+		}
+	}
+	afterInfo, err := in.Stat()
+	if err != nil {
+		return copiedEntry{}, err
+	}
+	after, err := snapshotEntry(srcRel, afterInfo, "")
+	if err != nil {
+		return copiedEntry{}, err
+	}
+	if !sameSnapshot(before, after, false) {
+		return copiedEntry{}, fseffect.ErrPostcondition
+	}
+	if err := syncClonedEntry(dstRoot, dstRel, info); err != nil {
+		return copiedEntry{}, err
+	}
+	return after, nil
+}
+
+func verifyCopiedEntry(srcRoot *os.Root, want copiedEntry, actualRel string, isRoot bool) error {
+	info, err := srcRoot.Lstat(actualRel)
+	if err != nil {
+		return fseffect.ErrPostcondition
+	}
+	var link string
+	if info.Mode()&os.ModeSymlink != 0 {
+		link, err = srcRoot.Readlink(actualRel)
+		if err != nil {
+			return fseffect.ErrPostcondition
+		}
+	}
+	got, err := snapshotEntry(actualRel, info, link)
+	if err != nil || !sameSnapshot(want, got, isRoot) {
+		return fseffect.ErrPostcondition
+	}
+	if want.kind != os.ModeDir {
+		return nil
+	}
+	dir, err := srcRoot.Open(actualRel)
+	if err != nil {
+		return fseffect.ErrPostcondition
+	}
+	names, readErr := dir.Readdirnames(-1)
+	if err := errors.Join(readErr, dir.Close()); err != nil {
+		return fseffect.ErrPostcondition
+	}
+	sort.Strings(names)
+	if len(names) != len(want.children) {
+		return fseffect.ErrPostcondition
+	}
+	for i, child := range want.children {
+		name := filepath.Base(child.rel)
+		if names[i] != name {
+			return fseffect.ErrPostcondition
+		}
+		if err := verifyCopiedEntry(srcRoot, child, filepath.Join(actualRel, name), false); err != nil {
 			return err
 		}
 	}
-	return syncClonedEntry(dstRoot, dstRel, info)
+	return nil
 }
 
 func syncClonedEntry(dstRoot *os.Root, dstRel string, info os.FileInfo) error {

@@ -170,7 +170,7 @@ components:
       properties:
         id:
           type: string
-          pattern: '^[a-z0-9_-]+$'
+          pattern: '^[a-z0-9_:-]+$'
         class: {type: string}
         project_id:
           type: string

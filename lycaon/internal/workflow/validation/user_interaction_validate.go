@@ -33,10 +33,11 @@ func ValidateUserInteractionGates(m workflowdef.Manifest) []api.ComposeValidatio
 		}
 	}
 	for _, p := range m.PhaseDefs {
-		idents := collectPhaseConditionIDs(p)
-		for _, id := range idents {
+		refs := collectPhaseConditionRefs(p)
+		for _, ref := range refs {
+			id := ref.leaf
+			field := fmt.Sprintf("phases[%s].%s", p.ID, ref.fieldPath)
 			if phaseID, ok := userFeedbackReceivedPhase(id); ok {
-				field := fmt.Sprintf("phases[%s].complete_when", p.ID)
 				if !feedbackPhases[phaseID] {
 					out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("feedback_gate_phase_missing"), field,
 						map[string]any{"phase": phaseID, "leaf": id}))
@@ -47,7 +48,6 @@ func ValidateUserInteractionGates(m workflowdef.Manifest) []api.ComposeValidatio
 				}
 			}
 			if key, ok := userDecisionGatePhase(id); ok {
-				field := fmt.Sprintf("phases[%s].complete_when", p.ID)
 				if phaseID, isIntake := intakeKeys[key]; isIntake {
 					if p.ID != phaseID {
 						out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("intake_gate_phase_mismatch"), field,
@@ -63,6 +63,26 @@ func ValidateUserInteractionGates(m workflowdef.Manifest) []api.ComposeValidatio
 					out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("decision_gate_phase_mismatch"), field,
 						map[string]any{"phase": p.ID, "leaf": id}))
 				}
+			}
+		}
+	}
+	return out
+}
+
+type phaseConditionRef struct {
+	fieldPath string
+	leaf      string
+}
+
+func collectPhaseConditionRefs(p workflowdef.PhaseDef) []phaseConditionRef {
+	seen := map[phaseConditionRef]bool{}
+	var out []phaseConditionRef
+	for _, field := range p.PredicateFields() {
+		for _, leaf := range field.Leaves {
+			ref := phaseConditionRef{fieldPath: field.Path, leaf: leaf}
+			if !seen[ref] {
+				seen[ref] = true
+				out = append(out, ref)
 			}
 		}
 	}

@@ -14,6 +14,7 @@ export type HunkReviewTarget = {
   projectId: string;
   sessionId: string;
   rootId: string;
+  worktreeId: string | readonly string[] | undefined;
   path: string;
   before: string;
   after: string;
@@ -56,6 +57,7 @@ export function HunkReviewPanel(props: Props) {
       const next = applyHunkReject(after(), t.before, hunk);
       const res = await writeFileContent(c, t.projectId, {
         rootId: t.rootId,
+        worktreeId: t.worktreeId,
         path: t.path,
         content: next,
         encoding: t.encoding,

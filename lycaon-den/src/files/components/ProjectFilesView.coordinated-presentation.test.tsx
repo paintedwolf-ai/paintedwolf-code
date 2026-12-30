@@ -162,11 +162,12 @@ describe("Files tree and editor navigation", () => {
 
   it("opens without expanding the tree when disabled, but still allows explicit reveal", async () => {
     const view = await setup(false);
+    view.tree.resolve(listing("nested"));
     await view.resolveSource();
     await waitFor(() => expect(view.pane.dataset.pending).toBe("false"));
+    await paint();
     expect(view.row()).toBeNull();
     setProjectFilesRevealRequest({ projectId: PROJECT, rootId: "r1", path: "nested/second.ts", isDir: false });
-    view.tree.resolve(listing("nested"));
     await waitFor(() => expect(view.row()).not.toBeNull());
   });
 

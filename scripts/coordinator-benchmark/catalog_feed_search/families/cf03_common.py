@@ -306,6 +306,29 @@ def verify_dir_unreadable(path: Path) -> bool:
     return False
 
 
+def _root_scoped_gaps(ans: ProductCatalogAnswer, root_id: str) -> tuple[str, ...]:
+    """Return unique declared gap reasons from the judged answer scoped to root_id."""
+    return tuple(dict.fromkeys(g.reason for g in ans.declared_gaps if g.root_id in (None, root_id)))
+
+
+def _wait_root_terminal(driver: SidecarDriver, project_id: str, root_id: str, *, max_wait_s: float = 10.0) -> dict[str, object]:
+    """Poll /source/index until root_id leaves warming (ready or failed) or deadline expires."""
+    deadline = time.monotonic() + max_wait_s
+    last_summary: dict[str, object] = {}
+    while True:
+        last_summary = driver.get_source_index(project_id)
+        cov = last_summary.get("coverage")
+        if isinstance(cov, list):
+            for item in cov:
+                if isinstance(item, dict) and str(item.get("root_id") or "") == root_id:
+                    st = str(item.get("state") or "").lower()
+                    if st == "failed" or (st == "ready" and item.get("discovery_complete") is True and item.get("refreshing") is False):
+                        return last_summary
+        if time.monotonic() >= deadline:
+            return last_summary
+        time.sleep(0.05)
+
+
 def walk_combined_catalog(
     driver: SidecarDriver,
     project_id: str,

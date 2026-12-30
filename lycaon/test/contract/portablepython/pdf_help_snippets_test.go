@@ -1,8 +1,10 @@
 package portablepython
 
 import (
+	"bytes"
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -73,8 +75,28 @@ pdf.cell(0, 10, 'Page 2 Claim Beta', link='https://example.com/claim-2', new_x='
 pdf.output('report.pdf')
 `)
 
-		beforeEntries, err := os.ReadDir(ws)
-		contractcheck.FailErr(t, "readdir before inspect", err)
+		snapshotDir := func(dir string) map[string][]byte {
+			t.Helper()
+			out := make(map[string][]byte)
+			err := filepath.WalkDir(dir, func(p string, d os.DirEntry, walkErr error) error {
+				if walkErr != nil || d.IsDir() {
+					return walkErr
+				}
+				rel, err := filepath.Rel(dir, p)
+				if err != nil {
+					return err
+				}
+				b, err := os.ReadFile(p)
+				if err != nil {
+					return err
+				}
+				out[filepath.ToSlash(rel)] = b
+				return nil
+			})
+			contractcheck.FailErr(t, "snapshot workspace", err)
+			return out
+		}
+		beforeFiles := snapshotDir(ws)
 
 		// Execute the exact returned snippet verbatim and assert its bound variables.
 		checkScript := snippet + "\n" + `
@@ -89,10 +111,18 @@ print("INSPECT_OK", page_count, len(links))
 			t.Fatalf("unexpected inspect output: %q", resp.Stdout)
 		}
 
-		afterEntries, err := os.ReadDir(ws)
-		contractcheck.FailErr(t, "readdir after inspect", err)
-		if len(afterEntries) != len(beforeEntries) {
-			t.Fatalf("read-only inspect snippet mutated workspace: before=%d after=%d", len(beforeEntries), len(afterEntries))
+		afterFiles := snapshotDir(ws)
+		if len(afterFiles) != len(beforeFiles) {
+			t.Fatalf("read-only inspect snippet mutated workspace file count: before=%d after=%d", len(beforeFiles), len(afterFiles))
+		}
+		for name, wantBytes := range beforeFiles {
+			gotBytes, ok := afterFiles[name]
+			if !ok {
+				t.Fatalf("read-only inspect snippet removed file %q", name)
+			}
+			if !bytes.Equal(gotBytes, wantBytes) {
+				t.Fatalf("read-only inspect snippet mutated contents of %q", name)
+			}
 		}
 	})
 

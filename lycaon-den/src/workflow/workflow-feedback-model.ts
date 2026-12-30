@@ -18,13 +18,17 @@ export function pendingWorkflowFeedback(
 export function askUserComposerPlaceholder(meta: {
   response_type?: string;
   options?: string[];
+  allow_other?: boolean;
 }): string {
 	if (meta.response_type === "secret") return "Reply without sharing a secret…";
   const options = meta.options ?? [];
   if ((meta.response_type ?? "text") === "text" || options.length === 0) {
     return "Type your answer…";
   }
-  return "Describe another answer…";
+  if (meta.allow_other === true) {
+    return "Describe another answer…";
+  }
+  return "Select an option above or type a listed option…";
 }
 
 /**
@@ -33,28 +37,32 @@ export function askUserComposerPlaceholder(meta: {
  */
 export function workflowFeedbackComposerPlaceholder(
   run: WorkflowRun | null | undefined,
-  meta?: { response_type?: string; options?: string[] },
+  meta?: { response_type?: string; options?: string[]; allow_other?: boolean },
 ): string | undefined {
   if (!pendingWorkflowFeedback(run)) return undefined;
   return askUserComposerPlaceholder(meta ?? { response_type: "text" });
 }
 
-/** Latest open workflow_feedback message matching the pending phase_id. */
+/** Latest open workflow_feedback message matching the pending phase_id (and runId when provided). */
 export function pendingAskFeedbackEntry(
   messages: readonly Message[] | null | undefined,
   phaseId: string | undefined,
+  runId?: string,
 ): { meta: WorkflowFeedbackMeta; entryKey: string; runId?: string } | undefined {
   const phase = (phaseId ?? "").trim();
   if (!phase || !messages?.length) return undefined;
+  const targetRunId = (runId ?? "").trim();
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
     const meta = msg?.workflow_feedback;
     if (!meta || meta.phase_id !== phase) continue;
     if ((meta.answer ?? "").trim()) continue;
+    const msgRunId = (msg.workflow_run_id ?? "").trim();
+    if (targetRunId && msgRunId !== targetRunId) continue;
     return {
       meta,
       entryKey: msg.id,
-      runId: msg.workflow_run_id,
+      runId: msgRunId || undefined,
     };
   }
   return undefined;
@@ -90,20 +98,35 @@ export function sameAskDockMeta(
   );
 }
 
+export type RetainedAskDockMeta = {
+  runId: string;
+  meta: WorkflowFeedbackMeta;
+};
+
 /**
- * Dock meta whose identity survives transcript churn. The dock is keyed on this
- * object and holds the unsent pick locally, so a new identity for an unchanged
- * question (as when an optimistic answer stamp drops the source row) disposes it.
+ * Dock meta whose identity survives transcript churn for the same run and phase.
+ * The dock is keyed on this object and holds the unsent pick locally, so a new
+ * identity for an unchanged question (as when an optimistic answer stamp drops
+ * the source row) disposes it, while a different run never inherits the prior
+ * run's question.
  */
 export function retainAskDockMeta(
-  previous: WorkflowFeedbackMeta | undefined,
+  previous: RetainedAskDockMeta | undefined,
   next: WorkflowFeedbackMeta | undefined,
   phaseId: string | null,
-): WorkflowFeedbackMeta | undefined {
+  runId: string | null = null,
+): RetainedAskDockMeta | undefined {
   if (!phaseId) return undefined;
-  const held = previous?.phase_id === phaseId ? previous : undefined;
+  const normalizedRun = (runId ?? "").trim();
+  const held =
+    previous &&
+    previous.meta.phase_id === phaseId &&
+    previous.runId === normalizedRun
+      ? previous
+      : undefined;
   if (next?.phase_id !== phaseId) return held;
-  return held && sameAskDockMeta(held, next) ? held : next;
+  if (held && sameAskDockMeta(held.meta, next)) return held;
+  return { runId: normalizedRun, meta: next };
 }
 
 /** Build dock meta from pending latch + optional transcript message meta. */

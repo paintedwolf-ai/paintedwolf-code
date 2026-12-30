@@ -54,7 +54,40 @@ export function createPastedTextAttachmentController(
     setAnnouncement(`Pasted text could not be attached. ${error}`);
   };
 
+  const attachmentLimitError = (item: PastedTextUpload): string | null => {
+    const caps = composerAttachmentCapabilities();
+    const current = pendingAttachmentsForSession(item.sessionId);
+    const activeUploads = uploads().filter(
+      (candidate) =>
+        candidate.id !== item.id &&
+        candidate.status === "uploading" &&
+        destinationKey(candidate) === destinationKey(item),
+    );
+    const currentCount = current.filter((attachment) =>
+      isByteAttachmentKind(attachment.kind),
+    ).length;
+    const currentBytes =
+      attachmentTurnBytes(current) +
+      activeUploads.reduce((sum, active) => sum + active.file.size, 0);
+    if (
+      !caps ||
+      currentCount + activeUploads.length >= caps.max_attachments ||
+      item.file.size > caps.max_upload_bytes ||
+      currentBytes + item.file.size > caps.max_turn_bytes
+    ) {
+      return caps
+        ? rejectMessageForCode("attachment_too_large")
+        : "Attachments are unavailable until host readiness loads.";
+    }
+    return null;
+  };
+
   const upload = async (item: PastedTextUpload) => {
+    const limitError = attachmentLimitError(item);
+    if (limitError) {
+      fail(item.id, limitError);
+      return;
+    }
     canceledUploadIDs.delete(item.id);
     setUploads((current) =>
       current.map((candidate) =>
@@ -98,33 +131,13 @@ export function createPastedTextAttachmentController(
       status: "uploading",
     };
     options.clearError(item);
-    const caps = composerAttachmentCapabilities();
-    const current = pendingAttachmentsForSession(item.sessionId);
-    const activeUploads = uploads().filter(
-      (candidate) =>
-        candidate.status === "uploading" &&
-        destinationKey(candidate) === destinationKey(item),
-    );
-    const currentCount = current.filter((attachment) =>
-      isByteAttachmentKind(attachment.kind),
-    ).length;
-    const currentBytes =
-      attachmentTurnBytes(current) +
-      activeUploads.reduce((sum, upload) => sum + upload.file.size, 0);
-    if (
-      !caps ||
-      currentCount + activeUploads.length >= caps.max_attachments ||
-      item.file.size > caps.max_upload_bytes ||
-      currentBytes + item.file.size > caps.max_turn_bytes
-    ) {
-      const error = caps
-        ? rejectMessageForCode("attachment_too_large")
-        : "Attachments are unavailable until host readiness loads.";
+    const limitError = attachmentLimitError(item);
+    if (limitError) {
       setUploads((currentUploads) => [
         ...currentUploads,
-        { ...item, status: "failed", error },
+        { ...item, status: "failed", error: limitError },
       ]);
-      setAnnouncement(`Pasted text could not be attached. ${error}`);
+      setAnnouncement(`Pasted text could not be attached. ${limitError}`);
       return;
     }
     setUploads((current) => [...current, item]);

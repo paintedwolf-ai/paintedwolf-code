@@ -94,15 +94,15 @@ func (s SourceIndexSnapshot) OutsidePath(query SourceQuery, style SourcePathStyl
 	if query.Absolute == "" {
 		return SourceOutsidePath{}, false
 	}
-	target := style.normalize(query.Absolute)
+	target := strings.TrimRight(style.slashes(filepath.Clean(filepath.FromSlash(query.Absolute))), "/")
 	for _, root := range s.rootPaths {
 		spellings := []string{root}
 		if resolved, err := filepath.EvalSymlinks(root); err == nil {
 			spellings = append(spellings, resolved)
 		}
 		for _, spelling := range spellings {
-			base := strings.TrimRight(style.normalize(spelling), "/")
-			if target == base || strings.HasPrefix(target, base+"/") {
+			base := strings.TrimRight(style.slashes(filepath.Clean(spelling)), "/")
+			if pathUnderBase(target, base, spelling, style) {
 				return SourceOutsidePath{}, false
 			}
 		}
@@ -112,4 +112,34 @@ func (s SourceIndexSnapshot) OutsidePath(query SourceQuery, style SourcePathStyl
 		return SourceOutsidePath{}, false
 	}
 	return SourceOutsidePath{Path: filepath.Clean(filepath.FromSlash(query.Absolute)), Directory: info.IsDir()}, true
+}
+
+func pathUnderBase(target, base, baseOS string, style SourcePathStyle) bool {
+	if target == base || strings.HasPrefix(target, base+"/") {
+		return true
+	}
+	if style.Windows {
+		lt, lb := strings.ToLower(target), strings.ToLower(base)
+		return lt == lb || strings.HasPrefix(lt, lb+"/")
+	}
+	// On non-Windows hosts, check whether a case-differing prefix names the same
+	// directory inode (e.g. case-insensitive macOS APFS vs case-sensitive Linux ext4).
+	if len(target) < len(base) {
+		return false
+	}
+	if len(target) > len(base) && target[len(base)] != '/' {
+		return false
+	}
+	if !strings.EqualFold(target[:len(base)], base) {
+		return false
+	}
+	rootInfo, err := os.Stat(baseOS)
+	if err != nil {
+		return false
+	}
+	prefixInfo, err := os.Stat(filepath.FromSlash(target[:len(base)]))
+	if err != nil {
+		return false
+	}
+	return os.SameFile(rootInfo, prefixInfo)
 }

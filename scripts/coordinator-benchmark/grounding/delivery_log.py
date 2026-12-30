@@ -270,6 +270,8 @@ class DeliveryLog:
                         r.url,
                         r.artifact_id,
                         r.delivered_ranges,
+                        r.line_numbered,
+                        r.printed_other_numbers,
                         r.body_sha256,
                         r.source_revision,
                         r.trust,

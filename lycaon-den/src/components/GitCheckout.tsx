@@ -544,6 +544,9 @@ export function GitCheckout(props: Props) {
                 </For>
               </ul>
             </Show>
+            <Show when={!outcome().conflicts.length && outcome().conflictsUnavailable}>
+              <p>Conflicting file names could not be read from Git.</p>
+            </Show>
           </div>
         )}
       </Show>

@@ -96,4 +96,83 @@ describe("refreshBuffersAfterReplace", () => {
     expect(read).not.toHaveBeenCalled();
     expect(projectFilesState("p").byKey[key]?.content.state).toBe("suspended");
   });
+
+  it("refreshes only the trunk checkout buffer and leaves a second checkout tab untouched", async () => {
+    const projectId = "project-two-checkouts";
+    const trunkKey = openFilesBuffer(projectId, {
+      rootId: "root-1",
+      rootLabel: "repo",
+      path: "a.txt",
+      fileId: "file-a-main",
+      branchId: "",
+      worktreeId: "wt-main",
+      intent: "permanent",
+    });
+    applyFilesBufferLoad(projectId, trunkKey, {
+      file_id: "file-a-main",
+      version_id: "v-main-old",
+      workspace_id: "ws-main",
+      workspace_kind: "project",
+      root_id: "root-1",
+      path: "a.txt",
+      content: "main-old",
+      sha256: "sha-main-old",
+      encoding: "utf-8",
+      writable: true,
+      over_limit: false,
+      binary: false,
+      size_bytes: 8,
+    });
+    const secondKey = openFilesBuffer(projectId, {
+      rootId: "root-1",
+      rootLabel: "repo",
+      path: "a.txt",
+      fileId: "file-a-wt2",
+      branchId: "worktree:wt-2",
+      worktreeId: "wt-2",
+      intent: "permanent",
+    });
+    applyFilesBufferLoad(projectId, secondKey, {
+      file_id: "file-a-wt2",
+      version_id: "v-wt2",
+      workspace_id: "ws-wt2",
+      workspace_kind: "project",
+      root_id: "root-1",
+      path: "a.txt",
+      content: "wt2-content",
+      sha256: "sha-wt2",
+      encoding: "utf-8",
+      writable: true,
+      over_limit: false,
+      binary: false,
+      size_bytes: 11,
+    });
+
+    const getProjectSource = vi.fn(async () => ({
+      file_id: "file-a-main",
+      version_id: "v-main-new",
+      root_id: "root-1",
+      path: "a.txt",
+      content: "main-new",
+      sha256: "sha-main-new",
+      encoding: "utf-8" as const,
+      writable: true,
+      over_limit: false,
+      binary: false,
+      size_bytes: 8,
+    }));
+    const client = stubClient({ getProjectSource });
+
+    await refreshBuffersAfterReplace(client, projectId, [{
+      root_id: "root-1",
+      path: "a.txt",
+    }]);
+
+    expect(getProjectSource).toHaveBeenCalledExactlyOnceWith(projectId, "a.txt", {
+      rootId: "root-1",
+      worktreeId: "wt-main",
+    });
+    expect(filesBufferText(projectFilesState(projectId).byKey[trunkKey]!)).toBe("main-new");
+    expect(filesBufferText(projectFilesState(projectId).byKey[secondKey]!)).toBe("wt2-content");
+  });
 });

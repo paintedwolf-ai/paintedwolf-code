@@ -45,4 +45,23 @@ describe("indent guides", () => {
       view.destroy();
     }
   });
+
+  it("continues marking indent boundaries after a tab skips a boundary", () => {
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: "\t  return;\n",
+        extensions: [
+          EditorState.tabSize.of(4),
+          indentUnit.of("  "),
+          indentGuides,
+        ],
+      }),
+    });
+    try {
+      // Tab advances visual column from 0 to 4 (skipping 2), followed by 2 spaces (col 6).
+      expect(guideCount(view)).toBe(1);
+    } finally {
+      view.destroy();
+    }
+  });
 });

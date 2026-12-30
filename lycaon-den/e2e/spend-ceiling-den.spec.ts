@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Response } from "@playwright/test";
 import type {
   CostSummary,
   Error as WireError,
@@ -266,7 +266,7 @@ webE2e.describe("spend safety ceiling den", () => {
     },
   );
 
-  for (const failureStage of ["none", "limits", "resume"] as const) {
+  for (const failureStage of ["none", "limits", "refusal", "resume"] as const) {
     webE2e(
       `reached card raises the ceiling and continues after ${failureStage} failure`,
       async ({ page, request }) => {
@@ -327,64 +327,99 @@ webE2e.describe("spend safety ceiling den", () => {
 
           const nudge = page.getByTestId("spend-ceiling-reached-nudge");
           await expect(nudge).toBeVisible({ timeout: 15_000 });
-          await expect(nudge).toContainText("Spend ceiling reached");
-          await expect(nudge).not.toContainText(/lycaon/i);
-
-          let failedOnce = false;
-          let limitWrites = 0;
-          let continuationRequests = 0;
+          const primary = nudge.getByTestId("system-nudge-primary");
+          const writes: Response[] = [];
+          let attempts = 0;
+          const continuations: string[] = [];
+          page.on("response", response => {
+            if (response.request().method() === "PATCH" && new URL(response.url()).pathname.endsWith("/v1/settings/limits")) {
+              writes.push(response);
+            }
+          });
           await page.route("**/v1/settings/limits**", async (route) => {
-            if (route.request().method() === "PATCH") {
-              limitWrites += 1;
-              if (failureStage === "limits" && !failedOnce) {
-                failedOnce = true;
+            if (route.request().method() !== "PATCH") return route.continue();
+            attempts++;
+            if (attempts === 1) {
+              if (failureStage === "limits") {
                 await route.fulfill({ status: 500, json: { message: "Unavailable", code: "internal_error" } satisfies WireError });
+                return;
+              }
+              if (failureStage === "refusal") {
+                // Let the host reject an invalid ceiling before committing any write.
+                await route.continue({
+                  postData: JSON.stringify({ ...route.request().postDataJSON(), session_spend_ceiling_nano_usd: -1 }),
+                });
                 return;
               }
             }
             await route.continue();
           });
           await page.route(`**/v1/sessions/${sessionId}/prompts`, async (route) => {
-            continuationRequests += 1;
-            if (failureStage === "resume" && !failedOnce) {
-              failedOnce = true;
+            continuations.push(route.request().postDataJSON().text);
+            if (failureStage === "resume" && continuations.length === 1) {
               await route.fulfill({ status: 500, json: { message: "Unavailable", code: "internal_error" } satisfies WireError });
               return;
             }
             await route.continue();
           });
 
-          await page.getByTestId("system-nudge-primary").click();
-          let writesBeforeRetry: number | undefined;
+          await primary.click();
           if (failureStage !== "none") {
-            await expect(nudge.getByRole("alert")).toContainText(failureStage === "resume"
-              ? "work could not resume" : "Could not raise the ceiling");
-            await expect(nudge.getByTestId("system-nudge-primary")).toBeEnabled();
-            writesBeforeRetry = limitWrites;
-            if (failureStage === "resume") await expect(nudge.getByTestId("system-nudge-primary")).toHaveText("Resume");
-            else expect(continuationRequests).toBe(0);
-            await nudge.getByTestId("system-nudge-primary").click();
+            const alert = nudge.getByRole("alert");
+            await expect(alert).toBeVisible();
+            await expect(primary).toBeEnabled();
+            if (failureStage === "resume") {
+              expect(writes).toHaveLength(2);
+              expect(continuations).toHaveLength(1);
+            } else {
+              expect(continuations).toHaveLength(0);
+              expect(writes).toHaveLength(1);
+              const [failure] = writes;
+              if (!failure) throw new Error("Missing limits response");
+              expect(new URL(failure.url()).searchParams.has("project_id")).toBe(false);
+              expect(failure.status()).toBe(failureStage === "refusal" ? 400 : 500);
+              expect((await failure.json()).code).toBe(failureStage === "refusal" ? "invalid_request" : "internal_error");
+            }
+            if (failureStage === "limits") {
+              // A 500 leaves the outcome unknown. Reconcile before authorizing a fresh raise.
+              const [read] = await Promise.all([
+                page.waitForResponse(response =>
+                  response.request().method() === "GET" && response.url().endsWith("/v1/settings/limits")),
+                primary.click(),
+              ]);
+              expect(read.ok()).toBeTruthy();
+              expect(await read.json()).toMatchObject({ scope: "global", session_spend_ceiling_nano_usd: 5_000_000_000 });
+              await expect(alert).toBeVisible();
+              await expect(primary).toBeEnabled();
+              expect(attempts).toBe(1);
+              expect(writes).toHaveLength(1);
+              expect(continuations).toHaveLength(0);
+            }
+            await primary.click();
           }
-          let raisedNano = 0;
-          for (const path of ["/v1/settings/limits", `/v1/settings/limits?project_id=${encodeURIComponent(project.id)}`]) {
-            await expect
-              .poll(async () => {
-                const limits = await apiJson<SettingsLimitsResponse>(request!, "GET", path);
-                raisedNano = limits.session_spend_ceiling_nano_usd ?? 0;
-                return limits.spend_ceiling_enabled === true && raisedNano > 5 * 1_000_000_000;
-              }, { timeout: 30_000 })
-              .toBe(true);
-          }
-          await expect(
-            liveChatStage(page).getByTestId("transcript-article-user").filter({ hasText: "The spending ceiling has been raised." }).first(),
-          ).toBeVisible({ timeout: 30_000 });
-          // The last read is the project-scoped ceiling, which the chip divides by.
-          await expect(costChip).toHaveAttribute(
-            "data-ceiling-ratio", (5.12 / (raisedNano / 1_000_000_000)).toFixed(2),
-          );
           await expect(nudge).toHaveCount(0, { timeout: 15_000 });
-          expect(continuationRequests).toBe(failureStage === "resume" ? 2 : 1);
-          if (failureStage === "resume") expect(limitWrites).toBe(writesBeforeRetry);
+          const failedWrite = failureStage === "limits" || failureStage === "refusal";
+          expect(attempts).toBe(failedWrite ? 3 : 2);
+          expect(writes).toHaveLength(attempts);
+          expect(writes.slice(-2).map(response => [
+            new URL(response.url()).searchParams.get("project_id"), response.status(),
+          ])).toEqual([[null, 200], [project.id, 200]]);
+          for (const [path, ceiling] of [
+            ["/v1/settings/limits", 10_000_000_000],
+            [`/v1/settings/limits?project_id=${encodeURIComponent(project.id)}`, 8_000_000_000],
+          ] as const) {
+            const limits = await apiJson<SettingsLimitsResponse>(request!, "GET", path);
+            expect(limits).toMatchObject({ spend_ceiling_enabled: true, session_spend_ceiling_nano_usd: ceiling });
+          }
+          await expect(costChip).toHaveAttribute("data-ceiling-ratio", (5.12 / 8).toFixed(2));
+          expect(continuations).toHaveLength(failureStage === "resume" ? 2 : 1);
+          const [prompt] = continuations;
+          if (!prompt?.trim()) throw new Error("Missing continuation prompt");
+          if (failureStage === "resume") expect(continuations[1]).toBe(prompt);
+          const sent = liveChatStage(page).getByTestId("transcript-article-user");
+          await expect(sent).toHaveCount(1, { timeout: 30_000 });
+          await expect(sent).toBeVisible();
+          await expect(sent).toContainText(prompt);
         } finally {
           await restoreDeviceSettings();
         }

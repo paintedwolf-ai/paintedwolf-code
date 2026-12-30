@@ -14,6 +14,19 @@ func bindLooseCitation(projectDir string, finding WorkerFindingInput, ev evidenc
 	candidates := ledgerRecordsMatching(projectDir, finding, ev)
 	switch len(candidates) {
 	case 0:
+		if match, count := reanchorLooseCitation(projectDir, finding, ev); count == 1 {
+			res.Handle = match.handle
+			if strings.TrimSpace(res.Path) == "" {
+				res.Path = match.path
+			}
+			res.LineCorrectedFrom = match.citedLine
+			res.Line = match.anchorLine
+			res.Verdict = evidence.VerdictBound
+			return res
+		} else if count > 1 {
+			res.Verdict = evidence.VerdictAmbiguous
+			return res
+		}
 		return res
 	case 1:
 		res.Handle = candidates[0]
@@ -28,6 +41,48 @@ func bindLooseCitation(projectDir string, finding WorkerFindingInput, ev evidenc
 		res.Verdict = evidence.VerdictAmbiguous
 		return res
 	}
+}
+
+type looseReanchorMatch struct {
+	handle     string
+	path       string
+	citedLine  int
+	anchorLine int
+}
+
+// reanchorLooseCitation locates a unique handle and line when a finding cites an
+// excerpt whose line number drifted within the observed read.
+func reanchorLooseCitation(projectDir string, finding WorkerFindingInput, ev evidence.Ledger) (looseReanchorMatch, int) {
+	line := finding.Line
+	excerpt := strings.TrimSpace(finding.Excerpt)
+	normPath := citationPathFilter(projectDir, finding.Path, &line)
+	if line <= 0 || excerpt == "" || !evidence.ExcerptMeaningful(excerpt) {
+		return looseReanchorMatch{}, 0
+	}
+	var matches []looseReanchorMatch
+	for _, handle := range evidence.HandlesSorted(ev) {
+		rec, ok := evidence.ResolveHandle(ev, handle)
+		if !ok || rec.IsGate() || rec.SupersededBy != "" || ev.BodyUnavailable(handle) {
+			continue
+		}
+		if normPath != "" && filepath.ToSlash(strings.TrimSpace(rec.Path)) != normPath {
+			continue
+		}
+		anchor, ok := evidence.ReanchorExcerptInHandle(ev, handle, rec.Path, excerpt)
+		if !ok {
+			continue
+		}
+		matches = append(matches, looseReanchorMatch{
+			handle:     handle,
+			path:       rec.Path,
+			citedLine:  line,
+			anchorLine: anchor,
+		})
+	}
+	if len(matches) != 1 {
+		return looseReanchorMatch{}, len(matches)
+	}
+	return matches[0], 1
 }
 
 // ledgerRecordsMatching returns handles of ledger records satisfying all supplied finding fields.
@@ -54,8 +109,14 @@ func ledgerRecordsMatching(projectDir string, finding WorkerFindingInput, ev evi
 		if line > 0 && len(rec.LineRanges) > 0 && !evidence.LineInRanges(line, rec.LineRanges) {
 			continue
 		}
-		if excerpt != "" && !evidence.ExcerptMatchesHandle(ev, handle, rec.Path, 0, excerpt) {
-			continue
+		if excerpt != "" {
+			checkLine := line
+			if len(rec.LineRanges) == 0 {
+				checkLine = 0
+			}
+			if !evidence.ExcerptMatchesHandle(ev, handle, rec.Path, checkLine, excerpt) {
+				continue
+			}
 		}
 		out = append(out, handle)
 	}

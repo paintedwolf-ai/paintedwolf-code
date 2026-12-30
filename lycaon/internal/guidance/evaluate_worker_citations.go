@@ -2,6 +2,7 @@ package guidance
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -231,16 +232,28 @@ func resolveWorkerFindingCitations(
 	return resolved, unverifiable, surveyAdvisories, surfaceUngrounded, pageMeasure
 }
 
-// isPageMeasureUngrounded reports a layout number cited against a page capture
-// that the capture does not contain. Unrelated geometry records elsewhere in
-// the ledger do not ground the claim.
+var (
+	pageMeasureUnitRE     = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?(?:\s*%|in\b|\s*(?:px|rem|em|vh|vw|vmin|vmax|pt|cm|mm)\b)`)
+	pageMeasurePropertyRE = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])(?:width|height|top|left|right|bottom|rect|bounding|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|gap|font-?size|line-?height|font-?weight|font-?family|color|background(?:-?color)?|border(?:-[a-z]+)?|opacity|z-?index|display|position|overflow|visibility|flex|grid|transform|box-?shadow|border-?radius|scroll(?:width|height|top|left)|client(?:width|height)|offset(?:width|height|top|left))["']?\s*[:=]`)
+	pageMeasureColorRE    = regexp.MustCompile(`(?i)\b(?:rgba?|hsla?)\s*\(|#[0-9a-f]{3,8}\b`)
+)
+
+func looksLikePageMeasureClaim(excerpt string) bool {
+	return pageMeasureUnitRE.MatchString(excerpt) ||
+		pageMeasurePropertyRE.MatchString(excerpt) ||
+		pageMeasureColorRE.MatchString(excerpt)
+}
+
+// isPageMeasureUngrounded reports a size or style claim cited against a page
+// capture that the capture does not contain. Ordinary text or non-page surface
+// snapshots (such as terminal captures) fall through to the ordinary refusal.
 func isPageMeasureUngrounded(finding WorkerFindingInput, ev evidence.Ledger, excerpt string) bool {
 	excerpt = strings.TrimSpace(excerpt)
-	if excerpt == "" {
+	if excerpt == "" || !looksLikePageMeasureClaim(excerpt) {
 		return false
 	}
 	rec, ok := resolveCitedRecord(finding, ev)
-	if !ok || evidence.RecordShape(rec) != evidence.ShapeSurfaceSnapshot {
+	if !ok || evidence.RecordShape(rec) != evidence.ShapeSurfaceSnapshot || rec.Surface != evidence.SurfaceDOM {
 		return false
 	}
 	if ok, _ := evidence.VerifyRecord(rec, evidence.Claim{Excerpt: excerpt}); ok {

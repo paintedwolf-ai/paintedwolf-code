@@ -149,13 +149,13 @@ type actorCheckpointStub struct {
 }
 
 func (s *actorCheckpointStub) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: "cp-actor", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cp-actor", Status: api.CheckpointStatusPending}, nil
 }
 
 func (s *actorCheckpointStub) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: "cp-actor",
-		Status:       hitl.DecisionStatusRejected,
+		Status:       api.CheckpointStatusRejected,
 		ResolvedBy:   s.resolvedBy,
 		Result:       &hitl.DecisionResult{Approved: false, Comments: s.comments},
 	}, nil

@@ -12,6 +12,11 @@ from urllib.request import Request, urlopen
 from linux_release.installed_cases.git_credentials import fixture, review
 from linux_release.installed_cases.records import CaseFailed
 
+_LOCAL_PORT_SUBJECTS = json.loads(
+    (Path(__file__).resolve().parents[5] / "lycaon/internal/hitl/testdata/local_port_approval_subject.json")
+    .read_text(encoding="utf-8")
+)
+
 
 class CredentialReviewTests(unittest.TestCase):
     def test_challenge_invalid_and_valid_credentials_counted_without_values(self):
@@ -40,14 +45,17 @@ class CredentialReviewTests(unittest.TestCase):
         remote = SimpleNamespace(origin="http://127.0.0.1:43211", port=43211)
         cmd = "git ls-remote " + remote.origin + "/repo.git refs/heads/main"
         secret = ("check", "call", "secret", remote.origin, '["Saved Git credential"]', None, None)
-        loop = ("check", "call", "loopback_connect", None, None, cmd, "[43211]")
+        loop = ("check", "call", "local_port", None, None, cmd,
+                json.dumps([{"details": {"port": 43211, "connect": True, "listen": False}}]))
         with mock.patch.object(review, "DesktopUI") as ui:
             for row, action, button in ((secret, "decline", "No"), (secret, "allow", "Send for this chat"),
                                         (loop, "decline", "Allow for this chat")):
                 self.assertEqual(review.choose_review(None, row, remote, cmd, action)["action"], button)
                 ui.return_value.__enter__.return_value.click.assert_called_with(button)
             for row in [(*secret[:3], "http://wrong", *secret[4:]), (*secret[:4], "[]", None, None),
-                        (*loop[:-1], "[1234]"), (*loop[:-2], "other command", loop[-1])]:
+                        (*loop[:-1], json.dumps([{"details": {"port": 1234, "connect": True, "listen": False}}])),
+                        (*loop[:-1], json.dumps([{"details": {"port": 43211, "connect": False, "listen": True}}])),
+                        (*loop[:-2], "other command", loop[-1])]:
                 with self.assertRaises(CaseFailed):
                     review.choose_review(None, row, remote, cmd, "decline")
 
@@ -183,15 +191,18 @@ class CredentialReviewTests(unittest.TestCase):
         import sqlite3
         with sqlite3.connect(":memory:") as cn:
             cn.execute("CREATE TABLE checkpoints(id,session_id,status,kind,tool_name,payload_json,args_json)")
-            plan = {"subject": {"kind": "loopback_connect", "targets": [{"details": {"connect_ports": [54321]}}]},
+            subject = _LOCAL_PORT_SUBJECTS["connect"]
+            targets = subject["targets"]
+            plan = {"subject": subject,
                     "presentation": {"tool": "command", "command": "fixture command"}}
             payload = {"tool_call_id": "call_A", "approval_plan": plan}
-            cn.execute("INSERT INTO checkpoints VALUES('cp','session','pending','tool_approval','loopback_connect',?,?)",
-                       (json.dumps(payload), json.dumps({"connect_ports": [54321]})))
+            cn.execute("INSERT INTO checkpoints VALUES('cp','session','pending','tool_approval','local_port',?,?)",
+                       (json.dumps(payload), json.dumps({"command": "fixture command"})))
             with mock.patch.object(review, "_database", return_value=nullcontext(cn)):
                 turn = SimpleNamespace(app=None, session_id="session")
                 row = review.pending_review(turn, "call_A")
-                self.assertEqual(row, ("cp", "call_A", "loopback_connect", None, None, "fixture command", "[54321]"))
+                self.assertEqual(row[:6], ("cp", "call_A", "local_port", None, None, "fixture command"))
+                self.assertEqual(json.loads(row[6]), targets)
                 with self.assertRaises(CaseFailed):
                     review.pending_review(turn, "call_B")
 
@@ -225,8 +236,9 @@ class CredentialReviewTests(unittest.TestCase):
                       content=json.dumps({"status": 2, "refusal": {"code": "OUTBOUND_SECRET_DENIED"}}))
         cn = mock.Mock()
         cn.execute.return_value.fetchone.side_effect = [("approved", "human"), ("rejected", "human")]
-        loop = ("network-card", host_id, "loopback_connect", None, None,
-                "git ls-remote " + remote.url + " refs/heads/main", "[1234]")
+        loop = ("network-card", host_id, "local_port", None, None,
+                "git ls-remote " + remote.url + " refs/heads/main",
+                json.dumps([{"details": {"port": 1234, "connect": True, "listen": False}}]))
         secret = ("secret-card", host_id, "secret", remote.origin, '["Saved Git credential"]', None, None)
         with ExitStack() as stack:
             calls = stack.enter_context(mock.patch.object(review, "fixture_call_ids",

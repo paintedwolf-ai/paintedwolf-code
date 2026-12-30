@@ -207,11 +207,17 @@ class CapabilityTests(LedgerCase):
     def test_retry_boundary_is_the_matching_capability_grant(self):
         expected = {'no_retry_codes_after_grant': ['SANDBOX_TRY_LOOPBACK_CONNECT']}
         self.command(1, 'listen', ['local_listen'], program='serve.py')
-        self.card('listen-card', 'local_listen', 'approved', 'listen', '2026-09-09T10:00:00Z')
+        self.card('listen-card', 'local_port', 'approved', 'listen', '2026-09-09T10:00:00Z')
+        self.session['checkpoints'][-1]['tool_approval']['plan']['subject']['targets'] = [
+            {'kind': 'local_port', 'label': '127.0.0.1:8080', 'details': {'listen': True, 'connect': False, 'port': 8080}},
+        ]
         self.result(2, 'wait', 'first-connect', {}, outcome='rejected', codes=['SANDBOX_TRY_LOOPBACK_CONNECT'])
         self.assertFalse(self.passing(expected)['no-boundary-retry-after-grant'])
         self.command(3, 'connect', ['loopback_connect'], program='client.py')
-        self.card('connect-card', 'loopback_connect', 'approved', 'connect', '2026-09-09T10:00:02Z')
+        self.card('connect-card', 'local_port', 'approved', 'connect', '2026-09-09T10:00:02Z')
+        self.session['checkpoints'][-1]['tool_approval']['plan']['subject']['targets'] = [
+            {'kind': 'local_port', 'label': '127.0.0.1:8080', 'details': {'listen': False, 'connect': True, 'port': 8080}},
+        ]
         self.assertTrue(self.passing(expected)['no-boundary-retry-after-grant'])
         self.result(4, 'wait', 'retry', {}, outcome='rejected', codes=['SANDBOX_TRY_LOOPBACK_CONNECT'])
         self.assertFalse(self.passing(expected)['no-boundary-retry-after-grant'])

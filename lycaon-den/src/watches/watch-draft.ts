@@ -89,6 +89,7 @@ export function normalizeDraft(
   workflows: readonly string[],
   hasPrimaryRoot: boolean | undefined,
   now: number,
+  seed?: StandingWatchEditorSeed,
 ): CreateStandingWatchRequest | FieldProblem {
   const name = draft.name.trim();
   const nameLength = Array.from(name).length;
@@ -101,7 +102,10 @@ export function normalizeDraft(
     return { field: "prompt", reason: `Enter a prompt of ${countText(PROMPT.minLength)} to ${countText(PROMPT.maxLength)} characters.` };
   }
   const time_zone = draft.timeZone.trim();
-  const conditions = prepareConditions(draft.conditions, time_zone, now, folders);
+  const inherited = seed?.mode === "edit"
+    ? { conditions: seed.conditions, timeZone: seed.timeZone }
+    : undefined;
+  const conditions = prepareConditions(draft.conditions, time_zone, now, folders, inherited);
   if ("field" in conditions) return conditions;
   if (!isValidTimeZone(time_zone)) return { field: "zone", reason: "Enter an IANA time zone." };
   const limits = draftLimits(draft);

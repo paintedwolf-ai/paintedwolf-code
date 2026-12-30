@@ -1,6 +1,8 @@
+diff --git a/builtin.go b/builtin.go
+index c518fe8..cc2392d 100644
 --- a/builtin.go
 +++ b/builtin.go
-@@ -58,7 +58,7 @@
+@@ -58,7 +58,7 @@ func init() {
  		"strings": {{Name: "strings", Body: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "select", Args: []*Query{{Left: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "type"}}}, Right: &Query{Term: &Term{Type: TermTypeString, Str: &String{Str: "string"}}}, Op: OpEq}}}}}}},
  		"sub": {{Name: "sub", Args: []string{"$re", "str"}, Body: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "sub", Args: []*Query{{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$re"}}}, {Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "str"}}}, {Term: &Term{Type: TermTypeNull}}}}}}}, {Name: "sub", Args: []string{"$re", "str", "$flags"}, Body: &Query{Left: &Query{Term: &Term{Type: TermTypeReduce, Reduce: &Reduce{Query: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "match", Args: []*Query{{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$re"}}}, {Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$flags"}}}}}}}, Pattern: &Pattern{Object: []*PatternObject{{Key: "$offset"}, {Key: "$length"}, {Key: "$captures"}}}, Start: &Query{Term: &Term{Type: TermTypeObject, Object: &Object{KeyVals: []*ObjectKeyVal{{Key: "s", Val: &Query{Term: &Term{Type: TermTypeIdentity}}}, {Key: "r", Val: &Query{Term: &Term{Type: TermTypeArray, Array: &Array{}}}}}}}}, Update: &Query{Left: &Query{Term: &Term{Type: TermTypeReduce, Reduce: &Reduce{Query: &Query{Term: &Term{Type: TermTypeQuery, Query: &Query{Left: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$captures"}}}, Right: &Query{Left: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "_captures"}}}, Right: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "str"}}}, Op: OpPipe}, Op: OpPipe}}}, Pattern: &Pattern{Name: "$s"}, Start: &Query{Left: &Query{Term: &Term{Type: TermTypeIndex, Index: &Index{Name: "i"}}}, Right: &Query{Term: &Term{Type: TermTypeNumber, Number: "0"}}, Op: OpAssign}, Update: &Query{Left: &Query{Left: &Query{Term: &Term{Type: TermTypeIndex, Index: &Index{Name: "r"}, SuffixList: []*Suffix{{Index: &Index{Start: &Query{Term: &Term{Type: TermTypeIndex, Index: &Index{Name: "i"}}}}}}}}, Right: &Query{Left: &Query{Term: &Term{Type: TermTypeIndex, Index: &Index{Name: "s"}, SuffixList: []*Suffix{{Index: &Index{Start: &Query{Term: &Term{Type: TermTypeIndex, Index: &Index{Name: "next"}}}, End: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$offset"}}}, IsSlice: true}}}}}, Right: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$s"}}}, Op: OpAdd}, Op: OpUpdateAdd}, Right: &Query{Left: &Query{Term: &Term{Type: TermTypeIndex, Index: &Index{Name: "i"}}}, Right: &Query{Term: &Term{Type: TermTypeNumber, Number: "1"}}, Op: OpUpdateAdd}, Op: OpPipe}}}}, Right: &Query{Left: &Query{Term: &Term{Type: TermTypeIndex, Index: &Index{Name: "next"}}}, Right: &Query{Left: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$offset"}}}, Right: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$length"}}}, Op: OpAdd}, Op: OpAssign}, Op: OpPipe}}}}, Right: &Query{Left: &Query{Left: &Query{Term: &Term{Type: TermTypeIndex, Index: &Index{Name: "r"}, SuffixList: []*Suffix{{Iter: true}}}}, Right: &Query{Term: &Term{Type: TermTypeIndex, Index: &Index{Name: "s"}, SuffixList: []*Suffix{{Index: &Index{Start: &Query{Term: &Term{Type: TermTypeIndex, Index: &Index{Name: "next"}}}, IsSlice: true}}}}}, Op: OpAdd}, Right: &Query{Term: &Term{Type: TermTypeIndex, Index: &Index{Name: "s"}}}, Op: OpAlt}, Op: OpPipe}}},
  		"test": {{Name: "test", Args: []string{"$re"}, Body: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "test", Args: []*Query{{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$re"}}}, {Term: &Term{Type: TermTypeNull}}}}}}}, {Name: "test", Args: []string{"$re", "$flags"}, Body: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "_match", Args: []*Query{{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$re"}}}, {Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$flags"}}}, {Term: &Term{Type: TermTypeTrue}}}}}}}},
@@ -9,9 +11,11 @@
  		"todate": {{Name: "todate", Body: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "todateiso8601"}}}}},
  		"todateiso8601": {{Name: "todateiso8601", Body: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "strftime", Args: []*Query{{Term: &Term{Type: TermTypeString, Str: &String{Str: "%Y-%m-%dT%H:%M:%SZ"}}}}}}}}},
  		"tostream": {{Name: "tostream", Body: &Query{Left: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "path", Args: []*Query{{FuncDefs: []*FuncDef{{Name: "r", Body: &Query{Left: &Query{Term: &Term{Type: TermTypeQuery, Query: &Query{Left: &Query{Term: &Term{Type: TermTypeIdentity, SuffixList: []*Suffix{{Iter: true}, {Optional: true}}}}, Right: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "r"}}}, Op: OpPipe}}}, Right: &Query{Term: &Term{Type: TermTypeIdentity}}, Op: OpComma}}}, Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "r"}}}}}}}, Right: &Query{Left: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "getpath", Args: []*Query{{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$p"}}}}}}}, Right: &Query{Term: &Term{Type: TermTypeReduce, Reduce: &Reduce{Query: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "path", Args: []*Query{{Term: &Term{Type: TermTypeIdentity, SuffixList: []*Suffix{{Iter: true}, {Optional: true}}}}}}}}, Pattern: &Pattern{Name: "$q"}, Start: &Query{Term: &Term{Type: TermTypeArray, Array: &Array{Query: &Query{Left: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$p"}}}, Right: &Query{Term: &Term{Type: TermTypeIdentity}}, Op: OpComma}}}}, Update: &Query{Term: &Term{Type: TermTypeArray, Array: &Array{Query: &Query{Left: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$p"}}}, Right: &Query{Term: &Term{Type: TermTypeFunc, Func: &Func{Name: "$q"}}}, Op: OpAdd}}}}}}}, Op: OpPipe}, Patterns: []*Pattern{{Name: "$p"}}, Op: OpPipe}}},
+diff --git a/builtin.jq b/builtin.jq
+index 5feb25c..53faadc 100644
 --- a/builtin.jq
 +++ b/builtin.jq
-@@ -9,7 +9,7 @@
+@@ -9,7 +9,7 @@ def recurse: recurse(.[]?);
  def recurse(f): def r: ., (f | r); r;
  def recurse(f; cond): def r: ., (f | select(cond) | r); r;
  
@@ -20,9 +24,11 @@
  def from_entries: map({ (.key // .Key // .name // .Name):
    if has("value") then .value else .Value end }) | add // {};
  def with_entries(f): to_entries | map(f) | from_entries;
+diff --git a/compare.go b/compare.go
+index d623992..753101d 100644
 --- a/compare.go
 +++ b/compare.go
-@@ -33,13 +33,15 @@
+@@ -33,13 +33,15 @@ func Compare(l, r any) int {
  			}
  			return cmp.Compare(len(l), len(r))
  		},
@@ -40,7 +46,7 @@
  					return cmp
  				}
  			}
-@@ -70,7 +72,7 @@
+@@ -70,7 +72,7 @@ func typeIndex(v any) int {
  		return 4
  	case []any:
  		return 5
@@ -49,9 +55,11 @@
  		return 6
  	}
  }
+diff --git a/compiler.go b/compiler.go
+index a86ea7a..2f7b0f6 100644
 --- a/compiler.go
 +++ b/compiler.go
-@@ -146,7 +146,7 @@
+@@ -146,7 +146,7 @@ func (c *compiler) compileImport(i *Import) error {
  		if moduleLoader, ok := c.moduleLoader.(interface {
  			LoadJSONWithMeta(string, map[string]any) (any, error)
  		}); ok {
@@ -60,7 +68,7 @@
  				return err
  			}
  		} else if moduleLoader, ok := c.moduleLoader.(interface {
-@@ -168,7 +168,7 @@
+@@ -168,7 +168,7 @@ func (c *compiler) compileImport(i *Import) error {
  	if moduleLoader, ok := c.moduleLoader.(interface {
  		LoadModuleWithMeta(string, map[string]any) (*Query, error)
  	}); ok {
@@ -69,7 +77,7 @@
  			return err
  		}
  	} else if moduleLoader, ok := c.moduleLoader.(interface {
-@@ -895,11 +895,11 @@
+@@ -895,11 +895,11 @@ func (c *compiler) compileFunc(e *Func) error {
  			}
  			return nil
  		} else if e.Name == "$ENV" || e.Name == "env" {
@@ -83,7 +91,7 @@
  					}
  				}
  			}
-@@ -1238,10 +1238,10 @@
+@@ -1238,10 +1238,10 @@ func (c *compiler) funcModulemeta(v any, _ []any) any {
  	}
  	meta := q.Meta.ToValue()
  	if meta == nil {
@@ -97,7 +105,7 @@
  	return meta
  }
  
-@@ -1272,17 +1272,17 @@
+@@ -1272,17 +1272,17 @@ func listModuleDeps(q *Query) []any {
  	for j, i := range q.Imports {
  		v := i.Meta.ToValue()
  		if v == nil {
@@ -119,7 +127,7 @@
  		deps[j] = v
  	}
  	return deps
-@@ -1295,7 +1295,7 @@
+@@ -1295,7 +1295,7 @@ func (c *compiler) funcMatch(v any, args []any) any {
  func (c *compiler) compileObject(e *Object) error {
  	c.appendCodeInfo(e)
  	if len(e.KeyVals) == 0 {
@@ -128,7 +136,7 @@
  		return nil
  	}
  	defer c.newScopeDepth()()
-@@ -1320,9 +1320,9 @@
+@@ -1320,9 +1320,9 @@ func (c *compiler) compileObject(e *Object) error {
  			return nil
  		}
  	}
@@ -140,9 +148,12 @@
  	}
  	c.codes[pc-1] = &code{op: opconst, v: w}
  	c.codes = c.codes[:pc]
---- a/decoder.go
+diff --git a/decoder.go b/decoder.go
+new file mode 100644
+index 0000000..f097f79
+--- /dev/null
 +++ b/decoder.go
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,197 @@
 +package gojq
 +
 +import (
@@ -150,6 +161,8 @@
 +	"errors"
 +	"fmt"
 +	"io"
++	"math"
++	"strconv"
 +	"strings"
 +)
 +
@@ -158,14 +171,48 @@
 +// and numbers keep their literal in decNumber's canonical scientific form, so
 +// an unmodified 2.0 prints as 2.0 and 1e3 as 1E+3.
 +type Decoder struct {
-+	dec *json.Decoder
++	dec   *json.Decoder
++	input *inputExtent
 +}
 +
 +// NewDecoder reads JSON values from r.
 +func NewDecoder(r io.Reader) *Decoder {
-+	dec := json.NewDecoder(r)
++	input := &inputExtent{r: r}
++	dec := json.NewDecoder(input)
 +	dec.UseNumber()
-+	return &Decoder{dec: dec}
++	return &Decoder{dec: dec, input: input}
++}
++
++// inputExtent records where the input's last non-space byte ends and whether
++// the reader is exhausted, so truncation is decided from positions.
++type inputExtent struct {
++	r          io.Reader
++	read       int64
++	contentEnd int64
++	ended      bool
++}
++
++func (in *inputExtent) Read(p []byte) (int, error) {
++	n, err := in.r.Read(p)
++	for i := n - 1; i >= 0; i-- {
++		if !IsWhitespace(p[i]) {
++			in.contentEnd = in.read + int64(i) + 1
++			break
++		}
++	}
++	in.read += int64(n)
++	if errors.Is(err, io.EOF) {
++		in.ended = true
++	}
++	return n, err
++}
++
++// truncated reports a syntax error positioned at or past the end of all
++// content in an exhausted input: the value is incomplete, not malformed. The
++// encoding/json scanner positions a malformed byte before that byte.
++func (in *inputExtent) truncated(err error) bool {
++	var syntax *json.SyntaxError
++	return in.ended && errors.As(err, &syntax) && syntax.Offset >= in.contentEnd
 +}
 +
 +// Decode returns the next complete value, io.EOF after the last one, or
@@ -173,10 +220,13 @@
 +func (d *Decoder) Decode() (any, error) {
 +	tok, err := d.dec.Token()
 +	if err != nil {
++		if d.input.truncated(err) {
++			return nil, io.ErrUnexpectedEOF
++		}
 +		return nil, err
 +	}
 +	v, err := d.value(tok)
-+	if errors.Is(err, io.EOF) {
++	if errors.Is(err, io.EOF) || d.input.truncated(err) {
 +		err = io.ErrUnexpectedEOF
 +	}
 +	return v, err
@@ -253,17 +303,28 @@
 +	mantissa, exponentText, hasExponent := strings.Cut(strings.ToLower(s), "e")
 +	exponent := 0
 +	if hasExponent {
-+		if _, err := fmt.Sscan(exponentText, &exponent); err != nil {
++		parsed, err := strconv.Atoi(exponentText)
++		if err != nil {
 +			return "", errNumberLiteral
 +		}
++		exponent = parsed
 +	}
 +	whole, fraction, _ := strings.Cut(mantissa, ".")
 +	coefficient := strings.TrimLeft(whole+fraction, "0")
 +	if coefficient == "" {
 +		coefficient = "0"
 +	}
++	if exponent < math.MinInt+len(fraction) {
++		return "", errNumberLiteral
++	}
 +	exponent -= len(fraction)
++	if exponent > math.MaxInt-(len(coefficient)-1) {
++		return "", errNumberLiteral
++	}
 +	adjusted := exponent + len(coefficient) - 1
++	if adjusted == math.MinInt {
++		return "", errNumberLiteral
++	}
 +	var out string
 +	switch {
 +	case exponent <= 0 && adjusted >= -6:
@@ -290,9 +351,84 @@
 +	}
 +	return json.Number(out), nil
 +}
+diff --git a/decoder_test.go b/decoder_test.go
+new file mode 100644
+index 0000000..15c4daf
+--- /dev/null
++++ b/decoder_test.go
+@@ -0,0 +1,67 @@
++package gojq
++
++import (
++	"encoding/json"
++	"errors"
++	"strings"
++	"testing"
++)
++
++func TestCanonicalNumberLeadingZeroExponents(t *testing.T) {
++	cases := []struct {
++		input string
++		want  json.Number
++	}{
++		{"1e-09", "1E-9"},
++		{"1e-08", "1E-8"},
++		{"1e+09", "1E+9"},
++		{"1E08", "1E+8"},
++		{"1e010", "1E+10"},
++		{"-2.5e-09", "-2.5E-9"},
++		{"1e00", "1"},
++		{"1e-05", "0.00001"},
++	}
++	for _, tc := range cases {
++		t.Run(tc.input, func(t *testing.T) {
++			got, err := CanonicalNumber(json.Number(tc.input))
++			if err != nil {
++				t.Fatalf("CanonicalNumber(%q) returned unexpected error: %v", tc.input, err)
++			}
++			if got != tc.want {
++				t.Fatalf("CanonicalNumber(%q) = %q, want %q", tc.input, got, tc.want)
++			}
++		})
++	}
++}
++
++func TestCanonicalNumberRejectsMalformedAndOverflowExponents(t *testing.T) {
++	invalid := []string{
++		"1e",
++		"1e+",
++		"1e-",
++		"1e08extra",
++		"1e-09 1",
++		"1e99999999999999999999",
++		"-1e99999999999999999999",
++		"1e-99999999999999999999",
++		"1.5e-9223372036854775808",
++		"10e9223372036854775807",
++		"1e-9223372036854775808",
++	}
++	for _, input := range invalid {
++		t.Run(input, func(t *testing.T) {
++			got, err := CanonicalNumber(json.Number(input))
++			if !errors.Is(err, errNumberLiteral) {
++				t.Fatalf("CanonicalNumber(%q) = (%q, %v), want errNumberLiteral", input, got, err)
++			}
++		})
++	}
++}
++
++func TestDecoderRejectsOverflowExponent(t *testing.T) {
++	dec := NewDecoder(strings.NewReader("1e99999999999999999999"))
++	got, err := dec.Decode()
++	if !errors.Is(err, errNumberLiteral) {
++		t.Fatalf("Decode(1e99999999999999999999) = (%v, %v), want errNumberLiteral", got, err)
++	}
++}
+diff --git a/encoder.go b/encoder.go
+index cc44c95..c45de4b 100644
 --- a/encoder.go
 +++ b/encoder.go
-@@ -7,16 +7,16 @@
+@@ -7,16 +7,16 @@ import (
  	"io"
  	"math"
  	"math/big"
@@ -311,7 +447,7 @@
  // possible types a gojq iterator can emit. This method marshals NaN to null,
  // truncates infinities to (+|-) math.MaxFloat64, uses \b and \f in strings,
  // and does not escape '<', '>', '&', '\u2028', and '\u2029'. These behaviors
-@@ -28,6 +28,25 @@
+@@ -28,6 +28,25 @@ func Marshal(v any) ([]byte, error) {
  	return b.Bytes(), nil
  }
  
@@ -337,7 +473,7 @@
  func jsonMarshal(v any) string {
  	var sb strings.Builder
  	(&encoder{w: &sb}).encode(v)
-@@ -44,9 +63,25 @@
+@@ -44,7 +63,23 @@ type encoder struct {
  		io.ByteWriter
  		io.StringWriter
  	}
@@ -348,8 +484,8 @@
 +	pretty   bool
 +	indent   string
 +	depth    int
- }
- 
++}
++
 +// newline starts a line at the current depth in indented output.
 +func (e *encoder) newline() {
 +	if !e.pretty {
@@ -359,12 +495,10 @@
 +	for range e.depth {
 +		e.w.WriteString(e.indent)
 +	}
-+}
-+
+ }
+ 
  func (e *encoder) encode(v any) {
- 	switch v := v.(type) {
- 	case nil:
-@@ -58,44 +93,77 @@
+@@ -58,44 +93,77 @@ func (e *encoder) encode(v any) {
  			e.w.WriteString("false")
  		}
  	case int:
@@ -405,20 +539,22 @@
 -	format := byte('f')
 -	if x := math.Abs(f); x != 0 && x < 1e-6 || x >= 1e21 {
 -		format = 'e'
-+	if f == 0 {
-+		if math.Signbit(f) {
-+			e.w.WriteString("-0")
-+		} else {
-+			e.w.WriteString("0")
-+		}
-+		return
- 	}
+-	}
 -	buf := strconv.AppendFloat(e.buf[:0], f, format, -1, 64)
 -	if format == 'e' {
 -		// clean up e-09 to e-9
 -		if n := len(buf); n >= 4 && buf[n-4] == 'e' && buf[n-3] == '-' && buf[n-2] == '0' {
 -			buf[n-2] = buf[n-1]
 -			buf = buf[:n-1]
++	if f == 0 {
++		if math.Signbit(f) {
++			e.w.WriteString("-0")
++		} else {
++			e.w.WriteString("0")
+ 		}
++		return
+ 	}
+-	e.w.Write(buf)
 +	sci := strconv.AppendFloat(e.buf[:0], f, 'e', -1, 64)
 +	negative := sci[0] == '-'
 +	if negative {
@@ -437,7 +573,7 @@
 +		out.WriteString(digits[:1])
 +		if len(digits) > 1 {
 +			out.WriteString("." + digits[1:])
- 		}
++		}
 +		sign := "+"
 +		if exp < 0 {
 +			sign, exp = "-", -exp
@@ -449,13 +585,12 @@
 +		out.WriteString(digits + strings.Repeat("0", point-len(digits)))
 +	default:
 +		out.WriteString(digits[:point] + "." + digits[point:])
- 	}
--	e.w.Write(buf)
++	}
 +	e.w.WriteString(out.String())
  }
  
  // ref: encodeState#string in encoding/json
-@@ -146,6 +214,20 @@
+@@ -146,6 +214,20 @@ func (e *encoder) encodeString(s string) {
  			start = i
  			continue
  		}
@@ -476,7 +611,7 @@
  		i += size
  	}
  	if start < len(s) {
-@@ -156,37 +238,48 @@
+@@ -156,37 +238,48 @@ func (e *encoder) encodeString(s string) {
  
  func (e *encoder) encodeArray(vs []any) {
  	e.w.WriteByte('[')
@@ -503,23 +638,25 @@
 -	type keyVal struct {
 -		key string
 -		val any
-+	keys := vs.Keys()
-+	if e.sortKeys {
-+		keys = vs.SortedKeys()
- 	}
+-	}
 -	kvs := make([]keyVal, len(vs))
 -	var i int
 -	for k, v := range vs {
 -		kvs[i] = keyVal{k, v}
 -		i++
-+	if len(keys) == 0 {
-+		e.w.WriteByte('}')
-+		return
- 	}
+-	}
 -	sort.Slice(kvs, func(i, j int) bool {
 -		return kvs[i].key < kvs[j].key
 -	})
 -	for i, kv := range kvs {
++	keys := vs.Keys()
++	if e.sortKeys {
++		keys = vs.SortedKeys()
++	}
++	if len(keys) == 0 {
++		e.w.WriteByte('}')
++		return
++	}
 +	e.depth++
 +	for i, k := range keys {
  		if i > 0 {
@@ -540,9 +677,11 @@
 +	e.newline()
  	e.w.WriteByte('}')
  }
+diff --git a/error.go b/error.go
+index 213086f..51133f9 100644
 --- a/error.go
 +++ b/error.go
-@@ -11,28 +11,42 @@
+@@ -11,20 +11,34 @@ type ValueError interface {
  	Value() any
  }
  
@@ -566,8 +705,8 @@
  func (err *expectedArrayError) Error() string {
 -	return "expected an array but got: " + typeErrorPreview(err.v)
 +	return indexErrorMessage(err.v, err.key, "number")
- }
- 
++}
++
 +func indexErrorMessage(v, key any, fallback string) string {
 +	with := fallback
 +	switch k := key.(type) {
@@ -578,10 +717,10 @@
 +		with = TypeOf(k)
 +	}
 +	return "Cannot index " + TypeOf(v) + " with " + with
-+}
-+
+ }
+ 
  type iteratorError struct {
- 	v any
+@@ -32,7 +46,7 @@ type iteratorError struct {
  }
  
  func (err *iteratorError) Error() string {
@@ -590,7 +729,7 @@
  }
  
  type arrayIndexNegativeError struct {
-@@ -40,7 +54,7 @@
+@@ -40,7 +54,7 @@ type arrayIndexNegativeError struct {
  }
  
  func (err *arrayIndexNegativeError) Error() string {
@@ -599,7 +738,7 @@
  }
  
  type arrayIndexTooLargeError struct {
-@@ -73,7 +87,7 @@
+@@ -73,7 +87,7 @@ type arrayIndexNotNumberError struct {
  }
  
  func (err *arrayIndexNotNumberError) Error() string {
@@ -608,7 +747,7 @@
  }
  
  type stringIndexNotNumberError struct {
-@@ -81,15 +95,16 @@
+@@ -81,15 +95,16 @@ type stringIndexNotNumberError struct {
  }
  
  func (err *stringIndexNotNumberError) Error() string {
@@ -627,7 +766,7 @@
  }
  
  type lengthMismatchError struct{}
-@@ -118,6 +133,18 @@
+@@ -118,6 +133,18 @@ type func0TypeError struct {
  }
  
  func (err *func0TypeError) Error() string {
@@ -646,7 +785,7 @@
  	return err.name + " cannot be applied to: " + typeErrorPreview(err.v)
  }
  
-@@ -127,6 +154,12 @@
+@@ -127,6 +154,12 @@ type func1TypeError struct {
  }
  
  func (err *func1TypeError) Error() string {
@@ -659,7 +798,7 @@
  	return err.name + "(" + Preview(err.w) + ") cannot be applied to: " + typeErrorPreview(err.v)
  }
  
-@@ -135,7 +168,13 @@
+@@ -135,7 +168,13 @@ type func2TypeError struct {
  	v, w, x any
  }
  
@@ -673,7 +812,7 @@
  	return err.name + "(" + Preview(err.w) + "; " + Preview(err.x) + ") cannot be applied to: " + typeErrorPreview(err.v)
  }
  
-@@ -146,6 +185,9 @@
+@@ -146,6 +185,9 @@ type func0WrapError struct {
  }
  
  func (err *func0WrapError) Error() string {
@@ -683,7 +822,7 @@
  	return err.name + " cannot be applied to " + Preview(err.v) + ": " + err.err.Error()
  }
  
-@@ -156,6 +198,9 @@
+@@ -156,6 +198,9 @@ type func1WrapError struct {
  }
  
  func (err *func1WrapError) Error() string {
@@ -693,7 +832,7 @@
  	return err.name + "(" + Preview(err.w) + ") cannot be applied to " + Preview(err.v) + ": " + err.err.Error()
  }
  
-@@ -165,7 +210,13 @@
+@@ -165,7 +210,13 @@ type func2WrapError struct {
  	err     error
  }
  
@@ -707,7 +846,7 @@
  	return err.name + "(" + Preview(err.w) + "; " + Preview(err.x) + ") cannot be applied to " + Preview(err.v) + ": " + err.err.Error()
  }
  
-@@ -233,6 +284,9 @@
+@@ -233,6 +284,9 @@ type unaryTypeError struct {
  }
  
  func (err *unaryTypeError) Error() string {
@@ -717,7 +856,7 @@
  	return "cannot " + err.name + ": " + typeErrorPreview(err.v)
  }
  
-@@ -241,8 +295,13 @@
+@@ -241,8 +295,13 @@ type binopTypeError struct {
  	l, r any
  }
  
@@ -732,7 +871,7 @@
  }
  
  type zeroDivisionError struct {
-@@ -250,7 +309,7 @@
+@@ -250,7 +309,7 @@ type zeroDivisionError struct {
  }
  
  func (err *zeroDivisionError) Error() string {
@@ -741,7 +880,7 @@
  }
  
  type zeroModuloError struct {
-@@ -258,7 +317,7 @@
+@@ -258,7 +317,7 @@ type zeroModuloError struct {
  }
  
  func (err *zeroModuloError) Error() string {
@@ -750,7 +889,7 @@
  }
  
  type formatNotFoundError struct {
-@@ -275,7 +334,7 @@
+@@ -275,7 +334,7 @@ type formatRowError struct {
  }
  
  func (err *formatRowError) Error() string {
@@ -759,7 +898,7 @@
  }
  
  type tooManyVariableValuesError struct{}
-@@ -334,7 +393,7 @@
+@@ -334,7 +393,7 @@ type invalidPathError struct {
  }
  
  func (err *invalidPathError) Error() string {
@@ -768,7 +907,7 @@
  }
  
  type invalidPathIterError struct {
-@@ -342,7 +401,7 @@
+@@ -342,7 +401,7 @@ type invalidPathIterError struct {
  }
  
  func (err *invalidPathIterError) Error() string {
@@ -777,7 +916,7 @@
  }
  
  type queryParseError struct {
-@@ -371,13 +430,22 @@
+@@ -371,13 +430,22 @@ func (err *jsonParseError) Error() string {
  	return "invalid json: " + err.fname + ": " + err.err.Error()
  }
  
@@ -806,9 +945,11 @@
 +	}
 +	return dump
  }
+diff --git a/execute.go b/execute.go
+index 3b7eab2..acef931 100644
 --- a/execute.go
 +++ b/execute.go
-@@ -4,7 +4,6 @@
+@@ -4,7 +4,6 @@ import (
  	"context"
  	"math"
  	"reflect"
@@ -816,7 +957,7 @@
  )
  
  func (env *env) execute(bc *Code, v any, vars ...any) Iter {
-@@ -58,17 +57,20 @@
+@@ -58,17 +57,20 @@ loop:
  				break loop
  			}
  			n := code.v.(int)
@@ -845,7 +986,7 @@
  			}
  			env.push(m)
  		case opappend:
-@@ -152,7 +154,7 @@
+@@ -152,7 +154,7 @@ loop:
  			p, v := code.v, env.pop()
  			if code.op == opindexarray && v != nil {
  				if _, ok := v.([]any); !ok {
@@ -854,7 +995,7 @@
  					break loop
  				}
  			}
-@@ -203,7 +205,7 @@
+@@ -203,7 +205,7 @@ loop:
  							break loop
  						}
  						env.paths.push(pathValue{
@@ -863,7 +1004,7 @@
  							value: w,
  						})
  					case "getpath":
-@@ -281,22 +283,18 @@
+@@ -281,22 +283,18 @@ loop:
  				for i, v := range v {
  					xs[i] = pathValue{path: i, value: v}
  				}
@@ -892,7 +1033,7 @@
  				})
  			case Iter:
  				if w, ok := v.Next(); ok {
-@@ -413,9 +411,11 @@
+@@ -413,9 +411,11 @@ type pathValue struct {
  func (env *env) pathIntact(v any) bool {
  	w := env.paths.top().(pathValue).value
  	switch v := v.(type) {
@@ -907,9 +1048,11 @@
  			v, w := reflect.ValueOf(v), reflect.ValueOf(w)
  			return v.Pointer() == w.Pointer() && v.Len() == w.Len()
  		}
+diff --git a/func.go b/func.go
+index 7014fbc..2b96eb6 100644
 --- a/func.go
 +++ b/func.go
-@@ -7,7 +7,6 @@
+@@ -7,7 +7,6 @@ import (
  	"fmt"
  	"io"
  	"iter"
@@ -917,7 +1060,7 @@
  	"math"
  	"math/big"
  	"net/url"
-@@ -60,6 +59,7 @@
+@@ -60,6 +59,7 @@ func init() {
  		"length":         argFunc0(funcLength),
  		"utf8bytelength": argFunc0(funcUtf8ByteLength),
  		"keys":           argFunc0(funcKeys),
@@ -925,7 +1068,7 @@
  		"has":            argFunc1(funcHas),
  		"add":            argFunc0(funcAdd),
  		"toboolean":      argFunc0(funcToBoolean),
-@@ -333,8 +333,8 @@
+@@ -333,8 +333,8 @@ func funcLength(v any) any {
  		return len([]rune(v))
  	case []any:
  		return len(v)
@@ -936,7 +1079,7 @@
  	default:
  		return &func0TypeError{"length", v}
  	}
-@@ -356,9 +356,9 @@
+@@ -356,9 +356,9 @@ func funcKeys(v any) any {
  			w[i] = i
  		}
  		return w
@@ -949,7 +1092,7 @@
  			w[i] = k
  		}
  		return w
-@@ -367,14 +367,16 @@
+@@ -367,14 +367,16 @@ func funcKeys(v any) any {
  	}
  }
  
@@ -972,7 +1115,7 @@
  	return w
  }
  
-@@ -382,10 +384,10 @@
+@@ -382,10 +384,10 @@ func values(v any) ([]any, bool) {
  	switch v := v.(type) {
  	case []any:
  		return v, true
@@ -987,7 +1130,7 @@
  		}
  		return vs, true
  	default:
-@@ -399,9 +401,9 @@
+@@ -399,9 +401,9 @@ func funcHas(v, x any) any {
  		if x, ok := toInt(x); ok {
  			return 0 <= x && x < len(v)
  		}
@@ -999,7 +1142,7 @@
  			return ok
  		}
  	case nil:
-@@ -446,13 +448,13 @@
+@@ -446,13 +448,13 @@ func add(xs iter.Seq[any]) any {
  				v = append(w, x...)
  				continue
  			}
@@ -1017,7 +1160,7 @@
  				continue
  			}
  		}
-@@ -502,8 +504,18 @@
+@@ -502,8 +504,18 @@ func funcToNumber(v any) any {
  	}
  }
  
@@ -1037,7 +1180,7 @@
  }
  
  func funcToString(v any) any {
-@@ -547,16 +559,17 @@
+@@ -547,16 +559,17 @@ func funcContains(v, x any) any {
  			}
  			return true
  		},
@@ -1063,7 +1206,7 @@
  		},
  		func(l, r any) any {
  			if l == r {
-@@ -840,13 +853,12 @@
+@@ -840,13 +853,12 @@ func funcFromJSON(v any) any {
  	if !ok {
  		return &func0TypeError{"fromjson", v}
  	}
@@ -1081,7 +1224,7 @@
  		return &func0TypeError{"fromjson", v}
  	}
  	return w
-@@ -949,7 +961,7 @@
+@@ -949,7 +961,7 @@ func formatJoin(typ string, v any, sep string, escape func(string) string) any {
  	ss := make([]string, len(vs))
  	for i, v := range vs {
  		switch v := v.(type) {
@@ -1090,7 +1233,7 @@
  			return &formatRowError{typ, v}
  		case string:
  			ss[i] = escape(v)
-@@ -993,10 +1005,11 @@
+@@ -993,10 +1005,11 @@ func funcIndex2(_, v, x any) any {
  		switch v := v.(type) {
  		case nil:
  			return nil
@@ -1105,7 +1248,7 @@
  		}
  	case int, float64, *big.Int, json.Number:
  		i, _ := toInt(x)
-@@ -1006,9 +1019,9 @@
+@@ -1006,9 +1019,9 @@ func funcIndex2(_, v, x any) any {
  		case []any:
  			return index(v, i)
  		case string:
@@ -1117,7 +1260,7 @@
  		}
  	case []any:
  		switch v := v.(type) {
-@@ -1017,19 +1030,19 @@
+@@ -1017,19 +1030,19 @@ func funcIndex2(_, v, x any) any {
  		case []any:
  			return indices(v, x)
  		default:
@@ -1143,7 +1286,7 @@
  		}
  		return funcSlice(nil, v, end, start)
  	default:
-@@ -1052,19 +1065,6 @@
+@@ -1052,19 +1065,6 @@ func index(vs []any, i int) any {
  	return nil
  }
  
@@ -1163,7 +1306,7 @@
  func funcSlice(_, v, e, s any) (r any) {
  	switch v := v.(type) {
  	case nil:
-@@ -1074,7 +1074,7 @@
+@@ -1074,7 +1074,7 @@ func funcSlice(_, v, e, s any) (r any) {
  	case string:
  		return sliceString(v, e, s)
  	default:
@@ -1172,7 +1315,7 @@
  	}
  }
  
-@@ -1484,8 +1484,8 @@
+@@ -1484,8 +1484,8 @@ func (a allocator) allocated(v any) bool {
  	return ok
  }
  
@@ -1183,7 +1326,7 @@
  	if a != nil {
  		a[reflect.ValueOf(v).Pointer()] = struct{}{}
  	}
-@@ -1548,7 +1548,7 @@
+@@ -1548,7 +1548,7 @@ func delpaths(v, p any, a allocator) any {
  	for _, q := range paths {
  		path, ok := q.([]any)
  		if !ok {
@@ -1192,7 +1335,7 @@
  		}
  		u, err = update(u, path, empty, a)
  		if err != nil {
-@@ -1567,12 +1567,12 @@
+@@ -1567,12 +1567,12 @@ func update(v any, path []any, n any, a allocator) (any, error) {
  		switch v := v.(type) {
  		case nil:
  			return updateObject(nil, p, path[1:], n, a)
@@ -1207,7 +1350,7 @@
  		}
  	case int, float64, *big.Int, json.Number:
  		i, _ := toInt(p)
-@@ -1584,9 +1584,9 @@
+@@ -1584,9 +1584,9 @@ func update(v any, path []any, n any, a allocator) (any, error) {
  		case struct{}:
  			return v, nil
  		default:
@@ -1219,7 +1362,7 @@
  		switch v := v.(type) {
  		case nil:
  			return updateArraySlice(nil, p, path[1:], n, a)
-@@ -1595,7 +1595,7 @@
+@@ -1595,7 +1595,7 @@ func update(v any, path []any, n any, a allocator) (any, error) {
  		case struct{}:
  			return v, nil
  		default:
@@ -1228,7 +1371,7 @@
  		}
  	default:
  		switch v.(type) {
-@@ -1607,8 +1607,8 @@
+@@ -1607,8 +1607,8 @@ func update(v any, path []any, n any, a allocator) (any, error) {
  	}
  }
  
@@ -1239,7 +1382,7 @@
  	if !ok && n == struct{}{} {
  		if v == nil {
  			return nil, nil
-@@ -1619,13 +1619,13 @@
+@@ -1619,13 +1619,13 @@ func updateObject(v map[string]any, k string, path []any, n any, a allocator) (a
  	if err != nil {
  		return nil, err
  	}
@@ -1258,7 +1401,7 @@
  	return w, nil
  }
  
-@@ -1677,14 +1677,14 @@
+@@ -1677,14 +1677,14 @@ func updateArrayIndex(v []any, i int, path []any, n any, a allocator) (any, erro
  	return w, nil
  }
  
@@ -1278,7 +1421,7 @@
  	}
  	var start, end int
  	if s != nil {
-@@ -1738,7 +1738,7 @@
+@@ -1738,7 +1738,7 @@ func updateArraySlice(v []any, m map[string]any, path []any, n any, a allocator)
  		}
  		return w, nil
  	default:
@@ -1287,7 +1430,7 @@
  	}
  }
  
-@@ -1746,12 +1746,12 @@
+@@ -1746,12 +1746,12 @@ func deleteEmpty(v any) any {
  	switch v := v.(type) {
  	case struct{}:
  		return nil
@@ -1305,7 +1448,7 @@
  			}
  		}
  		return v
-@@ -1780,7 +1780,7 @@
+@@ -1780,7 +1780,7 @@ func funcGetpath(v, p any) any {
  	u := v
  	for _, x := range path {
  		switch v.(type) {
@@ -1314,7 +1457,7 @@
  			v = funcIndex2(nil, v, x)
  			if err, ok := v.(error); ok {
  				return &func1WrapError{"getpath", u, p, err}
-@@ -2018,27 +2018,16 @@
+@@ -2018,27 +2018,16 @@ func funcMatch(v, re, fs, testing any, cache *sync.Map) any {
  				name = n
  			}
  			if x[j*2] < 0 {
@@ -1333,23 +1476,23 @@
 -				"length": len([]rune(s[:x[j*2+1]])) - len([]rune(s[:x[j*2]])),
 -				"string": s[x[j*2]:x[j*2+1]],
 -			}
-+			captures[j-1] = ObjectOf("offset", len([]rune(s[:x[j*2]])),
-+				"length", len([]rune(s[:x[j*2+1]]))-len([]rune(s[:x[j*2]])),
-+				"string", s[x[j*2]:x[j*2+1]], "name", name)
- 		}
+-		}
 -		res[i] = map[string]any{
 -			"offset":   len([]rune(s[:x[0]])),
 -			"length":   len([]rune(s[:x[1]])) - len([]rune(s[:x[0]])),
 -			"string":   s[x[0]:x[1]],
 -			"captures": captures,
--		}
++			captures[j-1] = ObjectOf("offset", len([]rune(s[:x[j*2]])),
++				"length", len([]rune(s[:x[j*2+1]]))-len([]rune(s[:x[j*2]])),
++				"string", s[x[j*2]:x[j*2+1]], "name", name)
+ 		}
 +		res[i] = ObjectOf("offset", len([]rune(s[:x[0]])),
 +			"length", len([]rune(s[:x[1]]))-len([]rune(s[:x[0]])),
 +			"string", s[x[0]:x[1]], "captures", captures)
  	}
  	return res
  }
-@@ -2070,13 +2059,16 @@
+@@ -2070,13 +2059,16 @@ func compileRegexp(re, flags string, cache *sync.Map) (*regexp.Regexp, error) {
  func funcCaptures(v any) any {
  	captures, ok := v.([]any)
  	if !ok {
@@ -1371,7 +1514,7 @@
  			}
  		}
  	}
-@@ -2173,6 +2165,9 @@
+@@ -2173,6 +2165,9 @@ func bigToFloat(x *big.Int) float64 {
  
  func parseNumber(v json.Number) any {
  	if i, err := v.Int64(); err == nil && math.MinInt <= i && i <= math.MaxInt {
@@ -1381,7 +1524,7 @@
  		return int(i)
  	}
  	if strings.ContainsAny(v.String(), ".eE") {
-@@ -2180,8 +2175,8 @@
+@@ -2180,8 +2175,8 @@ func parseNumber(v json.Number) any {
  			return f
  		}
  	}
@@ -1392,9 +1535,11 @@
  	}
  	if strings.HasPrefix(v.String(), "-") {
  		return math.Inf(-1)
+diff --git a/go.mod b/go.mod
+index c57612d..411fb90 100644
 --- a/go.mod
 +++ b/go.mod
-@@ -2,16 +2,4 @@
+@@ -2,16 +2,4 @@ module github.com/itchyny/gojq
  
  go 1.24.0
  
@@ -1412,6 +1557,8 @@
 -	golang.org/x/sys v0.38.0 // indirect
 -)
 +require github.com/itchyny/timefmt-go v0.1.8
+diff --git a/go.sum b/go.sum
+index c85103b..821551d 100644
 --- a/go.sum
 +++ b/go.sum
 @@ -1,17 +1,2 @@
@@ -1432,7 +1579,34 @@
 -golang.org/x/sys v0.6.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
 -golang.org/x/sys v0.38.0 h1:3yZWxaJjBmCWXqhN1qh02AkOnCQ1poK6oF+a7xWL6Gc=
 -golang.org/x/sys v0.38.0/go.mod h1:OgkHotnGiDImocRcuBABYBEXf8A9a87e/uXjp9XT3ks=
---- a/object.go
+diff --git a/lexer.go b/lexer.go
+index 82aeef3..1160a40 100644
+--- a/lexer.go
++++ b/lexer.go
+@@ -251,7 +251,7 @@ func (l *lexer) next() (byte, bool) {
+ 			if l.skipComment() {
+ 				return 0, true
+ 			}
+-		} else if !isWhite(ch) {
++		} else if !IsWhitespace(ch) {
+ 			return ch, false
+ 		} else if len(l.source) == l.offset {
+ 			return 0, true
+@@ -552,7 +552,9 @@ func (l *lexer) Error(string) {
+ 	l.err = &ParseError{offset, token, l.tokenType}
+ }
+ 
+-func isWhite(ch byte) bool {
++// IsWhitespace reports the whitespace jq and JSON (RFC 8259) both allow
++// between tokens. It is the one definition of that set.
++func IsWhitespace(ch byte) bool {
+ 	switch ch {
+ 	case '\t', '\n', '\r', ' ':
+ 		return true
+diff --git a/object.go b/object.go
+new file mode 100644
+index 0000000..f6b5da4
+--- /dev/null
 +++ b/object.go
 @@ -0,0 +1,193 @@
 +package gojq
@@ -1628,9 +1802,11 @@
 +	}
 +	return v
 +}
+diff --git a/operator.go b/operator.go
+index b1bf667..d1ca973 100644
 --- a/operator.go
 +++ b/operator.go
-@@ -2,7 +2,6 @@
+@@ -2,7 +2,6 @@ package gojq
  
  import (
  	"encoding/json"
@@ -1638,7 +1814,7 @@
  	"math"
  	"math/big"
  	"strings"
-@@ -196,7 +195,7 @@
+@@ -196,7 +195,7 @@ func binopTypeSwitch[T any](
  	callbackBigInts func(_, _ *big.Int) T,
  	callbackStrings func(_, _ string) T,
  	callbackArrays func(_, _ []any) T,
@@ -1647,7 +1823,7 @@
  	fallback func(_, _ any) T) T {
  	if n, ok := l.(json.Number); ok {
  		l = parseNumber(n)
-@@ -252,9 +251,9 @@
+@@ -252,9 +251,9 @@ func binopTypeSwitch[T any](
  		default:
  			return fallback(l, r)
  		}
@@ -1659,7 +1835,7 @@
  			return callbackMaps(l, r)
  		default:
  			return fallback(l, r)
-@@ -281,11 +280,23 @@
+@@ -281,11 +280,23 @@ func funcOpPlus(v any) any {
  
  func negate(v int) any {
  	if v == math.MinInt {
@@ -1684,7 +1860,7 @@
  func funcOpNegate(v any) any {
  	switch v := v.(type) {
  	case int:
-@@ -308,10 +319,9 @@
+@@ -308,10 +319,9 @@ func funcOpAdd(_, l, r any) any {
  	return binopTypeSwitch(l, r,
  		func(l, r int) any {
  			if v := l + r; (v >= l) == (r >= 0) {
@@ -1697,7 +1873,7 @@
  		},
  		func(l, r float64) any { return l + r },
  		func(l, r *big.Int) any { return new(big.Int).Add(l, r) },
-@@ -328,16 +338,15 @@
+@@ -328,16 +338,15 @@ func funcOpAdd(_, l, r any) any {
  			copy(v[len(l):], r)
  			return v
  		},
@@ -1719,7 +1895,7 @@
  			return m
  		},
  		func(l, r any) any {
-@@ -356,10 +365,9 @@
+@@ -356,10 +365,9 @@ func funcOpSub(_, l, r any) any {
  	return binopTypeSwitch(l, r,
  		func(l, r int) any {
  			if v := l - r; (v <= l) == (r >= 0) {
@@ -1732,7 +1908,7 @@
  		},
  		func(l, r float64) any { return l - r },
  		func(l, r *big.Int) any { return new(big.Int).Sub(l, r) },
-@@ -377,7 +385,7 @@
+@@ -377,7 +385,7 @@ func funcOpSub(_, l, r any) any {
  			}
  			return v
  		},
@@ -1741,7 +1917,7 @@
  		func(l, r any) any { return &binopTypeError{"subtract", l, r} },
  	)
  }
-@@ -389,10 +397,9 @@
+@@ -389,10 +397,9 @@ func funcOpMul(_, l, r any) any {
  				return negate(l)
  			}
  			if v := l * r; r == 0 || v/r == l {
@@ -1754,7 +1930,7 @@
  		},
  		func(l, r float64) any { return l * r },
  		func(l, r *big.Int) any { return new(big.Int).Mul(l, r) },
-@@ -415,19 +422,19 @@
+@@ -415,19 +422,19 @@ func funcOpMul(_, l, r any) any {
  	)
  }
  
@@ -1783,7 +1959,7 @@
  	return m
  }
  
-@@ -485,7 +492,7 @@
+@@ -485,7 +492,7 @@ func funcOpDiv(_, l, r any) any {
  			return vs
  		},
  		func(l, r []any) any { return &binopTypeError{"divide", l, r} },
@@ -1792,7 +1968,7 @@
  		func(l, r any) any { return &binopTypeError{"divide", l, r} },
  	)
  }
-@@ -520,7 +527,7 @@
+@@ -520,7 +527,7 @@ func funcOpMod(_, l, r any) any {
  		},
  		func(l, r string) any { return &binopTypeError{"modulo", l, r} },
  		func(l, r []any) any { return &binopTypeError{"modulo", l, r} },
@@ -1801,9 +1977,11 @@
  		func(l, r any) any { return &binopTypeError{"modulo", l, r} },
  	)
  }
+diff --git a/preview.go b/preview.go
+index 92f1a54..48933da 100644
 --- a/preview.go
 +++ b/preview.go
-@@ -8,7 +8,7 @@
+@@ -8,7 +8,7 @@ import "unicode/utf8"
  //
  // This method is used by error messages of built-in operators and functions,
  // and accepts only limited types (nil, bool, int, float64, *big.Int,
@@ -1812,7 +1990,7 @@
  // and trailing strings on truncation may be changed in the future.
  func Preview(v any) string {
  	bs := jsonLimitedMarshal(v, 32)
-@@ -19,7 +19,7 @@
+@@ -19,7 +19,7 @@ func Preview(v any) string {
  			trailing = ` ..."`
  		case []any:
  			trailing = " ...]"
@@ -1821,9 +1999,11 @@
  			trailing = " ...}"
  		default:
  			trailing = " ..."
+diff --git a/query.go b/query.go
+index 512fa80..0fb8e04 100644
 --- a/query.go
 +++ b/query.go
-@@ -451,7 +451,7 @@
+@@ -451,7 +451,7 @@ func (e *Index) toIndexKey() any {
  			ok = end != nil
  		}
  		if ok {
@@ -1832,7 +2012,7 @@
  		}
  	}
  	return nil
-@@ -872,18 +872,18 @@
+@@ -872,18 +872,18 @@ func (e *ConstObject) writeTo(s *strings.Builder) {
  	s.WriteString(" }")
  }
  
@@ -1855,9 +2035,11 @@
  	}
  	return v
  }
+diff --git a/type.go b/type.go
+index 89ccda0..bafb198 100644
 --- a/type.go
 +++ b/type.go
-@@ -10,7 +10,7 @@
+@@ -10,7 +10,7 @@ import (
  //
  // This method is used by built-in type/0 function, and accepts only limited
  // types (nil, bool, int, float64, *big.Int, json.Number, string, []any, and
@@ -1866,7 +2048,7 @@
  func TypeOf(v any) string {
  	switch v.(type) {
  	case nil:
-@@ -23,7 +23,7 @@
+@@ -23,7 +23,7 @@ func TypeOf(v any) string {
  		return "string"
  	case []any:
  		return "array"

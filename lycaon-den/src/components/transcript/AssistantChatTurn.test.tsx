@@ -458,7 +458,7 @@ describe("AssistantChatTurn verification summary", () => {
 
     const controller = createTranscriptViewportController({ sessionId: () => "s1" });
     const release = registerTranscriptViewport(controller);
-    const revealAnchor = vi.spyOn(controller, "revealAnchor").mockResolvedValue(true);
+    const revealAnchor = vi.spyOn(controller, "revealAnchor").mockResolvedValue("revealed");
     vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
     try {
       const { container } = render(() => (
@@ -566,7 +566,7 @@ describe("AssistantChatTurn verification summary", () => {
 
     const controller = createTranscriptViewportController({ sessionId: () => "s1" });
     const release = registerTranscriptViewport(controller);
-    const revealAnchor = vi.spyOn(controller, "revealAnchor").mockResolvedValue(true);
+    const revealAnchor = vi.spyOn(controller, "revealAnchor").mockResolvedValue("revealed");
     const ensureVisible = vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
     try {
       const reloadView = render(() => (

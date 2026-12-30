@@ -61,43 +61,182 @@ webE2e.describe("boot", () => {
     await expectShellReady(page);
     await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe(darkRgb);
 
-    // Hold the app bundle so we measure the real pre-bundle index.html bootstrap + inline boot script.
-    await page.route("**/src/index.tsx*", (route) =>
-      route.fulfill({ status: 200, contentType: "application/javascript", body: "" }),
+    // Hold the app entry bundle so we measure the real pre-bundle index.html bootstrap + inline boot script.
+    let heldBundleRequests = 0;
+    await page.route(/\/(?:src\/index\.tsx|assets\/index-[^/]+\.js)(?:\?|$)/, (route) => {
+      heldBundleRequests += 1;
+      return route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
+    });
+    // Unmount the mounted shell from step 2 before mutating colorScheme/localStorage so its
+    // matchMedia listener cannot rewrite paintedwolf.boot-theme after removeItem.
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+
+    const readBootState = () =>
+      page.evaluate(() => {
+        const fallback = document.getElementById("den-boot-fallback");
+        const root = document.getElementById("root");
+        return {
+          appearance: document.documentElement.getAttribute("data-den-appearance"),
+          logomark: document.documentElement.getAttribute("data-den-logomark"),
+          appReady: document.body.classList.contains("den-app-ready"),
+          rootChildCount: root ? root.childElementCount : -1,
+          html: getComputedStyle(document.documentElement).backgroundColor,
+          body: getComputedStyle(document.body).backgroundColor,
+          fallback: fallback ? getComputedStyle(fallback).backgroundColor : null,
+          fallbackColor: fallback ? getComputedStyle(fallback).color : null,
+        };
+      });
+
+    const lightTextRgb = hexToCssRgb("#1c1b1a");
+    const darkTextRgb = hexToCssRgb("#e4e2df");
+
+    const expectPreBundlePaint = async (
+      colorScheme: "light" | "dark",
+      bootTheme: string | null,
+      expected: {
+        appearance: "light" | "dark" | null;
+        logomark?: "shown" | "hidden" | null;
+        backgroundRgb: string;
+        textRgb: string;
+      },
+    ) => {
+      await page.emulateMedia({ colorScheme });
+      await page.evaluate((value) => {
+        if (value === null) {
+          localStorage.removeItem("paintedwolf.boot-theme");
+        } else {
+          localStorage.setItem("paintedwolf.boot-theme", value);
+        }
+      }, bootTheme);
+      heldBundleRequests = 0;
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await expect.poll(() => heldBundleRequests).toBeGreaterThan(0);
+      await expect.poll(readBootState).toEqual({
+        appearance: expected.appearance,
+        logomark: expected.logomark ?? null,
+        appReady: false,
+        rootChildCount: 0,
+        html: expected.backgroundRgb,
+        body: expected.backgroundRgb,
+        fallback: expected.backgroundRgb,
+        fallbackColor: expected.textRgb,
+      });
+    };
+
+    // 3. No remembered theme under system light (unstamped root).
+    await expectPreBundlePaint("light", null, {
+      appearance: null,
+      backgroundRgb: lightRgb,
+      textRgb: lightTextRgb,
+    });
+
+    // 4. No remembered theme under system dark (unstamped root).
+    await expectPreBundlePaint("dark", null, {
+      appearance: null,
+      backgroundRgb: darkRgb,
+      textRgb: darkTextRgb,
+    });
+
+    // 5. Explicit light boot-memo override while OS prefers dark.
+    await expectPreBundlePaint("dark", JSON.stringify({ mode: "light" }), {
+      appearance: "light",
+      backgroundRgb: lightRgb,
+      textRgb: lightTextRgb,
+    });
+
+    // 6. Explicit dark boot-memo override while OS prefers light.
+    await expectPreBundlePaint("light", JSON.stringify({ mode: "dark" }), {
+      appearance: "dark",
+      backgroundRgb: darkRgb,
+      textRgb: darkTextRgb,
+    });
+
+    // 7. Custom theme memo replays custom first-paint colors and logomark before the bundle loads.
+    const customDarkBg = "#122334";
+    const customDarkText = "#dce8f5";
+    await expectPreBundlePaint(
+      "light",
+      JSON.stringify({
+        mode: "dark",
+        dark: {
+          style: `--den-background:${customDarkBg};--den-text:${customDarkText};`,
+          logomark: "hidden",
+        },
+      }),
+      {
+        appearance: "dark",
+        logomark: "hidden",
+        backgroundRgb: hexToCssRgb(customDarkBg),
+        textRgb: hexToCssRgb(customDarkText),
+      },
     );
 
-    const readBootColors = () =>
-      page.evaluate(() => ({
-        appearance: document.documentElement.getAttribute("data-den-appearance"),
-        html: getComputedStyle(document.documentElement).backgroundColor,
-        body: getComputedStyle(document.body).backgroundColor,
-        fallback: getComputedStyle(document.getElementById("den-boot-fallback")!).backgroundColor,
-      }));
-
-    // 3. Explicit light boot-memo override while OS prefers dark.
-    await page.emulateMedia({ colorScheme: "dark" });
-    await page.evaluate(() => {
-      localStorage.setItem("paintedwolf.boot-theme", JSON.stringify({ mode: "light" }));
+    // 8. System mode with a custom light/dark theme pair selects the matching scheme paint.
+    const customLightBg = "#f4efe6";
+    const customLightText = "#231f1a";
+    const customPairMemo = JSON.stringify({
+      mode: "system",
+      light: {
+        style: `--den-background:${customLightBg};--den-text:${customLightText};`,
+        logomark: "shown",
+      },
+      dark: {
+        style: `--den-background:${customDarkBg};--den-text:${customDarkText};`,
+        logomark: "hidden",
+      },
     });
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect.poll(readBootColors).toEqual({
+    await expectPreBundlePaint("light", customPairMemo, {
       appearance: "light",
-      html: lightRgb,
-      body: lightRgb,
-      fallback: lightRgb,
+      logomark: "shown",
+      backgroundRgb: hexToCssRgb(customLightBg),
+      textRgb: hexToCssRgb(customLightText),
+    });
+    await expectPreBundlePaint("dark", customPairMemo, {
+      appearance: "dark",
+      logomark: "hidden",
+      backgroundRgb: hexToCssRgb(customDarkBg),
+      textRgb: hexToCssRgb(customDarkText),
     });
 
-    // 4. Explicit dark boot-memo override while OS prefers light.
-    await page.emulateMedia({ colorScheme: "light" });
-    await page.evaluate(() => {
-      localStorage.setItem("paintedwolf.boot-theme", JSON.stringify({ mode: "dark" }));
+    // 9. Mixed theme pairs (custom light + stock dark, and stock light + custom dark).
+    const customLightStockDarkMemo = JSON.stringify({
+      mode: "system",
+      light: {
+        style: `--den-background:${customLightBg};--den-text:${customLightText};`,
+        logomark: "shown",
+      },
     });
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect.poll(readBootColors).toEqual({
+    await expectPreBundlePaint("light", customLightStockDarkMemo, {
+      appearance: "light",
+      logomark: "shown",
+      backgroundRgb: hexToCssRgb(customLightBg),
+      textRgb: hexToCssRgb(customLightText),
+    });
+    await expectPreBundlePaint("dark", customLightStockDarkMemo, {
       appearance: "dark",
-      html: darkRgb,
-      body: darkRgb,
-      fallback: darkRgb,
+      logomark: null,
+      backgroundRgb: darkRgb,
+      textRgb: darkTextRgb,
+    });
+
+    const stockLightCustomDarkMemo = JSON.stringify({
+      mode: "system",
+      dark: {
+        style: `--den-background:${customDarkBg};--den-text:${customDarkText};`,
+        logomark: "hidden",
+      },
+    });
+    await expectPreBundlePaint("light", stockLightCustomDarkMemo, {
+      appearance: "light",
+      logomark: null,
+      backgroundRgb: lightRgb,
+      textRgb: lightTextRgb,
+    });
+    await expectPreBundlePaint("dark", stockLightCustomDarkMemo, {
+      appearance: "dark",
+      logomark: "hidden",
+      backgroundRgb: hexToCssRgb(customDarkBg),
+      textRgb: hexToCssRgb(customDarkText),
     });
   });
 });

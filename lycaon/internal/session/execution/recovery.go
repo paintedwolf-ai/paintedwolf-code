@@ -79,8 +79,7 @@ func (m *Recovery) RecoverOrphanedTurnsForSession(ctx context.Context, sessionID
 	if m == nil || (m.sessionStore == nil) || sessionID == "" {
 		return nil
 	}
-	// Global repair visits only unacknowledged projections.
-	if err := m.transcript.RepairPendingOutputs(ctx); err != nil {
+	if err := m.transcript.RepairPendingOutputsForSession(ctx, sessionID); err != nil {
 		return err
 	}
 	recovering, err := m.turnStore.RecoverTurnsForSession(ctx, sessionID)

@@ -254,7 +254,7 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
                 onSelectEntry={setSelectedEntry}
                 agentPresenceForPath={agentPresenceForPath}
                 onOpenFile={openFile}
-                onRevertFile={(rootId, path) => void runFileRevert(rootId, path)}
+                onRevertFile={runFileRevert}
                 createEntry={createEntry}
                 renaming={renaming()}
                 onCommitRename={commitRename}

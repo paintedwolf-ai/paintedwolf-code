@@ -33,9 +33,11 @@ func TestScanCompletionPublishesFindingSetAfterCommit(t *testing.T) {
 	}
 	stored, err := store.Reads.Get(ctx, claimed.ID)
 	testutil.FailErr(t, "reload scan", err)
+	storedEqual := (claimed.FindingsStored == nil && before.FindingsStored == nil) ||
+		(claimed.FindingsStored != nil && before.FindingsStored != nil && *claimed.FindingsStored == *before.FindingsStored)
 	if stored.Status != api.CodeScanStatusRunning || stored.FindingSetID != before.FindingSetID ||
 		claimed.FindingSetID != before.FindingSetID || claimed.CoverageStatus != before.CoverageStatus ||
-		claimed.FindingsStored != before.FindingsStored || len(outbox.events) != count {
+		!storedEqual || len(outbox.events) != count {
 		t.Fatal("failed publication advanced completion")
 	}
 

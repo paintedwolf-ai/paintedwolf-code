@@ -1,12 +1,11 @@
 #!/usr/bin/env bun
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SCRIPT_DIR, "..");
 const DEN = join(ROOT, "lycaon-den");
-const NM = join(DEN, "node_modules");
 
 // These values do not identify a license.
 const UNKNOWN = new Set([
@@ -28,14 +27,17 @@ type Pkg = {
   path: string;
 };
 
-function parseArgs(argv: string[]): { out: string | null } {
+function parseArgs(argv: string[]): { out: string | null; denDir: string } {
   let out: string | null = null;
+  let denDir = DEN;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--out" && argv[i + 1]) {
       out = argv[++i]!;
+    } else if (argv[i] === "--den-dir" && argv[i + 1]) {
+      denDir = resolve(argv[++i]!);
     }
   }
-  return { out };
+  return { out, denDir };
 }
 
 function readJSON(path: string): Record<string, unknown> | null {
@@ -97,36 +99,87 @@ function findLicenseFile(pkgDir: string): string | null {
   return null;
 }
 
-function resolvePkgDir(name: string): string | null {
+function packageSubpath(name: string): string[] | null {
   if (name.startsWith("@")) {
     const [scope, pkg] = name.split("/");
     if (!scope || !pkg) return null;
-    const p = join(NM, scope, pkg);
-    return existsSync(p) ? p : null;
+    return [scope, pkg];
   }
-  const p = join(NM, name);
-  return existsSync(p) ? p : null;
+  return [name];
 }
 
-function collectProductionPkgs(): Pkg[] {
-  const rootPkg = readJSON(join(DEN, "package.json"));
+function resolvePkgDirFrom(name: string, fromDir: string, denDir: string): string | null {
+  const parts = packageSubpath(name);
+  if (!parts) return null;
+  const rootNm = join(denDir, "node_modules");
+  let realRootNm = rootNm;
+  try {
+    realRootNm = realpathSync(rootNm);
+  } catch {
+    realRootNm = rootNm;
+  }
+
+  const searchAncestors = (start: string, stopAt: string): string | null => {
+    let cur = start;
+    while (true) {
+      const candidate = join(cur, "node_modules", ...parts);
+      if (existsSync(join(candidate, "package.json"))) {
+        return candidate;
+      }
+      if (cur === stopAt) return null;
+      const parent = dirname(cur);
+      if (parent === cur) return null;
+      cur = parent;
+    }
+  };
+
+  // First check direct nested node_modules, then realpath ancestors inside the
+  // virtual store (e.g. bun's .bun/<pkg>/node_modules), then logical ancestors.
+  const direct = join(fromDir, "node_modules", ...parts);
+  if (existsSync(join(direct, "package.json"))) {
+    return direct;
+  }
+  try {
+    const realFrom = realpathSync(fromDir);
+    if (realFrom !== fromDir && realFrom.startsWith(realRootNm + "/")) {
+      const inStore = searchAncestors(realFrom, realRootNm);
+      if (inStore) return inStore;
+    }
+  } catch {
+    // Fall through to logical ancestor walk.
+  }
+  return searchAncestors(fromDir, denDir);
+}
+
+function collectProductionPkgs(denDir: string): Pkg[] {
+  const rootPkg = readJSON(join(denDir, "package.json"));
   if (!rootPkg) {
-    throw new Error(`missing ${join(DEN, "package.json")}`);
+    throw new Error(`missing ${join(denDir, "package.json")}`);
   }
   const deps = (rootPkg.dependencies ?? {}) as Record<string, string>;
-  const queue = Object.keys(deps);
-  const seen = new Set<string>();
+  const queue: Array<{ name: string; fromDir: string }> = Object.keys(deps).map((name) => ({
+    name,
+    fromDir: denDir,
+  }));
+  const visitedDirs = new Set<string>();
+  const emitted = new Set<string>();
   const out: Pkg[] = [];
 
   while (queue.length > 0) {
-    const name = queue.shift()!;
-    if (seen.has(name)) continue;
-    seen.add(name);
-
-    const dir = resolvePkgDir(name);
+    const { name, fromDir } = queue.shift()!;
+    const dir = resolvePkgDirFrom(name, fromDir, denDir);
     if (!dir) {
-      throw new Error(`production dependency ${name} not installed under node_modules`);
+      throw new Error(`production dependency ${name} not installed under node_modules (from ${fromDir})`);
     }
+    let canonicalDir = dir;
+    try {
+      canonicalDir = realpathSync(dir);
+    } catch {
+      canonicalDir = dir;
+    }
+    if (visitedDirs.has(canonicalDir)) continue;
+    visitedDirs.add(canonicalDir);
+
     const meta = readJSON(join(dir, "package.json"));
     if (!meta) {
       throw new Error(`missing package.json for ${name} at ${dir}`);
@@ -138,26 +191,30 @@ function collectProductionPkgs(): Pkg[] {
         `unclassifiable license for npm package ${name}@${version} (got ${JSON.stringify(meta.license)})`,
       );
     }
-    const licPath = findLicenseFile(dir);
-    let licenseText: string | null = null;
-    if (licPath) {
-      try {
-        licenseText = readFileSync(licPath, "utf8");
-      } catch {
-        licenseText = null;
+    const key = `${name}@${version}`;
+    if (!emitted.has(key)) {
+      emitted.add(key);
+      const licPath = findLicenseFile(dir);
+      let licenseText: string | null = null;
+      if (licPath) {
+        try {
+          licenseText = readFileSync(licPath, "utf8");
+        } catch {
+          licenseText = null;
+        }
       }
+      out.push({
+        name,
+        version,
+        license,
+        licenseText,
+        path: relative(denDir, dir),
+      });
     }
-    out.push({
-      name,
-      version,
-      license,
-      licenseText,
-      path: relative(DEN, dir),
-    });
 
     const childDeps = (meta.dependencies ?? {}) as Record<string, string>;
     for (const child of Object.keys(childDeps)) {
-      if (!seen.has(child)) queue.push(child);
+      queue.push({ name: child, fromDir: dir });
     }
   }
 
@@ -188,11 +245,12 @@ function renderMarkdown(pkgs: Pkg[]): string {
 }
 
 function main(): void {
-  const { out } = parseArgs(process.argv.slice(2));
-  if (!existsSync(NM)) {
-    throw new Error(`missing ${NM} — run bun install in lycaon-den first`);
+  const { out, denDir } = parseArgs(process.argv.slice(2));
+  const nm = join(denDir, "node_modules");
+  if (!existsSync(nm)) {
+    throw new Error(`missing ${nm} — run bun install in lycaon-den first`);
   }
-  const pkgs = collectProductionPkgs();
+  const pkgs = collectProductionPkgs(denDir);
   if (pkgs.length === 0) {
     throw new Error("no production npm packages found");
   }

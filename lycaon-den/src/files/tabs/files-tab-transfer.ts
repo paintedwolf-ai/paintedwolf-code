@@ -10,8 +10,9 @@ type TransferDependencies = Pick<FilesScope, "projectId" | "closeBuffer"> & {
   onFileTabMovedOut: () => ((key: FileBufferKey) => void | Promise<void>) | undefined;
 };
 
-type OpeningIdentity = {
+export type OpeningIdentity = {
   documentId: string | null | undefined;
+  openingId: number | undefined;
   payloadGeneration: number;
 };
 
@@ -31,7 +32,11 @@ export function createFilesTabTransfers({ projectId, closeBuffer, onFileTabMoved
   const captureOpening = (originProjectId: string, key: FileBufferKey): OpeningIdentity | null => {
     const buf = projectFilesState(originProjectId).byKey[key];
     if (!buf) return null;
-    return { documentId: buf.documentId, payloadGeneration: buf.payloadGeneration };
+    return {
+      documentId: buf.documentId,
+      openingId: buf.openingId,
+      payloadGeneration: buf.payloadGeneration,
+    };
   };
 
   const isSameOpening = (
@@ -42,8 +47,19 @@ export function createFilesTabTransfers({ projectId, closeBuffer, onFileTabMoved
     if (!isActiveProject(originProjectId)) return false;
     if (!expectedOpening) return true;
     const buf = projectFilesState(originProjectId).byKey[key];
+    if (!buf) return false;
+    if (expectedOpening.openingId !== undefined || buf.openingId !== undefined) {
+      if (buf.openingId !== expectedOpening.openingId) return false;
+      if (
+        expectedOpening.documentId != null &&
+        buf.documentId != null &&
+        buf.documentId !== expectedOpening.documentId
+      ) {
+        return false;
+      }
+      return true;
+    }
     return (
-      buf != null &&
       buf.documentId === expectedOpening.documentId &&
       buf.payloadGeneration === expectedOpening.payloadGeneration
     );
@@ -149,5 +165,13 @@ export function createFilesTabTransfers({ projectId, closeBuffer, onFileTabMoved
     settledEarly.clear();
   };
 
-  return { start, observe: () => listenFileTabTransfer(settle), publishDraft, releaseCommittedSource, dispose };
+  return {
+    start,
+    observe: () => listenFileTabTransfer(settle),
+    captureOpening,
+    isSameOpening,
+    publishDraft,
+    releaseCommittedSource,
+    dispose,
+  };
 }

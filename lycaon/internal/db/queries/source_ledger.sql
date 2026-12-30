@@ -570,6 +570,7 @@ SELECT v.id AS version_id, v.file_id, v.project_id, v.branch_id,
        COALESCE(v.parent_version_id, '') AS parent_version_id,
        COALESCE(v.derived_from_version_id, '') AS derived_from_version_id,
        COALESCE(v.operation_id, '') AS operation_id,
+       COALESCE(o.operation_key, '') AS operation_key,
        v.root_id, v.path, v.state, v.content_sha256, v.byte_size,
        v.capture_state, v.capture_reason, v.capture_quality, v.created_ts,
        v.seq AS ordinal, v.landing,
@@ -668,7 +669,8 @@ VALUES (?, ?, ?, ?, 'queued', ?)
 ON CONFLICT(project_id, branch_id) DO UPDATE SET
     requested_generation = MAX(requested_generation, excluded.requested_generation),
     requested_epoch = excluded.requested_epoch, phase = 'queued',
-    requested_ts = excluded.requested_ts, last_error = '';
+    requested_ts = excluded.requested_ts, last_error = ''
+WHERE excluded.requested_generation >= source_inventory_state.requested_generation;
 
 -- name: MarkSourceInventoryScanning :execrows
 UPDATE source_inventory_state SET phase = 'scanning', started_ts = ?, last_error = ''

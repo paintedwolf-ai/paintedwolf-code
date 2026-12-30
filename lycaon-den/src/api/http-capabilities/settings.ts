@@ -1,4 +1,4 @@
-import { formatQuery, type JsonRequester } from "../http.ts";
+import { formatQuery, type JsonRequester, type ReadFreshnessOptions } from "../http.ts";
 import type {
   FileSummariesSettingsResponse,
   UpdateFileSummariesSettingsRequest,
@@ -8,6 +8,7 @@ import type {
   UpdateTrustSettingsRequest,
   ReviewSettingsResponse,
   UpdateReviewSettingsRequest,
+  SkipReviewPathRequest,
   VerifySettingsResponse,
   UpdateVerifySettingsRequest,
   DismissVerifySettingsRequest,
@@ -45,7 +46,7 @@ export interface SettingsClient {
   ): Promise<FileSummariesSettingsResponse>;
   getPowerSettings(): Promise<PowerSettingsResponse>;
   updatePowerSettings(req: UpdatePowerSettingsRequest): Promise<PowerSettingsResponse>;
-  getPricingSettings(): Promise<SettingsPricingResponse>;
+  getPricingSettings(opts?: ReadFreshnessOptions): Promise<SettingsPricingResponse>;
   updatePricingSettings(body: SettingsPricing): Promise<SettingsPricingResponse>;
   refreshPricingSource(id: string): Promise<PricingSourceMeta>;
   getTrustSettings(): Promise<TrustSettingsResponse>;
@@ -58,9 +59,9 @@ export interface SettingsClient {
   replaceWebResearchCredential(id: string, apiKey: string): Promise<WebResearchProviderMeta>;
   deleteWebResearchCredential(id: string): Promise<void>;
   testWebResearchProvider(id: string): Promise<ProviderProbeResult>;
-  listProviders(): Promise<ProviderListResponse>;
-  listModelRuleWarnings(): Promise<ModelRuleWarning[]>;
-  listProviderKinds(): Promise<ProviderKindTemplate[]>;
+  listProviders(opts?: ReadFreshnessOptions): Promise<ProviderListResponse>;
+  listModelRuleWarnings(opts?: ReadFreshnessOptions): Promise<ModelRuleWarning[]>;
+  listProviderKinds(opts?: ReadFreshnessOptions): Promise<ProviderKindTemplate[]>;
   createProvider(req: CreateProviderRequest): Promise<ProviderMeta>;
   updateProvider(id: string, req: UpdateProviderRequest): Promise<ProviderMeta>;
   deleteProvider(id: string): Promise<void>;
@@ -75,12 +76,17 @@ export interface SettingsClient {
   loadLocalGeneration(id: string): Promise<LocalGenerationStatus>;
   repairLocalGeneration(id: string): Promise<LocalGenerationRepairResult>;
   /** Settings reads and writes name a project for its overlay and omit it for the global layer. */
-  getModelPolicySettings(projectId?: string, effective?: boolean): Promise<ModelPolicy>;
+  getModelPolicySettings(
+    projectId?: string,
+    effective?: boolean,
+    opts?: ReadFreshnessOptions,
+  ): Promise<ModelPolicy>;
   updateModelPolicySettings(policy: ModelPolicyPatch, projectId?: string): Promise<ModelPolicy>;
-  getLimitsSettings(projectId?: string): Promise<SettingsLimitsResponse>;
+  getLimitsSettings(projectId?: string, opts?: ReadFreshnessOptions): Promise<SettingsLimitsResponse>;
   updateLimitsSettings(limits: SettingsLimitsPatch, projectId?: string): Promise<SettingsLimitsResponse>;
-  getReviewSettings(projectId?: string): Promise<ReviewSettingsResponse>;
+  getReviewSettings(projectId?: string, opts?: ReadFreshnessOptions): Promise<ReviewSettingsResponse>;
   updateReviewSettings(req: UpdateReviewSettingsRequest, projectId?: string): Promise<ReviewSettingsResponse>;
+  skipReviewPath(req: SkipReviewPathRequest, projectId?: string): Promise<ReviewSettingsResponse>;
   getVerifySettings(projectId?: string): Promise<VerifySettingsResponse>;
   updateVerifySettings(req: UpdateVerifySettingsRequest, projectId?: string): Promise<VerifySettingsResponse>;
   dismissVerifySettings(req: DismissVerifySettingsRequest, projectId?: string): Promise<VerifySettingsResponse>;
@@ -111,13 +117,13 @@ export function createSettingsClient(j: JsonRequester): SettingsClient {
     testWebResearchProvider: (id) =>
       j(`/v1/web-research/providers/${encodeURIComponent(id)}/test`, { method: "POST" }),
 
-    listProviders: () => j<ProviderListResponse>("/v1/providers"),
-    listModelRuleWarnings: async () => {
-      const res = await j<ModelRuleWarningListResponse>("/v1/model-rule-warnings");
+    listProviders: (opts) => j<ProviderListResponse>("/v1/providers", { bypassSharedRead: opts?.bypassSharedRead }),
+    listModelRuleWarnings: async (opts) => {
+      const res = await j<ModelRuleWarningListResponse>("/v1/model-rule-warnings", { bypassSharedRead: opts?.bypassSharedRead });
       return res.model_rule_warnings;
     },
-    listProviderKinds: async () => {
-      const res = await j<ProviderKindListResponse>("/v1/provider-kinds");
+    listProviderKinds: async (opts) => {
+      const res = await j<ProviderKindListResponse>("/v1/provider-kinds", { bypassSharedRead: opts?.bypassSharedRead });
       return res.kinds;
     },
     createProvider: (req) => j("/v1/providers", { method: "POST", body: JSON.stringify(req) }),
@@ -144,12 +150,13 @@ export function createSettingsClient(j: JsonRequester): SettingsClient {
     loadLocalGeneration: (id) => j(`/v1/providers/${encodeURIComponent(id)}/local-model/load`, { method: "POST" }),
     repairLocalGeneration: (id) =>
       j(`/v1/providers/${encodeURIComponent(id)}/repair`, { method: "POST" }),
-    getModelPolicySettings: (projectId, effective) =>
+    getModelPolicySettings: (projectId, effective, opts) =>
       j(
         `/v1/settings/model-policy${formatQuery({
           project_id: projectId,
           effective: effective ? "true" : undefined,
         })}`,
+        { bypassSharedRead: opts?.bypassSharedRead },
       ),
     updateModelPolicySettings: (policy, projectId) =>
       j(
@@ -162,11 +169,12 @@ export function createSettingsClient(j: JsonRequester): SettingsClient {
         },
       ),
 
-    getLimitsSettings: (projectId) =>
+    getLimitsSettings: (projectId, opts) =>
       j(
         `/v1/settings/limits${formatQuery({
           project_id: projectId,
         })}`,
+        { bypassSharedRead: opts?.bypassSharedRead },
       ),
     updateLimitsSettings: (limits, projectId) =>
       j(
@@ -178,11 +186,12 @@ export function createSettingsClient(j: JsonRequester): SettingsClient {
           body: JSON.stringify(limits),
         },
       ),
-    getReviewSettings: (projectId) =>
+    getReviewSettings: (projectId, opts) =>
       j(
         `/v1/settings/review${formatQuery({
           project_id: projectId,
         })}`,
+        { bypassSharedRead: opts?.bypassSharedRead },
       ),
     updateReviewSettings: (req, projectId) =>
       j(
@@ -191,6 +200,16 @@ export function createSettingsClient(j: JsonRequester): SettingsClient {
         })}`,
         {
           method: "PATCH",
+          body: JSON.stringify(req),
+        },
+      ),
+    skipReviewPath: (req, projectId) =>
+      j(
+        `/v1/settings/review/skip-path${formatQuery({
+          project_id: projectId,
+        })}`,
+        {
+          method: "POST",
           body: JSON.stringify(req),
         },
       ),
@@ -232,7 +251,7 @@ export function createSettingsClient(j: JsonRequester): SettingsClient {
         method: "PATCH",
         body: JSON.stringify(req),
       }),
-    getPricingSettings: () => j("/v1/settings/pricing"),
+    getPricingSettings: (opts) => j("/v1/settings/pricing", { bypassSharedRead: opts?.bypassSharedRead }),
     updatePricingSettings: (body) =>
       j("/v1/settings/pricing", {
         method: "PATCH",

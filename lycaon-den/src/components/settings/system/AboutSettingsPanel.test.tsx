@@ -24,9 +24,12 @@ describe("AboutSettingsPanel", () => {
       <AboutSettingsPanel version="0.1.0" />
     ));
 
-    fireEvent.click(getByTestId("about-copy-link"));
+    const copyButton = getByTestId("about-copy-link");
+    expect(copyButton.textContent).toContain("Copy link");
+    fireEvent.click(copyButton);
     expect(mocks.writeClipboardText).toHaveBeenCalledWith(WEBSITE_URL);
     await waitFor(() => {
+      expect(copyButton.textContent).toContain("Link copied");
     });
   });
 

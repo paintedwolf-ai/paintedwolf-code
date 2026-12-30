@@ -131,7 +131,7 @@ func resolvePackRoot(packID string) (string, error) {
 		return "", fmt.Errorf("%w: %s missing from device lock", ErrPackNotInstalled, packID)
 	}
 	if locked.Kind == PackKindPath {
-		src := strings.TrimSpace(locked.Source)
+		src := locked.Source
 		if src == "" {
 			return "", fmt.Errorf("%w: pack %s", ErrLinkedSourceMissing, packID)
 		}

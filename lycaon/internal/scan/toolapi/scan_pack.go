@@ -225,10 +225,10 @@ func scanDetailsUnavailable(rec *api.CodeScan, counts scanfindings.ScanCounts) b
 	if rec == nil {
 		return false
 	}
-	if rec.DetailPrunedAt != "" && (rec.FindingsCount > 0 || rec.FindingsStored > 0) {
+	if rec.DetailPrunedAt != "" && (rec.FindingsCount > 0 || (rec.FindingsStored != nil && *rec.FindingsStored > 0)) {
 		return true
 	}
-	return len(rec.Findings) == 0 && rec.FindingsStored > 0
+	return len(rec.Findings) == 0 && rec.FindingsStored != nil && *rec.FindingsStored > 0
 }
 
 func populateScanPackAggregate(

@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/scan"
+	scanexecution "github.com/lycaon/lycaon/internal/scan/execution"
+	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workflow"
@@ -92,11 +94,7 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 		WorkflowRunsGet:    b.workflows.Store.Runs.Get,
 		WorkflowRunParams:  b.workflows.Manager.Obligations.ObligationParams,
 		WorkflowRunEntryID: b.workflows.Manager.Obligations.EntryID,
-		OnDelta: func(ctx context.Context, completed api.CodeScan, introduced, fixed []api.SecurityFinding) {
-			if completed.TargetKind == api.ScanTargetPaths {
-				b.sessions.Manager.Coordinator.Scans.Delta(ctx, completed, introduced, fixed)
-			}
-		},
+		OnDelta:            forwardScanDelta(b.sessions.Manager.Coordinator.Scans),
 		OnScanDone: func(ctx context.Context, completed api.CodeScan) {
 			b.sessions.Manager.Coordinator.Scans.Finished(ctx, completed)
 		},
@@ -207,3 +205,17 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 
 // gitCommitRecords is the folder that names the commits being made.
 func gitCommitRecords(dataDir string) string { return filepath.Join(dataDir, "git-commits") }
+
+func forwardScanDelta(scans *coordinatorcontrol.Scans) func(context.Context, api.CodeScan, scanexecution.DeltaAttribution) {
+	return func(ctx context.Context, completed api.CodeScan, delta scanexecution.DeltaAttribution) {
+		if completed.TargetKind != api.ScanTargetPaths {
+			return
+		}
+		scans.Delta(ctx, completed, coordinatorcontrol.ScanDeltaGroups{
+			IntroducedByEdits: delta.IntroducedByEdits,
+			NewlyRecorded:     delta.NewlyRecorded,
+			FixedByEdits:      delta.FixedByEdits,
+			Cleared:           delta.Cleared,
+		})
+	}
+}

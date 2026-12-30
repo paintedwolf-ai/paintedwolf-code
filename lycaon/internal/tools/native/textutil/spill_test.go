@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -31,7 +32,7 @@ func TestSpillFramesPreserveBytesAndReleaseWriteBuffer(t *testing.T) {
 	if err := run.WriteRecord([]byte("late")); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("write after finish: %v", err)
 	}
-	reader, err := run.Open(1024, func(int64) error { return nil })
+	reader, err := run.Open(1024, func(int64) (func(), error) { return func() {}, nil })
 	testutil.FailErr(t, "open", err)
 	for _, want := range records {
 		got, err := reader.Next()
@@ -73,7 +74,7 @@ func TestSpillRecordLimitKeepsTypedCommandRefusal(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "remove private run", run.Remove()) })
 	testutil.FailErr(t, "write oversized frame", run.WriteRecord([]byte("ab")))
 	testutil.FailErr(t, "finish run", run.Finish())
-	reader, err := run.Open(1, func(int64) error { return nil })
+	reader, err := run.Open(1, func(int64) (func(), error) { return func() {}, nil })
 	testutil.FailErr(t, "open bounded run", err)
 	defer func() { testutil.FailErr(t, "close run", reader.Close()) }()
 	cursor := mergeCursor{reader: reader}
@@ -94,11 +95,42 @@ func TestSpillFramesRejectUnsignedOverflowAndNegativeBounds(t *testing.T) {
 	} {
 		var header [binary.MaxVarintLen64]byte
 		n := binary.PutUvarint(header[:], fixture.size)
-		reader := &fileRunReader{reader: bufio.NewReader(bytes.NewReader(header[:n])), maximum: fixture.maximum, grow: func(int64) error { t.Error("invalid frame reached allocation admission"); return nil }}
+		reader := &fileRunReader{reader: bufio.NewReader(bytes.NewReader(header[:n])), maximum: fixture.maximum, reserve: func(int64) (func(), error) {
+			t.Error("invalid frame reached allocation admission")
+			return func() {}, nil
+		}}
 		_, err := reader.Next()
 		refusal := toolrejection.AsToolReject(err)
 		if refusal == nil || refusal.Code != policycode.CommandLimitExceeded {
 			t.Fatalf("invalid frame lost typed refusal: %v", err)
 		}
+	}
+}
+
+func TestSortMultiPassMergeReusesReaderMemory(t *testing.T) {
+	h := newHarness(t)
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "catalog memory limits", err)
+	limits.Working = 320 << 10
+	h.memory, err = toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "tight program memory", err)
+	h.owners.Revisions.Memory = h.memory
+	h.owners.limits["sort_memory_bytes"] = 256
+	h.owners.limits["sort_merge_fan_in"] = 2
+	var input bytes.Buffer
+	for i := 40; i >= 1; i-- {
+		input.WriteString("line-")
+		input.WriteByte(byte('a' + (i % 26)))
+		input.WriteString("-payload\n")
+	}
+	r := h.run("sort", input.String())
+	if r.err != nil {
+		t.Fatalf("multi-pass sort exhausted reader memory: %v", r.err)
+	}
+	if r.result.Status != 0 {
+		t.Fatalf("multi-pass sort status = %d stderr = %q", r.result.Status, r.stderr)
+	}
+	if h.memory.InUse().Working != 0 {
+		t.Fatalf("sort leaked working memory: %+v", h.memory.InUse())
 	}
 }

@@ -34,12 +34,12 @@ func (m *settledJoinHITL) RequestCheckpoint(_ context.Context, req hitl.Checkpoi
 	defer m.mu.Unlock()
 	id := "chk-settled-" + string(rune('a'+len(m.requests)))
 	m.requests = append(m.requests, req.ToolCallID)
-	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *settledJoinHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
-		CheckpointID: checkpointID, Status: hitl.DecisionStatusApproved,
+		CheckpointID: checkpointID, Status: api.CheckpointStatusApproved,
 		Result: &hitl.DecisionResult{Approved: true},
 	}, nil
 }

@@ -86,8 +86,6 @@
     "allow-update-service",
     "allow-shell-command-status",
     "allow-install-shell-command",
-    "allow-uninstall-shell-command",
-    "allow-add-shell-command-path",
-    "allow-remove-shell-command-path"
+    "allow-uninstall-shell-command"
   ]
 }

@@ -143,3 +143,75 @@ func TestExportLedgerOpenVEXStatesOnlyWhatItCan(t *testing.T) {
 		}
 	}
 }
+
+func exportAdvisoryEntryWithPackage(rule, path, cve, ecosystem, pkgName, version string) api.FindingLedgerEntry {
+	finding := findingstest.Finding(rule, api.FindingLevelHigh, rule+" message", path, 7)
+	finding.Tool.DriverID = "opengrep-sast"
+	finding = scanfixture.WithAdvisory(finding, cve)
+	finding.Properties.Lycaon.Advisory.Package = &api.AdvisoryPackageRef{
+		Ecosystem: ecosystem,
+		Name:      pkgName,
+		Version:   version,
+	}
+	return api.FindingLedgerEntry{
+		Finding: finding, State: api.FindingLedgerOpen, ScannerID: "opengrep-sast",
+	}
+}
+
+func TestExportLedgerOpenVEXPreservesDistinctProductsForSameVulnerability(t *testing.T) {
+	t.Parallel()
+	extractProducts := func(t *testing.T, entries []api.FindingLedgerEntry) map[string]int {
+		t.Helper()
+		data, err := ExportLedgerOpenVEX(entries, "acme/widget", time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC))
+		testutil.FailErr(t, "export openvex", err)
+		var doc struct {
+			Statements []struct {
+				Vulnerability struct {
+					Name string `json:"name"`
+				} `json:"vulnerability"`
+				Products []struct {
+					ID string `json:"@id"`
+				} `json:"products"`
+				Status string `json:"status"`
+			} `json:"statements"`
+		}
+		testutil.FailErr(t, "decode openvex", json.Unmarshal(data, &doc))
+		products := map[string]int{}
+		for _, st := range doc.Statements {
+			if st.Vulnerability.Name != "CVE-2026-12345" || st.Status != "affected" {
+				t.Fatalf("unexpected statement: %+v", st)
+			}
+			for _, p := range st.Products {
+				products[p.ID]++
+			}
+		}
+		return products
+	}
+
+	t.Run("distinct package names", func(t *testing.T) {
+		t.Parallel()
+		products := extractProducts(t, []api.FindingLedgerEntry{
+			exportAdvisoryEntryWithPackage("rule-a", "a/package.json", "CVE-2026-12345", "npm", "alpha", "1.0.0"),
+			exportAdvisoryEntryWithPackage("rule-b", "b/package.json", "CVE-2026-12345", "npm", "beta", "2.0.0"),
+			exportAdvisoryEntryWithPackage("rule-c", "c/package.json", "CVE-2026-12345", "npm", "alpha", "1.0.0"),
+		})
+		if products["pkg:npm/alpha@1.0.0"] != 1 || products["pkg:npm/beta@2.0.0"] != 1 || len(products) != 2 {
+			t.Fatalf("exported products = %+v, want both pkg:npm/alpha@1.0.0 and pkg:npm/beta@2.0.0 once each", products)
+		}
+	})
+
+	t.Run("same package different versions across locations in both orders", func(t *testing.T) {
+		t.Parallel()
+		older := exportAdvisoryEntryWithPackage("rule-v1", "web/package.json", "CVE-2026-12345", "npm", "lodash", "4.17.20")
+		newer := exportAdvisoryEntryWithPackage("rule-v2", "cli/package.json", "CVE-2026-12345", "npm", "lodash", "4.17.21")
+		for name, ordered := range map[string][]api.FindingLedgerEntry{
+			"older_then_newer": {older, newer},
+			"newer_then_older": {newer, older},
+		} {
+			products := extractProducts(t, ordered)
+			if products["pkg:npm/lodash@4.17.20"] != 1 || products["pkg:npm/lodash@4.17.21"] != 1 || len(products) != 2 {
+				t.Fatalf("%s: exported products = %+v, want both pkg:npm/lodash@4.17.20 and pkg:npm/lodash@4.17.21 once each", name, products)
+			}
+		}
+	})
+}

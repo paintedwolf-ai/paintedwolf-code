@@ -3,6 +3,7 @@ package contribution
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -245,13 +246,27 @@ func (c *compiler) graph() {
 		c.commandGraph(unit, command, scope)
 	}
 	c.operationGraph()
-	prefixes := map[string]ID{}
-	for id, source := range c.set.searchSources {
+	sourceIDs := make([]ID, 0, len(c.set.searchSources))
+	for id := range c.set.searchSources {
+		sourceIDs = append(sourceIDs, id)
+	}
+	slices.SortFunc(sourceIDs, func(a, b ID) int {
+		return strings.Compare(a.String(), b.String())
+	})
+	contendersByPrefix := map[string][]ID{}
+	for _, id := range sourceIDs {
+		source := c.set.searchSources[id]
+		contendersByPrefix[source.Prefix] = append(contendersByPrefix[source.Prefix], id)
+	}
+	for _, id := range sourceIDs {
+		source := c.set.searchSources[id]
 		unit := c.set.byID[id]
-		if prior, exists := prefixes[source.Prefix]; exists {
-			c.fault(unit, FaultReference, fmt.Sprintf("search prefix %q is already declared by %s", source.Prefix, prior))
-		} else {
-			prefixes[source.Prefix] = id
+		if contenders := contendersByPrefix[source.Prefix]; len(contenders) > 1 && contenders[0] != id {
+			names := make([]string, len(contenders))
+			for i, contender := range contenders {
+				names[i] = contender.String()
+			}
+			c.fault(unit, FaultReference, fmt.Sprintf("search prefix %q is already declared by %s (contenders: %s)", source.Prefix, contenders[0], strings.Join(names, ", ")))
 		}
 		c.requirementToolRef(unit, "requirement", source.Requirement, source.Tool, scope)
 		commandRef, ok := c.parseRef(unit, "activation.command", source.Activation.Command, func(ref ID) bool {

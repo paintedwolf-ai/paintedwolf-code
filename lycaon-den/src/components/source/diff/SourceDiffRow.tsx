@@ -129,6 +129,8 @@ export function SourceDiffRow(props: Props) {
       change: change(),
       rootId: target?.root_id ?? props.source.rootId(activeIndex()),
       fileId: target?.file_id,
+      jobId: target?.worker_id ?? props.source.jobId ?? undefined,
+      ...(target?.worktree_id ? { worktreeId: target.worktree_id } : {}),
     });
   }
 

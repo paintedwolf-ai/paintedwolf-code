@@ -9,6 +9,7 @@ import { isComposedBufferKind, isWorkerFileBuffer } from "../documents/project-f
 import { moveFilesBuffer, setFilesActiveBuffer } from "../documents/project-files-buffers.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
+import { linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
@@ -35,8 +36,8 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
     x: number;
     y: number;
   } | null>(null);
-  const canTransferFileBuffer = (buf: { kind: Parameters<typeof isComposedBufferKind>[0]; jobId?: string; workspaceKey?: string; worktreeId?: string } | undefined) =>
-    Boolean(buf && !isComposedBufferKind(buf.kind) && !isWorkerFileBuffer(buf) && !buf.worktreeId);
+  const canTransferFileBuffer = (buf: { kind: Parameters<typeof isComposedBufferKind>[0]; jobId?: string; workspaceKey?: string; branchId?: string } | undefined) =>
+    Boolean(buf && !isComposedBufferKind(buf.kind) && !isWorkerFileBuffer(buf) && !linkedCheckoutWorktreeId(buf));
   let activeDragCleanup: (() => void) | null = null;
   let dragDisposed = false;
   if (getOwner()) {
@@ -97,7 +98,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
     return true;
   };
 
-  const transfers = createFilesTabTransfers({ projectId, closeBuffer, onFileTabMovedOut });
+  let transfers = createFilesTabTransfers({ projectId, closeBuffer, onFileTabMovedOut });
 
   let fileTabDropReady = false;
   let fileTabDropSyncScheduled = false;
@@ -222,24 +223,33 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       const controller = fileTabWindowDrag();
       if (!controller) return;
       const originProjectId = projectId();
+      const runTransfers = transfers;
+      const originOpening = runTransfers.captureOpening(originProjectId, key);
       pull.mode = "finish";
       pull.queuedPosition = null;
       if (nativePull === pull) nativePull = null;
       void pull.promise.then(
         async (label) => {
           try {
-            if (dragDisposed || projectId() !== originProjectId) {
+            if (
+              dragDisposed ||
+              !originOpening ||
+              !runTransfers.isSameOpening(originProjectId, key, originOpening)
+            ) {
               throw new Error("The native drag was superseded before completion.");
             }
-            await transfers.publishDraft(key, originProjectId);
+            await runTransfers.publishDraft(key, originProjectId, originOpening);
             await pull.moving;
-            if (dragDisposed || projectId() !== originProjectId) {
+            if (
+              dragDisposed ||
+              !runTransfers.isSameOpening(originProjectId, key, originOpening)
+            ) {
               throw new Error("The native drag was superseded before completion.");
             }
             if (!(await controller.finish(label, position))) {
               throw new Error("The native drag window could not be finalized.");
             }
-            await transfers.releaseCommittedSource(key, originProjectId);
+            await runTransfers.releaseCommittedSource(key, originProjectId, originOpening);
           } catch (err) {
             void controller
               .cancel(label)
@@ -367,11 +377,14 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
           return;
         }
         const originProjectId = projectId();
+        const runTransfers = transfers;
+        const originOpening = runTransfers.captureOpening(originProjectId, key);
+        if (!originOpening) return;
         void Promise.resolve(openInNewWindow()?.(key, position)).then(
           async () => {
-            if (dragDisposed || projectId() !== originProjectId) return;
+            if (dragDisposed || !runTransfers.isSameOpening(originProjectId, key, originOpening)) return;
             // Pull-off moves the source tab.
-            await transfers.releaseCommittedSource(key, originProjectId);
+            await runTransfers.releaseCommittedSource(key, originProjectId, originOpening);
           },
           (err) => console.debug("[item-window] move file failed", err),
         );
@@ -411,7 +424,9 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
         let disposed = false;
         let stopDragEvents: (() => void) | null = null;
         let stopTransferEvents: (() => void) | null = null;
-        void transfers.observe()
+        const runTransfers = createFilesTabTransfers({ projectId, closeBuffer, onFileTabMovedOut });
+        transfers = runTransfers;
+        void runTransfers.observe()
           .then((stop) => { if (disposed) stop(); else stopTransferEvents = stop; })
           .catch((err) => console.debug("[item-window] listen for tab transfer failed", err));
         scheduleFileTabDropTargetSync();
@@ -461,7 +476,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
           window.removeEventListener("resize", scheduleFileTabDropTargetSync);
           stopDragEvents?.();
           stopTransferEvents?.();
-          transfers.dispose();
+          runTransfers.dispose();
           setExternalDrop(null);
           void clearFileTabDropTarget().catch((err) =>
             console.debug("[item-window] clear tab drop target failed", err),

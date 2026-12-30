@@ -23,6 +23,8 @@ class WebsiteState(TypedDict):
 
 
 def validate_website_receipt(receipt: dict, expected: dict) -> None:
+    if not isinstance(receipt, dict):
+        raise ValueError("website release receipt must be a JSON object")
     version = receipt.get("schema_version")
     if type(version) is not int or version not in (1, 2) or "distribution_sha256" in expected and version != 2:
         raise ValueError("website release receipt has an unsupported shape")

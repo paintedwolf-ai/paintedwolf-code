@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -42,5 +43,53 @@ func TestRewritePreviewLineBoundaries(t *testing.T) {
 		if !strings.Contains(out.String(), tc.want) {
 			t.Fatalf("preview %q want %q", out.String(), tc.want)
 		}
+	}
+}
+
+func TestCodeRewriteReleasesCapturedSourceMemory(t *testing.T) {
+	const changedSrc = "package p\nfunc f() int { return 1 + 2 }\n"
+	const unchangedSrc = "package p\nfunc g() int { return 9 + 9 }\n"
+
+	cases := []struct {
+		name  string
+		files map[string]string
+		argv  []string
+	}{
+		{
+			name:  "dry-run changed",
+			files: map[string]string{"a.go": changedSrc, "b.go": changedSrc},
+			argv:  []string{"code-rewrite", "--path", "a.go", "--path", "b.go", "--pattern", "1 + 2", "--rewrite", "3", "--dry-run"},
+		},
+		{
+			name:  "dry-run unchanged",
+			files: map[string]string{"a.go": unchangedSrc, "b.go": unchangedSrc},
+			argv:  []string{"code-rewrite", "--path", "a.go", "--path", "b.go", "--pattern", "1 + 2", "--rewrite", "3", "--dry-run"},
+		},
+		{
+			name:  "apply changed",
+			files: map[string]string{"a.go": changedSrc, "b.go": changedSrc},
+			argv:  []string{"code-rewrite", "--path", "a.go", "--path", "b.go", "--pattern", "1 + 2", "--rewrite", "3"},
+		},
+		{
+			name:  "apply unchanged",
+			files: map[string]string{"a.go": unchangedSrc, "b.go": unchangedSrc},
+			argv:  []string{"code-rewrite", "--path", "a.go", "--path", "b.go", "--pattern", "1 + 2", "--rewrite", "3"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, tc.files)
+			memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1 << 20, State: 1 << 20})
+			testutil.FailErr(t, "NewProgramMemory", err)
+			h.owners.Revisions.Memory = memory
+			r := h.run("", tc.argv...)
+			if r.err != nil || r.result.Status != 0 {
+				t.Fatalf("code-rewrite failed: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+			}
+			if got := memory.InUse(); got != (toolcontract.ProgramMemoryUsage{}) {
+				t.Fatalf("memory charge leaked after code-rewrite: %+v", got)
+			}
+		})
 	}
 }

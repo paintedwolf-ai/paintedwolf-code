@@ -227,6 +227,10 @@ type conformanceOutcomes struct {
 	lastAnswer map[string]string
 	// replayed counts keyed operations whose success was replayed.
 	replayed int
+	// replayedOps records each keyed operation whose replay check actually ran.
+	replayedOps map[string]bool
+	// concurrentFirstUseOps records each operation whose concurrent first-use check ran.
+	concurrentFirstUseOps map[string]bool
 	// paged counts lists walked one row at a time.
 	paged int
 	// created holds the project and chat ids the host answered from a create.
@@ -240,7 +244,14 @@ func newConformanceSweep(doc *openapi3.T, validator *openapi.Validator, handler 
 		// A file operation admits through one durable request row per key.
 		firstUseOp: "createProjectSourceEntry",
 		children:   map[string][]string{}, readObserved: map[string]bool{},
-		outcomes: &conformanceOutcomes{succeeded: map[string]bool{}, lastAnswer: map[string]string{}, created: map[string]bool{}}, corpus: newCorpusRecorder(corpusRead),
+		outcomes: &conformanceOutcomes{
+			succeeded:             map[string]bool{},
+			lastAnswer:            map[string]string{},
+			replayedOps:           map[string]bool{},
+			concurrentFirstUseOps: map[string]bool{},
+			created:               map[string]bool{},
+		},
+		corpus: newCorpusRecorder(corpusRead),
 	}
 	seen := map[string]bool{}
 	for _, op := range s.ops {

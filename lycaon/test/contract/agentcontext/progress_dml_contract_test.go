@@ -411,4 +411,22 @@ func TestProgressCanonicalTrajectoryTokenReduction(t *testing.T) {
 	if estimateTokens(dmlCallBytes) >= estimateTokens(casCallBytes)/2 {
 		t.Fatalf("relational DML call payloads were not <50%% of CAS call payloads: DML=%d CAS=%d", estimateTokens(dmlCallBytes), estimateTokens(casCallBytes))
 	}
+
+	// Verify the DML trajectory reached the exact same final deliverable list
+	// and states as the Markdown-CAS baseline (md5).
+	finalSnap, err := store.Snapshot(ctx, "root-1")
+	contractcheck.FailErr(t, "final snapshot", err)
+	wantStates := []string{
+		progress.ProgressStateDone, progress.ProgressStateDone, progress.ProgressStateDone,
+		progress.ProgressStateDone, progress.ProgressStateDone, progress.ProgressStateDone,
+		progress.ProgressStateNA,
+	}
+	if len(finalSnap.Rows) != len(labels7) {
+		t.Fatalf("final DML row count = %d, want %d (%v)", len(finalSnap.Rows), len(labels7), labels7)
+	}
+	for i, row := range finalSnap.Rows {
+		if row.Label != labels7[i] || row.State != wantStates[i] {
+			t.Fatalf("final DML row[%d] = (%q, %s), want (%q, %s)", i, row.Label, row.State, labels7[i], wantStates[i])
+		}
+	}
 }

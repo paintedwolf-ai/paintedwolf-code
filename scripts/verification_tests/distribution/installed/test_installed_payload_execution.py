@@ -144,6 +144,16 @@ class InstalledPayloadTests(unittest.TestCase):
             (root / "symbolic").symlink_to("other")
             with self.assertRaisesRegex(ValueError, "symbolic link"):
                 verify(entries, root)
+            (root / "symbolic").unlink()
+            (root / "symbolic").symlink_to("program")
+            (root / "hard").unlink()
+            (root / "hard").write_bytes(b"original")
+            (root / "hard").chmod(0o755)
+            with self.assertRaisesRegex(ValueError, "hard link"):
+                verify(entries, root)
+            (root / "hard").unlink()
+            os.link(file, root / "hard")
+            self.assertEqual(verify(entries, root)["files_and_links"], 3)
 
     def test_metadata_refusal_identifies_only_the_selected_payload_path_and_numeric_facts(self):
         with tempfile.TemporaryDirectory() as directory:

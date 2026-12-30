@@ -22,6 +22,7 @@ import {
   sourceContentIsReadable,
   sourceContentNotice,
 } from "../source/source-content-availability.ts";
+import { singleCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 
 export function historyUnavailableCopy(diff?: SourceComparison | null): string {
   const unavailable = [diff?.before, diff?.after].find(
@@ -54,6 +55,7 @@ type FileRevertTarget = {
   baseline: string;
   tip?: SourceTip | null;
   sessionId?: string;
+  worktreeId?: string | readonly string[];
 };
 
 export async function planFileRevert(
@@ -66,15 +68,27 @@ export async function planFileRevert(
   | { ok: false; conflict: false; error: string }
 > {
   const name = fileBasename(target.path);
+  const checkoutId = singleCheckoutWorktreeId(target.worktreeId);
+  if (checkoutId === null) {
+    return {
+      ok: false,
+      conflict: false,
+      error: "Could not determine a single checkout to revert.",
+    };
+  }
+  const comparisonTarget = target.comparisonTarget ?? {
+    fileId: target.fileId,
+    baseline: target.baseline,
+  };
   let diff: SourceComparison;
   try {
     diff = await client.getProjectSourceComparison(
       projectId,
-      target.comparisonTarget ?? {
-        fileId: target.fileId,
-        baseline: target.baseline,
+      comparisonTarget,
+      {
+        sessionId: target.sessionId,
+        ...(checkoutId ? { worktreeId: checkoutId } : {}),
       },
-      { sessionId: target.sessionId },
     );
   } catch (err) {
     return fileMutationError(err, "Could not load the comparison.");
@@ -109,15 +123,33 @@ export async function planFileRevert(
         path: target.path,
         content: endpoints.before.content,
         encoding: "utf-8",
+        worktreeId: checkoutId,
       },
       undoContent: "",
       label: `Reverted ${name}`,
     };
   }
   if (isCreateDiff(endpoints)) {
+    const baseSha =
+      (target.tip?.state === SOURCE_TIP_STATE.CONTENT
+        ? target.tip.sha256?.trim()
+        : undefined) || endpoints.after.sha256?.trim() || "";
+    if (!baseSha) {
+      return {
+        ok: false,
+        conflict: false,
+        error: "File version is unavailable for safe deletion.",
+      };
+    }
     return {
       ok: true,
-      member: { kind: "delete", rootId: target.rootId, path: target.path },
+      member: {
+        kind: "delete",
+        rootId: target.rootId,
+        path: target.path,
+        baseSha256: baseSha,
+        worktreeId: checkoutId,
+      },
       undoContent: endpoints.after.content,
       label: `Reverted ${name}`,
     };
@@ -127,6 +159,7 @@ export async function planFileRevert(
     live = await client.getProjectSource(projectId, target.path, {
       rootId: target.rootId || undefined,
       sessionId: target.sessionId,
+      worktreeId: checkoutId,
     });
   } catch (err) {
     return fileMutationError(err, "Could not read the file.");
@@ -145,6 +178,7 @@ export async function planFileRevert(
       content: endpoints.before.content,
       encoding: live.encoding,
       baseSha256: baseSha,
+      worktreeId: checkoutId,
     },
     undoContent: live.content ?? endpoints.after.content,
     label: `Reverted ${name}`,
@@ -166,6 +200,7 @@ export async function revertFileToBaseline(
         path: plan.member.path,
         content: plan.undoContent,
         encoding: "utf-8",
+        worktreeId: plan.member.worktreeId,
       },
       label: plan.label,
     });
@@ -186,6 +221,7 @@ type HunkRejectTarget = {
   path: string;
   hunk: DiffLineHunk;
   sessionId?: string;
+  worktreeId?: string | readonly string[];
   before: string;
   after: string;
   encoding?: SourceEncoding;
@@ -214,6 +250,7 @@ export async function rejectHunkInFile(
         content: applyHunkReject(target.after, target.before, target.hunk) ||
           target.before,
         encoding: target.encoding,
+        worktreeId: target.worktreeId,
       },
       target.sessionId,
       { label: `Rejected hunk in ${name}` },
@@ -227,6 +264,7 @@ export async function rejectHunkInFile(
       const live = await client.getProjectSource(projectId, target.path, {
         rootId: target.rootId || undefined,
         sessionId: target.sessionId,
+        worktreeId: target.worktreeId,
       });
       encoding = live.encoding;
       baseSha = live.sha256?.trim() || "";
@@ -243,7 +281,13 @@ export async function rejectHunkInFile(
     return applyFileUndo(
       client,
       projectId,
-      { kind: "delete", rootId: target.rootId, path: target.path },
+      {
+        kind: "delete",
+        rootId: target.rootId,
+        path: target.path,
+        baseSha256: baseSha,
+        worktreeId: target.worktreeId,
+      },
       target.sessionId,
       {
         undoCreate: {
@@ -252,6 +296,7 @@ export async function rejectHunkInFile(
           path: target.path,
           content: disk,
           encoding,
+          worktreeId: target.worktreeId,
         },
         label: `Rejected hunk in ${name}`,
       },
@@ -267,6 +312,7 @@ export async function rejectHunkInFile(
       content: next,
       encoding,
       baseSha256: baseSha,
+      worktreeId: target.worktreeId,
     },
     target.sessionId,
     { undoContent: disk, label: `Rejected hunk in ${name}` },

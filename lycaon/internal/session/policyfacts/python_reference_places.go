@@ -85,5 +85,5 @@ func boundPythonPlacePath(path string) string {
 	if len(path) <= limit {
 		return path
 	}
-	return runeclamp.ClampBytes(path, limit-len(runeclamp.Marker))
+	return runeclamp.FitBytes(path, limit)
 }

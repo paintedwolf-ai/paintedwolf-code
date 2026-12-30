@@ -11,6 +11,7 @@ import { fileBufferKey } from "./project-files-model.ts";
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
 import { findInventoryWorktree } from "../../components/git/worktree-inventory.ts";
 import { worktreeEntryLabel } from "../../components/git/git-worktree-inspection.ts";
+import { branchIdForWorktree, linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 
 /** Walk state outlives the stage, so opening a working file leaves Walk. */
 export function openSourceInFilesStage(args: {
@@ -24,10 +25,11 @@ export function openSourceInFilesStage(args: {
   const jobId = request.jobId?.trim() || undefined;
 
   leaveWalk(projectId);
-  if (request.fileId && !isWorkerFileBuffer(request) && !request.worktreeId) {
+  const requestBranchId = request.worktreeId ? branchIdForWorktree(projectId, request.rootId, request.worktreeId) : undefined;
+  if (request.fileId && !isWorkerFileBuffer(request) && !linkedCheckoutWorktreeId({ branchId: requestBranchId })) {
     const key = fileBufferKey(request.rootId, request.path, undefined, request.fileId);
     const current = projectFilesState(projectId).byKey[key];
-    if (current && (current.rootId !== request.rootId || current.path !== request.path)) {
+    if (current && !linkedCheckoutWorktreeId(current) && (current.rootId !== request.rootId || current.path !== request.path)) {
       retargetOpenFilesUnderPath(projectId, current.rootId, current.path, request.path, request.rootId);
     }
   }

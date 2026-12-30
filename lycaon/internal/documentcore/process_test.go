@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -115,4 +116,140 @@ func TestHostAndCoreDeclareOneProtocol(t *testing.T) {
 	if string(declared[1]) != strconv.Itoa(protocolVersion) {
 		t.Fatalf("core declares protocol %s, host requires %d", declared[1], protocolVersion)
 	}
+}
+
+func TestStalledCoreHelperProcess(t *testing.T) {
+	if os.Getenv("PW_TEST_STALLED_DOCCORE") != "1" {
+		return
+	}
+	if err := writeFrame(os.Stdout, []byte(`{"protocol":1}`)); err != nil {
+		os.Exit(1)
+	}
+	// Stop reading stdin and stay alive until the parent terminates the process.
+	select {}
+}
+
+func startStalledCoreProcess(t *testing.T) *process {
+	t.Helper()
+	exe, err := os.Executable()
+	testutil.FailErr(t, "resolve test binary", err)
+	cmd := exec.CommandContext(context.Background(), exe, "-test.run=^TestStalledCoreHelperProcess$")
+	cmd.Env = append(os.Environ(), "PW_TEST_STALLED_DOCCORE=1")
+	stdin, err := cmd.StdinPipe()
+	testutil.FailErr(t, "stdin pipe", err)
+	stdout, err := cmd.StdoutPipe()
+	testutil.FailErr(t, "stdout pipe", err)
+	p := &process{
+		cmd: cmd, stdin: stdin, stderr: &tail{limit: stderrTailBytes},
+		frames: make(chan []byte, 1), done: make(chan struct{}), stopping: make(chan struct{}),
+	}
+	cmd.Stderr = p.stderr
+	testutil.FailErr(t, "start stalled helper", cmd.Start())
+	go p.read(stdout, func() {})
+	testutil.FailErr(t, "handshake stalled helper", p.handshake(t.Context()))
+	return p
+}
+
+func TestExchangeTimesOutWhenHelperStopsReadingLargeRequest(t *testing.T) {
+	p := startStalledCoreProcess(t)
+	engine := &Engine{proc: p}
+	t.Cleanup(func() {
+		p.stop(0)
+	})
+
+	large := bytes.Repeat([]byte("a"), 2<<20)
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.exchange(ctx, large)
+		done <- err
+	}()
+
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrTimeout) {
+			t.Fatalf("exchange with stalled reader = %v, want ErrTimeout", err)
+		}
+	case <-timer.C:
+		p.stop(0)
+		<-done
+		t.Fatalf("exchange blocked in writeFrame past call timeout")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- engine.Close(t.Context())
+	}()
+	closeTimer := time.NewTimer(2 * time.Second)
+	defer closeTimer.Stop()
+	select {
+	case err := <-closeDone:
+		testutil.FailErr(t, "close engine after write timeout", err)
+	case <-closeTimer.C:
+		t.Fatalf("Close hung after stalled write timeout")
+	}
+}
+
+func TestImmediateExitCoreHelperProcess(t *testing.T) {
+	mode := os.Getenv("PW_TEST_DOCCORE_EXIT_MODE")
+	if mode == "" {
+		return
+	}
+	if err := writeFrame(os.Stdout, []byte(`{"protocol":1}`)); err != nil {
+		os.Exit(1)
+	}
+	if _, err := readFrame(os.Stdin); err != nil {
+		os.Exit(2)
+	}
+	if mode == "answer_then_exit" {
+		if err := writeFrame(os.Stdout, []byte(`{"ok":true}`)); err != nil {
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
+	os.Exit(1)
+}
+
+func startImmediateExitCoreProcess(t *testing.T, mode string) *process {
+	t.Helper()
+	exe, err := os.Executable()
+	testutil.FailErr(t, "resolve test binary", err)
+	cmd := exec.CommandContext(context.Background(), exe, "-test.run=^TestImmediateExitCoreHelperProcess$")
+	cmd.Env = append(os.Environ(), "PW_TEST_DOCCORE_EXIT_MODE="+mode)
+	stdin, err := cmd.StdinPipe()
+	testutil.FailErr(t, "stdin pipe", err)
+	stdout, err := cmd.StdoutPipe()
+	testutil.FailErr(t, "stdout pipe", err)
+	p := &process{
+		cmd: cmd, stdin: stdin, stderr: &tail{limit: stderrTailBytes},
+		frames: make(chan []byte, 1), done: make(chan struct{}), stopping: make(chan struct{}),
+	}
+	cmd.Stderr = p.stderr
+	testutil.FailErr(t, "start immediate-exit helper", cmd.Start())
+	go p.read(stdout, func() {})
+	testutil.FailErr(t, "handshake immediate-exit helper", p.handshake(t.Context()))
+	return p
+}
+
+func TestExchangeReceivesFinalAnswerBeforeImmediateExit(t *testing.T) {
+	t.Run("answer then exit delivers frame", func(t *testing.T) {
+		p := startImmediateExitCoreProcess(t, "answer_then_exit")
+		t.Cleanup(func() { p.stop(0) })
+		resp, err := p.exchange(t.Context(), []byte(`{"op":"ping"}`))
+		testutil.FailErr(t, "exchange with answer before exit", err)
+		if string(resp) != `{"ok":true}` {
+			t.Fatalf("resp = %q, want {\"ok\":true}", resp)
+		}
+	})
+	t.Run("exit without answer returns error", func(t *testing.T) {
+		p := startImmediateExitCoreProcess(t, "exit_without_answer")
+		t.Cleanup(func() { p.stop(0) })
+		if resp, err := p.exchange(t.Context(), []byte(`{"op":"ping"}`)); err == nil {
+			t.Fatalf("exchange with exit without answer succeeded with %q, want error", resp)
+		}
+	})
 }

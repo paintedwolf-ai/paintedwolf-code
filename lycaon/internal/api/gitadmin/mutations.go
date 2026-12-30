@@ -1,6 +1,7 @@
 package gitadmin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -21,15 +22,21 @@ const gitBranchListMax = 200
 // only the keys declared by that notice. Git's own output stays in the log
 // because it can carry remote URLs.
 func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code wire.ApiErrorCode, message string, err error) {
-	s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", code, "path", r.URL.Path, "err", err)
+	s.gitCommandFailedDetails(w, r, code, nil, message, err)
+}
+
+func (s *Handler) gitCommandFailedDetails(w http.ResponseWriter, r *http.Request, code wire.ApiErrorCode, details map[string]any, message string, err error) {
+	if s.responses.Logger != nil {
+		s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", code, "path", r.URL.Path, "err", err)
+	}
 	if code == wire.ApiErrorCodeGitCommitFailed {
 		var locked *git.IndexLockedError
 		if errors.As(err, &locked) {
-			details := map[string]any{"reason": "index_locked", "lock_file": locked.LockFile}
+			d := map[string]any{"reason": "index_locked", "lock_file": locked.LockFile}
 			if locked.Unfinished != 0 {
-				details = map[string]any{"reason": "commit_unfinished", "process_id": locked.Unfinished}
+				d = map[string]any{"reason": "commit_unfinished", "process_id": locked.Unfinished}
 			}
-			s.responses.FailDetails(w, wire.ApiErrorCodeGitCommitFailed, details, message)
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitCommitFailed, d, message)
 			return
 		}
 	}
@@ -37,36 +44,47 @@ func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code 
 		var pullRefusal *git.PullRefusal
 		if errors.As(err, &pullRefusal) {
 			data := pullRefusal.Data()
-			details := map[string]any{
+			d := map[string]any{
 				"reason":                data["reason"],
 				"git_pull_branch":       data["git_pull_branch"],
 				"git_pull_remote":       data["git_pull_remote"],
 				"git_pull_named_remote": data["git_pull_named_remote"],
 			}
 			if upstream, ok := data["git_pull_upstream"]; ok {
-				details["git_pull_upstream"] = upstream
+				d["git_pull_upstream"] = upstream
 			}
-			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, details, message)
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, d, message)
 			return
 		}
 	}
-	if details := operationNoticeDetails(err); details != nil {
+	if opDetails := operationNoticeDetails(err); opDetails != nil {
 		if code == wire.ApiErrorCodeGitPullFailed {
-			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, details, message)
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, opDetails, message)
 			return
 		}
 		if code == wire.ApiErrorCodeGitCheckoutFailed {
-			s.responses.FailDetails(w, wire.ApiErrorCodeGitCheckoutFailed, details, message)
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitCheckoutFailed, opDetails, message)
 			return
 		}
 		if code == wire.ApiErrorCodeGitDiscardFailed {
-			s.responses.FailDetails(w, wire.ApiErrorCodeGitDiscardFailed, details, message)
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitDiscardFailed, opDetails, message)
 			return
 		}
 		if code == wire.ApiErrorCodeGitStashFailed {
-			s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, details, message)
+			merged := map[string]any{}
+			for k, v := range details {
+				merged[k] = v
+			}
+			for k, v := range opDetails {
+				merged[k] = v
+			}
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, merged, message)
 			return
 		}
+	}
+	if len(details) > 0 {
+		s.responses.FailDetails(w, code, details, message)
+		return
 	}
 	s.responses.Fail(w, code, message)
 }
@@ -331,9 +349,21 @@ func (s *Handler) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
 }
 
+type stashOperator interface {
+	Stash(ctx context.Context, dir, message string) error
+	Operate(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error)
+}
+
+func (s *Handler) stashManager() stashOperator {
+	if s.stashOps != nil {
+		return s.stashOps
+	}
+	return s.git
+}
+
 // HandleGitStash saves, applies, pops, or drops stash entries in the target checkout.
 func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
-	mgr := s.git
+	mgr := s.stashManager()
 	var req wire.GitStashRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
@@ -356,7 +386,7 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 	switch action {
 	case "push":
 		if err := mgr.Stash(ctx, target.Repo.Toplevel, req.Message); err != nil {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not stash the changes.", err)
+			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, map[string]any{"action": "push"}, "Git could not stash the changes.", err)
 			return
 		}
 	case "apply", "drop":
@@ -367,30 +397,32 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			ReinstateIndex: req.ReinstateIndex,
 		})
 		if err != nil || res.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not update the stash.", err)
+			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, map[string]any{"action": action}, "Git could not update the stash.", err)
 			return
 		}
 	case "pop":
-		ref := strings.TrimSpace(req.Ref)
-		if ref == "" {
-			ref = "stash@{0}"
-		}
-		applied, err := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
-			Kind:           "stash",
-			Action:         "apply",
-			Ref:            ref,
-			ReinstateIndex: req.ReinstateIndex,
-		})
-		if err != nil || applied.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not pop the stash.", err)
-			return
-		}
-		if dropped, dErr := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
-			Kind:   "stash",
-			Action: "drop",
-			Ref:    ref,
-		}); dErr != nil || dropped.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git applied the stash, then could not drop the stash entry.", dErr)
+		popped, err := git.PopStashWith(ctx, target.Repo.Toplevel, req.Ref, req.ReinstateIndex, mgr.Operate)
+		if !popped.DropAttempted {
+			if err != nil || !popped.Applied.Status.Succeeded() {
+				details := map[string]any{"action": "pop"}
+				msg := "Git could not pop the stash."
+				if popped.Applied.Status == git.OperationConflicts {
+					details["status"] = string(popped.Applied.Status)
+					if len(popped.Applied.After.Conflicts) > 0 {
+						details["conflicts"] = popped.Applied.After.Conflicts
+					}
+					msg = "Git applied the stash with conflicts and kept the stash entry."
+				}
+				s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, details, msg, err)
+				return
+			}
+		} else if err != nil || !popped.Dropped.Status.Succeeded() {
+			s.writeMutationGuardOrCommandErrorDetails(
+				w, r, wire.ApiErrorCodeGitStashFailed,
+				map[string]any{"action": "pop", "completed_step": "apply"},
+				"Git applied the stash, then could not drop the stash entry.",
+				err,
+			)
 			return
 		}
 	default:

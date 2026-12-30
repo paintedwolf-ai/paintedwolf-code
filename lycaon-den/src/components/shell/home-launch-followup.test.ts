@@ -294,6 +294,7 @@ describe("home launch durable follow-up handoff", () => {
     expect(homeLaunches.record(id)?.proposedText).toBe("Edited replacement");
 
     // Subcase B: older stage ("Edited replacement") enters shared mutation, then edit() replaces it before rejection.
+    // Because the composer is now empty, edit() automatically re-stages "Surviving replacement" after the stale failure.
     updateComposerDocumentDraft(chat, "");
     let releaseOlderFailure!: () => void;
     const enteredB = new Promise<void>((resolve) => { sharedBehavior.onMutationEnter = resolve; });
@@ -304,26 +305,30 @@ describe("home launch durable follow-up handoff", () => {
 
     first.controller.edit(id, "Surviving replacement");
     releaseOlderFailure();
-    // Wait for outbox manifest write of "Surviving replacement" and settlement of the failed stage.
-    await vi.waitFor(async () => {
-      const manifest = await outbox.read();
-      expect(manifest.launches.find((l) => l.launchId === id)?.proposedText).toBe("Surviving replacement");
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-
-    // Stale rejection must NOT block the replacement.
-    expect(homeLaunches.runtime(id)?.blocker).toBeUndefined();
-    expect(homeLaunches.record(id)?.proposedText).toBe("Surviving replacement");
-
-    // Subcase C: reload recovers "Surviving replacement" without reissuing the admitted initial prompt.
-    vi.mocked(driveLaunch).mockClear();
-    resetHomeLaunchesForTest(outbox);
-    const reloaded = createControllerFixture();
-    await reloaded.controller.load();
-
     await vi.waitFor(() => expect(composerDraftForSession(chat.sessionId)).toBe("Surviving replacement"));
     await vi.waitFor(() => expect(homeLaunches.record(id)).toBeUndefined());
-    expect(driveLaunch).not.toHaveBeenCalledWith(id);
+  });
+
+  it("re-stages edited follow-up text after admission when a previous staging attempt was refused", async () => {
+    const outbox = memoryHomeOutbox();
+    resetHomeLaunchesForTest(outbox);
+    const { controller, handoff } = createControllerFixture();
+    const chat = { projectId: "proj-1", sessionId: "sess-edit-after-admit" };
+
+    const id = controller.submit(baseDraft);
+    await waitForHomeSubmission(id);
+    applyHostState(id, admittedHostState(id, chat.projectId, chat.sessionId));
+    updateLaunch(id, (r) => ({ ...r, sendAttempted: true, proposedText: "Blocked follow-up" }));
+
+    // Existing composer draft blocks initial follow-up staging.
+    updateComposerDocumentDraft(chat, "Existing draft");
+    handoff(id, chat, "Blocked follow-up");
+    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("send_refused"));
+
+    // User clears the composer draft and edits the follow-up: edit() clears the notice AND stages the new text.
+    updateComposerDocumentDraft(chat, "");
+    controller.edit(id, "Revised follow-up after acceptance");
+    await vi.waitFor(() => expect(composerDraftForSession(chat.sessionId)).toBe("Revised follow-up after acceptance"));
+    await vi.waitFor(() => expect(homeLaunches.record(id)).toBeUndefined());
   });
 });

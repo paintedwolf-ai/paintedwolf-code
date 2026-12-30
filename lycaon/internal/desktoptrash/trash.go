@@ -49,7 +49,22 @@ func RecoveryArea(source fseffect.Location, expected, dir, key string, relocate 
 	return Destination{source: source, expected: expected, dir: dir, key: key, relocate: relocate}
 }
 
-var ErrUnavailable = errors.New("the item is no longer available in Trash")
+var (
+	ErrUnavailable = errors.New("the item is no longer available in Trash")
+	// ErrSubvolumeSourceCleanupIncomplete reports that the destination copy is
+	// complete but removing the staged original source failed.
+	ErrSubvolumeSourceCleanupIncomplete = errors.New("desktoptrash: destination copy is complete but removing original source failed")
+	// ErrSubvolumeSourceLeftover reports that the destination copy is complete
+	// but the original source could not be returned to its original path and
+	// remains at the named private path.
+	ErrSubvolumeSourceLeftover = errors.New("desktoptrash: destination copy is complete but original source remains at private path")
+)
+
+// HasSourceLeftover reports whether err indicates the destination copy is
+// complete while the original source or a remnant remains at a private path.
+func HasSourceLeftover(err error) bool {
+	return errors.Is(err, ErrSubvolumeSourceCleanupIncomplete) || errors.Is(err, ErrSubvolumeSourceLeftover)
+}
 
 // Move moves path to the operating system Trash; it never falls back to permanent removal.
 func Move(ctx context.Context, path string) (Receipt, error) {
@@ -150,6 +165,9 @@ func RestoreWith(ctx context.Context, receipt Receipt, destination fseffect.Loca
 		return errors.Join(ErrUnavailable, err)
 	}
 	if err != nil {
+		if HasSourceLeftover(err) {
+			_ = removeTrashMetadata(receipt)
+		}
 		return err
 	}
 	if !fspath.SameEntryAcrossRestart(receipt.Identity, identity) {
@@ -161,6 +179,9 @@ func RestoreWith(ctx context.Context, receipt Receipt, destination fseffect.Loca
 		err = restoreEntry(receipt, destination)
 	}
 	if err != nil {
+		if HasSourceLeftover(err) {
+			_ = removeTrashMetadata(receipt)
+		}
 		return err
 	}
 	// Restoration has completed; stale native metadata cannot undo that effect.

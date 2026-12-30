@@ -303,7 +303,11 @@ func (l *Waits) runtimeWaitSubscription(sessionID string) (waitSubscription, boo
 		ProcessHandles: append([]string(nil), state.processHandles...),
 		WorkerHandles:  append([]string(nil), state.workerHandles...),
 	}
-	subscription.Conditions = conditionsFromTriggers(subscription.Triggers, subscription.ProcessHandles, subscription.WorkerHandles)
+	if len(state.conditions) > 0 {
+		subscription.Conditions = cloneConditions(state.conditions)
+	} else {
+		subscription.Conditions = conditionsFromTriggers(subscription.Triggers, subscription.ProcessHandles, subscription.WorkerHandles)
+	}
 	return subscription, true
 }
 func (l *Waits) SessionsSleepingOn(trigger WaitTrigger) []string {
@@ -341,6 +345,9 @@ func (l *Waits) SessionsSleepingOn(trigger WaitTrigger) []string {
 func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 	if l == nil || !l.IsSleeping(sessionID) {
 		return false
+	}
+	if conditions := l.sleep.activeConditions(sessionID); len(conditions) > 0 {
+		return conditionsMatchHandle(conditions, WaitTriggerProcessDone, handle)
 	}
 	triggers := l.Triggers(sessionID)
 	if !waitSubscribesProcessDone(triggers) {

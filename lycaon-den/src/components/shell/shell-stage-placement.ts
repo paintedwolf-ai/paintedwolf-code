@@ -154,6 +154,13 @@ export function createStageAvailability(props: Pick<ShellScope, "appStore" | "sh
     const revision = props.appStore.state.extensionsRevision;
     return client ? { client, projectId, revision } : null;
   };
+  const setSecurityScannersFeature = (enabled: boolean) => {
+    setSecurityScannersFeatureOn(enabled);
+    if (!enabled && nav() === CONTEXT_NAV_ITEM_ID.SECURITY) {
+      setNav("projects");
+    }
+  };
+
   createEffect(featureRequest, (request) => {
     if (!request) return;
     const { client, projectId, revision } = request;
@@ -165,18 +172,11 @@ export function createStageAvailability(props: Pick<ShellScope, "appStore" | "sh
       if (!active) return;
       const current = featureRequest();
       if (current?.client === client && current.projectId === projectId && current.revision === revision) {
-        setSecurityScannersFeatureOn(res.enabled);
+        setSecurityScannersFeature(res.enabled);
       }
     }, () => undefined);
     return () => { active = false; };
   });
-
-  const setSecurityScannersFeature = (enabled: boolean) => {
-    setSecurityScannersFeatureOn(enabled);
-    if (!enabled && nav() === CONTEXT_NAV_ITEM_ID.SECURITY) {
-      setNav("projects");
-    }
-  };
 
   return { securityScannersFeatureOn, stageFeatureFlags, stageAvailable, setSecurityScannersFeature };
 }

@@ -23,10 +23,6 @@ func (u *woff2Tables) Has(r rune) bool {
 	return u.cmap[r] != 0
 }
 
-func (u *woff2Tables) GlyphID(r rune) uint32 {
-	return u.cmap[r]
-}
-
 // parseWOFF2Tables decompresses a WOFF2 stream and extracts raw cmap and name tables.
 func parseWOFF2Tables(data []byte) (*woff2Tables, error) {
 	if len(data) < 48 {

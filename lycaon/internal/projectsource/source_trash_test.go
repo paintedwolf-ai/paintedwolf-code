@@ -3,17 +3,20 @@ package projectsource
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/desktoptrash"
-	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/fspath"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/desktoptrash"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -399,4 +402,56 @@ func legacyTrashContext(ctx context.Context, t *testing.T, service *SourceMutati
 	}
 	_, err = service.execute(ctx, id, p.SourceID(), digest, testSourceOperationMemory(t), func() (*sourceMutationPlan, error) { return &plan, nil })
 	return err
+}
+
+func TestNativeTrashLeftoverReturnsAppliedErrorOnDeleteAndRestore(t *testing.T) {
+	service, p, root, _ := sourceMutationFixture(t)
+	trash := t.TempDir()
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, "file.txt"), []byte("keep"), 0o600))
+
+	deleteLeftoverPath := filepath.Join(root, ".pw-trash-remove-delete-leftover")
+	service.Effects.SetTrashMover(func(_ context.Context, path string) (desktoptrash.Receipt, error) {
+		receipt, err := testTrashRelocate(path, filepath.Join(trash, "file.txt"))
+		if err != nil {
+			return desktoptrash.Receipt{}, err
+		}
+		return receipt, fmt.Errorf("%w (%s): simulated cleanup failure", desktoptrash.ErrSubvolumeSourceCleanupIncomplete, deleteLeftoverPath)
+	})
+
+	id := uuid.NewString()
+	err := service.Delete(t.Context(), id, p, SourceDeleteRequest{RootID: p.Roots[0].ID, Path: "file.txt"})
+	var applied *sourceeffect.AppliedError
+	if !errors.As(err, &applied) {
+		t.Fatalf("Delete error = %v, want *sourceeffect.AppliedError", err)
+	}
+	if !errors.Is(err, desktoptrash.ErrSubvolumeSourceCleanupIncomplete) {
+		t.Fatalf("Delete error = %v, want ErrSubvolumeSourceCleanupIncomplete", err)
+	}
+	if !strings.Contains(err.Error(), deleteLeftoverPath) {
+		t.Fatalf("Delete error %q does not name private path %q", err.Error(), deleteLeftoverPath)
+	}
+	if _, statErr := os.Lstat(filepath.Join(root, "file.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("deleted file still exists at original path: %v", statErr)
+	}
+
+	restoreLeftoverPath := filepath.Join(trash, ".pw-trash-remove-restore-leftover")
+	service.Effects.trashRestore = func(ctx context.Context, receipt desktoptrash.Receipt, destination fseffect.Location, relocate func(fseffect.Location, fseffect.Location, string) error) error {
+		if err := desktoptrash.RestoreWith(ctx, receipt, destination, relocate); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w (%s): simulated restore cleanup failure", desktoptrash.ErrSubvolumeSourceLeftover, restoreLeftoverPath)
+	}
+
+	_, err = service.Undo(t.Context(), uuid.NewString(), p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+	applied = nil
+	if !errors.As(err, &applied) {
+		t.Fatalf("Undo error = %v, want *sourceeffect.AppliedError", err)
+	}
+	if !errors.Is(err, desktoptrash.ErrSubvolumeSourceLeftover) {
+		t.Fatalf("Undo error = %v, want ErrSubvolumeSourceLeftover", err)
+	}
+	if !strings.Contains(err.Error(), restoreLeftoverPath) {
+		t.Fatalf("Undo error %q does not name private path %q", err.Error(), restoreLeftoverPath)
+	}
+	assertSourceHistoryFile(t, root, "file.txt", "keep")
 }

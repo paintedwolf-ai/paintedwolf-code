@@ -2,16 +2,13 @@ import { createShellSearchNavigation } from "./shell-search-navigation.ts";
 import { createShellSearchState } from "./shell-search-state.ts";
 import { shellSearchTargets } from "./shell-search-targets.ts";
 import { type ShellScope } from "./shell-scope.ts";
-import { createShellPeerWindows } from "./shell-peer-windows.ts";
 import { createShellContributions } from "./shell-contributions.ts";
 import { Show } from "solid-js";
 import { EditorCommandBar } from "../../find/EditorCommandBar.tsx";
 import { editorCommandBarPlacement } from "../../find/find-controller.ts";
 import { type HomeSection } from "../../home/home-model.ts";
 import { diffViewerRequest } from "../../platform/navigation/in-app-diff.ts";
-import { closeItemWindow } from "../../platform/windows/item-windows.ts";
 import { resolveSourceRequest } from "../../platform/navigation/open-source.ts";
-import { focusEditorWindow } from "../../platform/windows/editor-windows.ts";
 import { searchHitToNavTarget } from "../../search/search-hit-nav.ts";
 import { openSearchHit } from "../../search/search-hit-open.ts";
 import { type CrossbarGotoTarget } from "../../search/crossbar-model.ts";
@@ -20,7 +17,6 @@ import { ProjectLauncher } from "../project/ProjectLauncher.tsx";
 import { Crossbar } from "../search/Crossbar.tsx";
 import { ShortcutHelpOverlay } from "../shortcuts/ShortcutHelpOverlay.tsx";
 import { DiffViewerDrawer } from "../source/diff/DiffViewerDrawer.tsx";
-import { PeerViewSwitcher, type PeerViewSwitcherHandle } from "./PeerViewSwitcher.tsx";
 import { createProjectOpening } from "./project-opening.ts";
 import { RecentChatSwitcher, type RecentChatSwitcherHandle } from "./RecentChatSwitcher.tsx";
 import { createShellAttention } from "./shell-attention.ts";
@@ -53,8 +49,6 @@ type Props = Pick<
   proposeFolderAsProject: ReturnType<typeof createProjectOpening>["proposeFolderAsProject"];
   recentChatEntries: ReturnType<typeof createShellAttention>["recentChatEntries"];
   recentSwitcherRef: (handle: RecentChatSwitcherHandle) => void;
-  peerViewSwitcherRef: (handle: PeerViewSwitcherHandle) => void;
-  focusedPeerViews: ReturnType<typeof createShellPeerWindows>["focusedPeerViews"];
   openKeyboardSettings: () => void;
   navSlotWidthCss: () => string;
 };
@@ -75,7 +69,6 @@ export function WorkspaceOverlays(props: Props) {
     navigateFromSearch,
     proposeFolderAsProject,
     recentChatEntries,
-    focusedPeerViews,
     openKeyboardSettings,
     navSlotWidthCss,
   } = props;
@@ -138,16 +131,6 @@ export function WorkspaceOverlays(props: Props) {
           })
         }
       />
-      <PeerViewSwitcher
-        ref={props.peerViewSwitcherRef}
-        views={focusedPeerViews()}
-        onFocus={(view) => {
-          void focusEditorWindow(view);
-        }}
-        onClose={(view) =>
-          view.nativeLabel ? closeItemWindow(view.nativeLabel) : false
-        }
-      />
       <ShortcutHelpOverlay
         open={helpOpen()}
         onClose={() => setHelpOpen(false)}
@@ -164,20 +147,22 @@ export function WorkspaceOverlays(props: Props) {
             is_primary: root.is_primary,
           }));
           let request = req;
-          const resolved = resolveSourceRequest({
-            projectId: req.projectId ?? "",
-            rootId: req.rootId,
-            path: req.path,
-            fileId: req.fileId,
-            intent: "transient",
-          });
-          if (resolved.status === "resolved") {
-            request = {
-              ...req,
-              absolutePath: resolved.request.absolutePath,
-              rootId: resolved.request.rootId,
-              ...(resolved.request.fileId ? { fileId: resolved.request.fileId } : {}),
-            };
+          if (!req.jobId && !req.worktreeId) {
+            const resolved = resolveSourceRequest({
+              projectId: req.projectId ?? "",
+              rootId: req.rootId,
+              path: req.path,
+              fileId: req.fileId,
+              intent: "transient",
+            });
+            if (resolved.status === "resolved") {
+              request = {
+                ...req,
+                absolutePath: resolved.request.absolutePath,
+                rootId: resolved.request.rootId,
+                ...(resolved.request.fileId ? { fileId: resolved.request.fileId } : {}),
+              };
+            }
           }
           return (
             <DiffViewerDrawer

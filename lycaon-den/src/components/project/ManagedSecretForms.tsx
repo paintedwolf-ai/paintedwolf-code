@@ -11,8 +11,6 @@ import {
 } from "../../settings/security/managed-secrets-copy.ts";
 import {
   AGENT_USE_DEADLINE_CHOICES,
-  SECRET_NAME_MAX,
-  SECRET_PURPOSE_MAX,
   addDraftProblem,
   labelProblem,
   resolveAgentUseDeadline,
@@ -174,7 +172,6 @@ export function ManagedSecretAddForm(props: AddFormProps) {
       >
         <DenInput
           data-testid="managed-secret-add-name"
-          maxlength={SECRET_NAME_MAX}
           placeholder={C.addNamePlaceholder}
           value={name()}
           onInput={(event) => setName(event.currentTarget.value)}
@@ -203,7 +200,6 @@ export function ManagedSecretAddForm(props: AddFormProps) {
       >
         <DenInput
           data-testid="managed-secret-add-purpose"
-          maxlength={SECRET_PURPOSE_MAX}
           placeholder={C.addPurposePlaceholder}
           value={purpose()}
           onInput={(event) => setPurpose(event.currentTarget.value)}
@@ -284,7 +280,6 @@ export function ManagedSecretEditForm(props: EditFormProps) {
       <DenField label={C.addName} error={problemFor(["name_missing", "name_too_long"])}>
         <DenInput
           data-testid="managed-secret-edit-name"
-          maxlength={SECRET_NAME_MAX}
           value={name()}
           onInput={(event) => setName(event.currentTarget.value)}
         />
@@ -295,7 +290,6 @@ export function ManagedSecretEditForm(props: EditFormProps) {
       >
         <DenInput
           data-testid="managed-secret-edit-purpose"
-          maxlength={SECRET_PURPOSE_MAX}
           value={purpose()}
           onInput={(event) => setPurpose(event.currentTarget.value)}
         />

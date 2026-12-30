@@ -337,4 +337,42 @@ describe("createVerifyTestSuggestion", () => {
       registerNoticePublisher(null);
     }
   });
+
+  it("reports a write failure even when an unrelated settings event fires mid-flight", async () => {
+    const noticeStore = createNoticeStore();
+    registerNoticePublisher(noticeStore);
+    try {
+      let rejectWrite!: (err: Error) => void;
+      getVerifySettings.mockResolvedValue(docFor("a"));
+      updateVerifySettings.mockImplementationOnce(
+        () => new Promise<VerifySettingsResponse>((_, reject) => { rejectWrite = reject; }),
+      );
+
+      await createRoot(async (dispose) => {
+        const appStore = createAppStore();
+        const suggestion = createVerifyTestSuggestion({
+          client: () => client,
+          appStore,
+          projectId: () => "a",
+        });
+        await flush();
+
+        const pending = suggestion.accept();
+        // Unrelated settings event arrives while the write is still in flight.
+        appStore.actions.bumpVerifyDetectRevision();
+        await flush();
+
+        rejectWrite(new Error("write failed"));
+        await expect(pending).rejects.toThrow("write failed");
+
+        const notices = noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? [];
+        expect(notices).toHaveLength(1);
+        expect(notices[0]?.code).toBe("verify_test_suggestion_failed");
+        expect(notices[0]?.message).toContain("write failed");
+        dispose();
+      });
+    } finally {
+      registerNoticePublisher(null);
+    }
+  });
 });

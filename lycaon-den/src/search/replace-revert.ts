@@ -54,6 +54,7 @@ export async function revertReplaceBatch(
         encoding: live.encoding,
         baseSha256: endpoints.after.sha256.trim(),
         undoContent: live.content ?? "",
+        worktreeId: undefined,
       });
     } catch (err) {
       const failure = fileMutationError(err, "Revert failed");

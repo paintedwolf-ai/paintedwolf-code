@@ -149,6 +149,10 @@ export function createFilesTabCommands(options: FilesTabCommandsOptions) {
       rootId: entry.rootId,
       rootLabel,
       path: entry.path,
+      // Before checkout metadata was stored, the ring excluded linked worktrees.
+      branchId: entry.branchId ?? (entry.worktreeId ? undefined : ""),
+      ...(entry.worktreeId ? { worktreeId: entry.worktreeId } : {}),
+      ...(entry.checkoutLabel ? { checkoutLabel: entry.checkoutLabel } : {}),
       intent: "permanent",
       pinned: entry.pinned === true,
       decodeAs: entry.decodeAs,

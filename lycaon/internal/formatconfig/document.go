@@ -49,7 +49,11 @@ func decode(f format, body []byte) (document, bool) {
 	case formatJSON:
 		doc, err = decodeJSON(body)
 	case formatJSONC:
-		doc, err = decodeJSON(stripJSONC(body))
+		stripped, ok := stripJSONC(body)
+		if !ok {
+			return nil, false
+		}
+		doc, err = decodeJSON(stripped)
 	case formatYAML:
 		err = yaml.Unmarshal(body, &doc)
 	case formatYAMLDocuments:
@@ -106,8 +110,9 @@ func decodeYAMLDocuments(body []byte) (document, error) {
 	return first, nil
 }
 
-// stripJSONC removes comments and trailing commas outside strings.
-func stripJSONC(body []byte) []byte {
+// stripJSONC removes comments and trailing commas outside strings, replacing
+// each comment with whitespace and reporting false on an unterminated block comment.
+func stripJSONC(body []byte) ([]byte, bool) {
 	out := make([]byte, 0, len(body))
 	inString, escaped := false, false
 	for i := 0; i < len(body); i++ {
@@ -134,13 +139,24 @@ func stripJSONC(body []byte) []byte {
 			}
 			if i < len(body) {
 				out = append(out, '\n')
+			} else {
+				out = append(out, ' ')
 			}
 		case c == '/' && i+1 < len(body) && body[i+1] == '*':
 			i += 2
-			for i+1 < len(body) && (body[i] != '*' || body[i+1] != '/') {
+			closed := false
+			for i+1 < len(body) {
+				if body[i] == '*' && body[i+1] == '/' {
+					i++
+					closed = true
+					break
+				}
 				i++
 			}
-			i++
+			if !closed {
+				return nil, false
+			}
+			out = append(out, ' ')
 		case c == ']' || c == '}':
 			trimmed := bytes.TrimRight(out, " \t\r\n")
 			if len(trimmed) > 0 && trimmed[len(trimmed)-1] == ',' {
@@ -151,7 +167,7 @@ func stripJSONC(body []byte) []byte {
 			out = append(out, c)
 		}
 	}
-	return out
+	return out, true
 }
 
 // decodeINI keeps `[section]` tables of `key = value` pairs; the preamble is the root.

@@ -3,7 +3,7 @@ extends: worker-leg-default
 description: "Plan review phase checklist"
 triggers:
   topology_patterns: ["*"]
-  phase_ids: ["plan", "review_test"]
+  phase_ids: ["plan", "review", "review_test"]
 checklist:
   - "Read plan and worker context; do not modify plan files"
   - "List risks, gaps, and assumptions — output is advisory only"

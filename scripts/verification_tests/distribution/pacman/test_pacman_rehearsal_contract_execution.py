@@ -129,7 +129,13 @@ class PacmanRehearsalContractTests(unittest.TestCase):
     def test_repository_remote_transfers_bundle_and_validates_receipt(self):
         receipt = self.work / "remote-receipt.json"
         remote_dir = "/tmp/paintedwolf-repository-check.AbCd1234"
-        remote_json = json.dumps({"rehearsal": True, "application_qualified": False}).encode()
+        remote_json = json.dumps({
+            "format_version": 1,
+            "rehearsal": True,
+            "application_qualified": False,
+            "cases": ["signed-database"],
+            "generations": [{"version": "0.0.1"}],
+        }).encode()
 
         def check_out(cmd, **_kwargs):
             if "mktemp" in cmd[-1]:

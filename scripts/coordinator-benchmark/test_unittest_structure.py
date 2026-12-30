@@ -27,8 +27,11 @@ class Tests(unittest.TestCase):
             self.original.replace('class Tests', '@unittest.skip("disabled")\nclass Tests'),
             self.original.replace('    def test_original', '    @unittest.skip("disabled")\n    def test_original'),
             self.original + '    def test_original(self): pass\n',
+            self.original + '    test_original = None\n',
+            self.original + '    del test_original\n',
             self.original + '\nclass Tests(unittest.TestCase): pass\n',
             self.original + '\ndef Tests(): pass\n',
+            self.original + '\nTests = None\n',
         ]
         for candidate in candidates:
             with self.subTest(candidate=candidate):

@@ -173,15 +173,18 @@ func (p *parser) program() *ast.Program {
 			p.inAction = true
 			// Allow empty pattern, normal pattern, or range pattern
 			pattern := []ast.Expr{}
+			patternPos := []lexer.Position{}
 			if !p.matches(lexer.LBRACE, lexer.EOF) {
+				patternPos = append(patternPos, p.pos)
 				pattern = append(pattern, p.expr())
 			}
 			if !p.matches(lexer.LBRACE, lexer.EOF, lexer.NEWLINE, lexer.SEMICOLON) {
 				p.commaNewlines()
+				patternPos = append(patternPos, p.pos)
 				pattern = append(pattern, p.expr())
 			}
 			// Or an empty action (equivalent to { print $0 })
-			action := &ast.Action{Pattern: pattern}
+			action := &ast.Action{Pattern: pattern, PatternPos: patternPos}
 			if p.tok == lexer.LBRACE {
 				action.Stmts = p.stmtsBrace()
 			} else {

@@ -61,7 +61,7 @@ describe("reopen checkout scope and tab transfer guards", () => {
     transferCallbacks.settled = null;
   });
 
-  it("declines linked-worktree buffers through real closeBuffer -> rememberClosedBufferForProject -> reopenClosedTab while reopening same-path primary files", async () => {
+  it("preserves explicit checkout identity for both linked-worktree and primary buffers through closeBuffer -> rememberClosedBufferForProject -> reopenClosedTab", async () => {
     const commands = createFilesTabCommands({
       projectId: () => "p1",
       state: () => projectFilesState("p1"),
@@ -98,12 +98,16 @@ describe("reopen checkout scope and tab transfer guards", () => {
     await commands.closeBuffer(wtKey);
     expect(projectFilesState("p1").order).toEqual([]);
 
-    // Linked-worktree close was declined from the closed-buffer ring, so reopen restores only the primary file.
+    // First reopen restores the linked-worktree tab with its explicit checkout.
     commands.reopenClosedTab();
-    const reopened = Object.values(projectFilesState("p1").byKey);
-    expect(reopened).toHaveLength(1);
-    expect(reopened[0]?.worktreeId).toBeUndefined();
-    expect(reopened[0]?.path).toBe("src/feature.ts");
+    expect(projectFilesState("p1").byKey[wtKey]?.worktreeId).toBe("wt-feature");
+    expect(projectFilesState("p1").byKey[wtKey]?.branchId).toBe("worktree:wt-feature");
+
+    // Second reopen restores the primary-checkout tab alongside it.
+    commands.reopenClosedTab();
+    expect(projectFilesState("p1").byKey[primaryKey]?.worktreeId).toBeUndefined();
+    expect(projectFilesState("p1").byKey[primaryKey]?.branchId).toBe("");
+    expect(Object.values(projectFilesState("p1").byKey)).toHaveLength(2);
   });
 
   it("enriches real pushProjectJump calls from live buffers and restores linked vs primary same-path jumps", () => {

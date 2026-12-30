@@ -57,7 +57,7 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 		}
 		var conflict *git.MergeConflictError
 		if errors.As(err, &conflict) {
-			s.writeLandBlocked(w, b.BaseBranch, "conflict", landBlockedFacts{conflicts: conflict.Paths})
+			s.writeLandBlocked(w, b.BaseBranch, "conflict", landBlockedFacts{conflicts: conflict.Paths, pathsUnavailable: conflict.PathsUnavailable})
 			return
 		}
 		s.responses.InternalError(w, r, err)
@@ -91,9 +91,10 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 }
 
 type landBlockedFacts struct {
-	current   string
-	gitLine   string
-	conflicts []string
+	current          string
+	gitLine          string
+	conflicts        []string
+	pathsUnavailable bool
 }
 
 // writeLandBlocked answers a refused landing. facts are what its notice names
@@ -115,6 +116,9 @@ func (s *Handler) writeLandBlocked(w http.ResponseWriter, baseBranch, reason str
 	}
 	if facts.gitLine != "" {
 		ctx["git_line"] = facts.gitLine
+	}
+	if facts.pathsUnavailable {
+		ctx["conflicts_unavailable"] = true
 	}
 	s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeLandBlocked, ctx, "worktree land blocked")
 }

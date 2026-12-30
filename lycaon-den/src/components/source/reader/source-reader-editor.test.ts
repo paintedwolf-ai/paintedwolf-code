@@ -365,3 +365,20 @@ it("preserves exact semantic endpoints in restoreSelection across a pending gap"
   editor.restoreSelection(persisted);
   expect(editor.selection().ranges).toEqual(persisted.ranges);
 });
+
+it("keeps a cross-section selection whose endpoints share the same row and offset across setRows refresh", () => {
+  const { editor } = fixture();
+  const sectionA: ReaderSlot = { ...row(0, "alpha beta\n"), section: "file-a" };
+  const sectionB: ReaderSlot = { ...row(0, "gamma delta\n"), section: "file-b" };
+  editor.setRows([sectionA, sectionB], true);
+  const startPos = editor.document.rowAt("file-a", 0)!.from + 3;
+  const endPos = editor.document.rowAt("file-b", 0)!.from + 3;
+  editor.view.dispatch({ selection: { anchor: startPos, head: endPos } });
+  expect(editor.view.state.selection.main.empty).toBe(false);
+
+  // Refresh rows (e.g. a reload or viewport update): cross-section selection must NOT collapse to a cursor.
+  editor.setRows([{ ...sectionA }, { ...sectionB }], false);
+  expect(editor.view.state.selection.main.anchor).toBe(startPos);
+  expect(editor.view.state.selection.main.head).toBe(endPos);
+  expect(editor.view.state.selection.main.empty).toBe(false);
+});

@@ -10,10 +10,12 @@ import struct
 import tempfile
 import time
 import uuid
+import zlib
 
 from .app import InstalledApp
 from .desktop_ui import interactive_window
 from .documents import VisualProvider
+from .profile_observer import fixture_call_ids
 from .records import CaseFailed, CaseUnavailable
 from .ui_adapter import GuiToolTurn
 
@@ -78,7 +80,15 @@ def capture_summary(results: list[dict]) -> list[dict]:
     return summary
 
 
-def capture_result(results: list[dict], destination: Path, digest: str, size: int) -> dict:
+def capture_result(
+    results: list[dict],
+    destination: Path,
+    digest: str,
+    size: int,
+    *,
+    without_destination_ids: set[str] | None = None,
+    chosen_destination_ids: set[str] | None = None,
+) -> dict:
     """Split the two drives: one without a destination, one into the user-chosen folder."""
     denied, chosen = [], []
     for call_id, result in _capture_rows(results):
@@ -90,11 +100,15 @@ def capture_result(results: list[dict], destination: Path, digest: str, size: in
     if len(denied) != 1 or len(chosen) != 1:
         raise CaseFailed('installed browser did not separate the denied and chosen-destination downloads')
     denied_id, denied_downloads, _ = denied[0]
+    chosen_id, chosen_downloads, completed = chosen[0]
+    if without_destination_ids is not None and denied_id not in without_destination_ids:
+        raise CaseFailed('installed browser denied download did not match the call without a destination')
+    if chosen_destination_ids is not None and chosen_id not in chosen_destination_ids:
+        raise CaseFailed('installed browser completed download did not match the chosen-destination call')
     if any(d.get('path') for d in denied_downloads if isinstance(d, dict)):
         raise CaseFailed('installed browser reported a saved file without a chosen destination')
     if [d.get('state') for d in denied_downloads if isinstance(d, dict)] != ['denied']:
         raise CaseFailed('installed browser did not report the attachment denied without a destination')
-    chosen_id, chosen_downloads, completed = chosen[0]
     if len(completed) != 1:
         raise CaseFailed('installed browser saved an unexpected number of attachments')
     record = completed[0]
@@ -152,12 +166,93 @@ def scan_roots(project: Path) -> list[str]:
     return list(dict.fromkeys([str(Path.home()), tempfile.gettempdir(), '/tmp', '/var/tmp', str(project)]))
 
 
+PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+_PNG_CHANNELS_BY_COLOR_TYPE = {
+    0: (1, {1, 2, 4, 8, 16}),
+    2: (3, {8, 16}),
+    3: (1, {1, 2, 4, 8}),
+    4: (2, {8, 16}),
+    6: (4, {8, 16}),
+}
+_ADAM7_PASSES = (
+    (0, 0, 8, 8),
+    (4, 0, 8, 8),
+    (0, 4, 4, 8),
+    (2, 0, 4, 4),
+    (0, 2, 2, 4),
+    (1, 0, 2, 2),
+    (0, 1, 1, 2),
+)
+
+
+def _expected_png_raw_length(width: int, height: int, bit_depth: int, color_type: int, interlace: int) -> int | None:
+    spec = _PNG_CHANNELS_BY_COLOR_TYPE.get(color_type)
+    if spec is None or bit_depth not in spec[1] or width <= 0 or height <= 0:
+        return None
+    channels = spec[0]
+    if interlace == 0:
+        row_bytes = (width * channels * bit_depth + 7) // 8
+        return height * (1 + row_bytes)
+    if interlace == 1:
+        total = 0
+        for x0, y0, dx, dy in _ADAM7_PASSES:
+            pw = (width - x0 + dx - 1) // dx if width > x0 else 0
+            ph = (height - y0 + dy - 1) // dy if height > y0 else 0
+            if pw > 0 and ph > 0:
+                total += ph * (1 + (pw * channels * bit_depth + 7) // 8)
+        return total
+    return None
+
+
+def _valid_png_raster(image: bytes, expected_size: tuple[int, int]) -> bool:
+    if len(image) < 33 or not image.startswith(PNG_SIGNATURE):
+        return False
+    offset = len(PNG_SIGNATURE)
+    ihdr: tuple[int, int, int, int, int, int, int] | None = None
+    idat_chunks: list[bytes] = []
+    saw_iend = False
+    while offset + 12 <= len(image):
+        length = struct.unpack('!I', image[offset:offset + 4])[0]
+        chunk_type = image[offset + 4:offset + 8]
+        data_start = offset + 8
+        data_end = data_start + length
+        crc_end = data_end + 4
+        if crc_end > len(image):
+            return False
+        payload = image[data_start:data_end]
+        if chunk_type == b'IHDR':
+            if length != 13 or ihdr is not None:
+                return False
+            ihdr = struct.unpack('!IIBBBBB', payload)
+        elif chunk_type == b'IDAT':
+            idat_chunks.append(payload)
+        elif chunk_type == b'IEND':
+            if length != 0:
+                return False
+            saw_iend = True
+            break
+        offset = crc_end
+    if ihdr is None or not saw_iend or not idat_chunks:
+        return False
+    width, height, bit_depth, color_type, compression, filter_method, interlace = ihdr
+    if (width, height) != expected_size or compression != 0 or filter_method != 0:
+        return False
+    expected_raw_len = _expected_png_raw_length(width, height, bit_depth, color_type, interlace)
+    if expected_raw_len is None:
+        return False
+    try:
+        raw_pixels = zlib.decompress(b''.join(idat_chunks))
+    except zlib.error:
+        return False
+    return len(raw_pixels) == expected_raw_len
+
+
 def observed_raster(provider, turn, timeout: float = 10) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         turn.app.require_running()
         for image in tuple(provider.images):
-            if len(image) >= 33 and image[12:16] == b'IHDR' and struct.unpack('!II', image[16:24]) == RASTER_SIZE:
+            if _valid_png_raster(image, RASTER_SIZE):
                 return {'sha256': hashlib.sha256(image).hexdigest(), 'bytes': len(image),
                         'width': RASTER_SIZE[0], 'height': RASTER_SIZE[1]}
         time.sleep(0.05)
@@ -190,7 +285,13 @@ def capture_and_download(binding: dict) -> tuple[str, dict, dict]:
                     results = []
                     try:
                         results = turn.wait(include_result=True)
-                        facts['capture'] = capture_result(results, destination, digest, size)
+                        without_ids = fixture_call_ids(app, turn.session_id, 'capture_page', calls[0]['arguments'])
+                        chosen_ids = fixture_call_ids(app, turn.session_id, 'capture_page', calls[1]['arguments'])
+                        facts['capture'] = capture_result(
+                            results, destination, digest, size,
+                            without_destination_ids=without_ids,
+                            chosen_destination_ids=chosen_ids,
+                        )
                         facts['raster'] = observed_raster(provider, turn)
                     except CaseFailed as error:
                         error.observations = {**facts, 'turn': turn.observations, 'failure': str(error)[:512],

@@ -57,7 +57,7 @@ func TestRenderedOutputsCarryEveryChatItem(t *testing.T) {
 		if got := renderedGoChatItems(t, cfg, retirements); !maps.Equal(got, want) {
 			t.Fatalf("rendered Go chat items %v, catalog %v", got, want)
 		}
-		ts := string(renderTS(cfg, retirements))
+		ts := string(renderTS(cfg, retirements, []string{"task"}))
 		for name, item := range want {
 			if entry := tsKey(name) + ": " + strconv.Quote(string(item)) + ","; !strings.Contains(ts, entry) {
 				t.Fatalf("rendered TS missing chat item entry %q", entry)

@@ -69,8 +69,8 @@ func ObligationFailedInVars(vars map[string]any, kind string) bool {
 	if wakeEntry <= 0 {
 		wakeEntry = int64Var(wakeMap, "entry_id")
 	}
-	if failEntry > 0 && wakeEntry > 0 && failEntry != wakeEntry {
-		return false
+	if wakeEntry > 0 {
+		return failEntry == wakeEntry
 	}
 	return true
 }

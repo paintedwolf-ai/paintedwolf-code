@@ -41,16 +41,16 @@ func TestHandoffToolsPreserveSessionAgentAndReservationEffects(t *testing.T) {
 	run("handoff_reserve", map[string]any{"paths": []string{" src/main.go "}})
 	rows, err := manager.ListActiveReservations(t.Context(), "sess-a")
 	testutil.FailErr(t, "read handoff reservation", err)
-	if len(rows) != 1 || rows[0].Path != "src/main.go" || rows[0].Agent != "parent-agent" {
+	if len(rows) != 1 || rows[0].Path != " src/main.go " || rows[0].Agent != "parent-agent" {
 		t.Fatalf("handoff reservation = %+v", rows)
 	}
-	if len(presence.reserved) != 1 || presence.reserved[0] != (agentpresence.Target{RootID: "root", Path: "src/main.go"}) {
+	if len(presence.reserved) != 1 || presence.reserved[0] != (agentpresence.Target{RootID: "root", Path: " src/main.go "}) {
 		t.Fatalf("reservation presence = %+v", presence.reserved)
 	}
 	run("handoff_release", map[string]any{"paths": []any{" src/main.go ", " "}})
 	rows, err = manager.ListActiveReservations(t.Context(), "sess-a")
 	testutil.FailErr(t, "read released reservation", err)
-	if len(rows) != 0 || len(presence.released) != 1 || presence.released[0].Path != "src/main.go" {
+	if len(rows) != 0 || len(presence.released) != 1 || presence.released[0].Path != " src/main.go " {
 		t.Fatalf("release did not settle reservation: rows=%+v presence=%+v", rows, presence.released)
 	}
 	run("handoff_reserve", map[string]any{"session_id": "sess-b", "agent": "explicit-agent", "paths": []any{"other.go"}})

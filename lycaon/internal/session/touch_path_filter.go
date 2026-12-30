@@ -46,7 +46,10 @@ func TouchPathAppliesToProject(projectDir, pattern string) bool {
 		if prefix == "" {
 			return true
 		}
-		return pathExists(filepath.Join(projectDir, filepath.FromSlash(prefix)))
+		if !strings.ContainsAny(prefix, "*?[") {
+			return pathExists(filepath.Join(projectDir, filepath.FromSlash(prefix)))
+		}
+		return projectHasPathGlobMatch(projectDir, pattern)
 	}
 	if !strings.ContainsAny(pattern, "*?[") {
 		return pathExists(filepath.Join(projectDir, filepath.FromSlash(pattern)))

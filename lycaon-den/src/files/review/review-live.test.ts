@@ -282,4 +282,57 @@ describe("review live rows", () => {
     expect(s2After).toHaveLength(1);
     expect(s2After[0]!.state).toBe("landing");
   });
+
+  it("matches landings by call or turn when known and falls back to chat only when neither is known", () => {
+    // Same chat s1 has turn-2 waiting work (c1) and turn-3 editing work (c2) on the same file.
+    syncReviewPresence(PROJECT, sessions(
+      chat("s1", {
+        turn: 2,
+        intents: [{ id: "i1", tool_call_id: "c1", tool: "edit", operation: "edit", state: "awaiting_approval",
+          root_id: "r1", path: "same.ts", extent: "range", ranges: [] }],
+      }),
+    ));
+    // Landing with a different known tool_call_id must NOT mark c1's row as landing.
+    noteReviewLanding(PROJECT, landing("same.ts", { session_id: "s1", tool_call_id: "c-other", turn: 2 }));
+    syncReviewPresence(PROJECT, sessions());
+    expect(paths()).toEqual([]);
+
+    // Now test turn discrimination when tool_call_id/worker_id are absent.
+    syncReviewPresence(PROJECT, sessions(
+      chat("s1", {
+        turn: 3,
+        intents: [{ id: "i2", tool_call_id: "c2", tool: "edit", operation: "edit", state: "awaiting_approval",
+          root_id: "r1", path: "same.ts", extent: "range", ranges: [] }],
+      }),
+    ));
+    // Landing from turn 2 on the same chat must NOT mark turn 3's row as landing.
+    noteReviewLanding(PROJECT, landing("same.ts", { session_id: "s1", turn: 2 }));
+    syncReviewPresence(PROJECT, sessions());
+    expect(paths()).toEqual([]);
+
+    // Landing from the matching turn (with no call/job) DOES mark turn 3's row as landing.
+    syncReviewPresence(PROJECT, sessions(
+      chat("s1", {
+        turn: 3,
+        intents: [{ id: "i2", tool_call_id: "c2", tool: "edit", operation: "edit", state: "awaiting_approval",
+          root_id: "r1", path: "same.ts", extent: "range", ranges: [] }],
+      }),
+    ));
+    noteReviewLanding(PROJECT, landing("same.ts", { session_id: "s1", turn: 3 }));
+    syncReviewPresence(PROJECT, sessions());
+    expect(paths()).toEqual(["same.ts:landing"]);
+
+    // Control: landing with only session_id (no call, job, or turn) falls back to matching the chat.
+    resetReviewLiveForTests();
+    syncReviewPresence(PROJECT, sessions(
+      chat("s1", {
+        turn: 4,
+        intents: [{ id: "i3", tool_call_id: "c3", tool: "edit", operation: "edit", state: "awaiting_approval",
+          root_id: "r1", path: "fallback.ts", extent: "range", ranges: [] }],
+      }),
+    ));
+    noteReviewLanding(PROJECT, landing("fallback.ts", { session_id: "s1" }));
+    syncReviewPresence(PROJECT, sessions());
+    expect(paths()).toEqual(["fallback.ts:landing"]);
+  });
 });

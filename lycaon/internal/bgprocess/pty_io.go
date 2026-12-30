@@ -90,8 +90,11 @@ func (r *Terminal) ReadPTY(ctx context.Context, sessionID, handle string, opts P
 		defer r.jobs.mu.Unlock()
 		remain := maxBytes - text.Len()
 		if remain <= 0 {
-			truncated = true
-			pageContinuation = true
+			availableThrough = proc.buffer.NextCursor()
+			if proc.readCursor < availableThrough {
+				truncated = true
+				pageContinuation = true
+			}
 			return
 		}
 		chunk, next, available, evicted := proc.buffer.ReadPage(proc.readCursor, remain)

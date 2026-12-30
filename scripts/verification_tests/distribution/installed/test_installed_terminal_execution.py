@@ -229,6 +229,10 @@ class InstalledTerminalTests(unittest.TestCase):
                 assistant_call('call_send', 'terminal_send'),
                 {'role': 'tool', 'tool_call_id': 'call_open', 'content': result(running=True)},
             ]),
+            ('dangling_assistant_call_without_result', [
+                user_msg,
+                assistant_call('call_open', 'terminal_open'),
+            ]),
         ]
         for label, bad_messages in invalid_transcripts:
             with self.subTest(case=label), self.assertRaises(ValueError):

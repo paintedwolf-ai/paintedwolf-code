@@ -381,7 +381,7 @@ func hydrateStoredScan(ctx context.Context, q *db.Queries, scan *api.CodeScan, i
 			return nil, err
 		}
 		scan.Findings = findings
-		scan.FindingsStored = len(findings)
+		scan.FindingsStored = new(len(findings))
 		scan.FindingsByLevel = scanfindings.CountFindingsByLevel(findings)
 		scan.CoverageStatus = coverage
 		return scan, nil
@@ -398,7 +398,7 @@ func hydrateStoredScan(ctx context.Context, q *db.Queries, scan *api.CodeScan, i
 		rollup = rollupFindings(entries)
 	}
 	scan.Findings = nil
-	scan.FindingsStored = rollup.Count
+	scan.FindingsStored = new(rollup.Count)
 	scan.FindingsByLevel = rollup.ByLevel
 	return scan, nil
 }
@@ -446,7 +446,7 @@ func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeSc
 	}
 	claimed.FindingSetID = setID
 	claimed.Findings = reduced
-	claimed.FindingsStored = len(reduced)
+	claimed.FindingsStored = new(len(reduced))
 	claimed.CoverageStatus = finalCoverage
 	return true, nil
 }

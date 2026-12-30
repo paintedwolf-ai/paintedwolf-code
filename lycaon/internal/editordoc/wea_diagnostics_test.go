@@ -7,7 +7,60 @@ import (
 	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T) {
+	f, ledger := newLedgerAgentFixture(t, map[string]string{"notes.txt": "initial\n"})
+	d := f.open(t, "notes.txt")
+
+	err := ledger.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: f.rootID, Path: "notes.txt"},
+		ProjectID:      f.project.ID,
+		FileID:         d.FileID,
+		Op:             api.SourceChangeOpWrite,
+		Origin:         api.SourceChangeOriginAgent,
+		SessionID:      "session-other",
+		ToolCallID:     "call-other",
+		OperationID:    "op-other",
+		After:          []byte("other edit\n"),
+		AfterSize:      int64(len("other edit\n")),
+	})
+	testutil.FailErr(t, "record unrelated version", err)
+
+	page, err := ledger.History.QueryFileVersions(t.Context(), f.project.ID, d.FileID, 10, 0)
+	testutil.FailErr(t, "query recorded versions", err)
+	if len(page.Versions) == 0 {
+		t.Fatal("expected at least one recorded file version")
+	}
+	recorded := page.Versions[0]
+
+	// Target edit's own version is absent: must return no version facts instead
+	// of attributing the unrelated edit's author.
+	missing := retainedEditVersionFacts(t.Context(), ledger.History, []editDiagRef{{
+		projectID:   f.project.ID,
+		fileID:      d.FileID,
+		operationID: "op-missing",
+		heldVerID:   "ver-missing",
+		path:        "notes.txt",
+	}})
+	if len(missing) != 0 {
+		t.Fatalf("missing version substituted unrelated author: %+v", missing)
+	}
+
+	// Matching version by operation ID is returned accurately.
+	found := retainedEditVersionFacts(t.Context(), ledger.History, []editDiagRef{{
+		projectID:   f.project.ID,
+		fileID:      d.FileID,
+		operationID: recorded.OperationID,
+		path:        "notes.txt",
+	}})
+	if len(found) != 1 || found[0].VersionID != recorded.ID || found[0].AuthorID != "call-other" {
+		t.Fatalf("matched version = %+v, want VersionID %q and author call-other", found, recorded.ID)
+	}
+}
 
 func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *testing.T) {
 	svc := &AgentService{}

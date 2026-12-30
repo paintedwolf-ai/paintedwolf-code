@@ -160,9 +160,9 @@ func abortFailedMerge(effect gitstate.Effect, dir string, failure error) error {
 	if state.MergeHead == "" {
 		return failure
 	}
-	conflicts, err := gitPaths(effect, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--")
-	if err != nil {
-		failure = errors.Join(failure, fmt.Errorf("read merge conflicts: %w", err))
+	conflicts, conflictsErr := gitPaths(effect, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--")
+	if conflictsErr != nil {
+		failure = errors.Join(failure, fmt.Errorf("read merge conflicts: %w", conflictsErr))
 	}
 	out, code, err := gitexec.Change(effect, dir, []string{"merge", "--abort"}, hermeticOpts(0))
 	if err != nil {
@@ -171,8 +171,8 @@ func abortFailedMerge(effect gitstate.Effect, dir string, failure error) error {
 	if code != 0 {
 		return errors.Join(failure, fmt.Errorf("git merge --abort failed: %s", strings.TrimSpace(string(out))))
 	}
-	if len(conflicts) > 0 {
-		return &MergeConflictError{Paths: conflicts}
+	if len(conflicts) > 0 || conflictsErr != nil {
+		return &MergeConflictError{Paths: conflicts, PathsUnavailable: conflictsErr != nil}
 	}
 	return failure
 }

@@ -15,6 +15,8 @@ import {
 } from "./load-state.ts";
 import { PROJECT_EVENT_ACTION } from "../api/vocab.generated.ts";
 
+const FRESH_READ = { bypassSharedRead: true } as const;
+
 export type ProjectsStoreState = {
   /** Projects from the cache or registry. */
   projects: Project[];
@@ -56,9 +58,15 @@ function syncProjectOutsideRoots(
   }
 }
 
+export type ProjectsStoreOptions = {
+  /** Captures a connection-generation guard so A -> B -> A client swaps invalidate in-flight reads. */
+  captureClientGuard?: (client: LycaonClient) => () => boolean;
+};
+
 export function createProjectsStore(
   getClient: () => LycaonClient | null,
   sse: SseBus,
+  options?: ProjectsStoreOptions,
 ) {
   const [registryView, setRegistryView] = createStore<ProjectsStoreState>({
     projects: [],
@@ -76,17 +84,51 @@ export function createProjectsStore(
     },
   };
   let registryVersion = 0;
+  let loadEpoch = 0;
+  let clientEpoch = 0;
   let registryRead: object | undefined;
   let registryClient = getClient();
+  const projectVersions = new Map<string, number>();
+  const projectReads = new Map<string, object>();
+  const freshProjectReads = new Set<string>();
+  let freshRegistryRead = false;
   const edits = new Map<string, { latest: object; pending: Set<object> }>();
+
+  function syncClient(client: LycaonClient): void {
+    if (registryClient !== client) {
+      registryClient = client;
+      holds.clear();
+      edits.clear();
+      projectReads.clear();
+      freshProjectReads.clear();
+      freshRegistryRead = false;
+      clientEpoch++;
+      registryVersion++;
+    }
+  }
+
+  function invalidateRegistry(): void {
+    registryVersion++;
+    freshRegistryRead = true;
+  }
+
+  // Versions fence reads already in this store. The next GET must also
+  // bypass requests started by other callers before the change.
+  function invalidateProject(id: string): void {
+    const client = getClient();
+    if (client) syncClient(client);
+    invalidateRegistry();
+    projectVersions.set(id, (projectVersions.get(id) ?? 0) + 1);
+    freshProjectReads.add(id);
+  }
+
   sse.onProjectEvent((event) => {
     if (event.action === PROJECT_EVENT_ACTION.DELETED) {
       drop(event.id);
       return;
     }
-    if (event.project) {
-      upsert(event.project);
-    }
+    if (event.project?.id !== event.id) invalidateProject(event.id);
+    if (event.project) upsert(event.project);
   });
 
   /** A person's edit shown over host rows until the host answers it. */
@@ -100,11 +142,11 @@ export function createProjectsStore(
   }
 
   function upsert(project: Project): void {
-    write(withHold(project));
+    invalidateProject(project.id);
+    install(withHold(project));
   }
 
-  function write(project: Project): void {
-    registryVersion++;
+  function install(project: Project): void {
     syncProjectOutsideRoots([project]);
     const without = state.projects.filter((p) => p.id !== project.id);
     const next = sortRecentFirst([project, ...without]);
@@ -115,7 +157,8 @@ export function createProjectsStore(
   }
 
   function drop(id: string): void {
-    registryVersion++;
+    invalidateProject(id);
+    projectReads.delete(id);
     holds.delete(id);
     edits.delete(id);
     clearOutsideRoot(id);
@@ -141,55 +184,104 @@ export function createProjectsStore(
     async refresh(client: LycaonClient): Promise<readonly Project[]> {
       const connection = getClient();
       if (connection && connection !== client) return state.projects;
-      if (registryClient !== client) {
-        registryClient = client;
-        holds.clear();
-        edits.clear();
-        registryVersion++;
-      }
+      syncClient(client);
+      const epoch = clientEpoch;
+      const clientCurrent = options?.captureClientGuard?.(client);
+      const replaced = registryRead !== undefined;
       const request = {};
       registryRead = request;
-      const isCurrent = () => registryRead === request && getClient() === connection;
-      while (isCurrent()) {
-        const version = registryVersion;
-        try {
-          const projects = await client.listProjects();
-          if (!isCurrent()) return state.projects;
-          // Re-read when events or local edits supersede the list snapshot.
-          if (version !== registryVersion) continue;
-          api.load(projects);
-          return state.projects;
-        } catch (err) {
-          if (!isCurrent()) return state.projects;
-          if (version !== registryVersion) continue;
-          setRegistryView((draft) => { draft.registry = loadFailed(err, draft.registry); });
-          throw err;
+      const isCurrent = () =>
+        registryRead === request &&
+        getClient() === connection &&
+        clientEpoch === epoch &&
+        (clientCurrent ? clientCurrent() : true);
+      try {
+        let bypass = replaced;
+        while (isCurrent()) {
+          const version = registryVersion;
+          if (freshRegistryRead) {
+            freshRegistryRead = false;
+            bypass = true;
+          }
+          try {
+            const projects = bypass
+              ? await client.listProjects(FRESH_READ)
+              : await client.listProjects();
+            if (!isCurrent()) return state.projects;
+            // Re-read when events or local edits supersede the list snapshot.
+            if (version !== registryVersion) {
+              bypass = true;
+              continue;
+            }
+            api.load(projects);
+            return state.projects;
+          } catch (err) {
+            if (!isCurrent()) return state.projects;
+            if (version !== registryVersion) {
+              bypass = true;
+              continue;
+            }
+            setRegistryView((draft) => { draft.registry = loadFailed(err, draft.registry); });
+            throw err;
+          }
         }
+        return state.projects;
+      } finally {
+        if (registryRead === request) registryRead = undefined;
       }
-      return state.projects;
     },
     async refreshProject(id: string): Promise<Project | undefined> {
       const client = getClient();
       if (!client || !api.byId(id)) return api.byId(id);
-      if (registryClient !== client) {
-        registryClient = client;
-        holds.clear();
-        edits.clear();
-        registryVersion++;
-      }
-      while (getClient() === client && api.byId(id)) {
-        const version = registryVersion;
-        const project = await client.getProject(id);
-        if (getClient() !== client) return api.byId(id);
-        if (version !== registryVersion) continue;
-        upsert(project);
+      syncClient(client);
+      const epoch = clientEpoch;
+      const clientCurrent = options?.captureClientGuard?.(client);
+      const replaced = projectReads.has(id);
+      const readToken = {};
+      projectReads.set(id, readToken);
+      const isCurrent = () =>
+        getClient() === client &&
+        clientEpoch === epoch &&
+        (clientCurrent ? clientCurrent() : true) &&
+        projectReads.get(id) === readToken &&
+        api.byId(id) !== undefined;
+      try {
+        let bypass = replaced;
+        while (isCurrent()) {
+          const version = projectVersions.get(id) ?? 0;
+          const loadedAt = loadEpoch;
+          if (freshProjectReads.delete(id)) bypass = true;
+          try {
+            const project = bypass
+              ? await client.getProject(id, FRESH_READ)
+              : await client.getProject(id);
+            if (!isCurrent()) return api.byId(id);
+            if ((projectVersions.get(id) ?? 0) !== version || loadEpoch !== loadedAt) {
+              bypass = true;
+              continue;
+            }
+            // A completed row read can supersede a list, but is not a new edit.
+            invalidateRegistry();
+            install(withHold(project));
+            return api.byId(id);
+          } catch (err) {
+            if (!isCurrent()) return api.byId(id);
+            if ((projectVersions.get(id) ?? 0) !== version || loadEpoch !== loadedAt) {
+              bypass = true;
+              continue;
+            }
+            throw err;
+          }
+        }
         return api.byId(id);
+      } finally {
+        if (projectReads.get(id) === readToken) projectReads.delete(id);
       }
-      return api.byId(id);
     },
     load(projects: readonly Project[]) {
       registryRead = undefined;
       registryVersion++;
+      loadEpoch++;
       const previous = state.projects;
       const next = sortRecentFirst(projects.map(withHold));
       syncProjectOutsideRoots(next, previous);
@@ -205,11 +297,11 @@ export function createProjectsStore(
       patch: Partial<Project>,
       send: () => Promise<Project>,
     ): Promise<void> {
+      invalidateProject(id);
       const token = {};
       const operation = edits.get(id) ?? { latest: token, pending: new Set<object>() };
       operation.latest = token;
       operation.pending.add(token);
-      registryVersion++;
       edits.set(id, operation);
       const client = getClient();
       const current = api.byId(id);
@@ -218,7 +310,7 @@ export function createProjectsStore(
         holds.set(id, {
           patch: { ...earlier?.patch, ...patch }, token, base: earlier?.base ?? current,
         });
-        write({ ...current, ...patch });
+        install({ ...current, ...patch });
       }
       const isCurrent = () => edits.get(id) === operation && operation.latest === token && getClient() === client;
       try {
@@ -226,8 +318,7 @@ export function createProjectsStore(
         if (!isCurrent()) {
           const hold = holds.get(id);
           if (edits.get(id) === operation && getClient() === client && hold) {
-            hold.base = updated;
-            write({ ...updated, ...hold.patch });
+            upsert(updated);
           }
           return;
         }
@@ -237,7 +328,7 @@ export function createProjectsStore(
         const hold = holds.get(id);
         if (isCurrent() && hold?.token === token) {
           holds.delete(id);
-          write(hold.base);
+          upsert(hold.base);
         }
         if (isCurrent()) {
           const pending = [...operation.pending].filter((entry) => entry !== token);

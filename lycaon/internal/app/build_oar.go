@@ -58,22 +58,7 @@ func (b *serveBuilder) wireOARBlockPlane() error {
 		}
 		return oar.ApplyFindings(gc, findings)
 	})
-	pipeline.EnableAnchor(oar.AnchorToolHandler)
-	pipeline.EnableAnchor(oar.AnchorToolRejected)
-	pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
-	pipeline.EnableAnchor(oar.AnchorSessionPreInvoke)
-	pipeline.EnableAnchor(oar.AnchorCoordinatorPreInvoke)
-	pipeline.EnableAnchor(oar.AnchorCoordinatorPostTurn)
-	pipeline.EnableAnchor(oar.AnchorCoordinatorCloseoutCheck)
-	pipeline.EnableAnchor(oar.AnchorCoordinatorMidTurnNote)
-	pipeline.EnableAnchor(oar.AnchorToolPost)
-	pipeline.EnableAnchor(oar.AnchorCredentialAssignment)
-	pipeline.EnableAnchor(oar.AnchorReferencePublication)
-	pipeline.EnableAnchor(oar.AnchorWorkerFinalize)
-	pipeline.EnableAnchor(oar.AnchorWorkerReportCheck)
-	pipeline.EnableAnchor(oar.AnchorContentInput)
-	pipeline.EnableAnchor(oar.AnchorContentOutput)
-	pipeline.EnableAnchor(oar.AnchorContentToolResult)
+	oar.EnableHostAnchors(pipeline)
 
 	mgr := b.sessions.Manager
 	pipeline.SetRuleSetFor(func(ctx context.Context, sessionID string) *oar.RuleSet {

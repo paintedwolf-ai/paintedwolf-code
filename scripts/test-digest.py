@@ -118,6 +118,7 @@ def main(argv: list[str]) -> int:
     last_run_dir = os.environ.get("LAST_RUN_DIR")
 
     output: dict[tuple[str, str], list[str]] = defaultdict(list)
+    failed_output: dict[tuple[str, str], list[str]] = defaultdict(list)
     failed_tests: list[tuple[str, str]] = []
     failed_pkgs: set[str] = set()
     build_failed_pkgs: set[str] = set()
@@ -188,6 +189,7 @@ def main(argv: list[str]) -> int:
         elif action == "fail":
             if test:
                 failed_tests.append((pkg, test))
+                failed_output[key].extend(output.pop(key, []))
             else:
                 failed_pkgs.add(pkg)
 
@@ -244,7 +246,7 @@ def main(argv: list[str]) -> int:
 
     for pkg in sorted(by_pkg):
         out.write(f"    {pkg}\n")
-        _display_tests(out, pkg, by_pkg[pkg], output, args.lines)
+        _display_tests(out, pkg, by_pkg[pkg], failed_output, args.lines)
 
     bare = sorted((failed_pkgs | build_failed_pkgs) - set(by_pkg))
     for pkg in bare:

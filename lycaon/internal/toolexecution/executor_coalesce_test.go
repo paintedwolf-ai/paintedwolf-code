@@ -46,18 +46,18 @@ func (m *coalesceHITL) RequestCheckpoint(_ context.Context, _ hitl.CheckpointReq
 	case m.req <- struct{}{}:
 	default:
 	}
-	return &hitl.CheckpointResponse{CheckpointID: m.checkpointID, Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: m.checkpointID, Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *coalesceHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	if m.approved.Load() {
 		return &hitl.CheckpointResponse{
 			CheckpointID: checkpointID,
-			Status:       hitl.DecisionStatusApproved,
+			Status:       api.CheckpointStatusApproved,
 			Result:       &hitl.DecisionResult{Approved: true},
 		}, nil
 	}
-	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *coalesceHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
@@ -119,18 +119,18 @@ func (m *failOnceHITL) RequestCheckpoint(context.Context, hitl.CheckpointRequest
 	if m.attempts == 1 {
 		return nil, fmt.Errorf("mint failed")
 	}
-	return &hitl.CheckpointResponse{CheckpointID: "chk-after-abort", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "chk-after-abort", Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *failOnceHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	if m.approved.Load() {
 		return &hitl.CheckpointResponse{
 			CheckpointID: checkpointID,
-			Status:       hitl.DecisionStatusApproved,
+			Status:       api.CheckpointStatusApproved,
 			Result:       &hitl.DecisionResult{Approved: true},
 		}, nil
 	}
-	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *failOnceHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {

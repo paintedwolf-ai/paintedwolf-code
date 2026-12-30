@@ -10,7 +10,7 @@ import tempfile
 
 from .pacman_publication import publish
 from .r2_objects import current, prefix, public_bytes, put
-from .repository_objects import activation_plan, encoded, marker as activation_marker_record
+from .repository_objects import activation_plan, encoded, marker as activation_marker_record, pending_is_withdrawn
 from .repository_objects import OPERATIONS, PublicationRequest
 from .repository_operations import transition, withdrawal, version_marker
 
@@ -47,7 +47,9 @@ def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: st
         active = read(state_key, work)
         record = transition(receipt, active, expected, operation)
         pending_key = storage_prefix + "/" + channel + "/pending.json"
-        plan = activation_plan(record, expected, storage_prefix, base_url, phase, active, read(pending_key, work))
+        pending_existing = read(pending_key, work)
+        plan = activation_plan(record, expected, storage_prefix, base_url, phase, active, pending_existing,
+                               pending_withdrawn=pending_is_withdrawn(pending_existing, read, work, storage_prefix))
 
         def retain_activation(state):
             payload = activation_marker_record(plan, state)
@@ -65,7 +67,7 @@ def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: st
         # An empty withdrawal generation offers no version, so a retry stays possible.
         if receipt["packages"] and read(storage_prefix + "/" + version_marker(receipt).as_posix(), work) is not None:
             raise ValueError("a withdrawn repository version cannot be offered again")
-        for source in sorted(generation.iterdir()):
+        for source in sorted(generation.iterdir(), key=lambda path: (path.name == "generation.json", path.name)):
             relative = "generations/" + identity + "/" + source.name
             upload(storage_prefix + "/" + relative, source)
             verify_public(origin + "/" + relative, source)

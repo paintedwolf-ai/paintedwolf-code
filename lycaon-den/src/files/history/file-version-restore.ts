@@ -243,7 +243,15 @@ function restoreUndoWithoutVersion(
   restored: SourceTip,
 ): FileUndo | undefined {
   if (base.state === SOURCE_TIP_STATE.ABSENT) {
-    return { kind: "delete", rootId: buffer.rootId, path: buffer.path };
+    const sha = restored.state === SOURCE_TIP_STATE.CONTENT ? restored.sha256?.trim() : "";
+    if (!sha) return undefined;
+    return {
+      kind: "delete",
+      rootId: buffer.rootId,
+      path: buffer.path,
+      baseSha256: sha,
+      worktreeId: buffer.worktreeId,
+    };
   }
   if (!buffer.encoding) {
     return undefined;
@@ -255,6 +263,7 @@ function restoreUndoWithoutVersion(
       path: buffer.path,
       content: filesBufferBase(buffer),
       encoding: buffer.encoding,
+      worktreeId: buffer.worktreeId,
     };
   }
   return {
@@ -264,5 +273,6 @@ function restoreUndoWithoutVersion(
     content: filesBufferBase(buffer),
     encoding: buffer.encoding,
     baseSha256: restored.sha256 ?? "",
+    worktreeId: buffer.worktreeId,
   };
 }

@@ -367,7 +367,9 @@ func newParkedIdentityFixture(t *testing.T) *parkedIdentityFixture {
 	registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 	feed, err := modelfeed.New(modelfeed.Options{
 		CacheDir: t.TempDir(),
-		GetBytes: func(context.Context, string) ([]byte, error) { return []byte(`{}`), nil },
+		GetBytes: func(context.Context, string) ([]byte, error) {
+			return []byte(`{"anthropic":{"models":{"` + parkedIdentityModel + `":{}}}}`), nil
+		},
 	})
 	testutil.FailErr(t, "open model feed", err)
 	registry.SetModelFeed(t.Context(), feed)
@@ -454,7 +456,7 @@ func TestParkedCacheEndsWhenTheProviderIdentityChanges(t *testing.T) {
 			if !ok {
 				t.Fatal("parked provider missing")
 			}
-			entry := providerEntryOf(current)
+			entry := ProviderEntryOf(current)
 			edit(&entry)
 			testutil.FailErr(t, "put provider", s.Catalog.Put(entry))
 		}
@@ -474,7 +476,7 @@ func TestParkedCacheEndsWhenTheProviderIdentityChanges(t *testing.T) {
 			testutil.FailErr(t, "remove provider", err)
 			testutil.FailErr(t, "rebuild without provider", s.Registry.Reload(t.Context()))
 			setKey(t, s)
-			testutil.FailErr(t, "add provider", s.Catalog.Put(providerEntryOf(entry)))
+			testutil.FailErr(t, "add provider", s.Catalog.Put(ProviderEntryOf(entry)))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

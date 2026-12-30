@@ -20,6 +20,7 @@ import {
   lintSearchQuery,
   projectScopeIsCurrent,
   projectScopedCodeQuery,
+  quoteFilterValue,
   rewriteProjectScope,
   searchQueryFreeText,
   segmentSearchQuery,
@@ -116,6 +117,12 @@ describe("search-query-model", () => {
     expect(composeQueryWithProjectScope("auth", true)).toBe("auth project:current");
     expect(composeQueryWithProjectScope("", true)).toBe("project:current");
     expect(composeQueryWithProjectScope("auth", false)).toBe("auth");
+    expect(composeQueryWithProjectScope("project:demo NOT project:other auth", true)).toBe(
+      "NOT project:other auth project:current",
+    );
+    expect(rewriteProjectScope("project:demo NOT project:other auth", "current")).toBe(
+      "NOT project:other auth kind:code project:current",
+    );
   });
 
   it("starts typed text after a completed filter chip", () => {
@@ -200,6 +207,30 @@ describe("search-query-model", () => {
     expect(
       stripProjectScopeToken("(project:current AND kind:code) OR kind:message"),
     ).toBe("kind:code OR kind:message");
+    expect(stripProjectScopeToken("project:demo auth")).toBe("project:demo auth");
+    expect(stripProjectScopeToken("project:demo auth project:current")).toBe(
+      "project:demo auth",
+    );
+    expect(stripProjectScopeToken("NOT project:current auth")).toBe(
+      "NOT project:current auth",
+    );
+  });
+
+  it("quotes filter values containing parentheses and preserves quoted double spaces", () => {
+    expect(quoteFilterValue("src/routes/(auth)/login.ts")).toBe(
+      '"src/routes/(auth)/login.ts"',
+    );
+    const token = filterToken("path", "src/routes/(auth)/login.ts");
+    expect(token).toBe('path:"src/routes/(auth)/login.ts"');
+    expect(queryFilterActive(token, "path", "src/routes/(auth)/login.ts")).toBe(
+      true,
+    );
+    expect(
+      composeQueryWithProjectScope('"foo  bar"   baz', true),
+    ).toBe('"foo  bar" baz project:current');
+    expect(
+      composeQueryWithProjectScope("'alpha  beta'   gamma", false),
+    ).toBe("'alpha  beta' gamma");
   });
 
   it("appends pivot filters without duplicates", () => {
@@ -402,5 +433,35 @@ describe("lintFromApiError", () => {
       expect(lint).toEqual({ offset: 0, kind: "unknown", message: "boom" });
       expect(formatLintMessage(lint)).toBe("boom");
     }
+  });
+
+  it("groups top-level OR before appending kind and project scope, leaving quoted OR untouched", () => {
+    expect(composeQueryWithProjectScope("alpha OR beta", true)).toBe(
+      "(alpha OR beta) project:current",
+    );
+    expect(composeQueryWithProjectScope("(alpha OR beta)", true)).toBe(
+      "(alpha OR beta) project:current",
+    );
+    expect(composeQueryWithProjectScope('"alpha OR beta"', true)).toBe(
+      '"alpha OR beta" project:current',
+    );
+    expect(projectScopedCodeQuery("alpha OR beta")).toBe(
+      "(alpha OR beta) kind:code project:current",
+    );
+    expect(projectScopedCodeQuery("kind:code alpha OR beta")).toBe(
+      "(kind:code alpha OR beta) project:current",
+    );
+    expect(projectScopedCodeQuery('"alpha OR beta"')).toBe(
+      '"alpha OR beta" kind:code project:current',
+    );
+  });
+
+  it("returns the canonical empty code query when only NOT kind:code remains", () => {
+    expect(projectScopedCodeQuery("NOT kind:code")).toBe(
+      "kind:code project:current",
+    );
+    expect(projectScopedCodeQuery("NOT kind:code project:current")).toBe(
+      "kind:code project:current",
+    );
   });
 });

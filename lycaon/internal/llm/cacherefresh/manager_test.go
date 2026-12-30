@@ -484,7 +484,10 @@ func TestCacheRefreshPreservesExactInt64AndReasoningAndConcurrentSchedulerStop(t
 		m.TransferToPark(Lease{SessionID: "sess-B", AgentID: "coord", LeaseID: "LB", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
 
 		clk.Advance(4*time.Minute + 30*time.Second)
-		go m.RunDue(context.Background())
+		runCtx, cancelRun := context.WithCancel(context.Background())
+		ticks := make(chan time.Time, 1)
+		runDone := m.StartScheduler(runCtx, ticks)
+		ticks <- clk.Now()
 
 		select {
 		case <-aBlocked:
@@ -498,6 +501,12 @@ func TestCacheRefreshPreservesExactInt64AndReasoningAndConcurrentSchedulerStop(t
 			t.Fatal("blocked agent A starved due agent B")
 		}
 		close(releaseA)
+		cancelRun()
+		select {
+		case <-runDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("scheduler did not exit after cancel")
+		}
 
 		// Stop must exit StartScheduler promptly even when tickCh never sends.
 		idleTicks := make(chan time.Time)

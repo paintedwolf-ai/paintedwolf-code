@@ -9,7 +9,7 @@ import tempfile
 import time
 import urllib.error
 
-from ..checker import ProductCatalogAnswer, check_catalog, walk_entries_to_catalog_items
+from ..checker import check_catalog, walk_entries_to_catalog_items
 from ..checker_types import CheckResult, Verdict
 from ..driver_adapters import map_source_index_coverage
 from ..driver_sidecar import SidecarDriver
@@ -19,6 +19,8 @@ from ..references import reference_walk
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector, seed_rng
 from .cf03_common import (
     FamilyReport,
+    _root_scoped_gaps,
+    _wait_root_terminal,
     browse_entries_map,
     evaluate_tree_against_sidecar,
     shrink_catalog_failure,
@@ -277,29 +279,6 @@ def run_k01_sidecar(
         )
 
     return report
-
-
-def _root_scoped_gaps(ans: ProductCatalogAnswer, root_id: str) -> tuple[str, ...]:
-    """Return unique declared gap reasons from the judged answer scoped to root_id."""
-    return tuple(dict.fromkeys(g.reason for g in ans.declared_gaps if g.root_id in (None, root_id)))
-
-
-def _wait_root_terminal(driver: SidecarDriver, project_id: str, root_id: str, *, max_wait_s: float = 10.0) -> dict[str, object]:
-    """Poll /source/index until root_id leaves warming (ready or failed) or deadline expires."""
-    deadline = time.monotonic() + max_wait_s
-    last_summary: dict[str, object] = {}
-    while True:
-        last_summary = driver.get_source_index(project_id)
-        cov = last_summary.get("coverage")
-        if isinstance(cov, list):
-            for item in cov:
-                if isinstance(item, dict) and str(item.get("root_id") or "") == root_id:
-                    st = str(item.get("state") or "").lower()
-                    if st == "failed" or (st == "ready" and item.get("discovery_complete") is True and item.get("refreshing") is False):
-                        return last_summary
-        if time.monotonic() >= deadline:
-            return last_summary
-        time.sleep(0.05)
 
 
 OVER_BUDGET_SCOPE_YAML = """version: 1
@@ -578,8 +557,10 @@ def run_k02_sidecar(
                         res = CheckResult(Verdict.DEFECT, "catalog", reason=f"failed_refresh count {len(ans.items)} exceeds truth {len(ref_items)}")
                     elif refresh_fault_observed:
                         res = check_catalog(ref_items, ans)
+                    elif judged_rev_id != gen1_rev_id:
+                        res = CheckResult(Verdict.DEFECT, "catalog", reason="failed_refresh advanced revision without reporting a refresh or catalog fault")
                     else:
-                        res = CheckResult(Verdict.PASS, "catalog", reason="prior generation remained readable during refresh window")
+                        res = CheckResult(Verdict.INCONCLUSIVE, "catalog", reason="failed_refresh fault was not observed during refresh window")
                     report.record_generated(res, extra={"state": state, "instance": idx})
                     report.record_ledger(
                         {

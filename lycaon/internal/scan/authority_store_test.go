@@ -235,16 +235,17 @@ func TestCompareAndQueryRefuseMissingOrIncompleteScans(t *testing.T) {
 	coord := &CoordinatorImpl{reads: store.Reads, runs: store.Runs, findings: store.Findings}
 
 	for _, tc := range []struct {
-		name string
-		call func() error
-		want policycode.Code
+		name                string
+		call                func() error
+		want                policycode.Code
+		wantBaselineMissing bool
 	}{
-		{"compare unknown old", func() error { _, err := coord.Compare(t.Context(), "absent", "done"); return err }, policycode.ScanCompareOldNotFound},
-		{"compare unknown new", func() error { _, err := coord.Compare(t.Context(), "done", "absent"); return err }, policycode.ScanCompareNewNotFound},
-		{"compare pending", func() error { _, err := coord.Compare(t.Context(), "done", "pending"); return err }, policycode.ScanCompareNotComplete},
-		{"baseline of unknown scan", func() error { _, err := ResolveCompareBaseline(t.Context(), coord, "", "absent", nil); return err }, policycode.ScanCompareNewNotFound},
-		{"baseline of first scan", func() error { _, err := ResolveCompareBaseline(t.Context(), coord, "", "done", nil); return err }, policycode.ScanCompareOldNotFound},
-		{"query pending", func() error { _, err := coord.Query(t.Context(), QueryRequest{ScanID: "pending"}); return err }, policycode.ScanNotComplete},
+		{"compare unknown old", func() error { _, err := coord.Compare(t.Context(), "absent", "done"); return err }, policycode.ScanCompareOldNotFound, false},
+		{"compare unknown new", func() error { _, err := coord.Compare(t.Context(), "done", "absent"); return err }, policycode.ScanCompareNewNotFound, false},
+		{"compare pending", func() error { _, err := coord.Compare(t.Context(), "done", "pending"); return err }, policycode.ScanCompareNotComplete, false},
+		{"baseline of unknown scan", func() error { _, err := ResolveCompareBaseline(t.Context(), coord, "", "absent", nil); return err }, policycode.ScanCompareNewNotFound, false},
+		{"baseline of first scan", func() error { _, err := ResolveCompareBaseline(t.Context(), coord, "", "done", nil); return err }, policycode.ScanCompareOldNotFound, true},
+		{"query pending", func() error { _, err := coord.Query(t.Context(), QueryRequest{ScanID: "pending"}); return err }, policycode.ScanNotComplete, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.call()
@@ -259,6 +260,15 @@ func TestCompareAndQueryRefuseMissingOrIncompleteScans(t *testing.T) {
 			}
 			if got != tc.want || err.Error() != tc.want.String() {
 				t.Fatalf("err = %v, want %s", err, tc.want)
+			}
+			if tc.wantBaselineMissing {
+				if compare == nil || compare.Data["scan_baseline_missing"] != true {
+					t.Fatalf("compare.Data = %+v, want scan_baseline_missing=true", compare.Data)
+				}
+			} else if compare != nil {
+				if _, ok := compare.Data["scan_baseline_missing"]; ok {
+					t.Fatalf("compare.Data = %+v, want scan_baseline_missing absent", compare.Data)
+				}
 			}
 		})
 	}

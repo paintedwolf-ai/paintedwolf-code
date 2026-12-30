@@ -282,11 +282,11 @@ func (emptyLedger) WatchMatches(context.Context, string, time.Time) ([]string, e
 type decliningCheckpoints struct{}
 
 func (decliningCheckpoints) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: "chk-decline", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "chk-decline", Status: api.CheckpointStatusPending}, nil
 }
 
 func (decliningCheckpoints) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
+	return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
 }
 
 func (decliningCheckpoints) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {

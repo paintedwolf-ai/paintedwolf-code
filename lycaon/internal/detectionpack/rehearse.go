@@ -2,11 +2,9 @@ package detectionpack
 
 import (
 	"fmt"
-	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"gopkg.in/yaml.v3"
 )
 
@@ -175,42 +173,7 @@ func ruleMatchesCase(p Pack, rule Rule, fixture FixtureCase, semantics *ActionSe
 		}, "", "")
 		return ok && hit.RuleID == rule.ID
 	}
-	tool := fixture.Tool
-	if tool == "" {
-		tool = "command"
-	}
-	args := maps.Clone(fixture.Args)
-	if args == nil {
-		args = map[string]any{}
-	}
-	if strings.TrimSpace(fixture.Command) != "" {
-		if _, exists := args["command"]; !exists {
-			args["command"] = fixture.Command
-		}
-	}
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			Tool:     tool,
-			Args:     args,
-			Files:    fixture.TargetFiles,
-			ActionID: "rehearsal-action",
-		},
-		Resources: hitl.ActionResources{
-			ApprovalCategory: fixture.ApprovalCategory,
-			ApprovalSubject:  fixture.ApprovalSubject,
-		},
-		Scope: hitl.ActionScope{
-			ProjectDir: "/tmp/proj",
-			SessionID:  "rehearsal",
-		},
-		Execution: hitl.ActionExecution{
-			Contained: hitl.Contained{
-				FSJailed: true,
-				Egress:   "proxy",
-				Roots:    []string{"/tmp/proj"},
-			},
-		},
-	}
+	action := fixture.ProposedAction("rehearsal", "rehearsal-action")
 	source := NewGateSource(NewMatcher(solo), semantics)
 	// Each rule rehearses through the path it takes. A mint rule carries an
 	// inert level and never reaches the ask path.

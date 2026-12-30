@@ -364,6 +364,9 @@ export type DenClosedBufferEntry = {
   rootId: string;
   path: string;
   rootLabel?: string;
+  branchId?: string;
+  worktreeId?: string;
+  checkoutLabel?: string;
   viewState?: DenEditorViewStateEntry;
   pinned?: boolean;
   decodeAs?: "utf-16le" | "utf-16be";
@@ -483,6 +486,8 @@ export type DenReviewLensState = {
 };
 
 export type DenTranscriptViewportSnapshot = {
+  /** Owning project id so project deletion clears entries no longer in recents. */
+  projectId?: string;
   /** Reading position by stable row; absent while following the latest message. */
   position?: { rowKey: string; rowOffsetPx: number };
   /** User-open disclosures. */

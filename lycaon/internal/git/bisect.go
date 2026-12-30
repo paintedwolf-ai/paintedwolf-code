@@ -115,7 +115,7 @@ func ReadBisect(ctx context.Context, dir string) (BisectState, error) {
 // ordinary file is an error, as Git would wait for a pipe there.
 func readBisectRefsFast(dir string, state *BisectState) (bool, error) {
 	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.CommonDir == "" {
+	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
 		return false, nil
 	}
 	if hasBisect, err := packedRefsHave(repo.CommonDir, "refs/bisect/"); err != nil || hasBisect {
@@ -296,7 +296,7 @@ var clearBisectRefsAfterReadDir func()
 // delete what is left.
 func clearBisectRefsFast(dir string) (deleted []BisectMark, cleared bool) {
 	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.CommonDir == "" {
+	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
 		return nil, false
 	}
 	if hasBisect, err := packedRefsHave(repo.CommonDir, "refs/bisect/"); err != nil || hasBisect {

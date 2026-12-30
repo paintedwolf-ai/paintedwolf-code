@@ -53,6 +53,47 @@ func TestParseCatalogRefusesAnEarlierFormat(t *testing.T) {
 	}
 }
 
+func TestParseCatalogRejectsNaNThresholds(t *testing.T) {
+	raw, err := config.Read(config.Decisions)
+	testutil.FailErr(t, "read decisions", err)
+	base := string(raw)
+
+	for _, tc := range []struct {
+		name    string
+		section string
+		field   string
+		want    string
+	}{
+		{name: "request load_at", section: "request:", field: "load_at:", want: "request.load_at"},
+		{name: "lookup read_at", section: "lookup:", field: "read_at:", want: "lookup.read_at"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := strings.Split(base, "\n")
+			inSection := false
+			replaced := false
+			for i, line := range lines {
+				trimmed := strings.TrimSpace(line)
+				if !strings.HasPrefix(line, " ") && strings.HasSuffix(trimmed, ":") {
+					inSection = trimmed == tc.section
+					continue
+				}
+				if inSection && strings.HasPrefix(trimmed, tc.field) {
+					indent := line[:len(line)-len(strings.TrimLeft(line, " "))]
+					lines[i] = indent + tc.field + " .nan"
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				t.Fatalf("did not find %s %s in decisions catalog", tc.section, tc.field)
+			}
+			if _, err := ParseCatalog([]byte(strings.Join(lines, "\n"))); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("ParseCatalog(.nan for %s) error = %v, want %q", tc.name, err, tc.want)
+			}
+		})
+	}
+}
+
 func testSpec() TurnSpec {
 	return TurnSpec{
 		DeadlineMS: 500,

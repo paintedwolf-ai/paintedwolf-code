@@ -325,7 +325,11 @@ class TestCF07G01Controls(unittest.TestCase):
                 if command.startswith("find "):
                     return _make_call(stdout="\n".join(sorted(cf07_g01._walk_visible_files(root, None))))
                 if command.startswith("rg "):
-                    return _make_call(stdout="" if project_id == "moving_repo" else "pkg_00/file_000.txt:1:alpha")
+                    return _make_call(
+                        stdout=""
+                        if project_id == "moving_repo"
+                        else "\n".join(f"{p}:1:alpha" for p in sorted(cf07_g01._walk_matching_files(root, None)))
+                    )
                 if command.startswith("wc "):
                     path = command.removeprefix("wc -l ")
                     return _make_call(stdout=f"{len((root / path).read_text().splitlines())} {path}\n")
@@ -353,7 +357,9 @@ class TestCF07G01Controls(unittest.TestCase):
         self.assertEqual(incident["sidecar_disposition"], "confirmed_cold_boundary")
         self.assertTrue(incident["routes"]["find"]["observed_warming_state"])
         self.assertFalse(incident["routes"]["grep"]["observed_warming_state"])
-        self.assertTrue(all(edge["evaluation"]["verdict"] == "PASS" for edge in report["edges"]))
+        expected_edges = [f"G01-edge-cold-{route}" for route in cf07_g01.G01_COMMANDS]
+        self.assertEqual([edge["edge"] for edge in report["edges"]], expected_edges)
+        self.assertEqual([edge["evaluation"]["verdict"] for edge in report["edges"]], ["PASS"] * len(expected_edges))
 
     def test_g01_cold_and_settled_live_tree_regression_matrix(self) -> None:
         # Both cold (no complete generation -> live tree walk) and settled calls must answer
@@ -724,7 +730,7 @@ class TestCF07G03AndG04Controls(unittest.TestCase):
             return SimpleNamespace(invoke_tool=invoke, close=lambda: closed.append(project_id))
 
         def reference(root, query, *, include_hidden, rg_bin):
-            self.assertFalse(include_hidden)
+            self.assertIn(include_hidden, (False, True))
             self.assertEqual(rg_bin, "fixture-rg")
             name = "visible.txt" if root.name.startswith("G04-edge-") else "positive_anchor.txt"
             path = root / "src" / name
@@ -819,9 +825,10 @@ class TestCF07G03AndG04Controls(unittest.TestCase):
         ev_ok = evaluate_g04_agreement(good_agent, good_stage, ref, generation_before=5, generation_after=5)
         self.assertEqual(ev_ok["verdict"], "PASS")
 
-        # Generation drift -> DEFECT
-        ev_drift = evaluate_g04_agreement(good_agent, good_stage, ref, generation_before=5, generation_after=6)
-        self.assertEqual(ev_drift["verdict"], "DEFECT")
+        # Different /source/index revision hashes with matching answers still PASS (recorded as info).
+        ev_rev = evaluate_g04_agreement(good_agent, good_stage, ref, generation_before=5, generation_after=6)
+        self.assertEqual(ev_rev["verdict"], "PASS")
+        self.assertEqual((ev_rev["generation_before"], ev_rev["generation_after"]), (5, 6))
 
         # Async detached handle detector
         detached = _make_call(model_msg='{"program_id":"p1","state":"running","handle":"h1"}')

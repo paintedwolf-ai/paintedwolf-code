@@ -538,13 +538,13 @@ type rejectHITL struct {
 
 func (m *rejectHITL) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	m.checkpointID = "chk-reject"
-	return &hitl.CheckpointResponse{CheckpointID: m.checkpointID, Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: m.checkpointID, Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *rejectHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
-		Status:       hitl.DecisionStatusRejected,
+		Status:       api.CheckpointStatusRejected,
 		Result:       &hitl.DecisionResult{Approved: false, Comments: m.guidance},
 	}, nil
 }
@@ -594,11 +594,11 @@ type expireHITL struct {
 
 func (m *expireHITL) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	m.checkpointID = "chk-expire"
-	return &hitl.CheckpointResponse{CheckpointID: m.checkpointID, Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: m.checkpointID, Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *expireHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: hitl.DecisionStatusExpired}, nil
+	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: api.CheckpointStatusExpired}, nil
 }
 
 func (m *expireHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
@@ -637,18 +637,18 @@ func (m *asyncHITL) RequestCheckpoint(_ context.Context, request hitl.Checkpoint
 	case m.requested <- struct{}{}:
 	default:
 	}
-	return &hitl.CheckpointResponse{CheckpointID: m.checkpointID, Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: m.checkpointID, Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *asyncHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	if m.approved.Load() {
 		return &hitl.CheckpointResponse{
 			CheckpointID: checkpointID,
-			Status:       hitl.DecisionStatusApproved,
+			Status:       api.CheckpointStatusApproved,
 			Result:       &hitl.DecisionResult{Approved: true},
 		}, nil
 	}
-	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *asyncHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {

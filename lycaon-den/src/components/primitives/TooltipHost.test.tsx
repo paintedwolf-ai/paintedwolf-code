@@ -256,4 +256,31 @@ describe("TooltipHost", () => {
     await vi.advanceTimersByTimeAsync(350);
     expect(screen.queryByRole("tooltip")).not.toBeNull();
   });
+
+  it("reads the current data-tip value after the delay instead of showing stale text", async () => {
+    render(() => (
+      <>
+        <button type="button" data-testid="dynamic" data-tip="Initial tip">
+          Dynamic
+        </button>
+        <TooltipHost />
+      </>
+    ));
+
+    const button = assertNamedControl(screen.getByTestId("dynamic"), "button");
+    fireEvent.mouseOver(button);
+    await vi.advanceTimersByTimeAsync(200);
+    button.dataset.tip = "Updated tip";
+    await vi.advanceTimersByTimeAsync(150);
+
+    expect(screen.getByRole("tooltip").textContent).toBe("Updated tip");
+
+    fireEvent.mouseOut(button);
+    flush();
+    fireEvent.mouseOver(button);
+    await vi.advanceTimersByTimeAsync(200);
+    button.dataset.tip = "";
+    await vi.advanceTimersByTimeAsync(150);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
 });

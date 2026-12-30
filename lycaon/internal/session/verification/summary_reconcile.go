@@ -104,15 +104,17 @@ func ReconcileTerminalObjectives(
 			if obs.ReceiptID == "" {
 				obs.ReceiptID = b.ProgramID
 			}
-			if applied, applyErr := progressStore.Apply(ctx, b.Objective.SessionID, progress.Mutation{}, progress.ApplyOptions{
+			applied, applyErr := progressStore.Apply(ctx, b.Objective.SessionID, progress.Mutation{}, progress.ApplyOptions{
 				CurrentArtifact: progress.VerificationArtifact{Kind: b.Objective.Artifact.Kind},
 				Observation:     &obs,
-			}); applyErr == nil {
-				for _, row := range applied.Snapshot.Rows {
-					if row.ID == b.Objective.ItemID && row.Verification != nil {
-						objDecision = row.Verification.Decision.Status
-						break
-					}
+			})
+			if applyErr != nil {
+				return applyErr
+			}
+			for _, row := range applied.Snapshot.Rows {
+				if row.ID == b.Objective.ItemID && row.Verification != nil && row.Verification.Decision.ReceiptID == obs.ReceiptID {
+					objDecision = row.Verification.Decision.Status
+					break
 				}
 			}
 		}

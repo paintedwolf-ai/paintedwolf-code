@@ -184,7 +184,7 @@ class _StaticHttpServer:
             self.port = int(self._server.server_address[1])
             self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
             self._thread.start()
-        except Exception:
+        except BaseException:
             self._server.server_close()
             self._server = None
             raise

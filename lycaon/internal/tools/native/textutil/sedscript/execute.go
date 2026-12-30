@@ -78,7 +78,11 @@ func (m *Machine) run(c *command, ends bool) (ending, bool, error) {
 		m.stream.origin = recordOrigin{}
 		return endRestart, true, nil
 	case 'n', 'N':
-		if !m.stream.aheadOK {
+		ok, peekErr := m.stream.peek()
+		if peekErr != nil {
+			return endCycle, true, peekErr
+		}
+		if !ok {
 			return endCycle, true, nil
 		}
 		if c.name == 'n' && !m.config.Quiet {
@@ -184,7 +188,10 @@ func (c *command) selects(m *Machine) (selected, ends bool, err error) {
 	if !c.span.active {
 		return c.startRange(m)
 	}
-	closes := m.stream.lastLine()
+	closes, err := m.stream.lastLine()
+	if err != nil {
+		return false, false, err
+	}
 	switch second := c.second; second.kind {
 	case addrRegex:
 		matched, err := second.matches(m)
@@ -232,7 +239,14 @@ func (c *command) startRange(m *Machine) (bool, bool, error) {
 	case addrMultiple:
 		active = second.step > 0 && m.stream.line%second.step != 0
 	}
-	c.span.active = active && !m.stream.lastLine()
+	if active {
+		last, err := m.stream.lastLine()
+		if err != nil {
+			return false, false, err
+		}
+		active = !last
+	}
+	c.span.active = active
 	return !c.negate, !c.span.active, nil
 }
 
@@ -244,7 +258,7 @@ func (a *address) matches(m *Machine) (bool, error) {
 	case addrLine:
 		return line == a.line, nil
 	case addrLast:
-		return m.stream.lastLine(), nil
+		return m.stream.lastLine()
 	case addrStep:
 		if a.step <= 0 {
 			return line == a.line, nil

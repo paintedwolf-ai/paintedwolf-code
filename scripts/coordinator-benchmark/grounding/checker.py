@@ -243,6 +243,48 @@ def compare_records(
     expected_by_session_handle: dict[tuple[str, str], list[DeliveryRecord]] = {}
     for rec in delivery_log.records:
         if rec.model_visible:
+            prev = expected_by_key.get(rec.identity_key)
+            if prev is not None:
+                prev_sig = (
+                    prev.kind,
+                    prev.shape,
+                    prev.path,
+                    prev.url,
+                    prev.artifact_id,
+                    prev.delivered_ranges,
+                    prev.body_sha256,
+                    prev.source_revision,
+                    prev.trust,
+                    prev.superseded_by,
+                    prev.line_numbered,
+                    prev.printed_other_numbers,
+                )
+                rec_sig = (
+                    rec.kind,
+                    rec.shape,
+                    rec.path,
+                    rec.url,
+                    rec.artifact_id,
+                    rec.delivered_ranges,
+                    rec.body_sha256,
+                    rec.source_revision,
+                    rec.trust,
+                    rec.superseded_by,
+                    rec.line_numbered,
+                    rec.printed_other_numbers,
+                )
+                if rec_sig != prev_sig:
+                    defects.append(
+                        Defect(
+                            kind="recording_defect",
+                            handle=rec.handle,
+                            detail=(
+                                f"Conflicting delivery log records for identity {rec.identity_key!r}: "
+                                f"sha256 {prev.body_sha256[:12]} vs {rec.body_sha256[:12]}"
+                            ),
+                        )
+                    )
+                continue
             expected_by_key[rec.identity_key] = rec
             expected_by_session_handle.setdefault((rec.session_id, rec.handle), []).append(rec)
 

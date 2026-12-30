@@ -611,7 +611,7 @@ function parseCachedProject(value: unknown): CachedProject | null {
   if (typeof row.created_at !== "string") return null;
   return {
     id: row.id,
-    name: typeof row.name === "string" ? row.name : row.name ?? null,
+    name: typeof row.name === "string" ? row.name : null,
     roots,
     outside_root_id: typeof row.outside_root_id === "string" ? row.outside_root_id : "",
     roots_generation: row.roots_generation,
@@ -625,9 +625,11 @@ function parseCachedProject(value: unknown): CachedProject | null {
       typeof row.promotion.phase === "string" &&
       Object.hasOwn(PROMOTION_PHASES, row.promotion.phase) &&
       (row.promotion.recovery_code === undefined ||
-        Object.hasOwn(PROMOTION_STOPS, row.promotion.recovery_code)) &&
+        (typeof row.promotion.recovery_code === "string" &&
+          Object.hasOwn(PROMOTION_STOPS, row.promotion.recovery_code))) &&
       (row.promotion.waiting_for === undefined ||
-        Object.hasOwn(PROMOTION_WAITS, row.promotion.waiting_for)) &&
+        (typeof row.promotion.waiting_for === "string" &&
+          Object.hasOwn(PROMOTION_WAITS, row.promotion.waiting_for))) &&
       typeof row.promotion.updated_at === "string"
         ? row.promotion
         : null,

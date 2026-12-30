@@ -235,11 +235,19 @@ pub async fn ipc_resolve_checkpoint_with_presence(
     session_id: String,
     checkpoint_id: String,
     option_id: String,
+    path_rungs: Option<Vec<usize>>,
 ) -> Result<serde_json::Value, PresenceCommandError> {
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<SidecarState>();
-        resolve_checkpoint_with_presence(&state, &window, &session_id, &checkpoint_id, &option_id)
+        resolve_checkpoint_with_presence(
+            &state,
+            &window,
+            &session_id,
+            &checkpoint_id,
+            &option_id,
+            path_rungs.as_deref(),
+        )
     })
     .await
     .map_err(|error| PresenceCommandError::failed(format!("approval task join: {error}")))?
@@ -280,12 +288,38 @@ fn reveal_managed_secret(
     )
 }
 
+fn checkpoint_approve_body(
+    option_id: &str,
+    path_rungs: Option<&[usize]>,
+    presence: Option<(&str, &str, &str)>,
+) -> serde_json::Value {
+    let mut body = serde_json::Map::new();
+    body.insert("kind".into(), serde_json::json!("tool_approval"));
+    body.insert("action".into(), serde_json::json!("approve"));
+    body.insert("option_id".into(), serde_json::json!(option_id));
+    if let Some(rungs) = path_rungs.filter(|rungs| !rungs.is_empty()) {
+        body.insert("path_rungs".into(), serde_json::json!(rungs));
+    }
+    if let Some((challenge_id, authenticator, signature)) = presence {
+        body.insert(
+            "presence".into(),
+            serde_json::json!({
+                "challenge_id": challenge_id,
+                "authenticator": authenticator,
+                "signature": signature,
+            }),
+        );
+    }
+    serde_json::Value::Object(body)
+}
+
 fn resolve_checkpoint_with_presence(
     state: &SidecarState,
     window: &tauri::Window,
     session_id: &str,
     checkpoint_id: &str,
     option_id: &str,
+    path_rungs: Option<&[usize]>,
 ) -> Result<serde_json::Value, PresenceCommandError> {
     let session_id = parse_uuid(session_id)?;
     let checkpoint_id = parse_uuid(checkpoint_id)?;
@@ -312,16 +346,11 @@ fn resolve_checkpoint_with_presence(
         |challenge, authenticator, signature| {
             (
                 checkpoint_url.clone(),
-                serde_json::json!({
-                    "kind": "tool_approval",
-                    "action": "approve",
-                    "option_id": option_id,
-                    "presence": {
-                        "challenge_id": challenge.challenge_id,
-                        "authenticator": authenticator,
-                        "signature": signature,
-                    },
-                }),
+                checkpoint_approve_body(
+                    option_id.as_str(),
+                    path_rungs,
+                    Some((challenge.challenge_id.as_str(), authenticator, signature)),
+                ),
             )
         },
     );
@@ -330,7 +359,7 @@ fn resolve_checkpoint_with_presence(
         Err(error) if error.code == "presence_not_required" => send_json(
             engine.agent.post(&checkpoint_url),
             &engine.api_token,
-            serde_json::json!({"kind": "tool_approval", "action": "approve", "option_id": option_id}),
+            checkpoint_approve_body(option_id.as_str(), path_rungs, None),
         ),
         other => other,
     }
@@ -643,5 +672,28 @@ mod tests {
             require_challenge_confirmation(&binding),
             Err(PresenceDenial::DeviceLocked)
         );
+    }
+
+    #[test]
+    fn checkpoint_approve_body_carries_path_rungs_for_attested_and_fallback_branches() {
+        let attested = checkpoint_approve_body(
+            "approve-chat",
+            Some(&[1, 0]),
+            Some(("ch-1", "macos_biometric", "sig-1")),
+        );
+        assert_eq!(attested["option_id"], serde_json::json!("approve-chat"));
+        assert_eq!(attested["path_rungs"], serde_json::json!([1, 0]));
+        assert_eq!(attested["presence"]["challenge_id"], serde_json::json!("ch-1"));
+
+        let fallback = checkpoint_approve_body("approve-chat", Some(&[2]), None);
+        assert_eq!(fallback["option_id"], serde_json::json!("approve-chat"));
+        assert_eq!(fallback["path_rungs"], serde_json::json!([2]));
+        assert!(fallback.get("presence").is_none());
+
+        let without_rungs = checkpoint_approve_body("approve-chat", None, None);
+        assert!(without_rungs.get("path_rungs").is_none());
+
+        let empty_rungs = checkpoint_approve_body("approve-chat", Some(&[]), None);
+        assert!(empty_rungs.get("path_rungs").is_none());
     }
 }

@@ -1,6 +1,6 @@
 tags: [terminal]
 description: >-
-  Open an interactive terminal. Returns the session id and first-screen artifact_id for subsequent terminal calls.
+  Open an interactive terminal. Returns the session id plus ack, output delta, or settled screen (default; text fallback) per observe.
 path_arguments: []
 schema:
   type: object

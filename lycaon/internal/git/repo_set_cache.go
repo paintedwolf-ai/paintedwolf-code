@@ -22,11 +22,13 @@ type RepoSetCache struct {
 	now   func() time.Time
 	probe toplevelProbe
 
-	mu         sync.Mutex
-	entries    map[repoSetKey]*repoSetCacheEntry
-	refreshing map[string]struct{}
-	toplevels  map[rootKey]rootToplevel
-	group      singleflight.Group
+	mu            sync.Mutex
+	entries       map[repoSetKey]*repoSetCacheEntry
+	refreshing    map[string]struct{}
+	toplevels     map[rootKey]rootToplevel
+	probing       map[rootKey]probingRoot
+	invalidations map[string]uint64
+	group         singleflight.Group
 }
 
 type repoSetKey struct {
@@ -42,8 +44,8 @@ func repositorySetKey(projectID string, roots []projectroot.RootRef) repoSetKey 
 	return repoSetKey{projectID: projectID, rootsDigest: hex.EncodeToString(hash.Sum(nil))}
 }
 
-func (key repoSetKey) flight(rootsGeneration int) string {
-	return key.projectID + "\x00" + key.rootsDigest + "\x00" + strconv.Itoa(rootsGeneration)
+func (key repoSetKey) flight(rootsGeneration int, invalidation uint64) string {
+	return key.projectID + "\x00" + key.rootsDigest + "\x00" + strconv.Itoa(rootsGeneration) + "\x00" + strconv.FormatUint(invalidation, 10)
 }
 
 type repoSetCacheEntry struct {
@@ -61,12 +63,14 @@ func NewRepoSetCache(ttl time.Duration, opts ...RepoSetCacheOption) *RepoSetCach
 		ttl = DefaultStatusCacheTTL
 	}
 	c := &RepoSetCache{
-		ttl:        ttl,
-		now:        time.Now,
-		probe:      probeToplevel,
-		entries:    make(map[repoSetKey]*repoSetCacheEntry),
-		refreshing: make(map[string]struct{}),
-		toplevels:  make(map[rootKey]rootToplevel),
+		ttl:           ttl,
+		now:           time.Now,
+		probe:         probeToplevel,
+		entries:       make(map[repoSetKey]*repoSetCacheEntry),
+		refreshing:    make(map[string]struct{}),
+		toplevels:     make(map[rootKey]rootToplevel),
+		probing:       make(map[rootKey]probingRoot),
+		invalidations: make(map[string]uint64),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -106,8 +110,8 @@ func (c *RepoSetCache) revalidate(
 	rootsGeneration int,
 	roots []projectroot.RootRef,
 ) {
-	flightKey := repositorySetKey(projectID, roots).flight(rootsGeneration)
 	c.mu.Lock()
+	flightKey := repositorySetKey(projectID, roots).flight(rootsGeneration, c.invalidations[projectID])
 	if _, busy := c.refreshing[flightKey]; busy {
 		c.mu.Unlock()
 		return
@@ -145,18 +149,23 @@ func (c *RepoSetCache) GetOrLoad(ctx context.Context, projectID string, rootsGen
 		return hit
 	}
 
-	flightKey := repositorySetKey(projectID, roots).flight(rootsGeneration)
+	c.mu.Lock()
+	epoch := c.invalidations[projectID]
+	c.mu.Unlock()
+	flightKey := key.flight(rootsGeneration, epoch)
 	v, _, _ := c.group.Do(flightKey, func() (any, error) {
 		if hit, ok := c.lookup(key, rootsGeneration); ok {
 			return hit, nil
 		}
-		repos := c.discover(ctx, projectID, roots)
+		repos := c.discover(ctx, projectID, roots, epoch)
 		built := c.now()
 		c.mu.Lock()
-		c.entries[key] = &repoSetCacheEntry{
-			generation: rootsGeneration,
-			repos:      cloneRepoRefs(repos),
-			built:      built,
+		if c.invalidations[projectID] == epoch {
+			c.entries[key] = &repoSetCacheEntry{
+				generation: rootsGeneration,
+				repos:      cloneRepoRefs(repos),
+				built:      built,
+			}
 		}
 		c.mu.Unlock()
 		return cloneRepoRefs(repos), nil
@@ -178,6 +187,7 @@ func (c *RepoSetCache) Invalidate(projectID string) {
 		return
 	}
 	c.mu.Lock()
+	c.invalidations[projectID]++
 	for key := range c.entries {
 		if key.projectID == projectID {
 			delete(c.entries, key)

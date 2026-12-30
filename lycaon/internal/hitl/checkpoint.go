@@ -92,7 +92,7 @@ type RepeatContext struct {
 type CheckpointResponse struct {
 	CheckpointID  string
 	Kind          api.CheckpointKind
-	Status        DecisionStatus
+	Status        api.CheckpointStatus
 	Result        *DecisionResult
 	ContentResult *ContentApplyResolve
 	ResolvedAt    *time.Time
@@ -103,7 +103,7 @@ type CheckpointResponse struct {
 // CheckpointAuthorizes reports whether a resolved card released its held
 // operation. Status can be approved while Result.Approved is false.
 func CheckpointAuthorizes(response *CheckpointResponse) bool {
-	return response != nil && response.Status == DecisionStatusApproved &&
+	return response != nil && response.Status == api.CheckpointStatusApproved &&
 		response.Result != nil && response.Result.Approved
 }
 

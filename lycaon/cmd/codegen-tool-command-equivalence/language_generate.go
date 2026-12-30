@@ -194,7 +194,7 @@ func validateLanguageCatalog(root string, c toolcontract.LanguageCatalog) error 
 			return fmt.Errorf("duplicate required command %s", name)
 		}
 		required[name] = true
-		if !names[name] {
+		if commandOwners[name] == "" {
 			return fmt.Errorf("missing required command %s", name)
 		}
 	}
@@ -283,24 +283,35 @@ func languageFormFixtures(c toolcontract.LanguageCatalog) []toolcontract.FormFix
 }
 
 func validateLanguageFixtures(c toolcontract.LanguageCatalog) error {
-	seen := map[string]bool{}
+	byID := make(map[string]toolcontract.FormFixture, len(c.Fixtures))
 	for _, fixture := range c.Fixtures {
-		if fixture.ID == "" || seen[fixture.ID] {
+		if fixture.ID == "" {
 			return fmt.Errorf("duplicate/empty language fixture %s", fixture.ID)
 		}
-		seen[fixture.ID] = true
+		if _, dup := byID[fixture.ID]; dup {
+			return fmt.Errorf("duplicate/empty language fixture %s", fixture.ID)
+		}
+		byID[fixture.ID] = fixture
 	}
 	for _, command := range c.Commands {
 		for _, id := range command.FixtureIDs {
-			if !seen[id] {
+			fixture, ok := byID[id]
+			if !ok {
 				return fmt.Errorf("missing referenced fixture %s", id)
+			}
+			if fixture.Command != command.Name {
+				return fmt.Errorf("command %s references fixture %s belonging to command %q", command.Name, id, fixture.Command)
 			}
 		}
 	}
 	for _, limit := range c.Language.Limits {
 		for _, id := range limit.BoundaryFixtures {
-			if !seen[id] {
+			fixture, ok := byID[id]
+			if !ok {
 				return fmt.Errorf("missing boundary fixture %s", id)
+			}
+			if fixture.Limit != limit.ID {
+				return fmt.Errorf("limit %s references boundary fixture %s belonging to limit %q", limit.ID, id, fixture.Limit)
 			}
 		}
 	}

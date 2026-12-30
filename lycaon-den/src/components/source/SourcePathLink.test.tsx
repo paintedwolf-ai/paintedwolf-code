@@ -404,6 +404,68 @@ describe("SourcePathLink", () => {
     expect(screen.queryByTestId("source-path-link")).toBeNull();
     expect(screen.getByText("pkg/sub:4")).toBeTruthy();
   });
+
+  it("ignores a slower legacy-activity link resolution when another link was clicked afterwards", async () => {
+    let resolveFirst!: (value: { entries: { name: string; kind: "file" }[] }) => void;
+    const firstPromise = new Promise<{ entries: { name: string; kind: "file" }[] }>((resolve) => {
+      resolveFirst = resolve;
+    });
+    browseProjectSource
+      .mockReturnValueOnce(firstPromise)
+      .mockResolvedValueOnce({ entries: [] });
+
+    render(() => (
+      <>
+        <SourcePathLink
+          projectId="p1"
+          path="first.ts"
+          label="Link A"
+          legacyActivity
+          rootRefs={[
+            { id: "r1", path: "/repo-a" },
+            { id: "r2", path: "/repo-b" },
+          ]}
+        />
+        <SourcePathLink
+          projectId="p1"
+          path="second.ts"
+          label="Link B"
+          rootId="r1"
+          rootRefs={[
+            { id: "r1", path: "/repo-a" },
+            { id: "r2", path: "/repo-b" },
+          ]}
+        />
+      </>
+    ));
+
+    fireEvent.click(screen.getByText("Link A"));
+    fireEvent.click(screen.getByText("Link B"));
+    await vi.waitFor(() => expect(openSourceLocation).toHaveBeenCalledTimes(1));
+    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({ path: "second.ts" }));
+
+    resolveFirst({ entries: [{ name: "first.ts", kind: "file" }] });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(openSourceLocation).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not offer main-copy reveal or open-in-editor in context menu for a non-main worktree link", async () => {
+    render(() => (
+      <SourcePathLink
+        projectId="p1"
+        path="src/app.ts"
+        worktreeId="wt-feature"
+        rootRefs={[{ id: "r1", path: "/repo" }]}
+      />
+    ));
+    fireEvent.contextMenu(screen.getByTestId("source-path-link"));
+    await vi.waitFor(() => expect(screen.queryByTestId("path-menu-open")).toBeTruthy());
+    expect(screen.queryByTestId("path-menu-reveal-tree")).toBeNull();
+    expect(screen.queryByTestId("path-menu-copy-path")?.getAttribute("aria-disabled")).toBe("true");
+  });
 });
 
 describe("SourceUrlLink", () => {

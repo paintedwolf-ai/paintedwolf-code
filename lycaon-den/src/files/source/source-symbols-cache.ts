@@ -6,8 +6,12 @@ import { isApiErrorCodeSourceAnalysisDegraded } from "../../api/vocab-groups.gen
 const MAX_ENTRIES = 256;
 const MAX_BYTES = 4 * 1024 * 1024;
 type Symbols = readonly SourceSymbol[];
-type Entry = { symbols: Symbols; bytes: number };
-type Flight = { controller: AbortController; result: Promise<Symbols>; users: number };
+type ReadySymbolsResult = { readonly status: "ready"; readonly symbols: Symbols };
+export type CachedSourceSymbolsResult =
+  | ReadySymbolsResult
+  | { readonly status: "stale" };
+type Entry = { result: ReadySymbolsResult; bytes: number };
+type Flight = { controller: AbortController; result: Promise<CachedSourceSymbolsResult>; users: number };
 type Cache = { entries: Map<string, Entry>; flights: Map<string, Flight>; failures: Map<string, { error: LycaonApiError; until: number }>; bytes: number };
 let caches = new WeakMap<LycaonClient, Cache>();
 
@@ -20,10 +24,10 @@ function cacheFor(client: LycaonClient): Cache {
   return cache;
 }
 
-function retain(cache: Cache, key: string, symbols: Symbols): void {
-  const bytes = key.length * 2 + symbols.reduce((sum, s) => sum + 32 + 2 * (s.name.length + s.kind.length), 0);
+function retain(cache: Cache, key: string, result: ReadySymbolsResult): void {
+  const bytes = key.length * 2 + result.symbols.reduce((sum, s) => sum + 32 + 2 * (s.name.length + s.kind.length), 0);
   if (bytes > MAX_BYTES / 4) return;
-  cache.entries.set(key, { symbols, bytes });
+  cache.entries.set(key, { result, bytes });
   cache.bytes += bytes;
   while (cache.entries.size > MAX_ENTRIES || cache.bytes > MAX_BYTES) {
     const oldest = cache.entries.entries().next().value;
@@ -34,7 +38,7 @@ function retain(cache: Cache, key: string, symbols: Symbols): void {
 }
 
 /** A consumer cancels its subscription; only the last departure cancels shared work. */
-function subscribe(flight: Flight, signal?: AbortSignal): Promise<Symbols> {
+function subscribe(flight: Flight, signal?: AbortSignal): Promise<CachedSourceSymbolsResult> {
   flight.users++;
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -74,11 +78,11 @@ export async function fetchCachedSourceSymbols(args: {
   sessionId?: string;
   worktreeId?: string | readonly string[];
   signal?: AbortSignal;
-}): Promise<Symbols> {
+}): Promise<CachedSourceSymbolsResult> {
   args.signal?.throwIfAborted();
   const sha = args.sha256?.trim() ?? "";
-  if (!sha) return [];
-  if (args.isOutside && !args.fileId) return [];
+  if (!sha) return { status: "ready", symbols: [] };
+  if (args.isOutside && !args.fileId) return { status: "ready", symbols: [] };
   const wtKey = Array.isArray(args.worktreeId) ? args.worktreeId.join(",") : (args.worktreeId ?? "");
   const key = [args.projectId, args.sessionId?.trim() ?? "", wtKey, args.rootId, args.fileId ?? "", args.path, sha].join("\0");
   const cache = cacheFor(args.client);
@@ -89,21 +93,26 @@ export async function fetchCachedSourceSymbols(args: {
   if (hit) {
     cache.entries.delete(key);
     cache.entries.set(key, hit);
-    return hit.symbols;
+    return hit.result;
   }
   let flight = cache.flights.get(key);
   if (!flight || flight.controller.signal.aborted) {
     const controller = new AbortController();
-    const next: Flight = { controller, users: 0, result: Promise.resolve([]) };
+    const next: Flight = {
+      controller,
+      users: 0,
+      result: Promise.resolve({ status: "ready", symbols: [] }),
+    };
     next.result = args.client.listProjectSourceSymbols(args.projectId, args.path, {
       ...(args.fileId ? { fileId: args.fileId } : {}), rootId: args.rootId, sessionId: args.sessionId, ...(args.worktreeId ? { worktreeId: args.worktreeId } : {}), signal: controller.signal,
-    }).then((response): Symbols => {
+    }).then((response): CachedSourceSymbolsResult => {
       controller.signal.throwIfAborted();
       // A file may change between the buffer read and the outline request.
-      if (response.sha256 !== sha) return [];
+      if (response.sha256 !== sha) return { status: "stale" };
       const symbols = Object.freeze(response.symbols.map((symbol) => Object.freeze({ ...symbol })));
-      retain(cache, key, symbols);
-      return symbols;
+      const result: ReadySymbolsResult = Object.freeze({ status: "ready", symbols });
+      retain(cache, key, result);
+      return result;
     }).catch((error: unknown) => {
       if (
         !controller.signal.aborted &&

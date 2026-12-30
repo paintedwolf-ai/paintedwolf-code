@@ -49,7 +49,7 @@ type FileContextDependencies = Pick<FilesScope, "projectId" | "client" | "source
   onOpenInNewWindow: () => ((key?: string) => void | Promise<void>) | undefined;
   onOpenFileInNewWindow: () => ((rootId: string, path: string, title: string) => void | Promise<void>) | undefined;
   openFile: (selection: FilesTreeSelection, intent: BufferOpenIntent) => void;
-  runFileRevert: (rootId: string, path: string) => Promise<void>;
+  runFileRevert: (rootId: string, path: string, origin: "tree" | "review") => Promise<void>;
   revealInTree: FilesContextMenuActions["revealInTree"];
   treeReveal: Pick<ReturnType<typeof createFilesTreeReveal>, "action">;
   activeInfoActions: () => { copyPath: () => void; copyRelativePath: () => void; addToChat: () => void } | null;
@@ -240,9 +240,7 @@ export function createFileContextActions(options: FileContextDependencies) {
         "permanent",
       );
     },
-    revertChangedFile: (rootId, path) => {
-      void options.runFileRevert(rootId, path);
-    },
+    revertChangedFile: (rootId, path, origin = "tree") => void options.runFileRevert(rootId, path, origin),
     addTabToChat: (bufferKey) => {
       const buf = bufferForKey(bufferKey);
       if (buf) void options.addPathToChat(buf.rootId, buf.path, false);

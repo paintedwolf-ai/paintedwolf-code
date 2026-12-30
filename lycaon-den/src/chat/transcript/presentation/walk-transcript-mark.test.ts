@@ -121,7 +121,7 @@ describe("applyWalkMark", () => {
     const command = root.querySelector<HTMLElement>("[data-tool-call-id=call-a]")!;
     const controller = createTranscriptViewportController({ sessionId: () => "s1" });
     controller.attachStream(root);
-    const reveal = vi.spyOn(controller, "revealAnchor").mockResolvedValue(true);
+    const reveal = vi.spyOn(controller, "revealAnchor").mockResolvedValue("revealed");
     const release = registerTranscriptViewport(controller);
     const stop = installWalkTranscriptMark();
     try {

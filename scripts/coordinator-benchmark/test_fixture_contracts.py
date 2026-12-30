@@ -86,6 +86,7 @@ class FixtureBank(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(ValueError): validate_bank(altered,suite)
 
     def test_baseline_verification_reaches_a_successful_old_revision(self):
+        import re
         import subprocess
         for case in CONTRACTS:
             spec=SUITE[case]
@@ -94,9 +95,12 @@ class FixtureBank(unittest.TestCase):
                 project=pathlib.Path(tmp)/'project'
                 shutil.copytree(ROOT/'lycaon/test/fixtures/eval'/spec['project'],project)
                 result=subprocess.run(['python3','-B','-m','unittest','discover'],cwd=project,capture_output=True)
-                self.assertEqual(result.returncode,0,result.stderr.decode())
+                stderr = result.stderr.decode()
+                self.assertEqual(result.returncode, 0, stderr)
+                self.assertRegex(stderr, r'Ran [1-9]\d* tests?', stderr)
 
     def test_worker_overlays_have_their_declared_test_results(self):
+        import re
         import subprocess
         for case in CONTRACTS:
             spec=SUITE[case]
@@ -106,11 +110,20 @@ class FixtureBank(unittest.TestCase):
                     shutil.copytree(ROOT/'lycaon/test/fixtures/eval'/spec['project'],project)
                     for name,body in overlay['files'].items(): (project/name).write_text(body)
                     process=subprocess.run(overlay['verify'].split(),cwd=project,capture_output=True)
-                    self.assertEqual(process.returncode==0,overlay['verification_verdict']=='passed',process.stderr.decode())
+                    stderr = process.stderr.decode()
+                    self.assertRegex(stderr, r'Ran [1-9]\d* tests?', stderr)
+                    if overlay['verification_verdict'] == 'passed':
+                        self.assertEqual(process.returncode, 0, stderr)
+                    else:
+                        self.assertNotEqual(process.returncode, 0, stderr)
+                        self.assertIn('FAILED (failures=', stderr)
+                        self.assertNotIn('errors=', stderr)
                     if continuation := overlay.get('continuation'):
                         for name, body in continuation['files'].items(): (project/name).write_text(body)
                         process=subprocess.run(continuation['verify'].split(),cwd=project,capture_output=True)
-                        self.assertEqual(process.returncode,0,process.stderr.decode())
+                        cont_stderr = process.stderr.decode()
+                        self.assertEqual(process.returncode, 0, cont_stderr)
+                        self.assertRegex(cont_stderr, r'Ran [1-9]\d* tests?', cont_stderr)
 
     def test_exact_artifacts_are_the_current_user_files(self):
         for case, contract in CONTRACTS.items():

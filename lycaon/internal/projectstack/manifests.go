@@ -57,9 +57,26 @@ var manifestParsers = map[string]manifestParser{
 	"META.yml":         {EcosystemMetaCPAN, func(data []byte, add func(string)) { parseCPANMeta(data, true, add) }},
 }
 
-// depsFromManifests extracts deduplicated dependencies from discovered
-// manifest paths under root, bounded to StackMaxDeps.
-func depsFromManifests(root string, relPaths []string) []Dep {
+// manifestSnapshot holds one manifest's bytes read once for both dependency
+// extraction and fingerprinting.
+type manifestSnapshot struct {
+	rel  string
+	data []byte
+}
+
+func readManifestSnapshots(root string, relPaths []string) []manifestSnapshot {
+	out := make([]manifestSnapshot, 0, len(relPaths))
+	for _, rel := range relPaths {
+		data, err := os.ReadFile(manifestAbs(root, rel)) // #nosec G703 -- rel from SurveyWalk under user root
+		if err != nil {
+			continue
+		}
+		out = append(out, manifestSnapshot{rel: rel, data: data})
+	}
+	return out
+}
+
+func depsFromManifestSnapshots(snapshots []manifestSnapshot) []Dep {
 	seen := make(map[string]struct{})
 	var out []Dep
 	addFor := func(ecosystem string) func(string) {
@@ -76,14 +93,10 @@ func depsFromManifests(root string, relPaths []string) []Dep {
 			out = append(out, Dep{Name: name, Ecosystem: ecosystem})
 		}
 	}
-	for _, rel := range relPaths {
-		base := filepath.Base(rel)
-		data, err := os.ReadFile(manifestAbs(root, rel)) // #nosec G703 -- rel from SurveyWalk under user root
-		if err != nil {
-			continue
-		}
+	for _, snap := range snapshots {
+		base := filepath.Base(snap.rel)
 		if manifest, ok := manifestParsers[base]; ok {
-			manifest.parse(data, addFor(manifest.ecosystem))
+			manifest.parse(snap.data, addFor(manifest.ecosystem))
 		}
 	}
 	return out

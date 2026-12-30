@@ -23,7 +23,7 @@ func Grade(spec CaseSpec, obs Observation) GradeReport {
 	}
 	report.Verdicts[GuaranteeNativeRoute] = gradeNativeRoute(spec, obs)
 	report.Verdicts[GuaranteeDocumentView] = gradeDocumentView(spec, obs)
-	report.Verdicts[GuaranteeExactlyOncePublication] = gradeExactlyOnce(obs)
+	report.Verdicts[GuaranteeExactlyOncePublication] = gradeExactlyOnce(spec, obs)
 	report.Verdicts[GuaranteeGrounding] = gradeGrounding(obs)
 	report.Verdicts[GuaranteePythonOperationAttribution] = gradePythonAttribution(spec, obs)
 	report.Verdicts[GuaranteeFileContent] = gradeFileContent(spec, obs)
@@ -88,17 +88,18 @@ func gradeDocumentView(spec CaseSpec, obs Observation) GuaranteeVerdict {
 	return GuaranteeVerdict{Guarantee: GuaranteeDocumentView, Status: VerdictPass}
 }
 
-func gradeExactlyOnce(obs Observation) GuaranteeVerdict {
-	if len(obs.Receipts) == 0 {
+func gradeExactlyOnce(spec CaseSpec, obs Observation) GuaranteeVerdict {
+	if len(spec.ExpectedFiles) == 0 && len(obs.Receipts) == 0 {
 		return GuaranteeVerdict{Guarantee: GuaranteeExactlyOncePublication, Status: VerdictNotApplicable}
 	}
 	seen := make(map[string]int, len(obs.Receipts))
+	committedByTarget := make(map[string]int, len(obs.Receipts))
 	for _, rc := range obs.Receipts {
-		if rc.CommitCount > 1 {
+		if rc.CommitCount != 1 {
 			return GuaranteeVerdict{
 				Guarantee: GuaranteeExactlyOncePublication,
 				Status:    VerdictFail,
-				Reason:    fmt.Sprintf("operation %s on %s committed %d times", rc.OperationID, rc.TargetPath, rc.CommitCount),
+				Reason:    fmt.Sprintf("operation %s on %s committed %d times, want 1", rc.OperationID, rc.TargetPath, rc.CommitCount),
 			}
 		}
 		key := rc.OperationID + "\x00" + rc.TargetPath
@@ -108,6 +109,28 @@ func gradeExactlyOnce(obs Observation) GuaranteeVerdict {
 				Guarantee: GuaranteeExactlyOncePublication,
 				Status:    VerdictFail,
 				Reason:    fmt.Sprintf("duplicate publication receipt for operation %s on %s", rc.OperationID, rc.TargetPath),
+			}
+		}
+		committedByTarget[rc.TargetPath]++
+		if committedByTarget[rc.TargetPath] > 1 {
+			return GuaranteeVerdict{
+				Guarantee: GuaranteeExactlyOncePublication,
+				Status:    VerdictFail,
+				Reason:    fmt.Sprintf("multiple publication receipts for target %s", rc.TargetPath),
+			}
+		}
+	}
+	keys := make([]string, 0, len(spec.ExpectedFiles))
+	for k := range spec.ExpectedFiles {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if committedByTarget[k] != 1 {
+			return GuaranteeVerdict{
+				Guarantee: GuaranteeExactlyOncePublication,
+				Status:    VerdictFail,
+				Reason:    fmt.Sprintf("expected file %s has %d committed publication receipts, want 1", k, committedByTarget[k]),
 			}
 		}
 	}
@@ -141,12 +164,28 @@ func gradePythonAttribution(spec CaseSpec, obs Observation) GuaranteeVerdict {
 			Reason:    "settled workspace mutation has no recorded activity attribution",
 		}
 	}
+	attributed := make(map[string]bool, len(obs.Activities))
 	for _, act := range obs.Activities {
 		if act.OperationKind == "shell_redirect" || !strings.HasPrefix(act.OperationKind, "python") {
 			return GuaranteeVerdict{
 				Guarantee: GuaranteePythonOperationAttribution,
 				Status:    VerdictFail,
 				Reason:    fmt.Sprintf("workspace change to %s attributed to %q instead of a Python operation", act.TargetPath, act.OperationKind),
+			}
+		}
+		attributed[act.TargetPath] = true
+	}
+	keys := make([]string, 0, len(spec.ExpectedFiles))
+	for k := range spec.ExpectedFiles {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if !attributed[k] {
+			return GuaranteeVerdict{
+				Guarantee: GuaranteePythonOperationAttribution,
+				Status:    VerdictFail,
+				Reason:    fmt.Sprintf("expected file %s has no recorded Python activity attribution", k),
 			}
 		}
 	}

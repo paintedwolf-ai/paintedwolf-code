@@ -96,6 +96,7 @@ describe("file actions", () => {
         encoding: "utf-8",
         baseSha256: "1",
         undoContent: "A\n",
+        worktreeId: undefined,
       },
       {
         rootId: "r",
@@ -104,6 +105,7 @@ describe("file actions", () => {
         encoding: "utf-8",
         baseSha256: "2",
         undoContent: "B\n",
+        worktreeId: undefined,
       },
     ]);
     expect(report.ok).toBe(1);
@@ -116,6 +118,7 @@ describe("file actions", () => {
         content: "A\n",
         encoding: "utf-8",
         baseSha256: "ok",
+        worktreeId: undefined,
       },
     ]);
   });
@@ -166,7 +169,7 @@ describe("file actions", () => {
     });
   });
 
-  it("plans a created-file revert as delete", async () => {
+  it("plans a created-file revert as guarded delete with expected sha256", async () => {
     const client = stubClient({
       getProjectSourceComparison: vi.fn().mockResolvedValue(
         comparison("", "new\n", { beforeAbsent: true }),
@@ -180,22 +183,22 @@ describe("file actions", () => {
     });
     expect(plan).toMatchObject({
       ok: true,
-      member: { kind: "delete", path: "new.ts" },
+      member: { kind: "delete", path: "new.ts", baseSha256: "sha-4" },
     });
   });
 
-  it("reverts a deleted file with create then put", async () => {
+  it("reverts a deleted file with atomic create-with-content and no follow-up get or put", async () => {
     const client = stubClient({
       getProjectSourceComparison: vi.fn().mockResolvedValue(
         comparison("kept\n", "", { afterAbsent: true }),
       ),
-      createProjectSourceEntry: vi.fn().mockResolvedValue({ path: "gone.ts" }),
-      getProjectSource: vi.fn().mockResolvedValue({
-        sha256: "empty",
-        encoding: "utf-8",
-        content: "",
+      createProjectSourceEntry: vi.fn().mockResolvedValue({
+        path: "gone.ts",
+        sha256: "full",
+        size_bytes: 5,
       }),
-      replaceProjectSource: vi.fn().mockResolvedValue({ sha256: "full", size_bytes: 5 }),
+      getProjectSource: vi.fn(),
+      replaceProjectSource: vi.fn(),
     });
     const res = await revertFileToBaseline(client, "p1", {
       fileId: "file-gone",
@@ -207,25 +210,30 @@ describe("file actions", () => {
     expect(res).toMatchObject({
       ok: true,
       label: "Reverted gone.ts",
-      undo: { kind: "delete", path: "gone.ts" },
+      undo: { kind: "delete", path: "gone.ts", baseSha256: "full" },
     });
-    expect(client.createProjectSourceEntry).toHaveBeenCalled();
-    expect(client.replaceProjectSource).toHaveBeenCalled();
+    expect(client.createProjectSourceEntry).toHaveBeenCalledWith(
+      "p1",
+      expect.objectContaining({
+        path: "gone.ts",
+        kind: "file",
+        root_id: "r1",
+        content: "kept\n",
+        encoding: "utf-8",
+      }),
+      undefined,
+    );
+    expect(client.getProjectSource).not.toHaveBeenCalled();
+    expect(client.replaceProjectSource).not.toHaveBeenCalled();
   });
 
-  it("cleans up an empty create when the put conflicts", async () => {
+  it("does not delete an occupied path when atomic create conflicts", async () => {
     const client = stubClient({
       getProjectSourceComparison: vi.fn().mockResolvedValue(
         comparison("kept\n", "", { afterAbsent: true }),
       ),
-      createProjectSourceEntry: vi.fn().mockResolvedValue({ path: "gone.ts" }),
-      getProjectSource: vi.fn().mockResolvedValue({
-        sha256: "empty",
-        encoding: "utf-8",
-        content: "",
-      }),
-      replaceProjectSource: vi.fn().mockRejectedValue(
-        new LycaonApiError("Conflict", 409, "source_mutation_diverged"),
+      createProjectSourceEntry: vi.fn().mockRejectedValue(
+        new LycaonApiError("Conflict", 409, "source_already_exists"),
       ),
       deleteProjectSource: vi.fn().mockResolvedValue(undefined),
     });
@@ -237,7 +245,135 @@ describe("file actions", () => {
       tip: { state: "absent" },
     });
     expect(res).toEqual({ ok: false, conflict: true });
-    expect(client.deleteProjectSource).toHaveBeenCalled();
+    expect(client.deleteProjectSource).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when createProjectSourceEntry omits sha256 for non-empty restored content", async () => {
+    const client = stubClient({
+      getProjectSourceComparison: vi.fn().mockResolvedValue(
+        comparison("kept\n", "", { afterAbsent: true }),
+      ),
+      createProjectSourceEntry: vi.fn().mockResolvedValue({ path: "gone.ts" }),
+      deleteProjectSource: vi.fn().mockResolvedValue(undefined),
+    });
+    const res = await revertFileToBaseline(client, "p1", {
+      fileId: "file-gone",
+      rootId: "r1",
+      path: "gone.ts",
+      baseline: "presentation",
+      tip: { state: "absent" },
+    });
+    expect(res).toEqual({
+      ok: false,
+      conflict: false,
+      error: "Host did not confirm the created file content digest.",
+    });
+    expect("undo" in res).toBe(false);
+    expect(client.deleteProjectSource).not.toHaveBeenCalled();
+  });
+
+  it("preserves intervening content B when reverting an untracked creation reviewed at tip A", async () => {
+    const disk = new Map<string, { content: string; sha256: string }>([
+      ["untracked.ts", { content: "content-B\n", sha256: "sha-B" }],
+    ]);
+    const deleteProjectSource = vi.fn(async (_pid, path, opts) => {
+      const live = disk.get(path);
+      if (!live || live.sha256 !== opts.baseSha256) {
+        throw new LycaonApiError("Conflict", 409, "source_write_conflict");
+      }
+      disk.delete(path);
+    });
+    const client = stubClient({
+      getProjectSourceComparison: vi.fn().mockResolvedValue({
+        ...comparison("", "content-A\n", { beforeAbsent: true }),
+        after: {
+          state: "content",
+          size_bytes: 10,
+          availability: "available",
+          content: "content-A\n",
+          sha256: "sha-A",
+        },
+      }),
+      deleteProjectSource,
+    });
+
+    const res = await revertFileToBaseline(client, "p1", {
+      fileId: "file-untracked",
+      rootId: "r1",
+      path: "untracked.ts",
+      baseline: "presentation",
+      tip: { state: "content", sha256: "sha-A" },
+    });
+
+    expect(res).toEqual({ ok: false, conflict: true });
+    expect("undo" in res).toBe(false);
+    expect(deleteProjectSource).toHaveBeenCalledWith(
+      "p1",
+      "untracked.ts",
+      expect.objectContaining({ baseSha256: "sha-A" }),
+    );
+    expect(disk.get("untracked.ts")).toEqual({ content: "content-B\n", sha256: "sha-B" });
+  });
+
+  it("rejects stale comparison vs reviewed tip at click before calling deleteProjectSource", async () => {
+    const deleteProjectSource = vi.fn();
+    const client = stubClient({
+      getProjectSourceComparison: vi.fn().mockResolvedValue({
+        ...comparison("", "content-A\n", { beforeAbsent: true }),
+        after: {
+          state: "content",
+          size_bytes: 10,
+          availability: "available",
+          content: "content-A\n",
+          sha256: "sha-A",
+        },
+      }),
+      deleteProjectSource,
+    });
+
+    const res = await revertFileToBaseline(client, "p1", {
+      fileId: "file-untracked",
+      rootId: "r1",
+      path: "untracked.ts",
+      baseline: "presentation",
+      tip: { state: "content", sha256: "sha-B" },
+    });
+
+    expect(res).toEqual({ ok: false, conflict: true });
+    expect("undo" in res).toBe(false);
+    expect(deleteProjectSource).not.toHaveBeenCalled();
+  });
+
+  it("refuses unguarded delete when expected baseSha256 is missing and never rebases onto arbitrary bytes", async () => {
+    const deleteProjectSource = vi.fn();
+    const client = stubClient({
+      getProjectSource: vi.fn().mockResolvedValue({
+        content: "different-bytes\n",
+        sha256: "sha-different",
+        encoding: "utf-8",
+      }),
+      deleteProjectSource,
+    });
+
+    const missingBase = await applyFileUndo(client, "p1", {
+      kind: "delete",
+      rootId: "r1",
+      path: "a.ts",
+      baseSha256: "",
+      worktreeId: undefined,
+    });
+    expect(missingBase.ok).toBe(false);
+    expect(deleteProjectSource).not.toHaveBeenCalled();
+
+    const diverged = await applyFileUndo(client, "p1", {
+      kind: "delete",
+      rootId: "r1",
+      path: "a.ts",
+      baseSha256: "sha-original",
+      worktreeId: undefined,
+    });
+    expect(diverged).toEqual({ ok: false, conflict: true });
+    expect(deleteProjectSource).not.toHaveBeenCalled();
   });
 
   it("rejects a hunk with a put and holds the previous after for undo", async () => {
@@ -276,6 +412,8 @@ describe("file actions", () => {
       kind: "delete",
       rootId: "r1",
       path: "gone.ts",
+      baseSha256: "full",
+      worktreeId: undefined,
     });
     expect(res).toMatchObject({
       ok: true,
@@ -293,6 +431,8 @@ describe("file actions", () => {
       kind: "delete",
       rootId: "r1",
       path: "gone.ts",
+      baseSha256: "full",
+      worktreeId: undefined,
     });
     expect(res).toEqual({ ok: false, conflict: false, error: "read failed" });
     expect(client.deleteProjectSource).not.toHaveBeenCalled();
@@ -310,6 +450,8 @@ describe("file actions", () => {
       kind: "delete",
       rootId: "r1",
       path: "gone.ts",
+      baseSha256: "full",
+      worktreeId: undefined,
     });
     expect(res).toEqual({ ok: false, conflict: false, error: "Could not determine the file encoding." });
     expect(client.deleteProjectSource).not.toHaveBeenCalled();
@@ -371,6 +513,143 @@ describe("file actions", () => {
         base: { state: "content", sha256: "before-sha" },
       },
     });
+  });
+
+  it("uses the same second-checkout worktreeId across revert, hunk reject, create, delete, and undo when two checkouts hold the same path", async () => {
+    const checkouts: Record<string, { content: string; sha256: string } | null> = {
+      default: { content: "main-line-1\n", sha256: "sha-main" },
+      "wt-2": { content: "wt2-after\n", sha256: "sha-wt2-after" },
+    };
+    const keyOf = (worktreeId?: string | readonly string[]) =>
+      typeof worktreeId === "string" ? worktreeId : "default";
+
+    const getProjectSource = vi.fn(
+      async (
+        _projectId: string,
+        _path: string,
+        opts?: { rootId?: string; sessionId?: string; worktreeId?: string | readonly string[] },
+      ) => {
+        const entry = checkouts[keyOf(opts?.worktreeId)];
+        if (!entry) throw new Error("not found");
+        return { ...entry, encoding: "utf-8" as const };
+      },
+    );
+    const replaceProjectSource = vi.fn(
+      async (
+        _projectId: string,
+        req: { content: string; base_sha256: string },
+        _sessionId?: string,
+        worktreeId?: string | readonly string[],
+      ) => {
+        const k = keyOf(worktreeId);
+        const current = checkouts[k];
+        if (!current || current.sha256 !== req.base_sha256) {
+          throw new Error(`sha mismatch on ${k}: got ${req.base_sha256}, want ${current?.sha256}`);
+        }
+        const nextSha = `sha-${k}-${req.content.trim()}`;
+        checkouts[k] = { content: req.content, sha256: nextSha };
+        return { sha256: nextSha };
+      },
+    );
+    const createProjectSourceEntry = vi.fn(
+      async (
+        _projectId: string,
+        req: { content?: string },
+        _sessionId?: string,
+        worktreeId?: string | readonly string[],
+      ) => {
+        const k = keyOf(worktreeId);
+        const content = req.content ?? "";
+        const sha256 = `sha-${k}-created`;
+        checkouts[k] = { content, sha256 };
+        return { sha256 };
+      },
+    );
+    const deleteProjectSource = vi.fn(
+      async (
+        _projectId: string,
+        _path: string,
+        opts: { worktreeId?: string | readonly string[] },
+      ) => {
+        const k = keyOf(opts.worktreeId);
+        const current = checkouts[k];
+        if (!current) {
+          throw new Error(`delete missing entry on ${k}`);
+        }
+        checkouts[k] = null;
+      },
+    );
+    const client = stubClient({
+      getProjectSourceComparison: vi.fn().mockResolvedValue({
+        ...comparison("wt2-before\n", "wt2-after\n"),
+        after: {
+          state: "content",
+          size_bytes: 10,
+          availability: "available",
+          content: "wt2-after\n",
+          sha256: "sha-wt2-after",
+        },
+      }),
+      getProjectSource,
+      replaceProjectSource,
+      createProjectSourceEntry,
+      deleteProjectSource,
+    });
+
+    // 1. Revert file in wt-2, then undo — wt-main must stay untouched.
+    const reverted = await revertFileToBaseline(client, "p1", {
+      fileId: "file-a",
+      rootId: "r1",
+      path: "app.ts",
+      baseline: "presentation",
+      worktreeId: "wt-2",
+    });
+    expect(reverted.ok).toBe(true);
+    expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
+    expect(checkouts["wt-2"]?.content).toBe("wt2-before\n");
+    if (!reverted.ok || !reverted.undo) throw new Error("expected revert undo");
+    expect(reverted.undo).toMatchObject({ kind: "put", worktreeId: "wt-2" });
+
+    const undoneRevert = await applyFileUndo(client, "p1", reverted.undo);
+    expect(undoneRevert.ok).toBe(true);
+    expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
+    expect(checkouts["wt-2"]?.content).toBe("wt2-after\n");
+
+    // 2. Reject hunk in wt-2 without preloaded sha256/encoding (forces getProjectSource read).
+    const rejected = await rejectHunkInFile(client, "p1", {
+      rootId: "r1",
+      path: "app.ts",
+      hunk: { kind: "change", beforeStart: 0, beforeEnd: 1, afterStart: 0, afterEnd: 1 },
+      before: "wt2-before\n",
+      after: "wt2-after\n",
+      worktreeId: "wt-2",
+    });
+    expect(rejected.ok).toBe(true);
+    expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
+    expect(checkouts["wt-2"]?.content).toBe("wt2-before\n");
+    if (!rejected.ok || rejected.undo?.kind !== "put") throw new Error("expected reject undo");
+    expect(rejected.undo).toMatchObject({ kind: "put", worktreeId: "wt-2" });
+
+    // 3. Delete in wt-2 without undoCreate (forces getProjectSource to prepare undo), then undo recreate.
+    const deleted = await applyFileUndo(client, "p1", {
+      kind: "delete",
+      rootId: "r1",
+      path: "app.ts",
+      baseSha256: rejected.undo.baseSha256,
+      worktreeId: "wt-2",
+    });
+    expect(deleted.ok).toBe(true);
+    expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
+    expect(checkouts["wt-2"]).toBeNull();
+    if (!deleted.ok || !deleted.undo) throw new Error("expected delete undo");
+    expect(deleted.undo).toMatchObject({ kind: "create", worktreeId: "wt-2", content: "wt2-before\n" });
+
+    const recreated = await applyFileUndo(client, "p1", deleted.undo);
+    expect(recreated.ok).toBe(true);
+    expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
+    expect(checkouts["wt-2"]?.content).toBe("wt2-before\n");
+    if (!recreated.ok || !recreated.undo) throw new Error("expected recreate undo");
+    expect(recreated.undo).toMatchObject({ kind: "delete", worktreeId: "wt-2" });
   });
 
 });

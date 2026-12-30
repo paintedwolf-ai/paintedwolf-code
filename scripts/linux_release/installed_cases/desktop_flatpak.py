@@ -358,9 +358,18 @@ def _exercise_installed_app_flatpak_editor_ui(
                     f"no confined {app_id!r} editor displayed the unique forwarded file marker"
                 )
         finally:
+            editor_instance_gone = spawned_instance_id is None
             try:
                 if spawned_instance_id is not None:
                     editor_kill_rc = _kill_flatpak_instance(flatpak_bin, spawned_instance_id, env)
+                    if editor_kill_rc == 0:
+                        gone_deadline = time.monotonic() + 2.0
+                        while time.monotonic() < gone_deadline:
+                            running_ids = {inst["instance_id"] for inst in _list_flatpak_instances(flatpak_bin, app_id, env)}
+                            if spawned_instance_id not in running_ids:
+                                editor_instance_gone = True
+                                break
+                            time.sleep(0.1)
             finally:
                 if observed_doc_id is not None:
                     unexport_rc = _unexport_portal_document(flatpak_bin, observed_doc_id, env)
@@ -368,6 +377,11 @@ def _exercise_installed_app_flatpak_editor_ui(
     if observed_doc_id is not None and unexport_rc != 0:
         raise CaseFailed(
             f"flatpak document-unexport failed after UI open for doc_id={observed_doc_id!r}: rc={unexport_rc}"
+        )
+    if spawned_instance_id is not None and (editor_kill_rc != 0 or not editor_instance_gone):
+        raise CaseFailed(
+            f"flatpak kill failed to stop started editor instance={spawned_instance_id!r}: "
+            f"rc={editor_kill_rc} gone={editor_instance_gone}"
         )
 
     return {

@@ -4,6 +4,7 @@ import type { CodeScanEvent } from "../../api/types.ts";
 import { isCodeScanStatusActive } from "../../api/vocab-groups.generated.ts";
 import { SCANS_LIVE_REFRESH_MS, SCANS_LIVE_REFRESH_MAX_MS } from "../../lib/scan-display.ts";
 import { FINDINGS_QUERY_LIMIT } from "../../lib/scan-findings-table.ts";
+import { queryAllCodeScanPages } from "../../lib/scan-query-pages.ts";
 import type { CodeScanSubscription } from "../../store/app-state-model.ts";
 import { createAdaptivePoller } from "../../store/adaptive-poller.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
@@ -43,10 +44,17 @@ export function createScanDetail(options: {
     name: "scan-results",
     source: resultSource,
     scope: ({ scope }) => scope,
-    load: ({ client, projectId, scanId, since }) => client.queryCodeScan(projectId, scanId, {
-      limit: FINDINGS_QUERY_LIMIT,
-      ...(since ? { fixed_since_at: since } : {}),
-    }),
+    load: ({ client, projectId, scanId, since }, signal) =>
+      queryAllCodeScanPages(
+        client,
+        projectId,
+        scanId,
+        {
+          limit: FINDINGS_QUERY_LIMIT,
+          ...(since ? { fixed_since_at: since } : {}),
+        },
+        { signal },
+      ),
     required: false,
   });
   const refresh = async () => {

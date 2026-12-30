@@ -56,6 +56,9 @@ func DecodeCatalog(data []byte, source string) (map[api.SessionPosture]CatalogEn
 			return nil, fmt.Errorf("%s: unknown posture %q", source, id)
 		}
 		p := api.SessionPosture(id)
+		if _, dup := entries[p]; dup {
+			return nil, fmt.Errorf("%s: duplicate posture %q", source, p)
+		}
 		entries[p] = CatalogEntry{
 			ID:                p,
 			CommandEffects:    append([]string(nil), item.CommandEffects...),

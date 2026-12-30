@@ -2,8 +2,6 @@ package governance
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -50,14 +48,13 @@ func ResolveScopes(ctx context.Context, scopes []agentpolicy.Scope, maxBodyBytes
 				continue
 			}
 			seen[revision] = true
-			content, readErr := readAgentsMDBody(root, file.Path, maxBodyBytes)
+			content, digest, readErr := readAgentsMDBodyAndDigest(root, file.Path, maxBodyBytes)
 			if readErr != nil {
 				failedReads[revision] = readErr
 				failures = append(failures, &agentpolicy.ScopeError{Scope: scope, Cause: readErr})
 				continue
 			}
-			digest := sha256.Sum256([]byte(content))
-			revision.Digest = hex.EncodeToString(digest[:])
+			revision.Digest = digest
 			files = append(files, ScopedAgentsMD{Revision: revision, Content: CapAgentsMDBody(content, normalizeAgentsMDMaxBodyBytes(maxBodyBytes), file.Path)})
 		}
 	}

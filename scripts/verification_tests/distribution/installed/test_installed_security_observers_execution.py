@@ -79,15 +79,23 @@ class VaultCase:
 
 class SecurityObserverTests(unittest.TestCase):
     def test_native_observer_runs_in_the_c_locale_and_bounds_its_evidence(self):
-        result = SimpleNamespace(returncode=0, stdout=b'{"type": "u"}', stderr=b'')
-        with patch.object(security.subprocess, 'run', return_value=result) as run:
+        with patch.object(security, 'run_bounded', return_value=b'{"type": "u"}') as run:
             self.assertEqual(security.observe(['busctl', 'status']), b'{"type": "u"}')
-        self.assertEqual(run.call_args.args[0], ['busctl', 'status'])
-        self.assertEqual(run.call_args.kwargs['env']['LC_ALL'], 'C')
-        self.assertIs(run.call_args.kwargs['stdin'], subprocess.DEVNULL)
-        for failed in [SimpleNamespace(returncode=1, stdout=b''), SimpleNamespace(returncode=0, stdout=b'x' * ((1 << 20) + 1))]:
-            with patch.object(security.subprocess, 'run', return_value=failed), self.assertRaises(OSError):
-                security.observe(['busctl', 'status'])
+        self.assertEqual(run.call_args.args, (['busctl', 'status'],))
+        self.assertEqual(run.call_args.kwargs['limit'], 1 << 20)
+        self.assertEqual(run.call_args.kwargs['timeout'], 10)
+        self.assertEqual(run.call_args.kwargs['env'], {**os.environ, 'LC_ALL': 'C'})
+        for error in (
+            TimeoutError('command timed out after 10s'),
+            ValueError('command output exceeded 1048576 bytes'),
+            subprocess.CalledProcessError(1, ['busctl', 'status']),
+            OSError('busctl unavailable'),
+        ):
+            with self.subTest(error=type(error).__name__):
+                with patch.object(security, 'run_bounded', side_effect=error), \
+                        self.assertRaises(OSError) as raised:
+                    security.observe(['busctl', 'status'])
+                self.assertIs(raised.exception.__cause__, error)
 
     def test_bus_values_must_carry_the_expected_type_and_an_array_payload(self):
         with patch.object(security, 'observe', return_value=json.dumps({'type': 'o', 'data': ['/unit']}).encode()) as observe:
