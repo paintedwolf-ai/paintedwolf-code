@@ -24,7 +24,7 @@ func TestExecuteToolCallsInTurnHostDecoratedCycleTerminator(t *testing.T) {
 	}{
 		{name: "worker decision", tool: "request_decision", toolOutput: `{"status":"decision_requested"}`},
 		{name: "worker completion", tool: "complete_leg", toolOutput: `{"recorded":true}`},
-		{name: "ask user", tool: "ask_user", toolOutput: `{"status":"pending","phase_id":"ask-1"}`},
+		{name: "ask user", tool: "ask_user", toolOutput: "question saved"},
 		{name: "wait", tool: "wait", toolOutput: `{"status":"sleeping"}`},
 	}
 	for _, tt := range tests {
