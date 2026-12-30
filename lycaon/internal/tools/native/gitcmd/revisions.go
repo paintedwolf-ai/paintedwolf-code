@@ -178,15 +178,15 @@ func pinRevision(ctx context.Context, dir, word string, resolve func(string) (st
 		}
 		return []string{object + ":" + named}, nil
 	}
-	if object, err := resolve(word); err != nil || object != "" {
-		return []string{object}, err
-	}
 	if excluded, ok := strings.CutPrefix(word, "^"); ok {
 		object, err := resolve(excluded)
 		if err != nil || object == "" {
 			return nil, err
 		}
 		return []string{"^" + object}, nil
+	}
+	if object, err := resolve(word); err != nil || object != "" {
+		return []string{object}, err
 	}
 	for _, separator := range []string{"...", ".."} {
 		from, to, ok := strings.Cut(word, separator)

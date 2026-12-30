@@ -95,8 +95,16 @@ func ObjectPaths(ctx context.Context, root, selector string) (paths []string, un
 	if err != nil {
 		return nil, "", err
 	}
-	if found && earlier == "" {
-		return nil, "", nil
+	if length < 0 && !found {
+		// Whole trees have no path field in Git's object walk. Verify the
+		// object is a commit root before treating it as the repository.
+		roots, err := list("rev-list", "--all", "--reflog", "--no-commit-header", "--format=%T")
+		if err != nil {
+			return nil, "", err
+		}
+		if slices.Contains(strings.Fields(roots), object) {
+			return nil, "", nil
+		}
 	}
 	if found {
 		paths = append(paths, earlier)

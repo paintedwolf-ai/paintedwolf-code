@@ -48,7 +48,7 @@ func TestObjectPathsFindEveryHolder(t *testing.T) {
 	write("b/key", "second\n")
 	gittest.CommitAll(t, root, "second")
 	want("a current version in two files", run("rev-parse", "HEAD:a/key"), false, "a/key", "b/key")
-	want("a folder", run("rev-parse", "HEAD:a"), false, "a")
+	want("a folder", run("rev-parse", "HEAD:a"), false, "a", "b")
 	want("an exact historical path", odd, false, "a/line\nbreak")
 	want("an earlier version", first, false, "a/key")
 	want("the tree of an earlier commit", run("rev-parse", "HEAD~1^{tree}"), false)

@@ -19,6 +19,9 @@ func (p Prepared) reviewObjects(ctx context.Context, tc tools.ToolContext, root 
 	if len(objects) == 0 {
 		return nil, nil
 	}
+	if files := sandbox.LeftOutFilesFrom(ctx); files != nil && files.Key() == "" {
+		return nil, nil
+	}
 	bound, err := p.paths.Bind(ctx, p.commandDir(), false)
 	if err != nil || bound.Resolved.External {
 		return nil, err
