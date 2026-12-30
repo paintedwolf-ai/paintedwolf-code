@@ -57,3 +57,7 @@ func (w *fseventsPlatformWatcher) enqueueBatch(batch []fsevents.Event) {
 		}
 	}
 }
+
+// FSEvents can deliver the settle marker ahead of an earlier create, unlink or
+// rename.
+const settleMarkerOrdered = false

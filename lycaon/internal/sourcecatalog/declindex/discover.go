@@ -11,18 +11,71 @@ import (
 	"strings"
 )
 
-func boundaryPath(boundary BoundaryFunc, rel string, isDir bool) string {
-	if boundary == nil {
-		return ""
-	}
-	return boundary(rel, isDir)
+// admission decides which paths one caller may see. It remembers the policy's
+// answer for each directory, but asks the caller's own callbacks every time so
+// that a revocation between two files is respected. It is for one goroutine.
+type admission struct {
+	scope       Scope
+	pathAllowed func(string, Scope) bool
+	boundary    Boundary
+	admits      func(string) bool
+	admitsDir   func(string) bool
+	bounded     map[string]bool
 }
 
-func pathVisible(pathAllowed func(string, Scope) bool, rel string, scope Scope) bool {
-	if pathAllowed == nil {
+func (m *Manager) admission(req Query) admission {
+	return admission{
+		scope: req.Scope, pathAllowed: m.pathAllowed, boundary: req.Boundary,
+		admits: req.Admits, admitsDir: req.AdmitsDir, bounded: make(map[string]bool),
+	}
+}
+
+// fresh asks the policy again about every directory.
+func (a admission) fresh() admission {
+	a.bounded = make(map[string]bool)
+	return a
+}
+
+// policy leaves out the caller's callbacks.
+func (a admission) policy() admission {
+	a.admits = nil
+	a.admitsDir = nil
+	return a
+}
+
+func (a admission) inBounds(dir string) bool {
+	if a.boundary.Path == nil {
 		return true
 	}
-	return pathAllowed(rel, scope)
+	out, known := a.bounded[dir]
+	if !known {
+		out = a.boundary.Path(dir, true) != ""
+		a.bounded[dir] = out
+	}
+	return !out
+}
+
+// ancestors checks every directory above rel, so that a denied directory never
+// exposes the paths below it to the caller's file callback.
+func (a admission) ancestors(rel string) bool {
+	for dir := path.Dir(rel); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if !a.oneDirectory(dir) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a admission) oneDirectory(dir string) bool {
+	return a.pathAllowed(dir, a.scope) && a.inBounds(dir) && (a.admitsDir == nil || a.admitsDir(dir))
+}
+
+func (a admission) directory(rel string) bool {
+	return rel == "" || rel == "." || a.ancestors(rel) && a.oneDirectory(rel)
+}
+
+func (a admission) file(rel string) bool {
+	return a.pathAllowed(rel, a.scope) && a.inBounds(".") && a.ancestors(rel) && (a.admits == nil || a.admits(rel))
 }
 
 func discoveryReason(err error) IncompleteReason {
@@ -138,20 +191,15 @@ func discoverFilesFromRoot(
 	ctx context.Context,
 	osRoot *os.Root,
 	opener *rootFileOpener,
-	boundary BoundaryFunc,
 	subtree string,
-	scope Scope,
-	admits func(string) bool,
-	admitsDir func(string) bool,
-	pathAllowed func(string, Scope) bool,
+	admit admission,
 	stampOf func(os.FileInfo) FileStamp,
 	skipRegularLstat bool,
 ) ([]DiscoveredFile, []DeclarationFileError, bool, []IncompleteReason, bool, string, error) {
 	startRel := "."
 	if subtree != "" && subtree != "." {
 		startRel = subtree
-		if !callerAdmitsDir(startRel, scope, boundary, admitsDir, pathAllowed) &&
-			!callerAdmitsFile(startRel, scope, boundary, admits, admitsDir, pathAllowed) {
+		if !admit.directory(startRel) && !admit.file(startRel) {
 			return nil, nil, false, nil, false, startRel, nil
 		}
 	}
@@ -160,12 +208,12 @@ func discoverFilesFromRoot(
 		if notInInventory {
 			return nil, nil, false, nil, false, startRel, nil
 		}
-		return nil, []DeclarationFileError{{Path: startRel, Error: err.Error()}}, true, []IncompleteReason{discoveryReason(err)}, false, startRel, nil
+		return nil, []DeclarationFileError{{Path: startRel, State: DeclarationStateError, Error: failureText(err)}}, true, []IncompleteReason{discoveryReason(err)}, false, startRel, nil
 	}
 	startRel = resolvedStart
 	if !info.IsDir() {
 		if isIndexableFile(info) {
-			if startRel != "." && fs.ValidPath(startRel) && callerAdmitsFile(startRel, scope, boundary, admits, admitsDir, pathAllowed) {
+			if startRel != "." && fs.ValidPath(startRel) && admit.file(startRel) {
 				return []DiscoveredFile{{
 					Path:        startRel,
 					RevisionKey: FormatRevisionKey(info, stampOf(info)),
@@ -174,10 +222,10 @@ func discoverFilesFromRoot(
 		}
 		return nil, nil, false, nil, false, startRel, nil
 	}
-	if startRel != "." && !callerAdmitsDir(startRel, scope, boundary, admitsDir, pathAllowed) {
+	if startRel != "." && !admit.directory(startRel) {
 		return nil, nil, false, nil, false, startRel, nil
 	}
-	if startRel == "." && boundaryPath(boundary, ".", true) != "" {
+	if startRel == "." && !admit.inBounds(".") {
 		return nil, nil, false, nil, false, startRel, nil
 	}
 
@@ -188,7 +236,7 @@ func discoverFilesFromRoot(
 		reasons         []IncompleteReason
 		skippedByAdmits bool
 		stack           = []string{startRel}
-		boundaryCache   = make(map[string]bool)
+		policy          = admit.policy()
 	)
 	for len(stack) > 0 {
 		if err := ctx.Err(); err != nil {
@@ -201,7 +249,7 @@ func discoverFilesFromRoot(
 		if openErr != nil {
 			incomplete = true
 			reasons = appendUniqueReason(reasons, discoveryReason(openErr))
-			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, Error: openErr.Error()})
+			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, State: DeclarationStateError, Error: failureText(openErr)})
 			continue
 		}
 		entries, readErr := dirFile.ReadDir(-1)
@@ -209,7 +257,7 @@ func discoverFilesFromRoot(
 		if readErr != nil {
 			incomplete = true
 			reasons = appendUniqueReason(reasons, discoveryReason(readErr))
-			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, Error: readErr.Error()})
+			discErrors = append(discErrors, DeclarationFileError{Path: dirRel, State: DeclarationStateError, Error: failureText(readErr)})
 			continue
 		}
 
@@ -227,8 +275,8 @@ func discoverFilesFromRoot(
 				continue
 			}
 			if d.IsDir() {
-				if !callerAdmitsDir(childRel, scope, boundary, admitsDir, pathAllowed) {
-					if admitsDir != nil && pathVisible(pathAllowed, childRel, scope) && boundaryPath(boundary, childRel, true) == "" {
+				if !admit.directory(childRel) {
+					if policy.directory(childRel) {
 						skippedByAdmits = true
 					}
 					continue
@@ -236,8 +284,8 @@ func discoverFilesFromRoot(
 				stack = append(stack, childRel)
 				continue
 			}
-			if !callerAdmitsFileWithBoundaryCache(childRel, scope, boundary, admits, admitsDir, pathAllowed, boundaryCache) {
-				if (admits != nil || admitsDir != nil) && callerAdmitsFileWithBoundaryCache(childRel, scope, boundary, nil, nil, pathAllowed, boundaryCache) {
+			if !admit.file(childRel) {
+				if policy.file(childRel) {
 					skippedByAdmits = true
 				}
 				continue
@@ -256,7 +304,7 @@ func discoverFilesFromRoot(
 				}
 				incomplete = true
 				reasons = appendUniqueReason(reasons, discoveryReason(infoErr))
-				discErrors = append(discErrors, DeclarationFileError{Path: childRel, Error: infoErr.Error()})
+				discErrors = append(discErrors, DeclarationFileError{Path: childRel, State: DeclarationStateError, Error: failureText(infoErr)})
 				continue
 			}
 			if !isIndexableFile(fi) {
@@ -271,94 +319,4 @@ func discoverFilesFromRoot(
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, discErrors, incomplete, reasons, skippedByAdmits, startRel, nil
-}
-
-func pathAdmitted(rel string, scope Scope, boundary BoundaryFunc, pathAllowed func(string, Scope) bool) bool {
-	if !pathVisible(pathAllowed, rel, scope) || boundaryPath(boundary, rel, false) != "" {
-		return false
-	}
-	return true
-}
-
-func ancestorsAdmitted(rel string, scope Scope, boundary BoundaryFunc, admitsDir func(string) bool, pathAllowed func(string, Scope) bool) bool {
-	dir := path.Dir(rel)
-	for dir != "." && dir != "/" && dir != "" {
-		if !pathVisible(pathAllowed, dir, scope) || boundaryPath(boundary, dir, true) != "" {
-			return false
-		}
-		if admitsDir != nil && !admitsDir(dir) {
-			return false
-		}
-		dir = path.Dir(dir)
-	}
-	return true
-}
-
-func callerAdmitsDir(dirRel string, scope Scope, boundary BoundaryFunc, admitsDir func(string) bool, pathAllowed func(string, Scope) bool) bool {
-	if dirRel == "" || dirRel == "." {
-		return true
-	}
-	if !ancestorsAdmitted(dirRel, scope, boundary, admitsDir, pathAllowed) {
-		return false
-	}
-	if !pathVisible(pathAllowed, dirRel, scope) || boundaryPath(boundary, dirRel, true) != "" {
-		return false
-	}
-	if admitsDir != nil && !admitsDir(dirRel) {
-		return false
-	}
-	return true
-}
-
-func policyDirAllowed(dir string, boundary BoundaryFunc, boundaryCache map[string]bool) bool {
-	if boundaryCache != nil {
-		if ok, cached := boundaryCache[dir]; cached {
-			return ok
-		}
-	}
-	ok := boundaryPath(boundary, dir, true) == ""
-	if boundaryCache != nil {
-		boundaryCache[dir] = ok
-	}
-	return ok
-}
-
-// callerAdmitsFileWithBoundaryCache preserves the exact ancestor-first ordering
-// and per-call AdmitsDir/Admits semantics of callerAdmitsFile, caching only
-// immutable policy directory boundary checks.
-func callerAdmitsFileWithBoundaryCache(rel string, scope Scope, boundary BoundaryFunc, admits func(string) bool, admitsDir func(string) bool, pathAllowed func(string, Scope) bool, boundaryCache map[string]bool) bool {
-	if !pathVisible(pathAllowed, rel, scope) {
-		return false
-	}
-	if !policyDirAllowed(".", boundary, boundaryCache) {
-		return false
-	}
-	dir := path.Dir(rel)
-	for dir != "." && dir != "/" && dir != "" {
-		if !pathVisible(pathAllowed, dir, scope) || !policyDirAllowed(dir, boundary, boundaryCache) {
-			return false
-		}
-		if admitsDir != nil && !admitsDir(dir) {
-			return false
-		}
-		dir = path.Dir(dir)
-	}
-	if admits != nil && !admits(rel) {
-		return false
-	}
-	return true
-}
-
-// callerAdmitsFile checks scope, policy boundaries, ancestor directories, and leaf file admission.
-func callerAdmitsFile(rel string, scope Scope, boundary BoundaryFunc, admits func(string) bool, admitsDir func(string) bool, pathAllowed func(string, Scope) bool) bool {
-	if !pathAdmitted(rel, scope, boundary, pathAllowed) {
-		return false
-	}
-	if !ancestorsAdmitted(rel, scope, boundary, admitsDir, pathAllowed) {
-		return false
-	}
-	if admits != nil && !admits(rel) {
-		return false
-	}
-	return true
 }

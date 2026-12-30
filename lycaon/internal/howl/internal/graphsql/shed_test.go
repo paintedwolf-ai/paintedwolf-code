@@ -28,11 +28,11 @@ type answer struct {
 	analysis int64
 }
 
-func (s *shedding) Load(context.Context, []string) (relation.Snapshot, error) {
+func (s *shedding) Load(ctx context.Context, _ []string) (relation.Snapshot, error) {
 	s.loads++
 	snapshot := s.limited
 	for _, a := range s.answers {
-		if s.held+a.analysis <= s.limit {
+		if s.held+a.analysis+relation.Room(ctx) <= s.limit {
 			s.held += a.analysis
 			s.retained += a.analysis
 			snapshot = a.snapshot
@@ -124,7 +124,7 @@ func TestShedAtImageLimits(t *testing.T) {
 		s := &shedding{answers: []answer{{full, fullAnalysis}, {narrow, narrowAnalysis}}, limited: limited, limit: step.limit}
 		m, c := setup(t, s)
 		m.Begin(t.Context())
-		_, err := m.Load("main", []string{"calls"}, evidence.Scope{})
+		_, err := m.Load(t.Context(), "main", []string{"calls"}, evidence.Scope{})
 		work := m.Work()
 		counts := s.loads == step.loads && s.trims == step.trims && s.fallback == step.fallback && work.Trimmed == int64(step.trims) && work.Narrowed == int64(step.narrowed) && work.Limited == int64(step.fallback)
 		if step.typed {
@@ -170,10 +170,53 @@ func TestShedAcrossGenerationChange(t *testing.T) {
 		s := &shedding{answers: []answer{{full, 10 * wide}, {narrow, 2 * wide}}, limited: limited, limit: tc.limit, next: tc.next, second: tc.second}
 		m, _ := setup(t, s)
 		m.Begin(t.Context())
-		_, err := m.Load("main", []string{"calls"}, evidence.Scope{})
+		_, err := m.Load(t.Context(), "main", []string{"calls"}, evidence.Scope{})
 		m.End()
 		if errors.Is(err, ErrGeneration) != tc.changed || tc.changed && errors.Is(err, graph.ErrLimit) || err != nil && s.charged() != 0 {
 			t.Fatalf("%s: err=%v source=%+v", tc.name, err, s)
 		}
+	}
+}
+
+// neighbour keeps its analysis in the account another root reads from.
+type neighbour struct {
+	account *shedding
+	rows    relation.Snapshot
+	kept    int64
+}
+
+func (n *neighbour) Load(context.Context, []string) (relation.Snapshot, error) {
+	n.account.held++
+	n.kept++
+	return n.rows, nil
+}
+func (n *neighbour) Trim() bool {
+	kept := n.kept
+	n.account.held -= kept
+	n.kept = 0
+	return kept > 0
+}
+func (n *neighbour) LoadLimited(ctx context.Context, names []string) (relation.Snapshot, error) {
+	return n.Load(ctx, names)
+}
+
+// Roots share one account. What a statement answers from one of them never
+// depends on another having been read before.
+func TestRootsAnswerAloneInOneAccount(t *testing.T) {
+	full, narrow, limited := shedSnapshots()
+	probe, _ := setup(t, &shedding{limit: 1 << 40})
+	wide, err := probe.imageCost(t.Context(), full)
+	testutil.FailErr(t, "measure image cost", err)
+	s := &shedding{answers: []answer{{full, 10 * wide}, {narrow, 2 * wide}}, limited: limited, limit: 11 * wide}
+	m, _ := setup(t, s)
+	testutil.FailErr(t, "bind another root", m.Bind("other", "other", &neighbour{account: s, rows: limited}, s))
+	for _, alias := range []string{"other", "main"} {
+		m.Begin(t.Context())
+		snap, err := m.Load(t.Context(), alias, []string{"calls"}, evidence.Scope{})
+		testutil.FailErr(t, "read "+alias, err)
+		if alias == "main" && len(snap.Tables["calls"]) != len(full.Tables["calls"]) {
+			t.Fatalf("after another root: %d calls, alone %d", len(snap.Tables["calls"]), len(full.Tables["calls"]))
+		}
+		m.End()
 	}
 }

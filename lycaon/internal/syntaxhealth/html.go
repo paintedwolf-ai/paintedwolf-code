@@ -2,55 +2,79 @@ package syntaxhealth
 
 import (
 	"bytes"
-
-	"github.com/odvcencio/gotreesitter"
+	"context"
 )
 
-// The HTML grammar can report a text-node error beginning at a literal '&'
-// followed by HTML whitespace. Repair only that token in the parser input so
-// independent faults in the same element still pass through the normal gate.
-func normalizeHTMLTextFaults(src []byte, faults []fault, language *gotreesitter.Language) []byte {
-	var repaired []byte
-	for _, f := range faults {
-		if f.kind != DiagnosticError || f.start < 0 || f.start+1 >= len(src) {
-			continue
-		}
-		first := f.start
-		for first < f.end && htmlSpace(src[first]) {
-			first++
-		}
-		if first >= f.end || first+1 >= len(src) || src[first] != '&' || !htmlSpace(src[first+1]) {
-			continue
-		}
-		parent := f.node.Parent()
-		for parent != nil && parent.IsError() {
-			parent = parent.Parent()
-		}
-		if parent == nil {
-			continue
-		}
-		switch parent.Type(language) {
-		case "element", "document":
+// correctedHTML rewrites two things that a page may hold and the grammar does
+// not read: a processing instruction, at which it would end the page, and an &
+// that stands for itself. Comments, scripts and styles stay as they are.
+func correctedHTML(ctx context.Context, src []byte) []byte {
+	out := bytes.Clone(src)
+	inTag := false
+	for i := 0; i < len(out) && ctx.Err() == nil; i++ {
+		rest := out[i:]
+		switch {
+		case out[i] == '>':
+			inTag = false
+		case out[i] == '&' && !inTag && len(rest) > 1 && htmlSpace(rest[1]):
+			out[i] = 'x'
+		case out[i] != '<' || len(rest) < 2:
+		case rest[1] == '?' || bytes.HasPrefix(rest, []byte("<!--")) || rawHTML(rest) != nil:
+			end := closedHTML(rest)
+			if end == 0 {
+				return out
+			}
+			if rest[1] == '?' {
+				blankPreservingNewlines(rest[:end])
+			}
+			i += end - 1
+			inTag = inTag && rest[1] == '?'
 		default:
-			continue
-		}
-		for i := first; i < f.end && i+1 < len(src); i++ {
-			if src[i] == '<' || src[i] == '>' {
-				break
-			}
-			if src[i] != '&' {
-				continue
-			}
-			if !htmlSpace(src[i+1]) {
-				continue
-			}
-			if repaired == nil {
-				repaired = bytes.Clone(src)
-			}
-			repaired[i] = 'x'
+			inTag = rest[1] == '/' || isCSSIdentStart(rest[1])
 		}
 	}
-	return repaired
+	return out
+}
+
+// closedHTML is the length of the instruction, comment or raw element at the
+// start of text, or 0 when nothing closes it, and then it holds all the rest.
+func closedHTML(text []byte) int {
+	closing := []byte("-->")
+	if raw := rawHTML(text); raw != nil {
+		return max(0, indexFold(text, append([]byte("</"), raw...)))
+	}
+	if text[1] == '?' {
+		closing = []byte(">")
+		// Code can have a > before its end.
+		if bytes.HasPrefix(text, []byte("<?=")) || bytes.HasPrefix(text, []byte("<?php")) || len(text) > 2 && htmlSpace(text[2]) {
+			closing = []byte("?>")
+		}
+	}
+	at := bytes.Index(text, closing)
+	if at < 0 {
+		return 0
+	}
+	return at + len(closing)
+}
+
+// rawHTML names the element that starts text, if its content is not markup.
+func rawHTML(text []byte) []byte {
+	for _, name := range [][]byte{[]byte("script"), []byte("style")} {
+		end := 1 + len(name)
+		if len(text) > end && bytes.EqualFold(text[1:end], name) && (htmlSpace(text[end]) || text[end] == '>' || text[end] == '/') {
+			return name
+		}
+	}
+	return nil
+}
+
+func indexFold(text, part []byte) int {
+	for at := 0; at+len(part) <= len(text); at++ {
+		if text[at] == part[0] && bytes.EqualFold(text[at:at+len(part)], part) {
+			return at
+		}
+	}
+	return -1
 }
 
 func htmlSpace(b byte) bool {

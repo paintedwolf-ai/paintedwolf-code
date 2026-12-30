@@ -194,7 +194,8 @@ func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias str
 type positions struct {
 	siteID, siteCaller, sitePath, siteReason, siteBounded int
 	candidateSite, candidateID                            int
-	gapReason, gapRelation, gapPath, gapEntity            int
+	callSite, callCaller, callCallee, callCalleeID        int
+	gapReason, gapStage, gapRelation, gapPath, gapEntity  int
 	definitionID, definitionName                          int
 	coveragePath, coverageRelation, coverageComplete      int
 }
@@ -219,7 +220,12 @@ var columns = sync.OnceValue(func() positions {
 		siteBounded:      at("unresolved_calls", "bounded"),
 		candidateSite:    at("call_candidates", "site_id"),
 		candidateID:      at("call_candidates", "candidate_id"),
+		callSite:         at("calls", "site_id"),
+		callCaller:       at("calls", "caller_id"),
+		callCallee:       at("calls", "callee"),
+		callCalleeID:     at("calls", "callee_id"),
 		gapReason:        at("diagnostics", "reason"),
+		gapStage:         at("diagnostics", "stage"),
 		gapRelation:      at("diagnostics", "relation"),
 		gapPath:          at("diagnostics", "path"),
 		gapEntity:        at("diagnostics", "entity_id"),
@@ -233,6 +239,7 @@ var columns = sync.OnceValue(func() positions {
 
 type gaps struct {
 	sites       map[string][]any
+	calls       map[string][]any
 	candidates  map[string][]string
 	targets     map[string]bool
 	diagnostics map[string][][]any
@@ -240,7 +247,10 @@ type gaps struct {
 
 func index(s relation.Snapshot, scope Scope) gaps {
 	at := columns()
-	g := gaps{map[string][]any{}, map[string][]string{}, map[string]bool{}, map[string][][]any{}}
+	g := gaps{map[string][]any{}, map[string][]any{}, map[string][]string{}, map[string]bool{}, map[string][][]any{}}
+	for _, r := range s.Tables["calls"] {
+		g.calls[r[at.callSite].(string)] = r
+	}
 	for _, r := range s.Tables["unresolved_calls"] {
 		g.sites[r[at.siteID].(string)] = r
 	}
@@ -292,24 +302,34 @@ func (g gaps) relevant(path string, scope Scope, cols map[string]bool) string {
 		if d[at.gapReason] == "unknown_result_use" && !cols["returned"] && !cols["result_use"] {
 			continue
 		}
-		id, _ := d[at.gapEntity].(string)
-		site, ok := g.sites[id]
-		if !ok || site[at.sitePath] != path {
+		if g.concerns(d, path, scope) {
 			return d[at.gapReason].(string)
-		}
-		if scope.CallerID != "" && site[at.siteCaller] != nil && site[at.siteCaller] != scope.CallerID {
-			continue
-		}
-		if site[at.siteBounded] != int64(1) || len(g.targets) == 0 || len(g.candidates[id]) == 0 || len(g.candidates[id]) > graph.MaxCandidates {
-			return d[at.gapReason].(string)
-		}
-		for _, target := range g.candidates[id] {
-			if g.targets[target] {
-				return d[at.gapReason].(string)
-			}
 		}
 	}
 	return ""
+}
+
+// concerns reports whether the site of a diagnostic may belong to the answer.
+// Only a site proven to lie outside the scope does not.
+func (g gaps) concerns(d []any, path string, scope Scope) bool {
+	at := columns()
+	id, _ := d[at.gapEntity].(string)
+	if call, proven := g.calls[id]; proven {
+		return (scope.CallerID == "" || call[at.callCaller] == scope.CallerID) &&
+			(scope.CalleeID == "" || call[at.callCalleeID] == scope.CalleeID) &&
+			(scope.Callee == "" || call[at.callCallee] == scope.Callee)
+	}
+	site, ok := g.sites[id]
+	if !ok || site[at.sitePath] != path {
+		return true
+	}
+	if scope.CallerID != "" && site[at.siteCaller] != nil && site[at.siteCaller] != scope.CallerID {
+		return false
+	}
+	if site[at.siteBounded] != int64(1) || len(g.targets) == 0 || len(g.candidates[id]) == 0 || len(g.candidates[id]) > graph.MaxCandidates {
+		return true
+	}
+	return slices.ContainsFunc(g.candidates[id], func(target string) bool { return g.targets[target] })
 }
 
 // Reason returns the first relevant gap, including an absent inventory.
@@ -352,8 +372,9 @@ func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope)
 	return ""
 }
 
-// Unresolved counts call sites in scope that are absent from calls because
-// no unique callee was proven. Each such site has a resolution diagnostic.
+// Unresolved counts the call sites that may belong to the answer and are absent
+// from calls because no unique callee was proven. Each such site has a
+// resolution diagnostic.
 // A compact projection records the sites without their identities.
 func Unresolved(s relation.Snapshot, scope Scope) int64 {
 	at := columns()
@@ -364,16 +385,14 @@ func Unresolved(s relation.Snapshot, scope Scope) int64 {
 			continue
 		}
 		for _, d := range rows {
-			if d[at.gapReason] == "unbounded_dispatch" {
+			if path != "" && d[at.gapStage] == "resolution" && d[at.gapEntity] == nil {
 				n++
 				continue
 			}
 			id, _ := d[at.gapEntity].(string)
-			site, ok := g.sites[id]
-			if !ok || d[at.gapReason] != site[at.siteReason] || scope.CallerID != "" && site[at.siteCaller] != nil && site[at.siteCaller] != scope.CallerID {
-				continue
+			if site, ok := g.sites[id]; ok && d[at.gapReason] == site[at.siteReason] && g.concerns(d, path, scope) {
+				n++
 			}
-			n++
 		}
 	}
 	return n

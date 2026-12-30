@@ -266,7 +266,7 @@ func TestTreeStoreLocksAreHeldOverNoFilesystemCall(t *testing.T) {
 	testutil.FailErr(t, "fence binding", err)
 	resume()
 	testutil.FailErr(t, "release root", c.Trees.ReleaseTreeRoot(t.Context(), roots[2].Path))
-	_, err = c.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: time.Nanosecond})
+	_, err = c.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: time.Nanosecond})
 	testutil.FailErr(t, "reconcile retention", err)
 	_ = readyIndex(t, c, roots[0]).Close()
 	testutil.FailErr(t, "drain", c.Trees.Drain(t.Context()))

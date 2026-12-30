@@ -39,7 +39,7 @@ func TestSourceSymbolsReportsIncompleteInsteadOfEmpty(t *testing.T) {
 
 func TestPatchOutlineProjectsFileBoundariesIntoSourceSymbols(t *testing.T) {
 	text := "diff --git a/old.go b/new.go\n--- a/old.go\n+++ b/new.go\n@@ -1 +1 @@\n-old\n+new\n"
-	symbols, err := SourceSymbolsForContent(t.Context(), "change.patch", []byte(text))
+	symbols, _, err := contentDeclarations(t.Context(), "change.patch", []byte(text))
 	testutil.FailErr(t, "project patch outline", err)
 	if len(symbols) != 1 || symbols[0].Name != "new.go" || symbols[0].Kind != SourceSymbolKindHeading || symbols[0].Line != 1 {
 		t.Fatalf("patch source symbols = %+v", symbols)
@@ -215,7 +215,7 @@ func TestListProjectSourceSymbolsTruncates(t *testing.T) {
 
 func TestSourceSymbolsRetainsDefinitionsPastRepoMapFileCap(t *testing.T) {
 	source := []byte("package p\n\nfunc Visible() {}\n/*" + strings.Repeat("x", 300*1024) + "*/\n")
-	symbols, err := SourceSymbolsForContent(context.Background(), "large.go", source)
+	symbols, _, err := contentDeclarations(context.Background(), "large.go", source)
 	testutil.FailErr(t, "analyze large file", err)
 	if len(symbols) == 0 || symbols[0].Name != "Visible" {
 		t.Fatalf("symbols = %+v, want Visible", symbols)

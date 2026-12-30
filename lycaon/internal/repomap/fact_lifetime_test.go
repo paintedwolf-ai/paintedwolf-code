@@ -1,7 +1,6 @@
 package repomap
 
 import (
-	"bytes"
 	"reflect"
 	"sync"
 	"testing"
@@ -12,30 +11,31 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// Readers that start cold on one query cache each own an independent tree.
+// Readers that start together each get the facts of their own text, and a tree
+// that no other reader releases.
 func TestConcurrentReadersOwnTheirTrees(t *testing.T) {
-	cache := &taggerCache{}
-	entry := *grammars.DetectLanguageByName("go")
-	src := []byte("package p\nfunc live() { next() }\n")
-	keep := []bool{true, false, true, false}
-	results := make([]tagParseResult, len(keep))
+	texts := map[string]string{
+		"go":         "package p\nfunc Alpha() {}\n",
+		"python":     "def Alpha():\n    return 1\n",
+		"typescript": "export function Alpha() { return 1; }\n",
+	}
 	var wg sync.WaitGroup
-	for i := range keep {
-		wg.Go(func() { results[i] = cache.tagWithOptions(t.Context(), entry, src, keep[i]) })
+	for range 8 {
+		for language, text := range texts {
+			wg.Go(func() {
+				err := BorrowFacts(t.Context(), *grammars.DetectLanguageByName(language), []byte(text), func(tree *gotreesitter.Tree, facts TreeFacts) error {
+					if tree.RootNode() == nil || string(tree.Source()) != text || len(facts.Definitions) != 1 || facts.Definitions[0].Name != "Alpha" {
+						t.Errorf("%s: %+v", language, facts)
+					}
+					return nil
+				})
+				if err != nil {
+					t.Errorf("%s: %v", language, err)
+				}
+			})
+		}
 	}
 	wg.Wait()
-	for i, p := range results {
-		if p.failure != nil || !p.facts.HasTagger || len(p.facts.Definitions) != 1 || (p.tree != nil) != keep[i] {
-			t.Fatalf("reader %d keeping its tree %t: %+v", i, keep[i], p)
-		}
-		if p.tree == nil {
-			continue
-		}
-		if p.tree.RootNode() == nil || !bytes.Equal(p.tree.Source(), src) {
-			t.Fatalf("another reader released the tree of reader %d", i)
-		}
-		p.tree.Release()
-	}
 }
 
 func TestMissingQueryIsNotZeroMatches(t *testing.T) {

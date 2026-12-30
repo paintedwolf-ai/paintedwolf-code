@@ -16,6 +16,11 @@ func SettleRootStatus(ctx context.Context, root string, maxWait time.Duration) S
 	return processWatchers().SettleStatus(ctx, root, maxWait)
 }
 
+// SettleProvesOrder reports whether a quiet settle also proves that every
+// earlier local change under the root has been delivered. A platform whose
+// stream can deliver the settle marker ahead of older changes does not.
+func SettleProvesOrder() bool { return settleMarkerOrdered }
+
 // SettleStatus flushes any live watcher for root into the debouncer, expedites
 // pending bursts, and waits for every pending or running delivery for root to
 // finish under one maxWait deadline.

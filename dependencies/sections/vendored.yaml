@@ -15,9 +15,9 @@ rows:
       Parses repository source into symbols and outlines.
     friction: high
     friction_reason: |
-      `third_party/gotreesitter.patch` covers Swift optional-binding recovery, comment-only
-      PowerShell programs, and TypeScript/TSX finalization inside the parse timeout. The
-      rationale and update procedure are in
+      The copy changes Swift optional-binding recovery, comment-only PowerShell programs,
+      and TypeScript/TSX finalization inside the parse timeout. The rationale and update
+      procedure are in
       [`third_party/README.md`](../../third_party/README.md).
 
   - id: goawk

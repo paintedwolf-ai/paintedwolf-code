@@ -20,7 +20,8 @@ func (s *Source) declarationReader() DeclarationReader {
 }
 
 type declarationSummary struct {
-	directProof bool
+	directProof   bool
+	directImports bool
 	// module is the module name the qualified names were built under.
 	module string
 	items  []declaration
@@ -48,7 +49,7 @@ func (r DeclarationReader) declarations(e *entry, file File, module string) *dec
 // Attach the compact declaration projection to the syntax lease. A cache
 // miss, parse recovery or failed optional admission always uses full lowering.
 func (c *Cache) remember(ctx context.Context, e *entry, d *document) {
-	if d.unit.malformed || d.unit.recoveredPublic || len(d.definitions) == 0 {
+	if d.unit.malformed || len(d.unit.gaps) != 0 || len(d.definitions) == 0 {
 		return
 	}
 	c.mu.Lock()
@@ -78,7 +79,7 @@ func (c *Cache) remember(ctx context.Context, e *entry, d *document) {
 	}
 	free := e.release
 	e.release = func() { release(); free() }
-	e.summary = &declarationSummary{d.directProof, d.module, items}
+	e.summary = &declarationSummary{d.directProof, d.directImports, d.module, items}
 }
 
 // The digest and preorder ordinals identify a node and its enclosing node
@@ -95,7 +96,7 @@ func (a *analysis) projectDeclarations(root string, u *unit, summary *declaratio
 	a.docs = append(a.docs, &document{unit: u})
 	a.counts[scope{u.file.Path, "definitions"}] = tally{count: int64(len(u.nodes))}
 	if len(u.text) > 0 {
-		a.recordScope(u.file, u.nodes[0], nodeID(prefix, 0, u.nodes[0]), summary.directProof)
+		a.recordScope(u.file, u.nodes[0], nodeID(prefix, 0, u.nodes[0]), summary.directProof, summary.directImports)
 	}
 	for _, v := range summary.items {
 		n := u.nodes[v.index]

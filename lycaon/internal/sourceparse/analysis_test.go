@@ -26,7 +26,17 @@ func (w workspace) Files(context.Context) ([]graph.File, error) {
 	return files, nil
 }
 func (w workspace) Read(_ context.Context, f graph.File) ([]byte, error) {
+	if f.Size > graph.MaxFileBytes {
+		return nil, graph.ErrOversized
+	}
 	return []byte(w[f.Path]), nil
+}
+func (w workspace) Header(_ context.Context, f graph.File) ([]byte, error) {
+	text := w[f.Path]
+	if len(text) > graph.MaxHeaderBytes {
+		text = text[:graph.MaxHeaderBytes]
+	}
+	return []byte(text), nil
 }
 func (w workspace) Validate(context.Context) error { return nil }
 func (w workspace) PythonPackageMarker(_ context.Context, dir string) (graph.PackageMarker, error) {
@@ -99,7 +109,7 @@ func TestLexicalAliasesAndDirectResultBinding(t *testing.T) {
 }
 
 func TestCairoUseAndRecoveryCoverage(t *testing.T) {
-	files := workspace{"a.cairo": "pub fn f() -> felt252 { 1 }\n", "b.cairo": "use a::f;\nfn g() -> felt252 { f() }\n"}
+	files := workspace{"a.cairo": "pub fn f() -> felt252 { 1 }\n", "b.cairo": "use crate::a::f;\nfn g() -> felt252 { f() }\n"}
 	p, c := New(), graph.NewCacheWithBudget(nil)
 	r := files.inspect(t, c, p)
 	if calls := r.Tables["calls"]; len(calls) != 1 || calls[0][1] != "a.f" {
@@ -109,7 +119,7 @@ func TestCairoUseAndRecoveryCoverage(t *testing.T) {
 	if private := files.inspect(t, c, p); len(private.Tables["calls"]) != 0 {
 		t.Errorf("private function crossed module: %v", private.Tables["calls"])
 	}
-	files["a.cairo"] = "mod a { pub fn f() -> felt252 { 1 } } use a::f; fn g() -> felt252 { f() }"
+	files["a.cairo"] = "mod a { pub fn f( -> felt252 { 1 } } use a::f; fn g() -> felt252 { f() }"
 	r = files.inspect(t, c, p)
 	if len(r.Tables["calls"]) != 0 {
 		t.Errorf("malformed scope lent a target: %v", r.Tables["calls"])

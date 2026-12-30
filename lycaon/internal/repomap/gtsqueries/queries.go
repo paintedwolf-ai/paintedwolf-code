@@ -299,8 +299,10 @@ var tagsQueries = map[string]string{
 `,
 	"clojure": `
 (list_lit
+  .
   (sym_lit) @_def
-  (sym_lit) @name
+  .
+  (sym_lit (sym_name) @name)
   (#match? @_def "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns)$")) @definition.function
 `,
 	"commonlisp": `
@@ -312,7 +314,9 @@ var tagsQueries = map[string]string{
 `,
 	"janet": `
 (par_tup_lit
+  .
   (sym_lit) @_def
+  .
   (sym_lit) @name
   (#match? @_def "^(def|defn|defn-|def-|defmacro|defglobal|varfn|var)$")) @definition.function
 `,
@@ -577,7 +581,9 @@ var tagsQueries = map[string]string{
 `,
 	"bass": `
 (list
+  .
   (symbol) @_def
+  .
   (symbol) @name
   (#match? @_def "^(def|defn|defop|defattrs|defmacro)$")) @definition.function
 `,
@@ -608,11 +614,13 @@ var tagsQueries = map[string]string{
 (list
   .
   (symbol) @_def
-  (list (symbol) @name)
+  .
+  (list . (symbol) @name)
   (#match? @_def "^define$")) @definition.function
 (list
   .
   (symbol) @_def
+  .
   (symbol) @name
   (#match? @_def "^(define|define-syntax|struct)$")) @definition.variable
 `,
@@ -637,6 +645,7 @@ var tagsQueries = map[string]string{
 (list
   .
   (symbol) @_def
+  .
   (symbol) @name
   (#match? @_def "^(defwidget|defvar|defpoll|deflisten|defwindow)$")) @definition.function
 `,

@@ -53,14 +53,14 @@ func (pass *flowPass) reaches(i int, name string) {
 	d := pass.doc
 	possible := pass.ambiguousFlow[d.enclosing[i]]
 	use, _ := pass.versionChoice(i)
-	for enclosing := d.enclosing[i]; ; enclosing = d.enclosing[enclosing] {
-		writes := d.masks[symbol{enclosing, name}]
+	for f := range d.frames(i) {
+		writes := f.writes(name)
 		end, defining := slices.BinarySearch(writes, i)
 		if defining {
 			return
 		}
-		capture := enclosing != d.enclosing[i]
-		possible = possible || pass.ambiguousFlow[enclosing]
+		capture := f.owner != d.scope[i]
+		possible = possible || pass.ambiguousFlow[f.owner] || f.unsettled(name)
 		if capture {
 			// A closure may run after later assignments in its defining
 			// scope. Source order alone cannot pick one captured version.
@@ -116,9 +116,6 @@ func (pass *flowPass) reaches(i int, name string) {
 				d.gap(i, "edges", "uninitialized_local")
 			}
 			return
-		}
-		if enclosing == 0 {
-			break
 		}
 	}
 }

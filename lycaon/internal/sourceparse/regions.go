@@ -2,89 +2,62 @@ package sourceparse
 
 import (
 	"context"
-	"strings"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// Vue embeds source only at CST-delimited script and directive leaves. Keep
-// the original nodes and insert parsed children with parent/file coordinates.
-func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (graph.Syntax, error) {
-	type region struct{ language, field string }
+// Reasons for a region without facts.
+const (
+	regionLanguage = "unsupported_embedded_language"
+	// regionLimit marks the first region past the limit. Later ones have no
+	// facts either.
+	regionLimit = "embedded_region_limit"
+)
+
+// regionField names how a region binds its names.
+func regionField(r repomap.EmbeddedRegion) string {
+	switch {
+	case r.Handler && r.Scoped:
+		return "scoped_event"
+	case r.Handler:
+		return "event_handler"
+	case r.Setup:
+		return "script_setup"
+	default:
+		return "script"
+	}
+}
+
+// regions parses the scripts and event handlers of a Vue file. The original
+// nodes stay, and parsed children are inserted with parent and file
+// coordinates. A syntax error in a region is one of the file. A region without
+// a parser is a gap and keeps its siblings.
+func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, listed []repomap.EmbeddedRegion) (graph.Syntax, error) {
 	held := cap(outer.Nodes) + cap(outer.Comments) + cap(outer.Declarations)
 	if err := graph.AdmitSyntax(ctx, held+len(outer.Nodes)); err != nil {
 		return graph.Syntax{}, err
 	}
-	leaves := map[int]region{}
-	scoped := make([]bool, len(outer.Nodes))
-	scripts := map[int]repomap.ScriptAttributes{}
-
-	raw := func(i int) string { n := outer.Nodes[i]; return string(src[n.Start:n.End]) }
-	for i, n := range outer.Nodes {
-		if n.Parent < 0 || outer.Nodes[n.Parent].Kind != "start_tag" {
-			continue
-		}
-		element := outer.Nodes[n.Parent].Parent
-		if element < 0 {
-			continue
-		}
-		if (n.Kind == "attribute" || n.Kind == "directive_attribute") && outer.Nodes[element].Kind == "script_element" {
-			attrs := scripts[element]
-			attrs.Add(raw(i))
-			scripts[element] = attrs
-		}
-		if n.Kind == "directive_attribute" {
-			directive := raw(i)
-			if strings.HasPrefix(directive, "v-slot") || strings.HasPrefix(directive, "v-for") || strings.HasPrefix(directive, "#") {
-				scoped[element] = true
-			}
-		}
+	bySpan := map[[2]int]repomap.EmbeddedRegion{}
+	for _, r := range listed {
+		bySpan[[2]int{r.Start, r.End}] = r
 	}
+	leaves := map[int]repomap.EmbeddedRegion{}
 	for i, n := range outer.Nodes {
-		if n.Parent < 0 {
+		if n.Kind != "raw_text" && n.Kind != "attribute_value" {
 			continue
 		}
-		switch n.Kind {
-		case "raw_text":
-			attrs := scripts[n.Parent]
-			if !attrs.Setup() || !repomap.HasEmbeddedSource(src[n.Start:n.End]) {
-				continue
-			}
-			language := attrs.Language()
-			if language == "" {
-				return graph.Syntax{}, graph.ErrSyntax
-			}
-			leaves[i] = region{language, "script_setup"}
-		case "attribute_value":
-			value := n.Parent
-			if outer.Nodes[value].Kind == "quoted_attribute_value" {
-				value = outer.Nodes[value].Parent
-			}
-			if value < 0 || outer.Nodes[value].Kind != "directive_attribute" {
-				continue
-			}
-			text := raw(value)
-			if !strings.HasPrefix(text, "@") && !strings.HasPrefix(text, "v-on:") {
-				continue
-			}
-			field := "event_handler"
-			for at := value; at > 0; at = outer.Nodes[at].Parent {
-				if scoped[at] {
-					field = "scoped_event"
-					break
-				}
-			}
-			leaves[i] = region{"javascript", field}
+		if r, ok := bySpan[[2]int{n.Start, n.End}]; ok {
+			leaves[i] = r
 		}
 	}
 	if len(leaves) == 0 {
 		return outer, nil
 	}
-	if len(leaves) > 256 {
-		return graph.Syntax{}, graph.ErrLimit
-	}
+	var gaps []graph.SyntaxGap
+	parses := 0
 	parsedLeaves := make(map[int]graph.Syntax, len(leaves))
 	nodes, decls := len(outer.Nodes), len(outer.Declarations)
 	for i, n := range outer.Nodes {
@@ -92,13 +65,20 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (g
 		if !ok {
 			continue
 		}
-		grammar := grammars.DetectLanguageByName(region.language)
-		if grammar == nil {
-			return graph.Syntax{}, graph.ErrSyntax
+		if region.Language != "" {
+			if parses == repomap.MaxEmbeddedRegions {
+				gaps = append(gaps, graph.SyntaxGap{Reason: regionLimit, Line: n.Line, Column: n.Column})
+				break
+			}
+			parses++
 		}
-		parsed, err := p.project(ctx, *grammar, src[n.Start:n.End], held+len(outer.Nodes))
+		parsed, reason, err := p.region(ctx, src[n.Start:n.End], region, held+len(outer.Nodes))
 		if err != nil {
 			return graph.Syntax{}, err
+		}
+		if reason != "" {
+			gaps = append(gaps, graph.SyntaxGap{Reason: reason, Line: n.Line, Column: n.Column})
+			continue
 		}
 		held += cap(parsed.Nodes) + cap(parsed.Comments) + cap(parsed.Declarations)
 		parsedLeaves[i] = parsed
@@ -108,7 +88,7 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (g
 	if err := graph.AdmitSyntax(ctx, held+len(outer.Nodes)+nodes+decls); err != nil {
 		return graph.Syntax{}, err
 	}
-	out := graph.Syntax{Malformed: outer.Malformed, Nodes: make([]graph.Node, 0, nodes), Declarations: make([]graph.Declaration, len(outer.Declarations), decls)}
+	out := graph.Syntax{Malformed: outer.Malformed, Unread: slices.Clone(outer.Unread), Gaps: gaps, Nodes: make([]graph.Node, 0, nodes), Declarations: make([]graph.Declaration, len(outer.Declarations), decls)}
 	copy(out.Declarations, outer.Declarations)
 	positions := make([]int, len(outer.Nodes))
 	for i, n := range outer.Nodes {
@@ -121,13 +101,12 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (g
 		if !ok {
 			continue
 		}
-		region := leaves[i]
-		out.Malformed = out.Malformed || parsed.Malformed
+		field := regionField(leaves[i])
 		base := len(out.Nodes)
 		for _, child := range parsed.Nodes {
 			if child.Parent < 0 {
 				child.Parent = positions[i]
-				child.Field = region.field
+				child.Field = field
 			} else {
 				child.Parent += base
 			}
@@ -139,6 +118,10 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (g
 			child.Line += n.Line - 1
 			out.Nodes = append(out.Nodes, child)
 		}
+		out.Malformed = out.Malformed || parsed.Malformed
+		for _, span := range parsed.Unread {
+			out.Unread = append(out.Unread, [2]int{span[0] + n.Start, span[1] + n.Start})
+		}
 		for _, decl := range parsed.Declarations {
 			decl.Start += n.Start
 			decl.End += n.Start
@@ -146,4 +129,20 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (g
 		}
 	}
 	return out, nil
+}
+
+// region parses one region, or says why it has no facts.
+func (p *Parser) region(ctx context.Context, src []byte, r repomap.EmbeddedRegion, held int) (graph.Syntax, string, error) {
+	if r.Language == "" {
+		return graph.Syntax{}, regionLanguage, nil
+	}
+	grammar := grammars.DetectLanguageByName(r.Language)
+	if grammar == nil {
+		return graph.Syntax{}, regionLanguage, nil
+	}
+	parsed, err := p.project(ctx, *grammar, src, held, nil)
+	if err != nil {
+		return graph.Syntax{}, "", err
+	}
+	return parsed, "", nil
 }

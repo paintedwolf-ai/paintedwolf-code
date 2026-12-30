@@ -198,6 +198,7 @@ type coverageSnapshot struct {
 	verifiedSeq   uint64
 	verifiedScope int
 	owedReads     []string
+	retry         bool
 }
 
 func (s *Store) hasDirtyAfterLocked(verifiedSeq uint64) bool {
@@ -237,10 +238,19 @@ func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query)
 	ws := s.coverage
 	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
 		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
-		req.Scope.Mask()&^ws.verifiedScope != 0 || s.hasDirtyAfterLocked(ws.verifiedSeq) {
+		req.Scope.Mask()&^ws.verifiedScope != 0 || s.hasDirtyAfterLocked(ws.verifiedSeq) ||
+		(ws.retry && !req.WarmOnly) {
 		return 0, 0, nil, false
 	}
 	return ws.verifiedSeq, ws.id, slices.Clone(ws.owedReads), true
+}
+
+func (s *Store) invalidate() {
+	s.markDirty(nil)
+}
+
+func (s *Store) invalidations() uint64 {
+	return s.currentInvalidationSeq()
 }
 
 func (s *Store) updateCoverageOwed(snapshotID, verifiedSeq, newRevision uint64, resolvedPaths []string) {

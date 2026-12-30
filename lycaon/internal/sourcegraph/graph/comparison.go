@@ -36,10 +36,9 @@ func (s *Source) compare(ctx context.Context, out rows) (bool, error) {
 		comparisonDiagnostic(out, "history_unavailable")
 		return true, nil
 	}
-	mark := len(s.releases)
 	defer func() {
 		if s.base == nil {
-			s.rollback(mark)
+			rollbackSlice(&s.historyReleases, 0)
 		}
 	}()
 	base := NewSourceWithBudget(s.cache, view, s.parser, s.transient)
@@ -48,11 +47,11 @@ func (s *Source) compare(ctx context.Context, out rows) (bool, error) {
 		_ = base.Close()
 		return false, err
 	}
-	s.releases = append(s.releases, func() { _ = base.Close() })
+	s.historyReleases = append(s.historyReleases, func() { _ = base.Close() })
 	out["base_calls"] = snapshot.Tables["calls"]
 	for _, a := range []*analysis{base.live, s.live} {
 		for _, d := range a.docs {
-			if err := s.charge(ctx, int64(768*len(d.definitions)+128*len(d.unit.nodes))); err != nil {
+			if err := s.chargeTo(ctx, &s.historyReleases, int64(768*len(d.definitions)+128*len(d.unit.nodes))); err != nil {
 				return false, err
 			}
 		}

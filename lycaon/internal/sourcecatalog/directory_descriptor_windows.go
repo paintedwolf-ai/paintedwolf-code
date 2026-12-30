@@ -6,6 +6,8 @@ import (
 	"os"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"golang.org/x/sys/windows"
 )
@@ -65,4 +67,9 @@ func directoryStampOf(info os.FileInfo) DirectoryStamp {
 		stamp.Changed = attributes.CreationTime.Nanoseconds()
 	}
 	return stamp
+}
+
+func fileStampOf(info os.FileInfo) declindex.FileStamp {
+	stamp := directoryStampOf(info)
+	return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
 }

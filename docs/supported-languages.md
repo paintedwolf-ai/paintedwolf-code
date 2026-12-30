@@ -24,7 +24,8 @@ with vulnerable and safe examples for every rule in the
 
 `Grammar` is the `lang` value for `grep` and `code_rewrite`; `—` means no
 security rules are selected. JSP is also scanned as an embedded format.
-`filekind.LanguageForPath` decides which file gets which grammar.
+`filekind.Detect` decides which file gets which grammar: by its name, else by
+its first line, and for a single file also by its text.
 
 | Language | Grammar | OpenGrep scan path |
 |----------|---------|---------------|
@@ -82,7 +83,7 @@ Rule selection and grammar detection may disagree: the Perl rules also scan
 
 | Language | Why |
 |----------|-----|
-| TSX (`.tsx`) | Its `tsx` grammar is not in the list, so only highlighting applies; plain `.ts` is supported. |
+| TSX (`.tsx`) | Its `tsx` grammar is not in the list. It gets highlighting, outlines and structural search, but no mutation syntax verdict, SQL source relations or security rules; plain `.ts` has them all. |
 | Visual Basic | No security policy or editor grammar is selected. |
 
 ## Security rule scope
@@ -107,11 +108,53 @@ a supported grammar stay writable without a verdict. Timeouts live in
 An explicit `syntax_override_reason` skips final validation for one invocation
 and records why; prompts and recovery advice never suggest it.
 
+## What counts as a call
+
+The call relations of the workspace database have one rule per language, tested
+over every supported language. A special form, quoted data or the head of a
+definition is not a call. Creating an object is a call; the database names its
+type but never resolves it to a function of that name, except in JavaScript,
+TypeScript and Vue, where classes and functions share their names. PromQL
+functions are listed as calls, though PromQL cannot declare one.
+
+A call is listed with a callee only when the language lets that name, at that
+place, mean that declaration. A bare name does not reach a member where the
+language asks for a receiver. An import from outside the project stays
+unresolved, also when a file of the project has the same path. So do Go imports
+of the project's own packages.
+
+## Which files the workspace database reads
+
+A listing takes the files that are neither hidden nor ignored and whose name or
+first line states a supported language, so a script such as `bin/deploy` belongs
+to it. Its history takes the same files.
+
+A query that spells out a path reaches further. It reads a hidden or ignored
+file, and it recognizes a language from the text as an outline does. Spelling
+out a hidden or ignored directory reads the files in it. When a spelled path has
+no supported language, is a symbolic link or may not be read, the answer is
+marked incomplete.
+
+## Scripts inside Vue files
+
+The workspace database has the functions and calls of every script and event
+handler of a Vue file. It has none for HTML, whose relations describe the
+document itself. A script that is malformed or in an unsupported language is
+reported as a gap and leaves the rest of the file readable.
+
 ## Highlighting
 
 Den uses CodeMirror grammars where they exist and keyword stream modes
 otherwise. A parsed grammar highlights embedded scripts and labelled Markdown
 fences; a stream mode has no tree, so those files fold on indentation.
+
+## Scripts inside pages and components
+
+Outlines, symbol search and the workspace map list what the scripts of HTML,
+Vue, Svelte and Astro files declare, beside what the page itself declares. Each
+script is read once with its own grammar, so it lists the same as a file of its
+own. A script that is malformed, in an unsupported language or past a limit of the
+parser marks the file as read in part and leaves the rest of it.
 
 ## Package registries
 
@@ -128,7 +171,7 @@ A language needs a gotreesitter grammar and either native engine support or
 path-filtered generic rules. Add an entry with `structural_navigation: true` to
 [`grammars.yaml`](../lycaon/config/runtime/source/grammars.yaml), which puts the
 grammar in the supported list. Add `embedded_scripts: true` when its documents
-carry inline scripts, as HTML and Vue do.
+hold scripts, as HTML and Vue do.
 
 A supported grammar makes tests require a shape row in
 [`language_matrix_test.go`](../lycaon/internal/structrewrite/language_matrix_test.go),

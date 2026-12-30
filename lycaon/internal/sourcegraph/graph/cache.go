@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -16,15 +17,15 @@ type key struct {
 	file                     File
 }
 
-// summaryKey names a module summary: its syntax and the module name its
-// qualified names were built under.
+// summaryKey names a file summary: its syntax and the context fingerprint
+// (all module names, import root, and language options) that shaped its payload.
 type summaryKey struct {
 	key
-	module string
+	context string
 }
 
 type entry struct {
-	module  *moduleSummary
+	module  *fileSummary
 	summary *declarationSummary
 	key     key
 	data    *unit
@@ -58,10 +59,11 @@ type Cache struct {
 }
 
 type Stats struct {
-	ModuleHits, ModuleMisses, ModuleEvicted, SyntaxVisited, InputBytes, GraphVisited uint64
-	DeclarationHits                                                                  uint64
-	Hits, Misses, Joined, Evicted                                                    uint64
-	Bytes, HighWater                                                                 int64
+	ModuleHits, ModuleMisses, ModuleEvicted, ModuleRebuilds, SyntaxVisited, InputBytes, GraphVisited uint64
+	ModulePinned, ModulePinnedPeak                                                                   int64
+	DeclarationHits                                                                                  uint64
+	Hits, Misses, Joined, Evicted                                                                    uint64
+	Bytes, HighWater                                                                                 int64
 }
 
 func NewCacheWithBudget(b relation.Budget) *Cache {
@@ -101,6 +103,9 @@ func (c *Cache) pin(k key) *entry {
 func (c *Cache) unpin(e *entry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if e.module != nil {
+		c.stats.ModulePinned--
+	}
 	e.drop()
 }
 
@@ -210,19 +215,18 @@ func (c *Cache) admitResident(ctx context.Context, root string, u *unit, transie
 // Read through the caller's view. Transfer only immutable bytes and the
 // allocation reservation to shared work, never an editor lease or path.
 func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
-	a, done, err := c.reserveProjection(ctx, k.root, k.file.Size, transient)
+	var data []byte
+	a, done, err := c.reserveProjection(ctx, k.root, k.file.Size, transient, func() (err error) {
+		data, err = v.Read(ctx, k.file)
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	data, err := v.Read(ctx, k.file)
-	if err != nil {
-		done()
 		return nil, err
 	}
 	sum := sha256.Sum256(data)
 	if int64(len(data)) != k.file.Size || hex.EncodeToString(sum[:]) != k.file.Digest {
 		done()
-		return nil, ErrRevoked
+		return nil, ErrSourceChanged
 	}
 	if err := ctx.Err(); err != nil {
 		done()
@@ -371,6 +375,10 @@ func (c *Cache) discard(root string) {
 
 var errCallerCanceled = errors.New("source parse caller canceled")
 var errParse = errors.New("source parse unavailable")
+
+// ErrSourceChanged reports that a listed file no longer has the bytes it was
+// listed with. Only that file is left out.
+var ErrSourceChanged = fmt.Errorf("source file digest changed: %w", ErrRevoked)
 
 func parseUnit(ctx context.Context, k key, p Parser, data []byte) (*unit, error) {
 	syn, err := p.Parse(ctx, k.file, data)

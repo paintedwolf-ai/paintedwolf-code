@@ -25,6 +25,10 @@ type Snapshot struct {
 	// (such as a failed history read or temporary limit) and must not be
 	// reused across statements.
 	Ephemeral bool
+	// Retain pins a scoped projection across interleaved loads until the
+	// returned release callback is invoked. Nil when the snapshot is already
+	// owned for the lifetime of the source.
+	Retain func() func()
 }
 
 // SchemaVersion identifies the shared graph and SQL contract.
@@ -34,6 +38,20 @@ const SchemaVersion = 1
 // on every successful reservation, including invocation cancellation.
 type Budget interface {
 	Reserve(ctx context.Context, rootID string, n int64) (release func(), err error)
+}
+
+type roomKey struct{}
+
+// WithRoom asks a load to leave n bytes of its account free beside everything
+// its answer keeps. Work the load releases before returning may use them.
+func WithRoom(ctx context.Context, n int64) context.Context {
+	return context.WithValue(ctx, roomKey{}, n)
+}
+
+// Room is what the caller of this load still has to charge for its answer.
+func Room(ctx context.Context) int64 {
+	n, _ := ctx.Value(roomKey{}).(int64)
+	return n
 }
 
 // LimitedSource answers a demand whose loaded snapshot the caller could not
@@ -88,18 +106,32 @@ func MatchesPrefix(path, prefix string) bool {
 		return false
 	}
 	for i := range len(prefix) {
-		a, b := path[i], prefix[i]
-		if 'A' <= a && a <= 'Z' {
-			a += 'a' - 'A'
-		}
-		if 'A' <= b && b <= 'Z' {
-			b += 'a' - 'A'
-		}
-		if a != b {
+		if fold(path[i]) != fold(prefix[i]) {
 			return false
 		}
 	}
 	return true
+}
+
+// FoldCase gives the prefixes that match the same paths the same spelling.
+func FoldCase(prefix string) string {
+	for i := range len(prefix) {
+		if fold(prefix[i]) != prefix[i] {
+			folded := []byte(prefix)
+			for i, c := range folded {
+				folded[i] = fold(c)
+			}
+			return string(folded)
+		}
+	}
+	return prefix
+}
+
+func fold(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
 }
 
 // CalleeSource may specialize a proven exact qualified-name predicate on

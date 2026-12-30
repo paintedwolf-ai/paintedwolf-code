@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/litprefilter"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -58,6 +59,31 @@ func TestLiveWatcherRefreshesCatalogForExternalFileLifecycle(t *testing.T) {
 	assertPaths([]string{".gitignore", ".hidden", "ignored.log", "renamed.txt"})
 	testutil.FailErr(t, "delete external file", os.Remove(filepath.Join(root, "renamed.txt")))
 	assertPaths([]string{".gitignore", ".hidden", "ignored.log"})
+}
+
+func TestLiveWatcherRefreshesWarmDeclarationsForExternalEdit(t *testing.T) {
+	root := t.TempDir()
+	writeDeclFile(t, root, "a.go", "DECL function Before\n")
+	catalog := liveTestCatalog(t, root)
+	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(func() { testutil.FailErr(t, "drain live catalog", catalog.Drain(context.Background())) })
+	enumerate := func() declindex.DeclarationResult {
+		t.Helper()
+		result, err := catalog.Trees.EnumerateDeclarations(t.Context(), DeclarationQuery{
+			ProjectID: "project",
+			Root:      Root{ID: "root", Path: root},
+			Scope:     FileScope{IncludeHidden: true},
+			Extractor: &stubDeclExtractor{version: "live-v1"},
+		})
+		testutil.FailErr(t, "enumerate live declarations", err)
+		return result
+	}
+	testutil.WaitFor(t, "a lookup answers without walking the tree", func() bool { return enumerate().TreeWalks == 0 })
+	writeDeclFile(t, root, "a.go", "DECL function After\n")
+	testutil.WaitFor(t, "a lookup shows the edited declaration", func() bool {
+		rows := enumerate().Rows
+		return len(rows) == 1 && rows[0].Name == "After"
+	})
 }
 
 func TestLiveCatalogKeepsChangedContentAsCandidateWithUnchangedMetadata(t *testing.T) {

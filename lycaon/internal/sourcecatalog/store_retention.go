@@ -23,18 +23,11 @@ import (
 // long after its last write was left behind by an interrupted engine.
 const structuralScratchGrace = time.Minute
 
-// ReconcileTreeStores expires unused generations and reclaims inactive storage toward the retention target.
-func (c *TreeStores) ReconcileTreeStores(ctx context.Context) (int, error) {
-	return c.reconcileTreeStores(ctx, defaultTreeStorePolicy())
-}
-
-func hasAnySuffix(name string, suffixes []string) bool {
-	for _, s := range suffixes {
-		if s != "" && strings.HasSuffix(name, s) {
-			return true
-		}
-	}
-	return false
+// ReconcileTreeStores expires unused generations, removes declarations of roots
+// that attached does not hold, and reclaims inactive storage toward the
+// retention target.
+func (c *TreeStores) ReconcileTreeStores(ctx context.Context, attached []string) (int, error) {
+	return c.reconcileTreeStores(ctx, attached, defaultTreeStorePolicy())
 }
 
 func (c *TreeStores) admitDeclarationStore(ctx context.Context, rootPath, file string, admit func() error) error {
@@ -53,48 +46,60 @@ func (c *TreeStores) admitDeclarationStore(ctx context.Context, rootPath, file s
 	}
 }
 
-func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePolicy) (int, error) {
+// storedFile is one entry of the folders that hold rebuildable storage.
+type storedFile struct {
+	os.DirEntry
+	path string
+	// database is path without a sidecar's suffix.
+	database   string
+	unattached bool
+}
+
+// storedFiles lists generations and declarations. Only a declaration file's
+// name says which attached root it belongs to.
+func (c *TreeStores) storedFiles(attached []string) ([]storedFile, error) {
+	treeDir, err := c.treeDirPath()
+	if err != nil {
+		return nil, err
+	}
+	declarationDir, err := c.declarationDirPath()
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]bool, len(attached))
+	for _, root := range attached {
+		held[declindex.AttachmentOf(cleanAbs(root))] = true
+	}
+	var files []storedFile
+	for _, dir := range []string{treeDir, declarationDir} {
+		holds.filesystemCall()
+		entries, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			file := storedFile{DirEntry: entry, path: filepath.Join(dir, entry.Name())}
+			file.database = file.path
+			for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
+				file.database = strings.TrimSuffix(file.database, suffix)
+			}
+			file.unattached = dir == declarationDir && !held[declindex.FileAttachment(entry.Name())]
+			files = append(files, file)
+		}
+	}
+	return files, nil
+}
+
+func (c *TreeStores) reconcileTreeStores(ctx context.Context, attached []string, policy treeStorePolicy) (int, error) {
 	if c == nil || policy.retention <= 0 {
 		return 0, nil
 	}
-	type storeDir struct {
-		dir          string
-		suffixes     []string
-		cleanScratch bool
-		entries      []os.DirEntry
-	}
-	treeDir, err := c.treeDirPath()
-	if err != nil {
+	entries, err := c.storedFiles(attached)
+	if err != nil || len(entries) == 0 {
 		return 0, err
-	}
-	sources := []storeDir{{
-		dir:          treeDir,
-		suffixes:     []string{treeFileSuffix, structuralFileSuffix},
-		cleanScratch: true,
-	}}
-	if declSrc, declErr := c.declManager().RetentionSource(); declErr != nil {
-		return 0, declErr
-	} else if declSrc.Dir != "" && declSrc.Suffix != "" {
-		sources = append(sources, storeDir{
-			dir:      declSrc.Dir,
-			suffixes: []string{declSrc.Suffix},
-		})
-	}
-	totalEntries := 0
-	for i := range sources {
-		holds.filesystemCall()
-		entries, readErr := os.ReadDir(sources[i].dir)
-		if errors.Is(readErr, os.ErrNotExist) {
-			continue
-		}
-		if readErr != nil {
-			return 0, readErr
-		}
-		sources[i].entries = entries
-		totalEntries += len(entries)
-	}
-	if totalEntries == 0 {
-		return 0, nil
 	}
 	// Generations no store has open are claimed before their files are
 	// checkpointed or removed; a store opening one waits for this pass.
@@ -115,12 +120,11 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 		open[file] = struct{}{}
 	}
 	gate.files = map[string]bool{}
-	for _, src := range sources {
-		for _, entry := range src.entries {
-			file := filepath.Join(src.dir, entry.Name())
-			if _, live := open[file]; !live {
-				gate.files[file] = true
-			}
+	present := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		present[entry.path] = true
+		if _, live := open[entry.database]; !live {
+			gate.files[entry.database] = true
 		}
 	}
 	c.treeLifecycle.Unlock()
@@ -136,68 +140,77 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 	var kept []generation
 	var total int64
 	scratch := 0
-	for _, src := range sources {
-		for _, entry := range src.entries {
-			if err := ctx.Err(); err != nil {
-				return removed, err
-			}
-			name := entry.Name()
-			if entry.IsDir() {
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		name, file := entry.Name(), entry.path
+		if strings.HasPrefix(name, "structural-") && strings.HasSuffix(name, ".tmp") {
+			info, infoErr := entry.Info()
+			if infoErr != nil || time.Since(info.ModTime()) < structuralScratchGrace {
 				continue
 			}
-			file := filepath.Join(src.dir, name)
-			if src.cleanScratch && strings.HasPrefix(name, "structural-") && strings.HasSuffix(name, ".tmp") {
-				info, infoErr := entry.Info()
-				if infoErr != nil || time.Since(info.ModTime()) < structuralScratchGrace {
-					continue
-				}
-				holds.filesystemCall()
-				if removeErr := os.Remove(file); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-					errs = append(errs, removeErr)
-					continue
-				}
-				scratch++
+			holds.filesystemCall()
+			if removeErr := os.Remove(file); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				errs = append(errs, removeErr)
 				continue
 			}
-			if !hasAnySuffix(name, src.suffixes) {
-				continue
+			scratch++
+			continue
+		}
+		if file != entry.database {
+			// A sidecar alone is what a failed removal left.
+			if _, live := open[entry.database]; !live && !present[entry.database] {
+				errs = append(errs, removeTreeStore(entry.database))
 			}
-			if _, live := open[file]; live {
-				_, size, statErr := statTreeStore(file)
-				if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-					errs = append(errs, statErr)
-				}
-				total += size
-				continue
-			}
-			lastUsed, _, statErr := statTreeStore(file)
-			if statErr != nil {
-				if !errors.Is(statErr, os.ErrNotExist) {
-					errs = append(errs, statErr)
-				}
-				continue
-			}
-			if lastUsed.Before(cutoff) {
-				if removeErr := removeTreeStore(file); removeErr != nil {
-					errs = append(errs, removeErr)
-					continue
-				}
-				removed++
-				continue
-			}
-			if cpErr := checkpointTreeStore(ctx, file, policy.vacuumPages); cpErr != nil {
-				errs = append(errs, cpErr)
-			}
-			lastUsed, size, statErr := statTreeStore(file)
-			if statErr != nil {
-				if !errors.Is(statErr, os.ErrNotExist) {
-					errs = append(errs, statErr)
-				}
-				continue
+			continue
+		}
+		if !strings.HasSuffix(name, treeFileSuffix) && !strings.HasSuffix(name, structuralFileSuffix) {
+			continue
+		}
+		if _, live := open[file]; live {
+			_, size, statErr := statTreeStore(file)
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				errs = append(errs, statErr)
 			}
 			total += size
-			kept = append(kept, generation{file: file, lastUsed: lastUsed, bytes: size})
+			continue
 		}
+		if entry.unattached {
+			if removeErr := removeTreeStore(file); removeErr != nil {
+				errs = append(errs, removeErr)
+				continue
+			}
+			removed++
+			continue
+		}
+		lastUsed, _, statErr := statTreeStore(file)
+		if statErr != nil {
+			if !errors.Is(statErr, os.ErrNotExist) {
+				errs = append(errs, statErr)
+			}
+			continue
+		}
+		if lastUsed.Before(cutoff) {
+			if removeErr := removeTreeStore(file); removeErr != nil {
+				errs = append(errs, removeErr)
+				continue
+			}
+			removed++
+			continue
+		}
+		if cpErr := checkpointTreeStore(ctx, file, policy.vacuumPages); cpErr != nil {
+			errs = append(errs, cpErr)
+		}
+		lastUsed, size, statErr := statTreeStore(file)
+		if statErr != nil {
+			if !errors.Is(statErr, os.ErrNotExist) {
+				errs = append(errs, statErr)
+			}
+			continue
+		}
+		total += size
+		kept = append(kept, generation{file: file, lastUsed: lastUsed, bytes: size})
 	}
 	sort.Slice(kept, func(i, j int) bool { return kept[i].lastUsed.Before(kept[j].lastUsed) })
 	for _, g := range kept {
@@ -312,7 +325,7 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	retirement := c.beginRootRetirement("", rootPath, true, false, false)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
-	return retirement.finish(ctx)
+	return errors.Join(c.releaseDeclarationRoot(ctx, rootPath), retirement.finish(ctx))
 }
 
 type retiredTreeEntry struct {

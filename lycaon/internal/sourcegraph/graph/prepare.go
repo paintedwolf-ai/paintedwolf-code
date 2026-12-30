@@ -3,7 +3,9 @@ package graph
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -13,140 +15,93 @@ import (
 // syntax entries load no extra parsers.
 func (s *Source) prepareParsers(ctx context.Context, tables []string, want demand, prefix string) error {
 	loader, ok := s.parser.(ParserLoader)
-	if !ok {
+	if !ok || len(s.inventory) == 0 {
 		return nil
 	}
-	if prefix == "" && s.canProject(tables) {
-		if s.compact != nil {
-			return nil
-		}
-	} else if !s.willColdParse(want, prefix) {
+	if len(want) == 0 && !slices.Contains(tables, "comparison") {
 		return nil
 	}
-	var toParse []File
-	for _, f := range s.modules.known {
-		if prefix != "" && !relation.MatchesPrefix(f.Path, prefix) {
-			continue
-		}
-		if _, ok := providers[f.Lang]; !ok || f.Size > MaxFileBytes {
-			continue
-		}
-		if s.cache.has(key{s.id.RootID, s.id.Visibility, s.version, f}) {
-			continue
-		}
-		toParse = append(toParse, f)
-	}
-	if len(toParse) == 0 {
+	if s.live != nil && s.live.answers(want, prefix, nil, relation.Room(ctx)) {
 		return nil
 	}
-	return loader.PrepareParsers(ctx, toParse)
-}
-
-type liveAction uint8
-
-const (
-	liveKeep liveAction = iota
-	liveTrim
-	liveDrop
-)
-
-// liveReuse decides whether the current live analysis can serve (want, prefix),
-// must be trimmed back to liveMark, or must be dropped without rollback.
-func (s *Source) liveReuse(want demand, prefix string) liveAction {
-	if s.live == nil || s.live.answers(want, prefix) {
-		return liveKeep
-	}
-	switch {
-	case s.trimmable():
-		return liveTrim
-	case s.live.prefix != prefix:
-		return liveDrop
-	default:
-		return liveKeep
-	}
-}
-
-func (s *Source) willColdParse(want demand, prefix string) bool {
-	if s.live != nil && s.liveReuse(want, prefix) == liveKeep {
-		return false
-	}
-	for _, rel := range semantic {
-		if want[rel] {
-			return true
+	var pending []File
+	for _, f := range s.inventory {
+		if prefix != "" && !strings.HasPrefix(f.Path, prefix) {
+			continue
 		}
+		if _, supported := providers[f.Lang]; !supported || f.Size > MaxFileBytes {
+			continue
+		}
+		if s.cache != nil {
+			k := key{s.id.RootID, s.id.Visibility, s.version, f}
+			if s.cache.hasSyntax(k) {
+				continue
+			}
+		}
+		pending = append(pending, f)
 	}
-	return false
+	if len(pending) == 0 {
+		return nil
+	}
+	return loader.PrepareParsers(ctx, pending)
 }
 
-// A lease pins each unit once. Later statements derive only newly requested
-// rows from those units. Older exported slices are never reused as builders.
+// analyze keeps one analysis, built for exactly the relations, files and room
+// asked for. It is never extended: a statement gets the rows it would get alone.
 func (s *Source) analyze(ctx context.Context, want demand, prefix string) error {
-	// A differently scoped analysis spends the budget differently, so
-	// reusing it would make one statement's rows depend on earlier ones.
-	switch s.liveReuse(want, prefix) {
-	case liveKeep:
-	case liveTrim:
-		s.live = nil
-		s.rollback(s.liveMark)
-	case liveDrop:
-		// Later state holds charges past the mark; keep them until Close.
-		s.live = nil
+	var ext *summaryView
+	if s.prefixBind != nil {
+		ext = s.prefixBind.index
 	}
-	missing := demand{}
-	for _, rel := range semantic {
-		if want[rel] && (s.live == nil || !s.live.request[rel]) {
-			missing[rel] = true
-		}
-	}
-	if len(missing) == 0 {
+	if s.live != nil && s.live.answers(want, prefix, ext, relation.Room(ctx)) {
 		return nil
 	}
-	mark := len(s.releases)
-	prior := s.live
+	s.dropLive()
 	defer func() {
-		if s.live == prior {
-			s.rollback(mark)
+		if s.live == nil {
+			rollbackSlice(&s.liveReleases, 0)
 		}
 	}()
-	a := newAnalysis(make(rows), missing)
+	request := demand{}
+	for _, rel := range semantic {
+		if want[rel] {
+			request[rel] = true
+		}
+	}
+	a := newAnalysis(make(rows), request)
 	a.prefix = prefix
-	a.files(s.inventory, s.partial, s.modules)
-	for rel := range missing {
+	a.extIndex = ext
+	a.room = relation.Room(ctx)
+	a.files(s.inventory, s.partial)
+	if ext != nil {
+		a.layout = ext.layout
+	} else {
+		maps.Copy(a.layout, s.outer)
+	}
+	for rel := range request {
 		a.rows[rel] = nil
 	}
-	if prior == nil {
-		if err := s.cold(ctx, a); err != nil {
-			return err
-		}
-	} else {
-		if err := s.extend(ctx, a, prior); err != nil {
-			return err
-		}
+	if err := s.cold(ctx, a); err != nil {
+		return err
 	}
-	if missing[packageRelation] {
+	if request[packageRelation] {
 		a.requirements = s.requirements
 		if err := a.packageEvidence(ctx); err != nil {
 			return err
 		}
 	}
-	if err := a.resolve(ctx); err != nil {
+	if err := a.resolve(ctx, s); err != nil {
 		return err
 	}
-	if prior != nil {
-		a.include(prior)
-	}
 	a.finish()
-	if prior == nil {
-		s.liveMark = mark
-	}
 	s.live = a
 	return nil
 }
 
 // answers reports whether this analysis was built for exactly want's
-// relations over the same files.
-func (a *analysis) answers(want demand, prefix string) bool {
-	if a.prefix != prefix {
+// relations over the same files, export-index state and room.
+func (a *analysis) answers(want demand, prefix string, ext *summaryView, room int64) bool {
+	if a.prefix != prefix || a.extIndex != ext || a.room != room {
 		return false
 	}
 	for _, rel := range semantic {
@@ -157,40 +112,17 @@ func (a *analysis) answers(want demand, prefix string) bool {
 	return true
 }
 
-// scopeInventory applies the inventory and folder prefix to a once, excluding
-// every file outside a.prefix and returning the known files inside scope. Both
-// cold and extend call it so excluded files are always recorded identically.
-func (s *Source) scopeInventory(a *analysis, emitUncertain bool) []File {
+func (s *Source) cold(ctx context.Context, a *analysis) error {
 	if a.prefix == "" {
-		if emitUncertain {
-			for _, f := range s.modules.uncertain {
-				a.omit(f, "inventory_partial")
-			}
-		}
-		return s.modules.known
-	}
-	for _, f := range s.modules.uncertain {
-		if relation.MatchesPrefix(f.Path, a.prefix) {
-			if emitUncertain {
-				a.omit(f, "inventory_partial")
-			}
-		} else {
-			a.exclude(f)
-		}
+		return s.coldFiles(ctx, a, s.inventory)
 	}
 	var scoped []File
-	for _, f := range s.modules.known {
+	for _, f := range s.inventory {
 		if relation.MatchesPrefix(f.Path, a.prefix) {
 			scoped = append(scoped, f)
-		} else {
-			a.exclude(f)
 		}
 	}
-	return scoped
-}
-
-func (s *Source) cold(ctx context.Context, a *analysis) error {
-	return s.coldFiles(ctx, a, s.scopeInventory(a, true))
+	return s.coldFiles(ctx, a, scoped)
 }
 
 const authorityChunk = 64
@@ -236,6 +168,9 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 		case errors.Is(err, errParse), errors.Is(err, ErrSyntax):
 			inputs[ord].reason = "parse_error"
 			continue
+		case errors.Is(err, ErrSourceChanged):
+			inputs[ord].reason = "source_changed"
+			continue
 		case errors.Is(err, ErrLimit):
 			inputs[ord].reason = "resource_limit"
 			continue
@@ -255,12 +190,12 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 		var summary *declarationSummary
 		cost := a.request.estimate(u)
 		if len(a.request) == 1 && a.request["definitions"] {
-			summary = reader.declarations(e, f, a.moduleIndex.knownModuleNames(f)[0])
+			summary = reader.declarations(e, f, a.layout.moduleNames(f)[0])
 			if summary != nil {
 				cost = 4096 + int64(len(summary.items))*512
 			}
 		}
-		if err := s.charge(ctx, cost); err != nil {
+		if err := s.chargeTo(ctx, &s.liveReleases, cost); err != nil {
 			s.cache.unpin(e)
 			if errors.Is(err, ErrLimit) {
 				a.omit(f, "resource_limit")
@@ -268,7 +203,7 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 			}
 			return err
 		}
-		s.releases = append(s.releases, func() { s.cache.unpin(e) })
+		s.liveReleases = append(s.liveReleases, func() { s.cache.unpin(e) })
 		if summary != nil {
 			a.projectDeclarations(root, u, summary)
 			continue
@@ -281,53 +216,10 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 	return nil
 }
 
-func (s *Source) extend(ctx context.Context, a, prior *analysis) error {
-	s.scopeInventory(a, false)
-	for _, gap := range prior.omissions {
-		if gap.file.Path != "" {
-			if gap.reason == "visibility_recovery" {
-				a.recordOmission(gap.file, gap.reason)
-			} else {
-				a.omit(gap.file, gap.reason)
-			}
-		}
-	}
-	for _, d := range prior.docs {
-		// Old rows stay charged. Scratch used for the new projection is admitted
-		// before rebuilding transient bindings from the pinned syntax.
-		if err := s.charge(ctx, a.request.estimate(d.unit)); err != nil {
-			return err
-		}
-		if err := a.index(ctx, fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version), d.unit); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (a *analysis) include(prior *analysis) {
-	if !a.request.bindings() && prior.request.bindings() {
-		for i, d := range prior.docs {
-			a.docs[i].returns = d.returns
-		}
-	}
-	for rel := range prior.request {
-		a.rows[rel] = prior.rows[rel]
-		a.request[rel] = true
-	}
-	for k, v := range prior.counts {
-		if k.relation != "files" && slices.Contains(semantic, k.relation) {
-			a.counts[k] = v
-		}
-	}
-	for _, row := range prior.rows["diagnostics"] {
-		if row[diagnosticRelation] != "files" {
-			a.rows["diagnostics"] = append(a.rows["diagnostics"], row)
-		}
-	}
-}
-
 type omission struct {
 	file   File
 	reason string
+	// loss is what a file with a syntax error may hide. Of any other file
+	// nothing is known.
+	loss *loss
 }

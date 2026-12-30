@@ -21,13 +21,15 @@ var generalTagsQueries = map[string]string{
   (type_qualifier) @_qual
   declarator: (init_declarator declarator: (identifier) @name)
   (#eq? @_qual "const")) @definition.constant
+(preproc_function_def name: (identifier) @name) @definition.macro
 `,
 	"c_sharp": `
-(method_declaration name: (identifier) @name) @definition.method
-(class_declaration name: (identifier) @name) @definition.class
-(interface_declaration name: (identifier) @name) @definition.interface
-(enum_declaration name: (identifier) @name) @definition.type
-(constructor_declaration name: (identifier) @name) @definition.constructor
+; Recovery can leave a declaration without its field names.
+(method_declaration (identifier) @name . [(type_parameter_list) (parameter_list)]) @definition.method
+(class_declaration (identifier) @name) @definition.class
+(interface_declaration (identifier) @name) @definition.interface
+(enum_declaration (identifier) @name) @definition.type
+(constructor_declaration (identifier) @name) @definition.constructor
 `,
 	"cpp": `
 (function_definition
@@ -43,6 +45,7 @@ var generalTagsQueries = map[string]string{
   (type_qualifier) @_qual
   declarator: (init_declarator declarator: (identifier) @name)
   (#eq? @_qual "const")) @definition.constant
+(preproc_function_def name: (identifier) @name) @definition.macro
 `,
 	"dart": `
 (class_definition name: (identifier) @name) @definition.class
@@ -84,6 +87,9 @@ var generalTagsQueries = map[string]string{
 (generator_function_declaration name: (identifier) @name) @definition.function
 (class_declaration name: (identifier) @name) @definition.class
 (method_definition name: (property_identifier) @name) @definition.method
+(lexical_declaration
+  "const"
+  (variable_declarator name: (identifier) @name)) @definition.constant
 `,
 	"kotlin": `
 (class_declaration "interface" (type_identifier) @name) @definition.interface
@@ -109,6 +115,7 @@ var generalTagsQueries = map[string]string{
 (struct_item name: (type_identifier) @name) @definition.type
 (enum_item name: (type_identifier) @name) @definition.type
 (trait_item name: (type_identifier) @name) @definition.type
+(macro_definition name: (identifier) @name) @definition.macro
 `,
 	"scala": `
 (trait_definition name: (identifier) @name) @definition.interface
@@ -180,11 +187,26 @@ var generalTagsQueries = map[string]string{
   target: (identifier) @_def
   (arguments (identifier) @name)
   (#match? @_def "^(def|defp|defmacro|defmacrop|defguard|defguardp)$")) @definition.function
+(call
+  target: (identifier) @_def
+  (arguments (binary_operator
+    left: [(call target: (identifier) @name) (identifier) @name]
+    operator: "when"))
+  (#match? @_def "^(def|defp|defmacro|defmacrop|defguard|defguardp)$")) @definition.function
 `,
 	"julia": `
 (function_definition (signature (call_expression (identifier) @name))) @definition.function
-(assignment (call_expression (identifier) @name)) @definition.function
+(assignment (call_expression . (identifier) @name) . (operator)) @definition.function
 (struct_definition (type_head (identifier) @name)) @definition.type
+(macro_definition (signature (call_expression . (identifier) @name))) @definition.macro
+`,
+	"cairo": `
+(function_item (function name: (identifier) @name)) @definition.function
+(struct_item name: (type_identifier) @name) @definition.type
+(enum_item name: (type_identifier) @name) @definition.type
+(trait_item name: (type_identifier) @name) @definition.interface
+(mod_item name: (identifier) @name) @definition.module
+(type_item name: (type_identifier) @name) @definition.type
 `,
 	"r": `
 (binary_operator

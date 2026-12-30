@@ -221,7 +221,7 @@ func TestPinnedTreeSurvivesExpiredOverBudgetReconciliation(t *testing.T) {
 	for _, file := range []string{store.file, store.structureFile} {
 		testutil.FailErr(t, "expire active generation", os.Chtimes(file, aged, aged))
 	}
-	removed, err := catalog.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: time.Hour, maxBytes: 1, vacuumPages: 2048})
+	removed, err := catalog.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: time.Hour, maxBytes: 1, vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile with held generation", err)
 	if removed != 0 {
 		t.Fatalf("removed held stores: %d", removed)

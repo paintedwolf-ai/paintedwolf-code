@@ -16,14 +16,14 @@ import (
 func TestWarmCoalescesWhileWorkerOwnsPublication(t *testing.T) {
 	m := newTestManager(t)
 	root := t.TempDir()
-	store, err := m.StoreFor(t.Context(), "k", "p", "r", root)
+	store, err := m.StoreFor(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root})
 	testutil.FailErr(t, "open warm store", err)
 	ext := &testVersionedExtractor{version: "v1"}
 	started := make(chan struct{})
 	release := make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
-	m.Warm(t.Context(), "k", "p", "r", root, ext, func(context.Context) {
+	m.Warm(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root}, ext, func(context.Context) {
 		close(started)
 		<-release
 	})
@@ -31,7 +31,7 @@ func TestWarmCoalescesWhileWorkerOwnsPublication(t *testing.T) {
 	store.mu.Lock()
 	done := store.warmDone
 	store.mu.Unlock()
-	m.Warm(t.Context(), "k", "p", "r", root, ext, func(context.Context) {
+	m.Warm(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root}, ext, func(context.Context) {
 		t.Error("second worker ran during active warm")
 	})
 	store.mu.Lock()

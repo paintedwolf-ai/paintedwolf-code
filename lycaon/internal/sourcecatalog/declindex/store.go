@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
 
@@ -74,7 +75,21 @@ func (m *Manager) stampOf(info os.FileInfo) FileStamp {
 	if m != nil && m.host.StampOf != nil {
 		return m.host.StampOf(info)
 	}
-	return FileStamp{Modified: info.ModTime().UnixNano(), Changed: info.ModTime().UnixNano()}
+	return defaultFileStamp(info)
+}
+
+func (m *Manager) changeFloor(file *os.File) ChangeFloor {
+	if m != nil && m.host.ChangeFloor != nil {
+		return m.host.ChangeFloor(file)
+	}
+	return fspath.FileChangeFloor(file)
+}
+
+func (m *Manager) yieldBackground(ctx context.Context) error {
+	if m.host.YieldBackground != nil {
+		return m.host.YieldBackground(ctx)
+	}
+	return ctx.Err()
 }
 
 func (m *Manager) pathAllowed(rel string, scope Scope) bool {
@@ -84,8 +99,33 @@ func (m *Manager) pathAllowed(rel string, scope Scope) bool {
 	return true
 }
 
-// StoreFor returns or creates the declaration Store for a canonical root key.
-func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath string) (*Store, error) {
+// AttachmentOf is the part of a store's file name that every store of one
+// attached root shares, so a file still says whose it is after a restart.
+func AttachmentOf(attachedRoot string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(attachedRoot)))
+	return hex.EncodeToString(sum[:16])
+}
+
+// FileAttachment returns the AttachmentOf part of a store's file name.
+func FileAttachment(name string) string {
+	attachment, _, _ := strings.Cut(name, "-")
+	return attachment
+}
+
+// Files returns the files of the registered stores, open or not.
+func (m *Manager) Files() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	files := make([]string, 0, len(m.stores))
+	for _, s := range m.stores {
+		files = append(files, s.file)
+	}
+	return files
+}
+
+// StoreFor returns or creates the declaration Store of tree.
+func (m *Manager) StoreFor(ctx context.Context, tree Tree) (*Store, error) {
+	key, projectID, rootID, rootPath := tree.Key, tree.ProjectID, tree.RootID, tree.RootPath
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -131,7 +171,7 @@ func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath
 			return nil, err
 		}
 		sum := sha256.Sum256([]byte(schema + "\x00" + key))
-		file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)
+		file := filepath.Join(dir, AttachmentOf(tree.attached())+"-"+hex.EncodeToString(sum[:])+declarationFileSuffix)
 
 		var admitted *Store
 		var retryWait <-chan struct{}
@@ -165,6 +205,7 @@ func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath
 				projectID: projectID,
 				rootID:    rootID,
 				rootPath:  rootPath,
+				attached:  tree.attached(),
 				file:      file,
 			}
 			s.lastUsedNano.Store(time.Now().UnixNano())
@@ -232,8 +273,9 @@ func (m *Manager) evictIdleDBs(keep *Store) {
 	}
 }
 
-// Invalidate marks affected stores dirty using a caller-supplied root matcher.
-func (m *Manager) Invalidate(match func(storeRootPath string) ([]string, bool)) {
+// Invalidate ends the coverage of every store whose root affected accepts. The
+// next lookup finds the changed files from their own metadata and bytes.
+func (m *Manager) Invalidate(affected func(storeRootPath string) bool) {
 	if m == nil {
 		return
 	}
@@ -245,11 +287,9 @@ func (m *Manager) Invalidate(match func(storeRootPath string) ([]string, bool)) 
 	m.mu.Unlock()
 
 	for _, s := range stores {
-		changed, relevant := match(s.rootPath)
-		if !relevant {
-			continue
+		if affected(s.rootPath) {
+			s.invalidate()
 		}
-		s.markDirty(changed)
 	}
 }
 
@@ -344,6 +384,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 	if m == nil {
 		return nil
 	}
+	var errs []error
 	type retiringEntry struct {
 		key   string
 		store *Store
@@ -465,6 +506,21 @@ func (m *Manager) Clear(_ context.Context) {
 	_ = m.retire(func(*Store) bool { return true }, false, false, false)
 }
 
+// ReleaseRoot retires and unlinks all stores of the attached root rootPath.
+func (m *Manager) ReleaseRoot(_ context.Context, rootPath string) error {
+	rootPath = filepath.Clean(strings.TrimSpace(rootPath))
+	return m.retire(func(s *Store) bool {
+		return s.attached == rootPath || filepath.Clean(s.rootPath) == rootPath
+	}, true, false, false)
+}
+
+// SuspendProject retires all stores belonging to projectID without unlinking DB files.
+func (m *Manager) SuspendProject(projectID string) {
+	_ = m.retire(func(s *Store) bool {
+		return s.projectID == projectID
+	}, false, false, false)
+}
+
 func bindingMatcher(projectID, rootPath string) func(*Store) bool {
 	projectID = strings.TrimSpace(projectID)
 	rootPath = strings.TrimSpace(rootPath)
@@ -520,6 +576,7 @@ type Store struct {
 	projectID    string
 	rootID       string
 	rootPath     string
+	attached     string
 	file         string
 	lastUsedNano atomic.Int64
 
@@ -551,6 +608,7 @@ type Store struct {
 	retireErr       error
 	retireDone      chan struct{}
 	touched         time.Time
+	// invalidationSeq counts from zero in each Store, so it is never stored.
 	invalidationSeq uint64
 	dirtyAllSeq     uint64
 	dirtyPathSeq    map[string]uint64
@@ -699,6 +757,21 @@ func (s *Store) releaseDB() {
 	}
 }
 
+// openFile opens the store's file and stamps its use for retention.
+func (s *Store) openFile(ctx context.Context) (*sql.DB, error) {
+	if s.manager != nil && s.manager.host.AwaitFile != nil {
+		if err := s.manager.host.AwaitFile(ctx, s.file); err != nil {
+			return nil, err
+		}
+	}
+	db, err := openDB(ctx, s.file)
+	if err == nil {
+		now := time.Now()
+		_ = os.Chtimes(s.file, now, now)
+	}
+	return db, err
+}
+
 // acquireDB acquires a leased *sql.DB handle verified for parserVersion.
 func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, metaRecord, func(), error) {
 	for {
@@ -762,7 +835,7 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 		db := existingDB
 		var openErr error
 		if db == nil {
-			db, openErr = openDB(ctx, s.file)
+			db, openErr = s.openFile(ctx)
 			if openErr == nil {
 				s.bindDatabaseFile(ctx, db)
 			}
@@ -836,6 +909,12 @@ func (s *Store) touchIfDue() {
 	file := s.file
 	s.mu.Unlock()
 	_ = os.Chtimes(file, now, now)
+}
+
+func (s *Store) hasCoverage(parser string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.retired && s.coverage != nil && s.coverage.parserVersion == parser
 }
 
 // bindDatabaseFile runs during an exclusive switch with no live DB leases.

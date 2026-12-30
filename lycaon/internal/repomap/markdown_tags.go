@@ -69,7 +69,7 @@ func markdownTags(src []byte) tagParseResult {
 	if out.failure != nil {
 		return tagParseResult{failure: out.failure}
 	}
-	out.facts.Definitions = definitionSpans(out.facts.Tags)
+	out.facts.Definitions = definitionSpans(out.facts.Tags, len(src))
 	out.facts.HasTagger = true
 	return out
 }
