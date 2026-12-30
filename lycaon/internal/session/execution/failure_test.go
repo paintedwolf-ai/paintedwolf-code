@@ -2,9 +2,11 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -71,9 +73,51 @@ func TestStatusPublishIdleWithMessageOverride(t *testing.T) {
 	sessionStore := storetest.New(t, "proj-1")
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
 	testutil.FailErr(t, "create session", err)
+	const persistedAnswer = "Persisted assistant closeout answer."
+	testutil.FailErr(t, "append assistant message", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{
+		ID:      "assistant-1",
+		Role:    api.MessageRoleAssistant,
+		Content: persistedAnswer,
+		Origin:  api.MessageOriginModel,
+	}))
+
 	hub := events.NewMemoryHub()
+	stream, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{Project: "proj-1", Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "subscribe", err)
+	defer unsubscribe()
+
 	status := NewStatus(sessionStore.Sessions, sessionStore.Transcript)
 	status.SetPublisher(&events.Publisher{Hub: hub})
+
+	readSessionEvent := func(label string) api.SessionEvent {
+		t.Helper()
+		select {
+		case env := <-stream:
+			var ev api.SessionEvent
+			testutil.FailErr(t, label+" unmarshal SessionEvent", json.Unmarshal(env.Data, &ev))
+			return ev
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: timed out waiting for idle event", label)
+			return api.SessionEvent{}
+		}
+	}
+
 	status.PublishIdle(t.Context(), sess.ID, api.SessionIdleDispositionCompleted)
-	status.PublishIdleWithMessage(t.Context(), sess.ID, api.SessionIdleDispositionCompleted, "Workflow phase plan is waiting on open gate(s): test (WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT).")
+	fallbackEv := readSessionEvent("PublishIdle")
+	if fallbackEv.ID != sess.ID || fallbackEv.Status != api.SessionStatusIdle || fallbackEv.IdleDisposition != api.SessionIdleDispositionCompleted {
+		t.Fatalf("PublishIdle event = %+v, want idle/completed for %s", fallbackEv, sess.ID)
+	}
+	if fallbackEv.LastMessage != persistedAnswer {
+		t.Fatalf("PublishIdle LastMessage = %q, want persisted answer %q", fallbackEv.LastMessage, persistedAnswer)
+	}
+
+	const override = "Workflow phase plan is waiting on open gate(s): test (WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT)."
+	status.PublishIdleWithMessage(t.Context(), sess.ID, api.SessionIdleDispositionCompleted, "  "+override+"  ")
+	overrideEv := readSessionEvent("PublishIdleWithMessage")
+	if overrideEv.ID != sess.ID || overrideEv.Status != api.SessionStatusIdle || overrideEv.IdleDisposition != api.SessionIdleDispositionCompleted {
+		t.Fatalf("PublishIdleWithMessage event = %+v, want idle/completed for %s", overrideEv, sess.ID)
+	}
+	if overrideEv.LastMessage != override {
+		t.Fatalf("PublishIdleWithMessage LastMessage = %q, want %q", overrideEv.LastMessage, override)
+	}
 }
