@@ -72,9 +72,8 @@ it("pages retained tool content, retries once on expired cursor, and marks parti
   document.body.appendChild(hostEl);
   const unregisterView = registerFindableView({
     id: "test-find",
-    kind: "dom",
-    label: "Test",
     rootEl: () => hostEl,
+    scrollMatchIntoView: () => {},
   });
   setPrimaryFindableView("test-find");
   const dispose = createRoot((end) => {
