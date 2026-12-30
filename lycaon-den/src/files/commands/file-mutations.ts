@@ -70,6 +70,7 @@ export async function writeFileContent(
     content: string;
     encoding: SourceEncoding;
     baseSha256: string;
+    worktreeId?: string | readonly string[];
   },
   sessionId?: string,
 ): Promise<FilePutResult> {
@@ -85,6 +86,7 @@ export async function writeFileContent(
         base_sha256: args.baseSha256,
       },
       sessionId,
+      ...(args.worktreeId !== undefined ? [args.worktreeId] : []),
     );
     return { ok: true, sha256: res.sha256 };
   } catch (err) {
