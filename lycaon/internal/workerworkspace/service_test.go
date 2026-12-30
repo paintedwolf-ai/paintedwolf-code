@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -37,16 +36,12 @@ import (
 )
 
 type countingBranches struct {
-	inner     worker.WorkerBranches
+	workerworkspace.Branches
 	calls     atomic.Int32
 	gate      chan struct{}
 	entered   chan struct{}
 	enterOnce sync.Once
 	exited    atomic.Bool
-}
-
-func (c *countingBranches) Lineage(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error) {
-	return c.inner.Lineage(ctx, projectID, sessionID)
 }
 
 func (c *countingBranches) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
@@ -62,7 +57,7 @@ func (c *countingBranches) EnsureWorkerBranch(ctx context.Context, jobID string)
 			return nil, nil, worker.BranchEnsureReport{}, ctx.Err()
 		}
 	}
-	return c.inner.EnsureWorkerBranch(ctx, jobID)
+	return c.Branches.EnsureWorkerBranch(ctx, jobID)
 }
 
 func newTestEnv(t *testing.T) (db.Handle, *store.Repositories, project.Registry, *worker.SQLQueue, *worker.TaskReads, *project.Project, string, *wire.Session) {
@@ -256,7 +251,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	testbaseline.StageCopyEviction(t, mgr, b.Root)
 	testutil.FailErr(t, "evict before concurrent restore", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 
-	counter1 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	counter1 := &countingBranches{Branches: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc1 := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter1, Projects: projects, Incarnations: reg,
 	})
@@ -330,7 +325,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	testbaseline.StageCopyEviction(t, mgr, bCancel.Root)
 	testutil.FailErr(t, "evict before cancel test", mgr.EvictWorkerBranch(t.Context(), bCancel.Root, nil))
 
-	counter2 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	counter2 := &countingBranches{Branches: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc2 := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter2, Projects: projects, Incarnations: reg,
 	})
@@ -880,7 +875,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	bgCtx, bgCancel := context.WithCancel(t.Context())
 	defer bgCancel()
 	bg := &testBackgroundRunner{ctx: bgCtx}
-	counter := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	counter := &countingBranches{Branches: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: counter,
 		Projects: projects, Incarnations: reg, Background: bg,
