@@ -233,13 +233,13 @@ func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 	samples := []struct {
 		path string
 		body string
-		want string
+		want []string
 	}{
-		{"a.go", "package p\nfunc SharedDecl() {}\n", "SharedDecl"},
-		{"b.ts", "export function SharedDecl(): void {}\n", "SharedDecl"},
-		{"c.py", "def SharedDecl():\n    return 1\n", "SharedDecl"},
-		{"d.rs", "pub fn SharedDecl() {}\n", "SharedDecl"},
-		{"e.c", "int SharedDecl(int n) { return n; }\n", "SharedDecl"},
+		{"a.go", "package p\nfunc GoDecl() {}\n", []string{"GoDecl"}},
+		{"b.ts", "export function TsDecl(): void {}\n", []string{"TsDecl"}},
+		{"c.py", "def PyDecl():\n    return 1\n", []string{"PyDecl"}},
+		{"d.rs", "pub fn RustDecl() {}\n", []string{"RustDecl"}},
+		{"e.c", "int CDecl(int n) { return n; }\n", []string{"CDecl"}},
 	}
 
 	ctx := context.Background()
@@ -251,9 +251,15 @@ func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 			for i := range 20 {
 				s := samples[(id+i)%len(samples)]
 				got := ext.ExtractDeclarations(ctx, s.path, []byte(s.body))
-				if got.Err != nil || got.Partial || !got.Supported || len(got.Declarations) == 0 || got.Declarations[0].Name != s.want {
-					t.Errorf("worker %d sample %s: got %+v", id, s.path, got)
+				if got.Err != nil || got.Partial || !got.Supported || len(got.Declarations) != len(s.want) {
+					t.Errorf("worker %d sample %s: got %+v, want names %v", id, s.path, got, s.want)
 					return
+				}
+				for j, wantName := range s.want {
+					if got.Declarations[j].Name != wantName {
+						t.Errorf("worker %d sample %s: decl[%d] = %q, want %q (all=%+v)", id, s.path, j, got.Declarations[j].Name, wantName, got.Declarations)
+						return
+					}
 				}
 			}
 		}(worker)
