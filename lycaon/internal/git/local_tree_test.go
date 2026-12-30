@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -38,16 +39,23 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 			}
 			keep := func(name string, dir bool) bool { return name != "hidden.py" }
 			count := 0
-			err = tree.Walk(t.Context(), 10, keep, func(name string, raw []byte) error {
+			var seenOID plumbing.Hash
+			err = tree.Walk(t.Context(), 10, keep, func(name string, oid plumbing.Hash, raw []byte) error {
 				if name != "a.py" || string(raw) != "old" {
 					t.Fatalf("unexpected entry %s=%q", name, raw)
 				}
+				seenOID = oid
 				count++
 				return nil
 			})
 			testutil.FailErr(t, "walk base", err)
 			if count != 1 {
 				t.Fatalf("incorrect selection of %d paths", count)
+			}
+			gotBlob, err := tree.Blob(seenOID)
+			testutil.FailErr(t, "read blob by oid", err)
+			if string(gotBlob) != "old" {
+				t.Fatalf("Blob(%s) = %q, want %q", seenOID, gotBlob, "old")
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
@@ -111,12 +119,12 @@ func TestLocalTreeRefusesUnboundedOrIndirectReads(t *testing.T) {
 	testutil.FailErr(t, "open", err)
 	all := func(string, bool) bool { return true }
 	visited := 0
-	if err := tree.Walk(t.Context(), 2, all, func(string, []byte) error { visited++; return nil }); err == nil || visited != 2 {
+	if err := tree.Walk(t.Context(), 2, all, func(string, plumbing.Hash, []byte) error { visited++; return nil }); err == nil || visited != 2 {
 		t.Fatalf("walk past its entry bound: %d visited, %v", visited, err)
 	}
 	stop := errors.New("stop")
 	visited = 0
-	if err := tree.Walk(t.Context(), 10, all, func(string, []byte) error { visited++; return stop }); !errors.Is(err, stop) || visited != 1 {
+	if err := tree.Walk(t.Context(), 10, all, func(string, plumbing.Hash, []byte) error { visited++; return stop }); !errors.Is(err, stop) || visited != 1 {
 		t.Fatalf("visit error not returned at once: %d visited, %v", visited, err)
 	}
 	_ = tree.Close()

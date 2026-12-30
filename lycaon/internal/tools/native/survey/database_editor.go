@@ -2,23 +2,53 @@ package survey
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"path"
 	"path/filepath"
 	"strings"
 
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type databaseCapture struct {
-	file  graph.File
-	text  string
-	close func()
+	file    graph.File
+	text    string
+	blobOID plumbing.Hash
+	close   func()
+}
+
+func databaseIdentityBytes(f graph.File) int64 {
+	return int64(len(f.Path)+len(f.Lang)+len(f.Digest)) + 128
+}
+
+// classifyViewError keeps reached limits and caller cancellation as their own
+// reasons; every other failure on a pinned view reports graph.ErrRevoked.
+func classifyViewError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if errors.Is(err, graph.ErrLimit) {
+		return err
+	}
+	var memLimit *toolcontract.ProgramMemoryLimitError
+	if errors.As(err, &memLimit) {
+		return errors.Join(graph.ErrLimit, err)
+	}
+	return graph.ErrRevoked
 }
 
 // Route every draft through the same attached-root and branch checks as an
@@ -111,15 +141,22 @@ func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.Edi
 			return databaseCapture{}, graph.ErrLimit
 		}
 		resolved, err := projectpaths.ResolveRead(ctx, v.Boundary, v.Tools, abs)
-		if err != nil || resolved.Root.ID != v.Root.ID || resolved.ScopeRel != name || resolved.External {
+		if err != nil {
+			return databaseCapture{}, classifyViewError(ctx, err)
+		}
+		if resolved.Root.ID != v.Root.ID || resolved.ScopeRel != name || resolved.External {
 			return databaseCapture{}, graph.ErrRevoked
 		}
 		release, err := v.Memory.ReserveProgramState(ctx, draft.DraftBytes)
 		if err != nil {
-			return databaseCapture{}, err
+			return databaseCapture{}, classifyViewError(ctx, err)
 		}
 		doc, open, err := sourceview.OpenPinnedDocument(ctx, v.Tools, resolved)
-		if err != nil || !open || doc.ID != draft.ID || doc.Revision != draft.Revision || doc.Path != name || doc.RootID != v.Root.ID || int64(len(doc.Text)) > draft.DraftBytes {
+		if err != nil {
+			release()
+			return databaseCapture{}, classifyViewError(ctx, err)
+		}
+		if !open || doc.ID != draft.ID || doc.Revision != draft.Revision || doc.Path != name || doc.RootID != v.Root.ID || int64(len(doc.Text)) > draft.DraftBytes {
 			release()
 			return databaseCapture{}, graph.ErrRevoked
 		}
