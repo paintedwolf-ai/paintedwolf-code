@@ -292,47 +292,6 @@ func (q *Queries) ListScanSeriesRoots(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
-const markScanSeriesUnavailable = `-- name: MarkScanSeriesUnavailable :exec
-UPDATE scan_series
-SET desired_pass_id = '',
-    desired_paths_json = ?1,
-    desired_trigger = ?2,
-    dirty_since_at = '',
-    due_at = '',
-    max_due_at = '',
-    dispatch_token = '',
-    claim_heartbeat_at = '',
-    dispatch_pass_id = '',
-    dispatch_paths_json = '[]',
-    dispatch_trigger = '',
-    owes_from_order = MAX(
-        COALESCE((SELECT MAX(p.start_order) FROM security_full_passes AS p), 0) + 1,
-        COALESCE((SELECT MAX(existing.owes_from_order) FROM scan_series AS existing), 1)
-    ),
-    updated_at = ?3
-WHERE scan_series.canonical_path = ?4
-  AND scan_series.scanner_id = ?5
-`
-
-type MarkScanSeriesUnavailableParams struct {
-	DesiredPathsJson string `json:"desired_paths_json"`
-	DesiredTrigger   string `json:"desired_trigger"`
-	UpdatedAt        string `json:"updated_at"`
-	CanonicalPath    string `json:"canonical_path"`
-	ScannerID        string `json:"scanner_id"`
-}
-
-func (q *Queries) MarkScanSeriesUnavailable(ctx context.Context, arg MarkScanSeriesUnavailableParams) error {
-	_, err := q.db.ExecContext(ctx, markScanSeriesUnavailable,
-		arg.DesiredPathsJson,
-		arg.DesiredTrigger,
-		arg.UpdatedAt,
-		arg.CanonicalPath,
-		arg.ScannerID,
-	)
-	return err
-}
-
 const listScheduledScanSeries = `-- name: ListScheduledScanSeries :many
 SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, updated_at, owes_from_order FROM scan_series
 WHERE due_at != '' OR dispatch_token != ''
@@ -385,6 +344,47 @@ func (q *Queries) ListScheduledScanSeries(ctx context.Context) ([]ScanSeries, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const markScanSeriesUnavailable = `-- name: MarkScanSeriesUnavailable :exec
+UPDATE scan_series
+SET desired_pass_id = '',
+    desired_paths_json = ?1,
+    desired_trigger = ?2,
+    dirty_since_at = '',
+    due_at = '',
+    max_due_at = '',
+    dispatch_token = '',
+    claim_heartbeat_at = '',
+    dispatch_pass_id = '',
+    dispatch_paths_json = '[]',
+    dispatch_trigger = '',
+    owes_from_order = MAX(
+        COALESCE((SELECT MAX(p.start_order) FROM security_full_passes AS p), 0) + 1,
+        COALESCE((SELECT MAX(existing.owes_from_order) FROM scan_series AS existing), 1)
+    ),
+    updated_at = ?3
+WHERE scan_series.canonical_path = ?4
+  AND scan_series.scanner_id = ?5
+`
+
+type MarkScanSeriesUnavailableParams struct {
+	DesiredPathsJson string `json:"desired_paths_json"`
+	DesiredTrigger   string `json:"desired_trigger"`
+	UpdatedAt        string `json:"updated_at"`
+	CanonicalPath    string `json:"canonical_path"`
+	ScannerID        string `json:"scanner_id"`
+}
+
+func (q *Queries) MarkScanSeriesUnavailable(ctx context.Context, arg MarkScanSeriesUnavailableParams) error {
+	_, err := q.db.ExecContext(ctx, markScanSeriesUnavailable,
+		arg.DesiredPathsJson,
+		arg.DesiredTrigger,
+		arg.UpdatedAt,
+		arg.CanonicalPath,
+		arg.ScannerID,
+	)
+	return err
 }
 
 const upsertScanSeries = `-- name: UpsertScanSeries :exec
