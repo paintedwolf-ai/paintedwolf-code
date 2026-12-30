@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/workflow/runtime"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,17 +33,17 @@ type phaseExitFrameSource struct{}
 
 func (phaseExitFrameSource) BuildCoordinatorTurnFrame(context.Context, string, *api.Session) (inject.CoordinatorTurnFrame, error) {
 	return inject.CoordinatorTurnFrame{
-		RunContext: runtime.RunContext{
+		RunContext: api.CoordinatorRunContext{
 			WorkflowID:         "wf-1",
 			CurrentPhase:       "verify",
 			RunStatus:          string(api.WorkflowRunStatusRunning),
 			AdvanceWhenGateMet: string(api.AdvanceWhenGateMetCoordinator),
 		},
-		Runtime: runtime.Snapshot{
-			PhaseExit: &runtime.PhaseExitSnapshot{Kind: "proof"},
-			Phases: []runtime.PhaseSnapshot{{
+		Runtime: inject.WorkflowRuntimeSnapshot{
+			PhaseExit: &inject.PhaseExitView{Kind: "proof"},
+			Phases: []inject.WorkflowPhaseRow{{
 				ID:    "verify",
-				Gates: []runtime.GateSnapshot{{ID: "g1", Status: "passed"}},
+				Gates: []inject.WorkflowGateState{{ID: "g1", Satisfied: true}},
 			}},
 		},
 	}, nil

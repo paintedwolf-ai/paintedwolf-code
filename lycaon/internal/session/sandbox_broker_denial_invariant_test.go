@@ -148,20 +148,36 @@ func TestDenialInvariantAuthorityDetectsGrantedPortsAndPaths(t *testing.T) {
 	for _, grant := range []hitl.ApprovalGrant{
 		{
 			ID: "g-listen", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
-			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalListen, Ports: []uint16{8081}},
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category:  hitl.ApprovalGrantCategoryLocalPort,
+				Pattern:   "listen:8081",
+				LocalPort: &hitl.LocalPort{Port: 8081, Listen: true},
+			},
 		},
 		{
 			ID: "g-connect", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
-			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLoopbackConnect, Ports: []uint16{8082}},
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category:  hitl.ApprovalGrantCategoryLocalPort,
+				Pattern:   "connect:8082",
+				LocalPort: &hitl.LocalPort{Port: 8082, Connect: true},
+			},
 		},
 		{
 			ID: "g-write", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
-			Predicate:    hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryWriteRoot, Pattern: grantedWrite},
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: hitl.ApprovalGrantCategoryPath,
+				Pattern:  grantedWrite,
+				Path:     &pathgrant.Path{Path: grantedWrite, Access: pathgrant.AccessWrite},
+			},
 			ApprovedPath: grantedWrite, ResolvedPath: grantedWrite,
 		},
 		{
 			ID: "g-read", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
-			Predicate:    hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryReadPath, Pattern: grantedRead},
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: hitl.ApprovalGrantCategoryPath,
+				Pattern:  grantedRead,
+				Path:     &pathgrant.Path{Path: grantedRead, Access: pathgrant.AccessRead},
+			},
 			ApprovedPath: grantedRead, ResolvedPath: grantedRead,
 		},
 	} {
