@@ -7,7 +7,7 @@ import {
   TranscriptViewportProvider,
 } from "../../chat/stream/transcript-viewport.tsx";
 import {
-  installViewportFixtureCleanup, streamFixture, toolItem, userItem, virtualWindow,
+  installViewportFixtureCleanup, runtime, streamFixture, toolItem, userItem, virtualWindow,
 } from "../../chat/stream/transcript-viewport-test-fixture.ts";
 import { clearRevealHighlight } from "../../chat/transcript/presentation/reveal-highlight.ts";
 import {
@@ -219,9 +219,10 @@ it.each(["loaded", "rejected"])("ignores a %s search after a direct transcript j
 describe("search in a scrolling transcript", () => {
   installViewportFixtureCleanup();
 
-  it("keeps the latest messages in view when a held search finishes after the jump to latest", async () => {
+  it.each(["jump to latest", "End", "resume following"])("keeps the latest messages in view when a held search finishes after %s", async (action) => {
     const { stream, scrollTo, resize } = streamFixture({ content: 1_000, scrollTop: 700 });
     const { controller, jump, load, rowB, ensureAnchorLoaded, scrollToIndex } = fixture("latest", "m1", stream);
+    onTestFinished(controller.bindRuntime(runtime("latest")));
     const search = jump(first);
     expect(ensureAnchorLoaded).toHaveBeenCalledExactlyOnceWith(first);
     expect(controller.following()).toBe(false);
@@ -230,7 +231,15 @@ describe("search in a scrolling transcript", () => {
 
     rowB.tabIndex = -1;
     rowB.focus();
-    controller.jumpToTail(false);
+    if (action === "End") {
+      const end = new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true });
+      rowB.dispatchEvent(end);
+      expect(end.defaultPrevented).toBe(true);
+    } else if (action === "resume following") {
+      controller.resumeFollowing();
+    } else {
+      controller.jumpToTail(false);
+    }
     expect(stream.scrollTop).toBe(700);
     load.finish();
     await paint();

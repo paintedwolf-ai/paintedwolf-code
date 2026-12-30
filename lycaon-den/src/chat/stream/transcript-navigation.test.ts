@@ -2,7 +2,7 @@
 
 import { fileEditPreviewFixture } from "../../test/file-edit-fixture.ts";
 import { flushScrollportFrameForTests } from "../../platform/scrolling/scrollport-frame.ts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import { transcriptItemContainsMessage } from "../transcript/projection/transcript-item-anchors.ts";
@@ -10,7 +10,11 @@ import { createTranscriptViewportController } from "./transcript-viewport.tsx";
 import { registerTranscriptViewport } from "./transcript-viewport.tsx";
 import { transcriptViewportForSession } from "./transcript-viewport.tsx";
 
-import { installViewportFixtureCleanup, userItem, toolItem, virtualWindow, streamFixture, followingFixture } from "./transcript-viewport-test-fixture.ts";
+import { persistTranscriptViewportSnapshot, transcriptViewportSnapshot } from "./transcript-viewport-state.ts";
+import {
+  installViewportFixtureCleanup, userItem, toolItem, virtualWindow, streamFixture, followingFixture,
+  rowsWindow, runtime, frame,
+} from "./transcript-viewport-test-fixture.ts";
 installViewportFixtureCleanup();
 describe("transcript viewport reveal", () => {
   function revealFixture() {
@@ -43,6 +47,43 @@ describe("transcript viewport reveal", () => {
     expect(scrollToIndex).not.toHaveBeenCalled();
     expect(scrollToOffset).toHaveBeenCalledWith(220, { glide: false });
     expect(controller.following()).toBe(false);
+  });
+
+  it.each(["found", "missing", "rejected"])("keeps a newer jump when the saved row load finishes (%s)", async (outcome) => {
+    const id = "restore-then-jump";
+    persistTranscriptViewportSnapshot(id, {
+      position: { rowKey: "r3", rowOffsetPx: 10 }, openKeys: [],
+    });
+    const { controller, stream, scrollTo } = followingFixture(id, { scrollTop: 0 });
+    let resident = false;
+    let finish: () => void = () => { throw new Error("Restore has not started"); };
+    const ensureRowLoaded = vi.fn(() => new Promise<void>((resolve, reject) => {
+      finish = () => {
+        resident = outcome === "found";
+        if (outcome === "rejected") reject(new Error("History unavailable"));
+        else resolve();
+      };
+    }));
+    controller.attachVirtualWindow(rowsWindow(stream, (key) => key !== "r3" || resident, {
+      ensureRowLoaded,
+      ensureAnchorLoaded: () => outcome === "found" ? Promise.resolve() : frame(),
+      scrollToIndex: (index) => scrollTo(index * 100),
+    }));
+    onTestFinished(controller.bindRuntime(runtime(id)));
+    expect(ensureRowLoaded).toHaveBeenCalledExactlyOnceWith("r3");
+    const jump = controller.revealAnchor({ chicklet: "message", anchorId: "r9" });
+    // A missing saved row would jump to latest while the new jump is in flight.
+    if (outcome !== "found") finish();
+    await expect(jump).resolves.toBe("revealed");
+    expect(stream.scrollTop).toBe(900);
+
+    // A late saved row would scroll away from the newly reached destination.
+    if (outcome === "found") finish();
+    await frame();
+    expect(stream.scrollTop).toBe(900);
+    expect(controller.following()).toBe(false);
+    controller.saveSession();
+    expect(transcriptViewportSnapshot(id)?.position).toEqual({ rowKey: "r9", rowOffsetPx: 0 });
   });
 
   it("does not scroll an obsolete walk step after its history load finishes", async () => {

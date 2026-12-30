@@ -211,6 +211,7 @@ export function createTranscriptViewportController(opts: {
 
   /** The reader's intent applies at once; an unreadable layout only defers sampling the place. */
   const holdPlace = () => {
+    pendingRestore = null;
     if (disclosureMotion) disclosureMotion.userScrolledAway = true;
     clearDisclosureMotion();
     openTailDisclosures.clear();
@@ -220,6 +221,7 @@ export function createTranscriptViewportController(opts: {
   };
 
   const followLatest = () => {
+    navigation.invalidate();
     closeHistoryGap();
     clearDisclosureMotion();
     openTailDisclosures.clear();
@@ -510,10 +512,7 @@ export function createTranscriptViewportController(opts: {
       if (!target) return 0;
       return shiftStreamContent(target, deltaY, fromOffset);
     },
-    stopFollowing: () => {
-      pendingRestore = null;
-      holdPlace();
-    },
+    stopFollowing: holdPlace,
     beginDisclosureMotion: (key, direction) => {
       const target = stream;
       if (!target) return () => {};
@@ -594,7 +593,6 @@ export function createTranscriptViewportController(opts: {
       if (stream && !gliding) commitStreamTail(stream, "jump");
     },
     jumpToTail: (smooth = true) => {
-      navigation.invalidate();
       // The active tail pin settles layout changes before paint.
       const pinned = following() && !gliding;
       // Closing a gap discards the history a glide would travel through.
