@@ -3,6 +3,7 @@ package survey
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -16,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -260,4 +263,47 @@ func TestBaselineFileOfACreatedFileIsNotItsPresentText(t *testing.T) {
 	if _, lost := sourcerelations.IsVersionNotRetained(err); !lost {
 		t.Fatalf("baseline of a created file = %v, want no file", err)
 	}
+}
+
+type failingHeadHistory struct {
+	tools.SourceFileHistory
+	err error
+}
+
+func (f failingHeadHistory) ResolveHead(context.Context, string, sourcebranch.ID, string, string) (sourceledger.BranchHead, error) {
+	return sourceledger.BranchHead{}, f.err
+}
+
+func TestSourceHistoryDiffPreservesResolveHeadStoreErrors(t *testing.T) {
+	h := newHistoryHarness(t, sourceledger.Timing{})
+	h.record(effectSeed{path: "a.go", content: "one\n", session: "s0", op: api.SourceChangeOpCreate})
+	first := h.head("a.go").VersionID
+	h.writeFile("a.go", "one\n")
+
+	storeErr := errors.New("history database busy")
+	h.tctx.Source.History.Files = failingHeadHistory{SourceFileHistory: h.tctx.Source.History.Files, err: storeErr}
+	_, err := h.diff(map[string]any{"path": "a.go", "version_id": first, "base_version_id": "head"})
+	if !errors.Is(err, storeErr) {
+		t.Fatalf("err = %v, want wrapped %v", err, storeErr)
+	}
+	var reject *toolrejection.ToolReject
+	if errors.As(err, &reject) {
+		t.Fatalf("store error became tool rejection %+v", reject)
+	}
+}
+
+func TestSourceHistoryDiffRejectsCrossRootVersionWithSameRelativePath(t *testing.T) {
+	h := newHistoryHarness(t, sourceledger.Timing{})
+	h.record(effectSeed{root: "r1", path: "shared.go", content: "root one\n", session: "s0", op: api.SourceChangeOpCreate})
+	r1Head := h.head("shared.go").VersionID
+	h.record(effectSeed{root: "r2", path: "shared.go", content: "root two\n", session: "s0", op: api.SourceChangeOpCreate})
+	r2Head, err := h.store.History.ResolveHead(t.Context(), historyProject, sourcebranch.Trunk, "r2", "shared.go")
+	testutil.FailErr(t, "resolve r2 head", err)
+	h.writeFile("shared.go", "root one\n")
+
+	_, err = h.diff(map[string]any{"path": "shared.go", "version_id": r2Head.VersionID})
+	expectReject(t, err, "SOURCE_VERSION_PATH_MISMATCH")
+
+	_, err = h.diff(map[string]any{"path": "shared.go", "version_id": r1Head, "base_version_id": r2Head.VersionID})
+	expectReject(t, err, "SOURCE_VERSION_PATH_MISMATCH")
 }
