@@ -24,7 +24,9 @@ func (q *referenceQuota) ReserveKept(context.Context, KeptPart, int64) (func(), 
 func (q *referenceQuota) ReserveFreeKept(ctx context.Context, part KeptPart, n int64) (func(), error) {
 	return q.ReserveKept(ctx, part, n)
 }
-func (q *referenceQuota) NewKeptHold() KeptHold { return NewSimpleKeptHold(q) }
+func (q *referenceQuota) NewKeptHold() KeptHold {
+	return testutil.NewKeptHold(q.ReserveKept, q.ReserveFreeKept)
+}
 func (q *referenceQuota) ReserveProgramState(context.Context, int64) (func(), error) {
 	q.state++
 	return func() { q.state-- }, nil
@@ -190,20 +192,6 @@ func (f *failOnNthState) ReserveProgramState(context.Context, int64) (func(), er
 
 type spaceKeptAdmission struct{ space *outputspace.Space }
 
-func (a spaceKeptAdmission) ReserveKept(ctx context.Context, part KeptPart, bytes int64) (func(), error) {
-	if part == KeptText {
-		return a.space.ReserveText(ctx, bytes)
-	}
-	return a.space.ReserveEntry(ctx, bytes)
-}
-
-func (a spaceKeptAdmission) ReserveFreeKept(ctx context.Context, part KeptPart, bytes int64) (func(), error) {
-	if part == KeptText {
-		return a.space.ReserveFreeText(ctx, bytes)
-	}
-	return a.space.ReserveFreeEntry(ctx, bytes)
-}
-
 func (a spaceKeptAdmission) NewKeptHold() KeptHold {
 	return &spaceKeptHoldTest{hold: a.space.NewKeptHold()}
 }
@@ -237,15 +225,15 @@ func TestLargestPublishedIncompressibleResultFitsBesideRunningPrograms(t *testin
 	limits := outputspace.Limits{Total: resultCost + startBytes + (2 << 20), Result: resultCost, Start: startBytes}
 	space := outputspace.New(nil, "s-incompressible", limits)
 	mostRunning := limits.Total - limits.Result - limits.Start
-	releaseRunning, err := space.ReserveRunning(t.Context(), mostRunning)
-	testutil.FailErr(t, "reserve running programs to limit", err)
-	defer releaseRunning()
-	if _, err := space.ReserveRunning(t.Context(), 1); err == nil {
+	running := space.NewRunningHold()
+	testutil.FailErr(t, "reserve running programs to limit", running.ReserveRunning(t.Context(), mostRunning))
+	defer running.Close()
+	if err := space.NewRunningHold().ReserveRunning(t.Context(), 1); err == nil {
 		t.Fatal("running programs exceeded their limit")
 	}
 
 	incompressible := make([]byte, maxBytes)
-	_, err = rand.Read(incompressible)
+	_, err := rand.Read(incompressible)
 	testutil.FailErr(t, "generate incompressible payload", err)
 
 	store := blobstore.Store{Root: t.TempDir(), Dir: ToolOutputSpillDir}

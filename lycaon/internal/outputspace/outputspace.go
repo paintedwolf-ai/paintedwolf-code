@@ -91,70 +91,6 @@ func (e *LimitError) Error() string {
 	return fmt.Sprintf("output space of the chat exceeded: %d > %d", e.Observed, e.Maximum)
 }
 
-// ReserveRunning admits working files of a running program, making room if
-// needed.
-func (s *Space) ReserveRunning(ctx context.Context, bytes int64) (func(), error) {
-	return s.reserveRunning(ctx, bytes, true)
-}
-
-// ReserveFreeRunning admits working files of a running program only from free
-// room, never releasing kept output.
-func (s *Space) ReserveFreeRunning(ctx context.Context, bytes int64) (func(), error) {
-	return s.reserveRunning(ctx, bytes, false)
-}
-
-func (s *Space) reserveRunning(ctx context.Context, bytes int64, allowEvict bool) (func(), error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.admitRunningLocked(ctx, bytes, allowEvict); err != nil {
-		return nil, err
-	}
-	return s.singleRelease(&s.running, bytes), nil
-}
-
-// ReserveText admits text that is cut where the room ends, making room if
-// needed. The room that starts the next command stays free.
-func (s *Space) ReserveText(ctx context.Context, bytes int64) (func(), error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.admitLocked(ctx, &s.storing, s.limits.Total-s.limits.Start, bytes, true); err != nil {
-		return nil, err
-	}
-	return s.singleRelease(&s.storing, bytes), nil
-}
-
-// ReserveFreeText admits text only from free room, never releasing kept output.
-// The room that starts the next command stays free.
-func (s *Space) ReserveFreeText(ctx context.Context, bytes int64) (func(), error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.admitLocked(ctx, &s.storing, s.limits.Total-s.limits.Start, bytes, false); err != nil {
-		return nil, err
-	}
-	return s.singleRelease(&s.storing, bytes), nil
-}
-
-// ReserveEntry admits what a call cannot go on without, making room if needed.
-func (s *Space) ReserveEntry(ctx context.Context, bytes int64) (func(), error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.admitLocked(ctx, &s.storing, s.limits.Total, bytes, true); err != nil {
-		return nil, err
-	}
-	return s.singleRelease(&s.storing, bytes), nil
-}
-
-// ReserveFreeEntry admits entry bytes only from free room, never releasing kept
-// output.
-func (s *Space) ReserveFreeEntry(ctx context.Context, bytes int64) (func(), error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.admitLocked(ctx, &s.storing, s.limits.Total, bytes, false); err != nil {
-		return nil, err
-	}
-	return s.singleRelease(&s.storing, bytes), nil
-}
-
 func (s *Space) admitRunningLocked(ctx context.Context, bytes int64, allowEvict bool) error {
 	most := max(int64(0), s.limits.Total-s.limits.Result-s.limits.Start)
 	if bytes < 0 || s.running+bytes > most {
@@ -182,20 +118,6 @@ func (s *Space) admitLocked(ctx context.Context, account *int64, ceiling, bytes 
 	}
 	*account += bytes
 	return nil
-}
-
-func (s *Space) singleRelease(account *int64, bytes int64) func() {
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			*account -= bytes
-			if account == &s.storing {
-				s.kept = -1 // a row may count these bytes now
-			}
-		})
-	}
 }
 
 // Hold is one multi-part reservation in a Space. All parts are given back

@@ -350,9 +350,9 @@ func TestAbandonedPreparingPublicationAgesOut(t *testing.T) {
 		}
 		space := f.Recorder.OutputSpace(f.Session, outputspace.Limits{Total: retained + 100, Result: 0, Start: 0})
 		testutil.FailErr(t, "connect space", space.Connect(ctx, func(context.Context, string) error { return nil }))
-		rel, err := space.ReserveText(ctx, 200)
-		testutil.FailErr(t, "abandoned publication output should age out for new reservation", err)
-		rel()
+		reservation := space.NewKeptHold()
+		testutil.FailErr(t, "abandoned publication output should age out for new reservation", reservation.ReserveText(ctx, 200))
+		reservation.Close()
 	})
 
 	t.Run("restart_between_attach_and_stage", func(t *testing.T) {
@@ -397,9 +397,9 @@ func TestAbandonedPreparingPublicationAgesOut(t *testing.T) {
 		}
 		space := f.Recorder.OutputSpace(f.Session, outputspace.Limits{Total: 600, Result: 0, Start: 0})
 		testutil.FailErr(t, "connect space", space.Connect(ctx, func(context.Context, string) error { return nil }))
-		rel, err := space.ReserveText(ctx, 200)
-		testutil.FailErr(t, "restarted abandoned output should age out", err)
-		rel()
+		reservation := space.NewKeptHold()
+		testutil.FailErr(t, "restarted abandoned output should age out", reservation.ReserveText(ctx, 200))
+		reservation.Close()
 		var outState string
 		testutil.FailErr(t, "read output state", f.Database.QueryRowContext(ctx, `SELECT state FROM invocation_program_outputs WHERE id='out-crash'`).Scan(&outState))
 		if outState != "released" {
@@ -1032,9 +1032,9 @@ func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 	if retained > 0 {
 		space := f.Recorder.OutputSpace(f.Session, outputspace.Limits{Total: retained + 50, Result: 0, Start: 0})
 		testutil.FailErr(t, "connect space", space.Connect(ctx, func(context.Context, string) error { return nil }))
-		rel, err := space.ReserveText(ctx, 100)
-		testutil.FailErr(t, "kept source should be reclaimable after 2 model steps", err)
-		rel()
+		reservation := space.NewKeptHold()
+		testutil.FailErr(t, "kept source should be reclaimable after 2 model steps", reservation.ReserveText(ctx, 100))
+		reservation.Close()
 	}
 }
 

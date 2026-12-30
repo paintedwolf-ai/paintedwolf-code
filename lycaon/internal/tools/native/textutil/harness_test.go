@@ -56,7 +56,7 @@ func (q *spillQuota) ReserveFreeSpill(ctx context.Context, n int64) (func(), err
 }
 
 func (q *spillQuota) NewSpillHold() tooloutput.SpillHold {
-	return tooloutput.NewSimpleSpillHold(q)
+	return testutil.NewSpillHold(q.ReserveSpill, q.ReserveFreeSpill)
 }
 
 // batchLog is the evaluator's nested-command port: every batch is recorded

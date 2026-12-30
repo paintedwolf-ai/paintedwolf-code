@@ -33,7 +33,7 @@ func (q *alignedSpillQuota) ReserveFreeSpill(ctx context.Context, n int64) (func
 }
 
 func (q *alignedSpillQuota) NewSpillHold() tooloutput.SpillHold {
-	return tooloutput.NewSimpleSpillHold(q)
+	return testutil.NewSpillHold(q.ReserveSpill, q.ReserveFreeSpill)
 }
 func TestGrepAlignedStdinUsesBoundedSpoolAndReleasesQuota(t *testing.T) {
 	for _, input := range []string{"yes\nno\n", "yes\nno\nx", "yes\nno\nxx"} {
@@ -127,7 +127,7 @@ func (q *evictingAlignedQuota) ReserveSpill(_ context.Context, n int64) (func(),
 }
 
 func (q *evictingAlignedQuota) NewSpillHold() tooloutput.SpillHold {
-	return tooloutput.NewSimpleSpillHold(q)
+	return testutil.NewSpillHold(q.ReserveSpill, q.ReserveFreeSpill)
 }
 
 func TestGrepAlignedShortPipePreservesOlderOutputAndLargePipeMakesRoom(t *testing.T) {

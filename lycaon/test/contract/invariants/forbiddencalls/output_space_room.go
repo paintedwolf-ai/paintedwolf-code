@@ -1,59 +1,49 @@
 package forbiddencalls
 
-import (
-	"github.com/lycaon/lycaon/test/contract/invariants"
-)
+import "github.com/lycaon/lycaon/test/contract/invariants"
 
-const (
-	toolOutputDir = "internal/tooloutput"
-	toolOutputPkg = "github.com/lycaon/lycaon/internal/tooloutput"
-	textutilDir   = "internal/tools/native/textutil"
-)
+const toolOutputDir = "internal/tooloutput"
 
 var outputSpaceRoom = []invariants.Invariant{{
-	// One place outside outputspace (tooloutput.Room.Grow) decides how much
-	// room is reserved ahead of present bytes. Growing working files use
-	// tooloutput.NewSpillRoom; only sorter.newRun (whose run size is already
-	// known) calls ReserveSpill directly.
-	Name: "output-space-ahead-grows-through-room",
+	Name:  "output-space-ahead-grows-through-room",
+	Claim: "Growing streams reserve ahead through Room. A sort run can reserve its known size directly.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(toolOutputDir, "NewSpillRoom"),
+		invariants.Func(toolOutputDir, "newKeptRoom"),
 		invariants.Func(toolOutputDir, "Room.Grow"),
+		invariants.Func("internal/tools/native/textutil", "sorter.newRun"),
 	},
 	Check: checkOutputSpaceRoom,
 }}
 
 func checkOutputSpaceRoom(r *invariants.Run) {
-	freeRefs := 0
-	spillRefs := 0
-	freeTargets := []invariants.Identity{
-		{Pkg: toolOutputPkg, Recv: "SpillAdmission", Name: "ReserveFreeSpill"},
-		{Pkg: toolOutputPkg, Recv: "KeptAdmission", Name: "ReserveFreeKept"},
+	const pkg = internalPath + "tooloutput"
+	for _, rule := range []struct {
+		hold, method, owner string
+	}{
+		{"SpillHold", "ReserveSpill", "NewSpillRoom"},
+		{"SpillHold", "ReserveFreeSpill", "NewSpillRoom"},
+		{"KeptHold", "ReserveKept", "newKeptRoom"},
+		{"KeptHold", "ReserveFreeKept", "newKeptRoom"},
+	} {
+		target := invariants.Identity{Pkg: pkg, Recv: rule.hold, Name: rule.method}
+		var seen int
+		for _, f := range r.GoFiles(invariants.Production, ".") {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				fn := f.EnclosingFunc(ref.Pos)
+				if fn != nil {
+					owner := invariants.FuncName(fn)
+					if f.Dir == toolOutputDir && owner == rule.owner {
+						seen++
+						return
+					}
+					if rule.method == "ReserveSpill" && f.Dir == "internal/tools/native/textutil" && owner == "sorter.newRun" {
+						return
+					}
+				}
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s must grow through tooloutput.%s", ref.Object, rule.owner)
+			}, target)
+		}
+		r.Expect(seen, rule.method+" in "+rule.owner)
 	}
-	spillTarget := invariants.Identity{Pkg: toolOutputPkg, Recv: "SpillAdmission", Name: "ReserveSpill"}
-
-	for _, f := range r.GoFiles(invariants.Production, ".") {
-		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-			if f.Dir == toolOutputDir {
-				freeRefs++
-				return
-			}
-			r.ReportAt(ref.Pos, "only internal/tooloutput (Room.Grow) may decide ahead-of-read free-room reservations")
-		}, freeTargets...)
-
-		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-			fn := f.EnclosingFunc(ref.Pos)
-			if f.Dir == toolOutputDir && fn != nil && invariants.FuncName(fn) == "NewSpillRoom" {
-				spillRefs++
-				return
-			}
-			if f.Dir == textutilDir && fn != nil && invariants.FuncName(fn) == "sorter.newRun" {
-				spillRefs++
-				return
-			}
-			r.ReportAt(ref.Pos, "working files must grow through tooloutput.NewSpillRoom rather than calling SpillAdmission.ReserveSpill directly (e.g. with spill_bytes)")
-		}, spillTarget)
-	}
-	r.Expect(freeRefs, "free-room admission references inside internal/tooloutput")
-	r.Expect(spillRefs, "SpillAdmission.ReserveSpill references inside permitted boundaries")
 }

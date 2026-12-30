@@ -34,7 +34,7 @@ func (q *stagingQuota) ReserveFreeSpill(ctx context.Context, n int64) (func(), e
 }
 
 func (q *stagingQuota) NewSpillHold() tooloutput.SpillHold {
-	return tooloutput.NewSimpleSpillHold(q)
+	return testutil.NewSpillHold(q.ReserveSpill, q.ReserveFreeSpill)
 }
 
 func TestRedirectSpoolReleasesAdmissionOnSettlement(t *testing.T) {

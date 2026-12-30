@@ -43,7 +43,7 @@ func (q *countedInputQuota) ReserveFreeKept(ctx context.Context, part tooloutput
 }
 
 func (q *countedInputQuota) NewKeptHold() tooloutput.KeptHold {
-	return tooloutput.NewSimpleKeptHold(q)
+	return testutil.NewKeptHold(q.ReserveKept, q.ReserveFreeKept)
 }
 
 func TestProgramSmallInputIsDurableInlineAndRecoversWithoutBlobClaim(t *testing.T) {

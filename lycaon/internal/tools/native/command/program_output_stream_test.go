@@ -54,11 +54,11 @@ func (a *outputSpillAccount) ReserveFreeKept(ctx context.Context, _ tooloutput.K
 }
 
 func (a *outputSpillAccount) NewKeptHold() tooloutput.KeptHold {
-	return tooloutput.NewSimpleKeptHold(a)
+	return testutil.NewKeptHold(a.ReserveKept, a.ReserveFreeKept)
 }
 
 func (a *outputSpillAccount) NewSpillHold() tooloutput.SpillHold {
-	return tooloutput.NewSimpleSpillHold(a)
+	return testutil.NewSpillHold(a.ReserveSpill, a.ReserveFreeSpill)
 }
 
 func TestProgramStreamPreservesBytesAndSnapshotBeyondFormerCeiling(t *testing.T) {

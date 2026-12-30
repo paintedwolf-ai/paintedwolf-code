@@ -95,15 +95,16 @@ func TestLongestKeptTextMakesRoomFirst(t *testing.T) {
 		removed = append(removed, id)
 		return nil
 	})
-	release, err := space.ReserveText(t.Context(), 40)
-	testutil.FailErr(t, "reserve text", err)
+	reservation := space.NewKeptHold()
+	testutil.FailErr(t, "reserve text", reservation.ReserveText(t.Context(), 40))
 	if got, want := c.states(t), "a present 30, b released 0, c present 20"; got != want || !slices.Equal(removed, []string{"b"}) {
 		t.Fatalf("states %s after removing %v; want %s", got, removed, want)
 	}
 	c.keep(t, "d", at(7), 40)
-	release()
-	_, err = space.ReserveRunning(t.Context(), 20)
-	testutil.FailErr(t, "reserve working files", err)
+	reservation.Close()
+	working := space.NewRunningHold()
+	defer working.Close()
+	testutil.FailErr(t, "reserve working files", working.ReserveRunning(t.Context(), 20))
 	if got, want := c.states(t), "a released 0, b released 0, c present 20, d present 40"; got != want {
 		t.Fatalf("states %s; want %s", got, want)
 	}
@@ -116,14 +117,15 @@ func TestLastTwoStepsAreNeverGivenUp(t *testing.T) {
 	c.step(t, 3)
 	c.keep(t, "last", at(4), 40)
 	space := c.open(t, noRemoval)
-	_, err := space.ReserveText(t.Context(), 11)
+	err := space.NewKeptHold().ReserveText(t.Context(), 11)
 	var full *outputspace.LimitError
 	if !errors.As(err, &full) || full.Maximum != limits.Total-limits.Start || full.Observed != 91 {
 		t.Fatalf("text without room: %v", err)
 	}
 	// The next command still starts.
-	_, err = space.ReserveEntry(t.Context(), 11)
-	testutil.FailErr(t, "reserve entry", err)
+	entry := space.NewKeptHold()
+	defer entry.Close()
+	testutil.FailErr(t, "reserve entry", entry.ReserveEntry(t.Context(), 11))
 	if got, want := c.states(t), "before present 40, last present 40"; got != want {
 		t.Fatalf("states %s; want %s", got, want)
 	}
@@ -136,7 +138,7 @@ func TestNothingIsGivenUpInVain(t *testing.T) {
 	c.keep(t, "before", at(2), 60)
 	c.step(t, 3)
 	space := c.open(t, noRemoval)
-	if _, err := space.ReserveText(t.Context(), 31); err == nil {
+	if err := space.NewKeptHold().ReserveText(t.Context(), 31); err == nil {
 		t.Fatal("reserved more than giving up all would free")
 	}
 	if got, want := c.states(t), "before present 60, old present 30"; got != want {
@@ -153,7 +155,7 @@ func TestUnpublishedAndRunningTextStays(t *testing.T) {
 	c.step(t, 1)
 	c.step(t, 2)
 	space := c.open(t, noRemoval)
-	if _, err := space.ReserveText(t.Context(), 20); err == nil {
+	if err := space.NewKeptHold().ReserveText(t.Context(), 20); err == nil {
 		t.Fatal("gave up text that is still needed")
 	}
 }
@@ -164,7 +166,7 @@ func TestInterruptedReleaseIsFinishedAtTheNextStart(t *testing.T) {
 	c.step(t, 1)
 	c.step(t, 2)
 	stuck := c.open(t, noRemoval)
-	if _, err := stuck.ReserveText(t.Context(), 20); err == nil {
+	if err := stuck.NewKeptHold().ReserveText(t.Context(), 20); err == nil {
 		t.Fatal("counted room whose files are still there")
 	}
 	if got, want := c.states(t), "old releasing 80"; got != want {
@@ -174,8 +176,9 @@ func TestInterruptedReleaseIsFinishedAtTheNextStart(t *testing.T) {
 	if got, want := c.states(t), "old released 0"; got != want {
 		t.Fatalf("states %s; want %s", got, want)
 	}
-	_, err := space.ReserveText(t.Context(), 90)
-	testutil.FailErr(t, "use the room", err)
+	kept := space.NewKeptHold()
+	defer kept.Close()
+	testutil.FailErr(t, "use the room", kept.ReserveText(t.Context(), 90))
 	released, err := space.Released(t.Context(), "old", "", "stdout")
 	testutil.FailErr(t, "ask for released text", err)
 	never, err := space.Released(t.Context(), "other", "", "stdout")
@@ -188,18 +191,19 @@ func TestInterruptedReleaseIsFinishedAtTheNextStart(t *testing.T) {
 func TestRunningProgramsLeaveRoomForTheLargestText(t *testing.T) {
 	space := newChat(t).open(t, noRemoval)
 	most := limits.Total - limits.Result - limits.Start
-	release, err := space.ReserveRunning(t.Context(), most)
-	testutil.FailErr(t, "reserve working files", err)
-	if _, err := space.ReserveRunning(t.Context(), 1); err == nil {
+	reservation := space.NewRunningHold()
+	testutil.FailErr(t, "reserve working files", reservation.ReserveRunning(t.Context(), most))
+	if err := space.NewRunningHold().ReserveRunning(t.Context(), 1); err == nil {
 		t.Fatal("working files took the room of the result")
 	}
-	releaseResult, err := space.ReserveText(t.Context(), limits.Result)
-	testutil.FailErr(t, "reserve largest text beside running programs", err)
-	releaseResult()
-	release()
-	release()
-	_, err = space.ReserveRunning(t.Context(), most)
-	testutil.FailErr(t, "reserve released room", err)
+	result := space.NewKeptHold()
+	testutil.FailErr(t, "reserve largest text beside running programs", result.ReserveText(t.Context(), limits.Result))
+	result.Close()
+	reservation.Close()
+	reservation.Close()
+	again := space.NewRunningHold()
+	defer again.Close()
+	testutil.FailErr(t, "reserve released room", again.ReserveRunning(t.Context(), most))
 }
 
 func TestNilDatabaseSpaceReportsNothingReleased(t *testing.T) {
@@ -229,16 +233,16 @@ func TestFailedReleaseIsRetriedBeforeEvictingNewerOutput(t *testing.T) {
 		return nil
 	})
 
-	if _, err := space.ReserveText(t.Context(), 50); err == nil {
+	if err := space.NewKeptHold().ReserveText(t.Context(), 50); err == nil {
 		t.Fatal("first request succeeded while deletion of old output failed")
 	}
 	if got, want := c.states(t), "newer present 30, old releasing 50"; got != want {
 		t.Fatalf("after failed release: states %s; want %s", got, want)
 	}
 
-	release, err := space.ReserveText(t.Context(), 50)
-	testutil.FailErr(t, "second request retries failed release", err)
-	release()
+	reservation := space.NewKeptHold()
+	testutil.FailErr(t, "second request retries failed release", reservation.ReserveText(t.Context(), 50))
+	reservation.Close()
 	if got, want := c.states(t), "newer present 30, old released 0"; got != want {
 		t.Fatalf("after retry: states %s; want %s", got, want)
 	}
@@ -263,13 +267,13 @@ func TestAbandonedPublicationOutputAgesWhileLiveAndStagedStay(t *testing.T) {
 		removed = append(removed, id)
 		return nil
 	})
-	release, err := space.ReserveText(t.Context(), 30)
-	testutil.FailErr(t, "abandoned publication output should age out", err)
-	release()
+	reservation := space.NewKeptHold()
+	testutil.FailErr(t, "abandoned publication output should age out", reservation.ReserveText(t.Context(), 30))
+	reservation.Close()
 	if !slices.Equal(removed, []string{"abandoned"}) {
 		t.Fatalf("removed = %v, want [abandoned]", removed)
 	}
-	if _, err := space.ReserveText(t.Context(), 45); err == nil {
+	if err := space.NewKeptHold().ReserveText(t.Context(), 45); err == nil {
 		t.Fatal("evicted live or staged publication output")
 	}
 }
@@ -287,26 +291,26 @@ func TestReserveFreeNeverDeletesKeptOutput(t *testing.T) {
 	})
 
 	// Total=100, Start=10 -> text ceiling is 90, entry ceiling is 100, kept is 60.
-	relText, err := space.ReserveFreeText(t.Context(), 30)
-	testutil.FailErr(t, "free text within remaining room", err)
-	relText()
+	text := space.NewKeptHold()
+	testutil.FailErr(t, "free text within remaining room", text.ReserveFreeText(t.Context(), 30))
+	text.Close()
 
-	relEntry, err := space.ReserveFreeEntry(t.Context(), 40)
-	testutil.FailErr(t, "free entry within remaining room", err)
-	relEntry()
+	entry := space.NewKeptHold()
+	testutil.FailErr(t, "free entry within remaining room", entry.ReserveFreeEntry(t.Context(), 40))
+	entry.Close()
 
-	relRunning, err := space.ReserveFreeRunning(t.Context(), 40)
-	testutil.FailErr(t, "free running within remaining room", err)
-	relRunning()
+	running := space.NewRunningHold()
+	testutil.FailErr(t, "free running within remaining room", running.ReserveFreeRunning(t.Context(), 40))
+	running.Close()
 
 	var limit *outputspace.LimitError
-	if _, err := space.ReserveFreeText(t.Context(), 31); !errors.As(err, &limit) {
+	if err := space.NewKeptHold().ReserveFreeText(t.Context(), 31); !errors.As(err, &limit) {
 		t.Fatalf("ReserveFreeText beyond free room = %v; want *LimitError", err)
 	}
-	if _, err := space.ReserveFreeEntry(t.Context(), 41); !errors.As(err, &limit) {
+	if err := space.NewKeptHold().ReserveFreeEntry(t.Context(), 41); !errors.As(err, &limit) {
 		t.Fatalf("ReserveFreeEntry beyond free room = %v; want *LimitError", err)
 	}
-	if _, err := space.ReserveFreeRunning(t.Context(), 41); !errors.As(err, &limit) {
+	if err := space.NewRunningHold().ReserveFreeRunning(t.Context(), 41); !errors.As(err, &limit) {
 		t.Fatalf("ReserveFreeRunning beyond free room = %v; want *LimitError", err)
 	}
 	if len(removed) != 0 {
@@ -359,11 +363,9 @@ func TestHoldSettleCountsTextOnceUnderConcurrentRequester(t *testing.T) {
 
 			<-reached
 			reqDone := make(chan error, 1)
-			var rel2 func()
+			next := space.NewKeptHold()
 			go func() {
-				var err error
-				rel2, err = space.ReserveText(t.Context(), 30)
-				reqDone <- err
+				reqDone <- next.ReserveText(t.Context(), 30)
 			}()
 
 			// Let Program 2 attempt to acquire Space.mu while Program 1 is held,
@@ -371,7 +373,7 @@ func TestHoldSettleCountsTextOnceUnderConcurrentRequester(t *testing.T) {
 			close(releaseHold)
 			testutil.FailErr(t, "settle program 1", <-settleDone)
 			testutil.FailErr(t, "program 2 reserve text", <-reqDone)
-			rel2()
+			next.Close()
 
 			if len(removed) != 0 {
 				t.Fatalf("evicted older output that still fit: removed=%v", removed)
@@ -398,12 +400,12 @@ func TestHoldSettleCountsTextOnceUnderConcurrentRequester(t *testing.T) {
 			t.Fatalf("Settle err = %v, want %v", err, boom)
 		}
 		var limit *outputspace.LimitError
-		if _, err := space.ReserveFreeText(t.Context(), 1); !errors.As(err, &limit) {
+		if err := space.NewKeptHold().ReserveFreeText(t.Context(), 1); !errors.As(err, &limit) {
 			t.Fatalf("reservation lost after failed Settle: err = %v", err)
 		}
 		hold.Close()
-		rel, err := space.ReserveFreeText(t.Context(), 30)
-		testutil.FailErr(t, "all 30 bytes available after Close", err)
-		rel()
+		reservation := space.NewKeptHold()
+		testutil.FailErr(t, "all 30 bytes available after Close", reservation.ReserveFreeText(t.Context(), 30))
+		reservation.Close()
 	})
 }
