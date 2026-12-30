@@ -8,6 +8,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -385,9 +386,7 @@ func TestReconcileStoppedSessionsReturnsSettleErrorAndFinishesOtherSession(t *te
 	testutil.FailErr(t, "FenceSessions", store.FenceSessions(ctx, []string{"stopped-a", "stopped-b"}))
 
 	summary, err := store.ReconcileStoppedSessions(ctx, "stopped-a", "stopped-b")
-	if err == nil {
-		t.Fatal("ReconcileStoppedSessions returned nil error when stopped-a settle failed; want error")
-	}
+	testutil.FailErr(t, "ReconcileStoppedSessions after commit with settle error", err)
 	if summary.CanceledCount != 2 {
 		t.Fatalf("ReconcileStoppedSessions CanceledCount = %d, want 2", summary.CanceledCount)
 	}
@@ -408,6 +407,80 @@ func TestReconcileStoppedSessionsReturnsSettleErrorAndFinishesOtherSession(t *te
 	testutil.FailErr(t, "Inspect stopped-b", err)
 	if viewB.State != StateTerminal {
 		t.Fatalf("stopped-b watch state = %q, want %q", viewB.State, StateTerminal)
+	}
+
+	// Once the settle fault clears, advancing due deadlines settles run-a.
+	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_settle_run_a`)
+	testutil.FailErr(t, "drop trigger fail_settle_run_a", err)
+	clock.Advance(2 * time.Second)
+	testutil.FailErr(t, "AdvanceDue settle retry", store.AdvanceDue(ctx))
+	var runAStatus string
+	err = database.QueryRowContext(ctx, `SELECT status FROM watch_runs WHERE run_id = 'run-a'`).Scan(&runAStatus)
+	testutil.FailErr(t, "query run-a status after retry", err)
+	if runAStatus != string(RunCanceled) {
+		t.Fatalf("run-a status after retry = %q, want %q", runAStatus, RunCanceled)
+	}
+}
+
+func TestRecordWorkerEventDeliversToSecondWatchWhenFirstFails(t *testing.T) {
+	t.Parallel()
+	store, _, database, owner := openTestWatchStore(t)
+	ctx := t.Context()
+
+	first, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Delivery:   DeliveryCollect,
+		Repeat:     true,
+		Conditions: []awaitstore.Condition{{Kind: "overlay_promote_pending"}},
+	})
+	testutil.FailErr(t, "Register first watch", err)
+	second, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"worker-2"}}},
+	})
+	testutil.FailErr(t, "Register second watch", err)
+
+	// Fire episode 1 on the first watch so it becomes disarmed and needs a cursor
+	// write on the next unsatisfied event.
+	claimed, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+		Kind:                  watchkind.WorkerEventState,
+		OverlayPromotePending: true,
+	})
+	testutil.FailErr(t, "arm first watch episode", err)
+	if !claimed {
+		t.Fatal("first watch did not claim initial overlay_promote_pending event")
+	}
+
+	// Inject a write failure on the first watch's cursor re-arm only.
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_first_watch_cursor
+		BEFORE UPDATE ON watch_registrations
+		WHEN OLD.watch_id = '`+first.WatchID+`'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected first watch cursor failure');
+		END`)
+	testutil.FailErr(t, "create trigger fail_first_watch_cursor", err)
+
+	claimed, err = store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+		Kind:                  watchkind.WorkerEventTerminal,
+		WorkerHandle:          "worker-2",
+		JobID:                 "job-2",
+		Outcome:               string(awaitstore.OutcomeSatisfied),
+		Status:                "complete",
+		Summary:               "done",
+		OccurrenceID:          "worker_terminal:job-2",
+		OverlayPromotePending: false,
+	})
+	if err == nil {
+		t.Fatal("RecordWorkerEvent returned nil error when first watch failed; want joined error")
+	}
+	if !claimed {
+		t.Fatal("RecordWorkerEvent claimed = false when second watch should have matched")
+	}
+	viewSecond, err := store.Inspect(ctx, owner, second.Handle)
+	testutil.FailErr(t, "Inspect second watch", err)
+	if viewSecond.LatestMatch == nil {
+		t.Fatal("second watch missed worker event because first watch failed")
 	}
 }
 

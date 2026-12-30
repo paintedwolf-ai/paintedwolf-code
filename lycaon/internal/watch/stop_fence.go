@@ -144,25 +144,15 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 	for _, lID := range leaseIDs {
 		s.heap.Remove(KindWaitDeadline, lID)
 	}
-	var settleErr error
 	for _, id := range ids {
 		s.heap.Remove(KindWakeRetry, id)
-		if err := s.Standing().SettleRun(ctx, id, RunCanceled); err != nil {
-			settleErr = errors.Join(settleErr, err)
-		}
-	}
-	if settleErr != nil {
-		return summary, &stoppedSessionSettleError{err: settleErr}
+		sessionID := id
+		s.DeliverOrRetry(ctx, "settle_stopped:"+sessionID, func(retryCtx context.Context) error {
+			return s.Standing().SettleRun(retryCtx, sessionID, RunCanceled)
+		})
 	}
 	return summary, nil
 }
-
-type stoppedSessionSettleError struct {
-	err error
-}
-
-func (e *stoppedSessionSettleError) Error() string { return e.err.Error() }
-func (e *stoppedSessionSettleError) Unwrap() error { return e.err }
 
 // ClearSessionStopFence clears the stopped_at gate for a new human turn without reviving canceled watches.
 func (s *Store) ClearSessionStopFence(ctx context.Context, sessionID string) error {

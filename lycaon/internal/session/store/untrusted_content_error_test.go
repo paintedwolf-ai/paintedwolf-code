@@ -9,9 +9,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestSessionUntrustedContentFailsClosedOnReadError(t *testing.T) {
+func TestSessionUntrustedContentOmitsClaimOnReadError(t *testing.T) {
 	t.Parallel()
-	sqlDB := testdbfixture.Open(t, "untrusted_fail_closed.db")
+	sqlDB := testdbfixture.Open(t, "untrusted_omit_on_error.db")
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
 	st := NewSQL(sqlDB)
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
@@ -20,7 +20,7 @@ func TestSessionUntrustedContentFailsClosedOnReadError(t *testing.T) {
 	// Close the underlying DB before warming the cache so the untrusted query fails.
 	testutil.FailErr(t, "Close", sqlDB.Close())
 
-	if !st.Evidence.SessionUntrustedContent(sess.ID) {
-		t.Fatal("SessionUntrustedContent returned false (trusted) when the underlying database read failed; want true (fail closed)")
+	if st.Evidence.SessionUntrustedContent(sess.ID) {
+		t.Fatal("SessionUntrustedContent returned true on read error; want false so event stream does not stamp an unverified untrusted mark")
 	}
 }

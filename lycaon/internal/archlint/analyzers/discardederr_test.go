@@ -16,9 +16,11 @@ import (
 // trailing errors from calls into this module. Packages are only added here;
 // never remove a package or add per-line exceptions.
 var cleanDiscardedErrPackages = []string{
+	"./internal/app",
 	"./internal/coordinator/grounding",
 	"./internal/db",
 	"./internal/session/checkpointcontrol",
+	"./internal/session/postturn",
 	"./internal/session/store",
 	"./internal/watch",
 }

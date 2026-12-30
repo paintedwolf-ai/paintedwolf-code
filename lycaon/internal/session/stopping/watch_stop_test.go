@@ -5,7 +5,9 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/queue"
 	"github.com/lycaon/lycaon/internal/session/chats"
 	"github.com/lycaon/lycaon/internal/session/draftqueue"
@@ -15,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -81,5 +84,86 @@ func TestStopSessionTreeFencesAndReconcilesWatches(t *testing.T) {
 	testutil.FailErr(t, "get root after failed reconcile", err)
 	if afterFail.Status != api.SessionStatusBusy {
 		t.Fatalf("root status after failed reconcile = %q, want busy", afterFail.Status)
+	}
+}
+
+type realWatchStopAdapter struct {
+	store *watch.Store
+}
+
+func (a realWatchStopAdapter) FenceWatches(ctx context.Context, sessionIDs []string) error {
+	return a.store.FenceSessions(ctx, sessionIDs)
+}
+
+func (a realWatchStopAdapter) ReconcileStoppedWatches(ctx context.Context, sessionIDs []string) (int, error) {
+	summary, err := a.store.ReconcileStoppedSessions(ctx, sessionIDs...)
+	return summary.CanceledCount, err
+}
+
+func TestStopSessionTreeMarksIdleWhenOtherWatchSettleFailsAndSettlesLater(t *testing.T) {
+	db := testdbfixture.Open(t, "stopping_watch_settle_retry.db")
+	testdbseed.InsertProjectRoot(t, db, testdbseed.DefaultProjectID, t.TempDir())
+	repos := store.NewSQL(db)
+	ctx := t.Context()
+
+	root, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create root session", err)
+	other, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create other session", err)
+
+	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC))
+	ws := watch.NewStore(db, clock, watch.ProjectRootAuthority(db))
+	ownerID := testdbseed.OwnerID(t, db)
+	sw, err := ws.Standing().Create(ctx, ownerID, watch.StandingWatchInput{
+		ProjectID:  testdbseed.DefaultProjectID,
+		Name:       "Other Watch",
+		Prompt:     "Check other chat.",
+		Target:     &watch.StandingTarget{Kind: api.StandingWatchTargetKindExistingChat, SessionID: other.ID},
+		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
+	})
+	testutil.FailErr(t, "create standing watch", err)
+
+	nowStr := clock.Now().UTC().Format(time.RFC3339Nano)
+	_, err = db.ExecContext(ctx, `INSERT INTO watch_runs
+		(run_id, watch_id, project_id, run_key, status, scheduled_for, session_id, created_at)
+		VALUES ('run-other', ?, ?, 'key-other', 'running', ?, ?, ?)`,
+		sw.WatchID, testdbseed.DefaultProjectID, nowStr, root.ID, nowStr)
+	testutil.FailErr(t, "insert watch_run", err)
+
+	_, err = db.ExecContext(ctx, `CREATE TRIGGER fail_settle_run_other
+		BEFORE UPDATE ON watch_runs
+		WHEN OLD.run_id = 'run-other' AND NEW.status = 'canceled'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected settle failure');
+		END`)
+	testutil.FailErr(t, "create fail_settle_run_other trigger", err)
+
+	q := queue.New()
+	gate := lifecycle.New(repos.Sessions)
+	lifetime := execution.NewLifetime(gate)
+	drafts := draftqueue.New(repos.Sessions, repos.Submissions, q, func(context.Context, string) {})
+	status := execution.NewStatus(repos.Sessions, repos.Transcript)
+	svc := New(repos.Sessions, repos.Submissions, nil, gate, lifetime, &chats.Service{}, q, drafts, &execution.Recovery{}, status)
+	svc.SetWatchStop(realWatchStopAdapter{store: ws})
+
+	testutil.FailErr(t, "mark root busy", repos.Sessions.SetSessionStatus(ctx, root.ID, api.SessionStatusBusy))
+	testutil.FailErr(t, "abort session tree with settle error", svc.Abort(ctx, root.ID, "user stop"))
+
+	afterStop, err := repos.Sessions.Get(ctx, root.ID)
+	testutil.FailErr(t, "get root after stop", err)
+	if afterStop.Status != api.SessionStatusIdle {
+		t.Fatalf("root status = %q, want idle even when settle failed", afterStop.Status)
+	}
+
+	_, err = db.ExecContext(ctx, `DROP TRIGGER fail_settle_run_other`)
+	testutil.FailErr(t, "drop fail_settle_run_other trigger", err)
+	clock.Advance(2 * time.Second)
+	testutil.FailErr(t, "AdvanceDue settle retry", ws.AdvanceDue(ctx))
+
+	var runStatus string
+	err = db.QueryRowContext(ctx, `SELECT status FROM watch_runs WHERE run_id = 'run-other'`).Scan(&runStatus)
+	testutil.FailErr(t, "query run-other status", err)
+	if runStatus != string(watch.RunCanceled) {
+		t.Fatalf("run-other status after retry = %q, want %q", runStatus, watch.RunCanceled)
 	}
 }

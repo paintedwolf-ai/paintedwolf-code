@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -387,6 +388,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 		occ = fmt.Sprintf("worker_%s:%s", ev.Kind, ev.JobID)
 	}
 	claimed := false
+	var errs []error
 
 	for _, reg := range regs {
 		for altIdx, cond := range reg.Conditions {
@@ -396,7 +398,8 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
 					outcome := awaitstore.Outcome(strings.TrimSpace(ev.Outcome))
 					if outcome == "" {
-						return false, fmt.Errorf("watch: worker event outcome required for %s", occ)
+						errs = append(errs, fmt.Errorf("watch: worker event outcome required for %s", occ))
+						continue
 					}
 					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 						SourceKind:   "next_worker_done",
@@ -411,7 +414,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"summary": ev.Summary,
 						},
 					}); err != nil {
-						return claimed, err
+						errs = append(errs, err)
 					} else if ok {
 						claimed = true
 					}
@@ -434,7 +437,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"summary": ev.Summary,
 						},
 					}); err != nil {
-						return claimed, err
+						errs = append(errs, err)
 					} else if ok {
 						claimed = true
 					}
@@ -442,7 +445,8 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 			case "all_workers_idle":
 				ok, err := evaluateAllWorkersIdleEvent(s, ctx, reg, altIdx, ev)
 				if err != nil {
-					return claimed, err
+					errs = append(errs, err)
+					continue
 				}
 				if ok {
 					claimed = true
@@ -450,7 +454,8 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 			case "overlay_promote_pending":
 				ok, err := evaluateLevelCondition(s, ctx, reg, altIdx, "overlay_promote_pending", ev.OverlayPromotePending)
 				if err != nil {
-					return claimed, err
+					errs = append(errs, err)
+					continue
 				}
 				if ok {
 					claimed = true
@@ -458,7 +463,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 			}
 		}
 	}
-	return claimed, nil
+	return claimed, errors.Join(errs...)
 }
 
 func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, altIdx int, kind string, satisfied bool) (bool, error) {

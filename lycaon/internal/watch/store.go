@@ -51,6 +51,8 @@ type Store struct {
 	onProcessObserve      func(sessionID, handle string)
 	matchReceiptMint      MatchReceiptMint
 	diagnostics           diagnosticObserver
+	retryEventsMu         sync.Mutex
+	retryEvents           map[string]func(context.Context) error
 }
 
 // NewStore requires the authority checker that rechecks each owner's grants

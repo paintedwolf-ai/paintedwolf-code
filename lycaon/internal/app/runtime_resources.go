@@ -3,6 +3,12 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/clisocket"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fileoutline"
@@ -10,13 +16,12 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
-	"net"
-	"net/http"
-	"time"
 )
 
 type runtimeResources struct {
 	lifecycle *resourcelifecycle.Registry
+	mu        sync.Mutex
+	trackErr  error
 
 	cliSocket     *clisocket.Server
 	httpServer    *http.Server
@@ -37,9 +42,23 @@ func (r *runtimeResources) Track(name string, order int, cleanup func(context.Co
 	if r == nil || r.lifecycle == nil || cleanup == nil {
 		return
 	}
-	_ = r.lifecycle.Track(resourcelifecycle.DeviceScope(), name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
+	if err := r.lifecycle.Track(resourcelifecycle.DeviceScope(), name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
 		return cleanup(ctx)
-	})
+	}); err != nil {
+		slog.Error("register runtime resource cleanup failed", "resource", name, "error", err)
+		r.mu.Lock()
+		r.trackErr = errors.Join(r.trackErr, err)
+		r.mu.Unlock()
+	}
+}
+
+func (r *runtimeResources) Err() error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.trackErr
 }
 
 func (r *runtimeResources) setMCP(registry *mcp.Runtime) {

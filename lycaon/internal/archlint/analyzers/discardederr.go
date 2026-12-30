@@ -2,6 +2,7 @@ package analyzers
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"strings"
 
@@ -22,61 +23,73 @@ var allowedCleanupMethods = map[string]bool{
 	"Unlock":         true,
 }
 
-// DiscardedErr reports blank assignments that discard the trailing error
-// returned by a call into our own module.
+// DiscardedErr reports blank assignments and bare statement calls that discard
+// the trailing error returned by a call into our own module.
 var DiscardedErr = &analysis.Analyzer{
 	Name: "discardederr",
-	Doc:  "report blank assignments that discard a trailing error from a call into this module",
+	Doc:  "report blank assignments and bare calls that discard a trailing error from a call into this module",
 	Run:  runDiscardedErr,
 }
 
 func runDiscardedErr(pass *analysis.Pass) (any, error) {
-	errType := types.Universe.Lookup("error").Type()
+	errIface := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 	for _, file := range productionFiles(pass) {
 		ast.Inspect(file, func(n ast.Node) bool {
-			assign, ok := n.(*ast.AssignStmt)
-			if !ok || len(assign.Rhs) != 1 || len(assign.Lhs) == 0 {
-				return true
-			}
-			call, ok := ast.Unparen(assign.Rhs[0]).(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			lastLHS, ok := assign.Lhs[len(assign.Lhs)-1].(*ast.Ident)
-			if !ok || lastLHS.Name != "_" {
-				return true
-			}
-			tv, ok := pass.TypesInfo.Types[call]
-			if !ok || tv.Type == nil {
-				return true
-			}
-			var lastResultType types.Type
-			if tup, ok := tv.Type.(*types.Tuple); ok {
-				if tup.Len() != len(assign.Lhs) || tup.Len() == 0 {
+			switch stmt := n.(type) {
+			case *ast.AssignStmt:
+				if len(stmt.Rhs) != 1 || len(stmt.Lhs) == 0 {
 					return true
 				}
-				lastResultType = tup.At(tup.Len() - 1).Type()
-			} else {
-				if len(assign.Lhs) != 1 {
+				call, ok := ast.Unparen(stmt.Rhs[0]).(*ast.CallExpr)
+				if !ok {
 					return true
 				}
-				lastResultType = tv.Type
+				lastLHS, ok := stmt.Lhs[len(stmt.Lhs)-1].(*ast.Ident)
+				if !ok || lastLHS.Name != "_" {
+					return true
+				}
+				checkDiscardedCall(pass, errIface, stmt.Pos(), call, len(stmt.Lhs))
+			case *ast.ExprStmt:
+				call, ok := ast.Unparen(stmt.X).(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				checkDiscardedCall(pass, errIface, stmt.Pos(), call, -1)
 			}
-			if !types.Implements(lastResultType, errType.Underlying().(*types.Interface)) {
-				return true
-			}
-			callee := calledOwnModuleFunc(pass, call)
-			if callee == nil {
-				return true
-			}
-			if isMethod(callee) && allowedCleanupMethods[callee.Name()] {
-				return true
-			}
-			pass.Reportf(assign.Pos(), "discarded error from %s", callee.FullName())
 			return true
 		})
 	}
 	return nil, nil
+}
+
+func checkDiscardedCall(pass *analysis.Pass, errIface *types.Interface, pos token.Pos, call *ast.CallExpr, lhsCount int) {
+	tv, ok := pass.TypesInfo.Types[call]
+	if !ok || tv.Type == nil {
+		return
+	}
+	var lastResultType types.Type
+	if tup, ok := tv.Type.(*types.Tuple); ok {
+		if tup.Len() == 0 || (lhsCount >= 0 && tup.Len() != lhsCount) {
+			return
+		}
+		lastResultType = tup.At(tup.Len() - 1).Type()
+	} else {
+		if lhsCount >= 0 && lhsCount != 1 {
+			return
+		}
+		lastResultType = tv.Type
+	}
+	if !types.Implements(lastResultType, errIface) {
+		return
+	}
+	callee := calledOwnModuleFunc(pass, call)
+	if callee == nil {
+		return
+	}
+	if isMethod(callee) && allowedCleanupMethods[callee.Name()] {
+		return
+	}
+	pass.Reportf(pos, "discarded error from %s", callee.FullName())
 }
 
 func isMethod(fn *types.Func) bool {

@@ -98,7 +98,9 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 		}
 		if mgr.Chats != nil {
 			mgr.Chats.SetOnSessionUnavailable(func(ctx context.Context, sessionID string) {
-				_ = engine.NotifySessionClosedOrDeleted(ctx, sessionID)
+				watchStore.DeliverOrRetry(ctx, "standing_session_closed:"+sessionID, func(retryCtx context.Context) error {
+					return engine.NotifySessionClosedOrDeleted(retryCtx, sessionID)
+				})
 			})
 		}
 	}
@@ -189,7 +191,9 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 			return
 		}
 		if ev.Action == api.SessionEventActionDeleted {
-			_ = engine.NotifySessionClosedOrDeleted(ctx, ev.ID)
+			engine.Store().DeliverOrRetry(ctx, "standing_session_closed:"+ev.ID, func(retryCtx context.Context) error {
+				return engine.NotifySessionClosedOrDeleted(retryCtx, ev.ID)
+			})
 			return
 		}
 		if ev.Action == api.SessionEventActionCreated {
@@ -260,6 +264,18 @@ func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, s
 		}
 	}
 	return api.DefaultWorkflowID, modelID, tz
+}
+
+func retryStandingDispatch(ctx context.Context, engine *watch.StandingEngine, projectID string) {
+	engine.Store().DeliverOrRetry(ctx, "standing_dispatch:"+projectID, func(retryCtx context.Context) error {
+		return engine.DispatchProjectRuns(retryCtx, projectID)
+	})
+}
+
+func retryStandingTargetUnavailable(ctx context.Context, engine *watch.StandingEngine, sw watch.StandingWatch) {
+	engine.Store().DeliverOrRetry(ctx, "standing_target_unavailable:"+sw.ProjectID+":"+sw.WatchID, func(retryCtx context.Context) error {
+		return engine.TargetUnavailable(retryCtx, sw)
+	})
 }
 
 func dispatchStandingWatchRun(
@@ -370,14 +386,14 @@ func dispatchStandingWatchRun(
 					leaveTracker()
 					if requeueErr == nil {
 						if eligibleNow, _ := b.sessions.Manager.Submissions.AmbientWakeEligible(runCtx, sid); eligibleNow {
-							_ = engine.DispatchProjectRuns(runCtx, sw.ProjectID)
+							retryStandingDispatch(runCtx, engine, sw.ProjectID)
 						}
 					}
 					return
 				}
 				unlockDispatch()
 				slog.WarnContext(runCtx, "standing watch existing_chat target ineligible at admission", "run_id", runID, "session_id", sid)
-				_ = engine.TargetUnavailable(runCtx, sw)
+				retryStandingTargetUnavailable(runCtx, engine, sw)
 				return
 			}
 			defer unlockDispatch()
