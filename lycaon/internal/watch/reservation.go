@@ -121,7 +121,7 @@ func filterDeliveryTx(ctx context.Context, s *Store, tx *sql.Tx, owner Owner, ma
 
 // PresentWait rechecks a durable winner just before its transcript or host turn is assembled.
 func (s *Store) PresentWait(ctx context.Context, sessionID, jobID string, winner awaitstore.Condition) (awaitstore.Condition, error) {
-	if winner.Kind != ConditionWatchMatch || winner.Report == "" {
+	if winner.Kind != ConditionWatchMatch {
 		return winner, nil
 	}
 	var report watchWinnerReport
@@ -129,6 +129,10 @@ func (s *Store) PresentWait(ctx context.Context, sessionID, jobID string, winner
 		return awaitstore.Condition{}, err
 	}
 	if len(report.Matches) == 0 {
+		if report.Terminal == nil {
+			return awaitstore.Condition{}, errors.New("watch winner has neither matches nor a terminal result")
+		}
+		winner.ReceiptHandles = nil
 		return winner, nil
 	}
 	if !s.Configured() {
@@ -148,8 +152,9 @@ func (s *Store) PresentWait(ctx context.Context, sessionID, jobID string, winner
 		return awaitstore.Condition{}, err
 	}
 	if hidden {
-		winner = buildWatchWinner(report.Matches, report.Terminal, report.ActiveHandles, report.DeliveryID, nil)
+		return buildWatchWinner(report.Matches, report.Terminal, report.ActiveHandles, report.DeliveryID, nil)
 	}
+	winner.ReceiptHandles = matchReceiptHandles(report.Matches)
 	return winner, nil
 }
 
