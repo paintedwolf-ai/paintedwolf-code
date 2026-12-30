@@ -743,3 +743,65 @@ class AdmissionTests(unittest.TestCase):
 
             self.assertEqual(json.loads(pin.read_text()), old_pin)
             self.assertEqual(list(root.glob(f'.{pin.name}.tmp-*')), [])
+
+    def test_vendor_vulndb_restores_db_and_provenance_when_pin_replace_fails(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location('vulndb', Path(__file__).resolve().parents[2] / 'vendor-vulndb.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = root / 'vulndb'
+            pin = root / 'vulndb-provenance.json'
+
+            before_entry = {'id': 'GO-2026-0001', 'modified': '2026-11-01T00:00:00Z', 'summary': 'before'}
+            before_responses = {
+                'index/modules': [
+                    {'path': 'stdlib', 'vulns': [{'id': 'GO-2026-0001'}]},
+                    {'path': 'toolchain', 'vulns': []},
+                ],
+                'index/db': {'modified': '2026-11-01T00:00:00Z'},
+                'index/vulns': [{'id': 'GO-2026-0001', 'modified': '2026-11-01T00:00:00Z'}],
+                'ID/GO-2026-0001': before_entry,
+            }
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=lambda ep: json.dumps(before_responses[ep]).encode()):
+                self.assertEqual(module.refresh(), 0)
+                self.assertEqual(module.check(), 0)
+
+            original_pin = json.loads(pin.read_text(encoding='utf-8'))
+            original_digest = module.tree_digest(db)
+
+            after_entry = {'id': 'GO-2026-0001', 'modified': '2026-12-01T00:00:00Z', 'summary': 'after'}
+            after_responses = {
+                'index/modules': [
+                    {'path': 'stdlib', 'vulns': [{'id': 'GO-2026-0001'}]},
+                    {'path': 'toolchain', 'vulns': []},
+                ],
+                'index/db': {'modified': '2026-12-01T00:00:00Z'},
+                'index/vulns': [{'id': 'GO-2026-0001', 'modified': '2026-12-01T00:00:00Z'}],
+                'ID/GO-2026-0001': after_entry,
+            }
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=lambda ep: json.dumps(after_responses[ep]).encode()), \
+                 patch.object(module.os, 'replace', side_effect=OSError('simulated pin replace failure')):
+                with self.assertRaises(OSError):
+                    module.refresh()
+                self.assertEqual(json.loads(pin.read_text(encoding='utf-8')), original_pin)
+                self.assertEqual(json.loads((db / 'ID/GO-2026-0001.json').read_text(encoding='utf-8'))['summary'], 'before')
+                self.assertEqual(module.tree_digest(db), original_digest)
+                self.assertEqual(module.check(), 0)
+                leftovers = [p.name for p in root.iterdir() if p.name.startswith('.')]
+                self.assertEqual(leftovers, [])
+
+            # Positive control: refresh succeeds when replacing pin.json succeeds and cleans up backup.
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=lambda ep: json.dumps(after_responses[ep]).encode()):
+                self.assertEqual(module.refresh(), 0)
+                self.assertEqual(module.check(), 0)
+                self.assertEqual(json.loads((db / 'ID/GO-2026-0001.json').read_text(encoding='utf-8'))['summary'], 'after')
+                self.assertEqual(json.loads(pin.read_text(encoding='utf-8'))['database_modified'], '2026-12-01T00:00:00Z')
+                leftovers = [p.name for p in root.iterdir() if p.name.startswith('.')]
+                self.assertEqual(leftovers, [])
