@@ -65,16 +65,19 @@ func TestSourceHistoryEpochAssignsProjectEpochAndChangeClass(t *testing.T) {
 			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, path TEXT NOT NULL, op TEXT NOT NULL,
 			entry_kind TEXT NOT NULL, ordinal INTEGER NOT NULL
 		) STRICT;
-		CREATE UNIQUE INDEX idx_source_effects_project_ordinal ON source_effects(project_id, ordinal);
-		INSERT INTO projects VALUES (?, 'alpha'), (?, 'beta');
+		CREATE UNIQUE INDEX idx_source_effects_project_ordinal ON source_effects(project_id, ordinal);`)
+	testutil.FailErr(t, "create tables", err)
+	_, err = database.ExecContext(t.Context(), `INSERT INTO projects VALUES (?, 'alpha'), (?, 'beta')`, projA, projB)
+	testutil.FailErr(t, "seed projects", err)
+	_, err = database.ExecContext(t.Context(), `
 		INSERT INTO source_effects VALUES
 			('e-link', ?, 'a.link', 'write', 'link', 1),
 			('e-create', ?, 'b.go', 'create', 'file', 2),
 			('e-delete', ?, 'c.go', 'delete', 'file', 3),
 			('e-rename', ?, 'd.go', 'rename', 'file', 4),
-			('e-edit', ?, 'e.go', 'write', 'file', 1);`,
-		projA, projB, projA, projA, projA, projA, projB)
-	testutil.FailErr(t, "seed projects and effects", err)
+			('e-edit', ?, 'e.go', 'write', 'file', 1)`,
+		projA, projA, projA, projA, projB)
+	testutil.FailErr(t, "seed effects", err)
 
 	part := SourceHistoryEpoch()
 	tx, err := database.BeginTx(t.Context(), nil)
