@@ -37,7 +37,7 @@ func (c *Coordinator) stackedParents(ctx context.Context, first string) (Stacked
 // WorkerParents opens only the ordered chain retained by the child's
 // preparation. Other records can veto that choice, never supply it.
 func (c *Coordinator) WorkerParents(ctx context.Context, worker string, ids []string) (StackedParents, error) {
-	claims, err := c.ListClaims()
+	claims, err := c.claimsFor(worker)
 	if err != nil {
 		return StackedParents{}, err
 	}

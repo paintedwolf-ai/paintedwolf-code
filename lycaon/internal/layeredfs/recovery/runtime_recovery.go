@@ -211,7 +211,7 @@ func (c *Coordinator) RecoverWorkerRuntime(ctx context.Context, workerID string)
 			return report
 		}
 	}
-	claims, err := c.ListClaims()
+	claims, err := c.claimsFor(workerID)
 	if err != nil {
 		return report.refuse(err)
 	}
@@ -281,11 +281,11 @@ func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
 	if err := proof.validate(j); err != nil {
 		return err
 	}
-	if err := proof.retireBacking(); err != nil {
+	claims, err := c.claimsFor(workerID)
+	if err != nil {
 		return err
 	}
-	claims, err := c.ListClaims()
-	if err != nil {
+	if err := proof.retireBacking(); err != nil {
 		return err
 	}
 	var errs []error
@@ -313,7 +313,7 @@ func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
 
 // releaseStackedClaims drops what a materialized stacked child held on its parents.
 func (c *Coordinator) releaseStackedClaims(workerID string) error {
-	claims, err := c.ListClaims()
+	claims, err := c.claimsFor(workerID)
 	if err != nil {
 		return err
 	}
