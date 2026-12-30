@@ -412,11 +412,14 @@ func readCurrentIntentRowTx(ctx context.Context, qtx *db.Queries, sessionID stri
 	openingID, err := qtx.GetUserTurnOpeningMessageID(ctx, db.GetUserTurnOpeningMessageIDParams{
 		SessionID: sessionID, Turn: turn,
 	})
-	if db.IsNoRows(err) || openingID == "" {
+	if db.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if openingID == "" {
+		return nil, nil
 	}
 	if existing, ok := byID[openingID]; ok {
 		if api.IsUserIntentMessage(existing) {
