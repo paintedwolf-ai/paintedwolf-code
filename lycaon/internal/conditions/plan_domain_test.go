@@ -2,11 +2,13 @@ package conditions_test
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"errors"
+	"io/fs"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 )
 
 // The plan_stub_valid gate and the rules engine's stub validator answer the
@@ -64,6 +66,41 @@ func TestResearchSatisfiedSkipAndDepth(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("depth none: ok=%v err=%v", ok, err)
 	}
+	// Missing blueprint (ErrNotExist) means no research requirement, whereas an unreadable
+	// or non-regular existing file (ErrInvalid / ordinary I/O error) must propagate its error.
+	absentReg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return "", fs.ErrNotExist
+		},
+	})
+	testutil.FailErr(t, "build absent conditions registry", err)
+	ok, err = absentReg.Evaluate("research_satisfied", conditions.EvalContext{BlueprintPath: "p1", ProjectDir: "project"})
+	if err != nil || !ok {
+		t.Fatalf("absent blueprint: ok=%v err=%v, want true nil", ok, err)
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "invalid_nonregular_file", err: fs.ErrInvalid},
+		{name: "read_io_error", err: errors.New("disk read failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errReg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
+				BlueprintContent: func(context.Context, string, string) (string, error) {
+					return "", tc.err
+				},
+			})
+			testutil.FailErr(t, "build error conditions registry", err)
+			ec := conditions.EvalContext{BlueprintPath: "p1", ProjectDir: "project"}
+			if _, err := errReg.Evaluate("research_satisfied", ec); !errors.Is(err, tc.err) {
+				t.Fatalf("research_satisfied err = %v, want %v", err, tc.err)
+			}
+			if _, err := errReg.Evaluate("plan_stub_valid", ec); !errors.Is(err, tc.err) {
+				t.Fatalf("plan_stub_valid err = %v, want %v", err, tc.err)
+			}
+		})
+	}
 }
 
 func TestReviewLoopActiveLeaf(t *testing.T) {
@@ -99,72 +136,74 @@ func TestResearchSatisfiedDurableAfterStamp(t *testing.T) {
 }
 
 func TestImplementWorkflowReadyRequiresTasks(t *testing.T) {
-	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintContent: func(context.Context, string, string) (string, error) {
-			return "---\nresearch_depth: none\n---\n## Goal\n\n## Assumptions\n", nil
-		},
-	})
-	testutil.FailErr(t, "build conditions registry", err)
-	ok, err := reg.Evaluate("implement_workflow_ready", conditions.EvalContext{
+	approved := conditions.EvalContext{
 		BlueprintPath: "p1",
 		ProjectDir:    "project",
 		Vars:          map[string]any{"gates": map[string]any{"human_approval": true}},
-	})
-	if err != nil || ok {
-		t.Fatalf("expected not ready without tasks ok=%v err=%v", ok, err)
 	}
-	reg, err = conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintContent: func(context.Context, string, string) (string, error) {
-			return conditionstest.PlanWithTasks, nil
+	// Hold approval and a valid plan stub constant while varying only task validity
+	// (without a decomposition_validated stamp).
+	for _, tc := range []struct {
+		name       string
+		body       string
+		stripTitle func(string) string
+		want       bool
+	}{
+		{
+			name: "valid_stub_without_tasks",
+			body: conditionstest.PlanStub,
+			want: false,
 		},
-	})
-	testutil.FailErr(t, "build conditions registry", err)
-	ok, err = reg.Evaluate("implement_workflow_ready", conditions.EvalContext{
-		BlueprintPath: "p1",
-		ProjectDir:    "project",
-		Vars:          map[string]any{"gates": map[string]any{"human_approval": true}},
-	})
-	if err != nil || !ok {
-		t.Fatalf("expected ready ok=%v err=%v", ok, err)
-	}
-	// A refused task graph (e.g. dependency cycle) must also fail implement_workflow_ready.
-	reg, err = conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintContent: func(context.Context, string, string) (string, error) {
-			return "---\nresearch_depth: none\n---\n## Goal\n\nX\n\n## Assumptions\n\nY\n\n" +
-				`<!-- lycaon:tasks [{"id":"a","title":"A","files":["a.go"],"depends_on":["b"]},{"id":"b","title":"B","files":["b.go"],"depends_on":["a"]}] -->` + "\n", nil
+		{
+			name: "valid_stub_malformed_tasks",
+			body: conditionstest.PlanStub + "\n<!-- lycaon:tasks {not-json} -->\n",
+			want: false,
 		},
-	})
-	testutil.FailErr(t, "build conditions registry", err)
-	ok, err = reg.Evaluate("implement_workflow_ready", conditions.EvalContext{
-		BlueprintPath: "p1",
-		ProjectDir:    "project",
-		Vars:          map[string]any{"gates": map[string]any{"human_approval": true}},
-	})
-	if err != nil || ok {
-		t.Fatalf("expected refused task graph not ready ok=%v err=%v", ok, err)
-	}
-	// A task whose title consists only of a stripped host block must fail implement_workflow_ready
-	// when StripTitle is supplied, matching workerplan.ParseBlueprintLegs.
-	reg, err = conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintContent: func(context.Context, string, string) (string, error) {
-			return "---\nresearch_depth: none\n---\n## Goal\n\nX\n\n## Assumptions\n\nY\n\n" +
-				`<!-- lycaon:tasks [{"id":"a","title":"[HOST_ONLY_BLOCK]","files":["a.go"]}] -->` + "\n", nil
+		{
+			name: "valid_stub_blank_task_fields",
+			body: conditionstest.PlanStub + "\n" + `<!-- lycaon:tasks [{"id":"","title":"   ","files":["a.go"]}] -->` + "\n",
+			want: false,
 		},
-		StripTitle: func(s string) string {
-			if s == "[HOST_ONLY_BLOCK]" {
-				return ""
+		{
+			name: "valid_stub_cyclic_tasks",
+			body: conditionstest.PlanStub + "\n" +
+				`<!-- lycaon:tasks [{"id":"a","title":"A","files":["a.go"],"depends_on":["b"]},{"id":"b","title":"B","files":["b.go"],"depends_on":["a"]}] -->` + "\n",
+			want: false,
+		},
+		{
+			name: "valid_stub_host_only_title",
+			body: conditionstest.PlanStub + "\n" +
+				`<!-- lycaon:tasks [{"id":"a","title":"[HOST_ONLY_BLOCK]","files":["a.go"]}] -->` + "\n",
+			stripTitle: func(s string) string {
+				if s == "[HOST_ONLY_BLOCK]" {
+					return ""
+				}
+				return s
+			},
+			want: false,
+		},
+		{
+			name: "valid_stub_with_complete_tasks",
+			body: conditionstest.PlanWithTasks,
+			want: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !conditions.PlanStubValidText(tc.body) {
+				t.Fatalf("fixture %q must keep a valid plan stub constant", tc.name)
 			}
-			return s
-		},
-	})
-	testutil.FailErr(t, "build conditions registry", err)
-	ok, err = reg.Evaluate("implement_workflow_ready", conditions.EvalContext{
-		BlueprintPath: "p1",
-		ProjectDir:    "project",
-		Vars:          map[string]any{"gates": map[string]any{"human_approval": true}},
-	})
-	if err != nil || ok {
-		t.Fatalf("expected host-block-only title not ready ok=%v err=%v", ok, err)
+			reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
+				BlueprintContent: func(context.Context, string, string) (string, error) {
+					return tc.body, nil
+				},
+				StripTitle: tc.stripTitle,
+			})
+			testutil.FailErr(t, "build conditions registry", err)
+			ok, err := reg.Evaluate("implement_workflow_ready", approved)
+			if err != nil || ok != tc.want {
+				t.Fatalf("implement_workflow_ready = %v err=%v, want %v nil", ok, err, tc.want)
+			}
+		})
 	}
 }
 
