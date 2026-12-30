@@ -19877,6 +19877,7 @@ components:
       properties:
         id:
           type: string
+          pattern: ^\S(?:[\s\S]{0,62}\S)?$
         title:
           type: string
         files:
