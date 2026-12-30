@@ -56,9 +56,15 @@ function syncProjectOutsideRoots(
   }
 }
 
+export type ProjectsStoreOptions = {
+  /** Captures a connection-generation guard so A -> B -> A client swaps invalidate in-flight reads. */
+  captureClientGuard?: (client: LycaonClient) => () => boolean;
+};
+
 export function createProjectsStore(
   getClient: () => LycaonClient | null,
   sse: SseBus,
+  options?: ProjectsStoreOptions,
 ) {
   const [registryView, setRegistryView] = createStore<ProjectsStoreState>({
     projects: [],
@@ -76,9 +82,28 @@ export function createProjectsStore(
     },
   };
   let registryVersion = 0;
+  let loadEpoch = 0;
+  let clientEpoch = 0;
   let registryRead: object | undefined;
   let registryClient = getClient();
+  const projectVersions = new Map<string, number>();
+  const projectReads = new Map<string, object>();
   const edits = new Map<string, { latest: object; pending: Set<object> }>();
+
+  function bumpProject(id: string): void {
+    projectVersions.set(id, (projectVersions.get(id) ?? 0) + 1);
+  }
+
+  function syncClient(client: LycaonClient): void {
+    if (registryClient !== client) {
+      registryClient = client;
+      holds.clear();
+      edits.clear();
+      projectReads.clear();
+      clientEpoch++;
+      registryVersion++;
+    }
+  }
   sse.onProjectEvent((event) => {
     if (event.action === PROJECT_EVENT_ACTION.DELETED) {
       drop(event.id);
@@ -105,6 +130,7 @@ export function createProjectsStore(
 
   function write(project: Project): void {
     registryVersion++;
+    bumpProject(project.id);
     syncProjectOutsideRoots([project]);
     const without = state.projects.filter((p) => p.id !== project.id);
     const next = sortRecentFirst([project, ...without]);
@@ -116,6 +142,8 @@ export function createProjectsStore(
 
   function drop(id: string): void {
     registryVersion++;
+    bumpProject(id);
+    projectReads.delete(id);
     holds.delete(id);
     edits.delete(id);
     clearOutsideRoot(id);
@@ -141,15 +169,16 @@ export function createProjectsStore(
     async refresh(client: LycaonClient): Promise<readonly Project[]> {
       const connection = getClient();
       if (connection && connection !== client) return state.projects;
-      if (registryClient !== client) {
-        registryClient = client;
-        holds.clear();
-        edits.clear();
-        registryVersion++;
-      }
+      syncClient(client);
+      const epoch = clientEpoch;
+      const clientCurrent = options?.captureClientGuard?.(client);
       const request = {};
       registryRead = request;
-      const isCurrent = () => registryRead === request && getClient() === connection;
+      const isCurrent = () =>
+        registryRead === request &&
+        getClient() === connection &&
+        clientEpoch === epoch &&
+        (clientCurrent ? clientCurrent() : true);
       while (isCurrent()) {
         const version = registryVersion;
         try {
@@ -171,25 +200,42 @@ export function createProjectsStore(
     async refreshProject(id: string): Promise<Project | undefined> {
       const client = getClient();
       if (!client || !api.byId(id)) return api.byId(id);
-      if (registryClient !== client) {
-        registryClient = client;
-        holds.clear();
-        edits.clear();
-        registryVersion++;
-      }
-      while (getClient() === client && api.byId(id)) {
-        const version = registryVersion;
-        const project = await client.getProject(id);
-        if (getClient() !== client) return api.byId(id);
-        if (version !== registryVersion) continue;
-        upsert(project);
+      syncClient(client);
+      const epoch = clientEpoch;
+      const clientCurrent = options?.captureClientGuard?.(client);
+      const readToken = {};
+      projectReads.set(id, readToken);
+      const isCurrent = () =>
+        getClient() === client &&
+        clientEpoch === epoch &&
+        (clientCurrent ? clientCurrent() : true) &&
+        projectReads.get(id) === readToken &&
+        api.byId(id) !== undefined;
+      try {
+        while (isCurrent()) {
+          const version = projectVersions.get(id) ?? 0;
+          const loadedAt = loadEpoch;
+          try {
+            const project = await client.getProject(id);
+            if (!isCurrent()) return api.byId(id);
+            if ((projectVersions.get(id) ?? 0) !== version || loadEpoch !== loadedAt) continue;
+            upsert(project);
+            return api.byId(id);
+          } catch (err) {
+            if (!isCurrent()) return api.byId(id);
+            if ((projectVersions.get(id) ?? 0) !== version || loadEpoch !== loadedAt) continue;
+            throw err;
+          }
+        }
         return api.byId(id);
+      } finally {
+        if (projectReads.get(id) === readToken) projectReads.delete(id);
       }
-      return api.byId(id);
     },
     load(projects: readonly Project[]) {
       registryRead = undefined;
       registryVersion++;
+      loadEpoch++;
       const previous = state.projects;
       const next = sortRecentFirst(projects.map(withHold));
       syncProjectOutsideRoots(next, previous);
@@ -210,6 +256,7 @@ export function createProjectsStore(
       operation.latest = token;
       operation.pending.add(token);
       registryVersion++;
+      bumpProject(id);
       edits.set(id, operation);
       const client = getClient();
       const current = api.byId(id);

@@ -81,4 +81,46 @@ describe("PreflightProbeList", () => {
 
     await findByTestId(baseElement as HTMLElement, "preflight-probes-unavailable");
   });
+
+  it("flags stale results when re-check fails or disconnects, then clears on successful recovery", async () => {
+    setPreflightReport({
+      overall: "ok",
+      probes: [{ id: "os_version", status: "ok" }],
+    } as PreflightReport);
+
+    const getPreflight = vi
+      .fn<() => Promise<PreflightReport>>()
+      .mockRejectedValueOnce(new Error("sidecar unavailable"))
+      .mockResolvedValueOnce({
+        overall: "degraded",
+        probes: [
+          { id: "os_version", status: "ok" },
+          { id: "git_engine", status: "degraded", code: "GIT_ENGINE_UNAVAILABLE" },
+        ],
+      } as PreflightReport);
+    backend.client = stubClient({ getPreflight });
+
+    const { baseElement, getByTestId, queryByTestId } = render(() => <PreflightProbeList />);
+    await findByTestId(baseElement as HTMLElement, "preflight-probe-os_version");
+    expect(queryByTestId("preflight-recheck-failed")).toBeNull();
+
+    // Failed re-check marks the prior report stale.
+    fireEvent.click(getByTestId("preflight-recheck"));
+    await waitFor(() => expect(getByTestId("preflight-recheck-failed")).toBeTruthy());
+    expect(getByTestId("preflight-overall").textContent).toContain("ok");
+
+    // Disconnected re-check keeps the stale alert active.
+    const activeClient = backend.client;
+    backend.client = null;
+    fireEvent.click(getByTestId("preflight-recheck"));
+    flush();
+    expect(getByTestId("preflight-recheck-failed")).toBeTruthy();
+
+    // Successful recovery clears the stale alert and updates the report.
+    backend.client = activeClient;
+    fireEvent.click(getByTestId("preflight-recheck"));
+    await waitFor(() => expect(queryByTestId("preflight-recheck-failed")).toBeNull());
+    expect(getByTestId("preflight-overall").textContent).toContain("degraded");
+    expect(getByTestId("preflight-probe-git_engine")).toBeTruthy();
+  });
 });

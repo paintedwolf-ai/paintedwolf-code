@@ -27,9 +27,14 @@ describe("update settings", () => {
   it("downloads only the retained release identity", async () => {
     const download = vi.fn(async () => stagedFixture()); const service = updateServiceFixture({ download });
     render(() => <UpdatesSettingsPanel updateService={service} />);
-    fireEvent.click(assertNamedControl(await screen.findByTestId("updates-install"), "button"));
+    const installButton = assertNamedControl(await screen.findByTestId("updates-install"), "button");
+    expect(installButton.textContent).toContain("Download update");
+    fireEvent.click(installButton);
     await waitFor(() => expect(download).toHaveBeenCalledWith("release-1"));
-    expect(assertNamedControl(await screen.findByTestId("updates-install"), "button")).toBeTruthy();
+    await waitFor(() => {
+      expect(assertNamedControl(screen.getByTestId("updates-install"), "button").textContent).toContain("Restart to update");
+      expect(screen.getByTestId("updates-installation-status")).toBeTruthy();
+    });
   });
   it("requires confirmation only for an immediate restart", async () => {
     const restart = vi.fn(async () => {}); const confirm = vi.fn(async () => false); setConfirmDestructivePresenter(confirm);
