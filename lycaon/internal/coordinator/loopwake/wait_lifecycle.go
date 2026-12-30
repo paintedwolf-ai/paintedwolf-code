@@ -85,11 +85,14 @@ func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wak
 	if cr := l.cacheRefreshManager(); cr != nil {
 		cr.CancelSession(strings.TrimSpace(sessionID))
 	}
-	l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
+	_, interruptErr := l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
 	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "interrupted", cause)
 	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
 	l.breakSleep(ctx, sessionID, cause, false)
 	l.Nudges.ClearPending(sessionID, wakeReason)
+	if interruptErr != nil {
+		l.Subscriptions.deferParkedProgramSettleRetry(ctx, sessionID, interruptErr)
+	}
 }
 func (l *Waits) EnterSleep(ctx context.Context, sessionID string, until time.Time, reason string, triggers []WaitTrigger, processHandles []string, mover SleepMover, kind SleepHoldKind) {
 	l.enterSleep(ctx, sessionID, sleepArm{until: until, reason: reason, triggers: triggers, processHandles: processHandles, mover: mover, holdKind: kind})

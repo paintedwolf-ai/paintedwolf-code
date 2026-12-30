@@ -211,7 +211,10 @@ func parkWaitLease(
 				}
 			}
 			// A new lease replaces the armed one, so a program parked on it ends first.
-			loop.interruptParkedProgram(ctx, tctx.Identity.SessionID, true)
+			if _, err := loop.interruptParkedProgram(ctx, tctx.Identity.SessionID, true); err != nil {
+				loop.deferParkedProgramSettleRetry(ctx, tctx.Identity.SessionID, err)
+				return "", "", "", err
+			}
 		}
 		lease, err = loop.park(ctx, tctx, parkRequest{
 			operation: "wait", reason: request.Reason, until: until, untilComplete: request.UntilComplete,
