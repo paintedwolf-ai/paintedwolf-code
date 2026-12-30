@@ -114,62 +114,6 @@ func trimGitSpace(raw []byte) string {
 	return strings.Trim(string(raw), gitSpace)
 }
 
-// AheadBehind is the divergence of the current branch from its upstream tip.
-type AheadBehind struct {
-	Ahead  int
-	Behind int
-	// Upstream is remotes/<remote>/<branch> path when configured; empty if none.
-	Upstream string
-	// Exact marks counts resolved without a commit walk.
-	Exact bool
-}
-
-// ReadAheadBehind resolves equal tips directly and leaves divergent counts inexact.
-func ReadAheadBehind(projectDir string) (AheadBehind, error) {
-	repo, err := discoverRepo(projectDir)
-	if err != nil {
-		return AheadBehind{}, err
-	}
-	branch, err := ReadBranch(projectDir)
-	if err != nil {
-		return AheadBehind{}, err
-	}
-	if branch == "" {
-		return AheadBehind{Exact: true}, nil
-	}
-	upstream, err := readBranchUpstream(repo, branch)
-	if err != nil {
-		// Configuration errors defer counting to Git.
-		return AheadBehind{}, err
-	}
-	if !upstream.configured {
-		// A branch without an upstream has no divergence.
-		return AheadBehind{Exact: true}, nil
-	}
-	localSHA, err := resolveRef(repo, branchRefPrefix+branch)
-	if err != nil {
-		return AheadBehind{}, err
-	}
-	// The merge ref names a branch; its fetched tip is a remote-tracking ref.
-	short := strings.TrimPrefix(upstream.merge, branchRefPrefix)
-	upstreamRef := "refs/remotes/" + upstream.remote + "/" + short
-	upSHA, err := resolveRef(repo, upstreamRef)
-	if err != nil {
-		if errors.Is(err, ErrRefNotFound) {
-			// An unfetched upstream has no tip to compare.
-			return AheadBehind{Upstream: upstreamRef, Exact: true}, nil
-		}
-		return AheadBehind{}, err
-	}
-	out := AheadBehind{Upstream: upstreamRef}
-	if localSHA == upSHA {
-		out.Exact = true
-		return out, nil
-	}
-	// Divergent tips require a commit walk.
-	return out, nil
-}
-
 // gitLine is the one line of Git's output that is a name or a path.
 func gitLine(raw []byte) string {
 	return strings.TrimSuffix(string(raw), "\n")
@@ -619,60 +563,6 @@ func resolvePackedRefIn(root *os.Root, commonDir, ref string) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
 	}
 	return found, nil
-}
-
-// branchUpstream is the upstream one branch names in config.
-type branchUpstream struct {
-	remote string
-	merge  string
-	// configured is true only when the branch names both halves. Kept distinct from a read
-	// failure, which is an error: "no upstream" is an answer, "cannot tell" is not.
-	configured bool
-}
-
-// readBranchUpstream reads remote and merge keys from shared config.
-// Worktree overrides require full config resolution.
-func readBranchUpstream(repo gitrepo.Repo, branch string) (branchUpstream, error) {
-	if _, err := os.Stat(filepath.Join(repo.GitDir, "config.worktree")); err == nil {
-		return branchUpstream{}, fmt.Errorf("per-worktree config may override branch settings")
-	}
-	raw, err := gitrepo.File(filepath.Join(repo.CommonDir, "config")).Read(gitrepo.MaxConfigBytes)
-	if err != nil {
-		return branchUpstream{}, err
-	}
-	var remote, merge string
-	section := []byte("[branch \"" + branch + "\"]")
-	idx := bytes.Index(raw, section)
-	if idx < 0 {
-		return branchUpstream{}, nil
-	}
-	rest := raw[idx+len(section):]
-	if next := bytes.IndexByte(rest, '['); next >= 0 {
-		rest = rest[:next]
-	}
-	sc := bufio.NewScanner(bytes.NewReader(rest))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		key = strings.TrimSpace(key)
-		val = strings.TrimSpace(val)
-		switch key {
-		case "remote":
-			remote = val
-		case "merge":
-			merge = val
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return branchUpstream{}, err
-	}
-	return branchUpstream{remote: remote, merge: merge, configured: remote != "" && merge != ""}, nil
 }
 
 func isObjectName(s string) bool {

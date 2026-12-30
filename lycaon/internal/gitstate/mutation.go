@@ -3,6 +3,7 @@ package gitstate
 import (
 	"context"
 	"log/slog"
+	"time"
 )
 
 // MutationObserver brackets a live Git effect while its repository lease is held.
@@ -28,9 +29,14 @@ func OnUnrecorded(ctx context.Context, report func(error)) context.Context {
 // Effect is the permission to change a repository and the context the change
 // runs with. Only this package makes one, so a changing Git command cannot run
 // under a request by mistake.
-type Effect struct{ lifetime }
+type Effect struct {
+	ctx context.Context
+}
 
-type lifetime = context.Context
+func (e Effect) Deadline() (time.Time, bool) { return e.ctx.Deadline() }
+func (e Effect) Done() <-chan struct{}       { return e.ctx.Done() }
+func (e Effect) Err() error                  { return e.ctx.Err() }
+func (e Effect) Value(key any) any           { return e.ctx.Value(key) }
 
 // Rehearse permits changes to a private copy or index, which nobody misses when
 // the request ends halfway.

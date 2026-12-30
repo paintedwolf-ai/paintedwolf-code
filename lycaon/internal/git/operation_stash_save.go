@@ -10,14 +10,14 @@ import (
 
 // A stash is a working-tree commit with HEAD, index, and optional untracked
 // parents. Store that recovery object before cleaning any selected live paths.
-func (p *operationPlan) saveStash(effect gitstate.Effect, dir string, opts gitexec.Opts, headIndex, index operationIndex) ([]byte, error) {
+func (p *operationPlan) saveStash(effect gitstate.Effect, dir string, opts gitexec.Opts, headIndex, index operationIndex) error {
 	head, err := resolveCommit(effect, dir, "HEAD")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	indexTree, err := restoreGit(effect, dir, opts, "write-tree")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	// Include HEAD paths deleted from the index so add --update can observe a
 	// staged deletion, including a file recreated afterward in the working tree.
@@ -28,14 +28,14 @@ func (p *operationPlan) saveStash(effect gitstate.Effect, dir string, opts gitex
 		}
 	}
 	if err := publishIndexDelta(effect, dir, opts, index, working); err != nil {
-		return nil, err
+		return err
 	}
 	tracked := []string{}
 	for start := 0; start < len(p.request.Paths); start += 32 {
 		paths := p.request.Paths[start:min(start+32, len(p.request.Paths))]
 		selected, err := readOperationIndex(effect, dir, opts, paths...)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for key := range selected {
 			tracked = append(tracked, key.path)
@@ -43,22 +43,22 @@ func (p *operationPlan) saveStash(effect gitstate.Effect, dir string, opts gitex
 	}
 	tracked = uniquePaths(tracked)
 	if err := stashPathCommand(effect, dir, opts, []string{"add", "--update"}, tracked); err != nil {
-		return nil, err
+		return err
 	}
 	workingTree, err := restoreGit(effect, dir, opts, "write-tree")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	untrackedTree, untracked, err := p.stashUntracked(effect, dir, opts, working)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	headTree, err := ResolveOptionalObject(effect, dir, head+"^{tree}")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if strings.TrimSpace(string(indexTree)) == headTree && strings.TrimSpace(string(workingTree)) == headTree && len(untracked) == 0 {
-		return nil, nil
+		return nil
 	}
 	message := p.request.Message
 	if message == "" {
@@ -66,32 +66,32 @@ func (p *operationPlan) saveStash(effect gitstate.Effect, dir string, opts gitex
 	}
 	indexCommit, err := stashCommit(effect, dir, opts, indexTree, "Index: "+message, head)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	parents := []string{head, indexCommit}
 	if len(untracked) > 0 {
 		commit, err := stashCommit(effect, dir, opts, untrackedTree, "Untracked files: "+message)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		parents = append(parents, commit)
 	}
 	commit, err := stashCommit(effect, dir, opts, workingTree, message, parents...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := changeGit(effect, dir, opts, "stash", "store", "-m", message, commit); err != nil {
-		return nil, err
+		return err
 	}
 	// Restore against the original scoped index, so newly staged files are
 	// removed too; the caller publishes only this index delta to the live index.
 	if _, err := changeGit(effect, dir, opts, "read-tree", strings.TrimSpace(string(indexTree))); err != nil {
-		return nil, err
+		return err
 	}
 	if err := stashPathCommand(effect, dir, opts, []string{"restore", "--source=" + head, "--staged", "--worktree"}, tracked); err != nil {
-		return nil, err
+		return err
 	}
-	return nil, stashPathCommand(effect, dir, opts, []string{"clean", "--force"}, untracked)
+	return stashPathCommand(effect, dir, opts, []string{"clean", "--force"}, untracked)
 }
 
 func stashCommit(effect gitstate.Effect, dir string, opts gitexec.Opts, tree []byte, message string, parents ...string) (string, error) {

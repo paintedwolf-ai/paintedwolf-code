@@ -209,8 +209,8 @@ func TestReadAheadBehindReturnsErrorOnCorruptUpstreamRef(t *testing.T) {
 	testutil.FailErr(t, "mkdir upstream ref", os.MkdirAll(filepath.Dir(upRef), 0700))
 	testutil.FailErr(t, "write empty upstream ref", os.WriteFile(upRef, nil, 0600))
 
-	if ab, err := git.ReadAheadBehind(root); err == nil {
-		t.Fatalf("ReadAheadBehind returned (%+v, nil) for corrupt empty upstream ref, want error", ab)
+	if oid, ok, err := git.ResolveFullRef(t.Context(), root, "refs/remotes/origin/main"); err == nil {
+		t.Fatalf("ResolveFullRef(refs/remotes/origin/main) = (%q, %v, nil) for corrupt empty upstream ref, want error", oid, ok)
 	}
 }
 

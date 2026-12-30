@@ -149,33 +149,19 @@ func TestFastRead_AheadBehindInLinkedWorktree(t *testing.T) {
 	cfgPath := filepath.Join(commonDir, "config")
 	testutil.FailErr(t, "append config", os.WriteFile(cfgPath, append(mustRead(t, cfgPath), []byte(cfg)...), 0o644))
 
-	// Equal tips: the fast path answers zero.
-	ab, err := git.ReadAheadBehind(worktree)
-	testutil.FailErr(t, "ReadAheadBehind at equal tips", err)
-	if !ab.Exact || ab.Ahead != 0 || ab.Behind != 0 {
-		t.Fatalf("equal tips = %#v, want Exact 0/0", ab)
-	}
-	if ab.Upstream != "refs/remotes/origin/main" {
-		t.Fatalf("upstream = %q, want refs/remotes/origin/main (read from the shared config)", ab.Upstream)
-	}
-
-	// Diverged tips require an engine count.
 	m := git.NewManagerAt(t.TempDir())
 	ctx := context.Background()
+	ahead, behind, err := m.AheadBehindRefs(ctx, worktree, "refs/remotes/origin/main", "HEAD")
+	testutil.FailErr(t, "AheadBehindRefs at equal tips", err)
+	if ahead != 0 || behind != 0 {
+		t.Fatalf("equal tips = %d/%d, want 0/0", ahead, behind)
+	}
+
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(worktree, "c.txt"), []byte("c"), 0o644))
 	_, commitErr2 := m.Commit(ctx, worktree, git.GitCommitOpts{Message: "ahead by one", Paths: []string{"c.txt"}})
 	testutil.FailErr(t, "commit", commitErr2)
 
-	ab, err = git.ReadAheadBehind(worktree)
-	testutil.FailErr(t, "ReadAheadBehind after diverging", err)
-	if ab.Exact {
-		t.Fatalf("diverged worktree reported in-sync: %#v", ab)
-	}
-	if ab.Upstream != "refs/remotes/origin/main" {
-		t.Fatalf("upstream = %q, want refs/remotes/origin/main", ab.Upstream)
-	}
-
-	ahead, behind, err := m.AheadBehindRefs(ctx, worktree, "refs/remotes/origin/main", "HEAD")
+	ahead, behind, err = m.AheadBehindRefs(ctx, worktree, "refs/remotes/origin/main", "HEAD")
 	testutil.FailErr(t, "AheadBehindRefs", err)
 	if ahead != 1 || behind != 0 {
 		t.Fatalf("counts = %d/%d, want 1/0", ahead, behind)
