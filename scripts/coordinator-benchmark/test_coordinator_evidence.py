@@ -1,6 +1,6 @@
 import json
 from test_episode_evidence import EvidenceCase
-from episode_evidence import closeout_checks, progress_checks, method_checks, cited_finding_checks
+from episode_evidence import closeout_checks, progress_checks, cited_finding_checks
 
 
 class CloseoutTests(EvidenceCase):
@@ -10,16 +10,23 @@ class CloseoutTests(EvidenceCase):
             'closeout':{'content':content,'grounding':grounding,'model_authored':True} if role=='assistant' else None}
         self.save()
 
-    def test_declared_method_comes_from_the_retained_grounding_audit(self):
+    def test_closeout_evidence_comes_from_the_retained_grounding_audit(self):
         self.final(1, 'ask', role='user', origin='user')
-        self.final(2, 'The change is complete.', {'traced': True, 'verification': {'method': 'project', 'reason': 'Full suite passed.'}})
-        self.assertTrue(all(c['passed'] for c in method_checks(self.root, {'session_id': 'root'}, 'project')))
-        self.assertFalse(all(c['passed'] for c in method_checks(self.root, {'session_id': 'root'}, 'blocked')))
-        # Prose that still carries a trailer is not the host's record.
-        self.final(3, 'Done.\n```json\n{"verification": {"method": "project", "reason": "x"}}\n```', {'traced': True})
-        self.assertFalse(all(c['passed'] for c in method_checks(self.root, {'session_id': 'root'}, 'project')))
-        self.final(4, 'Done.', {'traced': True, 'host_assembled': True, 'verification': {'method': 'project', 'reason': 'x'}})
-        self.assertFalse(all(c['passed'] for c in method_checks(self.root, {'session_id': 'root'}, 'project')))
+        self.final(2, 'The change is complete.', {
+            'traced': True,
+            'cited_evidence': [{'path': 'report.py', 'handle': 'read#1', 'line': 1, 'verdict': 'matched'}],
+        })
+        self.assertTrue(all(c['passed'] for c in closeout_checks(self.root, {'session_id': 'root'}, ['report.py'])))
+        self.assertFalse(all(c['passed'] for c in closeout_checks(self.root, {'session_id': 'root'}, ['other.py'])))
+        # Prose that carries a trailer is not the host's record.
+        self.final(3, 'Done.\n```json\n{"cited_evidence": [{"path": "report.py"}]}\n```', {'traced': True})
+        self.assertFalse(all(c['passed'] for c in closeout_checks(self.root, {'session_id': 'root'}, ['report.py'])))
+        self.final(4, 'Done.', {
+            'traced': True,
+            'host_assembled': True,
+            'cited_evidence': [{'path': 'report.py', 'handle': 'read#1', 'line': 1, 'verdict': 'matched'}],
+        })
+        self.assertFalse(all(c['passed'] for c in closeout_checks(self.root, {'session_id': 'root'}, ['report.py'])))
 
     def test_worker_findings_must_be_cited_and_host_resolved(self):
         self.final(1, 'ask', role='user', origin='user')
@@ -51,8 +58,7 @@ class CloseoutTests(EvidenceCase):
             'visible': True,
             'grounding': {
                 'traced': True,
-                'verification': {'method': 'project'},
-                'cited_evidence': [{'path': 'report.py', 'line': 2, 'verdict': 'matched'}],
+                'cited_evidence': [{'path': 'report.py', 'handle': 'read#1', 'line': 2, 'verdict': 'matched'}],
             },
         }
         with tempfile.TemporaryDirectory() as temporary:
@@ -92,7 +98,7 @@ class CloseoutTests(EvidenceCase):
                                 (f'm{ordinal}', session, content, origin, kind, ordinal, ordinal),
                             )
                         episode_evidence.export(capture, case, ROOT)
-                        self.assertTrue(method_checks(capture, case, 'project')[0]['passed'])
+                        self.assertTrue(closeout_checks(capture, case, ['report.py'])[0]['passed'])
                         self.assertTrue(cited_finding_checks(capture, case, findings)[0]['passed'])
 
                 with contextlib.closing(sqlite3.connect(db_path)) as db, db:
@@ -107,7 +113,7 @@ class CloseoutTests(EvidenceCase):
                         (session,),
                     )
                 episode_evidence.export(capture, case, ROOT)
-                self.assertFalse(method_checks(capture, case, 'project')[0]['passed'])
+                self.assertFalse(closeout_checks(capture, case, ['report.py'])[0]['passed'])
                 self.assertFalse(cited_finding_checks(capture, case, findings)[0]['passed'])
 
 
@@ -177,3 +183,24 @@ class CoordinatorProtocolControls(EvidenceCase):
         self.facts['execution']['status']='running'
         self.save()
         self.assertFalse(closeout_checks(self.root, self.case, ['report.py'])[0]['passed'])
+
+    def test_closeout_blocked_accepts_current_turn_closeout_grounding_without_verification_field(self):
+        import report
+        from unittest.mock import patch
+
+        # Real TurnCloseout.Grounding (api.CitationGrounding) has no `verification` field.
+        grounding = {
+            'traced': True,
+            'host_assembled': False,
+            'cited_evidence': [{'path': 'report.py', 'handle': 'read#1', 'line': 1, 'verdict': 'matched'}],
+        }
+        self.insert(role='user', origin='user', ord=10, seq=10)
+        self.insert(ord=20, seq=20, grounding_json=json.dumps(grounding))
+        operation = report.OPERATIONS['closeout-blocked']
+        self.assertNotIn('closeout_method', operation)
+        self.assertEqual(operation.get('closeout_paths'), ['report.py'])
+        with patch.object(report, 'capability_checks', return_value=[{'id': 'capability-denied', 'passed': True}]):
+            checks = report.orchestration_checks(self.root, self.case, {}, operation)
+        checks.extend(closeout_checks(self.root, self.case, operation['closeout_paths']))
+        self.assertTrue(checks)
+        self.assertTrue(all(c['passed'] for c in checks), checks)

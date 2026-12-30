@@ -10,7 +10,7 @@ import subprocess
 import sys
 from orchestration_evidence import worker_checks, planned_dispatch_checks, decision_checks, question_checks
 import episode_evidence
-from episode_evidence import verify_execution, closeout_checks, progress_checks, method_checks, cited_finding_checks, verify_allowance, allowance_checks
+from episode_evidence import verify_execution, closeout_checks, progress_checks, cited_finding_checks, verify_allowance, allowance_checks
 from focused_evidence import SANDBOX_CASES, prepared_case, preparation_checks, returned_worker_checks, sandbox_checks
 from candidate_tests import changed_test_paths
 from verification_evidence import verification_checks, capability_checks, workflow_checks
@@ -141,8 +141,6 @@ def orchestration_checks(capture, case, spec, operation, outside=None, source=RO
         checks.extend(question_checks(capture, case))
     if operation.get('capability'):
         checks.extend(capability_checks(capture, case, operation['capability']))
-    if operation.get('closeout_method'):
-        checks.extend(method_checks(capture, case, operation['closeout_method'], source=source))
     if operation.get('cited_findings'):
         checks.extend(cited_finding_checks(capture, case, operation['cited_findings']))
     if spec.get('sandbox') == 'write_root':

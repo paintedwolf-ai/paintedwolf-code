@@ -113,7 +113,7 @@ def verify_closeout(application, spec, operation):
     declaration = {**operation,'cited_findings':[evidence]}
     smoke_workers.finish(application,session,smoke_workers.closeout(declaration,'The default limit is updated.',[evidence]))
     application.flows.append({'id':spec['id'],'kind':'intended','session_id':session,'project_dir':str(project),'prepared':prepared,'entry':application.request('/harness/preparation/'+session)})
-    return {'id':spec['id'],'verification_closeout':operation['closeout_method']}
+    return {'id':spec['id'],'closeout_paths':operation['closeout_paths']}
 
 
 def retain_flows(capture, flows):

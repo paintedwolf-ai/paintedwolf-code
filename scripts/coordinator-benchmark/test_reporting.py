@@ -20,7 +20,7 @@ class ReportingTests(unittest.TestCase):
         self.verification.start()
         self.addCleanup(self.verification.stop)
         for name in ['preparation_checks','returned_worker_checks','sandbox_checks','planned_dispatch_checks',
-                     'decision_checks','question_checks','capability_checks','method_checks',
+                     'decision_checks','question_checks','capability_checks',
                      'cited_finding_checks','outside_checks','workflow_checks']:
             mocked = patch.object(report,name,return_value=[])
             mocked.start();self.addCleanup(mocked.stop)
