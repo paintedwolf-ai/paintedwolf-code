@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -467,17 +468,21 @@ func editorPromptVars(ctx wire.CommandInvokeContext, roots []projectroot.RootRef
 
 // editorPathDisplay renders the structured target in the canonical
 // session-folder spelling, matching the attachment fence for the same
-// reference; an unresolvable target falls back to the raw path.
+// reference; an unresolvable target falls back to the raw path. Paths with
+// edge whitespace are quoted so the prompt cannot hide them.
 func editorPathDisplay(roots []projectroot.RootRef, activeRootID string, ctx wire.CommandInvokeContext) string {
 	path := ctx.Path
 	if strings.TrimSpace(path) == "" {
 		return ""
 	}
-	abs, root, err := projectroot.ResolveAbs(roots, ctx.RootID, path)
-	if err != nil {
-		return path
+	display := path
+	if abs, root, err := projectroot.ResolveAbs(roots, ctx.RootID, path); err == nil {
+		display = projectroot.DisplayPath(roots, activeRootID, root.ID, projectroot.ScopeRel(root, abs))
 	}
-	return projectroot.DisplayPath(roots, activeRootID, root.ID, projectroot.ScopeRel(root, abs))
+	if strings.TrimSpace(display) != display {
+		return strconv.Quote(display)
+	}
+	return display
 }
 
 // renderEditorPrompt renders captured prompt bytes.
