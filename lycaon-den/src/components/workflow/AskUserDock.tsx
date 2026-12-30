@@ -391,6 +391,9 @@ export function AskUserDock(props: Props) {
       ? compareIds().map((_, index) => compareOption(index))
       : options();
     if (other) {
+      if (effectiveOptions.length === 0) {
+        return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [other], secrets, hasDraft);
+      }
       const matched = matchDeclaredOption(effectiveOptions, other);
       if (allowOther()) {
         return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [matched ?? other], secrets, hasDraft);
