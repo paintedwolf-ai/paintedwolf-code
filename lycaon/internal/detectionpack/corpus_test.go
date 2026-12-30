@@ -378,9 +378,48 @@ func TestEquivalentsAreAuthoringMetadataOnly(t *testing.T) {
 	for _, cmd := range cmds {
 		h1, ok1 := m1.Match(testEvent("command", cmd, "/p", true, "proxy", "s"))
 		h2, ok2 := m2.Match(testEvent("command", cmd, "/p", true, "proxy", "s"))
-		if ok1 != ok2 || h1 != h2 {
+		if !ok1 || !ok2 || h1 != h2 {
 			t.Fatalf("%q: with eq %+v/%v without %+v/%v", cmd, h1, ok1, h2, ok2)
 		}
+	}
+
+	// Synthetic canonical-only rule with a display-only alias proves equivalents
+	// metadata never expands matching at runtime.
+	synthRule := mustRule(t, `title: Canonical only
+id: eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee
+description: d
+logsource: {product: lycaon, service: tool_exec}
+level: high
+detection:
+  sel:
+    Image: synthcanon
+    CommandLine|contains: publish
+  condition: sel`)
+	withEq := NewMatcher(&Catalog{Packs: []Pack{{
+		ID:          "synth-eq",
+		Enabled:     true,
+		Source:      SourceDevice,
+		Equivalents: map[string][]string{"synthcanon": {"synthalias"}},
+		Rules:       []Rule{synthRule},
+	}}})
+	withoutEq := NewMatcher(&Catalog{Packs: []Pack{{
+		ID:      "synth-eq",
+		Enabled: true,
+		Source:  SourceDevice,
+		Rules:   []Rule{synthRule},
+	}}})
+	canonEv := testEvent("command", "synthcanon publish", "/p", true, "proxy", "s")
+	aliasEv := testEvent("command", "synthalias publish", "/p", true, "proxy", "s")
+	hWith, okWith := withEq.Match(canonEv)
+	hWithout, okWithout := withoutEq.Match(canonEv)
+	if !okWith || !okWithout || hWith.RuleID != synthRule.ID || hWith != hWithout {
+		t.Fatalf("canonical command: withEq=%+v/%v withoutEq=%+v/%v", hWith, okWith, hWithout, okWithout)
+	}
+	if hit, ok := withEq.Match(aliasEv); ok {
+		t.Fatalf("equivalents metadata expanded matching to alias: %+v", hit)
+	}
+	if hit, ok := withoutEq.Match(aliasEv); ok {
+		t.Fatalf("alias unexpectedly matched without equivalents: %+v", hit)
 	}
 }
 
