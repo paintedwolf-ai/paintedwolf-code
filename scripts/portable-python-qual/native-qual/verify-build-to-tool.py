@@ -152,6 +152,32 @@ def wait_for_health(base_url: str, timeout_s: float = 45.0) -> None:
     raise RuntimeError(f"pw sidecar did not become healthy at {base_url} within {timeout_s}s")
 
 
+def load_expected_repos() -> list[list[str]]:
+    """Load expected repository rows from bench/fixtures/repos.yaml."""
+    repos_yaml = Path(__file__).resolve().parents[1] / "bench" / "fixtures" / "repos.yaml"
+    text = repos_yaml.read_text(encoding="utf-8")
+    try:
+        import yaml  # type: ignore
+        data = yaml.safe_load(text)
+        repos = data["repos"]
+        return [
+            [str(r["name"]), str(r["language"]), str(r["split"]), str(r["spdx"]), str(r["commit"])]
+            for r in repos
+        ]
+    except ImportError:
+        import re
+        rows = []
+        pattern = re.compile(
+            r"name:\s*([^,\s]+).*?commit:\s*([^,\s]+).*?spdx:\s*([^,]+?)\s*,\s*language:\s*([^,\s]+).*?split:\s*([^,\s}]+)"
+        )
+        for m in pattern.finditer(text):
+            name, commit, spdx, language, split = m.groups()
+            rows.append([name, language, split, spdx.strip(), commit])
+        if not rows:
+            raise AssertionError(f"failed to parse expected repos from {repos_yaml}")
+        return rows
+
+
 def verify_workbook_independent(xlsx_path: Path) -> dict:
     """Independently read and verify repositories.xlsx using stdlib zipfile + XML."""
     if not xlsx_path.exists():
@@ -220,11 +246,16 @@ def verify_workbook_independent(xlsx_path: Path) -> dict:
     if sheets != ["repositories", "counts_by_split_language"]:
         raise AssertionError(f"unexpected sheet names: {sheets}")
 
+    expected_rows = load_expected_repos()
     r1 = sheet_details["repositories"]
-    if r1["row_count"] != 17:
-        raise AssertionError(f"expected 17 rows in repositories sheet (header+16), got {r1['row_count']}")
+    if r1["row_count"] != len(expected_rows) + 1:
+        raise AssertionError(
+            f"expected {len(expected_rows) + 1} rows in repositories sheet (header+{len(expected_rows)}), got {r1['row_count']}"
+        )
     if r1["header"] != ["name", "language", "split", "license", "pinned_commit"]:
         raise AssertionError(f"unexpected repositories header: {r1['header']}")
+    if r1["rows"][1:] != expected_rows:
+        raise AssertionError(f"repositories sheet rows do not match repos.yaml: got {r1['rows'][1:]!r}")
     if r1["freeze_top_left"] != "A2" or r1["freeze_ysplit"] != "1":
         raise AssertionError(f"unexpected repositories freeze panes: {r1['freeze_top_left']} / {r1['freeze_ysplit']}")
 
@@ -371,7 +402,11 @@ def main():
                         payload = {"kind": ck.get("kind", "tool_approval"), "action": "approve"}
                         opts = (ck.get("plan") or {}).get("options") or ck.get("options") or []
                         for opt in opts:
-                            if isinstance(opt, dict) and opt.get("action") == "approve" and opt.get("id"):
+                            if (
+                                isinstance(opt, dict)
+                                and (opt.get("decision_action") == "approve" or opt.get("action") == "approve")
+                                and opt.get("id")
+                            ):
                                 payload["option_id"] = opt["id"]
                                 break
                         try:
