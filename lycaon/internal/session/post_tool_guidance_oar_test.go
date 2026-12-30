@@ -599,7 +599,7 @@ func TestReplaceLinesBeyondEOFAdviceWorksForAllFileShapes(t *testing.T) {
 			if !ok || totalLines != tc.wantLines {
 				t.Fatalf("total_lines = %d (ok=%v), want %d", totalLines, ok, tc.wantLines)
 			}
-			if !strings.Contains(rendered, fmt.Sprintf("%d", tc.wantLines)) {
+			if !strings.Contains(rendered, strconv.Itoa(tc.wantLines)) {
 				t.Fatalf("rendered refusal advice did not state line count %d:\n%s", tc.wantLines, rendered)
 			}
 

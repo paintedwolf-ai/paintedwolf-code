@@ -460,11 +460,11 @@ func TestPostureAndExternalChangeNoticeSurvivesEitherOrder(t *testing.T) {
 		t.Run(order, func(t *testing.T) {
 			svc, kicks, _ := newRootsKickHarness(t, "proj-1", "root-1")
 			// Establish baseline observations.
-			svc.ObserveSessionPosture(ctx, "sess-1", gate.PostureAuto)
-			svc.ObserveSessionCommandExternal(ctx, "sess-1", gate.PostureAuto, false)
+			svc.ObserveSessionPosture(ctx, "sess-1", gate.PostureBalanced)
+			svc.ObserveSessionCommandExternal(ctx, "sess-1", gate.PostureBalanced, false)
 
 			if order == "external_first" {
-				svc.ObserveSessionCommandExternal(ctx, "sess-1", gate.PostureAuto, true)
+				svc.ObserveSessionCommandExternal(ctx, "sess-1", gate.PostureBalanced, true)
 				svc.ObserveSessionPosture(ctx, "sess-1", gate.PostureStrict)
 				// Revert external access; review posture is still changed so the notice must survive.
 				svc.ObserveSessionCommandExternal(ctx, "sess-1", gate.PostureStrict, false)
@@ -472,7 +472,7 @@ func TestPostureAndExternalChangeNoticeSurvivesEitherOrder(t *testing.T) {
 				svc.ObserveSessionPosture(ctx, "sess-1", gate.PostureStrict)
 				svc.ObserveSessionCommandExternal(ctx, "sess-1", gate.PostureStrict, true)
 				// Revert review posture; external access is still changed so the notice must survive.
-				svc.ObserveSessionPosture(ctx, "sess-1", gate.PostureAuto)
+				svc.ObserveSessionPosture(ctx, "sess-1", gate.PostureBalanced)
 			}
 			if got := kicks.TakePendingKickIDUnless("sess-1", nil); got != "coordinator-posture-changed" {
 				t.Fatalf("%s: pending kick = %q, want coordinator-posture-changed", order, got)
