@@ -152,13 +152,17 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 				ExitCode:        0,
 				Stdout:          "ok\n",
 			}
-			svc.finalizeResponse(t.Context(), ToolRequest{
-				SessionID: "sess-1",
-				CallID:    "call-1",
-				Actor:     "agent",
-				View:      "workspace",
-				Code:      "print('ok')",
-			}, resp, time.Now().UTC(), memAdm, memDoc)
+			svc.finalizeResponse(t.Context(), settledRun{
+				req: ToolRequest{
+					SessionID: "sess-1",
+					CallID:    "call-1",
+					Actor:     "agent",
+					View:      "workspace",
+					Code:      "print('ok')",
+				},
+				memAdm: memAdm,
+				memDoc: memDoc,
+			}, resp, time.Now().UTC())
 
 			if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stdout != "ok\n" {
 				t.Fatalf("run result altered on save failure: %+v", resp)
@@ -217,13 +221,17 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 			ExitCode:        0,
 			Stdout:          "hello\n",
 		}
-		svc.finalizeResponse(t.Context(), ToolRequest{
-			SessionID: "sess-reopen",
-			CallID:    "call-reopen",
-			Actor:     "agent",
-			View:      "workspace",
-			Code:      "print('hello')",
-		}, resp, time.Now().UTC(), memAdm, memDoc)
+		svc.finalizeResponse(t.Context(), settledRun{
+			req: ToolRequest{
+				SessionID: "sess-reopen",
+				CallID:    "call-reopen",
+				Actor:     "agent",
+				View:      "workspace",
+				Code:      "print('hello')",
+			},
+			memAdm: memAdm,
+			memDoc: memDoc,
+		}, resp, time.Now().UTC())
 
 		if len(handler.snapshot()) != 0 {
 			t.Fatalf("unexpected warnings on healthy save: %+v", handler.snapshot())
