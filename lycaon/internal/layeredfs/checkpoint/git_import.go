@@ -162,6 +162,12 @@ func ValidateGitRefName(ref string) (string, error) {
 	return trimmed, nil
 }
 
+// A first import can create an absent ref. Once landed, the recorded tip
+// must still be there, unless this very update is already visible.
+func validRefTransition(before, after, prior string) bool {
+	return before == after || before == prior
+}
+
 type plannedRefWrite struct{ dstRef, oid, expectedPriorOID string }
 
 // ImportAndValidateCheckpointGitRefs publishes each root's new Git objects from the checkpoint store
@@ -383,10 +389,10 @@ func planCheckpointRefTransaction(storeDir, gitDir, commonGitDir, cleanCheckpoin
 	var commands strings.Builder
 	for _, w := range writes {
 		curOID := resolveExistingGitRefWithPacked(commonGitDir, gitDir, w.dstRef, packed)
+		if !validRefTransition(curOID, w.oid, w.expectedPriorOID) {
+			return refTransaction{}, fmt.Errorf("%w: %s has %s, want %s", ErrCheckpointRefConflict, w.dstRef, curOID, w.oid)
+		}
 		if curOID != "" && curOID != w.oid {
-			if w.expectedPriorOID == "" || curOID != w.expectedPriorOID {
-				return refTransaction{}, fmt.Errorf("%w: %s has %s, want %s", ErrCheckpointRefConflict, w.dstRef, curOID, w.oid)
-			}
 			expectedOld[w.dstRef] = curOID
 			_, _ = fmt.Fprintf(&commands, "update %s %s %s\n", w.dstRef, w.oid, curOID)
 			continue

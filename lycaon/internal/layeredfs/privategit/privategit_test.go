@@ -733,9 +733,7 @@ func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *test
 	testutil.FailErr(t, "CaptureCheckpointGitState", err)
 	cp.InitialRefs = parent.Refs
 
-	// Make the destination trunk repository unreadable so exportBoundary cannot query it.
-	testutil.FailErr(t, "remove trunk .git", os.RemoveAll(filepath.Join(srcDir, ".git")))
-
+	tree := strings.TrimSpace(gittest.Run(t, srcDir, "rev-parse", "HEAD^{tree}"))
 	checkExport := func(t *testing.T) {
 		t.Helper()
 		exportDir := t.TempDir()
@@ -753,7 +751,13 @@ func TestExportCheckpointObjectsIncludesParentCommitsWhenTrunkUnreadable(t *test
 		if !strings.Contains(packListing, parentOID) {
 			t.Fatalf("exported pack omitted unlanded parent commit %s:\n%s", parentOID, packListing)
 		}
+		if !strings.Contains(packListing, tree) {
+			t.Fatalf("exported pack omitted missing base tree %s", tree)
+		}
 	}
+	testutil.FailErr(t, "remove reachable tree", os.Remove(filepath.Join(srcDir, ".git", "objects", tree[:2], tree[2:])))
+	t.Run("missing tree", checkExport)
+	testutil.FailErr(t, "remove trunk .git", os.RemoveAll(filepath.Join(srcDir, ".git")))
 	t.Run("unreadable", checkExport)
 	gittest.Init(t, srcDir)
 	t.Run("empty", checkExport)
