@@ -191,7 +191,8 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
             ...known,
             ui: { current_phase_label: "", ...known.ui, waits_for_unread: "run" as const },
           });
-          if (index >= 0) draft.workflowRuns[index] = markUnread(draft.workflowRuns[index]);
+          const listed = draft.workflowRuns[index];
+          if (listed) draft.workflowRuns[index] = markUnread(listed);
           if (active?.id === id) draft.activeWorkflowRun = markUnread(active);
           draft.workflowEventEpoch++;
         });
