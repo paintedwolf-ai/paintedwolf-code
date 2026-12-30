@@ -55,12 +55,17 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 	if !ok {
 		return pythondocuments.EditorDraft{}, false, nil
 	}
+	file, err := b.docs.DraftFile(ctx, b.projectID, doc.ID, 0)
+	if err != nil {
+		return pythondocuments.EditorDraft{}, false, err
+	}
+	doc = file.Document
 	return pythondocuments.EditorDraft{
 		DocumentID: doc.ID,
 		Revision:   strconv.FormatInt(doc.Revision, 10),
-		Bytes:      []byte(doc.Text),
+		Bytes:      file.Bytes,
 		BaseSHA256: doc.BaseSHA256,
-		Dirty:      doc.Dirty,
+		Unsaved:    !doc.IsItsFile,
 		Absent:     doc.Absent,
 	}, true, nil
 }
@@ -98,6 +103,11 @@ func (b *editorDocumentsBridge) PublishDraft(
 		}
 	}
 
+	content, encoding, err := native.DecodeFinishedFile(relPath, data)
+	if err != nil {
+		return pythondocuments.DocumentRevision{}, true, err
+	}
+
 	if baseRev.Absent != doc.Absent {
 		return pythondocuments.DocumentRevision{}, true, conflict()
 	}
@@ -113,7 +123,8 @@ func (b *editorDocumentsBridge) PublishDraft(
 	edit := tools.EditorDocumentEdit{
 		DocumentID:       doc.ID,
 		ExpectedRevision: expectedRev,
-		Content:          string(data),
+		Content:          content,
+		Encoding:         encoding,
 		OperationID:      uuid.NewString(),
 		SessionID:        b.sessionID,
 		Turn:             b.turn,
@@ -137,14 +148,11 @@ func (b *editorDocumentsBridge) PublishDraft(
 		return pythondocuments.DocumentRevision{}, true, res.PublicationError
 	}
 
-	if _, ok := native.DecodeEditableText(data); ok {
-		var before *string
-		if !doc.Absent || doc.Text != "" {
-			beforeText := doc.Text
-			before = &beforeText
-		}
-		native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
+	var before *string
+	if !doc.Absent || doc.Text != "" {
+		before = &doc.Text
 	}
+	native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
 
 	return pythondocuments.DocumentRevision{
 		RootID:           rootID,

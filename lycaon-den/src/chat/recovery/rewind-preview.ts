@@ -7,6 +7,7 @@ const ISSUE_COPY: Record<string, string> = {
   shared_contribution: "This change includes another contributor’s work. Review its file history before choosing what to restore.",
   unsaved_agent_change: "This turn has an unsaved editor change. Save or resolve the document first.",
   version_unavailable: "The exact earlier file contents are unavailable. This rewind cannot restore the complete turn.",
+  earlier_format_unknown: "The line endings or encoding from before this turn cannot be told. Review the file’s history first.",
   intervening_change: "Another contributor changed this file between the selected turns. Review its file history first.",
   later_change: "This file has newer recorded changes. Review its file history first.",
   working_file_changed: "The file has changed since this turn. Preserve or resolve those edits first.",

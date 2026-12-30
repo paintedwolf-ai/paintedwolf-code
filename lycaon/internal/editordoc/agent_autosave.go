@@ -134,7 +134,7 @@ func (s *Service) saveForAgent(ctx context.Context, p *project.Project, document
 	if err != nil {
 		return err
 	}
-	if !current.Dirty || current.BranchID != p.BranchForRoot(current.RootID) {
+	if !current.holdsUnsavedText() || current.BranchID != p.BranchForRoot(current.RootID) {
 		return nil
 	}
 	if launch != nil {

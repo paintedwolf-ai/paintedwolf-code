@@ -13,9 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -85,17 +83,12 @@ type DocumentReplica struct {
 // HoldsDraft reports whether the document carries text the file does not.
 func (d *Document) HoldsDraft() bool { return d.Dirty || d.HeldAgentVersionID != "" }
 
-// DraftSHA256 hashes the encoded draft or reuses the clean file's hash.
-func (d *Document) DraftSHA256() (string, error) {
-	if !d.Dirty {
-		return d.BaseSHA256, nil
-	}
-	encoded, err := textfile.EncodeBounded(textfile.SerializeEOL(d.Draft, d.EOL), d.Encoding, textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes))
-	if err != nil {
-		return "", err
-	}
-	return textfile.SHA256(encoded), nil
-}
+// holdsUnsavedText reports whether no file holds the document's text. In SQL it
+// is db.UnsavedEditorText.
+func (d *Document) holdsUnsavedText() bool { return d.Dirty || d.Absent && d.HoldsDraft() }
+
+// IsItsFile reports whether the document's text is the file on disk as saved.
+func (d *Document) IsItsFile() bool { return !d.Dirty && !d.Diverged && !d.Absent }
 
 // MutationStatus is the journal state of one editor_mutations row.
 type MutationStatus string

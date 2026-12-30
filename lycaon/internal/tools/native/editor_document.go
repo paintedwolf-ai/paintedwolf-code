@@ -33,7 +33,7 @@ func loadAgentSourceText(ctx context.Context, tool string, tctx tools.ToolContex
 	if errors.Is(err, tools.ErrEditorReadRequired) {
 		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": st.Editor.ID}}
 	}
-	if err != nil && base.ID == "" {
+	if err != nil {
 		return sourceview.Text{}, err
 	}
 	if !base.ReadWhole {

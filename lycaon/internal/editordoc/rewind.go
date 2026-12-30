@@ -103,7 +103,7 @@ func rewindDocumentIssues(docs []*Document, selected map[string]sourceledger.Rew
 		if !ok {
 			continue
 		}
-		if d.Dirty || d.Diverged || (f.DocumentID != "" && (f.DocumentID != d.ID || f.DocumentRevision != d.Revision)) {
+		if d.holdsUnsavedText() || d.Diverged || (f.DocumentID != "" && (f.DocumentID != d.ID || f.DocumentRevision != d.Revision)) {
 			issues = append(issues, sourceledger.RewindIssue{RootID: d.RootID, Path: d.Path, Code: "document_has_unsaved_changes"})
 		}
 	}

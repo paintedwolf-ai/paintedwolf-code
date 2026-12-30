@@ -109,15 +109,13 @@ func (c savePublisher) saveLocked(ctx context.Context, p *project.Project, d *Do
 // "\r\n" vs "\n" terminators from the authorized preimage on disk. If the
 // preimage is unavailable, changed on disk, or cannot be decoded, this fails
 // closed instead of silently converting mixed line endings to uniform EOL.
+// A deleted file has no line endings left to preserve, so its text gets one.
 func (s *Service) serializeDocumentContent(ctx context.Context, d *Document, draft string, preimage []byte) (string, error) {
-	if !d.MixedEOL {
+	if !d.MixedEOL || d.Absent {
 		return textfile.SerializeEOL(draft, d.EOL), nil
 	}
 	raw := preimage
 	if len(raw) == 0 {
-		if d.Absent {
-			return "", projectsource.ErrSourceWriteConflict
-		}
 		root, err := s.liveRootPath(ctx, d.ProjectID, d.BranchID, d.RootID)
 		if err != nil {
 			return "", fmt.Errorf("mixed-eol preimage root: %w", err)
@@ -139,10 +137,8 @@ func (s *Service) serializeDocumentContent(ctx context.Context, d *Document, dra
 		return "", projectsource.ErrSourceWriteConflict
 	}
 	limits := textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes)
-	var (
-		doc textfile.UntrustedDocument
-		err error
-	)
+	var doc textfile.UntrustedDocument
+	var err error
 	if d.Encoding == textfile.UTF16LE || d.Encoding == textfile.UTF16BE {
 		doc, _, err = textfile.OpenAsUTF16WithoutBOM(raw, d.Encoding, limits)
 	} else {
@@ -151,19 +147,17 @@ func (s *Service) serializeDocumentContent(ctx context.Context, d *Document, dra
 	if err != nil {
 		return "", fmt.Errorf("decode mixed-eol preimage: %w", err)
 	}
-	serialized, _, err := textfile.SerializePreservingMixedEOL(doc.Text(), draft, d.EOL)
-	if err != nil {
-		if errors.Is(err, textfile.ErrMixedEOLAlignmentUnresolved) {
-			return "", projectsource.ErrSourceWriteConflict
-		}
-		return "", fmt.Errorf("preserve mixed-eol terminators: %w", err)
-	}
-	return serialized, nil
+	return textfile.SerializePreservingMixedEOL(doc.Text(), draft, d.EOL), nil
 }
 
 // prepareSaveMutation journals the exact bytes one save will publish. An
 // absent document expects no file, so its mutation carries an empty hash.
 func (c savePublisher) prepareSaveMutation(ctx context.Context, d *Document, operationID string, actor saveActor) (*Mutation, error) {
+	return c.prepareMutation(ctx, d, operationID, actor, func(before []byte) (fileText, error) { return c.s.documentFileText(ctx, d, d.Draft, before) })
+}
+
+// prepareMutation journals the file that text makes from the present bytes.
+func (c savePublisher) prepareMutation(ctx context.Context, d *Document, operationID string, actor saveActor, text func(before []byte) (fileText, error)) (*Mutation, error) {
 	s := c.s
 	checkpoint, err := s.publicationCheckpoint(ctx, d)
 	if err != nil {
@@ -188,11 +182,11 @@ func (c savePublisher) prepareSaveMutation(ctx context.Context, d *Document, ope
 	} else if before, err = readPublicationPreimage(root, d.Path, parentIdentity); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	content, err := s.serializeDocumentContent(ctx, d, d.Draft, before)
+	file, err := text(before)
 	if err != nil {
 		return nil, err
 	}
-	after, err := textfile.EncodeBounded(content, d.Encoding, textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes))
+	after, err := file.bytes()
 	if err != nil {
 		return nil, err
 	}
@@ -201,8 +195,8 @@ func (c savePublisher) prepareSaveMutation(ctx context.Context, d *Document, ope
 		InputDigest: saveInputDigest(d.ID, d.ProjectID, actor, d.Revision),
 		DocumentID:  d.ID, ProjectID: d.ProjectID, FileID: d.FileID,
 		RootID: d.RootID, Path: d.Path, ExpectedSHA256: expected,
-		AfterSHA256: textfile.SHA256(after), Encoding: d.Encoding, Content: content,
-		DraftRevision: d.Revision, EOL: d.EOL, Checkpoint: checkpoint, BeforeCheckpoint: head.PublishedCheckpoint,
+		AfterSHA256: textfile.SHA256(after), Encoding: file.encoding, Content: file.content,
+		DraftRevision: d.Revision, EOL: file.eol, Checkpoint: checkpoint, BeforeCheckpoint: head.PublishedCheckpoint,
 		BeforeBytes: before, AfterBytes: after, Status: MutationPrepared,
 		SessionID: actor.SessionID, Turn: actor.Turn, CreatedAt: now, UpdatedAt: now,
 		Origin: actor.Origin, PersonID: actor.PersonID, ToolCallID: actor.ToolCallID, ToolName: actor.ToolName}
@@ -275,7 +269,7 @@ func (c savePublisher) publishMutation(ctx context.Context, p *project.Project, 
 	if err != nil {
 		return nil, err
 	}
-	req := projectsource.SourceWriteRequest{Path: m.Path, RootID: m.RootID, Content: m.Content, Encoding: m.Encoding, BaseSHA256: m.ExpectedSHA256, OutsideParentIdentity: identity}
+	req := projectsource.SourceWriteRequest{Path: m.Path, RootID: m.RootID, Content: m.Content, Encoding: m.Encoding, FromEncoding: d.Encoding, BaseSHA256: m.ExpectedSHA256, OutsideParentIdentity: identity}
 	liveP = documentProject(liveP, m.RootID)
 	if m.Creates() {
 		return projectsource.ApplySourceWriteCreate(liveP, req)
@@ -297,13 +291,16 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 	next.PublishedRevision = m.DraftRevision
 	next.publishedCheckpoint = m.Checkpoint
 	next.BaseContent, next.BaseSHA256 = strings.ReplaceAll(m.Content, "\r\n", "\n"), m.AfterSHA256
-	next.SizeBytes = int64(len(m.AfterBytes))
+	next.SizeBytes, next.Encoding = int64(len(m.AfterBytes)), m.Encoding
 	savedMixed := textfile.HasMixedEOL(m.Content)
 	next.BaseEOL, next.BaseMixedEOL = m.EOL, savedMixed
 	next.Diverged = !s.mutationMatchesDisk(ctx, m)
 	next.Absent = false
-	if d.Revision == m.DraftRevision {
-		next.MixedEOL = savedMixed
+	// Line endings come with the file, like its encoding, unless the person
+	// chose others and has not saved them. A person's own save has that choice.
+	unchosen := m.Origin == api.SourceChangeOriginAgent && d.EOL == d.BaseEOL && d.MixedEOL == d.BaseMixedEOL
+	if d.Revision == m.DraftRevision || unchosen {
+		next.EOL, next.MixedEOL = m.EOL, savedMixed
 	}
 	next.Dirty = next.Draft != next.BaseContent || next.EOL != next.BaseEOL || next.MixedEOL != next.BaseMixedEOL
 	// The saved draft resolves the pending agent edit.
