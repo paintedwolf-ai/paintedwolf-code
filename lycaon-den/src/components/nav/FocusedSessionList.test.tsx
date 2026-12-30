@@ -747,7 +747,7 @@ describe("FocusedSessionList", () => {
     const view = render(() => (
       <FocusedSessionList
         {...props}
-        sections={[{ group: "pinned", rows: pinned }]}
+        sections={{ pinned, chats: [] }}
         totalChats={2}
         loaded
       />

@@ -258,8 +258,8 @@ describe("Security ledger", () => {
   });
 
   it("carries selected findings across two pages in one action payload", async () => {
-    const page1 = [entry({ rule: "page1-rule", path: "a.go", start_line: 1 })];
-    const page2 = [entry({ rule: "page2-rule", path: "b.go", start_line: 2 })];
+    const page1 = [entry({ rule: "page1-rule" })];
+    const page2 = [entry({ rule: "page2-rule" })];
     client.queryProjectFindings.mockImplementation(async (_projectId: string, query?: { cursor?: string }) =>
       query?.cursor === "cursor-page-2"
         ? { ...ledgerPage(page2), total_match: 2, next_cursor: "" }

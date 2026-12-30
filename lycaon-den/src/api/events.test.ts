@@ -664,7 +664,7 @@ describe("subscribeEvents", () => {
         onReconcile: reconcile,
         onOpen: (reason) => openReasons.push(reason),
         storeActions: {
-          setSidecarStatus: (status) => statuses.push(status),
+          setSidecarStatus: (status: string) => statuses.push(status),
         } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
       },
     );
@@ -715,7 +715,7 @@ describe("subscribeEvents", () => {
         connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
         onReconcile: reconcile,
         storeActions: {
-          setSidecarStatus: (status) => statuses.push(status),
+          setSidecarStatus: (status: string) => statuses.push(status),
         } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
       },
     );
@@ -773,7 +773,7 @@ describe("subscribeEvents", () => {
         connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
         onReconcile: reconcile,
         storeActions: {
-          setSidecarStatus: (status) => statuses.push(status),
+          setSidecarStatus: (status: string) => statuses.push(status),
         } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
       },
     );

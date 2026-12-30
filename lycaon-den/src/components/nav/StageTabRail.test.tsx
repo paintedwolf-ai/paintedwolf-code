@@ -145,9 +145,9 @@ describe("StageTabRail", () => {
     fireEvent.click(screen.getByTestId("workflow-pause"));
     fireEvent.click(screen.getByTestId("workflow-advance"));
     fireEvent.click(screen.getByTestId("workflow-leave"));
-    expect(wfBindings.workflows.onPauseWorkflow).toHaveBeenCalledOnce();
-    expect(wfBindings.workflows.onAdvanceWorkflow).toHaveBeenCalledOnce();
-    expect(wfBindings.workflows.onExitWorkflow).toHaveBeenCalledOnce();
+    expect(wfBindings.workflows.onPause).toHaveBeenCalledOnce();
+    expect(wfBindings.workflows.onAdvance).toHaveBeenCalledOnce();
+    expect(wfBindings.workflows.onExit).toHaveBeenCalledOnce();
     setChatTabRailBindings(null, claim);
 
     const gitBindings = makeBindings();
