@@ -4176,6 +4176,13 @@ paths:
           description: Required true when deleting a non-empty folder
           schema:
             type: boolean
+        - name: base_sha256
+          in: query
+          required: false
+          description: Expected SHA-256 hex digest of the file before moving to Trash; when provided and the live file differs, returns 409 source_write_conflict without deleting.
+          schema:
+            type: string
+            minLength: 1
         - $ref: '#/components/parameters/SourceReadOnlyWorkspaceKeyQuery'
       responses:
         '202':
@@ -38457,13 +38464,21 @@ components:
         - path
       additionalProperties: false
       description: |
-        Completed in-app creation. Only the normalized path comes back — a new
-        file is read through GET /source like any other, which is where the
-        editor gets the sha256 its first save must echo.
+        Completed in-app creation. File creations also return the committed
+        sha256 and byte length so callers can guard subsequent mutations without
+        a separate read.
       properties:
         path:
           type: string
           description: Normalized repo-relative path (slash-separated)
+        sha256:
+          type: string
+          description: Lowercase hex SHA-256 of the created file bytes (omitted for folders)
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size in bytes of the created file (omitted for folders)
     ProjectSourceLifecycleResponse:
       x-go-generate: true
       type: object
@@ -38967,6 +38982,11 @@ components:
           type: string
           format: uuid
           description: Attached root the new entry lands on; omitted uses the primary root
+        content:
+          type: string
+          description: Optional initial text content when creating a file (kind=file); written atomically with absent-only semantics and zero intermediate empty write. Refused for folders.
+        encoding:
+          $ref: '#/components/schemas/SourceEncoding'
         workspace_key:
           type: string
           format: uuid

@@ -157,6 +157,11 @@ func (s *SourceEffects) applySourceDelete(ctx context.Context, row *sourceMutati
 	if err := requireSourceIdentity(plan.AbsPath, identity); err != nil {
 		return err
 	}
+	if plan.BaseSHA256 != "" && plan.EntryKind == SourceEntryFile {
+		if err := verifySourceFileSHA256(plan.AbsPath, plan.BaseSHA256); err != nil {
+			return err
+		}
+	}
 	if plan.TreeSHA != "" {
 		if plan.Unrecoverable {
 			if err := requireRemovalMetadata(ctx, plan.AbsPath, plan.TreeSHA, row.memory); err != nil {
@@ -303,6 +308,13 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 		plan.NativeTrash, plan.EntryRecoveryKey, plan.RecoveryID = nil, "", ""
 		_ = s.Journal.update(context.WithoutCancel(ctx), row)
 		return err
+	}
+	if plan.BaseSHA256 != "" && plan.EntryKind == SourceEntryFile {
+		if err := verifySourceFileSHA256(plan.AbsPath, plan.BaseSHA256); err != nil {
+			plan.NativeTrash, plan.EntryRecoveryKey, plan.RecoveryID = nil, "", ""
+			_ = s.Journal.update(context.WithoutCancel(ctx), row)
+			return err
+		}
 	}
 	var receipt desktoptrash.Receipt
 	var moveErr error
