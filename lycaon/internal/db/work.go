@@ -129,6 +129,7 @@ var (
 // Prefer a lower-case member so ordinary titles keep their existing order.
 func TitleFold(title string) string {
 	return strings.Map(func(r rune) rune {
+		r = unicode.ToLower(r)
 		key := r
 		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
 			if unicode.IsLower(next) != unicode.IsLower(key) {
