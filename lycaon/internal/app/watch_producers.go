@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"strings"
-	"sync/atomic"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -54,18 +53,13 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 				func(ctx context.Context, dec api.WorkerDecisionRequest) {
 					parentID, workerName := resolveWorkerParentAndName(b, ctx, dec.WorkerID, dec.ChildSessionID)
 					if parentID != "" {
-						watchStore.DeliverOrRetry(ctx, "worker_decision_opened:"+parentID+":"+dec.WorkerID, func(retryCtx context.Context) error {
-							_, err := watchStore.RecordWorkerDecisionOpened(retryCtx, parentID, workerName, dec.WorkerID, dec)
-							return err
-						})
+						watchStore.DeliverWorkerDecisionOpened(ctx, parentID, workerName, dec.WorkerID, dec)
 					}
 				},
 				func(ctx context.Context, childSessionID string) {
 					parentID, workerName, jobID := resolveChildWorkerIdentity(b, ctx, childSessionID)
 					if parentID != "" {
-						watchStore.DeliverOrRetry(ctx, "worker_decision_closed:"+parentID+":"+workerName+":"+jobID, func(retryCtx context.Context) error {
-							return watchStore.RecordWorkerDecisionClosed(retryCtx, parentID, workerName, jobID, "closed")
-						})
+						watchStore.DeliverWorkerDecisionClosed(ctx, parentID, workerName, jobID, "closed")
 					}
 				},
 			)
@@ -76,9 +70,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 			sqlRes.SetOnResolved(func(ctx context.Context, dec api.WorkerDecisionRequest) {
 				parentID, workerName := resolveWorkerParentAndName(b, ctx, dec.WorkerID, dec.ChildSessionID)
 				if parentID != "" {
-					watchStore.DeliverOrRetry(ctx, "worker_decision_closed:"+parentID+":"+workerName+":"+dec.WorkerID, func(retryCtx context.Context) error {
-						return watchStore.RecordWorkerDecisionClosed(retryCtx, parentID, workerName, dec.WorkerID, "closed")
-					})
+					watchStore.DeliverWorkerDecisionClosed(ctx, parentID, workerName, dec.WorkerID, "closed")
 				}
 			})
 		}
@@ -87,8 +79,8 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		mgr := b.sessions.Manager
 		if mgr.Coordinator.Workers != nil {
 			mgr.Coordinator.Workers.OnWatchTerminal = func(ctx context.Context, parentID, jobID string) {
-				facts := readCoordinatorLevelFacts(b, ctx, parentID, jobID)
-				ev := watch.WorkerWatchEvent{
+				facts := readCoordinatorLevelFacts(b, ctx, watchStore, parentID, jobID)
+				watchStore.DeliverWorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
 					Kind:                     watchkind.WorkerEventState,
 					JobID:                    jobID,
 					AllWorkersIdle:           facts.allIdle,
@@ -98,15 +90,11 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 					WholeSetInterruptHandles: facts.interruptHandles,
 					ParentGeneration:         facts.generation,
 					HasParentGeneration:      facts.hasGeneration,
-				}
-				watchStore.DeliverOrRetry(ctx, "worker_state:"+parentID+":"+jobID, func(retryCtx context.Context) error {
-					_, err := watchStore.RecordWorkerEvent(retryCtx, parentID, ev)
-					return err
 				})
 			}
 			mgr.Coordinator.Workers.OnWatchRunning = func(ctx context.Context, parentID, jobID, workerName string, kind watchkind.WorkerEvent, outcome, occID, summary string) {
-				facts := readCoordinatorLevelFacts(b, ctx, parentID, "")
-				ev := watch.WorkerWatchEvent{
+				facts := readCoordinatorLevelFacts(b, ctx, watchStore, parentID, "")
+				watchStore.DeliverWorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
 					Kind:                     kind,
 					WorkerHandle:             workerName,
 					JobID:                    jobID,
@@ -120,10 +108,6 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 					WholeSetInterruptHandles: facts.interruptHandles,
 					ParentGeneration:         facts.generation,
 					HasParentGeneration:      facts.hasGeneration,
-				}
-				watchStore.DeliverOrRetry(ctx, "worker_event:"+parentID+":"+string(kind)+":"+occID+":"+jobID, func(retryCtx context.Context) error {
-					_, err := watchStore.RecordWorkerEvent(retryCtx, parentID, ev)
-					return err
 				})
 			}
 		}
@@ -134,16 +118,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 				if !ok {
 					return false
 				}
-				var claimed atomic.Bool
-				watchStore.DeliverOrRetry(ctx, "scan_done:"+sessionID+":"+fact.ScanID, func(retryCtx context.Context) error {
-					recorded, err := watchStore.RecordScanDone(retryCtx, sessionID, fact)
-					if err != nil {
-						return err
-					}
-					claimed.Store(recorded)
-					return nil
-				})
-				return claimed.Load()
+				return watchStore.DeliverScanDone(ctx, sessionID, fact)
 			}
 		}
 	}
@@ -168,9 +143,7 @@ func wireProcessOutputWatchProducer(b *serveBuilder, watchStore *watch.Store) {
 		return bg.Output.InspectProcessOutput(ctx, sessionID, handle, since)
 	})
 	bg.Output.SetWatchOutputHook(b.startup.ctx, func(ctx context.Context, sessionID, handle string) {
-		watchStore.DeliverOrRetry(ctx, "process_output:"+sessionID+":"+handle, func(retryCtx context.Context) error {
-			return watchStore.NotifyProcessOutput(retryCtx, sessionID, handle)
-		})
+		watchStore.DeliverProcessOutput(ctx, sessionID, handle)
 	})
 }
 
@@ -203,8 +176,8 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 		default:
 			return false
 		}
-		facts := readCoordinatorLevelFacts(b, ctx, parentSessionID, jobID)
-		ev := watch.WorkerWatchEvent{
+		facts := readCoordinatorLevelFacts(b, ctx, watchStore, parentSessionID, jobID)
+		return watchStore.DeliverWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
 			Kind:                     watchkind.WorkerEventTerminal,
 			WorkerHandle:             workerName,
 			JobID:                    jobID,
@@ -219,17 +192,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 			WholeSetInterruptHandles: facts.interruptHandles,
 			ParentGeneration:         facts.generation,
 			HasParentGeneration:      facts.hasGeneration,
-		}
-		var claimed atomic.Bool
-		watchStore.DeliverOrRetry(ctx, "worker_terminal:"+parentSessionID+":"+strings.TrimSpace(jobID), func(retryCtx context.Context) error {
-			recorded, err := watchStore.RecordWorkerEvent(retryCtx, parentSessionID, ev)
-			if err != nil {
-				return err
-			}
-			claimed.Store(recorded)
-			return nil
 		})
-		return claimed.Load()
 	}
 }
 
@@ -353,13 +316,16 @@ type coordinatorWatchLevelFacts struct {
 	hasGeneration    bool
 }
 
-func readCoordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excludingJobID string) coordinatorWatchLevelFacts {
+func readCoordinatorLevelFacts(b *serveBuilder, ctx context.Context, watchStore *watch.Store, sessionID, excludingJobID string) coordinatorWatchLevelFacts {
 	facts, err := coordinatorLevelFacts(b, ctx, sessionID, excludingJobID)
 	if err != nil {
 		slog.WarnContext(ctx, "coordinator level facts read failed", "session_id", sessionID, "error", err)
 		facts.allIdle = false
 		facts.unknown = true
 		facts.interruptReason = workeroutcomes.WaitInterruptUnknown
+		if watchStore != nil {
+			watchStore.ScheduleSessionReplay(ctx, sessionID, err)
+		}
 	}
 	return facts
 }

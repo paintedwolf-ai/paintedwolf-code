@@ -15,9 +15,9 @@ type untrustedCount struct {
 }
 
 // SessionUntrustedContent reads the cache with a background context for session
-// event projection. Because SessionEvent omits false on the wire and Den does
-// not clear an untrusted mark when omitted, a read error logs and returns false
-// so the event stream does not stamp an unverified untrusted claim.
+// event projection. SessionEvent.UntrustedContent uses omitempty so returning
+// false on a read error omits the field on the wire, letting Den keep what it
+// already knew instead of stamping an unverified untrusted mark.
 func (ev *sqlEvidence) SessionUntrustedContent(sessionID string) bool {
 	value, err := sessionUntrustedContentResultSQL(context.Background(), ev.core, sessionID)
 	if err != nil {

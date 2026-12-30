@@ -49,17 +49,32 @@ func AllocateResources(ram uint64, device inference.DeviceFacts, decision bialy.
 	if decisionHost >= hostCapacity || decision.DeviceBytes >= deviceCapacity {
 		return nil, inference.ErrCapacity
 	}
-	devices, _ := inference.NewDevices(256)
+	devices, err := inference.NewDevices(256)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := devices.Bind(device.PhysicalDevice); err != nil {
 		return nil, err
 	}
 	if device.PhysicalDevice.Kind.HostMemory() && !device.UnifiedMemory {
 		return nil, errors.New("local models: Apple silicon requires unified memory accounting")
 	}
-	generationHost, _ := inference.NewMemoryBudget(hostCapacity - decisionHost)
-	generationDevice, _ := inference.NewMemoryBudget(deviceCapacity - decision.DeviceBytes)
-	decisionHostBudget, _ := inference.NewMemoryBudget(decisionHost)
-	decisionDeviceBudget, _ := inference.NewMemoryBudget(decision.DeviceBytes)
+	generationHost, err := inference.NewMemoryBudget(hostCapacity - decisionHost)
+	if err != nil {
+		return nil, err
+	}
+	generationDevice, err := inference.NewMemoryBudget(deviceCapacity - decision.DeviceBytes)
+	if err != nil {
+		return nil, err
+	}
+	decisionHostBudget, err := inference.NewMemoryBudget(decisionHost)
+	if err != nil {
+		return nil, err
+	}
+	decisionDeviceBudget, err := inference.NewMemoryBudget(decision.DeviceBytes)
+	if err != nil {
+		return nil, err
+	}
 	return &Resources{
 		Devices: devices, GenerationHost: generationHost, GenerationDevice: generationDevice,
 		SharedWorkspaceBytes: decision.WorkspaceBytes,

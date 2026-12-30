@@ -484,6 +484,121 @@ func TestRecordWorkerEventDeliversToSecondWatchWhenFirstFails(t *testing.T) {
 	}
 }
 
+func TestStopLateSettleRetryLeavesNewRunAlone(t *testing.T) {
+	t.Parallel()
+	store, clock, database, activeOwner := openTestWatchStore(t)
+	ctx := t.Context()
+
+	testdbseed.InsertSession(t, database, "stopped-chat", activeOwner.ProjectID)
+	ownerID := testdbseed.OwnerID(t, database)
+	sw, err := store.Standing().Create(ctx, ownerID, StandingWatchInput{
+		ProjectID:  activeOwner.ProjectID,
+		Name:       "Standing Chat",
+		Prompt:     "Check chat.",
+		Target:     &StandingTarget{Kind: api.StandingWatchTargetKindExistingChat, SessionID: "stopped-chat"},
+		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
+	})
+	testutil.FailErr(t, "Create standing watch", err)
+
+	nowStr := clock.Now().UTC().Format(time.RFC3339Nano)
+	_, err = database.ExecContext(ctx, `INSERT INTO watch_runs
+		(run_id, watch_id, project_id, run_key, status, scheduled_for, session_id, created_at)
+		VALUES ('run-1', ?, ?, 'key-1', 'running', ?, 'stopped-chat', ?)`,
+		sw.WatchID, activeOwner.ProjectID, nowStr, nowStr)
+	testutil.FailErr(t, "insert run-1", err)
+
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_settle_run_1
+		BEFORE UPDATE ON watch_runs
+		WHEN OLD.run_id = 'run-1' AND NEW.status = 'canceled'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected settle failure');
+		END`)
+	testutil.FailErr(t, "create trigger fail_settle_run_1", err)
+
+	testutil.FailErr(t, "FenceSessions", store.FenceSessions(ctx, []string{"stopped-chat"}))
+	_, err = store.ReconcileStoppedSessions(ctx, "stopped-chat")
+	testutil.FailErr(t, "ReconcileStoppedSessions", err)
+
+	// Person sends a new message (clears stop fence), run-1 finishes, and a new run-2 starts.
+	testutil.FailErr(t, "ClearSessionStopFence", store.ClearSessionStopFence(ctx, "stopped-chat"))
+	_, err = database.ExecContext(ctx, `UPDATE watch_runs SET status = 'completed' WHERE run_id = 'run-1'`)
+	testutil.FailErr(t, "complete run-1", err)
+	laterStr := clock.Now().Add(time.Second).UTC().Format(time.RFC3339Nano)
+	_, err = database.ExecContext(ctx, `INSERT INTO watch_runs
+		(run_id, watch_id, project_id, run_key, status, scheduled_for, session_id, created_at)
+		VALUES ('run-2', ?, ?, 'key-2', 'running', ?, 'stopped-chat', ?)`,
+		sw.WatchID, activeOwner.ProjectID, laterStr, laterStr)
+	testutil.FailErr(t, "insert run-2", err)
+
+	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_settle_run_1`)
+	testutil.FailErr(t, "drop trigger fail_settle_run_1", err)
+	clock.Advance(2 * time.Second)
+	testutil.FailErr(t, "AdvanceDue settle retry", store.AdvanceDue(ctx))
+
+	var run2Status string
+	err = database.QueryRowContext(ctx, `SELECT status FROM watch_runs WHERE run_id = 'run-2'`).Scan(&run2Status)
+	testutil.FailErr(t, "query run-2 status", err)
+	if run2Status != string(RunRunning) {
+		t.Fatalf("run-2 status = %q, want %q (late settle retry must not cancel a new run)", run2Status, RunRunning)
+	}
+}
+
+func TestDeliverOrRetryPreservesNewerEntryAndRetriesOnDispatchDeferred(t *testing.T) {
+	t.Parallel()
+	store, clock, _, _ := openTestWatchStore(t)
+	ctx := t.Context()
+
+	// 1. A *dispatchDeferred returned from a KindEventRetry step must reschedule the step.
+	attempts := 0
+	store.DeliverOrRetry(ctx, "deferred-step", func(context.Context) error {
+		attempts++
+		if attempts <= 2 {
+			return &dispatchDeferred{error: context.DeadlineExceeded}
+		}
+		return nil
+	})
+	if attempts != 1 {
+		t.Fatalf("initial attempts = %d, want 1", attempts)
+	}
+	clock.Advance(2 * time.Second)
+	_ = store.AdvanceDue(ctx)
+	if attempts != 2 {
+		t.Fatalf("after first retry attempts = %d, want 2", attempts)
+	}
+	clock.Advance(5 * time.Second)
+	testutil.FailErr(t, "second retry should succeed", store.AdvanceDue(ctx))
+	if attempts != 3 {
+		t.Fatalf("after second retry attempts = %d, want 3 (dispatchDeferred must not end retry)", attempts)
+	}
+
+	// 2. A newer failed entry installed while an older retry is running must not be wiped on older success.
+	newerRan := false
+	olderRunning := false
+	store.DeliverOrRetry(ctx, "same-key", func(retryCtx context.Context) error {
+		if !olderRunning {
+			olderRunning = true
+			return context.DeadlineExceeded
+		}
+		// While older retry is running, a newer failed delivery arrives under the same key.
+		store.DeliverOrRetry(retryCtx, "same-key", func(context.Context) error {
+			if !newerRan {
+				newerRan = true
+				return context.DeadlineExceeded
+			}
+			return nil
+		})
+		return nil
+	})
+	clock.Advance(2 * time.Second)
+	testutil.FailErr(t, "older retry succeeds while newer fails", store.AdvanceDue(ctx))
+	if !newerRan {
+		t.Fatal("newer delivery did not run")
+	}
+	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: "same-key"}] == nil {
+		t.Fatal("newer failed entry was wiped from deadline heap when older retry succeeded")
+	}
+}
+
 func TestRecoverReturnsErrorWhenStoppedSessionReconcileFailsBeforeCommit(t *testing.T) {
 	t.Parallel()
 	store, _, database, activeOwner := openTestWatchStore(t)

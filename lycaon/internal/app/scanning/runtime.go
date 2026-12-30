@@ -241,10 +241,14 @@ func wireTerminalHandlers(runner *scanexecution.Runner, cadence *scancadence.Ser
 			}
 		}
 		if deps.WorkflowTerminals != nil {
-			_ = deps.WorkflowTerminals(c, completed.ID)
+			if err := deps.WorkflowTerminals(c, completed.ID); err != nil {
+				slog.WarnContext(c, "scan workflow terminal hook failed", "scan_id", completed.ID, "error", err)
+			}
 		}
 		if deps.OnScanCloseout != nil {
-			_ = deps.OnScanCloseout(c, completed)
+			if err := deps.OnScanCloseout(c, completed); err != nil {
+				slog.WarnContext(c, "scan closeout hook failed", "scan_id", completed.ID, "error", err)
+			}
 		}
 	}
 	runner.ReconcileTerminal = func(c context.Context) error {
