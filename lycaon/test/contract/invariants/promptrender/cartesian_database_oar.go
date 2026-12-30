@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -192,6 +193,22 @@ func databaseRecommendations(catalog *extpacks.EffectiveCatalog) (map[string][]s
 	for _, code := range []policycode.Code{policycode.ScanNotFound, policycode.ScanPassNotFound} {
 		if len(queries[extpacks.NextStepsUnitID(code.String())]) != 1 {
 			return nil, fmt.Errorf("%s needs one database recovery query", code)
+		}
+	}
+	// Validate every static SQLite recommendation against the live schema so
+	// unknown tables or columns cannot slip past YAML spelling checks.
+	liveDB, err := db.Open(":memory:")
+	if err != nil {
+		return nil, fmt.Errorf("open live schema db: %w", err)
+	}
+	defer func() { _ = liveDB.Close() }()
+	for id, unitQueries := range queries {
+		for _, query := range unitQueries {
+			stmt, err := liveDB.PrepareContext(context.Background(), query)
+			if err != nil {
+				return nil, fmt.Errorf("next-steps unit %s SQL %q invalid against live schema: %w", id, query, err)
+			}
+			_ = stmt.Close()
 		}
 	}
 	return queries, nil

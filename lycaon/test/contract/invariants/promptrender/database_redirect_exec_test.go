@@ -388,14 +388,14 @@ func verifyIndependentSaveAndSQLWrite(t *testing.T, h *redirectExecHarness, save
 	raw, err := h.invokeRaw(t, sqlWriteOnRO, saveSpec)
 	assertCommandTypedStop(t, raw, err, "COMMAND_DATABASE_STOPPED")
 	checkRO := saveOnly
-	checkRO.Command = `sqlite3 -readonly "$db/visible.db" "SELECT name FROM sqlite_master WHERE type='table' AND name='ro_blocked'"`
+	checkRO.Command = `sqlite3 -readonly "$db/visible.db" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ro_blocked'"`
 	checkRO.ArgsJSON = ""
 	checkRaw, checkErr := h.invokeRaw(t, checkRO, saveSpec)
 	contractcheck.FailErr(t, "verify no table created on read-only DB", checkErr)
 	var roOut command.ProgramOutcome
 	contractcheck.FailErr(t, "decode ro check", json.Unmarshal([]byte(checkRaw), &roOut))
-	if strings.TrimSpace(roOut.Stdout) != "" {
-		t.Fatalf("denied SQL write left table on read-only DB: %q", roOut.Stdout)
+	if roOut.Status != 0 || strings.TrimSpace(roOut.Stdout) != "0" {
+		t.Fatalf("read-only DB readback status=%d stdout=%q want status=0 count=0", roOut.Status, roOut.Stdout)
 	}
 
 	// 2. Real matrix cell with Save=false, Writable=true: SQL write creates rw_ok;
@@ -404,6 +404,16 @@ func verifyIndependentSaveAndSQLWrite(t *testing.T, h *redirectExecHarness, save
 	sqlWriteOK.Command = `sqlite3 "$db/visible.db" "CREATE TABLE rw_ok(x INT)"`
 	sqlWriteOK.ArgsJSON = ""
 	contractcheck.FailErr(t, "SQL write without file-save on writable DB", h.execute(t, sqlWriteOK, writeSpec))
+	checkRW := writeOnly
+	checkRW.Command = `sqlite3 -readonly "$db/visible.db" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='rw_ok'"`
+	checkRW.ArgsJSON = ""
+	rwRaw, rwErr := h.invokeRaw(t, checkRW, writeSpec)
+	contractcheck.FailErr(t, "verify rw_ok table created on writable DB", rwErr)
+	var rwOut command.ProgramOutcome
+	contractcheck.FailErr(t, "decode rw check", json.Unmarshal([]byte(rwRaw), &rwOut))
+	if rwOut.Status != 0 || strings.TrimSpace(rwOut.Stdout) != "1" {
+		t.Fatalf("writable DB readback status=%d stdout=%q want status=0 count=1", rwOut.Status, rwOut.Stdout)
+	}
 	fileSaveDenied := writeOnly
 	fileSaveDenied.Command = `sqlite3 -readonly "$db/visible.db" .tables > blocked.txt`
 	fileSaveDenied.ArgsJSON = ""
