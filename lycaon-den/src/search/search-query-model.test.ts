@@ -455,4 +455,13 @@ describe("lintFromApiError", () => {
       '"alpha OR beta" kind:code project:current',
     );
   });
+
+  it("returns the canonical empty code query when only NOT kind:code remains", () => {
+    expect(projectScopedCodeQuery("NOT kind:code")).toBe(
+      "kind:code project:current",
+    );
+    expect(projectScopedCodeQuery("NOT kind:code project:current")).toBe(
+      "kind:code project:current",
+    );
+  });
 });
