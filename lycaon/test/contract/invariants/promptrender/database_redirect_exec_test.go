@@ -155,6 +155,11 @@ func (h *redirectExecHarness) stageFrame(t *testing.T, visibleCount int, writabl
 
 func (h *redirectExecHarness) invokeRaw(t *testing.T, exec DatabaseRedirectExecution, spec DatabaseRedirectSpec) (string, error) {
 	t.Helper()
+	return h.invokeWithOfferCheck(t, exec, spec, true)
+}
+
+func (h *redirectExecHarness) invokeWithOfferCheck(t *testing.T, exec DatabaseRedirectExecution, spec DatabaseRedirectSpec, enforceOffer bool) (string, error) {
+	t.Helper()
 	rt := h.rtNoPython
 	if exec.Python {
 		rt = h.rtWithPython
@@ -175,7 +180,7 @@ func (h *redirectExecHarness) invokeRaw(t *testing.T, exec DatabaseRedirectExecu
 			offered = append(offered, exec.LoadedTool)
 		}
 	}
-	if !slices.Contains(offered, exec.Tool) {
+	if enforceOffer && !slices.Contains(offered, exec.Tool) {
 		return "", fmt.Errorf("%w: %q (offered=%v)", errFrozenToolNotOffered, exec.Tool, offered)
 	}
 
@@ -522,5 +527,14 @@ func TestDatabaseRedirectAuthorityEscalationFailsExecution(t *testing.T) {
 	escalatedTool.Tool, escalatedTool.Module, escalatedTool.ArgsJSON, escalatedTool.AfterLoad = "python", "portablepython.help", `{"module":"portablepython.help","args":["sqlite3"]}`, false
 	if err := h.execute(t, escalatedTool, noPySpec); !errors.Is(err, errFrozenToolNotOffered) {
 		t.Fatalf("unoffered tool python: want %v, got %v", errFrozenToolNotOffered, err)
+	}
+	// Bypass the harness offer guard and prove the real executor refuses
+	// unoffered python under the cell's frozen offered plan.
+	if raw, execErr := h.invokeWithOfferCheck(t, escalatedTool, noPySpec, false); execErr == nil {
+		t.Fatalf("executor accepted unoffered tool python: raw=%s", raw)
+	} else if toolrejection.AsToolReject(execErr) == nil {
+		if _, ok := guidance.RefusalFromError(execErr); !ok {
+			t.Fatalf("executor returned untyped error for unoffered python: %v", execErr)
+		}
 	}
 }
