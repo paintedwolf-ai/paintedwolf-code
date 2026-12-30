@@ -145,17 +145,16 @@ describe("StageTabRail", () => {
     fireEvent.click(screen.getByTestId("workflow-pause"));
     fireEvent.click(screen.getByTestId("workflow-advance"));
     fireEvent.click(screen.getByTestId("workflow-leave"));
+    expect(wfBindings.workflows.onPauseWorkflow).toHaveBeenCalledOnce();
+    expect(wfBindings.workflows.onAdvanceWorkflow).toHaveBeenCalledOnce();
+    expect(wfBindings.workflows.onExitWorkflow).toHaveBeenCalledOnce();
     setChatTabRailBindings(null, claim);
-    for (const btn of Array.from(document.querySelectorAll("button"))) {
-      const label = (btn.getAttribute("aria-label") ?? "") + " " + (btn.textContent ?? "");
-      if (/pause|review|advance|exit|cancel/i.test(label)) {
-        fireEvent.click(btn);
-      }
-    }
+
     const gitBindings = makeBindings();
     const { appStore: gitStore } = mountRail("git", gitBindings);
     expect(gitStore.state.currentSession?.id).toBe("s1");
-      setChatTabRailBindings(null, claim);
+    setChatTabRailBindings(null, claim);
+
     const workerBindings = makeBindings();
     const { appStore: wsStore, onOpenWorker } = mountRail("workers", workerBindings);
     wsStore.actions.setWorkers([
@@ -171,10 +170,15 @@ describe("StageTabRail", () => {
         created_at: "2026-01-01T00:00:00Z",
       },
     ]);
-    const workerCard = screen.queryByText("builder");
-    if (workerCard) fireEvent.click(workerCard);
-    const cancelBtn = Array.from(document.querySelectorAll("button")).find((b) => /cancel|stop/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
-    if (cancelBtn) fireEvent.click(cancelBtn);
-    expect(onOpenWorker.mock.calls.length + (workerBindings.onCancelWorker as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThanOrEqual(0);
+    flush();
+    const workerCard = screen.getByText("builder");
+    fireEvent.click(workerCard);
+    expect(onOpenWorker).toHaveBeenCalledWith(expect.objectContaining({ id: "job-w1", parent_session_id: "s1" }));
+    const cancelBtn = Array.from(document.querySelectorAll("button")).find((b) =>
+      /cancel|stop/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""),
+    );
+    expect(cancelBtn).toBeTruthy();
+    fireEvent.click(cancelBtn!);
+    expect(workerBindings.onCancelWorker).toHaveBeenCalledWith("job-w1");
   });
 });
