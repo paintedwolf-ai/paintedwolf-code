@@ -18,7 +18,7 @@ import (
 // prepareRequestHistory restores the active instruction before reserving its tokens.
 func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Session, history []api.Message, req modelcall.CompletionRequest) ([]api.Message, modelcall.CompletionRequest, error) {
 	recall := toolreach.FromContext(ctx).Status("recall") == toolreach.Callable
-	var view *store.CompactionView
+	var omission requestOmission
 	if service != nil && (service.sessionStore != nil && service.transcriptStore != nil && service.compactionStore != nil) && sess != nil {
 		readCtx, readSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryRead, observability.PhaseOwner{}, nil)
 		var err error
@@ -27,11 +27,25 @@ func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Sess
 		if err != nil {
 			return nil, req, err
 		}
-		view = service.requestView(ctx, sess)
 	}
 	projection := projectRequest(req.Messages, history)
 	rows := messageview.PreserveRequestIntent(projection.history, history)
-	rows, err := restoreRequestOmissions(ctx, view, history, rows, recall)
+	// Only a frame without coordinates needs the stored prefix. Read its
+	// watermark and the surviving ordinals from the same revision.
+	if service != nil && service.compactionStore != nil && sess != nil && slices.ContainsFunc(rows, func(row api.Message) bool {
+		_, _, bounded := coverageNoticeInterval(row)
+		return isRequestCoverage(row) && !bounded
+	}) {
+		snap, err := service.compactionStore.ReadHistorySnapshot(ctx, sess.ID, 1)
+		if err != nil {
+			return nil, req, err
+		}
+		if snap.ViewCurrent {
+			omission.view = snap.View
+		}
+		omission.source = historySpans(snap.Canonical, snap.Earlier)
+	}
+	rows, err := restoreRequestOmissions(ctx, omission, history, rows, recall)
 	if err != nil {
 		return nil, req, err
 	}
@@ -52,99 +66,83 @@ func validateRequestIntent(source, messages []api.Message) error {
 	return fmt.Errorf("fitted request lost active instruction %q", intent.ID)
 }
 
-func restoreRequestOmissions(ctx context.Context, view *store.CompactionView, source, rows []api.Message, recall bool) ([]api.Message, error) {
-	isCoverage := func(r api.Message) bool {
-		return r.RequestAssembly.Role == requestframe.HistoryCoverage || messageview.IsHistoryCoverageNotice(r)
-	}
-	if slices.ContainsFunc(rows, isCoverage) {
-		updated := make([]api.Message, 0, len(rows))
-		for i, existing := range rows {
-			if !isCoverage(existing) {
-				updated = append(updated, existing)
+func isRequestCoverage(row api.Message) bool {
+	return row.RequestAssembly.Role == requestframe.HistoryCoverage || messageview.IsHistoryCoverageNotice(row)
+}
+
+func restoreRequestOmissions(ctx context.Context, omission requestOmission, source, rows []api.Message, recall bool) ([]api.Message, error) {
+	var cuts []modelcall.HistoryOmissionInterval
+	var carrier, fallback *api.Message
+	var kept []api.Message
+	if slices.ContainsFunc(rows, isRequestCoverage) {
+		for i, row := range rows {
+			if !isRequestCoverage(row) {
+				kept = append(kept, row)
 				continue
 			}
-			from, through, ok, shrankEmpty := resolveExistingOmissionBounds(view, source, rows, i)
-			if shrankEmpty {
+			if carrier == nil && len(row.ContentParts) > 0 && row.ContentParts[0].Source == api.ContentSourceAuthorityNotice {
+				carrier = &rows[i]
+			}
+			from, through, ok := resolveExistingOmissionBounds(omission.view, source, rows, i)
+			if !ok {
+				fallback = &rows[i]
 				continue
 			}
-			var (
-				notice *api.Message
-				err    error
-			)
-			if ok {
-				notice, err = omissionNoticeForRecall(ctx, recall, existing.ID, from, through)
-			} else {
-				var covered int64
-				if view != nil {
-					covered = view.CoveredThroughOrd
-				}
-				notice, err = omissionFallbackNoticeForRecall(ctx, recall, existing.ID, covered)
-			}
-			if err != nil {
-				return nil, err
-			}
-			updated = append(updated, preserveAuthorityNoticePrefix(existing, *notice))
+			cuts = append(cuts, omittedIntervalsInRange(from-1, through+1, rows)...)
 		}
-		return updated, nil
+	} else {
+		if slices.ContainsFunc(rows, isCompactionSummaryOrCheckpoint) {
+			return rows, nil
+		}
+		kept = rows
+		cuts = disjointOmissionIntervals(source, rows)
+		for _, row := range source {
+			if from, through, ok := coverageNoticeInterval(row); ok {
+				cuts = append(cuts, omittedIntervalsInRange(from-1, through+1, rows)...)
+			}
+		}
 	}
-	if slices.ContainsFunc(rows, isCompactionSummaryOrCheckpoint) {
-		return rows, nil
+	if len(cuts) == 0 && fallback == nil {
+		return kept, nil
 	}
-	from, through := omittedOrdinals(source, compaction.ContextMessagesFromAPI(rows))
-	if through == 0 {
-		return rows, nil
+	if omission.source == nil {
+		omission.source = historySpans(source, nil)
 	}
-	intervals := omittedFromSource(historySpans(source, nil), omittedIntervalsInRange(from-1, through+1, rows))
-	if len(intervals) == 0 {
-		return rows, nil
-	}
-	notices, err := renderOmissionNoticesForIntervals(ctx, recall, intervals, false)
+	intervals := omittedFromSource(omission.source, modelcall.MergeOmissionIntervals(cuts))
+	notices, err := renderOmissionNoticesForIntervals(ctx, recall, intervals, fallback != nil)
 	if err != nil {
 		return nil, err
 	}
-	out := slices.Clone(rows)
-	for i := len(notices) - 1; i >= 0; i-- {
-		iv := intervals[i]
-		at := 0
-		for at < len(out) && (out[at].Ord <= 0 || out[at].ContextPinned) {
-			at++
+	if fallback != nil {
+		var covered int64
+		if omission.view != nil {
+			covered = omission.view.CoveredThroughOrd
 		}
-		for at < len(out) && out[at].Ord > 0 && out[at].Ord <= iv.Through {
-			at++
+		notice, err := omissionFallbackNoticeForRecall(ctx, recall, fallback.ID, covered)
+		if err != nil {
+			return nil, err
 		}
-		out = slices.Insert(out, at, notices[i])
+		notices = append(notices, *notice)
 	}
-	return out, nil
+	if carrier != nil && len(notices) > 0 {
+		notices[0] = preserveAuthorityNoticePrefix(*carrier, notices[0])
+	}
+	return insertHistoryCoverageNotices(kept, notices, 0), nil
 }
 
-func trimRetainedOmissionBounds(from, through int64, rows []api.Message) (int64, int64, bool) {
-	for from <= through && slices.ContainsFunc(rows, func(r api.Message) bool { return r.Ord == from }) {
-		from++
-	}
-	for through >= from && slices.ContainsFunc(rows, func(r api.Message) bool { return r.Ord == through }) {
-		through--
-	}
-	if from <= 0 || through < from {
-		return 0, 0, false
-	}
-	return from, through, true
-}
-
-func resolveExistingOmissionBounds(view *store.CompactionView, source, rows []api.Message, noticeIdx int) (int64, int64, bool, bool) {
-	withoutNotice := slices.Delete(slices.Clone(rows), noticeIdx, noticeIdx+1)
+func resolveExistingOmissionBounds(view *store.CompactionView, source, rows []api.Message, noticeIdx int) (int64, int64, bool) {
 	row := rows[noticeIdx]
 	if from, through, ok := coverageNoticeInterval(row); ok {
-		trimmedFrom, trimmedThrough, valid := trimRetainedOmissionBounds(from, through, withoutNotice)
-		return trimmedFrom, trimmedThrough, valid, !valid
+		return from, through, true
 	}
 	for _, src := range source {
-		if (src.RequestAssembly.Role == requestframe.HistoryCoverage || messageview.IsHistoryCoverageNotice(src)) && (src.ID == row.ID || row.ID == "") {
+		if isRequestCoverage(src) && (src.ID == row.ID || row.ID == "") {
 			if from, through, ok := coverageNoticeInterval(src); ok {
-				trimmedFrom, trimmedThrough, valid := trimRetainedOmissionBounds(from, through, withoutNotice)
-				return trimmedFrom, trimmedThrough, valid, !valid
+				return from, through, true
 			}
 		}
 	}
+	withoutNotice := slices.Delete(slices.Clone(rows), noticeIdx, noticeIdx+1)
 	var covered int64
 	if view != nil {
 		covered = view.CoveredThroughOrd
@@ -167,8 +165,7 @@ func resolveExistingOmissionBounds(view *store.CompactionView, source, rows []ap
 			}
 		}
 	}
-	trimmedFrom, trimmedThrough, valid := trimRetainedOmissionBounds(from, through, withoutNotice)
-	return trimmedFrom, trimmedThrough, valid, false
+	return from, through, from > 0 && through >= from
 }
 
 func preserveAuthorityNoticePrefix(existing, replacement api.Message) api.Message {

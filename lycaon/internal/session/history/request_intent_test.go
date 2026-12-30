@@ -218,14 +218,17 @@ func TestFitRequestRecoversOmissionIntervalFromCoordinatesAndFallsBackSafely(t *
 	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "large", ContextLength: 196608}})}
 
 	t.Run("recovers interval from structured history coordinates when HostSignalID is unset", func(t *testing.T) {
-		assertCoordinateOmissionRecovery(t, budgets)
+		assertCoordinateOmissionRecovery(t, budgets, false)
+	})
+	t.Run("rewound middle", func(t *testing.T) {
+		assertCoordinateOmissionRecovery(t, budgets, true)
 	})
 	t.Run("unrecoverable interval renders safe factual coverage without stale callable guidance", func(t *testing.T) {
 		assertUnrecoverableOmissionFallback(t, budgets)
 	})
 }
 
-func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
+func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets, sparse bool) {
 	t.Helper()
 	installRewordedContinuationRenderer(t)
 	repos := storetest.New(t, testdbseed.DefaultProjectID)
@@ -235,6 +238,12 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 	rows := []api.Message{{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Implement feature"}}
 	for i := 2; i <= 14; i++ {
 		rows = append(rows, api.Message{ID: fmt.Sprintf("m-%d", i), Role: api.MessageRoleAssistant, Content: fmt.Sprintf("obs %d", i)})
+	}
+	if sparse {
+		rows[6].Role, rows[6].Origin = api.MessageRoleUser, api.MessageOriginUser
+		testutil.FailErr(t, "append before rewind", repos.Transcript.AppendMessages(t.Context(), sess.ID, rows[:10]...))
+		storetest.Rewind(t, repos.Rewind, sess.ID, rows[6].ID)
+		rows = rows[10:]
 	}
 	testutil.FailErr(t, "append rows", repos.Transcript.AppendMessages(t.Context(), sess.ID, rows...))
 	canonical, err := repos.Transcript.GetMessages(t.Context(), sess.ID)
@@ -270,7 +279,7 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 		}},
 		Content: "Authority header\n\nCustom wording without ordinals.\nPage `recall(history={\"after_ord\":0,\"through_ord\":12})`",
 	}
-	assembled := []api.Message{staleNotice, canonical[0], canonical[12], canonical[13]}
+	assembled := []api.Message{staleNotice, canonical[0], canonical[len(canonical)-2], canonical[len(canonical)-1]}
 	svc := &Service{
 		sessionStore:    repos.Sessions,
 		transcriptStore: repos.Transcript,
@@ -284,9 +293,29 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 	}
 	fitted, err := svc.FitRequest(t.Context(), sess, assembled, req, budgets, nil)
 	testutil.FailErr(t, "FitRequest coordinate recovery", err)
-	gotRow := fitted.Messages[indexOfID(fitted.Messages, historyCoverageNoticeID)]
-	if !strings.HasPrefix(gotRow.Content, "Authority header\n\n") || !strings.Contains(gotRow.Content, "5..12") || strings.Contains(gotRow.Content, "recall(") {
-		t.Fatalf("structured coordinate recovery failed: %q", gotRow.Content)
+	want := []modelcall.HistoryOmissionInterval{{From: 5, Through: 12}}
+	if sparse {
+		want = []modelcall.HistoryOmissionInterval{{From: 5, Through: 6}, {From: 11, Through: 12}}
+	}
+	got := snapshotCoverageNotices(fitted.Messages)
+	if len(got) != len(want) {
+		t.Fatalf("coverage %v, want %v", got, want)
+	}
+	for i, notice := range got {
+		if notice.From != want[i].From || notice.Through != want[i].Through {
+			t.Errorf("coverage %v, want %v", got, want)
+		}
+	}
+	headers := 0
+	for _, row := range fitted.Messages {
+		for _, part := range row.ContentParts {
+			if part.Source == api.ContentSourceAuthorityNotice {
+				headers++
+			}
+		}
+	}
+	if headers != 1 {
+		t.Fatalf("got %d authority notices", headers)
 	}
 }
 
@@ -322,7 +351,7 @@ func assertUnrecoverableOmissionFallback(t *testing.T, budgets RequestBudgets) {
 		t.Fatalf("unrecoverable fallback replayed stale or invalid recall guidance:\n%s", gotNotice)
 	}
 
-	withCoveredView, err := restoreRequestOmissions(t.Context(), &store.CompactionView{CoveredThroughOrd: 15}, unnumbered, unnumbered, false)
+	withCoveredView, err := restoreRequestOmissions(t.Context(), requestOmission{view: &store.CompactionView{CoveredThroughOrd: 15}}, unnumbered, unnumbered, false)
 	testutil.FailErr(t, "fallback with covered view watermark", err)
 	coveredNotice := withCoveredView[indexOfID(withCoveredView, historyCoverageNoticeID)].Content
 	if !strings.Contains(coveredNotice, "[host:compacted history through ordinal 15]") || strings.Contains(coveredNotice, "recall(") {
