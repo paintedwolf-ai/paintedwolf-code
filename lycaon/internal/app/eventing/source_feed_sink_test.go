@@ -209,3 +209,87 @@ func TestWorkerPresenceResolvesParentChatAndKeepsWorkerTaskIdentity(t *testing.T
 		t.Fatal("missing chat acquired a presence placement")
 	}
 }
+
+func TestBatchedRenamesPreserveDistinctSourceRootsThroughOutbox(t *testing.T) {
+	for _, transactional := range []bool{false, true} {
+		name := "ordinary"
+		if transactional {
+			name = "transactional"
+		}
+		t.Run(name, func(t *testing.T) {
+			sqlDB := testdbfixture.Open(t, "store.db")
+			hub := events.NewMemoryHub()
+			delivered, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{Viewer: testutil.HostOwner()})
+			testutil.FailErr(t, "subscribe", err)
+
+			outbox := eventoutbox.New(sqlDB, hub)
+			feed := outboxSourceFeed{outbox: outbox}
+
+			evRoot2 := api.SourceChangesEvent{
+				ProjectID:     testdbseed.DefaultProjectID,
+				WorkspaceID:   "ws-1",
+				WorkspaceKind: api.SourceWorkspaceKindProject,
+				Changes: []api.SourceChange{
+					{RootID: "root-1", Path: "a.go", FromRootID: "root-2", FromPath: "b.go", Op: api.SourceChangeOpRename},
+					{RootID: "root-1", Path: "c.go", Op: api.SourceChangeOpWrite, AfterSHA256: "sha-1"},
+				},
+			}
+			evRoot3 := api.SourceChangesEvent{
+				ProjectID:     testdbseed.DefaultProjectID,
+				WorkspaceID:   "ws-1",
+				WorkspaceKind: api.SourceWorkspaceKindProject,
+				Changes: []api.SourceChange{
+					{RootID: "root-1", Path: "a.go", FromRootID: "root-3", FromPath: "b.go", Op: api.SourceChangeOpRename},
+					{RootID: "root-1", Path: "c.go", Op: api.SourceChangeOpWrite, AfterSHA256: "sha-2"},
+				},
+			}
+			evRoot3Updated := evRoot3
+			evRoot3Updated.Changes = []api.SourceChange{
+				{RootID: "root-1", Path: "a.go", FromRootID: "root-3", FromPath: "b.go", Op: api.SourceChangeOpRename},
+				{RootID: "root-1", Path: "c.go", Op: api.SourceChangeOpWrite, AfterSHA256: "sha-latest"},
+			}
+
+			enqueue := func(ev api.SourceChangesEvent) {
+				t.Helper()
+				if !transactional {
+					testutil.FailErr(t, "SourceChanged", feed.SourceChanged(t.Context(), ev))
+					return
+				}
+				tx, txErr := sqlDB.BeginTx(t.Context(), nil)
+				testutil.FailErr(t, "begin tx", txErr)
+				testutil.FailErr(t, "SourceChangedTx", feed.SourceChangedTx(t.Context(), tx, ev))
+				testutil.FailErr(t, "commit tx", tx.Commit())
+			}
+
+			enqueue(evRoot2)
+			enqueue(evRoot3)
+			enqueue(evRoot3Updated)
+
+			_, err = outbox.DrainOnce(t.Context())
+			testutil.FailErr(t, "DrainOnce", err)
+			hub.FlushDebounced()
+			unsubscribe()
+
+			departures := map[string]bool{}
+			latestSHA := ""
+			for env := range delivered {
+				var ev api.SourceChangesEvent
+				testutil.FailErr(t, "decode", json.Unmarshal(env.Data, &ev))
+				for _, ch := range ev.Changes {
+					if ch.FromPath != "" {
+						departures[ch.FromRootID+":"+ch.FromPath] = true
+					}
+					if ch.Path == "c.go" && ch.AfterSHA256 != "" {
+						latestSHA = ch.AfterSHA256
+					}
+				}
+			}
+			if !departures["root-2:b.go"] || !departures["root-3:b.go"] {
+				t.Fatalf("coalesced batched renames lost departure: got %v, want both root-2:b.go and root-3:b.go", departures)
+			}
+			if latestSHA != "sha-latest" {
+				t.Fatalf("latest same-path update SHA = %q, want sha-latest", latestSHA)
+			}
+		})
+	}
+}

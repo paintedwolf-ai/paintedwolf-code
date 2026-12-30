@@ -433,18 +433,57 @@ func runStagedA18(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 	if out.PythonReceiptID == "" || len(desc.Links) == 0 {
 		t.Fatalf("A18 expected receipt link: receiptID=%q links=%+v", out.PythonReceiptID, desc.Links)
 	}
+	foundLink := false
+	for _, link := range desc.Links {
+		if strings.Contains(link.Destination, out.PythonReceiptID) {
+			foundLink = true
+			break
+		}
+	}
+	if !foundLink {
+		t.Fatalf("A18 receipt links %+v missing destination for %q", desc.Links, out.PythonReceiptID)
+	}
+	verifyReceipt := func(label string, rec pythonevidence.PythonReceipt) {
+		t.Helper()
+		if rec.SessionID != sessionID || len(rec.Reads) != 20 || len(rec.Changes) != 2 {
+			t.Fatalf("%s: session=%q reads=%d changes=%d", label, rec.SessionID, len(rec.Reads), len(rec.Changes))
+		}
+		readByPath := make(map[string]pythonevidence.ReceiptRead, len(rec.Reads))
+		for _, r := range rec.Reads {
+			readByPath[r.Target.Rel] = r
+		}
+		if _, leaked := readByPath["unread.txt"]; leaked {
+			t.Fatalf("%s: open-only unread.txt leaked into reads", label)
+		}
+		for i := range 20 {
+			name := fmt.Sprintf("f%02d.txt", i)
+			r, ok := readByPath[name]
+			if !ok {
+				t.Fatalf("%s: missing expected read target %q (got %d reads)", label, name, len(readByPath))
+			}
+			if i == 0 && r.BytesDelivered <= int64(len("content-00\n")) {
+				t.Fatalf("%s: repeated f00.txt bytes_delivered = %d, want > single read", label, r.BytesDelivered)
+			}
+		}
+		changed := make(map[string]bool, len(rec.Changes))
+		for _, ch := range rec.Changes {
+			changed[ch.Target.Rel] = true
+		}
+		if !changed["out1.txt"] || !changed["out2.txt"] {
+			t.Fatalf("%s: changes = %v, want out1.txt and out2.txt", label, changed)
+		}
+	}
 	before, beforeRev, err := store.LoadPythonReceipt(ctx, out.PythonReceiptID)
 	testutil.FailErr(t, "A18 load before restart", err)
-	if before.SessionID != sessionID || len(before.Reads) != 20 || len(before.Changes) != 2 {
-		t.Fatalf("A18 before restart: session=%q reads=%d changes=%d", before.SessionID, len(before.Reads), len(before.Changes))
-	}
+	verifyReceipt("A18 before restart", before)
 	// Close and reopen SQLite DB to verify restart durability.
 	testutil.FailErr(t, "close db", conn.Close())
 	reopened := testdbfixture.OpenPath(t, dbPath)
 	after, afterRev, err := pythonevidence.NewSQLReceiptStore(reopened).LoadPythonReceipt(ctx, out.PythonReceiptID)
 	testutil.FailErr(t, "A18 load after restart", err)
-	if after.SessionID != sessionID || len(after.Reads) != 20 || len(after.Changes) != 2 || afterRev != beforeRev {
-		t.Fatalf("A18 after restart: session=%q reads=%d changes=%d rev=%q want %q", after.SessionID, len(after.Reads), len(after.Changes), afterRev, beforeRev)
+	verifyReceipt("A18 after restart", after)
+	if afterRev != beforeRev {
+		t.Fatalf("A18 after restart: rev=%q want %q", afterRev, beforeRev)
 	}
 }
 
