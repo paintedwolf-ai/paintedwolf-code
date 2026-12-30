@@ -90,7 +90,7 @@ func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 	out, err := f.call(t, t.Context(), "external -- /bin/sh -c 'exit 3' &\nwait $!")
 	testutil.FailErr(t, "launch and wait & job", err)
 	if outcome := decodeOutcome(t, out); outcome.Status != 3 || len(shown.RecordDeliveries.Ends) != 1 {
-		t.Fatalf("wait status = %d with shown ends %v, want the job's exit", outcome.Status, shown.RecordDeliveries.Ends)
+		t.Fatalf("wait status = %d with shown ends %v, want the job's exit: %s", outcome.Status, shown.RecordDeliveries.Ends, out)
 	}
 
 	f = newProgramFixture(t)

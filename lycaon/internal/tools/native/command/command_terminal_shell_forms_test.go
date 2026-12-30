@@ -23,6 +23,7 @@ import (
 func TestCommandTerminalCaptureMissingProgramUsesShellStatus(t *testing.T) {
 	if confine.Available() {
 		admissiontest.Enable(t)
+		t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	}
 	cmd, _ := newCommandTool(t)
 	tc := commandToolContext(t.TempDir(), "session-1", "worker-1")
@@ -46,6 +47,7 @@ func TestCommandTerminalCaptureMissingProgramUsesShellStatus(t *testing.T) {
 func TestCommandTerminalCaptureExitedNonzeroReportsFailure(t *testing.T) {
 	if confine.Available() {
 		admissiontest.Enable(t)
+		t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	}
 	for _, tc := range []struct {
 		code int

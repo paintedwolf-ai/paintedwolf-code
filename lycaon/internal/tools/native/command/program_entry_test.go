@@ -739,7 +739,7 @@ func TestExternalPipeClosureFollowsRedirectedDescriptors(t *testing.T) {
 		output  string
 	}{
 		{"external -- /bin/sh -c 'exec /usr/bin/yes >&2' 2>&1 | head -n 1", 0, "y\n"},
-		{"external -- /bin/sh -c 'echo error >&2; kill -PIPE $$' | head -n 1", 141, ""},
+		{"external -- /bin/sh -c 'echo line; echo error >&2; kill -PIPE $$' | head -n 1", 141, "line\n"},
 	} {
 		f := newProgramFixture(t)
 		out, err := f.call(t, t.Context(), tc.command)
