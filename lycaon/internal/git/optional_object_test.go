@@ -13,6 +13,7 @@ import (
 	lyexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -193,7 +194,7 @@ func TestReferencesAreReadAsGitReadsThem(t *testing.T) {
 					return strings.TrimSpace(string(out))
 				}
 				plan := lyexec.HostLaunch("git")
-				plan.RecordStart = func(int) error {
+				plan.RecordStart = func(osprocess.Incarnation) error {
 					t.Error("a look at the state or at a full reference started Git")
 					return nil
 				}

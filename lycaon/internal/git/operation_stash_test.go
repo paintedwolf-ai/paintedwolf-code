@@ -16,6 +16,7 @@ import (
 	lyexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -36,11 +37,11 @@ func operateWithSteps(ctx context.Context, t *testing.T, dir string, req Operati
 	t.Helper()
 	live := false
 	plan := lyexec.HostLaunch("git")
-	plan.RecordStart = func(pid int) error {
+	plan.RecordStart = func(process osprocess.Incarnation) error {
 		if !live || len(steps) == 0 {
 			return nil
 		}
-		command, err := exec.Command("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+		command, err := exec.Command("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(process.PID)).Output()
 		if err != nil {
 			t.Errorf("read the command of a Git process: %v", err)
 			return err
