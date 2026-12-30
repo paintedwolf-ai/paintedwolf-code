@@ -1,4 +1,4 @@
-package wiring
+package workflows
 
 import (
 	"context"
@@ -22,6 +22,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 var errUnreadable = errors.New("store cannot be read")
@@ -80,7 +81,7 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 			ID: "report", Gates: []string{"topology_report_delivered"}, CompleteWhen: "gates_satisfied",
 		}},
 	})
-	h := BuildForTest(t, WithoutCoordinatorLoop(), WithManifestRegistry(map[string]workflowdef.Manifest{"governed@1.0.0": manifest}))
+	h := wiring.BuildForTest(t, wiring.WithoutCoordinatorLoop(), wiring.WithManifestRegistry(map[string]workflowdef.Manifest{"governed@1.0.0": manifest}))
 	ctx := h.OwnerCtx(t, t.Context())
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "governed"))
 	testutil.FailErr(t, "create session", err)
@@ -122,7 +123,7 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 			return workeradmission.ObserveTaskDispatch(ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("task", nil))
 		}},
 		"task while a question may be open": {[]string{readRun, readWorkflow, readVars}, func() error {
-			_, _, err := guards.BeforeTool(ctx, sess, nil, "task", TaskToolArgs(orchestration.ProfilePathExplorer, "Read the project.", "."))
+			_, _, err := guards.BeforeTool(ctx, sess, nil, "task", wiring.TaskToolArgs(orchestration.ProfilePathExplorer, "Read the project.", "."))
 			return err
 		}},
 		"plan prerequisite": {[]string{readRun, readWorkflow}, func() error {
@@ -156,14 +157,14 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 
 // chatWithWorkflow is a chat with a running workflow, whose reads can fail, and
 // a model that answers in prose. No wake opens a turn there.
-func chatWithWorkflow(t *testing.T) (*Harness, *api.Session, *unreadableRuns, *llmtest.RecordingClient) {
+func chatWithWorkflow(t *testing.T) (*wiring.Harness, *api.Session, *unreadableRuns, *llmtest.RecordingClient) {
 	t.Helper()
 	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID: "chatty", Version: "1.0.0",
 		PhaseDefs: []workflowdef.PhaseDef{{ID: "work", CompleteWhen: "gates_satisfied", Gates: []string{"evidence_passed:verify"}}},
 	})
 	model := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "Here is what I found."}}}))
-	h := BuildForTest(t, WithLLMClient(model), WithoutCoordinatorLoop(), WithManifestRegistry(map[string]workflowdef.Manifest{"chatty@1.0.0": manifest}))
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(model), wiring.WithoutCoordinatorLoop(), wiring.WithManifestRegistry(map[string]workflowdef.Manifest{"chatty@1.0.0": manifest}))
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, h.ProjectDir(t, "chatty"))
 	testutil.FailErr(t, "create session", err)
 	manager := h.Workflows.Manager

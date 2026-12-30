@@ -91,7 +91,7 @@ func TestRunLockedClassifiesCancellationBeforeReporting(t *testing.T) {
 // is told after it.
 func TestEndOfATurnIsReportedOnceTheChatIsSettled(t *testing.T) {
 	settlement := &recordingSettlement{}
-	gate := lifecycle.New(nil)
+	gate := lifecycle.New(oneSession{})
 	service := &Service{Gate: gate, Workspace: readyWorkspace{}, Turns: &recordingTurns{}, Settlement: settlement}
 	service.Runner = promptRunner(func() (*promptresult.Result, error) { return nil, nil })
 	var settled []bool

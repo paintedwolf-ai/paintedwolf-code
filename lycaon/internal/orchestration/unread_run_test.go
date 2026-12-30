@@ -144,7 +144,7 @@ func TestTopologyRunOutlivesFailedReads(t *testing.T) {
 				switch pattern {
 				case TopologyPipeline:
 					req.Topology.Pipeline, run = &PipelineSpec{Stages: stages}, o.runPipeline
-					_, err = o.setupPipelineBatch(ctx, req, "session", "/repo", stages, setup)
+					_, err = o.ensurePipelineBatch(ctx, req, "", "session", "/repo", stages, setup)
 				case TopologyFanOut:
 					req.Topology.FanOut, run = &fanOut, o.runFanOut
 					_, _, err = o.setupFanOutBatch(ctx, req, wf, "session", "/repo", "task", ProfileCodeReviewer, fanOut, setup)
