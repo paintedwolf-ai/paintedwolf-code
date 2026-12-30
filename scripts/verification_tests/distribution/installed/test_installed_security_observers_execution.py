@@ -91,10 +91,11 @@ class SecurityObserverTests(unittest.TestCase):
             subprocess.CalledProcessError(1, ['busctl', 'status']),
             OSError('busctl unavailable'),
         ):
-            with self.subTest(error=type(error).__name__), \
-                    patch.object(security, 'run_bounded', side_effect=error), \
-                    self.assertRaisesRegex(OSError, 'evidence bound'):
-                security.observe(['busctl', 'status'])
+            with self.subTest(error=type(error).__name__):
+                with patch.object(security, 'run_bounded', side_effect=error), \
+                        self.assertRaises(OSError) as raised:
+                    security.observe(['busctl', 'status'])
+                self.assertIs(raised.exception.__cause__, error)
 
     def test_bus_values_must_carry_the_expected_type_and_an_array_payload(self):
         with patch.object(security, 'observe', return_value=json.dumps({'type': 'o', 'data': ['/unit']}).encode()) as observe:

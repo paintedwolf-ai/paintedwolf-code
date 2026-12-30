@@ -55,10 +55,11 @@ class QualificationSelectionTests(unittest.TestCase):
             subprocess.CalledProcessError(1, ["gh", "api", "repos/owner/repo"]),
             OSError("gh unavailable"),
         ):
-            with self.subTest(error=type(error).__name__), \
-                    patch.object(producer, "run_bounded", side_effect=error), \
-                    self.assertRaisesRegex(ValueError, "protected controller artifact"):
-                producer.api("repos/owner/repo")
+            with self.subTest(error=type(error).__name__):
+                with patch.object(producer, "run_bounded", side_effect=error), \
+                        self.assertRaises(ValueError) as raised:
+                    producer.api("repos/owner/repo")
+                self.assertIs(raised.exception.__cause__, error)
 
     def test_selected_inputs_need_exactly_the_declared_root_entries(self):
         with tempfile.TemporaryDirectory() as temporary:
