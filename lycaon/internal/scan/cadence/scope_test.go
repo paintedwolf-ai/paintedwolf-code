@@ -88,15 +88,15 @@ func TestCadenceOverlayObligationDropsLandedPathsFromDesire(t *testing.T) {
 	canonical, err := scanbase.CanonicalPath(dir)
 	testutil.FailErr(t, "CanonicalPath", err)
 	testutil.FailErr(t, "insert landing scan", store.Runs.Insert(context.Background(), api.CodeScan{
-		ID:               plan.ScanID,
-		CanonicalPath:    canonical,
-		Categories:       []api.ScanCategory{api.ScanCategorySAST},
-		ScannerID:        plan.ScannerID,
-		Status:           api.CodeScanStatusPending,
-		CreatedAt:        time.Now().UTC(),
-		DelegationID:     plan.DelegationID,
-		SourceSnapshotID: api.SourceSnapshotWarming,
-		Trigger:          api.ScanTriggerLandedChange,
+		ScanSource:    api.ScanSource{SourceSnapshotID: api.SourceSnapshotWarming},
+		ID:            plan.ScanID,
+		CanonicalPath: canonical,
+		Categories:    []api.ScanCategory{api.ScanCategorySAST},
+		ScannerID:     plan.ScannerID,
+		Status:        api.CodeScanStatusPending,
+		CreatedAt:     time.Now().UTC(),
+		DelegationID:  plan.DelegationID,
+		Trigger:       api.ScanTriggerLandedChange,
 	}, nil, ""))
 	testutil.FailErr(t, "PublishObligation", cadence.PublishObligation(context.Background(), plan))
 

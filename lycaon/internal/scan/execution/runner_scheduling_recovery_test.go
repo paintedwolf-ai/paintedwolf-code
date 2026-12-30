@@ -22,9 +22,9 @@ func TestRunnerRecoversLeaseAtItsDeadline(t *testing.T) {
 	store := scanbase.NewSQLStore(testdbfixture.Open(t, "scan.db"))
 	expiry := time.Now().Add(200 * time.Millisecond)
 	testutil.FailErr(t, "insert abandoned execution", store.Runs.Insert(t.Context(), api.CodeScan{
-		ID: "abandoned", CanonicalPath: t.TempDir(), ScannerID: "mock",
-		Status: api.CodeScanStatusRunning, Categories: []api.ScanCategory{api.ScanCategorySecurity},
-		SourceSnapshotID: "snapshot", ClaimToken: "lost-host", LeaseExpiresAt: &expiry,
+		ScanSource: api.ScanSource{SourceSnapshotID: "snapshot"},
+		ID:         "abandoned", CanonicalPath: t.TempDir(), ScannerID: "mock",
+		Status: api.CodeScanStatusRunning, Categories: []api.ScanCategory{api.ScanCategorySecurity}, ClaimToken: "lost-host", LeaseExpiresAt: &expiry,
 	}, nil, ""))
 	runner := NewRunner(scanbase.NewSQLStore(store.DB()), &scanfixtures.MockRegistry{Scanner: &scanfixtures.MockScanner{}}, scanfixtures.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
 	terminal := make(chan api.CodeScan, 1)
@@ -58,9 +58,9 @@ func TestSettingsDisableCancelsClaimBeforeEngineAdmission(t *testing.T) {
 	defer release()
 	root := t.TempDir()
 	testutil.FailErr(t, "insert waiting scan", store.Runs.Insert(t.Context(), api.CodeScan{
-		ID: "waiting-for-admission", CanonicalPath: root, ScannerID: probe.ID(),
+		ScanSource: api.ScanSource{SourceSnapshotID: publishTestSnapshot(t, runner.Snapshots, root)},
+		ID:         "waiting-for-admission", CanonicalPath: root, ScannerID: probe.ID(),
 		Status: api.CodeScanStatusPending, Categories: probe.Categories(),
-		SourceSnapshotID: publishTestSnapshot(t, runner.Snapshots, root),
 	}, nil, ""))
 	terminal := make(chan api.CodeScan, 1)
 	runner.OnTerminal = func(_ context.Context, scan api.CodeScan) { terminal <- scan }

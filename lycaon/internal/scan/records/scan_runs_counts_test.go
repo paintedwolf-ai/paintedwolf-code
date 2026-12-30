@@ -57,16 +57,16 @@ func seedScanWithFindings(
 ) {
 	t.Helper()
 	rec := api.CodeScan{
-		ID:               scanID,
-		AssessmentID:     assessmentID,
-		CanonicalPath:    canonicalPath,
-		SourceSnapshotID: "snap-" + scanID,
-		ScannerID:        scannerID,
-		Categories:       []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
-		Status:           api.CodeScanStatusPending,
-		Trigger:          api.ScanTriggerManual,
-		TargetKind:       targetKind,
-		TargetPaths:      targetPaths,
+		ScanSource:    api.ScanSource{SourceSnapshotID: "snap-" + scanID, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+		ID:            scanID,
+		AssessmentID:  assessmentID,
+		CanonicalPath: canonicalPath,
+		ScannerID:     scannerID,
+		Categories:    []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
+		Status:        api.CodeScanStatusPending,
+		Trigger:       api.ScanTriggerManual,
+		TargetKind:    targetKind,
+		TargetPaths:   targetPaths,
 		ExecutionManifest: &api.ScanExecutionManifest{
 			SchemaVersion:         "v1",
 			ScannerID:             scannerID,
@@ -78,8 +78,6 @@ func seedScanWithFindings(
 		},
 		ExecutionFingerprint: strings.Repeat("b", 64),
 		FingerprintScheme:    api.ScanFingerprintScheme,
-		SourceCaptureQuality: "exact",
-		SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 		CreatedAt:            createdAt,
 	}
 	testutil.FailErr(t, "insert "+scanID, sqlStore.Runs.Insert(ctx, rec, targetPaths, baseSnapshotID))

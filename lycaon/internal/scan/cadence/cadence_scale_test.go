@@ -15,34 +15,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestCadenceDispatchRequeuesWhenCallerDeadlineExpires(t *testing.T) {
-	clock := newTestClock()
-	cadence, store, _ := newBlockingCadence(t, clock)
-	dir := t.TempDir()
-	seedNonEmptyProject(t, dir)
-
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	err := cadence.BaselineRoot(ctx, dir)
-	if err == nil {
-		t.Fatalf("attach error = %v, want the deadline named", err)
-	}
-	canonical, err := scanbase.CanonicalPath(dir)
-	testutil.FailErr(t, "CanonicalPath", err)
-	rows, err := store.Series.ListSeriesForPath(context.Background(), canonical)
-	testutil.FailErr(t, "ListSeriesForPath", err)
-	for _, row := range rows {
-		if row.DispatchToken != "" || row.DueAt.IsZero() {
-			t.Fatalf("scanner %s still holds a claim after the deadline: %+v", row.ScannerID, row)
-		}
-	}
-	scans, err := store.Reads.ListByCanonicalPath(context.Background(), canonical)
-	testutil.FailErr(t, "ListByCanonicalPath", err)
-	if len(scans) != 0 {
-		t.Fatalf("no scan may be enqueued without a generation, got %d", len(scans))
-	}
-}
-
 func TestCadenceHeartbeatKeepsALiveClaimFromBeingRecovered(t *testing.T) {
 	clock := newTestClock()
 	cadence, store, coord := newBlockingCadence(t, clock)
@@ -179,6 +151,11 @@ func TestCanceledDispatchReturnsClaimsWithoutWaitingForExpiry(t *testing.T) {
 		if row.DispatchToken != "" || row.DueAt.IsZero() {
 			t.Fatalf("claim stranded until expiry: %+v", row)
 		}
+	}
+	scans, err := store.Reads.ListByCanonicalPath(t.Context(), canonical)
+	testutil.FailErr(t, "list scans without a generation", err)
+	if len(scans) != 0 {
+		t.Fatalf("%d scans were enqueued without a generation", len(scans))
 	}
 }
 

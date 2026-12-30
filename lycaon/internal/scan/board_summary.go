@@ -163,7 +163,7 @@ func primaryLocation(f api.SecurityFinding) (uri string, line int) {
 		return "", 0
 	}
 	loc := f.Locations[0]
-	return strings.TrimSpace(loc.URI), loc.StartLine
+	return loc.URI, loc.StartLine
 }
 
 const boardCompareTopNewCap = 2

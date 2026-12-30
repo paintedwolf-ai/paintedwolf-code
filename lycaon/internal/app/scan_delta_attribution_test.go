@@ -163,12 +163,11 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 		}
 
 		testutil.FailErr(t, "insert delta scan", store.Runs.Insert(ctx, api.CodeScan{
+			ScanSource:           api.ScanSource{SourceSnapshotID: curSnap.ID, SourceCaptureQuality: string(sourcesnapshot.CaptureExact)},
 			ID:                   "delta-scan",
 			CanonicalPath:        root,
 			Status:               api.CodeScanStatusPending,
 			ScannerID:            "fixture",
-			SourceSnapshotID:     curSnap.ID,
-			SourceCaptureQuality: string(sourcesnapshot.CaptureExact),
 			ExecutionFingerprint: "exec-fp",
 			TargetKind:           api.ScanTargetPaths,
 		}, []string{"a.go"}, baseSnap.ID))

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/scan"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -126,10 +127,13 @@ func (m *Service) effectiveCatalogForWorkspace(ctx context.Context, p *project.P
 }
 
 func (m *Service) catalogCacheKey(p project.Project, projectDirs []string) string {
-	return fmt.Sprintf("%d:%t:%s",
+	homeDir, _ := configdir.UserConfigDir()
+	return fmt.Sprintf("%d:%t:%t:%s:%s",
 		p.RootsGeneration,
 		project.TrustEnabled(p, projectcontrib.SurfaceExtensionConfig),
-		extpacks.DesiredStamp(projectDirs))
+		project.TrustEnabled(p, projectcontrib.SurfaceScanConfig),
+		extpacks.DesiredStamp(projectDirs),
+		scancatalog.SelectionStamp(homeDir, projectDirs))
 }
 
 func (m *Service) resolveEffectiveCatalogForRoots(ctx context.Context, p project.Project, projectDirs []string) (*extpacks.EffectiveCatalog, error) {
@@ -148,7 +152,9 @@ func (m *Service) resolveEffectiveCatalogForRoots(ctx context.Context, p project
 	if err != nil {
 		return nil, err
 	}
-	scanners := scan.RequirementChecker{ModuleRoot: root, HomeDir: homeDir}
+	scanners := scan.RequirementChecker{ModuleRoot: root, HomeDir: homeDir, ProjectApplies: func(context.Context, string) (bool, error) {
+		return m.trustSurfaces.Applies(projectcontrib.SurfaceScanConfig, p), nil
+	}}
 	eff, err := extpacks.ResolveCatalog(ctx, resolveDirs, scanners)
 	if err != nil {
 		return nil, err

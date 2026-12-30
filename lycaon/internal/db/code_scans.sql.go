@@ -643,7 +643,7 @@ const getScanRunFacts = `-- name: GetScanRunFacts :one
 SELECT assessment_id, target_kind, target_paths_json, deleted_paths_json,
        execution_manifest_json, execution_fingerprint, fingerprint_scheme,
        source_capture_quality, source_admission_mode, coverage_status,
-       failure_code, finding_set_id
+       failure_code, finding_set_id, worker_source_json
 FROM scan_run_facts
 WHERE scan_id = ?1
 `
@@ -661,6 +661,7 @@ type GetScanRunFactsRow struct {
 	CoverageStatus        string `json:"coverage_status"`
 	FailureCode           string `json:"failure_code"`
 	FindingSetID          string `json:"finding_set_id"`
+	WorkerSourceJson      string `json:"worker_source_json"`
 }
 
 func (q *Queries) GetScanRunFacts(ctx context.Context, scanID string) (GetScanRunFactsRow, error) {
@@ -679,6 +680,7 @@ func (q *Queries) GetScanRunFacts(ctx context.Context, scanID string) (GetScanRu
 		&i.CoverageStatus,
 		&i.FailureCode,
 		&i.FindingSetID,
+		&i.WorkerSourceJson,
 	)
 	return i, err
 }
@@ -836,14 +838,14 @@ INSERT INTO scan_run_facts (
     scan_id, base_snapshot_id, assessment_id, target_kind, target_paths_json, deleted_paths_json,
     execution_manifest_json, execution_fingerprint, fingerprint_scheme,
     source_capture_quality, source_admission_mode, coverage_status, failure_code,
-    finding_set_id
+    finding_set_id, worker_source_json
 ) VALUES (
     ?1, ?2, ?3, ?4,
     ?5, ?6,
     ?7, ?8,
     ?9, ?10,
     ?11, ?12,
-    ?13, ?14
+    ?13, ?14, ?15
 )
 `
 
@@ -862,6 +864,7 @@ type InsertScanRunFactsParams struct {
 	CoverageStatus        string `json:"coverage_status"`
 	FailureCode           string `json:"failure_code"`
 	FindingSetID          string `json:"finding_set_id"`
+	WorkerSourceJson      string `json:"worker_source_json"`
 }
 
 func (q *Queries) InsertScanRunFacts(ctx context.Context, arg InsertScanRunFactsParams) error {
@@ -880,6 +883,7 @@ func (q *Queries) InsertScanRunFacts(ctx context.Context, arg InsertScanRunFacts
 		arg.CoverageStatus,
 		arg.FailureCode,
 		arg.FindingSetID,
+		arg.WorkerSourceJson,
 	)
 	return err
 }
@@ -1040,6 +1044,7 @@ func (q *Queries) LatestCompleteScanForSessionSnapshot(ctx context.Context, arg 
 const latestCoveringFindingSetBase = `-- name: LatestCoveringFindingSetBase :one
 SELECT fs.id
 FROM scan_finding_sets fs
+JOIN scan_run_facts source ON source.scan_id = fs.scan_id AND source.worker_source_json = ''
 WHERE fs.canonical_path = ?1
   AND fs.scanner_id = ?2
   AND fs.execution_fingerprint = ?3

@@ -30,20 +30,20 @@ func TestRegistryLoadsMissingBinaryPolicyFromDeviceCatalog(t *testing.T) {
 			catalog := scancatalog.NewCatalogStore(root, home, nil)
 			testutil.FailErr(t, "save device scanner", catalog.SaveDeviceScannerEntry(t.Context(), entry))
 			reg, err := registry.New(t.Context(), registry.Options{ModuleRoot: root, HomeDir: home})
-			if !skip {
-				if err == nil {
-					_ = reg.Close(t.Context())
-					t.Fatal("required missing binary did not fail registry construction")
-				}
-				return
-			}
 			testutil.FailErr(t, "load registry", err)
 			t.Cleanup(func() { testutil.FailErr(t, "close registry", reg.Close(context.WithoutCancel(t.Context()))) })
 			if _, err := reg.Get(entry.ID); err == nil {
 				t.Fatal("missing scanner was registered")
 			}
-			if got := reg.List(api.ScanCategorySAST); len(got) != 0 {
-				t.Fatalf("SAST selection = %+v, want optional missing scanner omitted", got)
+			got, err := reg.List(api.ScanCategorySAST)
+			testutil.FailErr(t, "list scanners", err)
+			if len(got) != 0 {
+				t.Fatalf("SAST selection = %+v, want missing scanner omitted", got)
+			}
+			available, err := reg.List(api.ScanCategorySCA)
+			testutil.FailErr(t, "list remaining scanners", err)
+			if len(available) == 0 {
+				t.Fatal("missing user program disabled unrelated scanners")
 			}
 		})
 	}

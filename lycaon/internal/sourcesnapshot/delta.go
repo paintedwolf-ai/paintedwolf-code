@@ -327,7 +327,6 @@ func (t *deltaTracker) forget(root string) {
 }
 
 func deltaRel(root, raw string) (string, bool) {
-	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", false
 	}

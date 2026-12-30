@@ -3,7 +3,6 @@ package toolapi
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -35,51 +34,32 @@ func (v ResultViews) runScanPack(
 	if securityScannersOff(secStore) {
 		return "", securityDisabledReject(rejectFmt)
 	}
-	// Root resolution owns the structured no-root rejection.
-	projectDir, err := resolveScanRoot(ctx, tctx)
-	if err != nil {
-		return "", err
-	}
-	categories, err := scanbase.ParseScanCategoryArgs(args["categories"])
-	if err != nil {
-		return "", scanbase.FormatPackReject(&scanbase.PackReject{
-			Code: policycode.ScanPackCategoryInvalid,
-			Data: map[string]any{
-				"detail":           err.Error(),
-				"valid_categories": packCategoryHintList(scannerReg),
-			},
-		}, rejectFmt)
-	}
-	visible, err := listVisibleScanners(scannerReg)
-	if err != nil {
-		return "", fmt.Errorf("load scanner inventory: %w", err)
-	}
-	if len(filterMetasByCategories(visible, categories)) == 0 {
-		ids := scannerIDsFromMetas(visible)
-		return "", scanbase.FormatPackReject(&scanbase.PackReject{
-			Code: policycode.ScanPackNoHostEngine,
-			Data: map[string]any{
-				"categories":       categoryStrings(categories),
-				"project_dir":      scanRootDisplay(tctx),
-				"engines":          strings.Join(ids, ", "),
-				"scan_no_engines":  len(ids) == 0,
-				"valid_categories": packCategoryHintListFromMetas(visible),
-			},
-		}, rejectFmt)
-	}
-	paths, err := resolveScanPaths(ctx, args["paths"], tctx)
-	if err != nil {
-		return "", err
-	}
 	scope, err := v.resolveCallerScope(ctx, tctx)
 	if err != nil {
 		return "", err
 	}
+	folders, err := resolveScanPaths(ctx, args, tctx, scope)
+	if err != nil {
+		return "", err
+	}
+	var categories []api.ScanCategory
+	var faults []string
+	for i := range folders {
+		var fault string
+		categories, fault, err = folders[i].selectScanners(ctx, scannerReg, args["categories"], rejectFmt)
+		if err != nil {
+			return "", err
+		}
+		if fault != "" {
+			faults = append(faults, fault)
+		}
+	}
 	completion, _ := args["completion"].(string)
 	waits := strings.TrimSpace(completion) == "summary"
+	options := ReceiptOptions{scope: scope, selectionFault: strings.Join(faults, "\n")}
 	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
-	if len(paths) > 0 {
-		ids, err := enqueuePathScanPack(ctx, coord, scannerReg, projectDir, categories, paths, sessionID)
+	if len(folders[0].paths) > 0 {
+		ids, err := enqueuePathScanPack(ctx, coord, folders, sessionID)
 		if err != nil {
 			return "", err
 		}
@@ -87,22 +67,23 @@ func (v ResultViews) runScanPack(
 			tctx.Effects.Out.OwnerRef = ids[0]
 		}
 		if !waits {
-			return v.scanPackReceipt(ctx, ids, ReceiptOptions{scope: scope})
+			return v.scanPackReceipt(ctx, ids, options)
 		}
-		return v.waitForScanPackReceipt(ctx, ids, scanPackWaitDuration(args["timeout_ms"]), scope)
+		return v.waitForScanPackReceipt(ctx, ids, options, scanPackWaitDuration(args["timeout_ms"]))
 	}
-	pass, err := requestScanPackPass(ctx, scannerReg, full, projectDir, categories,
-		scanbase.FullScanContext{SessionID: sessionID, ProjectID: strings.TrimSpace(tctx.Identity.ProjectID)})
+	pass, err := full.RequestFull(ctx, folders[0].root.Path, nil, api.ScanTriggerScanPack, scanbase.FullScanContext{
+		SessionID: sessionID, ProjectID: strings.TrimSpace(tctx.Identity.ProjectID), Categories: categories,
+	})
 	if err != nil {
 		return "", err
 	}
-	if tctx.Effects.Out != nil {
+	if tctx.Effects.Out != nil && pass.ID != "" {
 		tctx.Effects.Out.OwnerRef = pass.ID
 	}
 	if !waits {
-		return v.fullPassReceiptFromSnapshot(ctx, pass, ReceiptOptions{scope: scope}, rejectFmt)
+		return v.fullPassReceiptFromSnapshot(ctx, pass, options, rejectFmt)
 	}
-	return v.waitForFullPassReceipt(ctx, pass, scanPackWaitDuration(args["timeout_ms"]), scope, rejectFmt)
+	return v.waitForFullPassReceipt(ctx, pass, options, scanPackWaitDuration(args["timeout_ms"]), rejectFmt)
 }
 
 func (v ResultViews) fullPassReceiptFromSnapshot(ctx context.Context, fallback scanbase.FullPass, options ReceiptOptions, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
@@ -127,23 +108,60 @@ func (v ResultViews) fullPassReceiptFromSnapshot(ctx context.Context, fallback s
 	return out, scanbase.MapDrilldownReject(err, rejectFmt)
 }
 
-// scanRootDisplay renders the scan root the way the model addresses the
-// folder it resolved from: an @label token for the session folder, never the
-// host path.
-func scanRootDisplay(tctx tools.ToolContext) string {
-	active, err := projectroot.ActiveRoot(tctx.Source.Roots, tctx.Source.ActiveRootID)
-	if err != nil || active.Label == "" {
-		return "."
+func (folder *scanFolder) selectScanners(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, rawCategories any, rejectFmt *guidance.StaticRejectFormatter) ([]api.ScanCategory, string, error) {
+	source := api.CodeScan{ScanSource: api.ScanSource{WorkerSource: folder.worker}, CanonicalPath: folder.root.Path}
+	selection := scanbase.SelectedScanners(ctx, scannerReg, source.ScanPolicyRoot())
+	var unread *scancatalog.UnreadSelectionError
+	selected := selection.Scanners(func(cause *scancatalog.UnreadSelectionError) {
+		unread = cause
+	})
+	selectionFault := ""
+	if unread != nil {
+		selectionFault = unread.Error()
 	}
-	return "@" + active.Label
+	categories, err := scanbase.ParseScanCategoryArgs(rawCategories)
+	if err != nil {
+		return nil, "", scanbase.FormatPackReject(&scanbase.PackReject{
+			Code: policycode.ScanPackCategoryInvalid,
+			Data: map[string]any{
+				"detail":           err.Error(),
+				"valid_categories": packCategoryHintList(selected),
+			},
+		}, rejectFmt)
+	}
+	matching := selection.ForCategories(categories)
+	scanners := matching.Scanners(scanbase.LogUnreadSelection(ctx, source.ScanPolicyRoot()))
+	if len(scanners) == 0 {
+		ids := ScannerIDs(selected)
+		return nil, "", scanbase.FormatPackReject(&scanbase.PackReject{
+			Code: policycode.ScanPackNoHostEngine,
+			Data: map[string]any{
+				"categories":           categoryStrings(categories),
+				"project_dir":          scanRootDisplay(folder.root),
+				"engines":              strings.Join(ids, ", "),
+				"scan_no_engines":      len(ids) == 0 && unread == nil,
+				"scan_selection_fault": selectionFault,
+				"valid_categories":     packCategoryHintList(selected),
+			},
+		}, rejectFmt)
+	}
+	folder.scanners = scanners
+	return categories, selectionFault, nil
 }
 
-func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.FullPass, timeout time.Duration, scope CallerScope, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
+func scanRootDisplay(root projectroot.RootRef) string {
+	if root.Label == "" {
+		return "."
+	}
+	return "@" + root.Label
+}
+
+func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.FullPass, options ReceiptOptions, timeout time.Duration, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	latest, waitErr := v.waitForFullPass(waitCtx, pass.ID)
 	cancel()
 	if waitErr == nil {
-		return v.fullPassReceiptFromSnapshot(ctx, latest, ReceiptOptions{scope: scope}, rejectFmt)
+		return v.fullPassReceiptFromSnapshot(ctx, latest, options, rejectFmt)
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -152,12 +170,13 @@ func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.F
 		if latest.ID == "" {
 			latest = pass
 		}
-		return v.fullPassReceiptFromSnapshot(ctx, latest, ReceiptOptions{waitTimedOut: true, scope: scope}, rejectFmt)
+		options.waitTimedOut = true
+		return v.fullPassReceiptFromSnapshot(ctx, latest, options, rejectFmt)
 	}
 	return "", waitErr
 }
 
-func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, timeout time.Duration, scope CallerScope) (string, error) {
+func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, options ReceiptOptions, timeout time.Duration) (string, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	completedIDs, waitErr := v.waitForScanPack(waitCtx, ids)
 	cancel()
@@ -165,13 +184,14 @@ func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, t
 		ids = completedIDs
 	}
 	if waitErr == nil {
-		return v.scanPackReceipt(ctx, ids, ReceiptOptions{scope: scope})
+		return v.scanPackReceipt(ctx, ids, options)
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if errors.Is(waitErr, context.DeadlineExceeded) || errors.Is(waitErr, context.Canceled) {
-		return v.scanPackReceipt(ctx, ids, ReceiptOptions{waitTimedOut: true, scope: scope})
+		options.waitTimedOut = true
+		return v.scanPackReceipt(ctx, ids, options)
 	}
 	return "", waitErr
 }
@@ -194,33 +214,4 @@ func scanPackWaitDuration(raw any) time.Duration {
 		return maxScanPackWait
 	}
 	return duration
-}
-
-// enqueuePathScanPack creates ad hoc scans of explicit paths.
-func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, scannerReg scanbase.CodeScannerRegistry, projectDir string, categories []api.ScanCategory, paths []string, sessionID string) ([]string, error) {
-	records, err := scanbase.EnqueueMatchingScanners(ctx, coord, scannerReg, scanbase.EnqueueRequest{
-		ProjectDir: projectDir, Categories: categories, Paths: paths,
-		SessionID: sessionID, Trigger: api.ScanTriggerScanPack,
-	})
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(records))
-	for _, record := range records {
-		ids = append(ids, record.ID)
-	}
-	return ids, nil
-}
-
-// requestScanPackPass asks the cadence for a full pass by every selected scanner of the categories.
-func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, full scanbase.FullScanRequester, projectDir string, categories []api.ScanCategory, bind scanbase.FullScanContext) (scanbase.FullPass, error) {
-	scanners := scanbase.ListSelectedScanners(ctx, scannerReg, projectDir, categories...)
-	if len(scanners) == 0 {
-		return scanbase.FullPass{}, fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, categories)
-	}
-	scannerIDs := make([]string, 0, len(scanners))
-	for _, meta := range scanners {
-		scannerIDs = append(scannerIDs, meta.ID)
-	}
-	return full.RequestFull(ctx, projectDir, scannerIDs, api.ScanTriggerScanPack, bind)
 }
