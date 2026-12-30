@@ -210,6 +210,38 @@ func TestFastRead_AheadBehindInLinkedWorktree(t *testing.T) {
 	if upstream != "refs/remotes/origin/main" {
 		t.Fatalf("counts upstream = %q", upstream)
 	}
+
+	t.Run("local branch upstream uses merge ref", func(t *testing.T) {
+		t.Parallel()
+		localMain, localWT := linkedWorktree(t, "local-feature")
+		localCommon := filepath.Join(localMain, ".git")
+		localCfgPath := filepath.Join(localCommon, "config")
+		localCfg := "[branch \"local-feature\"]\n\tremote = .\n\tmerge = refs/heads/main\n"
+		testutil.FailErr(t, "append local upstream config", os.WriteFile(localCfgPath, append(mustRead(t, localCfgPath), []byte(localCfg)...), 0o644))
+
+		ab, err := git.ReadAheadBehind(localWT)
+		testutil.FailErr(t, "ReadAheadBehind local equal tips", err)
+		if !ab.Exact || ab.Ahead != 0 || ab.Behind != 0 || ab.Upstream != "refs/heads/main" {
+			t.Fatalf("local equal tips = %#v, want Exact 0/0 upstream refs/heads/main", ab)
+		}
+
+		lm := git.NewManager()
+		lctx := context.Background()
+		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(localWT, "d.txt"), []byte("d"), 0o644))
+		_, commitErr := lm.Commit(lctx, localWT, git.GitCommitOpts{Message: "local ahead by one", Paths: []string{"d.txt"}})
+		testutil.FailErr(t, "commit", commitErr)
+
+		ab, err = git.ReadAheadBehind(localWT)
+		testutil.FailErr(t, "ReadAheadBehind local diverged", err)
+		if ab.Exact || ab.Upstream != "refs/heads/main" {
+			t.Fatalf("local diverged = %#v, want inexact upstream refs/heads/main", ab)
+		}
+		ahead, behind, up, err := lm.AheadBehindCounts(lctx, localWT)
+		testutil.FailErr(t, "AheadBehindCounts local", err)
+		if ahead != 1 || behind != 0 || up != "refs/heads/main" {
+			t.Fatalf("local counts = %d/%d upstream %q, want 1/0 refs/heads/main", ahead, behind, up)
+		}
+	})
 }
 
 func TestFastRead_LinkedWorktreeResolvesPackedRefs(t *testing.T) {
