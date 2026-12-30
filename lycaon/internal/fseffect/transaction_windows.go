@@ -347,7 +347,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageDirSynced); err != nil {
 			return result, err
 		}
-		if err := verifyWindowsTarget(windowsTarget{parent: parent, name: parent.name}, result, req.CopyBuffer, &result.Identity); err != nil {
+		if err := verifyWindowsTarget(windowsTarget{parent: parent, name: parent.name}, result, req.CopyBuffer); err != nil {
 			return result, err
 		}
 		result.Publication = PublicationVerified
@@ -433,15 +433,7 @@ func deleteWindowsHandle(handle windows.Handle) error {
 	return err
 }
 
-// Matches reports whether info describes the same unmodified regular file as id.
-func (id FileIdentity) Matches(info os.FileInfo) bool {
-	if !id.Valid || info == nil || !info.Mode().IsRegular() || id.FileInfo == nil {
-		return false
-	}
-	return os.SameFile(info, id.FileInfo) && info.Size() == id.Size && info.ModTime().Equal(id.ModTime)
-}
-
-func verifyWindowsTarget(target windowsTarget, want Result, buffer []byte, out *FileIdentity) error {
+func verifyWindowsTarget(target windowsTarget, want Result, buffer []byte) error {
 	f, err := target.Open()
 	if err != nil {
 		return fmt.Errorf("%w: open destination: %v", ErrPostcondition, err)
@@ -455,14 +447,6 @@ func verifyWindowsTarget(target windowsTarget, want Result, buffer []byte, out *
 	n, err := io.CopyBuffer(hasher, struct{ io.Reader }{f}, buffer)
 	if err != nil || n != want.Bytes || hex.EncodeToString(hasher.Sum(nil)) != want.SHA256 {
 		return fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
-	}
-	if out != nil {
-		*out = FileIdentity{
-			Valid:    true,
-			Size:     info.Size(),
-			ModTime:  info.ModTime().UTC(),
-			FileInfo: info,
-		}
 	}
 	return nil
 }

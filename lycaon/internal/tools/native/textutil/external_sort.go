@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"unsafe"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -56,12 +57,47 @@ func NewExternalSort[T any](ctx context.Context, resources SortResources, values
 	return &ExternalSort[T]{ctx: ctx, resources: resources, values: values, held: map[SpillRun]spillReservation{}}
 }
 
+func slotBytes[T any]() int64 {
+	if n := int64(unsafe.Sizeof(*new(T))); n > 8 {
+		return n
+	}
+	return 8
+}
+
+// StableSort orders values in place using a stably merging scratch buffer
+// charged against memory for the duration of the sort.
+func StableSort[T any](ctx context.Context, memory *toolcontract.ProgramMemory, values []T, compare func(a, b T) (int, error)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(values) < 2 {
+		return nil
+	}
+	scratchBytes := int64(len(values)) * slotBytes[T]()
+	var release func()
+	if memory != nil {
+		var err error
+		release, err = memory.Reserve(ctx, scratchBytes)
+		if err != nil {
+			return err
+		}
+	}
+	scratch := make([]T, len(values))
+	defer func() {
+		clear(scratch)
+		if release != nil {
+			release()
+		}
+	}()
+	return mergeSort(values, scratch, compare)
+}
+
 // Add takes a value and keeps it.
 func (s *ExternalSort[T]) Add(value T) error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	size := s.values.Size(value)
+	size := s.values.Size(value) + 2*slotBytes[T]()
 	if s.chunkBytes+size > s.resources.Limit("sort_memory_bytes") {
 		if err := s.spill(); err != nil {
 			return err
@@ -117,8 +153,9 @@ func (s *ExternalSort[T]) Close() {
 }
 
 func (s *ExternalSort[T]) releaseChunk() {
+	clear(s.chunk)
 	s.resources.Memory.ReleaseBytes(s.chunkBytes)
-	s.chunk, s.chunkBytes = s.chunk[:0], 0
+	s.chunk, s.chunkBytes = nil, 0
 }
 
 func (s *ExternalSort[T]) sortChunk() error {

@@ -501,11 +501,12 @@ func commonGlobLiteral(patterns []string) string {
 	}
 	best := ""
 	for _, cand := range first.literals {
-		for start := 0; start < len(cand); start++ {
-			for end := len(cand); end > start+len(best); end-- {
-				sub := cand[start:end]
-				if len(sub) < 2 {
-					continue
+		runes := []rune(cand)
+		for start := 0; start < len(runes); start++ {
+			for end := len(runes); end > start; end-- {
+				sub := string(runes[start:end])
+				if len(sub) < 2 || len(sub) <= len(best) {
+					break
 				}
 				matchedAll := true
 				for i := 1; i < len(allLits); i++ {

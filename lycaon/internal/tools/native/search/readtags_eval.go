@@ -136,8 +136,12 @@ func (p *rtProgram) operator(name string) (op rtOperator, second, ok bool) {
 
 func (p *rtProgram) check(ctx context.Context, expr *rtExpr, engine textsearch.POSIXEngine, stderr io.Writer) error {
 	if expr.Kind == rtExprRegex {
-		_, err := compileRTRegex(ctx, engine, expr.Str, expr.RegexFold)
-		return err
+		rx, err := compileRTRegex(ctx, engine, expr.Str, expr.RegexFold)
+		if err != nil {
+			return err
+		}
+		expr.Regex = rx
+		return nil
 	}
 	if expr.Kind != rtExprList || len(expr.List) == 0 {
 		return nil
@@ -167,11 +171,6 @@ func compileRTRegex(ctx context.Context, engine textsearch.POSIXEngine, pattern 
 	return engine.Compile(ctx, pattern, true)
 }
 
-type rtRegexKey struct {
-	pattern string
-	fold    bool
-}
-
 type rtEvaluator struct {
 	ctx             context.Context
 	program         *rtProgram
@@ -179,14 +178,13 @@ type rtEvaluator struct {
 	stderr          io.Writer
 	ledger          *rtMemoryLedger
 	scratchReleases []func()
-	regexes         map[rtRegexKey]textsearch.PosixRegex
 	first, second   *tagEntry
 }
 
 func newRTEvaluator(inv *invocation, program *rtProgram, ledger *rtMemoryLedger) *rtEvaluator {
 	return &rtEvaluator{
 		ctx: inv.ctx, program: program, engine: textsearch.POSIXEngine{Limits: inv.owners.regex},
-		stderr: inv.stderr, ledger: ledger, regexes: map[rtRegexKey]textsearch.PosixRegex{},
+		stderr: inv.stderr, ledger: ledger,
 	}
 }
 
@@ -221,14 +219,13 @@ func (ev *rtEvaluator) errf(format string, args ...any) error {
 }
 
 func (ev *rtEvaluator) regex(pattern string, fold bool) (rtVal, error) {
-	key := rtRegexKey{pattern, fold}
-	rx, ok := ev.regexes[key]
-	if !ok {
-		var err error
-		if rx, err = compileRTRegex(ev.ctx, ev.engine, pattern, fold); err != nil {
-			return rtVal{}, err
-		}
-		ev.regexes[key] = rx
+	cost := max(int64(len(pattern))*8, 256)
+	if err := ev.reserveScratch(cost); err != nil {
+		return rtVal{}, err
+	}
+	rx, err := compileRTRegex(ev.ctx, ev.engine, pattern, fold)
+	if err != nil {
+		return rtVal{}, err
 	}
 	return rtVal{Kind: rtValRegex, Str: pattern, Regex: rx, RegexFold: fold}, nil
 }
@@ -242,7 +239,7 @@ func (ev *rtEvaluator) eval(expr *rtExpr) (rtVal, error) {
 	case rtExprString:
 		return rtString(expr.Str), nil
 	case rtExprRegex:
-		return ev.regex(expr.Str, expr.RegexFold)
+		return rtVal{Kind: rtValRegex, Str: expr.Str, Regex: expr.Regex, RegexFold: expr.RegexFold}, nil
 	case rtExprSymbol:
 		return ev.call(expr.Str, nil)
 	default:

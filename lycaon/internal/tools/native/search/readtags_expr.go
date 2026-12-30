@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -25,6 +26,7 @@ type rtExpr struct {
 	Str       string
 	Int       int64
 	Bool      bool
+	Regex     textsearch.PosixRegex
 	RegexFold bool
 	List      []*rtExpr
 }

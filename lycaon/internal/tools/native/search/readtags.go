@@ -207,8 +207,21 @@ func emitReadtagsResults(inv *invocation, opts readtagsOptions, ledger *rtMemory
 		return nil
 	}
 
+	kept := selected[:0]
+	for _, e := range selected {
+		ok, err := keep(e)
+		if err != nil {
+			return handleReadtagsEvalErr(inv, err)
+		}
+		if ok {
+			kept = append(kept, e)
+		}
+	}
+	clear(selected[len(kept):])
+	selected = kept
+
 	sorter := newRTEvaluator(inv, opts.sorter, ledger)
-	sorted := textutil.NewExternalSort(inv.ctx, inv.sortResources(), tagSortValues(func(a, b tagEntry) (int, error) {
+	err = textutil.StableSort(inv.ctx, inv.owners.Revisions.Memory, selected, func(a, b tagEntry) (int, error) {
 		defer sorter.releaseScratch()
 		value, err := sorter.run(&a, &b)
 		if err != nil {
@@ -218,18 +231,19 @@ func emitReadtagsResults(inv *invocation, opts readtagsOptions, ledger *rtMemory
 			return 0, sorter.errf("unexpected-value: %s", value)
 		}
 		return cmp.Compare(value.Int, 0), nil
-	}))
-	defer sorted.Close()
+	})
+	if err != nil {
+		return handleReadtagsEvalErr(inv, err)
+	}
 	for _, e := range selected {
-		kept, err := keep(e)
-		if err == nil && kept {
-			err = sorted.Add(e)
+		if err := inv.ctx.Err(); err != nil {
+			return handleReadtagsEvalErr(inv, err)
 		}
-		if err != nil {
+		if err := emit(e); err != nil {
 			return handleReadtagsEvalErr(inv, err)
 		}
 	}
-	return handleReadtagsEvalErr(inv, sorted.Visit(emit))
+	return nil
 }
 
 func selectAndTransformTags(pf *parsedTagFile, opts readtagsOptions, ledger *rtMemoryLedger) ([]tagEntry, error) {

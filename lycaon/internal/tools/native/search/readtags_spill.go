@@ -2,11 +2,9 @@ package search
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const tagEntryOverheadBytes int64 = 128
@@ -65,20 +63,5 @@ func (l *rtMemoryLedger) close() {
 func (inv *invocation) sortResources() textutil.SortResources {
 	return textutil.SortResources{
 		Memory: inv.owners.Revisions.Memory, Admission: inv.owners.Admission, Spills: inv.owners.Spills, Limit: inv.owners.limit,
-	}
-}
-
-func tagSortValues(compare func(a, b tagEntry) (int, error)) textutil.SortValues[tagEntry] {
-	return textutil.SortValues[tagEntry]{
-		Compare: compare,
-		Size:    tagEntryBytes,
-		Encode: func(dst []byte, entry tagEntry) ([]byte, error) {
-			raw, err := literaljson.Marshal(entry)
-			return append(dst, raw...), err
-		},
-		Decode: func(raw []byte) (entry tagEntry, err error) {
-			err = json.Unmarshal(raw, &entry)
-			return entry, err
-		},
 	}
 }
