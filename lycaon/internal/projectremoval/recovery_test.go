@@ -136,7 +136,10 @@ func TestRecoverRemovesOnlyTheFilesOfTheRecordedProject(t *testing.T) {
 	}
 	result := wire.ProjectRemovalResult{OperationID: uuid.NewString(), ProjectID: id, ProjectState: "unknown", ManagedFilesState: wire.ManagedFilesStatePending}
 	testutil.FailErr(t, "begin removal", o.Store.begin(t.Context(), record{ProjectID: id, Request: "{}", Result: result}))
-	testutil.FailErr(t, "prepare removal", managed.Prepare(t.Context(), id, result.OperationID))
+	row := reg.rows[id]
+	row.IsDraft = true
+	row.Roots = []project.Root{{Path: filepath.Dir(work("drafts", id)), IsPrimary: true, Kind: project.RootKindDraft}}
+	testutil.FailErr(t, "prepare removal", managed.Prepare(t.Context(), row, result.OperationID))
 	delete(reg.rows, id)
 
 	testutil.FailErr(t, "recover interrupted removal", o.Recover(t.Context()))
@@ -179,7 +182,7 @@ func TestRemovalKeepsSavedOrReplacedDraftWorkspace(t *testing.T) {
 			} else {
 				result = wire.ProjectRemovalResult{OperationID: req.OperationID, ProjectID: id, ProjectState: "unknown", ManagedFilesState: wire.ManagedFilesStatePending}
 				testutil.FailErr(t, "start removal", o.Store.begin(t.Context(), record{ProjectID: id, Request: "{}", Result: result}))
-				testutil.FailErr(t, "prepare removal", m.Prepare(t.Context(), id, req.OperationID))
+				testutil.FailErr(t, "prepare removal", m.Prepare(t.Context(), row, req.OperationID))
 				delete(reg.rows, id)
 				if scenario == "replaced before receipt" {
 					state, err := m.Remove(t.Context(), id, req.OperationID, true)

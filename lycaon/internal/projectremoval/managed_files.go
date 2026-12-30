@@ -31,8 +31,8 @@ func (m ManagedFiles) paths(projectID, operationID string) (string, string, erro
 	return original, staged, nil
 }
 
-func (m ManagedFiles) Prepare(ctx context.Context, projectID, operationID string) error {
-	original, _, err := m.paths(projectID, operationID)
+func (m ManagedFiles) Prepare(ctx context.Context, row *project.Project, operationID string) error {
+	original, _, err := m.paths(row.ID, operationID)
 	if err != nil {
 		return err
 	}
@@ -52,6 +52,22 @@ func (m ManagedFiles) Prepare(ctx context.Context, projectID, operationID string
 	lock := bloblifecycle.ForDevice(base)
 	lock.Lock()
 	defer lock.Unlock()
+	if err := markManagedTree(root, original, operationID); err != nil {
+		return err
+	}
+	draft, err := project.DraftPromotionRoot(row)
+	expected := enginepaths.DraftWorkspaceUnder(base, row.ID)
+	if err != nil || !project.SamePath(draft.Path, expected) {
+		return nil
+	}
+	rel, err := filepath.Rel(base, expected)
+	if err != nil {
+		return err
+	}
+	return markManagedTree(root, rel, operationID)
+}
+
+func markManagedTree(root *os.Root, original, operationID string) error {
 	info, err := root.Lstat(original)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -116,8 +132,9 @@ func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string,
 	if err != nil || !projectDeleted {
 		return state, err
 	}
-	if err := root.RemoveAll(draft); err != nil {
-		return wire.ManagedFilesStatePending, err
+	draftState, err := removeManagedTree(root, draft, staged+"-draft", operationID, projectDeleted)
+	if err != nil || draftState == wire.ManagedFilesStateRetained {
+		return draftState, err
 	}
 	return state, nil
 }

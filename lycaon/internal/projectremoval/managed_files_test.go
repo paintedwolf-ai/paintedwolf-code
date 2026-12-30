@@ -82,12 +82,12 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 
 func TestManagedCleanupLeavesReplacementAndExternalTargetIntact(t *testing.T) {
 	m := ManagedFiles{DataDir: t.TempDir()}
-	o, _, id := fixture(t)
+	o, reg, id := fixture(t)
 	req := review(t, o, id)
 	original, _, err := m.paths(id, req.OperationID)
 	testutil.FailErr(t, "paths", err)
 	testutil.FailErr(t, "original", os.MkdirAll(original, 0700))
-	testutil.FailErr(t, "mark", m.Prepare(t.Context(), id, req.OperationID))
+	testutil.FailErr(t, "mark", m.Prepare(t.Context(), reg.rows[id], req.OperationID))
 	testutil.FailErr(t, "move original", os.Rename(original, original+".old"))
 	testutil.FailErr(t, "create replacement", os.Mkdir(original, 0700))
 	state, err := m.Remove(t.Context(), id, req.OperationID, true)

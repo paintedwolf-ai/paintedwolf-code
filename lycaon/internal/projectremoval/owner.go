@@ -44,7 +44,7 @@ func (f *Failure) Error() string { return f.Message }
 // Owner settles deletion before optional cleanup and never replays interrupted effects.
 type Owner struct {
 	Managed interface {
-		Prepare(context.Context, string, string) error
+		Prepare(context.Context, *project.Project, string) error
 		Remove(context.Context, string, string, bool) (wire.ManagedFilesState, error)
 	}
 	Projects         ProjectReader
@@ -154,7 +154,11 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 	// Receipts outlive runner cancellation: a run stopped by shutdown still records the observed state.
 	receiptCtx := context.WithoutCancel(ctx)
 	if o.Managed != nil {
-		if err := o.Managed.Prepare(ctx, projectID, req.OperationID); err != nil {
+		row, err := project.GetForRemoval(ctx, o.Projects, projectID)
+		if err == nil {
+			err = o.Managed.Prepare(ctx, row, req.OperationID)
+		}
+		if err != nil {
 			result = o.deletionFailure(receiptCtx, result, err)
 			result.ManagedFilesState = wire.ManagedFilesStateRetained
 			return result, o.Store.save(receiptCtx, result, true)
