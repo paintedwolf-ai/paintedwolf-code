@@ -55,7 +55,7 @@ func newNativeWalkFixture(t *testing.T) nativeWalkFixture {
  (id, project_id, path, label, is_primary, added_at, kind)
  VALUES ('r1','p1',?,'Repository',1,?,'attached')`, dir, timelayout.Format(time.Now().UTC()))
 	testutil.FailErr(t, "seed source root", err)
-	manager := git.NewManager()
+	manager := git.NewManagerAt(t.TempDir())
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	ledger.Git.SetGitReader(walkGitReader{manager})
 	tc := nativefixture.Context(dir)

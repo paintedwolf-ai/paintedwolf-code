@@ -68,9 +68,7 @@ func settleRestoreError(err error, stderr io.Writer) (toolcontract.ProducerResul
 }
 
 func preconditionReject(precondition *git.OperationError) *toolrejection.ToolReject {
-	return &toolrejection.ToolReject{Code: precondition.Code(), Data: map[string]any{
-		"reason": precondition.Reason, "paths": precondition.Paths, "path": strings.Join(precondition.Paths, ", "),
-	}}
+	return &toolrejection.ToolReject{Code: precondition.Code(), Data: precondition.Data()}
 }
 
 func settleGitError(err error, stderr io.Writer, certainty toolcontract.EffectCertainty) (toolcontract.ProducerResult, error) {
@@ -199,7 +197,7 @@ func countFlags(bound commandprogram.BoundArgv, flags ...string) int {
 }
 
 func sequenceAction(bound commandprogram.BoundArgv) string {
-	for _, act := range []string{"continue", "abort", "skip"} {
+	for _, act := range git.SequenceActions() {
 		if has(bound, "--"+act) {
 			return act
 		}

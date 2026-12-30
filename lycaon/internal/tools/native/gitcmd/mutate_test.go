@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -19,17 +20,6 @@ import (
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
-
-type commitFailBackend struct {
-	Backend
-}
-
-func (b commitFailBackend) Commit(ctx context.Context, projectDir string, opts git.GitCommitOpts) (string, error) {
-	if len(opts.Paths) > 0 {
-		_, _ = b.Operate(ctx, projectDir, git.OperationRequest{Kind: "add", Paths: opts.Paths})
-	}
-	return "", git.NewCommitFailed([]byte("pre-commit blocked\n"), 1)
-}
 
 type stubOperateBackend struct {
 	Backend
@@ -137,29 +127,28 @@ func TestCommitLeavesUnrelatedStagedWorkUntouchedAndSupportsAmend(t *testing.T) 
 	}
 }
 
-func TestConflictAndHookFailureOutcomesReportActualEffects(t *testing.T) {
+func TestConflictAndFailedCommitOutcomesReportActualEffects(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.git("reset", "--hard", "HEAD")
 	h.git("clean", "-fd")
 
-	origGit := h.owners.Git
-	h.owners.Git = commitFailBackend{Backend: origGit}
-	h.write("hooked.txt", "hooked\n")
+	h.write("refused.txt", "refused\n")
+	h.write(".git/refs/heads/main.lock", "")
 	headBefore := strings.TrimSpace(h.git("rev-parse", "HEAD"))
-	failedCommit := h.exec("git", "commit", "-m", "should fail", "--", "hooked.txt")
-	h.owners.Git = origGit
-	if failedCommit.err != nil || failedCommit.result.Status == 0 || failedCommit.result.EffectCertainty != toolcontract.EffectCompleted {
-		t.Fatalf("hook failure result = %+v err=%v stderr=%q", failedCommit.result, failedCommit.err, failedCommit.stderr)
+	failedCommit := h.exec("git", "commit", "-m", "should fail", "--", "refused.txt")
+	testutil.FailErr(t, "free the branch", os.Remove(filepath.Join(h.root, ".git", "refs", "heads", "main.lock")))
+	if failedCommit.err != nil || failedCommit.result.Status == 0 || failedCommit.result.EffectCertainty != toolcontract.EffectNone {
+		t.Fatalf("failed commit result = %+v err=%v stderr=%q", failedCommit.result, failedCommit.err, failedCommit.stderr)
 	}
-	if !strings.Contains(failedCommit.stderr, "pre-commit blocked") {
-		t.Fatalf("missing hook stderr: %q", failedCommit.stderr)
+	if !strings.Contains(failedCommit.stderr, "main.lock") {
+		t.Fatalf("stderr does not say why Git refused: %q", failedCommit.stderr)
 	}
 	if gotHead := strings.TrimSpace(h.git("rev-parse", "HEAD")); gotHead != headBefore {
-		t.Fatalf("HEAD moved despite hook failure: %s vs %s", gotHead, headBefore)
+		t.Fatalf("HEAD moved despite the failure: %s vs %s", gotHead, headBefore)
 	}
-	if staged := strings.TrimSpace(h.git("diff", "--cached", "--name-only")); staged != "hooked.txt" {
-		t.Fatalf("index effect not preserved: %q", staged)
+	if staged := strings.TrimSpace(h.git("diff", "--cached", "--name-only")); staged != "" {
+		t.Fatalf("a failed commit staged %q", staged)
 	}
 	h.git("reset", "--hard", "HEAD")
 	h.git("clean", "-fd")
@@ -563,6 +552,31 @@ func TestSettleOperateReportsOperationEffect(t *testing.T) {
 			got, _ := settleOperate(t.Context(), Prepared{command: &command{}}, tc.res, &meteredOutput{ctx: t.Context(), w: &outBuf}, &errBuf, false, tc.err)
 			if got.EffectCertainty != tc.want {
 				t.Fatalf("EffectCertainty = %q, want %q", got.EffectCertainty, tc.want)
+			}
+		})
+	}
+}
+
+// A change that stands is never reported as failed because its record did.
+func TestAnUnrecordedChangeIsStillReportedAsMade(t *testing.T) {
+	t.Parallel()
+	for name, words := range map[string][]string{
+		"commit":   {"git", "commit", "-m", "Work", "--", "a.txt"},
+		"add":      {"git", "add", "new.txt"},
+		"restore":  {"git", "restore", "a.txt"},
+		"worktree": {"git", "worktree", "add", "-b", "side", "side"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			ctx := gitstate.WithMutationObserver(t.Context(), func(context.Context, string, []string) (func(context.Context) error, error) {
+				return func(context.Context) error { return errors.New("no history") }, nil
+			})
+			h.tc.Effects.Out = &tools.ToolInvocationOut{}
+			made := h.execUnder(ctx, words...)
+			testutil.FailErr(t, "run", made.err)
+			if made.result.Status != 0 || made.result.EffectCertainty != toolcontract.EffectCompleted || !h.tc.Effects.Out.Facts.HasCode(policycode.GitChangeNotInHistory) {
+				t.Fatalf("result %+v, facts %+v", made.result, h.tc.Effects.Out.Facts)
 			}
 		})
 	}

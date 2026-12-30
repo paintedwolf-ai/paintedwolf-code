@@ -3,12 +3,10 @@ package git
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
@@ -37,6 +35,8 @@ type OperationRequest struct {
 	NoCommit bool
 	// Pull records a merge or rebase as the pull it completes.
 	Pull bool
+	// EndBisect ends the bisect session once the checkout it returns to is made.
+	EndBisect bool
 	// Entries are a "stage" operation's exact index changes.
 	Entries []IndexEntry
 	Review  func(context.Context, []RestoreFile) error
@@ -150,6 +150,14 @@ type OperationError struct {
 func (e *OperationError) Error() string         { return "Git operation precondition: " + e.Reason }
 func (e *OperationError) Code() policycode.Code { return policycode.GitOperationPrecondition }
 
+// Data are the facts a refusal is told from.
+func (e *OperationError) Data() map[string]any {
+	return map[string]any{
+		"reason": e.Reason, "paths": e.Paths, "path": strings.Join(e.Paths[:min(len(e.Paths), 80)], ", "),
+		"git_ignored_files_in_the_way": e.Reason == ReasonIgnoredFilesInTheWay,
+	}
+}
+
 func operationRefusal(reason string, paths ...string) error {
 	return &OperationError{Reason: reason, Paths: paths}
 }
@@ -211,8 +219,8 @@ func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req Operatio
 	return prepareOperation(ctx, repo, plan)
 }
 
-func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (result OperationResult, err error) {
-	result = p.result
+func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (OperationResult, error) {
+	result := p.result
 	release, err := gitlease.Repository(ctx, repo.Root)
 	if err != nil {
 		return result, err
@@ -229,17 +237,17 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	if err := p.validateRefs(ctx, repo.Root); err != nil {
 		return result, err
 	}
-	finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
+	// An ignored file can appear during the review; status does not show it.
+	if err := refuseReplacingIgnored(ctx, repo.Root, p.folderWrites()); err != nil {
+		return result, err
+	}
+	effect, finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
 	if err != nil {
 		return result, err
 	}
-	defer func() {
-		if historyErr := finish(ctx); historyErr != nil {
-			err = errors.Join(err, fmt.Errorf("record Git history: %w", historyErr))
-		}
-	}()
+	defer finish()
 	result.Attempted = true
-	out, code, runErr := p.run(ctx, repo.Root)
+	out, code, runErr := p.run(effect, repo.Root)
 	result.ExitCode, result.Stash = code, p.stashResult
 	if p.request.appliesStash() && result.Stash.Step == StashUntouched && p.partlyApplied(repo.Root) {
 		result.Stash.Step = StashPartlyApplied
@@ -248,13 +256,9 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	if runErr != nil {
 		result.Diagnostics = runErr.Error() + "\n" + result.Diagnostics
 	}
-	// Cancellation can stop Git after it changes state. Observe with a fresh,
-	// bounded context so the receipt still tells the user where the repository is.
-	observation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
 	result.AfterObserved = false
-	result.After, err = readRepositoryState(observation, repo.Root)
-	notifyRepoChange(observation, repo.Root, repochange.HeadMoved)
+	result.After, err = readRepositoryState(effect, repo.Root)
+	notifyRepoChange(effect, repo.Root, repochange.HeadMoved)
 	if err != nil {
 		return result, fmt.Errorf("effect attempted; final Git state unavailable: %w", err)
 	}
@@ -265,10 +269,14 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 			result.Status = OperationFailed
 			result.Diagnostics += "\nGit state differs from the reviewed result."
 		}
-		if err := p.verifyFiles(observation, repo.Root); err != nil {
+		if err := p.verifyFiles(effect, repo.Root); err != nil {
 			result.Status = OperationFailed
 			result.Diagnostics += "\n" + err.Error()
 		}
+	}
+	if p.request.EndBisect && result.Status.Succeeded() {
+		_, err := clearBisect(effect, repo.Root)
+		return result, err
 	}
 	return result, nil
 }

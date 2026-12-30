@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -301,14 +302,26 @@ func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) e
 	// The plan's own options leave large files as pointers for a review.
 	opts := hermeticOpts(0)
 	opts.ReflogAction = plan.opts.ReflogAction
-	out, code, err := gitexec.Run(ctx, dir, plan.args, opts)
+	writes, err := switchWrites(ctx, dir, source.Commit)
+	if err != nil {
+		return err
+	}
+	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
+		return err
+	}
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	out, code, err := gitexec.Change(effect, dir, plan.args, opts)
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git pull failed: %s", bytes.TrimSpace(out))
 	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return nil
 }
 

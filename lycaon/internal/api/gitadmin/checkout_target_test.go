@@ -64,23 +64,13 @@ func TestWriteCheckoutMutationErrorMappings(t *testing.T) {
 // Each reason a pull took nothing has an answer of its own, which names the
 // branch or remote the person has to act on.
 func TestEveryPullRefusalReachesThePerson(t *testing.T) {
-	cfg, err := usernotice.LoadNoticeDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
-	testutil.FailErr(t, "load notices", err)
-	h := &Handler{responses: &httpio.Responder{Logger: slog.Default(), Notices: usernotice.NewCatalog(cfg)}}
-	answer := func(err error) string {
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/projects/p/git/repos/r/pull", nil)
-		h.writeMutationGuardOrCommandError(w, req, wire.ApiErrorCodeGitPullFailed, "", err)
-		var body wire.ErrorResponse
-		testutil.FailErr(t, "decode the answer", json.Unmarshal(w.Body.Bytes(), &body))
-		return body.Message + " " + body.SuggestedAction
-	}
+	answer := refusalAnswers(t)
 	upstream := git.Upstream{Branch: "topic", Remote: "origin", Branches: []string{"gone"}}
 	local := git.Upstream{Branch: "topic", Remote: ".", Branches: []string{"base"}}
 	if remote := (&git.PullRefusal{Reason: git.PullUpstreamMissing, Upstream: local}).Data()["git_pull_remote"]; remote != "" {
 		t.Errorf("a local upstream is said to be on the remote %q", remote)
 	}
-	seen := map[string]string{answer(errors.New("boom")): "any other failure"}
+	seen := map[string]string{answer(wire.ApiErrorCodeGitPullFailed, errors.New("boom")): "any other failure"}
 	for _, tc := range []struct {
 		refusal git.PullRefusal
 		names   []string
@@ -93,7 +83,7 @@ func TestEveryPullRefusalReachesThePerson(t *testing.T) {
 		{git.PullRefusal{Reason: git.PullSeveralBranches, Upstream: upstream}, nil},
 		{git.PullRefusal{Reason: git.PullBranchesDiverged, Upstream: upstream}, nil},
 	} {
-		got := answer(&tc.refusal)
+		got := answer(wire.ApiErrorCodeGitPullFailed, &tc.refusal)
 		if other, taken := seen[got]; taken {
 			t.Errorf("%s has the same answer as %s: %s", tc.refusal.Reason, other, got)
 		}
@@ -103,5 +93,46 @@ func TestEveryPullRefusalReachesThePerson(t *testing.T) {
 				t.Errorf("%s does not name %s: %s", tc.refusal.Reason, name, got)
 			}
 		}
+	}
+}
+
+// refusalAnswers returns what a person reads when a change ends with an error.
+func refusalAnswers(t *testing.T) func(wire.ApiErrorCode, error) string {
+	t.Helper()
+	cfg, err := usernotice.LoadNoticeDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
+	testutil.FailErr(t, "load notices", err)
+	h := &Handler{responses: &httpio.Responder{Logger: slog.Default(), Notices: usernotice.NewCatalog(cfg)}}
+	return func(code wire.ApiErrorCode, err error) string {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/projects/p/git/repos/r/change", nil)
+		h.writeMutationGuardOrCommandError(w, req, code, "", err)
+		var body wire.ErrorResponse
+		testutil.FailErr(t, "decode the answer", json.Unmarshal(w.Body.Bytes(), &body))
+		return body.Message + " " + body.SuggestedAction
+	}
+}
+
+// Every change that can meet an ignored file tells the person which one.
+func TestAnIgnoredFileInTheWayReachesThePerson(t *testing.T) {
+	answer := refusalAnswers(t)
+	for _, code := range []wire.ApiErrorCode{
+		wire.ApiErrorCodeGitCheckoutFailed, wire.ApiErrorCodeGitPullFailed,
+		wire.ApiErrorCodeGitStashFailed, wire.ApiErrorCodeGitDiscardFailed,
+	} {
+		got := answer(code, &git.OperationError{Reason: git.ReasonIgnoredFilesInTheWay, Paths: []string{"conf/.env"}})
+		if !strings.Contains(got, "conf/.env") {
+			t.Errorf("%s does not name the file: %s", code, got)
+		}
+	}
+}
+
+func TestALockedIndexNamesItsLockFile(t *testing.T) {
+	const lock = "/work/project/.git/index.lock"
+	if got := refusalAnswers(t)(wire.ApiErrorCodeGitCommitFailed, &git.IndexLockedError{LockFile: lock}); !strings.Contains(got, lock) {
+		t.Errorf("the answer does not name the lock file: %s", got)
+	}
+	unfinished := &git.IndexLockedError{LockFile: lock, Unfinished: 4711}
+	if got := refusalAnswers(t)(wire.ApiErrorCodeGitCommitFailed, unfinished); !strings.Contains(got, "4711") || strings.Contains(got, lock) {
+		t.Errorf("the answer does not name the Git that still runs, or tells to delete its lock: %s", got)
 	}
 }

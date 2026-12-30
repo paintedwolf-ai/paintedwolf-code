@@ -178,18 +178,13 @@ func (b *bisect) start() (int, error) {
 			return 0, err
 		}
 	}
-	if b.state.Active {
-		if _, err := git.ClearBisect(b.ctx, b.root); err != nil {
-			return 0, err
-		}
-	}
 	b.state = git.BisectState{Active: true, Start: start, New: terms[0], Old: terms[1]}
 	pathspec := ""
 	if len(names) > 0 {
 		pathspec = " " + git.QuoteWords(append([]string{"--"}, names...))
 	}
 	b.state.Names = pathspec
-	files := map[string]string{"BISECT_START": start + "\n", "BISECT_TERMS": terms[0] + "\n" + terms[1] + "\n", "BISECT_NAMES": pathspec + "\n", "BISECT_LOG": ""}
+	files := map[string]string{"BISECT_START": start + "\n", "BISECT_TERMS": terms[0] + "\n" + terms[1] + "\n", "BISECT_NAMES": pathspec + "\n"}
 	refs := map[string]string{}
 	var log strings.Builder
 	for i, oid := range oids {
@@ -211,7 +206,7 @@ func (b *bisect) start() (int, error) {
 		log.WriteString(" " + git.QuoteWords(words))
 	}
 	log.WriteString("\n")
-	if err := git.WriteBisect(b.ctx, b.root, files, log.String(), refs); err != nil {
+	if err := git.StartBisect(b.ctx, b.root, files, log.String(), refs); err != nil {
 		return 0, err
 	}
 	b.effects = true
@@ -403,12 +398,8 @@ func (b *bisect) reset(commit string) (int, error) {
 	if entries, err := b.p.owners.Git.RevParse(b.ctx, b.root, []string{"refs/heads/" + target}); err == nil && len(entries) > 0 {
 		req = git.OperationRequest{Kind: "checkout", Branch: target}
 	}
-	if status, err := b.checkout(req); err != nil || status != 0 {
-		return status, err
-	}
-	b.effects = true
-	_, err := git.ClearBisect(b.ctx, b.root)
-	return 0, err
+	req.EndBisect = true
+	return b.checkout(req)
 }
 
 func (b *bisect) log() (int, error) {

@@ -342,6 +342,16 @@ func buildLockedMutationContext(
 	})
 }
 
+// ignoredInTheWay are the files that only the folder holds and the refused
+// change would have replaced.
+func ignoredInTheWay(err error) []string {
+	var refused *git.OperationError
+	if errors.As(err, &refused) && refused.Reason == git.ReasonIgnoredFilesInTheWay {
+		return refused.Paths
+	}
+	return nil
+}
+
 func writeCheckoutMutationError(
 	s *Handler,
 	w http.ResponseWriter,

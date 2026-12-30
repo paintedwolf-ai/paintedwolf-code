@@ -55,7 +55,7 @@ func (s *Git) beginGitMutation(ctx context.Context, projectID string, roots []Ro
 	}
 	return func(ctx context.Context) error {
 		defer release()
-		observation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		observation, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		id, gitErr := s.observeRootGitState(observation, projectID, root, gitAttribution{actor: actor})
 		_, pathErr := s.inventory.observePaths(observation, projectID, roots, refs, map[string]string{root.ID: id}, &actor)

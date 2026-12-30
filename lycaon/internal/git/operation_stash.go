@@ -7,36 +7,36 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // A private index limits stash capture and restoration to the selected paths.
-func (p *operationPlan) runStash(ctx context.Context, dir string) ([]byte, int, error) {
-	paths, err := p.stashPaths(ctx, dir)
+func (p *operationPlan) runStash(effect gitstate.Effect, dir string) ([]byte, int, error) {
+	paths, err := p.stashPaths(effect, dir)
 	if err != nil {
 		return nil, -1, err
 	}
-	scratch, err := gitexec.MakeScratch(ctx, "git-stash-index-*")
+	scratch, err := gitexec.MakeScratch(effect, "git-stash-index-*")
 	if err != nil {
 		return nil, -1, err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
 	opts := p.opts
 	opts.IndexFile = filepath.Join(scratch, "index")
-	if _, err := restoreGit(ctx, dir, opts, "read-tree", "HEAD"); err != nil {
+	if _, err := changeGit(effect, dir, opts, "read-tree", "HEAD"); err != nil {
 		return nil, -1, err
 	}
-	headIndex, err := readOperationIndex(ctx, dir, opts)
+	headIndex, err := readOperationIndex(effect, dir, opts)
 	if err != nil {
 		return nil, -1, err
 	}
-	if err := p.stageStashPaths(ctx, dir, opts, paths); err != nil {
+	if err := p.stageStashPaths(effect, dir, opts, paths); err != nil {
 		return nil, -1, err
 	}
-	before, err := readOperationIndex(ctx, dir, opts)
+	before, err := readOperationIndex(effect, dir, opts)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -44,20 +44,20 @@ func (p *operationPlan) runStash(ctx context.Context, dir string) ([]byte, int, 
 	var code int
 	var runErr error
 	if p.request.Action == "save" {
-		out, runErr = p.saveStash(ctx, dir, opts, headIndex, before)
+		out, runErr = p.saveStash(effect, dir, opts, headIndex, before)
 		if runErr != nil {
 			// Preparing snapshots changes only the temporary index. A failed
 			// save never publishes those staging changes into the live index.
 			return out, -1, runErr
 		}
 	} else {
-		out, code, runErr = gitexec.Run(ctx, dir, p.args, opts)
+		out, code, runErr = gitexec.Change(effect, dir, p.args, opts)
 	}
-	after, err := readOperationIndex(ctx, dir, opts)
+	after, err := readOperationIndex(effect, dir, opts)
 	if err != nil {
 		return out, code, fmt.Errorf("observe stash index: %w", err)
 	}
-	if err := publishIndexDelta(ctx, dir, p.opts, before, after); err != nil {
+	if err := publishIndexDelta(effect, dir, p.opts, before, after); err != nil {
 		return out, code, fmt.Errorf("publish stash index: %w", err)
 	}
 	return out, code, runErr
@@ -103,8 +103,8 @@ func (r StashResult) StoreCommands() []string {
 	return commands
 }
 
-func (p *operationPlan) applyStash(ctx context.Context, dir string) ([]byte, int, error) {
-	out, code, err := p.runStash(ctx, dir)
+func (p *operationPlan) applyStash(effect gitstate.Effect, dir string) ([]byte, int, error) {
+	out, code, err := p.runStash(effect, dir)
 	if err == nil && code == 0 {
 		p.stashResult.Step = StashApplied
 	}
@@ -113,19 +113,19 @@ func (p *operationPlan) applyStash(ctx context.Context, dir string) ([]byte, int
 
 // popStash drops the entry it applied, and keeps it when Git could not apply all
 // of it.
-func (p *operationPlan) popStash(ctx context.Context, dir string) ([]byte, int, error) {
-	out, code, err := p.applyStash(ctx, dir)
+func (p *operationPlan) popStash(effect gitstate.Effect, dir string) ([]byte, int, error) {
+	out, code, err := p.applyStash(effect, dir)
 	if p.stashResult.Step != StashApplied {
 		return out, code, err
 	}
-	dropped, code, err := p.dropStash(ctx, dir)
+	dropped, code, err := p.dropStash(effect, dir)
 	return append(out, dropped...), code, err
 }
 
 // dropStash takes the entry off the list. An entry that another command has
 // already taken off needs nothing more.
-func (p *operationPlan) dropStash(ctx context.Context, dir string) ([]byte, int, error) {
-	entries, err := readStashes(ctx, dir)
+func (p *operationPlan) dropStash(effect gitstate.Effect, dir string) ([]byte, int, error) {
+	entries, err := readStashes(effect, dir)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -137,26 +137,23 @@ func (p *operationPlan) dropStash(ctx context.Context, dir string) ([]byte, int,
 	if err != nil {
 		return nil, -1, err
 	}
-	return p.dropSelectedStash(ctx, dir, entries, selector)
+	return p.dropSelectedStash(effect, dir, entries, selector)
 }
 
 // dropSelectedStash drops the entry that had the given selector in before. Git
 // drops by position, looks the entry up before it locks the list, and names what
 // it looked up. Git commands outside this host take no lease, so another entry
 // can stand at the position by then. Only the list says what is gone.
-func (p *operationPlan) dropSelectedStash(ctx context.Context, dir string, before []StashEntry, selector string) ([]byte, int, error) {
-	if err := ctx.Err(); err != nil {
+func (p *operationPlan) dropSelectedStash(effect gitstate.Effect, dir string, before []StashEntry, selector string) ([]byte, int, error) {
+	if err := effect.Err(); err != nil {
 		return nil, -1, err
 	}
 	opts := p.opts
 	opts.EnglishMessages = true
-	out, code, err := gitexec.Run(ctx, dir, []string{"stash", "drop", gitargv.EndOfOptions, selector}, opts)
+	out, code, err := gitexec.Change(effect, dir, []string{"stash", "drop", gitargv.EndOfOptions, selector}, opts)
 	named := droppedStashObject(out)
 	refused := named == "" && err == nil && code != 0
-	// Cancellation can stop Git after it dropped an entry.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-	after, readErr := readStashes(ctx, dir)
+	after, readErr := readStashes(effect, dir)
 	if readErr != nil {
 		if !refused {
 			p.stashResult.Step = StashDropUnknown
@@ -175,7 +172,7 @@ func (p *operationPlan) dropSelectedStash(ctx context.Context, dir string, befor
 	}
 	gone := missingStashes(before, after, p.stashOID)
 	if named != "" && named != p.stashOID && countStash(before, named) == 0 && countStash(after, named) == 0 {
-		gone = append(gone, p.describeStash(ctx, dir, named))
+		gone = append(gone, p.describeStash(effect, dir, named))
 	}
 	switch {
 	case own && len(gone) == 0:
@@ -186,10 +183,10 @@ func (p *operationPlan) dropSelectedStash(ctx context.Context, dir string, befor
 	case !own && len(gone) == 1 && gone[0].OID == named:
 		// Git looked this entry up and it is gone while ours is still listed,
 		// so this drop took it.
-		err = errors.Join(err, p.putBackStash(ctx, dir, gone[0]))
+		err = errors.Join(err, p.putBackStash(effect, dir, gone[0]))
 	default:
 		// Other commands drop entries too. Nothing says which one this drop took,
-		// and an owner may have dropped the rest.
+		// and another caller may have dropped the rest.
 		p.stashResult.Lost = gone
 		if !own {
 			p.stashResult.Step = StashStillListed
@@ -204,22 +201,22 @@ func (p *operationPlan) dropSelectedStash(ctx context.Context, dir string, befor
 }
 
 // describeStash describes an entry that no list read here has shown.
-func (p *operationPlan) describeStash(ctx context.Context, dir, oid string) StashEntry {
+func (p *operationPlan) describeStash(effect gitstate.Effect, dir, oid string) StashEntry {
 	entry := StashEntry{OID: oid}
 	// Without a text, Git stores the entry under a general one.
-	if subject, err := restoreGit(ctx, dir, p.opts, "log", "-1", "--format=%s", oid, "--"); err == nil {
+	if subject, err := restoreGit(effect, dir, p.opts, "log", "-1", "--format=%s", oid, "--"); err == nil {
 		entry.Subject = strings.TrimSpace(string(subject))
 	}
 	return entry
 }
 
 // putBackStash lists the entry of another command again that Git dropped.
-func (p *operationPlan) putBackStash(ctx context.Context, dir string, entry StashEntry) error {
+func (p *operationPlan) putBackStash(effect gitstate.Effect, dir string, entry StashEntry) error {
 	args := []string{"stash", "store"}
 	if entry.Subject != "" {
 		args = append(args, "-m", entry.Subject)
 	}
-	if _, err := restoreGit(ctx, dir, p.opts, append(args, entry.OID)...); err != nil {
+	if _, err := changeGit(effect, dir, p.opts, append(args, entry.OID)...); err != nil {
 		p.stashResult.Lost, p.stashResult.NotPutBack = []StashEntry{entry}, true
 		return fmt.Errorf("put back stash entry %s of another command: %w", entry.OID, err)
 	}
@@ -281,19 +278,19 @@ func (p *preparedOperation) partlyApplied(root string) bool {
 	return false
 }
 
-func (p *operationPlan) stageStashPaths(ctx context.Context, dir string, opts gitexec.Opts, paths []string) error {
+func (p *operationPlan) stageStashPaths(effect gitstate.Effect, dir string, opts gitexec.Opts, paths []string) error {
 	// An empty scope means no staged entries, not ls-files over the whole index.
 	for start := 0; start < len(paths); start += 32 {
 		batch := paths[start:min(start+32, len(paths))]
-		base, err := readOperationIndex(ctx, dir, opts, batch...)
+		base, err := readOperationIndex(effect, dir, opts, batch...)
 		if err != nil {
 			return err
 		}
-		staged, err := readOperationIndex(ctx, dir, p.opts, batch...)
+		staged, err := readOperationIndex(effect, dir, p.opts, batch...)
 		if err != nil {
 			return err
 		}
-		if err := publishIndexDelta(ctx, dir, opts, base, staged); err != nil {
+		if err := publishIndexDelta(effect, dir, opts, base, staged); err != nil {
 			return err
 		}
 	}
@@ -319,21 +316,26 @@ func (p *operationPlan) stashPaths(ctx context.Context, dir string) ([]string, e
 			return nil, err
 		}
 	}
-	untracked, err := ResolveOptionalObject(ctx, dir, p.stashOID+"^3")
+	untracked, err := p.stashedUntracked(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	if untracked != "" {
-		if err := gitexec.RunRecords(ctx, dir, []string{"ls-tree", "-r", "--name-only", "-z", untracked, "--"}, p.opts, collect); err != nil {
-			return nil, err
-		}
+	return uniquePaths(append(paths, untracked...)), nil
+}
+
+// stashedUntracked are the files the stash holds that no commit had. Git keeps
+// them in a third parent, and only when there are some.
+func (p *operationPlan) stashedUntracked(ctx context.Context, dir string) ([]string, error) {
+	tree, err := ResolveOptionalObject(ctx, dir, p.stashOID+"^3")
+	if err != nil || tree == "" {
+		return nil, err
 	}
-	return uniquePaths(paths), nil
+	return gitPaths(ctx, dir, "ls-tree", "-r", "--full-tree", "--name-only", "-z", tree)
 }
 
 // update-index consumes all removals and replacements under one index lock.
 // NUL records preserve tabs, newlines, and leading dashes in repository paths.
-func publishIndexDelta(ctx context.Context, dir string, opts gitexec.Opts, before, after operationIndex) error {
+func publishIndexDelta(effect gitstate.Effect, dir string, opts gitexec.Opts, before, after operationIndex) error {
 	changed := []string{}
 	for key, entry := range before {
 		if after[key] != entry {
@@ -376,11 +378,17 @@ func publishIndexDelta(ctx context.Context, dir string, opts gitexec.Opts, befor
 		}
 	}
 	opts.Input = []byte(input.String())
-	if _, err := restoreGit(ctx, dir, opts, "update-index", "-z", "--index-info"); err != nil {
+	if _, err := changeGit(effect, dir, opts, "update-index", "-z", "--index-info"); err != nil {
 		return err
 	}
 	if opts.IndexFile == "" {
-		_, _, _ = gitexec.Run(ctx, dir, []string{"update-index", "-q", "--unmerged", "--refresh"}, hermeticOpts(0))
+		refreshIndex(effect, dir, hermeticOpts(0))
 	}
 	return nil
+}
+
+// refreshIndex notes the size and time of the files that hold what the index
+// says, so that Git need not read them again.
+func refreshIndex(effect gitstate.Effect, dir string, opts gitexec.Opts) {
+	_, _, _ = gitexec.Change(effect, dir, []string{"update-index", "-q", "--unmerged", "--refresh"}, opts)
 }

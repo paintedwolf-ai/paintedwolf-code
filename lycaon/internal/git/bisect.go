@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // BisectState is a bisect session as Git records it: BISECT_* files in the
@@ -173,13 +174,39 @@ func BisectMarks(ctx context.Context, dir string) ([]BisectMark, error) {
 // WriteBisect records the session files and refs under the repository lease.
 // Log text is appended; an empty Start keeps the existing file.
 func WriteBisect(ctx context.Context, dir string, files map[string]string, appendLog string, refs map[string]string) error {
+	return changeBisect(ctx, dir, func(effect gitstate.Effect) error {
+		return writeBisect(effect, dir, files, appendLog, refs)
+	})
+}
+
+// StartBisect replaces any earlier session, so a repository is never left
+// between the two.
+func StartBisect(ctx context.Context, dir string, files map[string]string, log string, refs map[string]string) error {
+	return changeBisect(ctx, dir, func(effect gitstate.Effect) error {
+		if _, err := clearBisect(effect, dir); err != nil {
+			return err
+		}
+		return writeBisect(effect, dir, files, log, refs)
+	})
+}
+
+func changeBisect(ctx context.Context, dir string, change func(gitstate.Effect) error) error {
 	release, err := gitlease.Repository(ctx, dir)
 	if err != nil {
 		return err
 	}
 	defer release()
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	return change(effect)
+}
+
+func writeBisect(effect gitstate.Effect, dir string, files map[string]string, appendLog string, refs map[string]string) error {
 	for name, content := range files {
-		path, err := bisectPath(ctx, dir, name)
+		path, err := bisectPath(effect, dir, name)
 		if err != nil {
 			return err
 		}
@@ -188,7 +215,7 @@ func WriteBisect(ctx context.Context, dir string, files map[string]string, appen
 		}
 	}
 	if appendLog != "" {
-		path, err := bisectPath(ctx, dir, "BISECT_LOG")
+		path, err := bisectPath(effect, dir, "BISECT_LOG")
 		if err != nil {
 			return err
 		}
@@ -211,7 +238,7 @@ func WriteBisect(ctx context.Context, dir string, files map[string]string, appen
 				continue
 			}
 		}
-		if _, err := restoreGit(ctx, dir, hermeticOpts(0), "update-ref", "--no-deref", ref, oid); err != nil {
+		if _, err := changeGit(effect, dir, hermeticOpts(0), "update-ref", "--no-deref", ref, oid); err != nil {
 			return err
 		}
 	}
@@ -226,21 +253,31 @@ func ClearBisect(ctx context.Context, dir string) ([]BisectMark, error) {
 		return nil, err
 	}
 	defer release()
+	effect, finish, err := gitstate.BeginMutation(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	return clearBisect(effect, dir)
+}
+
+// clearBisect removes every session file and ref under an active mutation effect.
+func clearBisect(effect gitstate.Effect, dir string) ([]BisectMark, error) {
 	deleted, cleared := clearBisectRefsFast(dir)
 	if !cleared {
-		marks, err := BisectMarks(ctx, dir)
+		marks, err := BisectMarks(effect, dir)
 		if err != nil {
 			return deleted, err
 		}
 		for _, mark := range marks {
-			if _, err := restoreGit(ctx, dir, hermeticOpts(0), "update-ref", "--no-deref", "-d", mark.Ref); err != nil {
+			if _, err := changeGit(effect, dir, hermeticOpts(0), "update-ref", "--no-deref", "-d", mark.Ref); err != nil {
 				return deleted, err
 			}
 			deleted = append(deleted, mark)
 		}
 	}
 	for _, name := range bisectFiles {
-		path, err := bisectPath(ctx, dir, name)
+		path, err := bisectPath(effect, dir, name)
 		if err != nil {
 			return deleted, err
 		}
