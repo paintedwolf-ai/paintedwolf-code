@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -32,7 +32,7 @@ func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog
 		catalog = sourcecatalog.Process()
 	}
 	root := sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path}
-	if v.watched {
+	if repochange.Coverage(v.Root.Path).Complete {
 		snap, settled, err := catalog.ObserveWithin(ctx, v.Tools.Identity.ProjectID, []sourcecatalog.Root{root}, safecmd.SurveyCatalogJoin)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -109,41 +109,13 @@ type manifestState struct {
 	vendor bool
 }
 
-const confirmReadSettleWait = 750 * time.Millisecond
-
 // confirmRead refuses to mix states of the project: what earlier statements and
-// this one read must still be on disk. Skipping the disk comparison requires
-// that the folder stayed fully watched throughout, the watcher barrier settles
-// quiet after the last read, and the change counter has not moved. Everything
-// else reads and compares without waiting for reports.
+// this one read must still be on disk.
 func (v *DatabaseView) confirmRead(ctx context.Context, selected string, added map[string]databaseCapture, addedMarkers map[string]graph.PackageMarker, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
 	if err := v.checkMarkerConsistency(addedMarkers, completeListing); err != nil {
 		return err
 	}
-	settle := v.settleRoot
-	if settle == nil {
-		settle = repochange.SettleRootStatus
-	}
-	complete := repochange.Coverage(v.Root.Path).Complete
-	if !complete {
-		v.watched = false
-	}
-	if v.watched && complete {
-		if settle(ctx, v.Root.Path, confirmReadSettleWait) == repochange.SettleQuiet &&
-			repochange.Coverage(v.Root.Path).Complete &&
-			repochange.CurrentEpoch(v.Root.Path) == v.epoch {
-			return nil
-		}
-		if !repochange.Coverage(v.Root.Path).Complete {
-			v.watched = false
-		}
-	}
-	epoch := repochange.CurrentEpoch(v.Root.Path)
-	if err := v.verifyRead(ctx, selected, added, addedMarkers, moduleItem, manifests, completeListing); err != nil {
-		return err
-	}
-	v.epoch = epoch
-	return nil
+	return v.verifyRead(ctx, selected, added, addedMarkers, moduleItem, manifests, completeListing)
 }
 
 func (v *DatabaseView) checkMarkerConsistency(addedMarkers map[string]graph.PackageMarker, completeListing bool) error {
@@ -171,6 +143,9 @@ func (v *DatabaseView) checkMarkerConsistency(addedMarkers map[string]graph.Pack
 // verifyRead compares every file, marker, absent path and complete listing of
 // this view with the disk.
 func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added map[string]databaseCapture, addedMarkers map[string]graph.PackageMarker, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
+	if err := v.validateScope(ctx); err != nil {
+		return err
+	}
 	currentDrafts, currentBlocked, err := v.drafts(ctx)
 	if err != nil {
 		return classifyViewError(ctx, err)
@@ -254,6 +229,16 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, root *os.Root, name str
 			return classifyViewError(ctx, err)
 		}
 		if !info.Mode().IsRegular() || info.Size() != pinned.file.Size {
+			return graph.ErrRevoked
+		}
+		return nil
+	}
+	if pinned.settled && pinned.observation.Known {
+		info, err := root.Lstat(name)
+		if err != nil {
+			return classifyViewError(ctx, err)
+		}
+		if !info.Mode().IsRegular() || fspath.ObserveFile(info) != pinned.observation {
 			return graph.ErrRevoked
 		}
 		return nil

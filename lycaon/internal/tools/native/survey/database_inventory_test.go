@@ -70,7 +70,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				return capture(ctx, path)
 			}
 			v.ensureScope()
-			v.watched = repochange.Coverage(root).Complete
+			watched := repochange.Coverage(root).Complete
 			indexed, found := false, false
 			err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 				if e.Path == "pkg/current.py" {
@@ -80,8 +80,8 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				return sourcecatalog.WalkContinue
 			})
 			testutil.FailErr(t, "inventory origin", err)
-			if !found || indexed != (state == "indexed") || indexed != v.watched {
-				t.Fatalf("expected %s, found=%v indexed=%v watched=%v", state, found, indexed, v.watched)
+			if !found || indexed != (state == "indexed") || indexed != watched {
+				t.Fatalf("expected %s, found=%v indexed=%v watched=%v", state, found, indexed, watched)
 			}
 			// A selected path can arrive without an earlier full walk.
 			// Excluded parents must prevent both editor opens and disk
@@ -224,46 +224,29 @@ func TestDatabaseInventoryConfirmReadVerifiesDisk(t *testing.T) {
 	})
 
 	t.Run("watched folder edit with held-back report revokes", func(t *testing.T) {
-		for _, tcCase := range []struct {
-			name    string
-			status  repochange.SettleStatus
-			useReal bool
-		}{
-			{name: "real-watcher-unnotified-edit", useReal: true},
-			{name: "barrier-unsettled", status: repochange.SettleUnsettled},
-			{name: "barrier-unproven", status: repochange.SettleUnproven},
-		} {
-			t.Run(tcCase.name, func(t *testing.T) {
-				root := t.TempDir()
-				ctx := t.Context()
-				target := filepath.Join(root, "a.go")
-				testutil.FailErr(t, "write", os.WriteFile(target, []byte("package p\n"), 0o600))
-				repochangetest.Watch(t, root)
-				tc := testfixture.Context(root)
-				tc.Identity.ProjectID = "p"
-				v, _, _ := scopedSource(t, root, tc)
-				defer v.Close()
-				v.Catalog = sourcecatalog.New()
-				if !tcCase.useReal {
-					v.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
-						return tcCase.status
-					}
-				}
-				baseCapture := v.Capture
-				changed := false
-				v.Capture = func(c context.Context, p string) (string, func(), error) {
-					text, release, err := baseCapture(c, p)
-					if err == nil && !changed {
-						changed = true
-						// Edit on disk without waiting for or delivering a watcher report.
-						testutil.FailErr(t, "modify", os.WriteFile(target, []byte("package p // held\n"), 0o600))
-					}
-					return text, release, err
-				}
-				if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
-					t.Fatalf("Files() with held-back report = %v, want ErrRevoked", err)
-				}
-			})
+		root := t.TempDir()
+		ctx := t.Context()
+		target := filepath.Join(root, "a.go")
+		testutil.FailErr(t, "write", os.WriteFile(target, []byte("package p\n"), 0o600))
+		repochangetest.Watch(t, root)
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		baseCapture := v.Capture
+		changed := false
+		v.Capture = func(c context.Context, p string) (string, func(), error) {
+			text, release, err := baseCapture(c, p)
+			if err == nil && !changed {
+				changed = true
+				// Edit on disk without waiting for or delivering a watcher report.
+				testutil.FailErr(t, "modify", os.WriteFile(target, []byte("package p // held\n"), 0o600))
+			}
+			return text, release, err
+		}
+		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("Files() with held-back report = %v, want ErrRevoked", err)
 		}
 	})
 }

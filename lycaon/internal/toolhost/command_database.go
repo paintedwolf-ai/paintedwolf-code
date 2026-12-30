@@ -306,6 +306,10 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 	if err != nil {
 		return nil, workspace.Unreadable(err)
 	}
+	digests, err := frame.DigestCache(retained)
+	if err != nil {
+		return nil, workspace.Unreadable(err)
+	}
 	attach := databaseAnalysis(parent, parser, frame)
 	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
 		for _, r := range tc.Source.Roots {
@@ -323,7 +327,7 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 			}
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
 			capture, closeReads := revisions.InventorySources(tc, rootID)
-			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture, PinnedAt: time.Now()}
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Digests: digests, Capture: capture, PinnedAt: time.Now()}
 			source := graph.NewScopedSource(cache, view, parser, budget, attach)
 			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
 		}
