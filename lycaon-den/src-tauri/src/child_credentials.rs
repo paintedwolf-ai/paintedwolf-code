@@ -122,6 +122,28 @@ mod tests {
         assert_eq!(rc, -1);
         assert!(eperm_set);
 
+        // If setresgid leaves a differing saved group, readback refuses with EPERM.
+        let mut eperm_set = false;
+        let rc = drop_groups_with(
+            || 1000,
+            |_, _, _| 0,
+            |r, e, s| {
+                *r = 1000;
+                *e = 1000;
+                *s = 2000;
+                0
+            },
+            || eperm_set = true,
+        );
+        assert_eq!(rc, -1);
+        assert!(eperm_set);
+
+        // If getresgid itself fails, drop_groups refuses.
+        assert_eq!(
+            drop_groups_with(|| 1000, |_, _, _| 0, |_, _, _| -1, || {}),
+            -1
+        );
+
         // If setresgid itself fails, drop_groups refuses.
         assert_eq!(
             drop_groups_with(|| 1000, |_, _, _| -1, |_, _, _| 0, || {}),
