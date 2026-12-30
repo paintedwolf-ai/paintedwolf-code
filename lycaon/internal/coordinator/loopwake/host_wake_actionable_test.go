@@ -452,11 +452,11 @@ func (noOpObligation) HostObligationHoldKinds(context.Context, string) []string 
 func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 	loop := loopwake.NewLoopEngine()
 	var (
-		mu          sync.Mutex
-		varsCalls   int
-		deliveries  int
-		gotPhase    string
-		turnDone    = make(chan struct{})
+		mu         sync.Mutex
+		varsCalls  int
+		deliveries int
+		gotPhase   string
+		turnDone   = make(chan struct{})
 	)
 	activeRun := func(_ context.Context, _ string) (*api.WorkflowRun, error) {
 		return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3}, nil
