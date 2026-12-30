@@ -117,7 +117,7 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 			return refusal(guards.BeforeReportPhase(ctx, sess, draft, surface, true))
 		}},
 		"finish without the phase's check": {[]string{readRun, readWorkflow}, func() error {
-			return refusal(guards.SourceEvidence(ctx, sess, nil, draft.Verification, surface, true))
+			return refusal(guards.SourceEvidence(ctx, sess, nil, surface, true))
 		}},
 		"task dispatch": {[]string{readRun, readWorkflow}, func() error {
 			return workeradmission.ObserveTaskDispatch(ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("task", nil))
@@ -219,8 +219,8 @@ func TestARunOutsideItsWorkflowCanBeLeft(t *testing.T) {
 	host, manager := h.Sessions.Manager, h.Workflows.Manager
 	run, err := runs.ActiveBySession(ctx, sess.ID)
 	testutil.FailErr(t, "read run", err)
-	run.CurrentPhase = "gone"
-	testutil.FailErr(t, "put the run into another phase", manager.Store.State.Update(ctx, run))
+	_, err = h.DB.ExecContext(ctx, `UPDATE workflow_runs SET current_phase = 'gone' WHERE id = ?`, run.ID)
+	testutil.FailErr(t, "put the run into another phase", err)
 
 	shown, err := host.Coordinator.Context.RunContext(ctx, sess.ID)
 	if err != nil || shown.RunID != run.ID || shown.CurrentPhase != "gone" {

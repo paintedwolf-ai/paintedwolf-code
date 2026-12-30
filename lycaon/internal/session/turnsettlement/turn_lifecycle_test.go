@@ -127,7 +127,7 @@ func busySettlement(t *testing.T, gate func(*store.Repositories) Gate) (*Service
 	status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
 	status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
 	svc := New(sessionStore.Sessions, gate(sessionStore), &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
-	svc.SetRuntime(coordinator.NewRuntime(coordinator.RuntimeDeps{}))
+	svc.SetRuntime(idleWorkersRuntime(sessionStore.Sessions))
 	return svc, sessionStore, sess.ID
 }
 
