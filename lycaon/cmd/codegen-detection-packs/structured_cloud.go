@@ -271,6 +271,14 @@ func verifyOwnedGeneratedPackDir(packDir string, allowedFiles map[string]bool) e
 	})
 }
 
+func plannedPackFiles(plan plannedStructuredCloudPack) map[string]bool {
+	allowed := make(map[string]bool, len(plan.files))
+	for rel := range plan.files {
+		allowed[filepath.ToSlash(rel)] = true
+	}
+	return allowed
+}
+
 var renameStructuredPath = os.Rename
 
 func writePlannedStructuredCloudPack(plan plannedStructuredCloudPack) error {
@@ -311,6 +319,9 @@ func writePlannedStructuredCloudPack(plan plannedStructuredCloudPack) error {
 	}
 	cleanupStaging = false
 	if backupDir != "" {
+		if err := verifyOwnedGeneratedPackDir(backupDir, plannedPackFiles(plan)); err != nil {
+			return fmt.Errorf("published %q but kept previous pack at %q: %w", plan.packDir, backupDir, err)
+		}
 		_ = os.RemoveAll(backupDir)
 	}
 	return nil

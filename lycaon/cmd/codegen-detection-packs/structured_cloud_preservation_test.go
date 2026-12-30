@@ -245,3 +245,112 @@ func TestStructuredCloudPackRollbackFailureSurfacesBackupPath(t *testing.T) {
 		t.Fatalf("backup pack.yaml = %q, want %q", got, priorBody)
 	}
 }
+
+func TestStructuredCloudPackPreservesFileAddedBetweenPlanAndPublish(t *testing.T) {
+	t.Parallel()
+	outRoot := t.TempDir()
+	packsRoot := filepath.Join(outRoot, "config", "packs", "painted-wolf", "security", "host", "detection-packs")
+	packDir := filepath.Join(packsRoot, "gen-preserve")
+
+	loaded := syntheticDetectionCatalog(
+		detectionpack.Pack{
+			ID:     "reviewed-src",
+			Source: "reviewed",
+			Rules:  []detectionpack.Rule{{Slug: "delete-rule", ID: "rule-1", Title: "Delete"}},
+		},
+	)
+
+	p1 := syntheticProvider("p1", "reviewed-src", "gen-preserve", "delete-rule")
+	p1.Description = "First generation description."
+	if _, err := generateStructuredCloudPacksWithCatalog(structuredCloudCatalog{Version: 1, Providers: []structuredCloudProvider{p1}}, loaded, outRoot); err != nil {
+		t.Fatalf("initial generation failed: %v", err)
+	}
+
+	p2 := syntheticProvider("p1", "reviewed-src", "gen-preserve", "delete-rule")
+	p2.Description = "Second generation description."
+	planned, err := planStructuredCloudPacks(structuredCloudCatalog{Version: 1, Providers: []structuredCloudProvider{p2}}, loaded, outRoot)
+	if err != nil {
+		t.Fatalf("plan second generation failed: %v", err)
+	}
+	if len(planned) != 1 {
+		t.Fatalf("planned count = %d, want 1", len(planned))
+	}
+
+	const lateBody = "saved between plan and publish\n"
+	writeFile(t, filepath.Join(packDir, "late-notes.txt"), lateBody)
+
+	err = writePlannedStructuredCloudPack(planned[0])
+	if err == nil {
+		t.Fatal("expected publish to report kept previous folder when an unexpected file was added after plan")
+	}
+
+	entries, readErr := os.ReadDir(packsRoot)
+	if readErr != nil {
+		t.Fatalf("read packs root: %v", readErr)
+	}
+	var keptDirs []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".staging-gen-preserve-") && strings.HasSuffix(entry.Name(), ".prev") {
+			keptDirs = append(keptDirs, filepath.Join(packsRoot, entry.Name()))
+		}
+	}
+	if len(keptDirs) != 1 {
+		t.Fatalf("kept backup dirs = %v, want 1 preserved backup directory", keptDirs)
+	}
+	keptDir := keptDirs[0]
+	if !strings.Contains(err.Error(), keptDir) {
+		t.Fatalf("error %q did not report kept backup folder path %q", err.Error(), keptDir)
+	}
+	if got := readText(t, filepath.Join(keptDir, "late-notes.txt")); got != lateBody {
+		t.Fatalf("preserved late-notes.txt = %q, want %q", got, lateBody)
+	}
+	if got := readText(t, filepath.Join(packDir, "pack.yaml")); !strings.Contains(got, "Second generation description.") {
+		t.Fatalf("published pack.yaml did not contain second generation bytes: %q", got)
+	}
+}
+
+func TestStructuredCloudPackReplacesUnchangedFolderWithNewBytes(t *testing.T) {
+	t.Parallel()
+	outRoot := t.TempDir()
+	packsRoot := filepath.Join(outRoot, "config", "packs", "painted-wolf", "security", "host", "detection-packs")
+	packDir := filepath.Join(packsRoot, "gen-control")
+
+	loaded := syntheticDetectionCatalog(
+		detectionpack.Pack{
+			ID:     "reviewed-src",
+			Source: "reviewed",
+			Rules:  []detectionpack.Rule{{Slug: "delete-rule", ID: "rule-1", Title: "Delete"}},
+		},
+	)
+
+	p1 := syntheticProvider("p1", "reviewed-src", "gen-control", "delete-rule")
+	p1.Description = "First generation payload."
+	if _, err := generateStructuredCloudPacksWithCatalog(structuredCloudCatalog{Version: 1, Providers: []structuredCloudProvider{p1}}, loaded, outRoot); err != nil {
+		t.Fatalf("first generation failed: %v", err)
+	}
+	if got := readText(t, filepath.Join(packDir, "pack.yaml")); !strings.Contains(got, "First generation payload.") {
+		t.Fatalf("first generation pack.yaml = %q, want first payload", got)
+	}
+
+	p2 := syntheticProvider("p1", "reviewed-src", "gen-control", "delete-rule")
+	p2.Description = "Second generation payload."
+	if _, err := generateStructuredCloudPacksWithCatalog(structuredCloudCatalog{Version: 1, Providers: []structuredCloudProvider{p2}}, loaded, outRoot); err != nil {
+		t.Fatalf("second generation failed: %v", err)
+	}
+	got := readText(t, filepath.Join(packDir, "pack.yaml"))
+	if !strings.Contains(got, "Second generation payload.") || strings.Contains(got, "First generation payload.") {
+		t.Fatalf("second generation pack.yaml = %q, want only second generation payload", got)
+	}
+
+	entries, readErr := os.ReadDir(packsRoot)
+	if readErr != nil {
+		t.Fatalf("read packs root: %v", readErr)
+	}
+	if len(entries) != 1 || entries[0].Name() != "gen-control" {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		t.Fatalf("unexpected entries in packs root after clean replacement: %v", names)
+	}
+}

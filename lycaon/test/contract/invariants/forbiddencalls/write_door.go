@@ -110,6 +110,7 @@ var doorExemptions = []invariants.Exemption{
 	{Key: "internal/sourceblob/store.go", Reason: "stream-then-name: the object's destination is its digest"},
 
 	// Directory transactions promote and roll back whole trees.
+	{Key: "cmd/codegen-detection-packs/structured_cloud.go", Reason: "whole-directory exchange with backup and rollback of the replaced generated pack tree"},
 	{Key: "internal/editoroutbox/capture.go", Reason: "streams published frames into the backup caller's private staging tree before whole-tree publication"},
 	{Key: "internal/detectionpack/import.go", Reason: "directory promotion with rollback of the replaced pack tree"},
 	{Key: "internal/extpacks/meta_install.go", Reason: "directory promotion with backup and rollback"},
