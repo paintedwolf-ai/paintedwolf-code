@@ -225,9 +225,8 @@ func TestLinuxTrashKeepsOtherVolumesInPlace(t *testing.T) {
 	top, err := volumeTop(filepath.Join(volume, "entry"))
 	testutil.FailErr(t, "resolve volume top", err)
 	trash := volumeTrashDir(top)
-	if _, err := os.Lstat(trash); os.IsNotExist(err) {
-		t.Cleanup(func() { _ = os.RemoveAll(trash) })
-	}
+	_, preErr := os.Lstat(trash)
+	createdTrash := os.IsNotExist(preErr)
 	path := filepath.Join(volume, "nested dir", "entry ü.txt")
 	testutil.FailErr(t, "create nested directory", os.MkdirAll(filepath.Dir(path), 0700))
 	testutil.FailErr(t, "seed volume entry", os.WriteFile(path, []byte("kept"), 0600))
@@ -235,7 +234,15 @@ func TestLinuxTrashKeepsOtherVolumesInPlace(t *testing.T) {
 	testutil.FailErr(t, "record entry identity", err)
 	receipt, err := Move(t.Context(), path)
 	testutil.FailErr(t, "trash entry on another volume", err)
-	t.Cleanup(func() { _ = os.Remove(receipt.Path); _ = os.Remove(receipt.Metadata) })
+	t.Cleanup(func() {
+		_ = os.Remove(receipt.Path)
+		_ = os.Remove(receipt.Metadata)
+		if createdTrash {
+			_ = os.Remove(filepath.Join(trash, "files"))
+			_ = os.Remove(filepath.Join(trash, "info"))
+			_ = os.Remove(trash)
+		}
+	})
 	if filepath.Dir(receipt.Path) != filepath.Join(trash, "files") {
 		t.Fatalf("entry left its volume: %q", receipt.Path)
 	}
