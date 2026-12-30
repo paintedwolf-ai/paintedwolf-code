@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -54,11 +53,9 @@ func TestTypedCoordinatorRowsLeaveTheWorkerRequestUnchanged(t *testing.T) {
 			cfg := compaction.DefaultCompactionConfig()
 			svc, sqlStore, sess := stableTurnSession(t, cfg)
 			if workerChild {
-				child, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{
-					ProviderID:      sess.ProviderID,
-					Model:           sess.Model,
-					ParentSessionID: sess.ID,
-				}, testdbseed.DefaultProjectID)
+				child, err := sqlStore.Sessions.CreateChild(t.Context(), sess, api.SpawnChildRequest{
+					AgentType: "implementer",
+				})
 				testutil.FailErr(t, "create worker child session", err)
 				if !child.IsWorkerChild() {
 					t.Fatalf("expected worker child session, got parent=%q", child.ParentSessionID)
