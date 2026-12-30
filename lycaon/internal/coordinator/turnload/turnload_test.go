@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"gopkg.in/yaml.v3"
 )
 
 func TestBundledCatalogValidates(t *testing.T) {
@@ -298,21 +299,40 @@ func TestToolAndSkillIdentifiersShareBoundaryMatching(t *testing.T) {
 func TestGitCommitSchemaRequestCandidateLeadsWithBranchCommitAndPushOperation(t *testing.T) {
 	raw, err := config.Read(config.PlatformTools + "/operation-schemas/git_commit.yaml")
 	testutil.FailErr(t, "read git_commit schema", err)
-	var desc string
-	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.HasPrefix(line, "description:") {
-			desc = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "description:")), `"`)
-			break
-		}
+	var schema struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description"`
 	}
-	if desc == "" {
+	testutil.FailErr(t, "unmarshal git_commit schema", yaml.Unmarshal(raw, &schema))
+	if strings.TrimSpace(schema.Description) == "" {
 		t.Fatal("git_commit.yaml missing description")
 	}
-	candidate := RequestCandidate(ToolCard{Name: "git_commit", Description: desc})
+	card := ToolCard{Name: "git_commit", Description: schema.Description}
+	candidate := RequestCandidate(card)
+	if !strings.HasPrefix(candidate, "git_commit:") {
+		t.Fatalf("RequestCandidate = %q, want git_commit: prefix", candidate)
+	}
+	if words := len(strings.Fields(strings.TrimPrefix(candidate, "git_commit:"))); words == 0 || words > CardMaxWords {
+		t.Fatalf("RequestCandidate description words = %d, want in 1..%d", words, CardMaxWords)
+	}
 	for _, want := range []string{"edited", "branch", "push"} {
 		if !strings.Contains(candidate, want) {
-			t.Fatalf("git_commit RequestCandidate %q missing %q within 60-word window", candidate, want)
+			t.Fatalf("git_commit RequestCandidate %q missing %q within %d-word window", candidate, want, CardMaxWords)
 		}
+	}
+	// Verify the live bounded card reaches the ranker unchanged when resolving free text.
+	fake := &decidetest.Fake{Scores: []float64{4.0}}
+	cat, err := LoadCatalog()
+	testutil.FailErr(t, "LoadCatalog", err)
+	res := ResolveRequest(t.Context(), fake, cat.Request, "commit edited files on a branch and push", []ToolCard{card})
+	if res.Abstained {
+		t.Fatalf("ResolveRequest abstained: %+v", res)
+	}
+	if len(fake.Ranks) != 1 || len(fake.Ranks[0].Candidates) != 1 || fake.Ranks[0].Candidates[0] != candidate {
+		t.Fatalf("ranker received %+v, want single live bounded candidate %q", fake.Ranks, candidate)
+	}
+	if loaded := res.Loaded(); len(loaded) != 1 || loaded[0] != "git_commit" {
+		t.Fatalf("ResolveRequest loaded = %v, want [git_commit]", loaded)
 	}
 }
 
