@@ -749,7 +749,7 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	held, release := make(chan struct{}), make(chan struct{})
 	var heldOnce, releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(unblock)
+	defer unblock()
 
 	h := wiring.BuildForTest(t,
 		wiring.WithChangeDebounce(conformanceDebounce),
@@ -783,19 +783,23 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 		Kind:        "file",
 	})
 	testutil.FailErr(t, "encode create request", err)
-	reqCtx, cancelReq := context.WithCancel(t.Context())
-	defer cancelReq()
-	req := security.AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/source", bytes.NewReader(body)).WithContext(reqCtx)
-	returned := make(chan struct{})
-	go func() {
-		defer close(returned)
-		h.Server.ServeHTTP(httptest.NewRecorder(), req)
-	}()
-	<-held
-	cancelReq()
-	<-returned
+	ctx, cancel := context.WithTimeout(t.Context(), security.BackgroundSettleBudget)
+	defer cancel()
+	req := security.AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/source", bytes.NewReader(body)).WithContext(ctx)
+	expired := make(chan struct{})
+	close(expired)
+	h.Server.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return expired }
+	rec := httptest.NewRecorder()
+	h.Server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("held create status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+	select {
+	case <-held:
+	case <-ctx.Done():
+		t.Fatalf("waiting for accepted file operation to reach hold: %v", ctx.Err())
+	}
 
-	ctx := t.Context()
 	type markResult struct {
 		version int64
 		err     error
@@ -813,7 +817,13 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 		marked <- markResult{version: v, err: err}
 	}()
 
-	<-waitingOnSettle
+	select {
+	case <-waitingOnSettle:
+	case res := <-marked:
+		t.Fatalf("mark returned before background settlement started: version=%d err=%v", res.version, res.err)
+	case <-ctx.Done():
+		t.Fatalf("waiting for background settlement to start: %v", ctx.Err())
+	}
 	select {
 	case res := <-marked:
 		t.Fatalf("mark returned (%+v) while background file operation commit was still held", res)
@@ -821,7 +831,12 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	}
 
 	unblock()
-	res := <-marked
+	var res markResult
+	select {
+	case res = <-marked:
+	case <-ctx.Done():
+		t.Fatalf("waiting for mark after releasing the file operation: %v", ctx.Err())
+	}
 	testutil.FailErr(t, "mark host state", res.err)
 
 	readRec := httptest.NewRecorder()
