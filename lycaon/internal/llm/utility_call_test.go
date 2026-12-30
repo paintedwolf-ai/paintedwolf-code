@@ -188,6 +188,21 @@ func TestAdmissionPrioritizesWaitingForeground(t *testing.T) {
 	_, release, err := lanes.acquire(t.Context(), "local", true, UtilityClassQuality)
 	testutil.FailErr(t, "hold utility", err)
 	t.Cleanup(release)
+	utility := make(chan func(), 1)
+	go func() {
+		_, done, err := lanes.acquire(t.Context(), "local", true, UtilityClassRequested)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		utility <- done
+	}()
+	testutil.WaitFor(t, "the utility request waits first", func() bool {
+		lanes.mu.Lock()
+		defer lanes.mu.Unlock()
+		lane := lanes.lanes["local"]
+		return lane != nil && len(lane.backgroundQueue) > 0
+	})
 	foreground := make(chan func(), 1)
 	go func() {
 		done, err := lanes.acquireForeground(t.Context(), "local", true)
@@ -198,15 +213,6 @@ func TestAdmissionPrioritizesWaitingForeground(t *testing.T) {
 		foreground <- done
 	}()
 	awaitForegroundWaiter(t, lanes, "local")
-	utility := make(chan func(), 1)
-	go func() {
-		_, done, err := lanes.acquire(t.Context(), "local", true, UtilityClassRequested)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		utility <- done
-	}()
 	release()
 	var finish func()
 	select {

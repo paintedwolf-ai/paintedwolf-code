@@ -269,16 +269,14 @@ func startServiceWithFeed(t *testing.T, local *nativegen.Availability, policy Ut
 
 func TestServiceCloseReturnsContextErrorWhenCacheRefreshDoesNotFinish(t *testing.T) {
 	feedCanceled := false
-	feedDone := make(chan struct{})
-	close(feedDone)
 
-	// cacheRefreshDone is intentionally never closed to simulate a stuck refresh loop.
+	// cacheRefreshDone is intentionally never closed to simulate a stuck refresh loop;
+	// modelFeedRefreshDone is nil so only the cache-refresh wait can return ctx.Err().
 	stuckRefreshDone := make(chan struct{})
 	svc := &Service{
 		CacheRefresh:           cacherefresh.NewManager(nil, cacherefresh.Hooks{}),
 		cacheRefreshDone:       stuckRefreshDone,
 		modelFeedRefreshCancel: func() { feedCanceled = true },
-		modelFeedRefreshDone:   feedDone,
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
