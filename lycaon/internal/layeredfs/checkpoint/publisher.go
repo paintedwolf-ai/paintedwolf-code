@@ -53,7 +53,6 @@ type PublishRequest struct {
 	SourceObservations []SourceObservation
 	PrivateGit         PrivateGitSnapshot
 	CandidateBases     map[layeredfs.QualifiedPath][]layeredfs.BaseCapture
-	ParentCheckpointID string
 	CommitRetention    func(ctx context.Context, checkpointID string, blobs []string, gitObjects []string) error
 	FaultInjector      func(stage FaultStage) error
 }
