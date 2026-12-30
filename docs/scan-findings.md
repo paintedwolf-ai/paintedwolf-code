@@ -50,6 +50,10 @@ A scan reads only what the source plane captured: the files a published snapshot
 
 Opening a project scans nothing: attaching a root records its generation as each scanner's base. Each admitted write burst arms a delta against that base, settled and capped by `cadence` in [`gates.yaml`](../lycaon/config/runtime/scanners/gates.yaml). Each scanner keeps at most one running generation and one coalesced desired generation, so bursts merge instead of queueing. A full pass of every admitted file starts only when a person, an agent, or a workflow phase asks for one.
 
+When scanner settings cannot be read, an existing schedule keeps its last known selection. A new folder with no known selection waits for repair. Writes that arrive before the first baseline remain due across a restart.
+
+A full pass can cover several folders. Each scan and its links to the requesting sessions and workflows become visible together. Comparisons use the same folder set as the current assessment.
+
 Deltas never block anyone: no tool waits on one, no edit is held, and no turn is gated. A delta compares each changed file as the base held it and as it is now, and records what the change introduced or fixed as history. History needs a base: without one, or under incomplete coverage, comparison is unavailable rather than inventing fixes. When the execution identity moves (rules, engine bytes), deltas keep running but report that the full pass behind them is stale until the next one completes.
 
 ## The project ledger

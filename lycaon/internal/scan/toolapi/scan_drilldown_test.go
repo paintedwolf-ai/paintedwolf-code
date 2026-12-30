@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -206,27 +207,30 @@ func TestNativeScanQueryRequiresScanIDs(t *testing.T) {
 	}
 }
 
-func TestNativeScanQueryOnCompleteScan(t *testing.T) {
+func TestWorkflowDigestFeedsOnlyQueryableScansToTheRegisteredTool(t *testing.T) {
 	reg, _, store, projectDir := registerNativeScanTools(t)
-	if err := store.Runs.Insert(context.Background(), wire.CodeScan{
-		ID:            "scan-sca-1",
-		CanonicalPath: projectDir,
-		ScannerID:     "lycaon-sca",
-		Categories:    []wire.ScanCategory{wire.ScanCategorySCA},
-		Status:        wire.CodeScanStatusComplete,
-		CreatedAt:     time.Now().UTC(),
-	}, nil, ""); err != nil {
-		testutil.FailErr(t, "store.Insert failed", err)
+	testdbseed.InsertWorkflowRun(t, store.DB(), "run", "sess-1", testdbseed.DefaultProjectID)
+	for _, status := range []wire.CodeScanStatus{wire.CodeScanStatusComplete, wire.CodeScanStatusFailed, wire.CodeScanStatusPending} {
+		testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), wire.CodeScan{
+			ID: "scan-" + string(status), WorkflowRunID: "run", CanonicalPath: projectDir,
+			ScannerID: "lycaon-sca", Categories: []wire.ScanCategory{wire.ScanCategorySCA}, Status: status,
+		}, nil, ""))
 	}
-
-	out, err := reg.Run(context.Background(), "scan_query", map[string]any{"scan_ids": []any{"scan-sca-1"}}, scanToolContext("sess-1", projectDir))
-	testutil.FailErr(t, "scan_query failed", err)
-
+	lines, err := scanbase.WorkflowWorkerScanDigest(t.Context(), store.Reads, "run")
+	testutil.FailErr(t, "read workflow digest", err)
+	var digest struct {
+		IDs   []any `json:"scan_ids"`
+		Bound []any `json:"bound_scan_ids"`
+	}
+	testutil.FailErr(t, "decode workflow digest", json.Unmarshal([]byte(strings.Join(lines, "\n")), &digest))
+	if len(digest.Bound) != 3 {
+		t.Fatalf("expected every bound scan in the digest, got %v", digest.Bound)
+	}
+	out, err := reg.Run(t.Context(), "scan_query", map[string]any{"scan_ids": digest.IDs}, scanToolContext("sess-1", projectDir))
+	testutil.FailErr(t, "query the reported scans", err)
 	var resp wire.ScanQueryResponse
-	if err := json.Unmarshal([]byte(out), &resp); err != nil {
-		testutil.FailErr(t, "decode scan_query", err)
-	}
-	if resp.ScanID != "scan-sca-1" {
+	testutil.FailErr(t, "decode scan_query", json.Unmarshal([]byte(out), &resp))
+	if resp.ScanID != "scan-"+string(wire.CodeScanStatusComplete) {
 		t.Fatalf("scan_id = %q", resp.ScanID)
 	}
 }

@@ -135,7 +135,7 @@ Promotion checks current evidence, conflicts and the syntax health of the prepar
 
 ### Scan visibility (host inject)
 
-The host projects scan summary and freshness into the board and workflow; findings stay behind the scan tools, so prompts never grow with the repository ([Scan findings](scan-findings.md)).
+The board and workflow show scan summaries and freshness. A workflow worker receives the IDs of all bound scans and a separate list of completed scans it can query. The scan list reports when more results are visible. [Findings](scan-findings.md) stay behind the scan tools.
 
 ## Authority declared up front
 

@@ -294,11 +294,25 @@ func TestEnqueueBindsFullPassRequestersAtomically(t *testing.T) {
 		SessionID: "sess-atomic", WorkflowRunID: "run-atomic",
 	}))
 
-	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), api.CodeScan{
+	rec := api.CodeScan{
 		ID: "scan-atomic-1", CanonicalPath: canonical, ScannerID: "lycaon-sast",
 		Categories: []api.ScanCategory{api.ScanCategorySAST},
 		Status:     api.CodeScanStatusPending, CreatedAt: now, AssessmentID: passID,
-	}, nil, ""))
+	}
+	_, err := sqlDB.ExecContext(t.Context(), `CREATE TRIGGER reject_binding BEFORE INSERT ON workflow_scan_bindings
+		BEGIN SELECT RAISE(ABORT, 'binding unavailable'); END`)
+	testutil.FailErr(t, "interrupt workflow binding", err)
+	if err := store.Runs.Insert(t.Context(), rec, nil, ""); err == nil {
+		t.Fatal("insert succeeded without the workflow binding")
+	}
+	partial, err := store.Reads.ListBySessionID(t.Context(), "sess-atomic")
+	testutil.FailErr(t, "read session after rollback", err)
+	if len(partial) != 0 {
+		t.Fatalf("partially visible scan after failed binding: %+v", partial)
+	}
+	_, err = sqlDB.ExecContext(t.Context(), "DROP TRIGGER reject_binding")
+	testutil.FailErr(t, "restore workflow binding", err)
+	testutil.FailErr(t, "insert same scan after recovery", store.Runs.Insert(t.Context(), rec, nil, ""))
 
 	bySession, err := store.Reads.ListBySessionID(t.Context(), "sess-atomic")
 	testutil.FailErr(t, "ListBySessionID", err)
