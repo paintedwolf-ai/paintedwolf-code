@@ -120,7 +120,7 @@ func (f *layeredWorkerFixture) claimChild(t *testing.T, baseID string) *api.Work
 	child, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "claim stacked branch", err)
 	if f.db != nil {
-		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = '' WHERE id IN (?, ?) AND parent_session_id = 'stacked-coord'`, baseID, id)
+		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = NULL WHERE id IN (?, ?) AND parent_session_id = 'stacked-coord'`, baseID, id)
 		testutil.FailErr(t, "restore parent_session_id", err)
 	}
 	next, ok := f.queue.reads.Get(id)
