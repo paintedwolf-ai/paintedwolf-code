@@ -32,6 +32,7 @@ const (
 type Reason string
 
 const (
+	ReasonStopped        Reason = "stopped"
 	ReasonStoppedByAgent Reason = "stopped_by_agent"
 	ReasonStoppedByUser  Reason = "stopped_by_user"
 	ReasonTimedOut       Reason = "timed_out"

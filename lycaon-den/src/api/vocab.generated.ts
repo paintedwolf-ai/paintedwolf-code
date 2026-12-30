@@ -1053,6 +1053,7 @@ export const ATTENTION_REASON = {
 export const BACKGROUND_PROCESS_TERMINATION_REASON = {
   EXITED: "exited",
   TIMED_OUT: "timed_out",
+  STOPPED: "stopped",
   STOPPED_BY_AGENT: "stopped_by_agent",
   STOPPED_BY_USER: "stopped_by_user",
   CHAT_DELETED: "chat_deleted",

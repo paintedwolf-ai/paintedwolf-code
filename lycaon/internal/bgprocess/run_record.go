@@ -78,7 +78,7 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 	switch {
 	case stopped == TerminationAppQuit, errors.Is(cause, ErrRegistryClosed):
 		return processruns.ReasonHostStopping
-	case stopped == TerminationStoppedByAgent, stopped == TerminationStoppedByUser:
+	case stopped == TerminationStopped, stopped == TerminationStoppedByAgent, stopped == TerminationStoppedByUser:
 		return processruns.ReasonStartCanceled
 	case stopped == TerminationRootDetached, stopped.RunReason() == processruns.ReasonSessionEnded,
 		errors.Is(cause, ErrTeardownInProgress):
@@ -203,6 +203,8 @@ func (r *Output) recordEnd(ctx context.Context, proc *Process, end processruns.E
 // nothing stopped.
 func (r TerminationReason) RunReason() processruns.Reason {
 	switch r {
+	case TerminationStopped:
+		return processruns.ReasonStopped
 	case TerminationStoppedByAgent:
 		return processruns.ReasonStoppedByAgent
 	case TerminationStoppedByUser:

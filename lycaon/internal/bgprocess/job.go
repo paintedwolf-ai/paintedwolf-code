@@ -26,6 +26,7 @@ type TerminationReason string
 const (
 	TerminationExited          TerminationReason = confine.TerminationExited
 	TerminationTimedOut        TerminationReason = "timed_out"
+	TerminationStopped         TerminationReason = "stopped"
 	TerminationStoppedByAgent  TerminationReason = "stopped_by_agent"
 	TerminationStoppedByUser   TerminationReason = "stopped_by_user"
 	TerminationChatDeleted     TerminationReason = "chat_deleted"
@@ -39,7 +40,8 @@ const (
 // IsStopped reports whether termination was requested rather than reached by process exit or timeout.
 func (r TerminationReason) IsStopped() bool {
 	switch r {
-	case TerminationStoppedByAgent,
+	case TerminationStopped,
+		TerminationStoppedByAgent,
 		TerminationStoppedByUser,
 		TerminationChatDeleted,
 		TerminationProjectDeleted,

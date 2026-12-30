@@ -398,7 +398,7 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 	var failedExecutable string
 	switch {
 	case ctx.Err() != nil:
-		termination = string(bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationStoppedByAgent))
+		termination = string(bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationStopped))
 	case run == nil:
 		failed = []string{commandLine}
 	case len(run.Stages) == 1:

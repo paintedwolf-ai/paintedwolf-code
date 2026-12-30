@@ -62,13 +62,13 @@ func (r *Terminal) runPTYCapture(
 			return fmt.Errorf("sealed pty did not stop after %s", reason)
 		}
 	}
-	stopReason := TerminationReasonFromContext(ctx, TerminationStoppedByAgent)
+	stopReason := TerminationReasonFromContext(ctx, TerminationStopped)
 	defer func() {
 		_ = stopAndWait(stopReason)
 	}()
 	finished, err := r.Lifecycle.Await(ctx, sessionID, handle, limit)
 	if err != nil {
-		_ = stopAndWait(TerminationReasonFromContext(ctx, TerminationStoppedByAgent))
+		_ = stopAndWait(TerminationReasonFromContext(ctx, TerminationStopped))
 		return PTYCaptureResult{}, err
 	}
 	var timedOutScreen *ScreenSnapshot
