@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"

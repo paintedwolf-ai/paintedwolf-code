@@ -471,7 +471,7 @@ func (s *Service) buildLaneBinding(
 	state, incarnation := StateVolumeUnavailable, ""
 	var roots []Root
 	if err := workspace.BranchVolumeAvailable(s.dataDir, branchRoot); err == nil {
-		state, incarnation = s.classifyLaneState(&latest, bindingTask, branchRoot, laneGen, volumePresent)
+		state, incarnation = s.classifyLaneState(&latest, bindingTask, branchRoot, laneGen)
 		roots = s.descriptorRoots(ctx, bindingTask, branchRoot)
 	} else if !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
 		return laneBinding{}, err
@@ -502,32 +502,19 @@ func (s *Service) classifyLaneState(
 	branchRoot string,
 	laneGen int64,
 ) (State, string) {
+	if branchRoot != "" {
+		if snap, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
+			return StateRecovering, ""
+		}
+	}
 	if latest != nil && (latest.WorkspacePreparation != nil ||
 		(branchRoot == "" && latest.Status.IsExecuting())) {
 		return StatePreparing, ""
 	}
-	if branchRoot != "" && !volumePresent(branchRoot) {
-		return StateVolumeUnavailable, ""
+	if branchRoot != "" && workspace.BranchTreePresent(branchRoot) {
+		return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
 	}
-	if branchRoot != "" {
-		state, err := workspace.BranchWorkspaceState(branchRoot)
-		if err != nil {
-			s.logBranchTreeReadErr(branchRoot, err)
-			// The files may still be there.
-			return StateRecovering, ""
-		}
-		s.clearBranchTreeReadErr(branchRoot)
-		if state.NeedsRecovery() && (bindingTask == nil || state.Availability != workspace.BranchAbsent) {
-			return StateRecovering, ""
-		}
-		if state.Availability == workspace.BranchEvicted {
-			return StateCleared, ""
-		}
-		if state.Availability == workspace.BranchPresent {
-			return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
-		}
-	}
-	if bindingTask != nil && strings.TrimSpace(bindingTask.WorkspaceOverlayPath) != "" {
+	if worker.BranchRecoverable(bindingTask) {
 		return StateCleared, ""
 	}
 	return StateGone, ""
