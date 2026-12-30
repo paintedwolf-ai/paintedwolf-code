@@ -117,7 +117,9 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 		}
 		dirPrimary := t.TempDir()
 		dirSecondA := t.TempDir()
-		dirSecondB := t.TempDir()
+		dirSecondB := dirSecondA + " "
+		testutil.FailErr(t, "create distinct folder", os.Mkdir(dirSecondB, 0o700))
+		t.Cleanup(func() { testutil.FailErr(t, "remove distinct folder", os.Remove(dirSecondB)) })
 		laneRoots := []projectroot.RootRef{
 			{ID: "r1", Label: "primary", Path: dirPrimary, IsPrimary: true},
 			{ID: "r2", Label: "secondary", Path: dirSecondA},
