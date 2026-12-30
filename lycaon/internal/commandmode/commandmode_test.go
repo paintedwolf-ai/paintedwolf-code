@@ -186,3 +186,36 @@ func TestMutatingMixedModeInvocationsFollowDeclaredModes(t *testing.T) {
 		t.Fatal("no declared mode option resolved")
 	}
 }
+
+func TestBindSearchArgvPreservesSignedCountOperandPositions(t *testing.T) {
+	spec := loadCatalogLookup().specs["find"]
+	cases := []struct {
+		name string
+		argv []string
+		want []string
+	}{
+		{
+			name: "positive_then_negative_same_magnitude",
+			argv: []string{"find", "tree", "-depth", "+1", "-depth", "-1"},
+			want: []string{"tree", "+1", "-1"},
+		},
+		{
+			name: "negative_then_positive_same_magnitude",
+			argv: []string{"find", "tree", "-depth", "-1", "-depth", "+1"},
+			want: []string{"tree", "-1", "+1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := make(commandprogram.Fields, len(tc.argv))
+			for i, w := range tc.argv {
+				fields[i] = commandprogram.Field{Value: w}
+			}
+			bound, err := BindSearchArgv(spec, fields)
+			testutil.FailErr(t, "BindSearchArgv", err)
+			if got := bound.Operands().Values(); !slices.Equal(got, tc.want) {
+				t.Fatalf("BindSearchArgv(%q) operands = %q, want %q", tc.argv, got, tc.want)
+			}
+		})
+	}
+}
