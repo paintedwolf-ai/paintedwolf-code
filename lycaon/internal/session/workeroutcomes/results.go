@@ -191,13 +191,13 @@ func (m *Results) workerCycleCompletingJobID(ctx context.Context, sessionID stri
 }
 
 // TaskByID returns a worker job snapshot for outcome bridging.
-func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
+func (m *Results) TaskByID(ctx context.Context, jobID string) (SummaryInput, bool, error) {
 	if m == nil || m.tasks == nil {
-		return SummaryInput{}, false
+		return SummaryInput{}, false, nil
 	}
-	task, ok := m.tasks.Get(jobID)
-	if !ok {
-		return SummaryInput{}, false
+	task, ok, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil || !ok || task == nil {
+		return SummaryInput{}, false, err
 	}
 	out := SummaryInput{
 		JobID:           task.ID,
@@ -222,7 +222,7 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
 		out.GroundingOut = task.Result.Grounding
 	}
-	return out, true
+	return out, true, nil
 }
 
 // ProjectResult projects a committed result to the parent transcript.
