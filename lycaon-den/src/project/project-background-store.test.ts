@@ -1431,4 +1431,164 @@ describe("project-background-store", () => {
     await Promise.all([external, r1, r2]);
     expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe("bg_fresh");
   });
+
+  it("reads once more when a started command without a row arrives during resync and does not loop on failure", async () => {
+    let resolveInitial!: (resp: ProjectBackgroundProcessListResponse) => void;
+    let calls = 0;
+    const listProjectBackgroundProcesses = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return await new Promise<ProjectBackgroundProcessListResponse>((resolve) => {
+          resolveInitial = resolve;
+        });
+      }
+      if (calls === 2) {
+        return {
+          revision: 2,
+          processes: [makeProcess({ process_id: "bg_started", command: "vite" })],
+        };
+      }
+      throw new Error("follow-up failed");
+    });
+    const client = stubClient({ listProjectBackgroundProcesses });
+
+    const initial = resyncProjectBackground(client, "proj_1");
+    applyProjectBackgroundEvent(
+      {
+        project_id: "proj_1",
+        process_id: "bg_started",
+        session_id: "sess_1",
+        action: "started",
+        revision: 2,
+        running: true,
+      },
+      client,
+    );
+    resolveInitial({ revision: 1, processes: [] });
+    await initial;
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(listProjectBackgroundProcesses).toHaveBeenCalledTimes(2);
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe("bg_started");
+
+    // A second started event whose follow-up fails must not loop.
+    let resolveNext!: (resp: ProjectBackgroundProcessListResponse) => void;
+    listProjectBackgroundProcesses.mockImplementationOnce(
+      () => new Promise<ProjectBackgroundProcessListResponse>((resolve) => { resolveNext = resolve; }),
+    );
+    listProjectBackgroundProcesses.mockRejectedValueOnce(new Error("offline"));
+    const second = resyncProjectBackground(client, "proj_1");
+    applyProjectBackgroundEvent(
+      {
+        project_id: "proj_1",
+        process_id: "bg_failed_followup",
+        session_id: "sess_1",
+        action: "started",
+        revision: 4,
+        running: true,
+      },
+      client,
+    );
+    resolveNext({ revision: 3, processes: [] });
+    await second;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listProjectBackgroundProcesses).toHaveBeenCalledTimes(4);
+  });
+
+  it("assigns ended_at on ended events so processes ending in reverse start order sort by end time", () => {
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 1,
+      processes: [
+        makeProcess({ process_id: "bg_early", started_at: "2026-01-01T00:00:01Z" }),
+        makeProcess({ process_id: "bg_late", started_at: "2026-01-01T00:00:05Z" }),
+      ],
+    });
+
+    // End the later-started process first, then the earlier-started process second.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_late",
+      session_id: "sess_1",
+      action: "ended",
+      revision: 2,
+      running: false,
+      exit_code: 0,
+    });
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_early",
+      session_id: "sess_1",
+      action: "ended",
+      revision: 3,
+      running: false,
+      exit_code: 0,
+    });
+
+    const ended = projectBackgroundFor("proj_1").recentlyEnded;
+    expect(ended.map((p) => p.process_id)).toEqual(["bg_early", "bg_late"]);
+    expect(ended[0]?.ended_at).toBeTruthy();
+    expect(ended[1]?.ended_at).toBeTruthy();
+  });
+
+  it("clears stopping state and refreshes when stop reply reports the process is already not running", async () => {
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 1,
+      processes: [makeProcess({ process_id: "bg_done", running: true })],
+    });
+    const listProjectBackgroundProcesses = vi.fn(async () => ({
+      revision: 2,
+      processes: [
+        makeProcess({
+          process_id: "bg_done",
+          running: false,
+          ended_at: "2026-01-01T00:01:00Z",
+          exit_code: 0,
+        }),
+      ],
+    }));
+    const client = stubClient({
+      stopProjectBackgroundProcess: vi.fn(async () => ({
+        process_id: "bg_done",
+        stop_requested: false,
+        running: false,
+        exit_code: 0,
+      })),
+      listProjectBackgroundProcesses,
+    });
+
+    const ok = await stopProjectBackgroundCommand(client, "proj_1", "bg_done");
+    expect(ok).toBe(true);
+    expect(projectBackgroundFor("proj_1").stoppingIds.has("bg_done")).toBe(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listProjectBackgroundProcesses).toHaveBeenCalledTimes(1);
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+  });
+
+  it("does not subtract a short-lived post-baseline job from pre-hydration fallback count", () => {
+    // Baseline summary says 1 job is running; a new post-baseline job starts and ends before hydration.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_short",
+      session_id: "sess_1",
+      action: "started",
+      revision: 2,
+      running: true,
+      process: makeProcess({ process_id: "bg_short", session_id: "sess_1", running: true }),
+    });
+    expect(sessionRunningBackgroundCount("proj_1", "sess_1", 1)).toBe(2);
+
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_short",
+      session_id: "sess_1",
+      action: "ended",
+      revision: 3,
+      running: false,
+      exit_code: 0,
+    });
+    expect(sessionRunningBackgroundCount("proj_1", "sess_1", 1)).toBe(1);
+  });
 });

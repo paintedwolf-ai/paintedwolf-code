@@ -512,6 +512,13 @@ describe("folded counts on an activity's outcome", () => {
     expect(toolCompletionLabel(activity({ job_handle: "job" }, { outputReads: 1 }), "counts")).toBe("Completed · exit 0 · 1 output read");
   });
 
+  it("marks an evicted command-activity job as completed once session background processes hydrate", () => {
+    const running = activity({ job_handle: "evicted-job", state: "running" }, {}, { status: "running" });
+    expect(toolPartDisplayStatus(running, "hydrated-sess")).toBe("running");
+    applyBackgroundProcessOutputs("hydrated-sess", []);
+    expect(toolPartDisplayStatus(running, "hydrated-sess")).toBe("completed");
+  });
+
   it("presents generic command outcomes without losing specific exit details", () => {
     expect(toolCompletionLabel(activity({ state: "failed", outcome: "Failed" }))).toBe("Did not complete");
     expect(toolCompletionLabel(activity({ state: "refused", outcome: "Refused" }))).toBe("Declined");
