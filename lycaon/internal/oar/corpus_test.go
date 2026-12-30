@@ -2,6 +2,7 @@ package oar
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -111,4 +112,42 @@ func TestFixtureMalformedExpectedValuesAreRefused(t *testing.T) {
 			t.Fatal("expected.error = null silently accepted a prepare failure")
 		}
 	})
+}
+
+func TestLoadFixturesDirRejectsDuplicateIDs(t *testing.T) {
+	dir := t.TempDir()
+	const fx = `{"id":"dup-id","hints":[{"spec_version":"1.0","id":"H","kind":"hint","what":"static"}],"input":{"anchor":"tool.pre_invoke","facts":{"tool":"read"}},"expected":{"decision":"none"}}`
+	testutil.FailErr(t, "write a.json", os.WriteFile(filepath.Join(dir, "a.json"), []byte(fx), 0o600))
+	testutil.FailErr(t, "write b.json", os.WriteFile(filepath.Join(dir, "b.json"), []byte(fx), 0o600))
+	if _, err := LoadFixturesDir(dir); err == nil {
+		t.Fatal("LoadFixturesDir accepted duplicate fixture IDs")
+	}
+}
+
+func TestExpressionGrammarIdentifiersStartingWithInAndNestedConditionals(t *testing.T) {
+	ensureCatalog(t)
+	raw := `{
+		"id": "in-prefix-and-nested-ternary",
+		"rule": {
+			"spec_version": "1.0",
+			"id": "GRAMMAR_RULE",
+			"kind": "policy",
+			"on": "tool.pre_invoke",
+			"selector": {},
+			"requires_facts": ["test.input_count", "test.inner_flag"],
+			"when": "(test.input_count > 1 ? (test.inner_flag ? 10 : 20) : 30) == 10",
+			"effect": "block"
+		},
+		"input": {
+			"anchor": "tool.pre_invoke",
+			"facts": {"tool": "read", "test.input_count": 2, "test.inner_flag": true},
+			"host_facts": {"test.input_count": "int", "test.inner_flag": "bool"}
+		},
+		"expected": {"decision": "block"}
+	}`
+	fx, err := decodeFixture([]byte(raw))
+	testutil.FailErr(t, "decode grammar fixture", err)
+	runner, err := NewConformanceRunner("")
+	testutil.FailErr(t, "runner", err)
+	testutil.FailErr(t, "run grammar fixture", runner.RunFixture(t.Context(), fx))
 }

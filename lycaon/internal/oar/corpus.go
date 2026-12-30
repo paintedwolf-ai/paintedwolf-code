@@ -125,6 +125,9 @@ func LoadFixturesDir(dir string) ([]ConformanceFixture, error) {
 		out = append(out, fx)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if err := ValidateUniqueFixtureIDs(out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
