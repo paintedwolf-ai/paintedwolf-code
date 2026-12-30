@@ -10,10 +10,14 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func attachWorkerScanDigest(ctx context.Context, out inject.WorkerLegContext, projectDir, workflowRunID string, list scan.WorkerScanLister) (inject.WorkerLegContext, error) {
-	if list == nil || strings.TrimSpace(projectDir) == "" {
+// WorkerScans binds the scan reader to the worker's current invocation scope.
+type WorkerScans func(context.Context, *api.Session) (scan.WorkerScanLister, error)
+
+func attachWorkerScanDigest(ctx context.Context, out inject.WorkerLegContext, sess *api.Session, workflowRunID string, bind WorkerScans) (inject.WorkerLegContext, error) {
+	if bind == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
 		return out, nil
 	}
 	var readers []string
@@ -25,12 +29,15 @@ func attachWorkerScanDigest(ctx context.Context, out inject.WorkerLegContext, pr
 	if len(readers) == 0 {
 		return out, nil
 	}
+	list, err := bind(ctx, sess)
+	if err != nil || list == nil {
+		return out, err
+	}
 	var lines []string
-	var err error
 	if workflowRunID = strings.TrimSpace(workflowRunID); workflowRunID != "" {
 		lines, err = scan.WorkflowWorkerScanDigest(ctx, list, workflowRunID)
 	} else {
-		lines, err = scan.WorkerScanDigest(ctx, list, projectDir)
+		lines, err = scan.WorkerScanDigest(ctx, list, sess.WorkspacePath)
 	}
 	if err != nil || len(lines) == 0 {
 		return out, err

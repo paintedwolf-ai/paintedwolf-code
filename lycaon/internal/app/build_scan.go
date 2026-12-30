@@ -9,9 +9,11 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (b *serveBuilder) wireScan() error {
@@ -61,6 +63,18 @@ func (b *serveBuilder) wireScan() error {
 			b.scanning.Obligation.ReconcileProofs = b.scanning.Cadence.ReconcilePassRootProofs
 		}
 	}
+	views := scantoolapi.ResultViews{
+		Reads:        b.scanning.Store.Reads,
+		FullPasses:   b.scanning.Store.FullPasses,
+		ResolveScope: roots.toolScope,
+	}
+	b.workerRuntime.ContextLoader.Scans = func(ctx context.Context, sess *api.Session) (scanbase.WorkerScanLister, error) {
+		tctx, err := roots.workerScanContext(ctx, sess)
+		if err != nil || tctx.Identity.Agent == "" {
+			return nil, err
+		}
+		return views.WorkerScans(ctx, tctx, b.scanning.Coordinator)
+	}
 	scanProvider := &scanrecords.Provider{
 		Coordinator: b.scanning.Coordinator,
 		Passes:      b.scanning.Store.FullPasses,
@@ -100,7 +114,7 @@ func (b *serveBuilder) wireScan() error {
 			return roots.sessionScope(ctx, tctx)
 		})
 	})
-	if err := b.scanning.RegisterTools(b.execution.Host.Registry, b.execution.Rejections, b.settings.Service, b.workflows.Manager.Inventory, roots.toolScope); err != nil {
+	if err := b.scanning.RegisterTools(b.execution.Host.Registry, b.execution.Rejections, b.settings.Service, b.workflows.Manager.Inventory, views); err != nil {
 		return err
 	}
 	return b.workflows.RegisterTools(b.execution.Host.Registry, b.execution.Host.Boundary, b.storage.Sessions.Sessions, b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects))

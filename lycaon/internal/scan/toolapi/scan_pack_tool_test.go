@@ -340,7 +340,7 @@ func TestScanPackPassBelongsToTheSessionsProject(t *testing.T) {
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600))
 	store := scanbase.NewSQLStore(sqlDB)
 	coord := newTestCoordinator(t, store, staticHead{sha: "abc"})
-	scanners := &fanOutMockRegistry{scanners: []scanbase.CodeScanner{&scantest.MockScanner{IDVal: "lycaon-sast"}}}
+	scanners := &fanOutMockRegistry{scanners: []scanbase.CodeScanner{&scantest.MockScanner{IDVal: "lycaon-sast", CategoryList: []api.ScanCategory{api.ScanCategorySAST}}}}
 	cadence := scancadence.New(store, coord, scanners, nil, scancfg.DefaultGatesConfig(), nil)
 	roots := map[string]string{"proj-a": "root-a", "proj-b": "root-b"}
 	cadence.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
@@ -353,8 +353,14 @@ func TestScanPackPassBelongsToTheSessionsProject(t *testing.T) {
 		scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, scanners, cadence, nil, nil, nil))
 	tctx := scanToolContext("sess-1", dir)
 	tctx.Identity.ProjectID = "proj-a"
-	_, err := reg.Run(t.Context(), "scan_pack", map[string]any{"categories": []any{"all"}}, tctx)
+	body, err := reg.Run(t.Context(), "scan_pack", map[string]any{"categories": []any{"sast", "secret"}}, tctx)
 	testutil.FailErr(t, "scan_pack", err)
+	var receipt scantoolapi.ScanPackToolResult
+	testutil.FailErr(t, "decode receipt", json.Unmarshal([]byte(body), &receipt))
+	if len(receipt.UncoveredRoots) != 1 || receipt.UncoveredRoots[0].RootID != "root-a" ||
+		len(receipt.UncoveredRoots[0].MissingCategories) != 1 || receipt.UncoveredRoots[0].MissingCategories[0] != api.ScanCategorySecret {
+		t.Fatalf("scan_pack lost category obligations: %+v", receipt)
+	}
 	for projectID, want := range map[string]int{"proj-a": 1, "proj-b": 0} {
 		passes, err := store.FullPasses.ListPassesWithScansForProject(t.Context(), projectID, scanbase.PassStatusOptions{})
 		testutil.FailErr(t, "passes of "+projectID, err)

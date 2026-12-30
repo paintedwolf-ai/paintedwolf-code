@@ -40,10 +40,14 @@ func (v ResultViews) runScanPack(
 		return "", err
 	}
 	selection := scanbase.SelectedScanners(ctx, scannerReg, projectDir)
-	var selectionFault string
+	var unread *scancatalog.UnreadSelectionError
 	selected := selection.Scanners(func(cause *scancatalog.UnreadSelectionError) {
-		selectionFault = cause.Error()
+		unread = cause
 	})
+	selectionFault := ""
+	if unread != nil {
+		selectionFault = unread.Error()
+	}
 	categories, err := scanbase.ParseScanCategoryArgs(args["categories"])
 	if err != nil {
 		return "", scanbase.FormatPackReject(&scanbase.PackReject{
@@ -64,7 +68,7 @@ func (v ResultViews) runScanPack(
 				"categories":           categoryStrings(categories),
 				"project_dir":          scanRootDisplay(tctx),
 				"engines":              strings.Join(ids, ", "),
-				"scan_no_engines":      len(ids) == 0 && selectionFault == "",
+				"scan_no_engines":      len(ids) == 0 && unread == nil,
 				"scan_selection_fault": selectionFault,
 				"valid_categories":     packCategoryHintList(selected),
 			},
@@ -95,8 +99,9 @@ func (v ResultViews) runScanPack(
 		}
 		return v.waitForScanPackReceipt(ctx, ids, options, scanPackWaitDuration(args["timeout_ms"]))
 	}
-	pass, err := full.RequestFull(ctx, projectDir, ScannerIDs(scanners), api.ScanTriggerScanPack,
-		scanbase.FullScanContext{SessionID: sessionID, ProjectID: strings.TrimSpace(tctx.Identity.ProjectID)})
+	pass, err := full.RequestFull(ctx, projectDir, nil, api.ScanTriggerScanPack, scanbase.FullScanContext{
+		SessionID: sessionID, ProjectID: strings.TrimSpace(tctx.Identity.ProjectID), Categories: categories,
+	})
 	if err != nil {
 		return "", err
 	}

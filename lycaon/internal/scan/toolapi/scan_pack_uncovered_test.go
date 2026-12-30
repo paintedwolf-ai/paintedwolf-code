@@ -74,29 +74,15 @@ func TestFullPassReceiptReportsIncompleteCoverageForUncoveredFolder(t *testing.T
 			raw, err := views.SummarizeFullPass(ctx, "pass-partial", view, nil)
 			testutil.FailErr(t, "SummarizeFullPass", err)
 
-			var got map[string]any
-			testutil.FailErr(t, "unmarshal receipt", json.Unmarshal([]byte(raw), &got))
-
-			if got["coverage_status"] != string(api.ScanCoveragePartial) {
-				t.Fatalf("coverage_status = %v, want %q (receipt=%s)", got["coverage_status"], api.ScanCoveragePartial, raw)
-			}
 			var receipt scantoolapi.ScanPackToolResult
 			testutil.FailErr(t, "read uncovered folders", json.Unmarshal([]byte(raw), &receipt))
 			if len(receipt.UncoveredRoots) != 1 || receipt.UncoveredRoots[0].RootID != "root-b" ||
 				len(receipt.UncoveredRoots[0].MissingCategories) != 1 || receipt.UncoveredRoots[0].MissingCategories[0] != api.ScanCategorySAST {
 				t.Fatalf("coverage gaps = %+v", receipt.UncoveredRoots)
 			}
-			if len(tc.findings) > 0 {
-				if fc, _ := got["findings_count"].(float64); int(fc) != len(tc.findings) {
-					t.Fatalf("findings_count = %v, want %d", got["findings_count"], len(tc.findings))
-				}
-				if fs, _ := got["findings_stored"].(float64); int(fs) != len(tc.findings) {
-					t.Fatalf("findings_stored = %v, want %d", got["findings_stored"], len(tc.findings))
-				}
-				findings, _ := got["findings"].([]any)
-				if len(findings) != len(tc.findings) {
-					t.Fatalf("full-view findings = %d, want %d", len(findings), len(tc.findings))
-				}
+			if want := len(tc.findings); receipt.CoverageStatus != api.ScanCoveragePartial ||
+				receipt.FindingsCount != want || receipt.FindingsStored != want || len(receipt.Findings) != want {
+				t.Fatalf("partial receipt, want %d findings: %+v", want, receipt)
 			}
 		})
 	}

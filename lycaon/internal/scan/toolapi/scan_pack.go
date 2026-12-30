@@ -106,6 +106,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		ScanIDs:         make([]string, 0, len(scopedPass.Members)),
 		PerScan:         make([]ScanPackPerScan, 0, len(scopedPass.Members)),
 		SelectionUnread: options.selectionFault,
+		UncoveredRoots:  uncoveredPassRoots(scopedPass.RequiredRoots),
 	}
 	var (
 		records               []*api.CodeScan
@@ -180,7 +181,6 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		out.WaitTimedOut = options.waitTimedOut
 		return encodeScanPackResult(ctx, out, options)
 	}
-	out.UncoveredRoots = uncoveredPassRoots(scopedPass.RequiredRoots)
 	scopedCoverage := scopedPass.Coverage()
 	if options.scope.Enforced {
 		scopedCoverage = coverageOfScopedScans(records, scopedPass.RequiredRoots, anyWithheld)
@@ -359,7 +359,6 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 	if len(scanIDs) == 0 {
 		return ScanPackToolResult{}, fmt.Errorf("no scan ids")
 	}
-	loaded := make([]*api.CodeScan, len(scanIDs))
 	loadedUnavailable := make([]bool, len(scanIDs))
 	var records []*api.CodeScan
 	anyWithheld := false
@@ -368,6 +367,9 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		rec, err := v.Reads.Get(ctx, id)
 		if err != nil {
 			return ScanPackToolResult{}, err
+		}
+		if rec == nil {
+			return ScanPackToolResult{}, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
 		}
 		var counts scanfindings.ScanCounts
 		if options.scope.Enforced {
@@ -386,10 +388,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		unavailable := scanDetailsUnavailable(rec, counts)
 		loadedUnavailable[i] = unavailable
 		anyDetailsUnavailable = anyDetailsUnavailable || unavailable
-		loaded[i] = rec
-		if rec != nil {
-			records = append(records, rec)
-		}
+		records = append(records, rec)
 	}
 	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
 	if err != nil {
@@ -402,13 +401,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		errMsg        string
 		perScan       []ScanPackPerScan
 	)
-	for i, id := range scanIDs {
-		rec := loaded[i]
-		if rec == nil {
-			anyRunning = true
-			perScan = append(perScan, ScanPackPerScan{ScanID: id, Status: api.CodeScanStatusPending})
-			continue
-		}
+	for i, rec := range records {
 		row, failed, recErr, err := perScanRowFromScan(rec, rootIDForPath(rootIDs, rec.CanonicalPath), options.full, loadedUnavailable[i])
 		if err != nil {
 			return ScanPackToolResult{}, err
@@ -433,7 +426,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		DetailsUnavailable: anyDetailsUnavailable,
 		Error:              errMsg,
 	}
-	if !anyRunning && !anyFailed && len(records) == len(scanIDs) {
+	if !anyRunning && !anyFailed {
 		if err := populateScanPackAggregate(ctx, v.Reads, records, rootIDs, options, &out); err != nil {
 			return ScanPackToolResult{}, err
 		}

@@ -53,46 +53,14 @@ func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx 
 	if err != nil {
 		return "", err
 	}
-	limit := scanbase.BoundedScanPageLimit(drilldownIntArg(args, "limit", 20))
-	query := scanbase.PageQuery{Limit: limit}
-	var scans []api.CodeScan
-	for {
-		page, err := coord.ListPage(ctx, []string{projectDir}, query)
-		if err != nil {
-			return "", err
-		}
-		if !scope.Enforced {
-			resp := NewListScansResponse(ctx, page.Scans)
-			resp.Truncated = page.NextCursor != ""
-			return marshalDrilldownJSON(resp)
-		}
-		for _, sc := range page.Scans {
-			folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, &sc)
-			if err != nil {
-				return "", err
-			}
-			if !allowed {
-				continue
-			}
-			if len(scans) == limit {
-				resp := NewListScansResponse(ctx, scans)
-				resp.Truncated = true
-				return marshalDrilldownJSON(resp)
-			}
-			full, err := coord.Get(ctx, sc.ID)
-			if err != nil {
-				return "", err
-			}
-			if full != nil {
-				narrowed, _, _ := scope.NarrowScan(*full, folder)
-				scans = append(scans, narrowed)
-			}
-		}
-		if page.NextCursor == "" {
-			return marshalDrilldownJSON(NewListScansResponse(ctx, scans))
-		}
-		query.Cursor = page.NextCursor
+	visible := visibleScans{Scope: scope, Coordinator: coord, Passes: v.FullPasses}
+	scans, truncated, err := visible.page(ctx, []string{projectDir}, drilldownIntArg(args, "limit", 20), true)
+	if err != nil {
+		return "", err
 	}
+	resp := NewListScansResponse(ctx, scans)
+	resp.Truncated = truncated
+	return marshalDrilldownJSON(resp)
 }
 
 func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tctx tools.ToolContext, coord scanbase.ScanCoordinator, rejectFmt *guidance.StaticRejectFormatter) (string, error) {

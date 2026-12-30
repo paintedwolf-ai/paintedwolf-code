@@ -36,19 +36,23 @@ func WorkerScanDigest(ctx context.Context, list ScanLister, projectDir string) (
 	}
 	s := scans[0]
 	summary := &api.BoardScanSummary{
-		Status:         s.Status,
-		CoverageStatus: s.CoverageStatus,
-		WarningSummary: s.WarningSummary,
-		Categories:     s.Categories,
-		FindingsCount:  s.FindingsCount,
-		Error:          strings.TrimSpace(s.Error),
-		Trigger:        s.Trigger,
-		CreatedAt:      s.CreatedAt,
-		CompletedAt:    s.CompletedAt,
-		StartedAt:      s.StartedAt,
-		LongRunning:    s.LongRunning,
+		AssessmentID:     s.AssessmentID,
+		SourceSnapshotID: s.SourceSnapshotID,
+		ScannerCount:     1,
+		Status:           s.Status,
+		CoverageStatus:   s.CoverageStatus,
+		WarningSummary:   s.WarningSummary,
+		Categories:       s.Categories,
+		FindingsCount:    s.FindingsCount,
+		Trigger:          s.Trigger,
+		CreatedAt:        s.CreatedAt,
+		CompletedAt:      s.CompletedAt,
+		StartedAt:        s.StartedAt,
+		LongRunning:      s.LongRunning,
 	}
 	ApplyBoardRollup(summary, &s)
+	locations := summary.TopLocations
+	summary.TopLocations = nil
 	digest := struct {
 		Summary *api.BoardScanSummary `json:"summary"`
 		IDs     []string              `json:"scan_ids,omitempty"`
@@ -56,7 +60,7 @@ func WorkerScanDigest(ctx context.Context, list ScanLister, projectDir string) (
 	}{Summary: summary}
 	if QueryableStatus(s.Status) {
 		digest.IDs = []string{s.ID}
-		digest.Paths = uniqueScanPaths(s.TopLocations, workerScanDigestMaxPaths)
+		digest.Paths = uniqueScanPaths(locations, workerScanDigestMaxPaths)
 	}
 	data, err := literaljson.Marshal(digest)
 	if err != nil {

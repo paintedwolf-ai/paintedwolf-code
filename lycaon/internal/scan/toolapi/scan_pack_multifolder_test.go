@@ -310,9 +310,9 @@ func TestFullPassReceiptRunningAndMissingWithUncovered(t *testing.T) {
 		if len(uncovered) != 1 || uncovered[0].(map[string]any)["root_id"] != "root-b" {
 			t.Fatalf("uncovered_roots = %#v, want [root-b] (receipt=%s)", got["uncovered_roots"], raw)
 		}
-		msg, _ := got["message"].(string)
-		if !strings.Contains(msg, "root-b") || !strings.Contains(msg, string(api.ScanCategorySAST)) {
-			t.Fatalf("message %q must name root-b and %s", msg, api.ScanCategorySAST)
+		categories, _ := uncovered[0].(map[string]any)["missing_categories"].([]any)
+		if len(categories) != 1 || categories[0] != string(api.ScanCategorySAST) {
+			t.Fatalf("missing categories = %+v", categories)
 		}
 	})
 }
