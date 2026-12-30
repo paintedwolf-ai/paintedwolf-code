@@ -680,7 +680,6 @@ describe("FilesTree Workers section UI", () => {
         summarySelection={briefingSelectionForBuffer(null, null, undefined)}
         onOpenSummaryLocation={vi.fn()}
         onOpenReviewFile={vi.fn()}
-        onRevertFile={vi.fn()}
         workspaceId="w1"
         roots={ROOTS}
         chatId="chat-nav"
