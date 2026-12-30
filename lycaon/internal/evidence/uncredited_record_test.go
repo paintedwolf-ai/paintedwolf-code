@@ -103,7 +103,8 @@ func TestUncreditedRecordKeyIncludesRootID(t *testing.T) {
 					Relation:     "source_changes",
 					EvidenceKind: "source",
 					Reason:       "aggregated",
-					DirectQuery:  "query-" + rootID,
+					Database:     "db-" + rootID,
+					Query:        "query-" + rootID,
 					RootID:       rootID,
 					ProgramID:    "prog-multi",
 					Turn:         1,
@@ -122,7 +123,7 @@ func TestUncreditedRecordKeyIncludesRootID(t *testing.T) {
 				gotRoot = rootID
 				return true
 			})
-			if !ok || got.Reason != "aggregated" || gotRoot != tc.other || got.DirectQuery != "query-"+tc.other {
+			if !ok || got.Reason != "aggregated" || gotRoot != tc.other || got.Database != "db-"+tc.other || got.Query != "query-"+tc.other {
 				t.Fatalf("after crediting %s: got %+v root=%q ok=%v, want %s", tc.first, got, gotRoot, ok, tc.other)
 			}
 		})
