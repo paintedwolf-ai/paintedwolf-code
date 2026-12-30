@@ -182,7 +182,8 @@ var gitChanges = []invariants.Invariant{{
 	// A change that a stopped request could interrupt would leave a state no
 	// one asked for. The compiler asks a changing command for an Effect; this
 	// covers what it cannot see.
-	Name: "git-changes-finish-once-begun",
+	Name:  "git-changes-finish-once-begun",
+	Claim: "Every repository mutation begins through gitstate.BeginMutation, uses its effect rather than the request context, and never runs a changing Git command as a read.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/gitstate", "BeginMutation"), invariants.Func("internal/gitstate", "Rehearse"),
 		invariants.Func("internal/gitlease", "Repository"), invariants.Func("internal/gitexec", "Change"),
@@ -190,6 +191,7 @@ var gitChanges = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Key: "internal/git:prepareLeasedOperation", Reason: "reads for the review; apply makes the change"},
 		{Key: "internal/git:prepareRestoreReview", Reason: "reads and prepares files beside the checkout; Restore makes the change"},
+		{Key: "internal/git:restoreReview.resolveTargets", Reason: "rehearses before/after trees in a private temporary directory; Restore makes the change"},
 		{Key: "internal/git:restoreReview.prepareFiles", Reason: "rehearses before/after trees in a private temporary directory; Restore makes the change"},
 		{Key: "internal/git:prepareOperation", Reason: "rehearses in a private copy of the repository"},
 		{Key: "internal/git:gitBranchManager.PushRef", Reason: "a push changes nothing here and stops with the request"},
@@ -241,7 +243,8 @@ var gitChanges = []invariants.Invariant{{
 }, {
 	// Git replaces an ignored file without asking, and no commit holds it. The
 	// check is a call of its own, so an operation could begin without it.
-	Name: "git-changes-ask-for-ignored-files",
+	Name:  "git-changes-ask-for-ignored-files",
+	Claim: "Every Git mutation that can write files in the working tree checks refuseReplacingIgnored before modifying the folder.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/gitstate", "BeginMutation"), invariants.Func("internal/git", "refuseReplacingIgnored"),
 	},

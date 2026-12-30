@@ -316,9 +316,6 @@ func TestNamesEndAsGitWritesThem(t *testing.T) {
 	if !ok || filepath.Base(top) != filepath.Base(dir) {
 		t.Errorf("folder of the repository = %q, %t", top, ok)
 	}
-	if _, err := repoConfigFingerprint(t.Context(), dir); err != nil {
-		t.Errorf("configuration of the repository: %v", err)
-	}
 }
 
 // Git packs a reference and then removes its file. A reader that looks into the

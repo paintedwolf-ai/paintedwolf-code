@@ -195,10 +195,6 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 		testutil.FailErr(t, "write commondir", os.WriteFile(filepath.Join(wtGitDir, "commondir"), []byte("../..\n"), 0o600))
 		testutil.FailErr(t, "write wt HEAD", os.WriteFile(filepath.Join(wtGitDir, "HEAD"), []byte("ref: refs/heads/shared\n"), 0o600))
 
-		ownRef := filepath.Join(wtGitDir, "refs", "bisect", "bad")
-		testutil.FailErr(t, "mkdir worktree refs/bisect", os.MkdirAll(filepath.Dir(ownRef), 0o755))
-		testutil.FailErr(t, "write worktree bisect ref", os.WriteFile(ownRef, []byte(oid+"\n"), 0o600))
-
 		wtDir := t.TempDir()
 		testutil.FailErr(t, "write wt .git file", os.WriteFile(filepath.Join(wtDir, ".git"), []byte("gitdir: "+wtGitDir+"\n"), 0o600))
 
@@ -210,10 +206,10 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 		if _, cleared := clearBisectRefsFast(wtDir); !cleared {
 			t.Fatal("clearBisectRefsFast failed in linked worktree")
 		}
-		if _, err := os.Stat(ownRef); !os.IsNotExist(err) {
+		if _, err := os.Stat(wtBisectRef); !os.IsNotExist(err) {
 			t.Fatalf("bisect ref of the linked worktree is left, stat err = %v", err)
 		}
-		if _, err := os.Stat(bisectRef); err != nil {
+		if _, err := os.Stat(commonBisectRef); err != nil {
 			t.Fatalf("bisect ref of the main worktree is gone: %v", err)
 		}
 	})
