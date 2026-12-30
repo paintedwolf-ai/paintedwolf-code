@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,11 +29,16 @@ func (s Skill) MarkdownResources() ([]string, error) {
 	if s.Project || s.resourceFS == nil || strings.TrimSpace(s.resourceRoot) == "" {
 		return nil, nil
 	}
+	// An inventoried template must still be read even if it disappears
+	// before validation. A partial inventory also needs the rest of the tree.
+	out := slices.Clone(s.templates)
+	if !s.ResourcesIncomplete {
+		return out, nil
+	}
 	refsRoot := "references"
 	if s.resourceRoot != "." {
 		refsRoot = path.Join(s.resourceRoot, "references")
 	}
-	var out []string
 	err := fs.WalkDir(s.resourceFS, refsRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == refsRoot && d == nil && errors.Is(err, fs.ErrNotExist) {
@@ -68,7 +74,8 @@ func (s Skill) MarkdownResources() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list references for skill %q: %w", s.Name, err)
 	}
-	return out, nil
+	sort.Strings(out)
+	return slices.Compact(out), nil
 }
 
 // ResourceCatalog holds the bounded display list shown on skill activation.
@@ -76,6 +83,7 @@ type ResourceCatalog struct {
 	Visible    []string
 	Omitted    int
 	Incomplete bool
+	templates  []string
 }
 
 // DiscoverBundledResources builds the bounded display list for a skill directory.
@@ -104,13 +112,7 @@ func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
 			incomplete = true
 			return nil
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() {
+		if info.Mode()&os.ModeSymlink != 0 || d.IsDir() {
 			return nil
 		}
 		if !info.Mode().IsRegular() {
@@ -128,6 +130,11 @@ func DiscoverBundledResources(fsys fs.FS, root string) ResourceCatalog {
 	})
 	sort.Strings(found)
 	catalog := ResourceCatalog{Incomplete: incomplete, Visible: found}
+	for _, name := range found {
+		if isPackMarkdownResource(name) {
+			catalog.templates = append(catalog.templates, name)
+		}
+	}
 	if len(found) > ResourceListMax {
 		catalog.Visible = found[:ResourceListMax:ResourceListMax]
 		if !incomplete {

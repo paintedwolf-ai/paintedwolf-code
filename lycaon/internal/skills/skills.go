@@ -34,6 +34,7 @@ type Skill struct {
 	Project             bool
 	// UserProvided marks project skills and skills from non-stock packs.
 	UserProvided        bool
+	templates           []string
 	resourceFS          fs.FS
 	resourceRoot        string
 	resourceHostRoot    string
@@ -172,6 +173,7 @@ func (s *Skill) BindResources(fsys fs.FS, root string, catalog ResourceCatalog, 
 	s.Resources = append([]string(nil), catalog.Visible...)
 	s.ResourcesOmitted = catalog.Omitted
 	s.ResourcesIncomplete = catalog.Incomplete
+	s.templates = catalog.templates
 	s.resourceFS = fsys
 	s.resourceRoot = root
 	s.resourceHostRoot = hostRoot

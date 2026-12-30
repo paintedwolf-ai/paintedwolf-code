@@ -196,6 +196,15 @@ func TestResourceNamesAndReferenceWalkFailures(t *testing.T) {
 	if len(refs) != 0 {
 		t.Fatalf("unexpected references: %v", refs)
 	}
+	writeResourceFiles(t, filepath.Join(root, "assets"), ResourceWalkMax)
+	writeResourceFiles(t, filepath.Join(root, "references"), 1)
+	sk.BindResources(files, ".", DiscoverBundledResources(files, "."), "")
+	refs, err = sk.MarkdownResources()
+	testutil.FailErr(t, "validate beyond display limit", err)
+	if len(refs) != 1 || refs[0] != "references/f000.md" {
+		t.Fatalf("references past display bound: %v", refs)
+	}
+	testutil.FailErr(t, "move references", os.Rename(filepath.Join(root, "references"), filepath.Join(root, "moved")))
 	testutil.FailErr(t, "link references", os.Symlink(root, filepath.Join(root, "references")))
 	if _, err := sk.MarkdownResources(); err == nil {
 		t.Fatal("unreadable references were treated as absent")
