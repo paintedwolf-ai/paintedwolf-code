@@ -78,16 +78,16 @@ describe("changes context menu rows", () => {
       },
       actions({ revertChangedFile: revert }),
     );
-    expect(items?.map((i) => i.label)).toEqual([
-      "Open",
-      "Reveal in tree",
-      "Copy path",
-      "Copy relative path",
-      "Add to chat",
-      undefined,
-      "Restore comparison baseline",
+    expect(items?.map((i) => i.testId)).toEqual([
+      "files-ctx-changed-open",
+      "files-ctx-changed-reveal-tree",
+      "files-ctx-changed-copy",
+      "files-ctx-changed-copy-relative",
+      "files-ctx-changed-add-to-chat",
+      "files-ctx-changed-sep",
+      "files-ctx-changed-revert",
     ]);
     items?.find((i) => i.testId === "files-ctx-changed-revert")?.onSelect!();
-    expect(revert).toHaveBeenCalledWith("r1", "src/a.ts");
+    expect(revert).toHaveBeenCalledWith("r1", "src/a.ts", "review");
   });
 });

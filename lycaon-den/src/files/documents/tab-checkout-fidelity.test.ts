@@ -1,303 +1,139 @@
 // @vitest-environment jsdom
 import "../../test/document-outbox-fixture.ts";
 import { createRoot } from "solid-js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { LycaonApiError } from "../../api/http.ts";
+import type { LycaonClient } from "../../api/client.ts";
 import type { SourceWorkspace } from "../../api/types.ts";
+import { at, required } from "../../test/at.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import { filesControllerFixture, controllerSource } from "../../test/files-controller-fixture.ts";
 import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
 import { createBufferLoading } from "./files-buffer-loading.ts";
-import { filesBufferText, projectFilesState, type FileBuffer } from "./files-buffer-state.ts";
+import { filesBufferText } from "./files-buffer-state.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
-import { resetClosedBufferRingForTests } from "../tabs/closed-buffer-ring.ts";
+import {
+  loadClosedBufferRingStore, parseClosedBufferRing, resetClosedBufferRingForTests, toClosedBufferRingStore,
+} from "../tabs/closed-buffer-ring.ts";
 import { createFilesTabCommands } from "../tabs/files-tab-commands.ts";
-import { openFileBufferSource } from "../source/files-source-read.ts";
 
-vi.mock("../source/files-source-read.ts", async (original) => ({
-  ...(await original<typeof import("../source/files-source-read.ts")>()),
-  openFileBufferSource: vi.fn(),
-}));
+const project = "tabs";
+const path = "same.ts";
+const branch = (id: string) => id === "main" ? "" : "worktree:" + id;
+const address = { rootId: "root", rootLabel: "Repo", path, intent: "permanent" as const };
 
-const PROJECT_ID = "proj-checkout-fidelity";
-const ROOT_ID = "root-main";
-const SHARED_PATH = "src/shared.ts";
-const PRIMARY_WT = "wt-primary-folder";
-const LINKED_WT = "wt-linked-branch";
-const PRIMARY_BRANCH = "";
-const LINKED_BRANCH = `worktree:${LINKED_WT}`;
-const PRIMARY_WS = "ws-primary";
-const LINKED_WS = "ws-linked";
-const PRIMARY_CONTENT = 'export const checkout = "project-folder";\n';
-const LINKED_CONTENT = 'export const checkout = "linked-worktree";\n';
-
-function makeWorkspace(args: {
-  workspaceId: string;
-  path: string;
-  worktreeId: string;
-  branchId: string;
-}): SourceWorkspace {
+function workspace(...ids: string[]): SourceWorkspace {
   return {
-    workspace_id: args.workspaceId,
-    session_scoped: args.branchId !== "",
-    roots: [
-      {
-        id: ROOT_ID,
-        path: args.path,
-        branch_id: args.branchId,
-        repo_id: "repo-1",
-        worktree_id: args.worktreeId,
-        watch: { state: "live", recursive: true, unwatched_directories: 0 },
-      },
-    ],
-    outside_root_id: "outside",
-    inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
+    workspace_id: ids.join("+"), session_scoped: false,
+    roots: ids.map((id, i) => ({
+      id: i ? "other" : "root", path: "/" + id, branch_id: branch(id), repo_id: "repo-" + i, worktree_id: id,
+      watch: { state: "live", recursive: true, unwatched_directories: 0 },
+    })),
+    outside_root_id: "outside", inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
   };
 }
 
-function adoptProjectFolderRoot() {
-  adoptFilesWorkspaceRoots(
-    PROJECT_ID,
-    makeWorkspace({
-      workspaceId: PRIMARY_WS,
-      path: "/repos/project",
-      worktreeId: PRIMARY_WT,
-      branchId: PRIMARY_BRANCH,
+afterEach(() => {
+  resetProjectFilesForTests();
+  resetClosedBufferRingForTests();
+});
+
+function fixture(shown: SourceWorkspace, stale = false) {
+  const f = filesControllerFixture(project);
+  adoptFilesWorkspaceRoots(project, shown);
+  const openEditorDocument = vi.fn<LycaonClient["openEditorDocument"]>()
+    .mockRejectedValue(new LycaonApiError("Read only", 422, "source_read_only"));
+  const getProjectSource = vi.fn<LycaonClient["getProjectSource"]>(async (_pid, requested, opts) => {
+    const ids = typeof opts?.worktreeId === "string" ? [opts.worktreeId] : opts?.worktreeId ?? ["linked"];
+    const id = required(ids.find(wt => wt !== "second"));
+    return controllerSource("text in " + id, {
+      path: requested, file_id: "stable-" + id, workspace_id: stale ? "old" : [...ids].sort().join("+"), writable: false,
+    });
+  });
+  const client = stubClient({ openEditorDocument, getProjectSource,
+    getProjectSourceFormatSettings: vi.fn(async () => ({ path, root_id: "root", sources: [], config_names: [] })),
+  });
+  const refresh = vi.fn(() => false);
+  const { loader, dispose } = createRoot(dispose => ({
+    dispose, loader: createBufferLoading({
+      ...f.scope, client: () => client, live: () => true, filesWorkspaceId: () => shown.workspace_id,
+      dropFileVersionState: vi.fn(), loadVersionHistory: vi.fn(), setSaveError: vi.fn(), refreshProjectWorkspace: refresh,
     }),
-  );
-}
-
-function adoptLinkedWorktreeRoot() {
-  adoptFilesWorkspaceRoots(
-    PROJECT_ID,
-    makeWorkspace({
-      workspaceId: LINKED_WS,
-      path: "/repos/wt-linked",
-      worktreeId: LINKED_WT,
-      branchId: LINKED_BRANCH,
-    }),
-  );
-}
-
-function mockCheckoutSourceReads() {
-  vi.mocked(openFileBufferSource).mockImplementation(async (_client, _projectId, buffer) => {
-    const isLinked = buffer.branchId === LINKED_BRANCH || buffer.worktreeId === LINKED_WT;
-    return {
-      source: {
-        ...controllerSource(isLinked ? LINKED_CONTENT : PRIMARY_CONTENT),
-        workspace_id: isLinked ? LINKED_WS : PRIMARY_WS,
-        path: buffer.path,
-        sha256: isLinked ? "sha-linked" : "sha-primary",
-      },
-      offline: false,
-    };
+  }));
+  const tabs = createFilesTabCommands({
+    ...f.scope, aimedKey: () => null, stripOrder: () => f.state().order, tabsElement: () => undefined,
+    setSaveError: vi.fn(), dropFileVersionState: vi.fn(), loadBuffer: loader.loadBuffer,
+    setBulkClose: vi.fn(), setConfirm: vi.fn(),
   });
+  const buffer = () => at(Object.values(f.state().byKey), 0);
+  const load = async () => {
+    loader.loadBuffer(buffer());
+    await vi.waitFor(() => expect(!buffer().loading || refresh.mock.calls.length > 0).toBe(true));
+  };
+  return { buffer, load, tabs, refresh, dispose, openEditorDocument, getProjectSource };
 }
 
-describe("tab checkout fidelity across loading and closed-buffer reopen", () => {
-  beforeEach(() => {
-    resetProjectFilesForTests();
+it.each([["main", "linked"], ["linked", "main"]])("loads a restored %s tab while %s is shown", async (id, shown) => {
+  const f = fixture(workspace(shown));
+  try {
+    openFilesBuffer(project, { ...address, branchId: branch(id), worktreeId: id });
+    await f.load();
+    expect(filesBufferText(f.buffer())).toBe("text in " + id);
+    expect(f.buffer().key).toBe("file:stable-" + id);
+    expect(f.refresh).not.toHaveBeenCalled();
+  } finally { f.dispose(); }
+});
+
+it.each(["main", "linked"])("rejects a stale answer for the displayed %s checkout", async id => {
+  const f = fixture(workspace(id), true);
+  try {
+    openFilesBuffer(project, address);
+    await f.load();
+    expect(f.refresh).toHaveBeenCalledExactlyOnceWith("old");
+    expect(filesBufferText(f.buffer())).toBe("");
+  } finally { f.dispose(); }
+});
+
+it("opens a displayed file with both repositories in the workspace", async () => {
+  const f = fixture(workspace("linked", "second"));
+  try {
+    openFilesBuffer(project, address);
+    await f.load();
+    expect(f.openEditorDocument.mock.calls[0]?.[3]).toEqual(["linked", "second"]);
+    expect(f.getProjectSource.mock.calls[0]?.[2]?.worktreeId).toEqual(["linked", "second"]);
+    expect(f.refresh).not.toHaveBeenCalled();
+    expect(filesBufferText(f.buffer())).toBe("text in linked");
+  } finally { f.dispose(); }
+});
+
+it.each([["main", "linked"], ["linked", "main"]])("persists a closed %s tab and reopens it over %s", async (id, shown) => {
+  const f = fixture(workspace(shown));
+  try {
+    const key = openFilesBuffer(project, { ...address, branchId: branch(id), worktreeId: id, pinned: true,
+      checkoutLabel: "Checkout " + id, decodeAs: "utf-16le" });
+    await f.tabs.closeBuffer(key);
+    const saved = JSON.stringify(toClosedBufferRingStore());
     resetClosedBufferRingForTests();
-    vi.clearAllMocks();
-  });
+    loadClosedBufferRingStore(parseClosedBufferRing(JSON.parse(saved)));
+    f.tabs.reopenClosedTab();
+    expect(f.buffer()).toMatchObject({ branchId: branch(id), worktreeId: id, pinned: true,
+      checkoutLabel: "Checkout " + id, encoding: "utf-16le" });
+    await f.load();
+    expect(filesBufferText(f.buffer())).toBe("text in " + id);
+  } finally { f.dispose(); }
+});
 
-  afterEach(() => {
-    resetProjectFilesForTests();
-    resetClosedBufferRingForTests();
-  });
-
-  it("loads a tab from the non-displayed checkout in both directions and still refuses an outdated workspace for the displayed checkout", async () => {
-    const f = filesControllerFixture(PROJECT_ID);
-    let displayedWorkspace = LINKED_WS;
-    const refreshProjectWorkspace = vi.fn(() => false);
-
-    let dispose!: () => void;
-    const loader = createRoot((end) => {
-      dispose = end;
-      return createBufferLoading({
-        ...f.scope,
-        live: () => true,
-        filesWorkspaceId: () => displayedWorkspace,
-        dropFileVersionState: vi.fn(),
-        loadVersionHistory: vi.fn(),
-        setSaveError: vi.fn(),
-        refreshProjectWorkspace,
-      });
-    });
-
-    try {
-      mockCheckoutSourceReads();
-
-      // Direction 1: linked worktree on display, restored/opened project-folder tab loads project-folder text.
-      adoptLinkedWorktreeRoot();
-      displayedWorkspace = LINKED_WS;
-      const projectKey = openFilesBuffer(PROJECT_ID, {
-        rootId: ROOT_ID,
-        rootLabel: "repo",
-        path: SHARED_PATH,
-        branchId: PRIMARY_BRANCH,
-        worktreeId: PRIMARY_WT,
-        intent: "permanent",
-      });
-      loader.loadBuffer(projectFilesState(PROJECT_ID).byKey[projectKey]!);
-      await vi.waitFor(() => expect(projectFilesState(PROJECT_ID).byKey[projectKey]?.loading).toBe(false));
-      expect(filesBufferText(projectFilesState(PROJECT_ID).byKey[projectKey]!)).toBe(PRIMARY_CONTENT);
-      expect(projectFilesState(PROJECT_ID).byKey[projectKey]?.workspaceId).toBe(PRIMARY_WS);
-      expect(refreshProjectWorkspace).not.toHaveBeenCalled();
-
-      // Direction 2: project folder on display, linked-worktree tab loads linked-worktree text.
-      adoptProjectFolderRoot();
-      displayedWorkspace = PRIMARY_WS;
-      const linkedKey = openFilesBuffer(PROJECT_ID, {
-        rootId: ROOT_ID,
-        rootLabel: "repo",
-        path: SHARED_PATH,
-        branchId: LINKED_BRANCH,
-        worktreeId: LINKED_WT,
-        intent: "permanent",
-      });
-      loader.loadBuffer(projectFilesState(PROJECT_ID).byKey[linkedKey]!);
-      await vi.waitFor(() => expect(projectFilesState(PROJECT_ID).byKey[linkedKey]?.loading).toBe(false));
-      expect(filesBufferText(projectFilesState(PROJECT_ID).byKey[linkedKey]!)).toBe(LINKED_CONTENT);
-      expect(projectFilesState(PROJECT_ID).byKey[linkedKey]?.workspaceId).toBe(LINKED_WS);
-      expect(refreshProjectWorkspace).not.toHaveBeenCalled();
-
-      // Control 1: outdated/wrong workspace for displayed project folder -> refused and refreshed.
-      resetProjectFilesForTests();
-      adoptProjectFolderRoot();
-      displayedWorkspace = PRIMARY_WS;
-      vi.mocked(openFileBufferSource).mockResolvedValueOnce({
-        source: {
-          ...controllerSource("stale"),
-          workspace_id: "ws-wrong-primary",
-          path: SHARED_PATH,
-          sha256: "sha-stale",
-        },
-        offline: false,
-      });
-      const controlPrimaryKey = openFilesBuffer(PROJECT_ID, {
-        rootId: ROOT_ID,
-        rootLabel: "repo",
-        path: SHARED_PATH,
-        intent: "permanent",
-      });
-      loader.loadBuffer(projectFilesState(PROJECT_ID).byKey[controlPrimaryKey]!);
-      await vi.waitFor(() => expect(refreshProjectWorkspace).toHaveBeenCalledWith("ws-wrong-primary"));
-      expect(projectFilesState(PROJECT_ID).byKey[controlPrimaryKey]?.loading).toBe(true);
-
-      // Control 2: outdated/wrong workspace for displayed linked worktree -> refused and refreshed.
-      refreshProjectWorkspace.mockClear();
-      resetProjectFilesForTests();
-      adoptLinkedWorktreeRoot();
-      displayedWorkspace = LINKED_WS;
-      vi.mocked(openFileBufferSource).mockResolvedValueOnce({
-        source: {
-          ...controllerSource("stale"),
-          workspace_id: "ws-wrong-linked",
-          path: SHARED_PATH,
-          sha256: "sha-stale",
-        },
-        offline: false,
-      });
-      const controlLinkedKey = openFilesBuffer(PROJECT_ID, {
-        rootId: ROOT_ID,
-        rootLabel: "repo",
-        path: SHARED_PATH,
-        intent: "permanent",
-      });
-      loader.loadBuffer(projectFilesState(PROJECT_ID).byKey[controlLinkedKey]!);
-      await vi.waitFor(() => expect(refreshProjectWorkspace).toHaveBeenCalledWith("ws-wrong-linked"));
-      expect(projectFilesState(PROJECT_ID).byKey[controlLinkedKey]?.loading).toBe(true);
-    } finally {
-      dispose();
-    }
-  });
-
-  it("reopens a closed tab in its original checkout with its own text in both directions", async () => {
-    const f = filesControllerFixture(PROJECT_ID);
-    let displayedWorkspace = PRIMARY_WS;
-    const refreshProjectWorkspace = vi.fn(() => false);
-    let dispose!: () => void;
-    const loader = createRoot((end) => {
-      dispose = end;
-      return createBufferLoading({
-        ...f.scope,
-        live: () => true,
-        filesWorkspaceId: () => displayedWorkspace,
-        dropFileVersionState: vi.fn(),
-        loadVersionHistory: vi.fn(),
-        setSaveError: vi.fn(),
-        refreshProjectWorkspace,
-      });
-    });
-
-    const commands = createFilesTabCommands({
-      projectId: () => PROJECT_ID,
-      state: () => projectFilesState(PROJECT_ID),
-      filesRoots: () => [{ id: ROOT_ID, label: "repo", path: "/repos/project", is_primary: true, added_at: "2026-01-01T00:00:00Z", kind: "attached" as const }],
-      rootLabelFor: () => "repo",
-      aimedKey: () => null,
-      stripOrder: () => projectFilesState(PROJECT_ID).order,
-      tabsElement: () => undefined,
-      setSaveError: () => undefined,
-      dropFileVersionState: () => undefined,
-      loadBuffer: (buf: FileBuffer) => loader.loadBuffer(buf),
-      setBulkClose: () => undefined,
-      setConfirm: () => undefined,
-    });
-
-    try {
-      mockCheckoutSourceReads();
-
-      // Direction 1: close project-folder tab, switch display to linked worktree, reopen -> loads project-folder text.
-      adoptProjectFolderRoot();
-      displayedWorkspace = PRIMARY_WS;
-      const projectKey = openFilesBuffer(PROJECT_ID, {
-        rootId: ROOT_ID,
-        rootLabel: "repo",
-        path: SHARED_PATH,
-        intent: "permanent",
-      });
-      await commands.closeBuffer(projectKey);
-
-      adoptLinkedWorktreeRoot();
-      displayedWorkspace = LINKED_WS;
-      commands.reopenClosedTab();
-
-      const reopenedProject = Object.values(projectFilesState(PROJECT_ID).byKey);
-      expect(reopenedProject).toHaveLength(1);
-      expect(reopenedProject[0]?.branchId).toBe(PRIMARY_BRANCH);
-      expect(reopenedProject[0]?.worktreeId).toBe(PRIMARY_WT);
-      loader.loadBuffer(reopenedProject[0]!);
-      await vi.waitFor(() => expect(projectFilesState(PROJECT_ID).byKey[reopenedProject[0]!.key]?.loading).toBe(false));
-      expect(filesBufferText(projectFilesState(PROJECT_ID).byKey[reopenedProject[0]!.key]!)).toBe(PRIMARY_CONTENT);
-      expect(refreshProjectWorkspace).not.toHaveBeenCalled();
-
-      // Direction 2: close linked-worktree tab, switch display to project folder, reopen -> loads linked-worktree text.
-      resetProjectFilesForTests();
-      resetClosedBufferRingForTests();
-      adoptLinkedWorktreeRoot();
-      displayedWorkspace = LINKED_WS;
-      const linkedKey = openFilesBuffer(PROJECT_ID, {
-        rootId: ROOT_ID,
-        rootLabel: "repo",
-        path: SHARED_PATH,
-        intent: "permanent",
-      });
-      await commands.closeBuffer(linkedKey);
-
-      adoptProjectFolderRoot();
-      displayedWorkspace = PRIMARY_WS;
-      commands.reopenClosedTab();
-
-      const reopenedLinked = Object.values(projectFilesState(PROJECT_ID).byKey);
-      expect(reopenedLinked).toHaveLength(1);
-      expect(reopenedLinked[0]?.branchId).toBe(LINKED_BRANCH);
-      expect(reopenedLinked[0]?.worktreeId).toBe(LINKED_WT);
-      loader.loadBuffer(reopenedLinked[0]!);
-      await vi.waitFor(() => expect(projectFilesState(PROJECT_ID).byKey[reopenedLinked[0]!.key]?.loading).toBe(false));
-      expect(filesBufferText(projectFilesState(PROJECT_ID).byKey[reopenedLinked[0]!.key]!)).toBe(LINKED_CONTENT);
-      expect(refreshProjectWorkspace).not.toHaveBeenCalled();
-    } finally {
-      dispose();
-    }
-  });
+it.each(["legacy", "primary"])("never falls back to the linked checkout for a %s entry without a checkout ID", async kind => {
+  const f = fixture(workspace("linked"));
+  try {
+    loadClosedBufferRingStore({ byProject: { [project]: [{
+      key: "primary", rootId: "root", path, ...(kind === "primary" ? { branchId: "" } : {}),
+    }] } });
+    f.tabs.reopenClosedTab();
+    await f.load();
+    expect(f.openEditorDocument).not.toHaveBeenCalled();
+    expect(f.getProjectSource).not.toHaveBeenCalled();
+    expect(f.buffer().loadError).toBeTruthy();
+    expect(filesBufferText(f.buffer())).toBe("");
+  } finally { f.dispose(); }
 });

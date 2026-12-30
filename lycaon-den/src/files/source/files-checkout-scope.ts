@@ -90,39 +90,34 @@ export function linkedCheckoutWorktreeId(
   return worktreeIdFromBranchId(target?.branchId);
 }
 
-/**
- * Whether a buffer targets the checkout currently displayed for its root.
- * Returns `false` when the buffer explicitly targets a different checkout than the
- * root on display (e.g. a project-folder tab while a linked worktree is displayed,
- * or a linked-worktree tab while the project folder or another worktree is displayed).
- */
-export function isDisplayedRootCheckout(
-  projectId: string,
-  buffer: Pick<FileBuffer, "rootId"> & Partial<Pick<FileBuffer, "branchId" | "worktreeId">>,
-): boolean {
+type BufferAddress = Pick<FileBuffer, "rootId" | "branchId" | "worktreeId">;
+
+/** A tab can point to another checkout of a root while the tree stays put. */
+export function isDisplayedRootCheckout(projectId: string, buffer: BufferAddress): boolean {
   const root = workspaceRootCheckout(projectId, buffer.rootId);
-  if (!root) {
-    return !linkedCheckoutWorktreeId(buffer);
-  }
-  if (buffer.branchId !== undefined) {
-    return buffer.branchId === root.branchId;
-  }
-  const wid = buffer.worktreeId?.trim();
-  if (wid) {
-    return root.worktreeId ? wid === root.worktreeId : false;
-  }
-  return true;
+  if (!root) return !linkedCheckoutWorktreeId(buffer);
+  if (buffer.branchId !== undefined && buffer.branchId !== root.branchId) return false;
+  return !buffer.worktreeId || !root.worktreeId || buffer.worktreeId === root.worktreeId;
 }
 
-/** Explicit checkout UUID currently displayed for a root, falling back to the window's picked worktrees. */
-export function displayedRootCheckoutWorktreeId(
-  projectId: string,
-  rootId: string,
-): string | readonly string[] | undefined {
-  const root = workspaceRootCheckout(projectId, rootId);
-  if (root?.worktreeId) return root.worktreeId;
-  const active = activeProjectWorktreeIds(projectId);
-  return active && active.length > 0 ? active : undefined;
+/** Path reads must reproduce the whole displayed workspace, whose ID covers every root. */
+export function bufferReadWorktrees(projectId: string, buffer: BufferAddress): string | readonly string[] | undefined {
+  const displayed = isDisplayedRootCheckout(projectId, buffer);
+  const explicit = bufferCheckoutWorktreeId(projectId, buffer);
+  const roots = projectFilesStateIfPresent(projectId)?.rootCheckouts;
+  if (buffer.branchId === "" && !explicit && (!displayed || !roots?.[buffer.rootId])) {
+    throw new Error("The project folder checkout is not available yet. Refresh and try again.");
+  }
+  if (!displayed) return explicit;
+  if (!roots?.[buffer.rootId]) return explicit ?? activeProjectWorktreeIds(projectId);
+  const ids = new Set<string>();
+  if (typeof explicit === "string") ids.add(explicit);
+  for (const root of Object.values(roots)) {
+    const id = root.worktreeId || linkedCheckoutWorktreeId(root);
+    if (id) ids.add(id);
+  }
+  const selected = [...ids];
+  return selected.length > 1 ? selected : selected[0];
 }
 
 /**

@@ -2,7 +2,7 @@ import { isSnapshotBuffer, type FileBufferSource } from "../documents/file-buffe
 import { outsideFileId } from "./outside-namespace.ts";
 import { workerWorkspaceUnavailableError } from "./worker-workspace-unavailable.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
-import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "./files-checkout-scope.ts";
+import { bufferReadWorktrees } from "./files-checkout-scope.ts";
 import { documentResidency, documentResourceKey, documentOpeningReservation, documentAdmissionBytes, type DocumentReservation, type ResidencyPriority } from "../documents/document-residency.ts";
 import { clientIdentity, prepareClientIdentity } from "../../platform/connection/client-identity.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -53,6 +53,17 @@ export async function readFileBufferSource(
   return opened.source;
 }
 
+/** Clear refused window picks, but never retry a bound tab in another checkout. */
+function readByPath<T>(projectId: string, buffer: SourceBuffer, read: (ids?: string | readonly string[]) => Promise<T>) {
+  if (isWorkerFileBuffer(buffer)) return read();
+  const worktreeIds = bufferReadWorktrees(projectId, buffer);
+  const bound = buffer.branchId !== undefined || !!buffer.worktreeId;
+  return recoverPickRefusal("read", { projectId, worktreeIds }, (ids) => {
+    if (bound && ids !== worktreeIds) throw new Error("The file’s checkout is no longer available.");
+    return read(ids);
+  });
+}
+
 async function readSource(
   client: LycaonClient, projectId: string, buffer: SourceBuffer, sessionId?: string, encoding?: ByteOrder,
 ): Promise<OpenedFileBufferSource> {
@@ -64,8 +75,7 @@ async function readSource(
     throw workerWorkspaceUnavailableError();
   }
   const isWorker = isWorkerFileBuffer(buffer);
-  const worktreeId = isWorker ? undefined : bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
-  const source = await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) => client.getProjectSource(projectId, path, {
+  const source = await readByPath(projectId, buffer, (ids) => client.getProjectSource(projectId, path, {
     ...(workspaceKey ? { workspaceKey, ...(incarnation ? { expectedIncarnation: incarnation } : {}) } : {}),
     rootId: rootId || undefined,
     fileId: isWorker ? undefined : outsideFileId(projectId, buffer),
@@ -143,7 +153,7 @@ async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
   await prepareClientIdentity();
   const retained = await retainedOpening(projectId, { rootId: buffer.rootId, path: buffer.path, documentId: buffer.documentId, branchId: buffer.branchId, workspaceId: buffer.workspaceId }, reservation);
   const fileId = outsideFileId(projectId, buffer);
-  const worktreeId = bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
+
   const read = async (decode_as?: "utf-16le" | "utf-16be"): Promise<OpenedFileBufferSource> => {
     const openReq = (byDocumentId: boolean): OpenEditorDocumentRequest => ({
       ...(byDocumentId && buffer.documentId ? { document_id: buffer.documentId } : {}),
@@ -155,11 +165,11 @@ async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
       try {
         opened = buffer.documentId
           ? await openSourceDocument(client, projectId, openReq(true), sessionId, undefined)
-          : await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
+          : await readByPath(projectId, buffer, (ids) =>
             openSourceDocument(client, projectId, openReq(true), sessionId, ids));
       } catch (inner) {
         if (buffer.documentId && inner instanceof LycaonApiError && inner.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
-          opened = await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
+          opened = await readByPath(projectId, buffer, (ids) =>
             openSourceDocument(client, projectId, openReq(false), sessionId, ids));
         } else {
           throw inner;

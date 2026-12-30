@@ -19,7 +19,7 @@ import { ResizeHandle } from "../../components/primitives/ResizeHandle.tsx";
 import { ProjectLoadingStage } from "../../components/shell/ProjectLoadingStage.tsx";
 import { filesTreeClaimed, filesTreeCollapsed } from "../tree/files-tree-window-state.ts";
 import { createFilesWorkspace } from "../source/files-workspace.ts";
-import { activeProjectWorktreeIds, displayedRootCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds } from "../source/files-checkout-scope.ts";
 import { FilesStageDialogs } from "./FilesStageDialogs.tsx";
 import { getFilesStagePaneMode, subscribeFilesStagePaneMode } from "../review/review-pane.ts";
 import { useProjectFilesController } from "./useProjectFilesController.ts";
@@ -254,10 +254,7 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
                 onSelectEntry={setSelectedEntry}
                 agentPresenceForPath={agentPresenceForPath}
                 onOpenFile={openFile}
-                onRevertFile={(rootId, path) => {
-                  const checkout = displayedRootCheckoutWorktreeId(projectId(), rootId);
-                  void (checkout !== undefined ? runFileRevert(rootId, path, checkout) : runFileRevert(rootId, path));
-                }}
+                onRevertFile={runFileRevert}
                 createEntry={createEntry}
                 renaming={renaming()}
                 onCommitRename={commitRename}
