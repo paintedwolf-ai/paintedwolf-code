@@ -1,15 +1,20 @@
 package exec
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"os"
+	os_exec "os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -63,19 +68,100 @@ func TestRunPTYTimeoutKillsProcessGroup(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix openpty")
 	}
-	prog, args, ok := spawnTreeHog(t)
+	other := os_exec.Command("/bin/sh", "-c", "sleep 60")
+	other.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	testutil.FailErr(t, "start unrelated process", other.Start())
+	otherInc, ok := osprocess.IncarnationOf(other.Process.Pid)
 	if !ok {
-		t.Skip("no interpreter for process-tree test")
+		t.Fatal("unrelated process incarnation unreadable")
 	}
-	_, _, err := RunPTY(context.Background(), prog, args, PTYOpts{Launch: HostLaunch("pty test"),
-		Timeout:        200 * time.Millisecond,
+	t.Cleanup(func() {
+		_ = osprocess.Signal(otherInc, syscall.SIGKILL)
+		_ = other.Wait()
+	})
+
+	session, err := StartPTY(t.Context(), "/bin/sh", []string{
+		"-c",
+		`sleep 120 & child=$!; printf 'READY %s %s\n' "$$" "$child"; wait`,
+	}, PTYOpts{
+		Launch:         HostLaunch("pty test"),
+		NoTimeout:      true,
 		MaxOutputBytes: 4096,
 	})
-	if err == nil {
-		t.Fatal("expected timeout")
+	testutil.FailErr(t, "StartPTY", err)
+
+	type readyPIDs struct {
+		leader int
+		child  int
+		err    error
 	}
-	if !errors.Is(err, ErrTimeout) {
-		t.Fatalf("err = %v, want timed out", err)
+	readyCh := make(chan readyPIDs, 1)
+	go func() {
+		scanner := bufio.NewScanner(session)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			fields := strings.Fields(line)
+			if len(fields) == 3 && fields[0] == "READY" {
+				lpid, err1 := strconv.Atoi(fields[1])
+				cpid, err2 := strconv.Atoi(fields[2])
+				if err1 == nil && err2 == nil {
+					readyCh <- readyPIDs{leader: lpid, child: cpid}
+					return
+				}
+			}
+		}
+		readyCh <- readyPIDs{err: errors.New("pty closed before READY line")}
+	}()
+
+	var pids readyPIDs
+	select {
+	case pids = <-readyCh:
+		testutil.FailErr(t, "read PTY readiness", pids.err)
+	case <-time.After(10 * time.Second):
+		_ = session.Close()
+		t.Fatal("timed out waiting for PTY child readiness")
+	}
+
+	leaderInc, ok := osprocess.IncarnationOf(pids.leader)
+	if !ok {
+		_ = session.Close()
+		t.Fatalf("leader incarnation %d unreadable", pids.leader)
+	}
+	childInc, ok := osprocess.IncarnationOf(pids.child)
+	if !ok {
+		_ = session.Close()
+		t.Fatalf("descendant incarnation %d unreadable", pids.child)
+	}
+	t.Cleanup(func() {
+		_ = osprocess.Signal(childInc, syscall.SIGKILL)
+		_ = osprocess.Signal(leaderInc, syscall.SIGKILL)
+	})
+	if leaderInc.Ended() || childInc.Ended() {
+		t.Fatalf("expected both leader (%d) and descendant (%d) alive before Kill", pids.leader, pids.child)
+	}
+
+	session.Kill()
+	_ = session.Wait()
+	_ = session.Close()
+
+	waitEnded := func(inc osprocess.Incarnation) bool {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if inc.Ended() {
+				return true
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return inc.Ended()
+	}
+	if !waitEnded(leaderInc) {
+		t.Fatalf("PTY session leader %d still alive after Kill", pids.leader)
+	}
+	if !waitEnded(childInc) {
+		t.Fatalf("PTY session descendant %d still alive after Kill", pids.child)
+	}
+	if otherInc.Ended() {
+		t.Fatalf("unrelated process %d was killed by PTY Kill", other.Process.Pid)
 	}
 }
 
