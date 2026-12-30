@@ -283,3 +283,27 @@ func TestStoreRecoversAfterStatementErrors(t *testing.T) {
 		t.Fatalf("read after bind error = %q", got)
 	}
 }
+
+func TestWorkTallyChargesInterleavedWriteOnceWithOpenCursor(t *testing.T) {
+	conn, _ := observePreparation(t)
+	var tally WorkTally
+	ctx := WithWorkTally(t.Context(), &tally)
+
+	rows, err := conn.QueryContext(ctx, getRunManifest, "a")
+	testutil.FailErr(t, "open cursor", err)
+	defer func() { _ = rows.Close() }()
+
+	_, err = conn.ExecContext(ctx, bumpSessionTranscriptSeq, "a")
+	testutil.FailErr(t, "interleaved update", err)
+
+	if !rows.Next() {
+		t.Fatalf("missing row, cursor err = %v", rows.Err())
+	}
+	var manifest string
+	testutil.FailErr(t, "scan manifest", rows.Scan(&manifest))
+	testutil.FailErr(t, "close cursor", rows.Close())
+
+	if w := tally.Work(); w.RowsChanged != 1 {
+		t.Fatalf("interleaved write charged %d rows, want 1 (work=%+v)", w.RowsChanged, w)
+	}
+}

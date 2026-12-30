@@ -250,8 +250,9 @@ func (c workConnector) Connect(ctx context.Context) (driver.Conn, error) {
 type workConn struct {
 	inner sqliteConn
 	// changed counts rows this connection changed; settled is its value when
-	// the last transaction ended or the open one began.
-	changed, settled int64
+	// the last transaction ended or the open one began; charged counts rows
+	// already attributed to completed statements on this connection.
+	changed, settled, charged int64
 	// txTally is the open explicit transaction's tally; stmtTally is the
 	// running statement's, which an autocommit transaction settles to.
 	txTally, stmtTally *WorkTally
@@ -289,8 +290,9 @@ func (c *workConn) pages() int64 {
 	return int64(hits) + int64(misses)
 }
 
-func (c *workConn) note(tally *WorkTally, changedBefore, returned int64) {
-	changed, pages := c.changed-changedBefore, c.pages()
+func (c *workConn) note(tally *WorkTally, changed, returned int64) {
+	c.charged += changed
+	pages := c.pages()
 	processWork.noteStatement(changed, returned, pages)
 	workcount.Advance()
 	if tally != nil {
@@ -303,19 +305,19 @@ func (c *workConn) exec(ctx context.Context, run func() (driver.Result, error)) 
 	tally, before := contextTally(ctx), c.changed
 	c.stmtTally = tally
 	result, err := run()
-	c.note(tally, before, 0)
+	c.note(tally, c.changed-before, 0)
 	return result, err
 }
 
 func (c *workConn) query(ctx context.Context, run func(*workRows) (driver.Rows, error)) (driver.Rows, error) {
 	workcount.CountStatement(ctx)
-	tally, before := contextTally(ctx), c.changed
+	tally, before, chargedBefore := contextTally(ctx), c.changed, c.charged
 	c.stmtTally = tally
-	rows := &workRows{conn: c, tally: tally, changedBefore: before}
+	rows := &workRows{conn: c, tally: tally, changedBefore: before, chargedBefore: chargedBefore}
 	inner, err := run(rows)
 	if err != nil {
 		c.statements.release(rows.statement, err)
-		c.note(tally, before, 0)
+		c.note(tally, (c.changed-before)-(c.charged-chargedBefore), 0)
 		return nil, err
 	}
 	rows.inner = inner
@@ -498,6 +500,7 @@ type workRows struct {
 	conn          *workConn
 	tally         *WorkTally
 	changedBefore int64
+	chargedBefore int64
 	returned      int64
 	closed        bool
 }
@@ -519,7 +522,8 @@ func (r *workRows) Close() error {
 	r.closed = true
 	err := r.inner.Close()
 	r.conn.statements.release(r.statement, err)
-	r.conn.note(r.tally, r.changedBefore, r.returned)
+	changed := (r.conn.changed - r.changedBefore) - (r.conn.charged - r.chargedBefore)
+	r.conn.note(r.tally, changed, r.returned)
 	return err
 }
 
