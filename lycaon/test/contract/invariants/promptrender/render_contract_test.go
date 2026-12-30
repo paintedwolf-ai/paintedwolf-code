@@ -14,7 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -27,6 +29,7 @@ import (
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
+	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -75,6 +78,7 @@ func TestStockPromptRenders(t *testing.T) {
 		{"stock-templates-and-oar-have-no-dead-or-vacuous-branches", suite.checkNoDeadOrVacuousBranches},
 		{"stock-skills-delivered-under-stock-profiles", suite.checkStockSkillsDelivered},
 		{"coordinating-read-only-never-names-mutations-or-false-return", suite.checkCoordinatingReadOnlyInvariant},
+		{"citation-refusals-deliver-named-blocks-and-recovery", suite.checkCitationRefusalRecovery},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -107,6 +111,46 @@ func (r *renderSuite) skillTexts() []SkillText {
 func (r *renderSuite) checkPythonRouting(t *testing.T) {
 	for _, v := range r.summary.PythonRoutingViolations {
 		t.Error(v)
+	}
+}
+
+// checkCitationRefusalRecovery exercises policyfacts.FinishBlock and
+// policyfeedback.RenderResult for INVEST citation refusals so applicable
+// coordinator cells yield the named block and structured recovery calls.
+func (r *renderSuite) checkCitationRefusalRecovery(t *testing.T) {
+	ctx := t.Context()
+	h, err := oarproducers.NewHarness(r.stock.Catalog, r.stock.Schemas, r.stock.Engine())
+	requireRender(t, err)
+	sess := &api.Session{
+		ID:      "sess-citation-contract",
+		Posture: api.SessionPostureBuild,
+		Mode:    api.SessionModeAgent,
+	}
+	reject, blocked := h.Policy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
+		gc.Session.Surface = "implement_investigate"
+		gc.PutRejectData(policycode.InvestCitationUnverifiable.String(), map[string]any{
+			"grounding_verdict": policycode.InvestCitationUnverifiable.String(),
+			"unverifiable_file": "README.md",
+		})
+		return nil
+	})
+	if !blocked || reject == nil {
+		t.Fatalf("FinishBlock for applicable INVEST citation refusal: blocked=%v reject=%v, want blocked non-nil refusal", blocked, reject)
+	}
+	if reject.Code() != policycode.InvestCitationUnverifiable {
+		t.Fatalf("FinishBlock refusal code = %q, want %q", reject.Code(), policycode.InvestCitationUnverifiable)
+	}
+	obs := oarproducers.ObserveDeliveredRefusal(reject)
+	if len(obs.NextCalls) == 0 {
+		t.Fatalf("FinishBlock refusal for %s delivered no structured next_calls", policycode.InvestCitationUnverifiable)
+	}
+	// Controlled non-INVEST / clean turn must not emit the INVEST citation block.
+	cleanReject, cleanBlocked := h.Policy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
+		gc.Session.Surface = "implement_investigate"
+		return nil
+	})
+	if cleanBlocked && cleanReject != nil && cleanReject.Code() == policycode.InvestCitationUnverifiable {
+		t.Fatalf("clean turn unexpectedly emitted %s: %+v", policycode.InvestCitationUnverifiable, cleanReject)
 	}
 }
 

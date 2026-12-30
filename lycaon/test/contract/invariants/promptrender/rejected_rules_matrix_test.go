@@ -65,8 +65,10 @@ func TestRejectedRulesAcrossTwoTurnRecipients(t *testing.T) {
 		matched := func(rep FuzzCaseReport) bool {
 			return rep.OAROutcome == "matched_selected_rule" && rep.MatchedContribution == wantContrib
 		}
-		if !matched(cRep) && !matched(wRep) {
-			extraMatched := false
+		wantsCoord := len(r.Audience) == 0 || slices.Contains(r.Audience, "coordinator")
+		wantsWorker := len(r.Audience) == 0 || slices.Contains(r.Audience, "worker")
+		coordMatched := matched(cRep)
+		if wantsCoord && !coordMatched {
 			for _, extra := range []struct {
 				surfaceID string
 				loading   hoststate.LoadingMode
@@ -87,14 +89,23 @@ func TestRejectedRulesAcrossTwoTurnRecipients(t *testing.T) {
 					continue
 				}
 				if matched(eRep) {
-					extraMatched = true
+					coordMatched = true
 					break
 				}
 			}
-			if !extraMatched {
-				t.Errorf("rule %s matched neither coordinator (%s, %s) nor worker (%s, %s) nor fallback coordinator surfaces",
-					r.Qualified(), cRep.OAROutcome, cRep.MatchedContribution, wRep.OAROutcome, wRep.MatchedContribution)
-			}
+		}
+		workerMatched := matched(wRep)
+		if wantsCoord && !coordMatched && cRep.OAROutcome != "tool_unavailable" {
+			t.Errorf("coordinator-applicable rule %s did not match coordinator (%s, %s) or fallback coordinator surfaces",
+				r.Qualified(), cRep.OAROutcome, cRep.MatchedContribution)
+		}
+		if wantsWorker && !workerMatched && wRep.OAROutcome != "tool_unavailable" {
+			t.Errorf("worker-applicable rule %s did not match worker (%s, %s)",
+				r.Qualified(), wRep.OAROutcome, wRep.MatchedContribution)
+		}
+		if !coordMatched && !workerMatched {
+			t.Errorf("rule %s matched neither coordinator (%s, %s) nor worker (%s, %s) nor fallback coordinator surfaces",
+				r.Qualified(), cRep.OAROutcome, cRep.MatchedContribution, wRep.OAROutcome, wRep.MatchedContribution)
 		}
 	}
 
