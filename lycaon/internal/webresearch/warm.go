@@ -449,7 +449,15 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 // warmCrawlTier probes explicit URLs before topic matches.
 func (w *Warmer) warmCrawlTier(ctx context.Context, d *directDiscoverer, req warmRequest, caps WarmCaps) (hosts []string, result warmProbeResult) {
 	urls := append(append([]string{}, req.hitURLs...), req.pageURLs...)
-	bases, hosts := w.collectWarmCrawlBases(ctx, req.query, urls, caps.TurnHosts)
+	var bases []string
+	if req.trigger == api.IndexWarmingTriggerDeclaredURL {
+		bases, hosts = collectWarmBasesFromURLs(urls)
+		if caps.TurnHosts > 0 && len(hosts) > caps.TurnHosts {
+			bases, hosts = bases[:caps.TurnHosts], hosts[:caps.TurnHosts]
+		}
+	} else {
+		bases, hosts = w.collectWarmCrawlBases(ctx, req.query, urls, caps.TurnHosts)
+	}
 	extra := declaredPageCandidates(req.pageURLs)
 	result = w.warmSiteBases(ctx, d, req.query, bases, caps.TurnProbes, extra...)
 	return hosts, result
@@ -602,10 +610,17 @@ func capTokens(text string, n int) string {
 
 func clipTopic(text string) string {
 	text = strings.Join(strings.Fields(text), " ")
-	if len(text) > warmTopicLen {
-		return text[:warmTopicLen]
+	if len(text) <= warmTopicLen {
+		return text
 	}
-	return text
+	cut := 0
+	for i := range text {
+		if i > warmTopicLen {
+			break
+		}
+		cut = i
+	}
+	return text[:cut]
 }
 
 func unionHosts(a, b []string) []string {
