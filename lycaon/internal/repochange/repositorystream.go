@@ -248,7 +248,13 @@ func (r *repositoryRefs) reprice(folder string) {
 
 // forget returns the watches of a folder that is gone and of all below it.
 func (r *repositoryRefs) forget(path string) {
-	r.releaseFolders(func(folder string) bool { return pathWithin(path, folder) })
+	r.mu.Lock()
+	_, held := r.folders[path]
+	_, refused := r.refused[path]
+	r.mu.Unlock()
+	if held || refused {
+		r.releaseFolders(func(folder string) bool { return pathWithin(path, folder) })
+	}
 }
 
 func (r *repositoryRefs) releaseFolders(release func(string) bool) {

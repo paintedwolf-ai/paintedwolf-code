@@ -266,6 +266,11 @@ func (r *repositoryRefs) observe(ctx context.Context, ev fsnotify.Event) {
 	r.ops.Lock()
 	removed := ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 && ev.Name == path
 	came := ev.Op&fsnotify.Create != 0 && ev.Name == path
+	// Several checkouts can register the same subtree. Drop a displaced
+	// registration once, before any of them follow its replacement.
+	if removed && path != r.surfaces.commonDir {
+		r.forget(path)
+	}
 	changes := r.observeOwn(path, removed, came)
 	switch {
 	case path == r.surfaces.commonDir:
@@ -278,9 +283,6 @@ func (r *repositoryRefs) observe(ctx context.Context, ev fsnotify.Event) {
 	case r.surfaces.holdsFiles(path):
 		created := ev.Op&fsnotify.Create != 0 && isFolder(ev.Name)
 		_, known := r.files.states[path]
-		if removed && !known {
-			r.forget(path)
-		}
 		// Files inside may have come or gone without a notice of their own.
 		inside := created || removed && !known
 		if !inside {
@@ -327,10 +329,11 @@ func (r *repositoryRefs) observeOwn(path string, removed, came bool) []refChange
 		}
 		ownCheckoutsDir := reader.surfaces.ownCheckouts() &&
 			(path == reader.surfaces.checkouts() || filepath.Dir(path) == reader.surfaces.checkouts())
-		if removed && (path == reader.surfaces.logs() || ownCheckoutsDir || listed) {
-			r.forget(path)
+		replaced := (removed || came) && !pathWithin(r.surfaces.commonDir, path) && pathWithin(path, reader.surfaces.gitDir)
+		if replaced {
+			r.confirm(reader)
 		}
-		if path == reader.surfaces.logs() || ownCheckoutsDir || reader.files.isUnlisted(path) || listed && (removed || came) {
+		if replaced || path == reader.surfaces.logs() || ownCheckoutsDir || reader.files.isUnlisted(path) || listed && (removed || came) {
 			r.followOwn(reader)
 			changes = append(changes, r.compareOwn(reader)...)
 		}

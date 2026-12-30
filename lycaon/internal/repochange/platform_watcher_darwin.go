@@ -25,8 +25,8 @@ const (
 )
 
 type fseventsWatchRoot struct {
-	logical  string
-	resolved string
+	logical, resolved string
+	pump              *fseventsStreamPump
 }
 
 type fseventsDelivery struct {
@@ -36,31 +36,30 @@ type fseventsDelivery struct {
 
 type fseventsStreamPump struct {
 	stream *fsevents.EventStream
-	sync   chan chan struct{}
+	lease  *descriptors.Lease
+	stop   chan struct{}
+	done   chan struct{}
 }
 
 // Native streams cover roots recursively and add external metadata trees.
 type fseventsPlatformWatcher struct {
-	root    string
-	opening watchOpening
-	events  chan fsnotify.Event
-	resync  chan struct{}
-	errors  chan error
-	done    chan struct{}
-	wake    chan struct{}
-	wg      sync.WaitGroup
-	once    sync.Once
-	addMu   sync.Mutex
+	opening   watchOpening
+	events    chan fsnotify.Event
+	resync    chan struct{}
+	errors    chan error
+	done      chan struct{}
+	wake      chan struct{}
+	wg        sync.WaitGroup
+	once      sync.Once
+	streamsMu sync.Mutex
 
-	mu           sync.Mutex
-	streamLeases []*descriptors.Lease
-	streams      []*fsevents.EventStream
-	pumps        []fseventsStreamPump
-	watched      map[string]struct{}
-	roots        []fseventsWatchRoot
-	queue        []fseventsDelivery
-	collapsed    bool
-	closed       bool
+	mu sync.Mutex
+	// The first root lives until Close. The rest are explicit registrations,
+	// each with the native stream that covers it.
+	roots     []fseventsWatchRoot
+	queue     []fseventsDelivery
+	collapsed bool
+	closed    bool
 }
 
 func newPlatformWatcher(root string) (PlatformWatcher, error) {
@@ -70,35 +69,53 @@ func newPlatformWatcher(root string) (PlatformWatcher, error) {
 		return nil, fmt.Errorf("resolve FSEvents root: %w", err)
 	}
 	w := &fseventsPlatformWatcher{
-		root:    root,
 		opening: openingAt(resolved),
 		events:  make(chan fsnotify.Event),
 		resync:  make(chan struct{}),
 		errors:  make(chan error, 1),
 		done:    make(chan struct{}),
 		wake:    make(chan struct{}, 1),
-		watched: make(map[string]struct{}),
 	}
-	stream, lease, err := admitFSEventStream([]string{resolved})
+	sp, err := admitFSEventStream(resolved)
 	if err != nil {
 		return nil, fmt.Errorf("start FSEvents stream: %w", err)
 	}
-	sp := fseventsStreamPump{stream: stream, sync: make(chan chan struct{})}
-	w.streams = []*fsevents.EventStream{stream}
-	w.streamLeases = []*descriptors.Lease{lease}
-	w.pumps = []fseventsStreamPump{sp}
-	w.roots = []fseventsWatchRoot{{logical: root, resolved: resolved}}
-	w.wg.Add(2)
-	go w.pump(sp)
+	w.roots = []fseventsWatchRoot{{logical: root, resolved: resolved, pump: sp}}
+	w.wg.Add(1)
 	go w.deliver()
-	// Synchronize with fseventsd now that pump is running so the live since-now
-	// stream is registered before callers write files or take an initial walk.
-	stream.Flush(true)
+	w.startPump(sp)
 	return w, nil
 }
 
-func startFSEventStream(path string, start func(*fsevents.EventStream) error) (*fsevents.EventStream, error) {
-	return startFSEventStreamPaths([]string{path}, start)
+func admitFSEventStream(resolved string) (*fseventsStreamPump, error) {
+	cost := 32 + len(strings.Split(resolved, string(os.PathSeparator)))
+	lease, ok := descriptors.Process().TryAcquire(descriptors.Watch, cost)
+	if !ok {
+		return nil, descriptors.ErrCapacity
+	}
+	stream, err := startFSEventStreamPaths([]string{resolved}, (*fsevents.EventStream).Start)
+	if err != nil {
+		lease.Release()
+		descriptors.Process().NoteError(err)
+		return nil, err
+	}
+	return &fseventsStreamPump{
+		stream: stream, lease: lease, stop: make(chan struct{}), done: make(chan struct{}),
+	}, nil
+}
+
+func (w *fseventsPlatformWatcher) startPump(sp *fseventsStreamPump) {
+	go w.pump(sp)
+	// Flush after starting the pump so registration cannot fill a channel
+	// with nobody reading it.
+	sp.stream.Flush(true)
+}
+
+func (sp *fseventsStreamPump) retire() {
+	sp.stream.Stop()
+	close(sp.stop)
+	<-sp.done
+	sp.lease.Release()
 }
 
 func startFSEventStreamPaths(paths []string, start func(*fsevents.EventStream) error) (*fsevents.EventStream, error) {
@@ -119,8 +136,8 @@ func startFSEventStreamPaths(paths []string, start func(*fsevents.EventStream) e
 }
 
 func (w *fseventsPlatformWatcher) Add(path string) error {
-	w.addMu.Lock()
-	defer w.addMu.Unlock()
+	w.streamsMu.Lock()
+	defer w.streamsMu.Unlock()
 	path = filepath.Clean(path)
 	resolved, err := resolveWatchPath(path)
 	if err != nil {
@@ -131,59 +148,67 @@ func (w *fseventsPlatformWatcher) Add(path string) error {
 		w.mu.Unlock()
 		return fmt.Errorf("FSEvents watcher is closed")
 	}
-	if _, ok := w.watched[path]; ok {
+	if w.registration(path) >= 0 {
 		w.mu.Unlock()
 		return nil
 	}
-	if coveredByWatchRoot(w.roots, resolved) {
-		w.watched[path] = struct{}{}
-		w.roots = appendWatchAlias(w.roots, fseventsWatchRoot{logical: path, resolved: resolved})
-		w.mu.Unlock()
-		return nil
+	for _, root := range w.roots {
+		if _, covered := relativeToRoot(root.pump.stream.Paths[0], resolved); covered {
+			w.roots = append(w.roots, fseventsWatchRoot{logical: path, resolved: resolved, pump: root.pump})
+			w.mu.Unlock()
+			return nil
+		}
 	}
 	w.mu.Unlock()
 
-	stream, lease, err := admitFSEventStream([]string{resolved})
+	sp, err := admitFSEventStream(resolved)
 	if err != nil {
 		return fmt.Errorf("extend FSEvents stream: %w", err)
 	}
 	w.mu.Lock()
-	if w.closed {
-		w.mu.Unlock()
-		stream.Stop()
-		lease.Release()
-		return fmt.Errorf("FSEvents watcher is closed")
-	}
-	sp := fseventsStreamPump{stream: stream, sync: make(chan chan struct{})}
-	w.watched[path] = struct{}{}
-	w.roots = append(w.roots, fseventsWatchRoot{logical: path, resolved: resolved})
-	w.streams = append(w.streams, stream)
-	w.streamLeases = append(w.streamLeases, lease)
-	w.pumps = append(w.pumps, sp)
-	w.wg.Add(1)
+	w.roots = append(w.roots, fseventsWatchRoot{logical: path, resolved: resolved, pump: sp})
 	w.mu.Unlock()
-	go w.pump(sp)
-	// Synchronize with fseventsd while pump is running so live events on the
-	// extended stream are active before returning, then emit a resync so
-	// observers reconcile any pre-registration writes.
-	stream.Flush(true)
+	w.startPump(sp)
 	w.enqueue(fseventsDelivery{resync: true})
 	return nil
 }
 
+func (w *fseventsPlatformWatcher) registration(path string) int {
+	for i, root := range w.roots {
+		if i > 0 && root.logical == path {
+			return i
+		}
+	}
+	return -1
+}
+
 func (w *fseventsPlatformWatcher) Remove(path string) error {
+	w.streamsMu.Lock()
+	defer w.streamsMu.Unlock()
 	w.mu.Lock()
-	delete(w.watched, filepath.Clean(path))
+	i := w.registration(filepath.Clean(path))
+	if i < 0 {
+		w.mu.Unlock()
+		return nil
+	}
+	sp := w.roots[i].pump
+	w.roots = slices.Delete(w.roots, i, i+1)
+	held := slices.ContainsFunc(w.roots, func(root fseventsWatchRoot) bool { return root.pump == sp })
 	w.mu.Unlock()
+	if !held {
+		sp.retire()
+	}
 	return nil
 }
 
 func (w *fseventsPlatformWatcher) WatchList() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := make([]string, 0, len(w.watched))
-	for path := range w.watched {
-		out = append(out, path)
+	var out []string
+	for i, root := range w.roots {
+		if i > 0 {
+			out = append(out, root.logical)
+		}
 	}
 	slices.Sort(out)
 	return out
@@ -192,11 +217,7 @@ func (w *fseventsPlatformWatcher) WatchList() []string {
 func (w *fseventsPlatformWatcher) HasWatch(path string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.closed {
-		return false
-	}
-	_, ok := w.watched[filepath.Clean(path)]
-	return ok
+	return w.registration(filepath.Clean(path)) >= 0
 }
 
 func (w *fseventsPlatformWatcher) EventChannel() <-chan fsnotify.Event { return w.events }
@@ -205,20 +226,23 @@ func (w *fseventsPlatformWatcher) ErrorChannel() <-chan error          { return 
 
 func (w *fseventsPlatformWatcher) Close() error {
 	w.once.Do(func() {
-		w.addMu.Lock()
+		w.streamsMu.Lock()
 		w.mu.Lock()
 		w.closed = true
-		streams := slices.Clone(w.streams)
+		pumps := make(map[*fseventsStreamPump]struct{})
+		for _, root := range w.roots {
+			if root.pump != nil {
+				pumps[root.pump] = struct{}{}
+			}
+		}
+		w.roots = nil
 		w.mu.Unlock()
-		for _, stream := range streams {
-			stream.Stop()
+		for sp := range pumps {
+			sp.retire()
 		}
 		close(w.done)
-		w.addMu.Unlock()
+		w.streamsMu.Unlock()
 		w.wg.Wait()
-		for _, lease := range w.streamLeases {
-			lease.Release()
-		}
 		close(w.events)
 		close(w.resync)
 		close(w.errors)
@@ -226,23 +250,17 @@ func (w *fseventsPlatformWatcher) Close() error {
 	return nil
 }
 
-func (w *fseventsPlatformWatcher) pump(sp fseventsStreamPump) {
-	defer w.wg.Done()
+func (w *fseventsPlatformWatcher) pump(sp *fseventsStreamPump) {
+	defer close(sp.done)
 	for {
 		select {
-		case <-w.done:
+		case <-sp.stop:
 			return
 		case batch, ok := <-sp.stream.Events:
 			if !ok {
 				return
 			}
 			w.enqueueBatch(batch)
-		case ack := <-sp.sync:
-			if !w.drainStream(sp.stream) {
-				close(ack)
-				return
-			}
-			close(ack)
 		}
 	}
 }
@@ -355,43 +373,7 @@ func resolveWatchPath(path string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-func coveredByWatchRoot(roots []fseventsWatchRoot, path string) bool {
-	for _, root := range roots {
-		if _, ok := relativeToRoot(root.resolved, path); ok {
-			return true
-		}
-	}
-	return false
-}
-
-func appendWatchAlias(roots []fseventsWatchRoot, candidate fseventsWatchRoot) []fseventsWatchRoot {
-	for _, root := range roots {
-		if root == candidate {
-			return roots
-		}
-	}
-	return append(roots, candidate)
-}
-
 func relativeToRoot(root, path string) (string, bool) {
 	rel, err := filepath.Rel(root, path)
 	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-func admitFSEventStream(paths []string) (*fsevents.EventStream, *descriptors.Lease, error) {
-	cost := 32
-	for _, path := range paths {
-		cost += len(strings.Split(filepath.Clean(path), string(os.PathSeparator)))
-	}
-	lease, ok := descriptors.Process().TryAcquire(descriptors.Watch, cost)
-	if !ok {
-		return nil, nil, descriptors.ErrCapacity
-	}
-	stream, err := startFSEventStreamPaths(paths, (*fsevents.EventStream).Start)
-	if err != nil {
-		lease.Release()
-		descriptors.Process().NoteError(err)
-		return nil, nil, err
-	}
-	return stream, lease, nil
 }

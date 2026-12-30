@@ -23,20 +23,6 @@ func (w *fseventsPlatformWatcher) Flush(_ context.Context) SettleStatus {
 	return SettleUnproven
 }
 
-func (w *fseventsPlatformWatcher) drainStream(stream *fsevents.EventStream) bool {
-	for {
-		select {
-		case batch, ok := <-stream.Events:
-			if !ok {
-				return false
-			}
-			w.enqueueBatch(batch)
-		default:
-			return true
-		}
-	}
-}
-
 func (w *fseventsPlatformWatcher) enqueueBatch(batch []fsevents.Event) {
 	sawResync := false
 	for _, event := range batch {

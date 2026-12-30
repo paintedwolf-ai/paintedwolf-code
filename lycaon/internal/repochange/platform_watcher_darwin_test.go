@@ -94,14 +94,12 @@ func TestFSEventsWatcherResyncBeforeTargetEventDoesNotBlock(t *testing.T) {
 	testutil.FailErr(t, "resolve root", err)
 
 	w := &fseventsPlatformWatcher{
-		root:    root,
-		events:  make(chan fsnotify.Event),
-		resync:  make(chan struct{}),
-		errors:  make(chan error, 1),
-		done:    make(chan struct{}),
-		wake:    make(chan struct{}, 1),
-		watched: make(map[string]struct{}),
-		roots:   []fseventsWatchRoot{{logical: root, resolved: resolved}},
+		events: make(chan fsnotify.Event),
+		resync: make(chan struct{}),
+		errors: make(chan error, 1),
+		done:   make(chan struct{}),
+		wake:   make(chan struct{}, 1),
+		roots:  []fseventsWatchRoot{{logical: root, resolved: resolved}},
 	}
 	w.wg.Add(1)
 	go w.deliver()
@@ -202,7 +200,22 @@ func TestExternalStreamsLastUntilTheirFinalRegistration(t *testing.T) {
 			t.Fatalf("watch leases before joining %d, after leaving %d", shared, got)
 		}
 	}
-	testutil.FailErr(t, "close shared stream", w.Close())
+	dir := t.TempDir()
+	testutil.FailErr(t, "register before shutdown", w.Add(dir))
+	start := make(chan struct{})
+	removed, closed := make(chan error, 1), make(chan error, 1)
+	go func() { <-start; removed <- w.Remove(dir) }()
+	go func() { <-start; closed <- w.Close() }()
+	close(start)
+	flusher := w.(flushingPlatformWatcher)
+	if status := flusher.Flush(t.Context()); status != SettleUnproven && status != SettleUnsettled {
+		t.Fatalf("unexpected barrier status during shutdown: %v", status)
+	}
+	testutil.FailErr(t, "remove during shutdown", testutil.Receive(t, "remove returns", removed))
+	testutil.FailErr(t, "close shared stream", testutil.Receive(t, "close returns", closed))
+	if w.HasWatch(dir) || flusher.Flush(t.Context()) != SettleUnsettled {
+		t.Fatal("closed watcher retained a registration or accepted a flush")
+	}
 	if got := leases(); got != before {
 		t.Fatalf("watch leases before opening %d, after closing %d", before, got)
 	}
