@@ -146,7 +146,7 @@ func TestPromptInputs(t *testing.T) {
 				result := invariants.Evaluate(c, rule)
 				invariantstest.Expect(t, result, row.want, 1)
 				if row.want == invariantstest.Violates {
-					invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, tc.key)
+					invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, 0, invariants.ID{Call: "check", Finding: "violation", Key: tc.key})
 				}
 			}
 		})

@@ -146,7 +146,7 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 			return nil
 		},
 	})
-	ws.Heap().Upsert(watch.KindWakeRetry, owner.SessionID, ws.Clock().Now())
+	ws.OfferAmbientWake(owner.SessionID)
 	schedCtx, cancel := context.WithCancel(t.Context())
 	doneCh := make(chan error, 1)
 	go func() {
@@ -205,7 +205,7 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 	if _, exists := built.Server.Sources.Watch.EnsureSourceWatch(t.Context(), testdbseed.DefaultProjectID); !exists || !repochange.Coverage(root).Watching {
 		t.Fatal("Watch fixture did not bind its workspace")
 	}
-	sess, err := built.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
+	sess, err := built.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
 	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID}

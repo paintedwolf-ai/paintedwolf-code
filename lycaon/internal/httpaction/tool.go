@@ -370,9 +370,6 @@ func sendFailure(ctx context.Context, spec requestSpec, err error, resp outbound
 		rejection = sendReject(ctx, err)
 	}
 	if cookieReceipt != nil {
-		if rejection.Data == nil {
-			rejection.Data = map[string]any{}
-		}
 		rejection.Data["cookies"] = cookieReceipt.facts()
 	}
 	if output != nil {

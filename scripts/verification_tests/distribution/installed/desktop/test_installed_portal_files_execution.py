@@ -1079,12 +1079,15 @@ class PortalFileDriverTests(unittest.TestCase):
                     )
 
             search_polls = {"n": 0}
+            current_mode = {"mode": "1280 x 900"}
 
             def fake_run(cmd, **kwargs):
                 run_cmds.append(list(cmd))
                 if cmd[0] == "/usr/bin/xrandr" and "--current" in cmd:
-                    return SimpleNamespace(returncode=0, stdout="Screen 0: current 1280 x 900\n   800x600 60.00\n", stderr="")
+                    return SimpleNamespace(returncode=0, stdout=f"Screen 0: current {current_mode['mode']}\n   800x600 60.00\n", stderr="")
                 if cmd[0] == "/usr/bin/xrandr" and "-s" in cmd:
+                    target = cmd[cmd.index("-s") + 1]
+                    current_mode["mode"] = target.replace("x", " x ")
                     return SimpleNamespace(returncode=0, stdout="", stderr="")
                 if cmd[0] == "/usr/bin/xdotool" and "search" in cmd:
                     search_polls["n"] += 1
@@ -1232,7 +1235,7 @@ class PortalFileDriverTests(unittest.TestCase):
                     side_effect=lambda cmd, **kw: SimpleNamespace(
                         returncode=0,
                         stdout=(
-                            "800x600 60.00\n"
+                            "Screen 0: current 800 x 600\n   800x600 60.00\n"
                             if "--current" in cmd
                             else ("23071331\n" if "search" in cmd else "")
                         ),

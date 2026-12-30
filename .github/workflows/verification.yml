@@ -213,6 +213,9 @@ jobs:
           PROFILE: ${{ inputs.profile }}
           PW_FUZZ_FINDINGS_DIR: ${{ matrix.fuzz_findings && format('{0}/fuzz-findings', runner.temp) || '' }}
           PW_FUZZ_SOURCE_SHA: ${{ inputs.source-sha || github.sha }}
+          PW_INVARIANT_EVIDENCE_DIR: ${{ runner.temp }}/invariant-evidence
+          PW_INVARIANT_EVIDENCE_REVISION: ${{ inputs.source-sha || github.sha }}
+          PW_INVARIANT_EVIDENCE_SELECTION: ${{ matrix.lane }}${{ matrix.shard != '' && format(' ({0})', matrix.shard) || '' }}
           PYTHONPATH: scripts
         run: |
           if [[ "$OFFLINE" == true ]]; then
@@ -230,9 +233,59 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Upload raw invariant evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: invariant-evidence-raw-${{ inputs.profile }}-${{ matrix.lane }}${{ matrix.shard != '' && format('-{0}', strategy.job-index) || '' }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/invariant-evidence
+          if-no-files-found: ignore
+          retention-days: 7
+
       - uses: ./.github/actions/verification-evidence
         if: always()
         timeout-minutes: 5
         with:
           name: verification-${{ inputs.profile }}-${{ matrix.lane }}${{ matrix.shard != '' && format('-{0}', strategy.job-index) || '' }}-${{ github.run_attempt }}
           status: ${{ job.status }}
+
+  invariant-evidence:
+    name: invariant-evidence
+    needs: [plan, verify]
+    if: always() && !cancelled() && needs.plan.outputs.matrix != '{"include":[]}'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download raw invariant evidence across shards
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: invariant-evidence-raw-${{ inputs.profile }}-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/invariant-evidence-all
+          merge-multiple: true
+      - name: Reconcile invariant evidence across all shards
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/invariant-evidence-all
+          REPORT_DIR: ${{ runner.temp }}/invariant-evidence-report
+          REVISION: ${{ inputs.source-sha || github.sha }}
+          SELECTION: ${{ inputs.profile }}
+          CHANGE_BASE: ${{ needs.plan.outputs.change-base || github.event.pull_request.base.sha || '' }}
+        run: |
+          mkdir -p "$EVIDENCE_DIR"
+          args=(--evidence-dir "$EVIDENCE_DIR" --output-json "$REPORT_DIR/invariant-evidence.json" --output-md "$REPORT_DIR/invariant-evidence.md" --revision "$REVISION" --selection "$SELECTION" --step-summary)
+          if [[ -n "$CHANGE_BASE" ]]; then
+            args+=(--change-base "$CHANGE_BASE")
+          fi
+          python3 scripts/verification_lifecycle/invariant_evidence.py reconcile "${args[@]}"
+      - name: Upload combined invariant evidence report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: invariant-evidence-${{ inputs.profile }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/invariant-evidence-report
+          if-no-files-found: error
+          retention-days: 14

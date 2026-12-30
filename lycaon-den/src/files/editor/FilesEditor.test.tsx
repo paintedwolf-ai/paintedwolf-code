@@ -1,7 +1,7 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import {
   setupFilesEditorTests,
-  copyTextToClipboard,
+  copyToClipboard,
   writeClipboardText,
 } from "./files-editor-test-harness.ts";
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
@@ -183,12 +183,12 @@ describe("FilesEditor", () => {
     fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
     fireEvent.click(await screen.findByTestId("files-editor-copy-relative-path"));
     flush();
-    expect(copyTextToClipboard).toHaveBeenCalledWith("src/main.ts");
+    expect(copyToClipboard).toHaveBeenCalledWith("src/main.ts");
 
     fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
     fireEvent.click(await screen.findByTestId("files-editor-copy-file-name"));
     flush();
-    expect(copyTextToClipboard).toHaveBeenCalledWith("main.ts");
+    expect(copyToClipboard).toHaveBeenCalledWith("main.ts");
 
     fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
     fireEvent.click(await screen.findByTestId("files-editor-copy-contents"));

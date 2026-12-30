@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,7 +23,7 @@ func TestComputeRunUIChromeFollowsApprovalPhaseAndBlueprint(t *testing.T) {
 	testutil.FailErr(t, "StartHuman options", err)
 	// Only a phase that asks for approval offers it, whatever the variables say.
 	run.CurrentPhase = "select"
-	testutil.FailErr(t, "Store.Update to select", mgr.Store.State.Update(ctx, run))
+	testutil.FailErr(t, "Store.Update to select", runstatetest.Save(ctx, mgr.Store, run))
 	testutil.FailErr(t, "UpdateVars", mgr.Store.State.UpdateVars(ctx, run, "/tmp/p", map[string]any{
 		"human_approval": map[string]any{"active": true, "blueprint_path": run.BlueprintPath},
 	}))

@@ -299,6 +299,14 @@ func DiscoverPrunableSchemaIndex(ctx context.Context, eff *extpacks.EffectiveCat
 	if err != nil {
 		return nil, err
 	}
+	var specs []sessionprofiles.PostureSpec
+	for _, id := range api.AllSessionPostureValues() {
+		spec, err := postures.Get(id)
+		if err != nil {
+			return nil, err
+		}
+		specs = append(specs, spec)
+	}
 	surfaces, err := surfacecatalog.Load()
 	if err != nil {
 		return nil, err
@@ -307,7 +315,7 @@ func DiscoverPrunableSchemaIndex(ctx context.Context, eff *extpacks.EffectiveCat
 	if err != nil {
 		return nil, err
 	}
-	snaps, err := collectProjectedSnapshots(ctx, schemas, reg, sandboxCfg, profiles, postures.List(), surfaces)
+	snaps, err := collectProjectedSnapshots(ctx, schemas, reg, sandboxCfg, profiles, specs, surfaces)
 	if err != nil {
 		return nil, err
 	}

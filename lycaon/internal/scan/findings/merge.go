@@ -208,8 +208,19 @@ func mergeSCAFindings(winner, other api.SecurityFinding) api.SecurityFinding {
 	} else {
 		out.Locations = uniqueLocations(winner.Locations, other.Locations)
 	}
+	if strings.TrimSpace(out.Properties.Lycaon.HintCode) == "" && other.Properties != nil && other.Properties.Lycaon != nil {
+		if code := strings.TrimSpace(other.Properties.Lycaon.HintCode); code != "" {
+			out.Properties.Lycaon.HintCode = code
+		}
+	}
 	if strings.TrimSpace(other.Message) != "" && len(strings.TrimSpace(winner.Message)) < len(strings.TrimSpace(other.Message)) {
 		out.Message = other.Message
+	}
+	if other.History != nil && !other.History.IntroducedAt.IsZero() {
+		if out.History == nil || out.History.IntroducedAt.IsZero() || other.History.IntroducedAt.Before(out.History.IntroducedAt) {
+			h := *other.History
+			out.History = &h
+		}
 	}
 	ensureSources(&out)
 	appendSource(&out, sourceLabel(other))

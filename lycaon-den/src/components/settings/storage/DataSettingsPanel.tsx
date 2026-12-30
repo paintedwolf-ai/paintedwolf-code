@@ -5,6 +5,7 @@ import {
   runRestoreBackup,
 } from "../../../settings/storage/data-backup-actions.ts";
 import { DATA_SETTINGS_COPY } from "../../../settings/storage/data-settings-copy.ts";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import { isTauriRuntime } from "../../../platform/runtime.ts";
 import { restartAppBackend } from "../../../platform/connection/app-connection.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
@@ -18,6 +19,7 @@ type Props = {
 };
 
 export function DataSettingsPanel(props: Props) {
+  const isMounted = createMountedGuard();
   const [busy, setBusy] = createSignal<"backup" | "restore" | null>(null);
   const [statusMessage, setStatusMessage] = createSignal<string | undefined>();
   const [actionError, setActionError] = createSignal<string | undefined>();
@@ -60,8 +62,14 @@ export function DataSettingsPanel(props: Props) {
     try {
       const result = await runRestoreBackup(c, beginTransfer());
       if (result.kind === "failed") {
-        setActionError(result.detail);
         setStagedMessage(undefined);
+        reportSettingsWriteError({
+          setting: "Backup restore",
+          message: result.detail,
+          isVisible: isMounted,
+          cancelled: props.client !== c,
+          showInline: setActionError,
+        });
       } else if (result.kind === "staged") {
         setStagedMessage(result.message);
         setStatusMessage(undefined);
@@ -70,9 +78,15 @@ export function DataSettingsPanel(props: Props) {
           await restartAppBackend();
           setStagedMessage(DATA_SETTINGS_COPY.restoreRestarted);
         } catch (err) {
-          setActionError(
-            err instanceof Error ? err.message : DATA_SETTINGS_COPY.restoreRestartFailed,
-          );
+          const msg = err instanceof Error ? err.message : DATA_SETTINGS_COPY.restoreRestartFailed;
+          reportSettingsWriteError({
+            setting: "Backup restore",
+            message: msg,
+            error: err,
+            isVisible: isMounted,
+            cancelled: props.client !== c,
+            showInline: setActionError,
+          });
         }
       }
     } finally {

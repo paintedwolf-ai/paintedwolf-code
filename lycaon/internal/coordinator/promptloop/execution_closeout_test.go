@@ -93,9 +93,7 @@ func TestForcedCloseoutRepairPreservesPersistedIterationIdentity(t *testing.T) {
 				_, err := messages.Transcript.UpdateMessage(ctx, sessionID, messageID, message)
 				return err
 			},
-			Streams: &testMessageStreams{project: func(ctx context.Context, sessionID string, message api.Message) error {
-				return messages.Transcript.PatchLiveProjection(ctx, sessionID, message.ID, message.Content, message.ToolCalls)
-			}},
+			Streams:            &testMessageStreams{},
 			AppendDraftVersion: messages.Transcript.AppendDraftVersion, CountDraftVersions: messages.Transcript.CountDraftVersions,
 		},
 	}
@@ -332,9 +330,7 @@ func newAttemptHarness(t *testing.T, workerChild bool, maxIter int, steps []scri
 				_, err := messages.Transcript.UpdateMessage(ctx, sessionID, messageID, message)
 				return err
 			},
-			Streams: &testMessageStreams{project: func(ctx context.Context, sessionID string, message api.Message) error {
-				return messages.Transcript.PatchLiveProjection(ctx, sessionID, message.ID, message.Content, message.ToolCalls)
-			}},
+			Streams:                     &testMessageStreams{},
 			AppendDraftVersion:          messages.Transcript.AppendDraftVersion,
 			CountDraftVersions:          messages.Transcript.CountDraftVersions,
 			AdmitModelResponse:          messages.Turns.AdmitModelResponse,

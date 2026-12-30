@@ -278,6 +278,10 @@ func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.Execu
 	}
 }
 
+// runtimePrepareTimeout bounds shared runtime preparation independently of the
+// guest execution timeout so a hanging Prepare always ends.
+const runtimePrepareTimeout = 5 * time.Minute
+
 type runtimePreparer interface {
 	Prepare(ctx context.Context, metered bool) error
 }
@@ -285,8 +289,20 @@ type runtimePreparer interface {
 func (s *Service) prepareAndLimitRunTime(ctx context.Context, stopLatch *pythonruntime.StopLatch, limits *pythonruntime.ResourceLimits, end context.CancelCauseFunc) (context.Context, error) {
 	if stopLatch == nil || !stopLatch.Stopped() {
 		if p, ok := s.runtime.(runtimePreparer); ok {
-			if err := p.Prepare(ctx, limits.MaxGuestWork > 0); err != nil {
+			prepCtx, cancelPrep := context.WithCancelCause(ctx)
+			prepCtx = limitRunTime(prepCtx, s.workClock, runtimePrepareTimeout, cancelPrep)
+			err := p.Prepare(prepCtx, limits.MaxGuestWork > 0)
+			prepErr := prepCtx.Err()
+			prepCause := context.Cause(prepCtx)
+			cancelPrep(nil)
+			if err != nil {
 				return nil, err
+			}
+			if prepErr != nil {
+				if ctx.Err() == nil && prepCause != nil {
+					end(prepCause)
+				}
+				return ctx, nil
 			}
 		}
 	}

@@ -522,3 +522,108 @@ func TestSourceChangesPropagatesGitTransitionErrors(t *testing.T) {
 		t.Fatalf("expected GitTransitionLoadError wrapping sentinel, got %v", err)
 	}
 }
+
+type stubVersionAttributionHistory struct {
+	tools.SourceFileHistory
+	attribution map[string]sourceledger.AttributionResult
+}
+
+func (s stubVersionAttributionHistory) VersionAttribution(_ context.Context, _, versionID string) (sourceledger.AttributionResult, bool, error) {
+	res, ok := s.attribution[versionID]
+	return res, ok, nil
+}
+
+func TestSourceDiffSharedLineAuthorIsOrderIndependent(t *testing.T) {
+	store, _, _, tctx := newLedgerFixture(t)
+	ctx := t.Context()
+	loc := sourceledger.RecordLocation{RootID: "r1", Path: "shared.txt"}
+	testutil.FailErr(t, "record base version", store.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: loc,
+		ProjectID:      "p1",
+		SessionID:      "s1",
+		Origin:         api.SourceChangeOriginUser,
+		Op:             api.SourceChangeOpCreate,
+		After:          []byte("old\n"),
+	}))
+	baseHead, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "shared.txt")
+	testutil.FailErr(t, "resolve base head", err)
+	testutil.FailErr(t, "record edited version", store.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: loc,
+		ProjectID:      "p1",
+		SessionID:      "s1",
+		Origin:         api.SourceChangeOriginAgent,
+		Op:             api.SourceChangeOpWrite,
+		Before:         []byte("old\n"),
+		After:          []byte("shared line\n"),
+	}))
+	editedHead, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "shared.txt")
+	testutil.FailErr(t, "resolve edited head", err)
+
+	userInterval := sourceledger.AttributionInterval{
+		StartLine: 1, EndLine: 1,
+		Origin: api.SourceChangeOriginUser, SessionID: "s1",
+	}
+	agentInterval := sourceledger.AttributionInterval{
+		StartLine: 1, EndLine: 1,
+		Origin: api.SourceChangeOriginAgent, SessionID: "s1",
+	}
+
+	cases := []struct {
+		name      string
+		intervals []sourceledger.AttributionInterval
+		wantActor string
+	}{
+		{
+			name:      "user then agent produces mixed",
+			intervals: []sourceledger.AttributionInterval{userInterval, agentInterval},
+			wantActor: string(sourceledger.ActorMixed),
+		},
+		{
+			name:      "agent then user produces mixed",
+			intervals: []sourceledger.AttributionInterval{agentInterval, userInterval},
+			wantActor: string(sourceledger.ActorMixed),
+		},
+		{
+			name:      "same class control stays user",
+			intervals: []sourceledger.AttributionInterval{userInterval, userInterval},
+			wantActor: string(sourceledger.ActorUser),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hist := tctx.Source.History
+			hist.Files = stubVersionAttributionHistory{
+				SourceFileHistory: tctx.Source.History.Files,
+				attribution: map[string]sourceledger.AttributionResult{
+					editedHead.VersionID: {Intervals: tc.intervals},
+				},
+			}
+			readers := &recordrelations.Readers{}
+			sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
+				ProjectID: "p1",
+				SessionID: "s1",
+				Root:      tctx.Source.Roots[0],
+				AllRoots:  tctx.Source.Roots,
+				Branch:    sourcebranch.Trunk,
+				History:   hist,
+				Readable:  everyPath,
+			})
+			rows, _, err := readers.SourceDiff(ctx, recordrelations.Request{Equal: map[string]any{
+				"path":            "shared.txt",
+				"base_version_id": baseHead.VersionID,
+				"head_version_id": editedHead.VersionID,
+			}})
+			testutil.FailErr(t, "read source_diff", err)
+			var addedActor string
+			for _, row := range rows {
+				if row.Op == "+" && row.Actor != nil {
+					addedActor = *row.Actor
+				}
+			}
+			if addedActor != tc.wantActor {
+				t.Fatalf("added line actor = %q, want %q", addedActor, tc.wantActor)
+			}
+		})
+	}
+}

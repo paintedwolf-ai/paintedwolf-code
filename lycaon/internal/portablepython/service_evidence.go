@@ -134,17 +134,6 @@ func (s *Service) finalizeResponse(
 		RuntimeImageID:  s.runtimeManifest.ImageID,
 		StartedAt:       startedAt.UTC(),
 	}
-	recordPersistErr := func(step string, err error) {
-		if err == nil {
-			return
-		}
-		msg, _ := pythonevidence.ScreenText(scr, err.Error())
-		slog.WarnContext(ctx, "portable python evidence persistence failed",
-			"execution_id", resp.ExecutionID,
-			"step", step,
-			"error", msg,
-		)
-	}
 	var ledger *pythonevidence.ExecutionLedger
 	if s.receiptSink != nil {
 		prodLedger, err := pythonevidence.NewProductionExecutionLedger(ctx, execRec, scr, s.receiptSink, s.clock.Now)
@@ -229,6 +218,18 @@ func (s *Service) finalizeResponse(
 	resp.EvidenceSummary = &proj
 }
 
+func logPersistErr(ctx context.Context, scr pythonevidence.SecretScreener, executionID, step string, err error) {
+	if err == nil {
+		return
+	}
+	msg, _ := pythonevidence.ScreenText(scr, err.Error())
+	slog.WarnContext(ctx, "portable python evidence persistence failed",
+		"execution_id", executionID,
+		"step", step,
+		"error", msg,
+	)
+}
+
 func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, resp *ToolResponse, scope pythonevidence.ViewerScope, parentOpID string, scr pythonevidence.SecretScreener, docs *pythondocuments.EvidenceLog) {
 	budget := req.InlineBudgetBytes
 	if budget <= 0 {
@@ -289,6 +290,12 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 				}
 			}
 		}
+		return summary.ArtifactID
+	}
+
+	if len(screenedStdout) > budget {
+		resp.StdoutTruncated = true
+		resp.RetainedStdoutArtifactID = retainStream("stdout", screenedStdout)
 		resp.Stdout = screenedStdout[:budget]
 	} else {
 		resp.Stdout = screenedStdout

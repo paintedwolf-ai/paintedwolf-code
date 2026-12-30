@@ -276,8 +276,7 @@ fn fetch_project_roots(
                 project.roots.into_iter().map(|root| root.path).collect()
             };
             Ok(paths.into_iter()
-                .map(|path| path.trim().to_owned())
-                .filter(|path| !path.is_empty())
+                .filter(|path| !path.trim().is_empty())
                 .collect())
         }
         Err(ureq::Error::Status(404, _)) => Err("project not found".to_string()),

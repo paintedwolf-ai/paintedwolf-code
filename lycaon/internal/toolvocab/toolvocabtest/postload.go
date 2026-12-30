@@ -300,19 +300,11 @@ func buildTurnExecutor(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	var allowedEffects toolcontract.CommandEffects
-	foundPosture := false
-	for _, p := range postureReg.List() {
-		if p.ID == posture {
-			allowedEffects = p.CommandEffects
-			foundPosture = true
-			break
-		}
+	spec, err := postureReg.Get(posture)
+	if err != nil {
+		return nil, nil, nil, nil, err
 	}
-	if !foundPosture {
-		return nil, nil, nil, nil, fmt.Errorf("unknown session posture %q", posture)
-	}
-	narrowed, err := narrowPostureProfiles(profiles, allowedEffects, clampReadOnly)
+	narrowed, err := narrowPostureProfiles(profiles, spec.CommandEffects, clampReadOnly)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}

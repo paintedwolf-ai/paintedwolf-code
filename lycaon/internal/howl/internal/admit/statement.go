@@ -108,6 +108,7 @@ type Refusal struct {
 	// database; Target names the object the statement tried to change.
 	Records      bool
 	Target       string
+	Database     string
 	NotAvailable *recordrelations.NotAvailableError
 }
 
@@ -349,7 +350,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 			default: // Only reads and pragmas can leave the schema open.
 			}
 			if denyErr := a.reachRefusal(resolved); denyErr != nil {
-				denied = &Refusal{Code: code, NotAvailable: denyErr}
+				denied = &Refusal{Code: code, Database: resolved.Database, NotAvailable: denyErr}
 				return sqlite.AuthorizerDeny
 			}
 			if !a.record(p, resolved) {

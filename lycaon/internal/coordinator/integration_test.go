@@ -145,8 +145,9 @@ func TestKickEngineLegFinishedRelativeAgo(t *testing.T) {
 
 func TestKickEngineRawNudge(t *testing.T) {
 	engine := &kick.KickEngine{}
-	engine.QueuePendingText("sess-3", "custom nudge", anchor.InformRender(anchor.GateBlocked))
-	if id := engine.TakePendingKickIDUnless("sess-3", nil); id != anchor.InformRender(anchor.GateBlocked) {
+	feedback := api.ToolFeedback{Code: "PROBE"}
+	engine.QueuePendingGuidance("sess-3", "custom nudge", feedback)
+	if id := engine.TakePendingKickIDUnless("sess-3", nil); id != api.RepairSignal(feedback) {
 		t.Fatalf("kick id = %q", id)
 	}
 	text, _, ok, _ := engine.RenderPendingNudge(t.Context(), "sess-3", kick.CoordinatorKickRenderContext{Reader: declaredKickReader(t)})

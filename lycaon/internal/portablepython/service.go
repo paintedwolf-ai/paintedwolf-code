@@ -733,6 +733,28 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if err != nil {
 		return nil, err
 	}
+	if execCtx.Err() != nil {
+		stop := pythonruntime.TerminalStop{
+			Code:   policycode.PythonCancelled,
+			Reason: context.Cause(execCtx).Error(),
+		}
+		if run.stopLatch != nil {
+			if existing := run.stopLatch.Stop(); existing != nil {
+				stop = *existing
+			}
+		}
+		resp := &ToolResponse{
+			ExecutionID:       run.execID,
+			Backend:           s.runtime.Info().Backend,
+			ExitCode:          1,
+			CleanCompletion:   false,
+			Stop:              &stop,
+			AdmissionEvidence: run.memAdm,
+			DocumentEvidence:  run.memDoc,
+		}
+		s.finalizeResponse(ctx, run, resp, startedAt)
+		return resp, nil
+	}
 
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()

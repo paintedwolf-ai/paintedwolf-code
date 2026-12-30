@@ -1,8 +1,7 @@
 package commands
 
 import (
-	"os"
-	"path/filepath"
+	"maps"
 	"strings"
 	"testing"
 
@@ -137,22 +136,32 @@ func TestSecretOutsideSinkDiagnostics_Card02(t *testing.T) {
 	})
 
 	t.Run("redirect_target_refused_without_writing_file", func(t *testing.T) {
-		var dir string
 		res := runSecretUseSteps(t, func(ref, _ string) []wiring.CitableStep {
 			return []wiring.CitableStep{{
 				Tool: "command",
 				Args: map[string]any{"command": "echo hi > " + ref},
 			}}
 		})
-		_ = dir
 		if len(res.toolText) != 1 || !strings.Contains(res.toolText[0], "SECRET_REFERENCE_OUTSIDE_SINK") {
 			t.Fatalf("expected SECRET_REFERENCE_OUTSIDE_SINK, got %q", res.toolText)
 		}
 		if !strings.Contains(res.toolText[0], "redirect target") {
 			t.Fatalf("expected redirect target in refusal, got %q", res.toolText[0])
 		}
-		_ = os.ErrNotExist
-		_ = filepath.Join
+		if !maps.Equal(res.beforeDir, res.afterDir) {
+			t.Fatalf("refused redirect mutated project dir: before=%v after=%v", res.beforeDir, res.afterDir)
+		}
+
+		// Allowed control: a plain redirect writes the target file in the project folder.
+		allowed := runSecretUseSteps(t, func(_, _ string) []wiring.CitableStep {
+			return []wiring.CitableStep{{
+				Tool: "command",
+				Args: map[string]any{"command": "echo hi > allowed.txt"},
+			}}
+		})
+		if got, ok := allowed.afterDir["file:allowed.txt"]; !ok || got != "hi\n" {
+			t.Fatalf("allowed redirect did not write allowed.txt: after=%v", allowed.afterDir)
+		}
 	})
 
 	t.Run("external_process_executable_outside_sink_rejected", func(t *testing.T) {

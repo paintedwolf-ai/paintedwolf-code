@@ -76,9 +76,6 @@ postures:
 	persistence := storetest.New(t)
 	mgr := NewHost(persistence, Models{Client: llm.NewMockProvider(testMockConfig(t)), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.Profiles.SetPostureRegistry(reg)
-	if err := mgr.Profiles.WarmPostureOverlay(dir); err != nil {
-		testutil.FailErr(t, "mgr.Profiles.WarmPostureOverlay failed", err)
-	}
 
 	// Project postures require project settings trust.
 	projectID := RegisterProjectContextForTest(t, mgr, persistence.DB(), dir)
@@ -93,7 +90,7 @@ postures:
 	}
 }
 
-func TestWarmPostureOverlayRejectsUnknownPosture(t *testing.T) {
+func TestPostureOverlayRejectsUnknownPosture(t *testing.T) {
 	reg, err := profiles.LoadPostureRegistry()
 	testutil.FailErr(t, "profiles.LoadPostureRegistry failed", err)
 	dir := t.TempDir()
@@ -108,9 +105,12 @@ postures:
 `), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	mgr := NewHost(storetest.New(t, testdbseed.DefaultProjectID), Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
+	persistence := storetest.New(t)
+	mgr := NewHost(persistence, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	mgr.Profiles.SetPostureRegistry(reg)
-	if err := mgr.Profiles.WarmPostureOverlay(dir); err == nil {
+	projectID := RegisterProjectContextForTest(t, mgr, persistence.DB(), dir)
+	sess := &api.Session{ID: "overlay", ProjectID: projectID, Posture: api.SessionPostureVet, WorkspacePath: dir}
+	if _, err := mgr.Profiles.EffectivePostures(t.Context(), sess); err == nil {
 		t.Fatal("expected unknown overlay posture error")
 	}
 }

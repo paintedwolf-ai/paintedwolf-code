@@ -55,19 +55,33 @@ type VisualCapture struct {
 	ArtifactID string
 }
 
+// WatchEpochSnapshot identifies a root's monotonic watch epoch when a check starts.
+type WatchEpochSnapshot struct {
+	BootID string
+	Value  uint64
+}
+
+// VerificationStartSnapshot captures a worker tracker's scope generations at check start.
+type VerificationStartSnapshot struct {
+	ScopeSourceGeneration uint64
+	RootSourceGenerations map[string]uint64
+	RootWatchEpochs       map[string]WatchEpochSnapshot
+}
+
 // SourceRunCapture is a settled source run.
 type SourceRunCapture struct {
-	ProgramID        string
-	CheckID          string
-	IsCheck          bool
-	Command          string
-	ExitCode         int
-	Verdict          string
-	SourceRevision   string
-	SourceRootDigest string
-	Cwd              string
-	UserIntentID     string
-	WorkflowRunID    string
+	ProgramID         string
+	CheckID           string
+	IsCheck           bool
+	Command           string
+	ExitCode          int
+	Verdict           string
+	SourceRevision    string
+	SourceRootDigest  string
+	Cwd               string
+	UserIntentID      string
+	WorkflowRunID     string
+	VerificationStart VerificationStartSnapshot
 }
 
 // ToolInvocationOut collects host-side invocation outputs.
@@ -158,6 +172,11 @@ type WorkerFileObservationFacts struct {
 // WorkerObservationCoordinator receives read facts from isolated workers.
 type WorkerObservationCoordinator interface {
 	ObserveWorkerRead(ctx context.Context, tctx ToolContext, facts WorkerFileObservationFacts)
+}
+
+// WorkerVerificationStartSnapshotter captures scope generations when a verification check starts.
+type WorkerVerificationStartSnapshotter interface {
+	SnapshotVerificationStart(ctx context.Context, tctx ToolContext) VerificationStartSnapshot
 }
 
 // PrimaryMutation identifies one primary-tree path for rewind checkpoints.

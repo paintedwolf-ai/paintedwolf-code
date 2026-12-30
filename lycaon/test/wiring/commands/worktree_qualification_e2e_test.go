@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -493,10 +494,14 @@ func TestWorktreeQualificationSaveBarrierExternalContinuityAndLifecycle(t *testi
 		gittest.Run(t, primaryDir, "worktree", "remove", "--force", extMovedDir)
 		gittest.Run(t, primaryDir, "worktree", "add", "-b", "feat/recreated-same-path", extMovedDir, "HEAD")
 		wtRecreated := doJSON[wire.GitWorktreesView](t, h, http.MethodGet, "/v1/projects/"+projID+"/git/repos/"+repoID+"/worktrees", nil, http.StatusOK)
+		var recreatedIDs []string
 		for _, entry := range wtRecreated.Worktrees {
-			if gitrepo.CanonicalDir(entry.Path) == gitrepo.CanonicalDir(extMovedDir) && entry.WorktreeID == extShellID {
-				t.Fatalf("replacement checkout reused retired WorktreeID %s", extShellID)
+			if gitrepo.CanonicalDir(entry.Path) == gitrepo.CanonicalDir(extMovedDir) {
+				recreatedIDs = append(recreatedIDs, entry.WorktreeID)
 			}
+		}
+		if len(recreatedIDs) != 1 || recreatedIDs[0] == "" || recreatedIDs[0] == extShellID {
+			t.Fatalf("recreated checkout at %s: got IDs %v, want exactly 1 new ID distinct from %s (all=%+v)", extMovedDir, recreatedIDs, extShellID, wtRecreated.Worktrees)
 		}
 		staleStatus := doRaw(t, h, http.MethodGet, "/v1/projects/"+projID+"/git/repos/"+repoID+"/status?worktree_id="+extShellID, nil)
 		if staleStatus.Code != http.StatusConflict {
@@ -510,8 +515,16 @@ func TestWorktreeQualificationSaveBarrierExternalContinuityAndLifecycle(t *testi
 			RootID:     primaryRootID,
 			Path:       "notes.txt",
 		}, http.StatusOK)
-		if !recovered.Dirty || !recovered.CheckoutUnavailable {
+		if !recovered.Dirty || !recovered.CheckoutUnavailable || len(recovered.CRDTUpdate) == 0 {
 			t.Fatalf("expected dirty unavailable recovered draft, got %+v", recovered)
+		}
+		docEngine, err := documentcore.New(t.Context())
+		testutil.FailErr(t, "open documentcore for recovered draft", err)
+		t.Cleanup(func() { testutil.FailErr(t, "close documentcore", docEngine.Close(context.Background())) })
+		recoveredSnap, err := docEngine.Call(t.Context(), documentcore.Request{Action: "open", Handle: 1, Client: recovered.ReplicaID, Update: recovered.CRDTUpdate})
+		testutil.FailErr(t, "decode recovered draft CRDT", err)
+		if recoveredSnap.Text != "two-window pending save\n" {
+			t.Fatalf("recovered draft text = %q, want %q", recoveredSnap.Text, "two-window pending save\n")
 		}
 		primarySaveTarget := doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+projID+"/editor-documents", wire.OpenEditorDocumentRequest{
 			ClientID: "win-2-reopen",
@@ -522,7 +535,7 @@ func TestWorktreeQualificationSaveBarrierExternalContinuityAndLifecycle(t *testi
 			ClientID:         "win-2-reopen",
 			OperationID:      uuid.NewString(),
 			ExpectedRevision: primarySaveTarget.Revision,
-			Content:          "two-window pending save\n",
+			Content:          recoveredSnap.Text,
 			EOL:              "lf",
 		}, http.StatusOK)
 		doJSON[wire.EditorDocument](t, h, http.MethodPost, "/v1/projects/"+projID+"/editor-documents/"+primarySaveTarget.ID+"/save", wire.SaveEditorDocumentRequest{
@@ -530,6 +543,11 @@ func TestWorktreeQualificationSaveBarrierExternalContinuityAndLifecycle(t *testi
 			OperationID:      uuid.NewString(),
 			ExpectedRevision: primarySaveTarget.Revision,
 		}, http.StatusOK)
+		savedPrimaryBytes, err := os.ReadFile(filepath.Join(primaryDir, "notes.txt"))
+		testutil.FailErr(t, "read saved primary notes.txt", err)
+		if string(savedPrimaryBytes) != recoveredSnap.Text {
+			t.Fatalf("saved primary notes.txt = %q, want %q", savedPrimaryBytes, recoveredSnap.Text)
+		}
 
 		// Managed bind and return-and-remove while inspecting another checkout preserve unrelated stale registrations.
 		discovered, ok := gitrepo.Discover(primaryDir)
