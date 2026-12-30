@@ -184,7 +184,11 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 		if snap.View.State == workerstate.Working || snap.View.State == workerstate.Asking {
 			aff.Wait = true
 		}
-		if workerHasOpenWork(snap, scope) {
+		open, err := r.workerHasOpenWork(ctx, snap, scope)
+		if err != nil {
+			return SessionAffordances{}, err
+		}
+		if open {
 			if snap.View.Admits(workerstate.OpInstruct) {
 				aff.InstructWorker = true
 			}
@@ -196,7 +200,7 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 	return aff, nil
 }
 
-func workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
+func (r Reader) workerHasOpenWork(ctx context.Context, snap Snapshot, scope AffordanceScope) (bool, error) {
 	switch snap.View.State {
 	case workerstate.Working, workerstate.Delivered:
 		return true, nil
@@ -220,7 +224,7 @@ func workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 			return false, nil
 		}
 		if !workerInActiveScope(snap, scope) {
-			return false
+			return false, nil
 		}
 		if scope.HasPlan {
 			return scope.HasPendingPlan, nil

@@ -33,9 +33,9 @@ func (m *Service) WorkerRequest(ctx context.Context, sess *api.Session, jobID, o
 	// for planned workers).
 	if strings.TrimSpace(job.Prompt) == "" {
 		if m.workerBriefs == nil {
-			return "", false
+			return "", false, nil
 		}
-		return m.workerBriefs(jobID)
+		return m.workerBriefs(ctx, jobID)
 	}
 	// Delegation jobs keep the leg prompt; direct task jobs keep the charter
 	// goal in Brief and a host-rendered assignment in Prompt.

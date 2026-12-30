@@ -75,21 +75,22 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 		ID: "job-cont", ParentSessionID: "parent", ChildSessionID: "child",
 		AgentType: "implementer", Brief: "work-unit-42", LegID: "leg-1", Prompt: "",
 	}}}
-	cont.SetWorkerBriefs(func(jobID string) (string, bool) {
+	cont.SetWorkerBriefs(func(_ context.Context, jobID string) (string, bool, error) {
 		if jobID == "job-cont" {
-			return "Implement the parser cleanly", true
+			return "Implement the parser cleanly", true, nil
 		}
-		return "", false
+		return "", false, nil
 	})
-	text, ok = cont.WorkerRequest(child, "job-cont", "", nil)
-	if !ok || text != "Implement the parser cleanly" {
-		t.Fatalf("continuation worker request = (%q, %v), want standing brief", text, ok)
+	text, ok, err = cont.WorkerRequest(t.Context(), child, "job-cont", "", nil)
+	if err != nil || !ok || text != "Implement the parser cleanly" {
+		t.Fatalf("continuation request = (%q, %v, %v)", text, ok, err)
 	}
-	// If records lookup fails or returns no brief for a continuation job,
-	// WorkerRequest returns no request rather than falling back to job.Brief.
-	cont.SetWorkerBriefs(func(string) (string, bool) { return "", false })
-	if text, ok = cont.WorkerRequest(child, "job-cont", "", nil); ok || text != "" {
-		t.Fatalf("continuation worker request on brief miss = (%q, %v), want empty/false", text, ok)
+	for _, want := range []error{nil, errors.New("unreadable records")} {
+		cont.SetWorkerBriefs(func(context.Context, string) (string, bool, error) { return "", false, want })
+		text, ok, err = cont.WorkerRequest(t.Context(), child, "job-cont", "", nil)
+		if ok || text != "" || !errors.Is(err, want) {
+			t.Fatalf("continuation on brief miss = (%q, %v, %v), want empty, false, %v", text, ok, err, want)
+		}
 	}
 }
 

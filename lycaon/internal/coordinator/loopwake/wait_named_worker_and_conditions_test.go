@@ -58,8 +58,8 @@ func TestNamedWorkerWaitEndsOnRunningWorkerWakesLiveAndAfterRestart(t *testing.T
 		deps.GetSession = func(_ context.Context, sessionID string) (*api.Session, error) {
 			return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
 		}
-		deps.WorkerName = func(_ context.Context, jobID string) string {
-			return workerNames[jobID]
+		deps.WorkerName = func(_ context.Context, jobID string) (string, error) {
+			return workerNames[jobID], nil
 		}
 		loop.SetDeps(deps)
 		loop.Subscriptions.SetWaitStore(store)
@@ -77,7 +77,7 @@ func TestNamedWorkerWaitEndsOnRunningWorkerWakesLiveAndAfterRestart(t *testing.T
 				reg := tools.NewDefaultRegistry()
 				testutil.FailErr(t, "register wait", RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{
 					Store:       store,
-					WorkerKnown: func(_ context.Context, _, handle string) bool { return handle == "fixer" || handle == "reviewer" },
+					WorkerKnown: func(_ context.Context, _, handle string) (bool, error) { return handle == "fixer" || handle == "reviewer", nil },
 				}))
 
 				tctx := tools.ToolContext{Identity: tools.InvocationIdentity{
@@ -159,7 +159,7 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 				reg := tools.NewDefaultRegistry()
 				testutil.FailErr(t, "register wait", RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{
 					Store:       store,
-					WorkerKnown: func(context.Context, string, string) bool { return true },
+					WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil },
 				}))
 				tctx := tools.ToolContext{Identity: tools.InvocationIdentity{
 					SessionID: "s1", ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator", ToolCallID: "wait-proc",
@@ -215,7 +215,7 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 					deps.GetSession = func(_ context.Context, sessionID string) (*api.Session, error) {
 						return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
 					}
-					deps.WorkerName = func(_ context.Context, jobID string) string { return workerNames[jobID] }
+					deps.WorkerName = func(_ context.Context, jobID string) (string, error) { return workerNames[jobID], nil }
 					target.SetDeps(deps)
 					target.Subscriptions.SetWaitStore(store)
 				}
@@ -224,7 +224,7 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 				reg := tools.NewDefaultRegistry()
 				testutil.FailErr(t, "register wait", RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{
 					Store:       store,
-					WorkerKnown: func(_ context.Context, _, handle string) bool { return handle == "worker-a" || handle == "worker-b" },
+					WorkerKnown: func(_ context.Context, _, handle string) (bool, error) { return handle == "worker-a" || handle == "worker-b", nil },
 				}))
 				tctx := tools.ToolContext{Identity: tools.InvocationIdentity{
 					SessionID: "s1", ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator", ToolCallID: "wait-worker",

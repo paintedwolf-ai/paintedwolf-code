@@ -151,13 +151,13 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	return r.wireWorkerContext(deps)
 }
 
-func (r *Runtime) lookupWorkerBrief(jobID string) (string, bool) {
-	readCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (r *Runtime) lookupWorkerBrief(ctx context.Context, jobID string) (string, bool, error) {
+	readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	round, ok, err := r.Records.RoundByJob(readCtx, jobID)
 	if err != nil || !ok {
-		return "", false
+		return "", false, err
 	}
 	brief := strings.TrimSpace(round.Brief)
-	return brief, brief != ""
+	return brief, brief != "", nil
 }
