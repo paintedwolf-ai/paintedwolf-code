@@ -20,21 +20,51 @@ var writeDoor = []invariants.Invariant{{
 			{Pkg: "os", Name: "OpenFile"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
-			var found []token.Pos
+			type writeHit struct {
+				pos token.Pos
+				key string
+			}
+			var found []writeHit
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Object.Name == "OpenFile" {
 					if ref.Use == invariants.RefCall && !openFileWrites(r, f, ref.Node.(*ast.CallExpr)) {
 						return
 					}
 				}
-				found = append(found, ref.Pos)
+				key := f.Rel
+				if f.Rel == "internal/eval/toolusage/suite_run.go" {
+					if fn := f.EnclosingFunc(ref.Pos); fn != nil {
+						key = f.Rel + ":" + invariants.FuncName(fn)
+					}
+					if ref.Object.Name == "OpenFile" && ref.Use == invariants.RefCall && openFileExclusive(r, f, ref.Node.(*ast.CallExpr)) {
+						key += ":exclusive"
+					}
+				}
+				found = append(found, writeHit{pos: ref.Pos, key: key})
 			}, writeTargets...)
-			for _, pos := range found {
-				r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
+			for _, hit := range found {
+				r.ReportAt(hit.pos, invariants.ID{Call: "check", Finding: "violation", Key: hit.key}, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
 			}
 		}
 	},
 }}
+
+// openFileExclusive reports OpenFile flags that enforce exclusive creation (O_CREATE|O_EXCL).
+func openFileExclusive(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr) bool {
+	if len(call.Args) < 2 {
+		return false
+	}
+	var hasCreate, hasExcl bool
+	r.RefsTo(f, call.Args[1], func(ref invariants.Reference) {
+		switch ref.Object.Name {
+		case "O_CREATE":
+			hasCreate = true
+		case "O_EXCL":
+			hasExcl = true
+		}
+	}, invariants.Identity{Pkg: "os", Name: "O_CREATE"}, invariants.Identity{Pkg: "os", Name: "O_EXCL"})
+	return hasCreate && hasExcl
+}
 
 // openFileWrites reports OpenFile flags that permit a write.
 func openFileWrites(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr) bool {
@@ -139,7 +169,7 @@ var doorExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/db/rebuild_copy.go", Reason: "O_EXCL staging database created with 0600 mode before SQLite populates and fseffect exchanges it"},
 	{Call: "check", Finding: "violation", Key: "internal/db/store_mode_unix.go", Reason: "in-place O_CREATE|O_NOFOLLOW|O_NONBLOCK 0600 pre-open preserving existing SQLite inode and lock identity with no data mutation"},
 	{Call: "check", Finding: "violation", Key: "internal/db/store_mode_other.go", Reason: "in-place O_CREATE 0600 pre-open preserving existing SQLite inode and lock identity with no data mutation"},
-	{Call: "check", Finding: "violation", Key: "internal/eval/toolusage/suite_run.go", Reason: "O_EXCL report path claim refuses collisions without replacing an existing report"},
+	{Call: "check", Finding: "violation", Key: "internal/eval/toolusage/suite_run.go:claimSuiteReportPath:exclusive", Reason: "O_EXCL report path claim refuses collisions without replacing an existing report"},
 	{Call: "check", Finding: "violation", Key: "internal/filelock/filelock.go", Reason: "lock file opened for the flock it carries, not for its contents"},
 	{Call: "check", Finding: "violation", Key: "internal/launchguard/stage_linux.go", Reason: "/dev/null opened read-write for the detached broker agent's standard streams"},
 	{Call: "check", Finding: "violation", Key: "internal/packagegeneration/lifetime.go", Reason: "lock file opened for the flock it carries, not for its contents"},
