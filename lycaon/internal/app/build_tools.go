@@ -230,7 +230,6 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Reader:           b.boards.WorkerReader(),
 		Agents:           prompts.AgentMutationCapable,
 		Accounted:        b.boards.ReleaseAccounted,
-		WakeParked:       b.wakeParkedWorker,
 		ResumeReadyWaits: b.workerRuntime.Queue.ResumeReadyWaits,
 	}
 	taskDeps := taskToolDeps(b)
