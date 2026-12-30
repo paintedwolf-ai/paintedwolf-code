@@ -174,10 +174,13 @@ func TestCommandEndSurvivesARefusedLeaseWrite(t *testing.T) {
 	testutil.FailErr(t, "arm process wait", err)
 	_, err = store.DB.ExecContext(ctx, `CREATE TRIGGER refuse BEFORE UPDATE ON wait_leases BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 	testutil.FailErr(t, "refuse settlement", err)
-	monitorConditions(ctx, loop.Subscriptions, store, lease)
+	if !reconcileWaitConditions(ctx, loop.Subscriptions, store, lease) {
+		t.Fatal("a completed command still requires polling after the failed write")
+	}
 	if len(delivered()) != 0 {
 		t.Fatal("delivered the command before recording the end")
 	}
+	deps = loopDepsSnapshotForTest(loop)
 	deps.ProcessState = func(string, string) (bool, bool) { return false, false }
 	loop.SetDeps(deps)
 	_, err = store.DB.ExecContext(ctx, "DROP TRIGGER refuse")
