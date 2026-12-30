@@ -79,19 +79,20 @@ func TestServeWaitsOnItsPauseFile(t *testing.T) {
 			return 2, 1, nil
 		})
 	}()
-	deadline := time.Now().Add(5 * time.Second)
 	var pid []byte
-	for {
-		var err error
-		pid, err = os.ReadFile(pause)
-		if err == nil {
-			break
+	testutil.WaitFor(t, "pause file written", func() bool {
+		select {
+		case code := <-done:
+			t.Fatalf("helper exited %d before writing pause file: %s", code, errOut.String())
+		default:
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for pause file %s: %v", pause, err)
+		raw, err := os.ReadFile(pause)
+		if err != nil {
+			return false
 		}
-		time.Sleep(time.Millisecond)
-	}
+		pid = raw
+		return true
+	})
 	if string(bytes.TrimSpace(pid)) != strconv.Itoa(os.Getpid()) {
 		t.Fatalf("pause file holds %q", pid)
 	}
@@ -101,18 +102,9 @@ func TestServeWaitsOnItsPauseFile(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 	testutil.FailErr(t, "resume the helper", os.Remove(pause))
-	select {
-	case <-flushed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for resumed flush")
-	}
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.Fatalf("exit %d: %s", code, errOut.String())
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for helper exit")
+	testutil.AwaitClosed(t, "resumed flush", flushed)
+	if code := testutil.Receive(t, "helper exit", done); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if files, dirs := Reply(out.Bytes()); files != 2 || dirs != 1 {
 		t.Fatalf("resumed reply = (%d, %d), want (2, 1)", files, dirs)
