@@ -1,0 +1,569 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sqlshape"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
+)
+
+type appWatchEvaluatorConfig struct {
+	hostDB      *db.Store
+	catalog     sqlshape.CatalogView
+	open        func(ctx context.Context, route queryengine.RouteContext) (*watchSource, error)
+	liveResolve func(ctx context.Context, sub *queryengine.Subscription) (queryengine.RouteContext, error)
+}
+
+// appWatchQueryEvaluator authorizes and evaluates watch statements through the
+// recipient's ordinary managed read path, and holds the revisions of stores
+// that live in memory.
+type appWatchQueryEvaluator struct {
+	appWatchEvaluatorConfig
+
+	obsMu        sync.Mutex
+	obsRevisions map[observedStore]int64
+	obsWake      func(store, sessionID string)
+}
+
+// observedStore names an in-memory store, or one session's part of it.
+type observedStore struct{ store, session string }
+
+var _ queryengine.SourceEvaluator = (*appWatchQueryEvaluator)(nil)
+
+func newAppWatchQueryEvaluator(cfg appWatchEvaluatorConfig) *appWatchQueryEvaluator {
+	return &appWatchQueryEvaluator{
+		appWatchEvaluatorConfig: cfg,
+		obsRevisions:            map[observedStore]int64{},
+	}
+}
+
+// OnObserved sets the callback for an observed store that advanced.
+func (e *appWatchQueryEvaluator) OnObserved(fn func(store, sessionID string)) {
+	e.obsMu.Lock()
+	e.obsWake = fn
+	e.obsMu.Unlock()
+}
+
+// ObservedStoreAdvanced raises an in-memory store to a revision, for one
+// session or, with an empty session, for all of them.
+func (e *appWatchQueryEvaluator) ObservedStoreAdvanced(store, sessionID string, revision int64) {
+	key := observedStore{store: store, session: sessionID}
+	e.obsMu.Lock()
+	advanced := revision > e.obsRevisions[key]
+	if advanced {
+		e.obsRevisions[key] = revision
+	}
+	wake := e.obsWake
+	e.obsMu.Unlock()
+	if advanced && wake != nil {
+		wake(store, sessionID)
+	}
+}
+
+// openReader opens the recipient's databases for one statement.
+func (e *appWatchQueryEvaluator) openReader(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest) (*watchReader, error) {
+	source, err := e.open(ctx, route)
+	if err != nil {
+		return nil, err
+	}
+	return source.read(ctx, req.Database, req.Attached)
+}
+
+// Authorize compiles the statement on the recipient's managed connection.
+func (e *appWatchQueryEvaluator) Authorize(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
+	if route.SessionID == "" || route.OwnerID == "" || route.VisibilityFingerprint == "" {
+		return sqlshape.AuthorizerFacts{}, queryengine.ErrAuthorityRevoked
+	}
+	reader, err := e.openReader(ctx, route, req)
+	if errors.Is(err, shell.ErrUnknownName) {
+		return sqlshape.AuthorizerFacts{CompileError: err.Error()}, nil
+	}
+	if err == nil {
+		defer func() { _ = reader.Close() }()
+		var facts sqlshape.AuthorizerFacts
+		if _, facts, err = prepareWatch(reader, req.SQL); err == nil {
+			return facts, nil
+		}
+	}
+	err = watchReadError(ctx, err)
+	if evalErr := (*queryengine.EvalError)(nil); errors.As(err, &evalErr) && evalErr.Code == queryengine.EvalErrSQLError {
+		return sqlshape.AuthorizerFacts{CompileError: evalErr.Message}, nil
+	}
+	return sqlshape.AuthorizerFacts{}, err
+}
+
+// prepareWatch compiles a statement and reports its read set.
+func prepareWatch(reader *watchReader, statement string) (*shell.Prepared, sqlshape.AuthorizerFacts, error) {
+	prepared, err := reader.Prepare(statement)
+	if denied, ok := shell.RecordsDenied(err); ok {
+		return nil, sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Withheld: []string{string(denied.Relation)}}, nil
+	}
+	if function, ok := shell.FunctionRefused(err); ok {
+		return nil, sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Functions: []string{function}, CompileError: err.Error()}, nil
+	}
+	if err != nil {
+		return nil, sqlshape.AuthorizerFacts{}, err
+	}
+	plan := prepared.Facts()
+	if plan.Writes || plan.DDL {
+		return nil, sqlshape.AuthorizerFacts{CompileError: "watch statements only read"}, nil
+	}
+	facts := sqlshape.AuthorizerFacts{Compiled: true, Schemas: plan.Schemas, TempObjects: plan.TempObjects, Functions: plan.Functions, Unserved: plan.Unserved}
+	for _, read := range plan.Reads {
+		facts.Reads = append(facts.Reads, sqlshape.AuthorizerRead(read))
+	}
+	return prepared, facts, nil
+}
+
+// watchAnswer is what one statement returned, and what it could not read.
+type watchAnswer struct {
+	columns []string
+	rows    [][]any
+	gaps    []queryengine.Gap
+}
+
+// query runs one statement to its end.
+func (r *watchReader) query(prepared *shell.Prepared, args ...any) (watchAnswer, error) {
+	cursor, err := prepared.Execute(shell.Parameters{Positional: args})
+	if err != nil {
+		return watchAnswer{}, err
+	}
+	defer func() { _ = cursor.Close() }()
+	var out watchAnswer
+	for {
+		row, err := cursor.Next()
+		if err != nil {
+			return watchAnswer{}, err
+		}
+		if row == nil {
+			out.columns = cursor.Columns
+			for _, entry := range cursor.Coverage() {
+				if gap := (queryengine.Gap{Relation: entry.Relation, Reason: entry.Reason}); !slices.Contains(out.gaps, gap) {
+					out.gaps = append(out.gaps, gap)
+				}
+			}
+			return out, nil
+		}
+		if len(out.rows) == queryengine.MaxEvaluationRows {
+			return watchAnswer{}, &queryengine.EvalError{Code: queryengine.EvalErrBudget, Limit: "rows", Message: "evaluation exceeded maximum row budget"}
+		}
+		out.rows = append(out.rows, row)
+	}
+}
+
+// positions reads the revision of every input.
+func (e *appWatchQueryEvaluator) positions(ctx context.Context, sessionID string, inputs []sqlshape.RevisionInput) (queryengine.PositionVector, error) {
+	pos := queryengine.NewPositionVector()
+	for _, input := range inputs {
+		key := queryengine.StoreKey{Database: input.Database, Store: input.Store, Table: input.Table}
+		switch {
+		case input.Contract == sqlshape.ContractClock:
+		case input.Contract == sqlshape.ContractObserved:
+			pos.Entries[key] = e.observedRevision(input.Store, sessionID)
+		case input.Database == queryengine.HostStoreDatabase:
+			revision, err := e.hostRevision(ctx, input.Table)
+			if err != nil {
+				return pos, err
+			}
+			pos.Entries[key] = revision
+		default:
+			return pos, fmt.Errorf("no owner records revisions of %s in %s", input.Table, input.Database)
+		}
+	}
+	return pos, nil
+}
+
+// observedRevision grows whenever the store advances for every session or for
+// this one.
+func (e *appWatchQueryEvaluator) observedRevision(store, sessionID string) int64 {
+	e.obsMu.Lock()
+	defer e.obsMu.Unlock()
+	return e.obsRevisions[observedStore{store: store}] + e.obsRevisions[observedStore{store: store, session: sessionID}]
+}
+
+func (e *appWatchQueryEvaluator) hostRevision(ctx context.Context, table string) (int64, error) {
+	row := e.hostDB.QueryRowContext(ctx, `SELECT revision FROM watch_table_revisions WHERE table_name = ?1`, table)
+	var revision int64
+	if err := row.Scan(&revision); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("read revision of %s: %w", table, err)
+	}
+	return revision, nil
+}
+
+// occurrenceSource names the relation and columns that order an occurrence
+// statement's rows.
+type occurrenceSource struct {
+	schema          string
+	name            recordrelations.Name
+	sequence, epoch string
+}
+
+func (e *appWatchQueryEvaluator) occurrenceSource(analysis *sqlshape.Analysis) (occurrenceSource, error) {
+	if len(analysis.ReadRelations) == 0 {
+		return occurrenceSource{}, errors.New("occurrence statement reads no relation")
+	}
+	schema, name := splitQualifiedRel(analysis.ReadRelations[0])
+	spec, ok := e.catalog.LookupRelation(schema, name)
+	if !ok || spec.OccurrenceKey == "" {
+		return occurrenceSource{}, fmt.Errorf("occurrence metadata unavailable for %s.%s", schema, name)
+	}
+	return occurrenceSource{schema: strings.ToLower(schema), name: recordrelations.Name(spec.Name), sequence: spec.OccurrenceKey, epoch: spec.EpochColumn}, nil
+}
+
+// occurrenceWatermark reads how far an occurrence relation reaches. A bound that
+// cannot be read is not known, which is neither an empty relation nor a loss.
+func (r *watchReader) occurrenceWatermark(source occurrenceSource) (queryengine.OccurrenceWatermark, error) {
+	bounds, err := r.Bounds(source.schema, source.name)
+	if err != nil {
+		return queryengine.OccurrenceWatermark{}, fmt.Errorf("%w: how far %s reaches is not known: %w", queryengine.ErrAuthorityOutage, source.name, err)
+	}
+	return queryengine.OccurrenceWatermark{Epoch: bounds.Epoch, LatestSeq: bounds.Latest, OldestRetainedSeq: bounds.Oldest}, nil
+}
+
+// watchWatermark is an opened registration watermark. Only an occurrence
+// statement needs its managed reader.
+type watchWatermark struct {
+	evaluator *appWatchQueryEvaluator
+	sessionID string
+	analysis  *sqlshape.Analysis
+	reader    *watchReader
+	source    occurrenceSource
+}
+
+// OpenWatermark opens the managed connection an occurrence watermark reads.
+func (e *appWatchQueryEvaluator) OpenWatermark(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (queryengine.WatermarkSource, error) {
+	mark := &watchWatermark{evaluator: e, sessionID: route.SessionID, analysis: analysis}
+	if analysis.Mode != sqlshape.ModeOccurrence {
+		return mark, nil
+	}
+	var err error
+	if mark.source, err = e.occurrenceSource(analysis); err != nil {
+		return nil, err
+	}
+	if mark.reader, err = e.openReader(ctx, route, req); err != nil {
+		return nil, watchReadError(ctx, err)
+	}
+	return mark, nil
+}
+
+func (m *watchWatermark) Read(ctx context.Context) (queryengine.PositionVector, queryengine.OccurrenceWatermark, error) {
+	pos, err := m.evaluator.positions(ctx, m.sessionID, m.analysis.RevisionInputs)
+	if err != nil || m.reader == nil {
+		return pos, queryengine.OccurrenceWatermark{}, err
+	}
+	mark, err := m.reader.occurrenceWatermark(m.source)
+	return pos, mark, err
+}
+
+func (m *watchWatermark) Close() error {
+	if m.reader == nil {
+		return nil
+	}
+	return m.reader.Close()
+}
+
+// Evaluate re-admits and runs a statement on the recipient's managed
+// connection. Revisions and occurrence bounds are read before the rows, so a
+// row written meanwhile is seen again rather than skipped.
+func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine.RouteContext, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+	if sub == nil || sub.Analysis == nil {
+		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: "missing subscription analysis"}
+	}
+	source, err := e.open(ctx, route)
+	if err != nil {
+		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
+	}
+	// Records of the host store alone are read from one state of it, so writes
+	// that go on meanwhile cannot spoil the look.
+	oneState := !slices.ContainsFunc(sub.Analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
+		return input.Contract == sqlshape.ContractObserved
+	})
+	if oneState {
+		state, scope := db.WithReadScope(ctx)
+		defer scope.Close()
+		ctx = state
+	}
+	reader, err := source.read(ctx, sub.Request.Database, sub.Request.Attached)
+	if err != nil {
+		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
+	}
+	defer func() { _ = reader.Close() }()
+	snap, err := e.evaluate(ctx, reader, sub)
+	if err != nil {
+		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
+	}
+	snap.VisibilityFingerprint = route.VisibilityFingerprint
+	snap.Stands = snap.Stands || oneState
+	if !snap.Complete && !snap.RowsHold && sub.Analysis.Mode == sqlshape.ModeSatisfied {
+		if err := readCompleteBranches(ctx, source, sub.Request, &snap); err != nil {
+			return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
+		}
+	}
+	return snap, nil
+}
+
+// readCompleteBranches replaces the rows of an incomplete UNION with those of its
+// complete branches, when these have any. Each branch is read on a connection of
+// its own, because a connection says only whether all it has read is complete.
+func readCompleteBranches(ctx context.Context, source *watchSource, req sqlshape.AnalyzeRequest, snap *queryengine.EvalSnapshot) error {
+	compound, ok := sqlshape.SplitCompound(req.SQL)
+	if !ok {
+		return nil
+	}
+	read := func(branches ...int) ([]queryengine.Row, bool, error) {
+		reader, err := source.read(ctx, req.Database, req.Attached)
+		if err != nil {
+			return nil, false, err
+		}
+		defer func() { _ = reader.Close() }()
+		statement, params := compound.Only(snap.Columns, req.Params, branches...)
+		prepared, _, err := prepareWatch(reader, statement)
+		if err != nil {
+			return nil, false, err
+		}
+		answer, err := reader.query(prepared, watchArgs(params)...)
+		if err != nil {
+			return nil, false, err
+		}
+		return watchRows(answer.columns, answer.rows, occurrenceSource{}, reader.Untrusted(), !reader.CopyState().HasNonPersistable()), !reader.IncompleteEvidence(), nil
+	}
+	var complete []int
+	for i := range compound.Branches() {
+		_, whole, err := read(i)
+		if err != nil {
+			return err
+		}
+		if whole {
+			complete = append(complete, i)
+		}
+	}
+	if len(complete) == 0 {
+		return nil
+	}
+	rows, whole, err := read(complete...)
+	if err != nil {
+		return err
+	}
+	if whole && len(rows) > 0 {
+		snap.Rows, snap.RowsHold = rows, true
+	}
+	return nil
+}
+
+func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchReader, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+	req := sub.Request
+	if sub.Analysis.EvaluatedSQL != "" {
+		req.SQL = sub.Analysis.EvaluatedSQL
+	}
+	req.ReAdmission = true
+	prepared, facts, err := prepareWatch(reader, req.SQL)
+	if err != nil {
+		err = watchReadError(ctx, err)
+		var failed *queryengine.EvalError
+		if !errors.As(err, &failed) || failed.Code != queryengine.EvalErrSQLError {
+			return queryengine.EvalSnapshot{}, err
+		}
+		facts.CompileError = failed.Message
+	}
+	if _, err := queryengine.AnalyzeStored(req, e.catalog, facts); err != nil {
+		return queryengine.EvalSnapshot{}, err
+	}
+	snap := queryengine.EvalSnapshot{AttachmentIDs: reader.attachments, WallClock: time.Now().UTC()}
+	if snap.Position, err = e.positions(ctx, sub.Route.SessionID, sub.Analysis.RevisionInputs); err != nil {
+		return snap, err
+	}
+	var occurrence occurrenceSource
+	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
+		if occurrence, err = e.occurrenceSource(sub.Analysis); err != nil {
+			return snap, err
+		}
+		mark, err := reader.occurrenceWatermark(occurrence)
+		if err != nil {
+			return snap, err
+		}
+		snap.OccurrenceEpoch, snap.OldestRetainedSeq, snap.LatestOccurrenceSeq = mark.Epoch, mark.OldestRetainedSeq, mark.LatestSeq
+	}
+	args := watchArgs(req.Params)
+	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
+		after, owed := sub.OccurrencesToRead(snap.OccurrenceEpoch)
+		owedJSON, err := json.Marshal(owed)
+		if err != nil {
+			return snap, err
+		}
+		if prepared, err = reader.Prepare(occurrencePage(req.SQL, occurrence.sequence)); err != nil {
+			return snap, err
+		}
+		args = append(args, slices.Min(append(owed, after+1)), after, string(owedJSON), int64(queryengine.OccurrencePageSize))
+	}
+	answer, err := reader.query(prepared, args...)
+	if err != nil {
+		return snap, err
+	}
+	snap.Columns = answer.columns
+	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(answer.rows) == queryengine.OccurrencePageSize
+	snap.Rows = watchRows(answer.columns, answer.rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
+	// A write only adds later rows to the occurrences of one epoch.
+	snap.Stands = sub.Analysis.Mode == sqlshape.ModeOccurrence &&
+		!slices.ContainsFunc(snap.Rows, func(r queryengine.Row) bool { return r.OccurrenceEpoch != snap.OccurrenceEpoch })
+	snap.Complete, snap.Gaps, snap.RowsHold = !reader.IncompleteEvidence(), answer.gaps, sub.Analysis.RowsHold
+	return snap, nil
+}
+
+func watchArgs(params []sqlshape.ParamValue) []any {
+	args := make([]any, len(params))
+	for i, param := range params {
+		args[i] = param.Any()
+	}
+	return args
+}
+
+// occurrencePage limits an occurrence statement to its owed rows and the next
+// ones after a sequence number, in order. The least of these, from which the
+// relation is read, the number, the owed ones as JSON and the size of a page bind
+// after the statement's own parameters.
+func occurrencePage(statement, sequence string) string {
+	column := quoteSQLIdent(sequence)
+	return "SELECT * FROM (\n" + strings.TrimRight(statement, "; \t\r\n") + "\n) WHERE " + column +
+		" >= ? AND (" + column + " > ? OR " + column + " IN (SELECT value FROM json_each(?))) ORDER BY " + column + " LIMIT ?"
+}
+
+// watchRows types result rows. Provenance and persistence are facts of the
+// whole statement, because SQL does not say which input a value came from.
+func watchRows(columns []string, rows [][]any, occurrence occurrenceSource, untrusted, persistable bool) []queryengine.Row {
+	sequence, epoch := -1, -1
+	for i, column := range columns {
+		if sequence < 0 && occurrence.sequence != "" && strings.EqualFold(column, occurrence.sequence) {
+			sequence = i
+		}
+		if epoch < 0 && occurrence.epoch != "" && strings.EqualFold(column, occurrence.epoch) {
+			epoch = i
+		}
+	}
+	var out []queryengine.Row
+	for _, values := range rows {
+		row := queryengine.Row{Values: make([]sqlshape.ParamValue, len(values)), Untrusted: untrusted, Persistable: persistable}
+		for i, value := range values {
+			row.Values[i] = anyToParamValue(value)
+		}
+		if sequence >= 0 {
+			row.OccurrenceSeq, _ = values[sequence].(int64)
+		}
+		if epoch >= 0 {
+			row.OccurrenceEpoch, _ = values[epoch].(string)
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// ValidateBasis reports whether a snapshot still describes the recipient's
+// current authority and databases, and whether what it read belongs together. An
+// advance during the read rejects a snapshot that does not stand by itself.
+func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route queryengine.RouteContext, snap queryengine.EvalSnapshot) (bool, error) {
+	if snap.VisibilityFingerprint == "" || snap.VisibilityFingerprint != route.VisibilityFingerprint {
+		return false, nil
+	}
+	live, err := e.liveResolve(ctx, &queryengine.Subscription{Route: route})
+	if err != nil {
+		return false, err
+	}
+	if live.VisibilityFingerprint != snap.VisibilityFingerprint {
+		return false, nil
+	}
+	source, err := e.open(ctx, route)
+	if err != nil {
+		return false, err
+	}
+	for operand, opened := range snap.AttachmentIDs {
+		_, current, err := source.lease(ctx, operand)
+		if errors.Is(err, shell.ErrUnknownName) || err == nil && current != opened {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	if snap.Stands {
+		return true, nil
+	}
+	for key, read := range snap.Position.Entries {
+		current := e.observedRevision(key.Store, route.SessionID)
+		if key.Database == queryengine.HostStoreDatabase {
+			if current, err = e.hostRevision(ctx, key.Table); err != nil {
+				return false, err
+			}
+		}
+		if current != read {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// CheckKnownKeys reports which bound IDs name a row now. An incomplete read
+// leaves an ID it did not find unknown.
+func (e *appWatchQueryEvaluator) CheckKnownKeys(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (map[string]bool, error) {
+	if analysis == nil || len(analysis.BoundIDs) == 0 {
+		return nil, nil
+	}
+	reader, err := e.openReader(ctx, route, req)
+	if err != nil {
+		return nil, watchReadError(ctx, err)
+	}
+	defer func() { _ = reader.Close() }()
+	known := map[string]bool{}
+	for relation, ids := range analysis.BoundIDs {
+		schema, name := splitQualifiedRel(relation)
+		prepared, err := reader.Prepare("SELECT 1 FROM " + quoteSQLIdent(schema) + "." + quoteSQLIdent(name) + " WHERE id = ? LIMIT 1")
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			answer, err := reader.query(prepared, id.Any())
+			if err != nil {
+				return nil, err
+			}
+			if len(answer.rows) > 0 || !reader.IncompleteEvidence() {
+				known[relation+":"+sqlshape.FormatSQLLiteral(id)] = len(answer.rows) > 0
+			}
+		}
+	}
+	return known, nil
+}
+
+func splitQualifiedRel(key string) (schema, rel string) {
+	if s, r, ok := strings.Cut(key, "."); ok {
+		return s, r
+	}
+	return "main", key
+}
+
+func anyToParamValue(v any) sqlshape.ParamValue {
+	switch x := v.(type) {
+	case nil:
+		return sqlshape.NullParam()
+	case int64:
+		return sqlshape.IntParam(x)
+	case int:
+		return sqlshape.IntParam(int64(x))
+	case float64:
+		return sqlshape.RealParam(x)
+	case string:
+		return sqlshape.TextParam(x)
+	case []byte:
+		return sqlshape.BlobParam(x)
+	default:
+		return sqlshape.TextParam(fmt.Sprint(x))
+	}
+}

@@ -1,0 +1,139 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+const (
+	watchQueryWakeBatch = 512
+	// A timer stands still while the machine sleeps, so a long wait for a
+	// deadline is measured again this often.
+	watchQueryLongestWait = time.Minute
+)
+
+var errWatchEventsClosed = errors.New("watch event subscription closed")
+
+// watchQueries runs the watched queries of all sessions: it carries committed
+// revisions and observed events to the query engine and steps it when a
+// deadline or a retry is due.
+type watchQueries struct {
+	engine     *queryengine.Engine
+	store      *queryengine.SQLStore
+	evaluator  *appWatchQueryEvaluator
+	arbiter    *queryengine.SQLDeliveryArbiter
+	recipients *watchRecipients
+	hub        events.ReplayHub
+	wake       chan struct{}
+	sequence   int64
+	running    sync.WaitGroup
+}
+
+func (q *watchQueries) signal() {
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run steps the engine until ctx ends. A lost event subscription ends the run;
+// the next one counts every observed store as changed, since events were missed.
+func (q *watchQueries) Run(ctx context.Context) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer q.running.Wait()
+	defer stop()
+	var observed <-chan wire.EventEnvelope
+	if q.hub != nil {
+		ch, unsubscribe, err := q.hub.Subscribe(ctx, events.Subscription{
+			Viewer: people.Person{ID: "watch-query-engine", Role: wire.PersonRoleOwner},
+		})
+		if err != nil {
+			return err
+		}
+		defer unsubscribe()
+		observed = ch
+		q.observe(observedStores())
+	}
+	q.engine.ReconsiderVisibility(ctx)
+	if err := q.drainAndStep(ctx); err != nil {
+		return err
+	}
+	timer := time.NewTimer(watchQueryLongestWait)
+	defer timer.Stop()
+	for {
+		var due <-chan time.Time
+		if at, ok := q.engine.NextStep(); ok {
+			timer.Reset(min(time.Until(at), watchQueryLongestWait))
+			due = timer.C
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case event, ok := <-observed:
+			if !ok {
+				return errWatchEventsClosed
+			}
+			q.forgetDeleted(event)
+			q.observe(observedStoresForEvent(event.Topic))
+			if eventTopicChangesVisibility(event.Topic) {
+				q.engine.ReconsiderVisibility(ctx)
+			}
+		case <-q.wake:
+			if err := q.drainAndStep(ctx); err != nil {
+				return err
+			}
+		case <-due:
+			q.step(ctx)
+		}
+	}
+}
+
+func (q *watchQueries) observe(stores []string) {
+	q.sequence++
+	for _, store := range stores {
+		q.evaluator.ObservedStoreAdvanced(store, "", q.sequence)
+	}
+}
+
+// forgetDeleted drops what the engine holds for a deleted session. A missed
+// event leaves subscriptions that the store ends at their next write.
+func (q *watchQueries) forgetDeleted(event wire.EventEnvelope) {
+	if event.Topic != wire.EventTopicSession {
+		return
+	}
+	var session wire.SessionEvent
+	if json.Unmarshal(event.Data, &session) != nil || session.Action != wire.SessionEventActionDeleted {
+		return
+	}
+	q.engine.ForgetSession(session.ID)
+	q.arbiter.ForgetSession(session.ID)
+}
+
+func (q *watchQueries) step(ctx context.Context) {
+	q.engine.StepDueDeadlines(ctx)
+	q.engine.StartEvaluations(ctx, &q.running)
+}
+
+func (q *watchQueries) drainAndStep(ctx context.Context) error {
+	for {
+		rows, err := q.store.DrainWakeWork(ctx, watchQueryWakeBatch)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			q.engine.SignalHostAdvance(row)
+		}
+		if len(rows) < watchQueryWakeBatch {
+			q.step(ctx)
+			return nil
+		}
+	}
+}

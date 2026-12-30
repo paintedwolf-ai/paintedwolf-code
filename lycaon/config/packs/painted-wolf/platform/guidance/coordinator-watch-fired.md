@@ -1,0 +1,1 @@
+Subscription {{ watch_handle }} has {{ watch_unread }} unread {% if watch_unread == 1 %}result{% else %}results{% endif %}.{% if profile_has_command %} `wait {{ watch_handle }}` prints {% if watch_unread == 1 %}it at once{% else %}the oldest at once, and the next each time it runs again{% endif %}.{% endif %}
