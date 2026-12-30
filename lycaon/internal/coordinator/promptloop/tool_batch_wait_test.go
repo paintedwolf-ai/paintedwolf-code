@@ -534,7 +534,8 @@ func TestMidTurnNoteAttachesSameTurnUncreditedReasonAndQuery(t *testing.T) {
 	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 	st := midTurnState(t, publishingSurface)
 	st.turnToolPlan = st.turnToolPlan.Promote("command")
-	st.requestPrograms = basePrograms.WithRecordRelations(func(string, string) bool { return true })
+	st.offeredToolNames = append(st.offeredToolNames, "command")
+	st.turnPrograms = basePrograms.WithRecordRelations(func(string, string) bool { return true })
 	toolCalls := []api.ToolCall{{ID: "c1-a", Name: "recall", Args: map[string]any{"path": "a.go"}}}
 	history := []api.Message{midTurnUser(), {
 		ID: "c1", Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityInternal, Content: "Observed [command#1].", ToolCalls: toolCalls,

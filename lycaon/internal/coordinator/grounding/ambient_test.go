@@ -80,8 +80,8 @@ func TestLastAssistantAuditSkipsAgentNotes(t *testing.T) {
 }
 
 func TestAmbientGroundingDeliversOnceWithoutBlockingAndResetsCounters(t *testing.T) {
-	for _, mode := range []string{"flag", "block"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, mode := range []grounding.EscalateMode{grounding.EscalateFlag, grounding.EscalateBlock} {
+		t.Run(string(mode), func(t *testing.T) {
 			cfg := grounding.DefaultGroundingConfig()
 			cfg.CircuitBreaker.EscalateMode = mode
 			coord := NewAmbientGroundingCoordinator(nil, nil, cfg, nil, nil)

@@ -248,8 +248,8 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		if otherData == nil {
 			t.Fatalf("unrelated %s missing %s reject data: %+v", h, policycode.InvestHandleNotObserved, obsOther.facts.RejectData)
 		}
-		if offenders, _ := otherData["offenders"].(string); !strings.Contains(offenders, h) {
-			t.Fatalf("unrelated %s offenders = %q, want %s", h, offenders, h)
+		if offenders, _ := otherData["offenders_sample"].(string); !strings.Contains(offenders, h) {
+			t.Fatalf("unrelated %s offenders_sample = %q, want %s", h, offenders, h)
 		}
 		if _, hasReason := otherData["citation_uncredited_reason"]; hasReason {
 			t.Fatalf("unrelated %s should omit citation_uncredited_reason: %+v", h, otherData)
