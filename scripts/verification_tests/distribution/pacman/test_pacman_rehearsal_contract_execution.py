@@ -173,6 +173,20 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             check=True,
             stdout=subprocess.DEVNULL,
         )
+
+    def test_rehearsal_preserves_caller_signing_key_env(self):
+        seen_during = []
+
+        def fake_ephemeral(_path):
+            seen_during.append("LINUX_PACKAGE_SIGNING_KEY" in os.environ)
+            raise RuntimeError("stop after env check")
+
+        with patch.dict(os.environ, {"LINUX_PACKAGE_SIGNING_KEY": "caller-key-value"}), \
+             patch.object(pacman_rehearsal, "ephemeral", side_effect=fake_ephemeral):
+            with self.assertRaisesRegex(RuntimeError, "stop after env check"):
+                pacman_rehearsal._rehearse_with_prefix(self.work, None, "release-system-tests/env-check")
+            self.assertEqual(seen_during, [False])
+            self.assertEqual(os.environ.get("LINUX_PACKAGE_SIGNING_KEY"), "caller-key-value")
         resolved_download = subprocess.check_output(
             [
                 sys.executable,
