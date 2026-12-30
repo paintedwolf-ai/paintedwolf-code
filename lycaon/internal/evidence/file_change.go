@@ -49,7 +49,7 @@ func CurrentContentOrigins(ctx context.Context) ExternalContent {
 }
 
 // WithFileChangeObserver attaches the recorder of file origins to ctx.
-func WithFileChangeObserver(ctx context.Context, begin func() (func(...FileChange), error)) context.Context {
+func WithFileChangeObserver(ctx context.Context, begin func(...FileChange) (func(...FileChange), error)) context.Context {
 	return context.WithValue(ctx, fileChangeObserverKey{}, begin)
 }
 
@@ -72,13 +72,13 @@ func AnnounceUnpackFiles(ctx context.Context, archivePath string, targetAbsPaths
 	return nil
 }
 
-// BeginFileChanges makes sure that the origins of files can be read. The
+// BeginFileChanges records intended writes and checks their sources. The
 // operation may start only when they can. When it has ended, also with an
 // error, it calls the returned function with what it did, folders before what
 // they hold.
-func BeginFileChanges(ctx context.Context) (func(...FileChange), error) {
-	if begin, ok := ctx.Value(fileChangeObserverKey{}).(func() (func(...FileChange), error)); ok {
-		return begin()
+func BeginFileChanges(ctx context.Context, writes ...FileChange) (func(...FileChange), error) {
+	if begin, ok := ctx.Value(fileChangeObserverKey{}).(func(...FileChange) (func(...FileChange), error)); ok {
+		return begin(writes...)
 	}
 	return func(...FileChange) {}, nil
 }
@@ -119,6 +119,14 @@ func (l LedgerOrigins) Of(path string) ExternalContent {
 func (l LedgerOrigins) Within(folder string) []FileOrigin {
 	folder = CustodyKey(l.Roots, folder)
 	var origins []FileOrigin
+	for key, pending := range l.Ledger.pending {
+		if _, known := l.Ledger.ByPath[key]; !known {
+			if inside, ok := KeyInFolder(folder, key); ok {
+				pending.Path = inside
+				origins = append(origins, pending)
+			}
+		}
+	}
 	for key := range l.Ledger.ByPath {
 		inside, ok := KeyInFolder(folder, key)
 		if !ok {
@@ -126,15 +134,33 @@ func (l LedgerOrigins) Within(folder string) []FileOrigin {
 		}
 		file, isFile := l.Ledger.latestCustody(key, false)
 		tree, isFolder := l.Ledger.latestCustody(key, true)
-		if isFile || isFolder {
+		if isFile || isFolder || l.Ledger.pending[key].External {
 			content := ExternalCustody(l.Ledger, []string{key})
 			origins = append(origins, FileOrigin{
 				Path:     inside,
-				Folder:   isFolder && (!isFile || tree.Custody.Seq > file.Custody.Seq),
+				Folder:   l.Ledger.pending[key].Folder || isFolder && (!isFile || tree.Custody.Seq > file.Custody.Seq),
 				External: content.Held,
 				URLs:     content.URLs,
 			})
 		}
 	}
 	return origins
+}
+
+// IncludePending adds possible outside content without superseding any
+// committed record or changing the sequence used by later replacements.
+func (l *Ledger) IncludePending(roots CitationRoots, writes []FileOrigin) {
+	for _, write := range writes {
+		if !write.IsExternal() {
+			continue
+		}
+		key := CustodyKey(roots, write.Path)
+		if l.pending == nil {
+			l.pending = make(map[string]FileOrigin)
+		}
+		previous := l.pending[key]
+		content := previous.Content()
+		content.Add(write.Content())
+		l.pending[key] = FileOrigin{Path: key, External: true, Folder: previous.Folder || write.Folder, URLs: content.URLs}
+	}
 }

@@ -56,7 +56,7 @@ func TestGitCommandsReportWhatTheyMoveBetweenStoreAndFiles(t *testing.T) {
 	var changes []evidence.FileChange
 	var unreadable error
 	base := evidence.WithContentReadObserver(t.Context(), func(path string) { reads = append(reads, path) })
-	base = evidence.WithFileChangeObserver(base, func() (func(...evidence.FileChange), error) {
+	base = evidence.WithFileChangeObserver(base, func(...evidence.FileChange) (func(...evidence.FileChange), error) {
 		return func(made ...evidence.FileChange) { changes = append(changes, made...) }, unreadable
 	})
 	result := git.OperationResult{Attempted: true, Changed: []git.ChangedFile{{Path: "done.go", Reviewed: true}, {Path: "partial.go"}, {Path: "gone.go", Reviewed: true, Removed: true}}}

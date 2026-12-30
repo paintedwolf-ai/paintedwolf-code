@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -19,7 +20,7 @@ import (
 )
 
 type programCustodyReader interface {
-	ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.RecordedOrigins, error)
+	ExternalCustody(ctx context.Context, sessionID, projectDir, excludeWrite string) (evidence.RecordedOrigins, error)
 	EvidenceVersion(ctx context.Context, sessionID string) (evidence.CustodyVersion, error)
 }
 
@@ -32,6 +33,7 @@ type ProgramProvenance interface {
 	CommitProgramPublication(ctx context.Context, sessionID, programID string) error
 	MarkProgramPublicationDamaged(ctx context.Context, sessionID, programID, damagedError string) error
 	MarkProgramPublicationMaterialized(ctx context.Context, sessionID, programID string) error
+	RecoverDirectWrites(ctx context.Context) error
 	ListRecoverableProgramPublications(ctx context.Context, afterProgramID string, limit int) ([]evidence.ProgramPublicationKey, error)
 	programCustodyReader
 }
@@ -49,6 +51,7 @@ type programProvenanceState struct {
 	storedSeqs           map[string]int
 	custodyErr           error
 	fallback             programFallbackRecorder
+	directWriteID        string
 	printedPages         []evidence.DeliveredPage
 	pipeEdges            map[any]pipeStageDisposition
 }
@@ -337,24 +340,10 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 			r.provenance.printedPages = append(r.provenance.printedPages, *ex.Page)
 			r.provenance.mu.Unlock()
 		}
-		var seqs map[string]int
-		if len(ex.WrittenFiles) > 0 {
-			if tracker.beforeErr != nil {
-				r.recordCustodyError(tracker.beforeErr)
-			} else {
-				seqs = tracker.beforeSeqs
-			}
-		}
 		if !ex.External {
-			for _, f := range ex.WrittenFiles {
-				r.provenance.origins.replaceAt(r.normalizeProvenancePath(f), evidence.ExternalContent{}, false, seqs)
-			}
 			continue
 		}
 		content := evidence.ExternalContent{Held: true, URLs: ex.ObservedURLs}
-		for _, f := range ex.WrittenFiles {
-			r.provenance.origins.replaceAt(r.normalizeProvenancePath(f), content, false, seqs)
-		}
 		for _, f := range ex.JoinedFiles {
 			r.provenance.origins.add(r.normalizeProvenancePath(f), content, false)
 		}
@@ -445,6 +434,8 @@ func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools
 		return ctx, func() error { return nil }, nil
 	}
 	run := &programRun{tc: tc, custody: r.Provenance}
+	run.provenance.fallback = r.Provenance
+	run.provenance.directWriteID = uuid.NewString()
 	if _, _, err := run.storedCustody(ctx); err != nil {
 		return ctx, nil, unreadableOrigins(ctx, err)
 	}
@@ -456,9 +447,7 @@ func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools
 		if err != nil {
 			return fmt.Errorf("read the origins of what %s used: %w", tool, err)
 		}
-		if !prov.UntrustedContent && len(prov.ObservedURLs) == 0 && len(prov.Origins) == 0 {
-			return nil
-		}
+		prov.DirectWriteID = run.provenance.directWriteID
 		prov.Tool = tool
 		_, err = r.Provenance.CommitProgramHTTPProvenance(endCtx, evidence.ProgramProvenanceTarget{
 			SessionID: tc.Identity.SessionID, ChatSessionID: tc.ChatSessionID(), ProjectDir: run.projectDir(),

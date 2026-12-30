@@ -20,10 +20,8 @@ type ExchangeProvenance struct {
 	ObservedURLs []string
 	WroteStdout  bool
 	WroteStderr  bool
-	// WrittenFiles hold nothing but what was read. JoinedFiles hold it beside
-	// other content.
-	WrittenFiles []string
-	JoinedFiles  []string
+	// JoinedFiles may hold what was read beside other content.
+	JoinedFiles []string
 	// WrittenTrees are directories whose whole contents the read placed.
 	WrittenTrees []string
 	// AnyOutput says that the receiver was a program, which may have put what
@@ -198,6 +196,7 @@ type AnnouncedUnpackFile struct {
 // ProgramHTTPProvenance describes external HTTP deliveries and file-custody writes
 // observed during a command program run.
 type ProgramHTTPProvenance struct {
+	DirectWriteID    string `json:",omitempty"`
 	ProgramID        string
 	Tool             string `json:",omitempty"` // the tool that ran, when it is not command
 	UntrustedContent bool
@@ -206,8 +205,15 @@ type ProgramHTTPProvenance struct {
 	AnnouncedFiles   []AnnouncedUnpackFile `json:",omitempty"`
 }
 
-// FileOrigin states where the content at Path came from: the addresses in URLs,
-// or nowhere outside when that list is empty.
+// WriteID identifies the journal for a command or a direct call.
+func (p ProgramHTTPProvenance) WriteID() string {
+	if p.ProgramID != "" {
+		return p.ProgramID
+	}
+	return p.DirectWriteID
+}
+
+// FileOrigin records outside content even when its address is unknown.
 type FileOrigin struct {
 	Path string
 	// Folder extends the origin to everything in the folder that has no nearer one.

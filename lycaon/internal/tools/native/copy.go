@@ -131,9 +131,6 @@ func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools
 		for _, folder := range result.folders {
 			recordOrigins(evidence.FileChange{Kind: evidence.FileWritten, Path: folder.To, From: []string{folder.From}, Folder: true})
 		}
-		for _, copied := range result.Copied {
-			recordOrigins(evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.FromSlash(copied.To), From: []string{filepath.FromSlash(copied.From)}})
-		}
 	}()
 	defer func() {
 		resultErr = errors.Join(resultErr, op.settlePending(ctx, tctx))
@@ -305,7 +302,16 @@ func (op *CopyOperation) copyFileWithinLimit(ctx context.Context, tc tools.ToolC
 		return result, err
 	}
 	defer staged.Close()
-	return staged.Commit(ctx, tc)
+	change := evidence.FileChange{Kind: evidence.FileWritten, Path: target.Abs, From: []string{source.Abs}}
+	record, err := evidence.BeginFileChanges(ctx, change)
+	if err != nil {
+		return result, err
+	}
+	result, err = staged.Commit(ctx, tc)
+	if result.Publication.Committed() {
+		record(change)
+	}
+	return result, err
 }
 
 // retainResult admits result backing overlap and retained path bytes before the

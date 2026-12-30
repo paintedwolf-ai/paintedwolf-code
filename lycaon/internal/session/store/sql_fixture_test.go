@@ -22,7 +22,7 @@ func newSQLTestStore(t *testing.T, projectIDs ...string) *Repositories {
 
 // externalCustody returns the addresses that any of paths came from.
 func externalCustody(ctx context.Context, store *Repositories, sessionID, projectDir string, paths ...string) ([]string, error) {
-	custody, err := store.Evidence.ExternalCustody(ctx, sessionID, projectDir)
+	custody, err := store.Evidence.ExternalCustody(ctx, sessionID, projectDir, "")
 	if err != nil {
 		return nil, err
 	}

@@ -103,7 +103,7 @@ func (r *programRun) readStoredCustody(ctx context.Context, store programCustody
 			return nil, nil, nil, err
 		}
 		versions[id] = ver
-		origins, err := store.ExternalCustody(ctx, id, r.projectDir())
+		origins, err := store.ExternalCustody(ctx, id, r.projectDir(), r.writeID())
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -146,11 +146,14 @@ func (s sessionOrigins) MaxCustodySeq() int {
 // command. Content taken from a file carries the union of origins known before
 // the operation and when it is recorded; a local ("no origin") replacement
 // covers only what was known before the operation started.
-func (r *programRun) fileChangeObserver(ctx context.Context, tracker *opProvenanceTracker) func() (func(...evidence.FileChange), error) {
-	return sync.OnceValues(func() (func(...evidence.FileChange), error) {
+func (r *programRun) fileChangeObserver(ctx context.Context, tracker *opProvenanceTracker) func(...evidence.FileChange) (func(...evidence.FileChange), error) {
+	return func(writes ...evidence.FileChange) (func(...evidence.FileChange), error) {
 		beforeStored, beforeSeqs, err := r.captureBeforeCustody(ctx, tracker)
 		if err != nil {
 			return nil, unreadableOrigins(ctx, err)
+		}
+		if err := r.announceWrites(ctx, tracker, beforeStored, writes); err != nil {
+			return nil, err
 		}
 		return func(changes ...evidence.FileChange) {
 			if len(changes) == 0 {
@@ -166,7 +169,7 @@ func (r *programRun) fileChangeObserver(ctx context.Context, tracker *opProvenan
 				r.recordFileChange(change, tracker, combined, beforeSeqs)
 			}
 		}, nil
-	})
+	}
 }
 
 type programFallbackRecorder interface {
@@ -490,4 +493,49 @@ func (e originEntries) hidesOrigin(file string, stored evidence.RecordedOrigins)
 	}
 	return stored.Of(file).Held || e[file].folder &&
 		slices.ContainsFunc(stored.Within(file), func(origin evidence.FileOrigin) bool { return origin.IsExternal() })
+}
+
+// announceWrites records the outside content a publication can introduce.
+// A stopped move can leave either copy, so recovery never clears the source.
+func (r *programRun) announceWrites(ctx context.Context, tracker *opProvenanceTracker, stored evidence.RecordedOrigins, writes []evidence.FileChange) error {
+	var origins []evidence.FileOrigin
+	for _, change := range writes {
+		dest := r.normalizeProvenancePath(change.Path)
+		content := r.originsOfContent(change, tracker, stored)
+		if content.Held {
+			origins = append(origins, evidence.FileOrigin{Path: dest, Folder: change.Folder, External: true, URLs: append([]string{}, content.URLs...)})
+		}
+		if change.Kind == evidence.FileMoved && change.Folder && len(change.From) == 1 {
+			for _, child := range r.provenance.origins.within(r.normalizeProvenancePath(change.From[0]), stored) {
+				if child.IsExternal() {
+					child.Path = path.Join(dest, child.Path)
+					child.URLs = append([]string{}, child.URLs...)
+					origins = append(origins, child)
+				}
+			}
+		}
+	}
+	return r.journalOrigins(ctx, origins)
+}
+
+func (r *programRun) journalOrigins(ctx context.Context, origins []evidence.FileOrigin) error {
+	if len(origins) == 0 || r.provenance.fallback == nil {
+		return nil
+	}
+	prov := evidence.ProgramHTTPProvenance{
+		ProgramID: r.root.Identity.ProgramID, DirectWriteID: r.provenance.directWriteID, Origins: origins,
+	}
+	if prov.DirectWriteID != "" {
+		prov.Tool = "python"
+	}
+	return r.provenance.fallback.RecordProgramPublicationFallback(ctx, evidence.ProgramProvenanceTarget{
+		SessionID: r.tc.Identity.SessionID, ChatSessionID: r.tc.ChatSessionID(), ProjectDir: r.projectDir(),
+	}, prov)
+}
+
+func (r *programRun) writeID() string {
+	if r.provenance.directWriteID != "" {
+		return r.provenance.directWriteID
+	}
+	return r.root.Identity.ProgramID
 }

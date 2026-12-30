@@ -75,10 +75,6 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	recordOrigin, err := evidence.BeginFileChanges(ctx)
-	if err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict
 	stage, _, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
@@ -102,12 +98,13 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	// aside an oversized existing file and rewrite stage.mutation.Op.
 	created := stage.mutation.Op == api.SourceChangeOpCreate
 	beforeRaw := stage.mutation.Before
+	change := req.FileChange(target.Abs)
+	recordOrigin, err := evidence.BeginFileChanges(ctx, change)
+	if err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
 	res, err := stage.Commit(ctx, d.tctx)
 	if res.Publication.Committed() {
-		change := evidence.FileChange{Kind: evidence.FileWritten, Path: target.Abs, Program: !req.HasOriginURLs, External: req.OriginExternal, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs}
-		if req.PreservedOriginPath != "" {
-			change.From = []string{req.PreservedOriginPath}
-		}
 		recordOrigin(change)
 	}
 	if err != nil {

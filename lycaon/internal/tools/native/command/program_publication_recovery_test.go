@@ -519,7 +519,7 @@ func seedTestProgramRow(t *testing.T, ctx context.Context, f *programtest.Fixtur
 
 func readFileOrigins(t *testing.T, ctx context.Context, st *store.Repositories, sessionID, projectDir, relPath string) []string {
 	t.Helper()
-	origins, err := st.Evidence.ExternalCustody(ctx, sessionID, projectDir)
+	origins, err := st.Evidence.ExternalCustody(ctx, sessionID, projectDir, "")
 	testutil.FailErr(t, "read external custody", err)
 	return origins.Of(relPath).URLs
 }

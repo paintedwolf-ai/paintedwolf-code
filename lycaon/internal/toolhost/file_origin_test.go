@@ -456,7 +456,7 @@ func TestArchiveStopInStagingReopensWithDatabaseAndFilesOnly(t *testing.T) {
 
 func assertFileOrigins(t *testing.T, f *programtest.Fixture, want map[string]string) {
 	t.Helper()
-	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir)
+	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir, "")
 	testutil.FailErr(t, "read the origins", err)
 	for path, origin := range want {
 		if urls := slices.Sorted(slices.Values(custody.Of(path).URLs)); strings.Join(urls, " ") != origin {
@@ -469,7 +469,7 @@ type unreadableOrigins struct{ command.ProgramProvenance }
 
 var errOriginsUnreadable = errors.New("origins cannot be read")
 
-func (unreadableOrigins) ExternalCustody(context.Context, string, string) (evidence.RecordedOrigins, error) {
+func (unreadableOrigins) ExternalCustody(context.Context, string, string, string) (evidence.RecordedOrigins, error) {
 	return nil, errOriginsUnreadable
 }
 
@@ -529,7 +529,7 @@ func projectFiles(t *testing.T, dir string) map[string]string {
 
 func assertFileExternalContent(t *testing.T, f *programtest.Fixture, want map[string]evidence.ExternalContent) {
 	t.Helper()
-	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir)
+	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir, "")
 	testutil.FailErr(t, "read the origins", err)
 	for path, expected := range want {
 		got := custody.Of(path)

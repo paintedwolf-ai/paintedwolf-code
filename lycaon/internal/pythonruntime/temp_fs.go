@@ -43,6 +43,8 @@ type TempFileObserver interface {
 	Read(name string)
 	// Changed reports a file created, emptied (replaced=true), or written to (replaced=false).
 	Changed(name string, replaced bool)
+	BeforeWrite(name string) error
+	BeforeMove(from, to string, folder bool) error
 	Moved(from, to string, folder bool)
 	Removed(name string, folder bool)
 }
@@ -319,6 +321,11 @@ func (f *ConfinedTempFS) Rename(from, to string) experimentalsys.Errno {
 	if err != nil {
 		return osErrToSysErrno(err)
 	}
+	if f.Files != nil {
+		if err := f.Files.BeforeMove(src, dst, info.IsDir()); err != nil {
+			return experimentalsys.EIO
+		}
+	}
 	if err := f.root.Rename(filepath.FromSlash(src), filepath.FromSlash(dst)); err != nil {
 		return osErrToSysErrno(err)
 	}
@@ -509,6 +516,11 @@ func (hf *confinedTempFile) Write(buf []byte) (int, experimentalsys.Errno) {
 	if errno := hf.checkWriteAllowed(); errno != 0 {
 		return 0, errno
 	}
+	if len(buf) != 0 && hf.fs.Files != nil {
+		if rel := hf.currentRel(); rel != "" && hf.fs.Files.BeforeWrite(rel) != nil {
+			return 0, experimentalsys.EIO
+		}
+	}
 	n, err := hf.f.Write(buf)
 	if n > 0 && hf.fs.Files != nil {
 		if rel := hf.currentRel(); rel != "" {
@@ -521,6 +533,11 @@ func (hf *confinedTempFile) Write(buf []byte) (int, experimentalsys.Errno) {
 func (hf *confinedTempFile) Pwrite(buf []byte, off int64) (int, experimentalsys.Errno) {
 	if errno := hf.checkWriteAllowed(); errno != 0 {
 		return 0, errno
+	}
+	if len(buf) != 0 && hf.fs.Files != nil {
+		if rel := hf.currentRel(); rel != "" && hf.fs.Files.BeforeWrite(rel) != nil {
+			return 0, experimentalsys.EIO
+		}
 	}
 	n, err := hf.f.WriteAt(buf, off)
 	if n > 0 && hf.fs.Files != nil {

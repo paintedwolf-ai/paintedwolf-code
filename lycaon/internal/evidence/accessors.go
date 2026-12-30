@@ -407,7 +407,7 @@ func (ev Ledger) collectCustody(p string, tree bool, spec int, dst []governingCu
 // supersedes older custody up to its EffectiveCoversUpTo bound.
 func ExternalCustody(ev Ledger, paths []string) ExternalContent {
 	var out ExternalContent
-	if len(paths) == 0 || len(ev.ByPath) == 0 {
+	if len(paths) == 0 || (len(ev.ByPath) == 0 && len(ev.pending) == 0) {
 		return out
 	}
 	for _, rawPath := range paths {
@@ -415,9 +415,13 @@ func ExternalCustody(ev Ledger, paths []string) ExternalContent {
 		if p == "" {
 			continue
 		}
+		out.Add(ev.pending[p].Content())
 		records := ev.collectCustody(p, false, len(p)+1, nil)
 		// A tree covers the directory itself (its listing names what arrived) and every path below it.
 		for dir := p; dir != ""; dir = FolderOfKey(dir) {
+			if pending := ev.pending[dir]; pending.Folder {
+				out.Add(pending.Content())
+			}
 			records = ev.collectCustody(dir, true, len(dir), records)
 		}
 		if len(records) == 0 {

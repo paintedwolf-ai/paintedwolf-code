@@ -926,11 +926,13 @@ type InvocationProgramProgress struct {
 }
 
 type InvocationProgramPublicationFallbacks struct {
-	ProgramID      string `json:"program_id"`
-	PortionIndex   int64  `json:"portion_index"`
-	SessionID      string `json:"session_id"`
-	FallbackJson   string `json:"fallback_json"`
-	FallbackDigest string `json:"fallback_digest"`
+	WriteID        string         `json:"write_id"`
+	ProgramID      sql.NullString `json:"program_id"`
+	PortionIndex   int64          `json:"portion_index"`
+	SessionID      string         `json:"session_id"`
+	ChatSessionID  string         `json:"chat_session_id"`
+	FallbackJson   string         `json:"fallback_json"`
+	FallbackDigest string         `json:"fallback_digest"`
 }
 
 type InvocationProgramPublicationPages struct {

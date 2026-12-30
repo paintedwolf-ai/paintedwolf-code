@@ -388,7 +388,8 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 	}
 	rel := cleanRelPath(req.Target.RelPath)
 	if s.editor != nil {
-		recordOrigin, err := evidence.BeginFileChanges(ctx)
+		change := req.FileChange(filepath.Join(root.Dir, filepath.FromSlash(rel)))
+		recordOrigin, err := evidence.BeginFileChanges(ctx, change)
 		if err != nil {
 			return PublishResult{}, err
 		}
@@ -402,10 +403,6 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 			return PublishResult{}, err
 		}
 		if handled {
-			change := evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.Join(root.Dir, filepath.FromSlash(rel)), Program: !req.HasOriginURLs, External: req.OriginExternal, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs}
-			if req.PreservedOriginPath != "" {
-				change.From = []string{req.PreservedOriginPath}
-			}
 			if rev.UnsavedDraft { // The file on disk is still the old one.
 				change.Kind = evidence.FileJoined
 			}
@@ -527,4 +524,13 @@ func mapOSErrno(err error) pythonruntime.Errno {
 	default:
 		return pythonruntime.ErrnoEIO
 	}
+}
+
+// FileChange carries the origin captured by Python to the editor or disk write.
+func (req PublishWriteRequest) FileChange(path string) evidence.FileChange {
+	change := evidence.FileChange{Kind: evidence.FileWritten, Path: path, Program: !req.HasOriginURLs, External: req.OriginExternal, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs}
+	if req.PreservedOriginPath != "" {
+		change.From = []string{req.PreservedOriginPath}
+	}
+	return change
 }

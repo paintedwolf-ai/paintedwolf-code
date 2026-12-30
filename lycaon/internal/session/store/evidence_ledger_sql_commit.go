@@ -61,12 +61,16 @@ func recordCanAffectExternalCustody(kind, sourceTool, path string) bool {
 }
 
 // loadMetadataLedger reads live custody-relevant record metadata (without body blobs).
-func loadMetadataLedger(ctx context.Context, q *db.Queries, sessionID string, roots evidence.CitationRoots) (evidence.Ledger, error) {
+func loadMetadataLedger(ctx context.Context, q *db.Queries, sessionID string, roots evidence.CitationRoots, excludeWrite string) (evidence.Ledger, error) {
 	rows, err := q.ListEvidenceRecords(ctx, sessionID)
 	if err != nil {
 		return evidence.Ledger{}, err
 	}
-	return buildMetadataLedgerFromRows(rows, roots)
+	ledger, err := buildMetadataLedgerFromRows(rows, roots)
+	if err == nil {
+		err = addPendingOrigins(ctx, q, sessionID, excludeWrite, roots, &ledger)
+	}
+	return ledger, err
 }
 
 func buildMetadataLedgerFromRows(rows []db.ListEvidenceRecordsRow, roots evidence.CitationRoots) (evidence.Ledger, error) {
@@ -212,6 +216,9 @@ func loadCommitLedgers(ctx context.Context, q *db.Queries, sessionID string, roo
 	custody := evidence.InitLedger()
 	if needCustody {
 		custody = evidence.AssembleLedger(custodyRecs)
+		if err := addPendingOrigins(ctx, q, sessionID, "", roots, &custody); err != nil {
+			return evidence.Ledger{}, evidence.Ledger{}, 0, err
+		}
 	}
 	nextSeq := 0
 	if needCustodySeq {
@@ -307,7 +314,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 	rec.Handle = handle
 	if len(highlightRecs) > 0 {
 		if !metaLoaded {
-			metaLedger, err = loadMetadataLedger(ctx, qtx, sessionID, roots)
+			metaLedger, err = loadMetadataLedger(ctx, qtx, sessionID, roots, "")
 			if err != nil {
 				return "", content, err
 			}
