@@ -474,6 +474,22 @@ what: "task callable"
 		t.Fatalf("sess-a second occurrence should see fire_count == 1 and not fire: %+v", resA2.Decision)
 	}
 
+	// A fresh session with task_callable == true must start at fire_count == 0,
+	// fire once, and then be suppressed on its own second occurrence.
+	gcBTrue := NewGuardContext()
+	gcBTrue.Session.SessionID = "sess-b-fresh"
+	RegisterRecoveryProvider(gcBTrue, KeyTaskCallable, func(*GuardContext) bool { return true })
+	resBTrue1, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcBTrue)
+	testutil.FailErr(t, "EvaluateBlock sess-b-fresh #1", err)
+	if resBTrue1.Decision == nil {
+		t.Fatal("sess-b-fresh first occurrence should fire independently of sess-a counter")
+	}
+	resBTrue2, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcBTrue)
+	testutil.FailErr(t, "EvaluateBlock sess-b-fresh #2", err)
+	if resBTrue2.Decision != nil {
+		t.Fatalf("sess-b-fresh second occurrence should be suppressed by its own counter: %+v", resBTrue2.Decision)
+	}
+
 	// Verify wrong source symbol on lazy observation is rejected.
 	gcBad := NewGuardContext()
 	gcBad.Anchor = AnchorToolPreInvoke
