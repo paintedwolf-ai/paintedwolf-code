@@ -155,15 +155,23 @@ class ResourceSampleTests(unittest.TestCase):
         return [{'at_monotonic': (offset + index) * elapsed, 'rss_bytes': rss(offset + index), 'cpu_ticks': 10 * (offset + index),
                  'context_switches': 3 * (offset + index), 'identity': IDENTITY} for index in range(count)]
 
-    def probe(self, rows, app=None, recovery=None, wakeups=(0, 300, 1000, 1300), soak=None, work=None):
+    def probe(self, rows, app=None, recovery=None, wakeups=(0, 300, 1000, 1300), soak=None, work=None,
+              pids=(IDENTITY['pid'],), pid_metrics=None, ended_or_zombie=lambda _pid: False):
         app = installed_app() if app is None else app
         recovery = self.rows(offset=100) if recovery is None else recovery
         soak = {'samples': [dict(rows[-1], desktop_tree_rss_bytes=rows[-1]['rss_bytes'])], 'turns': 3,
                 **SOAK_WORK} if soak is None else soak
+        if pid_metrics is None:
+            pid_metrics = {
+                IDENTITY['pid']: {'pid': IDENTITY['pid'], 'rss_bytes': 100 << 20, 'cpu_ticks': 0, 'context_switches': 0},
+            }
         with patch.object(performance, 'limits', return_value=LIMITS), \
                 patch.object(performance, 'idle_limits', return_value=IDLE_LIMITS), \
                 patch.object(performance, 'InstalledApp', return_value=app), \
                 patch.object(performance, 'resources', side_effect=rows + recovery) as observe, \
+                patch.object(performance, '_descendant_pids', side_effect=lambda _root: list(pids)), \
+                patch.object(performance, '_read_pid_metrics', side_effect=lambda pid: pid_metrics.get(pid)), \
+                patch.object(performance, '_pid_is_ended_or_zombie', side_effect=ended_or_zombie), \
                 patch.object(performance, 'thread_wakeups', side_effect=window_wakeups(*wakeups)), \
                 patch.object(performance, 'engine_work', side_effect=work or engine_work_reads()), \
                 patch.object(performance.work_snapshot, 'enable_snapshot', return_value=None), \
@@ -194,6 +202,30 @@ class ResourceSampleTests(unittest.TestCase):
         self.assertEqual(len(facts['samples']), 31)
         app.stop.assert_called_once_with()
         self.assertEqual(streams, {'app-stdout': b'out', 'app-stderr': b'err'})
+
+    def test_an_unread_live_process_leaves_desktop_tree_metrics_unverified(self):
+        tree_metrics = {
+            IDENTITY['pid']: {'pid': IDENTITY['pid'], 'rss_bytes': 100 << 20, 'cpu_ticks': 0, 'context_switches': 0},
+        }
+        facts = self.probe(
+            self.rows(),
+            pids=(IDENTITY['pid'], 43),
+            pid_metrics=tree_metrics,
+            ended_or_zombie=lambda _pid: False,
+        )[0]
+        self.assertEqual(facts['failures'], [])
+        self.assertEqual(facts['remaining_requirements'], ['desktop-tree-process-metrics-unread'])
+        self.assertEqual(facts['samples'][0]['desktop_tree_unreadable_process_count'], 1)
+
+        ended = self.probe(
+            self.rows(),
+            pids=(IDENTITY['pid'], 43),
+            pid_metrics=tree_metrics,
+            ended_or_zombie=lambda pid: pid == 43,
+        )[0]
+        self.assertEqual(ended['failures'], [])
+        self.assertEqual(ended['remaining_requirements'], [])
+        self.assertEqual(ended['samples'][0]['desktop_tree_unreadable_process_count'], 0)
 
     def test_growth_and_peak_beyond_the_absolute_limits_are_failures(self):
         facts = self.probe(self.rows(rss=lambda index: (100 + index) << 20), recovery=self.rows(rss=lambda index: 100 << 20, offset=100))[0]
