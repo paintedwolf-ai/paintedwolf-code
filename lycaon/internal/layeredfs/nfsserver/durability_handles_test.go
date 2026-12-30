@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -214,6 +215,100 @@ func TestUncheckedCreateTruncateClearsPendingUnstableWrites(t *testing.T) {
 	if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk || len(data) != 0 {
 		t.Fatalf("READ after CREATE(size=0)+COMMIT: st=%v data=%q, want empty", st, data)
 	}
+}
+
+func TestUncheckedCreateTruncateCoversHardLinkAndPropagatesFlushError(t *testing.T) {
+	t.Parallel()
+	createSizeZero := func(cli *rpcClient, dirFH []byte, name string) nfs.NFSStatus {
+		var args bytes.Buffer
+		putBytes(&args, dirFH)
+		putStr(&args, name)
+		putU32(&args, 0) // UNCHECKED
+		putU32(&args, 1) // set_mode = true
+		putU32(&args, 0o644)
+		putU32(&args, 0) // set_uid = false
+		putU32(&args, 0) // set_gid = false
+		putU32(&args, 1) // set_size = true
+		putU64(&args, 0) // size = 0
+		putU32(&args, 0) // set_atime = DONT_CHANGE
+		putU32(&args, 0) // set_mtime = DONT_CHANGE
+		_, r := cli.call(100003, 3, uint32(nfs.NFSProcedureCreate), args.Bytes())
+		return nfs.NFSStatus(getU32(t, r))
+	}
+
+	t.Run("hard_link_shares_node_unstable_writes", func(t *testing.T) {
+		t.Parallel()
+		env := newTestEnv(t, nil)
+		capCfg := env.createViewAndExport(t, "view-create-hardlink", true)
+		cli := dialRPC(t, env.Server.Addr(), env.UID, env.GID)
+		_, rootFH := cli.mount(capCfg.ExportPath)
+
+		nst, fhA := cli.create(rootFH, "a.txt", 0o644, 0, [8]byte{})
+		if nst != nfs.NFSStatusOk {
+			t.Fatalf("CREATE a.txt: %v", nst)
+		}
+		// Create second hard link b.txt -> a.txt without looking up b.txt by handle first.
+		var linkArgs bytes.Buffer
+		putBytes(&linkArgs, fhA)
+		putBytes(&linkArgs, rootFH)
+		putStr(&linkArgs, "b.txt")
+		_, lr := cli.call(100003, 3, uint32(nfs.NFSProcedureLink), linkArgs.Bytes())
+		if st := nfs.NFSStatus(getU32(t, lr)); st != nfs.NFSStatusOk {
+			t.Fatalf("LINK b.txt: %v", st)
+		}
+
+		if st, _, comm, _ := cli.write(fhA, 0, []byte("stale-via-link-a"), nfsserver.Unstable); st != nfs.NFSStatusOk || comm != nfsserver.Unstable {
+			t.Fatalf("UNSTABLE write a.txt: st=%v comm=%v", st, comm)
+		}
+		if st := createSizeZero(cli, rootFH, "b.txt"); st != nfs.NFSStatusOk {
+			t.Fatalf("unchecked CREATE(size=0) on b.txt: %v", st)
+		}
+		if st, _ := cli.commit(fhA, 0, 0); st != nfs.NFSStatusOk {
+			t.Fatalf("COMMIT on a.txt: %v", st)
+		}
+		if st, data, _ := cli.read(fhA, 0, 64); st != nfs.NFSStatusOk || len(data) != 0 {
+			t.Fatalf("READ a.txt after CREATE(size=0) on hard link b.txt + COMMIT: st=%v data=%q, want empty", st, data)
+		}
+	})
+
+	t.Run("failed_flush_during_create_refuses_truncate", func(t *testing.T) {
+		t.Parallel()
+		var failSync atomic.Bool
+		env := newTestEnv(t, &nfsserver.FaultInjector{
+			OnSync: func(_ nfsserver.ViewID, _ layeredfs.QualifiedPath) error {
+				if failSync.Load() {
+					return syscall.EIO
+				}
+				return nil
+			},
+		})
+		capCfg := env.createViewAndExport(t, "view-create-flush-fail", true)
+		cli := dialRPC(t, env.Server.Addr(), env.UID, env.GID)
+		_, rootFH := cli.mount(capCfg.ExportPath)
+
+		nst, fh := cli.create(rootFH, "fail.txt", 0o644, 0, [8]byte{})
+		if nst != nfs.NFSStatusOk {
+			t.Fatalf("CREATE fail.txt: %v", nst)
+		}
+		if st, _, comm, _ := cli.write(fh, 0, []byte("pending-bytes"), nfsserver.Unstable); st != nfs.NFSStatusOk || comm != nfsserver.Unstable {
+			t.Fatalf("UNSTABLE write: st=%v comm=%v", st, comm)
+		}
+		failSync.Store(true)
+		if st := createSizeZero(cli, rootFH, "fail.txt"); st != nfs.NFSStatusIO {
+			t.Fatalf("CREATE(size=0) with failing flush = %v, want NFSStatusIO", st)
+		}
+		failSync.Store(false)
+		// Pending bytes must remain intact until a retry succeeds.
+		if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk || string(data) != "pending-bytes" {
+			t.Fatalf("READ after failed CREATE(size=0): st=%v data=%q, want %q", st, data, "pending-bytes")
+		}
+		if st := createSizeZero(cli, rootFH, "fail.txt"); st != nfs.NFSStatusOk {
+			t.Fatalf("retry CREATE(size=0): %v", st)
+		}
+		if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk || len(data) != 0 {
+			t.Fatalf("READ after retry CREATE(size=0): st=%v data=%q, want empty", st, data)
+		}
+	})
 }
 
 func TestWriteStabilityFaultInjectionVerifierRotationAndCheckpointBarrier(t *testing.T) {

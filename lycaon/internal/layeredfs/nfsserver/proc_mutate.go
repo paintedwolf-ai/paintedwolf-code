@@ -107,10 +107,9 @@ func executeCreate(
 		openFlags |= layeredfs.OpenExclusive
 	} else if attrs.HasSize && attrs.Size == 0 {
 		if statErr == nil {
-			if rec, ok := s.handles.LookupByPath(dirRec.key.viewHash, childQPath); ok {
-				if err := s.stability.FlushKey(viewCore, s.handles, s.cfg.FaultInjector, rec.key); err != nil {
-					return zeroFH, layeredfs.EntryAttr{}, err
-				}
+			hk := handleKey{viewHash: dirRec.key.viewHash, nodeID: existingMeta.NodeID}
+			if err := s.stability.FlushKey(viewCore, s.handles, s.cfg.FaultInjector, hk); err != nil {
+				return zeroFH, layeredfs.EntryAttr{}, err
 			}
 		}
 		openFlags |= layeredfs.OpenTruncate
