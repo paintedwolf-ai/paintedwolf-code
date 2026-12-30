@@ -402,8 +402,20 @@ export function projectScopedCodeQuery(freeText: string): string {
   const stripped = stripPositiveProjectScopeTokens(trimmed).trim();
   const base = stripped === trimmed ? trimmed : collapseUnquotedSpaces(stripped);
   if (!base) return "kind:code project:current";
-  const grouped = hasTopLevelOr(base) ? `(${base})` : base;
-  return `${ensureCodeKind(grouped)} project:current`;
+  if (queryHasKindFilter(base)) {
+    const grouped = hasTopLevelOr(base) ? `(${base})` : base;
+    return `${grouped} project:current`;
+  }
+  const cleared = pruneQueryFilters(
+    base,
+    ALLOWED_FIELDS,
+    (occurrence) =>
+      occurrence.negated &&
+      occurrence.field === "kind" &&
+      sameValue(occurrence.value, "code"),
+  );
+  const grouped = hasTopLevelOr(cleared) ? `(${cleared})` : cleared;
+  return `${grouped} kind:code project:current`;
 }
 
 type FieldSuggestionContext = {
