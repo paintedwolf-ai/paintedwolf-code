@@ -546,6 +546,205 @@ class InstalledCasesHardeningTests(unittest.TestCase):
                 res = desktop_kconfig_proxy.execute_inherited_and_immutable_kconfig({}, root)
             self.assertEqual(res["status"], "failed")
 
+    def test_low_disk_rejects_vanished_database_and_failed_unmount(self):
+        from linux_release.installed_cases import desktop_low_disk
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tmpfs = root / "tmpfs"
+            tmpfs.mkdir()
+            db_a = tmpfs / "a.db"
+            db_b = tmpfs / "b.db"
+            db_a.write_bytes(b"a")
+            db_b.write_bytes(b"b")
+            ballast = tmpfs / "ballast"
+            ballast.write_bytes(b"x")
+
+            def make_app():
+                app = mock.MagicMock()
+                app.__enter__.return_value = app
+                app.__exit__.return_value = False
+                app.observations = {"capture_complete": True, "output_limit": False, "exit_code": 0}
+                app.request.return_value = {"status": 200, "body": {"store_revision": 1}}
+                app.streams.return_value = {}
+                return app
+
+            def run_case(*, post_dbs, unmount_rc):
+                with ExitStack() as stack:
+                    stack.enter_context(mock.patch.object(desktop_low_disk, "_mount_bounded_tmpfs", return_value=(tmpfs, False)))
+                    stack.enter_context(mock.patch.object(desktop_low_disk, "_unmount_bounded_tmpfs", return_value={"returncode": unmount_rc}))
+                    stack.enter_context(mock.patch.object(desktop_low_disk, "InstalledApp", side_effect=[make_app(), make_app(), make_app()]))
+                    stack.enter_context(mock.patch.object(desktop_low_disk, "interactive_window", return_value={"visible": True}))
+                    stack.enter_context(mock.patch.object(desktop_low_disk, "_find_sqlite_databases", side_effect=[[db_a, db_b], post_dbs]))
+                    stack.enter_context(mock.patch.object(desktop_low_disk, "_check_sqlite_integrity",
+                                                          side_effect=lambda dbs: [{"path": str(p), "ok": True} for p in dbs]))
+                    stack.enter_context(mock.patch.object(desktop_low_disk, "_fill_to_enospc",
+                                                          return_value={"enospc_hit": True, "free_bytes_after_fill": 0, "ballast_path": str(ballast)}))
+                    stack.enter_context(mock.patch.object(desktop_low_disk, "_free_bytes", return_value=1024))
+                    stack.enter_context(mock.patch.object(desktop_low_disk, "retain",
+                                                          side_effect=lambda _b, _c, _k, _r, status, obs, *_: {"status": status, "observations": obs}))
+                    return desktop_low_disk.execute_low_and_full_disk({}, root)
+
+            vanished = run_case(post_dbs=[db_a], unmount_rc=0)
+            self.assertEqual(vanished["status"], "failed")
+            self.assertEqual(vanished["observations"].get("missing_post_enospc_databases"), ["b.db"])
+
+            unmount_fail = run_case(post_dbs=[db_a, db_b], unmount_rc=1)
+            self.assertEqual(unmount_fail["status"], "failed")
+            self.assertTrue(unmount_fail["observations"].get("tmpfs_unmount_failed"))
+
+    def test_extended_notifications_requires_click_and_counts_only_post_click_events(self):
+        from linux_release.installed_cases import desktop_notifications_extended as ne
+
+        class _FakeBus:
+            def __init__(self, events):
+                self.bus_address = "unix:path=/tmp/fake"
+                self.at_spi_bus_address = "unix:path=/tmp/atspi"
+                self._events = list(events)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def events(self):
+                return list(self._events)
+
+        def run_missing_actions(*, events, trigger_result):
+            fake_app = mock.MagicMock()
+            fake_app.__enter__.return_value = fake_app
+            fake_app.__exit__.return_value = False
+            fake_app.observations = {"capture_complete": True, "output_limit": False}
+            fake_app.streams.return_value = {}
+            with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+                stack.enter_context(mock.patch.object(ne, "_IsolatedNotificationsBus", return_value=_FakeBus(events)))
+                stack.enter_context(mock.patch.object(ne, "InstalledApp", return_value=fake_app))
+                stack.enter_context(mock.patch.object(ne, "_assert_app_healthy", return_value={"health": 200}))
+                stack.enter_context(mock.patch.object(ne, "_open_notifications_settings_and_trigger", return_value=trigger_result))
+                stack.enter_context(mock.patch.object(ne, "_wait_for_notify_count", side_effect=lambda bus, _m, timeout=5.0: [ev for ev in bus.events() if ev.get("method") == "Notify"]))
+                stack.enter_context(mock.patch.object(ne, "retain", side_effect=lambda _b, _c, _k, _r, status, obs, *_: {"status": status, "observations": obs}))
+                return ne.execute_extended_notification_case({}, "notifications", "missing-actions", Path(tmp))
+
+        # Pre-existing notification before click must not satisfy the post-click wait.
+        stale = run_missing_actions(
+            events=[{"method": "Notify", "actions": []}],
+            trigger_result={"clicked_send_test": True},
+        )
+        self.assertEqual(stale["status"], "unverified")
+
+        # Failed button press must not pass even if notifications exist.
+        not_clicked = run_missing_actions(
+            events=[{"method": "Notify", "actions": []}],
+            trigger_result={"clicked_send_test": False},
+        )
+        self.assertEqual(not_clicked["status"], "unverified")
+
+    def test_reflink_restart_requires_project_on_volume_to_survive_restart(self):
+        from linux_release.installed_cases import desktop_reflink_storage as drs
+
+        def make_app(rev):
+            app = mock.MagicMock()
+            app.__enter__.return_value = app
+            app.__exit__.return_value = False
+            app.observations = {"capture_complete": True, "output_limit": False}
+            app.request.return_value = {"status": 200, "body": {"store_revision": rev}}
+            app.streams.return_value = {}
+            return app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vol = Path(tmp)
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(drs, "InstalledApp", side_effect=[make_app(1), make_app(2)]))
+                stack.enter_context(mock.patch.object(drs, "interactive_window", return_value={"visible": True}))
+                stack.enter_context(mock.patch.object(drs, "run", return_value={"exit_code": 0, "timed_out": False, "output_limit": False}))
+                stack.enter_context(mock.patch.object(drs, "project_for_owned_root",
+                                                      side_effect=[{"project_id": "proj-vol"}, None]))
+                stack.enter_context(mock.patch.object(drs, "_check_store_db_integrity", return_value={"ok": True}))
+                stack.enter_context(mock.patch.object(drs, "_mount_fstype", return_value="ext4"))
+                with self.assertRaisesRegex(CaseFailed, "volume-project-lost-after-restart"):
+                    drs._exercise_installed_app_restart_and_store({}, vol, "ext4", {})
+
+    def test_native_rollback_observes_absence_on_failed_remove_and_flags_remaining_files(self):
+        from linux_release.installed_cases import native_workflows as nw
+
+        def run_rollback(*, rollback_rc: int, leave_profile: bool):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                fake_home = root / "home"
+                fake_home.mkdir()
+                pkg = root / "pkg.deb"
+                pkg.write_bytes(b"pkg")
+                sha = __import__("hashlib").sha256(b"pkg").hexdigest()
+                final = {
+                    "format_version": 1,
+                    "source_commit": "a" * 40,
+                    "artifacts": [{
+                        "id": "native-deb-amd64",
+                        "installation": "deb",
+                        "architecture": "amd64",
+                        "source_commit": "a" * 40,
+                        "identity": {"kind": "file", "sha256": sha},
+                    }],
+                }
+                case_inputs = {"native_packages": {"installation": {"operation": "fresh-install", "expected_absent": True}}}
+                snap_dir = "/var/tmp/paintedwolf-native-0123456789"
+                profile = fake_home / ".config/paintedwolf"
+                fake_stat = SimpleNamespace(st_mode=0o040700, st_uid=0, st_dev=1, st_ino=42)
+                orig_lstat = Path.lstat
+
+                def fake_lstat(path_self, *args, **kwargs):
+                    if str(path_self) == snap_dir:
+                        return fake_stat
+                    return orig_lstat(path_self, *args, **kwargs)
+
+                def fake_command(args):
+                    if args[:2] == ["dpkg-query", "--show"] and args[-1] == "dpkg":
+                        return 0, b"dpkg\n", b""
+                    if args[:2] == ["dpkg-query", "--show"] and args[-1] == nw.PACKAGE:
+                        return 1, b"", b""
+                    if args == ["owner-cmd"]:
+                        return 0, (nw.PACKAGE + "\n").encode(), b""
+                    if "mktemp" in args:
+                        return 0, (snap_dir + "\n").encode(), b""
+                    if "sha256sum" in args:
+                        return 0, f"{sha}  {args[-1]}\n".encode(), b""
+                    if "apt-get" in args:
+                        if leave_profile:
+                            profile.mkdir(parents=True, exist_ok=True)
+                        return 1, b"", b"install failed"
+                    if "dpkg" in args and "--purge" in args:
+                        return rollback_rc, b"", b""
+                    return 0, b"", b""
+
+                with ExitStack() as stack:
+                    stack.enter_context(mock.patch.object(nw.platform, "system", return_value="Linux"))
+                    stack.enter_context(mock.patch.object(nw.platform, "machine", return_value="x86_64"))
+                    stack.enter_context(mock.patch.object(nw, "require_owned_guest"))
+                    stack.enter_context(mock.patch.object(nw, "native_lock", return_value=nullcontext()))
+                    stack.enter_context(mock.patch.object(nw, "current_package", return_value=pkg))
+                    stack.enter_context(mock.patch.object(nw, "inspect", return_value={}))
+                    stack.enter_context(mock.patch.object(nw, "owner_commands", return_value=(None, ["owner-cmd"])))
+                    stack.enter_context(mock.patch.object(nw, "command", side_effect=fake_command))
+                    stack.enter_context(mock.patch.object(nw.Path, "home", return_value=fake_home))
+                    stack.enter_context(mock.patch.object(nw.Path, "lstat", fake_lstat))
+                    stack.enter_context(mock.patch.object(nw, "retain", side_effect=lambda _b, _c, _k, _r, status, obs, *_: {"status": status, "evidence": [], "observations": obs}))
+                    return nw.prepare_install(final, "a" * 40, "native-deb-amd64", root, root, case_inputs, root / "out")
+
+        # Rollback fails (rc=1): absence-after-rollback must STILL run.
+        res_fail = run_rollback(rollback_rc=1, leave_profile=False)
+        self.assertIn("absence-after-rollback", res_fail["observations"])
+        self.assertEqual(res_fail["observations"]["rollback_exit_code"], 1)
+        self.assertFalse(res_fail["observations"]["restored_absence"])
+        self.assertTrue(res_fail["observations"]["recovery_required"])
+
+        # Rollback succeeds (rc=0) but profile directory remains: restored_absence must be False.
+        res_left = run_rollback(rollback_rc=0, leave_profile=True)
+        self.assertIn("absence-after-rollback", res_left["observations"])
+        self.assertFalse(res_left["observations"]["profile_absent_after_rollback"])
+        self.assertFalse(res_left["observations"]["restored_absence"])
+        self.assertTrue(res_left["observations"]["recovery_required"])
+
 
 if __name__ == "__main__":
     unittest.main()
