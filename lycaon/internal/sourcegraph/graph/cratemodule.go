@@ -328,12 +328,12 @@ func useCrateTree(d *document, i, j int, prefix string) {
 		if of := u.first[j]; of > 0 && join(u.raw(of)) == "super" && u.nodes[d.owner[i]].Kind == "mod_item" {
 			d.globs[d.owner[i]] = true
 		}
-		if d.owner[i] != 0 || !crateReexports(u, i) {
+		if d.owner[i] != 0 || u.useReach(i) == "" {
 			// The names that it brings into this file alone are not looked for.
 			return
 		}
 		if module := crateRelative(d, i, join(u.name(u.first[j]))); module != "" {
-			d.links.stars = append(d.links.stars, module)
+			d.links.star(module, u.useReach(i))
 		}
 		return
 	case "scoped_use_list":
@@ -388,15 +388,6 @@ func useCrateTree(d *document, i, j int, prefix string) {
 		nameNode = u.field(j, "name")
 	}
 	bindNamed(d, i, nameNode, full[:cut], last, alias)
-}
-
-// reexports reports a use declaration whose names other modules can import.
-func crateReexports(u *unit, i int) bool {
-	use := i
-	if u.nodes[use].Kind != "use_declaration" {
-		use = u.ancestor(i, "use_declaration")
-	}
-	return use >= 0 && strings.HasPrefix(strings.TrimSpace(u.raw(use)), "pub")
 }
 
 // crateRelative writes a path from the crate, if it starts there or at the

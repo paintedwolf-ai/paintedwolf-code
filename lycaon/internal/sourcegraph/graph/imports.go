@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -13,7 +14,7 @@ type moduleBindings struct {
 	imports   map[symbol]imported
 	masks     map[symbol][]int
 	reexports map[symbol]imported
-	stars     []string
+	stars     []filefacts.Star
 	bound     []boundImport
 	goImports []implicitGoImport
 }
@@ -28,6 +29,7 @@ func newModuleBindings() moduleBindings {
 }
 
 type imported struct {
+	reach string
 	node, nameNode int
 	invalid        bool
 	module         string
@@ -146,7 +148,8 @@ func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 		d.links.forward(d.owner[i], alias, imp)
 		return
 	}
-	if d.unit.file.Lang == "rust" && crateReexports(d.unit, i) {
+	if d.usesModulePaths() && d.unit.useReach(i) != "" {
+		imp.reach = d.unit.useReach(i)
 		d.links.forward(d.owner[i], alias, imp)
 	}
 	key := symbol{d.scope[i], alias}
@@ -204,7 +207,14 @@ func (r importResult) emit(a *analysis, f File, id string, n Node, gap func(stri
 	a.emit("imports", id, f.Path, int64(n.Line), r.module, r.name, nullable(r.alias), nullable(r.target), nullable(r.requirement), resolution)
 }
 
+func (m *moduleBindings) star(module, reach string) {
+	m.stars = append(m.stars, filefacts.Star{Module: module, Reach: reach})
+}
+
 func (m *moduleBindings) forward(owner int, alias string, to imported) {
+	if to.reach == "" {
+		to.reach = publicReach
+	}
 	if m.reexports == nil {
 		m.reexports = map[symbol]imported{}
 	}

@@ -248,7 +248,7 @@ func (file *storedFile) decl(d filefacts.Decl) decl {
 	n := Node{Kind: d.Node.Kind, Parent: d.Parent, Start: d.Start, End: d.End, Line: d.Line, Column: d.Column}
 	out := decl{
 		id: nodeID(file.prefix, d.Index, n), file: file.Path, index: d.Index, node: n, kind: d.Kind, name: d.Name,
-		qualified: qualify(file.File, file.module, d.Index, d.Qualified), exported: d.Exported, static: d.Static, direct: d.Direct,
+		qualified: qualify(file.File, file.module, d.Index, d.Qualified), reach: d.Reach, static: d.Static, direct: d.Direct,
 		params: paramShape{count: d.Shape.Count, special: d.Shape.Special, labels: d.Shape.Labels, literal: d.Shape.Literal, exact: d.Shape.Exact, optional: uint8(d.Shape.Optional)},
 	}
 	if d.Index == 0 {
@@ -338,7 +338,7 @@ func (s *Stored) goPackage(dir string) ([]goFile, certainty, string) {
 	return s.goFiles[dir], certain, ""
 }
 
-func (s *Stored) originStars(origin decl) []string {
+func (s *Stored) originStars(origin decl) []filefacts.Star {
 	return s.byPath[origin.file].head.Stars
 }
 
@@ -400,7 +400,7 @@ func (s *Stored) originReexport(origin decl, name string) (reexport, bool) {
 	if found == nil {
 		return reexport{}, false
 	}
-	return reexport{invalid: found.Invalid, module: found.Module, name: found.Name}, true
+	return reexport{reach: found.Reach, invalid: found.Invalid, module: found.Module, name: found.Name}, true
 }
 
 func (s *Stored) pythonModuleKind(module string) (pythonModule, certainty, string) {

@@ -22,7 +22,7 @@ type summaryDecl struct {
 	name      string
 	qualified string
 	kind      string
-	exported  bool
+	reach     string
 	static    bool
 	direct    bool
 	params    paramShape
@@ -39,6 +39,7 @@ type goFuncExport struct {
 }
 
 type reexportEntry struct {
+	reach string
 	scope   int
 	alias   string
 	invalid bool
@@ -164,7 +165,7 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 				name:      strings.Clone(dec.name),
 				qualified: strings.Clone(dec.qualified),
 				kind:      strings.Clone(dec.kind),
-				exported:  dec.exported,
+				reach:     dec.reach,
 				static:    dec.static,
 				direct:    dec.direct,
 				params:    dec.params,
@@ -190,7 +191,7 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 		m.exports.reexports = append(m.exports.reexports, reexportEntry{
 			scope:   k.scope,
 			alias:   strings.Clone(k.name),
-			invalid: imp.invalid,
+			invalid: imp.invalid, reach: imp.reach,
 			module:  strings.Clone(imp.module),
 			name:    strings.Clone(imp.name),
 		})

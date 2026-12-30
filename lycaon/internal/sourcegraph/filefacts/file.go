@@ -19,7 +19,7 @@ type File struct {
 	// Header is the package declared by the file.
 	Header string
 	// Stars names modules whose exports the file passes on.
-	Stars []string
+	Stars []Star
 	// Lost holds the words of the text that a broken file's parser could not
 	// read. LostImports is set when that text can bring in names it does not spell.
 	Lost        []string
@@ -51,12 +51,19 @@ type Node struct {
 	Kind                                    string
 }
 
+// Star passes on the reachable names of a module.
+type Star struct {
+	Module string
+	Reach  string
+}
+
 // Decl is a declaration. Qualified is its name within the file.
 type Decl struct {
 	Node
 	Scope                    int
 	Name, Qualified, Kind    string
-	Exported, Static, Direct bool
+	Reach string
+	Static, Direct bool
 	Shape                    Shape
 }
 
@@ -138,7 +145,7 @@ type Import struct {
 // Forward is a name that a module gives out under Alias without declaring it.
 type Forward struct {
 	Scope               int
-	Alias, Module, Name string
+	Alias, Module, Name, Reach string
 	Invalid             bool
 }
 

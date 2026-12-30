@@ -11,7 +11,7 @@ import (
 )
 
 // FactsVersion changes when the facts of an unchanged file change.
-const FactsVersion = "7"
+const FactsVersion = "8"
 
 // FileFacts is what one file says by itself, in the form that is stored.
 func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.File, error) {
@@ -52,7 +52,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		slots[dec.index] = slot
 		out.Decls = append(out.Decls, filefacts.Decl{
 			Node: nodeFacts(dec.index, dec.node), Scope: dec.scope, Name: dec.name, Qualified: dec.qualified, Kind: dec.kind,
-			Exported: dec.exported, Static: dec.static, Direct: dec.direct,
+			Reach: dec.reach, Static: dec.static, Direct: dec.direct,
 			Shape: shapeFacts(dec.params),
 		})
 	}
@@ -97,7 +97,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		out.Imports = append(out.Imports, filefacts.Import{Node: nodeFacts(imp.node, u.nodes[imp.node]), Module: filefacts.Module{Name: imp.module}, Name: imp.name, Alias: imp.alias, Invalid: imp.invalid, Local: imp.local, Problem: imp.problem})
 	}
 	for _, r := range m.exports.reexports {
-		out.Forwards = append(out.Forwards, filefacts.Forward{Scope: r.scope, Alias: r.alias, Module: r.module, Name: r.name, Invalid: r.invalid})
+		out.Forwards = append(out.Forwards, filefacts.Forward{Scope: r.scope, Alias: r.alias, Module: r.module, Name: r.name, Invalid: r.invalid, Reach: r.reach})
 	}
 	slices.SortFunc(out.Forwards, func(a, b filefacts.Forward) int {
 		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Alias, b.Alias))

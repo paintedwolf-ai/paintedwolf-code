@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -43,7 +44,7 @@ type decl struct {
 	kind      string
 	name      string
 	qualified string
-	exported  bool
+	reach     string
 	static    bool
 	direct    bool
 	params    paramShape
@@ -53,6 +54,7 @@ type decl struct {
 // exports from, as it writes it. Without a module it is a declaration of its
 // own.
 type reexport struct {
+	reach string
 	invalid      bool
 	module, name string
 }
@@ -62,6 +64,7 @@ type reexport struct {
 // name wanted from it, because a file with a syntax error leaves only the names
 // uncertain that its lost text spells. No name asks about the whole set.
 type origins interface {
+	crateOf(file File) cratePlace
 	moduleOrigins(lang, module, name string) ([]decl, certainty, string)
 	packageOrigins(lang, pkg, name string) ([]decl, certainty, string)
 	locate(lang, from, written string) importTarget
@@ -70,7 +73,7 @@ type origins interface {
 	originDecls(origin decl, name string) []decl
 	originReexport(origin decl, name string) (reexport, bool)
 	// originStars lists the modules whose exports a module passes on.
-	originStars(origin decl) []string
+	originStars(origin decl) []filefacts.Star
 	pythonModuleKind(module string) (pythonModule, certainty, string)
 }
 
@@ -402,10 +405,10 @@ func (a *analysis) originReexport(origin decl, name string) (reexport, bool) {
 	if !ok {
 		return reexport{}, false
 	}
-	return reexport{invalid: imp.invalid, module: imp.module, name: imp.name}, true
+	return reexport{reach: imp.reach, invalid: imp.invalid, module: imp.module, name: imp.name}, true
 }
 
-func (a *analysis) originStars(origin decl) []string {
+func (a *analysis) originStars(origin decl) []filefacts.Star {
 	if d := a.docByPath[origin.file]; d != nil {
 		return d.links.stars
 	}

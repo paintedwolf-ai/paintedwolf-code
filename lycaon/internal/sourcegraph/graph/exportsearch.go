@@ -1,9 +1,7 @@
 package graph
 
 import (
-	"path"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -55,31 +53,21 @@ func (w *exportSearch) exported(origin decl, name string, hops int) ([]decl, rel
 	to, ok := w.origins.originReexport(origin, name)
 	switch {
 	case !ok:
-		visible := slices.DeleteFunc(slices.Clone(direct), func(dec decl) bool { return !dec.exported && !w.sees(dec) })
+		visible := slices.DeleteFunc(slices.Clone(direct), func(dec decl) bool { return !w.sees(dec.file, dec.reach) })
 		if len(visible) == 0 && name != "" && name != webDefault {
 			return w.behindStars(origin, name, hops+1)
 		}
 		return visible[:min(len(visible), MaxCandidates+1)], relation.ReasonImportBinding
+	case !w.sees(origin.file, to.reach):
+		return nil, relation.ReasonImportBinding
 	case to.invalid:
 		return nil, relation.ReasonAmbiguousModule
 	case to.module == "":
 		return w.origins.originDecls(origin, to.name), relation.ReasonImportBinding
-	case slices.ContainsFunc(direct, func(dec decl) bool { return dec.exported }):
+	case slices.ContainsFunc(direct, func(dec decl) bool { return w.sees(dec.file, dec.reach) }):
 		return nil, relation.ReasonConflictingExport
 	}
 	return w.find(origin.file, to.module, to.name, hops+1)
-}
-
-// sees reports a private function of a Rust module that the caller is part of.
-func (w *exportSearch) sees(dec decl) bool {
-	if w.lang != "rust" || w.caller == "" || dec.kind != "function" {
-		return false
-	}
-	around := strings.TrimSuffix(dec.file, ".rs")
-	if has("lib main mod", path.Base(around)) {
-		around = path.Dir(around)
-	}
-	return dec.file == w.caller || around == "." || strings.HasPrefix(w.caller, around+"/")
 }
 
 // behindStars looks through every export * of a module. In a program that runs,
@@ -91,8 +79,11 @@ func (w *exportSearch) behindStars(origin decl, name string, hops int) ([]decl, 
 	w.passed[origin.file] = true
 	var found []decl
 	basis := relation.ReasonImportBinding
-	for _, module := range w.origins.originStars(origin) {
-		decls, reason := w.find(origin.file, module, name, hops)
+	for _, star := range w.origins.originStars(origin) {
+		if !w.sees(origin.file, star.Reach) {
+			continue
+		}
+		decls, reason := w.find(origin.file, star.Module, name, hops)
 		for _, dec := range decls {
 			if !slices.ContainsFunc(found, func(have decl) bool { return have.file == dec.file && have.index == dec.index }) {
 				found = append(found, dec)

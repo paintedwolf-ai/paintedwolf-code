@@ -257,7 +257,7 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), from caller, ref 
 			return nil, relation.ReasonUnprovenSubmodule
 		}
 		opts := o.originDecls(mods[0], ref.name)
-		if len(opts) != 1 || !opts[0].exported || !opts[0].direct {
+		if len(opts) != 1 || opts[0].reach != publicReach || !opts[0].direct {
 			return nil, relation.ReasonUnprovenSubmodule
 		}
 		return opts, relation.ReasonImportBinding
@@ -293,7 +293,7 @@ func importedMember(o origins, noteLeftOut func(lang, set string), lang, runs st
 	var found []decl
 	for _, origin := range matched {
 		for _, dec := range o.originDecls(origin, name) {
-			if !dec.exported || origin.index != 0 && !dec.static {
+			if dec.reach != publicReach || origin.index != 0 && !dec.static {
 				continue
 			}
 			found = append(found, dec)

@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS fact_files(
 CREATE TABLE IF NOT EXISTS fact_decls(
 	file INTEGER NOT NULL, slot INTEGER NOT NULL, idx INTEGER NOT NULL, parent INTEGER NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
 	line INTEGER NOT NULL, col INTEGER NOT NULL, node INTEGER NOT NULL, scope INTEGER NOT NULL, name INTEGER NOT NULL, qualified INTEGER NOT NULL,
-	kind INTEGER NOT NULL, flags INTEGER NOT NULL, shape TEXT, PRIMARY KEY(file, slot)) WITHOUT ROWID;
+	kind INTEGER NOT NULL, reach TEXT NOT NULL, flags INTEGER NOT NULL, shape TEXT, PRIMARY KEY(file, slot)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS fact_decls_name ON fact_decls(name);
 CREATE INDEX IF NOT EXISTS fact_decls_qualified ON fact_decls(qualified);
 CREATE TABLE IF NOT EXISTS fact_sites(
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS fact_imports(
 CREATE INDEX IF NOT EXISTS fact_imports_module ON fact_imports(module);
 CREATE TABLE IF NOT EXISTS fact_forwards(
 	file INTEGER NOT NULL, ord INTEGER NOT NULL, scope INTEGER NOT NULL, alias INTEGER NOT NULL, module INTEGER NOT NULL, name INTEGER NOT NULL,
-	invalid INTEGER NOT NULL, PRIMARY KEY(file, ord)) WITHOUT ROWID;
+	invalid INTEGER NOT NULL, reach TEXT NOT NULL, PRIMARY KEY(file, ord)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS fact_packages(
 	file INTEGER NOT NULL, ord INTEGER NOT NULL, name INTEGER NOT NULL, slot INTEGER NOT NULL, PRIMARY KEY(file, ord)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS fact_packages_name ON fact_packages(name);
@@ -55,8 +55,7 @@ const (
 )
 
 const (
-	declExported = 1 << iota
-	declStatic
+	declStatic = 1 << iota
 	declDirect
 )
 

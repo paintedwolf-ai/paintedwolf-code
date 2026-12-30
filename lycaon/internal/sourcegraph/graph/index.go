@@ -320,7 +320,7 @@ func (d *document) define(i int, kind, name, qualified string, at place) {
 		kind:      kind,
 		name:      name,
 		qualified: qualified,
-		exported:  d.unit.staticExported(i, name),
+		reach:     d.unit.reach(i, name),
 		static:    isStatic(d.unit, i),
 		direct:    childFunction(v, kind),
 		params:    d.unit.paramShape(i, kind),

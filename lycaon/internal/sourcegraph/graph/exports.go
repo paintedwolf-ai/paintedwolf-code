@@ -67,7 +67,7 @@ func (a *analysis) goExports(r packageRow) {
 			}
 			d := a.docByPath[f.path]
 			for _, i := range slices.Sorted(maps.Keys(d.decls)) {
-				if dec := d.decls[i]; i != 0 && dec.exported && d.unit.goTopLevel(i) {
+				if dec := d.decls[i]; i != 0 && dec.reach == publicReach && d.unit.goTopLevel(i) {
 					a.emit("exports", r.id(), importPath, clause, dec.name, dec.id, dec.file, int64(dec.node.Line))
 				}
 			}
@@ -181,18 +181,6 @@ func (d *document) moduleBelow() []string {
 	return strings.Split(d.module, ".")
 }
 
-// published reports what can be used outside of its package. Rust and Cairo
-// can also limit a name to a part of the crate.
-func (u *unit) published(i int) bool {
-	if !has(crateLanguages, u.file.Lang) {
-		return true
-	}
-	if use := u.ancestor(i, "use_declaration"); use >= 0 {
-		i = use
-	}
-	return strings.HasPrefix(strings.TrimSpace(u.raw(i)), "pub ")
-}
-
 // namesOf adds the names that a module exports, each with the statement that
 // does so. A star passes on everything but the default of a script.
 func (a *analysis) namesOf(lang string, origin decl, names map[string]decl, passed map[string]bool) {
@@ -208,20 +196,23 @@ func (a *analysis) namesOf(lang string, origin decl, names map[string]decl, pass
 		}
 	}
 	for i, dec := range d.decls {
-		if i != 0 && d.owner[i] == origin.index && dec.exported && d.unit.published(i) {
+		if i != 0 && d.owner[i] == origin.index && dec.reach == publicReach {
 			add(dec.name, i)
 		}
 	}
 	for k, to := range d.links.reexports {
-		if k.scope == origin.index && d.unit.published(to.node) {
+		if k.scope == origin.index && to.reach == publicReach {
 			add(k.name, to.node)
 		}
 	}
 	if origin.index != 0 {
 		return
 	}
-	for _, specifier := range d.links.stars {
-		to := a.origins.locate(lang, origin.file, specifier)
+	for _, star := range d.links.stars {
+		if star.Reach != publicReach {
+			continue
+		}
+		to := a.origins.locate(lang, origin.file, star.Module)
 		if to.place != placeHere {
 			continue
 		}

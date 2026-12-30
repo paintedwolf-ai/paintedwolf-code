@@ -70,7 +70,7 @@ func webNames(d *document, i int, module string) {
 	}
 	importRow(d, i, module, "", "")
 	if u.nodes[i].Kind == "export_statement" {
-		d.links.stars = append(d.links.stars, module)
+		d.links.star(module, publicReach)
 	}
 }
 
@@ -120,8 +120,8 @@ func finalizeWebExports(d *document) {
 		}
 	}
 	for i, dec := range d.decls {
-		if i != 0 && dec.exported && dec.kind == "function" && replaced(symbol{d.owner[i], dec.name}) {
-			dec.exported = false
+		if i != 0 && dec.reach == publicReach && dec.kind == "function" && replaced(symbol{d.owner[i], dec.name}) {
+			dec.reach = ""
 			d.decls[i] = dec
 		}
 	}
