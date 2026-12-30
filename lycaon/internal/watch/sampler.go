@@ -252,7 +252,7 @@ func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time, due []D
 	eligibleEntries := entries[:0]
 	for i, grp := range selected {
 		if err := filterProbeSubscribers(ctx, s, grp); err != nil {
-			failures = append(failures, (watchRetry{store: s}).retryDeadline(ctx, entries[i], err))
+			failures = append(failures, s.deadlines.retryDeadline(ctx, entries[i], err))
 			continue
 		}
 		if len(grp.subscribers) > 0 {
@@ -278,7 +278,7 @@ func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time, due []D
 
 	for i, item := range results {
 		if err := applyProbeGroupResult(s, ctx, item.grp, item.out, now); err != nil {
-			failures = append(failures, (watchRetry{store: s}).retryDeadline(ctx, eligibleEntries[i], err))
+			failures = append(failures, s.deadlines.retryDeadline(ctx, eligibleEntries[i], err))
 		}
 	}
 	return errors.Join(failures...)

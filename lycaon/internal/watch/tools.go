@@ -144,7 +144,7 @@ func executeWatchTool(ctx context.Context, deps ToolDeps, args map[string]any, t
 			}
 		}
 	}
-	receipt, err := registerBound(deps.Store, ctx, request)
+	receipt, err := deps.Store.registerBound(ctx, request)
 	if err != nil {
 		return "", mapToolReject(err)
 	}

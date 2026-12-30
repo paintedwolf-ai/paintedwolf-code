@@ -24,10 +24,10 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 	if err := bindAgentSources(&req); err != nil {
 		return RegisterReceipt{}, err
 	}
-	return registerBound(s, ctx, req)
+	return s.registerBound(ctx, req)
 }
 
-func registerBound(s *Store, ctx context.Context, req RegisterRequest) (RegisterReceipt, error) {
+func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (RegisterReceipt, error) {
 	now := s.clock.Now()
 	normalized, err := normalizeRegisterRequest(req, now)
 	if err != nil {
