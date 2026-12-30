@@ -11,14 +11,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/resultlineage"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type createCall struct{ viewID, parent string }
@@ -116,6 +116,26 @@ func (f *laneFixture) admit(t *testing.T, facts workerlane.Facts) (workerlane.Bi
 	return f.lanes.Admit(t.Context(), workerlane.Request{
 		Actor: f.actor, Op: workerrecords.Op{ID: "admit-" + strconv.FormatInt(f.ops.Add(1), 10)}, WorkerID: f.workerID, Facts: facts,
 	})
+}
+
+func TestLaneCannotStartWithoutWorkspaces(t *testing.T) {
+	records := workerrecords.New(testdbfixture.Open(t, "unconfigured.db"))
+	for _, tc := range []struct {
+		name string
+		ws   workerlane.Workspaces
+	}{
+		{"missing", nil},
+		{"uninitialized", (*fakeWorkspaces)(nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("constructed a lane with no workspace service")
+				}
+			}()
+			workerlane.New(tc.ws, records)
+		})
+	}
 }
 
 func TestLaneIsKeptForCorrectionsAndSwitchedOnLandingAndRejection(t *testing.T) {
