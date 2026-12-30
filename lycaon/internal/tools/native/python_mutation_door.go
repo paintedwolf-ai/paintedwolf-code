@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -274,7 +273,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 			},
 		}, nil
 	}
-	f, err := projectpaths.OpenForHost(to.Location)
+	f, err := fseffect.OpenRead(to.Location)
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
@@ -410,7 +409,7 @@ func checkLocationRevision(
 	if info.IsDir() || base.DiskSHA256 == "" {
 		return nil
 	}
-	f, err := projectpaths.OpenForHost(fseffect.Location{Root: rootDir, Rel: rel})
+	f, err := fseffect.OpenRead(fseffect.Location{Root: rootDir, Rel: rel})
 	if err != nil {
 		return &pythonruntime.RevisionConflict{
 			Target:           target,

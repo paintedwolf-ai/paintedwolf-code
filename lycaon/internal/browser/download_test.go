@@ -299,7 +299,7 @@ func TestDownloadReviewOutlivesTheDrive(t *testing.T) {
 func publishDownloadsWith(t *testing.T, publish func(fseffect.ReplaceRequest) (fseffect.Result, error)) {
 	t.Helper()
 	publishFile = publish
-	t.Cleanup(func() { publishFile = fseffect.Replace })
+	t.Cleanup(func() { publishFile = nil })
 }
 
 // A name can be taken after the last look at it. The file saved there stays, and

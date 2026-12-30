@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -384,7 +385,7 @@ func rawDestination(err error) bool {
 }
 
 func captureRawRevision(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision) (sourceview.Text, toolcontract.ExecutionRevision, error) {
-	f, err := projectpaths.OpenForHost(resolved.EffectLocation())
+	f, err := fseffect.OpenRead(resolved.EffectLocation())
 	if err != nil {
 		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
 	}

@@ -83,7 +83,7 @@ func nestedRequest(parent commandprogram.OperationRequest, argv commandprogram.F
 	child := commandprogram.NextExecution(parent.Invocation, parent.Invocation.Identity.NodeID, parent.Invocation.Span)
 	child.Scope = parent.Invocation.Scope
 	return commandprogram.OperationRequest{Wait: parent.Wait, Invocation: child, OperationID: argv[0].Value, Statement: parent.Statement, Argv: argv,
-		Environment: entries, UnresolvedEnvironment: unresolved, EffectMode: "", Gap: nil, Nested: nil, StreamPreparation: nil, Process: parent.Process}
+		Environment: entries, UnresolvedEnvironment: unresolved, Exported: parent.Exported, EffectMode: "", Pipeline: parent.Pipeline, Gap: nil, Nested: nil, StreamPreparation: nil, ReviewedInputs: parent.ReviewedInputs, Process: parent.Process}
 }
 
 // stage is what admission, policy and detection read about one execution.

@@ -37,9 +37,9 @@ var (
 	downloadFinish = 15 * time.Second
 )
 
-// publishFile puts reviewed bytes into place. A test stands in what another
-// program or the filesystem does at that moment.
-var publishFile = fseffect.Replace
+// publishFile puts reviewed bytes into place when overridden by a test; nil
+// defaults to fseffect.Replace.
+var publishFile func(fseffect.ReplaceRequest) (fseffect.Result, error)
 
 // DownloadRecord describes one attachment the page asked the browser to save.
 // Path is inside the chosen destination. The whole file is there when State is
@@ -443,7 +443,11 @@ func saveDownload(dir, folder, heldPath string, reviewed DownloadCandidate) (fse
 		return fseffect.PublicationNotCommitted, err
 	}
 	defer func() { _ = file.Close() }()
-	result, err := publishFile(fseffect.ReplaceRequest{
+	replace := fseffect.Replace
+	if publishFile != nil {
+		replace = publishFile
+	}
+	result, err := replace(fseffect.ReplaceRequest{
 		Location:               fseffect.Location{Root: dir, Rel: filepath.Base(reviewed.Path)},
 		ExpectedParentIdentity: folder,
 		Source:                 file,

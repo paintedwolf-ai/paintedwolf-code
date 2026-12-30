@@ -355,10 +355,6 @@ func currentDiskRevision(role toolcontract.ExecutionRevisionRole, rootID, rel, s
 	}
 }
 
-func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target mutationTarget, kind fseffect.RemovalKind, memory *toolcontract.ProgramMemory, onRemoved func(agentFileEvidence)) error {
-	return removeAgentPathWithExpected(ctx, tctx, target, kind, "", memory, nil, false, nil, nil, onRemoved)
-}
-
 func removeAgentPathWithExpected(ctx context.Context, tctx tools.ToolContext, target mutationTarget, kind fseffect.RemovalKind, base string, memory *toolcontract.ProgramMemory, expected *toolcontract.ExecutionRevision, expectedLink bool, draft *agentFileEvidence, beforeRemove func() (agentFileEvidence, error), onRemoved func(agentFileEvidence)) error {
 	display := ""
 	if expected != nil {

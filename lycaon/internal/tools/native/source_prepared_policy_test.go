@@ -32,7 +32,7 @@ func TestPreparedMutationClassesRefuseStalePolicyWithoutEffects(t *testing.T) {
 			return removeAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "alias")), fseffect.RemoveLink, "", nil, nil)
 		},
 		"directory remove": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return removeAgentTree(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), "tree", inspectedTree(t, filepath.Join(root, "tree")), nil)
+			return removeAgentTreeWithDrafts(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), "tree", inspectedTree(t, filepath.Join(root, "tree")), nil, nil)
 		},
 		"link create": func(ctx context.Context, tc tools.ToolContext, root string) error {
 			path := filepath.Join(root, "destination")

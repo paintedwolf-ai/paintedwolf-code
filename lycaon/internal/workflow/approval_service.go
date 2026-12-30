@@ -242,15 +242,6 @@ func recordApprovalInVars(vars map[string]any, digest string) map[string]any {
 	return runstate.SatisfyGateInVars(vars, "human_approval")
 }
 
-func (m *Approvals) currentPhaseHasHumanApproval(ctx context.Context, run *api.WorkflowRun) (bool, error) {
-	manifest, err := m.Resolver.ForRun(ctx, run)
-	if err != nil {
-		return false, err
-	}
-	phase, err := manifest.CurrentPhase(run)
-	return phase.HumanApproval != nil, err
-}
-
 func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, def workflowdef.PhaseDef, vars map[string]any) (map[string]any, error) {
 	if def.HumanApproval == nil || !runstate.ParameterIsTrue(vars, "auto_approve") {
 		return vars, nil

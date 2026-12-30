@@ -40,7 +40,7 @@ func PathPatternCovers(root, pattern, target string) bool {
 	}
 	var canonFolders []projectroot.RootRef
 	if canonRoot != "" {
-		canonFolders = []projectroot.RootRef{{ID: "root", Path: canonRoot}}
+		canonFolders = []projectroot.RootRef{{ID: projectroot.SingleRootID, Path: canonRoot}}
 	}
 	return PathRuleEverywhere(pattern, canonFolders).Covers(placeForRootTarget(canonRoot, canonTarget))
 }
@@ -52,7 +52,7 @@ func placeForRootTarget(root, target string) projectroot.Place {
 		}
 		return projectroot.Place{Rel: filepath.ToSlash(filepath.Clean(target))}
 	}
-	folder := projectroot.RootRef{ID: "root", Path: root}
+	folder := projectroot.RootRef{ID: projectroot.SingleRootID, Path: root}
 	abs := target
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(root, target)

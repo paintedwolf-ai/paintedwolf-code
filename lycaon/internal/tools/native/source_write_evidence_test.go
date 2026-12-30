@@ -353,7 +353,7 @@ func TestRemovalKeepsTreeReplacedAfterInspection(t *testing.T) {
 			if operation == "move" {
 				err = renameAgentEntry(ctx, tc, testMutationTarget(src), testMutationTarget(dst), summary, memory)
 			} else {
-				err = removeAgentTree(ctx, tc, testMutationTarget(dst), "selected", summary, memory)
+				err = removeAgentTreeWithDrafts(ctx, tc, testMutationTarget(dst), "selected", summary, memory, nil)
 			}
 			if err == nil {
 				t.Error("accepted replacement tree")

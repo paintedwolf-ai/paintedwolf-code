@@ -175,12 +175,12 @@ func (o *OrchestratorImpl) settleUnits(ctx context.Context, workflowRunID, batch
 
 // batchByWorkflowRun finds the batch a run already has; an unread answer would
 // otherwise plan the run's workers a second time or end it.
-func (o *OrchestratorImpl) batchByWorkflowRun(ctx context.Context, workflowRunID string) (id string, found bool, err error) {
+func (o *OrchestratorImpl) batchByWorkflowRun(ctx context.Context, workflowRunID string) (id string, err error) {
 	err = o.awaitAnswer(ctx, workflowRunID, "batchByWorkflowRun", runstate.UnreadWorkers, unitLookInterval, func() (bool, error) {
-		id, found, err = o.workers.BatchByWorkflowRun(ctx, workflowRunID)
+		id, _, err = o.workers.BatchByWorkflowRun(ctx, workflowRunID)
 		return true, err
 	})
-	return id, found, err
+	return id, err
 }
 
 func (o *OrchestratorImpl) listUnits(ctx context.Context, workflowRunID, batchID string) (units []TopologyUnit, err error) {

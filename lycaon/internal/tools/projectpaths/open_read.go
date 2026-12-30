@@ -27,11 +27,6 @@ func (r Resolved) OpenRead(ctx context.Context, tc tools.ToolContext, shared *fs
 	return file, nil
 }
 
-// OpenForHost opens a file the host reads for its own work: to prepare, check
-// or record a change that has a review of its own, or to read what it produced.
-// None of its bytes may reach the agent.
-func OpenForHost(loc fseffect.Location) (*os.File, error) { return fseffect.OpenRead(loc) }
-
 // OpenFolder opens a folder under root to list it. A name is not a file's
 // content, so no path rule is asked.
 func OpenFolder(root *fseffect.ReadRoot, rel string) (*os.File, error) {

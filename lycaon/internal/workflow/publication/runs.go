@@ -33,15 +33,6 @@ func (m *Runs) publishedRun(ctx context.Context, run *api.WorkflowRun) *api.Work
 	return &projected
 }
 
-func (m *Runs) projectOf(ctx context.Context, run *api.WorkflowRun) string {
-	if run.ProjectID == "" {
-		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
-			return sess.ProjectID
-		}
-	}
-	return run.ProjectID
-}
-
 func (m *Runs) mutationEventsOutboxed() bool {
 	return m != nil && m.Transactions != nil && m.Transactions.MutationEventsOutboxed()
 }

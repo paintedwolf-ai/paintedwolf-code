@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
@@ -27,7 +28,7 @@ func ReadTextDocument(ctx context.Context, tool string, access Access, tctx tool
 	}
 	open := func() (*os.File, error) { return resolved.OpenRead(ctx, tctx, nil) }
 	if access == AccessMutate {
-		open = func() (*os.File, error) { return projectpaths.OpenForHost(resolved.EffectLocation()) }
+		open = func() (*os.File, error) { return fseffect.OpenRead(resolved.EffectLocation()) }
 	}
 	f, err := open()
 	if err != nil {

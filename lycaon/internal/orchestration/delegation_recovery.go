@@ -27,7 +27,7 @@ func (o *OrchestratorImpl) ensureWorkflowBatch(
 	batchID := strings.TrimSpace(existingBatchID)
 	if batchID == "" && batch.WorkflowRunID != "" {
 		var err error
-		batchID, _, err = o.batchByWorkflowRun(ctx, batch.WorkflowRunID)
+		batchID, err = o.batchByWorkflowRun(ctx, batch.WorkflowRunID)
 		if err != nil {
 			return "", nil, err
 		}

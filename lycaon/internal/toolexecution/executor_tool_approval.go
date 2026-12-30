@@ -313,6 +313,7 @@ func (e *Approvals) recordToolDenied(
 		Scope: hitl.ActionScope{
 			ProjectID:          eval.ProjectID,
 			ProjectDir:         eval.ProjectDir,
+			Folders:            eval.Folders,
 			SessionID:          eval.SessionID,
 			RootSessionID:      eval.ChatSessionID(),
 			SessionScratchRoot: eval.ConfineRequest.SessionScratchRoot,

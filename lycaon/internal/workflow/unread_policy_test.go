@@ -200,7 +200,7 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 	manifest, err := mgr.Resolver.ForRun(ctx, run)
 	testutil.FailErr(t, "read workflow", err)
 	run.CurrentPhase = "gone"
-	testutil.FailErr(t, "put the run into another phase", mgr.Store.State.Update(ctx, run))
+	testutil.FailErr(t, "put the run into another phase", mgr.Store.Commands.CommitCommand(ctx, run, runstate.CommandMutation{OperationID: "set-gone-phase", Kind: "test", InputDigest: "gone"}))
 
 	for name, act := range map[string]func() error{
 		"gates without predicates": func() error {
@@ -209,10 +209,6 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 		},
 		"advance": func() error { _, err := mgr.Phases.TryAutoAdvance(ctx, run.ID); return err },
 		"approve": func() error { _, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, ""); return err },
-		"awaits approval": func() error {
-			_, err := mgr.Approvals.currentPhaseHasHumanApproval(ctx, run)
-			return err
-		},
 		"planned work": func() error { _, _, err := mgr.Fanout.WorkflowWork(ctx, "sess-1", "leg-1"); return err },
 		"worker task": func() error {
 			return mgr.Fanout.AssertWorkerTask(ctx, &api.WorkerTask{WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase})
