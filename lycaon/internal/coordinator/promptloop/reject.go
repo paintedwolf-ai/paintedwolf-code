@@ -234,7 +234,7 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 	}
 	if code.String() == policycode.ToolOwnerFailed.String() {
 		tr.FailureClass = api.FailureClassOwnerError
-		tr.Data["reason"] = "tool definition unavailable"
+		tr.Data["reason"] = "tool_definition_unavailable"
 	}
 	err := l.Deps.BlockPlane.RejectObservation(ctx, tc.Name, toolCtx.Identity.Agent, tc.Args, tr)
 	if err == nil {

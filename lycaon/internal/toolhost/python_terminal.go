@@ -128,7 +128,7 @@ func pythonRunRejection(resp *portablepython.ToolResponse, tc tools.ToolContext)
 	if settlement := resp.Settlement; settlement != nil {
 		if stop.Code == policycode.CommandRevisionConflict && len(settlement.Conflicts) > 0 {
 			conflict := settlement.Conflicts[0]
-			data["stopped_operation"] = "workspace publication"
+			data["stopped_operation"] = "workspace_publication"
 			data["path"] = conflict.Target.RelPath
 			data["expected_revision"] = conflict.ExpectedRevision
 			data["observed_revision"] = conflict.ActualRevision
