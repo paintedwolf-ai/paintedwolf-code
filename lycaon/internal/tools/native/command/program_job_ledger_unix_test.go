@@ -28,23 +28,37 @@ func onlyLedgerJob(t *testing.T, f *programFixture) string {
 	return jobs[0].Handle
 }
 
-func TestBackgroundActivityPreservesClassifiedComparisonStatus(t *testing.T) {
-	fixture := func(t *testing.T) *programFixture {
-		return &programFixture{programtest.New(t, programtest.Options{
-			Natives: func(string) map[string]command.NativeOperation {
-				grep := command.NativeOperation{Tool: "grep", Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-					bound, err := commandprogram.CatalogBinder{}.Bind(catalogSpec("grep"), request.Argv)
-					if err != nil {
-						return command.NativePrepared{}, err
-					}
-					return command.NativePrepared{Review: bound.Review("grep"), Invoke: func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
-						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: toolcontract.NativeComparisonPublication, EffectCertainty: toolcontract.EffectNone}, nil
-					}}, nil
-				}}
-				return map[string]command.NativeOperation{"grep": grep}
-			},
-		})}
+func comparisonFixture(t *testing.T) *programFixture {
+	t.Helper()
+	return &programFixture{programtest.New(t, programtest.Options{
+		Natives: func(string) map[string]command.NativeOperation {
+			grep := command.NativeOperation{Tool: "grep", Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				bound, err := commandprogram.CatalogBinder{}.Bind(catalogSpec("grep"), request.Argv)
+				if err != nil {
+					return command.NativePrepared{}, err
+				}
+				return command.NativePrepared{Review: bound.Review("grep"), Invoke: func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
+					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: toolcontract.NativeComparisonPublication, EffectCertainty: toolcontract.EffectNone}, nil
+				}}, nil
+			}}
+			return map[string]command.NativeOperation{"grep": grep}
+		},
+	})}
+}
+
+func TestRepeatedNativeComparisonsKeepTheirStatusWithoutCountingAsFailures(t *testing.T) {
+	f := comparisonFixture(t)
+	f.Runtime.FailureTracker = command.NewCommandFailureTracker()
+	for range 4 {
+		out, err := f.call(t, t.Context(), "grep missing file.txt")
+		testutil.FailErr(t, "run comparison", err)
+		if outcome := decodeOutcome(t, out); outcome.State != api.CommandProgramStateCompleted || outcome.Status != 1 {
+			t.Fatalf("comparison = %+v, want a completed no-match", outcome)
+		}
 	}
+}
+
+func TestBackgroundActivityPreservesClassifiedComparisonStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name, source string
 		state        api.CommandActivityState
@@ -53,7 +67,7 @@ func TestBackgroundActivityPreservesClassifiedComparisonStatus(t *testing.T) {
 		{"ordinary nonzero", "external -- /bin/sh -c 'exit 1' &", "failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := fixture(t)
+			f := comparisonFixture(t)
 			_, err := f.call(t, t.Context(), tc.source)
 			testutil.FailErr(t, "launch background job", err)
 			handle := onlyLedgerJob(t, f)
