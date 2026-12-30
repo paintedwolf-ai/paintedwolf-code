@@ -9,9 +9,9 @@ type goFunction struct{ dir, pkg, name string }
 
 type namespace struct{ lang, name string }
 
-// Only JavaScript and TypeScript share a source-module namespace.
+// Only JavaScript, TypeScript and TSX share a source-module namespace.
 func moduleKey(lang, module string) namespace {
-	if lang == "typescript" {
+	if has("typescript tsx", lang) {
 		lang = "javascript"
 	}
 	return namespace{lang, module}

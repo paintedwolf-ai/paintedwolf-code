@@ -349,6 +349,18 @@ class DeclClass { }
 actor DeclActor { }
 enum DeclEnum { case declMember }
 func declFn<T>() { }
+### tsx d.tsx
+namespace DeclSpace { }
+type DeclAlias = number;
+interface DeclInterface { declSignature(): void }
+enum DeclEnum { X }
+const enum DeclConstEnum { X }
+abstract class DeclAbstract { abstract declAbstract(): void; }
+class DeclClass { declMethod() { callFn(); a.callMember(); a?.callMaybe(); new CallType(); callGeneric<number>(); return <p>{callInside()}</p>; } declField = () => { }; #hidden() { } }
+function declFn() { }
+function* declGenerator() { }
+declare function DeclAmbient(): void;
+const declArrow = () => { };
 ### typescript d.ts
 namespace DeclSpace { }
 type DeclAlias = number;

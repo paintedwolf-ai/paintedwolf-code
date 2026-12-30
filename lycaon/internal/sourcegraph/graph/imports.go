@@ -48,7 +48,7 @@ func (d *document) loadImport(i int) {
 			bindModule(d, j, -1, d.relative(d.unit.name(module)), name, alias)
 		}
 	case "export_statement":
-		if has("javascript typescript", d.unit.file.Lang) {
+		if has("javascript typescript tsx", d.unit.file.Lang) {
 			d.webImport(i)
 		}
 	case "import_statement":
@@ -57,7 +57,7 @@ func (d *document) loadImport(i int) {
 				name, alias := d.importName(j)
 				d.bind(j, name, "", alias)
 			}
-		} else if has("javascript typescript", d.unit.file.Lang) {
+		} else if has("javascript typescript tsx", d.unit.file.Lang) {
 			d.webImport(i)
 		}
 	case "import_spec":

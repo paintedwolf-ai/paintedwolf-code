@@ -28,7 +28,7 @@ const (
 var catalog = []Toolchain{
 	{
 		ID:        Bun,
-		Languages: []string{"javascript", "typescript"},
+		Languages: []string{"javascript", "typescript", "tsx"},
 		CacheEnvironment: []Variable{
 			{Name: "BUN_INSTALL_CACHE_DIR", Value: "bun"},
 		},
@@ -39,12 +39,12 @@ var catalog = []Toolchain{
 	},
 	{
 		ID:           Node,
-		Languages:    []string{"javascript", "typescript"},
+		Languages:    []string{"javascript", "typescript", "tsx"},
 		VersionProbe: Probe{Executable: "node", Args: []string{"--version"}, Pattern: "v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z.-]+)?)"},
 	},
 	{
 		ID:        Pnpm,
-		Languages: []string{"javascript", "typescript"},
+		Languages: []string{"javascript", "typescript", "tsx"},
 		CacheEnvironment: []Variable{
 			{Name: "npm_config_store_dir", Value: "pnpm/store"},
 		},
@@ -52,7 +52,7 @@ var catalog = []Toolchain{
 	},
 	{
 		ID:        Yarn,
-		Languages: []string{"javascript", "typescript"},
+		Languages: []string{"javascript", "typescript", "tsx"},
 		CacheEnvironment: []Variable{
 			{Name: "YARN_CACHE_FOLDER", Value: "yarn"},
 		},
@@ -63,7 +63,7 @@ var catalog = []Toolchain{
 	},
 	{
 		ID:        Deno,
-		Languages: []string{"javascript", "typescript"},
+		Languages: []string{"javascript", "typescript", "tsx"},
 		OptOutEnvironment: []Variable{
 			{Name: "DENO_NO_UPDATE_CHECK", Value: "1"},
 		},
@@ -138,7 +138,7 @@ var catalog = []Toolchain{
 	},
 	{
 		ID:        Npm,
-		Languages: []string{"javascript", "typescript"},
+		Languages: []string{"javascript", "typescript", "tsx"},
 		CacheEnvironment: []Variable{
 			{Name: "npm_config_cache", Value: "npm"},
 		},

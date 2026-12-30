@@ -250,7 +250,7 @@ var languageFixtures = []languageFixture{
 }
 
 func TestLanguageFixturesCoverSupportedLanguages(t *testing.T) {
-	want := append(slices.Clone(filekind.SupportedLanguages()), "tsx")
+	want := slices.Clone(filekind.SupportedLanguages())
 	var got []string
 	for _, fx := range languageFixtures {
 		got = append(got, fx.lang)

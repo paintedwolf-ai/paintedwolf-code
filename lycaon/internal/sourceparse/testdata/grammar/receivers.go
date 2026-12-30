@@ -34,6 +34,7 @@ var Receivers = map[string]struct{ Path, Text, Site, Method string }{
 	"scala":      {"A.scala", "object M { def m() = 1 }\nclass A { def m() = 2 }\nobject B { def h(o: A) = o.m() }", "o.m()", "m"},
 	"solidity":   {"a.sol", "library L { function m() internal pure returns(uint){return 1;} } contract A { function m() public pure returns(uint){return 2;} } contract B { function h(A o) public view returns(uint){return o.m();} }", "o.m()", "m"},
 	"swift":      {"a.swift", "func m() -> Int { 1 }\nclass A { func m() -> Int { 2 } }\nfunc h(o: A) -> Int { o.m() }", "o.m()", "m"},
+	"tsx":        {"a.tsx", "function m(){return 1}\nclass A { m(){return 2} }\nfunction h(o: A){return <b>{o.m()}</b>}\n", "o.m()", "m"},
 	"typescript": {"a.ts", "function m(){return 1}\nclass A { m(){return 2} }\nfunction h(o: A){return o.m()}\n", "o.m()", "m"},
 	"vue":        {"a.vue", "<template><b>x</b></template><script setup>function m(){return 1}\nfunction h(o){return o.m()}</script>", "o.m()", "m"},
 }

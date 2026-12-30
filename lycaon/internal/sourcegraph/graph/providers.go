@@ -144,6 +144,7 @@ var providers = map[string]descriptor{
 	"scheme":     {"", "list", true, "letrec", specialized, nameSyntaxOnly, declaredPackage},
 	"solidity":   {"function_definition constructor_definition", "call_expression emit_statement", false, "library_call", specialized, nameSyntaxOnly, pathModule},
 	"swift":      {"function_declaration lambda_literal", "call_expression", true, "argument_label", specialized, nameSyntaxOnly, declaredPackage},
+	"tsx":        web,
 	"typescript": web,
 	"vue":        {functions: web.functions, calls: web.calls, construct: "script", scope: specialized, names: web.names},
 	"xml":        {construct: "namespace", scope: structural, names: nameXML},

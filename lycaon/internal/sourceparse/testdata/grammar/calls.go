@@ -15,6 +15,7 @@ var Calls = map[string]string{
 	"dart":       "class A {} g() { var a = new A(); const B(); f<int>(1); a..h()..k(); a?.h(); new p.C(); }",
 	"solidity":   "contract B {} contract A { function g() public { B b = new B(); b.h(); b.h{value: 1}(); f(1); emit E(1); } event E(uint x); }",
 	"javascript": "class A {}\nfunction g(){ const a = new A(); new n.B(1); new C; a?.h(); a.h?.(); super_(); import('x'); tag`x`; this.#p(); }",
+	"tsx":        "class A {}\nfunction g(){ const a = new A(); new n.B(1); f<number>(1); a!.h(); return <b on={() => k()}>{m(1)}</b>; }",
 	"typescript": "class A {}\nfunction g(){ const a = new A(); new n.B(1); f<number>(1); a!.h(); a.h!(); new C<string>(); }",
 	"rust":       "fn g(){ f::<u64>(1); a.f::<u64>(); A::f::<u64>(); <A as B>::f(); A::<u8>::f(); m!(x()); }",
 	"julia":      "module A\nfunction g(x) f(x); A.B.h(1); f.(x); @m(x); T{Int}(1) end\nk(x) = h(x)\nfunction p(x)::Int f(x) end\nfunction q(x::T) where T f(x) end\nr(x)::Int = f(x)\nend\n",

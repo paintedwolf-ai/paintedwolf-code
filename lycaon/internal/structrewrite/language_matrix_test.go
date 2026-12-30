@@ -54,6 +54,11 @@ var languageShapeMatrix = []languageShapes{
 		{"func", `function $NAME($$$ARGS) { $$$BODY }`, map[string]string{"NAME": "run"}},
 		{"type", `class $NAME { $$$BODY }`, map[string]string{"NAME": "Engine"}},
 	}},
+	{"tsx", "class Engine {\n  do(a: number) { log(a); }\n}\nfunction Run(a: number) { return <b>{a}</b>; }\n", []shapePattern{
+		{"call", `log($A)`, map[string]string{"A": "a"}},
+		{"func", `function $NAME($$$ARGS) { $$$BODY }`, map[string]string{"NAME": "Run"}},
+		{"type", `class $NAME { $$$BODY }`, map[string]string{"NAME": "Engine"}},
+	}},
 	{"c_sharp", "class Engine {\n    int n;\n    void DoIt(int a) { Log(a); }\n}\n", []shapePattern{
 		{"call", `Log($A)`, map[string]string{"A": "a"}},
 		{"method", `class $C { $$$X void $NAME($$$ARGS) { $$$BODY } $$$Y }`, map[string]string{"NAME": "DoIt"}},

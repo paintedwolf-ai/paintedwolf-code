@@ -93,6 +93,8 @@ grammars:
     embedded_scripts: true
   - name: swift
     structural_navigation: true
+  - name: tsx
+    structural_navigation: true
   - name: typescript
     structural_navigation: true
   - name: vue

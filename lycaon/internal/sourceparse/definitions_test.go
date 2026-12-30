@@ -55,6 +55,7 @@ var sampleDefinitionSites = map[string]int{
 	"scheme":     1, // letrec f
 	"solidity":   4, // library A, f, contract B, g
 	"swift":      2, // f, g
+	"tsx":        1, // g
 	"typescript": 1, // g
 	"vue":        1, // f
 	"xml":        2, // tag a, xmlns:b
