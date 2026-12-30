@@ -162,7 +162,7 @@ func (i *IngesterImpl) Ingest(ctx context.Context, source ScanSource, result *sc
 	sarifStats := scanfindings.BuildSarifStatistics(stampedFindings)
 
 	verdict := verdictFromGuidance(allGuidance, i.BlockOn)
-	evType := EvidenceTypeFor(meta.Categories)
+	evType := evidenceTypeFor(meta.Categories)
 	artifacts := map[string]any{
 		"findings_count":        rawCount,
 		"findings_stored":       len(stampedFindings),
@@ -258,8 +258,8 @@ func verdictFromGuidance(guidance []api.ScanGuidanceSummary, blockOn []string) e
 	return evidence.GateVerdictPassed
 }
 
-// EvidenceTypeFor maps scan categories to the evidence gate type recorded on ingest.
-func EvidenceTypeFor(categories []api.ScanCategory) evidence.GateType {
+// evidenceTypeFor maps scan categories to the evidence gate type recorded on ingest.
+func evidenceTypeFor(categories []api.ScanCategory) evidence.GateType {
 	for _, cat := range categories {
 		switch cat {
 		case api.ScanCategorySecurity, api.ScanCategorySecret, api.ScanCategorySAST,
