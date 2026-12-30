@@ -542,7 +542,7 @@ func statementReadsExitStatus(stmt commandsurface.Statement) bool {
 }
 
 func withinAnyEdit(edits []sourceEdit, span toolcontract.SourceSpan) bool {
-	return slices.ContainsFunc(edits, func(edit sourceEdit) bool { return within(edit.span, span) })
+	return slices.ContainsFunc(edits, func(edit sourceEdit) bool { return spanWithin(edit.span, span) })
 }
 
 // unwrapCommandPrefix strips leading prefix wrappers (command, builtin, timeout)
@@ -683,7 +683,7 @@ func (e *evaluation) hadEffects(span toolcontract.SourceSpan) bool {
 			continue
 		}
 		for reached, ok := child, true; ok; reached, ok = byID[reached.Identity.ParentExecutionID] {
-			if reached.SourceUnitID == e.ports.Invocation.SourceUnitID && within(span, reached.Span) {
+			if reached.SourceUnitID == e.ports.Invocation.SourceUnitID && spanWithin(span, reached.Span) {
 				return true
 			}
 		}
@@ -710,6 +710,6 @@ func applyEdits(source string, edits []sourceEdit) ([]ResumePart, bool) {
 	return append(parts, ResumePart{Text: source[at:]}), true
 }
 
-func within(outer, inner toolcontract.SourceSpan) bool {
+func spanWithin(outer, inner toolcontract.SourceSpan) bool {
 	return inner.StartByte >= outer.StartByte && inner.EndByte <= outer.EndByte
 }

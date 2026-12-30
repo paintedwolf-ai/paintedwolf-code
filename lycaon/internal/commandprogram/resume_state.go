@@ -92,7 +92,7 @@ func (w *executionWaits) heldWords() []*heldWords {
 // variables, functions and options the interrupted one had reached.
 func (e *evaluation) restoreState(ctx context.Context, root *frame) ([]string, bool) {
 	state := root.state
-	if len(state.exitTrap) > 0 || len(state.limits.pinned()) > 0 || state.vars.ifsUnset {
+	if len(state.exitTrap.statements) > 0 || len(state.limits.pinned()) > 0 || state.vars.ifsUnset {
 		return nil, false
 	}
 	initial, err := e.rootVariables(ctx)
