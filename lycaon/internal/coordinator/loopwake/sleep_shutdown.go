@@ -3,6 +3,8 @@ package loopwake
 import (
 	"context"
 	"sync"
+
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
 
 // sessionSleeps maps a session ID to its *sessionSleep.
@@ -24,6 +26,13 @@ func (s *sessionSleeps) state(sessionID string) *sessionSleep {
 		return existing
 	}
 	return st
+}
+
+func (s *sessionSleeps) activeConditions(sessionID string) []awaitstore.Condition {
+	st := s.state(sessionID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return cloneConditions(st.conditions)
 }
 
 // stopTimers disarms every armed wait timer.

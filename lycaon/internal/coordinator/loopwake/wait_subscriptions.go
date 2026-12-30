@@ -392,7 +392,7 @@ func (l *WaitSubscriptions) waitWakeAccepted(
 		CompletingJobID:   completingJobID,
 		Subject:           legID,
 		Worker:            l.workerName(ctx, completingJobID, legID),
-		Conditions:        l.Waits.activeConditions(sessionID),
+		Conditions:        l.Waits.sleep.activeConditions(sessionID),
 		ProcessHandles:    l.Waits.ActiveProcessHandles(sessionID),
 		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		WorkerHandles:     l.Waits.activeWorkerHandles(sessionID),
@@ -412,7 +412,7 @@ func (l *WaitSubscriptions) matchesActiveWait(ctx context.Context, sessionID str
 	_, matched := waitConditionForWake(l.Waits.Triggers(sessionID), waitMatchInput{
 		Wake: pending.wake, CompletingJobID: pending.completingJobID, Subject: pending.legID,
 		Worker:         l.workerName(ctx, pending.completingJobID, pending.legID),
-		Conditions:     l.Waits.activeConditions(sessionID),
+		Conditions:     l.Waits.sleep.activeConditions(sessionID),
 		ProcessHandles: l.Waits.ActiveProcessHandles(sessionID), WorkerHandles: l.Waits.activeWorkerHandles(sessionID),
 		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		WholeSet:          proj,
