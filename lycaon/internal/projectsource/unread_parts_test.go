@@ -69,7 +69,9 @@ func TestEveryGrammarNamesAFileItReadInPart(t *testing.T) {
 				if !faulty {
 					continue
 				}
-				if got := repomap.DocumentTags(t.Context(), rel, []byte(short), grammar); got.Health.Status == syntaxhealth.StatusClean {
+				got, doc := repomap.DocumentTags(t.Context(), rel, []byte(short), grammar)
+				doc.Release()
+				if got.Health.Status == syntaxhealth.StatusClean {
 					t.Errorf("%q has clean syntax", short)
 				}
 				texts := atEitherSize(short)

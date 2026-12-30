@@ -85,6 +85,12 @@ func ListProjectSourceSymbols(ctx context.Context, p ProjectSource, req SourceSy
 	return SourceSymbolsResult{SHA256: read.SHA256, Symbols: symbols, Truncated: truncated}, nil
 }
 
+// SourceSymbolsForContent returns document-order declarations for in-memory bytes.
+func SourceSymbolsForContent(ctx context.Context, relPath string, src []byte) ([]SourceSymbol, error) {
+	analysis := fileoutline.AnalyzeText(ctx, relPath, src)
+	return sourceSymbolsFromAnalysis(analysis)
+}
+
 // sourceSymbolsFromAnalysis projects definitions into symbol categories.
 func sourceSymbolsFromAnalysis(analysis fileoutline.Result) ([]SourceSymbol, error) {
 	if err := analysis.DefinitionError(); err != nil {

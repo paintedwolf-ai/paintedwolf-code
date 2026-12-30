@@ -880,7 +880,7 @@ type parseErrorTestExtractor struct {
 }
 
 func (e *parseErrorTestExtractor) ParserVersion() string { return e.base.ParserVersion() }
-func (e *parseErrorTestExtractor) Provides(string) bool  { return false }
+func (e *parseErrorTestExtractor) Provides(context.Context, string, []byte) bool { return true }
 
 func (e *parseErrorTestExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
 	if relPath == e.brokenFile {

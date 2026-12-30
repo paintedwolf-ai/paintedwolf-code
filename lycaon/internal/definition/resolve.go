@@ -173,7 +173,7 @@ func byName(ctx context.Context, root projectroot.RootRef, q Question, names Nam
 	if err != nil {
 		return Answer{}, err
 	}
-	answer := Answer{Truncated: result.Limited || result.Incomplete || result.Coverage.Incomplete() || len(q.Unsaved.Unread) > 0}
+	answer := Answer{Truncated: result.Limited || result.Incomplete() || result.Coverage.Incomplete() || len(q.Unsaved.Unread) > 0}
 	for _, m := range result.Symbols {
 		answer.Candidates = append(answer.Candidates, Candidate{RootID: m.RootID, Path: m.Path, Line: m.Line, Kind: m.Kind, Snippet: m.Signature})
 	}

@@ -67,12 +67,12 @@ func TestVacuumPreservesIdleStoreLastUse(t *testing.T) {
 	lastUsed := time.Now().Add(-time.Hour)
 	testutil.FailErr(t, "mark old store idle", os.Chtimes(old, lastUsed, lastUsed))
 	lastUsed = mustLastTreeUse(t, old)
-	_, err := catalog.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
+	_, err := catalog.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
 	testutil.FailErr(t, "reclaim idle stores without eviction", err)
 	if got := mustLastTreeUse(t, old); !got.Equal(lastUsed) {
 		t.Fatalf("vacuum renewed idle store use: got %s, want %s", got, lastUsed)
 	}
-	removed, err := catalog.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: 24 * time.Hour, maxBytes: mustTreeStoreBytes(t, recent), vacuumPages: 2048})
+	removed, err := catalog.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: mustTreeStoreBytes(t, recent), vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile old and recent stores", err)
 	if removed != 1 {
 		t.Fatalf("removed=%d, want one oldest idle store", removed)
@@ -383,7 +383,7 @@ func TestReconcileRemovesParkedAndDetachedDeclarationStoreAndKeepsInUse(t *testi
 		t.Fatalf("active declaration DB mtime not stamped on use: got %s, old %s", got, old)
 	}
 
-	removed, err := cat2.Trees.reconcileTreeStores(ctx, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
+	removed, err := cat2.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile aged declaration stores", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d, want 1", removed)
@@ -398,7 +398,7 @@ func TestReconcileRemovesParkedAndDetachedDeclarationStoreAndKeepsInUse(t *testi
 	// Even after parking cat2, the freshly stamped active declaration DB stays
 	// within retention.
 	cat2.Trees.SuspendProjectStores(ctx, "p1")
-	removed, err = cat2.Trees.reconcileTreeStores(ctx, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
+	removed, err = cat2.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile recently-used parked declaration store", err)
 	if removed != 0 {
 		t.Fatalf("removed = %d, want 0 for recently-stamped declaration DB", removed)
@@ -430,7 +430,7 @@ func TestReconcileEvictsTreeAndDeclarationStoresUnderOneSizeBudget(t *testing.T)
 	testutil.FailErr(t, "timestamp newer tree", os.Chtimes(treeFile, newer, newer))
 
 	// Single combined size budget fits only the newer tree store.
-	removed, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+	removed, err := catalog.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{
 		retention:   24 * time.Hour,
 		maxBytes:    mustTreeStoreBytes(t, treeFile),
 		vacuumPages: 2048,
@@ -524,7 +524,7 @@ func TestConcurrentDeclarationEnumerateAndReleaseOrReconcileDoNotDeadlock(t *tes
 			if ctx.Err() != nil {
 				return
 			}
-			if _, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+			if _, err := catalog.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{
 				retention:   time.Nanosecond,
 				maxBytes:    1,
 				vacuumPages: 2048,
@@ -584,7 +584,7 @@ func TestReconcileKeepsStatFailureAndRemovesOldPeerForTreeAndDeclarationStores(t
 		testutil.FailErr(t, "create symlink loop "+bad, os.Symlink(filepath.Base(bad), bad))
 	}
 
-	removed, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+	removed, err := catalog.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{
 		retention:   24 * time.Hour,
 		maxBytes:    1 << 30,
 		vacuumPages: 2048,
@@ -631,7 +631,7 @@ func TestCheckpointTreeStoreHandlesStatErrorsAndFailedCheckpointDoesNotExemptSiz
 
 	corrupt := filepath.Join(catalog.Trees.treeDir, "corrupt"+treeFileSuffix)
 	testutil.FailErr(t, "write corrupt store", os.WriteFile(corrupt, []byte("not a sqlite database"), 0o600))
-	removed, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+	removed, err := catalog.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{
 		retention:   24 * time.Hour,
 		maxBytes:    1,
 		vacuumPages: 2048,

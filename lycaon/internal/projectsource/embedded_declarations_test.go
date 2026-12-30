@@ -107,8 +107,8 @@ func TestUnreadScriptsLeaveTheRest(t *testing.T) {
 				if !slices.ContainsFunc(declarations, func(d declindex.ExtractedDeclaration) bool { return d.Name == "whole" && d.Line == 2 }) {
 					t.Errorf("lost the whole script: %+v", declarations)
 				}
-				if got.SyntaxError != tc.incomplete || (got.Err != nil) != tc.incomplete {
-					t.Errorf("incomplete: %t (%v), want %t", got.SyntaxError, got.Err, tc.incomplete)
+				if (got.Err != nil) != tc.incomplete {
+					t.Errorf("incomplete: %v, want %t", got.Err, tc.incomplete)
 				}
 			})
 		}

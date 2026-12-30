@@ -41,7 +41,18 @@ func (v *projectView) Identity() graph.Identity {
 
 func (v *projectView) Validate(ctx context.Context) error { return ctx.Err() }
 
-func (v *projectView) Files(ctx context.Context) ([]graph.File, error) {
+func (v *projectView) PythonPackageMarker(_ context.Context, dir string) (graph.PackageMarker, error) {
+	marker := dir + "/__init__.py"
+	if _, ok := v.entries[marker]; ok {
+		return graph.PackageMarkerPresent, nil
+	}
+	if _, ok := v.unsaved.Text[marker]; ok {
+		return graph.PackageMarkerPresent, nil
+	}
+	return graph.PackageMarkerAbsent, nil
+}
+
+func (v *projectView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
 	listed, err := v.Paths(ctx)
 	if err != nil && !errors.Is(err, graph.ErrInventoryPartial) {
 		return nil, err
@@ -50,7 +61,7 @@ func (v *projectView) Files(ctx context.Context) ([]graph.File, error) {
 	for i, f := range listed {
 		paths[i] = f.Path
 	}
-	files, readErr := v.FilesAt(ctx, paths...)
+	files, readErr := v.FilesAt(ctx, reads, paths...)
 	return files, errors.Join(err, readErr)
 }
 
@@ -112,7 +123,7 @@ func (v *projectView) list(ctx context.Context) (bool, error) {
 	return coverage.Exhaustive(), err
 }
 
-func (v *projectView) FilesAt(ctx context.Context, paths ...string) ([]graph.File, error) {
+func (v *projectView) FilesAt(ctx context.Context, _ graph.Reads, paths ...string) ([]graph.File, error) {
 	files := make([]graph.File, len(paths))
 	errs := make([]error, len(paths))
 	each(ctx, len(paths), func(i int) {

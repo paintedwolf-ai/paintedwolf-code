@@ -49,8 +49,8 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		if errors.As(err, &large) {
 			data["database_calls_needed"] = large.Calls
 			data["database_calls_limit"] = large.Limit
-			if large.Narrower != "" {
-				data["database_narrower_path"] = large.Narrower
+			if large.Within != "" {
+				data["database_narrower_path"] = large.Within
 			}
 		}
 	}

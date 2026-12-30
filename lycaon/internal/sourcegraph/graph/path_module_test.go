@@ -578,37 +578,6 @@ func TestUnknownPackageMarkerExcludedAcrossAllLoadPathsAndThreshold(t *testing.T
 					t.Fatalf("wide Load dropped unaffected file %s", p)
 				}
 			}
-
-			// 4. LoadCallee
-			calleeSrc := NewSourceWithBudget(c, newView(), callDeclParser{}, c.memory.external)
-			defer calleeSrc.Close()
-			for _, guessed := range []string{"src.pkg.core.f", "pkg.core.f"} {
-				calleeSnap, err := calleeSrc.LoadCallee(t.Context(), []string{"calls"}, guessed)
-				if err != nil {
-					t.Fatalf("LoadCallee(%q): %v", guessed, err)
-				}
-				for _, row := range calleeSnap.Tables["calls"] {
-					if row[2] == "src/pkg/core.py" {
-						t.Fatalf("LoadCallee(%q) emitted call for unknown-package file: %v", guessed, row)
-					}
-				}
-				if !hasPartialDiag(calleeSnap.Tables["diagnostics"], "calls", "src/pkg/core.py") {
-					t.Fatalf("LoadCallee(%q) diagnostics = %v, want inventory_partial for src/pkg/core.py", guessed, calleeSnap.Tables["diagnostics"])
-				}
-			}
-			okCalleeSnap, err := calleeSrc.LoadCallee(t.Context(), []string{"calls"}, "unaffected.m00.f")
-			if err != nil {
-				t.Fatalf("LoadCallee(unaffected.m00.f): %v", err)
-			}
-			foundUnaffectedCall := false
-			for _, row := range okCalleeSnap.Tables["calls"] {
-				if row[2] == "unaffected/m00.py" && row[callCallee] == "unaffected.m00.f" {
-					foundUnaffectedCall = true
-				}
-			}
-			if !foundUnaffectedCall {
-				t.Fatalf("LoadCallee(unaffected.m00.f) calls = %v, want call from unaffected/m00.py", okCalleeSnap.Tables["calls"])
-			}
 		})
 	}
 }

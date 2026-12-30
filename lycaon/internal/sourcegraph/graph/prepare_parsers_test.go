@@ -17,7 +17,7 @@ type multiLangLease struct {
 	*lease
 }
 
-func (l *multiLangLease) Files(context.Context) ([]File, error) {
+func (l *multiLangLease) Files(context.Context, Reads) ([]File, error) {
 	var files []File
 	for path, src := range l.data {
 		lang := "python"
@@ -117,7 +117,7 @@ func TestSourceLoadPreparesOnlyUncachedParsersInsidePreparation(t *testing.T) {
 		"go/b.go": "package b\nfunc Beta() {}\n",
 	})}
 	s := NewSourceWithBudget(c, l, p, c.memory.external)
-	defer func() { _ = s.Close(); c.Revoke(l.id.RootID) }()
+	defer func() { _ = s.Close(); _ = c.Close() }()
 
 	// 1. Query on files loads NO parsers (only listing runs in preparation).
 	if _, err := s.Load(ctx, []string{"files"}); err != nil {
