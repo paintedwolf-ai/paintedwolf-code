@@ -35,7 +35,12 @@ PROSE = {"AGENTS.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "README.md", "REP
 # What the Den suite builds from: its tree, the wire contract it generates types from, the host
 # configuration and shared fixtures its tests read, the changelog it embeds, and its runtime pins.
 FRONTEND_INPUTS = ("lycaon-den/", "docs/openapi/", "lycaon/config/", "schemas/fixtures/")
-FRONTEND_FILES = {"CHANGELOG.md", ".bun-version", ".node-version"}
+FRONTEND_FILES = {
+    "CHANGELOG.md",
+    ".bun-version",
+    ".node-version",
+    "lycaon/internal/guidance/testdata/live-link-oracle.json",
+}
 # Den's own suites outside its source: the browser journeys and their fixtures.
 DEN_TESTS = "lycaon-den/e2e/"
 # The race lane's package exclusions: the database's race run takes about 40 minutes, so it stays nightly.
