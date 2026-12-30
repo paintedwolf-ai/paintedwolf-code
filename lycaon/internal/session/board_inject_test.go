@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/session"
@@ -154,7 +153,7 @@ func TestInjectOmitsWorkflowWhenRunContext(t *testing.T) {
 	oartest.InstallCloseoutPolicy(t, mgr2)
 	wirePromptTestManager(t, mgr2)
 	mgr2.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-	builder := &board.SnapshotBuilder{Repo: repotest.NewProvider(t), Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID)}
+	builder := &board.SnapshotBuilder{Repo: repotest.NewProvider(t), Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID)}
 	mgr2.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: builder}, board.DefaultInjectFormatter())
 	mgr2.SetCoordinatorTurnFrameSource(&phaseStubCoordinator{phase: "implement"})
 
