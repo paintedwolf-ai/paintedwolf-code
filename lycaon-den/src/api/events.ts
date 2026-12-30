@@ -173,8 +173,8 @@ export interface EventSubscriptionOptions {
   onReconnectAttempt?: (attempt: number, delayMs: number) => void;
   onOpen?: (reason: EventOpenReason) => void;
   onError?: (err: unknown) => void;
-  /** Rebuild authoritative state after an event-stream gap. */
-  onReconcile?: (reason: EventReconcileReason) => void | Promise<void>;
+  /** Rebuild authoritative state after an event-stream gap; may return a cursor. */
+  onReconcile?: (reason: EventReconcileReason) => string | undefined | void | Promise<string | undefined | void>;
   /** Inject stream reader for tests. */
   connect?: (
     connection: BackendConnection,
@@ -387,7 +387,7 @@ export function subscribeEvents(
   let controller = new AbortController();
   const streams = new Set<Promise<void>>();
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
-  let reconciliation: Promise<void> | undefined;
+  let reconciliation: Promise<string | undefined | void> | undefined;
   let streamConnected = false;
   let handshakeLive = false;
   let hasOpened = false;
@@ -420,8 +420,8 @@ export function subscribeEvents(
     }
   };
 
-  const runReconcile = (reason: EventReconcileReason): Promise<void> => {
-    if (!options.onReconcile) return Promise.resolve();
+  const runReconcile = (reason: EventReconcileReason): Promise<string | undefined | void> => {
+    if (!options.onReconcile) return Promise.resolve(undefined);
     const task = Promise.resolve(options.onReconcile(reason)).finally(() => {
       if (reconciliation === task) reconciliation = undefined;
     });
@@ -437,11 +437,12 @@ export function subscribeEvents(
     const stale = () =>
       closed || (guard !== undefined && (guard.version !== runVersion || guard.signal.aborted));
     if (reason === "disconnected") {
-      if (reconciliation) {
-        await reconciliation;
-        return;
+      const cursor = reconciliation
+        ? await reconciliation
+        : await runReconcile(reason);
+      if (!closed && typeof cursor === "string" && cursor.trim() && !afterCursor) {
+        afterCursor = cursor.trim();
       }
-      await runReconcile(reason);
       return;
     }
     // Replay boundaries require a fresh recovery taken strictly after the 409.

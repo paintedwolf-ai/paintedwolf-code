@@ -762,6 +762,57 @@ describe("subscribeEvents", () => {
     vi.useRealTimers();
   });
 
+  it("adopts cursor from disconnected fallback before first stream open and receives events after it", async () => {
+    vi.useFakeTimers();
+    const afterCursors: Array<string | undefined> = [];
+    const receivedProjects: string[] = [];
+    let attempt = 0;
+    const eventBetween = JSON.stringify({
+      v: 1,
+      event_id: "evt-between-1",
+      cursor: "cur-fallback-2",
+      topic: "project",
+      published_at: "2026-12-26T00:00:02Z",
+      scope: { kind: "project", project_id: "proj-1" },
+      data: { id: "proj-1", action: "updated" },
+    });
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      {
+        project: (ev) => {
+          receivedProjects.push(ev.id);
+        },
+      },
+      {
+        fallbackRefetchMs: 100,
+        onReconcile: (reason) => (reason === "disconnected" ? "cur-fallback-1" : undefined),
+        connect: async function* (_conn, _pid, _signal, after) {
+          attempt += 1;
+          afterCursors.push(after);
+          if (attempt === 1) {
+            throw new Error("offline before first open");
+          }
+          yield { comment: "connected" };
+          if (after === "cur-fallback-1") {
+            yield { data: eventBetween };
+          }
+          await new Promise(() => {});
+        },
+      },
+    );
+
+    // First attempt fails -> disconnected fallback runs at 100ms and returns cur-fallback-1.
+    await vi.advanceTimersByTimeAsync(150);
+    // Stream reconnects after backoff and must open from cur-fallback-1.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(afterCursors).toEqual(["", "cur-fallback-1"]);
+    expect(receivedProjects).toEqual(["proj-1"]);
+    void sub.close();
+    vi.useRealTimers();
+  });
+
   it("deduplicates retried event_ids but still advances the replay cursor", async () => {
     vi.useFakeTimers();
     const after: string[] = [];

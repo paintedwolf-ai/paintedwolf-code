@@ -16,8 +16,9 @@ import {
 } from "../platform/connection/app-connection.ts";
 import { setBackendConnection } from "../platform/connection/backend.ts";
 import { bindCreatedSession, enrichCreatedSession, resumeChatSession } from "../chat/session/session-lifecycle.ts";
+import { applySessionBootstrapWithReplay } from "../chat/session/session-chrome.ts";
 import { clearSessionChatCacheForTests } from "../chat/session/session-chat-cache.ts";
-import type { FolderDetect, Project, ProjectEvent, Session } from "./types.ts";
+import type { FolderDetect, Project, ProjectEvent, Session, SessionBootstrap } from "./types.ts";
 
 function makeRoot(id: string): Project["roots"][number] {
   return {
@@ -1209,5 +1210,60 @@ describe("connection-scoped shared read freshness", () => {
 
   it("replays newer worker state after real bootstrap install when switching to another chat and back", async () => {
     await runRealBootstrapReplayScenario("switch-away");
+  });
+
+  it("replays slow chat X even when chat Y installs and finishes first on the same store", async () => {
+    const appStore = createAppStore();
+    const makeSession = (id: string): Session => ({
+      mode: "agent",
+      started: true,
+      root_session_id: id,
+      id,
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      project_id: "p1",
+      posture: "build",
+      status: "idle",
+      workspace_path: "/tmp/p1",
+      created_at: "2026-12-26T00:00:00Z",
+      activity_at: "2026-12-26T00:00:00Z",
+      updated_at: "2026-12-26T00:00:00Z",
+    });
+    const makeBootstrap = (id: string, cursor: string): SessionBootstrap => ({
+      event_cursor: cursor,
+      session: makeSession(id),
+      transcript: { messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} },
+      progress: { steps: [], revision: 0 },
+      turn_clock: { session_id: id, active_ms: 0, work_ms: 0, running: false },
+      findings: { findings: [], revision: 0 },
+      queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+      coordinator: {},
+      background_outputs: [],
+      previews: [],
+      workers: [],
+      checkpoints: [],
+    });
+
+    const replayedCursors: string[] = [];
+    let releaseX!: () => void;
+    const xHydrate = new Promise<void>((resolve) => {
+      releaseX = resolve;
+    });
+
+    const chatX = applySessionBootstrapWithReplay(appStore, makeBootstrap("sess-x", "cur-x-1"), {
+      resumeAfter: (cursor) => replayedCursors.push(cursor),
+      hydrate: async () => {
+        await xHydrate;
+      },
+    });
+
+    await applySessionBootstrapWithReplay(appStore, makeBootstrap("sess-y", "cur-y-1"), {
+      resumeAfter: (cursor) => replayedCursors.push(cursor),
+      hydrate: async () => undefined,
+    });
+    expect(replayedCursors).toEqual(["cur-y-1"]);
+
+    releaseX();
+    await chatX;
+    expect(replayedCursors).toEqual(["cur-y-1", "cur-x-1"]);
   });
 });
