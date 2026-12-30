@@ -72,6 +72,9 @@ components:
           maxItems: 256
           items: {type: string}
         force: {type: boolean}
+        dependents_digest:
+          type: string
+          description: Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present.
     ProjectRemovalProgress:
       x-go-generate: true
       type: object
@@ -120,3 +123,6 @@ components:
             Running background commands in this project that blocked an unforced
             removal.
           items: {$ref: '../events.yaml#/components/schemas/ProjectBackgroundProcess'}
+        dependents_digest:
+          type: string
+          description: Canonical digest of the enumerated in-flight dependents when failure_code is root_busy.

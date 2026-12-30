@@ -80,8 +80,8 @@ describe("project removal controller",()=>{
     await f.remove("p");expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();expect(f.retire).not.toHaveBeenCalled();
   });
   it("records a distinct explicitly forced request",async()=>{
-    const f=setup();f.client.createProjectRemoval.mockResolvedValueOnce({...result,project_state:"retained",cleanup_state:"retained",failure_code:"root_busy",workers:1}).mockResolvedValueOnce(result);
-    await f.remove("p");expect(f.client.createProjectRemoval).toHaveBeenLastCalledWith("p",expect.objectContaining({force:true,operation_id:"op-2"}));
+    const f=setup();f.client.createProjectRemoval.mockResolvedValueOnce({...result,project_state:"retained",cleanup_state:"retained",failure_code:"root_busy",workers:1,dependents_digest:"digest-workers-1"}).mockResolvedValueOnce(result);
+    await f.remove("p");expect(f.client.createProjectRemoval).toHaveBeenLastCalledWith("p",expect.objectContaining({force:true,dependents_digest:"digest-workers-1",operation_id:"op-2"}));
   });
   it("reads a recorded result after the mutation response is lost",async()=>{
     const f=setup();f.client.createProjectRemoval.mockRejectedValueOnce(new Error("offline"));await f.remove("p");
@@ -122,10 +122,6 @@ describe("project removal controller",()=>{
       ports: ["127.0.0.1:5173"],
     };
     f.client.assessProjectRemoval.mockResolvedValueOnce({ ...assessment, background_processes: [bg1] });
-    f.client.listProjectBackgroundProcesses
-      .mockResolvedValueOnce({ processes: [bg1, bg2], revision: 1 })
-      .mockResolvedValueOnce({ processes: [bg1, bg2], revision: 2 })
-      .mockResolvedValueOnce({ processes: [bg1, bg2], revision: 2 });
     f.review.mockResolvedValue(["acme/one"]);
     f.client.createProjectRemoval
       .mockResolvedValueOnce({
@@ -133,20 +129,52 @@ describe("project removal controller",()=>{
         project_state: "retained",
         cleanup_state: "retained",
         failure_code: "root_busy",
+        background_processes: [bg1],
+        dependents_digest: "digest-bg1",
+      })
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
         background_processes: [bg1, bg2],
+        dependents_digest: "digest-bg1-bg2",
       })
       .mockResolvedValueOnce(result);
     await f.remove("p");
-    expect(f.review).toHaveBeenCalledTimes(2);
-    expect(f.confirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: expect.stringContaining("python3 -m http.server 8000 (127.0.0.1:8000) — Chat 1"),
-      }),
+    expect(f.client.listProjectBackgroundProcesses).not.toHaveBeenCalled();
+    expect(f.confirm).toHaveBeenCalledTimes(2);
+    expect(f.confirm.mock.calls[0]?.[0]?.message).toContain(
+      "python3 -m http.server 8000 (127.0.0.1:8000) — Chat 1",
     );
-    expect(f.client.createProjectRemoval).toHaveBeenLastCalledWith(
+    expect(f.confirm.mock.calls[1]?.[0]?.message).toContain(
+      "npm run dev (127.0.0.1:5173) — Chat 1",
+    );
+    expect(f.client.createProjectRemoval).toHaveBeenNthCalledWith(
+      2,
       "p",
-      expect.objectContaining({ force: true }),
+      expect.objectContaining({ force: true, dependents_digest: "digest-bg1", operation_id: "op-2" }),
     );
+    expect(f.client.createProjectRemoval).toHaveBeenNthCalledWith(
+      3,
+      "p",
+      expect.objectContaining({ force: true, dependents_digest: "digest-bg1-bg2", operation_id: "op-3" }),
+    );
+  });
+
+  it("fails closed without forcing deletion when root_busy omits dependents_digest", async () => {
+    const f = setup();
+    f.client.createProjectRemoval.mockResolvedValueOnce({
+      ...result,
+      project_state: "retained",
+      cleanup_state: "retained",
+      failure_code: "root_busy",
+      workers: 1,
+    });
+    await f.remove("p");
+    expect(f.confirm).toHaveBeenCalledOnce();
+    expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();
+    expect(f.retire).not.toHaveBeenCalled();
   });
 
   it("completes deletion after failed assessment with a stable running command and shows it on re-review", async () => {
@@ -164,18 +192,31 @@ describe("project removal controller",()=>{
       ports: ["127.0.0.1:8000"],
     };
     f.client.assessProjectRemoval.mockRejectedValueOnce(new Error("assessment failed"));
-    f.client.listProjectBackgroundProcesses.mockResolvedValue({ processes: [bg1], revision: 1 });
-    let reviewCalls = 0;
-    f.review.mockImplementation(async () => {
-      reviewCalls += 1;
-      if (reviewCalls > 5) return null;
-      return [];
-    });
+    f.client.createProjectRemoval
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
+        background_processes: [bg1],
+        dependents_digest: "digest-bg1",
+      })
+      .mockResolvedValueOnce(result);
+    f.review.mockResolvedValueOnce([]);
     await f.remove("p");
-    expect(f.review).toHaveBeenCalledTimes(2);
+    expect(f.client.listProjectBackgroundProcesses).not.toHaveBeenCalled();
+    expect(f.review).toHaveBeenCalledTimes(1);
     expect(f.review).toHaveBeenNthCalledWith(1, null, "p");
-    expect(f.review).toHaveBeenNthCalledWith(2, null, "p", [bg1]);
-    expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();
+    expect(f.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining("python3 -m http.server 8000 (127.0.0.1:8000) — Chat 1"),
+      }),
+    );
+    expect(f.client.createProjectRemoval).toHaveBeenNthCalledWith(
+      2,
+      "p",
+      expect.objectContaining({ force: true, dependents_digest: "digest-bg1" }),
+    );
     expect(f.retire).toHaveBeenCalledWith("p");
   });
 
@@ -200,22 +241,35 @@ describe("project removal controller",()=>{
       ports: ["127.0.0.1:5173"],
     };
     f.client.assessProjectRemoval.mockRejectedValueOnce(new Error("assessment failed"));
-    f.client.listProjectBackgroundProcesses
-      .mockResolvedValueOnce({ processes: [bg1], revision: 1 })
-      .mockResolvedValueOnce({ processes: [bg1, bg2], revision: 2 })
-      .mockResolvedValueOnce({ processes: [bg1, bg2], revision: 2 });
-    let reviewCalls = 0;
-    f.review.mockImplementation(async () => {
-      reviewCalls += 1;
-      if (reviewCalls > 5) return null;
-      return [];
-    });
+    f.client.createProjectRemoval
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
+        background_processes: [bg1],
+        dependents_digest: "digest-bg1",
+      })
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
+        background_processes: [bg1, bg2],
+        dependents_digest: "digest-bg1-bg2",
+      })
+      .mockResolvedValueOnce(result);
+    f.review.mockResolvedValueOnce([]);
     await f.remove("p");
-    expect(f.review).toHaveBeenCalledTimes(3);
-    expect(f.review).toHaveBeenNthCalledWith(1, null, "p");
-    expect(f.review).toHaveBeenNthCalledWith(2, null, "p", [bg1]);
-    expect(f.review).toHaveBeenNthCalledWith(3, null, "p", [bg1, bg2]);
-    expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();
+    expect(f.client.listProjectBackgroundProcesses).not.toHaveBeenCalled();
+    expect(f.confirm).toHaveBeenCalledTimes(2);
+    expect(f.confirm.mock.calls[0]?.[0]?.message).toContain("python3 -m http.server 8000");
+    expect(f.confirm.mock.calls[1]?.[0]?.message).toContain("npm run dev");
+    expect(f.client.createProjectRemoval).toHaveBeenNthCalledWith(
+      3,
+      "p",
+      expect.objectContaining({ force: true, dependents_digest: "digest-bg1-bg2" }),
+    );
     expect(f.retire).toHaveBeenCalledWith("p");
   });
 });

@@ -12,10 +12,8 @@ import type {
 import type { ConfirmDestructivePresenter } from "../../platform/interaction/confirm-dialog.ts";
 import {
   formatBackgroundCommandWithChat,
-  sameRunningCommandList,
   type RunningCommandSummary,
 } from "../../session/confirm-chat-delete.ts";
-import { checkProjectRunningCommands } from "./running-commands-check.ts";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { clientNoticeError } from "../../notices/client-notices.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
@@ -30,8 +28,7 @@ const statusPause = (unanswered: number) =>
 type RemovalClient = Pick<
   LycaonClient,
   "assessProjectRemoval" | "createProjectRemoval" | "getProjectRemoval"
-> &
-  Partial<Pick<LycaonClient, "listProjectBackgroundProcesses">>;
+>;
 
 export function forceRemovalMessage(
   result: Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays"> & {
@@ -59,9 +56,6 @@ export function forceRemovalMessage(
         : `${bgProcesses.length} background commands in this project will stop:`,
       ...bgProcesses.map((proc) => `• ${formatBackgroundCommandWithChat(proc)}`),
     );
-  }
-  if (backgroundCheckUnknown) {
-    lines.push("Could not check whether background commands are running in this project.");
   }
   return lines.join("\n");
 }
@@ -108,48 +102,28 @@ export function createProjectRemoval(options: {
     } catch {
       // Deletion can proceed while keeping extensions.
     }
-    let shownBackground: readonly ProjectBackgroundProcess[] =
+    const shownBackground: readonly ProjectBackgroundProcess[] =
       assessment?.background_processes ?? [];
-    for (;;) {
-      const hasBackground = shownBackground.length > 0;
-      const skipReview = Boolean(
-        opts?.confirmed && assessment && assessment.extensions.length === 0 && !hasBackground,
-      );
-      const selected = skipReview
-        ? []
-        : shownBackground.length > 0
-          ? await options.review(assessment, projectId, shownBackground)
-          : await options.review(assessment, projectId);
-      if (selected === null) throw new RemovalCancelled();
-      if (typeof client.listProjectBackgroundProcesses === "function") {
-        const liveCheck = await checkProjectRunningCommands(client, projectId);
-        if (liveCheck.status === "unknown") {
-          const proceed = await options.confirm({
-            title: "Delete project",
-            message:
-              "Could not check whether background commands are running in this project. Any running commands will stop when the project is removed. This cannot be undone.",
-            okLabel: "Delete anyway",
-          });
-          if (!proceed) throw new RemovalCancelled();
-        } else if (!sameRunningCommandList(shownBackground, liveCheck.processes)) {
-          shownBackground = liveCheck.processes;
-          if (assessment) {
-            assessment = { ...assessment, background_processes: [...liveCheck.processes] };
-          }
-          continue;
-        }
-      }
-      return {
-        request: {
-          operation_id: newID(),
-          assessment_token: assessment?.assessment_token ?? "",
-          remove_extensions: selected,
-          force: false,
-        },
-        assessment,
-        backgroundProcesses: shownBackground,
-      };
-    }
+    const hasBackground = shownBackground.length > 0;
+    const skipReview = Boolean(
+      opts?.confirmed && assessment && assessment.extensions.length === 0 && !hasBackground,
+    );
+    const selected = skipReview
+      ? []
+      : shownBackground.length > 0
+        ? await options.review(assessment, projectId, shownBackground)
+        : await options.review(assessment, projectId);
+    if (selected === null) throw new RemovalCancelled();
+    return {
+      request: {
+        operation_id: newID(),
+        assessment_token: assessment?.assessment_token ?? "",
+        remove_extensions: selected,
+        force: false,
+      },
+      assessment,
+      backgroundProcesses: shownBackground,
+    };
   };
 
   const readStatus = async (client: RemovalClient, projectId: string, operationId: string) => {
@@ -223,37 +197,26 @@ export function createProjectRemoval(options: {
         reviewedBackground = reviewed.backgroundProcesses;
       }
       let result = await settle(client, projectId, request);
-      if (result.failure_code === "root_busy") {
+      while (result.failure_code === "root_busy") {
         pending.delete(projectId);
-        let fallbackBg: readonly RunningCommandSummary[] | undefined =
+        const fallbackBg: readonly RunningCommandSummary[] | undefined =
           result.background_processes ?? reviewedBackground;
-        let bgCheckUnknown = false;
-        for (;;) {
-          const force = await options.confirm({
-            title: "Delete project",
-            message: forceRemovalMessage(result, fallbackBg, bgCheckUnknown),
-            okLabel: "Delete anyway",
-          });
-          if (!force) return;
-          if (typeof client.listProjectBackgroundProcesses === "function") {
-            const liveCheck = await checkProjectRunningCommands(client, projectId);
-            if (liveCheck.status === "unknown") {
-              if (!bgCheckUnknown) {
-                bgCheckUnknown = true;
-                continue;
-              }
-            } else if (
-              !sameRunningCommandList(fallbackBg ?? [], liveCheck.processes)
-            ) {
-              bgCheckUnknown = false;
-              fallbackBg = liveCheck.processes;
-              result = { ...result, background_processes: [...liveCheck.processes] };
-              continue;
-            }
-          }
+        const force = await options.confirm({
+          title: "Delete project",
+          message: forceRemovalMessage(result, fallbackBg),
+          okLabel: "Delete anyway",
+        });
+        if (!force) return;
+        const dependentsDigest = result.dependents_digest?.trim();
+        if (!dependentsDigest) {
           break;
         }
-        request = { ...request, force: true, operation_id: newID() };
+        request = {
+          ...request,
+          force: true,
+          dependents_digest: dependentsDigest,
+          operation_id: newID(),
+        };
         result = await settle(client, projectId, request);
       }
       pending.delete(projectId);

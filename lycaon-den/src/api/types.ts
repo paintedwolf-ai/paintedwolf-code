@@ -14804,6 +14804,8 @@ export interface components {
             assessment_token: string;
             remove_extensions: string[];
             force: boolean;
+            /** @description Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present. */
+            dependents_digest?: string;
         };
         /** @description Live host-owned progress; absent once the recorded operation settles. */
         ProjectRemovalProgress: {
@@ -14838,6 +14840,8 @@ export interface components {
             overlays: number;
             /** @description Running background commands in this project that blocked an unforced removal. */
             background_processes?: components["schemas"]["ProjectBackgroundProcess"][];
+            /** @description Canonical digest of the enumerated in-flight dependents when failure_code is root_busy. */
+            dependents_digest?: string;
         };
         AgentContextInstruction: {
             /** @description Root-relative AGENTS.md path in runtime precedence order. */
@@ -23700,7 +23704,7 @@ export interface operations {
             query?: {
                 /** @description When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. */
                 force?: boolean;
-                /** @description Optional canonical digest of the reviewed dependents from a prior root_busy response. When supplied with force=true, the detach proceeds only if the live dependents under admission still match this digest; otherwise the host returns 409 root_busy with the refreshed dependents before any cancellation. */
+                /** @description Canonical digest of the reviewed dependents from a prior root_busy response. Required when force=true and dependents are present; if omitted or stale under admission, the host returns 409 root_busy with the refreshed dependents before any cancellation. */
                 dependents_digest?: string;
             };
             header?: never;

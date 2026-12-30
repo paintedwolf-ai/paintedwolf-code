@@ -135,9 +135,6 @@ describe("workspace root detach running commands", () => {
         }),
       )
       .mockResolvedValueOnce(undefined);
-    seams.listBg
-      .mockResolvedValueOnce({ processes: [bg1, bg2] })
-      .mockResolvedValueOnce({ processes: [bg1, bg2] });
     seams.confirm.mockResolvedValue(true);
 
     const refreshProject = vi.fn(async () => undefined);
@@ -152,6 +149,7 @@ describe("workspace root detach running commands", () => {
     });
     await lifecycle.detachProjectRoot("project", "root-2");
     expect(refreshProject).toHaveBeenCalledWith("project");
+    expect(seams.listBg).not.toHaveBeenCalled();
     expect(seams.confirm).toHaveBeenCalledTimes(2);
     expect(seams.confirm.mock.calls[0]?.[0]?.message).toContain(
       "1 background command bound to this folder will stop:",
@@ -160,7 +158,10 @@ describe("workspace root detach running commands", () => {
       "2 background commands bound to this folder will stop:",
     );
     expect(seams.detachRoot).toHaveBeenNthCalledWith(1, "project", "root-2");
-    expect(seams.detachRoot).toHaveBeenNthCalledWith(2, "project", "root-2");
+    expect(seams.detachRoot).toHaveBeenNthCalledWith(2, "project", "root-2", {
+      force: true,
+      dependentsDigest: "digest-bg1",
+    });
     expect(seams.detachRoot).toHaveBeenNthCalledWith(3, "project", "root-2", {
       force: true,
       dependentsDigest: "digest-bg1-bg2",
@@ -177,18 +178,20 @@ describe("workspace root detach running commands", () => {
     expect(seams.detachRoot).toHaveBeenCalledTimes(1);
   });
 
-  it("fails closed without forcing detach when relisting background processes fails", async () => {
+  it("relies on host dependents_digest admission without calling listProjectBackgroundProcesses", async () => {
     vi.clearAllMocks();
-    seams.detachRoot.mockRejectedValueOnce(
-      new LycaonApiError("Folder is in use", 409, "root_busy", {
-        details: {
-          background_processes: [{ process_id: "bg_1", handle: "bg_1", command: "npm run dev", root_id: "root-2" }],
-          dependents_digest: "digest-1",
-        },
-      }),
-    );
+    seams.detachRoot
+      .mockRejectedValueOnce(
+        new LycaonApiError("Folder is in use", 409, "root_busy", {
+          details: {
+            background_processes: [{ process_id: "bg_1", handle: "bg_1", command: "npm run dev", root_id: "root-2" }],
+            dependents_digest: "digest-1",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(undefined);
     seams.confirm.mockResolvedValueOnce(true);
-    seams.listBg.mockRejectedValueOnce(new Error("host unreachable"));
+    seams.listBg.mockRejectedValueOnce(new Error("should not be called"));
 
     const refreshProject = vi.fn(async () => undefined);
     const lifecycle = createRoot((dispose) => {
@@ -201,10 +204,13 @@ describe("workspace root detach running commands", () => {
       });
     });
 
-    await expect(lifecycle.detachProjectRoot("project", "root-2")).rejects.toThrow("host unreachable");
-    expect(seams.detachRoot).toHaveBeenCalledTimes(1);
-    expect(seams.detachRoot).toHaveBeenCalledWith("project", "root-2");
-    expect(refreshProject).not.toHaveBeenCalled();
+    await lifecycle.detachProjectRoot("project", "root-2");
+    expect(seams.listBg).not.toHaveBeenCalled();
+    expect(seams.detachRoot).toHaveBeenNthCalledWith(2, "project", "root-2", {
+      force: true,
+      dependentsDigest: "digest-1",
+    });
+    expect(refreshProject).toHaveBeenCalledWith("project");
   });
 
   it("requires fresh consent when host admission rejects a stale digest for changed non-process dependents", async () => {
