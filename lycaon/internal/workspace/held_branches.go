@@ -99,7 +99,7 @@ func (m *Manager) recoverHeldBranch(ctx context.Context, root string) error {
 	if mounted {
 		return markBranchNeedsRebuild(m.stateRoot, root)
 	}
-	meta, err := readJobMetaFromRoot(m.stateRoot, root)
+	meta, err := ReadBranchMeta(m.stateRoot, root)
 	if err != nil {
 		return err
 	}

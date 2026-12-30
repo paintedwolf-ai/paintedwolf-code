@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -345,6 +346,23 @@ func (r *ProcessLifecycle) StopUnderRoot(
 		}
 	}
 	return nil
+}
+
+// stopAll stops every listed process and returns whatever any stop left running.
+func (r *ProcessLifecycle) stopAll(ctx context.Context, procs []*Process, reason TerminationReason) error {
+	for _, proc := range procs {
+		r.killProcess(proc, reason)
+	}
+	var left []error
+	for _, proc := range procs {
+		if err := r.awaitSettled(ctx, proc); err != nil {
+			return errors.Join(append(left, err)...)
+		}
+		r.jobs.mu.Lock()
+		left = append(left, proc.stopLeft)
+		r.jobs.mu.Unlock()
+	}
+	return errors.Join(left...)
 }
 
 // awaitSettled waits for process exit and output drain under the caller's deadline.

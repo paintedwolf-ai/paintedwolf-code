@@ -124,6 +124,8 @@ func Unavailable(reason Reason) End {
 // Recorder commits each record before it returns.
 type Recorder interface {
 	Start(ctx context.Context, start Start) (Run, error)
+	// Background records that the starting call returned before the run's end.
+	Background(ctx context.Context, run Run) error
 	// End writes the attempt's first terminal record and reports whether this
 	// call wrote it. Later reports, and reports from another boot, write nothing.
 	// An end that could not be written stays owed.
