@@ -91,10 +91,14 @@ func (f *workerToolsFixture) deliver(t *testing.T, jobID string) { f.deliverWith
 // non-empty checkpoint leaves its changes pending.
 func (f *workerToolsFixture) deliverWith(t *testing.T, jobID, checkpoint string) {
 	t.Helper()
+	var scope *api.TaskScope
+	if checkpoint != "" {
+		scope = &api.TaskScope{Mode: api.TaskScopeModeWrite}
+	}
 	testutil.FailErr(t, "insert job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
 		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 		AgentType: "repo-researcher", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
-		Prompt: "survey", Brief: "survey",
+		Scope: scope, Prompt: "survey", Brief: "survey",
 	}))
 	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, f.workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit", err)

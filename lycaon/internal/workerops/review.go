@@ -3,7 +3,10 @@ package workerops
 import (
 	"context"
 	"errors"
+	"slices"
+
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 )
 
 // ErrReviewNoChanges refuses a review of a result whose round changed nothing:
@@ -53,6 +56,14 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 		}
 		if !source.Changed() {
 			return workerrecords.ReviewSubject{}, ErrReviewNoChanges
+		}
+		rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
+		if err != nil {
+			return workerrecords.ReviewSubject{}, err
+		}
+		ops := workerstate.DeriveResult(snap.Facts, rf)
+		if !slices.Contains(ops, workerstate.OpReview) {
+			return workerrecords.ReviewSubject{}, resultRefusal(snap, ref.ResultID, rf, ops, workerstate.OpReview)
 		}
 		return workerrecords.ReviewSubject{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID, CheckpointID: source.CheckpointID}, nil
 	}

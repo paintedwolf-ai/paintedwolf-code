@@ -148,6 +148,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	testutil.FailErr(t, "read result", f.db.QueryRowContext(t.Context(), `SELECT id FROM worker_results WHERE worker_job_id = 'job-1'`).Scan(&resultID))
 	_, err = f.run(t, ShelveOverlayTool, "call-shelve", map[string]any{"overlay_id": resultID, "reason": "later"})
 	testutil.FailErr(t, "shelve the failed round's changes", err)
+	testutil.FailErr(t, "deliver job-1 outcome", f.queue.MarkOutcomeDelivered(t.Context(), "job-1"))
 
 	f.claimRound(t, "job-2")
 	won, err = f.queue.store.CancelJob(t.Context(), "job-2", nil, keptChanges{checkpointID: "checkpoint-2"})
