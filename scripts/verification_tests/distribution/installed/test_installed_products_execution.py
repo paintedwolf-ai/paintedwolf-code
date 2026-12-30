@@ -242,3 +242,12 @@ class InstalledProductTests(unittest.TestCase):
                 run(binding, "ocr-observer", ["--list-langs"])
             self.assertEqual(captured_env["TESSDATA_PREFIX"], str(root / "engine-root/ocr/tessdata"))
             self.assertEqual(captured_env["OMP_THREAD_LIMIT"], "1")
+
+    def test_binding_with_recovery_case_input_dispatches_to_interrupted_recovery(self):
+        from scripts.linux_release.installed_cases import desktop_git_recovery, interrupted_recovery
+        binding = {"case_inputs": {"recovery": {"fixture": "ok"}}}
+        sentinel = ({"dispatched": True}, {"stdout.log": b"ok"})
+        with patch.object(interrupted_recovery, "run", return_value=sentinel) as recovery_run:
+            result = desktop_git_recovery._run_interrupted_capture_and_restore(binding)
+        self.assertEqual(result, sentinel)
+        recovery_run.assert_called_once_with(binding)

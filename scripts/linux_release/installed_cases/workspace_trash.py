@@ -775,13 +775,19 @@ def execute_same_and_cross_volume_trash(binding: dict, root: Path) -> dict:
                         observations["cross_volume_trashed_entry"] = cv_entry
                         observations["sub_assertions"]["cross_volume_trash"] = "passed"
                     finally:
-                        shutil.rmtree(cv_proj, ignore_errors=True)
+                        cleanup_errors: list[str] = []
+                        try:
+                            shutil.rmtree(cv_proj)
+                        except OSError as rm_err:
+                            cleanup_errors.append(f"rmtree {cv_proj}: {rm_err}")
                         if cv_entry is not None:
                             for key in ("trash_file", "trash_info"):
                                 try:
                                     Path(cv_entry[key]).unlink(missing_ok=True)
-                                except OSError:
-                                    pass
+                                except OSError as unlink_err:
+                                    cleanup_errors.append(f"unlink {cv_entry[key]}: {unlink_err}")
+                        if cleanup_errors:
+                            observations.setdefault("cleanup_errors", []).extend(cleanup_errors)
             except CaseUnavailable as cv_err:
                 observations["sub_assertions"]["cross_volume_trash"] = f"unverified: {cv_err}"
                 observations["reason"] = str(cv_err)
