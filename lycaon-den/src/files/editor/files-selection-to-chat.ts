@@ -18,7 +18,7 @@ export type EditorSelectionRange = {
 export function editorSelectionRange(view: EditorView): EditorSelectionRange {
   const sel = view.state.selection.main;
   const fromLine = view.state.doc.lineAt(sel.from).number;
-  const toLine = view.state.doc.lineAt(sel.to).number;
+  const toLine = view.state.doc.lineAt(sel.empty ? sel.to : sel.to - 1).number;
   const start = Math.min(fromLine, toLine);
   const end = Math.max(fromLine, toLine);
   return { startLine: start, endLine: end, empty: sel.empty };

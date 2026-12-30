@@ -223,6 +223,9 @@ export function FileVersionPicker(props: Props) {
             class="den-file-version__restore"
             data-testid="file-version-restore-row"
             aria-label={`Restore this version of the file`}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+            }}
             onClick={(event) => {
               event.stopPropagation();
               dismiss();
@@ -286,6 +289,9 @@ export function FileVersionPicker(props: Props) {
             class="den-file-version__restore"
             data-testid="file-version-restore-row"
             aria-label={`Restore the file as commit ${shortCommit(commit.commit)} holds it`}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+            }}
             onClick={(event) => {
               event.stopPropagation();
               dismiss();
