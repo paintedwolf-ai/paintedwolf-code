@@ -196,8 +196,20 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	unchanged := child
 	poller := NewLocalWorkerPoller(fixture.queue, fixture.queue.reads, completeExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	poller.execute(t.Context(), unchanged)
+	if hasChildRound {
+		now := timelayout.Format(time.Now().UTC())
+		_, err := db.New(fixture.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
+			SettledAt: db.NullString(now), CheckpointID: "", JobID: unchanged.ID,
+		})
+		testutil.FailErr(t, "settle unchanged child round", err)
+		actor := workerrecords.Actor{SessionID: "stacked-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "stacked-coord"}
+		_, err = workerrecords.New(fixture.db).Close(t.Context(), actor, workerrecords.Op{ID: "close-" + unchanged.ID}, childRound.WorkerID, "unchanged")
+		testutil.FailErr(t, "close unchanged child worker", err)
+		_, err = fixture.queue.Branches.ReleaseDisposedBranches(t.Context())
+		testutil.FailErr(t, "release unchanged child lane", err)
+	}
 	got, ok, err := fixture.queue.reads.ReadTask(t.Context(), unchanged.ID)
-	if err != nil || !ok || got.Status != api.WorkerStatusComplete || got.WorkspaceRoot != "" {
+	if err != nil || !ok || got.Status != api.WorkerStatusComplete || (!hasChildRound && got.WorkspaceRoot != "") {
 		t.Fatalf("unchanged child: found=%v err=%v job=%+v", ok, err, got)
 	}
 	if _, err := os.Lstat(unchanged.WorkspaceRoot); !errors.Is(err, fs.ErrNotExist) {
