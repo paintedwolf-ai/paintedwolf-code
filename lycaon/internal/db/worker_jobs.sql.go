@@ -673,21 +673,6 @@ func (q *Queries) GetWorkerJobBySourceToolCall(ctx context.Context, arg GetWorke
 	return i, err
 }
 
-const hasWorkerOutcomeDelivery = `-- name: HasWorkerOutcomeDelivery :one
-SELECT EXISTS(
-    SELECT 1 FROM worker_current_outcomes
-    WHERE worker_job_id = ?
-      AND delivered_at IS NOT NULL
-)
-`
-
-func (q *Queries) HasWorkerOutcomeDelivery(ctx context.Context, workerJobID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, hasWorkerOutcomeDelivery, workerJobID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const insertCanceledWorkerResult = `-- name: InsertCanceledWorkerResult :exec
 INSERT INTO worker_results (
     id, worker_job_id, worker_attempt_id, status, result_json, error, failure_json, created_at
@@ -2231,9 +2216,13 @@ func (q *Queries) MarkWorkerCurrentOutcomeDelivered(ctx context.Context, arg Mar
 const markWorkerDecisionDelivered = `-- name: MarkWorkerDecisionDelivered :execrows
 UPDATE worker_decisions
 SET delivered_at = ?1
-WHERE job_id = ?2
-  AND id = ?3
-  AND delivered_at IS NULL
+WHERE worker_decisions.job_id = ?2
+  AND worker_decisions.id = ?3
+  AND worker_decisions.delivered_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM worker_current_outcomes
+      WHERE outcome_kind = 'decision' AND outcome_id = worker_decisions.id
+  )
 `
 
 type MarkWorkerDecisionDeliveredParams struct {
@@ -2253,9 +2242,13 @@ func (q *Queries) MarkWorkerDecisionDelivered(ctx context.Context, arg MarkWorke
 const markWorkerResultDelivered = `-- name: MarkWorkerResultDelivered :execrows
 UPDATE worker_results
 SET delivered_at = ?1
-WHERE worker_job_id = ?2
-  AND id = ?3
-  AND delivered_at IS NULL
+WHERE worker_results.worker_job_id = ?2
+  AND worker_results.id = ?3
+  AND worker_results.delivered_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM worker_current_outcomes
+      WHERE outcome_kind = 'result' AND outcome_id = worker_results.id
+  )
 `
 
 type MarkWorkerResultDeliveredParams struct {
