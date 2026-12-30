@@ -120,8 +120,16 @@ func TestAwaitFaultRetryReportsSilenceWithNoStatus(t *testing.T) {
 }
 
 func TestAwaitFaultRetryWithoutObserverStillSleeps(t *testing.T) {
-	if err := AwaitFaultRetry(context.Background(), retryTestPolicy(), 0, statusFault(429, nil)); err != nil {
+	var slept time.Duration
+	policy := retryTestPolicy().BindClockAndSleep(nil, func(_ context.Context, d time.Duration) error {
+		slept += d
+		return nil
+	}, func(time.Duration) time.Duration { return 0 })
+	if err := AwaitFaultRetry(context.Background(), policy, 0, statusFault(429, nil)); err != nil {
 		t.Fatalf("AwaitFaultRetry with no observer = %v want nil", err)
+	}
+	if slept <= 0 {
+		t.Fatalf("AwaitFaultRetry without observer slept %v, want > 0", slept)
 	}
 }
 

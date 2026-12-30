@@ -119,13 +119,26 @@ func TestResponseFormatDriverParity(t *testing.T) {
 
 			switch tc.want {
 			case projectsSchema:
-				if !strings.Contains(body, `"`+field+`"`) {
-					t.Fatalf("%s must carry ResponseFormat in %q: %s", tc.driver, field, body)
+				var payload map[string]any
+				if err := json.Unmarshal([]byte(body), &payload); err != nil {
+					t.Fatalf("%s invalid JSON body: %v", tc.driver, err)
 				}
-				// The schema document itself has to survive, not just the envelope:
-				// a driver that sends an empty or renamed constraint constrains nothing.
-				if !strings.Contains(body, `"required"`) || !strings.Contains(body, `"items"`) {
-					t.Fatalf("%s dropped the schema document from %q: %s", tc.driver, field, body)
+				var gotSchema map[string]any
+				switch tc.driver {
+				case "openai-compat":
+					rfObj, _ := payload["response_format"].(map[string]any)
+					jsObj, _ := rfObj["json_schema"].(map[string]any)
+					gotSchema, _ = jsObj["schema"].(map[string]any)
+				case "ollama":
+					gotSchema, _ = payload["format"].(map[string]any)
+				}
+				if gotSchema == nil {
+					t.Fatalf("%s schema missing at expected wire location in %q: %s", tc.driver, field, body)
+				}
+				props, _ := gotSchema["properties"].(map[string]any)
+				propA, _ := props["a"].(map[string]any)
+				if _, hasReq := gotSchema["required"]; !hasReq || propA == nil || propA["items"] == nil {
+					t.Fatalf("%s dropped schema properties/required at %q: %#v", tc.driver, field, gotSchema)
 				}
 			case projectsJSONOnly:
 				if !strings.Contains(body, `"`+field+`"`) {
