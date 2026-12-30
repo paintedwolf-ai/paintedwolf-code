@@ -514,7 +514,7 @@ func TestPromoteOverlayUnfinishedTransactionKeepsResultAndLandsAfterRecovery(t *
 		Queue:    q.reads,
 		Branches: q.Branches,
 		Store:    fixture.promotions,
-		Reject:   mergeRejectFmt(t),
+		Reject:   overlayRejectFormatter(t),
 		DataDir:  dataDir,
 	}
 
@@ -559,7 +559,7 @@ func TestPromoteOverlayUnfinishedTransactionKeepsResultAndLandsAfterRecovery(t *
 		t.Fatalf("worker task status after refused landing = %+v, want pending", task)
 	}
 
-	found, err := recoverPromoteTransaction(ctx, dataDir, jobID, PromoteRoots{Primary: primary}, task)
+	found, err := recoverPromoteTransaction(ctx, dataDir, jobID, PromoteRootsForTask(task, nil), task)
 	testutil.FailErr(t, "recoverPromoteTransaction", err)
 	if !found {
 		t.Fatal("recoverPromoteTransaction did not find seeded unfinished transaction")
