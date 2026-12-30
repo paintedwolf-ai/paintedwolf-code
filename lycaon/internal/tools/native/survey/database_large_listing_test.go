@@ -384,10 +384,11 @@ func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComple
 	boundary := testfixture.Boundary(t)
 	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
 	testutil.FailErr(t, "scope", err)
-	// Tight Working budget: enough for listing 401 files (~240 KiB), LoadLimited,
-	// and one small folder, but smaller than moduleInventory's charge over 400
-	// Python files (~400 KiB). Retained syntax uses its own account, matching production.
-	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 400 << 10, State: 64 << 20})
+	// Working budget = shell sessionBytes (7 MiB + 32 KiB) + 368 KiB headroom:
+	// enough for listing 401 files (~240 KiB), LoadLimited, and one small folder,
+	// but smaller than moduleInventory's charge over 400 Python files (~400 KiB).
+	// Retained syntax uses its own account, matching production command_database.
+	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: (7 << 20) + (400 << 10), State: 64 << 20})
 	testutil.FailErr(t, "program memory", err)
 	retainedMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
 	testutil.FailErr(t, "retained memory", err)
