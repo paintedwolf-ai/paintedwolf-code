@@ -21,8 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/workcount"
-
-	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 const (
