@@ -3142,10 +3142,10 @@
       "summary": "State tracking tools are forbidden in spec posture"
     },
     "SPEC_POSTURE_STUB_REQUIRED": {
-      "branch_instruction": "Complete the Phase 1 blueprint stub before critics; research workers can start without it",
+      "branch_instruction": "Complete the blueprint stub before critics; research workers can start without it",
       "category": "recoverable",
       "emit": "rule:spec",
-      "summary": "Phase 1 plan stub required before starting a critic"
+      "summary": "Plan stub required before starting a critic"
     },
     "SPEC_POSTURE_UNRESOLVED": {
       "branch_instruction": "Establish spec posture before high-risk tools",
