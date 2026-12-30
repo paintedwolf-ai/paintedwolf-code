@@ -899,8 +899,7 @@ func checkWritesAfterHigherOrdinalDownloads(t *testing.T, ctx context.Context, s
 		t.Fatalf("bh3 = %q, want http_response#3", bh3)
 	}
 	gh4, err := s.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: sessB.ID, ProjectDir: dir}, evidence.ProgramHTTPProvenance{
-		ObservedURLs: []string{"https://gamma.external.example/v1/curl.txt"},
-		CustodyPaths: []string{"gamma.txt"},
+		Origins: []evidence.FileOrigin{{Path: "gamma.txt", URLs: []string{"https://gamma.external.example/v1/curl.txt"}}},
 	})
 	testutil.FailErr(t, "CommitProgramHTTPProvenance gamma.txt", err)
 	if gh4 != "http_response#4" {
@@ -1147,8 +1146,7 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 		t.Fatal("whole-file write commit must fail closed when allocating CustodySeq over corrupt custody metadata")
 	}
 	if _, err := store.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: dir}, evidence.ProgramHTTPProvenance{
-		ObservedURLs: []string{"https://blocked.external.example/v1/file.txt"},
-		CustodyPaths: []string{"legacy.txt"},
+		Origins: []evidence.FileOrigin{{Path: "legacy.txt", URLs: []string{"https://blocked.external.example/v1/file.txt"}}},
 	}); err == nil {
 		t.Fatal("file-saving CommitProgramHTTPProvenance must fail closed when allocating CustodySeq over corrupt custody metadata")
 	}

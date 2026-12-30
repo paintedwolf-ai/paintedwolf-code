@@ -102,7 +102,7 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 	store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
 	spill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString("blocked output"))), tooloutput.StreamSpillOptions{Store: store, ClaimID: runningChild.Invocation().Identity.ExecutionID + ":blocked", MaximumBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
 	testutil.FailErr(t, "retain candidate stream", err)
-	if _, _, err := f.recorder.AttachProgramOutput(t.Context(), f.program, invocation.RetainedOutput{ExecutionID: runningChild.Invocation().Identity.ExecutionID, Stream: "stdout", Reference: "output:blocked", Complete: true}, spill, quota); err == nil {
+	if _, err := f.recorder.AttachProgramOutput(t.Context(), f.program, invocation.RetainedOutput{ExecutionID: runningChild.Invocation().Identity.ExecutionID, Stream: "stdout", Reference: "output:blocked", Complete: true}, spill, quota); err == nil {
 		t.Fatal("AttachProgramOutput consumed terminal settlement reserve")
 	}
 	testutil.FailErr(t, "close unattached candidate stream", spill.Close())
@@ -225,9 +225,8 @@ func TestProgramDeliveryReceiptFaultPreservesOwnerAcknowledgementAndReconcilesOn
 	child := f.child(t)
 	quota := &outputQuota{}
 	store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
-	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, quota)
+	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", quota)
 	testutil.FailErr(t, "admit output lifetime", err)
-	testutil.FailErr(t, "restore empty output set", lifetime.Restore(t.Context()))
 
 	const body = "alpha\nbeta\n"
 	sum := sha256.Sum256([]byte(body))

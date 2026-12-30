@@ -77,8 +77,8 @@ func bindProgramRunOwners(
 ) (context.Context, ProgramOwners, *commandFailureAttempt, *programVerificationSource, error) {
 	run.windows = &tools.ProgramWindows{}
 	ctx = tools.WithProgramWindows(ctx, run.windows)
-	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, root, path string) error {
-		run.observeProvenanceFileRead(ctx, root, path)
+	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, path string) error {
+		run.observeProvenanceFileRead(ctx, path)
 		return nil
 	})
 	failureAttempt, verification, err := beginProgramAttempt(ctx, r.FailureTracker, tc, args, paths.Cwd().Abs)
@@ -94,7 +94,7 @@ func bindProgramRunOwners(
 		}
 	}
 	run.executor, run.registry, run.recorder, run.supervisor, run.progress = r.Executor, r.Registry, r.Recorder, r.Supervisor, r.Progress
-	run.sessions, run.custody = r.Sessions, r.Provenance
+	run.sessions, run.custody, run.provenance.fallback = r.Sessions, r.Provenance, r.Provenance
 	run.externalHidden = r.ExternalHidden
 	run.pythonRunner = r.PortablePython
 	run.publishDocument = owners.PublishDocument

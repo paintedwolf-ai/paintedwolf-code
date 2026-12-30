@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -57,22 +58,33 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof)
-	if err != nil {
-		return ExtractResult{}, err
-	}
 	budget, err := newExtractBudget(size)
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
-	if err := spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard); err != nil {
+	recordOrigins, err := evidence.BeginFileChanges(ctx)
+	if err != nil {
+		return ExtractResult{}, err
+	}
+	defer func() {
+		if changes := budget.originChanges(archive.Abs); len(changes) > 0 {
+			recordOrigins(changes...)
+		}
+	}()
+	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof, budget)
+	if err != nil {
+		return ExtractResult{}, err
+	}
+	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), archiveAbs: archive.Abs, strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
+	err = spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
+	if err != nil {
 		afterSuccessfulMutationResolved(ctx, tctx, dest)
 		return ExtractResult{}, extractionFailure(err, relArchive, relDest, budget)
 	}
-	resp := ExtractResult{Path: relArchive, Dest: relDest, Extracted: budget.out, Entries: budget.entries, Bytes: budget.bytes, Skipped: budget.skipped}
-	mutLocations := make([]mutationLocation, 0, max(1, len(budget.out)))
-	for _, e := range budget.out {
+	extracted := budget.extractedResults()
+	resp := ExtractResult{Path: relArchive, Dest: relDest, Extracted: extracted, Entries: budget.entries, Bytes: budget.bytes, Skipped: budget.skipped}
+	mutLocations := make([]mutationLocation, 0, max(1, len(extracted)))
+	for _, e := range extracted {
 		if p := strings.TrimSpace(e.Path); p != "" {
 			loc := resolvedMutationLocation(dest)
 			loc.scopeRel = filepath.ToSlash(filepath.Join(dest.ScopeRel, p))
@@ -105,9 +117,12 @@ func extractionFailure(cause error, archive, dest string, budget *extractBudget)
 	}
 	data["dest"] = dest
 	data["extracted_entries"], data["extracted_bytes"] = budget.entries, budget.bytes
-	paths := make([]string, 0, len(budget.out))
-	for _, entry := range budget.out {
-		paths = append(paths, filepath.ToSlash(filepath.Join(dest, entry.Path)))
+	paths := make([]string, 0, len(budget.made))
+	for _, entry := range budget.made {
+		if entry.auxiliary {
+			continue
+		}
+		paths = append(paths, filepath.ToSlash(filepath.Join(dest, entry.rel)))
 	}
 	data["extracted_paths"] = paths
 	sample := extractionPathSample(paths)
@@ -117,6 +132,7 @@ func extractionFailure(cause error, archive, dest string, budget *extractBudget)
 	if original == nil {
 		data["reason"] = cause.Error()
 	}
+	reject.BeforeEffect = !budget.hasEffect()
 	reject.Data = data
 	return errors.Join(&reject, cause)
 }
@@ -163,7 +179,7 @@ func (t *ExtractArchiveTool) loadArchive(ctx context.Context, tctx tools.ToolCon
 	return resolved, relSlash, info.Size(), nil
 }
 
-func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolContext, relPath, profileID string) (projectpaths.Resolved, string, error) {
+func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolContext, relPath, profileID string, budget *extractBudget) (projectpaths.Resolved, string, error) {
 	if sandbox.HasParentTraversal(relPath) {
 		return projectpaths.Resolved{}, "", toolkit.PathEscapeReject(relPath)
 	}
@@ -176,8 +192,12 @@ func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolCon
 	info, err := os.Lstat(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if _, err := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), 0o755); err != nil {
-				return projectpaths.Resolved{}, "", fmt.Errorf("extract dest %s: %w", relPath, err)
+			created, mkErr := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), 0o755)
+			if created > 0 && budget != nil {
+				budget.addAuxiliaryDir(relSlash, resolved.Abs)
+			}
+			if mkErr != nil {
+				return projectpaths.Resolved{}, "", fmt.Errorf("extract dest %s: %w", relPath, mkErr)
 			}
 			return resolved, relSlash, nil
 		}

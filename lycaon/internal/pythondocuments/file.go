@@ -4,6 +4,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,6 +23,7 @@ type overlayFile struct {
 	writeOriginFrame *pythonruntime.DeclaredFrame
 	readSnapshot     []byte
 	hasReadSnapshot  bool
+	currentOrigins   func() []string
 
 	mu     sync.Mutex
 	offset int64
@@ -40,6 +42,16 @@ func (f *overlayFile) canRead() bool {
 
 func (f *overlayFile) canWrite() bool {
 	return f.flags&(pythonruntime.OpenWrite|pythonruntime.OpenAppend) != 0
+}
+
+func appendUniqueOrigins(dst []string, urls ...string) []string {
+	for _, u := range urls {
+		if u == "" || slices.Contains(dst, u) {
+			continue
+		}
+		dst = append(dst, u)
+	}
+	return dst
 }
 
 func (f *overlayFile) readableDataLocked() []byte {
@@ -108,6 +120,10 @@ func (f *overlayFile) Write(p []byte) (int, pythonruntime.Errno) {
 	n := copy(f.node.data[f.offset:], p)
 	f.offset += int64(n)
 	f.node.contentModified = true
+	if n > 0 && f.currentOrigins != nil {
+		f.node.originURLs = appendUniqueOrigins(f.node.originURLs, f.currentOrigins()...)
+		f.node.originTracked = true
+	}
 	f.node.modTime = f.adapter.now().UTC()
 	f.node.mtimeExplicit = false
 	if f.node.writeOriginFrame == nil && f.writeOriginFrame != nil {
@@ -183,6 +199,15 @@ func (f *overlayFile) Truncate(size int64) pythonruntime.Errno {
 		f.node.dataShared = false
 	}
 	f.node.contentModified = true
+	if f.currentOrigins != nil {
+		if size == 0 {
+			f.node.keptHostContent = false
+			f.node.originURLs = appendUniqueOrigins(nil, f.currentOrigins()...)
+		} else {
+			f.node.originURLs = appendUniqueOrigins(f.node.originURLs, f.currentOrigins()...)
+		}
+		f.node.originTracked = true
+	}
 	f.node.modTime = f.adapter.now().UTC()
 	f.node.mtimeExplicit = false
 	if f.node.parentOpID == "" && f.parentOpID != "" {

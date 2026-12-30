@@ -30,6 +30,8 @@ func (p pipeProducer) MappingAdmission() (context.Context, *toolcontract.Program
 // PipeIdentity implements StreamPipeIdentity.
 func (p pipeProducer) PipeIdentity() any { return p.pipe.identity }
 
+func (p pipeProducer) AddOrigins(urls []string) { p.pipe.AddOrigins(urls) }
+
 // WithActivity binds inherited endpoints to the activity that now uses them.
 // The rendezvous reports only actual blocking, after checking readiness.
 func (streams Streams) WithActivity(activity *ExecutionWait) Streams {

@@ -19,10 +19,10 @@ import (
 )
 
 func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out *meteredOutput, stderr io.Writer, quiet bool, err error) (toolcontract.ProducerResult, error) {
+	reportPlacedFiles(ctx, res)
 	if err != nil {
-		return settleGitError(err, stderr, toolcontract.EffectNone)
+		return settleGitError(err, stderr, attemptCertainty(res))
 	}
-	reportObjectFlow(ctx, p, res.Paths)
 	diag := strings.TrimSpace(res.Diagnostics)
 	diagnostics := io.Writer(out)
 	if p.command.spec.Name == "git add" {
@@ -36,7 +36,11 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	case git.OperationFailed:
 		writeLine(stderr, diag)
 		code := max(res.ExitCode, 1)
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+		certainty := toolcontract.EffectNone
+		if len(res.Changed) > 0 {
+			certainty = toolcontract.EffectUnknown
+		}
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty}, nil
 	case git.OperationNoOp:
 		if !quiet && diag != "" {
 			writeLine(diagnostics, diag)
@@ -58,7 +62,15 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	}
 }
 
-func settleRestoreError(err error, stderr io.Writer) (toolcontract.ProducerResult, error) {
+// attemptCertainty is what a failed operation may have changed.
+func attemptCertainty(res git.OperationResult) toolcontract.EffectCertainty {
+	if res.Attempted {
+		return toolcontract.EffectUnknown
+	}
+	return toolcontract.EffectNone
+}
+
+func settleRestoreError(err error, stderr io.Writer, certainty toolcontract.EffectCertainty) (toolcontract.ProducerResult, error) {
 	var precondition *git.OperationError
 	if errors.As(err, &precondition) {
 		return settleMutationError(&toolrejection.ToolReject{
@@ -66,7 +78,7 @@ func settleRestoreError(err error, stderr io.Writer) (toolcontract.ProducerResul
 			Data: map[string]any{"reason": precondition.Reason, "paths": precondition.Paths, "tool": "git_restore"},
 		}, toolcontract.EffectNone)
 	}
-	return settleGitError(err, stderr, toolcontract.EffectNone)
+	return settleGitError(err, stderr, certainty)
 }
 
 func settleGitError(err error, stderr io.Writer, certainty toolcontract.EffectCertainty) (toolcontract.ProducerResult, error) {

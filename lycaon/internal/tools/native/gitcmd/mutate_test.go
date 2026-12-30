@@ -378,6 +378,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 		status       git.OperationStatus
 		diag         string
 		exitCode     int
+		changed      []git.ChangedFile
 		wantErr      bool
 		wantStatus   int
 		wantEffect   toolcontract.EffectCertainty
@@ -402,6 +403,10 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 			wantStatus: 2, wantEffect: toolcontract.EffectNone, wantStderr: "stash failed",
 		},
 		{
+			name: "failed_after_changing_files", status: git.OperationFailed, exitCode: 1, changed: []git.ChangedFile{{Path: "a.txt"}},
+			wantStatus: 1, wantEffect: toolcontract.EffectUnknown,
+		},
+		{
 			name: "undeclared_status_fails_with_unknown_effect", status: git.OperationStatus("undeclared"),
 			wantErr: true, wantEffect: toolcontract.EffectUnknown,
 		},
@@ -423,6 +428,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 						Attempted:   true,
 						ExitCode:    tc.exitCode,
 						Diagnostics: tc.diag,
+						Changed:     tc.changed,
 						Before:      git.RepositoryState{Stash: "deadbeefcafe"},
 					}, nil
 				},

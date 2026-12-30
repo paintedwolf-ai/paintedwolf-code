@@ -79,7 +79,18 @@ type OperationResult struct {
 	After         RepositoryState `json:"after"`
 	AfterObserved bool            `json:"after_observed"`
 	Paths         []string        `json:"reviewed_paths"`
-	Diagnostics   string          `json:"diagnostics,omitempty"`
+	// Changed are the reviewed work-tree files that differ from before, even when
+	// the operation failed.
+	Changed     []ChangedFile `json:"-"`
+	Diagnostics string        `json:"diagnostics,omitempty"`
+}
+
+// ChangedFile is a work-tree file after an operation. Reviewed says that it holds
+// exactly the content the operation was reviewed with, and Removed that there is
+// no file.
+type ChangedFile struct {
+	Path              string
+	Reviewed, Removed bool
 }
 
 // OperationError is a structured precondition, not a classification of Git stderr.
@@ -190,6 +201,8 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	// bounded context so the receipt still tells the user where the repository is.
 	observation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
+	var filesErr error
+	result.Changed, filesErr = observeFiles(repo.Root, p.files)
 	result.AfterObserved = false
 	result.After, err = readRepositoryState(observation, repo.Root)
 	notifyRepoChange(observation, repo.Root, repochange.HeadMoved)
@@ -203,9 +216,12 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 			result.Status = OperationFailed
 			result.Diagnostics += "\nGit state differs from the reviewed result."
 		}
-		if err := p.verifyFiles(observation, repo.Root); err != nil {
+		if filesErr == nil {
+			filesErr = p.verifyIndex(observation, repo.Root)
+		}
+		if filesErr != nil {
 			result.Status = OperationFailed
-			result.Diagnostics += "\n" + err.Error()
+			result.Diagnostics += "\n" + filesErr.Error()
 		}
 	}
 	return result, nil

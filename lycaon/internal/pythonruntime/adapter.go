@@ -102,6 +102,20 @@ const (
 	OpenNoFollow
 )
 
+// ReadsExistingContent reports whether opening an existing file with these
+// flags lets the caller observe its prior bytes. Write-only opens and
+// truncating opens (including read-write truncate such as "w+") cannot expose
+// prior content.
+func (f OpenFlags) ReadsExistingContent() bool {
+	if f&OpenTruncate != 0 {
+		return false
+	}
+	if f&OpenRead != 0 {
+		return true
+	}
+	return f&(OpenWrite|OpenCreate|OpenAppend) == 0
+}
+
 // OpenRequest describes a byte-oriented guest file open crossing into Go.
 type OpenRequest struct {
 	Path        string

@@ -26,9 +26,8 @@ func TestExecutionTransportPersistsAndOlderReceiptsReadCleanly(t *testing.T) {
 
 	quota := &outputQuota{}
 	store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
-	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, quota)
+	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", quota)
 	testutil.FailErr(t, "admit output lifetime", err)
-	testutil.FailErr(t, "restore output lifetime", lifetime.Restore(t.Context()))
 
 	transport := wire.CommandExecutionTransport{
 		Cause:        "endpoint_denied",

@@ -84,6 +84,10 @@ type FileCustody struct {
 	// this custody until a later whole-file record on that file replaces it.
 	Tree bool
 	Seq  int // positive monotonic per-session sequence when ReplacesWholeFileCustody is true
+	// CoversUpTo, when non-nil, bounds which earlier custody sequence numbers
+	// this record can supersede. A nil value is a legacy record covering up to
+	// its own Seq.
+	CoversUpTo *int
 }
 
 // ShowedLineNumbers reports whether the output behind this record let its reader
@@ -118,6 +122,16 @@ func (r *Record) setSourceRowIndex(idx int) {
 		r.sourceRowIndex = idx
 		r.hasSourceRowIndex = true
 	}
+}
+
+// EffectiveCoversUpTo returns the highest earlier custody sequence number that
+// r can supersede. Legacy records without an explicit bound cover up to Seq.
+func (r Record) EffectiveCoversUpTo() int {
+	if r.Custody.CoversUpTo != nil {
+		return *r.Custody.CoversUpTo
+	}
+	return r.Custody.Seq
+}
 }
 
 // Ledger is the handle-keyed evidence ledger for citation grounding.

@@ -3,6 +3,7 @@ package native
 import (
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -14,6 +15,22 @@ type UnpublishedWrite struct {
 	Result     WriteResult
 	rejectOnce sync.Once
 	reject     *toolrejection.ToolReject
+}
+
+// CommittedWrite is an error that came after the file held its new content.
+type CommittedWrite struct {
+	SHA256 string
+	Cause  error
+}
+
+func (e *CommittedWrite) Error() string { return e.Cause.Error() }
+func (e *CommittedWrite) Unwrap() error { return e.Cause }
+
+func committedWriteError(result fseffect.Result, err error) error {
+	if err == nil || !result.Publication.Committed() {
+		return err
+	}
+	return &CommittedWrite{SHA256: result.SHA256, Cause: err}
 }
 
 func (e *UnpublishedWrite) Error() string { return policycode.CommandPublicationPending.String() }

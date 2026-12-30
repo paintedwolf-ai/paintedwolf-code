@@ -143,9 +143,6 @@ func TestReviewedOwnerStartCommitsOneAtomicBoundary(t *testing.T) {
 							t.Fatalf("partial owner boundary: started=%t inputs=%d ref=%q trace=%d/%d", started, bodyCount, reference, afterEvents, afterBytes)
 						}
 					}
-					_, err = f.database.ExecContext(t.Context(), `DELETE FROM invocation_programs WHERE id=?`, f.program)
-					testutil.FailErr(t, "release fixture references", err)
-					testutil.FailErr(t, "collect retained owner input", capture.Outputs.Close(t.Context()))
 				})
 			}
 		}

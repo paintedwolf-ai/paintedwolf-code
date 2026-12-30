@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -578,6 +579,12 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			return Resolved{}, true, mErr
 		}
 	}
+	if area == projectroot.VirtualOutputLabel {
+		if err := refuseReleasedOutput(ctx, tctx, abs, scopeRel, modelPath); err != nil {
+			return Resolved{}, false, err
+		}
+	}
+	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
 	if host := strings.TrimSpace(tctx.Host.HostDataDir); toolOutput && host != "" && dir == filepath.Clean(host) && tooloutput.IsAgentWireSpillRel(scopeRel) {
 		// Spill files keep the host-data identity their bare spelling uses.
 		rootID = hostDataRootID
@@ -586,6 +593,22 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			strings.HasPrefix(scopeRel, tooloutput.PromoteSpillDir+"/")
 	}
 	return Resolved{Abs: abs, DisplayPath: display, ScopeRel: scopeRel, Root: projectroot.RootRef{ID: rootID, Label: area, Path: filepath.Clean(dir)}, External: true, Compressed: compressed, ToolOutput: toolOutput}, true, nil
+}
+
+// refuseReleasedOutput tells a file that made room for newer output from one
+// that never existed.
+func refuseReleasedOutput(ctx context.Context, tc tools.ToolContext, abs, rel, modelPath string) error {
+	if tc.Host.OutputReleased == nil {
+		return nil
+	}
+	if _, err := os.Lstat(abs); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	released, err := tc.Host.OutputReleased(ctx, rel)
+	if err != nil || !released {
+		return err
+	}
+	return &toolrejection.ToolReject{Code: policycode.SessionOutputUnavailable, Data: map[string]any{"path": modelPath, "output_released": true}}
 }
 
 // sessionRel selects the host directory that owns an operand's exact path.

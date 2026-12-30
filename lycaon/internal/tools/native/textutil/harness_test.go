@@ -51,6 +51,14 @@ func (q *spillQuota) ReserveSpill(_ context.Context, n int64) (func(), error) {
 	}, nil
 }
 
+func (q *spillQuota) ReserveFreeSpill(ctx context.Context, n int64) (func(), error) {
+	return q.ReserveSpill(ctx, n)
+}
+
+func (q *spillQuota) NewSpillHold() tooloutput.SpillHold {
+	return tooloutput.NewSimpleSpillHold(q)
+}
+
 // batchLog is the evaluator's nested-command port: every batch is recorded
 // with its own execution identity, and fixture commands write their argv.
 type batchLog struct {

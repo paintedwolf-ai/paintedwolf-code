@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
@@ -33,52 +34,50 @@ func (r *SQLRecorder) ProgramBlobStore(ctx context.Context, store blobstore.Stor
 		}
 		var present bool
 		// This store callback guards collection after individual operations end.
-		err := r.database.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM invocation_program_outputs WHERE blob_id=?)`, id).Scan(&present)
+		err := r.database.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM invocation_program_outputs WHERE blob_id=? AND state='present')`, id).Scan(&present)
 		return present, err
 	}
 	return store
 }
 
-// AttachProgramOutput durably names the SAME per-reference body claim before
-// TransferBody detaches its leases. On ambiguous commit error the wrapper remains
-// owned and must be reconciled, never discarded on the assumption of rollback.
+// AttachProgramOutput writes the row that owns a stored text from then on.
 // Returned mappings are the admitted durable attribution; callers must use this
 // decision for immediate source credit as well as subsequent receipt reads.
-func (r *SQLRecorder) AttachProgramOutput(ctx context.Context, programID string, output RetainedOutput, spill *tooloutput.StreamSpill, memory tooloutput.StreamMemoryAdmission) (*tooloutput.RetainedStreamBody, []toolcontract.StreamSourceMapping, error) {
+func (r *SQLRecorder) AttachProgramOutput(ctx context.Context, programID string, output RetainedOutput, spill *tooloutput.StreamSpill, memory tooloutput.StreamMemoryAdmission) ([]toolcontract.StreamSourceMapping, error) {
 	if r == nil || r.database == nil || spill == nil || memory == nil || programID == "" || output.Reference == "" {
-		return nil, nil, fmt.Errorf("output attachment requires receipt, stream and admission")
+		return nil, fmt.Errorf("output attachment requires receipt, stream and admission")
 	}
 	switch output.Stream {
 	case "stdout", "stderr":
 	case "effects":
 		if output.ExecutionID != "" || output.Reference != ProgramOutputReference(programID, "effects") {
-			return nil, nil, fmt.Errorf("changed files belong to the program under their own reference")
+			return nil, fmt.Errorf("changed files belong to the program under their own reference")
 		}
 	case "detail":
 		if output.ExecutionID == "" && output.Reference != deliveryWindowReference(programID, "stdout") && output.Reference != deliveryWindowReference(programID, "stderr") {
-			return nil, nil, fmt.Errorf("program detail requires a typed delivery descriptor")
+			return nil, fmt.Errorf("program detail requires a typed delivery descriptor")
 		}
 	case "source", "arguments":
 		if output.ExecutionID == "" {
-			return nil, nil, fmt.Errorf("output attachment requires receipt, stream and admission")
+			return nil, fmt.Errorf("output attachment requires receipt, stream and admission")
 		}
 	default:
-		return nil, nil, fmt.Errorf("invalid retained program stream")
+		return nil, fmt.Errorf("invalid retained program stream")
 	}
 	if output.Complete && !spill.Complete {
-		return nil, nil, fmt.Errorf("incomplete retained bytes cannot become complete output")
+		return nil, fmt.Errorf("incomplete retained bytes cannot become complete output")
 	}
 	// This bounds encoding scratch before json.Marshal duplicates candidate metadata.
 	limits, err := receiptLimits()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	omitMappings := int64(len(output.Mappings)) > limits.events
 	estimate := int64(4096)
 	for _, mapping := range output.Mappings {
 		p := mapping.Source
 		if !validDigest(p.SHA256) || p.SourceID == "" || p.Revision == "" || p.StartByte < 0 || p.EndByte < p.StartByte || mapping.SourceStartByte < p.StartByte || mapping.SourceEndByte < mapping.SourceStartByte || mapping.SourceEndByte > p.EndByte || mapping.OutputStartByte < 0 || mapping.OutputEndByte < mapping.OutputStartByte || mapping.OutputEndByte > spill.Blob.Size || mapping.SourceEndByte-mapping.SourceStartByte != mapping.OutputEndByte-mapping.OutputStartByte {
-			return nil, nil, fmt.Errorf("invalid exact source mapping")
+			return nil, fmt.Errorf("invalid exact source mapping")
 		}
 		stringsBytes := int64(len(p.SourceID)) + int64(len(p.Revision)) + int64(len(p.Representation)) + int64(len(p.SHA256))
 		if stringsBytes > max(0, limits.bytes-estimate-1024)/6 {
@@ -98,17 +97,17 @@ func (r *SQLRecorder) AttachProgramOutput(ctx context.Context, programID string,
 		release, err = memory.Reserve(ctx, 4096)
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if release == nil {
-		return nil, nil, fmt.Errorf("output metadata admission returned no lease")
+		return nil, fmt.Errorf("output metadata admission returned no lease")
 	}
 	defer release()
 	mappings, err := json.Marshal(output.Mappings)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	body, err := spill.TransferBody(ctx, func(ctx context.Context, reference tooloutput.RetainedStreamReference) error {
+	err = spill.Attach(ctx, func(ctx context.Context, reference tooloutput.RetainedStreamReference) error {
 		if output.RetentionClaimID != "" && output.RetentionClaimID != reference.RetentionClaimID {
 			return fmt.Errorf("output actual retention claim mismatch")
 		}
@@ -124,9 +123,9 @@ func (r *SQLRecorder) AttachProgramOutput(ctx context.Context, programID string,
 		return tx.Commit()
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return body, output.Mappings, nil
+	return output.Mappings, nil
 }
 
 // maxOutputPreviewBytes bounds the screened leading bytes a receipt page carries.
@@ -207,7 +206,7 @@ func insertProgramOutput(ctx context.Context, tx *sql.Tx, program string, output
 	if err := chargeProgramTrace(ctx, tx, program, events, bytes, traceChargeNonTerminal); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO invocation_program_outputs(id,program_id,execution_id,stream,reference,retention_claim_id,initiating_claim_id,blob_id,blob_json,complete,redacted,mappings_json,preview,preview_truncated,tail_preview,line_count,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, uuid.NewString(), program, execution, output.Stream, output.Reference, reference.RetentionClaimID, reference.InitiatingClaimID, reference.Blob.ID, string(blob), output.Complete, output.Redacted, mappings, preview, truncated, tail, lines, time.Now().UTC().Format(time.RFC3339Nano))
+	_, err = tx.ExecContext(ctx, `INSERT INTO invocation_program_outputs(id,program_id,execution_id,stream,reference,retention_claim_id,initiating_claim_id,blob_id,blob_json,complete,redacted,mappings_json,preview,preview_truncated,tail_preview,line_count,created_at,state,retained_bytes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, uuid.NewString(), program, execution, output.Stream, output.Reference, reference.RetentionClaimID, reference.InitiatingClaimID, reference.Blob.ID, string(blob), output.Complete, output.Redacted, mappings, preview, truncated, tail, lines, time.Now().UTC().Format(time.RFC3339Nano), outputspace.StatePresent, reference.DiskBytes)
 	return err
 }
 

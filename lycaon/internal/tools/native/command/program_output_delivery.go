@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -104,8 +106,13 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	if err := r.Provenance.CommitProgramPublication(ctx, target.SessionID, programID); err != nil {
 		return ProgramOutcome{}, err
 	}
-	if err := r.materializeProgramOutputs(ctx, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir); err != nil {
+	damaged, err := r.materializeProgramOutputs(ctx, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir)
+	if err != nil {
 		return ProgramOutcome{}, err
+	}
+	if damaged != "" {
+		_ = r.Provenance.MarkProgramPublicationDamaged(ctx, target.SessionID, programID, damaged)
+		return ProgramOutcome{}, fmt.Errorf("%w: %s", blobstore.ErrCorruptStream, damaged)
 	}
 	projection, err := r.Recorder.ProjectProgram(ctx, run.tc.Identity.SessionID, programID, receiptNonzeroExecutions)
 	if err != nil {
@@ -202,7 +209,7 @@ func (r *ProgramRuntime) retainScreenedOutput(ctx context.Context, run *programR
 	go func() {
 		spill, err := tooloutput.RetainScreenedStream(ctx, tooloutput.ScreenedReader(input), tooloutput.StreamSpillOptions{
 			Store: r.Recorder.ProgramBlobStore(ctx, r.Blobs), ClaimID: run.root.Identity.ProgramID + ":" + name,
-			MaximumBytes: maximum, PreviewBytes: 4 << 10, Admission: r.sessionResources(scope.SessionID), WorkingMemory: r.sessionResources(scope.SessionID), RetainedState: r.sessionResources(scope.SessionID),
+			MaximumBytes: maximum, PreviewBytes: 4 << 10, Published: true, Admission: r.sessionResources(scope.SessionID), WorkingMemory: r.sessionResources(scope.SessionID), RetainedState: r.sessionResources(scope.SessionID),
 		})
 		_ = input.CloseWithError(err)
 		done <- retained{spill, err}
@@ -233,9 +240,12 @@ func retainOutcome(spill *tooloutput.StreamSpill, screenErr error) (*tooloutput.
 		return spill, nil
 	}
 	if spill.Failure != nil {
-		return nil, errors.Join(spill.Failure, screenErr)
+		return nil, errors.Join(spill.Failure, screenErr, spill.Close())
 	}
-	return spill, screenErr
+	if screenErr != nil {
+		return nil, errors.Join(screenErr, spill.Close())
+	}
+	return spill, nil
 }
 
 type screenedProgramOutput struct {

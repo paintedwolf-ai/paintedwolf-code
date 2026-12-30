@@ -17,26 +17,26 @@ import (
 )
 
 // Restore restores explicit active-root paths in the index, the work tree or
-// both after host review, returning the restored paths.
-func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts git.GitRestoreOpts) ([]string, error) {
+// both after host review. The result accompanies an error too.
+func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts git.GitRestoreOpts) (git.OperationResult, error) {
 	hostRoot := tools.HostWriteRoot(tctx)
 	gitRoot, _, err := privategit.WorkerViewFolder(m.PrivateGit, hostRoot, tools.WorkerFolderName(tctx))
 	if err != nil {
-		return nil, err
+		return git.OperationResult{}, err
 	}
 	gitPaths := make([]string, 0, len(opts.Paths))
 	restored := make([]string, 0, len(opts.Paths))
 	for _, relPath := range opts.Paths {
 		if err := assertGitRestorePath(ctx, m.Boundary, tctx, relPath, tctx.ProfileID()); err != nil {
-			return nil, err
+			return git.OperationResult{}, err
 		}
 		resolved, err := projectpaths.ResolveWrite(ctx, m.Boundary, tctx, relPath)
 		if err != nil {
-			return nil, err
+			return git.OperationResult{}, err
 		}
 		gitPath, ok := gitRelativeWritePath(hostRoot, resolved.Abs)
 		if !ok {
-			return nil, &toolrejection.ToolReject{Code: policycode.GitRestorePathDenied, Data: map[string]any{"path": relPath}}
+			return git.OperationResult{}, &toolrejection.ToolReject{Code: policycode.GitRestorePathDenied, Data: map[string]any{"path": relPath}}
 		}
 		gitPaths = append(gitPaths, gitPath)
 		restored = append(restored, filepath.ToSlash(relPath))
@@ -47,23 +47,24 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 	}
 	if m.BeforeWorktree != nil {
 		if err := m.BeforeWorktree(ctx); err != nil {
-			return nil, err
+			return git.OperationResult{}, err
 		}
 	}
-	if err := m.Git.Restore(ctx, gitRoot, opts); err != nil {
+	result, err := m.Git.Restore(ctx, gitRoot, opts)
+	if err != nil {
 		var limitErr *git.RestorePathLimitError
 		if errors.As(err, &limitErr) {
-			return nil, &toolrejection.ToolReject{
+			return result, &toolrejection.ToolReject{
 				Code: policycode.GitRestoreBulkDenied,
 				Data: map[string]any{"max_paths": limitErr.Max, "requested": limitErr.Count},
 			}
 		}
-		return nil, err
+		return result, err
 	}
 	for _, path := range restored {
 		tctx.RecordSourcePath(path, api.NavigationEntryKindFile)
 	}
-	return restored, nil
+	return result, nil
 }
 
 func assertGitRestorePath(

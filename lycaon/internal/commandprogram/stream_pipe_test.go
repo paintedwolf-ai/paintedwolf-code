@@ -124,3 +124,20 @@ func TestByteBudgetOverflowCannotWrapAdmission(t *testing.T) {
 		t.Fatal("negative charge changed budget")
 	}
 }
+
+func TestBytePipeOriginsDeduplicatesAndCopies(t *testing.T) {
+	p := fixturePipe(t, t.Context(), 64)
+	if got := p.Origins(); got != nil {
+		t.Fatalf("empty pipe origins = %v, want nil", got)
+	}
+	p.AddOrigins(nil)
+	p.AddOrigins([]string{"", "https://a.example/one", "https://a.example/one", "https://b.example/two"})
+	got := p.Origins()
+	if len(got) != 2 || got[0] != "https://a.example/one" || got[1] != "https://b.example/two" {
+		t.Fatalf("pipe origins = %v, want [a, b]", got)
+	}
+	got[0] = "mutated"
+	if after := p.Origins(); len(after) != 2 || after[0] != "https://a.example/one" {
+		t.Fatalf("Origins returned aliased slice: %v", after)
+	}
+}

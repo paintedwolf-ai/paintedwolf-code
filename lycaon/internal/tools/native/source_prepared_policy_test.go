@@ -19,7 +19,8 @@ func TestPreparedMutationClassesRefuseStalePolicyWithoutEffects(t *testing.T) {
 			return chmodAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), 0o600)
 		},
 		"rename": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), testMutationTarget(filepath.Join(root, "destination")), deleteTreeSummary{}, nil)
+			_, err := renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), testMutationTarget(filepath.Join(root, "destination")), deleteTreeSummary{}, nil)
+			return err
 		},
 		"directory create": func(ctx context.Context, tc tools.ToolContext, root string) error {
 			_, err := mkdirAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "destination")), 0o755)
@@ -87,7 +88,7 @@ func TestDirectoryReplacementRechecksPolicyBeforeDisplacingDestination(t *testin
 		change()
 		return nil
 	}
-	err := renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), testMutationTarget(destination), inspectedTree(t, destination), nil)
+	_, err := renameAgentEntry(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), testMutationTarget(destination), inspectedTree(t, destination), nil)
 	if !errors.Is(err, stale) {
 		t.Fatalf("directory replacement = %v, want stale policy", err)
 	}

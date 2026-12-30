@@ -1,7 +1,6 @@
 package evidence
 
 import (
-	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -115,7 +114,10 @@ func (rec *Record) touchPath(roots CitationRoots, token, tier string) {
 	if fidelityRank(tier) == 0 {
 		return
 	}
-	id := ResolvePathIdentity(roots, token)
+	rec.touchIdentity(ResolvePathIdentity(roots, token), tier)
+}
+
+func (rec *Record) touchIdentity(id PathIdentity, tier string) {
 	if id.ScopeRel == "" {
 		return
 	}
@@ -365,12 +367,34 @@ func (c *ExternalContent) Add(other ExternalContent) {
 	}
 }
 
-// ExternalCustody returns the external content the latest external-custody
-// record places in any of paths, unless replaced by a later whole-file local write or delete.
+type governingCustody struct {
+	rec   Record
+	spec  int
+	order int
+}
+
+func (ev Ledger) collectCustody(p string, tree bool, spec int, dst []governingCustody) []governingCustody {
+	handles := ev.byPathOrder[p]
+	if len(handles) == 0 {
+		handles = ev.ByPath[p]
+	}
+	for i, h := range handles {
+		rec, ok := ev.Handles[h]
+		if !ok || rec.SupersededBy != "" || !ReplacesWholeFileCustody(rec) || rec.Custody.Tree != tree {
+			continue
+		}
+		dst = append(dst, governingCustody{rec: rec, spec: spec, order: i})
+	}
+	return dst
+}
+
+// ExternalCustody returns the external content from every live external-custody
+// record governing any of paths that has not been covered by a newer (or,
+// within the same custody sequence, more specific) whole-file replacement.
 // Partial local mutations (edit, replace_lines, jq_edit, code_rewrite) preserve
 // existing external custody on the remaining file content, while a whole-file
 // replacement (write, restore_version, delete, or a newer external download)
-// supersedes older custody for that path.
+// supersedes older custody up to its EffectiveCoversUpTo bound.
 func ExternalCustody(ev Ledger, paths []string) ExternalContent {
 	var out ExternalContent
 	if len(paths) == 0 || len(ev.ByPath) == 0 {
@@ -381,15 +405,50 @@ func ExternalCustody(ev Ledger, paths []string) ExternalContent {
 		if p == "" {
 			continue
 		}
-		decisive, found := ev.latestCustody(p, false)
+		records := ev.collectCustody(p, false, len(p)+1, nil)
 		// A tree covers the directory itself (its listing names what arrived) and every path below it.
-		for dir := p; dir != "." && dir != "/"; dir = path.Dir(dir) {
-			if tree, ok := ev.latestCustody(dir, true); ok && (!found || tree.Custody.Seq > decisive.Custody.Seq) {
-				decisive, found = tree, true
-			}
+		for dir := p; dir != ""; dir = FolderOfKey(dir) {
+			records = ev.collectCustody(dir, true, len(dir), records)
 		}
-		if found && decisive.Custody.External {
-			out.Add(ExternalContent{Held: true, URLs: slices.DeleteFunc(slices.Clone(ObservedURLsForRecord(decisive)), isSyntacticLoopbackURL)})
+		if len(records) == 0 {
+			continue
+		}
+		sort.Slice(records, func(i, j int) bool {
+			if records[i].rec.Custody.Seq != records[j].rec.Custody.Seq {
+				return records[i].rec.Custody.Seq < records[j].rec.Custody.Seq
+			}
+			if records[i].spec != records[j].spec {
+				return records[i].spec < records[j].spec
+			}
+			return records[i].order < records[j].order
+		})
+		hasLater := false
+		maxLaterBound := -1
+		for i := len(records) - 1; i >= 0; {
+			seq := records[i].rec.Custody.Seq
+			// Within one custody sequence, the nearest/latest record (records[i])
+			// covers every shallower/earlier record in the same sequence.
+			winner := records[i]
+			groupBound := winner.rec.EffectiveCoversUpTo()
+			j := i - 1
+			for j >= 0 && records[j].rec.Custody.Seq == seq {
+				if b := records[j].rec.EffectiveCoversUpTo(); b > groupBound {
+					groupBound = b
+				}
+				j--
+			}
+			if (!hasLater || seq > maxLaterBound) && winner.rec.Custody.External {
+				out.Add(ExternalContent{
+					Held: true,
+					URLs: slices.DeleteFunc(slices.Clone(ObservedURLsForRecord(winner.rec)), isSyntacticLoopbackURL),
+				})
+			}
+			if !hasLater || groupBound > maxLaterBound {
+				maxLaterBound = groupBound
+				hasLater = true
+			}
+			i = j
+		}
 		}
 	}
 	return out
@@ -410,6 +469,21 @@ func (ev Ledger) latestCustody(p string, tree bool) (Record, bool) {
 		return rec, true
 	}
 	return Record{}, false
+}
+
+// MaxCustodySeq returns the highest custody sequence number across live
+// custody-setting records in the ledger.
+func (ev Ledger) MaxCustodySeq() int {
+	var maxSeq int
+	for _, rec := range ev.Handles {
+		if rec.SupersededBy != "" || !ReplacesWholeFileCustody(rec) {
+			continue
+		}
+		if rec.Custody.Seq > maxSeq {
+			maxSeq = rec.Custody.Seq
+		}
+	}
+	return maxSeq
 }
 
 // ReplacesWholeFileCustody reports whether rec replaces whole-file custody on its indexed paths.

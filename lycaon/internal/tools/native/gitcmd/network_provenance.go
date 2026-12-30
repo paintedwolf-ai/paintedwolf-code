@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
@@ -21,8 +22,14 @@ type networkRead struct {
 // reportNetworkRead tells the program's provenance what a transfer from the
 // admitted remotes delivered: ref names and remote messages in its output,
 // and repository content in the files or tree it filled. Local and loopback
-// repositories are not network sources.
+// repositories are not network sources, but what a local one holds may have come
+// from outside before.
 func reportNetworkRead(ctx context.Context, admitted admittedRemotes, read networkRead) {
+	if len(admitted.stores) > 0 {
+		for _, tree := range read.trees {
+			admitted.recordOrigins(evidence.FileChange{Kind: evidence.FileJoined, Path: tree, From: admitted.stores, Folder: true})
+		}
+	}
 	var urls []string
 	for _, raw := range admitted.urls {
 		if u := provenanceURL(raw); u != "" {
@@ -35,7 +42,7 @@ func reportNetworkRead(ctx context.Context, admitted admittedRemotes, read netwo
 	evidence.ReportExchangeProvenance(ctx, evidence.ExchangeProvenance{
 		External: true, ObservedURLs: urls,
 		WroteStdout: read.wroteStdout, WroteStderr: read.wroteStderr,
-		WrittenFiles: read.files, WrittenTrees: read.trees,
+		JoinedFiles: read.files, WrittenTrees: read.trees,
 	})
 }
 
@@ -58,45 +65,89 @@ func provenanceURL(raw string) string {
 	return (&url.URL{Scheme: "ssh", Host: host, Path: "/" + strings.TrimPrefix(repoPath, "/")}).String()
 }
 
-// mergedPaths are the absolute paths a merge or rebase reviewed in the
-// repository rooted at repoRoot.
-func mergedPaths(repoRoot string, paths []string) []string {
-	out := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, filepath.Join(repoRoot, filepath.FromSlash(p)))
-		}
-	}
-	return out
+// objectWriters change files of the work tree, and what they make of a file that
+// they finish. A merge keeps lines of the file it
+// changes; the others take the whole file from the store.
+var objectWriters = map[string]evidence.FileChangeKind{
+	"git merge": evidence.FileJoined, "git rebase": evidence.FileJoined, "git cherry-pick": evidence.FileJoined,
+	"git revert": evidence.FileJoined, "git stash": evidence.FileJoined, "git pull": evidence.FileJoined,
+	"git commit":   evidence.FileJoined, // it goes on with a stopped merge or rebase
+	"git checkout": evidence.FileWritten, "git switch": evidence.FileWritten, "git restore": evidence.FileWritten,
+	"git reset": evidence.FileWritten, "git worktree": evidence.FileWritten,
+	"git bisect": evidence.FileWritten, "git bisect start": evidence.FileWritten, "git bisect skip": evidence.FileWritten,
+	"git bisect run": evidence.FileWritten, "git bisect reset": evidence.FileWritten,
+	"git clean": evidence.FileRemoved,
 }
 
-type flowRepositoryKey struct{}
+// objectStorers put the content of files in the object store. The store does not
+// say which object came from which file, so whatever is read from it later has
+// the origins of all of them.
+var objectStorers = map[string]bool{"git add": true, "git commit": true, "git stash": true, "git apply": true}
 
-// objectWriters place committed content from the object store in the work
-// tree.
-var objectWriters = map[string]bool{
-	"git merge": true, "git rebase": true, "git cherry-pick": true, "git revert": true, "git checkout": true,
-	"git switch": true, "git restore": true, "git reset": true, "git stash": true,
+type objectFlowKey struct{}
+
+// objectFlow is what a command moves between the work tree at root and the
+// object store, which all work trees of a repository share.
+type objectFlow struct {
+	root, store string
+	filled      evidence.FileChangeKind
+	record      func(...evidence.FileChange)
 }
 
-// reportRepositoryRead tells the program's provenance that the command reads
-// the repository's object store, which a network transfer may have filled,
-// and keeps the repository for the files a mutation then places.
-func reportRepositoryRead(ctx context.Context, dir string) context.Context {
+// followObjects tells the program's provenance that the command reads the
+// repository's object store. A command that also moves content between the store
+// and files reports it with reportPlacedFiles and reportStoredFiles.
+func followObjects(ctx context.Context, command, dir string) (context.Context, error) {
 	repo, ok := gitrepo.Discover(dir)
 	if !ok || repo.CommonDir == "" {
-		return ctx
+		return ctx, nil
 	}
-	evidence.ReportContentFlow(ctx, evidence.ContentFlow{Source: repo.CommonDir})
-	return context.WithValue(ctx, flowRepositoryKey{}, repo)
+	if filled, writes := objectWriters[command]; writes || objectStorers[command] {
+		record, err := evidence.BeginFileChanges(ctx)
+		if err != nil {
+			return nil, err
+		}
+		ctx = context.WithValue(ctx, objectFlowKey{}, objectFlow{root: repo.Root, store: repo.CommonDir, filled: filled, record: record})
+	}
+	evidence.ReportContentRead(ctx, repo.CommonDir)
+	return ctx, nil
 }
 
-// reportObjectFlow records the work-tree files a mutation filled from the
-// object store as content derived from it.
-func reportObjectFlow(ctx context.Context, p Prepared, paths []string) {
-	repo, ok := ctx.Value(flowRepositoryKey{}).(gitrepo.Repo)
-	if !ok || !objectWriters[p.command.spec.Name] || len(paths) == 0 {
+// reportPlacedFiles records the work-tree files an operation changed, even if it
+// failed. A file it did not finish may hold old content beside the new.
+func reportPlacedFiles(ctx context.Context, res git.OperationResult) {
+	flow, ok := ctx.Value(objectFlowKey{}).(objectFlow)
+	if !ok {
 		return
 	}
-	evidence.ReportContentFlow(ctx, evidence.ContentFlow{Source: repo.CommonDir, Files: mergedPaths(repo.Root, paths)})
+	for _, file := range res.Changed {
+		change := evidence.FileChange{Kind: flow.filled, Path: filepath.Join(flow.root, filepath.FromSlash(file.Path)), From: []string{flow.store}}
+		if file.Removed {
+			change = evidence.FileChange{Kind: evidence.FileRemoved, Path: change.Path}
+		} else if !file.Reviewed {
+			change.Kind = evidence.FileJoined
+		}
+		flow.record(change)
+	}
+}
+
+// reportPlacedTree records a new work tree filled from the store.
+func reportPlacedTree(ctx context.Context, dir string) {
+	if flow, ok := ctx.Value(objectFlowKey{}).(objectFlow); ok {
+		flow.record(evidence.FileChange{Kind: flow.filled, Path: dir, From: []string{flow.store}, Folder: true})
+	}
+}
+
+// reportStoredFiles records that the store may hold the content of files, named
+// from the root of the work tree.
+func reportStoredFiles(ctx context.Context, files []string) {
+	flow, ok := ctx.Value(objectFlowKey{}).(objectFlow)
+	if !ok || len(files) == 0 {
+		return
+	}
+	change := evidence.FileChange{Kind: evidence.FileJoined, Path: flow.store, Folder: true}
+	for _, file := range files {
+		change.From = append(change.From, filepath.Join(flow.root, filepath.FromSlash(file)))
+	}
+	flow.record(change)
 }
