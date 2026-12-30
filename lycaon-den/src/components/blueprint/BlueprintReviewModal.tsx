@@ -5,6 +5,7 @@ import { BlueprintTasksPanel } from "./BlueprintTasksPanel.tsx";
 import type { AppStore } from "../../store/app-state-model.ts";
 import {
   blueprintPreviewSource,
+  revealInvisibleBlueprintChars,
   type BlueprintReviewView,
 } from "../../blueprint/blueprint-workspace-modal.ts";
 import {
@@ -137,7 +138,7 @@ export function BlueprintReviewModal(props: Props) {
         <header class="den-blueprint-workspace-modal-header" {...chromeProps()}>
           <div class="den-blueprint-workspace-modal-header-text">
             <h2 id="blueprint-review-modal-title">
-              {props.blueprintName ?? "Blueprint"}
+              {revealInvisibleBlueprintChars(props.blueprintName ?? "Blueprint")}
             </h2>
             <p class="den-blueprint-workspace-modal-status">
               {/* Path stays selectable under the header chrome. */}
@@ -219,6 +220,7 @@ export function BlueprintReviewModal(props: Props) {
                   path: target.path,
                   initialMarkdownView: props.initialView,
                   previewSource,
+                  literalHtml: "all",
                   onSessionChange: props.onDocumentSessionChange,
                 }}
               />

@@ -419,4 +419,63 @@ describe("P3402 server-driven blueprint task rendering", () => {
     expect((screen.getByTestId("blueprint-approve") as HTMLButtonElement).disabled).toBe(true);
     refusedCard.unmount();
   });
+
+  it("shows HTML comments, unclosed comments, --!>, hidden elements, script, front matter, second tasks block, <br>, and invisible chars literally in BlueprintCard", () => {
+    const body = [
+      "---",
+      "status: draft",
+      "secret_fm: visible-in-code-block",
+      "---",
+      "# Plan",
+      "",
+      "Line<br>break and body\u200Bzero\u202Edir.",
+      "",
+      '<div hidden>hidden div text</div>',
+      "",
+      "<script>alert(1)</script>",
+      "",
+      '<!-- lycaon:tasks [{"id":"second","title":"Second block"}] -->',
+      "",
+      "<!-- bang comment --!>",
+      "",
+      "<!-- unclosed comment tail",
+    ].join("\n");
+
+    const card = renderCardWithTasks({
+      content: body,
+      displayContent: body,
+      tasks: [
+        {
+          id: "t1",
+          title: "Task\u200Btitle\u202Echeck",
+          files: ["a\u200B.go"],
+          default: false,
+        },
+      ],
+    });
+
+    const renderedBody = screen.getByTestId("blueprint-card-body");
+    const text = renderedBody.textContent ?? "";
+    expect(text).toContain("secret_fm: visible-in-code-block");
+    expect(renderedBody.querySelector("pre code")?.textContent).toContain(
+      "secret_fm: visible-in-code-block",
+    );
+    expect(text).toContain("Line<br>break");
+    expect(renderedBody.querySelector("br")).toBeNull();
+    expect(text).toContain("body[U+200B]zero[U+202E]dir.");
+    expect(text).toContain("<div hidden>hidden div text</div>");
+    expect(renderedBody.querySelector("[hidden]")).toBeNull();
+    expect(text).toContain("<script>alert(1)</script>");
+    expect(renderedBody.querySelector("script")).toBeNull();
+    expect(text).toContain('<!-- lycaon:tasks [{"id":"second","title":"Second block"}] -->');
+    expect(text).toContain("<!-- bang comment --!>");
+    expect(text).toContain("<!-- unclosed comment tail");
+    expect(screen.getByTestId("blueprint-task-t1").textContent).toContain(
+      "Task[U+200B]title[U+202E]check",
+    );
+    expect(screen.getByTestId("blueprint-task-t1-files").textContent).toContain(
+      "a[U+200B].go",
+    );
+    card.unmount();
+  });
 });

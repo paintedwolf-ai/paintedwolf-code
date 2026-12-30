@@ -6,6 +6,7 @@ import {
   blueprintWorkspaceOffered,
   blueprintWorkspaceOfferKey,
   resetBlueprintWorkspaceOffersForTests,
+  revealInvisibleBlueprintChars,
 } from "./blueprint-workspace-modal.ts";
 
 afterEach(() => {
@@ -39,21 +40,27 @@ describe("blueprint workspace offers", () => {
 });
 
 describe("blueprintPreviewSource", () => {
-  it("drops leading frontmatter the card chrome already shows", () => {
+  it("renders leading frontmatter as a fenced code block instead of stripping it", () => {
     expect(
       blueprintPreviewSource("---\nstatus: draft\n---\n## Goal\n\nShip it\n"),
-    ).toBe("## Goal\n\nShip it\n");
+    ).toBe("```yaml\n---\nstatus: draft\n---\n```\n\n## Goal\n\nShip it\n");
   });
 
-  it("drops an empty leading frontmatter block", () => {
+  it("renders an empty leading frontmatter block as a code block", () => {
     expect(blueprintPreviewSource("---\n---\n## Goal\n\nShip it\n")).toBe(
-      "## Goal\n\nShip it\n",
+      "```yaml\n---\n---\n```\n\n## Goal\n\nShip it\n",
     );
     expect(blueprintPreviewSource("---\r\n---\r\n## Goal\r\n")).toBe(
-      "## Goal\r\n",
+      "```yaml\n---\r\n---\n```\n\n## Goal\r\n",
     );
-    expect(blueprintPreviewSource("---\n---")).toBe("");
+    expect(blueprintPreviewSource("---\n---")).toBe("```yaml\n---\n---\n```");
     expect(blueprintIsTitleOnly("---\n---\n# Ship it\n")).toBe(true);
+  });
+
+  it("uses a longer fence when frontmatter contains backticks", () => {
+    expect(
+      blueprintPreviewSource("---\nnote: ```hidden```\n---\nBody\n"),
+    ).toBe("````yaml\n---\nnote: ```hidden```\n---\n````\n\nBody\n");
   });
 
   it("leaves a body with no frontmatter alone", () => {
@@ -61,11 +68,20 @@ describe("blueprintPreviewSource", () => {
       "## Goal\n\nShip it\n",
     );
   });
+
+  it("reveals zero-width and direction-control characters as visible codes", () => {
+    expect(revealInvisibleBlueprintChars("safe\u200Bname\u202Ertl")).toBe(
+      "safe[U+200B]name[U+202E]rtl",
+    );
+    expect(blueprintPreviewSource("Body\u200Btext\uFEFF")).toBe(
+      "Body[U+200B]text[U+FEFF]",
+    );
+  });
 });
 
 describe("blueprintIsTitleOnly", () => {
   // The card's title row already says everything a stub carries.
-  it("recognizes a stub of frontmatter and at most a title heading", () => {
+  it("recognizes a stub of title-only frontmatter and at most a title heading", () => {
     expect(blueprintIsTitleOnly("")).toBe(true);
     expect(blueprintIsTitleOnly("---\ntitle: Ship it\n---\n")).toBe(true);
     expect(blueprintIsTitleOnly("---\ntitle: Ship it\n---\n\n# Ship it\n\n")).toBe(
@@ -74,7 +90,10 @@ describe("blueprintIsTitleOnly", () => {
     expect(blueprintIsTitleOnly("# Ship it\n")).toBe(true);
   });
 
-  it("treats any body beyond the title as content", () => {
+  it("treats non-title frontmatter or any body beyond the title as content", () => {
+    expect(blueprintIsTitleOnly("---\ntitle: Ship it\nnote: extra\n---\n")).toBe(
+      false,
+    );
     expect(blueprintIsTitleOnly("---\ntitle: Ship it\n---\n## Goal\n")).toBe(
       false,
     );

@@ -25,6 +25,7 @@ import {
   FilesEditorDefinitionPicker, FilesEditorGitReviewPreview, FilesEditorOverlays,
   FilesEditorStatusDetails, FilesSymbolMenu,
 } from "./FilesEditorMenus.tsx";
+import type { LiteralHtmlMode } from "../../chat/markdown/markdown-render.ts";
 import { useFilesEditorAnnotations } from "./useFilesEditorAnnotations.ts";
 import { useFilesEditorCodeMirror } from "./useFilesEditorCodeMirror.ts";
 import { useFilesEditorHistoryState } from "./useFilesEditorHistoryState.ts";
@@ -40,6 +41,7 @@ type FilesEditorProps = {
   client?: LycaonClient | null;
   initialMarkdownView?: "code" | "preview";
   previewSource?: (source: string) => string;
+  literalHtml?: LiteralHtmlMode;
   saving: boolean;
   saveError: string | null;
   conflict: boolean;
@@ -393,6 +395,7 @@ export function FilesEditor(props: FilesEditorProps) {
           <FileMarkdownPreview
             source={props.previewSource?.(annotations.previewText()) ?? annotations.previewText()}
             projectId={props.projectId}
+            literalHtml={props.literalHtml}
             preparing={!annotations.previewDisplayed()}
             waitingVisible={false}
             onReadyChange={(ready) => {

@@ -2,6 +2,7 @@ import { For, Show, createEffect, createSignal, untrack } from "solid-js";
 import {
   blueprintIsTitleOnly,
   blueprintPreviewSource,
+  revealInvisibleBlueprintChars,
 } from "../../blueprint/blueprint-workspace-modal.ts";
 import type { BlueprintTask, BlueprintTasksError } from "../../api/types.ts";
 import { BlueprintTasksPanel } from "./BlueprintTasksPanel.tsx";
@@ -121,7 +122,9 @@ export function BlueprintCard(props: Props) {
     >
       <header class="den-blueprint-inline-card__head">
         <div class="den-blueprint-inline-card__title-row">
-          <h3 class="den-blueprint-inline-card__title">{props.blueprintName ?? "Blueprint"}</h3>
+          <h3 class="den-blueprint-inline-card__title">
+            {revealInvisibleBlueprintChars(props.blueprintName ?? "Blueprint")}
+          </h3>
         </div>
         <Show when={hasBody()}>
           <button
@@ -147,6 +150,7 @@ export function BlueprintCard(props: Props) {
                 <MarkdownBody
                   source={blueprintPreviewSource(previewText())}
                   projectId={props.projectId}
+                  literalHtml="all"
                 />
                 <BlueprintTasksPanel
                   tasks={props.tasks}

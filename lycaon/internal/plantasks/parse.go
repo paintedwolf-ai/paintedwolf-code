@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"path"
 	"strings"
 	"unicode/utf8"
@@ -223,6 +224,8 @@ func formatGraphError(e *GraphError) string {
 		return "The blueprint tasks block is missing its closing --> marker."
 	case "tasks_json_invalid":
 		return "The blueprint tasks block is not valid JSON."
+	case "tasks_unknown_field":
+		return "The blueprint tasks block contains an unknown field."
 	case "task_id_invalid":
 		return fmt.Sprintf("Task ID %q is empty, has leading/trailing whitespace, or exceeds %d characters.", e.Task, maxWorkIDLen)
 	case "task_id_duplicate":
@@ -270,7 +273,16 @@ func extractStrictTasks(content string) ([]rawTask, int, int, bool, error) {
 		return nil, start, blockEnd, true, nil
 	}
 	var tasks []rawTask
-	if err := json.Unmarshal([]byte(raw), &tasks); err != nil {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&tasks); err != nil {
+		if strings.Contains(err.Error(), "unknown field") {
+			return nil, start, blockEnd, true, &GraphError{Reason: "tasks_unknown_field"}
+		}
+		return nil, start, blockEnd, true, &GraphError{Reason: "tasks_json_invalid"}
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
 		return nil, start, blockEnd, true, &GraphError{Reason: "tasks_json_invalid"}
 	}
 	return tasks, start, blockEnd, true, nil

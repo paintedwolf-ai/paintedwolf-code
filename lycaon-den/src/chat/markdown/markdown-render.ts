@@ -145,7 +145,8 @@ function ensureMarkedConfigured(): void {
         );
       },
       html({ text }) {
-        if (!renderHtmlLiterally && !CUSTOM_MARKUP_RE.test(text)) return false;
+        if (renderHtmlMode === "all") return escapeHtml(text);
+        if (!renderHtmlMode && !CUSTOM_MARKUP_RE.test(text)) return false;
         return escapeHtml(stripHtmlComments(text));
       },
     },
@@ -158,9 +159,11 @@ let linkUntrusted: boolean = false;
 let linkCitations: ProseCitationIndex | undefined;
 let linkNavigation: ProseNavigationIndex | undefined;
 let linkRequiresValidatedProjectPaths = false;
-let renderHtmlLiterally = false;
+let renderHtmlMode: LiteralHtmlMode = false;
 
 const markdownHtmlCache = new ByteCache<string, string>(8 * 1024 * 1024, 512);
+
+export type LiteralHtmlMode = boolean | "all";
 
 export type RenderMarkdownOptions = {
   inline?: boolean;
@@ -174,8 +177,8 @@ export type RenderMarkdownOptions = {
   navigation?: ProseNavigationIndex;
   /** Require citation or durable host metadata before assistant path links activate. */
   requireValidatedProjectPaths?: boolean;
-  /** Render HTML tokens as text and omit comments. */
-  literalHtml?: boolean;
+  /** Render HTML tokens as text (true omits comments; "all" keeps comments). */
+  literalHtml?: LiteralHtmlMode;
 };
 
 /** Render sanitized Markdown HTML. */
@@ -190,12 +193,14 @@ export function renderMarkdownHtml(
   const navigation = opts?.navigation;
   const requireValidatedProjectPaths =
     opts?.requireValidatedProjectPaths === true;
-  const literalHtml = opts?.literalHtml === true;
+  const literalHtml: LiteralHtmlMode =
+    opts?.literalHtml === "all" ? "all" : opts?.literalHtml === true;
+  const literalKey = literalHtml === "all" ? "a" : literalHtml ? "l" : "-";
   const locationKey = projectId
     ? `${outsideRootId(projectId) ?? ""}:${chatLocationsVersion(projectId)}`
     : "";
   const cacheKey = typeof source === "string"
-    ? `${untrusted ? "u" : "t"}${requireValidatedProjectPaths ? "v" : "-"}${literalHtml ? "l" : "-"}${inline ? "i" : "b"}\0${projectId ?? ""}\0${locationKey}\0${citations?.key ?? ""}\0${navigation?.key ?? ""}\0${source}`
+    ? `${untrusted ? "u" : "t"}${requireValidatedProjectPaths ? "v" : "-"}${literalKey}${inline ? "i" : "b"}\0${projectId ?? ""}\0${locationKey}\0${citations?.key ?? ""}\0${navigation?.key ?? ""}\0${source}`
     : undefined;
   const cached = cacheKey === undefined ? undefined : markdownHtmlCache.get(cacheKey);
   if (cached !== undefined) return cached;
@@ -206,7 +211,7 @@ export function renderMarkdownHtml(
   linkCitations = citations;
   linkNavigation = navigation ? { ...navigation, positions: new Map() } : undefined;
   linkRequiresValidatedProjectPaths = requireValidatedProjectPaths;
-  renderHtmlLiterally = literalHtml;
+  renderHtmlMode = literalHtml;
   // Repeatedly parsing a growing stream can cost quadratic time.
   let html: string;
   try {
@@ -257,7 +262,7 @@ export function renderMarkdownHtml(
     linkCitations = undefined;
     linkNavigation = undefined;
     linkRequiresValidatedProjectPaths = false;
-    renderHtmlLiterally = false;
+    renderHtmlMode = false;
   }
 
   if (cacheKey === undefined) return html;

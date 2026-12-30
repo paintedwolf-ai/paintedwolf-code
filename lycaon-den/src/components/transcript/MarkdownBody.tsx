@@ -7,7 +7,10 @@ import {
   syncMarkdownFenceChrome,
 } from "../../chat/markdown/code-fold.ts";
 import { prepareMarkdownSource } from "../../chat/markdown/markdown-output.ts";
-import { renderMarkdownHtml } from "../../chat/markdown/markdown-render.ts";
+import {
+  renderMarkdownHtml,
+  type LiteralHtmlMode,
+} from "../../chat/markdown/markdown-render.ts";
 import { remoteImagePlaceholderURL } from "../../chat/markdown/untrusted-markdown.ts";
 import {
   markdownProjectPathLinkContextMenu,
@@ -44,8 +47,8 @@ type Props = {
   navigation?: ProseNavigationIndex;
   /** Require host validation before assistant-authored project links activate. */
   requireValidatedProjectPaths?: boolean;
-  /** Render HTML tokens as text and omit comments. */
-  literalHtml?: boolean;
+  /** Render HTML tokens as text (true omits comments; "all" keeps comments). */
+  literalHtml?: LiteralHtmlMode;
   /** Project roots for path context menus. */
   rootRefs?: readonly ResolveProjectRoot[];
   /** Session's active root; bare prose paths resolve against it. */

@@ -180,6 +180,25 @@ func TestPopulateBlueprintTasksSharedCases(t *testing.T) {
 			t.Fatalf("tasks_error = %+v, want dependency_cycle with message", bp.TasksError)
 		}
 	})
+
+	t.Run("unknown field in tasks block is refused", func(t *testing.T) {
+		bp := &api.Blueprint{
+			Title: "Unknown field",
+			Content: "# Unknown field\n\n<!-- lycaon:tasks " +
+				`[{"id":"t1","title":"Run","files":["a.go"],"hidden_note":"secret"}]` +
+				" -->\n",
+		}
+		workerplan.PopulateBlueprintTasks(bp)
+		if len(bp.Tasks) != 0 {
+			t.Fatalf("tasks = %+v, want empty on unknown field refusal", bp.Tasks)
+		}
+		if bp.TasksError == nil || bp.TasksError.Reason != "tasks_unknown_field" {
+			t.Fatalf("tasks_error = %+v, want tasks_unknown_field", bp.TasksError)
+		}
+		if !strings.Contains(strings.ToLower(bp.TasksError.Message), "unknown field") {
+			t.Fatalf("tasks_error.message = %q, want mention of unknown field", bp.TasksError.Message)
+		}
+	})
 }
 
 func wireFixtureBlueprints() map[string]*api.Blueprint {

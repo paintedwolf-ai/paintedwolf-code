@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import type { BlueprintTask, BlueprintTasksError } from "../../api/types.ts";
+import { revealInvisibleBlueprintChars } from "../../blueprint/blueprint-workspace-modal.ts";
 
 type Props = {
   tasks?: readonly BlueprintTask[] | null;
@@ -72,8 +73,12 @@ export function BlueprintTasksPanel(props: Props) {
                         data-task-default={task.default ? "true" : "false"}
                       >
                         <div class="den-blueprint-tasks__row">
-                          <code class="den-blueprint-tasks__id">{task.id}</code>
-                          <span class="den-blueprint-tasks__title">{task.title}</span>
+                          <code class="den-blueprint-tasks__id">
+                            {revealInvisibleBlueprintChars(task.id)}
+                          </code>
+                          <span class="den-blueprint-tasks__title">
+                            {revealInvisibleBlueprintChars(task.title)}
+                          </span>
                         </div>
                         <Show
                           when={!task.default}
@@ -99,7 +104,9 @@ export function BlueprintTasksPanel(props: Props) {
                                 {(file, idx) => (
                                   <>
                                     <Show when={idx() > 0}>{", "}</Show>
-                                    <code class="den-blueprint-tasks__code">{file}</code>
+                                    <code class="den-blueprint-tasks__code">
+                                      {revealInvisibleBlueprintChars(file)}
+                                    </code>
                                   </>
                                 )}
                               </For>
@@ -115,7 +122,9 @@ export function BlueprintTasksPanel(props: Props) {
                                 {(dep, idx) => (
                                   <>
                                     <Show when={idx() > 0}>{", "}</Show>
-                                    <code class="den-blueprint-tasks__code">{dep}</code>
+                                    <code class="den-blueprint-tasks__code">
+                                      {revealInvisibleBlueprintChars(dep)}
+                                    </code>
                                   </>
                                 )}
                               </For>
@@ -131,7 +140,9 @@ export function BlueprintTasksPanel(props: Props) {
                                 {(cmd, idx) => (
                                   <>
                                     <Show when={idx() > 0}>{", "}</Show>
-                                    <code class="den-blueprint-tasks__code">{cmd}</code>
+                                    <code class="den-blueprint-tasks__code">
+                                      {revealInvisibleBlueprintChars(cmd)}
+                                    </code>
                                   </>
                                 )}
                               </For>
