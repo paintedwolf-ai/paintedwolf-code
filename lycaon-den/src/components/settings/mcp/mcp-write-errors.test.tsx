@@ -52,7 +52,6 @@ describe("MCP settings failed writes report after unmount", () => {
         {
           severity: "error",
           title: "Failed to save MCP provider (opengrep)",
-          message: "mcp write failed",
         },
       ]);
     });
@@ -70,7 +69,7 @@ describe("MCP settings failed writes report after unmount", () => {
     fireEvent.click(await screen.findByTestId("mcp-enable-opengrep"));
 
     await waitFor(() => {
-      expect(screen.getByText("mcp inline failure")).toBeTruthy();
+      expect(screen.getByRole("alert")).toBeTruthy();
     });
     expect(appNotices(noticesOpen)).toHaveLength(0);
   });

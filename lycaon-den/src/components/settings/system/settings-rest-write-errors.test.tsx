@@ -2,9 +2,10 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APP_SCOPE, noticeScopeKey } from "../../../notices/notice-scope.ts";
 import { createNoticeStore, registerNoticePublisher } from "../../../notices/notice-store.ts";
-import type { PowerSettingsStatus, SettingsPricingResponse } from "../../../api/types.ts";
+import type { SettingsPricingResponse } from "../../../api/types.ts";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
+import { resetSurfaceQueriesForTests } from "../../../ui/surface-query.ts";
 import { PowerSettingsPanel } from "./PowerSettingsPanel.tsx";
 import { CostSourcesPanel } from "../budgets/CostSourcesPanel.tsx";
 
@@ -18,7 +19,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const powerFixture: PowerSettingsStatus = {
+const powerFixture = {
   keep_awake_while_working: false,
   supported: true,
   inhibiting: false,
@@ -32,7 +33,7 @@ const pricingFixture: SettingsPricingResponse = {
       id: "models_dev",
       label: "models.dev",
       description: "Bundled pricing.",
-      status: "ready",
+      status: "ok",
     },
   ],
 };
@@ -40,6 +41,7 @@ const pricingFixture: SettingsPricingResponse = {
 describe("Remaining settings areas report failed writes after unmount", () => {
   afterEach(() => {
     registerNoticePublisher(null);
+    resetSurfaceQueriesForTests();
   });
 
   const appNotices = (store: ReturnType<typeof createNoticeStore>) =>
@@ -49,14 +51,17 @@ describe("Remaining settings areas report failed writes after unmount", () => {
     const notices = createNoticeStore();
     registerNoticePublisher(notices);
 
-    const pending = deferred<PowerSettingsStatus>();
+    const pending = deferred<typeof powerFixture>();
     const client = stubClient({
       getPowerSettings: vi.fn().mockResolvedValue(powerFixture),
       updatePowerSettings: vi.fn().mockReturnValue(pending.promise),
     });
 
     const { unmount } = render(() => <PowerSettingsPanel client={client} />);
-    const checkbox = await screen.findByRole("checkbox");
+    const checkbox = await screen.findByTestId<HTMLInputElement>("power-keep-awake");
+    await waitFor(() => {
+      expect(checkbox.disabled).toBe(false);
+    });
     fireEvent.click(checkbox);
 
     unmount();
@@ -80,7 +85,11 @@ describe("Remaining settings areas report failed writes after unmount", () => {
       updatePowerSettings: vi.fn().mockRejectedValue(new Error("power inline failure")),
     });
     render(() => <PowerSettingsPanel client={clientOpen} />);
-    fireEvent.click(await screen.findByRole("checkbox"));
+    const openCheckbox = await screen.findByTestId<HTMLInputElement>("power-keep-awake");
+    await waitFor(() => {
+      expect(openCheckbox.disabled).toBe(false);
+    });
+    fireEvent.click(openCheckbox);
 
     await waitFor(() => {
       expect(screen.getByText("power inline failure")).toBeTruthy();

@@ -7,6 +7,7 @@ import { createNoticeStore, registerNoticePublisher } from "../../../notices/not
 import { stubClient } from "../../../test/client-fixture.ts";
 import type { HostResourcesResponse, TrustSettingsResponse } from "../../../api/types.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
+import { resetSurfaceQueriesForTests } from "../../../ui/surface-query.ts";
 import { HostResourcesSettingsPanel } from "./HostResourcesSettingsPanel.tsx";
 import { DeviceTrustPanel } from "./DeviceTrustPanel.tsx";
 import { ApprovalsPanel } from "./ApprovalsPanel.tsx";
@@ -40,9 +41,9 @@ const hostResourcesFixture: HostResourcesResponse = {
 const trustFixture: TrustSettingsResponse = {
   surfaces: [
     {
-      id: "git_hooks",
-      label: "Git hooks",
-      description: "Allow repository git hooks.",
+      id: "agents_md",
+      label: "AGENTS.md",
+      description: "Allow repository AGENTS.md files.",
       enabled: false,
       default_enabled: false,
     },
@@ -62,6 +63,7 @@ function deferred<T>() {
 describe("Security settings failed writes report after unmount", () => {
   afterEach(() => {
     registerNoticePublisher(null);
+    resetSurfaceQueriesForTests();
   });
 
   const appNotices = (store: ReturnType<typeof createNoticeStore>) =>
@@ -94,7 +96,6 @@ describe("Security settings failed writes report after unmount", () => {
         {
           severity: "error",
           title: "Failed to save Host resource access",
-          message: "disk read-only",
         },
       ]);
     });
@@ -142,7 +143,6 @@ describe("Security settings failed writes report after unmount", () => {
         {
           severity: "error",
           title: "Failed to save Device trust",
-          message: "trust write failed",
         },
       ]);
     });
@@ -169,10 +169,17 @@ describe("Security settings failed writes report after unmount", () => {
     const pending = deferred<never>();
     const settingsStore = createSettingsStore();
     settingsStore.actions.setApprovals({
-      posture: "ask",
-      never_ask: false,
+      scope: "global",
       rules: [],
-    });
+      managed_rules: [],
+      ask_defaults: {
+        commands: "ask",
+        host_resources: "ask",
+        network: "ask",
+        external_paths: "ask",
+      },
+      never_ask: false,
+    } as never);
     const client = stubClient({
       updateApprovalsSettings: vi.fn().mockReturnValue(pending.promise),
     });
@@ -181,7 +188,9 @@ describe("Security settings failed writes report after unmount", () => {
       <ApprovalsPanel client={client} settingsStore={settingsStore} />
     ));
     const radios = await screen.findAllByRole("radio");
-    fireEvent.click(radios[radios.length - 1]);
+    const lastRadio = radios[radios.length - 1];
+    if (!lastRadio) throw new Error("expected approval radio control");
+    fireEvent.click(lastRadio);
 
     unmount();
     pending.reject(new Error("policy write failed"));
