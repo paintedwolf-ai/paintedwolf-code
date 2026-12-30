@@ -34,7 +34,7 @@ import (
 //   - a write worker still running at the upgrade that finishes with a legacy workspace.
 //
 // After db.UpgradeStaged, the view, summary, workerops, DeriveResult, and
-// DeriveWorkerOutcomes must agree that each pending round has open changes,
+// the parent reading must agree that each pending round has open changes,
 // promote_overlay and reject_overlay must succeed, the dependent must start,
 // and the still-open 1.0.x round must end the same way.
 func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T) {
@@ -162,6 +162,24 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		testutil.FailErr(t, "lookup worker for "+jobID, store.QueryRowContext(ctx, `SELECT worker_id FROM worker_rounds WHERE job_id = ?`, jobID).Scan(&wid))
 		return wid
 	}
+	assertParent := func(label, wid, jobID string, pending bool) {
+		t.Helper()
+		reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+			ProjectID: projectID, CoordinatorSessionID: "parent-up", WorkerEnabled: true, Ledger: svcs.Tasks,
+			Facts: workeroutcomes.WorkerFactsPort{Records: records, Decisions: decisions},
+		})
+		testutil.FailErr(t, label+" read parent", err)
+		for _, w := range reading.Workers {
+			if w.Key.WorkerID == wid {
+				if (w.Overlay == workeroutcomes.OverlayPending) != pending || slices.Contains(w.PendingOverlayJobs, jobID) != pending {
+					t.Fatalf("%s: overlay=%s jobs=%v, want pending=%t for %s", label, w.Overlay, w.PendingOverlayJobs, pending, jobID)
+				}
+				return
+			}
+		}
+		t.Fatalf("%s: parent missing worker %s", label, wid)
+	}
+
 	assertPendingEverywhere := func(label, jobID, resultID string) {
 		t.Helper()
 		wid := workerIDForJob(jobID)
@@ -195,21 +213,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		if slices.Contains(admitted, workerstate.OpReview) {
 			t.Fatalf("%s: ResultOps=%v unexpectedly admits OpReview without checkpoint", label, admitted)
 		}
-		rounds, err := workeroutcomes.QuerySessionWorkerRounds(ctx, store, "parent-up")
-		testutil.FailErr(t, label+" QuerySessionWorkerRounds", err)
-		outcomes := workeroutcomes.DeriveWorkerOutcomes(rounds)
-		found := false
-		for _, o := range outcomes {
-			if o.WorkerRecordID == wid {
-				found = true
-				if !o.HasOpenChanges || !slices.Contains(o.OpenChangeJobIDs, jobID) {
-					t.Fatalf("%s: DeriveWorkerOutcomes=%+v, want HasOpenChanges=true with %s", label, o, jobID)
-				}
-			}
-		}
-		if !found {
-			t.Fatalf("%s: DeriveWorkerOutcomes missing worker %s", label, wid)
-		}
+		assertParent(label, wid, jobID, true)
 	}
 
 	assertClearedEverywhere := func(label, jobID, wantState string) {
@@ -227,13 +231,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		if summary.HasOpenChanges || summary.HasShelvedChanges {
 			t.Fatalf("%s: ReadStateSummary open=%t shelved=%t, want both false", label, summary.HasOpenChanges, summary.HasShelvedChanges)
 		}
-		rounds, err := workeroutcomes.QuerySessionWorkerRounds(ctx, store, "parent-up")
-		testutil.FailErr(t, label+" QuerySessionWorkerRounds", err)
-		for _, o := range workeroutcomes.DeriveWorkerOutcomes(rounds) {
-			if o.WorkerRecordID == wid && o.HasOpenChanges {
-				t.Fatalf("%s: DeriveWorkerOutcomes=%+v, want HasOpenChanges=false", label, o)
-			}
-		}
+		assertParent(label, wid, jobID, false)
 	}
 
 	// 1. Both upgraded pending 1.0.x jobs must report open changes across every reader.
