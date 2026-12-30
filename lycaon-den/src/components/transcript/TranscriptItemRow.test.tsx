@@ -111,7 +111,18 @@ function mountPlan(wireContent: string) {
     });
     expect(screen.getByTestId("blueprint-card")).toBe(card);
   };
-  return { plan, load, blueprint, body, click, expectSubmission, store };
+  const expectBlocked = async (prior: number) => {
+    const button = screen.getByTestId("blueprint-approve");
+    button.click();
+    await Promise.allSettled(submissions);
+    expect(approve).toHaveBeenCalledTimes(prior);
+    expect(submissions).toHaveLength(0);
+    expect(approveBlueprint).toHaveBeenCalledTimes(prior);
+    expect(button.matches(":disabled")).toBe(true);
+    button.focus();
+    expect(document.activeElement).not.toBe(button);
+  };
+  return { plan, load, blueprint, body, click, expectSubmission, store, expectBlocked, getBlueprint };
 }
 
 it("displays and approves the plan loaded after the transcript row mounted", async () => {
@@ -140,4 +151,50 @@ it("replaces the reviewed text after a conflict and sends the revision only on a
   await row.click();
   row.expectSubmission(2, revised);
   expect(row.store.state.activeWorkflowRun?.current_phase).toBe("execute");
+});
+
+it("blocks approval of hidden wire text through a failed initial read until retry succeeds", async () => {
+  const row = mountPlan(initial);
+  await waitFor(() => expect(row.getBlueprint).toHaveBeenCalledOnce());
+  expect(row.body()).not.toContain("Alpha");
+  await row.expectBlocked(0);
+  row.load.reject(new Error("offline"));
+  await waitFor(() => expect(row.blueprint.blueprintLoadingFor(path)).toBe(false));
+  await row.expectBlocked(0);
+
+  row.plan.content = revised;
+  screen.getByTestId("blueprint-retry").click();
+  await waitFor(() => expect(row.body()).toContain("Bravo"));
+  expect(row.body()).not.toContain("Alpha");
+  await row.click();
+  row.expectSubmission(1, revised);
+});
+
+it("keeps a conflicted preview read-only through a failed reload and a held retry", async () => {
+  const row = mountPlan(initial);
+  row.load.resolve({ ...row.plan });
+  await waitFor(() => expect(row.blueprint.blueprintContentFor(path)).toBe(initial));
+  await waitFor(() => expect(row.body()).toContain("Alpha"));
+
+  row.plan.content = revised;
+  const reload = deferred<Blueprint>();
+  row.getBlueprint.mockReturnValueOnce(reload.promise);
+  await expect(row.click()).rejects.toBeInstanceOf(Error);
+  await waitFor(() => expect(row.getBlueprint).toHaveBeenCalledTimes(2));
+  expect(row.body()).toContain("Alpha");
+  await row.expectBlocked(1);
+  reload.reject(new Error("offline"));
+  const retry = await screen.findByTestId("blueprint-retry");
+  await row.expectBlocked(1);
+
+  const retryRead = deferred<Blueprint>();
+  row.getBlueprint.mockReturnValueOnce(retryRead.promise);
+  retry.click();
+  await waitFor(() => expect(row.getBlueprint).toHaveBeenCalledTimes(3));
+  await row.expectBlocked(1);
+  retryRead.resolve({ ...row.plan });
+  await waitFor(() => expect(row.body()).toContain("Bravo"));
+  expect(row.body()).not.toContain("Alpha");
+  await row.click();
+  row.expectSubmission(2, revised);
 });

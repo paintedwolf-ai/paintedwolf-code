@@ -32,6 +32,7 @@ type Props = {
   /** Opens the full-screen blueprint workspace. */
   onOpen: () => void;
   onApprove?: () => void;
+  onRetry?: () => void;
   onReject?: () => void;
   onChoiceTransition?: (transitionId: string) => void;
   projectId?: string;
@@ -120,6 +121,16 @@ export function BlueprintCard(props: Props) {
         </Scrollport>
       </Show>
 
+      <Show when={props.onRetry} keyed>
+        {(retry) => (
+          <p class="den-blueprint-inline-card__warn" role="alert">
+            Could not load the current blueprint.{" "}
+            <DenButton variant="link" data-testid="blueprint-retry" onClick={() => retry()}>
+              Retry
+            </DenButton>
+          </p>
+        )}
+      </Show>
       <Show when={props.warning}>
         {(text) => (
           <p class="den-blueprint-inline-card__warn" role="status" data-testid="blueprint-card-warning">
@@ -208,7 +219,7 @@ export function BlueprintCard(props: Props) {
               <DenButton
                 variant="primary"
                 data-testid="blueprint-approve"
-                disabled={!props.view.canApprove}
+                disabled={!props.view.canApprove || props.loading || !props.onApprove}
                 onClick={() => props.onApprove?.()}
               >
                 {BLUEPRINT_CARD_COPY.approve}
