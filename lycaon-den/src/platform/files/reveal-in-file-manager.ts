@@ -16,12 +16,11 @@ export function isAbsolutePath(
   path: string,
   platform: TauriPlatform | null = tauriPlatform(),
 ): boolean {
-  const trimmed = path.trim();
-  if (!trimmed) return false;
+  if (!path) return false;
   if (platform === TAURI_PLATFORM.WINDOWS) {
-    return /^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith("\\\\");
+    return /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith("\\\\");
   }
-  return trimmed.startsWith("/");
+  return path.startsWith("/");
 }
 
 /** Normalize paths for root comparison without resolving symbolic links. */
@@ -31,12 +30,10 @@ export function normalizePathForJail(
   preserveWhitespace = false,
 ): string {
   const windows = platform === TAURI_PLATFORM.WINDOWS;
-  let p = preserveWhitespace ? path : path.trim();
-  if (windows) p = p.replace(/\//g, "\\");
-  else p = p.replace(/\\/g, "/");
+  const p = windows ? path.replace(/\//g, "\\") : path;
 
   const unc = windows && p.startsWith("\\\\");
-  const parts = p.split(/[/\\]+/).filter((seg) => seg.length > 0 && seg !== ".");
+  const parts = p.split(windows ? /[/\\]+/ : /\/+/).filter((seg) => seg.length > 0 && seg !== ".");
   const out: string[] = [];
   for (const seg of parts) {
     if (seg === "..") {
@@ -120,17 +117,16 @@ export async function revealInFileManager(
   projectRoots: readonly string[],
   options?: RevealInFileManagerOptions,
 ): Promise<RevealInFileManagerResult> {
-  const trimmed = absolutePath.trim();
-  if (!trimmed) {
+  if (!absolutePath) {
     return { status: "rejected", reason: "empty_path" };
   }
 
   const platform =
     options?.platform !== undefined ? options.platform : tauriPlatform();
-  if (!isAbsolutePath(trimmed, platform)) {
+  if (!isAbsolutePath(absolutePath, platform)) {
     return { status: "rejected", reason: "not_absolute" };
   }
-  if (!pathIsUnderProjectRoots(trimmed, projectRoots, platform)) {
+  if (!pathIsUnderProjectRoots(absolutePath, projectRoots, platform)) {
     return { status: "rejected", reason: "outside_jail" };
   }
 
@@ -148,7 +144,7 @@ export async function revealInFileManager(
 
   const invokeReveal = options?.invokeReveal ?? defaultInvokeReveal;
   try {
-    await invokeReveal(trimmed, projectId, options?.worktreeId);
+    await invokeReveal(absolutePath, projectId, options?.worktreeId);
     return { status: "revealed" };
   } catch {
     return { status: "rejected", reason: "spawn_failed" };

@@ -1,4 +1,5 @@
 import type { FileTreeRevealAction } from "../tree/files-tree-reveal.ts";
+import { readBreadcrumbAddress, readFileRowAddress } from "../tree/file-row-address.ts";
 import { contextAction, bindContextAction } from "../../components/context-actions.ts";
 import type { ContextMenuItem } from "../../components/ContextMenu.tsx";
 import { contributionContextMenuItems } from "../../contributions/context-menu.ts";
@@ -234,9 +235,9 @@ export function resolveFilesContextTarget(
   const changedFile = target.closest<HTMLElement>(CHANGED_FILE_SEL);
   if (changedFile) {
     const rootId = changedFile.dataset.rootId?.trim() ?? "";
-    const path = changedFile.dataset.path?.trim() ?? "";
+    const path = changedFile.dataset.path ?? "";
     const name =
-      changedFile.dataset.name?.trim() ||
+      changedFile.dataset.name ||
       path.split("/").filter(Boolean).pop() ||
       path;
     if (!path) return { surface: "fallback" };
@@ -244,10 +245,10 @@ export function resolveFilesContextTarget(
   }
   const tab = target.closest<HTMLElement>(TAB_SEL);
   if (tab) {
-    const bufferKey = tab.dataset.key?.trim() ?? "";
+    const bufferKey = tab.dataset.key ?? "";
     const rootId = tab.dataset.root?.trim() ?? "";
-    const path = tab.dataset.path?.trim() ?? "";
-    const name = tab.dataset.name?.trim() || path;
+    const path = tab.dataset.path ?? "";
+    const name = tab.dataset.name || path;
     if (!bufferKey) return { surface: "fallback" };
     return { surface: "tab", bufferKey, rootId, path, name };
   }
@@ -282,11 +283,9 @@ export function resolveFilesContextTarget(
   }
   const crumb = target.closest<HTMLElement>(CRUMB_SEL);
   if (crumb) {
-    const rootId = crumb.dataset.root?.trim() ?? "";
-    const path = crumb.dataset.path?.trim() ?? "";
-    const isDir = crumb.dataset.isdir === "true";
-    if (!rootId || !path) return { surface: "fallback" };
-    return { surface: "breadcrumb", rootId, path, isDir };
+    const address = readBreadcrumbAddress(crumb);
+    if (!address) return { surface: "fallback" };
+    return { surface: "breadcrumb", ...address };
   }
   if (target.closest(INFO_CARD_SEL)) {
     return { surface: "info-card" };
@@ -299,23 +298,9 @@ export function resolveFilesContextTarget(
   }
   const row = target.closest<HTMLElement>(ROW_SEL);
   if (row) {
-    const rootId = row.dataset.root?.trim() ?? "";
-    const path = row.dataset.path?.trim() || ".";
-    const name = row.dataset.name?.trim() || path;
-    const isDir = row.dataset.isdir === "true";
-    const isRoot = row.dataset.isroot === "true";
-    const workspaceKey = row.dataset.workspaceKey?.trim() || undefined;
-    if (!rootId) return { surface: "fallback" };
-    return {
-      surface: "tree-row",
-      rootId,
-      path,
-      name,
-      isDir,
-      isRoot,
-      deleted: row.dataset.deleted === "true",
-      ...(workspaceKey ? { workspaceKey } : {}),
-    };
+    const address = readFileRowAddress(row);
+    if (!address) return { surface: "fallback" };
+    return { surface: "tree-row", ...address };
   }
   if (target.closest(BG_SEL)) return { surface: "tree-background" };
   return { surface: "fallback" };

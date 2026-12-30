@@ -178,7 +178,7 @@ export function classifyDroppedItem(
     return { kind: "web-file", file: item.file };
   }
 
-  const abs = item.absolutePath.trim();
+  const abs = item.absolutePath;
   if (!abs || !isAbsolutePath(abs, platform)) {
     return { kind: "reject", reason: DROP_REJECT_UNIMPORTABLE_PATH };
   }

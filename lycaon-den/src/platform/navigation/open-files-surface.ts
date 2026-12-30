@@ -1,5 +1,11 @@
 import type { ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
-import { resolveProjectFile, relativeUnderRoot, type ResolveProjectRoot } from "../../api/project-path.ts";
+import {
+  exactRootAddress,
+  relativeUnderRoot,
+  resolveExactRootPath,
+  resolveProjectFile,
+  type ResolveProjectRoot,
+} from "../../api/project-path.ts";
 import { fileVersionFromSnapshot, type FileVersionView } from "../../files/history/file-version.ts";
 import { openFilesBuffer } from "../../files/documents/project-files-buffer-lifecycle.ts";
 import { previewDiffBufferJobId } from "../../files/review/review-model.ts";
@@ -125,10 +131,14 @@ export function applyOpenFilesSurfaceRequest(
     });
     return;
   }
-  const resolved = resolveProjectFile(
-    { roots: req.rootId ? roots.filter((root) => root.id === req.rootId) : roots },
-    req.path,
-  );
+  const pinnedRoot = req.rootId
+    ? roots.find((candidate) => candidate.id === req.rootId)
+    : undefined;
+  const resolved = req.rootId
+    ? pinnedRoot
+      ? resolveExactRootPath(pinnedRoot, exactRootAddress(pinnedRoot.id, req.path))
+      : { error: "no_roots" as const }
+    : resolveProjectFile({ roots }, req.path);
   const rootId = "error" in resolved ? req.rootId : resolved.rootId;
   const root = roots.find((candidate) => candidate.id === rootId);
   const rootLabel = root?.label ?? root?.path.split(/[\\/]/).filter(Boolean).pop() ?? "";

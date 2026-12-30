@@ -12,6 +12,9 @@ import { isAbsolutePath } from "../../platform/files/reveal-in-file-manager.ts";
 import { resolveLegacyLiveCandidates } from "../../files/source/file-open-target.ts";
 import { NavigationChooser } from "../transcript/NavigationChooser.tsx";
 import {
+  displaySourcePath,
+  exactRootAddress,
+  resolveExactRootPath,
   resolveProjectFile,
   relativeUnderRoot,
   type ResolveProjectRoot,
@@ -83,7 +86,12 @@ const UNAVAILABLE_PATH = "This path is unavailable in the attached project folde
 const WORKER_OUTSIDE_TREE_MESSAGE = "This location belongs to a worker workspace, outside the project tree.";
 
 function missingPathNoticeMessage(target: OpenSourceLocationArgs): string {
-  const isOutside = Boolean(target.fileId) || Boolean(target.rootId && isOutsideRoot(target.projectId, target.rootId));
+  const isOutside =
+    Boolean(target.fileId) ||
+    Boolean(
+      target.address?.kind === "exact" &&
+        isOutsideRoot(target.projectId, target.address.rootId),
+    );
   return isOutside ? MISSING_OUTSIDE_PATH : MISSING_PATH;
 }
 
@@ -118,7 +126,7 @@ function defaultLabel(
   endLine?: number,
   handle?: string,
 ): string {
-  const p = path?.trim();
+  const p = path ?? "";
   if (!p) return handle?.trim() || "";
   if (line == null || !Number.isFinite(line)) return p;
   if (
@@ -151,9 +159,9 @@ export function SourcePathLink(props: SourcePathLinkProps) {
   const chatDestination = () =>
     props.chatDestination === undefined ? scopedDestination() : props.chatDestination;
 
-  const path = () => props.path?.trim() ?? "";
+  const path = () => props.path ?? "";
   const label = () =>
-    props.label?.trim() ||
+    props.label ||
     defaultLabel(props.path, props.line, props.endLine, props.handle);
   const [menu, setMenu] = createSignal<{
     anchor: { x: number; y: number };
@@ -177,8 +185,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
   const openArgsFromNavigationTarget = (target: NavigationTarget): OpenSourceLocationArgs => ({
     intent: "permanent",
     projectId: target.project_id,
-    rootId: target.root_id,
-    path: target.path,
+    address: exactRootAddress(target.root_id, target.path),
     fileId: target.file_id,
     entryKind: target.entry_kind,
     jobId: target.worker_id,
@@ -194,11 +201,14 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     if (target) return openArgsFromNavigationTarget(target);
     const worktreeId = props.worktreeId?.trim() || undefined;
     const repoId = props.repoId?.trim() || undefined;
+    const resolvedRootId = resolvedPath()?.rootId ?? props.rootId;
+    const resolvedRel = relativePath() ?? path();
     return {
       intent: "permanent",
       projectId: projectId(),
-      rootId: resolvedPath()?.rootId ?? props.rootId,
-      path: relativePath() ?? path(),
+      address: resolvedRootId
+        ? exactRootAddress(resolvedRootId, resolvedRel)
+        : displaySourcePath(resolvedRel),
       entryKind: entryKind(),
       line: props.line,
       endLine: props.endLine,
@@ -365,11 +375,14 @@ export function SourcePathLink(props: SourcePathLinkProps) {
   const resolution = createMemo(() => {
     const p = path();
     const availableRoots = rootRefs() ?? [];
-    const roots = props.rootId
-      ? availableRoots.filter((root) => root.id === props.rootId)
-      : availableRoots;
-    if (recordedTarget() || !p || !roots.length) return undefined;
-    return resolveProjectFile({ roots }, p);
+    if (recordedTarget() || !p || !availableRoots.length) return undefined;
+    if (props.rootId) {
+      const pinned = availableRoots.find((root) => root.id === props.rootId);
+      return pinned
+        ? resolveExactRootPath(pinned, exactRootAddress(pinned.id, p))
+        : { error: "no_roots" as const };
+    }
+    return resolveProjectFile({ roots: availableRoots }, p);
   });
   const resolutionError = () => {
     const resolved = resolution();
@@ -440,7 +453,8 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       }
       setMenu({ anchor, items: projectPathMenuItems({
         line: target.line, absolutePath: resolved.absolutePath,
-        rootId: target.rootId, jobId: target.jobId ?? target.worktreeId, projectId: target.projectId,
+        rootId: target.address?.kind === "exact" ? target.address.rootId : resolved.rootId,
+        jobId: target.jobId ?? target.worktreeId, projectId: target.projectId,
         entryKind: kind, rootRefs: refs, chatDestination: destination,
         onOpen: () => openTargetLocation({ ...target, entryKind: kind }),
       }) });

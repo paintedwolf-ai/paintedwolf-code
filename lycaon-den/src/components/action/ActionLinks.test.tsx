@@ -39,14 +39,20 @@ describe("ActionLinks file opener", () => {
   it.each(Object.entries(catalog.tools))("opens %s's path with the kind its presentation entry declares", (tool, entry) => {
     const { container } = render(() => <ActionLinks action={action} part={part(tool)} projectId="p" rootRefs={rootRefs} />);
     clickOpener(container);
-    expect(openSourceLocation.mock.calls[0]![0]).toMatchObject({ path: "docs.v2", rootId: "r", entryKind: entry.path_entry ?? "unknown" });
+    expect(openSourceLocation.mock.calls[0]![0]).toMatchObject({
+      address: { kind: "exact", rootId: "r", path: "docs.v2" },
+      entryKind: entry.path_entry ?? "unknown",
+    });
   });
 
   it.each(["file", "folder"] as const)("opens a recorded location with the host's %s kind", (kind) => {
     const location = { project_id: "p", root_id: "r", path: "docs.v2", entry_kind: kind };
     const { container } = render(() => <ActionLinks action={action} part={part("undeclared_tool", [location])} projectId="p" rootRefs={rootRefs} />);
     clickOpener(container);
-    expect(openSourceLocation.mock.calls[0]![0]).toMatchObject({ path: "docs.v2", rootId: "r", entryKind: kind });
+    expect(openSourceLocation.mock.calls[0]![0]).toMatchObject({
+      address: { kind: "exact", rootId: "r", path: "docs.v2" },
+      entryKind: kind,
+    });
   });
 });
 

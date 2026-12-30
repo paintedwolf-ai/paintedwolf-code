@@ -4,7 +4,7 @@ import {
   basenameOfPath,
   longestMatchingRoot,
   relativeUnderRoot,
-  resolveProjectFile,
+  resolveExactProjectFile,
   type ResolveProjectRoot,
 } from "../../api/project-path.ts";
 import { searchHitDisplay } from "../../search/search-hit-display.ts";
@@ -26,14 +26,13 @@ export function resolveSearchHitPath(
   explicitRootId: string | undefined,
   rootRefs: readonly ResolveProjectRoot[],
 ): ResolvedSearchHitPath | null {
-  const trimmedPath = path.trim();
-  if (!trimmedPath || rootRefs.length === 0) return null;
+  if (!path || rootRefs.length === 0) return null;
   const explicit = explicitRootId?.trim();
   const candidates = explicit
     ? rootRefs.filter((root) => root.id === explicit)
     : rootRefs;
   if (candidates.length === 0) return null;
-  const resolved = resolveProjectFile({ roots: candidates }, trimmedPath);
+  const resolved = resolveExactProjectFile({ roots: candidates }, path, explicit);
   if ("error" in resolved) return null;
   const containingRoot = longestMatchingRoot(resolved.absolutePath, candidates);
   if (!containingRoot) return null;
@@ -55,7 +54,7 @@ export function chatRefForSearchHit(
   if (!projectId) return null;
 
   const display = searchHitDisplay(hit);
-  const openPath = display.openPath?.path?.trim();
+  const openPath = display.openPath?.path;
   const explicitRootId = hit.root_id?.trim() || undefined;
   if (openPath && rootRefs.length > 0) {
     const resolved = resolveSearchHitPath(openPath, explicitRootId, rootRefs);

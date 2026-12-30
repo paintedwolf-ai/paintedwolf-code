@@ -1,3 +1,4 @@
+import { readFileRowAddress } from "./file-row-address.ts";
 import { createMemo, createSignal } from "solid-js";
 import {
   cancelPointerChatAttachmentDrag,
@@ -110,11 +111,9 @@ export function createFilesTreeDrag(options: TreeDragOptions) {
       const root = roots()[0];
       return root ? { rootId: root.id, dir: "." } : null;
     }
-    const rootId = row.dataset.root?.trim() ?? "";
-    if (!rootId) return null;
-    const isDir = row.dataset.isdir === "true";
-    const path = row.dataset.path?.trim() || ".";
-    return { rootId, dir: isDir ? path : parentDir(path) };
+    const address = readFileRowAddress(row);
+    if (!address) return null;
+    return { rootId: address.rootId, dir: address.isDir ? address.path : parentDir(address.path) };
   };
 
   const onRowPointerDown = (

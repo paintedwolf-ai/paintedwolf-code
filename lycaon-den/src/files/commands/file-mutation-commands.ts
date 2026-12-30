@@ -3,7 +3,7 @@ import { type MoveSourceState } from "../commands/MoveSourceDialog.tsx";
 import { type TrashConfirmState } from "../commands/MoveToTrashDialog.tsx";
 import { copySourcePath, deleteSourcePath, nextDuplicatePath, renameSourcePath, resolveRootRenameCheckout, type ResolvedRenameCheckout } from "../commands/project-files-lifecycle.ts";
 import { sourceHistoryErrorMessage } from "../history/project-files-history.ts";
-import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
+import { childTreePath, fileDisplayName, formatDistinctFileName } from "../components/project-files-model.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
 type MutationDependencies = Pick<FilesScope, "projectId" | "client" | "sourceSessionId" | "lifecycleHooks"> & {
@@ -56,7 +56,7 @@ export function createFileMutationCommands({ projectId, client, sourceSessionId,
         lifecycleHooks(),
         sourceSessionId(),
       );
-      noteLifecycleChange(`Duplicated ${fileDisplayName(result.path)}`);
+      noteLifecycleChange(`Duplicated ${formatDistinctFileName(fileDisplayName(result.path))}`);
     } catch (error) {
       reportHistoryFailure(error);
     }
@@ -79,8 +79,8 @@ export function createFileMutationCommands({ projectId, client, sourceSessionId,
     );
     noteLifecycleChange(
       sourceParentDir(from) === sourceParentDir(result.path)
-        ? `Renamed to ${fileDisplayName(result.path)}`
-        : `Moved ${fileDisplayName(result.path)}`,
+        ? `Renamed to ${formatDistinctFileName(fileDisplayName(result.path))}`
+        : `Moved ${formatDistinctFileName(fileDisplayName(result.path))}`,
     );
   };
 
@@ -102,7 +102,7 @@ export function createFileMutationCommands({ projectId, client, sourceSessionId,
       lifecycleHooks(),
       sourceSessionId(),
     );
-    noteLifecycleChange(`Moved ${fileDisplayName(result.path)}`);
+    noteLifecycleChange(`Moved ${formatDistinctFileName(fileDisplayName(result.path))}`);
   };
 
   const runMoveSource = async (toDir: string) => {
@@ -123,7 +123,7 @@ export function createFileMutationCommands({ projectId, client, sourceSessionId,
         rootId: held.rootId, from: held.path, to: childTreePath(toDir, fileDisplayName(held.path)),
         isDir: held.isDir, operationId, retry, ...(retry ? { retryCheckout: checkout } : {}),
       }, lifecycleHooks(), sourceSessionId());
-      noteLifecycleChange(`Moved ${fileDisplayName(result.path)}`);
+      noteLifecycleChange(`Moved ${formatDistinctFileName(fileDisplayName(result.path))}`);
       if (moveSource() === held) setMoveSource(null);
     } catch (error) {
       if (moveSource() === held) setMoveError(sourceHistoryErrorMessage(error));
@@ -146,7 +146,7 @@ export function createFileMutationCommands({ projectId, client, sourceSessionId,
       );
       if (result.ok) {
         if (trashConfirm() === st) setTrashConfirm(null);
-        noteLifecycleChange(`Moved ${st.name} to trash`);
+        noteLifecycleChange(`Moved ${formatDistinctFileName(st.name)} to trash`);
       } else if ("cancelled" in result && result.cancelled) {
         if (trashConfirm() === st) setTrashConfirm(null);
       } else if ("message" in result) {

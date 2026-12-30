@@ -356,7 +356,7 @@ export function walkStepIndexForFile(
   target: WalkFileTarget | null | undefined,
 ): number {
   const rootId = target?.rootId.trim() ?? "";
-  const path = target?.path.trim() ?? "";
+  const path = target?.path ?? "";
   if (!rootId || !path) return -1;
   let addressedEffect: SourceWalkEffect | null = null;
   for (const step of walk.steps) {

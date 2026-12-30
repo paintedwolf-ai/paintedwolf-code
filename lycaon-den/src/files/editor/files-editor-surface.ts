@@ -72,7 +72,7 @@ export function bindFilesEditorSurface(options: EditorSurface): void {
 
   createEffect(() => {
     const document = options.document();
-    const path = document?.path.trim();
+    const path = document?.path ?? "";
     if (!document || !path) return;
     const root = filesRoots().find((entry) => entry.id === document.rootId);
     if (!root) return;

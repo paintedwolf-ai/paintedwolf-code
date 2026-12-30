@@ -9,7 +9,7 @@ import { createModalFocusTrap } from "../../platform/interaction/modal-focus-tra
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import { observeSurfaceFailure } from "../../notices/surface-failure.ts";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
-import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
+import { childTreePath, fileDisplayName, formatDistinctFileName } from "../components/project-files-model.ts";
 
 export type MoveSourceState = {
   rootId: string;
@@ -118,7 +118,7 @@ export function MoveSourceDialog(props: Props) {
               data-testid="files-move-dialog"
             >
               <header class="den-dialog__header" {...chromeProps()}>
-                <h2 id="files-move-title">Move {fileDisplayName(state.path)}</h2>
+                <h2 id="files-move-title">Move {formatDistinctFileName(fileDisplayName(state.path))}</h2>
               </header>
               <PreparedSurface name="destination-folders" ready={() => !destination.coldPending()}>
               <nav class="den-move-source-dialog__crumbs" aria-label="Destination folder">
@@ -157,7 +157,7 @@ export function MoveSourceDialog(props: Props) {
                     data-testid="files-move-folder"
                     onClick={() => setDir(childTreePath(displayedDir(), folder.name))}
                   >
-                    <span class="den-dialog__row-title">{folder.name}</span>
+                    <span class="den-dialog__row-title">{formatDistinctFileName(folder.name)}</span>
                     <span class="den-dialog__row-sub">Open folder</span>
                   </button>
                 )}</For>

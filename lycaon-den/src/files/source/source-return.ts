@@ -3,6 +3,7 @@ import { createSignal } from "solid-js";
 import { revealFilesBuffer } from "../documents/project-files-buffers.ts";
 import type { JumpEntry } from "../history/jump-history.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
+import { exactRootAddress } from "../../api/project-path.ts";
 
 export type SourceReturn = JumpEntry & { projectId: string };
 let currentReturn: SourceReturn | null = null;
@@ -32,7 +33,12 @@ export async function returnToSource(): Promise<boolean> {
     clearSourceReturn();
     return true;
   }
-  const result = await openSourceLocation({ ...entry, intent: "transient" });
+  const result = await openSourceLocation({
+    projectId: entry.projectId,
+    address: exactRootAddress(entry.rootId, entry.path),
+    line: entry.line,
+    intent: "transient",
+  });
   const opened = result.status === "opened-in-app";
   if (currentReturn !== entry) return false;
   if (opened) clearSourceReturn();

@@ -77,8 +77,7 @@ describe("shell navigation sink lifetime", () => {
     }) }, "other-project", "", "repo-1");
     await openSourceLocation({
       projectId: "other-project",
-      rootId: "root",
-      path: "src/a.ts",
+      address: { kind: "exact", rootId: "root", path: "src/a.ts" },
       repoId: "repo-1",
       worktreeId: "wt-1",
       selectCheckout: true,
@@ -89,8 +88,7 @@ describe("shell navigation sink lifetime", () => {
     expect(resolveGitWorktreeTarget(appStore.state, "other-project", "repo-1")).toBe("wt-1");
     await openSourceLocation({
       projectId: "project",
-      rootId: "root",
-      path: "src",
+      address: { kind: "exact", rootId: "root", path: "src" },
       worktreeId: "wt-1",
       entryKind: "folder",
       action: "reveal",

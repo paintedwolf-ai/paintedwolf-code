@@ -26,7 +26,7 @@ interface ChatContentLanguage {
 }
 
 export function resolveChatContentLanguage(doc: ChatContentDocument): ChatContentLanguage {
-  const path = doc.path?.trim() || "";
+  const path = doc.path || "";
   const detected = doc.language?.trim() || "";
   const extension = path || detected ? languageExtensionForBuffer(path, detected || undefined) : null;
   const label = detected
@@ -50,7 +50,7 @@ export function useChatContentLineWidth(
     const pid = projectId().trim();
     const rootId = current.rootId?.trim() || "";
     return {
-      apiClient: client(), pid, path: current.path?.trim() || "", rootId,
+      apiClient: client(), pid, path: current.path || "", rootId,
       outside: isOutsideRoot(pid, rootId),
       sessionId: current.sessionId, tools: formatters(),
     };

@@ -13,6 +13,7 @@ import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { PathAccessSubjects } from "./PathAccessSubjects.tsx";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
+import { displaySourcePath } from "../../api/project-path.ts";
 import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { openChatDestination } from "../../chat/composer/chat-destination.ts";
 import { openSessionFromNotification } from "../../notifications/notification-open.ts";
@@ -136,7 +137,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     if (loc.originKind === APPROVAL_SECRET_ORIGIN_KIND.FILE && loc.path && props.projectId) {
       void openSourceLocation({
         projectId: props.projectId,
-        path: loc.path,
+        address: displaySourcePath(loc.path),
         line: loc.line,
         intent: "permanent",
       });

@@ -188,6 +188,112 @@ export function resolveProjectFile(
   };
 }
 
+/** An exact root-relative path under a specific attached folder (never `@label/`-qualified, never trimmed). */
+export type ExactRootAddress = {
+  readonly kind: "exact";
+  readonly rootId: string;
+  readonly path: string;
+};
+
+/** A display or prose path that may carry a `@label/` prefix or need root resolution. */
+export type DisplaySourcePath = {
+  readonly kind: "display";
+  readonly path: string;
+  readonly activeRootId?: string;
+};
+
+export type SourcePathAddress = ExactRootAddress | DisplaySourcePath;
+
+export function exactRootAddress(rootId: string, path: string): ExactRootAddress {
+  return { kind: "exact", rootId, path };
+}
+
+export function displaySourcePath(path: string, activeRootId?: string): DisplaySourcePath {
+  return activeRootId ? { kind: "display", path, activeRootId } : { kind: "display", path };
+}
+
+/**
+ * Converts a wire field documented as `@label/`-qualified for non-primary roots
+ * (e.g. `MessageContentPart.path` for `path_file`/`path_folder`) into an exact
+ * root address. Strips `@label/` only when it matches the label of `rootId`
+ * itself and that root is non-primary.
+ */
+export function exactAddressFromQualifiedWirePath(
+  rootId: string,
+  wirePath: string,
+  roots: readonly ResolveProjectRoot[],
+): ExactRootAddress | null {
+  const rid = rootId.trim();
+  if (!rid || !wirePath) return null;
+  const root = roots.find((candidate) => candidate.id === rid);
+  if (!root) return exactRootAddress(rid, wirePath);
+  const label = root.label?.trim();
+  if (!root.is_primary && label) {
+    const prefix = `@${label}/`;
+    if (wirePath.toLowerCase().startsWith(prefix.toLowerCase())) {
+      const stripped = wirePath.slice(prefix.length);
+      return exactRootAddress(rid, stripped || ".");
+    }
+    if (wirePath.toLowerCase() === `@${label.toLowerCase()}`) {
+      return exactRootAddress(rid, ".");
+    }
+  }
+  return exactRootAddress(rid, wirePath);
+}
+
+/** Resolves an exact root-relative path under a known root without trimming or `@label` parsing. */
+export function resolveExactRootPath(
+  root: ResolveProjectRoot,
+  address: ExactRootAddress,
+  platform: TauriPlatform | null = tauriPlatform(),
+): ResolveProjectFileResult {
+  if (!root.id?.trim() || !root.path?.trim()) return { error: "no_roots" };
+  const relPath = address.path;
+  if (!relPath) return { error: "empty_path" };
+  const candidate = isAbsolutePath(relPath, platform)
+    ? normalizePathForJail(relPath, platform)
+    : joinRootRelative(root.path, relPath === "." ? "" : relPath, platform);
+  if (!candidate || !isAbsolutePath(candidate, platform)) {
+    return { error: "invalid_path" };
+  }
+  if (!pathIsUnderProjectRoots(candidate, [root.path], platform)) {
+    return { error: "outside_roots" };
+  }
+  return { absolutePath: candidate, rootId: root.id };
+}
+
+/**
+ * Resolves a host-originated path (such as a search hit or stamped provenance)
+ * without trimming or `@label` parsing when a root is known or the path is exact.
+ */
+export function resolveExactProjectFile(
+  project: ResolveProjectFileInput,
+  path: string,
+  rootId?: string,
+  platform: TauriPlatform | null = tauriPlatform(),
+): ResolveProjectFileResult {
+  const roots = project.roots.filter(
+    (r) => typeof r.id === "string" && r.id.trim() && typeof r.path === "string" && r.path.trim(),
+  );
+  if (roots.length === 0) return { error: "no_roots" };
+  if (!path) return { error: "empty_path" };
+  const pinnedId = rootId?.trim();
+  if (pinnedId) {
+    const pinned = roots.find((r) => r.id === pinnedId);
+    return pinned
+      ? resolveExactRootPath(pinned, exactRootAddress(pinned.id, path), platform)
+      : { error: "outside_roots" };
+  }
+  if (isAbsolutePath(path, platform)) {
+    const candidate = normalizePathForJail(path, platform);
+    const containingRoot = longestMatchingRoot(candidate, roots, platform);
+    if (!containingRoot) return { error: "outside_roots" };
+    return { absolutePath: candidate, rootId: containingRoot.id };
+  }
+  const base = baseRootForBarePath(roots, project.activeRootId);
+  return resolveExactRootPath(base, exactRootAddress(base.id, path), platform);
+}
+
 /** Relative paths use forward slashes; the root itself is ".". */
 export function relativeUnderRoot(
   absolutePath: string,
@@ -208,5 +314,6 @@ export function relativeUnderRoot(
   if (equal) return ".";
   const sep = windows ? "\\" : "/";
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-  return abs.slice(prefix.length).replace(/\\/g, "/");
+  const rel = abs.slice(prefix.length);
+  return windows ? rel.replace(/\\/g, "/") : rel;
 }
