@@ -7,6 +7,7 @@ import {
 import { mergeSessionMode, replaceSessionWithMode, sessionReceivesMode } from "../chat/session/session-mode-projection.ts";
 import { settleSessionModeIntent } from "../chat/session/session-mode-state.ts";
 import { $PROXY, createStore, getObserver, runWithOwner, type StoreSetter } from "solid-js";
+import { applySessionSnapshotToDraft } from "./app-state-helpers.ts";
 import { projectMatchesDir } from "../api/project-path.ts";
 import { isEnterableSessionStatus } from "../api/session-status.generated.ts";
 import { replayBufferedChildMessageEvents } from "../chat/transcript/projection/worker-child-message-buffer.ts";
@@ -910,37 +911,13 @@ export function createAppStore(
       settleSessionModeIntent(actions, snapshot.session);
       markTranscriptSessionHydrated(sessionId);
       setState((draft) => {
-        draft.currentSession = replaceSessionWithMode(draft.currentSession, snapshot.session);
-        if (snapshot.queueDraft) {
-          draft.queueDraft = rememberQueueDraft(sessionId, snapshot.queueDraft, false);
-        } else {
-          draft.queueDraft = queueDrafts.get(sessionId);
-        }
-        draft.transcript = transcript;
-        draft.messages = messages;
-        draft.transcriptToolCallRows = transcriptToolCallRows;
-        draft.transcriptSessionId = sessionId;
-        draft.transcriptWatermark = snapshot.transcriptWatermark;
-        draft.turnClocks = turnClocks;
-        draft.turnLoads = turnLoads;
-        draft.activeWorkflowRun = snapshot.activeWorkflowRun;
-        draft.workflowRuns = workflowRuns;
-        draft.workflowCatalog = workflowCatalog;
-        draft.blueprints = blueprints;
-        draft.pendingCheckpoints = pendingCheckpoints;
-        // Cached snapshots do not replace live activity.
-        draft.contextUsage = undefined;
-        const rest = draft.workers.filter(
-          (w) => w.parent_session_id?.trim() !== sessionId,
-        );
-        draft.workers = [...rest, ...workers];
-        for (const key of droppedWorkerTranscriptKeys) {
-          delete draft.workerTranscripts[key];
-        }
-        // Restored runs hydrate again; the snapshot may predate their newest rows.
-        for (const [id, entry] of workerTranscriptEntries) {
-          draft.workerTranscripts[id] = entry;
-        }
+        applySessionSnapshotToDraft(draft, {
+          sessionId, nextSession: replaceSessionWithMode(draft.currentSession, snapshot.session),
+          queueDraft: snapshot.queueDraft ? rememberQueueDraft(sessionId, snapshot.queueDraft, false) : queueDrafts.get(sessionId),
+          transcript, messages, transcriptToolCallRows, transcriptWatermark: snapshot.transcriptWatermark,
+          turnClocks, turnLoads, activeWorkflowRun: snapshot.activeWorkflowRun, workflowRuns, workflowCatalog,
+          blueprints, pendingCheckpoints, workers, droppedWorkerTranscriptKeys, workerTranscriptEntries,
+        });
       });
     },
   };
