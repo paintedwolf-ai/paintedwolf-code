@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,30 +14,42 @@ import (
 // ReconcileSpills removes spilled results and kept chunks whose scan no
 // longer exists. Spills live under each project's host data tree, keyed by
 // scan id; a scan retention pass releases the row, and this releases the
-// bytes. It returns how many entries it removed.
+// bytes. It traverses via os.Root without following symlinks and removes only
+// known scan-spill artifacts. It returns how many entries it removed.
 func ReconcileSpills(ctx context.Context, dataDir string, store *SQLStore) (int, error) {
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" || store == nil {
 		return 0, nil
 	}
-	projects, err := os.ReadDir(filepath.Join(dataDir, project.HostProjectsDirName))
+	projectsRoot, err := os.OpenRoot(filepath.Join(dataDir, project.HostProjectsDirName))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
 	}
+	defer func() { _ = projectsRoot.Close() }()
+
+	projectsDir, err := projectsRoot.Open(".")
+	if err != nil {
+		return 0, err
+	}
+	projects, err := projectsDir.ReadDir(-1)
+	_ = projectsDir.Close()
+	if err != nil {
+		return 0, err
+	}
+
 	removed := 0
 	var errs []error
 	for _, projectEntry := range projects {
 		if err := ctx.Err(); err != nil {
 			return removed, err
 		}
-		if !projectEntry.IsDir() {
+		if projectEntry.Type()&os.ModeSymlink != 0 || !projectEntry.IsDir() {
 			continue
 		}
-		spillDir := filepath.Join(dataDir, project.HostProjectsDirName, projectEntry.Name(), ScanResultSpillDir)
-		entries, err := os.ReadDir(spillDir)
+		projectRoot, err := projectsRoot.OpenRoot(projectEntry.Name())
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -44,11 +57,56 @@ func ReconcileSpills(ctx context.Context, dataDir string, store *SQLStore) (int,
 			errs = append(errs, err)
 			continue
 		}
-		for _, entry := range entries {
-			if err := ctx.Err(); err != nil {
-				return removed, err
-			}
-			scanID := strings.TrimSuffix(entry.Name(), ".json")
+		n, projectErr := reconcileProjectSpills(ctx, projectRoot, store)
+		_ = projectRoot.Close()
+		removed += n
+		if projectErr != nil {
+			errs = append(errs, projectErr)
+		}
+	}
+	return removed, errors.Join(errs...)
+}
+
+func reconcileProjectSpills(ctx context.Context, projectRoot *os.Root, store *SQLStore) (int, error) {
+	info, err := projectRoot.Lstat(ScanResultSpillDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return 0, nil
+	}
+	spillRoot, err := projectRoot.OpenRoot(ScanResultSpillDir)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = spillRoot.Close() }()
+
+	spillDir, err := spillRoot.Open(".")
+	if err != nil {
+		return 0, err
+	}
+	entries, err := spillDir.ReadDir(-1)
+	_ = spillDir.Close()
+	if err != nil {
+		return 0, err
+	}
+
+	removed := 0
+	var errs []error
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		name := entry.Name()
+		if entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		switch {
+		case entry.Type().IsRegular() && strings.HasSuffix(name, ".json"):
+			scanID := strings.TrimSuffix(name, ".json")
 			if scanID == "" {
 				continue
 			}
@@ -60,7 +118,24 @@ func ReconcileSpills(ctx context.Context, dataDir string, store *SQLStore) (int,
 			if scan != nil {
 				continue
 			}
-			if err := os.RemoveAll(filepath.Join(spillDir, entry.Name())); err != nil {
+			if err := spillRoot.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+				continue
+			}
+			removed++
+		case entry.IsDir():
+			if !isKnownScanSpillSubdir(spillRoot, name) {
+				continue
+			}
+			scan, err := store.Reads.Get(ctx, name)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if scan != nil {
+				continue
+			}
+			if err := spillRoot.RemoveAll(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				errs = append(errs, err)
 				continue
 			}
@@ -68,4 +143,34 @@ func ReconcileSpills(ctx context.Context, dataDir string, store *SQLStore) (int,
 		}
 	}
 	return removed, errors.Join(errs...)
+}
+
+// isKnownScanSpillSubdir reports whether a subdirectory under scan-results
+// contains only known scan execution artifacts (chunks or base-* staging) and
+// no symlinks or unrelated entries.
+func isKnownScanSpillSubdir(spillRoot *os.Root, name string) bool {
+	sub, err := spillRoot.OpenRoot(name)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = sub.Close() }()
+	d, err := sub.Open(".")
+	if err != nil {
+		return false
+	}
+	entries, err := d.ReadDir(-1)
+	_ = d.Close()
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Type()&os.ModeSymlink != 0 {
+			return false
+		}
+		n := e.Name()
+		if n != "chunks" && !strings.HasPrefix(n, "base-") {
+			return false
+		}
+	}
+	return true
 }

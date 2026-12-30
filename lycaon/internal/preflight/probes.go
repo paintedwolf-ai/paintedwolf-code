@@ -454,6 +454,38 @@ func (liteSlotProbe) Run(_ context.Context, env Env) Result {
 	return Result{Status: StatusDegraded, Code: CodeLiteUnavailable, Detail: detail}
 }
 
+// ---------------------------------------------------------------------------
+// extension_recovery
+// ---------------------------------------------------------------------------
+
+type extensionRecoveryProbe struct{}
+
+func (extensionRecoveryProbe) ID() string { return ProbeExtensionRecovery }
+
+func (extensionRecoveryProbe) Run(_ context.Context, env Env) Result {
+	if env.ExtensionRecoveryConflicts == nil {
+		return Result{Status: StatusOK}
+	}
+	paths := env.ExtensionRecoveryConflicts()
+	if len(paths) == 0 {
+		return Result{Status: StatusOK}
+	}
+	redacted := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if r := RedactPath(p); r != "" {
+			redacted = append(redacted, r)
+		}
+	}
+	if len(redacted) == 0 {
+		return Result{Status: StatusOK}
+	}
+	return Result{
+		Status: StatusDegraded,
+		Code:   CodeExtensionRecoveryConflict,
+		Detail: map[string]string{"file": strings.Join(redacted, ", ")},
+	}
+}
+
 // RedactPath renders a path for user-facing preflight output without the raw
 // $HOME prefix. It is the one redactor for everything this package emits,
 // including the stop-screen report.

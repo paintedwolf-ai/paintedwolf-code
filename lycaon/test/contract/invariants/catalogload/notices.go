@@ -25,6 +25,7 @@ var preflightProbeCodes = []string{
 	preflight.CodeDiskSpaceLow, preflight.CodeCommandPathLimited, policycode.GitEngineUnavailable.String(),
 	preflight.CodeScannerEngineUnavailable, policycode.BrowserEngineUnavailable.String(), preflight.CodeDecisionEngineUnavailable,
 	preflight.CodeOCREngineUnavailable, preflight.CodeNoProviderConfigured, preflight.CodeLiteUnavailable,
+	preflight.CodeExtensionRecoveryConflict,
 }
 
 func notices(r *invariants.Run) *usernotice.Config {

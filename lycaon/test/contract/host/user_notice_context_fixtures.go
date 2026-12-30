@@ -48,6 +48,9 @@ func preflightFixtureEnvs(root string) []preflight.Env {
 			CheckBrowser: func(context.Context) (preflight.BrowserReason, error) {
 				return preflight.ReasonBrowserManagedCacheMissing, errFixtureProbeFailed
 			},
+			ExtensionRecoveryConflicts: func() []string {
+				return []string{filepath.Join(configDir, "extensions.yaml")}
+			},
 		}
 	}
 
