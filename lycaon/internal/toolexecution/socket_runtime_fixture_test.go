@@ -15,16 +15,24 @@ import (
 )
 
 type memorySocketRuntime struct {
-	task    []confine.SocketGrant
-	permits map[string]confine.SocketGrant
-	used    map[string]bool
+	task      []confine.SocketGrant
+	bySession map[string][]confine.SocketGrant
+	permits   map[string]confine.SocketGrant
+	used      map[string]bool
 }
 
-func (r *memorySocketRuntime) AppliedGrants(string) []confine.SocketGrant {
-	return append([]confine.SocketGrant(nil), r.task...)
+func (r *memorySocketRuntime) sessionGrants(chatSessionID string) []confine.SocketGrant {
+	if r.bySession != nil {
+		return r.bySession[chatSessionID]
+	}
+	return r.task
 }
 
-func (r *memorySocketRuntime) AuthorizedGrants(_ string, identity hitl.EffectPermitIdentity, actionDigest string, requested []confine.SocketGrant) []confine.SocketGrant {
+func (r *memorySocketRuntime) AppliedGrants(chatSessionID string) []confine.SocketGrant {
+	return append([]confine.SocketGrant(nil), r.sessionGrants(chatSessionID)...)
+}
+
+func (r *memorySocketRuntime) AuthorizedGrants(chatSessionID string, identity hitl.EffectPermitIdentity, actionDigest string, requested []confine.SocketGrant) []confine.SocketGrant {
 	out := make([]confine.SocketGrant, 0, len(requested))
 	for _, g := range requested {
 		key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
@@ -34,7 +42,7 @@ func (r *memorySocketRuntime) AuthorizedGrants(_ string, identity hitl.EffectPer
 		if _, ok := r.permits[key]; ok {
 			out = append(out, g)
 		}
-		for _, tg := range r.task {
+		for _, tg := range r.sessionGrants(chatSessionID) {
 			if tg.ApprovedPath == g.ApprovedPath && tg.ResolvedPath == g.ResolvedPath && tg.Binding.Key() == g.Binding.Key() {
 				out = append(out, g)
 			}
@@ -43,7 +51,11 @@ func (r *memorySocketRuntime) AuthorizedGrants(_ string, identity hitl.EffectPer
 	return out
 }
 
-func (r *memorySocketRuntime) GrantChat(_ string, g confine.SocketGrant, _, _, _ string, _ *time.Time) bool {
+func (r *memorySocketRuntime) GrantChat(chatSessionID string, g confine.SocketGrant, _, _, _ string, _ *time.Time) bool {
+	if r.bySession != nil {
+		r.bySession[chatSessionID] = append(r.bySession[chatSessionID], g)
+		return true
+	}
 	r.task = append(r.task, g)
 	return true
 }
