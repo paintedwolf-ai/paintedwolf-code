@@ -135,6 +135,9 @@ func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]*dat
 			if e.IsDir {
 				break
 			}
+			if !v.admitsPath(sel, e.Path) {
+				continue
+			}
 			taken, err := v.takes(ctx, sel, e.Path)
 			if taken || err != nil {
 				joined = true
