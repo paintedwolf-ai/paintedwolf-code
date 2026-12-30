@@ -278,23 +278,21 @@ func TestRecordsTransactionSharedRefusals(t *testing.T) {
 	immutable := editFinding(func(op *recordrelations.WriteOperation) { op.ImmutableRows = true })
 
 	for _, tc := range []struct {
-		name        string
-		spec        []recordrelations.Relation
-		sql         string
-		wantReason  recordrelations.WriteRefusalReason
-		wantTrigger string
+		name       string
+		spec       []recordrelations.Relation
+		sql        string
+		wantReason recordrelations.WriteRefusalReason
 	}{
-		{"delete_permanent", base, "DELETE FROM shared_findings", recordrelations.ReasonRowsArePermanent, ""},
-		{"update_insert_only_permanent", base, "UPDATE shared_findings SET summary = 'x'", recordrelations.ReasonRowsArePermanent, ""},
-		{"update_check_immutable", immutable, "UPDATE shared_findings SET summary = 'x'", recordrelations.ReasonCheckImmutable, ""},
-		{"insert_or_replace", base, "INSERT OR REPLACE INTO shared_findings(summary, body) VALUES ('s', 'b')", recordrelations.ReasonConflictClause, ""},
-		{"insert_or_ignore", base, "INSERT OR IGNORE INTO shared_findings(summary, body) VALUES ('s', 'b')", recordrelations.ReasonConflictClause, ""},
-		{"replace_into", base, "REPLACE INTO shared_findings(summary, body) VALUES ('s', 'b')", recordrelations.ReasonConflictClause, ""},
-		{"upsert_on_conflict", base, "INSERT INTO shared_findings(summary, body) VALUES ('s', 'b') ON CONFLICT DO NOTHING", recordrelations.ReasonConflictClause, ""},
-		{"ddl_create_table_records", base, "CREATE TABLE main.extra(x INT)", recordrelations.ReasonSchemaProtected, ""},
-		{"ddl_drop_record_table", base, "DROP TABLE shared_findings", recordrelations.ReasonSchemaProtected, ""},
-		{"ddl_alter_record_table", base, "ALTER TABLE shared_findings ADD COLUMN z TEXT", recordrelations.ReasonSchemaProtected, ""},
-		{"trigger_writes_request_table", base, "CREATE TEMP TABLE t(x TEXT); CREATE TEMP TRIGGER sneak AFTER INSERT ON t BEGIN INSERT INTO shared_findings(summary, body) VALUES (NEW.x, 'b'); END; INSERT INTO t VALUES ('hi')", recordrelations.ReasonSchemaProtected, "sneak"},
+		{"delete_permanent", base, "DELETE FROM shared_findings", recordrelations.ReasonRowsArePermanent},
+		{"update_insert_only_permanent", base, "UPDATE shared_findings SET summary = 'x'", recordrelations.ReasonRowsArePermanent},
+		{"update_check_immutable", immutable, "UPDATE shared_findings SET summary = 'x'", recordrelations.ReasonCheckImmutable},
+		{"insert_or_replace", base, "INSERT OR REPLACE INTO shared_findings(summary, body) VALUES ('s', 'b')", recordrelations.ReasonConflictClause},
+		{"insert_or_ignore", base, "INSERT OR IGNORE INTO shared_findings(summary, body) VALUES ('s', 'b')", recordrelations.ReasonConflictClause},
+		{"replace_into", base, "REPLACE INTO shared_findings(summary, body) VALUES ('s', 'b')", recordrelations.ReasonConflictClause},
+		{"upsert_on_conflict", base, "INSERT INTO shared_findings(summary, body) VALUES ('s', 'b') ON CONFLICT DO NOTHING", recordrelations.ReasonConflictClause},
+		{"ddl_create_table_records", base, "CREATE TABLE main.extra(x INT)", recordrelations.ReasonSchemaProtected},
+		{"ddl_drop_record_table", base, "DROP TABLE shared_findings", recordrelations.ReasonSchemaProtected},
+		{"ddl_alter_record_table", base, "ALTER TABLE shared_findings ADD COLUMN z TEXT", recordrelations.ReasonSchemaProtected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := runSQL(tc.spec, tc.sql)
@@ -305,14 +303,23 @@ func TestRecordsTransactionSharedRefusals(t *testing.T) {
 			if !ok || inv.Reason != string(tc.wantReason) {
 				t.Fatalf("PlanInvalidRefusal=%+v ok=%v, want reason=%s", inv, ok, tc.wantReason)
 			}
-			if tc.wantTrigger != "" && inv.Trigger != tc.wantTrigger {
-				t.Fatalf("Trigger=%q, want %q", inv.Trigger, tc.wantTrigger)
-			}
 		})
 	}
 
-	if err := runSQL(base, "CREATE TEMP TABLE t1(x TEXT); CREATE TEMP TABLE t2(x TEXT); CREATE TEMP TRIGGER ok_trig AFTER INSERT ON t1 BEGIN INSERT INTO t2 VALUES (NEW.x); END; INSERT INTO t1 VALUES ('ok')"); err != nil {
-		t.Fatalf("TEMP trigger to TEMP table failed: %v", err)
+	// The shell stops a compound statement at its first embedded
+	// semicolon, before SQLite sees a trigger or its destination.
+	for _, write := range []string{
+		"INSERT INTO shared_findings(summary,body) VALUES(NEW.x,'b')",
+		"INSERT INTO t2 VALUES(NEW.x)",
+	} {
+		err := runSQL(base, "CREATE TEMP TABLE t1(x TEXT); CREATE TEMP TABLE t2(x TEXT); CREATE TEMP TRIGGER copy AFTER INSERT ON t1 BEGIN "+write+"; END; INSERT INTO t1 VALUES ('x')")
+		if Kind(err) != Unsupported || h.bench.Records("call-refusal-op") != 0 {
+			t.Fatalf("compound statement %q: %v, persisted %d records", write, err, h.bench.Records("call-refusal-op"))
+		}
+	}
+	_, out, err := h.run("temp", base, recordsPath, "CREATE TEMP TABLE t1(x TEXT); CREATE TEMP TABLE t2(x TEXT); INSERT INTO t1 VALUES ('ok'); INSERT INTO t2 SELECT x FROM t1; SELECT x FROM t2")
+	if err != nil || out != "ok" {
+		t.Fatalf("direct TEMP copy: %q, %v", out, err)
 	}
 }
 
