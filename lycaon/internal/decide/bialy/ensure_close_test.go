@@ -93,6 +93,13 @@ func TestClientAlreadyCanceledContextDoesNotStartEngine(t *testing.T) {
 	if _, _, err := client.Rank(ctx, decide.HeadCodeRank, "task", []string{"a"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Rank(canceled) = %v, want context.Canceled", err)
 	}
+	client.mu.Lock()
+	starting, started, proc := client.starting, client.started, client.proc
+	client.mu.Unlock()
+	if starting != nil || started || proc != nil {
+		t.Fatalf("already-canceled request scheduled engine startup: starting=%v started=%v proc=%v", starting != nil, started, proc != nil)
+	}
+	testutil.FailErr(t, "close client", client.Close())
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("already-canceled request started the engine: stat=%v", err)
 	}
