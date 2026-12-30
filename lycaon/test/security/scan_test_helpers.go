@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -457,30 +458,32 @@ type EngineScanExpect struct {
 
 func AssertScanFindings(t *testing.T, got wire.CodeScan, wantFile string, minCount int) {
 	t.Helper()
+	if err := checkScanFindings(got, wantFile, minCount); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkScanFindings(got wire.CodeScan, wantFile string, minCount int) error {
 	if got.Status == wire.CodeScanStatusFailed {
-		t.Fatalf("scan failed: %s", got.Error)
+		return fmt.Errorf("scan failed: %s", got.Error)
 	}
 	if got.Status != wire.CodeScanStatusComplete {
-		t.Fatalf("scan status = %q", got.Status)
+		return fmt.Errorf("scan status = %q", got.Status)
 	}
 	if got.FindingsCount < minCount {
-		t.Fatalf("findings_count = %d, want >= %d", got.FindingsCount, minCount)
+		return fmt.Errorf("findings_count = %d, want >= %d", got.FindingsCount, minCount)
 	}
 	if wantFile == "" {
-		return
+		return nil
 	}
 	for _, f := range got.Findings {
 		for _, loc := range f.Locations {
 			if strings.Contains(loc.URI, wantFile) {
-				return
+				return nil
 			}
 		}
 	}
-	if len(got.Findings) == 0 {
-		// The finding count includes audit rows omitted by the view cap.
-		return
-	}
-	t.Fatalf("no finding with file containing %q (findings_count=%d, audit_rows=%d)", wantFile, got.FindingsCount, len(got.Findings))
+	return fmt.Errorf("no finding with file containing %q (findings_count=%d, rows=%d)", wantFile, got.FindingsCount, len(got.Findings))
 }
 
 // Empty catalogs isolate finding counts from bundled hints and suppressions.
