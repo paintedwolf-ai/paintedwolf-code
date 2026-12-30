@@ -200,12 +200,20 @@ func svelteScanRawText(lx htmlLexer, lexer *gotreesitter.ExternalLexer, validSym
 	}
 
 	braceLevel := 0
+	parenLevel := 0
+	bracketLevel := 0
+	inWord := false
+	isWordChar := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '$'
+	}
 
 	for !lx.eof() {
-		switch lexer.Lookahead() {
+		ch := lexer.Lookahead()
+		switch ch {
 		case '/':
 			lx.advance(false)
 			advancedOnce = true
+			inWord = false
 			if lexer.Lookahead() == '*' {
 				svelteJSBlockComment(lx)
 			} else if lexer.Lookahead() == '/' {
@@ -216,14 +224,17 @@ func svelteScanRawText(lx htmlLexer, lexer *gotreesitter.ExternalLexer, validSym
 			// Escape mode: advance past the escaped character.
 			lx.advance(false)
 			advancedOnce = true
+			inWord = false
 
 		case '\'', '"':
-			svelteJSQuotedString(lx, lexer.Lookahead())
+			svelteJSQuotedString(lx, ch)
 			advancedOnce = true
+			inWord = false
 
 		case '`':
 			svelteJSTemplateString(lx)
 			advancedOnce = true
+			inWord = false
 
 		case '}':
 			if braceLevel == 0 {
@@ -233,14 +244,44 @@ func svelteScanRawText(lx htmlLexer, lexer *gotreesitter.ExternalLexer, validSym
 			lx.advance(false)
 			braceLevel--
 			advancedOnce = true
+			inWord = false
 
 		case '{':
 			lx.advance(false)
 			braceLevel++
 			advancedOnce = true
+			inWord = false
+
+		case '(':
+			lx.advance(false)
+			parenLevel++
+			advancedOnce = true
+			inWord = false
+
+		case ')':
+			lx.advance(false)
+			if parenLevel > 0 {
+				parenLevel--
+			}
+			advancedOnce = true
+			inWord = false
+
+		case '[':
+			lx.advance(false)
+			bracketLevel++
+			advancedOnce = true
+			inWord = false
+
+		case ']':
+			lx.advance(false)
+			if bracketLevel > 0 {
+				bracketLevel--
+			}
+			advancedOnce = true
+			inWord = false
 
 		case 'a':
-			if isEach {
+			if isEach && !inWord && braceLevel == 0 && parenLevel == 0 && bracketLevel == 0 {
 				lx.markEnd()
 				lx.advance(false)
 				advancedOnce = true
@@ -250,14 +291,17 @@ func svelteScanRawText(lx htmlLexer, lexer *gotreesitter.ExternalLexer, validSym
 						return advancedOnce
 					}
 				}
+				inWord = true
 			} else {
 				lx.advance(false)
 				advancedOnce = true
+				inWord = true
 			}
 
 		default:
 			lx.advance(false)
 			advancedOnce = true
+			inWord = isWordChar(ch)
 		}
 	}
 
