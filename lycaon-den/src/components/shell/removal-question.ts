@@ -14,7 +14,8 @@ const SUBJECTS = {
 /** Says which files an interrupted merge was changing, or nothing when there are none. */
 function mergedFilesSentence(files: readonly string[] | undefined): string {
   if (!files?.length) return "";
-  return `An interrupted merge was changing these files. They cannot be restored and will stay as they are. ${files.join(", ")}.`;
+  const names = files.map((file) => JSON.stringify(file));
+  return `An interrupted merge was changing these files. They cannot be restored and will stay as they are. ${names.join(", ")}.`;
 }
 
 /** Reports changed files that no question of the same removal has named. */
