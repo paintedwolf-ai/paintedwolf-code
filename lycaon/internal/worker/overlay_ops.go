@@ -20,6 +20,7 @@ import (
 func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.promoteOverlay(ctx, sessionID, overlayID, in)
+	err = s.refuseUnreadableResult(ctx, overlayID, err)
 	s.nameOverlaps(ctx, &out)
 	return out, err
 }
@@ -150,7 +151,7 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 		AgentType:      work.task.AgentType,
 		Paths:          work.paths,
 		SpillHostDir:   s.hostDataDirFor(work.task),
-		SuggestedPaths: taskSuggestedPaths(work.task),
+		SuggestedPaths: workercompletion.SuggestedPaths(work.task),
 	}
 	if work.effectiveManifest != nil {
 		attachOverlayChangedEntries(&out, work.changedEntries, work.paths)
@@ -282,7 +283,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		Paths:          work.paths,
 		Rebased:        rebased,
 		SpillHostDir:   s.hostDataDirFor(work.task),
-		SuggestedPaths: taskSuggestedPaths(work.task),
+		SuggestedPaths: workercompletion.SuggestedPaths(work.task),
 	}
 	if work.effectiveManifest != nil {
 		attachOverlayChangedEntries(&out, work.changedEntries, work.paths)
@@ -353,7 +354,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		lease.Release()
 		return promoteWork{}, err
 	}
-	checkpointID, err := promotionCheckpointID(task, review)
+	checkpointID, err := promotionCheckpointID(ctx, task, review)
 	if err != nil {
 		lease.Release()
 		return promoteWork{}, err

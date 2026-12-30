@@ -144,7 +144,7 @@ func (s *MergeService) ResultFiles(ctx context.Context, task *api.WorkerTask) (o
 	if err != nil {
 		return overlayplan.ResultFiles{}, err
 	}
-	checkpointID, err := promotionCheckpointID(task, nil)
+	checkpointID, err := promotionCheckpointID(ctx, task, nil)
 	if err != nil {
 		return overlayplan.ResultFiles{}, err
 	}
