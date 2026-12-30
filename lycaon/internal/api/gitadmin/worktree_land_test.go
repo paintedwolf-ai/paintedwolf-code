@@ -229,4 +229,42 @@ func TestHandleGitWorktreeLandConflictCasesThroughRealRoute(t *testing.T) {
 		}
 		assertMergeAbortedCleanly(t, repoDir)
 	})
+
+	t.Run("merge_conflict_zero_paths_non_unavailable_omits_conflicts_unavailable", func(t *testing.T) {
+		repoDir, mgr := initRealGitRepoForTest(t)
+		baseBranch, err := mgr.Branch(t.Context(), repoDir)
+		testutil.FailErr(t, "base branch", err)
+
+		wtPath := filepath.Join(t.TempDir(), "topic-wt")
+		topicBranch := "session/topic-zero-path-conflict"
+		testutil.FailErr(t, "add worktree", mgr.AddWorktree(t.Context(), repoDir, wtPath, topicBranch, baseBranch))
+
+		h := newLandTestHandler(t, repoDir, mgr, baseBranch, wtPath, topicBranch, "sess-zero-path-conflict")
+		h.landOps = &zeroPathConflictGitManager{}
+		w := postLandWorktree(t, &h, "sess-zero-path-conflict")
+
+		if w.Code != http.StatusConflict {
+			t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusConflict, w.Body.String())
+		}
+		var apiErr wire.ErrorResponse
+		testutil.FailErr(t, "decode error response", json.Unmarshal(w.Body.Bytes(), &apiErr))
+		if apiErr.Code != wire.ApiErrorCodeWorktreeLandBlocked {
+			t.Fatalf("error code = %q, want %q", apiErr.Code, wire.ApiErrorCodeWorktreeLandBlocked)
+		}
+		if got := apiErr.Details["reason"]; got != "conflict" {
+			t.Fatalf("details.reason = %#v, want \"conflict\"", got)
+		}
+		if _, present := apiErr.Details["conflicts_unavailable"]; present {
+			t.Fatalf("details.conflicts_unavailable = %#v, want omitted when PathsUnavailable is false", apiErr.Details["conflicts_unavailable"])
+		}
+		if paths, ok := apiErr.Details["conflicts"].([]any); !ok || len(paths) != 0 {
+			t.Fatalf("details.conflicts = %#v, want empty slice", apiErr.Details["conflicts"])
+		}
+	})
+}
+
+type zeroPathConflictGitManager struct{}
+
+func (*zeroPathConflictGitManager) LandWorktree(context.Context, git.WorktreeLandRequest) (int, error) {
+	return 0, &git.MergeConflictError{Paths: nil, PathsUnavailable: false}
 }

@@ -1,6 +1,7 @@
 package gitadmin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,9 +13,20 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+type worktreeLander interface {
+	LandWorktree(ctx context.Context, req git.WorktreeLandRequest) (int, error)
+}
+
+func (s *Handler) landManager() worktreeLander {
+	if s.landOps != nil {
+		return s.landOps
+	}
+	return s.git
+}
+
 func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(chi.URLParam(r, "id"))
-	mgr := s.git
+	mgr := s.landManager()
 	unlock, ok := s.acquireIdleMutation(w, sessionID)
 	if !ok {
 		return
