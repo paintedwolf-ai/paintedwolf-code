@@ -89,14 +89,26 @@ var surfaces = []invariants.Invariant{{
 			lines[v.ID] = rows.Node.Content[i].Line
 			labels[v.ID] = v.Label
 		}
-		onSurface := map[string]bool{}
-		for _, label := range surfaceLabels(r) {
-			onSurface[label] = true
+		surfaces := surfaceLabels(r)
+		phaseSurface := map[string]string{
+			"dispatch":   "implement_dispatch",
+			"integrate":  "implement_overlay_promote",
+			"synthesize": "implement_synthesis",
 		}
 		r.Expect(len(labels), "batch phases")
 		for phase, label := range labels {
-			if label == "" || !onSurface[label] {
-				r.ReportInput(snib.InputSite{File: phases, Line: lines[phase], Key: phase}, invariants.ID{Call: "check", Finding: "violation", Key: phase}, "batch phase %s is labelled %q, which is no surface's activity_label", phase, label)
+			wantSurface, mapped := phaseSurface[phase]
+			if !mapped {
+				if label == "" {
+					r.ReportInput(snib.InputSite{File: phases, Line: lines[phase], Key: phase}, invariants.ID{Call: "check", Finding: "violation", Key: phase}, "batch phase %s has no label", phase)
+				} else {
+					r.ReportInput(snib.InputSite{File: phases, Line: lines[phase], Key: phase}, invariants.ID{Call: "check", Finding: "violation", Key: phase}, "batch phase %s is labelled %q, which maps to no declared coordinator surface", phase, label)
+				}
+				continue
+			}
+			wantLabel := surfaces[wantSurface]
+			if label == "" || label != wantLabel {
+				r.ReportInput(snib.InputSite{File: phases, Line: lines[phase], Key: phase}, invariants.ID{Call: "check", Finding: "violation", Key: phase}, "batch phase %s is labelled %q, want surface %s activity_label %q", phase, label, wantSurface, wantLabel)
 			}
 		}
 	},
