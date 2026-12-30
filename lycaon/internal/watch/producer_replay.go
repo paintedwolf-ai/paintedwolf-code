@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -16,9 +15,7 @@ import (
 // receipt. Retry through the deadline heap with fresh cursors and backoff.
 func replayAfterSubscription(ctx context.Context, s *Store, reg Registration) {
 	if err := replayProducerFacts(ctx, s, reg); err != nil {
-		if retryErr := s.retryDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: reg.WatchID}}, err); retryErr != nil {
-			slog.WarnContext(ctx, "schedule producer replay retry failed", "watch_id", reg.WatchID, "error", retryErr)
-		}
+		s.scheduleDeadlineRetry(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: reg.WatchID}}, err)
 	}
 }
 

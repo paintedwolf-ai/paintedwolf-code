@@ -324,3 +324,28 @@ it("re-confirms with an unknown background check warning when force-removal re-c
   expect(f.confirm.mock.calls[1]?.[0]?.message).toContain("Could not check whether background commands are running");
   expect(f.client.createProjectRemoval).toHaveBeenLastCalledWith("p", expect.objectContaining({ force: true }));
 });
+
+it("does not delete while the second unknown background check confirmation is held open or declined", async () => {
+  const f = setup();
+  f.client.createProjectRemoval
+    .mockResolvedValueOnce({ ...result, project_state: "retained", cleanup_state: "retained", failure_code: "root_busy", workers: 1 })
+    .mockResolvedValueOnce(result);
+  f.client.listProjectBackgroundProcesses
+    .mockResolvedValueOnce({ processes: [], revision: 1 })
+    .mockRejectedValueOnce(new Error("process list unavailable"));
+  let resolveSecondConfirm!: (ok: boolean) => void;
+  f.confirm
+    .mockResolvedValueOnce(true)
+    .mockImplementationOnce(() => new Promise<boolean>((resolve) => { resolveSecondConfirm = resolve; }));
+
+  const pendingRemoval = f.remove("p");
+  await vi.waitFor(() => expect(f.confirm).toHaveBeenCalledTimes(2));
+  expect(f.confirm.mock.calls[1]?.[0]?.message).toContain("Could not check whether background commands are running");
+  expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(1);
+  expect(f.retire).not.toHaveBeenCalled();
+
+  resolveSecondConfirm(false);
+  await pendingRemoval;
+  expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(1);
+  expect(f.retire).not.toHaveBeenCalled();
+});

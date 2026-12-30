@@ -38,7 +38,7 @@ func runDiscardedErr(pass *analysis.Pass) (any, error) {
 			if !ok || len(assign.Rhs) != 1 || len(assign.Lhs) == 0 {
 				return true
 			}
-			call, ok := assign.Rhs[0].(*ast.CallExpr)
+			call, ok := ast.Unparen(assign.Rhs[0]).(*ast.CallExpr)
 			if !ok {
 				return true
 			}
@@ -69,7 +69,7 @@ func runDiscardedErr(pass *analysis.Pass) (any, error) {
 			if callee == nil {
 				return true
 			}
-			if allowedCleanupMethods[callee.Name()] {
+			if isMethod(callee) && allowedCleanupMethods[callee.Name()] {
 				return true
 			}
 			pass.Reportf(assign.Pos(), "discarded error from %s", callee.FullName())
@@ -79,24 +79,31 @@ func runDiscardedErr(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
+func isMethod(fn *types.Func) bool {
+	sig, ok := fn.Type().(*types.Signature)
+	return ok && sig.Recv() != nil
+}
+
 func calledOwnModuleFunc(pass *analysis.Pass, call *ast.CallExpr) *types.Func {
 	var id *ast.Ident
-	switch fn := call.Fun.(type) {
+	switch fn := ast.Unparen(call.Fun).(type) {
 	case *ast.Ident:
 		id = fn
 	case *ast.SelectorExpr:
 		id = fn.Sel
 	case *ast.IndexExpr:
-		if sel, ok := fn.X.(*ast.SelectorExpr); ok {
-			id = sel.Sel
-		} else if ident, ok := fn.X.(*ast.Ident); ok {
-			id = ident
+		switch x := ast.Unparen(fn.X).(type) {
+		case *ast.SelectorExpr:
+			id = x.Sel
+		case *ast.Ident:
+			id = x
 		}
 	case *ast.IndexListExpr:
-		if sel, ok := fn.X.(*ast.SelectorExpr); ok {
-			id = sel.Sel
-		} else if ident, ok := fn.X.(*ast.Ident); ok {
-			id = ident
+		switch x := ast.Unparen(fn.X).(type) {
+		case *ast.SelectorExpr:
+			id = x.Sel
+		case *ast.Ident:
+			id = x
 		}
 	}
 	if id == nil {

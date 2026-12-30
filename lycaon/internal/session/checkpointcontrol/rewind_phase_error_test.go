@@ -3,6 +3,7 @@ package checkpointcontrol
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/events"
@@ -30,11 +31,12 @@ func (s stubSessionsForRewind) Get(context.Context, string) (*api.Session, error
 
 type failingLastMessageTranscript struct {
 	Transcript
-	err error
+	partial string
+	err     error
 }
 
 func (f failingLastMessageTranscript) LastTurnMessageContent(context.Context, string) (string, error) {
-	return "", f.err
+	return f.partial, f.err
 }
 
 type recordingSessionObserver struct {
@@ -56,6 +58,12 @@ func TestResolveOneRewindOperationJoinsSetRewindPhaseError(t *testing.T) {
 		ID:         "op-missing-root",
 		ProjectDir: "",
 	})
+	if err == nil {
+		t.Fatal("resolveOneRewindOperation returned nil; want joined primary and phase errors")
+	}
+	if !strings.Contains(err.Error(), "names no project root") {
+		t.Fatalf("resolveOneRewindOperation error = %v, want primary missing-project-root cause", err)
+	}
 	if !errors.Is(err, phaseBoom) {
 		t.Fatalf("resolveOneRewindOperation error = %v, want joined %v", err, phaseBoom)
 	}
@@ -70,7 +78,7 @@ func TestPublishRewoundPublishesWithoutLastMessageWhenReadFails(t *testing.T) {
 	}
 	rewinds := &Rewinds{
 		sessionStore:    stubSessionsForRewind{sess: &api.Session{ID: "sess-1", ProjectID: "proj-1", Status: api.SessionStatusIdle}},
-		transcriptStore: failingLastMessageTranscript{err: errors.New("transcript db closed")},
+		transcriptStore: failingLastMessageTranscript{partial: "partial preview before error", err: errors.New("transcript db closed")},
 		rewindStore:     failingPhaseRewindStore{},
 		events:          pub,
 	}

@@ -3,6 +3,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import { isApiErrorCodeProjectRemovalUnconfirmed } from "../../api/vocab-groups.generated.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import type {
+  ProjectBackgroundProcess,
   ProjectRemovalAssessment,
   ProjectRemovalRequest,
   ProjectRemovalProgress,

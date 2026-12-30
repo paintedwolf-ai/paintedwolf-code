@@ -151,8 +151,18 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 			settleErr = errors.Join(settleErr, err)
 		}
 	}
-	return summary, settleErr
+	if settleErr != nil {
+		return summary, &stoppedSessionSettleError{err: settleErr}
+	}
+	return summary, nil
 }
+
+type stoppedSessionSettleError struct {
+	err error
+}
+
+func (e *stoppedSessionSettleError) Error() string { return e.err.Error() }
+func (e *stoppedSessionSettleError) Unwrap() error { return e.err }
 
 // ClearSessionStopFence clears the stopped_at gate for a new human turn without reviving canceled watches.
 func (s *Store) ClearSessionStopFence(ctx context.Context, sessionID string) error {
