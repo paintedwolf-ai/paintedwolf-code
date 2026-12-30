@@ -399,20 +399,16 @@ func (r *ProgramRuntime) receiptResult(ctx context.Context, sessionID, programID
 			return "", fmt.Errorf("command program %s output publication is pending", programID)
 		}
 	}
-	outcome := ProgramOutcome{
-		ProgramID: programID, DetailRef: projection.DetailReference, State: projection.Program.State, Status: 130, StopCode: projection.Program.StopCode,
-		ExecutedChildren: projection.ExecutedChildren, CompletedEffects: projection.CompletedEffects,
-		UncertainEffects: projection.UncertainEffects, NativeGaps: projection.NativeGaps,
-		OmittedNonzeroExecutions: projection.OmittedNonzero,
+	outcome, err := projectProgramOutcome(programID, projection)
+	if err != nil {
+		return "", err
 	}
-	for _, child := range projection.Nonzero {
-		observed, err := projectNonzeroExecution(programID, child)
-		if err != nil {
-			return "", err
-		}
-		outcome.NonzeroExecutions = append(outcome.NonzeroExecutions, observed)
-	}
-	outcome.Outputs = projection.Program.Outputs
+	return encodeStoredOutcome(outcome, projection.Program, projection.ParentTool, resume)
+}
+
+func encodeStoredOutcome(outcome ProgramOutcome, program api.CommandProgramReceipt, parentTool string, resume *commandprogram.Resume) (string, error) {
+	outcome.Status, outcome.StopCode = 130, program.StopCode
+	outcome.Outputs = program.Outputs
 	for _, window := range outcome.Outputs {
 		if window.Stream == "stdout" {
 			outcome.StdoutRef = window.Ref
@@ -421,10 +417,10 @@ func (r *ProgramRuntime) receiptResult(ctx context.Context, sessionID, programID
 		}
 		outcome.Truncated = outcome.Truncated || window.Truncated
 	}
-	if contract, ok := toolcontract.Lookup(projection.ParentTool); ok && contract.ProgramResultVersion > 0 {
+	if contract, ok := toolcontract.Lookup(parentTool); ok && contract.ProgramResultVersion > 0 {
 		outcome.ResultVersion = contract.ProgramResultVersion
 	}
-	if status := projection.Program.StatusCode; status != nil {
+	if status := program.StatusCode; status != nil {
 		outcome.Status = *status
 	}
 	if outcome.StopCode == "" && outcome.State != api.CommandProgramStateCompleted {

@@ -157,19 +157,27 @@ func buildProgramOutcome(programID string, projection invocation.ProgramProjecti
 			settledProcesses = o.Facts.Confine.SettledProcesses
 		})
 	}
+	out, err := projectProgramOutcome(programID, projection)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
+	out.Status, out.StopCode = result.Status, result.StopCode.String()
+	out.ProgressUpdate, out.SettledProcesses = run.progressOutcome, settledProcesses
+	return out, nil
+}
+
+// projectProgramOutcome reads the same ledger facts for an immediate
+// receipt and one delivered after the program was parked.
+func projectProgramOutcome(programID string, projection invocation.ProgramProjection) (ProgramOutcome, error) {
 	out := ProgramOutcome{
 		ProgramID:                programID,
 		DetailRef:                projection.DetailReference,
 		State:                    projection.Program.State,
-		Status:                   result.Status,
-		StopCode:                 result.StopCode.String(),
 		ExecutedChildren:         projection.ExecutedChildren,
 		CompletedEffects:         projection.CompletedEffects,
 		UncertainEffects:         projection.UncertainEffects,
 		NativeGaps:               projection.NativeGaps,
 		OmittedNonzeroExecutions: projection.OmittedNonzero,
-		ProgressUpdate:           run.progressOutcome,
-		SettledProcesses:         settledProcesses,
 	}
 	for _, child := range projection.Nonzero {
 		observed, err := projectNonzeroExecution(programID, child)

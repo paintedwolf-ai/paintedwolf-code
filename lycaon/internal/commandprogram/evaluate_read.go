@@ -36,15 +36,7 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		}
 		return err
 	}
-	_, raw := bound.Last("-r")
-	delim := byte('\n')
-	if opt, ok := bound.Last("-d"); ok {
-		if len(opt.Values) > 0 && len(opt.Values[0].Value) > 0 {
-			delim = opt.Values[0].Value[0]
-		} else {
-			delim = 0
-		}
-	}
+	reader := newRecordReader(bound, f.io.streams.Input, f.e.limits["record_bytes"])
 	operands := bound.Operands()
 	names := []string{"REPLY"}
 	hasTargets := len(operands) > 0
@@ -79,11 +71,10 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 			option, _ := bound.Last("-t")
 			defer f.wait.holdDuration(f.parent.SourceUnitID, option.Values, f.e.clock().Now().Add(duration), "")()
 		}
-		reader := recordReader{input: f.io.streams.Input, limit: f.e.limits["record_bytes"], delimiter: delim, raw: raw}
 		var record inputRecord
 		var readErr error
 		if timed && !IsNullInput(reader.input) {
-			record, readErr = f.readWithin(ctx, reader, duration, fields)
+			record, readErr = reader.readWithin(ctx, duration, fields, f.e.clock(), f.wait)
 		} else {
 			record, readErr = reader.read(ctx)
 		}
@@ -98,20 +89,13 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		if !set {
 			ifs = defaultIFS
 		}
-		values := splitReadFields(record.text, record.escaped, len(names), !hasTargets && raw, ifs)
+		values := splitReadFields(record.text, record.escaped, len(names), !hasTargets && reader.raw, ifs)
 		for i, name := range names {
 			if err := f.state.vars.Assign(ctx, name, values[i]); err != nil {
 				return ownerResult(err), f.expansionRefusal(ctx, s.SyntaxLocation, err)
 			}
 		}
-		status := 0
-		if !record.complete {
-			status = 1
-		}
-		if record.timedOut {
-			status = 142
-		}
-		return ordinaryResult(status), nil
+		return ordinaryResult(record.status()), nil
 	})
 }
 
@@ -124,6 +108,19 @@ type recordReader struct {
 	raw       bool
 }
 
+func newRecordReader(bound BoundArgv, input io.Reader, limit int64) recordReader {
+	_, raw := bound.Last("-r")
+	delim := byte('\n')
+	if opt, ok := bound.Last("-d"); ok {
+		if len(opt.Values) > 0 && len(opt.Values[0].Value) > 0 {
+			delim = opt.Values[0].Value[0]
+		} else {
+			delim = 0
+		}
+	}
+	return recordReader{input: input, limit: limit, delimiter: delim, raw: raw}
+}
+
 // inputRecord is a record's bytes, which of them were escaped, and whether its
 // delimiter came before the input or the time ended.
 type inputRecord struct {
@@ -131,6 +128,16 @@ type inputRecord struct {
 	escaped  []bool
 	complete bool
 	timedOut bool
+}
+
+func (r inputRecord) status() int {
+	if r.timedOut {
+		return 142
+	}
+	if !r.complete {
+		return 1
+	}
+	return 0
 }
 
 func (r recordReader) read(ctx context.Context) (inputRecord, error) {
