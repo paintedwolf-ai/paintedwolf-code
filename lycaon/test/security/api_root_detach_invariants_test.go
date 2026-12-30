@@ -52,7 +52,21 @@ func TestI13ForcedDetachLeavesNoRootDependents(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 
-	req := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true", nil)
+	// Forced detach without dependents_digest while dependents exist must fail closed.
+	missingDigestReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true", nil)
+	missingDigestW := httptest.NewRecorder()
+	h.Server.ServeHTTP(missingDigestW, missingDigestReq)
+	if missingDigestW.Code != http.StatusConflict {
+		t.Fatalf("force detach without digest status = %d want 409; body = %s", missingDigestW.Code, missingDigestW.Body.String())
+	}
+	var busy wire.ErrorResponse
+	testutil.FailErr(t, "decode root_busy", json.Unmarshal(missingDigestW.Body.Bytes(), &busy))
+	digest, _ := busy.Details["dependents_digest"].(string)
+	if digest == "" {
+		t.Fatalf("missing dependents_digest in %+v", busy)
+	}
+
+	req := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true&dependents_digest="+digest, nil)
 	w := httptest.NewRecorder()
 	h.Server.ServeHTTP(w, req)
 	if w.Code != http.StatusNoContent {
@@ -201,9 +215,15 @@ func TestRootDetachDirectAPIStopsIdleAndArchivedBackgroundCommandsUnderDetachedR
 	if guardedW.Code != http.StatusConflict {
 		t.Fatalf("guarded detach status = %d want 409; body=%s", guardedW.Code, guardedW.Body.String())
 	}
+	var guardedBusy wire.ErrorResponse
+	testutil.FailErr(t, "decode guarded root_busy", json.Unmarshal(guardedW.Body.Bytes(), &guardedBusy))
+	guardedDigest, _ := guardedBusy.Details["dependents_digest"].(string)
+	if guardedDigest == "" {
+		t.Fatalf("guarded root_busy missing dependents_digest: %+v", guardedBusy)
+	}
 
-	// Forced detach stops background commands under rootA in both idle and archived chats while preserving rootB.
-	forceReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootAID+"?force=true", nil)
+	// Forced detach with the reviewed digest stops background commands under rootA in both idle and archived chats while preserving rootB.
+	forceReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootAID+"?force=true&dependents_digest="+guardedDigest, nil)
 	forceW := httptest.NewRecorder()
 	h.Server.ServeHTTP(forceW, forceReq)
 	if forceW.Code != http.StatusNoContent {
@@ -287,6 +307,17 @@ func TestForcedDetachDigestBindingRejectsChangedDependentsBeforeSideEffects(t *t
 	h.Server.ServeHTTP(emptyW, emptyReq)
 	if emptyW.Code != http.StatusBadRequest {
 		t.Fatalf("empty dependents_digest status = %d want 400; body=%s", emptyW.Code, emptyW.Body.String())
+	}
+
+	// Forced detach without dependents_digest while dependents exist fails closed with 409 root_busy.
+	noDigestReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true", nil)
+	noDigestW := httptest.NewRecorder()
+	h.Server.ServeHTTP(noDigestW, noDigestReq)
+	if noDigestW.Code != http.StatusConflict {
+		t.Fatalf("no-digest force detach status = %d want 409; body=%s", noDigestW.Code, noDigestW.Body.String())
+	}
+	if got, ok := h.Workers.Tasks.Get("job-reviewed-1"); !ok || got.Status != wire.WorkerStatusRunning {
+		t.Fatalf("worker job-reviewed-1 status = %+v (ok=%v), want still running after no-digest force reject", got, ok)
 	}
 
 	// A new dependent arrives after review and before forced admission.

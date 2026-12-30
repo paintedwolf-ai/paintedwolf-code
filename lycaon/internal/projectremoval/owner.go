@@ -37,6 +37,7 @@ type Failure struct {
 	Details                                map[string]any
 	Documents, Sessions, Workers, Overlays int
 	BackgroundProcesses                    []wire.ProjectBackgroundProcess
+	DependentsDigest                       string
 }
 
 func (f *Failure) Error() string { return f.Message }
@@ -50,7 +51,7 @@ type Owner struct {
 	Projects         ProjectReader
 	Extensions       *extensionstate.Owner
 	SuggestionsApply func(project.Project) bool
-	Delete           func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error
+	Delete           func(context.Context, string, bool, string, func(wire.ProjectRemovalProgress)) error
 	Run              func(context.Context, func(context.Context))
 	Store            *Store
 	mu               sync.Mutex
@@ -109,6 +110,7 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 		return acceptedRemoval{}, fmt.Errorf("invalid operation id: %w", err)
 	}
 	req.RemoveExtensions = append([]string{}, req.RemoveExtensions...)
+	req.DependentsDigest = strings.TrimSpace(req.DependentsDigest)
 	sort.Strings(req.RemoveExtensions)
 	encoded, err := json.Marshal(req)
 	if err != nil {
@@ -161,7 +163,7 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 		}
 	}
 	var work db.WorkTally
-	if err := o.Delete(db.WithWorkTally(ctx, &work), projectID, req.Force, func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) }); err != nil {
+	if err := o.Delete(db.WithWorkTally(ctx, &work), projectID, req.Force, req.DependentsDigest, func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) }); err != nil {
 		slog.WarnContext(ctx, "project removal did not complete", "project_id", projectID, "operation_id", req.OperationID, "err", err)
 		result = o.deletionFailure(receiptCtx, result, err)
 		o.settleManagedFiles(receiptCtx, &result)
@@ -199,6 +201,7 @@ func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalR
 		if errors.As(cause, &failure) {
 			result.FailureCode, result.Reason = string(failure.Code), failure.Message
 			result.Documents, result.Sessions, result.Workers, result.Overlays = failure.Documents, failure.Sessions, failure.Workers, failure.Overlays
+			result.DependentsDigest = failure.DependentsDigest
 			if len(failure.BackgroundProcesses) > 0 {
 				result.BackgroundProcesses = append([]wire.ProjectBackgroundProcess(nil), failure.BackgroundProcesses...)
 			}

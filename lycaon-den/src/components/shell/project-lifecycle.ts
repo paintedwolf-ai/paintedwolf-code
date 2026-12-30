@@ -15,7 +15,6 @@ import { LycaonApiError } from "../../api/http.ts";
 import { pickProjectFolder } from "../../platform/files/folder.ts";
 import {
   formatBackgroundCommandWithChat,
-  sameRunningCommandList,
   type RunningCommandSummary,
 } from "../../session/confirm-chat-delete.ts";
 import { type createProjectsStore } from "../../store/projects-store.ts";
@@ -322,30 +321,6 @@ export function createProjectLifecycle(options: {
       for (;;) {
         if (!(await confirmForcedLifecycle("Remove folder", "Remove anyway", busyError, projectId))) {
           return;
-        }
-        if (typeof client.listProjectBackgroundProcesses === "function") {
-          const currentBg = extractRootBusyBackgroundProcesses(busyError.details);
-          const resp = await client.listProjectBackgroundProcesses(projectId);
-          const liveForRoot = (resp.processes ?? []).filter(
-            (p) =>
-              p.running &&
-              (p.root_id === rootId ||
-                currentBg.some((c) => (c.process_id ?? c.handle) === p.process_id)),
-          );
-          if (!sameRunningCommandList(currentBg, liveForRoot)) {
-            try {
-              await mutateProjectRoots(() =>
-                client.detachProjectRoot(projectId, rootId),
-              );
-              break;
-            } catch (refreshErr) {
-              if (refreshErr instanceof LycaonApiError && refreshErr.code === API_ERROR_CODE.ROOT_BUSY) {
-                busyError = refreshErr;
-                continue;
-              }
-              throw refreshErr;
-            }
-          }
         }
         const dependentsDigest = extractRootBusyDependentsDigest(busyError.details);
         if (!dependentsDigest) {

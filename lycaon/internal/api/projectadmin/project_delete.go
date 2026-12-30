@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"log/slog"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectremoval"
@@ -11,7 +12,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *Removal) deleteProject(ctx context.Context, id string, force bool, report func(wire.ProjectRemovalProgress)) error {
+func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expectedDigest string, report func(wire.ProjectRemovalProgress)) error {
 	release, waitForDrain, err := s.acquireProjectDeletion(ctx, id)
 	if err != nil {
 		return err
@@ -40,12 +41,28 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	if err != nil {
 		return err
 	}
-	if dependents.HasAny() && !force {
-		var bgProcs []wire.ProjectBackgroundProcess
-		if s.Sessions != nil && s.Sessions.ProjectControl != nil {
-			bgProcs, _ = s.Sessions.ProjectControl.RunningProjectBackground(ctx, id)
+	if dependents.HasAny() {
+		liveDigest, err := dependents.Digest()
+		if err != nil {
+			return err
 		}
-		return &projectremoval.Failure{Code: wire.ApiErrorCodeRootBusy, Details: dependents.Details(), Message: "The project has in-flight dependents.", Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays), BackgroundProcesses: bgProcs}
+		if !force || strings.TrimSpace(expectedDigest) == "" || strings.TrimSpace(expectedDigest) != liveDigest {
+			var bgProcs []wire.ProjectBackgroundProcess
+			if s.Sessions != nil && s.Sessions.ProjectControl != nil {
+				bgProcs, _ = s.Sessions.ProjectControl.RunningProjectBackground(ctx, id)
+			}
+			return &projectremoval.Failure{
+				Code:                wire.ApiErrorCodeRootBusy,
+				Details:             dependents.Details(),
+				Message:             "The project has in-flight dependents.",
+				Documents:           len(dependents.Documents),
+				Sessions:            len(dependents.Sessions),
+				Workers:             len(dependents.Workers),
+				Overlays:            len(dependents.Overlays),
+				BackgroundProcesses: bgProcs,
+				DependentsDigest:    liveDigest,
+			}
+		}
 	}
 	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(ctx, id, removedRootPaths)
 	if err != nil {

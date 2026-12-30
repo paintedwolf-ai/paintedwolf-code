@@ -134,4 +134,17 @@ func TestHandleDetachProjectRootDigestGuardPaths(t *testing.T) {
 	if busy2.Code != wire.ApiErrorCodeRootBusy || digest2 == "" || digest2 == digest1 {
 		t.Fatalf("stale response = %+v, want refreshed digest != %q", busy2, digest1)
 	}
+
+	// 4. Forced detach without dependents_digest while dependents exist returns 409 root_busy.
+	reqMissingDigest := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/projects/"+created.ID+"/roots/"+rootID+"?force=true", nil)
+	wMissingDigest := httptest.NewRecorder()
+	router.ServeHTTP(wMissingDigest, reqMissingDigest)
+	if wMissingDigest.Code != http.StatusConflict {
+		t.Fatalf("missing digest force status = %d, want 409; body=%s", wMissingDigest.Code, wMissingDigest.Body.String())
+	}
+	var busy3 wire.ErrorResponse
+	testutil.FailErr(t, "decode missing-digest root_busy", json.Unmarshal(wMissingDigest.Body.Bytes(), &busy3))
+	if busy3.Code != wire.ApiErrorCodeRootBusy || busy3.Details["dependents_digest"] != digest2 {
+		t.Fatalf("missing digest response = %+v, want root_busy with digest %q", busy3, digest2)
+	}
 }

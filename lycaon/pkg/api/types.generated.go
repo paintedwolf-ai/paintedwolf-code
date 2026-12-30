@@ -7513,6 +7513,8 @@ type ProjectRemovalRequest struct {
 	AssessmentToken  string   `json:"assessment_token"`
 	RemoveExtensions []string `json:"remove_extensions"`
 	Force            bool     `json:"force"`
+	// Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present.
+	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -7543,6 +7545,8 @@ type ProjectRemovalResult struct {
 	Overlays          int                       `json:"overlays"`
 	// Running background commands in this project that blocked an unforced removal.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
+	// Canonical digest of the enumerated in-flight dependents when failure_code is root_busy.
+	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
