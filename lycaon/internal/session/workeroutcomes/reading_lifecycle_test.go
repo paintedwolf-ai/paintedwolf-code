@@ -931,7 +931,7 @@ func TestDamagedRoundRosterAndWait(t *testing.T) {
 			}
 			_, err := f.db.ExecContext(ctx, "UPDATE workers SET files_json='[null]' WHERE id=?", w.ID)
 			testutil.FailErr(t, "damage files", err)
-			reader := workerops.Reader{Records: f.records, Jobs: f.tasks, Decisions: f.decisions, ApprovalWait: func(_ context.Context, id string) bool { return f.approvals[id] }}
+			reader := workerops.Reader{Records: f.records, Jobs: f.tasks, Decisions: f.decisions, ApprovalWait: func(_ context.Context, id string) (bool, error) { return f.approvals[id], nil }}
 			roster, err := (workerroster.Source{Reader: reader}).Build(ctx, f.parentID)
 			testutil.FailErr(t, "roster", err)
 			r := f.read(t)

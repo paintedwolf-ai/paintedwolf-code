@@ -60,7 +60,7 @@ func TestRoundWritesRejectDamagedCharter(t *testing.T) {
 	}
 	f.settle(t, "job", "")
 	f.insertJob(t, "second", coordSession, "child", "pending")
-	_, err := f.store.StartRound(ctx, f.coord, op("start"), w.WorkerID, workerrecords.RoundStart{
+	_, err := f.store.AdmitRound(ctx, f.coord, op("start"), w.WorkerID, workerrecords.RoundSpec{
 		JobID: "second", ExecutionTarget: "local", Instruction: "inspect", Goal: "replace",
 	})
 	wantErr(t, "start damaged round", err, db.ErrDamaged)

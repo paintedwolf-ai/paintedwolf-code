@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -82,8 +83,11 @@ func newNamedWaitProfile(t *testing.T, profile *sandbox.ToolProfile) *namedWait 
 				Ledger: f.tasks,
 				Facts: workeroutcomes.WorkerFactsPort{
 					Records: f.records,
-					Readiness: func(_ context.Context, _ workerrecords.Actor, id string) (bool, error) {
-						return id == f.repair, nil
+					Readiness: func(_ context.Context, _ workerrecords.Actor, id string) (workerstate.RecoveryCause, error) {
+						if id == f.repair {
+							return workerstate.RecoveryNeeded, nil
+						}
+						return workerstate.NoRecovery, nil
 					},
 				},
 			})

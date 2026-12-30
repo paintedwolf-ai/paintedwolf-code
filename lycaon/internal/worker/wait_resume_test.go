@@ -386,7 +386,7 @@ func seedUnreadInstruction(t *testing.T, records *workerrecords.Store, parentID,
 		Name: "cmd-" + childID, AgentType: "implementer", ScopeMode: workerrecords.ScopeRead, ChildSessionID: childID,
 	})
 	testutil.FailErr(t, "create worker record", err)
-	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "round-" + childID}, rec.WorkerID, workerrecords.RoundStart{
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "round-" + childID}, rec.WorkerID, workerrecords.RoundSpec{
 		JobID: jobID, ExecutionTarget: string(api.ExecutionTargetLocal), Instruction: "initial",
 	})
 	testutil.FailErr(t, "start round", err)

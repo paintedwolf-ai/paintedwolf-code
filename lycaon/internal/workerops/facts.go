@@ -190,19 +190,19 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		return Snapshot{}, err
 	}
 	for _, d := range dispositions {
-		if _, seen := snap.Dispositions[d.ResultID]; !seen {
-			snap.Dispositions[d.ResultID] = d
-		}
+		snap.Dispositions[d.ResultID] = d
 	}
 	for _, round := range snap.Rounds {
 		if round.SettledAt == "" || round.ResultID == "" {
 			continue
 		}
-		job, _, err := r.readJob(ctx, round.JobID)
-		if err != nil {
-			return Snapshot{}, err
+		if _, seen := snap.RoundChanges[round.ResultID]; !seen {
+			job, _, err := r.readJob(ctx, round.JobID)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, job, snap.Dispositions[round.ResultID])
 		}
-		snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, job, snap.Dispositions[round.ResultID])
 	}
 	return snap, nil
 }
@@ -255,9 +255,18 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		if _, exists := snap.RoundChanges[round.ResultID]; exists {
 			return nil
 		}
-		job, _, jErr := r.readJob(ctx, round.JobID)
-		if jErr != nil {
-			return jErr
+		var job api.WorkerTask
+		switch {
+		case snap.LatestJob != nil && snap.LatestJob.ID == round.JobID:
+			job = *snap.LatestJob
+		case snap.LatestResultJob != nil && snap.LatestResultJob.ID == round.JobID:
+			job = *snap.LatestResultJob
+		default:
+			var err error
+			job, _, err = r.readJob(ctx, round.JobID)
+			if err != nil {
+				return err
+			}
 		}
 		snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, job, snap.Dispositions[round.ResultID])
 		return nil
@@ -428,7 +437,7 @@ func (r Reader) resultFactsForRound(
 	if err != nil {
 		return workerstate.ResultFacts{}, err
 	}
-	change := roundChange(round, job, disp)
+	change := RoundChangeForJob(round, job, disp)
 	rf := workerstate.ResultFacts{
 		Settled:    round.SettledAt != "",
 		Change:     change,
@@ -486,8 +495,4 @@ func RoundChangeForJob(round workerrecords.Round, job api.WorkerTask, disp worke
 		WriteScope:    job.EffectiveScope().IsWrite(),
 		MergeStatus:   api.WorkerMergeStatus(strings.TrimSpace(string(job.MergeStatus))),
 	})
-}
-
-func roundChange(round workerrecords.Round, job api.WorkerTask, disp workerrecords.Disposition) workerstate.ResultChange {
-	return RoundChangeForJob(round, job, disp)
 }

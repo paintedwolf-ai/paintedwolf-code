@@ -232,7 +232,8 @@ func TestSessionBootstrapOpensWithOneDamagedWorkerJob(t *testing.T) {
 	testutil.FailErr(t, "create session project", err)
 	sess, err := deps.Store.Sessions.CreateWithStatus(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID, wire.SessionStatusIdle)
 	testutil.FailErr(t, "create session", err)
-	q := worker.NewSQLServices(deps.Database, 4).Queue
+	services := worker.NewSQLServices(deps.Database, 4)
+	q := services.Queue
 	badJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		ParentSessionID: sess.ID, ProjectID: p.ID,
 		AgentType: "implementer", Prompt: "bad", Brief: "Bad", ExecutionTarget: wire.ExecutionTargetLocal,
@@ -246,7 +247,7 @@ func TestSessionBootstrapOpensWithOneDamagedWorkerJob(t *testing.T) {
 	_, err = deps.Database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, badJob)
 	testutil.FailErr(t, "damage bad job", err)
 
-	bootstrap := &Bootstrap{Workers: q}
+	bootstrap := &Bootstrap{Tasks: services.Tasks}
 	workers, checkpoints, err := bootstrap.sessionBootstrapWorkersAndCheckpoints(t.Context(), p.ID, sess.ID)
 	testutil.FailErr(t, "session bootstrap with damaged worker job", err)
 	if len(workers) != 1 || workers[0].ID != goodJob || len(checkpoints) != 0 {

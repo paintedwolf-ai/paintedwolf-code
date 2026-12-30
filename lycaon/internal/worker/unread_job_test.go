@@ -642,7 +642,7 @@ func TestClaimNextSkipsDamagedPendingJobAndClaimsAfterRepair(t *testing.T) {
 					Name: "rev-worker", AgentType: "implementer", ScopeMode: workerrecords.ScopeRead, ChildSessionID: "child-rev",
 				})
 				testutil.FailErr(t, "create review worker", err)
-				_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "round-rev"}, rec.WorkerID, workerrecords.RoundStart{
+				_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "round-rev"}, rec.WorkerID, workerrecords.RoundSpec{
 					JobID: jobID, ExecutionTarget: string(api.ExecutionTargetLocal), Instruction: "review",
 				})
 				testutil.FailErr(t, "start review round", err)
