@@ -37,7 +37,7 @@ func TestApprovalSetupErrorReturnsTyped422InsteadOf500(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			entry := hitl.ApprovedWriteRootCreation{Path: "/tmp/example/out", File: tc.entry == "file"}
+			entry := hitl.ApprovedWriteRootCreation{Path: filepath.Join(t.TempDir(), "out"), File: tc.entry == "file"}
 			setupErr := approvalSetupError(entry, "create approved entry", tc.cause)
 			actions.writeCheckpointResolveError(rec, httptest.NewRequest(http.MethodPost, "/v1/sessions/s/checkpoints/c", nil), setupErr)
 			var body wire.ErrorResponse
@@ -45,7 +45,7 @@ func TestApprovalSetupErrorReturnsTyped422InsteadOf500(t *testing.T) {
 			if rec.Code != http.StatusUnprocessableEntity || body.Code != wire.ApiErrorCodeApprovalSetupFailed || body.Retryable {
 				t.Fatalf("status=%d body=%+v, want 422 approval_setup_failed non-retryable", rec.Code, body)
 			}
-			if body.Details["path"] != "/tmp/example/out" || body.Details["entry_kind"] != tc.entry || body.Details["checkpoint_pending"] != true {
+			if body.Details["path"] != entry.Path || body.Details["entry_kind"] != tc.entry || body.Details["checkpoint_pending"] != true {
 				t.Fatalf("details = %+v", body.Details)
 			}
 			kind, hasKind := body.Details["refusal_kind"]
