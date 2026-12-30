@@ -52,10 +52,11 @@ func TestAnnotateMeasureOverlayLandsOnTheMeasuredBox(t *testing.T) {
 	testutil.FailErr(t, "pool.NewPage failed", err)
 	defer func() { _ = page.Close() }()
 	testutil.FailErr(t, "page.Navigate failed", page.Navigate(markup))
-	_ = page.WaitLoad()
+	testutil.FailErr(t, "page.WaitLoad failed", page.WaitLoad())
+	testutil.FailErr(t, "injectDriver failed", injectDriver(page))
 
-	elements, err := probeElements(page, []string{"#t"}, defaultMeasureStyleProps)
-	testutil.FailErr(t, "probeElements failed", err)
+	elements, err := probeElementsWithReach(page, []string{"#t"}, defaultMeasureStyleProps)
+	testutil.FailErr(t, "probeElementsWithReach failed", err)
 	if len(elements) != 1 {
 		t.Fatalf("probed %d elements, want 1", len(elements))
 	}
