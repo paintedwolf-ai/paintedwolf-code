@@ -31,16 +31,13 @@ var Family = invariants.Family{
 }
 
 var goExemptions = []invariants.Exemption{
-	{
-		Key:    "lycaon/internal/api/workflowadmin/report_serve.go:isRenderableCompletionReport:CompletionReport,Grounding",
+	{Call: "check", Finding: "violation", Key: "lycaon/internal/api/workflowadmin/report_serve.go:isRenderableCompletionReport:CompletionReport,Grounding",
 		Reason: "checks citation grounding presence and nil-guards CompletionReport before reading Scope on a completion report",
 	},
-	{
-		Key:    "lycaon/internal/session/transcript/workflow_delivery.go:Service.DeliveredWorkflowPhase:CompletionReport,Grounding",
+	{Call: "check", Finding: "violation", Key: "lycaon/internal/session/transcript/workflow_delivery.go:Service.DeliveredWorkflowPhase:CompletionReport,Grounding",
 		Reason: "checks phase metadata and evidence requirements on a declared completion report",
 	},
-	{
-		Key:    "lycaon/internal/workflow/topology_report.go:ReportPhaseCompletion:CompletionReport,Grounding",
+	{Call: "check", Finding: "violation", Key: "lycaon/internal/workflow/topology_report.go:ReportPhaseCompletion:CompletionReport,Grounding",
 		Reason: "requires grounding and validates the phase and scope of a declared completion report",
 	},
 }
@@ -218,7 +215,7 @@ func inspectFunc(
 	slices.Sort(fields)
 	// A report guard may validate its metadata without admitting other
 	// payload tests such as inferring a tool step from ToolCalls.
-	r.ReportAt(body.Pos(), key+":"+strings.Join(fields, ","), "%s classifies using api.Message.Kind together with payload presence (%s)", key, strings.Join(fields, ", "))
+	r.ReportAt(body.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: key + ":" + strings.Join(fields, ",")}, "%s classifies using api.Message.Kind together with payload presence (%s)", key, strings.Join(fields, ", "))
 }
 
 func collectPayloadAliases(pkg *invariants.TypedPackage, body *ast.BlockStmt, payloadFields map[string]bool) map[types.Object]string {

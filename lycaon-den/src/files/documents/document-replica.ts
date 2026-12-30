@@ -15,7 +15,7 @@ import { ChangeSet, EditorState, Transaction, type ChangeSpec, type EditorSelect
 import { DocumentByteBudget } from "./document-size.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import { isApiErrorCodeDocumentTooLarge, isApiErrorCodeDocumentUpdateRefusal } from "../../api/vocab-groups.generated.ts";
+import { isApiErrorCodeDocumentUpdateRefusal } from "../../api/vocab-groups.generated.ts";
 import { BackendTransportError, isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
 import type { EditorDocument, EditorDocumentEvent, EditorReplicaFrame, EditorPresenceRange, RetainedReplica } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
@@ -24,49 +24,15 @@ import {
   decodeUpdate, documentOutbox, encodeUpdate, recoveryBytes,
   outboxDocument, type OutboxRecord, type DocumentOutbox, type PendingDocumentUpdate, type ReplicaCheckpoint,
 } from "./document-outbox.ts";
+import {
+  CHECKPOINT_BYTES, CHECKPOINT_IDLE_MS, EPOCH_REFUSAL, HUMAN_COMMAND, LOCAL,
+  MAX_PENDING_ENCODED_BYTES, RECOVERED_LOCAL, REMOTE, SEND_DELAY_MS,
+  buildRefusalCommitPlan, clearReplicaTimers, decodeDocumentState, estimateReplicaBytes,
+  normalizeAcceptedDocument, refusalMessage, retainedCheckpointIdentity, selectForeignOutboxRemovals,
+  type DocumentAuthorContext, type ReplicaStatus,
+} from "./document-replica-helpers.ts";
 
-const REMOTE = Symbol("accepted document update");
-const HUMAN_COMMAND = Symbol("accepted human document command");
-/** This window's own preserved edits, replayed into undo history after an interruption. */
-const RECOVERED_LOCAL = Symbol("recovered local document update");
-const LOCAL = Symbol("local document command");
-const SEND_DELAY_MS = 40;
-/** Undo history is captured once typing pauses; text durability never waits for it. */
-export const CHECKPOINT_IDLE_MS = 2000;
-/** Un-checkpointed update bytes that force a checkpoint at the next preservation. */
-const CHECKPOINT_BYTES = 4 * 1024 * 1024;
-const MAX_PENDING_ENCODED_BYTES = 16 * 1024 * 1024;
-const EPOCH_REFUSAL = "The document started a new history on the host, so your unsynchronized edits were set aside. Undo restores them.";
-
-function refusalMessage(error: LycaonApiError, count: number): string {
-  const edits = count === 1 ? "edit" : `${count} edits`;
-  if (isApiErrorCodeDocumentTooLarge(error.code)) {
-    return `The host refused your last ${edits}: the file would exceed the 4 MiB editor limit. Undo restores the refused text.`;
-  }
-  if (error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
-    return `The host no longer has this document, so your last ${edits} could not be delivered. Undo restores the text.`;
-  }
-  return `The host refused your last ${edits} (${error.message}). Undo restores the refused text.`;
-}
-
-export type ReplicaStatus = "preserving" | "pending" | "accepted" | "error";
-/** The chat focused while typing; the host records that chat's turn when it accepts the text. */
-export type DocumentAuthorContext = { sessionId: string };
-
-/** Completes a projected frame from its checkpoint and shares the decoded state with the replica. */
-export function decodeDocumentState(document: EditorDocument, base?: ReplicaCheckpoint): { confirmed: Y.Doc; text: string } {
-  const confirmed = new Y.Doc();
-  if (base && base.documentId === document.id && base.epoch === document.epoch) Y.applyUpdate(confirmed, decodeUpdate(base.synchronized ? base.state : base.confirmed.crdt_update), REMOTE);
-  Y.applyUpdate(confirmed, decodeUpdate(document.crdt_update), REMOTE);
-  return { confirmed, text: confirmed.getText("text").toString() };
-}
-
-/** A synchronized checkpoint lets the host return only the missing state. */
-export function retainedCheckpointIdentity(checkpoint: ReplicaCheckpoint): RetainedReplica | undefined {
-  if (!checkpoint.synchronized) return undefined;
-  return { document_id: checkpoint.documentId, epoch: checkpoint.epoch,
-    state_vector: encodeUpdate(Y.encodeStateVectorFromUpdate(decodeUpdate(checkpoint.state))), base_sha256: "" };
-}
+export { CHECKPOINT_IDLE_MS, decodeDocumentState, retainedCheckpointIdentity, type DocumentAuthorContext, type ReplicaStatus };
 
 export class DocumentReplica {
   doc = new Y.Doc();
@@ -107,6 +73,7 @@ export class DocumentReplica {
   private checkpointBytes = 0;
   private ready = false;
   private retentionEstablished = false;
+  private refusalCleanupPending = false;
   private historyInitialized = false;
   private preservedHistoryRevision = 0;
   private sequence = 0;
@@ -299,18 +266,57 @@ export class DocumentReplica {
         const pending = [...this.unpreserved.values()];
         const retired = [...this.retiredRecords.values()];
         const formats = this.formats.unpreserved();
+        const refusalCleanup = this.refusalCleanupPending;
+        const foreignRemovals: OutboxRecord[] = [];
+        if (refusalCleanup) {
+          for (const record of await this.outbox.read(this.accepted.id)) {
+            if (record.kind === "checkpoint" && record.clientId !== this.clientId) {
+              foreignRemovals.push(record);
+            } else if (
+              record.kind === "update" &&
+              !record.acknowledged &&
+              record.clientId !== this.clientId &&
+              !this.retiredRecords.has(record.operationId) &&
+              !this.records.has(record.operationId)
+            ) {
+              foreignRemovals.push(record);
+            }
+          }
+        }
         // Typing continues while the commit is in flight; only the captured boundary is acknowledged.
         const retain = this.retainHistory && this.history.hasHistory && !this.retentionEstablished;
-        const captured = (this.checkpointDue(requested, pending.length + formats.length > 0) || (retain && !this.checkpoint))
+        const captured = (
+          this.checkpointDue(requested, pending.length + formats.length > 0) ||
+          (retain && !this.checkpoint) ||
+          (refusalCleanup && this.replicaId !== undefined)
+        )
           ? { checkpoint: this.captureCheckpoint(), revision: this.history.revision, bytes: this.checkpointBytes, sequence: this.sequence } : undefined;
         // An acknowledged update leaves storage only once a checkpoint carries its undo history.
         const covered = [...this.records.values()].filter((record) => record.acknowledged && record.sequence <= (captured?.sequence ?? this.coveredSequence));
         // Retention and its covering checkpoint become durable in the same transaction.
         const checkpoint = captured?.checkpoint;
-        if (retain || checkpoint || pending.length || retired.length || formats.length || covered.length) {
-          await this.outbox.commit([...(checkpoint ? [checkpoint] : []), ...pending, ...formats], [...retired, ...covered],
-            retain ? { document: this.outboxAddress(), clientId: this.clientId, retained: true } : undefined);
+        const dropOwnCheckpoint = refusalCleanup && !captured && this.checkpoint !== undefined;
+        const removals: OutboxRecord[] = [
+          ...retired,
+          ...covered,
+          ...foreignRemovals,
+          ...(dropOwnCheckpoint && this.checkpoint ? [this.checkpoint] : []),
+        ];
+        const retention = retain
+          ? { document: this.outboxAddress(), clientId: this.clientId, retained: true }
+          : dropOwnCheckpoint
+            ? { document: this.outboxAddress(), clientId: this.clientId, retained: false }
+            : undefined;
+        if (retain || checkpoint || pending.length || removals.length || formats.length || retention) {
+          await this.outbox.commit([...(checkpoint ? [checkpoint] : []), ...pending, ...formats], removals, retention);
           if (retain) this.retentionEstablished = true;
+          if (dropOwnCheckpoint) {
+            this.retentionEstablished = false;
+            this.checkpoint = undefined;
+          }
+          if (refusalCleanup) this.refusalCleanupPending = false;
+        } else if (refusalCleanup) {
+          this.refusalCleanupPending = false;
         }
         if (captured) {
           this.checkpoint = captured.checkpoint;
@@ -756,9 +762,7 @@ export class DocumentReplica {
     if (frame.crdt_update) Y.applyUpdate(this.confirmed, decodeUpdate(frame.crdt_update), REMOTE);
     if (!frame.dirty) this.savedBase = undefined;
     else if (frame.base_content !== undefined) this.savedBase = frame.base_content;
-    const acceptedFrame: EditorDocument = { ...this.confirmedSnapshot, ...frame };
-    const { base_content: _base, command_history: _command, ...metadata } = acceptedFrame;
-    const document: EditorDocument = { ...this.confirmedSnapshot, ...metadata, crdt_update: "", state_vector: "" };
+    const document = normalizeAcceptedDocument(this.confirmedSnapshot, frame);
     this.confirmedSnapshot = document;
     if (document.epoch !== this.accepted.epoch) {
       // Nothing pending can join a new history; it is set aside one undo away.
@@ -777,35 +781,34 @@ export class DocumentReplica {
     for (const record of refused) {
       this.records.delete(record.operationId);
       this.unpreserved.delete(record.operationId);
-      this.retiredRecords.delete(record.operationId);
+      this.retiredRecords.set(record.operationId, record);
     }
     this.resetToConfirmed(reason);
-    if (refused.length || this.checkpoint) {
-      const replacement = this.replicaId
-        ? { checkpoint: this.captureCheckpoint(), revision: this.history.revision, bytes: this.checkpointBytes, sequence: this.sequence }
-        : undefined;
-      const writes = replacement ? [replacement.checkpoint] : [];
-      const removals = replacement || !this.checkpoint ? refused : [...refused, this.checkpoint];
-      const retention = !replacement && this.checkpoint
-        ? { document: this.outboxAddress(), clientId: this.clientId, retained: false }
-        : undefined;
-      void this.persist(async () => {
-        if (writes.length || removals.length || retention) {
-          await this.outbox.commit(writes, removals, retention);
-        }
-        if (replacement) {
-          this.checkpoint = replacement.checkpoint;
-          this.preservedHistoryRevision = replacement.revision;
-          this.checkpointBytes -= replacement.bytes;
-          this.coveredSequence = replacement.sequence;
-          clearTimeout(this.checkpointTimer);
-          this.checkpointTimer = undefined;
-        } else if (this.checkpoint) {
-          this.retentionEstablished = false;
-          this.checkpoint = undefined;
-        }
-      }).catch((error: unknown) => this.fail(error));
-    }
+    this.refusalCleanupPending = true;
+    void this.persist(async () => {
+      const stored = await this.outbox.read(this.accepted.id);
+      const foreignRemovals = selectForeignOutboxRemovals(stored, this.clientId, this.retiredRecords, this.records);
+      const retired = [...this.retiredRecords.values()];
+      const { replacement, writes, removals, retention } = buildRefusalCommitPlan({
+        replicaId: this.replicaId, checkpoint: this.checkpoint, retired, foreignRemovals,
+        captureCheckpoint: () => this.captureCheckpoint(), historyRevision: this.history.revision,
+        checkpointBytes: this.checkpointBytes, sequence: this.sequence, outboxAddress: this.outboxAddress(), clientId: this.clientId,
+      });
+      if (writes.length || removals.length || retention) await this.outbox.commit(writes, removals, retention);
+      this.refusalCleanupPending = false;
+      for (const record of retired) this.retiredRecords.delete(record.operationId);
+      if (replacement) {
+        this.checkpoint = replacement.checkpoint;
+        this.preservedHistoryRevision = replacement.revision;
+        this.checkpointBytes -= replacement.bytes;
+        this.coveredSequence = replacement.sequence;
+        clearTimeout(this.checkpointTimer);
+        this.checkpointTimer = undefined;
+      } else if (this.checkpoint) {
+        this.retentionEstablished = false;
+        this.checkpoint = undefined;
+      }
+    }).catch((error: unknown) => this.fail(error));
   }
 
   /** Rebuilds the local document from the host's accepted state under the same replica identity. */
@@ -885,74 +888,49 @@ export class DocumentReplica {
     this.scheduleRecovery();
     this.notify();
   }
-
   private outboxAddress() {
     const d = this.accepted;
     return { documentId: d.id, projectId: d.project_id, rootId: d.root_id, fileId: d.file_id, path: d.path };
   }
-
   async releaseRetention(): Promise<void> {
     await this.outbox.commit([], [], { document: this.outboxAddress(), clientId: this.clientId, retained: false });
     this.retentionEstablished = false;
     this.retainHistory = false;
   }
-
   get acceptedText(): string { return this.confirmed.getText("text").toString(); }
   get baseText(): string { return this.savedBase ?? (this.accepted.dirty ? "" : this.acceptedText); }
-
-  /** Includes both CRDT representations, editor text and retained serialized history. */
   get estimatedBytes(): number {
     if (this.checkpoint && this.checkpointFootprint?.value !== this.checkpoint) {
       this.checkpointFootprint = { value: this.checkpoint, bytes: recoveryBytes(this.checkpoint) };
     }
-    return 65536 + (this.savedBase?.length ?? 0) * 2 + this.text.length * 12 + this.history.estimatedBytes + this.history.state.doc.lines * 16
-      + (this.checkpoint ? this.checkpointFootprint?.bytes ?? 0 : 0)
-      + [...this.records.values()].reduce((sum, record) => sum + record.update.length * 2, 0);
+    return estimateReplicaBytes({
+      savedBaseLength: this.savedBase?.length ?? 0, textLength: this.text.length,
+      historyBytes: this.history.estimatedBytes, historyLines: this.history.state.doc.lines,
+      checkpointBytes: this.checkpoint ? this.checkpointFootprint?.bytes ?? 0 : 0, records: this.records.values(),
+    });
   }
-
   private materialized?: { revision: number; text: string };
   get currentText(): string {
-    if (this.materialized?.revision !== this.history.revision) {
-      this.materialized = { revision: this.history.revision, text: this.text.toString() };
-    }
+    if (this.materialized?.revision !== this.history.revision) this.materialized = { revision: this.history.revision, text: this.text.toString() };
     return this.materialized.text;
   }
-
   get localGeneration(): number { return this.history.revision; }
-  get dirty(): boolean {
-    return this.accepted.dirty || this.pendingCount > 0 || this.formats.count > 0;
-  }
-
+  get dirty(): boolean { return this.accepted.dirty || this.pendingCount > 0 || this.formats.count > 0; }
   private closure?: Promise<boolean>;
-
-  async close(): Promise<void> {
-    if (!(await this.suspend(() => true))) await this.close();
-  }
-
+  async close(): Promise<void> { if (!(await this.suspend(() => true))) await this.close(); }
   suspend(current: () => boolean): Promise<boolean> {
     if (this.closure) return this.closure;
     if (this.stopped) return Promise.resolve(true);
-    const transition = this.closePreserved(current).then(closed => {
-      if (!closed) this.closure = undefined;
-      return closed;
-    }, (error: unknown) => {
-      this.closure = undefined;
-      throw error;
-    });
-    this.closure = transition;
-    return transition;
+    const transition = this.closePreserved(current).then(
+      closed => { if (!closed) this.closure = undefined; return closed; },
+      (error: unknown) => { this.closure = undefined; throw error; },
+    );
+    return (this.closure = transition);
   }
-
-  /**
-   * Leaves at once as the page unloads, since the host otherwise waits for its
-   * stream to close or its presence to expire.
-   */
   departOnUnload(): void {
     const client = this.client();
     if (!client || this.stopped) return;
-    void client.leaveEditorDocument(this.accepted.project_id, this.accepted.id, {
-      client_id: this.clientId, incarnation: this.incarnation,
-    }).catch(() => undefined);
+    void client.leaveEditorDocument(this.accepted.project_id, this.accepted.id, { client_id: this.clientId, incarnation: this.incarnation }).catch(() => undefined);
   }
 
   private async closePreserved(current = () => true): Promise<boolean> {
@@ -964,12 +942,10 @@ export class DocumentReplica {
       if (revision === this.history.revision) break;
     }
     this.stopped = true;
-    clearTimeout(this.preservationTimer);
-    clearTimeout(this.timer);
-    clearTimeout(this.checkpointTimer);
-    clearTimeout(this.presenceTimer);
-    clearTimeout(this.recoveryTimer);
-    clearInterval(this.heartbeat);
+    clearReplicaTimers({
+      preservation: this.preservationTimer, send: this.timer, checkpoint: this.checkpointTimer,
+      presence: this.presenceTimer, recovery: this.recoveryTimer, heartbeat: this.heartbeat,
+    });
     this.observers.clear();
     this.doc.off("update", this.onUpdate);
     const client = this.client();
@@ -984,8 +960,8 @@ export class DocumentReplica {
     };
     if (this.delivery || this.synchronization || this.presenceDelivery || this.recovery) {
       await Promise.allSettled([this.delivery, this.synchronization, this.presenceDelivery, this.recovery]);
-      release();
-    } else release();
+    }
+    release();
     return true;
   }
 }

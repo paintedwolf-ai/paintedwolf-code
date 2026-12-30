@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -35,8 +36,11 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 	expandPlan := scopeBreaking + "\n\n## Plan review depth\n\ndual\n\n<!-- lycaon:tasks\n[{\"id\":\"t1\",\"title\":\"Ship\"}]\n-->"
 	expandApproved := expandPlan
 
-	stubMissingScope := "---\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan breaking changes\n\nnone\n"
-	stubMissingBreaking := "---\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan implementation scope\n\n**Size:** s\n"
+	stubMissingScope := strings.Replace(stubComplete, "\n## Plan implementation scope\n\n**Size:** s\n", "\n", 1)
+	stubMissingBreaking := strings.Replace(stubComplete, "\n## Plan breaking changes\n\nnone\n", "\n", 1)
+	if stubMissingScope == stubComplete || stubMissingBreaking == stubComplete {
+		t.Fatal("failed to remove single section from complete stub")
+	}
 	allowed := []string{"plan-writer", "repo-researcher", "plan-reviewer", "implementer"}
 
 	cases := []specPlanGateCase{

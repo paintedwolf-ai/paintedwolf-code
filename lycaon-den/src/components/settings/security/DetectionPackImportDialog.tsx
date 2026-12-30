@@ -15,6 +15,7 @@ import { DenButton } from "../../primitives/DenButton.tsx";
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
 import { noticeFromCaught, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
 
 type Props = {
@@ -115,22 +116,32 @@ export function DetectionPackImportDialog(props: Props) {
   const showInactive = () =>
     inactiveRules().length > 0 || rejectedRules().length > 0;
 
+  const isMounted = createMountedGuard();
   const confirm = async () => {
     const current = preview();
     if (!current || terminal()) return;
+    const c = props.client;
     setCommitting(true);
     setError(undefined);
     try {
-      const result = await props.client.importDetectionPack({
+      const result = await c.importDetectionPack({
         path: normalizeImportPath(props.path),
         dry_run: false,
         replace: replace() || undefined,
       });
       props.onImported(result.pack);
     } catch (err) {
-      setError(catchNotice(err));
+      const notice = catchNotice(err);
+      reportSettingsWriteError({
+        setting: "Detection pack import",
+        message: notice.message,
+        error: err,
+        isVisible: isMounted,
+        cancelled: props.client !== c,
+        showInline: () => setError(notice),
+      });
     } finally {
-      setCommitting(false);
+      if (isMounted()) setCommitting(false);
     }
   };
 

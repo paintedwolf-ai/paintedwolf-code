@@ -39,7 +39,7 @@ func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 		}
 	}
 	if typedJSONField == "" {
-		r.ReportAt(dtoObj.Pos(), "harnessPendingDTO", "internal/api.harnessPendingDTO is missing CloseoutObservations json field")
+		r.ReportAt(dtoObj.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "harnessPendingDTO"}, "internal/api.harnessPendingDTO is missing CloseoutObservations json field")
 		return
 	}
 
@@ -73,7 +73,7 @@ func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 			switch n.Type(lang) {
 			case "identifier":
 				if n.Text(src) == "_extract_source_checks_from_pending" {
-					r.ReportInput(site(n, "_extract_source_checks_from_pending"), "%s references _extract_source_checks_from_pending; read typed %s from /harness/llm/pending", rel, typedJSONField)
+					r.ReportInput(site(n, "_extract_source_checks_from_pending"), invariants.ID{Call: "check", Finding: "violation", Key: "_extract_source_checks_from_pending"}, "%s references _extract_source_checks_from_pending; read typed %s from /harness/llm/pending", rel, typedJSONField)
 				}
 			case "string":
 				lit := unquotePythonString(n.Text(src))
@@ -81,7 +81,7 @@ func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 					fileHasTypedReader = true
 				}
 				if forbiddenStrings[lit] {
-					r.ReportInput(site(n, lit), "%s references legacy inject key %q; read typed %s from /harness/llm/pending", rel, lit, typedJSONField)
+					r.ReportInput(site(n, lit), invariants.ID{Call: "check", Finding: "violation", Key: lit}, "%s references legacy inject key %q; read typed %s from /harness/llm/pending", rel, lit, typedJSONField)
 				}
 			}
 			for i := 0; i < n.NamedChildCount(); i++ {

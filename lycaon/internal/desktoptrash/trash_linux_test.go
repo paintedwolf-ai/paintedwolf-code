@@ -675,4 +675,60 @@ func TestRelocateSameMountSubvolumeGuardsConcurrentMutations(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("rollback does not delete third-party file placed at destination", func(t *testing.T) {
+		_, dstRoot, treeDir, from, to, identity := setup(t)
+		dstPath := filepath.Join(dstRoot, "tree")
+
+		prevAfterClone := afterSubvolumeClone
+		afterSubvolumeClone = func() {
+			// Simulate a third party replacing the destination and mutating the source
+			// so relocation must roll back without touching the third-party file.
+			testutil.FailErr(t, "remove cloned dest to simulate third-party takeover", os.RemoveAll(dstPath))
+			testutil.FailErr(t, "write third-party file at dest", os.WriteFile(dstPath, []byte("third-party-data"), 0o600))
+			testutil.FailErr(t, "mutate source to force rollback", os.WriteFile(filepath.Join(treeDir, "nested", "item.txt"), []byte("mutated-src"), 0o600))
+		}
+		t.Cleanup(func() { afterSubvolumeClone = prevAfterClone })
+
+		if err := relocateSameMountSubvolume(from, to, identity); err == nil {
+			t.Fatal("relocateSameMountSubvolume succeeded despite mutated source")
+		}
+		body, readErr := os.ReadFile(dstPath)
+		if readErr != nil || string(body) != "third-party-data" {
+			t.Fatalf("rollback deleted or corrupted third-party file at destination: %q, %v", body, readErr)
+		}
+	})
+
+	t.Run("late write through open handle before removal preserves both copies", func(t *testing.T) {
+		srcParent, dstRoot, treeDir, from, to, identity := setup(t)
+		itemPath := filepath.Join(treeDir, "nested", "item.txt")
+		openWriter, err := os.OpenFile(itemPath, os.O_WRONLY|os.O_APPEND, 0o600)
+		testutil.FailErr(t, "open file handle before relocation", err)
+		t.Cleanup(func() { _ = openWriter.Close() })
+
+		prevBeforeRemove := beforeSubvolumeFileRemove
+		beforeSubvolumeFileRemove = func(rel string) {
+			if strings.HasSuffix(rel, "item.txt") {
+				_, werr := openWriter.WriteString("-late-write")
+				testutil.FailErr(t, "write through open handle before removal", werr)
+			}
+		}
+		t.Cleanup(func() { beforeSubvolumeFileRemove = prevBeforeRemove })
+
+		err = relocateSameMountSubvolume(from, to, identity)
+		if !errors.Is(err, ErrSubvolumeSourceCleanupIncomplete) {
+			t.Fatalf("relocateSameMountSubvolume = %v, want ErrSubvolumeSourceCleanupIncomplete when open file changed", err)
+		}
+		if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "nested", "item.txt")); readErr != nil || string(body) != "original" {
+			t.Fatalf("destination copy = %q, %v, want original", body, readErr)
+		}
+		matches, globErr := filepath.Glob(filepath.Join(srcParent, ".pw-trash-remove-*"))
+		testutil.FailErr(t, "glob staged source", globErr)
+		if len(matches) != 1 {
+			t.Fatalf("staged source entries = %v, want 1 preserved copy", matches)
+		}
+		if body, readErr := os.ReadFile(filepath.Join(matches[0], "nested", "item.txt")); readErr != nil || string(body) != "original-late-write" {
+			t.Fatalf("staged source content = %q, %v, want original-late-write", body, readErr)
+		}
+	})
 }

@@ -27,7 +27,7 @@ var toolSchemaArgs = []invariants.Invariant{{
 			entry := cfg.Tools[name]
 			site := schemaSite(r, name)
 			if strings.TrimSpace(entry.Description) == "" {
-				r.ReportInput(site, "%s: tool description is empty", name)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: tool description is empty", name)
 			}
 			if entry.Schema == nil {
 				continue
@@ -49,12 +49,12 @@ func checkProperties(r *invariants.Run, prefix string, doc invariants.Document, 
 		site := snib.InputSite{File: doc.File, Line: node.Node.Line, Key: name}
 		child, ok := raw.(map[string]any)
 		if !ok {
-			r.ReportInput(site, "%s: property schema must be a map with description", name)
+			r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: property schema must be a map with description", name)
 			continue
 		}
 		desc, _ := child["description"].(string)
 		if strings.TrimSpace(desc) == "" {
-			r.ReportInput(site, "%s: missing description", name)
+			r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: missing description", name)
 		}
 		checkProperties(r, name, node, "properties")
 		if _, ok := child["items"].(map[string]any); ok {

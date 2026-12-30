@@ -28,11 +28,23 @@ def raster(path, text, size=28, angle=0, language='eng', dpi=150):
     return canvas.size
 
 
+ROTATION_ANGLES = (0, 90, 180, 270)
+SCALE_SIZES = ((10, 72), (14, 96), (18, 120), (22, 150), (28, 200), (34, 240), (40, 300))
+
+
+def expected_variants() -> list[tuple[str, str]]:
+    """Return the canonical (label, language) fixture list produced by this generator."""
+    variants = [(f"rotation-{angle}", "eng") for angle in ROTATION_ANGLES]
+    variants += [(f"scale-{size}", "eng") for size, _ in SCALE_SIZES]
+    variants += [(f"language-{lang}", lang) for lang in LANGUAGES]
+    return variants
+
+
 if __name__ == "__main__":
     directory = Path(__file__).resolve().parent
-    for angle in (0, 90, 180, 270):
+    for angle in ROTATION_ANGLES:
         raster(directory / f"rotation-{angle}.png", LANGUAGES["eng"], angle=angle)
-    for size, dpi in ((10, 72), (14, 96), (18, 120), (22, 150), (28, 200), (34, 240), (40, 300)):
+    for size, dpi in SCALE_SIZES:
         raster(directory / f"scale-{size}.png", LANGUAGES["eng"], size=size, dpi=dpi)
     for language, phrase in LANGUAGES.items():
         raster(directory / f"language-{language}.png", phrase, 32, language=language)

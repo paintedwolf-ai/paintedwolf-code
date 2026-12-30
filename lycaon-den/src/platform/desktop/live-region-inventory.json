@@ -1,7 +1,7 @@
 {
   "briefing/BriefingEvidencePage.tsx": 2,
   "components/action/ActionCard.tsx": 1,
-  "components/blueprint/BlueprintCard.tsx": 2,
+  "components/blueprint/BlueprintCard.tsx": 3,
   "components/blueprint/BlueprintReviewModal.tsx": 3,
   "components/chatview/chat-view-composer.tsx": 2,
   "components/chatview/ChatDestinationPicker.tsx": 1,

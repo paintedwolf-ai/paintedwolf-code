@@ -203,9 +203,15 @@ func (r *programRun) unstartedStatements(left []commandprogram.UnstartedStatemen
 		return bgprocess.UnstartedStatements{Count: len(left)}
 	}
 	whole := strings.TrimSpace(source[span.StartByte:span.EndByte])
-	first, _, _ := strings.Cut(whole, "\n")
-	if first = runeclamp.ClampBytes(first, maxUnstartedText); first != whole {
-		first += "…"
+	first, _, multiline := strings.Cut(whole, "\n")
+	if multiline {
+		if len(first)+len(runeclamp.Marker) <= maxUnstartedText {
+			first += runeclamp.Marker
+		} else {
+			first = runeclamp.FitBytes(first, maxUnstartedText)
+		}
+	} else {
+		first = runeclamp.FitBytes(first, maxUnstartedText)
 	}
 	return bgprocess.UnstartedStatements{First: first, Count: len(left)}
 }

@@ -385,13 +385,13 @@ func targetMatchesChangedBase(cur TargetObservation, base layeredfs.BaseCapture,
 	if cur.Kind != base.Kind {
 		return false
 	}
-	if diff.contentChanged && (cur.SHA256 != base.SHA256 || cur.Size != base.Size) {
+	if diff.contentChanged && base.Kind == layeredfs.EntryRegular && (cur.SHA256 != base.SHA256 || cur.Size != base.Size) {
 		return false
 	}
-	if diff.linkChanged && cur.LinkTarget != base.LinkTarget {
+	if diff.linkChanged && base.Kind == layeredfs.EntrySymlink && cur.LinkTarget != base.LinkTarget {
 		return false
 	}
-	if diff.permChanged && cur.Mode.Perm() != base.Mode.Perm() {
+	if diff.permChanged && (base.Kind == layeredfs.EntryRegular || base.Kind == layeredfs.EntryDirectory) && base.Mode != 0 && cur.Mode.Perm() != base.Mode.Perm() {
 		return false
 	}
 	for _, name := range diff.changedAttrs {
