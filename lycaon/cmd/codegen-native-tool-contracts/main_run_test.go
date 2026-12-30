@@ -29,7 +29,7 @@ func TestRunGeneratesAndChecksNativeToolContracts(t *testing.T) {
 	outGo := filepath.Join(dir, "approval_tiers.generated.go")
 	outContractGo := filepath.Join(dir, "contracts.generated.go")
 	outHTTPArgumentsGo := filepath.Join(dir, "http_arguments.generated.go")
-	args := append([]string{"--out-go", outGo, "--out-contract-go", outContractGo, "--out-http-arguments-go", outHTTPArgumentsGo, "--retirements", shippedRetirements}, conditionKindArgs(dir)...)
+	args := append([]string{"--out-go", outGo, "--out-contract-go", outContractGo, "--out-http-arguments-go", outHTTPArgumentsGo, "--out-check-limits-go", filepath.Join(dir, "check_limits.generated.go"), "--retirements", shippedRetirements}, conditionKindArgs(dir)...)
 	var output bytes.Buffer
 	if err := run(args, &output); err != nil {
 		t.Fatalf("run codegen: %v", err)
@@ -58,7 +58,7 @@ func TestRunGeneratesAndChecksNativeToolContracts(t *testing.T) {
 
 func TestRunRequiresBothOutputPaths(t *testing.T) {
 	err := run(nil, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi, --out-http-arguments-go and --retirements are required") {
+	if err == nil || !strings.Contains(err.Error(), "--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi, --out-http-arguments-go, --out-check-limits-go and --retirements are required") {
 		t.Fatalf("missing output paths error = %v", err)
 	}
 }
@@ -73,6 +73,7 @@ func TestRunReportsFlagAndOutputErrors(t *testing.T) {
 		"--out-go", filepath.Join(dir, "approval_tiers.generated.go"),
 		"--out-contract-go", filepath.Join(dir, "contracts.generated.go"),
 		"--out-http-arguments-go", filepath.Join(dir, "http_arguments.generated.go"),
+		"--out-check-limits-go", filepath.Join(dir, "check_limits.generated.go"),
 		"--retirements", shippedRetirements,
 	}, conditionKindArgs(dir)...), failingWriter{})
 	if !errors.Is(err, errWriteFailed) {
@@ -219,6 +220,7 @@ func TestRunReturnsManifestValidationErrors(t *testing.T) {
 				"--out-go", filepath.Join(dir, "approval_tiers.generated.go"),
 				"--out-contract-go", filepath.Join(dir, "contracts.generated.go"),
 				"--out-http-arguments-go", filepath.Join(dir, "http_arguments.generated.go"),
+				"--out-check-limits-go", filepath.Join(dir, "check_limits.generated.go"),
 				"--retirements", shippedRetirements,
 			}, conditionKindArgs(dir)...)
 			err = runWithManifest(args, &bytes.Buffer{}, func() (nativemanifest.Config, error) {

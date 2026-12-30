@@ -3552,7 +3552,9 @@ CREATE TABLE IF NOT EXISTS session_progress (
     workflow_run_id TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     document_version INTEGER NOT NULL DEFAULT 1 CHECK (document_version >= 1),
-    next_item_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_item_seq >= 1)
+    -- Numbers given out are never given again, whatever becomes of their rows.
+    next_item_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_item_seq >= 1),
+    next_check_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_check_seq >= 1)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS session_progress_items (
@@ -3570,7 +3572,6 @@ CREATE TABLE IF NOT EXISTS session_progress_items (
         -- codegen:ProgressItemState:end
     )),
     label TEXT NOT NULL CHECK (length(trim(label)) > 0 AND length(label) <= 8000),
-    verification_json TEXT NOT NULL DEFAULT '' CHECK (verification_json = '' OR json_valid(verification_json)),
     PRIMARY KEY (session_id, item_id),
     UNIQUE (session_id, ord)
 ) STRICT, WITHOUT ROWID;
@@ -7036,6 +7037,8 @@ CREATE TABLE IF NOT EXISTS event_log_state (
 CREATE TABLE IF NOT EXISTS event_log (
     global_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     epoch TEXT NOT NULL CHECK (epoch != ''),
+    session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+    payload_json TEXT,
     kind TEXT NOT NULL CHECK (kind != ''),
     task_id TEXT,
     requirement_id TEXT,
@@ -7043,11 +7046,15 @@ CREATE TABLE IF NOT EXISTS event_log (
     source_record_id TEXT NOT NULL DEFAULT '',
     task_outcome TEXT,
     requirement_state TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    CHECK ((session_id IS NULL) = (payload_json IS NULL))
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_idempotency
-    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id);
+    ON event_log(epoch, kind, COALESCE(task_id, ''), round, source_record_id)
+    WHERE session_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_session
+    ON event_log(session_id, kind, source_record_id) WHERE session_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_event_log_epoch_kind
     ON event_log(epoch, kind, global_seq);
 CREATE INDEX IF NOT EXISTS idx_event_log_task

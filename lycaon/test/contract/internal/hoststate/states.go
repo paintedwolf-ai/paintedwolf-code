@@ -107,6 +107,27 @@ func AllPythonHostClasses() []PythonHostClass {
 	}
 }
 
+<<<<<<< current
+=======
+// writableRelations are the record relations whose service the host binds. The
+// request Reader tests compare this with the assembled host.
+var writableRelations = []recordrelations.Name{
+	recordrelations.Workers, recordrelations.Plan, recordrelations.ResultAcknowledgements, recordrelations.SharedFindings,
+}
+
+func boundRecordServices() []string {
+	services := make([]string, 0, len(writableRelations))
+	for _, name := range writableRelations {
+		service, err := recordrelations.WriteService(name)
+		if err != nil {
+			panic(err)
+		}
+		services = append(services, service)
+	}
+	return services
+}
+
+>>>>>>> source
 // PythonHost describes the session inputs and running services used to derive Python request authority.
 type PythonHost struct {
 	ProjectID string

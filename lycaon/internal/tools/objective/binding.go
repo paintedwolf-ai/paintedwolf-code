@@ -169,7 +169,7 @@ func Resolve(
 // objective. Any variant, subset, or wrapper is "related" and can never certify
 // the objective.
 func ClassifyRunDisposition(o progress.VerificationObjective, source string) api.VerificationRunDisposition {
-	if o.Artifact.Kind == "source_tree" && o.Predicate.Checker != "" && textfile.StringSHA256(source) == o.Predicate.Checker {
+	if o.Artifact.Kind == progress.VerificationArtifactSourceTree && o.Predicate.Checker != "" && textfile.StringSHA256(source) == o.Predicate.Checker {
 		return api.VerificationRunDispositionExact
 	}
 	return api.VerificationRunDispositionRelated

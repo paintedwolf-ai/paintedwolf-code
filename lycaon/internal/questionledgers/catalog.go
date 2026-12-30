@@ -148,6 +148,42 @@ func MapScanStatus(status api.CodeScanStatus) (TaskMapping, error) {
 	}
 }
 
+// MapVerification maps what one verification established to its task columns.
+// Only a decided check passed or failed. One that was refused or skipped did not
+// run, and one that decided nothing is partial.
+func MapVerification(decision api.VerificationDecision, refused bool) (TaskMapping, error) {
+	switch decision {
+	case api.VerificationDecisionVerified:
+		return TaskMapping{State: TaskDone, SubState: "completed", Outcome: OutcomeSucceeded}, nil
+	case api.VerificationDecisionFailed:
+		return TaskMapping{State: TaskDone, SubState: "completed", Outcome: OutcomeFailed}, nil
+	case api.VerificationDecisionSkipped:
+		return TaskMapping{State: TaskDone, SubState: "completed", Outcome: OutcomeNotRun}, nil
+	case api.VerificationDecisionUnverified:
+		if refused {
+			return TaskMapping{State: TaskDone, SubState: "refused", Outcome: OutcomeNotRun}, nil
+		}
+		return TaskMapping{State: TaskDone, SubState: "incomplete", Outcome: OutcomePartial}, nil
+	default:
+		return TaskMapping{}, fmt.Errorf("questionledgers: unknown verification decision %q", decision)
+	}
+}
+
+// MapCheckDecision maps the decision in force on a check to the state of its
+// requirement when the decision was made.
+func MapCheckDecision(decision api.VerificationDecision) (RequirementState, error) {
+	switch decision {
+	case api.VerificationDecisionVerified:
+		return ReqMet, nil
+	case api.VerificationDecisionFailed:
+		return ReqBlocked, nil
+	case api.VerificationDecisionSkipped, api.VerificationDecisionUnverified:
+		return ReqOpen, nil
+	default:
+		return "", fmt.Errorf("questionledgers: unknown verification decision %q", decision)
+	}
+}
+
 // MapPromotionState maps worker_jobs.merge_status and the result disposition's
 // change_state to the promotion requirement's (state, reason). A result without
 // a merge status has nothing to promote and maps to no state. A promotion under
@@ -187,6 +223,7 @@ type EventAudience string
 const (
 	AudienceWorkerJob         EventAudience = "worker_job"         // parent_session_id + child_session_id of worker_jobs(task_id)
 	AudienceWorkerCoordinator EventAudience = "worker_coordinator" // parent_session_id only of worker_jobs(task_id)
+	AudienceOwnedSession      EventAudience = "owned_session"
 	AudienceScanSession       EventAudience = "scan_session"       // session_id(s) in session_scan_bindings(task_id)
 )
 
@@ -197,6 +234,7 @@ type EventKindSpec struct {
 	PermissionKind      string // "coordination" or "session"
 	Audience            EventAudience
 	HasTaskID           bool
+	TaskIDOptional      bool
 	HasRequirementID    bool
 	HasTaskOutcome      bool
 	HasRequirementState bool
@@ -265,6 +303,29 @@ var eventCatalog = map[string]EventKindSpec{
 		Audience:       AudienceScanSession,
 		HasTaskID:      true,
 		HasTaskOutcome: true,
+	},
+	"objective_declared": {
+		Kind:                "objective_declared",
+		PermissionKind:      "session",
+		Audience:            AudienceOwnedSession,
+		HasRequirementID:    true,
+		HasRequirementState: true,
+	},
+	"verification_recorded": {
+		Kind:            "verification_recorded",
+		PermissionKind:  "session",
+		Audience:        AudienceOwnedSession,
+		HasTaskID:       true,
+		HasTaskOutcome:  true,
+	},
+	"objective_decided": {
+		Kind:                "objective_decided",
+		PermissionKind:      "session",
+		Audience:            AudienceOwnedSession,
+		HasTaskID:           true,
+		TaskIDOptional:      true, // a check given up with its item has no verification
+		HasRequirementID:    true,
+		HasRequirementState: true,
 	},
 }
 

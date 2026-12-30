@@ -5,19 +5,22 @@ import (
 	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/keylock"
 	api "github.com/lycaon/lycaon/pkg/api"
 )
 
 // TranscriptTransactions commits derived messages inside the same transaction as mutate.
 type TranscriptTransactions interface {
 	AppendMessagesWith(context.Context, string, func(*sql.Tx) ([]api.Message, error)) error
+	// AppendMessagesTx appends the messages in a transaction of the caller.
+	AppendMessagesTx(context.Context, *sql.Tx, string, ...api.Message) error
 }
 
 // SQLStore persists session_progress and session_progress_items in SQLite.
 type SQLStore struct {
 	database   db.Handle
-	queries    *db.Queries
 	transcript TranscriptTransactions
+	writers    keylock.Group
 }
 
 var _ Store = (*SQLStore)(nil)
@@ -33,6 +36,10 @@ func (d directTranscriptTransactions) AppendMessagesWith(ctx context.Context, _ 
 	})
 }
 
+func (directTranscriptTransactions) AppendMessagesTx(context.Context, *sql.Tx, string, ...api.Message) error {
+	return nil
+}
+
 // NewSQLStore constructs a SQLite-backed progress store.
 func NewSQLStore(database db.Handle, transcript ...TranscriptTransactions) *SQLStore {
 	var tx TranscriptTransactions
@@ -41,5 +48,5 @@ func NewSQLStore(database db.Handle, transcript ...TranscriptTransactions) *SQLS
 	} else if database != nil {
 		tx = directTranscriptTransactions{database: database}
 	}
-	return &SQLStore{database: database, queries: db.New(database), transcript: tx}
+	return &SQLStore{database: database, transcript: tx}
 }

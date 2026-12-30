@@ -44,12 +44,16 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 	catalog, err := recordrelations.Load()
 	contractcheck.FailErr(t, "recordrelations.Load", err)
 
-	// Collect columns used in requires across all relations (reach-shaping keys).
-	requiresCols := map[string]bool{}
+	// The columns that a requirement joins on decide what a reader reaches.
+	type reachKey struct {
+		rel recordrelations.Name
+		col string
+	}
+	requiresCols := map[reachKey]bool{}
 	for _, r := range recordrelations.All() {
 		for _, q := range r.Requires {
-			requiresCols[q.Column] = true
-			requiresCols[q.From.Column] = true
+			requiresCols[reachKey{r.Name, q.Column}] = true
+			requiresCols[reachKey{q.From.Relation, q.From.Column}] = true
 		}
 	}
 
@@ -107,7 +111,7 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 				continue
 			}
 			if spec.Authority == recordrelations.ColumnAgent {
-				if requiresCols[col] {
+				if requiresCols[reachKey{rel.Name, col}] {
 					t.Errorf("relation %s declares reach-key column %s as agent", rel.Name, col)
 				}
 				// Law 5: one agent-written column name has one shape across relations.

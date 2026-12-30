@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -56,7 +55,6 @@ var (
 	_ recordcommits.Service  = (*WorkerRows)(nil)
 	_ recordcommits.Gated    = (*WorkerRows)(nil)
 	_ recordcommits.Notified = (*WorkerRows)(nil)
-	_ recordcommits.Acting   = (*WorkerRows)(nil)
 	_ recordcommits.Preparer = WorkerRowPreparer{}
 )
 
@@ -213,25 +211,42 @@ func policyRefusal(err error) (policycode.Code, map[string]any) {
 	return policycode.Code{}, nil
 }
 
+<<<<<<< current
 // Act names the task or worker_cancel call that a request stands for. Changing
 // how far a worker runs ahead stands for neither.
 func (w *WorkerRows) Act(r recordrelations.WriteRequest) (string, map[string]any, error) {
 	switch r.Operation {
 	case insertWorkerRow:
 		args, err := startArgs(r)
+=======
+// Act states the task or worker_cancel call that a request stands for.
+func (w *WorkerRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
+	switch {
+	case r.Op == recordrelations.RequestInsert:
+		args, err := startArgs(r.Values)
+>>>>>>> source
 		if err != nil {
-			return "", nil, rowRefusal(r, err)
+			return recordcommits.Act{}, rowRefusal(r, err)
 		}
+<<<<<<< current
 		return toolcontract.ToolTask, args, nil
 	case stopWorkerRow:
 		reason, err := workerRowText(r, "stop_reason")
 		if err != nil {
 			return "", nil, rowRefusal(r, err)
 		}
+=======
+		if ahead := r.Values["results_ahead"]; ahead != nil && slices.Contains(r.Columns, "results_ahead") {
+			args["results_ahead"] = ahead
+		}
+		return recordcommits.Act{Args: args}, nil
+	case r.Values["stop"] == stopRequested:
+>>>>>>> source
 		args := map[string]any{"worker": r.Before["name"]}
 		if reason != "" {
 			args["reason"] = reason
 		}
+<<<<<<< current
 		return toolcontract.ToolWorkerCancel, args, nil
 	case setWorkerAhead:
 		return "", nil, nil
@@ -242,6 +257,11 @@ func (w *WorkerRows) Act(r recordrelations.WriteRequest) (string, map[string]any
 
 func unknownWorkerOperation(r recordrelations.WriteRequest) error {
 	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonUnknownOperation)}
+=======
+		return recordcommits.Act{Args: args}, nil
+	}
+	return recordcommits.Act{Unjudged: "no tool changes how far a worker runs ahead"}, nil
+>>>>>>> source
 }
 
 // Enter admits the commit against a stop of the session, and checks what the

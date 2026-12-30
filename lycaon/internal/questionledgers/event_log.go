@@ -7,6 +7,7 @@ package questionledgers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -19,6 +20,8 @@ import (
 // EventInput describes one event. Its audience follows from eventCatalog and the
 // stored owners, not from the caller.
 type EventInput struct {
+	SessionID        string
+	PayloadJSON      string
 	Kind             string
 	TaskID           string
 	RequirementID    string
@@ -212,11 +215,15 @@ func AppendNewEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (bool, err
 	}
 
 	var recorded int64
-	err = tx.QueryRowContext(ctx, `
-		SELECT global_seq FROM event_log
-		WHERE epoch = ? AND kind = ? AND COALESCE(task_id, '') = ? AND round = ? AND source_record_id = ?`,
-		epoch, in.Kind, in.TaskID, in.Round, in.SourceRecordID,
-	).Scan(&recorded)
+	if spec.Audience == AudienceOwnedSession {
+		err = tx.QueryRowContext(ctx, `SELECT global_seq FROM event_log
+			WHERE session_id = ? AND kind = ? AND source_record_id = ?`,
+			in.SessionID, in.Kind, in.SourceRecordID).Scan(&recorded)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT global_seq FROM event_log
+			WHERE session_id IS NULL AND epoch = ? AND kind = ? AND COALESCE(task_id, '') = ? AND round = ? AND source_record_id = ?`,
+			epoch, in.Kind, in.TaskID, in.Round, in.SourceRecordID).Scan(&recorded)
+	}
 	if err == nil {
 		return false, nil
 	}
@@ -241,12 +248,12 @@ func AppendNewEventTx(ctx context.Context, tx *sql.Tx, in EventInput) (bool, err
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO event_log (
 			epoch, kind, task_id, requirement_id, round, source_record_id,
-			task_outcome, requirement_state, created_at
-		) VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?)`,
+			task_outcome, requirement_state, created_at, session_id, payload_json
+		) VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, NULLIF(?, ''), NULLIF(?, ''))`,
 		epoch, in.Kind, in.TaskID, in.RequirementID,
 		in.Round, in.SourceRecordID,
 		in.TaskOutcome, in.RequirementState,
-		createdAt,
+		createdAt, in.SessionID, in.PayloadJSON,
 	)
 	if err != nil {
 		return false, fmt.Errorf("insert event_log: %w", err)
@@ -436,7 +443,14 @@ func validateEventInput(in *EventInput) (EventKindSpec, error) {
 	if in.Round < 0 {
 		return EventKindSpec{}, fmt.Errorf("questionledgers: invalid negative round %d", in.Round)
 	}
-	if spec.HasTaskID && in.TaskID == "" {
+	if spec.Audience == AudienceOwnedSession {
+		if in.SessionID == "" || !json.Valid([]byte(in.PayloadJSON)) {
+			return EventKindSpec{}, fmt.Errorf("questionledgers: %s requires a session and payload", in.Kind)
+		}
+	} else if in.SessionID != "" || in.PayloadJSON != "" {
+		return EventKindSpec{}, fmt.Errorf("questionledgers: %s does not take a session payload", in.Kind)
+	}
+	if spec.HasTaskID && !spec.TaskIDOptional && in.TaskID == "" {
 		return EventKindSpec{}, fmt.Errorf("questionledgers: %s requires task_id", in.Kind)
 	}
 	if !spec.HasTaskID && in.TaskID != "" {
@@ -467,6 +481,8 @@ func validateEventInput(in *EventInput) (EventKindSpec, error) {
 
 func resolveEventAudienceTx(ctx context.Context, tx *sql.Tx, spec EventKindSpec, in EventInput) ([]string, error) {
 	switch spec.Audience {
+	case AudienceOwnedSession:
+		return []string{in.SessionID}, nil
 	case AudienceWorkerJob, AudienceWorkerCoordinator:
 		return resolveWorkerJobAudienceTx(ctx, tx, in.TaskID, spec.Audience == AudienceWorkerJob)
 	case AudienceScanSession:
