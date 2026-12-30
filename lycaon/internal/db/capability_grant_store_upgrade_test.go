@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -74,9 +75,31 @@ func verifyUpgradedCapabilityGrantStore(t *testing.T, dbPath string) {
 	if after["grant"] < 2 {
 		t.Fatalf("expected rewritten grant rows, got %v", after)
 	}
-	// Retired capability kinds written afterwards must be refused by CHECK.
+	// Verify each seeded grant preserved its session, checkpoint association, and normalized payload.
 	var sessionID string
 	testutil.FailErr(t, "find session", conn.QueryRow(`SELECT id FROM sessions LIMIT 1`).Scan(&sessionID))
+	for _, want := range []struct {
+		id, checkpoint, kind, needle string
+	}{
+		{"grant_sock_1", "cp-sock-1", "grant", "/run/svc.sock"},
+		{"grant_dip_1", "cp-dip-1", "grant", "roots:direct"},
+	} {
+		var gotCP, gotDelta string
+		testutil.FailErr(t, "read upgraded "+want.id, conn.QueryRow(
+			`SELECT checkpoint_id, delta_json FROM chat_grants WHERE chat_session_id = ? AND id = ?`,
+			sessionID, want.id,
+		).Scan(&gotCP, &gotDelta))
+		if gotCP != want.checkpoint {
+			t.Errorf("%s checkpoint_id = %q, want %q", want.id, gotCP, want.checkpoint)
+		}
+		if !strings.Contains(gotDelta, `"kind":"`+want.kind+`"`) || !strings.Contains(gotDelta, want.needle) {
+			t.Errorf("%s delta_json = %s, want kind %q and %q", want.id, gotDelta, want.kind, want.needle)
+		}
+	}
+	// Valid grant inserts must still be accepted alongside retired-kind refusals.
+	_, err = conn.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES (?, 'valid_after_upgrade', 'cp-valid', '{"kind":"grant"}', '2026-10-02T00:00:00Z')`, sessionID)
+	testutil.FailErr(t, "insert valid grant after upgrade", err)
+	// Retired capability kinds written afterwards must be refused by CHECK.
 	for _, retired := range []string{"socket_chat", "direct_ip_chat"} {
 		_, err := conn.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES (?, ?, 'cp-refused', ?, '2026-10-02T00:00:00Z')`,
 			sessionID, "refused_"+retired, fmt.Sprintf(`{"kind":%q}`, retired))
