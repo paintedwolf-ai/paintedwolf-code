@@ -76,6 +76,31 @@ func newRoutesFixture(t *testing.T, orchestrator orchestration.Orchestrator) *ro
 	}
 }
 
+func reconstructRoutesFixtureOnSameDB(t *testing.T, prev *routesFixture) *routesFixture {
+	t.Helper()
+	sqlDB := prev.sessions.DB()
+	sessions := store.NewSQL(sqlDB)
+	projects := project.NewSQLRegistry(sqlDB)
+	deps := apitest.Dependencies(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessions, Projects: projects}})
+	deps.Workflow.Workflows.Blueprints.Getter = deps.Workflow.Blueprints
+	deps.Workflow.Workflows.Presentation.BlueprintGetter = deps.Workflow.Blueprints
+	deps.Workflow.Workflows.Approvals.Getter = deps.Workflow.Blueprints
+	deps.Workflow.Workflows.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: deps.Workflow.Blueprints}
+	deps.Workflow.Workflows.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
+	server := hostapi.NewServer(deps, slog.New(slog.DiscardHandler), hostapi.TestAPIToken)
+	t.Cleanup(func() {
+		server.StopBackground(t.Context())
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		testutil.FailErr(t, "drain restarted workflow fixture background", server.WaitForBackground(ctx))
+	})
+	h := server.Admin.Workflow
+	return &routesFixture{
+		router: workflowRouter(h), server: server, handler: h, lifecycle: server.Admin.SessionAdmin.Lifecycle, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
+		blueprints: deps.Workflow.Blueprints, project: prev.project, workDir: prev.workDir,
+	}
+}
+
 // workflowRouter mirrors the production route patterns for these handlers.
 func workflowRouter(h workflowadmin.Handler) chi.Router {
 	r := chi.NewRouter()

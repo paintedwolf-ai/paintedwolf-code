@@ -596,21 +596,28 @@ controls:
 						"workflow_run_id": run.ID, "workflow_id": run.WorkflowID, "workflow_version": run.WorkflowVersion,
 					},
 				}
-				_, _ = orch1.Run(ctx, req)
+				if _, run1Err := orch1.Run(ctx, req); run1Err == nil {
+					t.Fatal("expected first orch1.Run to stop before dispatch")
+				}
 
+				storedBefore, listErr := records.ByWorkflowRun(ctx, run.ID)
+				testutil.FailErr(t, "list stored workers before restart", listErr)
+				if len(storedBefore) == 0 {
+					t.Fatal("expected at least one worker created before restart")
+				}
+				storedIDs := make(map[string]bool, len(storedBefore))
+				for _, rec := range storedBefore {
+					storedIDs[rec.ID] = true
+				}
 				if dropOne {
-					stored, listErr := records.ByWorkflowRun(ctx, run.ID)
-					testutil.FailErr(t, "list stored workers", listErr)
-					if len(stored) == 0 {
-						t.Fatal("expected at least one worker created before restart")
-					}
-					_, delErr := sqlDB.ExecContext(ctx, `DELETE FROM workers WHERE id = ?`, stored[len(stored)-1].ID)
+					_, delErr := sqlDB.ExecContext(ctx, `DELETE FROM workers WHERE id = ?`, storedBefore[len(storedBefore)-1].ID)
 					testutil.FailErr(t, "delete one worker to simulate partial creation", delErr)
 				}
 
 				// New runtime after restart with empty in-memory batches map and real queue.
 				freshRT := workertopology.New(records, queue, tasks)
 				var checkedPaths []string
+				var dispatchedWorkerIDs []string
 				var mu sync.Mutex
 				freshWorkers := &hookTopologyWorkers{
 					TopologyWorkers: freshRT,
@@ -628,6 +635,7 @@ controls:
 							return nil, fmt.Errorf("dispatched job %q missing", u.JobID)
 						}
 						checkedPaths = append(checkedPaths, job.WorkspacePath)
+						dispatchedWorkerIDs = append(dispatchedWorkerIDs, u.WorkerID)
 						return u, nil
 					},
 				}
@@ -648,6 +656,13 @@ controls:
 				for _, p := range checkedPaths {
 					if p != sess.WorkspacePath {
 						t.Fatalf("dispatched job WorkspacePath = %q, want %q", p, sess.WorkspacePath)
+					}
+				}
+				if !dropOne {
+					for _, wid := range dispatchedWorkerIDs {
+						if !storedIDs[wid] {
+							t.Fatalf("restart created new worker %q instead of reusing stored workers %v", wid, storedIDs)
+						}
 					}
 				}
 			})
