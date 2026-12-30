@@ -331,13 +331,85 @@ describe("QueuePopover arrangement mutation serialization", () => {
     expect(fixture.state("sess-1").hold).toBe(true);
     expect(fixture.state("sess-1").queue_items[0]?.text).toBe("original");
 
-    // User can recover by editing again and saving cleanly.
+    // User can recover by editing again and saving cleanly, and the transient hold releases.
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const retryInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     retryInput.value = "recovered edit";
     fireEvent.input(retryInput);
     flush(() => fireEvent.keyDown(retryInput, { key: "Enter" }));
     await waitFor(() => expect(fixture.state("sess-1").queue_items[0]?.text).toBe("recovered edit"));
+    await waitFor(() => expect(fixture.state("sess-1").hold).toBe(false));
+  });
+
+  it("releases transient hold on Escape after a failed save while preserving an intentional pause", async () => {
+    for (const initialPaused of [false, true]) {
+      const appStore = createAppStore();
+      appStore.actions.setCurrentSession(makeSession("sess-1"));
+      const initial: QueueDraft = {
+        revision: 1,
+        hold: initialPaused,
+        sending: false,
+        queue_items: [makeItem("item-1", "original")],
+      };
+      appStore.actions.setQueueDraft("sess-1", appStore.state.sessionViewEpoch, initial);
+      const fixture = createStatefulQueueFixture({ "sess-1": initial });
+      fixture.setFailNextUpdate((_sid, body) =>
+        body.op === "update"
+          ? new LycaonApiError("Revision conflict", 409, "queue_revision_conflict")
+          : null,
+      );
+      setLycaonClientForTest(fixture.client);
+      const notices = createNoticeStore();
+      registerNoticePublisher(notices);
+
+      const [sessionId] = createSignal("sess-1");
+      const { unmount } = render(() => {
+        const controller = createQueueController({ appStore, sessionId });
+        return (
+          <QueuePopover
+            items={appStore.state.queueDraft?.queue_items ?? []}
+            running
+            paused={appStore.state.queueDraft?.hold ?? false}
+            sending={false}
+            arranging={controller.arranging()}
+            onBeginArrange={controller.beginArrange}
+            onEndArrange={controller.endArrange}
+            onSetPaused={controller.setPaused}
+            onFireNow={controller.fireNow}
+            onRemove={controller.remove}
+            onUpdate={controller.update}
+            onReorder={controller.reorder}
+            onLink={controller.link}
+            onUnlink={controller.unlink}
+            onSend={controller.send}
+            onCancelSend={controller.cancelSend}
+            sendWaitingOnApproval={false}
+          />
+        );
+      });
+
+      flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+      const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+      input.value = "failed edit";
+      fireEvent.input(input);
+      flush(() => fireEvent.keyDown(input, { key: "Enter" }));
+
+      await waitFor(() => expect([...notices.index().values()].flat().length).toBe(1));
+      expect(fixture.state("sess-1").hold).toBe(true);
+      expect(screen.getByTestId("queue-edit-input")).toBeTruthy();
+
+      flush(() => fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Escape" }));
+      expect(screen.queryByTestId("queue-edit-input")).toBeNull();
+      if (initialPaused) {
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(fixture.state("sess-1").hold).toBe(true);
+        expect(fixture.calls.filter((c) => c.body.op === "hold" && c.body.hold === false)).toHaveLength(0);
+      } else {
+        await waitFor(() => expect(fixture.state("sess-1").hold).toBe(false));
+      }
+      unmount();
+    }
   });
 
   it("preserves intentional pause during arrange and isolates session changes with independent progress", async () => {

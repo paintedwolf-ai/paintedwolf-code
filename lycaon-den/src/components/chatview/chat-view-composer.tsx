@@ -322,7 +322,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                 sending={props.appStore.state.queueDraft?.sending ?? false}
                 arranging={queue.arranging()}
                 onBeginArrange={() => queue.beginArrange()}
-                onEndArrange={() => queue.endArrange()}
+                onEndArrange={(opts) => queue.endArrange(opts)}
                 onSetPaused={(paused) => queue.setPaused(paused)}
                 onFireNow={(id) => queue.fireNow(id)}
                 onRemove={(id) => queue.remove(id)}
