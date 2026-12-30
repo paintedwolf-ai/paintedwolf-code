@@ -223,7 +223,7 @@ class LinuxWithdrawalTests(unittest.TestCase):
 
         def broken(*args, **kwargs):
             raise ValueError("activation interrupted")
-        with self.assertRaisesRegex(ValueError, "pacman stable: activation interrupted"):
+        with self.assertRaisesRegex(ValueError, r"pacman stable \(retry\): activation interrupted"):
             apply(rows, "https://downloads.paintedwolf.dev", fetch=lambda *args: None,
                   publishers={"deb": broken, "pacman": broken})
 
