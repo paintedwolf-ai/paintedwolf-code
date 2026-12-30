@@ -132,8 +132,10 @@ func TestInvalidEvidenceGenerationPreservesCurrentBindings(t *testing.T) {
 	testutil.FailErr(t, "build declaration", err)
 	testutil.FailErr(t, "publish declaration", b.ReplaceMCPToolDeclarations([]evidence.MCPToolDeclaration{valid}))
 
+	other, err := evidence.NewMCPToolDeclaration("mcp_demo_other", "otherfetch", evidence.ShapeURL)
+	testutil.FailErr(t, "build distinct declaration", err)
 	err = b.ReplaceMCPToolDeclarations([]evidence.MCPToolDeclaration{
-		valid,
+		other,
 		{ToolName: "mcp_demo_bad", Kind: "bad", Shape: "not_a_shape"},
 	})
 	if err == nil {
@@ -141,6 +143,9 @@ func TestInvalidEvidenceGenerationPreservesCurrentBindings(t *testing.T) {
 	}
 	if got := b.ToolKind("mcp_demo_fetch"); got != evidence.MCPServerKindPrefix+"webfetch" {
 		t.Fatalf("current binding changed: %q", got)
+	}
+	if got := b.ToolKind("mcp_demo_other"); got != "" {
+		t.Fatalf("partial binding leaked from refused generation: %q", got)
 	}
 }
 
