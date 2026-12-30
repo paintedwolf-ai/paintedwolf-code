@@ -143,7 +143,7 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 		// those same folders is kept across rounds.
 		targetRoots := req.Roots
 		if len(req.Roots) > 0 && sel.FromCheckpoint != "" {
-			subjectRoots, _, err := s.resolveSubjectCheckpointRoots(ctx, sel.FromCheckpoint)
+			subjectRoots, err := s.resolveSubjectCheckpointRoots(ctx, sel.FromCheckpoint)
 			if err != nil {
 				return Binding{}, err
 			}
@@ -248,7 +248,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	targetActiveRootID := req.ActiveRootID
 	if sel.FromCheckpoint != "" && len(req.Roots) > 0 {
 		if sel.Action == ActionSubject {
-			subjectRoots, _, err := s.resolveSubjectCheckpointRoots(ctx, sel.FromCheckpoint)
+			subjectRoots, err := s.resolveSubjectCheckpointRoots(ctx, sel.FromCheckpoint)
 			if err != nil {
 				return Binding{}, err
 			}
@@ -404,20 +404,20 @@ func (s *Service) verifyCheckpointMatchesRoots(
 func (s *Service) resolveSubjectCheckpointRoots(
 	ctx context.Context,
 	checkpointID string,
-) ([]projectroot.RootRef, string, error) {
+) ([]projectroot.RootRef, error) {
 	src, ok, err := s.records.CheckpointFolderSource(ctx, checkpointID)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if !ok {
-		return nil, "", fmt.Errorf("review subject checkpoint %q workspace folders are unknown", checkpointID)
+		return nil, fmt.Errorf("review subject checkpoint %q workspace folders are unknown", checkpointID)
 	}
 	cpRoots, rErr := resolveFolderSource(src)
 	if rErr != nil {
-		return nil, src.ResultID, fmt.Errorf("review subject %q workspace folders unavailable: %w", src.ResultID, rErr)
+		return nil, fmt.Errorf("review subject %q workspace folders unavailable: %w", src.ResultID, rErr)
 	}
 	if err := verifyRootsExist(cpRoots); err != nil {
-		return nil, src.ResultID, fmt.Errorf("review subject %q workspace folders gone: %w", src.ResultID, err)
+		return nil, fmt.Errorf("review subject %q workspace folders gone: %w", src.ResultID, err)
 	}
-	return cpRoots, src.ResultID, nil
+	return cpRoots, nil
 }

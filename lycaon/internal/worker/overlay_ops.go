@@ -456,7 +456,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if len(promoteMutationPaths(plans.all)) > 0 {
 		notifyMergeWorktreeChanged(ctx, work.task, work.roots)
 	}
-	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, work.overlayID)
+	rebased, childStatuses, err := assessChildRebases(s, claimCtx, work.sessionID, work.overlayID)
 	if err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
@@ -603,7 +603,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		return out, err
 	}
 	defer claim.stop()
-	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, work.overlayID)
+	rebased, childStatuses, err := assessChildRebases(s, claimCtx, work.sessionID, work.overlayID)
 	if err != nil {
 		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
 	}

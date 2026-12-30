@@ -140,7 +140,6 @@ const clientInvocations: Record<ClientMethod, ClientInvocation> = {
   cloneProject: (c) => c.cloneProject(empty()),
   detectFolder: (c) => c.detectFolder("/tmp/demo"),
   attachProjectRoot: (c) => c.attachProjectRoot("p1", empty()),
-  detachProjectRoot: (c) => c.detachProjectRoot("p1", "r1"),
   updateProjectRoot: (c) => c.updateProjectRoot("p1", "r1", empty()),
   getProjectAgentContext: (c) => c.getProjectAgentContext("p1", "r1"),
   listBlueprints: (c) => c.listBlueprints("p1"),

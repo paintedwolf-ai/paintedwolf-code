@@ -48,7 +48,7 @@ export function createProjectRemoval(options: RemovalTiming & {
     } catch {
       // Deletion can proceed while keeping extensions.
     }
-    let shownBackground: readonly ProjectBackgroundProcess[] =
+    const shownBackground: readonly ProjectBackgroundProcess[] =
       assessment?.background_processes ?? [];
     for (;;) {
       const hasBackground = shownBackground.length > 0;

@@ -69,7 +69,7 @@ func (txn *Transaction) rootRefUndo(m Manifest, rootID, dir string, named map[st
 	if err != nil {
 		return nil, err
 	}
-	if err := txn.recordRootGitDirIdentity(rootID, gitDir, common); err != nil {
+	if err := recordRootGitDirIdentity(&txn.journal, rootID, gitDir, common); err != nil {
 		return nil, err
 	}
 	packed := loadPackedRefsMap(common, gitDir)
@@ -161,18 +161,18 @@ func (txn *Transaction) resolveRootGitDirs(rootID, dir string) (string, string, 
 	return ResolveGitDirs(dir, txn.cfg.AuthorizedGitDirs...)
 }
 
-func (txn *Transaction) recordRootGitDirIdentity(rootID, gitDir, common string) error {
+func recordRootGitDirIdentity(journal *PromotionJournalRecord, rootID, gitDir, common string) error {
 	ident, err := captureGitDirIdentity(gitDir, common)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnauthorizedGitDir, err)
 	}
-	if txn.journal.GitDirs == nil {
-		txn.journal.GitDirs = map[string]gitDirIdentity{}
+	if journal.GitDirs == nil {
+		journal.GitDirs = map[string]gitDirIdentity{}
 	}
-	if existing, ok := txn.journal.GitDirs[rootID]; ok && !sameGitDirIdentity(ident, existing) {
+	if existing, ok := journal.GitDirs[rootID]; ok && !sameGitDirIdentity(ident, existing) {
 		return fmt.Errorf("%w: git metadata changed for root %q", ErrUnauthorizedGitDir, rootID)
 	}
-	txn.journal.GitDirs[rootID] = ident
+	journal.GitDirs[rootID] = ident
 	return nil
 }
 

@@ -301,7 +301,7 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 		return StartWorkerResult{}, ErrJobBinding
 	}
 	if req.RoundStart != nil {
-		return s.startWorkerRoundWithInstruction(ctx, req)
+		return startWorkerRoundWithInstruction(ctx, s, req)
 	}
 	if req.ExistingWorkerID == "" {
 		req.WorkerSpec = normalizeSpec(req.WorkerSpec)
@@ -385,7 +385,7 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 	return StartWorkerResult{Worker: workerReceipt, Round: roundReceipt}, nil
 }
 
-func (s *Store) startWorkerRoundWithInstruction(ctx context.Context, req StartWorkerRequest) (StartWorkerResult, error) {
+func startWorkerRoundWithInstruction(ctx context.Context, s *Store, req StartWorkerRequest) (StartWorkerResult, error) {
 	if req.ExistingWorkerID == "" {
 		return StartWorkerResult{}, ErrWorkerNotFound
 	}
