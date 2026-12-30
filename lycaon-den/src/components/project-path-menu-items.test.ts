@@ -269,9 +269,9 @@ it("uses the same worker capabilities for every path-link surface", async () => 
 it("preserves exact trailing whitespace across chat attachment and file-manager reveal handoffs", async () => {
   resetHostIdentityForTest(testHostInfo());
   const { revealInFileManager } = await import("../platform/files/reveal-in-file-manager.ts");
-  const { copyTextToClipboard } = await import("../utils/clipboard.ts");
+  const { copyToClipboard } = await import("../utils/clipboard.ts");
   vi.mocked(revealInFileManager).mockClear();
-  vi.mocked(copyTextToClipboard).mockClear();
+  vi.mocked(copyToClipboard).mockClear();
   addToChat.mockClear();
 
   const roots = [{ id: "root-a", path: "/proj" }];
@@ -306,7 +306,7 @@ it("preserves exact trailing whitespace across chat attachment and file-manager 
 
   items.find((item) => item.testId === "path-menu-copy-path")?.onSelect?.();
   items.find((item) => item.testId === "path-menu-copy-relative-path")?.onSelect?.();
-  expect(vi.mocked(copyTextToClipboard).mock.calls.map((c) => c[0])).toEqual([
+  expect(vi.mocked(copyToClipboard).mock.calls.map((c) => c[0])).toEqual([
     "/proj/src/notes ",
     "src/notes ",
   ]);

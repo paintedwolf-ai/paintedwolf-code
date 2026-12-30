@@ -838,23 +838,23 @@ func TestGuidanceMatchesByClusterKeyAcrossScopedQueryAndPack(t *testing.T) {
 			return &api.AdvisoryRef{
 				OSVID:   id,
 				Aliases: []string{alias},
-				Package: &api.PackageRef{Name: "lodash", Version: "4.17.20", Ecosystem: "npm"},
+				Package: &api.AdvisoryPackageRef{Name: "lodash", Version: "4.17.20", Ecosystem: "npm"},
 			}
 		}
 		first := api.SecurityFinding{
 			RuleID:    "TRIVY-1",
-			Tool:      api.SecurityFindingTool{DriverID: "trivy"},
+			Tool:      api.ToolDescriptor{DriverID: "trivy"},
 			Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
 			Properties: &api.SecurityFindingProperties{
-				Lycaon: &api.SecurityFindingLycaon{Advisory: adv("GHSA-1111", "CVE-2021-1")},
+				Lycaon: &api.SecurityFindingLycaonProperties{Advisory: adv("GHSA-1111", "CVE-2021-1")},
 			},
 		}
 		second := api.SecurityFinding{
 			RuleID:    "OSV-1",
-			Tool:      api.SecurityFindingTool{DriverID: "osv"},
+			Tool:      api.ToolDescriptor{DriverID: "osv"},
 			Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
 			Properties: &api.SecurityFindingProperties{
-				Lycaon: &api.SecurityFindingLycaon{Advisory: adv("CVE-2021-1", "GHSA-1111")},
+				Lycaon: &api.SecurityFindingLycaonProperties{Advisory: adv("CVE-2021-1", "GHSA-1111")},
 			},
 		}
 		second = scanfindings.SetHintCode(second, "SCAN_HINT_SHARED")
