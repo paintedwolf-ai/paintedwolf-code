@@ -295,7 +295,7 @@ func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 			if !ok || task == nil || task.MergeStatus != api.WorkerMergeStatusApplying {
 				continue
 			}
-			lock, lockErr := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
+			lock, lockErr := s.lockPromotion(ctx, task)
 			if lockErr != nil {
 				return lockErr
 			}

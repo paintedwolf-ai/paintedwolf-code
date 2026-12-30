@@ -127,7 +127,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	if !ok || task == nil {
 		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
 	}
-	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
+	lock, err := s.lockPromotion(ctx, task)
 	if err != nil {
 		return api.OverlayRejectOutcome{}, fmt.Errorf("acquire promote lock: %w", err)
 	}

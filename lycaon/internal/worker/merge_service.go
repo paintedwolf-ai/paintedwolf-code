@@ -169,7 +169,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if !ok || task == nil {
 		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": jobID})
 	}
-	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
+	lock, err := s.lockPromotion(ctx, task)
 	if err != nil {
 		return api.WorkerMergeResult{}, fmt.Errorf("acquire promote lock: %w", err)
 	}
@@ -216,7 +216,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		return api.WorkerMergeResult{}, err
 	}
 	out.Paths = mergePaths
-	out.SpillHostDir = s.hostDataDirFor(task)
+	out.SpillHostDir = lock.dir
 	out.SuggestedPaths = workercompletion.SuggestedPaths(task)
 	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
 	attachOverlayChangedEntries(&out, entries, mergePaths)
@@ -304,27 +304,6 @@ func (s *MergeService) assessMerge(ctx context.Context, sessionID string, task *
 		return assessment, err
 	}
 	return AssessPromotePaths3Way(ctx, s, sessionID, task, mergePaths)
-}
-
-func (s *MergeService) hostDataDirFor(task *api.WorkerTask) string {
-	if task == nil {
-		return ""
-	}
-	dataDir := ""
-	if s != nil {
-		dataDir = s.DataDir
-	}
-	if id := strings.TrimSpace(task.ProjectID); id != "" {
-		dir, err := project.EnsureHostDataDir(dataDir, id)
-		if err == nil {
-			return dir
-		}
-	}
-	if dir := project.PathKeyedHostDataDir(dataDir, task.WorkspacePath); dir != "" {
-		_ = os.MkdirAll(dir, 0o700)
-		return dir
-	}
-	return strings.TrimSpace(task.WorkspacePath)
 }
 
 func (s *MergeService) reject(ctx context.Context, code policycode.Code, data map[string]any) error {

@@ -36,7 +36,7 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 	if !ok || lockTask == nil {
 		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
 	}
-	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(lockTask))
+	lock, err := s.lockPromotion(ctx, lockTask)
 	if err != nil {
 		return api.WorkerMergeResult{}, fmt.Errorf("acquire promote lock: %w", err)
 	}
@@ -52,6 +52,7 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 		}
 	}()
 
+	work.hostDir = lock.dir
 	plans, applied, conflictOut, err := s.preparePromoteOverlayPlans(ctx, work, in)
 	if err != nil {
 		return conflictOut, err
@@ -317,7 +318,7 @@ func recordPendingReviewAssessment(ctx context.Context, s *MergeService, work pr
 		Mode:           "merge",
 		AgentType:      work.task.AgentType,
 		Paths:          work.paths,
-		SpillHostDir:   s.hostDataDirFor(work.task),
+		SpillHostDir:   work.hostDir,
 		SuggestedPaths: workercompletion.SuggestedPaths(work.task),
 	}
 	attachOverlayChangedEntries(&out, work.entries, work.paths)
@@ -441,7 +442,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		direct = nil
 	}
 	facts := promotionSourceFacts{documents: documents}
-	tx, err := beginPromoteTransactionWith(s.hostDataDirFor(work.task), work.overlayID, direct, checkpoint.TransactionConfig{
+	tx, err := beginPromoteTransactionWith(work.hostDir, work.overlayID, direct, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
 		ReadLanded: func(landed map[string]checkpoint.LandedChange) error {
 			var readErr error
@@ -468,7 +469,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		AgentType:      work.task.AgentType,
 		Paths:          work.paths,
 		Rebased:        rebased,
-		SpillHostDir:   s.hostDataDirFor(work.task),
+		SpillHostDir:   work.hostDir,
 		SuggestedPaths: workercompletion.SuggestedPaths(work.task),
 	}
 	attachOverlayChangedEntries(&out, work.entries, work.paths)
@@ -484,6 +485,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 }
 
 type promoteWork struct {
+	hostDir string
 	sessionID    string
 	overlayID    string
 	task         *api.WorkerTask
@@ -593,7 +595,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 			return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
 		}
 	}
-	zeroTx, err := beginPromoteTransactionWith(s.hostDataDirFor(work.task), work.overlayID, nil, checkpoint.TransactionConfig{
+	zeroTx, err := beginPromoteTransactionWith(work.hostDir, work.overlayID, nil, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
 	})
 	if err != nil {

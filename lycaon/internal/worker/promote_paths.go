@@ -276,6 +276,7 @@ func (issue *promoteSyntaxIssue) rejectData(jobID string) map[string]any {
 }
 
 type promoteFileLock struct {
+	dir string
 	file *os.File
 }
 
@@ -296,7 +297,7 @@ func acquirePromoteFileLock(ctx context.Context, dataDir string) (*promoteFileLo
 			return nil, lockErr
 		}
 		if held {
-			return &promoteFileLock{file: file}, nil
+			return &promoteFileLock{dir: dataDir, file: file}, nil
 		}
 		select {
 		case <-ctx.Done():

@@ -2,18 +2,16 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
-
-	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -80,7 +78,7 @@ func pendingInspector(t *testing.T, roots []projectroot.RootRef, branch string) 
 	store := workspacebaseline.New(nil, sourceblob.New(filepath.Join(data, "source-content")), filepath.Join(data, "manifests"))
 	manifest, err := store.Capture(t.Context(), "pending", workspacebaseline.Branch(roots, branch))
 	testutil.FailErr(t, "capture sibling", err)
-	svc := &MergeService{Sessions: pendingInspection{sibling: api.WorkerTask{ID: "pending", WorkerFolders: api.WorkerFolders{WorkspaceStateRoot: data, WorkspaceRoot: branch, WorkspaceRootID: roots[1].ID, WorkspaceBaselinePath: manifest}}}}
+	svc := &MergeService{Sessions: pendingInspection{sibling: api.WorkerTask{ID: "pending", WorkerFolders: testbaseline.Folders(t, branch), WorkspaceRootID: roots[1].ID, WorkspaceBaselinePath: manifest}}}
 	return func() promotionSiblings {
 		got, err := svc.promotionSiblings(t.Context(), "project", "parent", "selected", nil)
 		testutil.FailErr(t, "inspect pending sibling", err)

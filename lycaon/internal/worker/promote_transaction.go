@@ -208,18 +208,15 @@ func (tx *promoteTransaction) rollback(ctx context.Context) error { return tx.tx
 
 func (tx *promoteTransaction) close() error { return tx.txn.Commit() }
 
-// recoverPromoteTransaction settles what a crash left for this job: a journal the shipped build wrote,
-// and the current transaction. Each restores the original target.
 func recoverPromoteTransaction(ctx context.Context, dataDir, jobID string, promote PromoteRoots, task *api.WorkerTask) (bool, error) {
 	shipped, err := recoverShippedPromoteJournal(dataDir, jobID, promote, task)
-	if err != nil {
+	if err != nil || shipped {
 		return shipped, err
 	}
-	found, err := checkpoint.RecoverTransaction(ctx, checkpoint.TransactionConfig{
+	return checkpoint.RecoverTransaction(ctx, checkpoint.TransactionConfig{
 		Dir:                   promoteTransactionDir(dataDir, jobID),
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(task, promote.Roots),
 	})
-	return shipped || found, err
 }
 
 func promoteStateMatches(exists bool, mode os.FileMode, content []byte, wantExists bool, wantMode os.FileMode, wantSHA string) bool {

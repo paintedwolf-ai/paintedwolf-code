@@ -43,9 +43,7 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 	if !ok {
 		return false, nil
 	}
-	roots := s.taskRootRefs(ctx, task)
-	promote := PromoteRootsForTask(task, roots)
-	if _, err := recoverPromoteTransaction(ctx, s.hostDataDirFor(task), jobID, promote, task); err != nil {
+	if err := s.recoverLanding(ctx, task, jobID); err != nil {
 		return true, fmt.Errorf("%w: %w", checkpoint.ErrTransactionUnfinished, err)
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)

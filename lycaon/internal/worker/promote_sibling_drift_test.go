@@ -4,19 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/session"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/overlayplan"
-	"github.com/lycaon/lycaon/internal/session/promotionstate"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -92,6 +89,7 @@ func TestLandingRechecksUnsettledWorkerPaths(t *testing.T) {
 			work, err := svc.resolvePromoteWork(ctx, "", task.ID, false)
 			testutil.FailErr(t, "open result", err)
 			defer work.lease.Release()
+			work.hostDir = promoteTestDir(t, svc, work.task)
 			if work.checkpointID != "" {
 				t.Fatal("expected a mutable baseline")
 			}

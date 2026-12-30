@@ -242,3 +242,33 @@ func isLiveDraftEntry(name string, liveProjectIDs map[string]struct{}) bool {
 	}
 	return false
 }
+
+// PathKeyedHostDataDirs enumerates historical workspaces for recovery.
+// A path key replaced by a file or symlink cannot establish absence.
+func PathKeyedHostDataDirs(dataDir string) ([]string, error) {
+	sample := PathKeyedHostDataDir(dataDir, ".")
+	if sample == "" {
+		return nil, errors.New("host data directory unavailable")
+	}
+	parent := filepath.Dir(sample)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, entry := range entries {
+		name := entry.Name()
+		key, ok := strings.CutPrefix(name, "path-")
+		if !ok || len(name) != len(filepath.Base(sample)) {
+			continue
+		}
+		if _, err := hex.DecodeString(key); err != nil {
+			continue
+		}
+		if !entry.IsDir() {
+			return nil, fmt.Errorf("invalid workspace data directory %s", name)
+		}
+		dirs = append(dirs, filepath.Join(parent, name))
+	}
+	return dirs, nil
+}

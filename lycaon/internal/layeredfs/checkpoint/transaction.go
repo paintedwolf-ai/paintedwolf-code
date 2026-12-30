@@ -211,7 +211,18 @@ func RecoverTransaction(ctx context.Context, cfg TransactionConfig) (found bool,
 
 // ReadTransactionID names the promotion recorded in dir, for settlement against its commit fact.
 func ReadTransactionID(dir string) (string, bool, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, transactionJournalName))
+	path := filepath.Join(dir, transactionJournalName)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", false, ErrInvalidManifest
+	}
+	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
 	}

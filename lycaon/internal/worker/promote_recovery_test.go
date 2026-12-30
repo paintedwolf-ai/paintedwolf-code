@@ -37,7 +37,7 @@ func testPromoteCrashAfterCommit(t *testing.T) {
 		if !ok {
 			t.Fatal("job not found")
 		}
-		f := newPromoteCrashFixtureIn(t, svc.hostDataDirFor(task))
+		f := newPromoteCrashFixtureIn(t, promoteTestDir(t, svc, task))
 		f.task.ID = id
 		if err := f.run(t, -1, nil); err != nil {
 			t.Fatalf("apply: %v", err)
@@ -224,7 +224,7 @@ func TestRecoveryKeepsClaimsWithUnreadableEvidence(t *testing.T) {
 			if !ok {
 				t.Fatal("missing worker")
 			}
-			dir := f.merge.hostDataDirFor(task)
+			dir := promoteTestDir(t, f.merge, task)
 			_, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, id)
 			testutil.FailErr(t, "claim", err)
 			if !ok {
@@ -266,7 +266,7 @@ func TestPromotionUsesOneHostJournal(t *testing.T) {
 				t.Fatal("worker not found")
 			}
 			primary := filepath.Join(f.primary, "a")
-			dir := f.merge.hostDataDirFor(task)
+			dir := promoteTestDir(t, f.merge, task)
 			path := task.WorkspacePath
 			if scenario == "moved" {
 				path = filepath.Join(filepath.Dir(path), "previous")
@@ -350,4 +350,11 @@ func TestPromotionUsesOneHostJournal(t *testing.T) {
 			}
 		})
 	}
+}
+
+func promoteTestDir(t *testing.T, svc *MergeService, task *api.WorkerTask) string {
+	t.Helper()
+	dir, err := svc.hostDataDirFor(task)
+	testutil.FailErr(t, "promotion directory", err)
+	return dir
 }

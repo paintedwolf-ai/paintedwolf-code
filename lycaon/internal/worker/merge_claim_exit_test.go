@@ -37,7 +37,7 @@ func TestPromotionLeaseEndsWithWork(t *testing.T) {
 				}
 				f.completeUnsealed(t, task)
 				svc := newMergeServiceForFixture(t, f)
-				dir := promoteTransactionDir(svc.hostDataDirFor(task), task.ID)
+				dir := promoteTransactionDir(promoteTestDir(t, svc, task), task.ID)
 				hook := &claimExitHook{stackedPromotionHook: &stackedPromotionHook{}, beforeCommit: func() error {
 					switch exit {
 					case "panic":
@@ -129,7 +129,7 @@ func checkUnsettledJournalRecovery(t *testing.T, damaged bool) {
 	if !ok {
 		t.Fatalf("missing seeded worker task %s", jobID)
 	}
-	hostDataDir := svc.hostDataDirFor(task)
+	hostDataDir := promoteTestDir(t, svc, task)
 	txDir := promoteTransactionDir(hostDataDir, jobID)
 	_, err = checkpoint.BeginTransaction(checkpoint.TransactionConfig{
 		Dir: txDir,

@@ -50,7 +50,6 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 					}
 				}
 				if plan.PendingCount != 1+len(want) || shared != (len(plan.SharedPaths) == 1) || result.UnknownOverlap != nil || !slices.Equal(result.OverlapOverlayIDs, want) {
-
 					t.Errorf("job %q plan %+v overlaps %v unknown %+v want %v", job, plan, result.OverlapOverlayIDs, result.UnknownOverlap, want)
 				}
 			}
@@ -135,8 +134,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			if !bound {
 				t.Fatal("lane not bound")
 			}
-			claimed.WorkspaceRoot = prior.WorkspaceRoot
-			claimed.WorkspaceBaselinePath = prior.WorkspaceBaselinePath
+			claimed = readBoundWorker(t, h.svcs.Tasks, claimed.ID)
 			overlayWriteFiles(t, claimed.WorkspaceRoot, nextFiles)
 			report := BuildChangeReport(ctx, *claimed, h.merge.Reports)
 			comp, err := q.store.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: "complete", Summary: "revised", ChangeReport: &report}, claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-b2", "")

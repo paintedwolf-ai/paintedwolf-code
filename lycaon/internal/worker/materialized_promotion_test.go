@@ -365,7 +365,7 @@ func TestRecoverPromoteTransactionOnRegisteredLinkedWorktree(t *testing.T) {
 	// Simulate an interrupted promotion using the actual journal path: apply checkpoint
 	// (files + Git refs) and leave the transaction uncommitted on disk.
 	promote := PromoteRootsForTask(f.task, f.roots)
-	dataDir := f.service.hostDataDirFor(f.task)
+	dataDir := promoteTestDir(t, f.service, f.task)
 	tx, err := beginPromoteTransactionWith(dataDir, f.jobID, nil, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
@@ -419,7 +419,7 @@ func TestRecoverPromoteTransactionRefusesChangedGitMetadataAcrossRestart(t *test
 
 	// Apply checkpoint into the actual journal and leave it uncommitted (simulating crash before commit).
 	promote := PromoteRootsForTask(f.task, f.roots)
-	dataDir := f.service.hostDataDirFor(f.task)
+	dataDir := promoteTestDir(t, f.service, f.task)
 	tx, err := beginPromoteTransactionWith(dataDir, f.jobID, nil, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
