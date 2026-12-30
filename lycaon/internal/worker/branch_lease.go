@@ -244,10 +244,18 @@ func (b *BranchService) LeasePreparedBranch(ctx context.Context, workerID string
 }
 
 func (b *BranchService) openPreparedTree(ctx context.Context, root string, restore bool) (bool, error) {
-	if snap, ok := workspace.BranchWorkspaceState(root); ok && snap.Readiness == claim.StateRecoveryRequired {
+	origin, err := workspace.ReadBranchOrigin(root)
+	if err != nil {
+		return false, errors.Join(ErrWorkerBranchUnread, err)
+	}
+	snap, ok := workspace.BranchWorkspaceState(root)
+	if !ok || snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation {
 		return false, ErrWorkerBranchUnread
 	}
-	if workspace.BranchTreePresent(root) {
+	if origin.Present {
+		if _, err := workspace.LoadBranchLayout(root); err != nil {
+			return false, errors.Join(ErrWorkerBranchUnread, err)
+		}
 		return false, nil
 	}
 	if !restore {
