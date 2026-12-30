@@ -1,0 +1,24 @@
+spec_version: "1.0"
+id: SYSTEM_PATH_REFUSED
+kind: policy
+on: tool.post_invoke
+selector:
+  tools: [command]
+requires_facts: [paintedwolf.path, paintedwolf.system_refusal_kind]
+when: paintedwolf.system_refusal_kind != ""
+effect: warn
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:system_path_refused
+message: the operating system refused a file operation
+what: 'The operating system refused an operation on `{{ paintedwolf.path }}`.'
+cause: '{% if paintedwolf.system_refusal_kind == "file_permissions" %}File permissions prevent this operation.{% elif paintedwolf.system_refusal_kind == "system_protection" %}System protection or a read-only volume prevents this operation.{% endif %}'
+why: A sandbox approval cannot change that.
+fix: 'Use another accessible path{% if paintedwolf.system_refusal_kind == "file_permissions" %} or ask someone who controls the file permissions to change them{% endif %}. Preserve any completed work.'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: permissions
+    vars: {tool: command, path: file, system_refusal_kind: file_permissions}
+  - id: protected
+    vars: {tool: command, path: file, system_refusal_kind: system_protection}
+  - id: unknown
+    vars: {tool: command, path: file, system_refusal_kind: system_refused}

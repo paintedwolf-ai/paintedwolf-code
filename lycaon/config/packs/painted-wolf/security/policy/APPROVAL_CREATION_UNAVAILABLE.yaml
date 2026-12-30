@@ -1,0 +1,26 @@
+spec_version: "1.0"
+id: APPROVAL_CREATION_UNAVAILABLE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.system_refusal_kind]
+when: paintedwolf.rejection_code == "APPROVAL_CREATION_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:sandbox_approval
+x-paintedwolf-families: [isolation]
+message: approval cannot prepare a required path
+what: 'No access was granted for `{{ paintedwolf.path }}`.'
+cause: '{% if paintedwolf.system_refusal_kind == "file_permissions" %}File permissions prevent creation there.{% elif paintedwolf.system_refusal_kind == "system_protection" %}System protection or a read-only volume prevents creation there.{% elif paintedwolf.system_refusal_kind %}The operating system refused creation there.{% else %}The parent directory could not be verified.{% endif %}'
+why: ''
+fix: 'Choose a writable location{% if paintedwolf.system_refusal_kind == "file_permissions" %} or ask someone who controls the directory permissions to change them{% endif %}.'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: permissions
+    vars: {tool: command, path: folder, system_refusal_kind: file_permissions}
+  - id: protected
+    vars: {tool: command, path: folder, system_refusal_kind: system_protection}
+  - id: unknown
+    vars: {tool: command, path: folder, system_refusal_kind: system_refused}
+  - id: changed_parent
+    vars: {tool: command, path: folder}
