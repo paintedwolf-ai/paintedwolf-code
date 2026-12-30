@@ -359,3 +359,55 @@ func TestValidateRefusesToolSchemaPathsOutsideTheRepository(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderSQLRegionsHandlesLFAndCRLF(t *testing.T) {
+	enums := map[string]EnumDef{
+		"Answer": {Name: "Answer", Values: []EnumValue{{ID: "yes"}, {ID: "no"}}},
+	}
+	for _, tc := range []struct {
+		name string
+		eol  string
+	}{
+		{"LF", "\n"},
+		{"CRLF", "\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stale := strings.Join([]string{
+				"SELECT * FROM t WHERE status IN (",
+				"  -- codegen:Answer:start",
+				"  'old'",
+				"  -- codegen:Answer:end",
+				");",
+				"",
+			}, tc.eol)
+			want := strings.Join([]string{
+				"SELECT * FROM t WHERE status IN (",
+				"  -- codegen:Answer:start",
+				"  'yes', 'no'",
+				"  -- codegen:Answer:end",
+				");",
+				"",
+			}, tc.eol)
+			got, regions, err := renderSQLRegions(enums, nil, []byte(stale))
+			testutil.FailErr(t, "render stale "+tc.name, err)
+			if regions != 1 || string(got) != want {
+				t.Fatalf("stale %s: regions=%d got=%q want=%q", tc.name, regions, string(got), want)
+			}
+
+			// Already-current region stays byte-identical.
+			current, regions, err := renderSQLRegions(enums, nil, []byte(want))
+			testutil.FailErr(t, "render current "+tc.name, err)
+			if regions != 1 || string(current) != want {
+				t.Fatalf("current %s: regions=%d got=%q want=%q", tc.name, regions, string(current), want)
+			}
+
+			// Unmarked SQL stays untouched with 0 regions.
+			unmarked := "SELECT 1;" + tc.eol
+			plain, regions, err := renderSQLRegions(enums, nil, []byte(unmarked))
+			testutil.FailErr(t, "render unmarked "+tc.name, err)
+			if regions != 0 || string(plain) != unmarked {
+				t.Fatalf("unmarked %s: regions=%d got=%q want=%q", tc.name, regions, string(plain), unmarked)
+			}
+		})
+	}
+}
