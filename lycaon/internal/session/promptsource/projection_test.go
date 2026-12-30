@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
@@ -102,23 +103,32 @@ func TestProjectionAppendSettlesTranscriptBeforeReviewAccounting(t *testing.T) {
 
 func TestModelBuildWiresContextOverflowAndTokenObservationCallbacks(t *testing.T) {
 	sessionStore := storetest.New(t, "project-1")
-	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "project-1")
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{
+		ProviderID: "openai-compatible",
+		Model:      "qwen",
+	}, "project-1")
 	testutil.FailErr(t, "create session", err)
 	testutil.FailErr(t, "append message", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{
 		ID: "m1", Role: api.MessageRoleUser, Content: "hello",
 	}))
 	lim := sessionlimits.New(settings.DefaultSessionLimits(), nil)
 	hist := history.New(sessionStore.Sessions, sessionStore.Transcript, sessionStore.Compaction, &lifecycle.State{}, nil, lim, nil, nil)
+	hist.SetCompactor(compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil))
 	m := &Model{History: hist, Limits: lim}
 	deps := m.Build()
 
 	deps.RecordCompactionTokenObservation(sess.ID, "openai-compatible", "qwen", 4096, 3500)
+	cal := hist.Calibration(t.Context(), sess)
+	if cal.ReportedPromptTokens != 4096 || cal.TranscriptEstimate != 3500 {
+		t.Fatalf("saved token observation = %+v, want reported=4096 estimate=3500", cal)
+	}
 	if rows, err := deps.CompactAfterContextOverflow(t.Context(), nil, []api.Message{{ID: "m0"}}, 16384); err != nil || len(rows) != 1 {
 		t.Fatalf("nil session CompactAfterContextOverflow = (%v, %v)", rows, err)
 	}
-	rows, _ := deps.CompactAfterContextOverflow(t.Context(), sess, []api.Message{{ID: "m1", Role: api.MessageRoleUser, Content: "hello"}}, 16384)
-	if len(rows) == 0 {
-		t.Fatal("expected non-empty rows after CompactAfterContextOverflow")
+	rows, err := deps.CompactAfterContextOverflow(t.Context(), sess, []api.Message{{ID: "m1", Role: api.MessageRoleUser, Content: "hello"}}, 16384)
+	testutil.FailErr(t, "CompactAfterContextOverflow", err)
+	if len(rows) == 0 || rows[0].ID != "m1" {
+		t.Fatalf("unexpected rows after CompactAfterContextOverflow: %+v", rows)
 	}
 }
 
