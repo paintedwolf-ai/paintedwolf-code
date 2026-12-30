@@ -38,7 +38,15 @@ func dartModule(from, uri string) string {
 	if strings.Contains(uri, ":") {
 		return uri
 	}
-	return strings.ReplaceAll(path.Join(path.Dir(from), strings.TrimSuffix(uri, ".dart")), "/", ".")
+	trimmed, ok := strings.CutSuffix(uri, ".dart")
+	if !ok || trimmed == "" || strings.HasSuffix(trimmed, "/") || strings.ContainsAny(uri, "?#") {
+		return ""
+	}
+	joined, ok := within(path.Dir(from), trimmed)
+	if !ok || joined == "." {
+		return ""
+	}
+	return strings.ReplaceAll(joined, "/", ".")
 }
 
 func (l dartLayout) locate(from, written string) importTarget {

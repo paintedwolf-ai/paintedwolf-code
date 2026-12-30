@@ -55,6 +55,9 @@ values:
     groups: [stopped, undecided]
   - id: budget_exceeded
     groups: [stopped, undecided]
+  - id: filling
+    comment: is a project read whose facts are still being gathered.
+    groups: [stopped, undecided]
   - id: already_published
     comment: is an operation that already has a receipt.
   - id: records_read_only

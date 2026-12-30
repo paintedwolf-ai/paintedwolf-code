@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -43,6 +44,21 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		if errors.As(err, &limit) {
 			data["database_limit_seconds"] = int64(limit.Time / time.Second)
 			data["database_limit_instructions"] = limit.Instructions
+		}
+		var large relation.TooLarge
+		if errors.As(err, &large) {
+			data["database_calls_needed"] = large.Calls
+			data["database_calls_limit"] = large.Limit
+			if large.Narrower != "" {
+				data["database_narrower_path"] = large.Narrower
+			}
+		}
+	}
+	if reason == shell.Filling {
+		var filling relation.Filling
+		if errors.As(err, &filling) {
+			data["database_files_read"] = filling.Read
+			data["database_files_total"] = filling.Total
 		}
 	}
 	code := policycode.CommandDatabaseStateUnverified
@@ -104,7 +120,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		shell.AttachRefused, shell.Recovery, shell.Stale, shell.Admission,
 		shell.Execution, shell.UncommittedTransaction, shell.Uncertain, shell.Unreadable,
 		shell.Busy, shell.SourceChanged, shell.Interrupted, shell.BudgetExceeded,
-		shell.AlreadyPublished:
+		shell.Filling, shell.AlreadyPublished:
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
