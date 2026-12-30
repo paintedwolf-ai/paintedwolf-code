@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
@@ -437,5 +438,51 @@ func TestExtractArchiveToolRefusesMissingAndMisshapenPaths(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(tmpDir, "out")); !os.IsNotExist(err) {
 		t.Fatalf("a refused extraction created its destination: %v", err)
+	}
+}
+
+func TestExtractArchiveWithoutOverwritePreservesConcurrentFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	outDir := filepath.Join(tmpDir, "out")
+	testutil.FailErr(t, "mkdir out", os.MkdirAll(outDir, 0o755))
+	zipPath := filepath.Join(tmpDir, "sdk.zip")
+	writeTestZip(t, zipPath, map[string]string{
+		"a.txt": "from-archive",
+		"b.txt": "second-entry",
+	})
+	tctx := nativefixture.Context(tmpDir)
+	concurrentPath := filepath.Join(outDir, "a.txt")
+	created := false
+	tctx.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+		for _, change := range changes {
+			if !created && filepath.Clean(change.Path) == filepath.Clean(concurrentPath) {
+				created = true
+				return os.WriteFile(concurrentPath, []byte("concurrent-writer"), 0o644)
+			}
+		}
+		return nil
+	}
+
+	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+	res, err := tool.Extract(context.Background(), ExtractInput{Archive: "sdk.zip", Dest: "out", Overwrite: false}, tctx)
+	testutil.FailErr(t, "extract without overwrite", err)
+	if !created {
+		t.Fatal("review hook never observed a.txt creation")
+	}
+	if !slices.Equal(res.Skipped, []string{"a.txt"}) {
+		t.Fatalf("Skipped = %v, want [a.txt]", res.Skipped)
+	}
+	if res.Entries != 1 {
+		t.Fatalf("Entries = %d, want 1 (b.txt only)", res.Entries)
+	}
+	gotA, err := os.ReadFile(concurrentPath)
+	testutil.FailErr(t, "read a.txt", err)
+	if string(gotA) != "concurrent-writer" {
+		t.Fatalf("a.txt = %q, want concurrent-writer preserved", gotA)
+	}
+	gotB, err := os.ReadFile(filepath.Join(outDir, "b.txt"))
+	testutil.FailErr(t, "read b.txt", err)
+	if string(gotB) != "second-entry" {
+		t.Fatalf("b.txt = %q, want second-entry", gotB)
 	}
 }

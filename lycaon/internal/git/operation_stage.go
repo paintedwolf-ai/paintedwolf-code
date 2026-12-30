@@ -3,8 +3,10 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -98,15 +100,131 @@ func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, 
 			fmt.Fprintf(&info, "%s %s %d\t%s\x00", entry.Mode, oid, i+1, entry.Path)
 		}
 	}
+	if p.expectedStageBefore != nil && p.opts.IndexFile == "" {
+		return p.publishStageUnderIndexLock(ctx, dir, removals, info.Bytes())
+	}
+	return p.applyStageToIndex(ctx, dir, p.opts, removals, info.Bytes())
+}
+
+func (p *operationPlan) applyStageToIndex(ctx context.Context, dir string, baseOpts gitexec.Opts, removals []string, info []byte) ([]byte, int, error) {
 	if len(removals) > 0 {
-		out, code, err := gitexec.Run(ctx, dir, append([]string{"update-index", "--force-remove", "--"}, removals...), p.opts)
-		if err != nil || code != 0 || info.Len() == 0 {
+		out, code, err := gitexec.Run(ctx, dir, append([]string{"update-index", "--force-remove", "--"}, removals...), baseOpts)
+		if err != nil || code != 0 || len(info) == 0 {
 			return out, code, err
 		}
 	}
-	opts := p.opts
-	opts.Input = info.Bytes()
+	if len(info) == 0 {
+		return nil, 0, nil
+	}
+	opts := baseOpts
+	opts.Input = info
 	return gitexec.Run(ctx, dir, []string{"update-index", "-z", "--index-info"}, opts)
+}
+
+func (p *operationPlan) publishStageUnderIndexLock(ctx context.Context, dir string, removals []string, info []byte) ([]byte, int, error) {
+	indexPath, err := resolveGitIndexPath(ctx, dir, p.opts)
+	if err != nil {
+		return nil, 1, err
+	}
+	lockPath := indexPath + ".lock"
+	if _, err := fseffect.CreateExclusive(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(lockPath),
+		Source:   bytes.NewReader(nil),
+		Mode:     0o600,
+	}); err != nil {
+		return nil, 1, fmt.Errorf("lock git index: %w", err)
+	}
+	defer func() { _ = os.Remove(lockPath) }()
+
+	current, err := readOperationIndex(ctx, dir, p.opts, p.request.Paths...)
+	if err != nil {
+		return nil, 1, err
+	}
+	if !operationIndexEqual(current, p.expectedStageBefore) {
+		return []byte("index changed concurrently"), 1, operationRefusal("index_changed")
+	}
+
+	scratchDir, err := gitexec.MakeScratch(ctx, "git-stage-index-*")
+	if err != nil {
+		return nil, 1, err
+	}
+	defer func() { _ = os.RemoveAll(scratchDir) }()
+	tempPath := filepath.Join(scratchDir, "index")
+	if src, openErr := fseffect.OpenRead(fseffect.PathLocation(indexPath)); openErr == nil {
+		_, copyErr := fseffect.Replace(fseffect.ReplaceRequest{
+			Location: fseffect.Location{Root: scratchDir, Rel: "index"},
+			Source:   src,
+			Mode:     0o600,
+			DirMode:  0o700,
+		})
+		if closeErr := errors.Join(copyErr, src.Close()); closeErr != nil {
+			return nil, 1, closeErr
+		}
+	} else if !os.IsNotExist(openErr) {
+		return nil, 1, openErr
+	}
+
+	stageOpts := p.opts
+	stageOpts.IndexFile = tempPath
+	out, code, runErr := p.applyStageToIndex(ctx, dir, stageOpts, removals, info)
+	if runErr != nil || code != 0 {
+		return out, code, runErr
+	}
+	stagedReader, err := fseffect.OpenRead(fseffect.Location{Root: scratchDir, Rel: "index"})
+	if err != nil {
+		return nil, 1, err
+	}
+	_, pubErr := fseffect.Replace(fseffect.ReplaceRequest{
+		Location:     fseffect.PathLocation(indexPath),
+		Source:       stagedReader,
+		Mode:         0o644,
+		PreserveMode: true,
+	})
+	if err := errors.Join(pubErr, stagedReader.Close()); err != nil {
+		return nil, 1, err
+	}
+	return out, 0, nil
+}
+
+func resolveGitIndexPath(ctx context.Context, dir string, opts gitexec.Opts) (string, error) {
+	out, code, err := gitexec.Run(ctx, dir, []string{"rev-parse", "--git-path", "index"}, opts)
+	if err != nil || code != 0 {
+		return "", fmt.Errorf("resolve git index path: %w (%s)", err, bytes.TrimSpace(out))
+	}
+	rel := strings.TrimSpace(string(out))
+	if rel == "" {
+		return "", fmt.Errorf("empty git index path")
+	}
+	if filepath.IsAbs(rel) {
+		return filepath.Clean(rel), nil
+	}
+	return filepath.Join(dir, rel), nil
+}
+
+func filterOperationIndex(idx operationIndex, paths []string) operationIndex {
+	wanted := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		wanted[p] = true
+	}
+	out := operationIndex{}
+	for k, v := range idx {
+		if wanted[k.path] {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func operationIndexEqual(a, b operationIndex) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *operationPlan) writeBlob(ctx context.Context, dir string, content []byte) (string, []byte, int, error) {

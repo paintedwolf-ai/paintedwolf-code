@@ -160,3 +160,53 @@ func TestStageReusesExistingObjectWithMetadataReview(t *testing.T) {
 		}
 	}
 }
+
+func TestStageRefusesConcurrentIndexChangeUnderIndexLock(t *testing.T) {
+	t.Parallel()
+	dir := stageFixture(t)
+	plan, err := planOperation(t.Context(), dir, OperationRequest{
+		Kind:    "stage",
+		Entries: []IndexEntry{{Path: "a.txt", Mode: "100644", Content: []byte("stale-stage\n")}},
+	})
+	testutil.FailErr(t, "plan stage", err)
+	before, err := readOperationIndex(t.Context(), dir, hermeticOpts(0), "a.txt")
+	testutil.FailErr(t, "read before index", err)
+	plan.expectedStageBefore = filterOperationIndex(before, plan.request.Paths)
+
+	// Simulate an external program staging a newer version of a.txt after validation
+	// and before runStage acquires .git/index.lock.
+	testutil.FailErr(t, "write newer a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("newer-external\n"), 0o644))
+	gittest.Run(t, dir, "add", "--", "a.txt")
+
+	_, code, runErr := plan.runStage(t.Context(), dir)
+	if runErr == nil || code == 0 {
+		t.Fatalf("runStage succeeded over concurrently staged a.txt: code=%d err=%v", code, runErr)
+	}
+	var refusal *OperationError
+	if !errors.As(runErr, &refusal) || refusal.Reason != "index_changed" {
+		t.Fatalf("runStage err = %v, want OperationError(index_changed)", runErr)
+	}
+	if got := gittest.Run(t, dir, "show", ":a.txt"); got != "newer-external\n" {
+		t.Fatalf("index a.txt = %q, want newer-external\\n preserved", got)
+	}
+
+	// Control: a concurrent index change on an unrelated path does not block a.txt
+	// and is preserved by the locked index publication.
+	beforeFresh, err := readOperationIndex(t.Context(), dir, hermeticOpts(0), "a.txt")
+	testutil.FailErr(t, "read fresh before index", err)
+	plan.expectedStageBefore = filterOperationIndex(beforeFresh, plan.request.Paths)
+	testutil.FailErr(t, "write unrelated file", os.WriteFile(filepath.Join(dir, "other.txt"), []byte("unrelated-newer\n"), 0o644))
+	gittest.Run(t, dir, "add", "--", "other.txt")
+
+	_, code, runErr = plan.runStage(t.Context(), dir)
+	testutil.FailErr(t, "runStage with unrelated concurrent change", runErr)
+	if code != 0 {
+		t.Fatalf("runStage code = %d, want 0", code)
+	}
+	if got := gittest.Run(t, dir, "show", ":a.txt"); got != "stale-stage\n" {
+		t.Fatalf("index a.txt = %q, want stale-stage\\n", got)
+	}
+	if got := gittest.Run(t, dir, "show", ":other.txt"); got != "unrelated-newer\n" {
+		t.Fatalf("index other.txt = %q, want unrelated-newer\\n preserved", got)
+	}
+}
