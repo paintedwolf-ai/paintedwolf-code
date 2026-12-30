@@ -122,6 +122,10 @@ type qualEditorBridge struct {
 	onCapture func(relPath string)
 }
 
+func (e *qualEditorBridge) StatDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
+	return e.CaptureDraft(ctx, rootID, branch, relPath)
+}
+
 func (e *qualEditorBridge) CaptureDraft(_ context.Context, _, _, relPath string) (pythondocuments.EditorDraft, bool, error) {
 	e.mu.Lock()
 	cb := e.onCapture

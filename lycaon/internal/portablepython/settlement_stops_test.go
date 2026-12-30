@@ -224,6 +224,10 @@ type openDocument struct {
 	edits      map[string]pythondocuments.DocumentRevision
 }
 
+func (d *openDocument) StatDraft(ctx context.Context, rootID, branch, rel string) (pythondocuments.EditorDraft, bool, error) {
+	return d.CaptureDraft(ctx, rootID, branch, rel)
+}
+
 func (d *openDocument) CaptureDraft(_ context.Context, _, _, rel string) (pythondocuments.EditorDraft, bool, error) {
 	if d == nil || rel != d.name {
 		return pythondocuments.EditorDraft{}, false, nil

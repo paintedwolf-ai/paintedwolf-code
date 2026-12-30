@@ -392,7 +392,8 @@ func buildPortablePythonRequest(
 	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, layout)
 
 	door := native.NewPythonMutationDoor(tc, roots)
-	editorBridge := newEditorDocumentsBridge(ctx, tc, roots)
+	editor := NewEditorDocumentsBridge(ctx, tc, roots)
+	editorBridge, _ := editor.(*editorDocumentsBridge)
 
 	var workspaceHelp func(context.Context, string, string, bool) (string, error)
 	if hasMatchedDatabaseRoot(tc.Host.Databases, roots) {
@@ -420,7 +421,7 @@ func buildPortablePythonRequest(
 			SharedTempDir:   layout.SharedTempDir,
 			AllowSharedTemp: !readOnly && runnerEffects.AllowMutation && layout.SharedTempDir != "",
 		},
-		Editor:       editorBridge.bridge(),
+		Editor:       editor,
 		MutationDoor: door,
 	}, layout
 }
