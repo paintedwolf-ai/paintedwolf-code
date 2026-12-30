@@ -19,8 +19,12 @@ type StopSummary struct {
 	CanceledHandles []string
 }
 
-// FenceSessions writes a durable stop fence across sessionIDs.
-func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string) error {
+// StopStep is work of another store that belongs to the transaction of a stop.
+type StopStep func(ctx context.Context, tx *sql.Tx, sessionIDs []string) error
+
+// FenceSessions writes a durable stop fence across sessionIDs and runs steps in
+// the same transaction.
+func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string, steps ...StopStep) error {
 	if !s.Configured() {
 		return nil
 	}
@@ -35,18 +39,11 @@ func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	for _, id := range ids {
-		if err := releaseSessionUncommittedDeliveriesTx(ctx, tx, id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO watch_session_state
-			(session_id, next_seq, stop_fence_seq, stopped_at, wake_retry_due_at, queued_wake_batch_id)
-			VALUES (?, 1, 1, ?, NULL, NULL)
-			ON CONFLICT(session_id) DO UPDATE SET
-				stop_fence_seq = watch_session_state.stop_fence_seq + 1,
-				stopped_at = excluded.stopped_at,
-				wake_retry_due_at = NULL`,
-			id, nowStr); err != nil {
+	if err := fenceSessionsTx(ctx, tx, ids, nowStr); err != nil {
+		return err
+	}
+	for _, step := range steps {
+		if err := step(ctx, tx, ids); err != nil {
 			return err
 		}
 	}
@@ -77,6 +74,33 @@ func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string) error {
 		s.heap.Remove(KindWakeRetry, id)
 	}
 	return nil
+}
+
+func fenceSessionsTx(ctx context.Context, tx *sql.Tx, ids []string, now string) error {
+	for _, id := range ids {
+		if err := releaseSessionUncommittedDeliveriesTx(ctx, tx, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO watch_session_state
+			(session_id, next_seq, stop_fence_seq, stopped_at, wake_retry_due_at, queued_wake_batch_id)
+			VALUES (?, 1, 1, ?, NULL, NULL)
+			ON CONFLICT(session_id) DO UPDATE SET
+				stop_fence_seq = watch_session_state.stop_fence_seq + 1,
+				stopped_at = excluded.stopped_at,
+				wake_retry_due_at = NULL`,
+			id, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// FenceAndCancelSessions fences sessionIDs durably and reconciles their watches and uncommitted reservations.
+func (s *Store) FenceAndCancelSessions(ctx context.Context, sessionIDs []string) (StopSummary, error) {
+	if err := s.FenceSessions(ctx, sessionIDs); err != nil {
+		return StopSummary{}, err
+	}
+	return s.ReconcileStoppedSessions(ctx, sessionIDs...)
 }
 
 // ReconcileStoppedSessions cancels live watches and uncommitted reservations in stopped sessions.
@@ -183,7 +207,9 @@ func (s *Store) IsSessionStopped(ctx context.Context, sessionID string) (bool, e
 	return stoppedAt.Valid && strings.TrimSpace(stoppedAt.String) != "", nil
 }
 
-func isStoppedTx(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
+// SessionStoppedTx reports whether a person has stopped sessionID since its last
+// turn, as tx sees it.
+func SessionStoppedTx(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
 	var stoppedAt sql.NullString
 	err := tx.QueryRowContext(ctx,
 		`SELECT stopped_at FROM watch_session_state WHERE session_id = ?`,

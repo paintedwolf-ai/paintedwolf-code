@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	appsessions "github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -23,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
@@ -39,7 +37,6 @@ type watchRecipients struct {
 	agents    profiles.AgentProfileResolver
 	matcher   *secretmatch.Matcher
 	boundary  *sandbox.Boundary
-	approvals hitl.ApprovalGate
 	manager   *session.Host
 }
 
@@ -49,7 +46,7 @@ func newWatchRecipients(storage *persistence.Runtime, sessions *appsessions.Runt
 		recipients.sessions = storage.Sessions.Sessions
 	}
 	if sessions != nil {
-		recipients.approvals, recipients.manager = sessions.ApprovalGate, sessions.Manager
+		recipients.manager = sessions.Manager
 	}
 	if host.Host != nil {
 		recipients.boundary = host.Host.Boundary
@@ -126,7 +123,7 @@ func (r *watchRecipients) route(ctx context.Context, base queryengine.RouteConte
 		rootFingerprintParts = append(rootFingerprintParts, rootIDs...)
 	}
 
-	// 3. Live record access: profile grants and approval rules.
+	// 3. The same profile grants as a direct read.
 	profileID := r.profile(sess, base)
 	reach, err := r.reach(ctx, sess, profileID)
 	if err != nil {
@@ -156,23 +153,19 @@ func (r *watchRecipients) route(ctx context.Context, base queryengine.RouteConte
 }
 
 // reach is the decision an ordinary read of the session gets: the profile,
-// narrowed by the approval rules. Without its authority nothing is disclosed.
+// including the pinned profile. Without its authority nothing is disclosed.
 func (r *watchRecipients) reach(ctx context.Context, sess *wire.Session, profileID string) (recordrelations.Reach, error) {
-	if r.boundary == nil || r.approvals == nil {
+	if r.boundary == nil {
 		return recordrelations.Reach{}, fmt.Errorf("%w: records authority unavailable", queryengine.ErrAuthorityOutage)
 	}
 	reach, err := recordaccess.Reach(ctx, tools.ToolContext{
 		Identity: tools.InvocationIdentity{
 			ProjectID: sess.ProjectID, SessionID: sess.ID, Agent: profileID,
-			RootSessionID: sessiontree.RootID(ctx, r.sessions, sess.ID),
+			RootSessionID: sess.RootSessionID, ParentSessionID: sess.ParentSessionID,
 		},
-		Host: tools.InvocationHost{RecordsApprovalGate: r.approvals},
 	}, r.boundary)
-	if errors.Is(err, recordaccess.ErrUnavailable) {
-		return recordrelations.Reach{}, fmt.Errorf("%w: %w", queryengine.ErrAuthorityRevoked, err)
-	}
 	if err != nil {
-		return recordrelations.Reach{}, watchAuthorityError("records rules", err)
+		return recordrelations.Reach{}, watchAuthorityError("records profile", err)
 	}
 	return reach, nil
 }
@@ -192,15 +185,6 @@ func formatReachFingerprintParts(profileID string, reach recordrelations.Reach) 
 	}
 	slices.Sort(kinds)
 	parts = append(parts, kinds...)
-
-	askKinds := make([]string, 0, len(reach.AskKinds))
-	for k, asked := range reach.AskKinds {
-		if asked {
-			askKinds = append(askKinds, "ask:"+string(k))
-		}
-	}
-	slices.Sort(askKinds)
-	parts = append(parts, askKinds...)
 
 	rootRels := slices.Clone(reach.RootRelations)
 	slices.Sort(rootRels)
@@ -279,9 +263,11 @@ func (r *watchRecipients) open(ctx context.Context, route queryengine.RouteConte
 		return nil, watchAuthorityError("worker workspace", err)
 	}
 	tc.Source.ReadOnly = true
-	tc.Host.RecordsApprovalGate = r.approvals
 	if tc.Host.Databases == nil {
-		if manager.Workspace.DatabasesWithheld(ctx, sess, profile) {
+		if tc.Host.DatabaseFault != nil {
+			return nil, watchAuthorityError("database frame", tc.Host.DatabaseFault)
+		}
+		if _, visible, _ := r.boundary.DatabaseAuthority(tools.SandboxScopeContext(ctx, tc), sess.ID, profile); !visible {
 			return nil, fmt.Errorf("%w: databases withheld", queryengine.ErrAuthorityRevoked)
 		}
 		return nil, fmt.Errorf("%w: databases unavailable", queryengine.ErrAuthorityOutage)

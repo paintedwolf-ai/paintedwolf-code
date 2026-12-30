@@ -96,10 +96,13 @@ type Relation struct {
 	Persistable         bool
 	Completeness        Completeness
 	Requires            []Require
+	ReadsFrom           string
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
+	// Watch carries compiled watchability metadata when declared in the catalog.
+	Watch *Watch
 }
 
 // Kinds returns every kind that a row of the relation can have, its own first.
@@ -171,6 +174,14 @@ type First struct {
 type Order struct {
 	Column string
 	Desc   bool
+}
+
+// Bounds says how far a numbered relation reaches for one reader. They are facts
+// of the numbering, so a row that the reader is not shown counts too.
+type Bounds struct {
+	Epoch string
+	// Oldest is the first number still kept, or one past Latest when none is.
+	Oldest, Latest int64
 }
 
 // FilterRequiredError reports a read without a value it requires, or with an
@@ -277,6 +288,9 @@ type ReadRow struct {
 
 // read dispatches one statement read to a bound reader.
 type reader func(context.Context, Request) ([]ReadRow, []CoverageEntry, error)
+
+// Serves reports whether a reader is bound for a relation.
+func (r *Readers) Serves(name Name) bool { return r != nil && r.reader(name) != nil }
 
 // ReadRows calls the reader bound for a relation once and returns its rows
 // with per-row untrusted flags in visible column order alongside any typed

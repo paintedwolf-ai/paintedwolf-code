@@ -125,7 +125,7 @@ func (e *StandingEngine) AdmitRunTx(ctx context.Context, tx *sql.Tx, runID, sess
 	if err := e.verifyRunTargetTx(ctx, tx, sw); err != nil {
 		return err
 	}
-	stopped, err := isStoppedTx(ctx, tx, sessionID)
+	stopped, err := SessionStoppedTx(ctx, tx, sessionID)
 	if err != nil {
 		return err
 	}

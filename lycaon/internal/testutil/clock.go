@@ -16,6 +16,7 @@ type fakeTimer struct {
 type FakeClock struct {
 	mu      sync.Mutex
 	now     time.Time
+	mono    time.Duration
 	timers  []*fakeTimer
 	changed chan struct{}
 }
@@ -28,6 +29,12 @@ func (c *FakeClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.now
+}
+
+func (c *FakeClock) Mono() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.mono
 }
 
 // After returns a channel that receives the clock time once it reaches d
@@ -81,6 +88,7 @@ func (c *FakeClock) Set(t time.Time) {
 func (c *FakeClock) Advance(d time.Duration) time.Time {
 	c.mu.Lock()
 	c.now = c.now.Add(d)
+	c.mono += d
 	now := c.now
 	c.fireLocked()
 	c.mu.Unlock()

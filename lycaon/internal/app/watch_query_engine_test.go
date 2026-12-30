@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -73,16 +72,12 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 		return []sandbox.ToolProfile{liveProfile}
 	})
 
-	rules, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
-	testutil.FailErr(t, "open approval rules", err)
-	t.Cleanup(rules.Close)
-
 	recipients := func(b *serveBuilder) *watchRecipients {
 		return newWatchRecipients(&b.storage, b.sessions, b.execution, b.security, nil)
 	}
 	b := &serveBuilder{
 		startup:   startupBootstrap{ctx: ctx},
-		sessions:  &appsessions.Runtime{ApprovalGate: settings.NewRuleApprovalGate(rules, settingstest.EmptySources())},
+		sessions:  &appsessions.Runtime{},
 		storage:   persistence.Runtime{Database: store, Sessions: sessions, Projects: projects},
 		identity:  deviceidentity.Credentials{Token: "tok"},
 		settings:  configuration.Runtime{SessionLimits: settings.DefaultSessionLimits()},
@@ -147,16 +142,6 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 	})
 	if ok, err := eval.ValidateBasis(ctx, live1, queryengine.EvalSnapshot{VisibilityFingerprint: live1.VisibilityFingerprint}); err != nil || ok {
 		t.Fatalf("expected ValidateBasis to reject narrowed profile grants, got ok=%v err=%v", ok, err)
-	}
-
-	for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectDeny, settings.ApprovalEffectAsk} {
-		testutil.FailErr(t, "add a rule on the records", rules.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{
-			{Category: recordrelations.ApprovalCategory, Pattern: string(recordrelations.CoordinationKind), Effect: effect},
-		}}))
-		ruled, err := recipients(b).route(ctx, baseRoute)
-		if err != nil || ruled.VisibilityFingerprint == live2.VisibilityFingerprint {
-			t.Fatalf("a rule that makes the records %s left the view as it was: %v", effect, err)
-		}
 	}
 
 	bNoSessions := *b

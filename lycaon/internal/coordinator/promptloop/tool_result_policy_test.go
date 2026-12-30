@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,8 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			reg := toolstest.NewRegistry()
-			testutil.FailErr(t, "register captured tool", reg.Register("recall", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			testutil.FailErr(t, "register captured tool", reg.Register("recall", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+				tctx.Effects.Out.AddShownFire(tools.ShownFire{ID: "fire"})
 				return "unreviewed-secret", nil
 			}))
 			seen := 0
@@ -63,6 +65,10 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 			testutil.FailErr(t, "encode delivered result", err)
 			if seen != 1 || strings.Contains(string(encoded), "unreviewed-secret") == block {
 				t.Fatalf("[OAR-OPS-6] result delivery ignored the policy decision: seen=%d result=%s", seen, encoded)
+			}
+			// A withheld result shows no subscription fire, so it closes none.
+			if shown := slices.Contains(out.toolMsg.ShownFires, "fire"); shown == block {
+				t.Fatalf("message shows the fire = %v", shown)
 			}
 		})
 	}
