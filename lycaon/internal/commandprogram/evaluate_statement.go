@@ -79,7 +79,8 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	}
 	f.start = start
 	f.errexitIgnored = savedErrexit || s.Negated
-	f.procSubst = nil
+	var procSubst procSubstScope
+	f.procSubst = &procSubst
 	f.inStatement = true
 	var descriptors *descriptorScope
 	prevented := false
