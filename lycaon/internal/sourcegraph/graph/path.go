@@ -64,7 +64,9 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	s.dropSubset()
 	s.dropLive()
 	view, narrow := s.view.(PathInventory)
-	if !narrow {
+	if narrow {
+		s.dropInventory()
+	} else {
 		if err := s.list(ctx); err != nil {
 			return relation.Snapshot{}, err
 		}

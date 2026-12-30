@@ -181,9 +181,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 	if req.WarmOnly && store.isWarming() {
 		return leftUnscanned(ReasonWarming, parserVersion), nil
 	}
-	// Without a clean catalog only a tree walk can list the files, and a
-	// warm-only caller asked for what the store already proves.
-	if req.WarmOnly && !catalogClean {
+	// A warm-only caller asked for what the store already proves, without
+	// running discovery or scanning.
+	if req.WarmOnly {
 		reason := ReasonUnproven
 		if proof.valid() {
 			reason = ReasonUncovered
@@ -214,6 +214,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 	defer func() { _ = osRoot.Close() }()
 	opener := newRootFileOpener(osRoot)
 	opener.rootID = store.rootID
+	opener.beforeOpen = m.beforeOpen
 	defer func() { _ = opener.Close() }()
 
 	broadScope := Scope{HumanAudience: true, IncludeHidden: true}
@@ -655,6 +656,10 @@ func finalizeResult(
 			_, listed := admittedSet[relPath]
 			return (admittedSet == nil || listed) && keep(relPath)
 		}, admit.file)
+	}
+	if req.BackgroundWarm {
+		result.Rows = []DeclarationRow{}
+		return result, nil
 	}
 	persistedRows, examined, subseqSteps, err := queryPersisted(ctx, db, req, keep)
 	if err != nil {

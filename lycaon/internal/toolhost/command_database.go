@@ -295,10 +295,19 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 // It never derives an identity, view or storage decision from the guest
 // environment.
 func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
-	if boundary == nil || frame == nil || catalog == nil || catalog.Syntax == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
+	if boundary == nil || frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
 		return nil, workspace.ErrUnavailable
 	}
-	syntax := catalog.Syntax
+	var syntax *graph.Cache
+	if catalog != nil {
+		syntax = catalog.Syntax
+	}
+	if syntax == nil {
+		syntax = sourcecatalog.Process().Syntax
+	}
+	if syntax == nil {
+		return nil, workspace.ErrUnavailable
+	}
 	attach := databaseAnalysis(parent, parser, frame)
 	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
 		for _, r := range tc.Source.Roots {

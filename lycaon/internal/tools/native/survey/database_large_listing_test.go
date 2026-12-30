@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -44,8 +45,8 @@ func newBoundedDatabaseView(t *testing.T, root string, stateLimit int64) (*Datab
 	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: stateLimit})
 	testutil.FailErr(t, "program memory", err)
 	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: mem}
-	capture, closeReads := revisions.InventorySources(tc, tc.Source.Roots[0].ID)
-	t.Cleanup(closeReads)
+	reads := revisions.InventorySources(tc, tc.Source.Roots[0].ID, graph.MaxFileBytes, graph.MaxHeaderBytes)
+	t.Cleanup(reads.Close)
 	v := &DatabaseView{
 		Root:          tc.Source.Roots[0],
 		Tools:         tc,
@@ -53,7 +54,7 @@ func newBoundedDatabaseView(t *testing.T, root string, stateLimit int64) (*Datab
 		IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key},
 		Boundary:      boundary,
 		Memory:        mem,
-		Capture:       capture,
+		Capture:       reads.Capture,
 	}
 	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: mem})
 	src := graph.NewSourceWithBudget(cache, v, sourceparse.New(), projectpaths.DatabaseBudget{Memory: mem})
@@ -105,9 +106,9 @@ func TestDatabaseViewLargeListingAndDefinitionsExceedingProgramMemory(t *testing
 	}
 
 	// Historical view over the committed tree obeys the same identity-only rule.
-	base, err := v.Base(ctx)
+	base, err := v.Base(ctx, nil)
 	testutil.FailErr(t, "open base view", err)
-	baseFiles, err := base.Files(ctx)
+	baseFiles, err := base.Files(ctx, nil)
 	testutil.FailErr(t, "list base files", err)
 	if len(baseFiles) != fileCount {
 		t.Fatalf("base files count = %d, want %d", len(baseFiles), fileCount)
@@ -136,13 +137,13 @@ func TestDatabaseViewVerifyPinnedMemoryLimitReportsLimitNotChange(t *testing.T) 
 			hold()
 		}
 	})
-	v.Capture = func(ctx context.Context, abs string) (string, func(), error) {
+	v.Capture = func(ctx context.Context, abs string) (sourceview.InventoryCapture, error) {
 		n := calls.Add(1)
 		if n == 2 {
 			// Fill remaining state memory right before verifyPinned re-reads a.go.
 			free, err := mem.ReserveProgramState(ctx, stateLimit-2048)
 			if err != nil {
-				return "", nil, err
+				return sourceview.InventoryCapture{}, err
 			}
 			hold = free
 		}

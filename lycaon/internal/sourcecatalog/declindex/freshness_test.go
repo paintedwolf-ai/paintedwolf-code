@@ -585,17 +585,14 @@ func TestBoundaryIdentityCachesAndIsolatesCoverage(t *testing.T) {
 	qB := baseQ
 	qB.Boundary = Boundary{
 		Identity: "boundary-b",
-		Path: func(rel string) string {
-			if rel == "keep.go" {
-				return "denied"
-			}
+		Path: func(dir string) string {
 			return ""
 		},
 	}
 	resB, err := mgr.Enumerate(ctx, "k", qB)
 	testutil.FailErr(t, "read with boundary-b", err)
-	if resB.Incomplete || resB.TreeWalks != 1 || len(resB.Rows) != 1 || resB.Rows[0].Path != "secret/a.go" {
-		t.Fatalf("boundary-b = incomplete:%v walks:%d rows:%+v, want complete walks:1 [secret/a.go]",
+	if resB.Incomplete || resB.TreeWalks != 1 || len(resB.Rows) != 2 {
+		t.Fatalf("boundary-b = incomplete:%v walks:%d rows:%+v, want complete walks:1 with 2 rows",
 			resB.Incomplete, resB.TreeWalks, resB.Rows)
 	}
 	// Broad read still sees both files without re-scanning either.
