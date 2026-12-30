@@ -262,17 +262,26 @@ def run_scan(url: str) -> int:
         return None
 
     def collect(node, depth, out, path, unreadable):
-        if node is None or depth > 120:
+        if node is None:
+            unreadable.append(f"path={path}: missing accessibility node")
+            return
+        if depth > 120:
+            unreadable.append(f"path={path}: accessibility tree depth exceeds 120")
             return
         try:
             if node.get_text_iface() is not None:
                 out.append((path, node))
             child_count = node.get_child_count()
             for i in range(child_count):
-                collect(node.get_child_at_index(i), depth + 1, out, path + (i,), unreadable)
+                child = node.get_child_at_index(i)
+                if child is None:
+                    unreadable.append(f"path={path + (i,)}: missing child at index {i}")
+                    continue
+                collect(child, depth + 1, out, path + (i,), unreadable)
         except Exception as error:  # noqa: BLE001
             unreadable.append(f"path={path}: {error}")
 
+    MAX_RESCANS = 2
     try:
         if not await_line(("loaded", "terminated"), 120).startswith("loaded"):
             return unverified("the page did not load")
@@ -291,58 +300,47 @@ def run_scan(url: str) -> int:
             if "attention" in state:
                 print(f"{surface}: attention overflow {json.dumps(state['attention'])}", flush=True)
             print(surface + ": DOM " + json.dumps(state.get("diagnostics")), flush=True)
-            app = application()
-            if app is None:
-                return unverified("the page is not on the accessibility bus")
-            objects: list[tuple[tuple[int, ...], object]] = []
-            unreadable: list[str] = []
-            collect(app, 0, objects, (), unreadable)
-            if unreadable:
-                return unverified(f"{surface}: unreadable accessibility subtree ({unreadable[0]})")
-            if not any(o.get_role() == Atspi.Role.LIST_ITEM for _, o in objects):
-                return unverified(f"{surface}: no list items reached the accessibility bus")
-            stale = 0
-            for path, node in objects:
-                # Read before the calls: a crash leaves nothing to ask.
-                label = describe(node)
-                inside = ancestry(node)
-                probe_state = {"call": "GetText", "label": label}
-                try:
-                    totals["calls"] += probe_text_node(Atspi, node, label, probe_state)
-                except Exception as error:  # noqa: BLE001
-                    ended = web_process_ended()
-                    if ended is not None:
+            surface_completed = False
+            for attempt in range(MAX_RESCANS + 1):
+                app = application()
+                if app is None:
+                    return unverified("the page is not on the accessibility bus")
+                objects: list[tuple[tuple[int, ...], object]] = []
+                unreadable: list[str] = []
+                collect(app, 0, objects, (), unreadable)
+                if unreadable:
+                    return unverified(f"{surface}: unreadable accessibility subtree ({unreadable[0]})")
+                if not any(o.get_role() == Atspi.Role.LIST_ITEM for _, o in objects):
+                    return unverified(f"{surface}: no list items reached the accessibility bus")
+                rescan_needed = False
+                for _path, node in objects:
+                    # Read before the calls: a crash leaves nothing to ask.
+                    label = describe(node)
+                    inside = ancestry(node)
+                    probe_state = {"call": "GetText", "label": label}
+                    try:
+                        totals["calls"] += probe_text_node(Atspi, node, label, probe_state)
+                    except Exception as error:  # noqa: BLE001
+                        ended = web_process_ended()
+                        if ended is not None:
+                            print(f"failed: {surface}: {probe_state['call']} on {probe_state['label']}: {error}", file=sys.stderr)
+                            print(f"  inside: {inside}", file=sys.stderr)
+                            print(f"  web process: {ended}", file=sys.stderr)
+                            return 1
+                        if attempt < MAX_RESCANS:
+                            totals["stale"] += 1
+                            rescan_needed = True
+                            break
                         print(f"failed: {surface}: {probe_state['call']} on {probe_state['label']}: {error}", file=sys.stderr)
                         print(f"  inside: {inside}", file=sys.stderr)
-                        print(f"  web process: {ended}", file=sys.stderr)
                         return 1
-                    refreshed_app = application()
-                    if refreshed_app is None:
-                        return unverified(f"{surface}: the page left the accessibility bus")
-                    try:
-                        refreshed = resolve_path(refreshed_app, path)
-                    except Exception as lookup_error:  # noqa: BLE001
-                        return unverified(f"{surface}: could not re-read accessibility subtree ({lookup_error})")
-                    if refreshed is None or refreshed.get_text_iface() is None:
-                        stale += 1
-                        continue
-                    retry_state = {"call": "GetText", "label": label}
-                    try:
-                        totals["calls"] += probe_text_node(Atspi, refreshed, label, retry_state)
-                        stale += 1
-                        continue
-                    except Exception as retry_error:  # noqa: BLE001
-                        ended = web_process_ended()
-                        print(f"failed: {surface}: {retry_state['call']} on {retry_state['label']}: {retry_error}", file=sys.stderr)
-                        print(f"  inside: {inside}", file=sys.stderr)
-                        if ended is not None:
-                            print(f"  web process: {ended}", file=sys.stderr)
-                        return 1
-            if stale * 2 > len(objects):
-                return unverified(f"{surface}: {stale} of {len(objects)} text objects went away during the scan")
-            totals["stale"] += stale
-            totals["objects"] += len(objects)
-            reached.append(f"{surface} {len(objects)}")
+                if not rescan_needed:
+                    totals["objects"] += len(objects)
+                    reached.append(f"{surface} {len(objects)}")
+                    surface_completed = True
+                    break
+            if not surface_completed:
+                return unverified(f"{surface}: accessibility tree kept changing during scan")
         if page.poll() is not None:
             print("failed: the page exited during the scan", file=sys.stderr)
             return 1
