@@ -431,13 +431,21 @@ else:
 import json, os, sys
 with open(os.environ["CALL_LOG"], "a") as stream:
     stream.write(json.dumps({{"tool": "python3", "args": sys.argv[1:]}}) + "\\n")
-if os.environ.get("FAIL_SYSTEM") and os.environ["FAIL_SYSTEM"] in " ".join(sys.argv[1:]):
+args = sys.argv[1:]
+if os.environ.get("FAIL_SYSTEM") and os.environ["FAIL_SYSTEM"] in " ".join(args):
     raise SystemExit(1)
+if os.environ.get("EXPECT_DIGESTS"):
+    expected = json.loads(os.environ["EXPECT_DIGESTS"])
+    name = args[args.index("--name") + 1]
+    digest = args[args.index("--digest") + 1]
+    if expected.get(name) != digest:
+        raise SystemExit(1)
 """)
             fake_python.chmod(0o755)
             fake_jq = bin_dir / "jq"
             fake_jq.write_text(f"""#!{sys.executable}
 import json, sys
+assert any(".[$name].digest" in arg for arg in sys.argv[1:]), sys.argv
 name = sys.argv[sys.argv.index("--arg") + 2]
 data = json.loads(sys.stdin.read())
 print(data[name]["digest"])
@@ -452,16 +460,18 @@ with open(os.environ["CALL_LOG"], "a") as stream:
     stream.write(json.dumps({{"tool": "nix", "args": sys.argv[1:]}}) + "\\n")
 """)
             fake_nix.chmod(0o755)
-            artifacts = json.dumps({
-                "prepared-nix-x86_64-linux": {"digest": "sha256:" + "1" * 64},
-                "prepared-nix-aarch64-linux": {"digest": "sha256:" + "2" * 64},
-            })
+            expected_digests = {
+                "prepared-nix-x86_64-linux": "sha256:" + "1" * 64,
+                "prepared-nix-aarch64-linux": "sha256:" + "2" * 64,
+            }
+            artifacts = json.dumps({k: {"digest": v} for k, v in expected_digests.items()})
             env = {
                 **os.environ,
                 "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
                 "RUNNER_TEMP": str(root),
                 "SOURCE_SHA": "c" * 40,
                 "ARTIFACTS": artifacts,
+                "EXPECT_DIGESTS": json.dumps(expected_digests),
                 "CALL_LOG": str(log),
             }
             subprocess.run(["bash", "-c", script], env=env, cwd=root, check=True, capture_output=True)
@@ -469,14 +479,24 @@ with open(os.environ["CALL_LOG"], "a") as stream:
             self.assertEqual(len(calls), 4)
             for idx, system in enumerate(("x86_64-linux", "aarch64-linux")):
                 verify_call, copy_call = calls[idx * 2], calls[idx * 2 + 1]
+                name = f"prepared-nix-{system}"
+                closure_path = str(root / "prepared" / name)
                 self.assertEqual(verify_call["tool"], "python3")
                 self.assertEqual(verify_call["args"][:3], ["-m", "scripts.release_preparation", "verify"])
-                self.assertIn(f"prepared-nix-{system}", verify_call["args"])
+                self.assertEqual(verify_call["args"][verify_call["args"].index("--artifact") + 1], closure_path)
+                self.assertEqual(verify_call["args"][verify_call["args"].index("--name") + 1], name)
+                self.assertEqual(verify_call["args"][verify_call["args"].index("--source-commit") + 1], "c" * 40)
+                self.assertEqual(verify_call["args"][verify_call["args"].index("--digest") + 1], expected_digests[name])
                 self.assertEqual(copy_call["tool"], "nix")
                 self.assertEqual(copy_call["args"][0], "copy")
+                self.assertEqual(copy_call["args"][copy_call["args"].index("--from") + 1], f"file://{closure_path}/cache")
                 self.assertIn(f"/nix/store/{'a' * 32}-pw-{system}", copy_call["args"])
             log.unlink()
-            failed = subprocess.run(["bash", "-c", script], env={**env, "FAIL_SYSTEM": "aarch64-linux"},
+            wrong_artifacts = json.dumps({
+                "prepared-nix-x86_64-linux": {"digest": "sha256:" + "1" * 64},
+                "prepared-nix-aarch64-linux": {"digest": "sha256:" + "9" * 64},
+            })
+            failed = subprocess.run(["bash", "-c", script], env={**env, "ARTIFACTS": wrong_artifacts},
                                     cwd=root, capture_output=True)
             self.assertNotEqual(failed.returncode, 0)
             failed_calls = [json.loads(line) for line in log.read_text().splitlines()]
