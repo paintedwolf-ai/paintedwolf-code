@@ -564,12 +564,12 @@ func TestPostStopInstructionIsNotShownOrMarkedReadByOldRound(t *testing.T) {
 		t.Fatalf("outstanding messages = %+v, want only pre-stop seq %d (never post-stop %d)", page.Messages, before, after)
 	}
 
-	// Even if a caller passes both seqs to RecordReads, only the pre-stop message
+	// Even if a caller passes both seqs to RecordOutcomes, only the pre-stop message
 	// is marked read; the post-stop instruction stays unread for round 2.
-	inserted, err := f.records.Messages.RecordReads(t.Context(), f.child, []workerrecords.MessageRef{
+	inserted, err := f.records.Messages.RecordOutcomes(t.Context(), f.child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{
 		{WorkerID: f.worker.WorkerID, Seq: before},
 		{WorkerID: f.worker.WorkerID, Seq: after},
-	}, workerrecords.ReadSourcePresented, "resp-closing")
+	}}, "resp-closing")
 	testutil.FailErr(t, "record reads", err)
 	if inserted != 1 {
 		t.Fatalf("inserted reads = %d, want 1 (post-stop message must stay unread)", inserted)

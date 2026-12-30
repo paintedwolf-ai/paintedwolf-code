@@ -57,6 +57,13 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			continue
 		}
 		rec := recByID[wid]
+		unread := int64(bw.UnreadMessageCount)
+		if d.IsWorker {
+			// The board counts the coordinator's unread messages.
+			if unread, err = d.unreadForReader(ctx, wid); err != nil {
+				return nil, err
+			}
+		}
 		role := "worker"
 		if strings.TrimSpace(bw.AgentType) != "" {
 			role = strings.TrimSpace(bw.AgentType)
@@ -87,7 +94,9 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			LatestTaskId:   strPtr(bw.LatestJobID),
 			ChildSessionId: strPtr(bw.ChildSessionID),
 			BlueprintPath:  strPtr(strings.TrimSpace(rec.BlueprintPath)),
-			UnreadMessages: int64(bw.UnreadMessageCount),
+			UnreadMessages: unread,
+			RepliesWaiting: int64(bw.RepliesWaiting),
+			ResultsAhead:   rec.ResultsAhead,
 			AttentionRank:  attentionRank,
 			StartedAt:      rec.CreatedAt,
 			UpdatedAt:      bw.UpdatedAt,
@@ -99,6 +108,35 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
 	gaps := append(d.gap(recordrelations.ReasonWithheld, hidden), d.gap(recordrelations.ReasonUnreadable, unreadable)...)
 	return out, gaps, nil
+}
+
+// readerRole is the side of a worker's messages this invocation reads as.
+func (d Deps) readerRole() workerrecords.Role {
+	if d.IsWorker {
+		return workerrecords.RoleWorker
+	}
+	return workerrecords.RoleCoordinator
+}
+
+// unreadBy reports whether m is outstanding for this invocation's reader.
+func (d Deps) unreadBy(m workerrecords.Message, state workerrecords.MessageState) bool {
+	return m.RecipientRole == d.readerRole() && state.Read == workerrecords.ReadStateUnread
+}
+
+func (d Deps) unreadForReader(ctx context.Context, workerID string) (int64, error) {
+	_, msgs, err := d.Workers.WorkerRounds(ctx, workerID)
+	if err != nil {
+		return 0, err
+	}
+	states, err := d.Workers.MessageStates(ctx, workerID)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, m := range msgs {
+		n += boolInt64(d.unreadBy(m, states[m.Seq]))
+	}
+	return n, nil
 }
 
 func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, []recordrelations.Incomplete, error) {

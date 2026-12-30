@@ -157,6 +157,9 @@ type WorkerRosterSource interface {
 	WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error)
 	WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error)
 	WorkerTouchedPaths(ctx context.Context, jobID string) (paths []layeredfs.QualifiedPath, complete bool, err error)
+	// MessageStates returns each of a worker's messages' standing with its
+	// recipient, keyed by sequence.
+	MessageStates(ctx context.Context, workerID string) (map[int64]workerrecords.MessageState, error)
 	Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 

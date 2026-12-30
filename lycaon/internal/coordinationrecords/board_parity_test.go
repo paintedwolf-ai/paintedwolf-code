@@ -28,6 +28,7 @@ type stubWorkerSource struct {
 	roundChanges map[string]workerstate.ResultChange
 	messages     map[string][]workerrecords.Message
 	touches      *workerworkspace.TouchLedger
+	states       map[string]map[int64]workerrecords.MessageState
 	reservations []api.BoardReservationEntry
 }
 
@@ -59,6 +60,9 @@ func (s *stubWorkerSource) WorkerTouchedPaths(_ context.Context, jobID string) (
 	}
 	paths, complete := s.touches.Lookup(jobID)
 	return paths, complete, nil
+}
+func (s *stubWorkerSource) MessageStates(_ context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
+	return s.states[workerID], nil
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil

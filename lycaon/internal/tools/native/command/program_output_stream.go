@@ -34,12 +34,12 @@ type programStream struct {
 	admission tooloutput.SpillAdmission
 	ctx       context.Context
 	truncated bool
-	mappings  *sourceMappingBuffer
+	mappings  *commandprogram.MappingBuffer
 	hostSpans []hostOriginSpan
 }
 
 func newProgramStream(ctx context.Context, limit int64, admission tooloutput.SpillAdmission, memory *toolcontract.ProgramMemory) *programStream {
-	return &programStream{ctx: ctx, limit: limit, admission: admission, mappings: newSourceMappingBuffer(ctx, memory)}
+	return &programStream{ctx: ctx, limit: limit, admission: admission, mappings: commandprogram.NewMappingBuffer(ctx, memory)}
 }
 
 func (r *ProgramRuntime) newProgramStreams(ctx context.Context, run *programRun) (*programStream, *programStream) {
@@ -70,7 +70,7 @@ func (s *programStream) WriteHost(p []byte) (int, error) {
 }
 
 func (s *programStream) MappingAdmission() (context.Context, *toolcontract.ProgramMemory) {
-	return s.ctx, s.mappings.memory
+	return s.mappings.Admission()
 }
 
 func (s *programStream) WriteLocated(p []byte) (int, int64, error) {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 
@@ -63,6 +64,8 @@ type ProgramRuntime struct {
 	Provenance ProgramProvenance
 	// SourceObserver confirms delivered source windows into the evidence ledger.
 	SourceObserver invocation.ProgramSourceObserver
+	// UnreadMessages finds the worker messages a program's output may complete.
+	UnreadMessages messagereads.Unread
 	// Owners composes one program's host owner set from its root directory frame.
 	Owners func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (ProgramOwners, error)
 	// Ports reads host listeners and their holders for lsof.

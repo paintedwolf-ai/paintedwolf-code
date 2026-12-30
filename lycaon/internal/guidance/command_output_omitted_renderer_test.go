@@ -23,7 +23,7 @@ func siteOverlayRenderer(t *testing.T, body string) *prompts.GuidanceRenderer {
 func renderOmittedNotice(t *testing.T) (string, error) {
 	t.Helper()
 	reach := promptstest.StockToolReach(t, toolreach.ProgramTool)
-	return RenderCommandOutputOmitted(t.Context(), reach, "10", "1 KB", "@output/prog.stdout", 2, 3, 20, 400, true)
+	return RenderCommandOutputOmitted(t.Context(), reach, "10", "1 KB", "@output/prog.stdout", 2, 3, 20, 400, true, "")
 }
 
 func TestRenderCommandOutputOmittedUsesTheConfiguredRenderer(t *testing.T) {

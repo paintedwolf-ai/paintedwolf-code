@@ -1,17 +1,16 @@
-package command
+package commandprogram
 
 import (
 	"context"
 	"math"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// Source attribution is optional. Its retained capacity shares program state;
+// MappingBuffer collects source attribution, which is optional. Its retained capacity shares program state;
 // losing admission removes attribution, never the actual command bytes.
-type sourceMappingBuffer struct {
+type MappingBuffer struct {
 	ctx        context.Context
 	memory     *toolcontract.ProgramMemory
 	values     []toolcontract.StreamSourceMapping
@@ -20,11 +19,23 @@ type sourceMappingBuffer struct {
 	disabled   bool
 }
 
-func newSourceMappingBuffer(ctx context.Context, memory *toolcontract.ProgramMemory) *sourceMappingBuffer {
-	return &sourceMappingBuffer{ctx: ctx, memory: memory, disabled: memory == nil}
+func NewMappingBuffer(ctx context.Context, memory *toolcontract.ProgramMemory) *MappingBuffer {
+	return &MappingBuffer{ctx: ctx, memory: memory, disabled: memory == nil}
 }
 
-func (b *sourceMappingBuffer) Append(m toolcontract.StreamSourceMapping) {
+// Admission returns the context and memory the buffer reserves its capacity with.
+func (b *MappingBuffer) Admission() (context.Context, *toolcontract.ProgramMemory) {
+	return b.ctx, b.memory
+}
+
+// Values are the collected mappings, valid until the buffer changes.
+func (b *MappingBuffer) Values() []toolcontract.StreamSourceMapping { return b.values }
+
+// Closed reports whether the buffer takes no more mappings.
+func (b *MappingBuffer) Closed() bool { return b.disabled }
+
+// Append adds a mapping, joined to the last one when it continues it.
+func (b *MappingBuffer) Append(m toolcontract.StreamSourceMapping) {
 	if b.disabled || m.OutputEndByte <= m.OutputStartByte || m.SourceEndByte <= m.SourceStartByte {
 		return
 	}
@@ -65,14 +76,16 @@ func (b *sourceMappingBuffer) Append(m toolcontract.StreamSourceMapping) {
 	b.values = append(b.values, m)
 }
 
-func (b *sourceMappingBuffer) Snapshot(ctx context.Context, length int64) (*commandprogram.MappingLease, error) {
+// Snapshot projects the mappings of the first length output bytes.
+func (b *MappingBuffer) Snapshot(ctx context.Context, length int64) (*MappingLease, error) {
 	if b.disabled {
-		return &commandprogram.MappingLease{}, nil
+		return &MappingLease{}, nil
 	}
-	return commandprogram.ProjectStreamMappings(ctx, b.memory, b.values, 0, length, commandprogram.MappingExactSlice)
+	return ProjectStreamMappings(ctx, b.memory, b.values, 0, length, MappingExactSlice)
 }
 
-func (b *sourceMappingBuffer) Close() {
+// Close releases the reserved capacity and drops the mappings.
+func (b *MappingBuffer) Close() {
 	if b.release != nil {
 		b.release()
 		b.release = nil

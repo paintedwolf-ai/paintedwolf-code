@@ -392,20 +392,10 @@ func reWindowProgramStream(ctx context.Context, run *programRun, output *screene
 	if budget < 1 {
 		budget = 1
 	}
-	program := run.root.Identity.ProgramID
-	reference := "output:program:" + program + ":" + output.name
-	outputPath := "$output/" + program + "." + output.name
-	complete := !output.stream.truncated && output.spill.Complete
-	sub := output.sample.shrink(budget)
-	inline, window, ranges, err := sub.window(ctx, programRunOutputReach(ctx, run), output.name, reference, outputPath, complete)
-	if err != nil {
+	if err := output.deliver(ctx, run, output.sample.Shrink(budget)); err != nil {
 		return err
 	}
-	window.Limit = outputDeliveryLimit(output.spill.Failure)
 	output.budget = budget
-	output.inline = inline
-	output.window = window
-	output.ranges = ranges
 	return nil
 }
 

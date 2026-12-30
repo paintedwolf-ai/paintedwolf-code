@@ -96,7 +96,7 @@ func (r *ProgramRuntime) screenChangedFiles(ctx context.Context, run *programRun
 		_ = writer.CloseWithError(err)
 		written <- err
 	}()
-	spill, redacted, err := r.retainScreenedOutput(ctx, run, list, "effects", programSpillLimit(run), scope)
+	spill, redacted, err := r.retainScreenedOutput(ctx, run, list, "effects", programSpillLimit(run), scope, nil)
 	// A screen that stopped early leaves the writer blocked on the pipe.
 	_ = list.CloseWithError(io.ErrClosedPipe)
 	if writeErr := <-written; writeErr != nil && !errors.Is(writeErr, io.ErrClosedPipe) {

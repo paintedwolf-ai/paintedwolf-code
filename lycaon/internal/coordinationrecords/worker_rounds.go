@@ -32,7 +32,11 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		if err != nil {
 			return nil, nil, err
 		}
-		out, err = appendRoundHistory(out, w, rounds, messages)
+		states, err := d.Workers.MessageStates(ctx, w.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		out, err = d.appendRoundHistory(out, w, rounds, messages, states)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -43,12 +47,12 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 	return out, nil, nil
 }
 
-func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.Worker, rounds []workerrecords.Round, messages []workerrecords.Message) ([]recordrelations.WorkerRoundsRow, error) {
+func (d Deps) appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.Worker, rounds []workerrecords.Round, messages []workerrecords.Message, states map[int64]workerrecords.MessageState) ([]recordrelations.WorkerRoundsRow, error) {
 	base := recordrelations.WorkerRoundsRow{WorkerId: w.ID, AgentType: strPtr(w.AgentType), ScopeMode: strPtr(w.ScopeMode)}
 	byRound := make(map[int64][]workerrecords.Message)
 	for _, m := range messages {
 		if m.RoundOrdinal == 0 {
-			out = append(out, messageRow(base, m))
+			out = append(out, d.messageRow(base, m, states[m.Seq]))
 		} else {
 			byRound[m.RoundOrdinal] = append(byRound[m.RoundOrdinal], m)
 		}
@@ -56,6 +60,11 @@ func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.W
 	for _, r := range rounds {
 		row := base
 		row.Round = r.Ordinal
+		row.StartedBy = strPtr(string(r.StartedBy))
+		row.NextRefused = strPtr(string(r.NextRefused))
+		if r.NextRound != 0 {
+			row.NextRound = int64Ptr(r.NextRound)
+		}
 		row.Settled = boolInt64(r.SettledAt != "")
 		if changed := r.Changed(); changed != nil {
 			row.Changed = boolInt64(*changed)
@@ -67,7 +76,7 @@ func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.W
 			out = append(out, row)
 		}
 		for _, m := range byRound[r.Ordinal] {
-			out = append(out, messageRow(row, m))
+			out = append(out, d.messageRow(row, m, states[m.Seq]))
 		}
 		delete(byRound, r.Ordinal)
 	}
@@ -77,7 +86,13 @@ func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.W
 	return out, nil
 }
 
-func messageRow(row recordrelations.WorkerRoundsRow, m workerrecords.Message) recordrelations.WorkerRoundsRow {
+func (d Deps) messageRow(row recordrelations.WorkerRoundsRow, m workerrecords.Message, state workerrecords.MessageState) recordrelations.WorkerRoundsRow {
+	row.Unread = boolInt64(d.unreadBy(m, state))
+	row.ReadState = strPtr(string(state.Read))
+	row.ReadAt = strPtr(state.ReadAt)
+	if state.OpenedRound != 0 && state.OpenedRound != m.RoundOrdinal {
+		row.OpenedRound = int64Ptr(state.OpenedRound)
+	}
 	row.Seq = m.Seq
 	row.FromActor = string(m.SenderRole)
 	row.Text = strPtr(m.Body)

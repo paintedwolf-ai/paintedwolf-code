@@ -153,7 +153,7 @@ func TestMaxSizeInstructionBacklogDrains(t *testing.T) {
 			opened[inst.Seq]++
 			refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: inst.Seq})
 		}
-		_, err = f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, "resp-"+jobID)
+		_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: refs}, "resp-"+jobID)
 		testutil.FailErr(t, "record reads", err)
 		f.settle(t, jobID, "")
 	}

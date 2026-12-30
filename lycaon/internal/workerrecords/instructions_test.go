@@ -64,11 +64,11 @@ func TestUnshownInstructionsOpenTheNextRound(t *testing.T) {
 	if len(page.Messages) != 1 || page.Messages[0].Body != "keep the old test name" || page.Messages[0].RoundOrdinal != 2 {
 		t.Fatalf("round 2 page = %+v", page.Messages)
 	}
-	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{
 		{WorkerID: w.WorkerID, Seq: m1.Seq},
 		{WorkerID: w.WorkerID, Seq: start.InstructionSeq},
 		{WorkerID: w.WorkerID, Seq: page.Messages[0].Seq},
-	}, workerrecords.ReadSourcePresented, "resp-r2")
+	}}, "resp-r2")
 	testutil.FailErr(t, "record round 2 reads", err)
 	f.settle(t, "job-2", "")
 	remaining, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes})

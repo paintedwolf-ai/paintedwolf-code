@@ -352,7 +352,7 @@ func newWatchPromptHarness(t *testing.T, completions ...*modelcall.Completion) *
 		}
 		return out, nil
 	}
-	deps.Context.CommitTurnContext = func(ctx context.Context, sessionID, _ string) error {
+	deps.Context.CommitTurnContext = func(ctx context.Context, sessionID, _ string, _ []api.Message) error {
 		if h.pendingWatch.DeliveryID == "" {
 			return nil
 		}

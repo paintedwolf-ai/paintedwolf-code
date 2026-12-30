@@ -173,12 +173,15 @@ LEFT JOIN worker_round_openings o
   ON o.worker_id = m.worker_id AND o.round = sqlc.narg(round_ordinal) AND o.seq = m.seq
 LEFT JOIN worker_message_reads r
   ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = sqlc.arg(recipient_role)
   AND m.seq > sqlc.arg(after_seq)
   AND (sqlc.narg(max_seq) IS NULL OR m.seq <= sqlc.narg(max_seq))
   AND (CAST(sqlc.arg(exclude_openings) AS INTEGER) = 0 OR o.seq IS NULL)
   AND r.seq IS NULL
+  AND b.seq IS NULL
 ORDER BY m.seq LIMIT sqlc.arg(page_limit);
 
 -- name: InsertWorkerMessageRead :execrows
@@ -194,6 +197,14 @@ SELECT worker_id, seq, reader_session_id, read_at, source, ref
 FROM worker_message_reads
 WHERE worker_id = sqlc.arg(worker_id) AND reader_session_id = sqlc.arg(reader_session_id)
 ORDER BY seq;
+
+-- name: InsertWorkerMessageBlock :execrows
+INSERT OR IGNORE INTO worker_message_blocks (
+    worker_id, seq, reader_session_id, reason, at
+) VALUES (
+    sqlc.arg(worker_id), sqlc.arg(seq), sqlc.arg(reader_session_id),
+    sqlc.arg(reason), sqlc.arg(at)
+);
 
 -- name: InsertWorkerRoundOpening :exec
 INSERT OR IGNORE INTO worker_round_openings (worker_id, round, seq)
@@ -220,6 +231,8 @@ SELECT CAST(EXISTS (
                       WHERE o.worker_id = r.worker_id AND o.round = r.ordinal AND o.seq = m.seq)
       AND NOT EXISTS (SELECT 1 FROM worker_message_reads d
                       WHERE d.worker_id = r.worker_id AND d.seq = m.seq AND d.reader_session_id = w.child_session_id)
+      AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b
+                      WHERE b.worker_id = r.worker_id AND b.seq = m.seq AND b.reader_session_id = w.child_session_id)
 ) AS INTEGER) AS unread;
 
 -- name: UpdateWorkerProfile :execrows
@@ -583,9 +596,12 @@ FROM workers w
 JOIN worker_messages m ON m.worker_id = w.id
 LEFT JOIN worker_message_reads r
   ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE w.session_id = sqlc.arg(session_id)
   AND m.recipient_role = 'coordinator'
   AND r.seq IS NULL
+  AND b.seq IS NULL
 GROUP BY w.id, w.name, w.created_at
 ORDER BY oldest_unread_at, w.created_at, w.id;
 
@@ -614,9 +630,12 @@ SELECT COUNT(*)
 FROM worker_messages m
 LEFT JOIN worker_message_reads r
   ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = 'coordinator'
-  AND r.seq IS NULL;
+  AND r.seq IS NULL
+  AND b.seq IS NULL;
 
 -- name: InsertWorkerMessageReply :exec
 INSERT INTO worker_message_replies (worker_id, message_seq, reply_to_seq)
@@ -668,6 +687,12 @@ WHERE r.worker_id = sqlc.arg(worker_id)
   AND r.state = 'waiting'
   AND m.recipient_role = 'coordinator';
 
+-- name: ListWorkerMessageBlocksByReader :many
+SELECT worker_id, seq, reader_session_id, reason, at
+FROM worker_message_blocks
+WHERE worker_id = sqlc.arg(worker_id) AND reader_session_id = sqlc.arg(reader_session_id)
+ORDER BY seq;
+
 -- name: ListWorkerLatestRoundOpenings :many
 SELECT seq, CAST(MAX(round) AS INTEGER) AS opened_round
 FROM worker_round_openings
@@ -679,6 +704,7 @@ ORDER BY seq;
 SELECT CAST(
     (SELECT COUNT(*) FROM worker_messages m WHERE m.worker_id = w.id) +
     (SELECT COUNT(*) FROM worker_message_reads r WHERE r.worker_id = w.id) +
+    (SELECT COUNT(*) FROM worker_message_blocks b WHERE b.worker_id = w.id) +
     (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'waiting') +
     2 * (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'answered') +
     2 * (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'ended') +

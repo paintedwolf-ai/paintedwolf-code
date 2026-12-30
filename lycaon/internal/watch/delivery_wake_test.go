@@ -128,7 +128,7 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 	if block1 == "" || block1 != blockRetry {
 		t.Fatalf("expected identical replayed watch block:\nfirst=%q\nretry=%q", block1, blockRetry)
 	}
-	testutil.FailErr(t, "commit turn context", eng.CommitTurnContext(t.Context(), coordSess.ID, "resp-1"))
+	testutil.FailErr(t, "commit turn context", eng.CommitTurnContext(t.Context(), coordSess.ID, "resp-1", nil))
 	eng.EndPromptTurn(coordSess.ID)
 
 	view, err := store.Inspect(t.Context(), owner, rec.Handle)
@@ -160,7 +160,7 @@ func TestCollectCoordinatorAndWorkerAssemblyResourcePresenceAndFailedRender(t *t
 	if got := findWatchBlock(wMsgs); !strings.Contains(got, wRec.Handle) {
 		t.Fatalf("worker prompt missing collected watch block: %q", got)
 	}
-	testutil.FailErr(t, "commit worker turn context", eng.CommitTurnContext(t.Context(), workerSess.ID, "w-resp-1"))
+	testutil.FailErr(t, "commit worker turn context", eng.CommitTurnContext(t.Context(), workerSess.ID, "w-resp-1", nil))
 	eng.EndPromptTurn(workerSess.ID)
 }
 

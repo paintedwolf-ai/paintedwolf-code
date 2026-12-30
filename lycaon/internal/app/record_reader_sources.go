@@ -122,6 +122,14 @@ func (s appWorkerRosterSource) WorkerTouchedPaths(_ context.Context, jobID strin
 	return paths, complete, nil
 }
 
+func (s appWorkerRosterSource) MessageStates(ctx context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
+	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
+		return nil, nil
+	}
+	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
+	return s.records.Messages.MessageStates(ctx, actor, workerID)
+}
+
 func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
 	if s.reservations == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil

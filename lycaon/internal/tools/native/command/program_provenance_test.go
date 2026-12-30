@@ -251,7 +251,7 @@ func TestProducerStreamRecordsMappingsOnlyForMappedSinks(t *testing.T) {
 	_, err := wrapped.Output.Write([]byte("abcd"))
 	testutil.FailErr(t, "write mapped output", err)
 	testutil.FailErr(t, "record mapping", recorder.RecordSourceMapping(toolcontract.StreamSourceMapping{OutputEndByte: 4, SourceStartByte: 10, SourceEndByte: 14}))
-	if got := stream.mappings.values; len(got) != 1 || got[0].SourceStartByte != 10 || got[0].OutputEndByte != 4 {
+	if got := stream.mappings.Values(); len(got) != 1 || got[0].SourceStartByte != 10 || got[0].OutputEndByte != 4 {
 		t.Fatalf("recorded mappings=%+v", got)
 	}
 	view := newChildStreamView(wrapped.Output)

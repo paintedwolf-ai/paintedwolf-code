@@ -16,22 +16,13 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
-
-func sedStreamAdmittedReach(t testing.TB) toolreach.Request {
-	t.Helper()
-	return promptstest.StockToolReach(t, toolreach.ProgramTool).WithPrograms(func(name string) bool {
-		return name == "sed"
-	})
-}
 
 type outputSpillAccount struct{ held int64 }
 
@@ -104,22 +95,6 @@ func TestProgramStreamMarksTruncatedWhenContextCanceledMidProgram(t *testing.T) 
 	}
 }
 
-func TestOutputWindowDoesNotSplitLongLinesAndNamesIncompleteCopy(t *testing.T) {
-	data := strings.Repeat("x", 20000) + "\nsummary\n"
-	sample, err := sampleOutput(strings.NewReader(data), 12<<10)
-	testutil.FailErr(t, "sample long line", err)
-	rendered, window, parts, err := sample.window(t.Context(), sedStreamAdmittedReach(t), "stdout", "output:fixture", "$output/fixture.stdout", false)
-	testutil.FailErr(t, "render long line", err)
-	if window.HeadEndByte != 0 || window.TailStartLine != 2 || window.OmittedLines != 1 || window.Complete || !strings.HasSuffix(rendered, "summary\n") || strings.Contains(rendered, "full output:") {
-		t.Fatalf("window=%+v rendered=%q", window, rendered)
-	}
-	for _, part := range parts {
-		if strings.Contains(string(part.data), "x") {
-			t.Fatal("partial source line delivered")
-		}
-	}
-}
-
 func (s *programStream) snapshot(t *testing.T) io.Reader {
 	t.Helper()
 	reader, _, err := s.snapshotInput()
@@ -154,7 +129,7 @@ func TestChildMappingsFollowInterleavedWrites(t *testing.T) {
 	}
 	mapping := toolcontract.StreamSourceMapping{OutputStartByte: 0, OutputEndByte: 4, SourceStartByte: 10, SourceEndByte: 14}
 	testutil.FailErr(t, "project first writer", first.RecordSourceMapping(mapping))
-	got := stream.mappings.values
+	got := stream.mappings.Values()
 	if len(got) != 2 || got[0].OutputStartByte != 0 || got[0].OutputEndByte != 2 || got[1].OutputStartByte != 4 || got[1].SourceStartByte != 12 {
 		t.Fatalf("interleaved mapping=%+v", got)
 	}
@@ -169,27 +144,6 @@ func TestProgramStreamSessionQuotaProducesHostLimit(t *testing.T) {
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "session_spill_bytes" || !stream.truncated {
 		t.Fatalf("quota rejection=%v", err)
-	}
-}
-
-func TestNoticeReportsExactWindowAndContinuation(t *testing.T) {
-	for _, complete := range []bool{false, true} {
-		sample, err := sampleOutput(strings.NewReader("one\ntwo\nthree\nfour\n"), 12)
-		testutil.FailErr(t, "sample notice fixture", err)
-		rendered, window, _, err := sample.window(t.Context(), sedStreamAdmittedReach(t), "stdout", "output:fixture", "$output/fixture.stdout", complete)
-		testutil.FailErr(t, "render notice fixture", err)
-		label := "full output:"
-		if !complete {
-			label = "saved output is incomplete:"
-		}
-		total := "4 lines (19 bytes); "
-		if !complete {
-			total = "saved " + total
-		}
-		want := "one\n... 2 lines (10 bytes) omitted from " + total + label + " $output/fixture.stdout (sed -n '2,3p' \"$output/fixture.stdout\") ...\nfour\n"
-		if rendered != want || window.HeadEndLine != 1 || window.TailStartLine != 4 || window.OmittedBytes != 10 || window.Complete != complete {
-			t.Fatalf("output=%q window=%+v", rendered, window)
-		}
 	}
 }
 
@@ -216,7 +170,7 @@ func TestConcurrentEqualBytesRetainOnlyTheirWriterSource(t *testing.T) {
 	workers.Wait()
 	covered := make([]string, 200)
 	counts := map[string]int{}
-	for _, mapping := range stream.mappings.values {
+	for _, mapping := range stream.mappings.Values() {
 		if mapping.OutputEndByte-mapping.OutputStartByte != mapping.SourceEndByte-mapping.SourceStartByte {
 			t.Fatalf("changed span: %+v", mapping)
 		}
@@ -290,7 +244,7 @@ func TestNestedEqualBytesUseTheirActualWriteCoordinates(t *testing.T) {
 		pin := toolcontract.SourcePin{SourceID: []string{"disk:r1/second", "disk:r1/first"}[n], Revision: "sha256:" + strings.Repeat("a", 64), Representation: toolcontract.UTF8SourceBytes, SHA256: strings.Repeat("a", 64), EndByte: 4}
 		testutil.FailErr(t, "nested mapping", view.RecordSourceMapping(toolcontract.StreamSourceMapping{Source: pin, OutputEndByte: 4, SourceEndByte: 4}))
 	}
-	got := stream.mappings.values
+	got := stream.mappings.Values()
 	if len(got) != 2 || got[0].OutputStartByte != 8 || got[0].OutputEndByte != 12 || got[1].OutputStartByte != 4 || got[1].OutputEndByte != 8 {
 		t.Fatalf("equal bytes acquired wrong coordinates: %+v", got)
 	}

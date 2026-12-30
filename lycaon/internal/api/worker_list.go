@@ -232,6 +232,14 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
+	coordBlocks, err := records.Messages.Blocks(ctx, actor, page.Worker.ID, actor.SessionID)
+	if err != nil {
+		return wire.WorkerHistoryResponse{}, err
+	}
+	workerBlocks, err := records.Messages.Blocks(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
+	if err != nil {
+		return wire.WorkerHistoryResponse{}, err
+	}
 	roundOpenings, err := records.Messages.LatestRoundOpenings(ctx, actor, page.Worker.ID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
@@ -247,7 +255,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	messages := make([]wire.WorkerHistoryMessage, 0, len(page.Messages))
 	for i := len(page.Messages) - 1; i >= 0; i-- {
 		m := page.Messages[i]
-		messages = append(messages, projectHistoryMessage(m, coordReads, workerReads, roundOpenings))
+		messages = append(messages, projectHistoryMessage(m, coordReads, workerReads, coordBlocks, workerBlocks, roundOpenings))
 	}
 	return wire.WorkerHistoryResponse{
 		WorkerID:       page.Worker.ID,
@@ -383,6 +391,7 @@ func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, j
 func projectHistoryMessage(
 	m workerrecords.Message,
 	coordReads, workerReads map[int64]workerrecords.MessageRead,
+	coordBlocks, workerBlocks map[int64]workerrecords.MessageBlock,
 	roundOpenings map[int64]int64,
 ) wire.WorkerHistoryMessage {
 	var replyTo []int
@@ -404,13 +413,19 @@ func projectHistoryMessage(
 		CreatedAt:    m.CreatedAt,
 	}
 	reads := coordReads
+	blocks := coordBlocks
 	if m.RecipientRole == workerrecords.RoleWorker {
 		reads = workerReads
+		blocks = workerBlocks
 	}
 	if read, ok := reads[m.Seq]; ok && read.ReadAt != "" {
 		out.Read = true
 		out.ReadState = wire.WorkerMessageReadStateRead
 		out.ReadAt = read.ReadAt
+	} else if block, ok := blocks[m.Seq]; ok {
+		out.Read = false
+		out.ReadState = wire.WorkerMessageReadStateBlocked
+		out.BlockedReason = wire.WorkerMessageBlockReason(block.Reason)
 	} else {
 		out.Read = false
 		out.ReadState = wire.WorkerMessageReadStateUnread
