@@ -286,7 +286,7 @@ func TestWriteWorkerEnrichmentBindsPersistedBranchRoots(t *testing.T) {
 		return branch, nil
 	})
 	defer service.Close()
-	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "write-job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}}
+	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "write-job", ParentSessionID: "parent", ChildSessionID: "child", WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}}
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
 	out, err := service.Enrich(t.Context(), &api.Session{ID: "child", ParentSessionID: "parent"}, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "write-job"}})
@@ -400,5 +400,32 @@ func TestWorkerEnrichBindsAuthoritativeRecordsTopology(t *testing.T) {
 		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-1"},
 	}); err == nil {
 		t.Fatal("review assignment lookup error must fail closed")
+	}
+}
+
+func TestWorkerCannotUseAnotherJobsBranch(t *testing.T) {
+	for _, tc := range []struct {
+		name, active, child, parent string
+	}{
+		{"job", "other-job", "child", "parent"},
+		{"child", "job", "other-child", "parent"},
+		{"parent", "job", "child", "other-parent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := New(nil, nil, func(string) (tools.BranchWorkspace, error) {
+				t.Fatal("reached the other branch")
+				return nil, nil
+			})
+			service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{
+				ID: "job", ParentSessionID: "parent", ChildSessionID: "child", WorkspaceRoot: t.TempDir(),
+				Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+			}})
+			ctx := workercontext.WithJob(t.Context(), tc.active)
+			got, err := service.Enrich(ctx, &api.Session{ID: tc.child, ParentSessionID: tc.parent},
+				tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job"}})
+			if !errors.Is(err, ErrTaskUnavailable) || got.Source.WorkerBranchID != "" || got.Source.WorkerBranchRoot != "" {
+				t.Fatalf("other branch = %q, %q, %v", got.Source.WorkerBranchID, got.Source.WorkerBranchRoot, err)
+			}
+		})
 	}
 }

@@ -62,7 +62,7 @@ func (p Prepared) prepareWorktree(ctx context.Context) error {
 
 func (p Prepared) mutations() native.GitMutations {
 	return native.GitMutations{
-		Git: p.owners.Git, Boundary: p.owners.Boundary, PrivateGit: p.owners.PrivateGit,
+		Git: p.owners.Git, Boundary: p.owners.Boundary, View: p.view,
 		BeforeWorktree: p.saveWorktreeDrafts,
 	}
 }

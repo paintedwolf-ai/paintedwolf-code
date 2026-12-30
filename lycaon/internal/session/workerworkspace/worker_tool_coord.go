@@ -39,8 +39,11 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	parentID := strings.TrimSpace(sess.ParentSessionID)
 	jobID := strings.TrimSpace(tctx.Identity.WorkerJobID)
-	if jobID == "" {
-		jobID = workercontext.Job(ctx)
+	if active := workercontext.Job(ctx); active != "" {
+		if jobID != "" && jobID != active {
+			return tctx, ErrTaskUnavailable
+		}
+		jobID = active
 	}
 	if m == nil || m.tasks == nil {
 		if jobID == "" {
@@ -58,6 +61,9 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	if !found || task == nil {
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
 	}
+	if task.ID != jobID || task.ChildSessionID != "" && task.ChildSessionID != sess.ID || task.ParentSessionID != "" && task.ParentSessionID != parentID {
+		return tctx, ErrTaskUnavailable
+	}
 	kind := workerrecords.WorkspaceKindOf(task)
 	if kind == api.WorkerWorkspaceKindUnreadable {
 		return tctx, fmt.Errorf("%w: workspace kind unreadable", ErrTaskUnavailable)
@@ -73,6 +79,9 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 		}
 		if claimed == nil || strings.TrimSpace(claimed.WorkspaceRoot) == "" {
 			return tctx, fmt.Errorf("claim worker branch returned no folder")
+		}
+		if claimed.ID != jobID {
+			return tctx, ErrTaskUnavailable
 		}
 		task = claimed
 	}
@@ -107,8 +116,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	tctx.Source.WorkerCoord = m
 	// A write worker's branch is its own; a reviewer's view is read-only.
 	if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
-		tctx, err = m.bindTaskFolder(ctx, tctx, task, root, sess.ID)
-		if err != nil {
+		if err := m.bindTaskBranch(ctx, &tctx, task, sess.ID); err != nil {
 			return tctx, err
 		}
 	}
@@ -277,8 +285,7 @@ func (m *Service) EnsureBranch(ctx context.Context, tctx tools.ToolContext) (too
 		return tctx, nil
 	}
 	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
-	tctx, err = m.bindTaskFolder(ctx, tctx, task, root, "")
-	if err != nil {
+	if err := m.bindTaskBranch(ctx, &tctx, task, tctx.Identity.SessionID); err != nil {
 		return tctx, err
 	}
 	m.EnsureTracker(jobID, "", task.WorkspacePath, root, tctx.Source.Roots)
@@ -290,36 +297,6 @@ func (m *Service) checkBranch(ctx context.Context, root string) error {
 		return fmt.Errorf("worker branch service unavailable")
 	}
 	return m.branches.CheckFolder(ctx, root)
-}
-
-func (m *Service) bindTaskFolder(ctx context.Context, tctx tools.ToolContext, task *api.WorkerTask, root, sessionID string) (tools.ToolContext, error) {
-	if err := m.checkBranch(ctx, root); err != nil {
-		tctx.Source.BranchWorkspace = nil
-		return tctx, err
-	}
-	layout, err := workspace.LoadBranchLayout(root)
-	if err != nil {
-		tctx.Source.BranchWorkspace = nil
-		return tctx, err
-	}
-	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
-	tctx.Source.WorkerSourceRoots = workerSourceRootPaths(layout.Roots)
-	tctx.Source.Roots = layout.Roots
-	tctx.Source.WorkerBranchRoot, tctx.Source.WorkerBranchName = root, workspace.BranchName(root)
-	tctx.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
-	tctx.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
-	tctx.Source.WorkerBaselinePath = task.WorkspaceBaselinePath
-	branchState, err := m.branchState(root)
-	if err != nil {
-		return tctx, err
-	}
-	tctx.Source.BranchWorkspace = branchState
-	if !tctx.Source.ReadOnly {
-		if _, err := m.BindPreparedBranch(root, task.ID, sessionID); err != nil {
-			return tctx, err
-		}
-	}
-	return tctx, nil
 }
 
 func workerSourceRootPaths(roots []projectroot.RootRef) []string {
