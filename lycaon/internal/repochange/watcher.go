@@ -527,7 +527,6 @@ func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
 }
 
 func (w *worktreeWatcher) handleWatcherResync(ctx context.Context) {
-	w.bumpLossEpoch()
 	w.refs.arm(ctx)
 	w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
 }
