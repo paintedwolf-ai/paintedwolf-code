@@ -254,13 +254,17 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 			},
 			nil,
 		)
+		failReceipt := findReceipt(t, history, "c-fail")
 		editReceipt := findReceipt(t, history, "c-edit")
 		passReceipt := findReceipt(t, history, "c-pass")
-		if editReceipt.SettledAt == nil {
-			t.Fatal("real-loop edit receipt missing settled_at")
+		if failReceipt.SettledAt == nil || editReceipt.SettledAt == nil {
+			t.Fatal("real-loop fail/edit receipt missing settled_at")
 		}
-		// Simulate an overlapping pass that started before the edit settled.
-		passReceipt.StartedAt = editReceipt.SettledAt.Add(-time.Second)
+		// Place edit settlement strictly after fail settlement, and start pass strictly
+		// between fail settlement and edit settlement so only the edit-settled rule blocks clearing.
+		editSettled := failReceipt.SettledAt.Add(2 * time.Second)
+		editReceipt.SettledAt = &editSettled
+		passReceipt.StartedAt = failReceipt.SettledAt.Add(time.Second)
 
 		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
 		if msg.Content == "" {
