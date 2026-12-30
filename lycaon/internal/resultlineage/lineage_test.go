@@ -388,3 +388,70 @@ func TestAStartLeavesOutOnlyRejectedWork(t *testing.T) {
 	}
 	each(0)
 }
+
+func TestDuplicateAndContradictedClaimsAndUnknownMiddleCheckpoint(t *testing.T) {
+	t.Run("duplicate_claim_is_unaccounted", func(t *testing.T) {
+		stored := map[string]resultlineage.Checkpoint{
+			"cp-shared": {Parents: nil, Publisher: "lane-1"},
+			"cp-child":  {Parents: []string{"cp-shared"}, Publisher: "lane-2"},
+		}
+		l := resultlineage.New([]resultlineage.Result{
+			{JobID: "job-a", WorkerID: "w1", CheckpointID: "cp-shared", Status: api.WorkerMergeStatusPending},
+			{JobID: "job-b", WorkerID: "w2", CheckpointID: "cp-shared", Status: api.WorkerMergeStatusPending},
+			{JobID: "job-c", WorkerID: "w3", CheckpointID: "cp-child", Status: api.WorkerMergeStatusPending},
+		}, func(id string) (resultlineage.Checkpoint, error) {
+			return stored[id], nil
+		})
+		line, err := l.Of("job-c")
+		if err != nil {
+			t.Fatalf("Of(job-c): %v", err)
+		}
+		if line.Obstacle == nil || line.Obstacle.Block != resultlineage.BlockUnknown || line.Obstacle.CheckpointID != "cp-shared" {
+			t.Fatalf("duplicate claim obstacle = %+v, want BlockUnknown for cp-shared", line.Obstacle)
+		}
+		_, unread := l.CarriedBy("job-a")
+		if !slices.Contains(unread, "job-c") {
+			t.Fatalf("CarriedBy(job-a) unread = %v, want job-c", unread)
+		}
+	})
+
+	t.Run("contradicted_job_publisher_is_unaccounted", func(t *testing.T) {
+		stored := map[string]resultlineage.Checkpoint{
+			"cp-1":     {Parents: nil, Publisher: "job-real"},
+			"cp-child": {Parents: []string{"cp-1"}, Publisher: "job-child"},
+		}
+		l := resultlineage.New([]resultlineage.Result{
+			{JobID: "job-real", Status: api.WorkerMergeStatusPending},
+			{JobID: "job-wrong", CheckpointID: "cp-1", Status: api.WorkerMergeStatusPending},
+			{JobID: "job-child", CheckpointID: "cp-child", Status: api.WorkerMergeStatusPending},
+		}, func(id string) (resultlineage.Checkpoint, error) {
+			return stored[id], nil
+		})
+		line, err := l.Of("job-child")
+		if err != nil {
+			t.Fatalf("Of(job-child): %v", err)
+		}
+		if line.Obstacle == nil || line.Obstacle.Block != resultlineage.BlockUnknown || line.Obstacle.CheckpointID != "cp-1" {
+			t.Fatalf("contradicted publisher obstacle = %+v, want BlockUnknown for cp-1", line.Obstacle)
+		}
+	})
+
+	t.Run("unclaimed_middle_checkpoint_marks_carrier_unread", func(t *testing.T) {
+		stored := map[string]resultlineage.Checkpoint{
+			"cp-base":   {Parents: nil},
+			"cp-middle": {Parents: []string{"cp-base"}},
+			"cp-child":  {Parents: []string{"cp-middle"}},
+		}
+		l := resultlineage.New([]resultlineage.Result{
+			{JobID: "job-base", CheckpointID: "cp-base", Status: api.WorkerMergeStatusPending},
+			{JobID: "job-other", CheckpointID: "cp-other", Status: api.WorkerMergeStatusPending},
+			{JobID: "job-child", CheckpointID: "cp-child", Status: api.WorkerMergeStatusPending},
+		}, func(id string) (resultlineage.Checkpoint, error) {
+			return stored[id], nil
+		})
+		carriers, unread := l.CarriedBy("job-other")
+		if len(carriers) != 0 || !slices.Contains(unread, "job-child") {
+			t.Fatalf("CarriedBy(job-other) = carriers %v, unread %v, want unread containing job-child", carriers, unread)
+		}
+	})
+}
