@@ -322,9 +322,6 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 	if err != nil {
 		return err
 	}
-	if p.request.Kind == "stage" {
-		p.expectedStageBefore = filterOperationIndex(indexBefore, p.request.Paths)
-	}
 	out, code, runErr := p.run(ctx, scratch)
 	after, err := readRepositoryState(ctx, scratch)
 	if err != nil {

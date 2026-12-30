@@ -248,7 +248,12 @@ func TestSelectedMutationPreservesUnrelatedConflict(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
 			h := newApplyHarness(t)
-			_, err := h.owners.Git.Operate(t.Context(), h.root, git.OperationRequest{Kind: "stage", Entries: []git.IndexEntry{{Path: "a.txt", Mode: "100644", Stages: &[3][]byte{[]byte("base\n"), []byte("ours\n"), []byte("theirs\n")}}}})
+			oid := strings.TrimSpace(h.git("rev-parse", ":a.txt"))
+			_, err := h.owners.Git.Operate(t.Context(), h.root, git.OperationRequest{
+				Kind:            "stage",
+				Entries:         []git.IndexEntry{{Path: "a.txt", Mode: "100644", Stages: &[3][]byte{[]byte("base\n"), []byte("ours\n"), []byte("theirs\n")}}},
+				ExpectedEntries: []git.ExpectedIndexEntry{{Path: "a.txt", Stage: 0, Mode: "100644", ObjectID: oid}},
+			})
 			testutil.FailErr(t, "seed unrelated conflict", err)
 			before := h.git("ls-files", "--unmerged", "--", "a.txt")
 			args := []string{"git", command, "--", "sub/b.txt"}
@@ -414,7 +419,12 @@ func TestMoveDirectoryVerboseAndDryRun(t *testing.T) {
 func TestRemoveSelectedConflict(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t)
-	_, err := h.owners.Git.Operate(t.Context(), h.root, git.OperationRequest{Kind: "stage", Entries: []git.IndexEntry{{Path: "a.txt", Mode: "100644", Stages: &[3][]byte{[]byte("base\n"), []byte("ours\n"), []byte("theirs\n")}}}})
+	oid := strings.TrimSpace(h.git("rev-parse", ":a.txt"))
+	_, err := h.owners.Git.Operate(t.Context(), h.root, git.OperationRequest{
+		Kind:            "stage",
+		Entries:         []git.IndexEntry{{Path: "a.txt", Mode: "100644", Stages: &[3][]byte{[]byte("base\n"), []byte("ours\n"), []byte("theirs\n")}}},
+		ExpectedEntries: []git.ExpectedIndexEntry{{Path: "a.txt", Stage: 0, Mode: "100644", ObjectID: oid}},
+	})
 	testutil.FailErr(t, "seed conflict", err)
 	got := h.exec("git", "rm", "--", "a.txt")
 	testutil.FailErr(t, "remove selected conflict", got.err)

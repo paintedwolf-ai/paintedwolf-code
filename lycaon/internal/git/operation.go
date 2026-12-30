@@ -37,7 +37,11 @@ type OperationRequest struct {
 	NoCommit bool
 	// Entries are a "stage" operation's exact index changes.
 	Entries []IndexEntry
-	Review  func(context.Context, []RestoreFile) error
+	// ExpectedEntries are the index records from which a "stage" caller
+	// computed its changes. A non-nil empty slice asserts no index entries
+	// exist in the stage scope; nil is refused.
+	ExpectedEntries []ExpectedIndexEntry
+	Review          func(context.Context, []RestoreFile) error
 	// BeforeWorktree prepares inputs after ref planning, outside the repository lease.
 	BeforeWorktree func(context.Context) error
 }

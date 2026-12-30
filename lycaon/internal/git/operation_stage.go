@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -29,6 +30,15 @@ type IndexEntry struct {
 	Stages *[3][]byte
 }
 
+// ExpectedIndexEntry describes one index record a "stage" caller observed
+// before computing its index changes.
+type ExpectedIndexEntry struct {
+	Path     string
+	Stage    int
+	Mode     string
+	ObjectID string
+}
+
 // indexOnly reports kinds that change the index and never the work tree.
 func (r OperationRequest) indexOnly() bool { return r.Kind == "add" || r.Kind == "stage" }
 
@@ -37,6 +47,9 @@ func (p *operationPlan) stageEntries() error {
 	r := p.request
 	if len(r.Entries) == 0 {
 		return operationRefusal("explicit_paths_required")
+	}
+	if r.ExpectedEntries == nil {
+		return operationRefusal("expected_index_required")
 	}
 	paths := make([]string, 0, len(r.Entries))
 	for _, entry := range r.Entries {
@@ -54,8 +67,46 @@ func (p *operationPlan) stageEntries() error {
 	if len(uniquePaths(paths)) != len(paths) {
 		return operationRefusal("duplicate_repository_paths")
 	}
+	if err := validRepositoryPaths(paths, false); err != nil {
+		return err
+	}
+	expected, err := expectedOperationIndex(r.ExpectedEntries)
+	if err != nil {
+		return err
+	}
 	p.request.Paths = paths
-	return validRepositoryPaths(paths, false)
+	p.expectedStageBefore = filterStageScope(expected, paths)
+	return nil
+}
+
+func expectedOperationIndex(entries []ExpectedIndexEntry) (operationIndex, error) {
+	out := make(operationIndex, len(entries))
+	for _, entry := range entries {
+		if entry.Path == "" || strings.ContainsRune(entry.Path, 0) {
+			return nil, operationRefusal("invalid_repository_path", entry.Path)
+		}
+		if err := validRepositoryPaths([]string{entry.Path}, false); err != nil {
+			return nil, err
+		}
+		if entry.Stage < 0 || entry.Stage > 3 {
+			return nil, operationRefusal("invalid_expected_index", entry.Path)
+		}
+		if entry.Mode != "100644" && entry.Mode != "100755" && entry.Mode != "120000" && entry.Mode != "160000" {
+			return nil, operationRefusal("invalid_index_mode", entry.Path)
+		}
+		if !validObjectID(entry.ObjectID) {
+			return nil, operationRefusal("invalid_index_object", entry.Path)
+		}
+		mode, err := strconv.ParseUint(entry.Mode, 8, 32)
+		if err != nil {
+			return nil, operationRefusal("invalid_index_mode", entry.Path)
+		}
+		out[operationIndexKey{path: entry.Path, stage: entry.Stage}] = operationIndexEntry{
+			oid:  entry.ObjectID,
+			mode: indexModeToFileMode(uint32(mode)),
+		}
+	}
+	return out, nil
 }
 
 // runStage writes each entry's blobs and replaces its index entries. Removed
@@ -100,10 +151,10 @@ func (p *operationPlan) runStage(ctx context.Context, dir string) ([]byte, int, 
 			fmt.Fprintf(&info, "%s %s %d\t%s\x00", entry.Mode, oid, i+1, entry.Path)
 		}
 	}
-	if p.expectedStageBefore != nil && p.opts.IndexFile == "" {
-		return p.publishStageUnderIndexLock(ctx, dir, removals, info.Bytes())
+	if p.expectedStageBefore == nil {
+		return nil, 1, operationRefusal("expected_index_required")
 	}
-	return p.applyStageToIndex(ctx, dir, p.opts, removals, info.Bytes())
+	return p.publishStageUnderIndexLock(ctx, dir, removals, info.Bytes())
 }
 
 func (p *operationPlan) applyStageToIndex(ctx context.Context, dir string, baseOpts gitexec.Opts, removals []string, info []byte) ([]byte, int, error) {
@@ -132,11 +183,14 @@ func (p *operationPlan) publishStageUnderIndexLock(ctx context.Context, dir stri
 		Source:   bytes.NewReader(nil),
 		Mode:     0o600,
 	}); err != nil {
-		return nil, 1, fmt.Errorf("lock git index: %w", err)
+		if errors.Is(err, os.ErrExist) {
+			return nil, 1, fmt.Errorf("unable to lock git index: %s already exists; another Git command is running or was interrupted: %w", lockPath, err)
+		}
+		return nil, 1, fmt.Errorf("lock git index %s: %w", lockPath, err)
 	}
 	defer func() { _ = os.Remove(lockPath) }()
 
-	current, err := readOperationIndex(ctx, dir, p.opts, p.request.Paths...)
+	current, err := readStageScopeIndex(ctx, dir, p.opts, p.request.Paths)
 	if err != nil {
 		return nil, 1, err
 	}
@@ -160,7 +214,7 @@ func (p *operationPlan) publishStageUnderIndexLock(ctx context.Context, dir stri
 		if closeErr := errors.Join(copyErr, src.Close()); closeErr != nil {
 			return nil, 1, closeErr
 		}
-	} else if !os.IsNotExist(openErr) {
+	} else if !errors.Is(openErr, os.ErrNotExist) {
 		return nil, 1, openErr
 	}
 
@@ -201,18 +255,56 @@ func resolveGitIndexPath(ctx context.Context, dir string, opts gitexec.Opts) (st
 	return filepath.Join(dir, rel), nil
 }
 
-func filterOperationIndex(idx operationIndex, paths []string) operationIndex {
-	wanted := make(map[string]bool, len(paths))
-	for _, p := range paths {
-		wanted[p] = true
+func readStageScopeIndex(ctx context.Context, dir string, opts gitexec.Opts, paths []string) (operationIndex, error) {
+	if opts.IndexFile == "" && ctx.Err() == nil {
+		fast, ok, err := readOperationIndexFastWithLimit(dir, maxFastOperationIndexBytes)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return filterStageScope(fast, paths), nil
+		}
 	}
+	entries, err := readOperationIndex(ctx, dir, opts, stageScopeQueryPaths(paths)...)
+	if err != nil {
+		return nil, err
+	}
+	return filterStageScope(entries, paths), nil
+}
+
+func stageScopeQueryPaths(paths []string) []string {
+	expanded := make([]string, 0, len(paths))
+	for _, p := range paths {
+		expanded = append(expanded, p)
+		for i := strings.IndexByte(p, '/'); i >= 0; {
+			expanded = append(expanded, p[:i])
+			next := strings.IndexByte(p[i+1:], '/')
+			if next < 0 {
+				break
+			}
+			i += 1 + next
+		}
+	}
+	return uniquePaths(expanded)
+}
+
+func filterStageScope(idx operationIndex, paths []string) operationIndex {
 	out := operationIndex{}
 	for k, v := range idx {
-		if wanted[k.path] {
+		if inStageScope(k.path, paths) {
 			out[k] = v
 		}
 	}
 	return out
+}
+
+func inStageScope(entryPath string, paths []string) bool {
+	for _, p := range paths {
+		if entryPath == p || strings.HasPrefix(entryPath, p+"/") || strings.HasPrefix(p, entryPath+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func operationIndexEqual(a, b operationIndex) bool {

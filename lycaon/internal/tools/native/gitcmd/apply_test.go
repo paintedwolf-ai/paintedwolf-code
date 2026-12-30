@@ -607,3 +607,50 @@ func TestApplyIndexRefusesClobberingConcurrentlyStagedEntry(t *testing.T) {
 		}
 	})
 }
+
+func TestApplyIndexRefusesConflictedPathBeforeWritingWorkTree(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t)
+	testutil.FailErr(t, "seed c.txt", os.WriteFile(filepath.Join(h.root, "c.txt"), []byte("base\n"), 0o644))
+	h.git("add", "c.txt")
+
+	// Seed conflict.txt as an unmerged path (stages 1, 2, 3) in the index.
+	var info bytes.Buffer
+	for stage, body := range map[int]string{1: "base\n", 2: "ours\n", 3: "theirs\n"} {
+		out, code, err := gitexec.Run(t.Context(), h.root, []string{"hash-object", "-w", "--stdin"}, gitexec.Opts{Input: []byte(body)})
+		testutil.FailErr(t, "hash-object", err)
+		if code != 0 {
+			t.Fatalf("hash-object code=%d out=%s", code, out)
+		}
+		info.WriteString("100644 " + strings.TrimSpace(string(out)) + " " + string(rune('0'+stage)) + "\tconflict.txt\x00")
+	}
+	out, code, err := gitexec.Run(t.Context(), h.root, []string{"update-index", "-z", "--index-info"}, gitexec.Opts{Input: info.Bytes()})
+	testutil.FailErr(t, "update-index conflict", err)
+	if code != 0 {
+		t.Fatalf("update-index code=%d out=%s", code, out)
+	}
+
+	// Patch modifies c.txt AND creates conflict.txt (which is unmerged in the index).
+	patch := "diff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1 +1 @@\n-base\n+patched\n" +
+		"diff --git a/conflict.txt b/conflict.txt\nnew file mode 100644\n--- /dev/null\n+++ b/conflict.txt\n@@ -0,0 +1 @@\n+fresh\n"
+	reviewCalled := false
+	h.tc.Files.FileChangeReview = func(_ context.Context, _ []tools.FileChange) error {
+		reviewCalled = true
+		return nil
+	}
+	h.stdin = patch
+	r := h.exec("git", "apply", "--index")
+	h.stdin = ""
+	if r.err != nil || r.result.Status != 1 {
+		t.Fatalf("git apply --index on conflicted path: status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+	}
+	if reviewCalled {
+		t.Fatal("FileChangeReview was called; conflicted path must be refused before publishing work tree files")
+	}
+	if !strings.Contains(r.stderr, "conflict.txt") || !strings.Contains(r.stderr, "unmerged") {
+		t.Fatalf("stderr = %q, want unmerged refusal for conflict.txt", r.stderr)
+	}
+	if got := h.read("c.txt"); got != "base\n" {
+		t.Fatalf("worktree c.txt was modified before refusing conflicted path: got %q, want %q", got, "base\n")
+	}
+}
