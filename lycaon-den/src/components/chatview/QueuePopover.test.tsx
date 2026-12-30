@@ -345,4 +345,38 @@ describe("QueuePopover", () => {
     // This action prioritizes the message without sending it.
     assertNamedControl(screen.getByTestId("queue-fire-now"), "button");
   });
+
+  it("keeps the editor open until an async edit settles and preserves draft text on failure", async () => {
+    let settle!: (ok: boolean) => void;
+    const h = handlers();
+    h.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => {
+      settle = resolve;
+    }));
+    render(() => (
+      <QueuePopover items={[item("a", "before")]} running={false} paused={false} {...h} />
+    ));
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    input.value = "unsaved edit";
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(h.onUpdate).toHaveBeenCalledWith("a", "unsaved edit");
+    expect(screen.getByTestId("queue-edit-input")).toBeTruthy();
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("unsaved edit");
+    expect(h.onEndArrange).not.toHaveBeenCalled();
+
+    settle(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.getByTestId("queue-edit-input")).toBeTruthy();
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("unsaved edit");
+    expect(h.onEndArrange).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Enter" });
+    settle(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByTestId("queue-edit-input")).toBeNull();
+    expect(h.onEndArrange).toHaveBeenCalledOnce();
+  });
 });
