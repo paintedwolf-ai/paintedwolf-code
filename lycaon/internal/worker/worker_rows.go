@@ -402,7 +402,11 @@ func (w *WorkerRows) announceStarted(ctx context.Context, c recordcommits.Commit
 	if err != nil || !ok {
 		return err
 	}
-	if subject, reviews := round.Subject(); reviews {
+	subject, reviews, err := round.Subject()
+	if err != nil {
+		return err
+	}
+	if reviews {
 		w.starts.deps.Reviews.NoteReviewAccounted(c.SessionID, subject.JobID)
 	}
 	return nil
