@@ -268,3 +268,69 @@ func TestCommandOutputIsAccountedByRecordRelations(t *testing.T) {
 		recordrelations.ProcessDetails, recordrelations.Output, recordrelations.Network,
 		recordrelations.Confinement, recordrelations.SandboxRefusals)
 }
+
+func TestCommandOutputSerializesUnstartedWorkFields(t *testing.T) {
+	reg := bgprocess.NewRegistry(bgprocess.Config{
+		OutputProjector: captureprojection.New(&secretmatch.Matcher{}, nil),
+	})
+	t.Cleanup(func() { reg.StopAll() })
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-unstarted", ProjectID: "proj-unstarted"},
+	}
+
+	stoppedHandle, err := reg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID:   tctx.Identity.SessionID,
+		CommandLine: "false; echo skipped; echo also-skipped",
+		OriginTool:  "command",
+		ToolCallID:  "call-stopped",
+		Run: func(_ context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			return bgprocess.ProgramJobResult{
+				ExitCode: 1,
+				ProgramStop: bgprocess.ProgramStop{
+					Code:      "program_stopped",
+					Unstarted: bgprocess.UnstartedStatements{First: "echo skipped", Count: 2},
+				},
+			}, nil
+		},
+	})
+	testutil.FailErr(t, "start stopped program", err)
+
+	cleanHandle, err := reg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID:   tctx.Identity.SessionID,
+		CommandLine: "echo ok",
+		OriginTool:  "command",
+		ToolCallID:  "call-clean",
+		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			_, _ = io.WriteString(stdout, "ok\n")
+			return bgprocess.ProgramJobResult{ExitCode: 0}, nil
+		},
+	})
+	testutil.FailErr(t, "start clean program", err)
+
+	testutil.WaitFor(t, "background jobs settle", func() bool {
+		return len(reg.ActiveJobs(tctx.Identity.SessionID)) == 0
+	})
+
+	outputTool := &CommandOutputTool{Registry: reg}
+	stoppedRaw, err := outputTool.Run(t.Context(), map[string]any{"handle": stoppedHandle}, tctx)
+	testutil.FailErr(t, "read stopped command_output", err)
+	var stopped struct {
+		NotStarted      string `json:"not_started"`
+		NotStartedCount int    `json:"not_started_count"`
+	}
+	testutil.FailErr(t, "decode stopped command_output", json.Unmarshal([]byte(stoppedRaw), &stopped))
+	if stopped.NotStarted != "echo skipped" || stopped.NotStartedCount != 2 {
+		t.Fatalf("stopped command_output = %+v (raw=%s), want not_started=%q not_started_count=2", stopped, stoppedRaw, "echo skipped")
+	}
+
+	cleanRaw, err := outputTool.Run(t.Context(), map[string]any{"handle": cleanHandle}, tctx)
+	testutil.FailErr(t, "read clean command_output", err)
+	var cleanMap map[string]any
+	testutil.FailErr(t, "decode clean command_output", json.Unmarshal([]byte(cleanRaw), &cleanMap))
+	if _, hasFirst := cleanMap["not_started"]; hasFirst {
+		t.Fatalf("clean command_output unexpectedly included not_started: %s", cleanRaw)
+	}
+	if _, hasCount := cleanMap["not_started_count"]; hasCount {
+		t.Fatalf("clean command_output unexpectedly included not_started_count: %s", cleanRaw)
+	}
+}
