@@ -116,11 +116,47 @@ func TestFixtureWholeNumbersPreserveInt64Max(t *testing.T) {
 	}`
 	ctxFx, err := decodeFixture([]byte(ctxRaw))
 	testutil.FailErr(t, "decode whole-to-ctx fixture", err)
-	gc := factsToContext(ctxFx.Input.Facts)
+	gc, err := factsToContext(ctxFx.Input.Facts)
+	testutil.FailErr(t, "factsToContext whole numbers", err)
 	if gc.Content.ContentSegmentCount != 7 || gc.Counters.RepeatCount != 3 || gc.Counters.DeferredUnactivated != 2 || gc.Content.PromptInjectionScore != 1 || gc.Content.JailbreakScore != 0 {
 		t.Fatalf("factsToContext dropped whole numbers: seg=%d repeat=%d deferred=%d pi=%v jb=%v",
 			gc.Content.ContentSegmentCount, gc.Counters.RepeatCount, gc.Counters.DeferredUnactivated,
 			gc.Content.PromptInjectionScore, gc.Content.JailbreakScore)
+	}
+
+	// Point 2: factsToContext must refuse invalid numeric values and name the fact.
+	for _, tc := range []struct {
+		fact string
+		val  any
+	}{
+		{"content_segment_count", "not-an-int"},
+		{"repeat_count", 1.5},
+		{"deferred_unactivated", float64(0x1p63)},
+		{"prompt_injection_score", "not-a-float"},
+		{"jailbreak_score", "bad"},
+	} {
+		if _, err := factsToContext(map[string]any{tc.fact: tc.val}); err == nil || !strings.Contains(err.Error(), tc.fact) {
+			t.Fatalf("factsToContext(%s=%v) err = %v, want error naming %q", tc.fact, tc.val, err, tc.fact)
+		}
+	}
+
+	// Point 1: attachFixtureReviewObservation uses decodeFixtureFactValue (handles double and rejects 2^63 as int64).
+	reviewGC := NewGuardContext()
+	decl := &EngineDeclaration{
+		HostFacts: []HostFactDecl{
+			{Name: "test.score", Type: "double", ReviewDetail: "score"},
+			{Name: "test.upper", Type: "int", ReviewDetail: "upper"},
+		},
+	}
+	attachFixtureReviewObservation(reviewGC, decl, map[string]any{
+		"test.score": int64(3),
+		"test.upper": float64(0x1p63),
+	})
+	if got, ok := reviewGC.fixtureReviewValues["test.score"].(float64); !ok || got != 3 {
+		t.Fatalf("review double value = %T(%v), want float64(3)", reviewGC.fixtureReviewValues["test.score"], reviewGC.fixtureReviewValues["test.score"])
+	}
+	if _, isInt := reviewGC.fixtureReviewValues["test.upper"].(int64); isInt {
+		t.Fatalf("review upper 2^63 float must not wrap into int64: %v", reviewGC.fixtureReviewValues["test.upper"])
 	}
 }
 

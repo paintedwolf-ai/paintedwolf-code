@@ -612,7 +612,7 @@ func TestTypedFixtureAdapterRejectsWrongTypeWrongContextAndProtectsAuthority(t *
 	decl := InstalledEngineDeclaration()
 
 	// Valid fixture input passes through typed FactPublisher.
-	gcOK := factsToContext(map[string]any{
+	gcOK, _ := factsToContext(map[string]any{
 		"anchor":      AnchorToolPreInvoke,
 		"tool":        "read",
 		"batch_phase": batch.PhaseDispatch,
@@ -631,7 +631,7 @@ func TestTypedFixtureAdapterRejectsWrongTypeWrongContextAndProtectsAuthority(t *
 	}
 
 	// Wrong type in fixture fails with nil activation map.
-	gcWrongType := factsToContext(map[string]any{
+	gcWrongType, _ := factsToContext(map[string]any{
 		"anchor":              AnchorToolPreInvoke,
 		"progress_open_items": "not_an_int",
 	})
@@ -640,7 +640,7 @@ func TestTypedFixtureAdapterRejectsWrongTypeWrongContextAndProtectsAuthority(t *
 	}
 
 	// Wrong context in fixture (credential_length at tool.pre_invoke) fails with nil map.
-	gcWrongCtx := factsToContext(map[string]any{
+	gcWrongCtx, _ := factsToContext(map[string]any{
 		"anchor":            AnchorToolPreInvoke,
 		"credential_length": float64(24),
 	})
@@ -649,7 +649,7 @@ func TestTypedFixtureAdapterRejectsWrongTypeWrongContextAndProtectsAuthority(t *
 	}
 
 	// Fixture cannot override an authoritative non-zero domain fact or engine counter.
-	gcAuth := factsToContext(map[string]any{
+	gcAuth, _ := factsToContext(map[string]any{
 		"anchor":      AnchorToolPreInvoke,
 		"batch_phase": "fixture_attempt",
 		"fire_count":  float64(99),

@@ -490,4 +490,24 @@ what: "hint only, produces no rule"
 	if !found {
 		t.Fatalf("expected RuleCheckLoadError for named file %s without a rule, got %+v", hintOnly, results)
 	}
+
+	// Relative and absolute paths to the same file must normalize identically.
+	t.Chdir(dir)
+	if gotRel, gotAbs := normalizeCheckPath("HINT_ONLY.yaml"), normalizeCheckPath(hintOnly); gotRel != gotAbs {
+		t.Fatalf("normalizeCheckPath relative %q != absolute %q", gotRel, gotAbs)
+	}
+	relResults, err := CheckRuleFiles(context.Background(), []string{"HINT_ONLY.yaml"}, authorCheckOpts(t))
+	if err != nil {
+		t.Fatalf("CheckRuleFiles(relative): %v", err)
+	}
+	relFound := false
+	for _, res := range relResults {
+		if res.Code == RuleCheckLoadError && res.Path == normalizeCheckPath(hintOnly) {
+			relFound = true
+			break
+		}
+	}
+	if !relFound {
+		t.Fatalf("relative CheckRuleFiles did not normalize to %s: %+v", normalizeCheckPath(hintOnly), relResults)
+	}
 }
