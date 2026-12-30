@@ -115,6 +115,9 @@ func (m *Obligations) RecordObligationTerminal(ctx context.Context, workflowRunI
 		return nil
 	}
 	run, err := m.Runs.Get(ctx, runID)
+	if errors.Is(err, runstate.ErrNotFound) {
+		return nil
+	}
 	if err != nil || run == nil {
 		return err
 	}

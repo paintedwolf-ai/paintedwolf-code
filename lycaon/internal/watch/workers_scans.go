@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
-	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -349,7 +348,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 			if !workerHandleSelected(cond.Handles, workerHandle, jobID) {
 				continue
 			}
-			_, ok, rErr := recordObservation(ctx, s, reg.WatchID, MatchInput{
+			_, outcome, rErr := recordObservationOutcome(ctx, s, reg.WatchID, MatchInput{
 				SourceKind:   cond.Kind,
 				OccurrenceID: occ,
 				Outcome:      awaitstore.OutcomeNeedsDecision,
@@ -368,7 +367,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 				errs = append(errs, rErr)
 				break
 			}
-			if ok {
+			if outcome == observationRecorded || outcome == observationAlreadyRecorded {
 				claimedAny = true
 			}
 			break
@@ -449,7 +448,6 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 						errs = append(errs, fmt.Errorf("%w: watch: worker event outcome required for %s", ErrNonRetryable, occ))
 						continue
 					}
-					claimed = true
 					input := MatchInput{
 						SourceKind:   "next_worker_done",
 						OccurrenceID: occ,
@@ -463,24 +461,35 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"summary": ev.Summary,
 						},
 					}
-					if _, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, input); err != nil {
+					obs, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, input)
+					if rErr != nil {
+						claimed = true
 						if ev.Kind == watchkind.WorkerEventNotice || ev.Kind == watchkind.WorkerEventMessage {
-							s.scheduleWorkerNoticeRetry(ctx, reg.WatchID, handle, ev.JobID, input, err)
-							errs = append(errs, err)
+							s.scheduleWorkerNoticeRetry(ctx, reg.WatchID, input, rErr)
+							errs = append(errs, rErr)
 						} else {
-							regErr = errors.Join(regErr, err)
+							if ev.Kind == watchkind.WorkerEventTerminal {
+								s.recordPendingWorkerWake(reg.WatchID, pendingWorkerWake{
+									parentSessionID: parentSessionID,
+									jobID:           ev.JobID,
+									status:          ev.Status,
+									occurrenceID:    input.OccurrenceID,
+								})
+							}
+							regErr = errors.Join(regErr, rErr)
 						}
+					} else if obs == observationRecorded || obs == observationAlreadyRecorded {
+						claimed = true
 					}
 				}
 			case "worker_failed":
 				if ev.Kind.ReportsFailure() && (awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || api.WorkerSummaryStatus(ev.Status) == api.WorkerSummaryStatusFailed) &&
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
-					claimed = true
 					failOcc := occ
 					if failOcc == "" {
 						failOcc = "worker_failed:" + ev.JobID
 					}
-					if _, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+					obs, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 						SourceKind:   "worker_failed",
 						OccurrenceID: failOcc,
 						Outcome:      awaitstore.OutcomeFailed,
@@ -490,8 +499,20 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"job_id":  ev.JobID,
 							"summary": ev.Summary,
 						},
-					}); err != nil {
-						regErr = errors.Join(regErr, err)
+					})
+					if rErr != nil {
+						claimed = true
+						if ev.Kind == watchkind.WorkerEventTerminal {
+							s.recordPendingWorkerWake(reg.WatchID, pendingWorkerWake{
+								parentSessionID: parentSessionID,
+								jobID:           ev.JobID,
+								status:          ev.Status,
+								occurrenceID:    failOcc,
+							})
+						}
+						regErr = errors.Join(regErr, rErr)
+					} else if obs == observationRecorded || obs == observationAlreadyRecorded {
+						claimed = true
 					}
 				}
 			case "all_workers_idle":
@@ -522,10 +543,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 	return claimed, errors.Join(errs...)
 }
 
-const workerNoticeRetryTTL = time.Hour
-
-func (s *Store) scheduleWorkerNoticeRetry(ctx context.Context, watchID, workerHandle, jobID string, input MatchInput, err error) {
-	deadline := s.clock.Now().Add(workerNoticeRetryTTL)
+func (s *Store) scheduleWorkerNoticeRetry(ctx context.Context, watchID string, input MatchInput, err error) {
 	key := "worker_notice:" + watchID + ":" + input.OccurrenceID
 	s.scheduleEventRetry(ctx, key, err, func(retryCtx context.Context) error {
 		var state string
@@ -535,11 +553,6 @@ func (s *Store) scheduleWorkerNoticeRetry(ctx context.Context, watchID, workerHa
 		}
 		if qErr != nil {
 			return qErr
-		}
-		if s.clock.Now().After(deadline) {
-			slog.WarnContext(retryCtx, "dropping expired worker notice/message retry",
-				"watch_id", watchID, "worker", workerHandle, "job_id", jobID, "occurrence_id", input.OccurrenceID)
-			return nil
 		}
 		_, rErr := claimAndRecordSessionWatch(s, retryCtx, watchID, input)
 		return rErr
@@ -576,9 +589,9 @@ func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, alt
 	return ok, err
 }
 
-func claimAndRecordSessionWatch(s *Store, ctx context.Context, watchID string, input MatchInput) (bool, error) {
-	_, ok, err := recordObservation(ctx, s, watchID, input, nil, &PresentationDecision{})
-	return ok, err
+func claimAndRecordSessionWatch(s *Store, ctx context.Context, watchID string, input MatchInput) (observationOutcome, error) {
+	_, outcome, err := recordObservationOutcome(ctx, s, watchID, input, nil, &PresentationDecision{})
+	return outcome, err
 }
 
 // DeliverScanDone delivers a finished code scan to matching live watches,
@@ -618,7 +631,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 		if !hasScan {
 			continue
 		}
-		ok, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+		obs, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 			SourceKind:   "scan_done",
 			OccurrenceID: occ,
 			Outcome:      awaitstore.OutcomeSatisfied,
@@ -635,7 +648,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 			errs = append(errs, rErr)
 			continue
 		}
-		if ok {
+		if obs == observationRecorded || obs == observationAlreadyRecorded {
 			claimed = true
 		}
 	}

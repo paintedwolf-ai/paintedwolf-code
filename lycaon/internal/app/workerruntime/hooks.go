@@ -2,6 +2,7 @@ package workerruntime
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -326,6 +327,9 @@ func (r *Runtime) OnPlanCloseout(ctx context.Context, sessionID, workflowRunID s
 	}
 	advance := func(retryCtx context.Context) error {
 		_, err := r.deps.Workflows.Manager.Phases.TryAutoAdvance(retryCtx, workflowRunID)
+		if errors.Is(err, runstate.ErrNotFound) {
+			return nil
+		}
 		return err
 	}
 	if r.deps.Retry != nil {

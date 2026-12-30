@@ -155,6 +155,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	if watchStore == nil {
 		return
 	}
+	watchStore.SetPlainWorkerWakeHandler(bridge.WakeParentForUnclaimedWorker)
 	bridge.OnJobRetired = func(ctx context.Context, childSessionID, jobID string) {
 		if strings.TrimSpace(childSessionID) != "" && strings.TrimSpace(jobID) != "" {
 			owner := watch.JobOwner(childSessionID, jobID)

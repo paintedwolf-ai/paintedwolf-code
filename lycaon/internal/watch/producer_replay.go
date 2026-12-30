@@ -64,12 +64,15 @@ func retrySessionProducerFacts(ctx context.Context, s *Store, sessionID string) 
 func retryProducerFacts(ctx context.Context, s *Store, watchID string) error {
 	reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id=? AND slot_released=0`, watchID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return s.flushPendingWorkerWakes(ctx, watchID)
 	}
 	if err != nil {
 		return err
 	}
-	return replayProducerFacts(ctx, s, reg)
+	if err := replayProducerFacts(ctx, s, reg); err != nil {
+		return err
+	}
+	return s.flushPendingWorkerWakes(ctx, watchID)
 }
 
 // Subscribe first, then replay producer facts through the same deduplication

@@ -146,49 +146,46 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 	}
 	for _, id := range ids {
 		s.heap.Remove(KindWakeRetry, id)
-		s.settleStoppedSessionPostCommit(ctx, id, nowStr)
+		sessionID := id
+		stoppedAt := now.UTC()
+		s.DeliverOrRetry(ctx, "settle_stopped_before:"+sessionID+":"+nowStr, func(retryCtx context.Context) error {
+			return s.settleStoppedSessionBefore(retryCtx, sessionID, stoppedAt)
+		})
 	}
 	return summary, nil
 }
 
-func (s *Store) settleStoppedSessionPostCommit(ctx context.Context, sessionID, stoppedAt string) {
-	var runID string
-	err := s.db.QueryRowContext(ctx, sessionRunSQL, sessionID).Scan(&runID)
-	if err == nil && runID != "" {
-		s.DeliverOrRetry(ctx, "settle_stopped_run:"+runID, func(retryCtx context.Context) error {
-			return s.Standing().SettleRunByID(retryCtx, runID, sessionID, RunCanceled)
-		})
-		return
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		var projectID string
-		pErr := s.db.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, sessionID).Scan(&projectID)
-		if pErr == nil && projectID != "" {
-			s.DeliverOrRetry(ctx, "standing_dispatch:"+projectID, func(retryCtx context.Context) error {
-				return s.Standing().DispatchProjectRuns(retryCtx, projectID)
-			})
-			return
-		}
-		if pErr == nil || errors.Is(pErr, sql.ErrNoRows) {
-			return
-		}
-		err = pErr
-	}
-	s.scheduleEventRetry(ctx, "settle_stopped_before:"+sessionID+":"+stoppedAt, err, func(retryCtx context.Context) error {
-		return s.settleStoppedSessionBefore(retryCtx, sessionID, stoppedAt)
-	})
-}
-
-func (s *Store) settleStoppedSessionBefore(ctx context.Context, sessionID, stoppedAt string) error {
-	var runID string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT run_id FROM watch_runs WHERE session_id = ? AND status IN ('running', 'waiting_for_owner') AND created_at <= ? ORDER BY created_at DESC LIMIT 1`,
-		sessionID, stoppedAt).Scan(&runID)
-	if err == nil && runID != "" {
-		return s.Standing().SettleRunByID(ctx, runID, sessionID, RunCanceled)
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+func (s *Store) settleStoppedSessionBefore(ctx context.Context, sessionID string, stoppedAt time.Time) error {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT run_id, COALESCE(started_at, ''), created_at FROM watch_runs WHERE session_id = ? AND status IN ('running', 'waiting_for_owner')`,
+		sessionID)
+	if err != nil {
 		return err
+	}
+	var chosenRunID string
+	var chosenTime time.Time
+	for rows.Next() {
+		var runID, startedAt, createdAt string
+		if sErr := rows.Scan(&runID, &startedAt, &createdAt); sErr != nil {
+			_ = rows.Close()
+			return sErr
+		}
+		runTime, ok := parseRunBeginTime(startedAt, createdAt)
+		if !ok || runTime.After(stoppedAt) {
+			continue
+		}
+		if chosenRunID == "" || runTime.After(chosenTime) {
+			chosenRunID = runID
+			chosenTime = runTime
+		}
+	}
+	if rErr := rows.Err(); rErr != nil {
+		_ = rows.Close()
+		return rErr
+	}
+	_ = rows.Close()
+	if chosenRunID != "" {
+		return s.Standing().SettleRunByID(ctx, chosenRunID, sessionID, RunCanceled)
 	}
 	var projectID string
 	pErr := s.db.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, sessionID).Scan(&projectID)
@@ -202,6 +199,20 @@ func (s *Store) settleStoppedSessionBefore(ctx context.Context, sessionID, stopp
 		return nil
 	}
 	return s.Standing().DispatchProjectRuns(ctx, projectID)
+}
+
+func parseRunBeginTime(startedAt, createdAt string) (time.Time, bool) {
+	if raw := strings.TrimSpace(startedAt); raw != "" {
+		if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return t.UTC(), true
+		}
+	}
+	if raw := strings.TrimSpace(createdAt); raw != "" {
+		if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
 }
 
 // ClearSessionStopFence clears the stopped_at gate for a new human turn without reviving canceled watches.

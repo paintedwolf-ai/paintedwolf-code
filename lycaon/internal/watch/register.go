@@ -405,11 +405,11 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 				continue
 			}
 		}
-		recorded, inserted, err := insertMatchTx(ctx, tx, watchID, match, nil, now)
+		recorded, outcome, err := insertMatchTx(ctx, tx, watchID, match, nil, now)
 		if err != nil {
 			return RegisterReceipt{}, Registration{}, false, err
 		}
-		if inserted && alreadyAdmitted {
+		if outcome == observationRecorded && alreadyAdmitted {
 			if _, err := tx.ExecContext(ctx,
 				`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = NULLIF(?, '') WHERE match_id = ?`,
 				existingReceipt, recorded.MatchID); err != nil {

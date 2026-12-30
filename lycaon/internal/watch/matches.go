@@ -68,111 +68,124 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 	return recordObservation(ctx, s, watchID, input, cursorUpdates, nil)
 }
 
+type observationOutcome int
+
+const (
+	observationDeclined observationOutcome = iota
+	observationRecorded
+	observationAlreadyRecorded
+)
+
 func recordObservation(ctx context.Context, s *Store, watchID string, input MatchInput, cursorUpdates map[string]string, presentation *PresentationDecision) (RecordedMatch, bool, error) {
+	recorded, outcome, err := recordObservationOutcome(ctx, s, watchID, input, cursorUpdates, presentation)
+	return recorded, outcome == observationRecorded, err
+}
+
+func recordObservationOutcome(ctx context.Context, s *Store, watchID string, input MatchInput, cursorUpdates map[string]string, presentation *PresentationDecision) (RecordedMatch, observationOutcome, error) {
 	if !s.Configured() {
-		return RecordedMatch{}, false, fmt.Errorf("watch store is not configured")
+		return RecordedMatch{}, observationDeclined, fmt.Errorf("watch store is not configured")
 	}
 	// Worktree validation can invoke git. Keep it outside the writer transaction.
 	watchID = strings.TrimSpace(watchID)
 	checked, err := loadRegistrationByIDTx(ctx, s.db, watchID)
 	if err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	allowed, _, authorityErr := checkWatchAuthority(s, ctx, checked)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	preReg, err := loadRegistrationByIDTx(ctx, tx, watchID)
 	if err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	now := s.clock.Now()
 	if expiredAgent(preReg, now) {
-		return RecordedMatch{}, false, commitExpiry(ctx, s, tx, preReg, now)
+		return RecordedMatch{}, observationDeclined, commitExpiry(ctx, s, tx, preReg, now)
 	}
 	if (preReg.Lifecycle.State != StateLive && input.SourceKind != "process_output") || !acceptsObservation(preReg, cursorUpdates) {
-		return RecordedMatch{}, false, nil
+		return RecordedMatch{}, observationDeclined, nil
 	}
 	if preReg.Owner != checked.Owner || !reflect.DeepEqual(preReg.Authority, checked.Authority) || !reflect.DeepEqual(preReg.Conditions, checked.Conditions) {
-		return RecordedMatch{}, false, fmt.Errorf("watch changed during authority validation")
+		return RecordedMatch{}, observationDeclined, fmt.Errorf("watch changed during authority validation")
 	}
 	if authorityErr != nil {
-		return RecordedMatch{}, false, authorityErr
+		return RecordedMatch{}, observationDeclined, authorityErr
 	}
 	if allowed && preReg.Owner.Kind == OwnerJob {
 		retired, err := workerRetired(ctx, tx, preReg.Owner.SessionID, preReg.Owner.WorkerJobID)
 		if err != nil {
-			return RecordedMatch{}, false, err
+			return RecordedMatch{}, observationDeclined, err
 		}
 		allowed = !retired
 	}
 	if !allowed {
 		_ = tx.Rollback()
-		return RecordedMatch{}, false, s.MarkSourceLost(ctx, watchID)
+		return RecordedMatch{}, observationDeclined, s.MarkSourceLost(ctx, watchID)
 	}
 	if isTreeStopping(s, preReg.Owner.SessionID) {
-		return RecordedMatch{}, false, nil
+		return RecordedMatch{}, observationDeclined, nil
 	}
 	if stopped, err := isStoppedTx(ctx, tx, preReg.Owner.SessionID); err != nil || stopped {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	if err := verifyWatchParentGenerationTx(ctx, tx, input.ParentGenerationGuard); err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 
 	if input.SourceKind == "process_output" {
 		if done, err := coalesceOutputTx(ctx, s, tx, preReg, &input, now); done || err != nil || preReg.Lifecycle.State != StateLive {
-			return RecordedMatch{}, false, err
+			return RecordedMatch{}, observationDeclined, err
 		}
 	}
 	if presentation != nil {
 		decision, err := claimPresentationTx(ctx, tx, now, preReg.Owner, input.OccurrenceID, ClaimWatchEvidence, false, "")
 		if err != nil {
-			return RecordedMatch{}, false, err
+			return RecordedMatch{}, observationDeclined, err
 		}
 		*presentation = decision
 		if decision.AlreadyAdmitted {
 			input.RetainedRef = decision.ExistingReceiptID
 		} else if !decision.Granted {
-			return RecordedMatch{}, false, nil
+			return RecordedMatch{}, observationDeclined, nil
 		}
 	}
-	recorded, inserted, err := insertMatchTx(ctx, tx, strings.TrimSpace(watchID), input, cursorUpdates, now)
-	if err != nil || !inserted {
+	recorded, outcome, err := insertMatchTx(ctx, tx, strings.TrimSpace(watchID), input, cursorUpdates, now)
+	if err != nil || outcome != observationRecorded {
 		if err != nil {
-			return RecordedMatch{}, false, err
+			return RecordedMatch{}, observationDeclined, err
 		}
-		return RecordedMatch{}, false, nil
+		return RecordedMatch{}, outcome, nil
 	}
 	alreadyAdmitted := presentation != nil && presentation.AlreadyAdmitted
 	if alreadyAdmitted {
 		if _, err := tx.ExecContext(ctx, "UPDATE watch_matches SET reservation_state='delivered', delivery_id=NULLIF(?,'') WHERE match_id=?", presentation.ExistingReceiptID, recorded.MatchID); err != nil {
-			return RecordedMatch{}, false, err
+			return RecordedMatch{}, observationDeclined, err
 		}
 	}
 	wokeLeases, err := settleSelectedLeasesForWatchTx(ctx, s, tx, recorded.WatchID, now)
 	if err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	reg, err := loadRegistrationByIDTx(ctx, tx, recorded.WatchID)
 	if err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	if alreadyAdmitted {
 		if err := releaseTerminalSlotTx(ctx, tx, &reg, now.UTC().Format(time.RFC3339Nano)); err != nil {
-			return RecordedMatch{}, false, err
+			return RecordedMatch{}, observationDeclined, err
 		}
 	}
 	if reg.Owner.Kind != OwnerPerson {
 		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision); err != nil {
-			return RecordedMatch{}, false, err
+			return RecordedMatch{}, observationDeclined, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	NotifyEvents(s)
 	if reg.Lifecycle.State == StateTerminal {
@@ -185,7 +198,7 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 	if !alreadyAdmitted && len(wokeLeases) == 0 && reg.Owner.Kind == OwnerSession && reg.Lifecycle.Delivery == DeliveryWake {
 		s.OfferAmbientWake(reg.Owner.SessionID)
 	}
-	return recorded, true, nil
+	return recorded, observationRecorded, nil
 }
 
 // ProcessPresentationOutcome summarizes how process completion matched watches and presentation claims.
@@ -280,34 +293,34 @@ func containsHandle(handles []string, want string) bool {
 	return false
 }
 
-func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchInput, cursorUpdates map[string]string, now time.Time) (RecordedMatch, bool, error) {
+func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchInput, cursorUpdates map[string]string, now time.Time) (RecordedMatch, observationOutcome, error) {
 	reg, err := loadRegistrationByIDTx(ctx, tx, watchID)
 	if err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	if reg.Lifecycle.State != StateLive {
-		return RecordedMatch{}, false, nil
+		return RecordedMatch{}, observationDeclined, nil
 	}
 	if expiredAgent(reg, now) {
-		return RecordedMatch{}, false, transitionTerminalTx(ctx, tx, reg, OutcomeExpired, now)
+		return RecordedMatch{}, observationDeclined, transitionTerminalTx(ctx, tx, reg, OutcomeExpired, now)
 	}
 	occ := strings.TrimSpace(input.OccurrenceID)
 	if occ == "" {
-		return RecordedMatch{}, false, fmt.Errorf("source occurrence id is required")
+		return RecordedMatch{}, observationDeclined, fmt.Errorf("source occurrence id is required")
 	}
 	var dup int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM watch_matches WHERE watch_id = ? AND source_occurrence_id = ?`,
 		watchID, occ).Scan(&dup); err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	if dup > 0 {
-		return RecordedMatch{}, false, nil
+		return RecordedMatch{}, observationAlreadyRecorded, nil
 	}
 
 	evidenceBytes, retainedRef, err := boundInlineEvidence(input)
 	if err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	seq := reg.Lifecycle.MatchSeq + 1
 	matchID := uuid.NewString()
@@ -327,7 +340,7 @@ func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchI
 		matchID, watchID, seq, strings.TrimSpace(input.SourceKind), occ, string(outcome),
 		string(evidenceBytes), retainedRef, restrictedInt, nowStr,
 	); err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 
 	for k, v := range cursorUpdates {
@@ -335,7 +348,7 @@ func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchI
 	}
 	cursorJSON, err := json.Marshal(reg.Cursors)
 	if err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	nextState := reg.Lifecycle.State
 	var nextOutcome any
@@ -356,11 +369,11 @@ func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchI
 		WHERE watch_id = ?`,
 		seq, string(cursorJSON), string(nextState), nextOutcome, endedAt, nowStr, watchID,
 	); err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 
 	if err := compactBufferedMatchesTx(ctx, tx, reg, nowStr); err != nil {
-		return RecordedMatch{}, false, err
+		return RecordedMatch{}, observationDeclined, err
 	}
 	return RecordedMatch{
 		MatchID:      matchID,
@@ -373,7 +386,7 @@ func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchI
 		Evidence:     evidenceBytes,
 		RetainedRef:  retainedRef,
 		Restricted:   input.Restricted,
-	}, true, nil
+	}, observationRecorded, nil
 }
 
 func boundInlineEvidence(input MatchInput) ([]byte, string, error) {

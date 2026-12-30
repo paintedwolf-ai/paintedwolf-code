@@ -794,3 +794,114 @@ func TestRuntimeResourcesClosesResourceImmediatelyWhenTrackFails(t *testing.T) {
 		t.Fatal("setHTTPServer stored a resource whose Track failed")
 	}
 }
+
+func TestOutcomeBridgeTwoWorkersOneOnceOnlyWatchWakesOneWatchOnePlain(t *testing.T) {
+	database, _, ws, bridge, workers, owner, _ := newOutcomeBridgeFixture(t, "bridge_two_workers_once_only.db", "job-race-1")
+	ctx := t.Context()
+
+	// Insert a second worker job for the same parent.
+	testdbseed.InsertChildSession(t, database, "child-job-race-2", owner.SessionID)
+	_, err := database.ExecContext(ctx, `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-race-2', ?, ?, 'child-job-race-2', 'implementer', 'running', 'work', 'work', '2026-05-01T14:00:00Z')`,
+		testdbseed.DefaultProjectID, owner.SessionID)
+	testutil.FailErr(t, "insert second worker job", err)
+
+	// One once-only (Repeat: false) watch matching any worker of the parent.
+	rec, err := ws.Register(ctx, watch.RegisterRequest{
+		Owner: owner, Delivery: watch.DeliveryWake, Repeat: false,
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done"}},
+	})
+	testutil.FailErr(t, "register once-only watch", err)
+
+	// Simulate the race where liveSessionWatches saw the watch as live, then another worker
+	// used up the once-only watch before recordObservation ran for job-race-2:
+	// first worker consumes the watch cleanly.
+	testutil.FailErr(t, "OnWorkerComplete job-race-1", bridge.OnWorkerComplete(ctx, "job-race-1", api.WorkerResult{Summary: "done 1"}))
+	if workers.wakes != 0 {
+		t.Fatalf("plain wakes after first worker = %d, want 0 (first worker wakes through watch)", workers.wakes)
+	}
+	view, err := ws.Inspect(ctx, owner, rec.Handle)
+	testutil.FailErr(t, "inspect watch after first worker", err)
+	if view.LatestMatch == nil || view.State != watch.StateTerminal {
+		t.Fatalf("watch after first worker = state:%q match:%+v, want terminal with match", view.State, view.LatestMatch)
+	}
+
+	// Second worker arrives while an expired watch is still state=live in DB:
+	// liveSessionWatches selects it, recordObservation declines without error -> must wake plainly.
+	clock := ws.Clock().(*testutil.FakeClock)
+	expRec, err := ws.Register(ctx, watch.RegisterRequest{
+		Owner: owner, Delivery: watch.DeliveryWake, Repeat: false,
+		ExpiresAt:  clock.Now().Add(2 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done"}},
+	})
+	testutil.FailErr(t, "register expiring watch", err)
+	clock.Advance(3 * time.Minute)
+
+	bridge.Results = stubBridgeResults{db: database, task: workeroutcomes.SummaryInput{
+		JobID: "job-race-2", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: owner.SessionID, ChildSessionID: "child-job-race-2",
+	}}
+	testutil.FailErr(t, "OnWorkerComplete job-race-2", bridge.OnWorkerComplete(ctx, "job-race-2", api.WorkerResult{Summary: "done 2"}))
+	if workers.wakes != 1 {
+		t.Fatalf("plain wakes after declined watch = %d, want 1 (unclaimed worker must wake parent plainly)", workers.wakes)
+	}
+	expView, err := ws.Inspect(ctx, owner, expRec.Handle)
+	testutil.FailErr(t, "inspect expired watch", err)
+	if expView.LatestMatch != nil {
+		t.Fatalf("expired watch recorded unexpected match: %+v", expView.LatestMatch)
+	}
+}
+
+func TestOutcomeBridgeWatchCanceledBetweenFailureAndRetryWakesPlain(t *testing.T) {
+	database, clock, ws, bridge, workers, owner, _ := newOutcomeBridgeFixture(t, "bridge_cancel_before_retry.db", "job-cancel-retry")
+	ctx := t.Context()
+
+	rec, err := ws.Register(ctx, watch.RegisterRequest{
+		Owner: owner, Delivery: watch.DeliveryWake,
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"job-cancel-retry"}}},
+	})
+	testutil.FailErr(t, "register watch", err)
+
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_match_cancel_retry
+		BEFORE INSERT ON watch_matches
+		WHEN NEW.watch_id = '`+rec.WatchID+`'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected match failure before cancel');
+		END`)
+	testutil.FailErr(t, "create trigger", err)
+
+	testutil.FailErr(t, "OnWorkerComplete", bridge.OnWorkerComplete(ctx, "job-cancel-retry", api.WorkerResult{Summary: "done"}))
+	if workers.wakes != 0 {
+		t.Fatalf("plain wakes immediately after failure = %d, want 0 (pending watch retry)", workers.wakes)
+	}
+
+	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_match_cancel_retry`)
+	testutil.FailErr(t, "drop trigger", err)
+
+	// Cancel the watch between failure and retry.
+	_, err = ws.Cancel(ctx, owner, rec.Handle)
+	testutil.FailErr(t, "cancel watch", err)
+
+	clock.Advance(2 * time.Second)
+	testutil.FailErr(t, "AdvanceDue after cancel", ws.AdvanceDue(ctx))
+	if workers.wakes != 1 {
+		t.Fatalf("plain wakes after retry found canceled watch = %d, want 1", workers.wakes)
+	}
+}
+
+func TestServeRunRefusedHTTPServerClosesListenerWithoutPanic(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	res := newRuntimeResources()
+	testutil.FailErr(t, "dispose device scope", res.lifecycle.Dispose(t.Context(), resourcelifecycle.DeviceScope()))
+
+	app := &ServeApp{
+		ListenAddr: "127.0.0.1:0",
+		APIToken:   "test-real-shutdown-token",
+		resources:  res,
+	}
+	if err := app.Run(t.Context()); err != nil {
+		t.Fatalf("ServeApp.Run with disposed resources = %v, want nil", err)
+	}
+}
