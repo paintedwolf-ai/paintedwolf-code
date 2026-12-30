@@ -176,13 +176,19 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
       () => document.querySelector<HTMLElement>(".den-chat-stream"),
       { sessionId, anchor: reveal },
       { timeoutMs: 6000, isCurrent: stillCurrent },
-    ).then((revealed) => {
-      // The chat is open either way; only the row is missing.
-      if (revealed || !stillCurrent()) return;
-      noticeReporterFor(sessionScope(projectId, sessionId)).reportError(
-        clientNoticeError("transcript_row_gone"),
-      );
-    });
+    ).then(
+      (result) => {
+        // The chat is open either way; only the row is missing.
+        if (result !== "missing" || !stillCurrent()) return;
+        noticeReporterFor(sessionScope(projectId, sessionId)).reportError(
+          clientNoticeError("transcript_row_gone"),
+        );
+      },
+      (error) => {
+        if (!stillCurrent()) return;
+        noticeReporterFor(sessionScope(projectId, sessionId)).reportError(error);
+      },
+    );
   };
 
   return { navigateFromSearch, revealFromSearch, crossbarGotoTargets, navigateFromCrossbarGoto };

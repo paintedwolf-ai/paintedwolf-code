@@ -24,6 +24,8 @@ type PinnedRevealTool = {
 const [pinnedTool, setPinnedTool] = createSignal<PinnedRevealTool | null>(null);
 export const pinnedRevealTool = pinnedTool;
 
+export type RevealChickletResult = "revealed" | "missing" | "superseded";
+
 const activeNavigationDisclosureOwner = new WeakMap<TranscriptViewportController, number>();
 const latestRevealCallBySession = new Map<string, number>();
 let nextRevealSeq = 0;
@@ -173,9 +175,9 @@ export async function revealChicklet(
   container: ContainerSource,
   target: TranscriptRevealTarget,
   opts: { timeoutMs?: number; waitForMount?: boolean; isCurrent?: () => boolean } = {},
-): Promise<boolean> {
+): Promise<RevealChickletResult> {
   const anchor = target.anchor;
-  if (!anchor?.anchorId.trim()) return false;
+  if (!anchor?.anchorId.trim()) return "missing";
   const callSeq = ++nextRevealSeq;
   latestRevealCallBySession.set(target.sessionId, callSeq);
   const isLatestCall = () => latestRevealCallBySession.get(target.sessionId) === callSeq;
@@ -185,9 +187,13 @@ export async function revealChicklet(
   const controller = opts.waitForMount
     ? await waitForRevealController(target.sessionId, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
     : transcriptViewportForSession(target.sessionId);
-  if (!controller || opts.isCurrent?.() === false || !isLatestCall()) {
+  if (opts.isCurrent?.() === false || !isLatestCall()) {
     releaseCall();
-    return false;
+    return "superseded";
+  }
+  if (!controller) {
+    releaseCall();
+    return "missing";
   }
   const ownsDisclosures = () => activeNavigationDisclosureOwner.get(controller) === callSeq;
   const canClaimDisclosures = () =>
@@ -197,6 +203,12 @@ export async function revealChicklet(
       activeNavigationDisclosureOwner.delete(controller);
       releaseCall();
       controller.clearNavigationDisclosures();
+    }
+  };
+  const releaseSupersededDisclosures = () => {
+    if (ownsDisclosures()) {
+      activeNavigationDisclosureOwner.delete(controller);
+      controller.setNavigationDisclosures([]);
     }
   };
   const controllerStillTargetsSession = () =>
@@ -212,25 +224,38 @@ export async function revealChicklet(
     if (pinToken && pinnedTool() === pinToken) setPinnedTool(null);
   };
 
-  if (!(await controller.revealAnchor(anchor, { align: "start" }))) {
+  let anchorRevealed: boolean;
+  try {
+    anchorRevealed = await controller.revealAnchor(anchor, { align: "start" });
+  } catch (error) {
     clearPin();
     releaseCall();
-    return false;
+    throw error;
   }
   if (!canClaimDisclosures() || !controllerStillTargetsSession()) {
     clearPin();
     releaseCall();
-    return false;
+    return "superseded";
+  }
+  if (!anchorRevealed) {
+    clearPin();
+    releaseCall();
+    return "missing";
   }
   let element = await waitForRevealElement(
     container,
     anchor,
     opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   );
-  if (!element || !canClaimDisclosures() || !controllerStillTargetsSession()) {
+  if (!canClaimDisclosures() || !controllerStillTargetsSession()) {
     clearPin();
     releaseCall();
-    return false;
+    return "superseded";
+  }
+  if (!element) {
+    clearPin();
+    releaseCall();
+    return "missing";
   }
 
   const applyDisclosures = (el: HTMLElement) => {
@@ -243,10 +268,16 @@ export async function revealChicklet(
   };
   applyDisclosures(element);
   await nextPaint();
+  if (!isLatestCall()) {
+    clearPin();
+    releaseSupersededDisclosures();
+    return "superseded";
+  }
   if (!ownsDisclosures() || !controllerStillTargetsSession()) {
     clearPin();
     clearOwnedDisclosures();
-    return false;
+    releaseCall();
+    return "superseded";
   }
 
   if (anchor.chicklet === "tool") {
@@ -256,10 +287,16 @@ export async function revealChicklet(
       element = inner;
       applyDisclosures(element);
       await nextPaint();
+      if (!isLatestCall()) {
+        clearPin();
+        releaseSupersededDisclosures();
+        return "superseded";
+      }
       if (!ownsDisclosures() || !controllerStillTargetsSession()) {
         clearPin();
         clearOwnedDisclosures();
-        return false;
+        releaseCall();
+        return "superseded";
       }
     }
   }
@@ -282,5 +319,5 @@ export async function revealChicklet(
     element.tabIndex = -1;
   }
   focusWithoutScroll(element);
-  return true;
+  return "revealed";
 }

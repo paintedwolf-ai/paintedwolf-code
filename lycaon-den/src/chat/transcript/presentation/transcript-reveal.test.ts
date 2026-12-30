@@ -64,7 +64,7 @@ describe("transcript reveal", () => {
           sessionId: "s1",
           anchor: { chicklet: "message", anchorId: "m1" },
         }),
-      ).resolves.toBe(true);
+      ).resolves.toBe("revealed");
       expect(test.scrollToIndex).toHaveBeenCalledWith(0, { align: "start" });
       expect(test.controller.disclosures.isOpen(CARD)).toBe(true);
       expect(test.controller.ensureVisible).toHaveBeenCalledWith(
@@ -84,7 +84,7 @@ describe("transcript reveal", () => {
     }, { waitForMount: true, timeoutMs: 1000 });
     const test = fixture("late-worker");
     try {
-      expect(await revealing).toBe(true);
+      expect(await revealing).toBe("revealed");
       expect(document.activeElement).toBe(test.row);
     } finally {
       test.releaseView();
@@ -118,13 +118,13 @@ describe("transcript reveal", () => {
           sessionId: "missing",
           anchor: { chicklet: "message", anchorId: "m1" },
         }),
-      ).resolves.toBe(false);
+      ).resolves.toBe("missing");
       await expect(
         revealChicklet(test.stream, {
           sessionId: "s3",
           anchor: { chicklet: "message", anchorId: "" },
         }),
-      ).resolves.toBe(false);
+      ).resolves.toBe("missing");
     } finally {
       test.releaseView();
       test.releaseController();
@@ -165,7 +165,7 @@ describe("transcript reveal", () => {
       row.className = "transcript-viewport-row";
       stream.append(row);
 
-      await expect(revealing).resolves.toBe(false);
+      await expect(revealing).resolves.toBe("superseded");
       expect(document.activeElement).not.toBe(row);
     } finally {
       releaseView();
@@ -224,7 +224,7 @@ describe("transcript reveal", () => {
         anchor: { chicklet: "message", anchorId: "m1" },
       });
       await vi.advanceTimersByTimeAsync(100);
-      await expect(firstReveal).resolves.toBe(true);
+      await expect(firstReveal).resolves.toBe("revealed");
       expect(controller.disclosures.isOpen(cardA)).toBe(true);
 
       // Halfway through the first reveal's flash window, a second reveal opens cardB.
@@ -234,7 +234,7 @@ describe("transcript reveal", () => {
         anchor: { chicklet: "message", anchorId: "m2" },
       });
       await vi.advanceTimersByTimeAsync(100);
-      await expect(secondReveal).resolves.toBe(true);
+      await expect(secondReveal).resolves.toBe("revealed");
       expect(controller.disclosures.isOpen(cardB)).toBe(true);
 
       // When the first reveal's timer expires, it must not close cardB.
@@ -303,7 +303,7 @@ describe("transcript reveal", () => {
         anchor: { chicklet: "message", anchorId: "m2" },
       }, { timeoutMs: 1000 });
 
-      await expect(laterReveal).resolves.toBe(true);
+      await expect(laterReveal).resolves.toBe("revealed");
       expect(controller.disclosures.isOpen(cardB)).toBe(true);
 
       // Now m1 finally appears in the DOM; the superseded earlier call must not take ownership.
@@ -314,7 +314,7 @@ describe("transcript reveal", () => {
       rowA.textContent = "first";
       body.prepend(rowA);
 
-      await expect(earlierReveal).resolves.toBe(false);
+      await expect(earlierReveal).resolves.toBe("superseded");
       expect(controller.disclosures.isOpen(cardB)).toBe(true);
       expect(controller.disclosures.isOpen(cardA)).toBe(false);
       expect(document.activeElement).toBe(rowB);
@@ -367,7 +367,7 @@ describe("transcript reveal", () => {
         anchor: { chicklet: "message", anchorId: "m1" },
       });
       await vi.advanceTimersByTimeAsync(100);
-      await expect(firstReveal).resolves.toBe(true);
+      await expect(firstReveal).resolves.toBe("revealed");
       expect(controller.disclosures.isOpen(cardA)).toBe(true);
 
       // A second reveal for an unmounted row fails before opening any disclosures.
@@ -378,7 +378,7 @@ describe("transcript reveal", () => {
       await Promise.resolve();
       await Promise.resolve();
       await vi.advanceTimersByTimeAsync(250);
-      await expect(failedSecond).resolves.toBe(false);
+      await expect(failedSecond).resolves.toBe("missing");
       expect(controller.disclosures.isOpen(cardA)).toBe(true);
 
       // Reveal A's timer must still close cardA once its flash window ends.
