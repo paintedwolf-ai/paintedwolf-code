@@ -110,6 +110,34 @@ func (v *VerificationTracker) BindVerificationReceiptAt(
 		rootEpochs = nil
 	}
 
+	var changedSinceStart []layeredfs.QualifiedPath
+	if start.ScopeSourceGeneration > 0 || len(start.RootSourceGenerations) > 0 {
+		seenChanged := make(map[layeredfs.QualifiedPath]struct{})
+		for _, obs := range observed {
+			if obs.Layer != layeredfs.LayerTrunk {
+				continue
+			}
+			qpath := normalizeQPath(obs.Path)
+			if isPrivateOrRetainedPathLocked(t, qpath) {
+				continue
+			}
+			startRootGen := start.RootSourceGenerations[qpath.RootID]
+			if startRootGen == 0 {
+				startRootGen = start.ScopeSourceGeneration
+			}
+			if startRootGen == 0 {
+				continue
+			}
+			if st, ok := t.coherence.trunkState[qpath]; ok && st.generation > startRootGen {
+				if _, dup := seenChanged[qpath]; !dup {
+					seenChanged[qpath] = struct{}{}
+					changedSinceStart = append(changedSinceStart, qpath)
+				}
+			}
+		}
+		sortQualifiedPaths(changedSinceStart)
+	}
+
 	return VerificationBinding{
 		ReceiptID:                   receiptID,
 		ViewID:                      t.viewID,
@@ -120,6 +148,7 @@ func (v *VerificationTracker) BindVerificationReceiptAt(
 		ScopeSourceGeneration:       scopeGen,
 		RootSourceGenerations:       rootGens,
 		RootWatchEpochs:             rootEpochs,
+		ChangedSinceStart:           changedSinceStart,
 		BoundAt:                     t.clock(),
 	}
 }
@@ -150,6 +179,15 @@ func (v *VerificationTracker) EvaluateReceiptFreshness(
 	obsRefsMap := make(map[string]struct{})
 	hasOverflow := false
 	hasObservedChange := false
+
+	for _, qpath := range binding.ChangedSinceStart {
+		qpath = normalizeQPath(qpath)
+		if isPrivateOrRetainedPathLocked(t, qpath) {
+			continue
+		}
+		hasObservedChange = true
+		invalidPathsMap[qpath] = struct{}{}
+	}
 
 	for _, obs := range binding.ObservedSources {
 		qpath := normalizeQPath(obs.Path)
