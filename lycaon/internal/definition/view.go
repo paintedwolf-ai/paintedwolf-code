@@ -25,12 +25,13 @@ const (
 // projectView is one project folder as the person sees it: the files on disk,
 // with the unsaved text of open documents in their place.
 type projectView struct {
-	catalog *sourcecatalog.Catalog
-	project projectsource.ProjectSource
-	root    projectroot.RootRef
-	asked   string
-	unsaved Unsaved
-	entries map[string]sourcecatalog.Entry
+	catalog    *sourcecatalog.Catalog
+	project    projectsource.ProjectSource
+	root       projectroot.RootRef
+	asked      string
+	unsaved    Unsaved
+	entries    map[string]sourcecatalog.Entry
+	incomplete bool
 }
 
 var _ graph.NearView = (*projectView)(nil)
@@ -74,8 +75,13 @@ func (v *projectView) Files(ctx context.Context, reads graph.Reads) ([]graph.Fil
 }
 
 func (v *projectView) Paths(ctx context.Context) ([]graph.File, error) {
-	complete, err := v.list(ctx)
-	if err != nil {
+	v.entries = map[string]sourcecatalog.Entry{}
+	reader, _, err := v.catalog.Trees.OpenIndex(ctx, v.project.SourceID(), sourcecatalog.Root{ID: v.root.ID, Path: v.root.Path}, catalogWait)
+	if reader != nil {
+		defer func() { _ = reader.Close() }()
+	}
+	v.incomplete = err != nil || reader == nil || !v.list(ctx, reader)
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	files := make([]graph.File, 0, len(v.entries)+len(v.unsaved.Text)+1)
@@ -95,28 +101,24 @@ func (v *projectView) Paths(ctx context.Context) ([]graph.File, error) {
 		add(v.asked)
 	}
 	slices.SortFunc(files, func(a, b graph.File) int { return strings.Compare(a.Path, b.Path) })
-	if !complete {
+	if v.incomplete {
 		return files, graph.ErrInventoryPartial
 	}
 	return files, nil
 }
 
-// list reads the catalog's listing and reports whether it holds every file.
-func (v *projectView) list(ctx context.Context) (bool, error) {
-	v.entries = map[string]sourcecatalog.Entry{}
-	reader, _, err := v.catalog.Trees.OpenIndex(ctx, v.project.SourceID(), sourcecatalog.Root{ID: v.root.ID, Path: v.root.Path}, catalogWait)
-	if ctx.Err() != nil {
-		return false, ctx.Err()
-	}
-	if err != nil || reader == nil {
-		return false, nil //nolint:nilerr // without a listing only this file can answer
-	}
-	defer func() { _ = reader.Close() }()
+type listing interface {
+	FilePage(context.Context, sourcecatalog.FileScope, string, int) ([]sourcecatalog.Entry, error)
+	Coverage(context.Context) (sourcecatalog.IndexCoverage, error)
+}
+
+// A missing page or proof leaves the entries already seen useful but incomplete.
+func (v *projectView) list(ctx context.Context, reader listing) bool {
 	scope := sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}
 	for after := ""; ; {
 		page, err := reader.FilePage(ctx, scope, after, sourcecatalog.TreeFilePageLimit)
 		if err != nil {
-			return false, err
+			return false
 		}
 		for _, entry := range page {
 			v.entries[entry.Path] = entry
@@ -128,7 +130,7 @@ func (v *projectView) list(ctx context.Context) (bool, error) {
 	}
 	coverage, err := reader.Coverage(ctx)
 	coverage.Refreshing = false
-	return coverage.Exhaustive(), err
+	return err == nil && coverage.Exhaustive()
 }
 
 func (v *projectView) FilesAt(ctx context.Context, _ graph.Reads, paths ...string) ([]graph.File, error) {

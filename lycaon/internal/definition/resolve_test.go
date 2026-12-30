@@ -3,6 +3,7 @@ package definition
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -199,6 +200,44 @@ func TestAPlaceThatNoLongerHoldsTheNameIsUndecided(t *testing.T) {
 		at, ok := q.place(test.text)
 		if ok != (test.want > 0) || at.Column != test.want {
 			t.Errorf("place in %q at %d = %+v, want column %d", test.text, test.column, at, test.want)
+		}
+	}
+}
+
+type interruptedListing struct {
+	paths []sourcecatalog.Entry
+	stop  int
+}
+
+func (r *interruptedListing) FilePage(_ context.Context, _ sourcecatalog.FileScope, after string, limit int) ([]sourcecatalog.Entry, error) {
+	if r.stop == 0 {
+		return nil, os.ErrPermission
+	}
+	r.stop--
+	if after == "" {
+		return r.paths[:limit], nil
+	}
+	return r.paths[limit:], nil
+}
+
+func (r *interruptedListing) Coverage(context.Context) (sourcecatalog.IndexCoverage, error) {
+	if r.stop == 0 {
+		return sourcecatalog.IndexCoverage{}, os.ErrPermission
+	}
+	return sourcecatalog.IndexCoverage{DiscoveryComplete: true}, nil
+}
+
+func TestListingHoldsEveryReadablePageButRequiresProofOfTheWhole(t *testing.T) {
+	const size = sourcecatalog.TreeFilePageLimit
+	files := make([]sourcecatalog.Entry, size+1)
+	for i := range files {
+		files[i].Path = fmt.Sprintf("%06d.go", i)
+	}
+	for pages, want := range []int{0, size, size + 1, size + 1} {
+		v := &projectView{entries: map[string]sourcecatalog.Entry{}}
+		complete := v.list(t.Context(), &interruptedListing{paths: files, stop: pages})
+		if complete != (pages == 3) || len(v.entries) != want {
+			t.Errorf("after %d operations, complete=%t entries=%d, want complete=%t entries=%d", pages, complete, len(v.entries), pages == 3, want)
 		}
 	}
 }

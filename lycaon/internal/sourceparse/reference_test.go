@@ -166,7 +166,8 @@ func TestAPlaceAndTheCallsRelationNameOneDeclaration(t *testing.T) {
 				}
 				for _, row := range snap.Tables["nodes"] {
 					id := reqString(t, row, cols, "id")
-					declared[id] = graph.Declared{Path: reqString(t, row, cols, "path"), Name: optString(t, row, cols, "name"), Kind: kinds[id],
+					path := reqString(t, row, cols, "path")
+					declared[id] = graph.Declared{Path: path, Text: fx.files[path], Name: optString(t, row, cols, "name"), Kind: kinds[id],
 						Start: int(reqInt64(t, row, cols, "start_byte")), End: int(reqInt64(t, row, cols, "end_byte")),
 						Line: int(reqInt64(t, row, cols, "line")), Column: int(reqInt64(t, row, cols, "col"))}
 				}
@@ -275,5 +276,33 @@ func TestADocumentReferenceNamesItsTarget(t *testing.T) {
 				t.Fatalf("got %+v", got)
 			}
 		})
+	}
+}
+
+type changingTarget struct {
+	nearView
+	replacement string
+}
+
+func (v changingTarget) Read(ctx context.Context, file graph.File) ([]byte, error) {
+	data, err := v.nearView.Read(ctx, file)
+	if file.Path == "first.py" {
+		if v.replacement == "" {
+			delete(v.workspace, file.Path)
+		} else {
+			v.workspace[file.Path] = v.replacement
+		}
+	}
+	return data, err
+}
+
+func TestDeclarationCarriesTheSourceThatDecidedItsLocation(t *testing.T) {
+	const original = "\ndef run(): return 1\n"
+	for _, next := range []string{"", "def run(): return 3\n"} {
+		w := workspace{"main.py": "from first import run\nrun()\n", "first.py": original, "second.py": "def run(): return 2\n"}
+		found := refers(t, changingTarget{newNearView(w), next}, graph.Place{Path: "main.py", Line: 2, Column: 1})
+		if w["first.py"] != next || len(found) != 1 || found[0].Path != "first.py" || found[0].Line != 2 || found[0].Text != original {
+			t.Errorf("replacing the file by %q left a different declaration: %+v", next, found)
+		}
 	}
 }

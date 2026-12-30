@@ -23,6 +23,9 @@ type Place struct {
 type Declared struct {
 	Path, Name, Kind         string
 	Start, End, Line, Column int
+	// Text is the file the coordinates refer to, held for the caller to read
+	// the line without reopening a possibly changed file.
+	Text string
 }
 
 // Refers returns what the name at a place refers to. It is empty when the
@@ -96,7 +99,13 @@ func (s *Source) refers(ctx context.Context, r *reach, f File, at Place) ([]Decl
 	}
 	var out []Declared
 	for _, dec := range d.refersTo(r, i, offset) {
-		out = append(out, Declared{dec.file, dec.name, dec.kind, dec.node.Start, dec.node.End, dec.node.Line, dec.node.Column})
+		var text string
+		if dec.file == u.file.Path {
+			text = u.text
+		} else if target := r.docByPath[dec.file]; target != nil {
+			text = target.unit.text
+		}
+		out = append(out, Declared{dec.file, dec.name, dec.kind, dec.node.Start, dec.node.End, dec.node.Line, dec.node.Column, text})
 	}
 	return out, nil
 }
@@ -497,7 +506,7 @@ func (a *analysis) declaredNode(id any) []Declared {
 		for i, n := range d.unit.nodes {
 			if d.ids[i] == id {
 				name := cmp.Or(d.names[i], d.unit.name(i))
-				return []Declared{{d.unit.file.Path, name, d.definitions[i].kind, n.Start, n.End, n.Line, n.Column}}
+				return []Declared{{d.unit.file.Path, name, d.definitions[i].kind, n.Start, n.End, n.Line, n.Column, d.unit.text}}
 			}
 		}
 	}

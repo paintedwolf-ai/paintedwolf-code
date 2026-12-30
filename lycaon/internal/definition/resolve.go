@@ -63,34 +63,35 @@ func Resolve(ctx context.Context, catalog *sourcecatalog.Catalog, q Question, na
 	}
 	q.Path = strings.TrimPrefix(path.Clean("/"+q.Path), "/")
 	v := &projectView{catalog: catalog, project: q.Project, root: root, asked: q.Path, unsaved: q.Unsaved}
-	found, err := v.refers(ctx, q)
+	found, decided, err := v.refers(ctx, q)
 	if err != nil {
 		return Answer{}, err
 	}
 	answer := Answer{Candidates: found}
-	if len(found) == 0 {
+	if !decided {
 		if answer, err = byName(ctx, root, q, names); err != nil {
 			return Answer{}, err
 		}
 	}
+	answer.Truncated = answer.Truncated || v.incomplete
 	slices.SortStableFunc(answer.Candidates, q.nearer)
 	return answer, nil
 }
 
-func (v *projectView) refers(ctx context.Context, q Question) ([]Candidate, error) {
+func (v *projectView) refers(ctx context.Context, q Question) ([]Candidate, bool, error) {
 	text, err := v.text(q.Path)
 	if err != nil {
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
 	at, ok := q.place(text)
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	source := graph.NewSourceWithBudget(v.catalog.Syntax, v, sourceparse.New(), nil)
 	defer func() { _ = source.Close() }()
 	declared, err := source.Refers(ctx, at)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	out := make([]Candidate, 0, len(declared))
 	for _, d := range declared {
@@ -102,13 +103,9 @@ func (v *projectView) refers(ctx context.Context, q Question) ([]Candidate, erro
 		default:
 			kind = projectsource.SourceSymbolKindType
 		}
-		text, err := v.text(d.Path)
-		if err != nil {
-			return nil, ctx.Err()
-		}
-		out = append(out, Candidate{RootID: v.root.ID, Path: d.Path, Line: d.Line, Kind: kind, Snippet: projectsource.DeclarationLine(text, d.Line)})
+		out = append(out, Candidate{RootID: v.root.ID, Path: d.Path, Line: d.Line, Kind: kind, Snippet: strings.Clone(projectsource.DeclarationLine(d.Text, d.Line))})
 	}
-	return out, nil
+	return out, len(declared) != 0, ctx.Err()
 }
 
 // place finds the name in the text. The text can have changed since the
