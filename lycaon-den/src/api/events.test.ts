@@ -778,6 +778,79 @@ describe("subscribeEvents", () => {
     vi.useRealTimers();
   });
 
+  it("ignores a stale first-event reconcile cursor after resumeAfter starts a newer stream", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    let resolveReconcile!: (cursor: string) => void;
+    let reconcileStarted = false;
+    const reconcile = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          reconcileStarted = true;
+          resolveReconcile = resolve;
+        }),
+    );
+    let endResumedStream!: () => void;
+    let pass = 0;
+
+    async function* mockConnect(cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+        await new Promise(() => {});
+      }
+      if (pass === 2) {
+        await new Promise<void>((resolve) => {
+          endResumedStream = resolve;
+        });
+        return;
+      }
+      await new Promise(() => {});
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, _signal, cursor) => mockConnect(cursor),
+        onReconcile: reconcile,
+      },
+    );
+
+    // Wait for first-event apply failure backoff to start the pending reconcile snapshot.
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(reconcileStarted).toBe(true));
+
+    // Caller advances via resumeAfter("3") while the old snapshot is still pending.
+    sub.resumeAfter("3");
+    await vi.waitFor(() => expect(after).toEqual(["", "3"]));
+
+    // Late answer from the stale snapshot must not overwrite cursor "3".
+    resolveReconcile("cur-stale-old");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // When the resumed stream ends, the next reconnect must still ask after "3".
+    endResumedStream();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(after).toHaveLength(3));
+    expect(after).toEqual(["", "3", "3"]);
+    await sub.close();
+    vi.useRealTimers();
+  });
+
   it.each(["coalesced", "sorted", "retried"] as const)(
     "replays a failed middle event after a fast reconnect with %s messages",
     async (mode) => {
