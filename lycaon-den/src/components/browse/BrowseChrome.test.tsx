@@ -18,12 +18,34 @@ function read(rel: string): string {
 
 describe("BrowseChrome", () => {
   it("uses the chat-style drag surface behind its controls", () => {
-    render(() => <BrowseChrome primary={<input />} />);
+    const onPrimary = vi.fn();
+    const onOverflow = vi.fn();
+    const onChip = vi.fn();
+    render(() => (
+      <BrowseChrome
+        primary={<button type="button" data-testid="primary-btn" onClick={onPrimary}>Run</button>}
+        overflow={<button type="button" data-testid="overflow-btn" onClick={onOverflow}>More</button>}
+        chips={<button type="button" data-testid="chip-btn" onClick={onChip}>Open</button>}
+      />
+    ));
     const header = screen.getByTestId("browse-chrome");
     const surface = header.firstElementChild;
     expect(surface?.classList.contains("den-browse-chrome__drag-surface")).toBe(true);
     expect(surface?.hasAttribute("data-tauri-drag-region")).toBe(true);
     expect(surface?.nextElementSibling?.classList.contains("den-browse-chrome__primary")).toBe(true);
+    // Drag surface sits behind slots as a sibling and never wraps interactive controls.
+    const primaryBtn = screen.getByTestId("primary-btn");
+    const overflowBtn = screen.getByTestId("overflow-btn");
+    const chipBtn = screen.getByTestId("chip-btn");
+    expect(surface?.contains(primaryBtn)).toBe(false);
+    expect(surface?.contains(overflowBtn)).toBe(false);
+    expect(surface?.contains(chipBtn)).toBe(false);
+    primaryBtn.click();
+    overflowBtn.click();
+    chipBtn.click();
+    expect(onPrimary).toHaveBeenCalledOnce();
+    expect(onOverflow).toHaveBeenCalledOnce();
+    expect(onChip).toHaveBeenCalledOnce();
 
     const css = read("browse-stage-domain.css");
     expect(css).toMatch(/\.den-browse-chrome__drag-surface\[data-tauri-drag-region\]\s*\{[^}]*app-region:\s*drag/);
