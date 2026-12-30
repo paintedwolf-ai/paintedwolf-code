@@ -97,7 +97,7 @@ class WW04ReceiptTests(unittest.TestCase):
 
     def test_c08_checks_the_other_match_while_parked_and_requires_one_selected_delivery(self):
         case = suite_ww04.WW04_SLOTS[1]
-        for extra in ("", "unselected", "prefix-other", "duplicate"):
+        for extra in ("", "unselected", "prefix-other", "other-active-handle", "duplicate"):
             with self.subTest(extra=extra), sidecar_fixture() as fixture:
                 root, _, driver, _, parked = fixture
                 selected = watch_reply("watch-selected", "selected")
@@ -138,6 +138,10 @@ class WW04ReceiptTests(unittest.TestCase):
                     statement = """
                         INSERT INTO watch_deliveries VALUES ('session', 'lease', '{"watch_handle":"watch-selected"}', '["selected"]');
                     """
+                    if extra == "other-active-handle":
+                        statement += """
+                            INSERT INTO watch_deliveries VALUES ('session', 'lease', '{"active_handles":["watch-selected","watch-17"]}', '["other"]');
+                        """
                     if extra == "duplicate":
                         statement += statement
                     storage(root, case, statement)
