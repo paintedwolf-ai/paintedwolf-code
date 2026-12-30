@@ -155,7 +155,13 @@ func Serialize(ctx context.Context, db *sql.DB) (content []byte, err error) {
 			return errors.New("managed SQLite driver unavailable")
 		}
 		content, err = s.Serialize()
-		return err
+		if err != nil {
+			return err
+		}
+		if len(content) == 0 {
+			return errors.New("sqlite serialize returned empty database")
+		}
+		return nil
 	})
 	return content, err
 }
