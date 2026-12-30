@@ -32,6 +32,11 @@ VALUES (sqlc.arg(finding_set_id), sqlc.arg(ordinal), sqlc.arg(finding_json));
 SELECT finding_json FROM scan_finding_entries
 WHERE finding_set_id = sqlc.arg(finding_set_id) ORDER BY ordinal;
 
+-- name: GetProjectScanSummary :one
+SELECT s.summary_json FROM scan_summaries s
+JOIN scan_run_facts f ON f.scan_id = s.scan_id
+WHERE s.scan_id = sqlc.arg(scan_id) AND f.worker_source_json = '';
+
 -- name: GetScanSummary :one
 SELECT summary_json FROM scan_summaries WHERE scan_id = sqlc.arg(scan_id);
 
