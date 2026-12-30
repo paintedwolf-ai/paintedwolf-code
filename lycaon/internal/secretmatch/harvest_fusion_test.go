@@ -135,6 +135,20 @@ func TestDeclaredEvidenceMatchesAFourDigitPIN(t *testing.T) {
 	if MinNeedleRunes(false) < MinNeedleRunes(true) {
 		t.Fatal("guessed evidence must not have a lower floor than declared evidence")
 	}
+	const pin = "8429"
+	managed := harvestMatcher(t, HarvestedValue{
+		Name: "vault pin", Secret: pin,
+		RuleID: ManagedRuleID, Title: "Managed PIN",
+		Source: SourceRememberedMatch, NonDisclosable: true,
+	})
+	hits := managed.ScreenContext(context.Background(), "pin is "+pin+" today")
+	if len(hits) != 1 || !hits[0].NonDisclosable || hits[0].RuleID != ManagedRuleID || hits[0].Source != SourceRememberedMatch {
+		t.Fatalf("declared 4-digit PIN hits = %+v, want single managed non-disclosable hit", hits)
+	}
+	guessed := harvestMatcher(t, HarvestedValue{Name: "PIN", Container: ".env", Secret: pin})
+	if noisy := guessed.ScreenContext(context.Background(), "pin is "+pin+" today"); len(noisy) != 0 {
+		t.Fatalf("guessed 4-digit PIN unexpectedly matched: %+v", noisy)
+	}
 }
 
 func TestNeedleBoundCoversEverySpelling(t *testing.T) {
