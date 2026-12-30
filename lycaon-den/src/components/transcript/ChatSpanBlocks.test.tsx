@@ -281,6 +281,39 @@ describe("ChatSpanBlocks", () => {
     ]);
   });
 
+  it("keeps one run anchor and the resumed bubble when earlier stretches hydrate", () => {
+    const user = (id: string, ord: number, run: WorkflowRun): Message => ({
+      id, ord, role: "user", origin: "user", authority: "user", trust_tier: "trusted",
+      content: id, workflow_run_id: run.id, created_at: "t",
+    });
+    const child: WorkflowRun = {
+      ...catalogRun, id: "child", parent_run_id: catalogRun.id, start_message_id: "nested", status: "complete",
+    };
+    const [messages, setMessages] = createSignal([
+      user("initial", 1, ambientRun), user("b1", 2, catalogRun),
+      user("nested", 3, child), user("resumed", 6, catalogRun),
+    ]);
+    const { container } = render(() => (
+      <ChatSpanBlocks
+        blocks={buildChatTranscriptBlocks(messages(), [ambientRun, catalogRun, child], catalogRun)}
+        messages={messages()}
+        sessionId="s1"
+        workers={[]}
+        visibleTurnActive={false}
+      />
+    ));
+    const rowIds = () => Array.from(container.querySelectorAll("[data-msg-id]"), (row) => row.getAttribute("data-msg-id"));
+    const resumed = () => container.querySelector('[data-msg-id="resumed"] .bubble--user');
+    expect(rowIds()).toEqual(["initial", "b1", "nested", "resumed"]);
+    expect(container.querySelectorAll('section[id="msg-b1"]')).toHaveLength(1);
+    expect(container.querySelector('section[id="msg-b1"] [data-msg-id="b1"]')).toBeTruthy();
+    const bubble = resumed();
+    expect(bubble).toBeTruthy();
+    setMessages((current) => [...current, user("earlier", 4, catalogRun), user("sibling", 5, { ...child, id: "sibling-run" })]);
+    expect(rowIds()).toEqual(["initial", "b1", "nested", "earlier", "sibling", "resumed"]);
+    expect(resumed()).toBe(bubble);
+  });
+
   it("preserves user bubble DOM when span block reference changes during streaming", async () => {
     const messagesA: Message[] = [
       { id: "u1", ord: 1, role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "hi", workflow_run_id: ambientRun.id, created_at: "t" },

@@ -19,19 +19,20 @@ export type TranscriptOrder = {
 export function buildTranscriptOrder(
   messages: readonly Message[],
   opts: TranscriptBuildOptions = {},
+  position: (message: Message) => number = (message) => message.ord ?? 0,
 ): TranscriptOrder {
   const ordById = new Map<string, number>();
   const noteIds = new Set<string>();
   const byId = new Map<string, Message>();
   for (const msg of messages) {
-    ordById.set(msg.id, msg.ord ?? 0);
+    ordById.set(msg.id, position(msg));
     byId.set(msg.id, msg);
   }
   // A note sits with the carrier the host named; one without a stored carrier keeps its own place.
   for (const msg of messages) {
     const carrier = msg.kind === MESSAGE_KIND.AGENT_NOTE && msg.note_carrier_id ? byId.get(msg.note_carrier_id) : undefined;
     if (carrier?.tool_calls?.length) {
-      ordById.set(msg.id, carrier.ord ?? 0);
+      ordById.set(msg.id, position(carrier));
       noteIds.add(msg.id);
     }
   }
