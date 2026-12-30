@@ -22,9 +22,9 @@ type Store struct {
 	screen      ScreenCommand
 
 	mu sync.Mutex
-	// owed holds the ends the database refused. Each is written, as it was seen,
-	// before the next write of any run, before a read of the runs, and when the
-	// app closes.
+	// owed holds the ends the database refused. Each write is retried, as it was
+	// seen, before the next write of any run, before a read of the runs, and when
+	// the app closes.
 	owed map[Run]End
 }
 
