@@ -39,18 +39,18 @@ func evaluateMediatedGitSSH(in gitSSHLaunchInput) (*confine.SSHRecoveryObservati
 	if in.transport.Cause.PreAuthFailure() {
 		return nil, nil, true
 	}
-	if in.transport.Cause != confine.GitTransportCauseEstablished || len(in.transport.Attempts) == 0 {
+	if in.transport.Cause != confine.GitTransportCauseEstablished || len(in.transport.Attempts) != 1 {
 		return nil, nil, true
 	}
-	last := in.transport.Attempts[len(in.transport.Attempts)-1]
-	dest := firstString(last.Destination, in.dest)
+	attempt := in.transport.Attempts[0]
+	dest := firstString(attempt.Destination, in.dest)
 
-	if !last.HostKeyAccepted && len(last.PresentedHostKey) > 0 {
+	if !attempt.HostKeyAccepted && len(attempt.PresentedHostKey) > 0 {
 		var files []string
 		if in.confinement != nil {
 			files = confine.MediatedKnownHostsFiles(*in.confinement)
 		}
-		key := sshproxy.ObserveKnownHostKey(files, last.Host, last.Port, last.PresentedHostKey)
+		key := sshproxy.ObserveKnownHostKey(files, attempt.Host, attempt.Port, attempt.PresentedHostKey)
 		if key.PresentedType == "" {
 			return nil, nil, true
 		}
@@ -65,7 +65,7 @@ func evaluateMediatedGitSSH(in gitSSHLaunchInput) (*confine.SSHRecoveryObservati
 		}, nil, true
 	}
 
-	if !last.HostKeyAccepted {
+	if !attempt.HostKeyAccepted {
 		return nil, nil, true
 	}
 

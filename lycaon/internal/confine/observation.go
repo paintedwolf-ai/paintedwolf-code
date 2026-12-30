@@ -248,31 +248,50 @@ func SummarizeGitTransport(executionID, command string, exitCode int, failed boo
 		obs.PolicyReason = setupReason
 		return obs
 	}
-	for _, attempt := range attempts {
-		if attempt.Outcome != GitTransportCauseEstablished {
-			obs.Cause = attempt.Outcome
-			obs.Stage = attempt.Stage
-			obs.Destination = attempt.Destination
-			obs.Host = attempt.Host
-			obs.Port = attempt.Port
-			obs.PolicyReason = attempt.PolicyReason
-			obs.ErrorClass = attempt.ErrorClass
-			return obs
+	attempt := transportSummary(attempts, failed)
+	obs.Cause = attempt.Outcome
+	obs.Stage = attempt.Stage
+	obs.Destination = attempt.Destination
+	obs.Host = attempt.Host
+	obs.Port = attempt.Port
+	obs.PolicyReason = attempt.PolicyReason
+	obs.ErrorClass = attempt.ErrorClass
+	return obs
+}
+
+// Negotiation can retry a destination or contact several remotes. A failed
+// attempt alone cannot explain a successful transfer or a recovered endpoint.
+func transportSummary(attempts []GitTransportAttempt, failed bool) GitTransportAttempt {
+	unknown := GitTransportAttempt{Outcome: GitTransportCauseUnknown}
+	var failure, established GitTransportAttempt
+	for _, a := range attempts {
+		if a.Outcome == GitTransportCauseEstablished {
+			if established.Outcome == GitTransportCauseNone {
+				established = a
+			} else {
+				established = GitTransportAttempt{Outcome: GitTransportCauseEstablished}
+			}
+		} else if failed {
+			if failure.Outcome != GitTransportCauseNone &&
+				(failure.Destination != a.Destination || failure.Outcome != a.Outcome || failure.Stage != a.Stage ||
+					failure.PolicyReason != a.PolicyReason || failure.ErrorClass != a.ErrorClass) {
+				return unknown
+			}
+			failure = a
 		}
 	}
-	if len(attempts) > 0 {
-		last := attempts[len(attempts)-1]
-		obs.Cause = GitTransportCauseEstablished
-		obs.Stage = last.Stage
-		obs.Destination = last.Destination
-		obs.Host = last.Host
-		obs.Port = last.Port
-		return obs
+	if failure.Outcome == GitTransportCauseNone {
+		if failed && established.Outcome == GitTransportCauseNone {
+			return unknown
+		}
+		return established
 	}
-	if failed {
-		obs.Cause = GitTransportCauseUnknown
+	for _, a := range attempts {
+		if a.Outcome == GitTransportCauseEstablished && (a.Destination == "" || failure.Destination == "" || a.Destination == failure.Destination) {
+			return unknown
+		}
 	}
-	return obs
+	return failure
 }
 
 // SSHFailureCause names a host-evidenced SSH trust or signing failure on one stage.
