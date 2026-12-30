@@ -202,29 +202,29 @@ func (b *Bench) Mint(context.Context, string, string) (any, error) {
 // Readers serve what the services applied.
 func (b *Bench) Readers() *recordrelations.Readers {
 	return &recordrelations.Readers{
-		SharedFindings: recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
+		SharedFindings: func(ctx context.Context, req recordrelations.Request) ([]recordrelations.SharedFindingsRow, []recordrelations.Incomplete, error) {
 			id, _ := req.Equal["finding_id"].(string)
 			rows, err := b.plain.QueryContext(ctx, `SELECT finding_id, summary, body, ref FROM bench_findings WHERE ?1 = '' OR finding_id = ?1 ORDER BY rowid`, id)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			defer func() { _ = rows.Close() }()
 			var out []recordrelations.SharedFindingsRow
 			for rows.Next() {
 				r := recordrelations.SharedFindingsRow{Seq: int64(len(out) + 1), CreatedAt: "2026-12-22T00:00:00Z", RowUntrusted: b.Untrusted}
 				if err := rows.Scan(&r.FindingId, &r.Summary, &r.Body, &r.Ref); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				out = append(out, r)
 			}
-			return out, rows.Err()
-		}),
-		HostResources: recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.HostResourcesRow, error) {
-			return nil, nil
-		}),
-		Messages: recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
-			return []recordrelations.MessagesRow{{MessageId: "m-1", Ord: 1, Role: "user", CreatedAt: "2026-12-22T00:00:00Z", SourceSeq: 1, Body: "a message"}}, nil
-		}),
+			return out, nil, rows.Err()
+		},
+		HostResources: func(context.Context, recordrelations.Request) ([]recordrelations.HostResourcesRow, []recordrelations.Incomplete, error) {
+			return nil, nil, nil
+		},
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.MessagesRow{{MessageId: "m-1", Ord: 1, Role: "user", CreatedAt: "2026-12-22T00:00:00Z", SourceSeq: 1, Body: "a message"}}, nil, nil
+		},
 	}
 }
 

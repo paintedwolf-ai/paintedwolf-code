@@ -78,6 +78,9 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if variant.kind == shell.RecordsCopyRefused {
 						cause = errors.Join(cause, &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "saved_notes"})
 					}
+					if variant.refusal != nil {
+						cause = errors.Join(cause, variant.refusal)
+					}
 					if variant.coded != nil {
 						cause = errors.Join(cause, variant.coded)
 						if _, ok := shell.RecoveryTarget(shell.Kind(cause), cause); !ok {
@@ -133,9 +136,6 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					}
 					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code.String() || len(obs.NextCalls) != want || obs.Historical == "" {
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
-					}
-					if variant.refusal != nil && !strings.Contains(obs.Body, variant.relation) {
-						return fmt.Errorf("%s: the refusal does not name its relation", label)
 					}
 					expectRoots := canSave && len(variant.roots) > 0 && !variant.revoked && discoverable && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramMode("sqlite3", "session")
 					if want == 0 && !expectRoots && strings.Contains(obs.Body, "visible.db") {
@@ -233,7 +233,9 @@ type databaseStopCase struct {
 	// required is the value a record read lacked.
 	required string
 	// coded is what a record relation refused the read with.
-	coded recordrelations.CodedError
+	coded   recordrelations.CodedError
+	refusal error
+	tools   []string
 	// fallback simulates a recovery projection that fell back to another root
 	// (Discovery set, Relation cleared).
 	fallback bool

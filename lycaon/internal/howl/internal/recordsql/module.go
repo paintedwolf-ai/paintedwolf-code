@@ -871,8 +871,6 @@ func (m *Module) coverageRows() [][]any {
 	return out
 }
 
-func (c *cursor) Close() error { c.rows, c.args = nil, nil; return nil }
-
 // readCacheKey encodes alias, relation name, the limit and order, the lower
 // bounds, and the full typed equality map unambiguously, so distinct filters
 // (such as sha="a subject:b" vs sha="a" and subject="b", or int64(1) vs
