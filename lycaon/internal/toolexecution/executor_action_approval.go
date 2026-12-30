@@ -3,7 +3,6 @@ package toolexecution
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/pkg/api"
 	"maps"
 	"strings"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *Approvals) awaitApproval(
@@ -161,18 +161,27 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case hitl.CheckpointAuthorizes(final):
+	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return args, nil
+	}
+	return nil, e.declineErr(final)
+}
+
+// declineErr classifies unanswered and rejected reviews for tools and record writes.
+func (e *Approvals) declineErr(final *hitl.CheckpointResponse) error {
+	if final == nil {
+		return e.approvalRefusal(policycode.ApprovalDenied)
+	}
+	switch {
 	case final.Status == api.CheckpointStatusRejected || final.Status == api.CheckpointStatusApproved:
-		return nil, e.approvalRefusal(policycode.ApprovalDenied)
+		return e.approvalRefusal(policycode.ApprovalDenied)
 	case final.Status == api.CheckpointStatusExpired:
-		return nil, e.approvalRefusal(policycode.ApprovalExpired)
+		return e.approvalRefusal(policycode.ApprovalExpired)
 	case final.Status == api.CheckpointStatusCanceled:
-		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
+		return e.approvalRefusal(policycode.ApprovalCanceled)
 	default:
-		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
+		return fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}
 }

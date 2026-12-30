@@ -236,6 +236,10 @@ func (e emptySources) WorkerRounds(context.Context, string) ([]workerrecords.Rou
 	return nil, nil, e.err
 }
 
+func (e emptySources) MessageStates(context.Context, string) (map[int64]workerrecords.MessageState, error) {
+	return nil, e.err
+}
+
 func (e emptySources) WorkerTouchedPaths(context.Context, string) ([]layeredfs.QualifiedPath, bool, error) {
 	return nil, true, e.err
 }

@@ -228,7 +228,7 @@ func CheckServiceEffectClass(
 ) {
 	rootFn, ok := resolveQualifiedFunc(prog, service)
 	if !ok {
-		r.Report("record relation %s declares write service %q, which was not found in the type-checked program", relName, service)
+		r.Report(invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service}, "record relation %s declares write service %q, which was not found in the type-checked program", relName, service)
 		return
 	}
 	module := r.Go().Module
@@ -261,7 +261,7 @@ func CheckServiceEffectClass(
 		}
 		if sinkClass, isSink := lookupEffectSink(sinks, callee); isSink {
 			if sinkClass != effect {
-				r.ReportAt(pos.Pos(), "record write service %s (relation %s, effect %s) reaches %s operation %s via %s",
+				r.ReportAt(pos.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s, effect %s) reaches %s operation %s via %s",
 					service, relName, effect, sinkClass, formatFunc(callee), strings.Join(chain, " -> "))
 			}
 			return
@@ -279,7 +279,7 @@ func CheckServiceEffectClass(
 		if pureExternalPackages[pkgPath] || isPureExternalOp(callee) {
 			return
 		}
-		r.ReportAt(pos.Pos(), "record write service %s (relation %s, effect %s) calls unproved external package function %s via %s",
+		r.ReportAt(pos.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s, effect %s) calls unproved external package function %s via %s",
 			service, relName, effect, formatFunc(callee), strings.Join(chain, " -> "))
 	}
 
@@ -441,13 +441,13 @@ func CheckServiceEffectClass(
 					}
 					targets, bound := localBindings[obj]
 					if !bound {
-						r.ReportAt(call.Pos(), "record write service %s (relation %s) invokes unproved callback %s via %s",
+						r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) invokes unproved callback %s via %s",
 							service, relName, obj.Name(), strings.Join(chain, " -> "))
 						return true
 					}
 					for _, t := range targets {
 						if t.unproved {
-							r.ReportAt(call.Pos(), "record write service %s (relation %s) invokes unproved callback %s via %s",
+							r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) invokes unproved callback %s via %s",
 								service, relName, obj.Name(), strings.Join(chain, " -> "))
 							continue
 						}
@@ -459,7 +459,7 @@ func CheckServiceEffectClass(
 						}
 					}
 				default:
-					r.ReportAt(call.Pos(), "record write service %s (relation %s) contains unproved call dispatch via %s",
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) contains unproved call dispatch via %s",
 						service, relName, strings.Join(chain, " -> "))
 				}
 			case *ast.SelectorExpr:
@@ -468,7 +468,7 @@ func CheckServiceEffectClass(
 						if iface, isIface := sel.Recv().Underlying().(*types.Interface); isIface {
 							if sinkClass, isSink := lookupEffectSink(sinks, fn); isSink {
 								if sinkClass != effect {
-									r.ReportAt(call.Pos(), "record write service %s (relation %s, effect %s) reaches %s operation %s via %s",
+									r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s, effect %s) reaches %s operation %s via %s",
 										service, relName, effect, sinkClass, formatFunc(fn), strings.Join(chain, " -> "))
 								}
 								return true
@@ -478,7 +478,7 @@ func CheckServiceEffectClass(
 							}
 							impls := concreteImplementations(namedTypes, iface, fn.Name())
 							if len(impls) == 0 {
-								r.ReportAt(call.Pos(), "record write service %s (relation %s) invokes unproved interface method %s via %s",
+								r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) invokes unproved interface method %s via %s",
 									service, relName, formatFunc(fn), strings.Join(chain, " -> "))
 								return true
 							}
@@ -495,13 +495,13 @@ func CheckServiceEffectClass(
 					if fv, ok := sel.Obj().(*types.Var); ok {
 						targets := fieldTargets[fv]
 						if len(targets) == 0 {
-							r.ReportAt(call.Pos(), "record write service %s (relation %s) invokes unproved function field %s via %s",
+							r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) invokes unproved function field %s via %s",
 								service, relName, fv.Name(), strings.Join(chain, " -> "))
 							return true
 						}
 						for _, t := range targets {
 							if t.unproved {
-								r.ReportAt(call.Pos(), "record write service %s (relation %s) invokes unproved function field %s via %s",
+								r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) invokes unproved function field %s via %s",
 									service, relName, fv.Name(), strings.Join(chain, " -> "))
 								continue
 							}
@@ -520,10 +520,10 @@ func CheckServiceEffectClass(
 					checkFuncRef(call, fn, argBindings, chain)
 					return true
 				}
-				r.ReportAt(call.Pos(), "record write service %s (relation %s) contains unproved selector dispatch via %s",
+				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) contains unproved selector dispatch via %s",
 					service, relName, strings.Join(chain, " -> "))
 			default:
-				r.ReportAt(call.Pos(), "record write service %s (relation %s) contains unproved dynamic call dispatch via %s",
+				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) contains unproved dynamic call dispatch via %s",
 					service, relName, strings.Join(chain, " -> "))
 			}
 			return true
