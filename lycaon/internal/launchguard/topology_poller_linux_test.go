@@ -63,8 +63,8 @@ func TestTopologyOwnedReaderHasExclusiveEpochNotifications(t *testing.T) {
 	if !facts.PrivateNamespace || !facts.FreshValid || facts.RawMemberships != 0 || facts.Attempts < 1 || facts.Attempts > 8 || facts.GoMemberships < 0 || facts.EventPolls < facts.GoMemberships {
 		t.Fatalf("poll experiment lost bounded isolation/descriptor facts: %+v", facts)
 	}
-	if facts.Consumed && (facts.GoMemberships == 0 || facts.GoChanged || !facts.RawChanged) {
-		t.Fatalf("hidden consumer reproduction lacks actual registrations/epoch comparison: %+v", facts)
+	if !facts.RawChanged {
+		t.Fatalf("exclusive raw mountinfo descriptor missed mount replacement epoch notification: %+v", facts)
 	}
 	t.Logf("actual owned reader poll facts: %s", out)
 }
