@@ -36,6 +36,8 @@ type Failure struct {
 	Message                                string
 	Details                                map[string]any
 	Documents, Sessions, Workers, Overlays int
+	DocumentPaths                          []string
+	SessionTitles                          []string
 	BackgroundProcesses                    []wire.ProjectBackgroundProcess
 	DependentsDigest                       string
 }
@@ -202,6 +204,12 @@ func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalR
 			result.FailureCode, result.Reason = string(failure.Code), failure.Message
 			result.Documents, result.Sessions, result.Workers, result.Overlays = failure.Documents, failure.Sessions, failure.Workers, failure.Overlays
 			result.DependentsDigest = failure.DependentsDigest
+			if len(failure.DocumentPaths) > 0 {
+				result.DocumentPaths = append([]string(nil), failure.DocumentPaths...)
+			}
+			if len(failure.SessionTitles) > 0 {
+				result.SessionTitles = append([]string(nil), failure.SessionTitles...)
+			}
 			if len(failure.BackgroundProcesses) > 0 {
 				result.BackgroundProcesses = append([]wire.ProjectBackgroundProcess(nil), failure.BackgroundProcesses...)
 			}

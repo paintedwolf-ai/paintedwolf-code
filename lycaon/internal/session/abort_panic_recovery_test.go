@@ -40,6 +40,10 @@ func (panicSessionWorkerAbort) AbortWorkersForRoot(context.Context, string, stri
 	return nil
 }
 
+func (panicSessionWorkerAbort) AbortWorkersForProject(context.Context, string, string) error {
+	return nil
+}
+
 // A stop panic still clears active state and releases waiters.
 func TestAbortRecoversPanicAndClearsStopState(t *testing.T) {
 	ctx := context.Background()
@@ -225,6 +229,10 @@ func TestAbortRetainsAddressedQueuedTurn(t *testing.T) {
 }
 
 func (s *stubSessionWorkerAbort) AbortWorkersForRoot(_ context.Context, _, _ string, _ []projectroot.RootRef, _ string) error {
+	return nil
+}
+
+func (s *stubSessionWorkerAbort) AbortWorkersForProject(_ context.Context, _, _ string) error {
 	return nil
 }
 

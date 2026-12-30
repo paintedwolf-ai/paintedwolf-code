@@ -38161,6 +38161,16 @@ components:
         overlays:
           type: integer
           minimum: 0
+        document_paths:
+          type: array
+          description: Paths or identifiers of open or unsaved documents that blocked an unforced removal.
+          items:
+            type: string
+        session_titles:
+          type: array
+          description: Titles or identifiers of active or preparing chats that blocked an unforced removal.
+          items:
+            type: string
         background_processes:
           type: array
           description: Running background commands in this project that blocked an unforced removal.

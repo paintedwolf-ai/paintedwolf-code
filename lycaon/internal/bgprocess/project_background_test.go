@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -395,4 +396,38 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 			t.Fatalf("handle %s termination reason = %q, want root_detached", h, snap.TerminationReason)
 		}
 	}
+}
+
+func TestFenceProjectRefusesCommandsWithProjectBeingDeletedReason(t *testing.T) {
+	reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	runner := hostcmd.NewRunner()
+	dir := t.TempDir()
+
+	unfence := reg.Lifecycle.FenceProject("proj-fence")
+	_, err := reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
+		SessionID: "sess-1", ProjectID: "proj-fence", Runner: runner, Mode: bgprocess.JobModeBackground,
+		Request: hostcmd.Request{
+			Launch:     exec.HostLaunch("fenced start"),
+			ProjectDir: dir,
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"10"}}},
+		},
+	})
+	if !errors.Is(err, bgprocess.ErrTeardownInProgress) {
+		t.Fatalf("StartPipeline while fenced err = %v, want ErrTeardownInProgress", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "the project is being deleted") {
+		t.Fatalf("StartPipeline while fenced err = %v, want message mentioning 'the project is being deleted'", err)
+	}
+	unfence()
+
+	handle, err := reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
+		SessionID: "sess-1", ProjectID: "proj-fence", Runner: runner, Mode: bgprocess.JobModeBackground,
+		Request: hostcmd.Request{
+			Launch:     exec.HostLaunch("after unfence"),
+			ProjectDir: dir,
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"10"}}},
+		},
+	})
+	testutil.FailErr(t, "StartPipeline after unfence", err)
+	_, _ = reg.Lifecycle.StopProjectProcess("proj-fence", handle, bgprocess.TerminationStoppedByUser)
 }

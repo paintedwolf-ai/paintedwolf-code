@@ -388,3 +388,46 @@ it("does not re-display stale assessed commands when a root_busy answer lists no
     expect.objectContaining({ force: true, dependents_digest: "digest-no-bg" }),
   );
 });
+
+it("names unsaved files and active chats with overflow summary in forced removal message", async () => {
+  const f = setup();
+  f.client.createProjectRemoval
+    .mockResolvedValueOnce({
+      ...result,
+      project_state: "retained",
+      cleanup_state: "retained",
+      failure_code: "root_busy",
+      documents: 6,
+      sessions: 7,
+      dependents_digest: "digest-named",
+      document_paths: [
+        "src/a.ts",
+        "src/b.ts",
+        "src/c.ts",
+        "src/d.ts",
+        "src/e.ts",
+        "src/f.ts",
+      ],
+      session_titles: [
+        "Chat 1",
+        "Chat 2",
+        "Chat 3",
+        "Chat 4",
+        "Chat 5",
+        "Chat 6",
+        "Chat 7",
+      ],
+    })
+    .mockResolvedValueOnce(result);
+  await f.remove("p");
+  expect(f.confirm).toHaveBeenCalledOnce();
+  const message = f.confirm.mock.calls[0]?.[0]?.message ?? "";
+  expect(message).toContain("src/a.ts");
+  expect(message).toContain("src/e.ts");
+  expect(message).not.toContain("src/f.ts");
+  expect(message).toContain("and 1 more");
+  expect(message).toContain("Chat 1");
+  expect(message).toContain("Chat 5");
+  expect(message).not.toContain("Chat 6");
+  expect(message).toContain("and 2 more");
+});

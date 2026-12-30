@@ -630,6 +630,38 @@ func (r *ProcessLifecycle) FenceProject(projectID string) func() {
 	}
 }
 
+// FenceRoot blocks new background command starts under rootPath in projectID until the returned release function runs.
+func (r *ProcessLifecycle) FenceRoot(projectID, rootPath string) func() {
+	if r == nil || r.jobs == nil {
+		return func() {}
+	}
+	projectID = strings.TrimSpace(projectID)
+	rootPath = strings.TrimSpace(rootPath)
+	if projectID == "" || rootPath == "" {
+		return func() {}
+	}
+	r.jobs.mu.Lock()
+	r.jobs.detachingRoots[projectID] = append(r.jobs.detachingRoots[projectID], rootPath)
+	r.jobs.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.jobs.mu.Lock()
+			roots := r.jobs.detachingRoots[projectID]
+			for i, candidate := range roots {
+				if candidate == rootPath {
+					r.jobs.detachingRoots[projectID] = append(roots[:i], roots[i+1:]...)
+					break
+				}
+			}
+			if len(r.jobs.detachingRoots[projectID]) == 0 {
+				delete(r.jobs.detachingRoots, projectID)
+			}
+			r.jobs.mu.Unlock()
+		})
+	}
+}
+
 // DisposeProject stops and removes every process in projectID and prevents new admissions during teardown.
 func (r *ProcessLifecycle) DisposeProject(ctx context.Context, projectID string, reason TerminationReason) error {
 	if r == nil || r.jobs == nil {

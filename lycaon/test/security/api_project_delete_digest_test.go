@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -33,6 +34,7 @@ type removalDigestResp struct {
 	ProjectState        string                          `json:"project_state"`
 	FailureCode         string                          `json:"failure_code"`
 	DependentsDigest    string                          `json:"dependents_digest"`
+	Sessions            int                             `json:"sessions"`
 	Workers             int                             `json:"workers"`
 	BackgroundProcesses []wire.ProjectBackgroundProcess `json:"background_processes"`
 	Progress            map[string]any                  `json:"progress"`
@@ -446,5 +448,81 @@ func TestProjectDeleteDigestCoversBackgroundCommandOutsideProjectFolders(t *test
 	})
 	if resFresh.ProjectState != "deleted" || resFresh.FailureCode != "" {
 		t.Fatalf("forced delete with outside-folder command = %+v, want deleted", resFresh)
+	}
+}
+
+func TestProjectDeleteCoversPreparingChatFolderlessProjectAndMutationGateBusy(t *testing.T) {
+	h := wiring.BuildForTest(t)
+	ctx := t.Context()
+
+	// 1. Folderless project with a preparing chat (WorkspaceRootID == "") and a
+	// running worker must be listed, forced, and deleted.
+	dir := t.TempDir()
+	folderless, err := h.Server.Sources.Workspace.ProjectRegistry.Create(ctx, project.CreateParams{
+		Name:  "Empty Project",
+		Roots: []project.AttachRootParams{{Path: dir}},
+	})
+	testutil.FailErr(t, "create project", err)
+	rootID := folderless.Roots[0].ID
+
+	prepSess, err := h.Store.Sessions.CreateReserved(ctx, uuid.NewString(), wire.CreateSessionRequest{
+		ProjectID: folderless.ID,
+		Posture:   wire.SessionPostureBuild,
+	}, folderless.ID, wire.SessionStatusPreparing, nil)
+	testutil.FailErr(t, "create preparing session", err)
+
+	_, err = h.Server.Sources.Workspace.ProjectRegistry.DetachRoot(project.WithForcedLifecycle(ctx), folderless.ID, rootID)
+	testutil.FailErr(t, "detach last root", err)
+	h.Sessions.Manager.ProjectControl.ReassignSessionsAfterRootDetach(ctx, folderless.ID, rootID, nil)
+
+	_, err = h.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
+		Prompt:          "folderless-worker",
+		Brief:           "folderless-worker",
+		ID:              "job-folderless-1",
+		ParentSessionID: prepSess.ID,
+		ProjectID:       folderless.ID,
+		AgentType:       "implementer",
+		Status:          wire.WorkerStatusRunning,
+		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeRead},
+	})
+	testutil.FailErr(t, "enqueue folderless worker", err)
+
+	res1 := postProjectRemovalAndWait(t, h, folderless.ID, removalDigestReq{
+		OperationID:      uuid.NewString(),
+		RemoveExtensions: []string{},
+		Force:            false,
+	})
+	if res1.FailureCode != string(wire.ApiErrorCodeRootBusy) || res1.DependentsDigest == "" || res1.ProjectState != "retained" {
+		t.Fatalf("guarded delete of folderless project = %+v, want root_busy + digest + retained", res1)
+	}
+	if res1.Sessions < 1 || res1.Workers < 1 {
+		t.Fatalf("guarded delete of folderless project counts = (sessions=%d, workers=%d), want >=1 each", res1.Sessions, res1.Workers)
+	}
+
+	res2 := postProjectRemovalAndWait(t, h, folderless.ID, removalDigestReq{
+		OperationID:      uuid.NewString(),
+		RemoveExtensions: []string{},
+		Force:            true,
+		DependentsDigest: res1.DependentsDigest,
+	})
+	if res2.ProjectState != "deleted" || res2.FailureCode != "" {
+		t.Fatalf("forced delete of folderless project = %+v, want deleted", res2)
+	}
+	assertWorkerRowsDeleted(t, h, folderless.ID)
+
+	// 2. Unlisted mutation-gate runtime without force returns structured root_busy with a digest.
+	busyProj, err := h.Server.Sources.Workspace.ProjectRegistry.Create(ctx, project.CreateParams{Name: "Gate Busy Project"})
+	testutil.FailErr(t, "create gate-busy project", err)
+	releaseRuntime, err := h.Server.Sources.Workspace.MutationGate.BeginRuntime(busyProj.ID)
+	testutil.FailErr(t, "begin runtime on gate", err)
+	defer releaseRuntime()
+
+	resBusy := postProjectRemovalAndWait(t, h, busyProj.ID, removalDigestReq{
+		OperationID:      uuid.NewString(),
+		RemoveExtensions: []string{},
+		Force:            false,
+	})
+	if resBusy.FailureCode != string(wire.ApiErrorCodeRootBusy) || resBusy.DependentsDigest == "" || resBusy.ProjectState != "retained" {
+		t.Fatalf("guarded delete with active mutation gate = %+v, want root_busy + digest + retained", resBusy)
 	}
 }

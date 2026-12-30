@@ -46,6 +46,8 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 			break
 		}
 	}
+	unfenceBg := s.Sessions.ProjectControl.FenceRootBackground(id, detachedPath)
+	defer unfenceBg()
 	dependents, err := s.Sessions.ProjectControl.RootDependents(r.Context(), id, rootID)
 	if err != nil {
 		s.responses.ProjectRegistryError(w, r, err)
