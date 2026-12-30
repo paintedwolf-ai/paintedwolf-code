@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -20,6 +21,9 @@ import (
 )
 
 func TestCommandTerminalCaptureMissingProgramUsesShellStatus(t *testing.T) {
+	if confine.Available() {
+		admissiontest.Enable(t)
+	}
 	cmd, _ := newCommandTool(t)
 	tc := commandToolContext(t.TempDir(), "session-1", "worker-1")
 	tc.Effects.Out = &tools.ToolInvocationOut{}
@@ -40,6 +44,9 @@ func TestCommandTerminalCaptureMissingProgramUsesShellStatus(t *testing.T) {
 }
 
 func TestCommandTerminalCaptureExitedNonzeroReportsFailure(t *testing.T) {
+	if confine.Available() {
+		admissiontest.Enable(t)
+	}
 	for _, tc := range []struct {
 		code int
 		line string
@@ -63,8 +70,8 @@ func TestCommandTerminalCaptureExitedNonzeroReportsFailure(t *testing.T) {
 				Tail     string `json:"tail"`
 			}
 			testutil.FailErr(t, "decode capture", json.Unmarshal([]byte(out), &got))
-			if !call.Effects.Out.Facts.Confine.Applied || got.ExitCode != tc.code || got.OK || !strings.Contains(got.Tail, tc.line) {
-				t.Fatalf("failed capture result: %s", out)
+			if call.Effects.Out.Facts.Confine.Applied != confine.Enforcing() || got.ExitCode != tc.code || got.OK || !strings.Contains(got.Tail, tc.line) {
+				t.Fatalf("failed capture result: %s, facts=%+v", out, call.Effects.Out.Facts.Confine)
 			}
 		})
 	}
