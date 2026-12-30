@@ -22,3 +22,11 @@ func TestClearChoiceEntryProofsRequiresFreshFanoutPlan(t *testing.T) {
 		t.Fatal("choice entry retained fanout_planned satisfaction")
 	}
 }
+
+func TestClearChoiceEntryProofsClearsHostAutoAdvancedMarker(t *testing.T) {
+	vars := stampHostAutoAdvancedFrom(nil, "review")
+	cleared := clearChoiceEntryProofs(vars, workflowdef.PhaseDef{ID: "review"})
+	if from, ok := hostAutoAdvancedFromPhase(cleared); ok {
+		t.Fatalf("choice entry retained host auto-advanced marker %q", from)
+	}
+}
