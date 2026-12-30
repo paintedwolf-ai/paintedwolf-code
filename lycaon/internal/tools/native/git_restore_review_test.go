@@ -210,4 +210,116 @@ func TestGitRestoreReviewSymlinksAndEscapingParent(t *testing.T) {
 	if err == nil {
 		t.Fatal("reviewGitFiles succeeded through a symlinked parent leading outside the project; expected refusal")
 	}
+
+	// 4. Named links (in-project and dangling) restore via the same unfollowed-child path.
+	testutil.FailErr(t, "remove in-project link for named restore", os.Remove(filepath.Join(branch, "in-project-link")))
+	testutil.FailErr(t, "repoint in-project link for named restore", os.Symlink("other.txt", filepath.Join(branch, "in-project-link")))
+	reviewed = nil
+	restoredPaths, err := mutations.Restore(t.Context(), makeTC("only-links", func(_ context.Context, changes []tools.FileChange) error {
+		reviewed = append(reviewed, changes...)
+		return nil
+	}), git.GitRestoreOpts{Paths: []string{"in-project-link"}, Worktree: true})
+	testutil.FailErr(t, "named restore in-project link", err)
+	if len(restoredPaths) != 1 || restoredPaths[0] != "in-project-link" {
+		t.Fatalf("named restore in-project link returned %v, want [in-project-link]", restoredPaths)
+	}
+	if len(reviewed) != 1 || reviewed[0].Path != wantInProjectLink {
+		t.Fatalf("named restore in-project link review = %+v, want %q", reviewed, wantInProjectLink)
+	}
+
+	testutil.FailErr(t, "remove dangling link for named restore", os.Remove(filepath.Join(branch, "dangling-link")))
+	testutil.FailErr(t, "repoint dangling link for named restore", os.Symlink("missing-again.txt", filepath.Join(branch, "dangling-link")))
+	reviewed = nil
+	restoredPaths, err = mutations.Restore(t.Context(), makeTC("only-links", func(_ context.Context, changes []tools.FileChange) error {
+		reviewed = append(reviewed, changes...)
+		return nil
+	}), git.GitRestoreOpts{Paths: []string{"dangling-link"}, Worktree: true})
+	testutil.FailErr(t, "named restore dangling link", err)
+	if len(restoredPaths) != 1 || restoredPaths[0] != "dangling-link" {
+		t.Fatalf("named restore dangling link returned %v, want [dangling-link]", restoredPaths)
+	}
+	if len(reviewed) != 1 || reviewed[0].Path != wantDanglingLink {
+		t.Fatalf("named restore dangling link review = %+v, want %q", reviewed, wantDanglingLink)
+	}
+}
+
+func TestGitRestoreFolderLinkInChatAndWorkerAndCoordinatorScope(t *testing.T) {
+	setupRepo := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		gittest.Init(t, dir)
+		gittest.Run(t, dir, "config", "user.name", "Test")
+		gittest.Run(t, dir, "config", "user.email", "test@example.com")
+		testutil.FailErr(t, "mkdir realdir", os.MkdirAll(filepath.Join(dir, "realdir"), 0o755))
+		testutil.FailErr(t, "write realdir/a.go", os.WriteFile(filepath.Join(dir, "realdir", "a.go"), []byte("package a\n"), 0o600))
+		testutil.FailErr(t, "symlink dirlink", os.Symlink("realdir", filepath.Join(dir, "dirlink")))
+		gittest.Run(t, dir, "add", "--", "realdir/a.go", "dirlink")
+		gittest.Run(t, dir, "commit", "-m", "initial")
+		canon := dir
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			canon = resolved
+		}
+		return dir, canon
+	}
+
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "dirlink-only", Tools: map[string]bool{"git_restore": true}, WriteGlobs: []string{"dirlink/**"}},
+		{ID: coordinatorProfileID, Tools: map[string]bool{"git_restore": true}, WriteGlobs: []string{"docs/**"}},
+	})
+
+	// 1. Folder link in chat (no worker branch): Abs and ScopeRel both use dirlink/a.go.
+	chatDir, canonChat := setupRepo(t)
+	chatTC := tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{{ID: "primary", Label: "primary", Path: chatDir, IsPrimary: true}},
+			ActiveRootID: "primary",
+		},
+		Identity: tools.InvocationIdentity{Agent: "dirlink-only"},
+	}
+	resolvedChat, err := resolveGitReviewTarget(t.Context(), chatTC, boundary, "git_restore", git.RestoreFile{
+		Path:   "dirlink/a.go",
+		Before: git.RestoreContent{Exists: true, Bytes: []byte("package a\n")},
+		After:  git.RestoreContent{Exists: true, Bytes: []byte("package a\n")},
+	})
+	testutil.FailErr(t, "chat folder link resolve", err)
+	wantChatAbs := filepath.Join(canonChat, "dirlink", "a.go")
+	if resolvedChat.Abs != wantChatAbs || resolvedChat.ScopeRel != "dirlink/a.go" {
+		t.Fatalf("chat folder link resolved = (Abs=%q, ScopeRel=%q), want (%q, dirlink/a.go)", resolvedChat.Abs, resolvedChat.ScopeRel, wantChatAbs)
+	}
+
+	// 2. Folder link in worker folder: Abs and ScopeRel both use dirlink/a.go, not realdir/a.go.
+	projectDir := t.TempDir()
+	workerBranch, canonBranch := setupRepo(t)
+	workerTC := tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots:            []projectroot.RootRef{{ID: "primary", Label: "primary", Path: projectDir, IsPrimary: true}},
+			ActiveRootID:     "primary",
+			WorkerBranchRoot: workerBranch,
+			BranchWorkspace:  testutil.CompleteBranchWorkspace{},
+		},
+		Identity: tools.InvocationIdentity{WorkerJobID: "worker-1", Agent: "dirlink-only"},
+	}
+	resolvedWorker, err := resolveGitReviewTarget(t.Context(), workerTC, boundary, "git_restore", git.RestoreFile{
+		Path:   "dirlink/a.go",
+		Before: git.RestoreContent{Exists: true, Bytes: []byte("package a\n")},
+		After:  git.RestoreContent{Exists: true, Bytes: []byte("package a\n")},
+	})
+	testutil.FailErr(t, "worker folder link resolve", err)
+	wantWorkerAbs := filepath.Join(canonBranch, "dirlink", "a.go")
+	if resolvedWorker.Abs != wantWorkerAbs || resolvedWorker.ScopeRel != "dirlink/a.go" {
+		t.Fatalf("worker folder link resolved = (Abs=%q, ScopeRel=%q), want (%q, dirlink/a.go)", resolvedWorker.Abs, resolvedWorker.ScopeRel, wantWorkerAbs)
+	}
+
+	// 3. Coordinator profile with a path outside its write-glob list is refused.
+	coordTC := tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{{ID: "primary", Label: "primary", Path: chatDir, IsPrimary: true}},
+			ActiveRootID: "primary",
+		},
+		Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
+	}
+	mutations := GitMutations{Git: git.NewManager(), Boundary: boundary}
+	if _, err := mutations.Restore(t.Context(), coordTC, git.GitRestoreOpts{Paths: []string{"realdir/a.go"}, Worktree: true}); err == nil {
+		t.Fatal("coordinator restore succeeded for path outside its write-glob list; expected refusal")
+	}
 }
