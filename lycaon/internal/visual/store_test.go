@@ -71,6 +71,29 @@ func TestMemoryStoreDropsOldestEntry(t *testing.T) {
 	}
 }
 
+func TestMemoryStoreRefusesOversizedRecordingWithoutEvictingExisting(t *testing.T) {
+	store := NewMemoryStore()
+	root := "root"
+	kept, err := store.Put(t.Context(), root, Entry{
+		Meta:  api.VisualArtifact{Mime: "image/png", Source: api.VisualArtifactSourceRender},
+		Bytes: TestPNG1x1Bytes(),
+	})
+	testutil.FailErr(t, "put kept artifact", err)
+
+	oversized := make([]byte, MaxTreeMemoryBytes+1)
+	_, err = store.Put(t.Context(), root, Entry{
+		Meta:  api.VisualArtifact{Mime: "video/mp4", Source: api.VisualArtifactSourceCapture},
+		Bytes: oversized,
+	})
+	if err == nil || !strings.Contains(err.Error(), "exceeds max bytes") {
+		t.Fatalf("oversized Put err = %v, want exceeds max bytes error", err)
+	}
+	res := store.Resolve(t.Context(), root, kept.ID)
+	if !res.IsPresent() {
+		t.Fatalf("existing artifact evicted after refused oversized Put: %s", res.Note())
+	}
+}
+
 func TestAttachToolResultStripsBytesOnWire(t *testing.T) {
 	store := NewMemoryStore()
 	tr := &api.ToolResult{ToolCallID: "call_1"}
