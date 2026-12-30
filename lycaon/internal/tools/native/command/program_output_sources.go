@@ -196,8 +196,8 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 		OutputStartByte: first.OutputStartByte,
 		OutputEndByte:   last.OutputEndByte,
 	}
-	settlement, commitErr := recorder.CommitProgramSourceDelivery(ctx, delivery, observer, admission)
-	if commitErr == nil {
+	settlement, _ := recorder.CommitProgramSourceDelivery(ctx, delivery, observer, admission)
+	if strings.TrimSpace(settlement.SourceOwnerReference) != "" {
 		credited[first.Source.SourceID] = true
 		tagRecordDelivery(run, settlement.SourceOwnerReference, relName, identity)
 	}
@@ -468,7 +468,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 	seenUncredited := map[string]bool{}
 	cutPinRelations := map[string]bool{}
 	for _, pin := range emitted {
-		if creditedRecords[pin.SourceID] {
+		if creditedRecords[pin.SourceID] || seenUncredited[pin.SourceID] {
 			continue
 		}
 		reason := reasonForEmittedRecordPin(pin, inFinal, edges)
