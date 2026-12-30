@@ -26,6 +26,14 @@ describe("ChatTabChromeProvider", () => {
     chrome?.setPanelRetracted(true);
     expect(chrome?.panelRetracted()).toBe(true);
 
+    chrome?.selectTab("git");
+    flush();
+    expect(chrome?.openTab()).toBe("git");
+    expect(chrome?.panelRetracted()).toBe(false);
+
+    chrome?.setPanelRetracted(true);
+    expect(chrome?.panelRetracted()).toBe(true);
+
     setSessionKey("session-b");
     flush();
     expect(chrome?.panelRetracted()).toBe(false);

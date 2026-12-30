@@ -71,6 +71,22 @@ describe("mergeActions", () => {
     expect(merged.row_target).toBe("python3 -m http.server 8000");
     expect(mergeActions([output, launch])?.row_target).toBeUndefined();
   });
+
+  it("retains the top four facts in priority order when more than four facts are present", () => {
+    const a = action();
+    const b = action({
+      facts: [
+        { kind: "loaded_by", text: "turn" },
+        { kind: "budget", text: "10ms" },
+        { kind: "took", text: "2s" },
+        { kind: "found", text: "3 hits" },
+        { kind: "changed", text: "1 file" },
+        { kind: "result", text: "ok" },
+      ],
+    });
+    const merged = mergeActions([a, b])!;
+    expect(merged.facts.map((fact) => fact.kind)).toEqual(["result", "changed", "found", "took"]);
+  });
 });
 
 describe("folds and part actions", () => {
