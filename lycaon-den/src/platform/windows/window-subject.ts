@@ -31,7 +31,7 @@ export function windowSubject(): WindowSubject | null {
   const rootId = queryValue(query, "root_id");
   const path = query.get("path");
   const worktreeId = queryValue(query, "worktree_id");
-  const branchId = queryValue(query, "branch_id");
+  const branchId = query.has("branch_id") ? (query.get("branch_id")?.trim() ?? "") : null;
   if (kind === "file" && rootId && path !== null && path.length > 0) {
     return {
       kind,
@@ -39,7 +39,7 @@ export function windowSubject(): WindowSubject | null {
       rootId,
       path,
       ...(worktreeId ? { worktreeId } : {}),
-      ...(branchId ? { branchId } : {}),
+      ...(branchId !== null ? { branchId } : {}),
       viewId,
     };
   }

@@ -19,7 +19,7 @@ import { useResidentLive } from "../../ui/resident-activity.ts";
 import { type ContextMenuAnchor, type ContextMenuItem } from "../../components/ContextMenu.tsx";
 import { recordInventoryOpen } from "../tree/file-inventory.ts";
 import { createFilesWorkspace } from "../source/files-workspace.ts";
-import { activeProjectWorktreeIds } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds, checkoutWriteTargetFor, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { type FilesTreeHandle, type FilesTreeSelection } from "../tree/files-tree-context.ts";
 import { dirtyFilesBuffersUnderPath, openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
@@ -88,11 +88,16 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
   let tree: FilesTreeHandle | undefined;
   const applyPendingTreeReveal = () => {
     if (!tree) return;
-    const req = takeProjectFilesRevealRequest(props.projectId);
+    const req = takeProjectFilesRevealRequest(props.projectId, (candidate) => {
+      if (!candidate.worktreeId) return true;
+      const checkout = workspaceRootCheckout(props.projectId, candidate.rootId);
+      return !checkout || checkout.worktreeId === candidate.worktreeId;
+    });
     if (req) revealInTree(req.rootId, req.path, req.isDir, req.workspaceKey);
   };
   onCleanup(onProjectFilesRevealRequest(applyPendingTreeReveal));
   createEffect(() => workerWorkspacesForProject(props.projectId), () => applyPendingTreeReveal());
+  createEffect(() => filesWorkspaceId(), () => applyPendingTreeReveal());
   const browse = async (rootId: string, dir: string) => {
     const c = client();
     if (!c) throw new Error("Sidecar is not connected.");
@@ -256,9 +261,8 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     const c = client();
     if (!c) throw new Error("Sidecar is not connected.");
     const req = { operation_id: crypto.randomUUID(), path, kind, root_id: rootId };
-    const res = await recoverPickRefusal("write", { projectId: props.projectId, worktreeIds: activeProjectWorktreeIds(props.projectId) }, (wt) => wt
-      ? c.createProjectSourceEntry(props.projectId, req, sourceSessionId(), wt)
-      : c.createProjectSourceEntry(props.projectId, req, sourceSessionId()));
+    const res = await recoverPickRefusal("write", { projectId: props.projectId, worktreeIds: activeProjectWorktreeIds(props.projectId) }, (wt) =>
+      c.createProjectSourceEntry(props.projectId, req, sourceSessionId(), checkoutWriteTargetFor(props.projectId, rootId, wt)));
     noteLifecycleChange(
       `${kind === "folder" ? "Created folder" : "Created file"} ${fileDisplayName(res.path)}`,
     );

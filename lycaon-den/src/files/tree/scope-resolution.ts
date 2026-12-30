@@ -5,6 +5,7 @@ import type {
   SourceTip,
   SourceWalkEffect,
   SourceWalkFile,
+  SourceWorkspaceRoot,
 } from "../../api/types.ts";
 import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -50,10 +51,18 @@ type ScopeEffect = {
   commit?: SourceWalkFile["commit"];
 };
 
+export type ReviewRootSnapshot = {
+  id: string;
+  path: string;
+  checkout?: string;
+  repoId?: string;
+  branchId?: string;
+};
+
 type ResolvedScope = {
   scope: ReviewLensScope;
   /** Workspace before the walk. A chat can lose its checkout while a row is still visible. */
-  reviewRoots?: readonly { id: string; path: string; checkout?: string }[];
+  reviewRoots?: readonly ReviewRootSnapshot[];
   /** The chat the answer was read for; null when none was selected. */
   subject: ScopeSubject | null;
   /** Identifies what was asked; a refresh of the same request keeps its answer on screen. */
@@ -107,6 +116,16 @@ const markEpochs = new Map<string, number>();
 const contentEpochs = new Map<string, number>();
 /** Last record with a terminal status, reused when a resolve is a no-op. */
 const settledRecords = new Map<string, ResolvedScope>();
+
+function toReviewRoots(roots: readonly SourceWorkspaceRoot[]): readonly ReviewRootSnapshot[] {
+  return roots.map((root) => ({
+    id: root.id,
+    path: root.path,
+    checkout: root.worktree_id,
+    repoId: root.repo_id,
+    branchId: root.branch_id,
+  }));
+}
 
 function fileKey(rootId: string, path: string): string {
   return `${rootId}\0${path}`;
@@ -489,7 +508,7 @@ export async function resolveScope(
   if (sessionId) {
     try {
       const workspace = await readSourceWorkspace(client, id, sessionId);
-      reviewRoots = workspace.roots.map(root => ({ id: root.id, path: root.path, checkout: root.worktree_id }));
+      reviewRoots = toReviewRoots(workspace.roots);
     } catch {
       // The walk can still be read. Without a workspace its rows cannot authorize a revert.
     }

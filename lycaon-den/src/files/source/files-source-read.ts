@@ -113,9 +113,8 @@ async function openSourceDocument(
   sessionId?: string,
   worktreeId?: string | readonly string[],
 ) {
-  const document = worktreeId
-    ? await client.openEditorDocument(projectId, request, sessionId, worktreeId)
-    : await client.openEditorDocument(projectId, request, sessionId);
+  const target = worktreeId ? { worktreeId } : { checkoutTarget: "project" as const };
+  const document = await client.openEditorDocument(projectId, request, sessionId, target);
   return { source: documentSource(document, !document.checkout_unavailable), document };
 }
 

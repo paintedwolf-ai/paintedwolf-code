@@ -78,6 +78,24 @@ describe("windowSubject", () => {
     vi.unstubAllGlobals();
   });
 
+  it("preserves empty branch_id for explicit main checkout file subjects", () => {
+    vi.stubGlobal("window", {
+      location: {
+        search:
+          "?window_subject=file&project_id=project-1&root_id=root-1&path=src%2Fa.ts&branch_id=&view_id=10",
+      },
+    });
+    expect(windowSubject()).toEqual({
+      kind: "file",
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "src/a.ts",
+      branchId: "",
+      viewId: "10",
+    });
+    vi.unstubAllGlobals();
+  });
+
   it("accepts a project-scoped Context subject without a session", () => {
     vi.stubGlobal("window", {
       location: {

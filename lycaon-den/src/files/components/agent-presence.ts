@@ -20,8 +20,8 @@ import type { AgentActivityKinds } from "../../settings/editor/editor-prefs.ts";
 /** One chat, with the palette slot every surface paints it in. */
 export type AgentChat = { sessionId: string; title: string; slot: number };
 
-export function agentFileKey(rootId: string, path: string): string {
-  return `${rootId}\0${path}`;
+export function agentFileKey(rootId: string, path: string, branchId = ""): string {
+  return `${rootId}\0${path}\0${branchId}`;
 }
 
 const UNTITLED_CHAT = "Untitled chat";
@@ -202,8 +202,8 @@ export function projectAgentFiles(
 ): Map<string, AgentFilePresence> {
   const facts = new Map<string, Array<FileFact & { chat: AgentChat; order: number }>>();
   let order = 0;
-  const add = (rootId: string, path: string, chat: AgentChat, fact: FileFact) => {
-    const key = agentFileKey(rootId, path);
+  const add = (rootId: string, path: string, branchId: string | undefined, chat: AgentChat, fact: FileFact) => {
+    const key = agentFileKey(rootId, path, branchId ?? "");
     const list = facts.get(key) ?? [];
     if (list.some((existing) => existing.chat === chat && existing.label === fact.label)) return;
     list.push({ ...fact, chat, order: order++ });
@@ -212,26 +212,27 @@ export function projectAgentFiles(
   for (const { chat, presence: raw } of orderedChats(sessions, openSessionId)) {
     const presence = shownAgentPresence(raw, kinds);
     const name = (fact: string) => `${chat.title}: ${fact}`;
-    const intentKeys = new Set(presence.intents.map((intent) => agentFileKey(intent.root_id, intent.path)));
+    const intentKeys = new Set(presence.intents.map((intent) => agentFileKey(intent.root_id, intent.path, intent.branch_id ?? "")));
     for (const intent of presence.intents) {
       const state = intent.state === AGENT_INTENT_STATE.AWAITING_APPROVAL ? "waiting" : "editing";
-      add(intent.root_id, intent.path, chat, { state, label: name(intentFact(intent)), lingers: agentStateLingers(state) });
+      add(intent.root_id, intent.path, intent.branch_id, chat, { state, label: name(intentFact(intent)), lingers: agentStateLingers(state) });
     }
     for (const activity of presence.activities) {
-      if (activity.kind === AGENT_ACTIVITY_KIND.EDITING && intentKeys.has(agentFileKey(activity.root_id, activity.path))) continue;
-      add(activity.root_id, activity.path, chat, { state: activity.kind, label: name(activity.kind), lingers: true });
+      if (activity.kind === AGENT_ACTIVITY_KIND.EDITING && intentKeys.has(agentFileKey(activity.root_id, activity.path, activity.branch_id ?? ""))) continue;
+      add(activity.root_id, activity.path, activity.branch_id, chat, { state: activity.kind, label: name(activity.kind), lingers: true });
     }
     for (const draft of presence.worker_drafts) {
-      add(draft.root_id, draft.path, chat, { state: AGENT_DRAFT_FILE_STATE[draft.state], label: name(draftFact(draft)), lingers: false });
+      add(draft.root_id, draft.path, "", chat, { state: AGENT_DRAFT_FILE_STATE[draft.state], label: name(draftFact(draft)), lingers: false });
     }
-    const readFiles = new Map<string, { rootId: string; path: string; stale: boolean }>();
+    const readFiles = new Map<string, { rootId: string; path: string; branchId: string; stale: boolean }>();
     for (const read of presence.reads) {
-      const key = agentFileKey(read.root_id, read.path);
+      const branchId = read.branch_id ?? "";
+      const key = agentFileKey(read.root_id, read.path, branchId);
       const seen = readFiles.get(key);
-      readFiles.set(key, { rootId: read.root_id, path: read.path, stale: (seen?.stale ?? false) || read.stale });
+      readFiles.set(key, { rootId: read.root_id, path: read.path, branchId, stale: (seen?.stale ?? false) || read.stale });
     }
     for (const read of readFiles.values()) {
-      add(read.rootId, read.path, chat, {
+      add(read.rootId, read.path, read.branchId, chat, {
         state: null,
         label: name(read.stale ? "read this turn, changed since" : "read this turn"),
         lingers: true,

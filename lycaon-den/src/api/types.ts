@@ -15492,6 +15492,8 @@ export interface components {
             root_id: string;
             /** @description Root-relative path. */
             path: string;
+            /** @description Source branch identity of the checkout this activity targets; empty or omitted for the project folder trunk. */
+            branch_id?: string;
             kind: components["schemas"]["AgentActivityKind"];
         };
         /**
@@ -15526,6 +15528,8 @@ export interface components {
             root_id: string;
             /** @description Root-relative path. */
             path: string;
+            /** @description Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk. */
+            branch_id?: string;
             /**
              * Format: uuid
              * @description Editor document the text came from; omitted when no document served the read.
@@ -15574,6 +15578,8 @@ export interface components {
             root_id: string;
             /** @description Root-relative target path. */
             path: string;
+            /** @description Source branch identity of the checkout this intent targets; empty or omitted for the project folder trunk. */
+            branch_id?: string;
             /** @description Root-relative destination for move and copy. */
             to_path?: string;
             /** Format: uuid */
@@ -15596,6 +15602,8 @@ export interface components {
             root_id: string;
             /** @description Root-relative path. */
             path: string;
+            /** @description Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk. */
+            branch_id?: string;
             /** Format: uuid */
             document_id?: string;
             /** Format: int64 */
@@ -20656,6 +20664,8 @@ export interface components {
         RootId: string;
         /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
         SourceWorktreeIdQuery: string[];
+        /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+        SourceCheckoutTargetQuery: "project";
         /**
          * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
          *     the session family of session_id. Resolution is strict: the read never
@@ -24004,6 +24014,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Recorded file ID. Required for outside files. Use without path, root_id or workspace_key. */
                 file_id?: string;
                 /** @description Attached-root-relative path. Required when file_id is omitted. */
@@ -24126,6 +24138,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Worker workspace selector; always refused with 403 source_read_only. */
                 workspace_key?: components["parameters"]["SourceReadOnlyWorkspaceKeyQuery"];
             };
@@ -24226,6 +24240,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -24317,6 +24333,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Root-relative path to move to Trash */
                 path: string;
                 /** @description Stable mutation identity; exact retries return the original result and conflicting reuse returns 409 idempotency_conflict. */
@@ -24675,6 +24693,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -25189,6 +25209,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -25505,6 +25527,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -25616,6 +25640,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -25875,6 +25901,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Recorded file ID. Required for outside files. Use without path, root_id or workspace_key. */
                 file_id?: string;
                 /** @description Attached-root-relative path. Required when file_id is omitted. */
@@ -25995,6 +26023,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Repo-relative path (slash-separated) */
                 path: string;
                 /** @description Attached root that holds the path */
@@ -26058,6 +26088,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -26148,6 +26180,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Attached root to browse; defaults to the primary root when omitted */
                 root_id?: components["parameters"]["SourceRootIdQuery"];
                 /** @description Root-relative, slash-separated directory; "." or omitted means the root folder */
@@ -26285,6 +26319,10 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -26350,6 +26388,10 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -26417,6 +26459,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -26508,6 +26552,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -27106,6 +27152,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 file_id: string;
                 limit?: number;
                 /** @description Opaque next_cursor from the preceding page. Omit for the newest page. */
@@ -27160,6 +27208,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -27243,6 +27293,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {

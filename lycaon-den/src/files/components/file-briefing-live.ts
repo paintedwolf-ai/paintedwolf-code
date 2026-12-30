@@ -18,6 +18,7 @@ type Listener = (
 
 const briefings = new Map<string, LiveFileBriefing>();
 const targetByRequest = new Map<string, string>();
+const scopeByEntry = new Map<string, { workspaceKey?: string; worktreeId?: string }>();
 const MAX_LIVE_BRIEFINGS = 128;
 const MAX_LIVE_BRIEFING_REQUESTS = 256;
 const listeners = new Set<Listener>();
@@ -62,6 +63,17 @@ function notify(
   }
 }
 
+function parseRequestScope(requestIdentity: string): { workspaceKey?: string; worktreeId?: string } {
+  try {
+    const parsed = JSON.parse(requestIdentity) as { workspace_key?: unknown; worktree_id?: unknown };
+    const workspaceKey = typeof parsed.workspace_key === "string" && parsed.workspace_key.trim() ? parsed.workspace_key.trim() : undefined;
+    const worktreeId = typeof parsed.worktree_id === "string" && parsed.worktree_id.trim() ? parsed.worktree_id.trim() : undefined;
+    return { workspaceKey, worktreeId };
+  } catch {
+    return {};
+  }
+}
+
 function storeBriefing(entryKey: string, briefing: LiveFileBriefing): void {
   briefings.delete(entryKey);
   briefings.set(entryKey, briefing);
@@ -71,6 +83,7 @@ function storeBriefing(entryKey: string, briefing: LiveFileBriefing): void {
       entries.find(([, candidate]) => candidate.status !== "pending") ?? entries[0];
     if (!evicted) break;
     briefings.delete(evicted[0]);
+    scopeByEntry.delete(evicted[0]);
     for (const [request, mapped] of targetByRequest) {
       if (mapped === evicted[0]) targetByRequest.delete(request);
     }
@@ -119,6 +132,7 @@ export function receiveFileBriefingSnapshot(
   const id = projectId.trim();
   const entryKey = key(id, response.root_id, response.path, response.target_key);
   mapRequest(requestKey(id, requestIdentity), entryKey);
+  scopeByEntry.set(entryKey, parseRequestScope(requestIdentity));
   const prior = briefings.get(entryKey);
   if (
     prior &&
@@ -191,17 +205,30 @@ export function markFileBriefingSourceChanged(
 ): void {
   const id = projectId.trim();
   if (!id || !event.root_id) return;
-  markBriefingPathChanged(id, event.root_id, event.path, event.after_sha256);
+  const eventBranch = (event as { branch_id?: string }).branch_id?.trim();
+  markBriefingPathChanged(id, event.root_id, event.path, event.after_sha256, eventBranch);
   if (event.from_path && event.op === SOURCE_CHANGE_OP.RENAME) {
-    markBriefingPathChanged(id, event.from_root_id ?? event.root_id, event.from_path);
+    markBriefingPathChanged(id, event.from_root_id ?? event.root_id, event.from_path, undefined, eventBranch);
   }
 }
 
-function markBriefingPathChanged(projectId: string, rootId: string, path: string, afterSHA256?: string): void {
+function markBriefingPathChanged(
+  projectId: string,
+  rootId: string,
+  path: string,
+  afterSHA256?: string,
+  eventBranch?: string,
+): void {
   const prefix = `${fileKey(projectId, rootId, path)}\0`;
   const staleUpdates: Array<[string, LiveFileBriefing]> = [];
   for (const [entryKey, prior] of briefings) {
     if (!entryKey.startsWith(prefix) || prior.presentation !== "current") continue;
+    const scope = scopeByEntry.get(entryKey);
+    if (scope?.workspaceKey) continue;
+    if (eventBranch !== undefined && scope?.worktreeId) {
+      const expectedBranch = `worktree:${scope.worktreeId}`;
+      if (eventBranch !== expectedBranch) continue;
+    }
     if (afterSHA256 && afterSHA256 === prior.source_sha256) continue;
     staleUpdates.push([entryKey, { ...prior, stale: true }]);
   }
@@ -228,6 +255,7 @@ export function requestFileBriefingResync(): void {
 export function clearFileBriefingLive(): void {
   briefings.clear();
   targetByRequest.clear();
+  scopeByEntry.clear();
 }
 
 export function resetFileBriefingLiveForTest(): void {

@@ -1,5 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { LycaonApiError } from "../../api/http.ts";
+import { LycaonApiError, type CheckoutWriteTarget } from "../../api/http.ts";
+import { checkoutWriteTargetFor } from "../source/files-checkout-scope.ts";
 import { isApiErrorCodeFileChanged } from "../../api/vocab-groups.generated.ts";
 import type {
   SourceCommitRestoreResponse,
@@ -16,6 +17,7 @@ export type FileVersionTarget = {
   rootId: string;
   path: string;
   base: SourceTip;
+  checkout?: CheckoutWriteTarget;
 };
 
 export type FileUndo =
@@ -90,7 +92,7 @@ export async function writeFileContent(
         base_sha256: args.baseSha256,
       },
       sessionId,
-      ...(args.worktreeId !== undefined ? [args.worktreeId] : []),
+      checkoutWriteTargetFor(projectId, args.rootId, args.worktreeId),
     );
     return { ok: true, sha256: res.sha256 };
   } catch (err) {
@@ -182,6 +184,7 @@ export async function restoreFileVersion(
         base: target.base,
       },
       sessionId,
+      target.checkout ?? checkoutWriteTargetFor(projectId, target.rootId),
     );
     return { ok: true, response };
   } catch (err) {
@@ -197,6 +200,7 @@ export type CommitRestoreTarget = {
   sourcePath: string;
   blobOid: string;
   base: SourceTip;
+  checkout?: CheckoutWriteTarget;
 };
 
 export type CommitRestoreResult =
@@ -225,6 +229,7 @@ export async function restoreCommitState(
         base: target.base,
       },
       sessionId,
+      target.checkout ?? checkoutWriteTargetFor(projectId, target.rootId),
     );
     return { ok: true, response };
   } catch (err) {
@@ -253,7 +258,7 @@ async function applyCreate(
         encoding: member.encoding,
       },
       sessionId,
-      ...(member.worktreeId !== undefined ? [member.worktreeId] : []),
+      checkoutWriteTargetFor(projectId, member.rootId, member.worktreeId),
     );
   } catch (err) {
     return fileMutationError(err, "Could not recreate the file.");
@@ -335,7 +340,7 @@ async function applyDelete(
       rootId: member.rootId || undefined,
       baseSha256: expectedSha,
       sessionId,
-      ...(member.worktreeId !== undefined ? { worktreeId: member.worktreeId } : {}),
+      ...checkoutWriteTargetFor(projectId, member.rootId, member.worktreeId),
     });
   } catch (err) {
     return fileMutationError(err, "Could not delete the file.");

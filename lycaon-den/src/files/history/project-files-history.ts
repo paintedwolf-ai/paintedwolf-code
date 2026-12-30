@@ -14,6 +14,7 @@ import type { FilesScope } from "../components/files-scope.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import type { DirtyGuardResult } from "../commands/project-files-lifecycle.ts";
 import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
+import { activeProjectWorktreeIds, checkoutWriteTargetFor } from "../source/files-checkout-scope.ts";
 
 type HistoryClient = Pick<
   LycaonClient,
@@ -43,9 +44,10 @@ export async function applyProjectSourceHistory(
     operation_id: crypto.randomUUID(),
     expected_entry_id: action.id,
   };
+  const target = checkoutWriteTargetFor(projectId, action.root_id, activeProjectWorktreeIds(projectId));
   const response = direction === "undo"
-    ? await client.undoProjectSourceHistory(projectId, request, sessionId)
-    : await client.redoProjectSourceHistory(projectId, request, sessionId);
+    ? await client.undoProjectSourceHistory(projectId, request, sessionId, target)
+    : await client.redoProjectSourceHistory(projectId, request, sessionId, target);
   await applyHistoryResponse(projectId, response, hooks);
   return response;
 }

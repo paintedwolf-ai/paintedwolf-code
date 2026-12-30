@@ -428,7 +428,7 @@ describe("LycaonClient", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const client = createLycaonClient(connection);
-    await client.makeProjectSourceEditable("proj-1", { root_id: "r-1", path: "src/a.ts", base_sha256: "a".repeat(64) }, "sess-1", "wt-9");
+    await client.makeProjectSourceEditable("proj-1", { root_id: "r-1", path: "src/a.ts", base_sha256: "a".repeat(64) }, "sess-1", { worktreeId: "wt-9" });
     await client.resolveProjectSourceDefinition("proj-1", { root_id: "r-1", path: "src/a.ts", symbol: "example", line: 1 }, "sess-1", ["wt-9"]);
 
     expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual([

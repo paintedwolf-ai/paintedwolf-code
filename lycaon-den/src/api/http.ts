@@ -83,8 +83,25 @@ function assertV1Path(path: string): void {
   }
 }
 
-/** Builds "?key=val&…" from params, dropping absent and empty values; "" when none remain. */
-/** Builds a query string; an array value repeats its key once per item. */
+export type CheckoutWriteTarget =
+  | { worktreeId: string | readonly string[]; checkoutTarget?: undefined }
+  | { checkoutTarget: "project"; worktreeId?: undefined };
+
+export function checkoutTargetQuery(
+  target: CheckoutWriteTarget | string | readonly string[] | undefined,
+): { worktree_id?: string | readonly string[]; checkout_target?: "project" } {
+  if (!target) return {};
+  if (typeof target === "string" || Array.isArray(target)) {
+    return { worktree_id: target };
+  }
+  const explicit = target as CheckoutWriteTarget;
+  return {
+    worktree_id: explicit.worktreeId,
+    checkout_target: explicit.checkoutTarget,
+  };
+}
+
+/** Builds "?key=val&…" from params, dropping absent and empty values; an array repeats its key once per item. */
 export function formatQuery(
   entries: Record<string, string | number | boolean | readonly string[] | undefined | null>,
 ): string {

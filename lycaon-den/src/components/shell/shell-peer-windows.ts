@@ -5,7 +5,7 @@ import { isContextNavItemId } from "../../settings/editor/context-nav-prefs.ts";
 import { currentSplitFocusRegion } from "../../shell/workspace-layout.ts";
 import { resolvePeerOpenSubject, type PeerOpenSubject, peerWindowsForSubject } from "../../shortcuts/peer-view-subject.ts";
 import { projectFilesState } from "../../files/documents/files-buffer-state.ts";
-import { isWorkerFileBuffer } from "../../files/documents/project-files-buffer-kind.ts";
+import { isComposedBufferKind, isWorkerFileBuffer } from "../../files/documents/project-files-buffer-kind.ts";
 import { linkedCheckoutWorktreeId } from "../../files/source/files-checkout-scope.ts";
 import { stageLabelFor } from "../stage/stage-registry.tsx";
 import { beginFileItemWindowDrag, beginFileTabTransfer, closeItemWindow, focusItemWindow, itemWindowViews, openItemWindow, type ItemWindowDropPosition } from "../../platform/windows/item-windows.ts";
@@ -64,13 +64,15 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
       contextStage: stageId,
       contextTitle: stageId ? stageLabelFor(stageId) : null,
       activeFile:
-        activeBuf && stageId === CONTEXT_NAV_ITEM_ID.FILES
+        activeBuf && !isWorkerFileBuffer(activeBuf) && !isComposedBufferKind(activeBuf.kind) && stageId === CONTEXT_NAV_ITEM_ID.FILES
           ? (() => {
               const linkedWorktreeId = linkedCheckoutWorktreeId(activeBuf);
               return {
                 rootId: activeBuf.rootId,
                 path: activeBuf.path,
-                ...(linkedWorktreeId ? { worktreeId: linkedWorktreeId, branchId: activeBuf.branchId } : {}),
+                ...(linkedWorktreeId
+                  ? { worktreeId: linkedWorktreeId, branchId: activeBuf.branchId }
+                  : { branchId: "" }),
                 title: activeBuf.name,
               };
             })()
@@ -79,7 +81,7 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
                 rootId: itemSubject.rootId,
                 path: itemSubject.path,
                 ...(itemSubject.worktreeId ? { worktreeId: itemSubject.worktreeId } : {}),
-                ...(itemSubject.branchId ? { branchId: itemSubject.branchId } : {}),
+                ...(itemSubject.branchId !== undefined ? { branchId: itemSubject.branchId } : {}),
                 title: itemSubject.path.split("/").pop() || "File",
               }
             : null,
@@ -195,6 +197,7 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
         subject.projectId,
         subject.rootId,
         subject.path,
+        subject.branchId,
       ).includes("window:main");
     }
     return mainWorkspaceViewPresents(
@@ -226,11 +229,12 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
       view.kind === "context" && view.projectId === projectId && view.stageId === stageId &&
       (viewNumber === undefined || view.viewNumber === viewNumber));
   };
-  const filePeer = (path: string, rootId?: string) => {
+  const filePeer = (path: string, rootId?: string, branchId?: string) => {
     const projectId = activeProjectId();
     return itemWindowViews().find((view) =>
       view.kind === "file" && view.projectId === projectId &&
-      view.path === path && (rootId === undefined || view.rootId === rootId));
+      view.path === path && (rootId === undefined || view.rootId === rootId) &&
+      (branchId === undefined || (view.branchId ?? "") === branchId));
   };
   const raise = (peer: { label: string } | undefined) => { if (peer) void focusItemWindow(peer.label); };
   const close = (peer: { label: string } | undefined) => { if (peer) void closeItemWindow(peer.label); };
@@ -286,7 +290,7 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
           rootId: subject.rootId,
           path: subject.path,
           ...(subject.worktreeId ? { worktreeId: subject.worktreeId } : {}),
-          ...(subject.branchId ? { branchId: subject.branchId } : {}),
+          ...(subject.branchId !== undefined ? { branchId: subject.branchId } : {}),
           title: subject.title,
         });
         return;
@@ -319,13 +323,13 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
     if (!projectId) throw new Error("No project is bound to the file tab.");
     const buffer = projectFilesState(projectId).byKey[key];
     if (!buffer) throw new Error("The file tab is no longer open.");
-    if (isWorkerFileBuffer(buffer)) {
+    if (isWorkerFileBuffer(buffer) || isComposedBufferKind(buffer.kind)) {
       throw new Error("Worker overlay files cannot be moved to another window.");
     }
     const linkedWorktreeId = linkedCheckoutWorktreeId(buffer);
     const checkout = linkedWorktreeId
       ? { worktreeId: linkedWorktreeId, branchId: buffer.branchId }
-      : {};
+      : { branchId: "" };
     return { projectId, buffer, checkout };
   };
 
@@ -393,6 +397,6 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
     closeSessionWindow: (sessionId: string, viewNumber: number) => close(sessionPeer(sessionId, viewNumber)),
     raiseStageWindow: (stageId: ContextNavItemId, viewNumber?: number) => raise(stagePeer(stageId, viewNumber)),
     closeStageWindow: (stageId: ContextNavItemId, viewNumber: number) => close(stagePeer(stageId, viewNumber)),
-    raiseFileWindow: (path: string, rootId?: string) => raise(filePeer(path, rootId)),
+    raiseFileWindow: (path: string, rootId?: string, branchId?: string) => raise(filePeer(path, rootId, branchId)),
   };
 }

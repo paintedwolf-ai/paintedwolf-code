@@ -285,4 +285,26 @@ describe("file briefing live store", () => {
     expect(getLiveFileBriefing("p1", "request-0")).toBeNull();
     expect(getLiveFileBriefing("p1", "request-256")?.target_key).toBe("target-1");
   });
+
+  it("does not mark a worker briefing stale when a project source file changes", () => {
+    const workerRequest = '{"root_id":"r1","path":"main.go","presentation":"current","workspace_key":"ws-worker"}';
+    receiveFileBriefingSnapshot("p1", {
+      ...briefingFields,
+      target_key: "worker-target",
+      root_id: "r1",
+      path: "main.go",
+      source_sha256: "worker-sha",
+      status: "complete",
+      preview,
+      locations: [],
+      updated_at: "2026-08-14T00:00:00Z",
+    }, workerRequest);
+    markFileBriefingSourceChanged("p1", {
+      root_id: "r1",
+      path: "main.go",
+      op: "write",
+      after_sha256: "project-sha",
+    } as never);
+    expect(getLiveFileBriefing("p1", workerRequest)?.stale).not.toBe(true);
+  });
 });

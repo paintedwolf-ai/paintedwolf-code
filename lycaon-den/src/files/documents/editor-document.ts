@@ -266,7 +266,7 @@ async function openReplica(projectId: string, buffer: EditorDraft, connection: C
       client_id: clientIdentity(), ...(decodeAs ? { decode_as: decodeAs } : {}),
     };
     return recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
-      ids ? client.openEditorDocument(projectId, req, sessionId, ids) : client.openEditorDocument(projectId, req, sessionId));
+      client.openEditorDocument(projectId, req, sessionId, ids ? { worktreeId: ids } : { checkoutTarget: "project" }));
   };
   let document: EditorDocument;
   if (buffer.documentId) {
@@ -594,8 +594,17 @@ export function editorDocumentRevisionFor(
 }
 
 /** Live participant client identities for a file's document; reactive. */
-export function editorDocumentParticipantsFor(projectId: string, rootId: string, path: string): readonly string[] {
-  return documents.values().find((d) => d.projectId === projectId && d.rootId === rootId && d.path === path)?.participantIds ?? [];
+export function editorDocumentParticipantsFor(
+  projectId: string,
+  rootId: string,
+  path: string,
+  branchId?: string,
+): readonly string[] {
+  return documents.values().find((d) => {
+    if (d.projectId !== projectId || d.rootId !== rootId || d.path !== path) return false;
+    if (branchId === undefined) return true;
+    return (d.branchId ?? "") === branchId;
+  })?.participantIds ?? [];
 }
 
 export function subscribeEditorDocuments(listener: EditorDocumentListener): () => void {

@@ -59,4 +59,30 @@ describe("shell peer windows", () => {
     flush(() => setRegistered(true));
     expect(openStage).toHaveBeenCalledTimes(1);
   });
+
+  it("refuses worker buffers and preserves main checkout branchId in peer file subjects", async () => {
+    const { openFilesBuffer } = await import("../../files/documents/project-files-buffer-lifecycle.ts");
+    const { setFilesActiveBuffer } = await import("../../files/documents/project-files-buffers.ts");
+    const { peers } = mount(null);
+    const mainKey = openFilesBuffer("project", { rootId: "root", rootLabel: "repo", path: "main.ts", branchId: "", intent: "permanent" });
+    setFilesActiveBuffer("project", mainKey);
+    await expect(peers.openFileInNewWindow(mainKey)).resolves.toBeUndefined();
+    expect(openItemWindow).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "file",
+      projectId: "project",
+      rootId: "root",
+      path: "main.ts",
+      branchId: "",
+    }));
+    const workerKey = openFilesBuffer("project", {
+      rootId: "root",
+      rootLabel: "repo",
+      path: "main.ts",
+      jobId: "job-1",
+      workspaceKey: "ws-worker",
+      intent: "permanent",
+    });
+    setFilesActiveBuffer("project", workerKey);
+    await expect(peers.openFileInNewWindow(workerKey)).rejects.toThrow(/Worker overlay/);
+  });
 });

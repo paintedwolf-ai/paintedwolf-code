@@ -265,7 +265,7 @@ fn open_item_window(
                 .filter(|value| !value.trim().is_empty())
                 .ok_or("file path is required")?;
             let worktree_id = worktree_id.filter(|value| !value.trim().is_empty());
-            let branch_id = branch_id.filter(|value| !value.trim().is_empty());
+            let branch_id = branch_id.map(|value| value.trim().to_string());
             let id = stable_file_id(
                 &project_id,
                 &root_id,

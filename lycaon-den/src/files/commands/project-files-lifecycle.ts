@@ -8,7 +8,7 @@ import type { SourceChange } from "../../api/types.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
 import { retargetOpenFilesUnderPath } from "./project-files-retarget.ts";
-import { activeProjectWorktreeIds, linkedCheckoutWorktreeId, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds, checkoutWriteTargetFor, linkedCheckoutWorktreeId, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
 
 export type LifecycleClient = Pick<
   LycaonClient,
@@ -87,9 +87,7 @@ export async function renameSourcePath(
     ? await client.retrySourceOperation(projectId, operationId) as ProjectSourceLifecycleResponse
     : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) => {
       pickedWorktrees = wt;
-      return wt
-        ? client.renameProjectSource(projectId, req, sessionId, wt)
-        : client.renameProjectSource(projectId, req, sessionId);
+      return client.renameProjectSource(projectId, req, sessionId, checkoutWriteTargetFor(projectId, args.rootId, wt));
     });
   const resolvedCheckout: ResolvedRenameCheckout = args.retry
     ? initialCheckout
@@ -119,9 +117,8 @@ export async function copySourcePath(
   sessionId?: string,
 ): Promise<ProjectSourceLifecycleResponse> {
   const req = { operation_id: crypto.randomUUID(), root_id: args.rootId, from: args.from, to: args.to };
-  const res = await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) => wt
-    ? client.copyProjectSource(projectId, req, sessionId, wt)
-    : client.copyProjectSource(projectId, req, sessionId));
+  const res = await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) =>
+    client.copyProjectSource(projectId, req, sessionId, checkoutWriteTargetFor(projectId, args.rootId, wt)));
   hooks.confirmChange({
     root_id: res.root_id,
     path: res.path,
@@ -170,7 +167,7 @@ export async function deleteSourcePath(
           rootId: args.rootId,
           recursive: args.recursive,
           sessionId,
-          ...(wt ? { worktreeId: wt } : {}),
+          ...checkoutWriteTargetFor(projectId, args.rootId, wt),
         }));
     }
   } catch (err) {

@@ -9,11 +9,23 @@ import type { SecurityFinding, SourceAttributionResponse } from "../../api/types
 import { setFindingDiagnostics } from "../../components/source/annotations/findings-diagnostics.ts";
 import { findingsByLine, mergeAttributionIntervals } from "../../components/source/annotations/knowing-gutter-model.ts";
 import { setLineGutterAttribution, setLineGutterFindings } from "../../components/source/annotations/line-gutter.ts";
-import { applyEditorScopeDiff } from "../../components/source/diff/scope-diff.ts";
+import { applyEditorScopeDiff, type ScopeComparisonCheckout } from "../../components/source/diff/scope-diff.ts";
 import { loadEditorAnnotations } from "./editor-annotations.ts";
 import { clearFilesEditorFindings, setFilesEditorFindings } from "./files-editor-findings.ts";
 import { tipSha } from "../review/review-model.ts";
-import { scopeBaseline, scopeChangeKindFor, scopeComparisonTarget, scopeEffectFor } from "../tree/scope-resolution.ts";
+import {
+  resolvedScope,
+  scopeBaseline,
+  scopeChangeKindFor,
+  scopeComparisonTarget,
+  scopeEffectFor,
+  scopeSessionId,
+} from "../tree/scope-resolution.ts";
+import {
+  bufferCheckoutWorktreeId,
+  singleCheckoutWorktreeId,
+  workspaceRootCheckout,
+} from "../source/files-checkout-scope.ts";
 import { comparisonEndpoints } from "../source/source-comparison.ts";
 import type { EditorView } from "@codemirror/view";
 import type { CodeScanEvent } from "../../api/types.ts";
@@ -51,10 +63,15 @@ export function observeEditorComparison(options: EditorComparisonOptions) {
       return { kind: "clear" as const, view };
     }
     if (!chromeReady() || !view) return { kind: "wait" as const, view };
+    const reviewRoot = resolvedScope(projectId).reviewRoots?.find((root) => root.id === rootId);
     return {
-      kind: "read" as const, view, fileId: file.fileId, projectId, client, changeKind, sha, comparisonRevision,
+      kind: "read" as const, view, fileId: file.fileId, rootId, path, projectId, client, changeKind, sha, comparisonRevision,
       change: scopeEffectFor(projectId, rootId, path), baseline: scopeBaseline(projectId),
-      target: scopeComparisonTarget(projectId, rootId, path), sessionId: currentSessionId(),
+      target: scopeComparisonTarget(projectId, rootId, path),
+      sessionId: scopeSessionId(projectId) ?? currentSessionId(),
+      bufferCheckout: singleCheckoutWorktreeId(bufferCheckoutWorktreeId(projectId, file)),
+      displayedRoot: workspaceRootCheckout(projectId, rootId),
+      reviewRoot,
     };
   }, (scope) => {
     const clear = () => { if (scope.view) applyEditorScopeDiff(scope.view, null); };
@@ -74,7 +91,10 @@ export function observeEditorComparison(options: EditorComparisonOptions) {
       return;
     }
     if (scope.kind === "wait") return;
-    const { fileId, projectId, client, changeKind, sha, comparisonRevision, change, baseline, sessionId } = scope;
+    const {
+      fileId, rootId, path, projectId, client, changeKind, sha, comparisonRevision,
+      change, baseline, sessionId, bufferCheckout, displayedRoot, reviewRoot,
+    } = scope;
     if (baseline !== "presentation" || (presentedRange && fileId && presentedRange.fileId !== fileId)) {
       presentedRange = null;
     }
@@ -88,12 +108,72 @@ export function observeEditorComparison(options: EditorComparisonOptions) {
     // Pending scope updates preserve the displayed comparison.
     if (change && sha !== tipSha(change.tip)) return;
     if (changeKind === "added" && !held) clear();
-    const target = held && "fileId" in scope.target
+    const baseTarget = held && "fileId" in scope.target
       ? { ...scope.target, fileId: held.fileId, presentationAfterOrdinal: held.afterOrdinal }
       : scope.target;
-    const requestKey = JSON.stringify([projectId, sessionId, target, sha, comparisonRevision]);
+    const reviewCheckout = reviewRoot?.checkout?.trim() || undefined;
+    if (bufferCheckout === null) {
+      clear();
+      dropCondense();
+      return;
+    }
+    let target = baseTarget;
+    let requestWorktreeId: string | undefined;
+    let checkout: ScopeComparisonCheckout;
+    if ("path" in baseTarget && baseTarget.baseline === "commit") {
+      if (bufferCheckout) {
+        requestWorktreeId = bufferCheckout;
+        if (reviewCheckout !== bufferCheckout) {
+          target = { rootId, path, baseline: "commit" };
+        }
+        checkout = { kind: "worktree", worktreeId: bufferCheckout };
+      } else if (displayedRoot && !displayedRoot.worktreeId && !displayedRoot.branchId && displayedRoot.path) {
+        checkout = displayedRoot.repoId
+          ? { kind: "main-checkout", rootId, repoId: displayedRoot.repoId, path: displayedRoot.path }
+          : { kind: "plain-folder", rootId, path: displayedRoot.path };
+      } else {
+        checkout = { kind: "unknown" };
+      }
+    } else {
+      if (reviewCheckout && bufferCheckout && bufferCheckout !== reviewCheckout) {
+        clear();
+        dropCondense();
+        return;
+      }
+      if (reviewCheckout) {
+        checkout = { kind: "worktree", worktreeId: reviewCheckout, sessionId, rootPath: reviewRoot?.path };
+      } else if (reviewRoot && !reviewRoot.checkout && !reviewRoot.branchId && reviewRoot.path) {
+        if (bufferCheckout) {
+          clear();
+          dropCondense();
+          return;
+        }
+        checkout = reviewRoot.repoId
+          ? { kind: "main-checkout", rootId, repoId: reviewRoot.repoId, path: reviewRoot.path, sessionId }
+          : { kind: "plain-folder", rootId, path: reviewRoot.path, sessionId };
+      } else {
+        checkout = { kind: "unknown" };
+      }
+    }
+    const requestKey = JSON.stringify([
+      projectId,
+      sessionId,
+      requestWorktreeId ?? "",
+      displayedRoot?.path ?? "",
+      reviewRoot?.path ?? "",
+      target,
+      sha,
+      comparisonRevision,
+    ]);
     if (comparisonRequest?.key !== requestKey || comparisonRequest.client !== client) {
-      comparisonRequest = { client, key: requestKey, result: client.getProjectSourceComparison(projectId, target, { sessionId }) };
+      comparisonRequest = {
+        client,
+        key: requestKey,
+        result: client.getProjectSourceComparison(projectId, target, {
+          sessionId,
+          ...(requestWorktreeId ? { worktreeId: requestWorktreeId } : {}),
+        }),
+      };
     }
     let cancelled = false;
     const request = comparisonRequest;
@@ -122,6 +202,7 @@ export function observeEditorComparison(options: EditorComparisonOptions) {
             original: before.content ?? "",
             tip: after.availability === SOURCE_CONTENT_AVAILABILITY.AVAILABLE ? after.content ?? "" : null,
             attribution: d.attribution,
+            checkout,
           });
           displayedComparisonRevision = comparisonRevision;
           displayedComparisonSHA = sha;
