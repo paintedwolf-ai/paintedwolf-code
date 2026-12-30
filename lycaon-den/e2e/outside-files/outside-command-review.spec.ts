@@ -12,8 +12,8 @@ import { manualHarnessTools } from "../manual-harness-tools.ts";
 
 function outsideFixture(request: APIRequestContext) {
   const folder = process.env.LYCAON_E2E_DOCKER_PROJECT
-    ? e2eTempDir(request, "outside-command")
-    : mkdtempSync(path.join(homedir(), "paintedwolf-outside-command-"));
+    ? e2eTempDir(request, "outside command")
+    : mkdtempSync(path.join(homedir(), "paintedwolf outside command-"));
   return realpathSync(folder);
 }
 
@@ -65,7 +65,7 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
       ],
     }));
     const copy = await driver.invoke("command", {
-      command: `external -- sh -c 'cp ${file} ${quotePath(changedPath)} && printf "%s\\n" "${outsideMarker}" >> ${quotePath(changedPath)}'`,
+      command: `external -- sh -c 'cp -- "$1" "$2" && printf "%s\\n" "$3" >> "$2"' sh ${quotePath(file)} ${quotePath(changedPath)} ${quotePath(outsideMarker)}`,
       capability_request: { write_root: observed },
     });
     await settleOutsideCommand(request, sessionId, copy);
