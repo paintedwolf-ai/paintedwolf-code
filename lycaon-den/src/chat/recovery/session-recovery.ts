@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { Message, Project, RewindSessionResponse } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -79,6 +80,8 @@ export type RewindRestorationState = {
   rebuilt: boolean;
   /** Number of attachment chips on the rewound ask that could not be rebuilt. */
   droppedCount: number;
+  /** Labels of attachment chips that could not be rebuilt when available. */
+  droppedLabels?: readonly string[];
   /** Outcome of local composer attachment staging. */
   staging: RewindStagingState;
   /** Whether transcript reload and hydration succeeded after host commit. */
@@ -117,6 +120,62 @@ export function isRewindRestorationComplete(
   );
 }
 
+/** True when at least one incomplete post-commit step can still be retried. */
+export function hasRetryableRewindWork(
+  state: RewindRestorationState,
+): boolean {
+  return (
+    !state.transcriptRefreshed ||
+    state.restoredPrompt === null ||
+    !state.draftRestored ||
+    !state.attachmentsCleared ||
+    !state.rebuilt ||
+    !state.staging.ok
+  );
+}
+
+/** Per-chat state for a rewind that has been sent or committed but not yet finished locally. */
+export type UnfinishedRewind =
+  | {
+      phase: "pending_host";
+      sessionId: string;
+      target: RecoveryTarget;
+      planDigest: string;
+      error: string | null;
+    }
+  | {
+      phase: "committed_local";
+      sessionId: string;
+      target: RecoveryTarget;
+      state: RewindRestorationState;
+      error: string | null;
+    };
+
+const [unfinishedTick, setUnfinishedTick] = createSignal(0);
+const unfinishedBySession = new Map<string, UnfinishedRewind>();
+
+export function unfinishedRewindForSession(
+  sessionId: string,
+): UnfinishedRewind | null {
+  unfinishedTick();
+  return unfinishedBySession.get(sessionId) ?? null;
+}
+
+export function setUnfinishedRewind(record: UnfinishedRewind): void {
+  unfinishedBySession.set(record.sessionId, record);
+  setUnfinishedTick((n) => n + 1);
+}
+
+export function clearUnfinishedRewind(sessionId: string): void {
+  if (!unfinishedBySession.delete(sessionId)) return;
+  setUnfinishedTick((n) => n + 1);
+}
+
+export function resetUnfinishedRewindsForTests(): void {
+  unfinishedBySession.clear();
+  setUnfinishedTick((n) => n + 1);
+}
+
 /** Safe user-facing summary of an incomplete post-commit restoration. */
 export function rewindIncompleteMessage(
   state: RewindRestorationState,
@@ -143,7 +202,10 @@ export function rewindIncompleteMessage(
   }
   if (state.droppedCount > 0) {
     const noun = state.droppedCount === 1 ? "1 attachment" : `${state.droppedCount} attachments`;
-    return `The rewind completed, but ${noun} could not be restored.`;
+    const missing = state.droppedLabels?.length
+      ? ` (${state.droppedLabels.join(", ")})`
+      : "";
+    return `The rewind completed, but ${noun} could not be restored${missing} because the original folder or attachment is no longer available. Continue without ${state.droppedCount === 1 ? "it" : "them"}.`;
   }
   return "The rewind completed, but restoration was incomplete.";
 }
@@ -264,6 +326,7 @@ export async function completeCommittedRewind(
 
   let pending = prior.pending;
   let droppedCount = prior.droppedCount;
+  let droppedLabels = prior.droppedLabels ?? [];
   let rebuilt = prior.rebuilt;
   if (!rebuilt || droppedCount > 0) {
     try {
@@ -277,6 +340,7 @@ export async function completeCommittedRewind(
       });
       pending = reuseRestoredIds(prior.pending, parsed.pending);
       droppedCount = parsed.droppedCount;
+      droppedLabels = parsed.droppedLabels;
       rebuilt = true;
     } catch {
       rebuilt = false;
@@ -330,6 +394,7 @@ export async function completeCommittedRewind(
     pending,
     rebuilt,
     droppedCount,
+    droppedLabels,
     staging,
     transcriptRefreshed,
     draftRestored,
@@ -382,6 +447,7 @@ export async function runRewind(
     pending: [],
     rebuilt: false,
     droppedCount: 0,
+    droppedLabels: [],
     staging: { ok: false, reason: "" },
     transcriptRefreshed: false,
     draftRestored: false,

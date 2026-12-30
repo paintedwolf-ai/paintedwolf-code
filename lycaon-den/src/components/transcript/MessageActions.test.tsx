@@ -381,4 +381,49 @@ describe("SessionRecoverDialog", () => {
     ));
     expect(screen.queryByTestId("session-recover-dialog")).toBeNull();
   });
+
+  it("offers Continue instead of Retry restore when committed restoration has only unrestorable parts", () => {
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        committed
+        continueOnly
+        error="The rewind completed, but 1 attachment could not be restored."
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />
+    ));
+    const button = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(button.textContent?.trim()).toBe("Continue");
+  });
+
+  it("warns when unsent composer text or files will be replaced", () => {
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        replacesUnsentComposer
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />
+    ));
+    expect(screen.getByTestId("session-recover-unsent-warning").textContent).toContain(
+      "Unsent text or files in the composer will be replaced.",
+    );
+  });
+
+  it("enables confirm without a preview when replaying a pending rewind", () => {
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        preview={null}
+        canReplay
+        error="network error"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />
+    ));
+    const button = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+  });
 });

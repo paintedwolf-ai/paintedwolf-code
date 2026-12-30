@@ -119,6 +119,8 @@ type RestoredAttachmentsResult = {
   pending: ComposerPendingAttachment[];
   /** Number of attachment chips on the rewound ask that could not be rebuilt. */
   droppedCount: number;
+  /** Human-readable labels of dropped chips when available. */
+  droppedLabels: string[];
 };
 
 /** Convert restored metadata into pending attachments and report dropped items. */
@@ -145,6 +147,7 @@ export function restorePendingAttachments(args: {
     return {
       pending: [],
       droppedCount: Math.max(chips.length, expectedPartChips) + artifactIds.length,
+      droppedLabels: chips.map((chip) => chip.label || chip.path || "").filter(Boolean),
     };
   }
   const roots = args.project?.roots ?? [];
@@ -153,6 +156,7 @@ export function restorePendingAttachments(args: {
   const sourcedArtifacts = new Set<string>();
   const sources: ComposerPendingAttachment[] = [];
   let droppedCount = omittedAtProjection;
+  const droppedLabels: string[] = [];
   for (const chip of chips) {
     const pending = chipToPending(chip, { projectId, roots });
     if (pending) {
@@ -160,6 +164,8 @@ export function restorePendingAttachments(args: {
       if (chip.artifactId) sourcedArtifacts.add(chip.artifactId);
     } else {
       droppedCount += 1;
+      const label = (chip.label || chip.path || "").trim();
+      if (label) droppedLabels.push(label);
     }
   }
   for (const artifactId of artifactIds) {
@@ -167,5 +173,5 @@ export function restorePendingAttachments(args: {
     out.push({ id: newId(), kind: "artifact", name: "Image", projectId, artifactId });
   }
   out.push(...sources);
-  return { pending: out, droppedCount };
+  return { pending: out, droppedCount, droppedLabels };
 }
