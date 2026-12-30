@@ -227,4 +227,37 @@ describe("watchWorkerTranscriptLoadMore", () => {
     expect(onLoading).not.toHaveBeenCalled();
     expect(load).toHaveBeenCalledTimes(1);
   });
+
+  it("holds after a false load at an unchanged cursor until scroll clears the stall", async () => {
+    const { vp, activity } = makePair();
+    const resident = installTailWindow(emptyTranscriptWindow(), page(rows(50, 60), true, false), { resetPages: true });
+    const load = vi.fn(async () => false);
+    const onLoading = vi.fn();
+
+    const watcher = watchWorkerTranscriptLoadMore({
+      viewport: vp,
+      activity: () => activity,
+      resident: () => resident,
+      load,
+      onLoading,
+    });
+
+    watcher.check();
+    await flushMicrotasks();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // Without scroll motion, further checks at the same cursor do not call load again.
+    watcher.check();
+    flushScrollportFrameForTests(vp);
+    await flushMicrotasks();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // Scroll motion clears the stall and allows one more load attempt.
+    vp.dispatchEvent(new Event("scroll"));
+    flushScrollportFrameForTests(vp);
+    await flushMicrotasks();
+    expect(load).toHaveBeenCalledTimes(2);
+
+    watcher.stop();
+  });
 });
