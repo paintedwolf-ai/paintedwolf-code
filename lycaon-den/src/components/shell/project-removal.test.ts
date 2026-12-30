@@ -163,7 +163,7 @@ describe("project removal controller",()=>{
   });
 
   it("re-prompts with the updated running set after the first forced attempt and sends no further force when declined", async () => {
-    const f = fixture();
+    const f = setup();
     const bg1 = {
       process_id: "bg_1",
       project_id: "p",
