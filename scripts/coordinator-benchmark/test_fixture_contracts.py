@@ -85,8 +85,14 @@ class FixtureBank(unittest.TestCase):
             if mutation=='family': altered['operations'][0]['family']='wrong'
             with self.subTest(mutation=mutation), self.assertRaises(ValueError): validate_bank(altered,suite)
 
+    def _assert_unittest_passed_without_skips(self, process):
+        stderr = process.stderr.decode()
+        self.assertEqual(process.returncode, 0, stderr)
+        self.assertRegex(stderr, r'Ran [1-9]\d* tests?', stderr)
+        self.assertRegex(stderr, r'(?m)^OK\s*$', stderr)
+        self.assertNotIn('skipped=', stderr)
+
     def test_baseline_verification_reaches_a_successful_old_revision(self):
-        import re
         import subprocess
         for case in CONTRACTS:
             spec=SUITE[case]
@@ -95,12 +101,9 @@ class FixtureBank(unittest.TestCase):
                 project=pathlib.Path(tmp)/'project'
                 shutil.copytree(ROOT/'lycaon/test/fixtures/eval'/spec['project'],project)
                 result=subprocess.run(['python3','-B','-m','unittest','discover'],cwd=project,capture_output=True)
-                stderr = result.stderr.decode()
-                self.assertEqual(result.returncode, 0, stderr)
-                self.assertRegex(stderr, r'Ran [1-9]\d* tests?', stderr)
+                self._assert_unittest_passed_without_skips(result)
 
     def test_worker_overlays_have_their_declared_test_results(self):
-        import re
         import subprocess
         for case in CONTRACTS:
             spec=SUITE[case]
@@ -111,19 +114,23 @@ class FixtureBank(unittest.TestCase):
                     for name,body in overlay['files'].items(): (project/name).write_text(body)
                     process=subprocess.run(overlay['verify'].split(),cwd=project,capture_output=True)
                     stderr = process.stderr.decode()
-                    self.assertRegex(stderr, r'Ran [1-9]\d* tests?', stderr)
                     if overlay['verification_verdict'] == 'passed':
-                        self.assertEqual(process.returncode, 0, stderr)
+                        self._assert_unittest_passed_without_skips(process)
                     else:
+                        self.assertRegex(stderr, r'Ran [1-9]\d* tests?', stderr)
                         self.assertNotEqual(process.returncode, 0, stderr)
                         self.assertIn('FAILED (failures=', stderr)
                         self.assertNotIn('errors=', stderr)
                     if continuation := overlay.get('continuation'):
                         for name, body in continuation['files'].items(): (project/name).write_text(body)
                         process=subprocess.run(continuation['verify'].split(),cwd=project,capture_output=True)
-                        cont_stderr = process.stderr.decode()
-                        self.assertEqual(process.returncode, 0, cont_stderr)
-                        self.assertRegex(cont_stderr, r'Ran [1-9]\d* tests?', cont_stderr)
+                        self._assert_unittest_passed_without_skips(process)
+
+    def test_unittest_pass_assertion_rejects_all_skipped_runs(self):
+        from types import SimpleNamespace
+        skipped = SimpleNamespace(returncode=0, stderr=b's\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK (skipped=1)\n')
+        with self.assertRaises(AssertionError):
+            self._assert_unittest_passed_without_skips(skipped)
 
     def test_exact_artifacts_are_the_current_user_files(self):
         for case, contract in CONTRACTS.items():
