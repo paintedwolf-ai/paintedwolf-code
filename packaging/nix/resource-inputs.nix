@@ -84,7 +84,8 @@ in {
       runHook preInstall
       OCRENGINE_DEST="$out/ocr" bash ${source}/scripts/ocrengine-fetch.sh \
         --target ${pins.target} --archive ${ocrArchive}
-      if readelf -l "$out/ocr/bin/tesseract" | grep -q INTERP; then
+      ocr_phdrs="$(readelf -l "$out/ocr/bin/tesseract")"
+      if printf '%s\n' "$ocr_phdrs" | grep -q INTERP; then
         echo "Refusing a nonstatic pinned OCR engine" >&2; exit 1
       fi
       runHook postInstall

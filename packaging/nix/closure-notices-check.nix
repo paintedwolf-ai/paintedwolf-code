@@ -7,7 +7,11 @@ let
   find = packages: drv: lib.findFirst
     (entry: entry.outputs == [ (path drv) ]) null packages;
   regression = builtins.fromJSON (builtins.readFile ./closure-notices-regression.json);
-  expectedPaths = regression.${pkgs.stdenv.hostPlatform.system} or [ ];
+  system = pkgs.stdenv.hostPlatform.system;
+  expectedPaths =
+    assert lib.assertMsg (regression ? ${system})
+      ("closure-notices-regression.json missing platform key: " + system);
+    regression.${system};
   describedPaths = lib.concatMap (entry: entry.outputs) packages;
   missing = lib.filter (expected: !(lib.elem expected describedPaths)) expectedPaths;
   nix = find packages pkgs.nix;
@@ -19,6 +23,8 @@ let
   dev = describe package "dev";
   path = value: builtins.unsafeDiscardStringContext value.outPath;
 in
+assert lib.assertMsg (expectedPaths != [ ])
+  ("closure-notices-regression.json has empty platform list for: " + system);
 assert out.outputs == [ (path original) ];
 assert builtins.length out.sources == 1;
 assert (builtins.head out.sources).store_path == path original.src;
