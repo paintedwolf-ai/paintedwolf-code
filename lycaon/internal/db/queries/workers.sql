@@ -131,6 +131,7 @@ FROM worker_rounds WHERE job_id = ?;
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
+       r.started_by, r.next_round, r.next_refused,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.job_id = ?;
@@ -456,6 +457,15 @@ WHERE COALESCE(workspace_relpath, '') != ''
 -- name: ReleaseWorkerPreparationFolder :execrows
 UPDATE worker_workspace_preparations SET preparation_ref = ''
 WHERE worker_id = ? AND generation = ? AND preparation_ref = ?;
+
+-- name: ListOpenWorkerLaneRefs :many
+-- The current lane of every open worker.
+SELECT p.preparation_ref
+FROM worker_workspace_preparations p
+JOIN workers w ON w.id = p.worker_id
+WHERE w.closed_at IS NULL
+  AND p.preparation_ref != ''
+  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id);
 
 -- name: GetWorkerJobNames :one
 -- A job's worker name and, once its round settles, the result handle, what

@@ -84,7 +84,6 @@ type MessageSpec struct {
 type MessageReceipt struct {
 	MessageID    string `json:"message_id"`
 	AgentType    string `json:"agent_type"`
-	JobID        string `json:"job_id,omitempty"`
 	WorkerID     string `json:"worker_id"`
 	Seq          int64  `json:"seq"`
 	RoundOrdinal int64  `json:"round_ordinal,omitempty"`
@@ -220,4 +219,27 @@ func FramedMessageBytes(m Message, workerName string) int {
 		n += len("[artifact: ]") + len(ref)
 	}
 	return n
+}
+
+func messageByteLen(m Message) int {
+	return len(m.Body) + len(m.ArtifactRef)
+}
+
+func listMessagesBefore(ctx context.Context, q *db.Queries, workerID string, beforeSeq int64, limit int) ([]Message, error) {
+	rows, err := q.ListWorkerMessagesBefore(ctx, db.ListWorkerMessagesBeforeParams{
+		WorkerID:  workerID,
+		BeforeSeq: beforeSeq,
+		PageLimit: int64(limit),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Message, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, messageFromRow(m))
+	}
+	if err := attachReplyMetadata(ctx, q, workerID, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

@@ -205,7 +205,7 @@ func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID stri
 	default:
 		return Disposition{}, ErrInvalidDisposition
 	}
-	return run(ctx, s, actor, op, "set_change", []any{resultID, change}, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
+	return run(ctx, s, actor, op, "set_change", []any{resultID, change}, func(q *db.Queries, tx *sql.Tx) (Disposition, error) {
 		w, owner, err := resultOwner(ctx, q, actor, resultID)
 		if err != nil {
 			return Disposition{}, err
