@@ -100,6 +100,9 @@ export function createChatContentAccess(options: {
   const readPage = async (position: { row: number } | { locate: number }, signal: AbortSignal) => {
     const page = await client.getChatContent(sessionId, messageId, reference, position, signal);
     if (signal.aborted) throw new DOMException("Canceled", "AbortError");
+    if (page?.reference?.sha256 && page.reference.sha256 !== reference.sha256) {
+      throw new Error("Content revision changed while reading.");
+    }
     return remember(page.rows ?? []);
   };
   const text = async (from: number, to: number, signal: AbortSignal) => {
@@ -107,6 +110,9 @@ export function createChatContentAccess(options: {
     for (let offset = from; offset < to;) {
       const page = await client.getChatContent(sessionId, messageId, reference, { offset, limit: Math.min(16384, to-offset) }, signal);
       if (signal.aborted) throw new DOMException("Canceled", "AbortError");
+      if (page?.reference?.sha256 && page.reference.sha256 !== reference.sha256) {
+        throw new Error("Content revision changed while reading.");
+      }
       if (page.end_offset <= offset) throw new Error("Content could not be read completely.");
       parts.push(page.text); offset = page.end_offset;
     }

@@ -545,7 +545,6 @@ function evictPagesBeyondBudget(
   prefer: "older" | "newer",
   policy?: TranscriptResidencyPolicy,
   excludeKey?: string,
-  fromDeferredTrim = false,
 ): {
   evictedCount: number;
   evictedOlder: boolean;
@@ -565,7 +564,7 @@ function evictPagesBeyondBudget(
       lastOrd: span?.lastOrd ?? 0,
       side: victim.edge,
       residentOrds: residentPageOrds(pages),
-      deferredByReach: fromDeferredTrim || victim.deferredByReach,
+      deferredByReach: victim.deferredByReach,
     });
     if (victim.edge === "older") evictedOlder = true;
     else evictedNewer = true;
@@ -683,8 +682,6 @@ export function trimOldestPages(
     pages,
     policy?.preferEdge ?? "older",
     policy,
-    undefined,
-    true,
   );
   if (evictedCount === 0) return tw;
   return {

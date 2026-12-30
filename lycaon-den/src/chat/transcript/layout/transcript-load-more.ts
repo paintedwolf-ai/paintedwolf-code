@@ -132,6 +132,7 @@ async function fetchTranscriptRequest(
   appStore: AppStore,
   sessionId: string,
   request: TranscriptPageRequest,
+  opts?: { publishAdmittedReach?: boolean },
 ): Promise<boolean> {
   if (appStore.state.transcriptSessionId !== sessionId) return false;
   const epoch = appStore.state.sessionViewEpoch;
@@ -140,10 +141,19 @@ async function fetchTranscriptRequest(
     limit: DEFAULT_TRANSCRIPT_PAGE_LIMIT,
     ...transcriptPageQuery(request),
   });
-  if (appStore.state.transcriptSessionId !== sessionId || appStore.state.sessionViewEpoch !== epoch) return false;
+  if (appStore.state.transcriptSessionId !== sessionId || appStore.state.sessionViewEpoch !== epoch) {
+    traceTranscriptPageApply({
+      request,
+      messages: page.messages,
+      applied: false,
+      advanced: false,
+      tw: appStore.state.transcript,
+    });
+    return false;
+  }
   const applied = appStore.actions.loadTranscriptPage(request, page);
   const loaded = applied && page.messages.length > 0;
-  if (loaded && request.edge !== "start") {
+  if (opts?.publishAdmittedReach && loaded && request.edge !== "start") {
     let firstOrd = Infinity;
     let lastOrd = -Infinity;
     for (const msg of page.messages) {
@@ -409,7 +419,9 @@ export function createTranscriptPaging(
     inFlight = true;
     intent.started();
     let advanced = false;
-    void fetchTranscriptRequest(client, opts.appStore, sessionId, request)
+    void fetchTranscriptRequest(client, opts.appStore, sessionId, request, {
+      publishAdmittedReach: true,
+    })
       .then((added) => {
         if (!added) {
           if (preparedLanding && !stopped) opts.geometry?.()?.clearLanding?.();
