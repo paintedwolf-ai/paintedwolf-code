@@ -21,7 +21,7 @@ import (
 
 func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 	h := BuildForTest(t, WithAutoCompleteLegs(), WithoutCoordinatorLoop())
-	ctx := context.Background()
+	ctx := h.OwnerCtx(t, context.Background())
 	dir := h.ProjectDir(t, "security-survey")
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureVet}, dir)
 	testutil.FailErr(t, "create session", err)
@@ -29,12 +29,12 @@ func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "security-survey", WorkflowVersion: "2.0.1"})
 	testutil.FailErr(t, "start security workflow", err)
 	SettleScanObligationAndAdvance(t, h, ctx, run.ID, "plan")
-	satisfyFanoutPlannedAndAdvance(t, h, ctx, run.ID, dir, []runstate.FanoutPlanLeg{
+	surveyLegs := []runstate.FanoutPlanLeg{
 		{AgentType: "security-reviewer", Subject: "Dependencies", Prompt: "Survey dependency risk", DoneWhen: []string{"Account for dependency risk and unexamined scope"}},
 		{AgentType: "security-reviewer", Subject: "Sign-in", Prompt: "Survey auth patterns", DoneWhen: []string{"Trace authentication boundaries and unexamined scope"}},
-	}, "execute")
-	satisfyWorkerCycleAndAdvance(t, h, ctx, sess, run.ID, dir)
-	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "claims")
+	}
+	satisfyFanoutPlannedAndAdvance(t, h, ctx, sess, run.ID, dir, surveyLegs, "HTTP service; unauthenticated clients on the public internet; session cookie is the auth boundary", "execute")
+	satisfyWorkerCycleAndAdvance(t, h, ctx, sess, run.ID, dir, surveyLegs, "execute", "claims")
 
 	assertManifestBoundSurface(t, h, ctx, sess, surface.HostLoopWakeSentinel, "review_adjudicate")
 
@@ -108,18 +108,18 @@ func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 
 func TestReconPackFanOutWorkflowEndToEnd(t *testing.T) {
 	h := BuildForTest(t, WithAutoCompleteLegs(), WithoutCoordinatorLoop())
-	ctx := context.Background()
+	ctx := h.OwnerCtx(t, context.Background())
 	dir := h.ProjectDir(t, "recon-pack")
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, dir)
 	testutil.FailErr(t, "create session", err)
 
 	run := startWorkflowRunAt(t, h, ctx, sess, "recon-pack", "plan")
-	satisfyFanoutPlannedAndAdvance(t, h, ctx, run.ID, dir, []runstate.FanoutPlanLeg{
+	reconLegs := []runstate.FanoutPlanLeg{
 		{AgentType: "path-explorer", Subject: "Packages", Prompt: "List top-level packages"},
 		{AgentType: "path-explorer", Subject: "Test entrypoints", Prompt: "Find test entrypoints"},
-	}, "execute")
-	satisfyWorkerCycleAndAdvance(t, h, ctx, sess, run.ID, dir)
-	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "reconcile")
+	}
+	satisfyFanoutPlannedAndAdvance(t, h, ctx, sess, run.ID, dir, reconLegs, "", "execute")
+	satisfyWorkerCycleAndAdvance(t, h, ctx, sess, run.ID, dir, reconLegs, "execute", "reconcile")
 	_, err = h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "report", workflowdef.TransitionActorCoordinator)
 	testutil.FailErr(t, "FireTransition report", err)
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "report")
