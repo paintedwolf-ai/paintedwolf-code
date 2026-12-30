@@ -60,17 +60,25 @@ describe("DenNumberInput", () => {
     flush();
     expect(value()).toBe(12);
     expect(input.value).toBe("12");
-    // Simulate focused incomplete decimal ("12.") while prop updates.
+    // Simulate focused incomplete decimal ("12.") while prop updates to a divergent value (99).
     Object.defineProperty(input, "validity", { configurable: true, value: { badInput: true } });
-    setValue(12);
+    setValue(99);
     flush();
     expect(input.value).toBe("12");
     Object.defineProperty(input, "validity", { configurable: true, value: { badInput: false } });
+    // Blur reconciles the divergent focused draft to the latest reactive value (99).
+    fireEvent.blur(input);
+    flush();
+    expect(onBlur).toHaveBeenCalledOnce();
+    expect(input.value).toBe("99");
+
+    // Re-focus, type a valid decimal, and blur cleanly.
+    input.focus();
     fireEvent.input(input, { target: { value: "12.5" } });
     flush();
     expect(value()).toBe(12.5);
     fireEvent.blur(input);
-    expect(onBlur).toHaveBeenCalledOnce();
+    expect(onBlur).toHaveBeenCalledTimes(2);
     expect(input.value).toBe("12.5");
   });
 });
