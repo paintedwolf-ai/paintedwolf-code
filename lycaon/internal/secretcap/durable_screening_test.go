@@ -13,7 +13,9 @@ import (
 func TestDurableEvidenceSurvivesLifecycleWithoutAChat(t *testing.T) {
 	service, values, _ := testService(t)
 	ctx := t.Context()
-	for _, origin := range []string{OriginSettingsEntered, OriginFileMarked, OriginComposerMarked, OriginGenerated, OriginDetected, OriginAskUserResponse} {
+	origins := []string{OriginSettingsEntered, OriginFileMarked, OriginComposerMarked, OriginGenerated, OriginDetected, OriginAskUserResponse}
+	expectedAfterRestart := make([]string, 0, len(origins)*2)
+	for _, origin := range origins {
 		t.Run(origin, func(t *testing.T) {
 			before, after := "orchard-"+origin+"-before", "orchard-"+origin+"-after"
 			req := PutRequest{ProjectID: testdbseed.DefaultProjectID, OperationID: origin, Name: origin, Purpose: "durable screening", Scope: ScopeProject, Origin: origin, PersonID: putPerson(t, service, origin), Value: before}
@@ -32,10 +34,11 @@ func TestDurableEvidenceSurvivesLifecycleWithoutAChat(t *testing.T) {
 			testutil.FailErr(t, "revoke protected value", err)
 			assertDurableValues(t, service, before, after)
 		})
+		expectedAfterRestart = append(expectedAfterRestart, "orchard-"+origin+"-before", "orchard-"+origin+"-after")
 	}
 	restarted := NewWithStore(service.repository.handle, values, nil)
 	testutil.FailErr(t, "restore protected evidence", restarted.Reconcile(ctx))
-	assertDurableValues(t, restarted, "orchard-file_marked-before", "orchard-file_marked-after")
+	assertDurableValues(t, restarted, expectedAfterRestart...)
 	if len(restarted.DurableScreeningValues("other-project")) != 0 {
 		t.Fatal("project-attributed screening included another project's values")
 	}
