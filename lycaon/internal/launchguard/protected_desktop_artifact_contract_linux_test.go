@@ -68,23 +68,72 @@ func TestDesktopArtifactRequiresCompleteSameSourceSuccessfulPreparation(t *testi
 	if _, _, err := loadDesktopArtifact(path, artifact.SourceTree); err != nil {
 		t.Fatalf("valid inventory/provenance fixture refused: %v", err)
 	}
-	for _, mutate := range []func(*desktopArtifact){
-		func(a *desktopArtifact) { a.LibraryRoots = nil },
-		func(a *desktopArtifact) { a.LibraryRoots = []string{"/"} },
-		func(a *desktopArtifact) { a.LibraryRoots = []string{"relative"} },
-		func(a *desktopArtifact) { a.LibraryRoots = []string{"/usr/lib/../lib"} },
-		func(a *desktopArtifact) { a.LibraryRoots = []string{"/usr/lib", "/usr/lib"} },
-		func(a *desktopArtifact) { a.LibraryRoots = make([]string, 33) },
-		func(a *desktopArtifact) { a.Version = 2 }, func(a *desktopArtifact) { a.SourceTree = strings.Repeat("c", 40) },
-		func(a *desktopArtifact) { a.BeforeTree = strings.Repeat("c", 40) }, func(a *desktopArtifact) { a.AfterTree = strings.Repeat("c", 40) },
-		func(a *desktopArtifact) { a.PreparationResultSHA256 = strings.Repeat("0", 64) }, func(a *desktopArtifact) { a.PreparationJobSHA256 = strings.Repeat("0", 64) },
-		func(a *desktopArtifact) { a.ManifestSHA256 = strings.Repeat("0", 64) }, func(a *desktopArtifact) { a.Root = "relative" },
+	roots32 := make([]string, 32)
+	for i := range roots32 {
+		roots32[i] = fmt.Sprintf("/usr/lib/root-%02d", i)
+	}
+	atCap := artifact
+	atCap.LibraryRoots = roots32
+	write(atCap)
+	if _, _, err := loadDesktopArtifact(path, artifact.SourceTree); err != nil {
+		t.Fatalf("32 valid library roots refused: %v", err)
+	}
+	roots33 := append(append([]string(nil), roots32...), "/usr/lib/root-32")
+
+	writeEvidence := func(name string, value any) (string, string) {
+		raw, err := json.Marshal(value)
+		testutil.FailErr(t, "mutated "+name+" JSON", err)
+		p := filepath.Join(t.TempDir(), name)
+		testutil.FailErr(t, "mutated "+name+" write", os.WriteFile(p, raw, 0o644))
+		sum := sha256.Sum256(raw)
+		return p, hex.EncodeToString(sum[:])
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*desktopArtifact)
+	}{
+		{"empty library roots", func(a *desktopArtifact) { a.LibraryRoots = nil }},
+		{"root library path", func(a *desktopArtifact) { a.LibraryRoots = []string{"/"} }},
+		{"relative library path", func(a *desktopArtifact) { a.LibraryRoots = []string{"relative"} }},
+		{"unclean library path", func(a *desktopArtifact) { a.LibraryRoots = []string{"/usr/lib/../lib"} }},
+		{"duplicate library path", func(a *desktopArtifact) { a.LibraryRoots = []string{"/usr/lib", "/usr/lib"} }},
+		{"33 valid library roots", func(a *desktopArtifact) { a.LibraryRoots = roots33 }},
+		{"wrong version", func(a *desktopArtifact) { a.Version = 2 }},
+		{"wrong source tree", func(a *desktopArtifact) { a.SourceTree = strings.Repeat("c", 40) }},
+		{"wrong before tree", func(a *desktopArtifact) { a.BeforeTree = strings.Repeat("c", 40) }},
+		{"wrong after tree", func(a *desktopArtifact) { a.AfterTree = strings.Repeat("c", 40) }},
+		{"result hash mismatch", func(a *desktopArtifact) { a.PreparationResultSHA256 = strings.Repeat("0", 64) }},
+		{"job hash mismatch", func(a *desktopArtifact) { a.PreparationJobSHA256 = strings.Repeat("0", 64) }},
+		{"manifest hash mismatch", func(a *desktopArtifact) { a.ManifestSHA256 = strings.Repeat("0", 64) }},
+		{"relative root", func(a *desktopArtifact) { a.Root = "relative" }},
+		{"hash-valid non-zero exit_code", func(a *desktopArtifact) {
+			a.PreparationResult, a.PreparationResultSHA256 = writeEvidence("result.json", map[string]any{"job_id": "own-build", "state": "completed", "exit_code": 1})
+		}},
+		{"hash-valid missing exit_code", func(a *desktopArtifact) {
+			a.PreparationResult, a.PreparationResultSHA256 = writeEvidence("result.json", map[string]any{"job_id": "own-build", "state": "completed"})
+		}},
+		{"hash-valid non-completed state", func(a *desktopArtifact) {
+			a.PreparationResult, a.PreparationResultSHA256 = writeEvidence("result.json", map[string]any{"job_id": "own-build", "state": "failed", "exit_code": 0})
+		}},
+		{"hash-valid empty result job_id", func(a *desktopArtifact) {
+			a.PreparationResult, a.PreparationResultSHA256 = writeEvidence("result.json", map[string]any{"job_id": "", "state": "completed", "exit_code": 0})
+		}},
+		{"hash-valid foreign job_id", func(a *desktopArtifact) {
+			a.PreparationJob, a.PreparationJobSHA256 = writeEvidence("job.json", map[string]any{"job_id": "foreign-build", "arguments": []string{"den:bundle"}})
+		}},
+		{"hash-valid wrong target argument", func(a *desktopArtifact) {
+			a.PreparationJob, a.PreparationJobSHA256 = writeEvidence("job.json", map[string]any{"job_id": "own-build", "arguments": []string{"check-fast"}})
+		}},
+		{"hash-valid empty job arguments", func(a *desktopArtifact) {
+			a.PreparationJob, a.PreparationJobSHA256 = writeEvidence("job.json", map[string]any{"job_id": "own-build", "arguments": []string{}})
+		}},
 	} {
 		invalid := artifact
-		mutate(&invalid)
+		tc.mutate(&invalid)
 		write(invalid)
 		if _, _, err := loadDesktopArtifact(path, artifact.SourceTree); err == nil {
-			t.Fatal("invalid artifact evidence accepted")
+			t.Fatalf("invalid artifact evidence (%s) accepted", tc.name)
 		}
 	}
 	write(artifact)
