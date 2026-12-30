@@ -227,13 +227,6 @@ func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {
 	return out
 }
 
-type promoteScope int
-
-const (
-	wholeResult promoteScope = iota
-	fileSelection
-)
-
 // Settle advice while dependencies still name jobs, before the plan and tool
 // take their separate projections. A path can have stronger evidence than the
 // result as a whole, but unread siblings limit both.
