@@ -424,11 +424,10 @@ func ReadCheckoutHead(commonDir, adminDir string) (branch, headSHA string, detac
 }
 
 func existingAncestorDir(path string) string {
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" {
+	if strings.TrimSpace(path) == "" {
 		return ""
 	}
-	abs, err := filepath.Abs(trimmed)
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return ""
 	}

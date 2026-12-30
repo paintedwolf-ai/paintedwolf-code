@@ -34,3 +34,20 @@ func TestVolumesFollowTheMountTable(t *testing.T) {
 		t.Fatalf("the mount table %v lacks /proc", mounted)
 	}
 }
+
+func TestParseMountPointsSplitsOnlyOnASCIISpace(t *testing.T) {
+	nbspMount := "/mnt/My\u00a0Disk"
+	points := parseMountPoints("22 1 8:1 / / rw - ext4 /dev/sda1 rw\n" +
+		"23 22 0:5 / /mnt/My rw - ext4 /dev/sdb1 rw\n" +
+		"24 22 0:6 / " + nbspMount + " rw - ext4 /dev/sdc1 rw\n")
+	if !slices.Contains(points, nbspMount) {
+		t.Fatalf("parseMountPoints = %q, want %q", points, nbspMount)
+	}
+	vols := NewVolumes(points, "/")
+	if got := vols.Of(nbspMount + "/file.txt"); got != nbspMount {
+		t.Fatalf("volume of %q = %q, want %q", nbspMount+"/file.txt", got, nbspMount)
+	}
+	if got := vols.Of("/mnt/My/file.txt"); got != "/mnt/My" {
+		t.Fatalf("volume of /mnt/My/file.txt = %q, want /mnt/My", got)
+	}
+}

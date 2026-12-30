@@ -79,8 +79,7 @@ func LoadIgnoreCatalog(rootPaths []string) (*IgnoreCatalog, error) {
 	catalog.absorb(bundled, IgnoreSourceBundled, "", string(config.ScanIgnores))
 
 	for _, rootPath := range rootPaths {
-		rootPath = strings.TrimSpace(rootPath)
-		if rootPath == "" {
+		if strings.TrimSpace(rootPath) == "" {
 			continue
 		}
 		path := projectignore.Path(rootPath)
