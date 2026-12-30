@@ -102,8 +102,14 @@ func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) 
 	valid, tail := int64(0), logRaw
 	for len(tail) > 0 {
 		rec, n, ok := decodeWorkingRecord(tail)
-		if !ok || rec.Format != workingStateFormat {
+		if !ok {
+			if hasTrailingValidRecord(tail) {
+				return report, fmt.Errorf("damaged record at offset %d followed by valid record", valid)
+			}
 			break
+		}
+		if rec.Format != workingStateFormat {
+			return report, fmt.Errorf("record format %d", rec.Format)
 		}
 		switch {
 		case rec.Seq <= applied:
@@ -124,6 +130,28 @@ func (c *Core) replayWorkingState(snapRaw, logRaw []byte, touched workingPaths) 
 	report.TruncatedBytes = int64(len(logRaw)) - valid
 	c.wal.seq, c.wal.size, c.wal.snapshotN = applied, valid, int64(len(snapRaw))
 	return report, nil
+}
+
+// hasTrailingValidRecord reports whether a damaged frame in tail is followed by another complete
+// framed record, meaning the damage is mid-log rather than a torn tail.
+func hasTrailingValidRecord(tail []byte) bool {
+	if len(tail) >= workingRecordHeader {
+		size := int(binary.BigEndian.Uint32(tail[0:4]))
+		if size > 0 && size <= len(tail)-workingRecordHeader {
+			next := workingRecordHeader + size
+			if next < len(tail) {
+				if rec, _, ok := decodeWorkingRecord(tail[next:]); ok && rec.Seq > 0 {
+					return true
+				}
+			}
+		}
+	}
+	for off := 1; off+workingRecordHeader <= len(tail); off++ {
+		if rec, _, ok := decodeWorkingRecord(tail[off:]); ok && rec.Seq > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func readAt(dirFD int, name string) ([]byte, error) {

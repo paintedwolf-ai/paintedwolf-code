@@ -1,8 +1,12 @@
 package layeredfs
 
 import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -178,12 +182,28 @@ func TestResumeRestoresTheNamespaceAfterAnEngineExit(t *testing.T) {
 		t.Fatalf("resumed changes\n%v\nwant\n%v", got, wantChanges)
 	}
 
+	// Replayed hard links must remain aliases through subsequent mutations.
+	_, err := resumed.WriteFile(primary("hard.txt"), []byte("aliased-after-resume\n"), 0o644)
+	testutil.FailErr(t, "write through replayed hard link", err)
+	gotAlias, err := resumed.ReadFile(primary("renamed/moved.txt"))
+	testutil.FailErr(t, "read hard link target after resume", err)
+	if string(gotAlias) != "aliased-after-resume\n" {
+		t.Fatalf("replayed hard link diverged: moved.txt = %q, want %q", string(gotAlias), "aliased-after-resume\n")
+	}
+
 	// The resumed view keeps recording, so a second exit loses nothing either.
 	testutil.FailErr(t, "rename after resume", resumed.Rename(primary("keep.txt"), primary("kept.txt")))
 	again, _, err := Resume(f.config())
 	testutil.FailErr(t, "resume again", err)
 	defer func() { _ = again.ReleaseView() }()
 	requireSameView(t, "second resume", resumed, again)
+	_, err = again.WriteFile(primary("renamed/moved.txt"), []byte("aliased-after-second-resume\n"), 0o644)
+	testutil.FailErr(t, "write through second replayed hard link", err)
+	gotAlias2, err := again.ReadFile(primary("hard.txt"))
+	testutil.FailErr(t, "read hard link alias after second resume", err)
+	if string(gotAlias2) != "aliased-after-second-resume\n" {
+		t.Fatalf("second replayed hard link diverged: hard.txt = %q, want %q", string(gotAlias2), "aliased-after-second-resume\n")
+	}
 }
 
 // Each mutation appends at most one record, and a record's size depends on what the mutation
@@ -300,5 +320,177 @@ func TestResumeRefusesStorageWithoutALog(t *testing.T) {
 	testutil.FailErr(t, "remove log", os.Remove(filepath.Join(f.backing, "journal", workingLogName)))
 	if _, _, err := Resume(f.config()); !errors.Is(err, ErrWorkingStateUnusable) {
 		t.Fatalf("resume without a log: %v", err)
+	}
+}
+
+func TestResumeRefusesUnknownFormatAndDamagedMiddleRecordWithoutDeletingWork(t *testing.T) {
+	encodeFrame := func(t *testing.T, rec workingRecord) []byte {
+		t.Helper()
+		payload, err := json.Marshal(rec)
+		testutil.FailErr(t, "marshal record", err)
+		frame := make([]byte, workingRecordHeader+len(payload))
+		binary.BigEndian.PutUint32(frame[0:4], uint32(len(payload)))
+		binary.BigEndian.PutUint32(frame[4:8], crc32.Checksum(payload, workingLogCRC))
+		copy(frame[workingRecordHeader:], payload)
+		return frame
+	}
+	listWorkFiles := func(t *testing.T, workDir string) []string {
+		t.Helper()
+		entries, err := os.ReadDir(workDir)
+		testutil.FailErr(t, "readdir work", err)
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		slices.Sort(names)
+		return names
+	}
+
+	t.Run("unknown_record_format", func(t *testing.T) {
+		f := newLogFixture(t, workerSeed)
+		c := f.open(t)
+		_, err := c.WriteFile(primary("a.txt"), []byte("alpha\n"), 0o644)
+		testutil.FailErr(t, "write a.txt", err)
+		_, err = c.WriteFile(primary("b.txt"), []byte("beta\n"), 0o644)
+		testutil.FailErr(t, "write b.txt", err)
+		exit(c)
+
+		logPath := filepath.Join(f.backing, "journal", workingLogName)
+		workDir := filepath.Join(f.backing, "work")
+		workBefore := listWorkFiles(t, workDir)
+		rawBefore, err := os.ReadFile(logPath)
+		testutil.FailErr(t, "read log", err)
+
+		futureFrame := encodeFrame(t, workingRecord{Format: workingStateFormat + 99, Seq: 99})
+		combined := append(append([]byte(nil), rawBefore...), futureFrame...)
+		testutil.FailErr(t, "write log with unknown format", os.WriteFile(logPath, combined, 0o600))
+
+		if _, _, err := Resume(f.config()); !errors.Is(err, ErrWorkingStateUnusable) {
+			t.Fatalf("Resume with unknown record format err = %v, want ErrWorkingStateUnusable", err)
+		}
+		rawAfter, err := os.ReadFile(logPath)
+		testutil.FailErr(t, "read log after refusal", err)
+		if !bytes.Equal(rawAfter, combined) {
+			t.Fatalf("log was mutated/truncated on unknown record format: len=%d want=%d", len(rawAfter), len(combined))
+		}
+		if workAfter := listWorkFiles(t, workDir); !slices.Equal(workAfter, workBefore) {
+			t.Fatalf("work files deleted on unknown record format: got %v, want %v", workAfter, workBefore)
+		}
+	})
+
+	t.Run("damaged_middle_record_followed_by_valid_record", func(t *testing.T) {
+		f := newLogFixture(t, workerSeed)
+		c := f.open(t)
+		_, err := c.WriteFile(primary("a.txt"), []byte("alpha\n"), 0o644)
+		testutil.FailErr(t, "write a.txt", err)
+		_, err = c.WriteFile(primary("b.txt"), []byte("beta\n"), 0o644)
+		testutil.FailErr(t, "write b.txt", err)
+		exit(c)
+
+		logPath := filepath.Join(f.backing, "journal", workingLogName)
+		workDir := filepath.Join(f.backing, "work")
+		workBefore := listWorkFiles(t, workDir)
+		raw, err := os.ReadFile(logPath)
+		testutil.FailErr(t, "read log", err)
+		if len(raw) <= workingRecordHeader {
+			t.Fatalf("expected non-empty log, got %d bytes", len(raw))
+		}
+		// Flip one byte in the first record's payload while leaving the subsequent record intact.
+		corrupted := append([]byte(nil), raw...)
+		corrupted[workingRecordHeader] ^= 0xff
+		testutil.FailErr(t, "write log with damaged middle record", os.WriteFile(logPath, corrupted, 0o600))
+
+		if _, _, err := Resume(f.config()); !errors.Is(err, ErrWorkingStateUnusable) {
+			t.Fatalf("Resume with damaged middle record err = %v, want ErrWorkingStateUnusable", err)
+		}
+		rawAfter, err := os.ReadFile(logPath)
+		testutil.FailErr(t, "read log after refusal", err)
+		if !bytes.Equal(rawAfter, corrupted) {
+			t.Fatalf("log was mutated/truncated on damaged middle record: len=%d want=%d", len(rawAfter), len(corrupted))
+		}
+		if workAfter := listWorkFiles(t, workDir); !slices.Equal(workAfter, workBefore) {
+			t.Fatalf("work files deleted on damaged middle record: got %v, want %v", workAfter, workBefore)
+		}
+	})
+}
+
+type staticGitInterceptor struct {
+	gitDir string
+}
+
+func (g staticGitInterceptor) InterceptGitAccess(_ string, qpath QualifiedPath, _ bool) (GitInterceptOutcome, error) {
+	if qpath.Rel == ".git" {
+		return GitInterceptOutcome{Intercepted: true, RedirectRoot: g.gitDir}, nil
+	}
+	if sub, ok := filepath.Rel(".git", filepath.FromSlash(qpath.Rel)); ok == nil && sub != ".." && sub[0] != '.' {
+		return GitInterceptOutcome{Intercepted: true, RedirectRoot: g.gitDir, RedirectRel: filepath.ToSlash(sub)}, nil
+	}
+	return GitInterceptOutcome{}, nil
+}
+
+func TestFailedRepositoryRenamePreservesBothNamesAndReplayableIdentities(t *testing.T) {
+	f := newLogFixture(t, workerSeed)
+	gitDir := filepath.Join(t.TempDir(), "private-git")
+	testutil.FailErr(t, "mkdir refs/heads", os.MkdirAll(filepath.Join(gitDir, "refs", "heads"), 0o755))
+
+	cfg := f.config()
+	cfg.GitInterceptor = staticGitInterceptor{gitDir: gitDir}
+	c, err := New(cfg)
+	testutil.FailErr(t, "New core with git interceptor", err)
+
+	qpA := primary(".git/refs/heads/a")
+	qpB := primary(".git/refs/heads/b")
+	_, err = c.WriteFile(qpA, []byte("oid-a\n"), 0o644)
+	testutil.FailErr(t, "write ref a", err)
+	_, err = c.WriteFile(qpB, []byte("oid-b\n"), 0o644)
+	testutil.FailErr(t, "write ref b", err)
+
+	attrABefore, err := c.Lstat(qpA)
+	testutil.FailErr(t, "Lstat a before", err)
+	attrBBefore, err := c.Lstat(qpB)
+	testutil.FailErr(t, "Lstat b before", err)
+
+	// Replace host destination b with a non-empty directory so os.Rename(srcHost, dstHost) fails
+	// deterministically (even when running as root).
+	dstHost := filepath.Join(gitDir, "refs", "heads", "b")
+	testutil.FailErr(t, "remove host b file", os.Remove(dstHost))
+	testutil.FailErr(t, "mkdir host b dir", os.MkdirAll(filepath.Join(dstHost, "blocker"), 0o755))
+
+	if err := c.Rename(qpA, qpB); err == nil {
+		t.Fatal("expected repository Rename to fail when host rename fails")
+	}
+
+	// Restore host b file so both names remain readable and verifiable across live Core and Resume.
+	testutil.FailErr(t, "remove blocker dir", os.RemoveAll(dstHost))
+	testutil.FailErr(t, "restore host b file", os.WriteFile(dstHost, []byte("oid-b\n"), 0o644))
+
+	attrAAfter, err := c.Lstat(qpA)
+	testutil.FailErr(t, "Lstat a after failed rename", err)
+	attrBAfter, err := c.Lstat(qpB)
+	testutil.FailErr(t, "Lstat b after failed rename", err)
+	if attrAAfter.NodeID != attrABefore.NodeID || attrBAfter.NodeID != attrBBefore.NodeID {
+		t.Fatalf("node identities mutated on failed rename: a=%d->%d b=%d->%d",
+			attrABefore.NodeID, attrAAfter.NodeID, attrBBefore.NodeID, attrBAfter.NodeID)
+	}
+	gotA, err := c.ReadFile(qpA)
+	testutil.FailErr(t, "ReadFile a after failed rename", err)
+	gotB, err := c.ReadFile(qpB)
+	testutil.FailErr(t, "ReadFile b after failed rename", err)
+	if string(gotA) != "oid-a\n" || string(gotB) != "oid-b\n" {
+		t.Fatalf("contents after failed rename: a=%q b=%q", string(gotA), string(gotB))
+	}
+
+	exit(c)
+	resumed, _, err := Resume(cfg)
+	testutil.FailErr(t, "Resume after failed repository rename", err)
+	defer func() { _ = resumed.ReleaseView() }()
+
+	resA, err := resumed.Lstat(qpA)
+	testutil.FailErr(t, "resumed Lstat a", err)
+	resB, err := resumed.Lstat(qpB)
+	testutil.FailErr(t, "resumed Lstat b", err)
+	if resA.NodeID != attrABefore.NodeID || resB.NodeID != attrBBefore.NodeID {
+		t.Fatalf("resumed node identities mismatch: a=%d want=%d, b=%d want=%d",
+			resA.NodeID, attrABefore.NodeID, resB.NodeID, attrBBefore.NodeID)
 	}
 }
