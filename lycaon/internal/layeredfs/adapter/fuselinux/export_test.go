@@ -90,9 +90,6 @@ func (s *Server) GatedMutationsForTest() int64 {
 // PollRequestsForTest reports how many FUSE_POLL requests have reached the server.
 func (s *Server) PollRequestsForTest() int64 { return s.poll.requests.Load() }
 
-// FlushCountForTest reports how many FUSE_FLUSH requests have reached the server.
-func (s *Server) FlushCountForTest() int64 { return s.flushCount.Load() }
-
 // NodeTableCountsForTest reports the sizes of the node table's identity maps.
 func (s *Server) NodeTableCountsForTest() (byFuseID, byRel, byPrivate int) {
 	s.nodes.mu.RLock()

@@ -25,6 +25,7 @@ type wireServer struct {
 	srv     *Server
 	core    *layeredfs.Core
 	peer    int
+	tid     uint32
 	trunk   string
 	backing string
 	next    uint64
@@ -101,6 +102,7 @@ func (w *wireServer) sendWith(unique uint64, opcode uint32, nodeID uint64, body 
 	binary.LittleEndian.PutUint32(pkt[4:8], opcode)
 	binary.LittleEndian.PutUint64(pkt[8:16], unique)
 	binary.LittleEndian.PutUint64(pkt[16:24], nodeID)
+	binary.LittleEndian.PutUint32(pkt[32:36], w.tid)
 	copy(pkt[fuseHeaderInSize:], body)
 	if _, err := unix.Write(w.peer, pkt); err != nil {
 		w.t.Fatalf("send opcode %d: %v", opcode, err)
@@ -576,27 +578,13 @@ func TestStatfsReportsBackingStorage(t *testing.T) {
 	}
 }
 
-func (w *wireServer) callAsPID(pid uint32, opcode uint32, nodeID uint64, body []byte) wireReply {
-	w.t.Helper()
-	u := w.nextUnique()
-	pkt := make([]byte, fuseHeaderInSize+len(body))
-	binary.LittleEndian.PutUint32(pkt[0:4], uint32(len(pkt)))
-	binary.LittleEndian.PutUint32(pkt[4:8], opcode)
-	binary.LittleEndian.PutUint64(pkt[8:16], u)
-	binary.LittleEndian.PutUint64(pkt[16:24], nodeID)
-	binary.LittleEndian.PutUint32(pkt[32:36], pid)
-	copy(pkt[fuseHeaderInSize:], body)
-	if _, err := unix.Write(w.peer, pkt); err != nil {
-		w.t.Fatalf("send opcode %d pid %d: %v", opcode, pid, err)
-	}
-	return w.reply(u)
-}
-
 func TestOpenAndCreateSetNoFlushOnlyForOwnProcess(t *testing.T) {
 	w := newWireServer(t, ServerConfig{})
 	w.seed("seed.txt", "data")
 	node := w.lookup("seed.txt")
 
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	tidReady := make(chan uint32, 1)
 	tidDone := make(chan struct{})
 	go func() {
@@ -607,6 +595,9 @@ func TestOpenAndCreateSetNoFlushOnlyForOwnProcess(t *testing.T) {
 	}()
 	defer close(tidDone)
 	workerTID := <-tidReady
+	if workerTID == uint32(os.Getpid()) {
+		workerTID = uint32(unix.Gettid())
+	}
 
 	createBody := func(name string) []byte {
 		b := make([]byte, 16)
@@ -629,14 +620,15 @@ func TestOpenAndCreateSetNoFlushOnlyForOwnProcess(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			openReply := w.callAsPID(tc.pid, fuseOpOpen, node, make([]byte, 8))
+			w.tid = tc.pid
+			openReply := w.call(fuseOpOpen, node, make([]byte, 8))
 			w.wantErrno("open", openReply, 0)
 			gotOpen := binary.LittleEndian.Uint32(openReply.payload[8:12])&fuseOpenNoFlush != 0
 			if gotOpen != tc.wantNoFlush {
 				t.Fatalf("opOpen pid=%d FOPEN_NOFLUSH=%v, want %v", tc.pid, gotOpen, tc.wantNoFlush)
 			}
 
-			createReply := w.callAsPID(tc.pid, fuseOpCreate, fuseRootID, createBody(tc.createName))
+			createReply := w.call(fuseOpCreate, fuseRootID, createBody(tc.createName))
 			w.wantErrno("create", createReply, 0)
 			gotCreate := binary.LittleEndian.Uint32(createReply.payload[136:140])&fuseOpenNoFlush != 0
 			if gotCreate != tc.wantNoFlush {
