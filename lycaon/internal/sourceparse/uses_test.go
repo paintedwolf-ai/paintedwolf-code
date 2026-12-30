@@ -89,6 +89,9 @@ func checkUses(t *testing.T, files workspace, proved func(lang string)) {
 	}
 	cols = schemaCols(t, "definitions")
 	for _, row := range snap.Tables["definitions"] {
+		if reqString(t, row, cols, "kind") == "module" {
+			continue
+		}
 		id, file, name := reqString(t, row, cols, "id"), reqString(t, row, cols, "path"), reqString(t, row, cols, "name")
 		at := graph.Place{Path: file, Line: int(reqInt64(t, row, cols, "line")), Column: int(reqInt64(t, row, cols, "col"))}
 		uses := usesOf(t, newNearView(files), at, everyFile)

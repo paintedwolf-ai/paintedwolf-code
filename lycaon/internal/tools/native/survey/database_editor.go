@@ -49,7 +49,7 @@ func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocum
 
 // mayHoldSource keeps unsaved text whose language only the text can tell.
 func (v *DatabaseView) mayHoldSource(name string) bool {
-	return v.readable(name, false) && (v.reads(name) || filekind.GrammarForPath(name) == nil)
+	return v.readable(name, false) && (v.reads == nil || v.reads(name) || filekind.GrammarForPath(name) == nil)
 }
 
 func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.EditorDocumentState) (databaseCapture, error) {

@@ -294,7 +294,7 @@ func TestImportOriginsAndRelativeResolutionTable(t *testing.T) {
 				}
 
 				gotImport := anyStatus(t, c, fmt.Sprintf(
-					"SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE %s",
+					"SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE %s",
 					wherePath,
 				))
 				if gotImport != tc.wantImportRow {
@@ -358,7 +358,7 @@ func TestCompactMalformedRelativeCandidate(t *testing.T) {
 				if got := anyStatus(t, c, "SELECT count(*) FROM calls c JOIN imports i ON c.path = i.path WHERE c.path='pkg/mod.py'"); got != "0\n" {
 					t.Errorf("calls with imports = %q, want 0", got)
 				}
-				if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='pkg/mod.py'"); got != "pkg.core|f||ambiguous\n" {
+				if got := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='pkg/mod.py'"); got != "pkg.core|f||ambiguous\n" {
 					t.Errorf("imports = %q, want pkg.core|f||ambiguous", got)
 				}
 			})
@@ -393,7 +393,7 @@ func TestWebImportSpecifiersResolveByPathOnly(t *testing.T) {
 		if got := anyStatus(t, c, "SELECT count(*) FROM diagnostics WHERE path='bare.js' AND relation='imports' AND reason='unresolved_import'"); got == "0\n" {
 			t.Errorf("bare react expected unresolved_import gap, got 0")
 		}
-		if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='rel.js' ORDER BY alias"); got != "react|R|react.js|resolved\nreact|f|react.js|resolved\n" {
+		if got := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='rel.js' ORDER BY local_name"); got != "react|R|react.js|resolved\nreact|f|react.js|resolved\n" {
 			t.Errorf("relative ./react imports = %q", got)
 		}
 		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='rel.js'"); got != "2\n" {
@@ -450,7 +450,7 @@ func TestQueryOrderPreservesExcludedFilesInExtend(t *testing.T) {
 		"b/B.kt": "package com.foo\nfun f() = 2\n",
 	}
 	qCalls := "SELECT count(*) FROM calls WHERE path LIKE 'a/%';"
-	qImports := "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path LIKE 'a/%';"
+	qImports := "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path LIKE 'a/%';"
 	qDefs := "SELECT count(*) FROM definitions WHERE path LIKE 'a/%';"
 	qNodes := "SELECT count(*) FROM nodes WHERE path='a/A.kt';"
 
@@ -491,7 +491,7 @@ func TestGoDirectoryWithDotDoesNotCollideWithSlash(t *testing.T) {
 			"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.F() }\n",
 		}
 		c := managed(t, w)
-		if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='m.go'"); got != "example.b|b||unresolved\n" {
+		if got := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='m.go'"); got != "example.b|b||unresolved\n" {
 			t.Errorf("imports = %q, want example.b|b||unresolved", got)
 		}
 		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='m.go'"); got != "0\n" {
@@ -506,7 +506,7 @@ func TestGoDirectoryWithDotDoesNotCollideWithSlash(t *testing.T) {
 			"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.F() }\n",
 		}
 		c := managed(t, w)
-		if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='m.go'"); got != "example.b|b|example/b/lib.go|resolved\n" {
+		if got := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='m.go'"); got != "example.b|b|example/b/lib.go|resolved\n" {
 			t.Errorf("imports = %q, want example.b|b|example/b/lib.go|resolved", got)
 		}
 		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='m.go'"); got != "1\n" {
@@ -566,7 +566,7 @@ func TestWebFolderSpecifiersResolveOnlyIndexFiles(t *testing.T) {
 			}
 			c := managed(t, w)
 			wantImp := tc.wantModule + "|f||unresolved\n"
-			if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='"+tc.importer+"'"); got != wantImp {
+			if got := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='"+tc.importer+"'"); got != wantImp {
 				t.Errorf("imports = %q, want %q", got, wantImp)
 			}
 			if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='"+tc.importer+"'"); got != "0\n" {
@@ -585,7 +585,7 @@ func TestWebFolderSpecifiersResolveOnlyIndexFiles(t *testing.T) {
 			}
 			c := managed(t, w)
 			wantImp := tc.wantModule + "|f|" + tc.indexFile + "|resolved\n"
-			if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='"+tc.importer+"'"); got != wantImp {
+			if got := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='"+tc.importer+"'"); got != wantImp {
 				t.Errorf("imports = %q, want %q", got, wantImp)
 			}
 			if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='"+tc.importer+"'"); got != "1\n" {

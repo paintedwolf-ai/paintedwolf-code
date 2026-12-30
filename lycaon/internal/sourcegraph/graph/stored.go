@@ -392,9 +392,11 @@ func (s *Stored) pythonModuleKind(module string) (pythonModule, certainty, strin
 }
 
 func (file *storedFile) deferred(ref *filefacts.Reference) deferredRef {
+	kind := deferredKind(ref.Kind)
 	return deferredRef{
-		kind: deferredKind(ref.Kind), runs: ref.Runs, lang: file.Lang, module: ref.Module.Name, name: ref.Name, dir: path.Dir(file.Path), pkg: ref.Package,
-		relative: ref.Relative, args: argShape{count: ref.Arguments.Count, labels: ref.Arguments.Labels, literal: ref.Arguments.Literal, exact: ref.Arguments.Exact},
+		kind: kind, runs: ref.Runs, lang: file.Lang, module: ref.Module.Name, name: ref.Name, dir: path.Dir(file.Path), pkg: ref.Package,
+		relative: ref.Relative, written: kind == deferModulePath,
+		args: argShape{count: ref.Arguments.Count, labels: ref.Arguments.Labels, literal: ref.Arguments.Literal, exact: ref.Arguments.Exact},
 	}
 }
 
@@ -543,6 +545,8 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 		key.dir = ref.dir
 	case deferPythonChild:
 		key.caller = file.module
+	case deferImport, deferModulePath, deferGoImport:
+		key.caller = file.Path
 	}
 	if has(narrowedByArguments, ref.lang) {
 		key.args = fmt.Sprintf("%#v", stored.Arguments)
