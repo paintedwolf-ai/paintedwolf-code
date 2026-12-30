@@ -17,8 +17,8 @@ func TestStoredFindingTotalDistinguishesNilUnknownFromZero(t *testing.T) {
 			t.Fatalf("storedFindingTotal(nil) = (%d, %v), want (0, false)", total, ok)
 		}
 		_, counts := (InventoryScope{}).ViewScan(scan)
-		if counts.Known || counts.Stored != nil {
-			t.Fatalf("ViewScan(nil FindingsStored) = %+v, want Known=false Stored=nil", counts)
+		if counts.Known || counts.Stored != nil || !counts.Unchecked {
+			t.Fatalf("ViewScan(nil FindingsStored) = %+v, want Known=false Stored=nil Unchecked=true", counts)
 		}
 	})
 
@@ -29,6 +29,21 @@ func TestStoredFindingTotalDistinguishesNilUnknownFromZero(t *testing.T) {
 		}
 		if total, ok := storedFindingTotal(scan); ok || total != 0 {
 			t.Fatalf("storedFindingTotal(complete nil) = (%d, %v), want (0, false)", total, ok)
+		}
+		_, counts := (InventoryScope{}).ViewScan(scan)
+		if counts.Known || counts.Stored != nil || !counts.Unchecked {
+			t.Fatalf("ViewScan(complete nil) = %+v, want Known=false Stored=nil Unchecked=true", counts)
+		}
+	})
+
+	t.Run("pending_scan_without_finding_set_is_not_unchecked", func(t *testing.T) {
+		scan := api.CodeScan{
+			ID:     "scan-pending",
+			Status: api.CodeScanStatusPending,
+		}
+		_, counts := (InventoryScope{}).ViewScan(scan)
+		if counts.Known || counts.Stored != nil || counts.Unchecked {
+			t.Fatalf("ViewScan(pending) = %+v, want Known=false Stored=nil Unchecked=false", counts)
 		}
 	})
 
@@ -43,8 +58,8 @@ func TestStoredFindingTotalDistinguishesNilUnknownFromZero(t *testing.T) {
 			t.Fatalf("storedFindingTotal(*0) = (%d, %v), want (0, true)", total, ok)
 		}
 		_, counts := (InventoryScope{}).ViewScan(scan)
-		if !counts.Known || counts.Stored == nil || *counts.Stored != 0 {
-			t.Fatalf("ViewScan(*0 FindingsStored) = %+v, want Known=true Stored=*0", counts)
+		if !counts.Known || counts.Stored == nil || *counts.Stored != 0 || counts.Unchecked {
+			t.Fatalf("ViewScan(*0 FindingsStored) = %+v, want Known=true Stored=*0 Unchecked=false", counts)
 		}
 	})
 }

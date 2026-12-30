@@ -148,6 +148,8 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 				rec = &scopedRec
 				counts = scopedCounts
 				anyWithheld = anyWithheld || withheld
+			} else if rec != nil {
+				counts = (scanfindings.InventoryScope{}).Counts(*rec)
 			}
 			unavailable := scanDetailsUnavailable(rec, counts)
 			anyDetailsUnavailable = anyDetailsUnavailable || unavailable
@@ -426,6 +428,8 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 			rec = &scoped
 			counts = scopedCounts
 			anyWithheld = anyWithheld || withheld
+		} else if rec != nil {
+			counts = (scanfindings.InventoryScope{}).Counts(*rec)
 		}
 		unavailable := scanDetailsUnavailable(rec, counts)
 		loadedUnavailable[i] = unavailable

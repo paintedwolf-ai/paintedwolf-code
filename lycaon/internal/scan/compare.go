@@ -184,7 +184,7 @@ func comparisonProjection(ctx context.Context, q *db.Queries, oldScan, newScan *
 	if err != nil {
 		return nil, err
 	}
-	response := buildComparison(oldScan.ID, newScan.ID, oldFindings, newFindings)
+	response := BuildComparison(oldScan.ID, newScan.ID, oldFindings, newFindings)
 	encoded, err := literaljson.Marshal(response)
 	if err != nil {
 		return nil, err
@@ -210,7 +210,9 @@ func compactBoardComparison(response *Comparison) *Comparison {
 	return &compact
 }
 
-func buildComparison(oldScanID, newScanID string, oldFindings, newFindings []api.SecurityFinding) *Comparison {
+// BuildComparison diffs oldFindings against newFindings and computes capped
+// buckets, exact totals, severity splits, and truncation for those findings.
+func BuildComparison(oldScanID, newScanID string, oldFindings, newFindings []api.SecurityFinding) *Comparison {
 	newFull, resolvedFull, persistedFull := diffCompareFindings(oldFindings, newFindings)
 
 	sort.SliceStable(newFull, func(i, j int) bool {

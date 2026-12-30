@@ -28,7 +28,7 @@ func answerScan(id, passID, scanner string, findings ...api.SecurityFinding) api
 	return api.CodeScan{
 		ID: id, AssessmentID: passID, CanonicalPath: answerRoot, ScannerID: scanner,
 		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap",
-		FindingsCount: len(findings), FindingsByLevel: scanfindings.CountFindingsByLevel(findings), Findings: findings,
+		FindingsCount: len(findings), FindingsStored: new(len(findings)), FindingsByLevel: scanfindings.CountFindingsByLevel(findings), Findings: findings,
 		CreatedAt: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC),
 	}
 }
@@ -192,6 +192,7 @@ func TestCountsWithoutFindingsAreNeverWhole(t *testing.T) {
 	pruned := answerScan("scan-1", "pass-1", "opengrep")
 	pruned.DetailPrunedAt = "2026-12-22T01:00:00Z"
 	pruned.FindingsCount = 3
+	pruned.FindingsStored = new(3)
 	pruned.FindingsByLevel = map[string]int{"high": 3}
 	readers := answerReaders(answerProvider(nil,
 		answerPass{id: "pass-1", state: "settled", wanted: []string{"opengrep"}, scans: []api.CodeScan{pruned}}), allPaths)
@@ -213,7 +214,7 @@ func TestScanStatusHasNoCountsWithoutResults(t *testing.T) {
 	active := answerScan("scan-active", "", "gitleaks")
 	active.Status = api.CodeScanStatusRunning
 	pruned := answerScan("scan-pruned", "", "opengrep")
-	pruned.DetailPrunedAt, pruned.FindingsCount, pruned.FindingsByLevel = "2026-12-22T01:00:00Z", 1, map[string]int{"high": 1}
+	pruned.DetailPrunedAt, pruned.FindingsCount, pruned.FindingsStored, pruned.FindingsByLevel = "2026-12-22T01:00:00Z", 1, new(1), map[string]int{"high": 1}
 	both := []string{"gitleaks", "opengrep"}
 	readers := answerReaders(answerProvider(nil,
 		answerPass{"pass-active", "running", both, []api.CodeScan{active, done}},

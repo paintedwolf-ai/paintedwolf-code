@@ -17,6 +17,7 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanhints "github.com/lycaon/lycaon/internal/scan/hints"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -730,8 +731,10 @@ func TestGuidanceMatchesByClusterKeyAcrossScopedQueryAndPack(t *testing.T) {
 	queryBoth := func(t *testing.T, id string, findings []api.SecurityFinding, guidance []api.ScanGuidanceSummary, req scanbase.QueryRequest) (scoped, normal *api.ScanQueryResponse) {
 		t.Helper()
 		var err error
-		scoped, err = queryScopedScan(api.CodeScan{ID: id, Findings: findings, Guidance: guidance}, req)
-		testutil.FailErr(t, "queryScopedScan", err)
+		scopedReq := req
+		scopedReq.Scope = &scanfindings.InventoryScope{}
+		scoped, err = scanbase.QuerySecurityFindings(id, findings, guidance, scopedReq)
+		testutil.FailErr(t, "QuerySecurityFindings(scoped)", err)
 		normal, err = scanbase.QuerySecurityFindings(id, findings, guidance, req)
 		testutil.FailErr(t, "QuerySecurityFindings", err)
 		return scoped, normal
@@ -867,5 +870,208 @@ func testGuidanceMergeByAdvisoryPreservesHintCode(t *testing.T) {
 	}
 	if merged[0].Properties == nil || merged[0].Properties.Lycaon == nil || merged[0].Properties.Lycaon.HintCode != "SCAN_HINT_SHARED" {
 		t.Fatalf("merged HintCode = %+v, want SCAN_HINT_SHARED", merged[0].Properties)
+	}
+}
+
+func TestScopedScanListFindsOlderVisibleScansAndOmitsFindings(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "toolapi-scoped-list.db")
+	store := scanbase.NewSQLStore(sqlDB)
+	coord := scanbase.NewCoordinator(store, nil, nil)
+	dir := t.TempDir()
+	canonical, err := scanbase.CanonicalPath(dir)
+	testutil.FailErr(t, "canonical dir", err)
+
+	seedScan := func(passID, incarnation, scanID string, order int64, createdAt time.Time, findings ...api.SecurityFinding) {
+		t.Helper()
+		rec := api.CodeScan{
+			ID:                   scanID,
+			CanonicalPath:        canonical,
+			Categories:           []api.ScanCategory{api.ScanCategorySAST},
+			ScannerID:            "lycaon-sast",
+			AssessmentID:         passID,
+			TargetKind:           api.ScanTargetFull,
+			SourceSnapshotID:     "snap-" + scanID,
+			SourceCaptureQuality: "exact",
+			SourceAdmissionMode:  "scope",
+			FingerprintScheme:    api.ScanFingerprintScheme,
+			ExecutionFingerprint: "test-exec",
+			Status:               api.CodeScanStatusPending,
+			CreatedAt:            createdAt,
+			Trigger:              api.ScanTriggerManual,
+		}
+		testutil.FailErr(t, "insert "+scanID, store.Runs.Insert(t.Context(), rec, nil, ""))
+		claimed, err := store.Runs.ClaimNext(t.Context())
+		testutil.FailErr(t, "claim "+scanID, err)
+		_, err = store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{
+			FindingsCount: len(findings),
+			Findings:      findings,
+		})
+		testutil.FailErr(t, "complete "+scanID, err)
+		testutil.FailErr(t, "ingest "+scanID, store.Findings.SaveIngest(t.Context(), scanID, evidence.Record{
+			GateVerdict: string(evidence.GateVerdictPassed),
+			Artifacts: map[string]any{
+				"findings":        findings,
+				"guidance":        []api.ScanGuidanceSummary{},
+				"findings_count":  len(findings),
+				"findings_stored": len(findings),
+			},
+		}))
+		testutil.FailErr(t, "pass "+passID, store.FullPasses.InsertFullPass(t.Context(), scanbase.FullPassDraft{
+			ID:            passID,
+			CanonicalPath: canonical,
+			Scanners:      []string{"lycaon-sast"},
+			Trigger:       api.ScanTriggerManual,
+			RequestedAt:   createdAt,
+			StartOrder:    order,
+			RequiredRoots: []scanbase.RequiredRoot{{
+				ProjectID:     "proj-1",
+				RootID:        "r1",
+				Incarnation:   incarnation,
+				CanonicalPath: canonical,
+				Scanners:      []string{"lycaon-sast"},
+			}},
+		}))
+		ts := createdAt.UTC().Format(time.RFC3339)
+		_, err = sqlDB.ExecContext(t.Context(), `
+			INSERT OR IGNORE INTO security_assessments (
+				id, canonical_path, source_snapshot_id, required_scanners_json, is_complete,
+				target_kind, target_paths_json, deleted_paths_json, trigger, created_at
+			) VALUES (?, ?, ?, '["lycaon-sast"]', 1, 'full', '[]', '[]', 'manual', ?)`, passID, canonical, "snap-"+scanID, ts)
+		testutil.FailErr(t, "assessment "+passID, err)
+		_, err = sqlDB.ExecContext(t.Context(),
+			`INSERT OR IGNORE INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES (?, ?, ?)`, passID, scanID, ts)
+		testutil.FailErr(t, "bind "+scanID, err)
+	}
+
+	base := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
+	seedScan("pass-old-vis", "inc-1", "scan-old-vis", 1, base, findingstest.Finding("rule-vis", api.FindingLevelHigh, "", "pkg/a.go", 1))
+	seedScan("pass-mid-hid", "inc-2", "scan-mid-hid", 2, base.Add(time.Minute))
+	seedScan("pass-new-hid", "inc-2", "scan-new-hid", 3, base.Add(2*time.Minute))
+
+	views := ResultViews{
+		Reads:      store.Reads,
+		FullPasses: store.FullPasses,
+		ResolveScope: func(_ context.Context, _ tools.ToolContext) (CallerScope, error) {
+			return CallerScope{
+				Enforced:  true,
+				ProjectID: "proj-1",
+				Folders: []AuthorizedFolder{{
+					RootID:        "r1",
+					Incarnation:   "inc-1",
+					CanonicalPath: canonical,
+					Inventory: scanfindings.InventoryScope{
+						RootPath:   canonical,
+						Restricted: true,
+						Readable:   func(rel string) bool { return strings.HasPrefix(rel, "pkg/") },
+					},
+				}},
+			}, nil
+		},
+	}
+
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+	}
+
+	raw, err := views.runScanList(t.Context(), map[string]any{"limit": 1}, tctx, coord)
+	testutil.FailErr(t, "runScanList scoped limit=1", err)
+	var resp struct {
+		Scans []api.CodeScan `json:"scans"`
+	}
+	testutil.FailErr(t, "unmarshal list response", json.Unmarshal([]byte(raw), &resp))
+	if len(resp.Scans) != 1 || resp.Scans[0].ID != "scan-old-vis" {
+		t.Fatalf("scoped scan_list(limit=1) = %+v, want [scan-old-vis]", resp.Scans)
+	}
+	if len(resp.Scans[0].Findings) != 0 {
+		t.Fatalf("scoped scan_list returned %d full findings, want summary without findings", len(resp.Scans[0].Findings))
+	}
+}
+
+func TestScanPackUnknownStoredCountIsNotZero(t *testing.T) {
+	dir := t.TempDir()
+	unknownScan := &api.CodeScan{
+		ID:             "scan-unknown-stored",
+		CanonicalPath:  dir,
+		ScannerID:      "lycaon-sast",
+		Status:         api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete,
+		FindingSetID:   "fs-unknown",
+		FindingsCount:  0,
+		FindingsStored: nil,
+	}
+	zeroScan := &api.CodeScan{
+		ID:             "scan-known-zero",
+		CanonicalPath:  dir,
+		ScannerID:      "lycaon-sast",
+		Status:         api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete,
+		FindingSetID:   "fs-zero",
+		FindingsCount:  0,
+		FindingsStored: new(0),
+	}
+
+	for _, mode := range []struct {
+		name  string
+		scope CallerScope
+	}{
+		{name: "unscoped"},
+		{
+			name: "scoped_unrestricted",
+			scope: CallerScope{
+				Enforced:  true,
+				ProjectID: "proj-1",
+				Folders: []AuthorizedFolder{{
+					RootID:        "r1",
+					CanonicalPath: dir,
+					Inventory:     scanfindings.InventoryScope{RootPath: dir},
+				}},
+			},
+		},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			views := ResultViews{}
+			unknownPass := scanbase.FullPass{
+				ID:            "pass-unknown",
+				CanonicalPath: dir,
+				Members: []scanbase.FullPassMember{{
+					CanonicalPath: dir,
+					ScannerID:     "lycaon-sast",
+					Phase:         api.FullPassMemberStarted,
+					Scan:          unknownScan,
+				}},
+			}
+			rawUnknown, err := views.FullPassReceipt(t.Context(), unknownPass, ReceiptOptions{
+				scope:     mode.scope,
+				scanPaths: map[string][]string{unknownScan.ID: nil},
+			})
+			testutil.FailErr(t, "FullPassReceipt unknown", err)
+			var gotUnknown ScanPackToolResult
+			testutil.FailErr(t, "unmarshal unknown", json.Unmarshal([]byte(rawUnknown), &gotUnknown))
+			if !gotUnknown.DetailsUnavailable || gotUnknown.Message != "" {
+				t.Fatalf("unknown stored count receipt = DetailsUnavailable:%v Message:%q, want DetailsUnavailable=true Message=\"\"", gotUnknown.DetailsUnavailable, gotUnknown.Message)
+			}
+
+			zeroPass := scanbase.FullPass{
+				ID:            "pass-zero",
+				CanonicalPath: dir,
+				Members: []scanbase.FullPassMember{{
+					CanonicalPath: dir,
+					ScannerID:     "lycaon-sast",
+					Phase:         api.FullPassMemberStarted,
+					Scan:          zeroScan,
+				}},
+			}
+			rawZero, err := views.FullPassReceipt(t.Context(), zeroPass, ReceiptOptions{
+				scope:     mode.scope,
+				scanPaths: map[string][]string{zeroScan.ID: nil},
+			})
+			testutil.FailErr(t, "FullPassReceipt zero", err)
+			var gotZero ScanPackToolResult
+			testutil.FailErr(t, "unmarshal zero", json.Unmarshal([]byte(rawZero), &gotZero))
+			if gotZero.DetailsUnavailable || gotZero.Message != "scan complete with zero findings" {
+				t.Fatalf("known zero receipt = DetailsUnavailable:%v Message:%q, want DetailsUnavailable=false zero message", gotZero.DetailsUnavailable, gotZero.Message)
+			}
+		})
 	}
 }
