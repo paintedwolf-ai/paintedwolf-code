@@ -6,15 +6,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/rules"
-	"github.com/paintedwolf-ai/snib"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 var planRejections = []invariants.Invariant{{
-	// The rules of a phase decide together. Every call that a phase's surface
-	// offers is followed the way a refusal says: the plan gains what the text
-	// names, or the milestone it names completes. Work that was asked for ends in
-	// an accepted call, and an agent the phase itself asks for is accepted at once.
+	// A rule that can be lifted must not hide a permanent refusal.
 	Name:    "plan-rejections-lead-to-an-accepted-call",
 	Claim:   "Required workers can start and each recoverable refusal leads to an allowed call.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/rules", "NewPostureRuleEngine"), invariants.Func("internal/conditions", "RenderPlanCopy")},
