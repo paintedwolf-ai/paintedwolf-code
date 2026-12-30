@@ -209,19 +209,45 @@ func TestBoundedGitPagesActuallyShrinkAndRetainRecovery(t *testing.T) {
 	for _, count := range []int{2, 80} {
 		files := make([]any, count)
 		for i := range files {
-			files[i] = map[string]any{"path": "source.go", "diff": strings.Repeat("+observed\n", 500)}
+			files[i] = map[string]any{"path": "dir/file_" + strconv.Itoa(i) + ".go", "diff": strings.Repeat("+observed\n", 500)}
 		}
 		raw, err := json.Marshal(map[string]any{"available": true, "files": files, "files_total": 900, "files_truncated": true, "next_offset": count})
 		testutil.FailErr(t, "marshal Git page", err)
 		cfg := CompactionConfig{Enabled: true, ChunkTokenThreshold: 1800, ChunkTargetTokens: 1000}
 		c := NewSimpleCompactor(cfg, nil)
-		out, meta, changed, err := c.CompactToolWireIfOversized(t.Context(), SessionInfo{ID: "s", HostDataDir: t.TempDir()}, "git_diff", string(raw), CompactToolWireOpts{})
+		hostDir := t.TempDir()
+		out, meta, changed, err := c.CompactToolWireIfOversized(t.Context(), SessionInfo{ID: "s", HostDataDir: hostDir}, "git_diff", string(raw), CompactToolWireOpts{})
 		testutil.FailErr(t, "compact Git page", err)
 		if !changed || meta.CompactedTokens > cfg.ChunkTargetTokens || meta.CompactedTokens >= meta.OriginalTokens {
 			t.Fatalf("count %d: changed=%v meta=%+v", count, changed, meta)
 		}
-		if !strings.Contains(out, "wire_spill_path") || !strings.Contains(out, `"files_total":900`) {
-			t.Fatal("lost recovery or totals")
+		if !strings.Contains(out, `"files_total":900`) || !strings.Contains(out, `"next_offset":`+strconv.Itoa(count)) {
+			t.Fatalf("count %d: lost totals or cursor: %s", count, out)
+		}
+		if !strings.Contains(out, `"dir/file_0.go"`) {
+			t.Fatalf("count %d: lost distinct file path: %s", count, out)
+		}
+		_, body, _, ok := hostmarker.SplitToolJSONBody(out)
+		if !ok {
+			t.Fatalf("count %d: compacted output missing JSON body: %s", count, out)
+		}
+		var parsed map[string]any
+		testutil.FailErr(t, "unmarshal compacted git page", json.Unmarshal([]byte(body), &parsed))
+		spillPath, _ := parsed["wire_spill_path"].(string)
+		if spillPath == "" {
+			t.Fatalf("count %d: missing wire_spill_path in %s", count, body)
+		}
+		if !tooloutput.IsAgentWireSpillRel(spillPath) {
+			t.Fatalf("count %d: wire_spill_path = %q, want host-data-relative path", count, spillPath)
+		}
+		compressed, err := os.ReadFile(tooloutput.DiskPath(hostDir, spillPath))
+		testutil.FailErr(t, "read spilled git page", err)
+		saved, err := zstdcodec.Decompress(compressed)
+		testutil.FailErr(t, "decompress spilled git page", err)
+		firstPath := "dir/file_0.go"
+		lastPath := "dir/file_" + strconv.Itoa(count-1) + ".go"
+		if len(saved) < len(raw) || !strings.Contains(string(saved), firstPath) || !strings.Contains(string(saved), lastPath) || !strings.Contains(string(saved), "+observed") {
+			t.Fatalf("count %d: spilled output missing full recovery content (got %d bytes, want >= %d with %q and %q)", count, len(saved), len(raw), firstPath, lastPath)
 		}
 	}
 }
