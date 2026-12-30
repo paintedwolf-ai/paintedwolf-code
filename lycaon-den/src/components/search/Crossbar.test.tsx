@@ -92,7 +92,7 @@ describe("Crossbar", () => {
     fireEvent.click(screen.getByText("Schema definition"));
     await vi.advanceTimersByTimeAsync(0);
     expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
-      projectId: "p1", rootId: "r", path: "schema.sql",
+      projectId: "p1", address: { kind: "exact", rootId: "r", path: "schema.sql" },
     }));
   });
 
@@ -151,7 +151,7 @@ describe("Crossbar", () => {
     expect(underlined(rows[1]!)).toEqual(["release.md", "docs/operations"]);
     fireEvent.click(rows[0]!);
     await waitFor(() => expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
-      projectId: "p1", rootId: "r", path: "docs/operations/release.md", line: 12, column: 3, focus: true,
+      projectId: "p1", address: { kind: "exact", rootId: "r", path: "docs/operations/release.md" }, line: 12, column: 3, focus: true,
     })));
   });
 
@@ -171,7 +171,7 @@ describe("Crossbar", () => {
     expect(row.textContent).toContain("src/app.ts");
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
-      projectId: "p1", rootId: "r", path: "src/app.ts", line: 42, column: 7, focus: true,
+      projectId: "p1", address: { kind: "exact", rootId: "r", path: "src/app.ts" }, line: 42, column: 7, focus: true,
     })));
     expect(search).not.toHaveBeenCalled();
     expect(searchProjectSource).not.toHaveBeenCalled();
@@ -200,7 +200,7 @@ describe("Crossbar", () => {
     expect([...row.querySelectorAll(".den-crossbar__match")].map((mark) => mark.textContent)).toEqual(["Parse"]);
     fireEvent.click(row);
     await waitFor(() => expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
-      projectId: "p1", rootId: "r", path: "internal/config/parse.go", line: 12, focus: true,
+      projectId: "p1", address: { kind: "exact", rootId: "r", path: "internal/config/parse.go" }, line: 12, focus: true,
     })));
   });
 
@@ -234,24 +234,28 @@ describe("Crossbar", () => {
     expect(screen.getByTestId("crossbar-mode-everything").getAttribute("aria-selected")).toBe("true");
   });
 
-  it("offers a path outside every root as a project", async () => {
+  it.each([
+    ["/elsewhere/notes/today.md", "/elsewhere/notes", "notes"],
+    ["/elsewhere/notes/to\\day.md", "/elsewhere/notes", "notes"],
+    ["/today.md", "/", "/"],
+  ])("opens the containing folder of %s", async (path, folder, name) => {
     const onOpenFolderAsProject = vi.fn();
     vi.mocked(getLycaonClient).mockReturnValue(stubClient({
       search: vi.fn().mockResolvedValue({ hits: [] }),
       searchProjectSource: vi.fn(async () => ({
         state: "ready" as const, revision: 1, refreshing: false, coverage: [], matches: [],
-        outside: { path: "/elsewhere/notes/today.md", kind: "file" as const },
+        outside: { path, kind: "file" as const },
       })),
     }));
     render(() => <Crossbar open originProjectId="p1" initialMode="files"
       onClose={vi.fn()} onEscalate={vi.fn()} onNavigateHit={vi.fn()} onOpenFolderAsProject={onOpenFolderAsProject} />);
-    fireEvent.input(screen.getByTestId("crossbar-input"), { target: { value: "/elsewhere/notes/today.md" } });
+    fireEvent.input(screen.getByTestId("crossbar-input"), { target: { value: path } });
     const open = await screen.findByTestId("crossbar-outside-open-project");
-    expect(open.textContent).toContain("Open notes as a project");
+    expect(open.textContent).toContain(`Open ${name} as a project`);
     // The browser test runtime cannot reveal paths.
     expect(screen.queryByTestId("crossbar-outside-reveal")).toBeNull();
     fireEvent.click(open);
-    await waitFor(() => expect(onOpenFolderAsProject).toHaveBeenCalledWith("/elsewhere/notes"));
+    await waitFor(() => expect(onOpenFolderAsProject).toHaveBeenCalledWith(folder));
   });
 
   it("opens a code host range at its lines", async () => {
@@ -269,7 +273,7 @@ describe("Crossbar", () => {
     });
     fireEvent.click(await screen.findByTestId("crossbar-inventory-file"));
     await waitFor(() => expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
-      path: "src/a.go", line: 10, endLine: 20,
+      address: expect.objectContaining({ path: "src/a.go" }), line: 10, endLine: 20,
     })));
   });
 
@@ -286,7 +290,7 @@ describe("Crossbar", () => {
     const row = await screen.findByTestId("crossbar-inventory-file");
     fireEvent.click(row);
     await waitFor(() => expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
-      projectId: "p1", rootId: "secondary-root", path: "src/Model.ts",
+      projectId: "p1", address: { kind: "exact", rootId: "secondary-root", path: "src/Model.ts" },
     })));
   });
 
@@ -316,7 +320,7 @@ describe("Crossbar", () => {
       fireEvent.keyDown(input, { key: "Enter" });
       flush();
       await waitFor(() => expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
-        projectId: "p1", rootId: "secondary-root", path,
+        projectId: "p1", address: { kind: "exact", rootId: "secondary-root", path },
       })));
     },
   );
@@ -1077,8 +1081,7 @@ describe("Crossbar", () => {
     );
     expect(vi.mocked(openSourceLocation).mock.calls[0]?.[0]).toMatchObject({
       projectId: "p1",
-      rootId: "secondary-root",
-      path: "docs/crossbar.md",
+      address: { kind: "exact", rootId: "secondary-root", path: "docs/crossbar.md" },
     });
     expect(onEscalate).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledOnce();

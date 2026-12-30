@@ -1,7 +1,6 @@
 package fspath
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -61,12 +60,12 @@ func (m RootMatcher) Contains(candidates ...string) bool {
 }
 
 func pathWithinRoot(candidate, root string) bool {
+	candidate, root = filepath.ToSlash(candidate), filepath.ToSlash(root)
 	if candidate == root {
 		return true
 	}
-	sep := string(os.PathSeparator)
-	if strings.HasSuffix(root, sep) {
+	if strings.HasSuffix(root, "/") {
 		return strings.HasPrefix(candidate, root)
 	}
-	return strings.HasPrefix(candidate, root+sep)
+	return strings.HasPrefix(candidate, root+"/")
 }

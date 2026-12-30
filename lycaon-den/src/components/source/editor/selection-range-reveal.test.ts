@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { emphasizeAndScrollToLine } from "./codemirror-theme.ts";
 import { parseProsePathCandidate } from "../../../chat/markdown/prose-path-parse.ts";
 import { resolveSourceRequest } from "../../../platform/navigation/open-source.ts";
+import { displaySourcePath } from "../../../api/project-path.ts";
 
 describe("selection range reveal round trip", () => {
   afterEach(() => {
@@ -22,7 +23,7 @@ describe("selection range reveal round trip", () => {
       {
         intent: "transient",
         projectId: "p1",
-        path: parsed!.path,
+        address: displaySourcePath(parsed!.path),
         line: parsed!.line,
         endLine: parsed!.endLine,
       },

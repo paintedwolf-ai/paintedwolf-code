@@ -5,6 +5,7 @@ import { pathMenuItems } from "./path-menu-items.ts";
 import { copyToClipboard } from "../utils/clipboard.ts";
 import {
   basenameOfPath,
+  exactRootAddress,
   longestMatchingRoot,
   relativeUnderRoot,
   type ResolveProjectRoot,
@@ -69,7 +70,13 @@ export function projectPathMenuItems(
     revealInTree: root && candidate != null && opts.projectId.trim() && !opts.jobId ? {
       testId: "path-menu-reveal-tree",
       onSelect: opts.onRevealInTree ?? (() => {
-        return openSourceLocation({ action: "reveal", intent: "permanent", projectId: opts.projectId, rootId: root.id, path: candidate, entryKind: opts.entryKind });
+        return openSourceLocation({
+          action: "reveal",
+          intent: "permanent",
+          projectId: opts.projectId,
+          address: exactRootAddress(root.id, candidate),
+          entryKind: opts.entryKind,
+        });
       }),
     } : undefined,
     openIn: { absolutePath: abs, projectId: opts.projectId, projectRoots: rootPaths, entryKind: opts.entryKind, line: opts.line,

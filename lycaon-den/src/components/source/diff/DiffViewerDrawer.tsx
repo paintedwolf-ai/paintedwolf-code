@@ -16,6 +16,7 @@ import { startChatAttachmentDrag } from "../../../chat/composer/chat-attachment-
 import type { ResolveProjectRoot } from "../../../api/project-path.ts";
 import { relativeUnderRoot } from "../../../api/project-path.ts";
 import { openSourceLocation } from "../../../platform/navigation/open-source.ts";
+import { exactRootAddress } from "../../../api/project-path.ts";
 import { pathMenuItems } from "../../path-menu-items.ts";
 import { copyPathMenuItems } from "../../copy-path-menu-items.ts";
 import {
@@ -152,7 +153,7 @@ export function DiffViewerDrawer(props: Props) {
         revealInTree: ref ? {
           testId: "diff-viewer-reveal-tree",
           onSelect: () => {
-            void openSourceLocation({ projectId: ref.projectId, rootId: ref.rootId, path: ref.path, intent: "permanent", action: "reveal" })
+            void openSourceLocation({ projectId: ref.projectId, address: exactRootAddress(ref.rootId, ref.path), intent: "permanent", action: "reveal" })
               .then((result) => { if (result.status === "opened-in-app") closeDiffViewer(); });
           },
         } : undefined,

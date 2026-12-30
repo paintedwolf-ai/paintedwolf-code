@@ -10,7 +10,14 @@ import {
   transcriptChipTarget,
   type TranscriptAttachmentChip,
 } from "../../chat/transcript/content/user-message-parts.ts";
-import { openSourceLocation } from "../../platform/navigation/open-source.ts";
+import {
+  lookupOpenSourceProjectRoots,
+  openSourceLocation,
+} from "../../platform/navigation/open-source.ts";
+import {
+  exactRootAddress,
+  type SourcePathAddress,
+} from "../../api/project-path.ts";
 import { workerWorkspaceDescriptor, workerWorkspaceStateCopy } from "../../files/source/worker-workspaces.ts";
 import { markdownProjectPathLinkContextMenu } from "../../chat/markdown/markdown-project-path-link.ts";
 import { ContextMenu } from "../ContextMenu.tsx";
@@ -88,7 +95,16 @@ export function UserBubble(props: {
     hasActionSlot() || Boolean(props.ts && messageTimesPref() === "always");
   const chipNotices = useNoticesOptional();
   const [pathMenu, setPathMenu] = createSignal<ReturnType<typeof markdownProjectPathLinkContextMenu>>(null);
-  const openPath = (target: Partial<ViewPlaceTarget> & { path: string }) => {
+  const resolvedRoots = () => props.rootRefs ?? lookupOpenSourceProjectRoots(props.projectId);
+  const openAddress = (target: {
+    address: SourcePathAddress;
+    fileId?: string;
+    workspaceKey?: string;
+    workerName?: string;
+    entryKind?: "file" | "folder";
+    startLine?: number;
+    endLine?: number;
+  }) => {
     const projectId = props.projectId?.trim();
     if (!projectId) return;
     let expectedIncarnation: string | undefined;
@@ -107,9 +123,7 @@ export function UserBubble(props: {
     void openSourceLocation({
       intent: "permanent",
       projectId,
-      rootId: target.rootId,
-      activeRootId: props.activeRootId,
-      path: target.path,
+      address: target.address,
       fileId: target.fileId,
       workspaceKey: target.workspaceKey,
       workerLabel: target.workerName,
@@ -122,7 +136,7 @@ export function UserBubble(props: {
         chipNotices?.publish({
           severity: "warning",
           title: "Could not open that path",
-          message: `${target.path} is not inside an attached folder of this project.`,
+          message: `${target.address.path} is not inside an attached folder of this project.`,
         });
         return;
       }
@@ -135,9 +149,19 @@ export function UserBubble(props: {
       }
     });
   };
+  const openPath = (target: ViewPlaceTarget) =>
+    openAddress({
+      address: exactRootAddress(target.rootId, target.path),
+      fileId: target.fileId,
+      workspaceKey: target.workspaceKey,
+      workerName: target.workerName,
+      entryKind: target.entryKind,
+      startLine: target.startLine,
+      endLine: target.endLine,
+    });
   const openChipPath = (chip: TranscriptAttachmentChip) => {
-    const target = transcriptChipTarget(chip);
-    if (target) openPath(target);
+    const target = transcriptChipTarget(chip, resolvedRoots(), props.activeRootId);
+    if (target) openAddress(target);
   };
   const places = createMemo(() => (props.viewContext ? viewPlaces(props.viewContext) : []));
   return (
@@ -195,7 +219,7 @@ export function UserBubble(props: {
               {(chip) => (
                 <li>
                   <Show
-                    when={transcriptChipTarget(chip)}
+                    when={transcriptChipTarget(chip, resolvedRoots(), props.activeRootId)}
                     fallback={
                       <span
                         class="den-status-mark den-user-attach-chip"
@@ -214,38 +238,43 @@ export function UserBubble(props: {
                       </span>
                     }
                   >
-                    <button
-                      type="button"
-                      class="den-inline-control den-user-attach-chip"
-                      data-testid="transcript-attachment-chip"
-                      data-kind={chip.kind}
-                      data-tip={chip.detail ? `${chip.label} · ${chip.detail}` : chip.label}
-                      data-tip-when-clipped=".den-composer-chip-label, .den-composer-chip-detail"
-                      aria-label={`Open ${chip.label}`}
-                      data-project-id={props.projectId}
-                      data-den-source-path={transcriptChipTarget(chip)?.path}
-                      data-den-project-root-id={transcriptChipTarget(chip)?.rootId}
-                      data-den-project-path-kind={transcriptChipTarget(chip)?.entryKind}
-                      data-den-source-line={transcriptChipTarget(chip)?.startLine}
-                      data-den-source-end-line={transcriptChipTarget(chip)?.endLine}
-                      onClick={() => openChipPath(chip)}
-                      onContextMenu={(event) => {
-                        const next = markdownProjectPathLinkContextMenu(event, {
-                          projectId: props.projectId, rootRefs: props.rootRefs,
-                          activeRootId: props.activeRootId,
-                          chatDestination: chatDestination(),
-                        });
-                        if (next) setPathMenu(next);
-                      }}
-                    >
-                      <span class="den-composer-chip-glyph" aria-hidden="true">
-                        {transcriptChipGlyph(chip.kind)}
-                      </span>
-                      <span class="den-composer-chip-label">{chip.label}</span>
-                      <Show when={chip.detail}>
-                        <span class="den-composer-chip-detail">{chip.detail}</span>
-                      </Show>
-                    </button>
+                    {(chipTarget) => (
+                      <button
+                        type="button"
+                        class="den-inline-control den-user-attach-chip"
+                        data-testid="transcript-attachment-chip"
+                        data-kind={chip.kind}
+                        data-tip={chip.detail ? `${chip.label} · ${chip.detail}` : chip.label}
+                        data-tip-when-clipped=".den-composer-chip-label, .den-composer-chip-detail"
+                        aria-label={`Open ${chip.label}`}
+                        data-project-id={props.projectId}
+                        data-den-source-path={chipTarget().address.path}
+                        data-den-project-root-id={(() => {
+                          const addr = chipTarget().address;
+                          return addr.kind === "exact" ? addr.rootId : undefined;
+                        })()}
+                        data-den-project-path-kind={chipTarget().entryKind}
+                        data-den-source-line={chipTarget().startLine}
+                        data-den-source-end-line={chipTarget().endLine}
+                        onClick={() => openChipPath(chip)}
+                        onContextMenu={(event) => {
+                          const next = markdownProjectPathLinkContextMenu(event, {
+                            projectId: props.projectId, rootRefs: props.rootRefs,
+                            activeRootId: props.activeRootId,
+                            chatDestination: chatDestination(),
+                          });
+                          if (next) setPathMenu(next);
+                        }}
+                      >
+                        <span class="den-composer-chip-glyph" aria-hidden="true">
+                          {transcriptChipGlyph(chip.kind)}
+                        </span>
+                        <span class="den-composer-chip-label">{chip.label}</span>
+                        <Show when={chip.detail}>
+                          <span class="den-composer-chip-detail">{chip.detail}</span>
+                        </Show>
+                      </button>
+                    )}
                   </Show>
                 </li>
               )}

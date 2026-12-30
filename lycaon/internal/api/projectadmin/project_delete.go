@@ -11,7 +11,8 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *Removal) deleteProject(ctx context.Context, id string, force bool, report func(wire.ProjectRemovalProgress)) error {
+func (s *Removal) deleteProject(ctx context.Context, id string, req wire.ProjectRemovalRequest, report func(wire.ProjectRemovalProgress)) error {
+	force := req.Force
 	release, waitForDrain, err := s.acquireProjectDeletion(ctx, id)
 	if err != nil {
 		return err
@@ -71,6 +72,9 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	if err != nil {
 		return err
 	}
+	if err := s.Owner.Managed.Prepare(ctx, p, req.OperationID); err != nil {
+		return err
+	}
 	// Retiring a chat takes its lock, which a turn waiting for this project holds.
 	s.MutationGate.RefuseTurns(id)
 	if err := s.Sessions.Chats.RetireForProjectDelete(ctx, id, func(completed, total int) {
@@ -111,10 +115,6 @@ func (s *Removal) finishProjectDeletion(ctx context.Context, p *project.Project,
 	s.Roots.forgetRemovedEditorDocuments(dependents)
 	s.sourceViews.InvalidateProjectSourceViews(id)
 	s.Roots.releaseUnattachedSourceRoots(ctx, removedRootPaths)
-	// Project deletion removes only engine-managed storage.
-	if err := project.RemoveDraftScratch(s.DataDir, id); err != nil {
-		slog.WarnContext(ctx, "remove project draft scratch", "project_id", id, "err", err)
-	}
 	for _, root := range p.Roots {
 		if err := s.Roots.removeRootCheckpoints(ctx, id, root.Path); err != nil {
 			slog.WarnContext(ctx, "remove session checkpoints on project delete", "path", root.Path, "err", err)

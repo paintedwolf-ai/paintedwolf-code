@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import type { ProjectTrustSurface, TrustSurfaceItem } from "../../api/types.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
+import { exactRootAddress } from "../../api/project-path.ts";
 import { TRUST_COPY, trustCountLabel, trustSurfaceHint } from "../../settings/security/trust-copy.ts";
 import {
   trustItemTree,
@@ -28,8 +29,7 @@ export function TrustSurfaceDetail(props: Props) {
     void openSourceLocation(
       {
         projectId: props.projectId,
-        rootId: item.root_id,
-        path: item.path,
+        address: exactRootAddress(item.root_id, item.path),
         intent: "permanent",
       },
     );

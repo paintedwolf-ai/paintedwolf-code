@@ -160,7 +160,7 @@ describe("SearchHitDetail", () => {
     expect(openSourceLocation).toHaveBeenCalledWith({
       intent: "transient",
       projectId: "proj-a",
-      path: "pkg/a.go",
+      address: { kind: "display", path: "pkg/a.go" },
       entryKind: "file",
       line: 12,
       focus: true,
@@ -190,7 +190,7 @@ describe("SearchHitDetail", () => {
     expect(openSourceLocation).toHaveBeenCalledWith({
       intent: "permanent",
       projectId: "proj-a",
-      path: "AGENTS.md",
+      address: { kind: "display", path: "AGENTS.md" },
       line: undefined,
       focus: true,
     });
@@ -335,8 +335,7 @@ describe("SearchHitDetail", () => {
       expect.objectContaining({
         intent: "transient",
         projectId: "proj-a",
-        rootId: "root-b",
-        path: "src/app.ts",
+        address: { kind: "exact", rootId: "root-b", path: "src/app.ts" },
       }),
     );
 
@@ -346,8 +345,7 @@ describe("SearchHitDetail", () => {
     expect(openSourceLocation).toHaveBeenLastCalledWith(
       expect.objectContaining({
         projectId: "proj-a",
-        rootId: "root-b",
-        path: "src/app.ts",
+        address: { kind: "exact", rootId: "root-b", path: "src/app.ts" },
       }),
     );
 
@@ -429,8 +427,7 @@ describe("SearchHitDetail", () => {
       expect.objectContaining({
         intent: "permanent",
         projectId: "proj-a",
-        rootId: "root-b",
-        path: "src/app.ts",
+        address: { kind: "exact", rootId: "root-b", path: "src/app.ts" },
         line: 9,
       }),
     );

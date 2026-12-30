@@ -1,7 +1,12 @@
 import { SEARCH_HIT_KIND } from "../../api/vocab.generated.ts";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { SearchHit } from "../../api/types.ts";
-import type { ResolveProjectRoot } from "../../api/project-path.ts";
+import {
+  exactRootAddress,
+  displaySourcePath,
+  resolveExactProjectFile,
+  type ResolveProjectRoot,
+} from "../../api/project-path.ts";
 import { searchHitDisplay } from "../../search/search-hit-display.ts";
 import { openSearchHit } from "../../search/search-hit-open.ts";
 import { loadSearchToolContent, searchToolContentLabel } from "../../search/search-tool-content.ts";
@@ -77,11 +82,16 @@ export function SearchHitDetail(props: Props) {
   const openFile = () => {
     const path = openableFile();
     if (!path) return;
+    const refs = props.rootRefs ?? [];
+    const hitRootId = props.hit.root_id?.trim();
+    const resolved = !hitRootId && refs.length > 0
+      ? resolveExactProjectFile({ roots: refs }, path.path)
+      : null;
+    const rootId = hitRootId || (resolved && !("error" in resolved) ? resolved.rootId : undefined);
     void openSourceLocation({
       intent: "permanent",
       projectId: projectId(),
-      rootId: props.hit.root_id?.trim() || undefined,
-      path: path.path,
+      address: rootId ? exactRootAddress(rootId, path.path) : displaySourcePath(path.path),
       line: path.line,
       focus: true,
     });
@@ -112,7 +122,7 @@ export function SearchHitDetail(props: Props) {
       "data-hit-kind": (hit.hit_kind ?? "").trim() || undefined,
       "data-den-source-path": invalidExplicitRoot
         ? undefined
-        : pathInfo?.path?.trim() || undefined,
+        : pathInfo?.path || undefined,
       "data-den-source-line":
         !invalidExplicitRoot && pathInfo?.line != null
           ? String(pathInfo.line)

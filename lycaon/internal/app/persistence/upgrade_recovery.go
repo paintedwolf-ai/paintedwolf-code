@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/db/migrations"
+	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 	"github.com/lycaon/lycaon/internal/version"
@@ -18,6 +19,9 @@ import (
 
 func (b *Runtime) openUpgradeableStore(ctx context.Context, path string) (*db.Store, error) {
 	if err := db.CheckStoreHealth(path); err != nil {
+		return nil, err
+	}
+	if err := localdata.RefuseStoreLoss(path); err != nil {
 		return nil, err
 	}
 	hooks := db.UpgradeHooks{

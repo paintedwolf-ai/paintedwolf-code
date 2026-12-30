@@ -79,6 +79,20 @@ describe("fix findings with agent", () => {
     );
   });
 
+  it("stages each exact name once in the scanned root", async () => {
+    const destination = { projectId: "p", sessionId: "chat" };
+    addToChat.mockResolvedValue({ ok: true, destination });
+    const paths = [" z", "z", "@other/file"];
+    await fixFindingsWithAgent({
+      projectId: "p",
+      roots: [{ id: "lib", path: "/lib", label: "lib" }],
+      entries: [...paths, "z"].map((path, i) => entry("rule", path, i + 1)),
+    });
+    expect(addToChat.mock.calls.map(([ref]) => [ref.rootId, ref.path])).toEqual(
+      paths.map((path) => ["lib", path]),
+    );
+  });
+
   it("stops immediately when the user cancels choosing a destination chat", async () => {
     addToChat.mockResolvedValue({ ok: false, reason: "Canceled.", canceled: true });
 

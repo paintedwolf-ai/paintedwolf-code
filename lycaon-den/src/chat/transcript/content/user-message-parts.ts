@@ -1,6 +1,12 @@
 /** Project typed message parts into prose and attachment chips. */
 
 import type { AttachmentKind, MessageContentPart } from "../../../api/types.ts";
+import {
+  displaySourcePath,
+  exactAddressFromQualifiedWirePath,
+  type ResolveProjectRoot,
+  type SourcePathAddress,
+} from "../../../api/project-path.ts";
 import type { ComposerPendingKind } from "../../composer/composer-attachments.ts";
 import { attachmentKindGlyph, formatAttachmentBytes } from "../../composer/composer-attachments.ts";
 import { normalizeLineRange } from "../../composer/path-file-ref.ts";
@@ -36,9 +42,8 @@ export type TranscriptAttachmentChip = {
 };
 
 /** Where opening a chip lands. */
-type TranscriptChipTarget = {
-  path: string;
-  rootId?: string;
+export type TranscriptChipTarget = {
+  address: SourcePathAddress;
   entryKind: "file" | "folder";
   startLine?: number;
   endLine?: number;
@@ -47,20 +52,25 @@ type TranscriptChipTarget = {
 /** Only path chips have file destinations; payloads and search hits have no read route. */
 export function transcriptChipTarget(
   chip: TranscriptAttachmentChip,
+  roots: readonly ResolveProjectRoot[] = [],
+  activeRootId?: string,
 ): TranscriptChipTarget | null {
-  const path = chip.path?.trim();
+  const path = chip.path;
   if (!path) return null;
+  const address = chip.rootId
+    ? exactAddressFromQualifiedWirePath(chip.rootId, path, roots)
+    : displaySourcePath(path, activeRootId);
+  if (!address) return null;
   if (chip.kind === "path-file") {
     return {
-      path,
-      rootId: chip.rootId,
+      address,
       entryKind: "file",
       startLine: chip.startLine,
       endLine: chip.endLine,
     };
   }
   if (chip.kind === "path-folder") {
-    return { path, rootId: chip.rootId, entryKind: "folder" };
+    return { address, entryKind: "folder" };
   }
   return null;
 }
@@ -151,7 +161,7 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
     if (!kind) return null;
     const mime = part.media_type?.trim();
     if (kind === "path-folder" || kind === "external-folder") {
-      const source = part.path?.trim();
+      const source = part.path;
       if (!source) return null;
       return {
         id: `part-${index}`,
@@ -178,7 +188,7 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
         mime,
       };
     }
-    const source = part.path?.trim();
+    const source = part.path;
     if (!source) return null;
     const range = normalizeLineRange(part.start_line, part.end_line);
     return {

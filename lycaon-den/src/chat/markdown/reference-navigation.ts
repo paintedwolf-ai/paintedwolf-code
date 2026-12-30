@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { NavigationReference, NavigationTarget } from "../../api/types.ts";
 import { openSourceLocation, type SourceNavigationAction } from "../../platform/navigation/open-source.ts";
+import { exactRootAddress } from "../../api/project-path.ts";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import { createPresentationIntent, createPresentationWaiting } from "../../ui/presentation.ts";
 import type { ProseNavigationIndex } from "./prose-navigation-index.ts";
@@ -47,10 +48,12 @@ export function createReferenceNavigation(props: {
       }
       dispatched = true;
       const result = await openSourceLocation({
-        projectId: ref.project_id, rootId: ref.root_id, jobId: ref.worker_id, fileId: ref.file_id,
+        projectId: ref.project_id,
+        address: exactRootAddress(ref.root_id, ref.path),
+        jobId: ref.worker_id, fileId: ref.file_id,
         workspaceKey: ref.workspace_key, expectedIncarnation: ref.incarnation,
         repoId: ref.repo_id, worktreeId: ref.worktree_id, selectCheckout: Boolean(ref.worktree_id),
-        path: ref.path, entryKind: ref.entry_kind, line: ref.line,
+        entryKind: ref.entry_kind, line: ref.line,
         endLine: ref.end_line,
         intent: "permanent", action: state.action,
       });

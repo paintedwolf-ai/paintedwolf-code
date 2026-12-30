@@ -262,7 +262,7 @@ func parseReference(p *project.Project, raw string, explicit, standalone bool, a
 		}
 		value = decoded
 	}
-	value = strings.ReplaceAll(value, "\\", "/")
+	value = filepath.ToSlash(value)
 	if filepath.IsAbs(value) {
 		matched := false
 		for _, root := range p.Roots {

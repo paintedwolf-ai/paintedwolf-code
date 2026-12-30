@@ -4,9 +4,11 @@ import { outsideHostPath } from "../../files/source/outside-namespace.ts";
 import { resolveCheckoutRootPath } from "../../files/source/files-checkout-scope.ts";
 import { workerWorkspaceUnavailableError } from "../../files/source/worker-workspace-unavailable.ts";
 import {
+  resolveExactRootPath,
   resolveProjectFile,
   relativeUnderRoot,
   type ResolveProjectFileInput,
+  type SourcePathAddress,
 } from "../../api/project-path.ts";
 import { beginSourceNavigation } from "./source-navigation-intent.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -25,12 +27,8 @@ export type OpenSourceLocationArgs = {
   projectId: string;
   action?: SourceNavigationAction;
   entryKind?: SourceEntryKind;
-  /** Pinned source root. */
-  rootId?: string;
-  /** Session's active root; bare paths resolve against it when rootId is absent. */
-  activeRootId?: string;
-  /** Absolute, root-relative, or root-qualified path. */
-  path?: string;
+  /** Exact root+path address or display path to resolve against project roots. */
+  address?: SourcePathAddress;
   fileId?: string;
   line?: number;
   /** 1-based caret column. */
@@ -138,10 +136,18 @@ function dispatchInApp(req: SourceNavigationRequest, current: () => boolean): vo
   else pendingOpen = { request: req, current };
 }
 
+export function lookupOpenSourceProjectRoots(
+  projectId: string | undefined,
+): readonly ResolveProjectFileInput["roots"][number][] {
+  const pid = projectId?.trim();
+  if (!pid) return [];
+  return projectLookup?.(pid)?.roots ?? [];
+}
+
 export function resolveProjectPath(
   args: Pick<
     OpenSourceLocationArgs,
-    "projectId" | "rootId" | "path" | "activeRootId" | "worktreeId"
+    "projectId" | "address" | "worktreeId"
   >,
   lookup?: OpenSourceProjectLookup,
 ):
@@ -154,28 +160,38 @@ export function resolveProjectPath(
     }
   | { status: "noop"; reason: "no_path" | "no_project" | "resolve_failed" } {
   const projectId = args.projectId.trim();
-  const path = args.path ?? "";
-  if (!path) return { status: "noop", reason: "no_path" };
+  const address = args.address;
+  if (!address || !address.path) return { status: "noop", reason: "no_path" };
   if (!projectId) return { status: "noop", reason: "no_project" };
   const project = (lookup ?? projectLookup)?.(projectId);
   if (!project) return { status: "noop", reason: "no_project" };
-  const requestedRootId = args.rootId?.trim();
-  const activeRootId = args.activeRootId?.trim();
-  if (requestedRootId && requestedRootId === project.outsideRootId) {
-    const outsidePath = path.replace(/^\/+/, "");
-    return {
-      status: "resolved",
-      target: { projectId, path: outsidePath, absolutePath: outsideHostPath(outsidePath), rootId: requestedRootId },
-    };
+
+  let resolved: ReturnType<typeof resolveExactRootPath>;
+  let root: ResolveProjectFileInput["roots"][number] | undefined;
+  if (address.kind === "exact") {
+    const rid = address.rootId.trim();
+    if (!rid) return { status: "noop", reason: "resolve_failed" };
+    if (rid === project.outsideRootId) {
+      const outsidePath = address.path.replace(/^\/+/, "");
+      return {
+        status: "resolved",
+        target: { projectId, path: outsidePath, absolutePath: outsideHostPath(outsidePath), rootId: rid },
+      };
+    }
+    root = project.roots.find((candidate) => candidate.id === rid);
+    if (!root) return { status: "noop", reason: "resolve_failed" };
+    resolved = resolveExactRootPath(root, address);
+  } else {
+    const displayResolved = resolveProjectFile(
+      { roots: project.roots, activeRootId: address.activeRootId?.trim() },
+      address.path,
+    );
+    resolved = displayResolved;
+    if (!("error" in displayResolved)) {
+      root = project.roots.find((candidate) => candidate.id === displayResolved.rootId);
+    }
   }
-  // A pinned root wins; bare paths otherwise resolve against the session folder.
-  const resolveProject = requestedRootId
-    ? { roots: project.roots.filter((root) => root.id === requestedRootId) }
-    : { roots: project.roots, activeRootId };
-  const resolved = resolveProjectFile(resolveProject, path);
-  if ("error" in resolved) return { status: "noop", reason: "resolve_failed" };
-  const root = resolveProject.roots.find((root) => root.id === resolved.rootId);
-  if (!root) return { status: "noop", reason: "resolve_failed" };
+  if ("error" in resolved || !root) return { status: "noop", reason: "resolve_failed" };
   const relativePath = relativeUnderRoot(resolved.absolutePath, root.path);
   if (relativePath == null) return { status: "noop", reason: "resolve_failed" };
   const checkoutRoot = args.worktreeId?.trim()
@@ -208,10 +224,21 @@ export function resolveSourceRequest(
   let target: Pick<OpenSourceRequest, "projectId" | "path" | "absolutePath" | "rootId">;
   if (resolved.status === "noop") {
     const projectId = args.projectId.trim();
-    const rootId = args.rootId?.trim();
-    const path = args.path ?? "";
-    if (!workspaceKey || !projectId || !rootId || !path) return resolved;
-    target = { projectId, rootId, path, absolutePath: path };
+    if (
+      !workspaceKey ||
+      !projectId ||
+      args.address?.kind !== "exact" ||
+      !args.address.rootId.trim() ||
+      !args.address.path
+    ) {
+      return resolved;
+    }
+    target = {
+      projectId,
+      rootId: args.address.rootId.trim(),
+      path: args.address.path,
+      absolutePath: args.address.path,
+    };
   } else {
     target = resolved.target;
   }

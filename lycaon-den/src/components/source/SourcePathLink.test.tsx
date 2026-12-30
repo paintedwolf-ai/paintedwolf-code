@@ -156,7 +156,11 @@ describe("SourcePathLink", () => {
       </SourceContextProvider>
     ));
     fireEvent.click(screen.getByTestId("source-path-link"));
-    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({ projectId: "ctx", rootId: "r", jobId: "job-1" }));
+    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: "ctx",
+      address: expect.objectContaining({ kind: "exact", rootId: "r" }),
+      jobId: "job-1",
+    }));
   });
 
   it("opens a job-only link in the workspace the host named for that job, and no other job's", () => {
@@ -186,7 +190,10 @@ describe("SourcePathLink", () => {
     setPath("second.ts");
     flush();
     fireEvent.click(screen.getByTestId("path-menu-open"));
-    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({ path: "first.ts", rootId: "root-1", line: 12 }));
+    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
+      address: { kind: "exact", rootId: "root-1", path: "first.ts" },
+      line: 12,
+    }));
   });
 
   it("keeps a changing label, click destination and menu on the same attached root", () => {
@@ -200,11 +207,15 @@ describe("SourcePathLink", () => {
     flush();
     expect(link.textContent).toBe("@other/second");
     fireEvent.click(link);
-    expect(openSourceLocation).toHaveBeenLastCalledWith(expect.objectContaining({ rootId: "other", path: "second" }));
+    expect(openSourceLocation).toHaveBeenLastCalledWith(expect.objectContaining({
+      address: { kind: "exact", rootId: "other", path: "second" },
+    }));
     fireEvent.contextMenu(link);
     flush();
     fireEvent.click(screen.getByTestId("path-menu-open"));
-    expect(openSourceLocation).toHaveBeenLastCalledWith(expect.objectContaining({ rootId: "other", path: "second" }));
+    expect(openSourceLocation).toHaveBeenLastCalledWith(expect.objectContaining({
+      address: { kind: "exact", rootId: "other", path: "second" },
+    }));
   });
 
   it("opens a root link as a folder with a root-bound destination", () => {
@@ -213,7 +224,10 @@ describe("SourcePathLink", () => {
       { id: "other", path: "/elsewhere" },
     ]} />);
     fireEvent.click(screen.getByTestId("source-path-link"));
-    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({ path: ".", rootId: "other", entryKind: "folder" }));
+    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
+      address: { kind: "exact", rootId: "other", path: "." },
+      entryKind: "folder",
+    }));
   });
 
   it("stamps a path relative to its selected nested root", () => {
@@ -246,7 +260,11 @@ describe("SourcePathLink", () => {
     render(() => <SourcePathLink projectId="p1" path="folder" entryKind="unknown" rootRefs={[{ id: "r", path: "/repo" }]} />);
     fireEvent.contextMenu(screen.getByTestId("source-path-link"));
     fireEvent.click(await screen.findByTestId("path-menu-reveal-tree"));
-    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({ path: "folder", rootId: "r", action: "reveal", entryKind: "folder" }));
+    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
+      address: { kind: "exact", rootId: "r", path: "folder" },
+      action: "reveal",
+      entryKind: "folder",
+    }));
   });
 
   it("reports identical missing notices for click and context menu on both project and outside paths, with distinct outcomes", async () => {
@@ -334,7 +352,8 @@ describe("SourcePathLink", () => {
     setPath("another-folder");
     fireEvent.click(open);
     expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
-      path: "folder", rootId: "r", entryKind: "folder",
+      address: { kind: "exact", rootId: "r", path: "folder" },
+      entryKind: "folder",
     }));
     expect(browseProjectSource).toHaveBeenCalledOnce();
   });
@@ -347,7 +366,7 @@ describe("SourcePathLink", () => {
     expect(openSourceLocation).toHaveBeenCalledWith({
       intent: "permanent",
       projectId: "p1",
-      path: "pkg/x.go",
+      address: { kind: "display", path: "pkg/x.go" },
       line: 4,
     });
     expect(screen.getByTestId("source-path-link").hasAttribute("data-tip")).toBe(false);
@@ -392,7 +411,7 @@ describe("SourcePathLink", () => {
     expect(openSourceLocation).toHaveBeenCalledWith({
       intent: "permanent",
       projectId: "p1",
-      path: "pkg/x.go",
+      address: { kind: "display", path: "pkg/x.go" },
       line: 4,
     });
   });
@@ -442,7 +461,9 @@ describe("SourcePathLink", () => {
     fireEvent.click(screen.getByText("Link A"));
     fireEvent.click(screen.getByText("Link B"));
     await vi.waitFor(() => expect(openSourceLocation).toHaveBeenCalledTimes(1));
-    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({ path: "second.ts" }));
+    expect(openSourceLocation).toHaveBeenCalledWith(
+      expect.objectContaining({ address: { kind: "exact", rootId: "r1", path: "second.ts" } }),
+    );
 
     resolveFirst({ entries: [{ name: "first.ts", kind: "file" }] });
     await Promise.resolve();

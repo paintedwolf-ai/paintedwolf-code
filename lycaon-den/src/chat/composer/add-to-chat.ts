@@ -38,7 +38,7 @@ import {
 } from "./selection-provenance.ts";
 import type { ChatDestination } from "./shared-composer-document.ts";
 import { classifyDroppedItem, type DropClassification, type DropEvent, type DroppedItem } from "../../platform/files/file-drop.ts";
-import { basenameOfPath, relativeUnderRoot } from "../../api/project-path.ts";
+import { basenameOfPath, relativeUnderRoot, slashPath } from "../../api/project-path.ts";
 import { pathKind } from "../../platform/files/path-kind.ts";
 import { importPathKind, readPathBytes } from "../../platform/files/read-path-bytes.ts";
 import { importExternalAttachment } from "../../platform/files/external-attachment-import.ts";
@@ -50,6 +50,7 @@ import {
 import { tauriPlatform } from "../../platform/runtime.ts";
 import {
   longestMatchingRoot,
+  resolveExactProjectFile,
   resolveProjectFile,
   type ResolveProjectRoot,
 } from "../../api/project-path.ts";
@@ -225,14 +226,15 @@ function resolveLiteralRootFile(
   relPath: string,
   platform = tauriPlatform(),
 ): { absolutePath: string; relPath: string } | null {
-  if (relPath.trim() === "" || isAbsolutePath(relPath, platform) || relPath.startsWith("/") || relPath.startsWith("\\")) {
+  const raw = relPath;
+  const windows = platform === TAURI_PLATFORM.WINDOWS;
+  if (!raw || isAbsolutePath(raw, platform) || raw.startsWith("/") || (windows && raw.startsWith("\\"))) {
     return null;
   }
-  const normalizedRel = relPath.replace(/\\/g, "/");
+  const normalizedRel = slashPath(raw, platform);
   if (normalizedRel.split("/").includes("..")) return null;
   const rootN = normalizePathForJail(rootPath, platform);
   if (!rootN || !isAbsolutePath(rootN, platform)) return null;
-  const windows = platform === TAURI_PLATFORM.WINDOWS;
   const sep = windows ? "\\" : "/";
   const relOs = windows ? normalizedRel.replace(/\//g, "\\") : normalizedRel;
   const base = rootN.endsWith(sep) ? rootN.slice(0, -1) : rootN;
@@ -258,7 +260,7 @@ async function stageProjectFile(
     };
   }
 
-  let relPath = ref.path.trim() === "" ? "" : ref.path;
+  let relPath = ref.path;
   const sinkRoots =
     attachmentSink && attachmentSink.projectId().trim() === projectId
       ? attachmentSink.projectRoots()
@@ -267,10 +269,7 @@ async function stageProjectFile(
   const rootId = ref.rootId.trim();
   const selectedRoot = roots.find((root) => root.id === rootId && root.path.trim());
 
-  let absolutePath =
-    options.absolutePath && options.absolutePath.trim() !== ""
-      ? options.absolutePath
-      : undefined;
+  let absolutePath = options.absolutePath || undefined;
   if (!absolutePath && selectedRoot) {
     const resolved = resolveLiteralRootFile(selectedRoot.path, relPath);
     if (!resolved) {
@@ -284,7 +283,7 @@ async function stageProjectFile(
     options.rootPaths ?? (selectedRoot ? [selectedRoot.path] : roots.map((root) => root.path))
   ).filter((path) => path.trim());
 
-  const name = ref.name.trim() === "" ? basenameOfPath(relPath) : ref.name;
+  const name = ref.name || basenameOfPath(relPath);
   const projectionMime = nativeProjectionMimeFromPath(absolutePath ?? relPath);
   if (projectionMime) {
     const rejectProjection = async (reason: string): Promise<AddToChatResult> => {
@@ -483,9 +482,9 @@ export async function addSelectedTextToChat(
     prov.projectId = sinkProjectId;
   }
   if (prov.path && !prov.rootId && roots.length > 0) {
-    const resolved = resolveProjectFile({ roots }, prov.path);
+    const resolved = resolveExactProjectFile({ roots }, prov.path);
     if (!("error" in resolved)) {
-      const containingRoot = longestMatchingRoot(resolved.absolutePath, roots);
+      const containingRoot = roots.find((r) => r.id === resolved.rootId);
       if (containingRoot) {
         prov.rootId = containingRoot.id;
         const relative = relativeUnderRoot(resolved.absolutePath, containingRoot.path);
@@ -527,7 +526,7 @@ export async function addSelectedTextToChat(
   // not necessarily the chat's project.
   const projectId = prov.projectId?.trim() ?? "";
   const rootId = prov.rootId?.trim() ?? "";
-  const relativePath = prov.path && prov.path.trim() !== "" ? prov.path : "";
+  const relativePath = prov.path ?? "";
   if (projectId && rootId && relativePath) {
     attachments.push({
       id: crypto.randomUUID(),

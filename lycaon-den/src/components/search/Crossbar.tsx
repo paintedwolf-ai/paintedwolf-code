@@ -11,6 +11,7 @@ import type {
 import { openRevisionDiffs } from "../../files/review/revision-diffs.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
+import { exactRootAddress } from "../../api/project-path.ts";
 import { revealTypedPathInFileManager } from "../../platform/files/reveal-in-file-manager.ts";
 import { recordInventoryOpen, type InventoryFile } from "../../files/tree/file-inventory.ts";
 import { createOverlayScopeFocusTrap, shellChromeInertTargets } from "../../platform/interaction/modal-focus-trap.ts";
@@ -421,8 +422,7 @@ export function Crossbar(props: CrossbarProps) {
         intent: "permanent",
         focus: true,
         projectId: pid,
-        rootId: file.rootId,
-        path: file.path,
+        address: exactRootAddress(file.rootId, file.path),
         ...(location ? { line: location.line } : {}),
         ...(location?.column != null ? { column: location.column } : {}),
         ...(location?.end_line != null ? { endLine: location.end_line } : {}),
@@ -438,8 +438,7 @@ export function Crossbar(props: CrossbarProps) {
         intent: "permanent",
         focus: true,
         projectId: pid,
-        rootId: row.target.rootId,
-        path: row.target.path,
+        address: exactRootAddress(row.target.rootId, row.target.path),
         line: row.line,
         ...(row.column != null ? { column: row.column } : {}),
         ...(row.target.jobId ? { jobId: row.target.jobId } : {}),
@@ -464,8 +463,7 @@ export function Crossbar(props: CrossbarProps) {
         intent: "permanent",
         focus: true,
         projectId: pid,
-        rootId: symbol.rootId,
-        path: symbol.path,
+        address: exactRootAddress(symbol.rootId, symbol.path),
         line: symbol.line,
       });
     });

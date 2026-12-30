@@ -9,6 +9,7 @@ import { editorCommandBarPlacement } from "../../find/find-controller.ts";
 import { type HomeSection } from "../../home/home-model.ts";
 import { diffViewerRequest } from "../../platform/navigation/in-app-diff.ts";
 import { resolveSourceRequest } from "../../platform/navigation/open-source.ts";
+import { displaySourcePath, exactRootAddress } from "../../api/project-path.ts";
 import { searchHitToNavTarget } from "../../search/search-hit-nav.ts";
 import { openSearchHit } from "../../search/search-hit-open.ts";
 import { type CrossbarGotoTarget } from "../../search/crossbar-model.ts";
@@ -150,8 +151,9 @@ export function WorkspaceOverlays(props: Props) {
           if (!req.jobId && !req.worktreeId) {
             const resolved = resolveSourceRequest({
               projectId: req.projectId ?? "",
-              rootId: req.rootId,
-              path: req.path,
+              address: req.rootId
+                ? exactRootAddress(req.rootId, req.path)
+                : displaySourcePath(req.path),
               fileId: req.fileId,
               intent: "transient",
             });

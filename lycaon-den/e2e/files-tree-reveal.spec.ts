@@ -26,7 +26,7 @@ for (const automatic of [true, false]) {
       const scroll = document.querySelector<HTMLElement>('[data-testid="files-tree-scroll"]')!;
       const pane = document.querySelector<HTMLElement>('[data-testid="files-pane-presentation"]')!;
       const origin = scroll.scrollTop;
-      await navigation.openSourceLocation({ projectId, intent: "permanent", rootId, path: "file-089.ts" });
+      await navigation.openSourceLocation({ projectId, intent: "permanent", address: { kind: "exact", rootId, path: "file-089.ts" } });
       const samples: { offset: number; pending: boolean }[] = [];
       // An automatic reveal ends at rest away from the origin; a manual one rests where it began.
       for (let still = 0; still < 8;) {
@@ -196,7 +196,7 @@ modelIndependentWebE2e("source reveal activates the addressed project", async ({
   await page.evaluate(async (project) => {
     const navigationUrl = "/src/platform/navigation/open-source.ts";
     const navigation = await import(/* @vite-ignore */ navigationUrl) as typeof import("../src/platform/navigation/open-source.ts");
-    return navigation.openSourceLocation({ projectId: project.id, rootId: project.roots[0]!.id, path: "destination.ts", action: "reveal", intent: "permanent" }, {
+    return navigation.openSourceLocation({ projectId: project.id, address: { kind: "exact", rootId: project.roots[0]!.id, path: "destination.ts" }, action: "reveal", intent: "permanent" }, {
       lookup: () => ({ roots: project.roots }),
     });
   }, project);

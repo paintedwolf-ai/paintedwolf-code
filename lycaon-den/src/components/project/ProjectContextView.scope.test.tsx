@@ -5,6 +5,7 @@ import type { ComponentProps } from "@solidjs/web";
 import { WorkspaceStage } from "../shell/WorkspaceStage.tsx";
 import { installShellNavigationSinks } from "../shell/shell-navigation-sinks.ts";
 import { openSourceLocation, resetOpenSourceForTests } from "../../platform/navigation/open-source.ts";
+import { exactRootAddress } from "../../api/project-path.ts";
 import { SettingsSectionSurface } from "../settings/SettingsSectionSurface.tsx";
 import { EditReviewSettingsPanel } from "../settings/appearance/EditReviewSettingsPanel.tsx";
 import { loadSettingsPanel } from "../../settings/settings-actions.ts";
@@ -323,8 +324,7 @@ describe("project-config settings scope resolution", () => {
 
     await openSourceLocation({
       projectId: "proj-b",
-      rootId: h.projB.roots[0]!.id,
-      path: "README.md",
+      address: exactRootAddress(h.projB.roots[0]!.id, "README.md"),
       intent: "permanent",
     });
 
@@ -363,8 +363,7 @@ describe("project-config settings scope resolution", () => {
 
     await openSourceLocation({
       projectId: "proj-b",
-      rootId: h.projB.roots[0]!.id,
-      path: "README.md",
+      address: exactRootAddress(h.projB.roots[0]!.id, "README.md"),
       intent: "permanent",
     });
 

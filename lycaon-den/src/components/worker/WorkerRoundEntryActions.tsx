@@ -16,6 +16,7 @@ import { matchesWorkerIdentity, workerJobRef } from "../../chat/worker/worker-id
 import { copyToClipboard } from "../../utils/clipboard.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
+import { exactRootAddress } from "../../api/project-path.ts";
 import { setProjectFilesRevealRequest } from "../../files/tree/project-files-reveal.ts";
 import { WorkerSummarySection } from "./WorkerSummarySection.tsx";
 import { TASK_SCOPE_MODE, WORKER_RESULT_DISPOSITION, WORKER_WORKSPACE_KIND } from "../../api/vocab.generated.ts";
@@ -247,8 +248,7 @@ export function WorkerRoundEntryActions(props: Props) {
                               const target = resolved();
                               void openSourceLocation({
                                 projectId: projectId(),
-                                rootId: target.rootId,
-                                path: target.relativePath,
+                                address: exactRootAddress(target.rootId, target.relativePath),
                                 intent: "permanent",
                                 focus: true,
                               });

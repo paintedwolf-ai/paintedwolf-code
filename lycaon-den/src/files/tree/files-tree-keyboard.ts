@@ -1,4 +1,5 @@
 import { createEffect, onCleanup } from "solid-js";
+import { readFileRowAddress } from "./file-row-address.ts";
 import type { ProjectRoot } from "../../api/types.ts";
 import type { ContextMenuAnchor } from "../../components/ContextMenu.tsx";
 import type { FilesContextTarget } from "../commands/project-files-context-menu.ts";
@@ -163,22 +164,14 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
       e.key === "ContextMenu"
     ) {
       const row = target.closest<HTMLElement>("[data-files-ctx='tree-row']");
-      if (!row) return;
+      const address = row ? readFileRowAddress(row) : null;
+      if (!address) return;
       e.preventDefault();
       e.stopPropagation();
       const rect = target.getBoundingClientRect();
       ports.openRowMenuAt(
         { x: rect.left, y: rect.bottom },
-        {
-          surface: "tree-row",
-          rootId,
-          path,
-          name: row.dataset.name ?? path,
-          isDir,
-          isRoot: row.dataset.isroot === "true",
-          deleted: row.dataset.deleted === "true",
-          ...(workspaceKey ? { workspaceKey } : {}),
-        },
+        { surface: "tree-row", ...address },
       );
       return;
     }

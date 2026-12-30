@@ -8,6 +8,7 @@ import {
   registerOpenSourceSink,
   resetOpenSourceForTests,
 } from "./open-source.ts";
+import { displaySourcePath, exactRootAddress } from "../../api/project-path.ts";
 import {
   resetExternalOpenPrefsForTests,
 } from "../../settings/editor/external-open-prefs.ts";
@@ -45,7 +46,7 @@ describe("openSourceLocation", () => {
     await openSourceLocation({
       intent: "transient",
       projectId: "p1",
-      path: "internal/cli/root.go",
+      address: displaySourcePath("internal/cli/root.go"),
       jobId: "job-9",
     });
 
@@ -59,7 +60,7 @@ describe("openSourceLocation", () => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);
     registerOpenSourceProjectLookup(() => roots);
-    const result = await openSourceLocation({ projectId: "p1", path: "gone.ts", line: 12, intent: "permanent" });
+    const result = await openSourceLocation({ projectId: "p1", address: displaySourcePath("gone.ts"), line: 12, intent: "permanent" });
     expect(result.status).toBe("opened-in-app");
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ path: "gone.ts", line: 12 }));
     expect(sink.mock.calls[0]![0]).not.toHaveProperty("fileId");
@@ -72,7 +73,7 @@ describe("openSourceLocation", () => {
     registerOpenSourceProjectLookup(() => roots);
 
     await openSourceLocation({
-      intent: "transient", projectId: "p1", path: "src/a.ts" });
+      intent: "transient", projectId: "p1", address: displaySourcePath("src/a.ts") });
 
     expect(sink.mock.calls[0]![0]).not.toHaveProperty("jobId");
   });
@@ -85,7 +86,7 @@ describe("openSourceLocation", () => {
     const got = await openSourceLocation({
       intent: "transient",
       projectId: "p1",
-      path: "src/a.ts",
+      address: displaySourcePath("src/a.ts"),
       line: 12,
     });
 
@@ -108,7 +109,7 @@ describe("openSourceLocation", () => {
     const got = await openSourceLocation({
       intent: "transient",
       projectId: "p1",
-      path: "a ",
+      address: exactRootAddress("root-1", "a "),
     });
 
     expect(got).toEqual({ status: "opened-in-app" });
@@ -134,8 +135,7 @@ describe("openSourceLocation", () => {
     await openSourceLocation({
       intent: "transient",
       projectId: "p1",
-      rootId: "root-2",
-      path: "src/a.ts",
+      address: exactRootAddress("root-2", "src/a.ts"),
     });
 
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({
@@ -149,7 +149,7 @@ describe("openSourceLocation", () => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);
     registerOpenSourceProjectLookup(() => roots);
-    const result = await openSourceLocation({ intent: "transient", projectId: "p1", path: "src/a.ts", line: 3 });
+    const result = await openSourceLocation({ intent: "transient", projectId: "p1", address: displaySourcePath("src/a.ts"), line: 3 });
     expect(result).toEqual({ status: "opened-in-app" });
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ path: "src/a.ts", line: 3 }));
   });
@@ -160,7 +160,7 @@ describe("openSourceLocation", () => {
     registerOpenSourceProjectLookup(() => roots);
 
     const got = await openSourceLocation(
-      { intent: "transient", projectId: "p1", path: "/tmp/outside.ts" },
+      { intent: "transient", projectId: "p1", address: displaySourcePath("/tmp/outside.ts") },
     );
 
     expect(got).toEqual({ status: "noop", reason: "resolve_failed" });
@@ -172,7 +172,7 @@ describe("openSourceLocation", () => {
     const got = await openSourceLocation({
       intent: "transient",
       projectId: "missing",
-      path: "a.ts",
+      address: displaySourcePath("a.ts"),
     });
     expect(got).toEqual({ status: "noop", reason: "no_project" });
   });
@@ -192,14 +192,14 @@ describe("source navigation actions", () => {
   it.each(["@other/src/file.ts", "/other/src/file.ts"])("normalizes %s to one root-relative destination", async (path) => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);
-    await openSourceLocation({ projectId: "p", path, intent: "permanent" });
+    await openSourceLocation({ projectId: "p", address: displaySourcePath(path), intent: "permanent" });
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ rootId: "other", path: "src/file.ts" }));
   });
 
   it.each([".", "./", "src/..", "/repo", "@other", "@other/."])("reveals root %s without opening an editor buffer", async (path) => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);
-    await openSourceLocation({ projectId: "p", path, intent: "permanent" });
+    await openSourceLocation({ projectId: "p", address: displaySourcePath(path), intent: "permanent" });
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ action: "reveal", entryKind: "folder", path: ".", rootId: path.startsWith("@") ? "other" : "primary" }));
   });
 
@@ -229,7 +229,7 @@ describe("source navigation actions", () => {
       : vi.fn().mockRejectedValue(notFound());
     const workspace = workspaces[scope];
     const result = await openSourceLocation(
-      { projectId: "p", path: `@other/src/${name}`, entryKind: "unknown", intent: "permanent", action, sessionId: "s-1", ...workspace },
+      { projectId: "p", address: displaySourcePath(`@other/src/${name}`), entryKind: "unknown", intent: "permanent", action, sessionId: "s-1", ...workspace },
       { client: { browseProjectSource, getProjectSource } },
     );
     const worker = "jobId" in workspace;
@@ -273,8 +273,8 @@ describe("source navigation actions", () => {
     const browseProjectSource = vi.fn(() => new Promise<SourceDirListing>((resolve) => { finish = resolve; }));
     const sink = vi.fn();
     registerOpenSourceSink(sink);
-    const pending = openSourceLocation({ projectId: "p", path: "old", entryKind: "unknown", intent: "permanent" }, { client: { browseProjectSource, getProjectSource: vi.fn() } });
-    await openSourceLocation({ projectId: "p", path: "new.ts", intent: "permanent" });
+    const pending = openSourceLocation({ projectId: "p", address: displaySourcePath("old"), entryKind: "unknown", intent: "permanent" }, { client: { browseProjectSource, getProjectSource: vi.fn() } });
+    await openSourceLocation({ projectId: "p", address: displaySourcePath("new.ts"), intent: "permanent" });
     finish({ entries: [{ name: "old", is_dir: true }] } as SourceDirListing);
     expect(await pending).toEqual({ status: "superseded" });
     expect(sink).toHaveBeenCalledTimes(1);
@@ -285,7 +285,7 @@ describe("source navigation actions", () => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);
     const failure = new Error("Source unavailable");
-    const result = await openSourceLocation({ projectId: "p", path: "src", entryKind: "unknown", intent: "permanent" }, {
+    const result = await openSourceLocation({ projectId: "p", address: displaySourcePath("src"), entryKind: "unknown", intent: "permanent" }, {
       client: { browseProjectSource: vi.fn().mockRejectedValue(failure), getProjectSource: vi.fn() },
     });
     expect(result).toEqual({
@@ -300,13 +300,13 @@ describe("source navigation actions", () => {
   it.each(["open", "reveal"] as const)("routes folder %s through the same in-app sink", async (action) => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);
-    await openSourceLocation({ projectId: "p", path: "src", entryKind: "folder", intent: "permanent", action });
+    await openSourceLocation({ projectId: "p", address: displaySourcePath("src"), entryKind: "folder", intent: "permanent", action });
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ action: "reveal", entryKind: "folder", path: "src" }));
   });
 
   it("retains only the latest request before the workspace mounts", async () => {
-    await openSourceLocation({ projectId: "p", path: "src", entryKind: "folder", intent: "permanent" });
-    await openSourceLocation({ projectId: "p", path: "file.ts", intent: "permanent" });
+    await openSourceLocation({ projectId: "p", address: displaySourcePath("src"), entryKind: "folder", intent: "permanent" });
+    await openSourceLocation({ projectId: "p", address: displaySourcePath("file.ts"), intent: "permanent" });
     const sink = vi.fn();
     registerOpenSourceSink(sink);
     expect(sink).toHaveBeenCalledTimes(1);
@@ -314,7 +314,7 @@ describe("source navigation actions", () => {
   });
 
   it("drops a queued destination after a newer navigation elsewhere", async () => {
-    await openSourceLocation({ projectId: "p", path: "older.ts", intent: "permanent" });
+    await openSourceLocation({ projectId: "p", address: displaySourcePath("older.ts"), intent: "permanent" });
     beginSourceNavigation();
     const sink = vi.fn();
     registerOpenSourceSink(sink);
@@ -324,7 +324,7 @@ describe("source navigation actions", () => {
   it("refuses worker tree reveal without routing to the primary tree", async () => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);
-    const result = await openSourceLocation({ projectId: "p", path: "file.ts", jobId: "worker", action: "reveal", intent: "permanent" });
+    const result = await openSourceLocation({ projectId: "p", address: displaySourcePath("file.ts"), jobId: "worker", action: "reveal", intent: "permanent" });
     expect(result.status).toBe("rejected");
     expect(sink).not.toHaveBeenCalled();
   });

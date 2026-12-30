@@ -247,7 +247,7 @@ export function createFileContextActions(options: FileContextDependencies) {
     },
     copyPathLine: (path, line) => {
       const buf = options.activeBuffer();
-      const p = path.trim() || buf?.path || "";
+      const p = path || buf?.path || "";
       if (!p) return;
       const root = options.filesRoots().find((r) => r.id === buf?.rootId);
       if (!root) return;
@@ -255,13 +255,13 @@ export function createFileContextActions(options: FileContextDependencies) {
     },
     copyRelativePathLine: (path, line) => {
       const buf = options.activeBuffer();
-      const p = path.trim() || buf?.path || "";
+      const p = path || buf?.path || "";
       if (!p) return;
       void copyToClipboard(`${p}:${line}`);
     },
     addPathLineToChat: (path, line) => {
       const buf = options.activeBuffer();
-      const p = path.trim() || buf?.path || "";
+      const p = path || buf?.path || "";
       const rootId = buf?.rootId ?? "";
       if (!p || !rootId) return;
       void copyToClipboard(`${p}:${line}`);
@@ -374,7 +374,7 @@ export function createFilePathIntents(options: Pick<FilesScope, "projectId" | "f
   ): Promise<void> => {
     const projectId = options.projectId();
     const name =
-      nameOverride?.trim() ||
+      nameOverride ||
       (path === "." || path === ""
         ? options.rootLabelFor(rootId)
         : fileDisplayName(path));

@@ -218,7 +218,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
             setProjectFilesRevealRequest({
               projectId: projectId(),
               rootId: listing.root_id?.trim() || buf.rootId,
-              path: listing.dir?.trim() || buf.path,
+              path: listing.dir || buf.path,
               isDir: true,
             });
             return;

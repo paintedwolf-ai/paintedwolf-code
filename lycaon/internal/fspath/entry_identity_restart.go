@@ -18,3 +18,8 @@ func SameEntryAcrossRestart(recorded, current string) bool {
 	// That record holds no generation to compare with today's file handle.
 	return !strings.Contains(was, ":") && strings.HasPrefix(is, was+":h")
 }
+
+// HasEntryGeneration excludes legacy device-and-inode pairs that can be reused.
+func HasEntryGeneration(id string) bool {
+	return strings.Contains(identityWithoutDevice(id), ":")
+}

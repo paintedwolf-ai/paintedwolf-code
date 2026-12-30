@@ -77,7 +77,7 @@ describe("CitationGroundingPanel source clicks", () => {
     expect(openSourceLocation).toHaveBeenCalledWith({
       intent: "permanent",
       projectId: "proj-1",
-      path: "src/a.go",
+      address: { kind: "display", path: "src/a.go" },
       line: 10,
     });
   });
@@ -98,7 +98,11 @@ describe("CitationGroundingPanel source clicks", () => {
     expect(link.textContent).toBe("src/a.go:42-58");
     fireEvent.click(link);
     expect(openSourceLocation).toHaveBeenCalledWith(
-      expect.objectContaining({ path: "src/a.go", line: 42, endLine: 58 }),
+      expect.objectContaining({
+        address: { kind: "display", path: "src/a.go" },
+        line: 42,
+        endLine: 58,
+      }),
     );
   });
 

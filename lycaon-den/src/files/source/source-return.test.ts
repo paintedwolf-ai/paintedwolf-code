@@ -20,7 +20,12 @@ describe("return from line facts", () => {
     vi.mocked(openSourceLocation).mockResolvedValue({ status: "rejected", reason: "Unavailable" });
     rememberSourceReturn(origin);
     expect(await returnToSource()).toBe(false);
-    expect(openSourceLocation).toHaveBeenCalledWith({ ...origin, intent: "transient" });
+    expect(openSourceLocation).toHaveBeenCalledWith({
+      projectId: origin.projectId,
+      address: { kind: "exact", rootId: origin.rootId, path: origin.path },
+      line: origin.line,
+      intent: "transient",
+    });
     expect(sourceReturn()).toEqual(origin);
     vi.mocked(openSourceLocation).mockResolvedValue({ status: "opened-in-app" });
     expect(await returnToSource()).toBe(true);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { wireProject } from "./mocks/project-fixture.ts";
 import {
+  basenameOfPath,
   longestMatchingRoot,
   normalizeRepoRelativePath,
   relativeUnderRoot,
@@ -8,10 +9,10 @@ import {
 } from "./project-path.ts";
 
 describe("normalizeRepoRelativePath", () => {
-  it("normalizes backslashes and strips leading slashes", () => {
-    expect(normalizeRepoRelativePath("src\\foo.ts")).toBe("src/foo.ts");
+  it("uses host separators and strips leading slashes", () => {
+    expect(normalizeRepoRelativePath("src\\foo.ts", "windows")).toBe("src/foo.ts");
     expect(normalizeRepoRelativePath("/src/foo.ts")).toBe("src/foo.ts");
-    expect(normalizeRepoRelativePath("  a/b  ")).toBe("a/b");
+    expect(normalizeRepoRelativePath("  a/b  ")).toBe("  a/b  ");
   });
 });
 
@@ -138,13 +139,24 @@ describe("resolveProjectFile", () => {
     });
   });
 
-  it("accepts backslash-relative paths", () => {
-    const project = wireProject("/Users/me/repo");
-    const got = resolveProjectFile(project, "src\\lib\\a.ts", "macos");
-    expect(got).toEqual({
-      absolutePath: "/Users/me/repo/src/lib/a.ts",
-      rootId: "proj-1-root",
-    });
+  it.each(["macos", "linux"] as const)("keeps file siblings distinct on %s", (platform) => {
+    const project = wireProject("/work");
+    for (const path of ["src/a.ts", "src\\a.ts"]) {
+      expect(resolveProjectFile(project, path, platform)).toEqual({
+        absolutePath: `/work/${path}`, rootId: "proj-1-root",
+      });
+      expect(normalizeRepoRelativePath(path, platform)).toBe(path);
+      expect(basenameOfPath(`/work/${path}`, platform)).toBe(path.split("/").pop());
+    }
+  });
+
+  it("accepts either separator on Windows", () => {
+    for (const path of ["src/a.ts", "src\\a.ts"]) {
+      expect(resolveProjectFile(wireProject("C:\\work"), path, "windows")).toEqual({
+        absolutePath: "C:\\work\\src\\a.ts", rootId: "proj-1-root",
+      });
+      expect(basenameOfPath(path, "windows")).toBe("a.ts");
+    }
   });
 
   it("picks longest matching root for absolute paths (nested roots)", () => {

@@ -5,6 +5,7 @@ import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { resolveSourceRequest } from "../../platform/navigation/open-source.ts";
+import { displaySourcePath } from "../../api/project-path.ts";
 import { ActionsZone, approvalKeyHandler, RedirectRail, ShellCard, ShellHeader, ShellScroll, useApprovalCollapse } from "./ApprovalShell.tsx";
 import { checkpointRowLabel } from "./checkpoint-row-label.ts";
 import type { ApprovalCardProps, ContentSkipSelection } from "./approval-card-types.ts";
@@ -52,11 +53,11 @@ export function ContentApplyBody(props: ApprovalCardProps) {
   const openInFiles = () => {
     const p = payload();
     const projectId = props.projectId?.trim();
-    const path = p?.path?.trim();
+    const path = p?.path ?? "";
     if (!p || !projectId || !path) return;
     const resolved = resolveSourceRequest({
       projectId,
-      path,
+      address: displaySourcePath(path),
       intent: "transient",
     });
     const rootId = resolved.status === "resolved" ? resolved.request.rootId : "";

@@ -20,7 +20,7 @@ func TestRunningRemovalDoesNotBlockStatusOrReplayEffects(t *testing.T) {
 	var calls atomic.Int32
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	o.Delete = func(ctx context.Context, _ string, _ bool, report func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(ctx context.Context, _ string, _ wire.ProjectRemovalRequest, report func(wire.ProjectRemovalProgress)) error {
 		calls.Add(1)
 		report(wire.ProjectRemovalProgress{Phase: "chats", Completed: 2, Total: 5})
 		close(started)
@@ -69,7 +69,7 @@ func TestShutdownRecordsObservedOutcome(t *testing.T) {
 	group := &taskgroup.Group{}
 	o.Run = group.Go
 	started := make(chan struct{})
-	o.Delete = func(ctx context.Context, _ string, _ bool, _ func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(ctx context.Context, _ string, _ wire.ProjectRemovalRequest, _ func(wire.ProjectRemovalProgress)) error {
 		close(started)
 		<-ctx.Done()
 		return ctx.Err()

@@ -67,9 +67,14 @@ describe("projectUserMessageParts", () => {
       },
     ]);
     expect(got.chips[0]).toMatchObject({ kind: "path-file", rootId: "root-app" });
-    expect(transcriptChipTarget(got.chips[0]!)).toEqual({
-      path: "@app/src/a.ts",
-      rootId: "root-app",
+    expect(transcriptChipTarget(got.chips[0]!)).toBeNull();
+    expect(
+      transcriptChipTarget(got.chips[0]!, [
+        { id: "root-main", path: "/repo", label: "repo", is_primary: true },
+        { id: "root-app", path: "/app", label: "app", is_primary: false },
+      ]),
+    ).toEqual({
+      address: { kind: "exact", rootId: "root-app", path: "src/a.ts" },
       entryKind: "file",
       startLine: undefined,
       endLine: undefined,
@@ -255,7 +260,7 @@ describe("transcriptChipTarget", () => {
         chip({ path: "src/main.go", startLine: 12, endLine: 20 }),
       ),
     ).toEqual({
-      path: "src/main.go",
+      address: { kind: "display", path: "src/main.go" },
       entryKind: "file",
       startLine: 12,
       endLine: 20,
@@ -265,7 +270,10 @@ describe("transcriptChipTarget", () => {
   it("opens a path-folder as a folder", () => {
     expect(
       transcriptChipTarget(chip({ kind: "path-folder", path: "internal/db" })),
-    ).toEqual({ path: "internal/db", entryKind: "folder" });
+    ).toEqual({
+      address: { kind: "display", path: "internal/db" },
+      entryKind: "folder",
+    });
   });
 
   it("returns null for payload attachments, whose body lives in host data", () => {
@@ -287,7 +295,13 @@ describe("transcriptChipTarget", () => {
     ).toBeNull();
   });
 
-  it("returns null when the path is blank", () => {
-    expect(transcriptChipTarget(chip({ path: "   " }))).toBeNull();
+  it("returns null when the path is empty, while keeping space-only filenames", () => {
+    expect(transcriptChipTarget(chip({ path: "" }))).toBeNull();
+    expect(transcriptChipTarget(chip({ path: " " }))).toEqual({
+      address: { kind: "display", path: " " },
+      entryKind: "file",
+      startLine: undefined,
+      endLine: undefined,
+    });
   });
 });

@@ -69,7 +69,7 @@ modelIndependentWebE2e("duplicate file names and a pending destination retain un
     await page.evaluate(async ({ projectId, rootId }) => {
       const moduleUrl = "/src/platform/navigation/open-source.ts";
       const { openSourceLocation } = await import(/* @vite-ignore */ moduleUrl) as typeof import("../src/platform/navigation/open-source.ts");
-      void openSourceLocation({ projectId, rootId, path: "src/AGENTS.md", intent: "permanent" });
+      void openSourceLocation({ projectId, address: { kind: "exact", rootId, path: "src/AGENTS.md" }, intent: "permanent" });
     }, { projectId: project.id, rootId: project.roots[0]!.id });
     const rootTab = page.locator('[data-testid="files-tab"][data-path="AGENTS.md"]');
     const sourceTab = page.locator('[data-testid="files-tab"][data-path="src/AGENTS.md"]');

@@ -2,8 +2,12 @@ import { openSourceLocation, type SourceNavigationAction } from "../../platform/
 import { clickSelectedText } from "../../platform/interaction/selection-gesture.ts";
 import { escapeHtml } from "./html-escape.ts";
 import {
+  displaySourcePath,
+  exactRootAddress,
+  resolveExactRootPath,
   resolveProjectFile,
   type ResolveProjectRoot,
+  type SourcePathAddress,
 } from "../../api/project-path.ts";
 import type {
   ContextMenuAnchor,
@@ -150,9 +154,8 @@ function sourcePathButtonFromEvent(
   projectId?: string,
 ): {
   button: HTMLElement;
-  path: string;
+  address: SourcePathAddress;
   projectId: string;
-  rootId?: string;
   jobId?: string;
   entryKind: "file" | "folder";
   line?: number;
@@ -164,7 +167,7 @@ function sourcePathButtonFromEvent(
   const button = target.closest("[data-den-source-path]");
   if (!(button instanceof HTMLElement)) return null;
 
-  const path = button.getAttribute("data-den-source-path")?.trim();
+  const path = button.getAttribute("data-den-source-path") ?? "";
   const id = (button.getAttribute("data-project-id") ?? projectId)?.trim();
   const lineAttr = button.getAttribute("data-den-source-line");
   const endAttr = button.getAttribute("data-den-source-end-line");
@@ -181,7 +184,8 @@ function sourcePathButtonFromEvent(
   const endNum = Number(endAttr ?? "");
   const endLine =
     Number.isFinite(endNum) && endNum > 0 ? endNum : undefined;
-  return { button, path, projectId: id, rootId, jobId, entryKind, line, endLine };
+  const address = rootId ? exactRootAddress(rootId, path) : displaySourcePath(path);
+  return { button, address, projectId: id, jobId, entryKind, line, endLine };
 }
 
 export function onMarkdownProjectPathLinkClick(
@@ -203,10 +207,11 @@ export function onMarkdownProjectPathLinkClick(
   void openSourceLocation({
     intent: "permanent",
     projectId: hit.projectId,
-    rootId: hit.rootId,
-    activeRootId,
+    address:
+      hit.address.kind === "exact"
+        ? hit.address
+        : displaySourcePath(hit.address.path, activeRootId),
     jobId: hit.jobId,
-    path: hit.path,
     entryKind: hit.entryKind,
     line: hit.line,
     endLine: hit.endLine,
@@ -229,14 +234,15 @@ export function markdownProjectPathLinkContextMenu(
   const anchor = event.target instanceof Element ? event.target.closest("[data-den-navigation-reference]") : null;
   const referenceId = anchor?.getAttribute("data-den-navigation-reference");
   const hit = sourcePathButtonFromEvent(event, opts.projectId);
-  const outside = hit ? isOutsideRoot(hit.projectId, hit.rootId) : false;
+  const hitRootId = hit?.address.kind === "exact" ? hit.address.rootId : undefined;
+  const outside = hit ? isOutsideRoot(hit.projectId, hitRootId) : false;
   const referenceMenu = () => {
     if (!anchor || !referenceId || !opts.onReferenceAction) return null;
     event.preventDefault();
     event.stopPropagation();
     return { anchor: { x: event.clientX, y: event.clientY }, items: pathMenuItems({
       absoluteTestId: "path-menu-copy-path", relativeTestId: "path-menu-copy-relative-path",
-      copyAbsolute: hit && outside ? () => copyToClipboard(outsideHostPath(hit.path)) : undefined,
+      copyAbsolute: hit && outside ? () => copyToClipboard(outsideHostPath(hit.address.path)) : undefined,
       open: { testId: "path-menu-open", onSelect: () => opts.onReferenceAction?.(anchor, referenceId, "open") },
       revealInTree: !anchor.getAttribute("data-den-source-job-id") ? {
         testId: "path-menu-reveal-tree", onSelect: () => opts.onReferenceAction?.(anchor, referenceId, "reveal"),
@@ -248,13 +254,14 @@ export function markdownProjectPathLinkContextMenu(
   const refs = opts.rootRefs ?? [];
   if (refs.length === 0) return referenceMenu();
 
-  const resolved = resolveProjectFile(
-    {
-      roots: hit.rootId ? refs.filter((ref) => ref.id === hit.rootId) : refs,
-      activeRootId: hit.rootId ? undefined : opts.activeRootId,
-    },
-    hit.path,
-  );
+  const resolved =
+    hit.address.kind === "exact"
+      ? (() => {
+          const exactAddr = hit.address;
+          const pinned = refs.find((ref) => ref.id === exactAddr.rootId);
+          return pinned ? resolveExactRootPath(pinned, exactAddr) : { error: "no_roots" as const };
+        })()
+      : resolveProjectFile({ roots: refs, activeRootId: opts.activeRootId }, hit.address.path);
   if ("error" in resolved) return referenceMenu();
 
   event.preventDefault();
@@ -278,10 +285,11 @@ export function markdownProjectPathLinkContextMenu(
         void openSourceLocation({
           intent: "permanent",
           projectId: hit.projectId,
-          rootId: hit.rootId,
-          activeRootId: hit.rootId ? undefined : opts.activeRootId,
+          address:
+            hit.address.kind === "exact"
+              ? hit.address
+              : displaySourcePath(hit.address.path, opts.activeRootId),
           jobId: hit.jobId,
-          path: hit.path,
           entryKind: hit.entryKind,
           line: hit.line,
           endLine: hit.endLine,

@@ -47,8 +47,6 @@ var persistenceSharedDirs = []invariants.Invariant{{
 	Claim:   "Only verified promotion cleanup and project storage teardown remove project trees.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/project")},
 	Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "internal/project/host_data.go:RemoveDraftScratch", Reason: "explicit deletion of draft storage"},
-		{Call: "check", Finding: "violation", Key: "internal/project/host_data.go:ReconcileHostStorage", Reason: "prunes storage after checking live project IDs"},
 		{Call: "check", Finding: "violation", Key: "internal/project/promotion_removal.go:(*PromotionEngine).remove", Reason: "binds the inspected entries and root identity to conditional removal"},
 	},
 	Check: func(r *invariants.Run) {

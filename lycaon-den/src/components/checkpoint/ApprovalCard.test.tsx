@@ -144,7 +144,7 @@ describe("ApprovalCard approval plan", () => {
     await Promise.resolve();
     expect(openSourceLocation).toHaveBeenCalledWith({
       projectId: "proj-1",
-      path: ".env.local",
+      address: { kind: "display", path: ".env.local" },
       line: 7,
       intent: "permanent",
     });

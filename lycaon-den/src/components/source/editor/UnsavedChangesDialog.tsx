@@ -6,6 +6,7 @@ import { createModalFocusTrap } from "../../../platform/interaction/modal-focus-
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { Scrollport } from "../../primitives/Scrollport.tsx";
 import { multiFileDirtyDialogBody } from "../../../files/tabs/files-tab-strip.ts";
+import { formatDistinctFileName } from "../../../files/components/project-files-model.ts";
 
 /** What the user was doing when the dirty guard interrupted them. */
 export type UnsavedChangesIntent =
@@ -127,7 +128,7 @@ export function UnsavedChangesDialog(props: Props) {
                       axis="both"
                     >
                       <For each={body().listed}>
-                        {(name) => <li>{name}</li>}
+                        {(name) => <li>{formatDistinctFileName(name)}</li>}
                       </For>
                     </Scrollport>
                     <Show when={body().andMore > 0}>

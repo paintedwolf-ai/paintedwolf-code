@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectRoot, SourceDirListing } from "../../api/types.ts";
 import { MoveSourceDialog, type MoveSourceState } from "./MoveSourceDialog.tsx";
+
+afterEach(cleanup);
 
 const project = "move-dialog-tests";
 const root = "root-1";
@@ -147,5 +149,38 @@ describe("MoveSourceDialog destination coherence", () => {
     resolveDocs(listing("docs", []));
     await waitFor(() => expect(screen.getByText("Destination: @repo/docs")).toBeTruthy());
     expect((screen.getByTestId("files-move-confirm") as HTMLButtonElement).disabled).toBe(true); // original parent of docs/readme.md
+  });
+
+  it("quotes filenames and folder names with leading or trailing spaces", async () => {
+    const browse = vi.fn(async () => ({
+      workspace_id: "ws-1",
+      root_id: "r1",
+      dir: ".",
+      watch_complete: true,
+      entries: [
+        { name: " ", is_dir: true },
+        { name: "sub", is_dir: true },
+      ],
+    }));
+
+    render(() => (
+      <MoveSourceDialog
+        projectId="proj-1"
+        state={{ rootId: "r1", path: " z", isDir: false }}
+        roots={[{ id: "r1", path: "/repo", label: "repo", is_primary: true, added_at: "2026-01-01T00:00:00Z", kind: "attached" }]}
+        browse={browse}
+        busy={false}
+        error={null}
+        onCancel={() => {}}
+        onMove={() => {}}
+      />
+    ));
+
+    expect(screen.getByRole("heading").textContent).toBe("Move “ z”");
+    const folders = await screen.findAllByTestId("files-move-folder");
+    expect(folders.map((el) => el.querySelector(".den-dialog__row-title")?.textContent)).toEqual([
+      "“ ”",
+      "sub",
+    ]);
   });
 });
