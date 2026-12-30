@@ -1255,7 +1255,7 @@
     },
     {
       "tool": "process_signal",
-      "retired_approval_names": ["command_stop"],
+      "retired_job_names": ["command_stop"],
       "owner": "processes",
       "disposition": "replace-routine-schema",
       "command": "kill",

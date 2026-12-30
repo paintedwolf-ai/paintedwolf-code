@@ -98,8 +98,11 @@ func (e *Approvals) awaitApproval(
 		}
 		tcPtr.Host.BoundPython = &boundInv
 	}
-	if op := tc.Invocation.NativeOperation; e.stoppedJobs != nil && op != nil && op.Command() == "kill" {
-		action.Presentation.Jobs = e.stoppedJobs(tc.Identity.SessionID, stopOperands(args))
+	if op := tc.Invocation.NativeOperation; op != nil {
+		action.Invocation.NativeCommand = op.Command()
+		if e.stoppedJobs != nil && op.Command() == "kill" {
+			action.Presentation.Jobs = e.stoppedJobs(tc.Identity.SessionID, stopOperands(args))
+		}
 	}
 	return e.awaitActionApproval(ctx, action, args, tc, approvalResult)
 }

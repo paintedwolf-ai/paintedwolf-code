@@ -42,6 +42,7 @@ type ActionInvocation struct {
 	NativeInputs  *NativeActionInputs `json:"-"`
 	BoundStages   []toolcontract.ExecutionStage
 	Tool          string
+	NativeCommand string // The bound form of Tool, independent of display arguments.
 	EntryTool     string // the program entry that reached Tool; tool rules match either
 	Args          map[string]any
 	Files         []string
