@@ -532,7 +532,6 @@ func (r Reach) FilterReadRows(rel Name, rows []ReadRow, req Request, scopeVal st
 		}
 	}
 	width, _ := r.Topology.Width(rel, scopeVal)
-	widened := width == WidthProject || width == WidthAll
 	out := make([]ReadRow, 0, len(rows))
 	droppedOther := false
 	droppedWorker := false
@@ -541,7 +540,7 @@ func (r Reach) FilterReadRows(rel Name, rows []ReadRow, req Request, scopeVal st
 		idVals = make([]string, len(idIdx))
 	}
 	for _, row := range rows {
-		permitted, workerOnly := r.rowReachDecision(meta, row.Values, cols, widened)
+		permitted, workerOnly := r.rowReachDecision(meta, row.Values, cols, width)
 		if permitted {
 			out = append(out, row)
 			continue
@@ -575,7 +574,7 @@ func textAt(row []any, idx int) string {
 	return s
 }
 
-func (r Reach) rowReachDecision(meta Relation, row []any, cols authorityColumns, widened bool) (permitted bool, workerOnly bool) {
+func (r Reach) rowReachDecision(meta Relation, row []any, cols authorityColumns, width Width) (permitted bool, workerOnly bool) {
 	top := r.Topology
 	// Visible-root filter applies whenever a row carries a root_id and VisibleRoots is configured.
 	// It knows this project's folders only: a read of every project is judged by the
@@ -590,7 +589,7 @@ func (r Reach) rowReachDecision(meta Relation, row []any, cols authorityColumns,
 	narrowed := top.IsWorker && IsWorkerNarrowed(meta.Name)
 	switch meta.Kind {
 	case SessionKind:
-		if widened {
+		if width == WidthProject || width == WidthAll {
 			return true, false
 		}
 		if !top.ownsSessionAndWorker(cols.session >= 0, sid, wid) {
