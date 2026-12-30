@@ -152,6 +152,7 @@ var refusalPrecedence = []RefusalReason{
 	RefusalNoChangeSource,
 	RefusalRelationNotWatchable,
 	RefusalRelationRemoved,
+	RefusalRecordsUnavailable,
 	RefusalKindRequired,
 	RefusalFeedsOwnDelivery,
 	RefusalTempObject,
@@ -175,7 +176,6 @@ var refusalPrecedence = []RefusalReason{
 	RefusalUnstableOrder,
 	RefusalTransitionKey,
 	RefusalBudget,
-	RefusalRecordsUnavailable,
 }
 
 // RefusalRank returns the precedence rank of r (lower wins).

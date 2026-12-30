@@ -306,8 +306,8 @@ func TestWatchRefusesRelationsWithoutAnOwner(t *testing.T) {
 			continue
 		}
 		_, refusal := f.admit(t, f.request(f.operand(relation), "SELECT * FROM "+string(relation.Name)))
-		if refusal == nil || refusal.CatalogReason != sqlshape.NonWatchableWithheld {
-			t.Errorf("%s: refusal = %+v, want withheld", relation.Name, refusal)
+		if refusal == nil || refusal.Reason != sqlshape.RefusalRecordsUnavailable {
+			t.Errorf("%s: refusal = %+v, want unavailable", relation.Name, refusal)
 		}
 	}
 }
@@ -741,5 +741,31 @@ func TestWatchKeySeparatesRoundMessagesAndRejectsDuplicateRows(t *testing.T) {
 	testutil.FailErr(t, "register duplicate worker message", err)
 	if view.Refusal == nil || view.Refusal.Reason != sqlshape.RefusalTransitionKey || refusal == nil || refusal.Reason != view.Refusal.Reason {
 		t.Fatalf("duplicate key preview %+v, registration %v", view, refusal)
+	}
+}
+
+func TestReadinessWithoutAReaderCannotSatisfyAnAbsence(t *testing.T) {
+	f := newWatchReadFixture(t, noReaders, recordrelations.Kinds()...)
+	e := queryengine.NewEngine(queryengine.Config{Clock: f.clock, Catalog: f.catalog, Evaluator: f.evaluator})
+	req := f.request("$db/records.db", "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM endpoint_readiness WHERE target = ? AND ready = 0)")
+	req.Params = []sqlshape.ParamValue{sqlshape.TextParam("http://localhost:8010/")}
+	preview, err := e.Preview(t.Context(), f.route, req)
+	testutil.FailErr(t, "preview", err)
+	if preview.Admitted || preview.Refusal == nil || preview.Refusal.Reason != sqlshape.RefusalRecordsUnavailable {
+		t.Fatalf("preview without a reader: %+v", preview)
+	}
+	in := queryengine.RegisterInput{Route: f.route, WatchID: "service", Handle: "w_service", Request: req}
+	result, refusal, err := e.Register(t.Context(), in)
+	testutil.FailErr(t, "register", err)
+	if refusal == nil || refusal.Reason != sqlshape.RefusalRecordsUnavailable || len(result.Fires) != 0 || e.Live(in.WatchID) {
+		t.Fatalf("registration without a reader: %+v, refusal %+v", result, refusal)
+	}
+	f.tools.Host.RecordReaders.EndpointReadiness = func(context.Context, recordrelations.Request) ([]recordrelations.EndpointReadinessRow, []recordrelations.Incomplete, error) {
+		return nil, nil, nil
+	}
+	preview, err = e.Preview(t.Context(), f.route, req)
+	testutil.FailErr(t, "preview with an empty reader", err)
+	if !preview.Admitted || preview.HoldsNow == nil || !*preview.HoldsNow || !preview.Complete {
+		t.Fatalf("preview with no rows from the reader: %+v", preview)
 	}
 }

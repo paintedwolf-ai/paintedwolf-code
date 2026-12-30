@@ -179,12 +179,15 @@ func checkAuthorizerStructure(req AnalyzeRequest, auth AuthorizerFacts, rc *refu
 			}
 		}
 	}
-	if absent := slices.Concat(auth.Withheld, auth.Unserved); len(absent) > 0 {
+	if absent := auth.Withheld; len(absent) > 0 {
 		rc.add(Refusal{
 			Reason:        RefusalRelationNotWatchable,
 			Relation:      absent[0],
 			CatalogReason: NonWatchableWithheld,
 		})
+	}
+	if len(auth.Unserved) > 0 {
+		rc.add(Refusal{Reason: RefusalRecordsUnavailable, Relation: auth.Unserved[0]})
 	}
 }
 

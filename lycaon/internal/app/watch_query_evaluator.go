@@ -110,8 +110,8 @@ func (e *appWatchQueryEvaluator) Authorize(ctx context.Context, route queryengin
 	return sqlshape.AuthorizerFacts{}, err
 }
 
-// prepareWatch compiles a statement and reports its read set. A relation the
-// recipient may not read, or that no owner serves here, is withheld.
+// prepareWatch distinguishes a read outside the recipient's reach from a
+// permitted read whose owner is unavailable.
 func prepareWatch(reader *watchReader, req sqlshape.AnalyzeRequest) (*shell.Prepared, sqlshape.AuthorizerFacts, error) {
 	prepared, err := reader.Prepare(req.SQL)
 	if denied, ok := shell.RecordsDenied(err); ok {
