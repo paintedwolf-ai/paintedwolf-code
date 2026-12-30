@@ -225,7 +225,13 @@ func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, sessionID, p
 	if err != nil {
 		return evidence.ExternalContent{}, err
 	}
-	return evidence.ExternalCustody(metaLedger, custodyQueryKeys(roots, paths)), nil
+	keys := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if key := evidence.CustodyKey(roots, p); key != "" {
+			keys = append(keys, key)
+		}
+	}
+	return evidence.ExternalCustody(metaLedger, keys), nil
 }
 
 // AbandonProgramPublication is the single operation for giving up a preparing
