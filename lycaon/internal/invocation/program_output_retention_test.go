@@ -194,9 +194,9 @@ func TestBatchReleaseOfSharedTextFreesAllRowsAndFiles(t *testing.T) {
 			}
 			space := f.recorder.OutputSpace(f.session, outputspace.Limits{Total: keptBefore, Result: 0, Start: 0})
 			testutil.FailErr(t, "connect output space", space.Connect(t.Context(), f.outputs.Remove))
-			release, err := space.ReserveText(t.Context(), keptBefore)
-			testutil.FailErr(t, "evict shared batch", err)
-			release()
+			reservation := space.NewKeptHold()
+			testutil.FailErr(t, "evict shared batch", reservation.ReserveText(t.Context(), keptBefore))
+			reservation.Close()
 
 			var keptAfter int64
 			testutil.FailErr(t, "sum kept after", f.database.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(retained_bytes), 0) FROM invocation_program_outputs`).Scan(&keptAfter))
@@ -221,20 +221,6 @@ func TestBatchReleaseOfSharedTextFreesAllRowsAndFiles(t *testing.T) {
 }
 
 type spaceAdmission struct{ space *outputspace.Space }
-
-func (a spaceAdmission) ReserveKept(ctx context.Context, part tooloutput.KeptPart, bytes int64) (func(), error) {
-	if part == tooloutput.KeptText {
-		return a.space.ReserveText(ctx, bytes)
-	}
-	return a.space.ReserveEntry(ctx, bytes)
-}
-
-func (a spaceAdmission) ReserveFreeKept(ctx context.Context, part tooloutput.KeptPart, bytes int64) (func(), error) {
-	if part == tooloutput.KeptText {
-		return a.space.ReserveFreeText(ctx, bytes)
-	}
-	return a.space.ReserveFreeEntry(ctx, bytes)
-}
 
 func (a spaceAdmission) NewKeptHold() tooloutput.KeptHold {
 	return &spaceKeptHoldAdapter{hold: a.space.NewKeptHold()}

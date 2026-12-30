@@ -158,40 +158,6 @@ func (s *sessionOutputResources) ReserveProgramState(ctx context.Context, n int6
 	return release, err
 }
 
-// ReserveSpill admits the working files of a running program, making room if
-// needed.
-func (s *sessionOutputResources) ReserveSpill(ctx context.Context, n int64) (func(), error) {
-	release, err := s.space.ReserveRunning(ctx, n)
-	return release, spaceLimit(err)
-}
-
-// ReserveFreeSpill admits working files of a running program from free room
-// only.
-func (s *sessionOutputResources) ReserveFreeSpill(ctx context.Context, n int64) (func(), error) {
-	release, err := s.space.ReserveFreeRunning(ctx, n)
-	return release, spaceLimit(err)
-}
-
-// ReserveKept admits what an output leaves on disk, making room if needed.
-func (s *sessionOutputResources) ReserveKept(ctx context.Context, part tooloutput.KeptPart, n int64) (func(), error) {
-	reserve := s.space.ReserveEntry
-	if part == tooloutput.KeptText {
-		reserve = s.space.ReserveText
-	}
-	release, err := reserve(ctx, n)
-	return release, spaceLimit(err)
-}
-
-// ReserveFreeKept admits bytes in advance from free room only.
-func (s *sessionOutputResources) ReserveFreeKept(ctx context.Context, part tooloutput.KeptPart, n int64) (func(), error) {
-	reserve := s.space.ReserveFreeEntry
-	if part == tooloutput.KeptText {
-		reserve = s.space.ReserveFreeText
-	}
-	release, err := reserve(ctx, n)
-	return release, spaceLimit(err)
-}
-
 func (s *sessionOutputResources) NewKeptHold() tooloutput.KeptHold {
 	return &spaceKeptHold{hold: s.space.NewKeptHold()}
 }

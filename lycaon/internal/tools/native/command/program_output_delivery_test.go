@@ -320,9 +320,9 @@ func TestRetentionQuotaKeepsTypedScreenedPrefix(t *testing.T) {
 	}
 	testutil.FailErr(t, "release retained prefix", spill.Close())
 	testutil.FailErr(t, "release raw stage", stream.Close())
-	release, err := account.ReserveKept(t.Context(), tooloutput.KeptEntry, total)
-	testutil.FailErr(t, "reserve the whole space again", err)
-	release()
+	hold := account.NewKeptHold()
+	testutil.FailErr(t, "reserve the whole space again", hold.ReserveKept(t.Context(), tooloutput.KeptEntry, total))
+	hold.Close()
 }
 
 func TestRejectOutputScreenLimitPreservesExitAndAvailableOutput(t *testing.T) {
@@ -1117,11 +1117,11 @@ func (a *trackingSpillAdmission) ReserveFreeKept(_ context.Context, _ tooloutput
 }
 
 func (a *trackingSpillAdmission) NewKeptHold() tooloutput.KeptHold {
-	return tooloutput.NewSimpleKeptHold(a)
+	return testutil.NewKeptHold(a.ReserveKept, a.ReserveFreeKept)
 }
 
 func (a *trackingSpillAdmission) NewSpillHold() tooloutput.SpillHold {
-	return tooloutput.NewSimpleSpillHold(a)
+	return testutil.NewSpillHold(a.ReserveSpill, a.ReserveFreeSpill)
 }
 
 func (a *trackingSpillAdmission) ReserveProgramState(_ context.Context, n int64) (func(), error) {

@@ -26,11 +26,6 @@ func ScreenedReader(reader io.ReadCloser) ScreenedStream { return ScreenedStream
 
 // SpillAdmission reserves the working files of a running program.
 type SpillAdmission interface {
-	// ReserveSpill admits working-file bytes that are present, making room if needed.
-	ReserveSpill(context.Context, int64) (release func(), err error)
-	// ReserveFreeSpill admits working-file bytes in advance from free room only,
-	// never releasing kept output.
-	ReserveFreeSpill(context.Context, int64) (release func(), err error)
 	// NewSpillHold opens a multi-part reservation whose parts release together.
 	NewSpillHold() SpillHold
 }
