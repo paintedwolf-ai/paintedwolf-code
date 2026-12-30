@@ -683,6 +683,22 @@ export function isApiErrorCodeProviderTransient(value: string | undefined): bool
  * refused_before_write: The host refused the request before committing any
  * write.
  */
+export const API_ERROR_CODE_REFUSED_BEFORE_WRITE_VALUES = [
+  "unsupported_media_type",
+  "method_not_allowed",
+  "body_too_large",
+  "invalid_json",
+  "invalid_request",
+  "project_settings_need_repair",
+  "project_fields_forbidden",
+  "unauthorized",
+  "forbidden",
+] as const satisfies readonly ApiErrorCode[];
+
+/**
+ * refused_before_write: The host refused the request before committing any
+ * write.
+ */
 export function isApiErrorCodeRefusedBeforeWrite(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("refused_before_write");
 }
