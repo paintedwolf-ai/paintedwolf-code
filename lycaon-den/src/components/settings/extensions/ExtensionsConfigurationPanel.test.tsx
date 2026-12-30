@@ -643,6 +643,7 @@ describe("ExtensionsConfigurationPanel", () => {
     setCatalogRevision("rev-3");
     flush();
 
+    await waitFor(() => expect(getContributions).toHaveBeenCalledTimes(3));
     await waitFor(() =>
       expect(
         (screen.getByTestId("extensions-configuration-input-acme/a:one") as HTMLInputElement)
@@ -694,6 +695,7 @@ describe("ExtensionsConfigurationPanel", () => {
     setCatalogRevision("A");
     flush();
 
+    await waitFor(() => expect(getContributions).toHaveBeenCalledTimes(3));
     await waitFor(() =>
       expect(
         (screen.getByTestId("extensions-configuration-input-acme/a:one") as HTMLInputElement)
