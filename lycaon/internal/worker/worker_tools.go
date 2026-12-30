@@ -395,6 +395,8 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 	var refusal *workerops.Refusal
 	var stale *workerops.StaleRoundError
 	switch {
+	case errors.Is(err, workerops.ErrRoundCanceled):
+		return roundCanceledReject(tool, worker)
 	case errors.As(err, &stale):
 		return &toolrejection.ToolReject{
 			Code: policycode.InstructWorkerStaleRound, BeforeEffect: true,
@@ -456,4 +458,8 @@ func firstOf(s []string) string {
 		return ""
 	}
 	return s[0]
+}
+
+func roundCanceledReject(tool, worker string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{Code: policycode.WorkerRoundCanceled, Data: map[string]any{"tool": tool, "worker": worker}}
 }
