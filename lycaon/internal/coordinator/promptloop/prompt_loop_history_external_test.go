@@ -31,10 +31,10 @@ func TestLoopProseFinishInputOmitsToolsOnFirstTurn(t *testing.T) {
 	sess.ParentSessionID = "parent-1"
 	sess.AgentType = orchestration.ProfileImplementer
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register read", reg.Register("read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		readCalls++
 		return "ok", nil
-	})
+	}))
 	deps := promptloop.StoreDeps(sessionStore)
 	deps.Model.LLM = client
 	deps.Context.Policy = &fixedToolPolicy{metas: []tools.ToolMeta{{Name: "read"}}}
@@ -52,8 +52,8 @@ func TestLoopProseFinishInputOmitsToolsOnFirstTurn(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "loop.Run failed", err)
-	if len(client.toolsPerRequest) != 1 || client.toolsPerRequest[0] != 1 {
-		t.Fatalf("toolsPerRequest = %v want one request offering complete_leg", client.toolsPerRequest)
+	if len(client.requests) != 1 || len(client.requests[0].Tools) != 1 || client.requests[0].Tools[0].Name != "complete_leg" {
+		t.Fatalf("request tools = %+v, want exactly [complete_leg]", client.requests)
 	}
 	if readCalls != 0 {
 		t.Fatalf("prose-finish turn executed %d read calls", readCalls)

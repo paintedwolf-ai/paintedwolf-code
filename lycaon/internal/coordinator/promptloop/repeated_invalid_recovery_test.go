@@ -146,21 +146,25 @@ func TestRepeatedInvalidCommandBoundsDispatchAndReturnsTypedFailure(t *testing.T
 	if !repeatErr.Recoverable() || repeatErr.Tool != "command" || repeatErr.Code != "TOOL_ARGS_INVALID" || repeatErr.ResponseCount != 2 {
 		t.Fatalf("unexpected repeatErr: %+v", repeatErr)
 	}
+	if len(repeatErr.MissingFields) != 1 || repeatErr.MissingFields[0] != "command" {
+		t.Fatalf("repeatErr.MissingFields = %v, want [command]", repeatErr.MissingFields)
+	}
 
-	// Verify the first rejection gave an actionable correction mentioning the missing field.
+	// Verify the first rejection (linked to tc-1) gave an actionable correction mentioning the missing field.
 	msgs, getErr := msgStore.Transcript.GetMessages(context.Background(), sess.ID)
 	testutil.FailErr(t, "get messages", getErr)
-	sawMissingField := false
+	sawFirstRejection := false
 	for _, m := range msgs {
-		if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.Outcome == api.ToolResultOutcomeRejected {
-			if strings.Contains(m.Content, "command") {
-				sawMissingField = true
-				break
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == "tc-1" {
+			if m.ToolResult.Outcome != api.ToolResultOutcomeRejected || !strings.Contains(m.Content, "command") {
+				t.Fatalf("first rejection (tc-1) = outcome=%q content=%q, want rejected naming 'command'", m.ToolResult.Outcome, m.Content)
 			}
+			sawFirstRejection = true
+			break
 		}
 	}
-	if !sawMissingField {
-		t.Fatal("expected first TOOL_ARGS_INVALID rejection to name missing required field 'command'")
+	if !sawFirstRejection {
+		t.Fatal("expected first TOOL_ARGS_INVALID rejection for tc-1 naming missing required field 'command'")
 	}
 }
 
@@ -325,6 +329,12 @@ func TestRepeatedInvalidRecoveryIsolatesSimultaneousSessionsWithSharedCallID(t *
 	// with different malformed raw payloads must not overwrite each other's diagnostics.
 	errCh := make(chan error, 2)
 	runOne := func(digest1, digest2 string, expectRepeat bool) {
+		sent := false
+		defer func() {
+			if !sent {
+				errCh <- fmt.Errorf("worker setup exited before completion")
+			}
+		}()
 		reg := newRecoveryTestRegistry(t, func(args map[string]any) (string, error) {
 			return "ok", nil
 		})
@@ -349,13 +359,16 @@ func TestRepeatedInvalidRecoveryIsolatesSimultaneousSessionsWithSharedCallID(t *
 		_, _, _, err := runRecoveryLoop(t, reg, client)
 		if expectRepeat {
 			if _, ok := errors.AsType[*promptloop.RepeatedInvalidToolCallError](err); !ok {
+				sent = true
 				errCh <- fmt.Errorf("expected RepeatedInvalidToolCallError, got %T (%w)", err, err)
 				return
 			}
 		} else if err != nil {
+			sent = true
 			errCh <- fmt.Errorf("expected clean recovery for distinct digests, got %w", err)
 			return
 		}
+		sent = true
 		errCh <- nil
 	}
 

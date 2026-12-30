@@ -105,17 +105,20 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 				return slices.ContainsFunc(offered, func(m tools.ToolMeta) bool { return m.Name == name })
 			}
 
+			surf, surfErr := cat.Surface(surfaceID)
+			testutil.FailErr(t, "cat.Surface "+surfaceID, surfErr)
+
 			wantFloorWatch := floorSurfaces[surfaceID]
 			if hasTool("watch") != wantFloorWatch {
 				t.Fatalf("surface %s (watches=%d): watch offered=%v, want %v", surfaceID, watchesCount, hasTool("watch"), wantFloorWatch)
 			}
 
-			wantControl := watchesCount > 0 && surface.AllowsWatchManagement(surfaceID)
+			wantControl := watchesCount > 0 && surf.WatchManagement
 			if hasTool("watch_control") != wantControl {
-				t.Fatalf("surface %s (watches=%d): watch_control offered=%v, want %v", surfaceID, watchesCount, hasTool("watch_control"), wantControl)
+				t.Fatalf("surface %s (watches=%d): watch_control offered=%v, want %v (catalog watch_management=%v)", surfaceID, watchesCount, hasTool("watch_control"), wantControl, surf.WatchManagement)
 			}
 
-			if watchesCount > 0 && surface.AllowsWatchManagement(surfaceID) && waitAddressableOnBase && !hasTool("wait") {
+			if watchesCount > 0 && surf.WatchManagement && waitAddressableOnBase && !hasTool("wait") {
 				t.Fatalf("surface %s (watches=%d): wait was addressable on base plan and must promote", surfaceID, watchesCount)
 			}
 			if watchesCount > 0 && !waitAddressableOnBase && hasTool("wait") {
