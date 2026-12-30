@@ -246,10 +246,12 @@ func TestLoopReloadsHistoryAfterToolBatchCompaction(t *testing.T) {
 		return out, nil
 	}
 	loop := promptloop.NewPromptLoopForTest(deps)
+	initialHistory := userHistory("go")
+	testutil.FailErr(t, "seed user history", store.Transcript.AppendMessages(ctx, sess.ID, initialHistory...))
 	result, err := loop.Run(ctx, promptloop.PromptRunInput{
 		SessionID: sess.ID,
 		Session:   sess,
-		History:   userHistory("go"),
+		History:   initialHistory,
 		ProfileID: "coordinator",
 		ToolCtx: tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: sess.ID},

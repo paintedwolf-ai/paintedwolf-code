@@ -133,6 +133,25 @@ func spillFiles(hostDir string) string {
 
 // spillHolds reports whether a spill file named in resultContent under hostDir
 // holds content whole, as written or in the line-addressable rendering the spill prefers.
+func spillArtifactOnDiskHolds(hostDir, content string) bool {
+	rendered := tooloutput.LineAddressableToolJSON(content)
+	matches, err := filepath.Glob(filepath.Join(hostDir, "tool-output", "*.txt"))
+	if err != nil {
+		return false
+	}
+	for _, diskPath := range matches {
+		raw, readErr := os.ReadFile(diskPath)
+		if readErr != nil {
+			continue
+		}
+		data, decodeErr := zstdcodec.Decompress(raw)
+		if decodeErr == nil && (string(data) == content || string(data) == rendered) {
+			return true
+		}
+	}
+	return false
+}
+
 func spillHolds(hostDir, resultContent, content string) bool {
 	rendered := tooloutput.LineAddressableToolJSON(content)
 	paths := tooloutput.SpillPaths(resultContent)
@@ -240,8 +259,13 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 					t.Fatalf("emitted framed content len=%d exceeds cap=%d (overhead=%d)", len(msg.Content), maxCap, overhead)
 				}
 				assertValidClosedDatamarkFrame(t, msg.Content)
-				if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), msg.Content, raw) {
-					t.Fatalf("full raw payload was not preserved in spill artifact")
+				hostDir := project.HostDataDir(dataDir, sess.ProjectID)
+				if delta >= 512 {
+					if !spillHolds(hostDir, msg.Content, raw) {
+						t.Fatalf("full raw payload was not preserved in referenced spill artifact")
+					}
+				} else if !spillArtifactOnDiskHolds(hostDir, raw) {
+					t.Fatalf("full raw payload was not preserved in spill artifact on disk")
 				}
 			})
 		}

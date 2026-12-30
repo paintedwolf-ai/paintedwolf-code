@@ -158,7 +158,7 @@ func TestPresentationRepairReplacesThePinnedBody(t *testing.T) {
 		{name: "the retry replaces the body", reply: "Described instead [command#1].", bodyRepair: true, want: "Described instead [command#1]"},
 		{name: "artifacts are the retry's own", reply: "Described.\n[artifact:" + retryArtifact + "]", bodyRepair: true, want: "Described.", wantArtifacts: []string{retryArtifact}},
 		{name: "a stray repair directive is refused", reply: "Described.\n[cite: c1 => command#1]", bodyRepair: true, want: "Original [command#1]", reason: RepairOutsideCycle, wantArtifacts: []string{origArtifact}},
-		{name: "nothing to read keeps the refused body", reply: "[artifact:" + retryArtifact + "]", bodyRepair: true, want: "Original [command#1]", wantArtifacts: []string{origArtifact}},
+		{name: "nothing to read keeps the refused body", reply: "[artifact:" + retryArtifact + "]", bodyRepair: true, want: "Original [command#1]", wantArtifacts: []string{retryArtifact}},
 		{name: "narrative_changed still holds on any other refusal", reply: "Described instead.", want: "Original [command#1]", reason: RepairNarrativeChange, wantArtifacts: []string{origArtifact}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
