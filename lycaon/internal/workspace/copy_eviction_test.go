@@ -102,6 +102,21 @@ func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
 			testutil.FailErr(t, "disconnect retained copy", mgr.SettleBranchRuntime(ctx, root, nil).Report())
 		})
 	}
+
+	t.Run("evicts clean published copy", func(t *testing.T) {
+		ctx, source := t.Context(), materializedSource(t)
+		mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+		current, err := mgr.CreateWorkerWorkspace(ctx, source, "clean")
+		testutil.FailErr(t, "prepare copy", err)
+		file := filepath.Join(current.Root, "main.go")
+		testutil.FailErr(t, "edit", os.WriteFile(file, []byte("package saved\n"), 0o644))
+		_, err = PublishBranchCheckpoint(ctx, mgr.stateRoot, current.Root)
+		testutil.FailErr(t, "publish", err)
+		testutil.FailErr(t, "evict clean published copy", mgr.EvictWorkerBranch(ctx, current.Root, nil))
+		if _, statErr := os.Stat(current.Root); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected evicted copy root removed, got err=%v", statErr)
+		}
+	})
 }
 
 func TestReleasePreservesTreeUntilItCanBeRemoved(t *testing.T) {

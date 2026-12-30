@@ -118,6 +118,18 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 			if parent != "" && (len(meta.ParentCheckpointIDs) != 1 || meta.ParentCheckpointIDs[0] != parent) {
 				t.Fatalf("recovered parents %q, want %s", meta.ParentCheckpointIDs, parent)
 			}
+			gotMain, err := os.ReadFile(filepath.Join(b.Root, dir, "main.go"))
+			testutil.FailErr(t, "read recovered main.go", err)
+			if string(gotMain) != "package edited\n" {
+				t.Fatalf("recovered main.go = %q, want %q", string(gotMain), "package edited\n")
+			}
+			if parent != "" {
+				gotChild, err := os.ReadFile(filepath.Join(b.Root, dir, "child.go"))
+				testutil.FailErr(t, "read recovered child.go", err)
+				if string(gotChild) != "package child\n" {
+					t.Fatalf("recovered child.go = %q, want %q", string(gotChild), "package child\n")
+				}
+			}
 			testutil.FailErr(t, "release", reopened.DestroyWorkerWorkspace(ctx, &Binding{ID: b.ID, Root: b.Root}))
 		})
 	}
