@@ -168,11 +168,17 @@ func (o *Owed) presentWorker(ctx context.Context, sessionID string, entry guidan
 	}
 	notice := guidancedelivery.OwedNotice{Anchor: anchor.WorkerTaskFinished}
 	if finished != nil {
-		finished.Standing, finished.EarlierRounds = entry.Standing, entry.EarlierRounds
+		standing := entry.Standing
 		if entry.Kind == owedresults.KindWorkerQuestion {
-			finished.Standing = workerstate.StandingNeedsCoordinator
+			standing = workerstate.StandingNeedsCoordinator
 		}
-		notice.Result = finished.Vars()
+		if standing != "" {
+			finished["standing"] = string(standing)
+		}
+		if len(entry.EarlierRounds) > 0 {
+			finished["earlier_rounds"] = entry.EarlierRounds
+		}
+		notice.Result = finished
 	}
 	if entry.Kind == owedresults.KindWorkerResult && leg {
 		notice.Anchor = anchor.LegFinished
@@ -299,13 +305,20 @@ func workerActionGroup(seen workeroutcomes.CompletionObservation) string {
 	if seen.Notice == nil {
 		return "overlay:"
 	}
-	return "overlay:" + seen.Notice.ResultHandle
+	handle, _ := seen.Notice["result_handle"].(string)
+	return "overlay:" + handle
 }
 
 // legWithoutRound describes the leg of a job that runs no worker round.
-func legWithoutRound(task *api.WorkerTask) *anchor.FinishedWorker {
-	return &anchor.FinishedWorker{
-		Round: task.Round, LegID: strings.TrimSpace(task.LegID), LegStatus: api.WorkerTaskLegStatus(*task),
-		ResultHandle: strings.TrimSpace(task.ResultHandle), CompletedAt: task.CompletedAt,
+func legWithoutRound(task *api.WorkerTask) map[string]any {
+	out := map[string]any{
+		"round":         task.Round,
+		"leg_id":        strings.TrimSpace(task.LegID),
+		"leg_status":    api.WorkerTaskLegStatus(*task),
+		"result_handle": strings.TrimSpace(task.ResultHandle),
 	}
+	if task.CompletedAt != nil {
+		out["completed_at"] = task.CompletedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return out
 }
