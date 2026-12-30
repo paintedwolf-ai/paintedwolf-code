@@ -121,24 +121,35 @@ func isNonRetryableError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		parts := joined.Unwrap()
-		if len(parts) == 0 {
-			return false
+	for cur := err; cur != nil; cur = errors.Unwrap(cur) {
+		if cur == ErrNonRetryable {
+			return true
 		}
-		for _, part := range parts {
-			if !isNonRetryableError(part) {
+		if isErr, ok := cur.(interface{ Is(error) bool }); ok && isErr.Is(ErrNonRetryable) {
+			return true
+		}
+		if joined, ok := cur.(interface{ Unwrap() []error }); ok {
+			parts := joined.Unwrap()
+			if len(parts) == 0 {
 				return false
 			}
+			for _, part := range parts {
+				if !isNonRetryableError(part) {
+					return false
+				}
+			}
+			return true
 		}
-		return true
 	}
-	return errors.Is(err, ErrNonRetryable)
+	return false
 }
 
+const eventRetryTTL = time.Hour
+
 type retryEventEntry struct {
-	id uint64
-	fn func(context.Context) error
+	id       uint64
+	deadline time.Time
+	fn       func(context.Context) error
 }
 
 // DeliverOrRetry runs a state-rechecking step once; on retryable failure it
@@ -172,7 +183,11 @@ func (s *Store) scheduleEventRetry(ctx context.Context, key string, err error, f
 		s.retryEvents = make(map[string]retryEventEntry)
 	}
 	s.retryEventSeq++
-	s.retryEvents[key] = retryEventEntry{id: s.retryEventSeq, fn: fn}
+	s.retryEvents[key] = retryEventEntry{
+		id:       s.retryEventSeq,
+		deadline: s.clock.Now().Add(eventRetryTTL),
+		fn:       fn,
+	}
 	s.retryEventsMu.Unlock()
 	s.scheduleDeadlineRetry(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindEventRetry, ID: key}}, err)
 }
@@ -182,6 +197,11 @@ func (s *Store) runEventRetry(ctx context.Context, key string) error {
 	entry, ok := s.retryEvents[key]
 	s.retryEventsMu.Unlock()
 	if !ok || entry.fn == nil {
+		return nil
+	}
+	if !entry.deadline.IsZero() && s.clock.Now().After(entry.deadline) {
+		slog.WarnContext(ctx, "dropping expired watch retry", "key", key)
+		s.clearEventRetry(key, entry.id)
 		return nil
 	}
 	if err := entry.fn(ctx); err != nil {

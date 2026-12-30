@@ -81,19 +81,20 @@ func (r *runtimeResources) setMCP(registry *mcp.Runtime) {
 	r.mcpRegistry = registry
 }
 
-func (r *runtimeResources) setCLISocket(server *clisocket.Server) {
+func (r *runtimeResources) setCLISocket(server *clisocket.Server) bool {
 	if r == nil || server == nil {
-		return
+		return false
 	}
 	if !r.track("cli-socket", 10, func(context.Context) error { return server.Close() }) {
-		return
+		return false
 	}
 	r.cliSocket = server
+	return true
 }
 
-func (r *runtimeResources) setHTTPServer(server *http.Server) {
+func (r *runtimeResources) setHTTPServer(server *http.Server) bool {
 	if r == nil || server == nil {
-		return
+		return false
 	}
 	if !r.track("http-server", 20, func(ctx context.Context) error {
 		shutdownCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -104,9 +105,10 @@ func (r *runtimeResources) setHTTPServer(server *http.Server) {
 		}
 		return err
 	}) {
-		return
+		return false
 	}
 	r.httpServer = server
+	return true
 }
 
 func (r *runtimeResources) setProfileServer(server *http.Server, listener net.Listener) {

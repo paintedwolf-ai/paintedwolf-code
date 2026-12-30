@@ -122,3 +122,10 @@ func TestScanObligationStatusNamesThePhaseItWasAskedAbout(t *testing.T) {
 		t.Fatal("a phase that declares no scan obligation returned parameters")
 	}
 }
+
+func TestDeletedWorkflowEndsObligationRetry(t *testing.T) {
+	mgr, _, _, _ := testManager(t)
+	if err := mgr.Obligations.RecordObligationTerminal(t.Context(), "deleted-workflow-run", "scan"); err != nil {
+		t.Fatalf("RecordObligationTerminal for deleted workflow = %v, want nil", err)
+	}
+}

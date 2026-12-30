@@ -676,11 +676,82 @@ func TestIsNonRetryableErrorRequiresAllJoinedPartsAndAllowsTransientValidation(t
 	if isNonRetryableError(errors.Join(ErrNonRetryable, context.DeadlineExceeded)) {
 		t.Fatal("joined permanent + transient error reported as non-retryable")
 	}
+	if isNonRetryableError(fmt.Errorf("wrapped mixed: %w", errors.Join(ErrNonRetryable, context.DeadlineExceeded))) {
+		t.Fatal("wrapped mixed join reported as non-retryable")
+	}
 	if isNonRetryableError(&ValidationError{Field: "root"}) {
 		t.Fatal("ValidationError without ErrNonRetryable reported as non-retryable")
 	}
 	if !isNonRetryableError(errors.Join(ErrNonRetryable, fmt.Errorf("wrapped: %w", ErrNonRetryable))) {
 		t.Fatal("joined all-permanent errors reported as retryable")
+	}
+	if !isNonRetryableError(fmt.Errorf("wrapped all permanent: %w", errors.Join(ErrNonRetryable, fmt.Errorf("inner: %w", ErrNonRetryable)))) {
+		t.Fatal("wrapped all-permanent join reported as retryable")
+	}
+}
+
+func TestDeliverOrRetryExpiresAfterOneHour(t *testing.T) {
+	t.Parallel()
+	store, clock, _, _ := openTestWatchStore(t)
+	ctx := t.Context()
+
+	attempts := 0
+	store.DeliverOrRetry(ctx, "expiring-step", func(context.Context) error {
+		attempts++
+		return context.DeadlineExceeded
+	})
+	if attempts != 1 {
+		t.Fatalf("initial attempts = %d, want 1", attempts)
+	}
+	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: "expiring-step"}] == nil {
+		t.Fatal("expected expiring-step on deadline heap")
+	}
+
+	clock.Advance(61 * time.Minute)
+	testutil.FailErr(t, "AdvanceDue expired step", store.AdvanceDue(ctx))
+	if store.heap.byKey[DeadlineKey{Kind: KindEventRetry, ID: "expiring-step"}] != nil {
+		t.Fatal("expired DeliverOrRetry entry still on deadline heap after 1 hour")
+	}
+	if attempts != 1 {
+		t.Fatalf("attempts after 1-hour expiry = %d, want 1 (expired step must not run again)", attempts)
+	}
+}
+
+func TestStopLateSettleLeavesRunBegunAfterStopWithinSameSecondAlone(t *testing.T) {
+	t.Parallel()
+	store, clock, database, activeOwner := openTestWatchStore(t)
+	ctx := t.Context()
+
+	testdbseed.InsertSession(t, database, "stopped-subsec", activeOwner.ProjectID)
+	ownerID := testdbseed.OwnerID(t, database)
+	sw, err := store.Standing().Create(ctx, ownerID, StandingWatchInput{
+		ProjectID:  activeOwner.ProjectID,
+		Name:       "Subsecond Standing",
+		Prompt:     "Check chat.",
+		Target:     &StandingTarget{Kind: api.StandingWatchTargetKindExistingChat, SessionID: "stopped-subsec"},
+		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
+	})
+	testutil.FailErr(t, "Create standing watch", err)
+
+	// Stop occurs at an exact whole second (e.g. ...:00Z).
+	stopTime := clock.Now().UTC().Truncate(time.Second)
+	plannedBefore := stopTime.Add(-2 * time.Second).Format(time.RFC3339Nano)
+	startedAfter := stopTime.Add(500 * time.Millisecond).Format(time.RFC3339Nano)
+
+	// Run was planned BEFORE the stop, but began 500ms AFTER the stop within the same second.
+	_, err = database.ExecContext(ctx, `INSERT INTO watch_runs
+		(run_id, watch_id, project_id, run_key, status, scheduled_for, session_id, started_at, created_at)
+		VALUES ('run-after-subsec', ?, ?, 'key-subsec', 'running', ?, 'stopped-subsec', ?, ?)`,
+		sw.WatchID, activeOwner.ProjectID, plannedBefore, startedAfter, plannedBefore)
+	testutil.FailErr(t, "insert run-after-subsec", err)
+
+	testutil.FailErr(t, "settleStoppedSessionBefore", store.settleStoppedSessionBefore(ctx, "stopped-subsec", stopTime))
+
+	var status string
+	err = database.QueryRowContext(ctx, `SELECT status FROM watch_runs WHERE run_id = 'run-after-subsec'`).Scan(&status)
+	testutil.FailErr(t, "query run-after-subsec status", err)
+	if status != string(RunRunning) {
+		t.Fatalf("run-after-subsec status = %q, want %q (run begun after stop within same second must not be canceled)", status, RunRunning)
 	}
 }
 
