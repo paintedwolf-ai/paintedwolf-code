@@ -48,15 +48,18 @@ type DecisionBinding struct {
 	BoundSeq  uint64
 }
 
+type pendingCheckEntry struct {
+	seq  uint64
+	fact CheckFact
+}
+
 type sessionWindow struct {
 	seq                uint64
 	completionSeq      uint64
 	completionIntentID string
 	completionRunID    string
-	checkSeq           uint64
-	pendingCheck       *CheckFact
-	seenIntentID       string
-	seenCheckIDs       map[string]bool
+	pendingChecks      map[string]pendingCheckEntry
+	seenCheckIDs       map[string]map[string]bool
 	deliveredLoaded    bool
 	deliveredDirty     bool
 	delivered          DeliveredState
@@ -148,21 +151,26 @@ func (t *Tracker) RecordPassingCheck(fact CheckFact) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	win := t.windowLocked(fact.SessionID)
-	if win.seenIntentID != fact.IntentID {
-		win.seenIntentID = fact.IntentID
-		win.seenCheckIDs = make(map[string]bool)
-	}
 	if win.seenCheckIDs == nil {
-		win.seenCheckIDs = make(map[string]bool)
+		win.seenCheckIDs = make(map[string]map[string]bool)
 	}
-	if win.seenCheckIDs[fact.CheckID] {
+	intentSeen := win.seenCheckIDs[fact.IntentID]
+	if intentSeen == nil {
+		intentSeen = make(map[string]bool)
+		win.seenCheckIDs[fact.IntentID] = intentSeen
+	}
+	if intentSeen[fact.CheckID] {
 		return
 	}
-	win.seenCheckIDs[fact.CheckID] = true
-	copied := fact
+	intentSeen[fact.CheckID] = true
+	if win.pendingChecks == nil {
+		win.pendingChecks = make(map[string]pendingCheckEntry)
+	}
 	win.seq++
-	win.checkSeq = win.seq
-	win.pendingCheck = &copied
+	win.pendingChecks[fact.IntentID] = pendingCheckEntry{
+		seq:  win.seq,
+		fact: fact,
+	}
 }
 
 // SelectForDecision evaluates pending events against the current committed plan
@@ -247,23 +255,26 @@ func (t *Tracker) snapshotForDecision(
 			win.completionIntentID = ""
 			win.completionRunID = ""
 		}
-		if win.pendingCheck != nil && win.pendingCheck.IntentID != intentID {
-			win.checkSeq = 0
-			win.pendingCheck = nil
+		for id := range win.pendingChecks {
+			if id != intentID {
+				delete(win.pendingChecks, id)
+			}
 		}
-		if win.seenIntentID != intentID {
-			win.seenIntentID = intentID
-			win.seenCheckIDs = nil
+		for id := range win.seenCheckIDs {
+			if id != intentID {
+				delete(win.seenCheckIDs, id)
+			}
 		}
 	}
 	hasCompletion := win.completionSeq > 0 &&
 		win.completionIntentID == intentID &&
 		win.completionRunID == workflowRunID
 	var check *CheckFact
-	if win.checkSeq > 0 && win.pendingCheck != nil &&
-		win.pendingCheck.IntentID == intentID &&
-		win.pendingCheck.WorkflowRunID == workflowRunID {
-		copied := *win.pendingCheck
+	if entry, ok := win.pendingChecks[intentID]; ok &&
+		entry.seq > 0 &&
+		entry.fact.IntentID == intentID &&
+		entry.fact.WorkflowRunID == workflowRunID {
+		copied := entry.fact
 		check = &copied
 	}
 	return win.delivered, win.seq, hasCompletion, check
@@ -287,9 +298,13 @@ func (t *Tracker) CommitDecision(ctx context.Context, binding DecisionBinding) e
 			win.completionIntentID = ""
 			win.completionRunID = ""
 		}
-		if win.checkSeq <= binding.BoundSeq {
-			win.checkSeq = 0
-			win.pendingCheck = nil
+		if entry, ok := win.pendingChecks[binding.IntentID]; ok && entry.seq <= binding.BoundSeq {
+			delete(win.pendingChecks, binding.IntentID)
+		}
+		for id, entry := range win.pendingChecks {
+			if id != binding.IntentID && entry.seq <= binding.BoundSeq {
+				delete(win.pendingChecks, id)
+			}
 		}
 	}
 	intentID := strings.TrimSpace(binding.IntentID)
