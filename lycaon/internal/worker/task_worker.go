@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -48,7 +47,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 	if err := accountReplayedReview(ctx, deps, tctx, prior.ID); err != nil {
 		return "", true, runstate.RefuseToolCall("task", err)
 	}
-	out, err := taskEnqueueOutput(tctx, scope, *prior, name)
+	out, err := taskEnqueueOutput(tctx, scope, *prior, name, api.ResultWorkerState{})
 	return out, true, err
 }
 
@@ -319,8 +318,11 @@ func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 			return nil, err
 		}
 		if len(tctx.Source.Roots) > 0 {
-			if err := workerlane.CheckResultWorkspace(ctx, deps.WorkerRecords, ref.JobID, ref.ResultID, tctx.Source.Roots); err != nil {
-				return nil, workerToolReject("task", "", "", err, handle)
+			if deps.Lanes == nil || deps.Lanes.Lanes == nil {
+				return nil, fmt.Errorf("worker lanes unavailable")
+			}
+			if err := deps.Lanes.Lanes.CheckResultWorkspace(ctx, ref.JobID, ref.ResultID, tctx.Source.Roots); err != nil {
+				return nil, ToolRejectFromError("task", "", "", err, handle)
 			}
 		}
 		scope.BaseOverlayID = ref.JobID

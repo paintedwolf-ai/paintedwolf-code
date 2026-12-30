@@ -223,28 +223,27 @@ func wireCoordinatorWatchDelivery(
 	}
 }
 
-// wakeParkedWorker makes a worker job runnable when it is parked with an
-// unread instruction.
-func (b *serveBuilder) wakeParkedWorker(ctx context.Context, jobID string) error {
-	woken, err := b.server.Coordinator.CoordinatorLoop().Subscriptions.WakeParkedWorker(ctx, jobID)
-	if err != nil || !woken {
-		return err
-	}
-	_, err = b.workerRuntime.Queue.ResumeReadyWaits(ctx)
-	return err
-}
-
 func (b *serveBuilder) registerCoordinatorTools() error {
 	if err := b.workerRuntime.RegisterPlanTools(b.execution.Host.Registry); err != nil {
 		return fmt.Errorf("blueprint worker plan tools: %w", err)
 	}
 	workerOps := &workerops.Service{
-		Reader:     b.boards.WorkerReader(),
-		Agents:     prompts.AgentMutationCapable,
-		Accounted:  b.boards.ReleaseAccounted,
-		WakeParked: b.wakeParkedWorker,
+		Reader:           b.boards.WorkerReader(),
+		Agents:           prompts.AgentMutationCapable,
+		Accounted:        b.boards.ReleaseAccounted,
+		ResumeReadyWaits: b.workerRuntime.Queue.ResumeReadyWaits,
 	}
+	lanes := &worker.WorkerLanes{
+		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
+		Records: b.boards.WorkerRecords,
+		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
+	}
+	if b.workerRuntime.Recovery != nil {
+		lanes.Checkpoints = b.workerRuntime.Recovery
+	}
+	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
 	taskDeps := taskToolDeps(b)
+	taskDeps.Lanes = lanes
 	taskDeps.Reviews = workerOps
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
@@ -261,20 +260,11 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("answer_decision tool: %w", err)
 	}
 	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
-		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
+		Lanes: lanes, Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
 	b.execution.Host.Boundary.SetMergeReconcileAllowlister(b.sessions.Manager.Promotion)
-	lanes := &worker.WorkerLanes{
-		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
-		Records: b.boards.WorkerRecords,
-		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
-	}
-	if b.workerRuntime.Recovery != nil {
-		lanes.Checkpoints = b.workerRuntime.Recovery
-	}
-	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
 	workerMergeSvc := &worker.MergeService{
 		Lanes: lanes, Queue: b.workerRuntime.Tasks, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
 		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Tasks,
@@ -303,6 +293,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		},
 	}
 	b.workerRuntime.Merge = workerMergeSvc
+	b.sessions.Manager.Promotion.SetResultFiles(workerMergeSvc.ResultFiles)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,

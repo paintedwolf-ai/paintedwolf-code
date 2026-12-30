@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -1014,6 +1015,131 @@ func (f laneRounds) reviewStack(t *testing.T, writer *api.WorkerTask, mounted bo
 		_, err := os.Lstat(root)
 		if !os.IsNotExist(err) {
 			t.Errorf("clean review %d remained: %v", i, err)
+		}
+	}
+}
+
+type diskFullWorkspaceManager struct {
+	*workspace.Manager
+}
+
+func (*diskFullWorkspaceManager) HoldSpaceReserve() bool { return false }
+
+func TestStoppingDamagedWriteJobPreservesLaneFolderAndNextRoundContinues(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		edit     bool
+		diskFull bool
+	}{
+		{name: "unchanged", edit: false, diskFull: false},
+		{name: "with edits", edit: true, diskFull: false},
+		{name: "with edits and disk full", edit: true, diskFull: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			initial := map[string][]byte{
+				"main.go": []byte("package main\nfunc a() {}\n"),
+			}
+			f := newRetainedLaneFixture(t, initial, false)
+			r1 := f.startRound(t, "job-r1", true)
+			laneRoot := r1.WorkspaceRoot
+			wantContent := "package main\nfunc a() {}\n"
+			if tc.edit {
+				wantContent = "package main\nfunc a() { /* wip */ }\n"
+				testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(laneRoot, "main.go"), []byte(wantContent), 0o644))
+			}
+			if tc.diskFull {
+				f.queue.Branches.SetWorkerWorkspaceManager(&diskFullWorkspaceManager{Manager: f.manager})
+			}
+
+			// Corrupt the job's scope_json with valid JSON of invalid shape so reading it as an ordinary WorkerTask fails.
+			_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":123}' WHERE id = ?`, r1.ID)
+			testutil.FailErr(t, "corrupt scope_json", err)
+
+			testutil.FailErr(t, "cancel damaged job", f.queue.Cancel(t.Context(), r1.ID, nil))
+			testutil.FailErr(t, "deliver canceled outcome", f.queue.MarkOutcomeDelivered(t.Context(), r1.ID))
+
+			// Lane folder and any written changes must survive.
+			if _, err := os.Stat(laneRoot); err != nil {
+				t.Fatalf("lane folder %q was deleted: %v", laneRoot, err)
+			}
+			assertFileHolds(t, filepath.Join(laneRoot, "main.go"), wantContent)
+
+			// Restore normal disk reserve for round 2 and verify it continues in the same lane folder.
+			if tc.diskFull {
+				f.queue.Branches.SetWorkerWorkspaceManager(f.manager)
+			}
+			r2 := f.startRound(t, "job-r2", false)
+			if r2.WorkspaceRoot != laneRoot {
+				t.Fatalf("round 2 workspace = %q, want same lane folder %q", r2.WorkspaceRoot, laneRoot)
+			}
+			assertFileHolds(t, filepath.Join(r2.WorkspaceRoot, "main.go"), wantContent)
+		})
+	}
+}
+
+func TestDeletedChatKeepsUndecidedChangesAfterRestart(t *testing.T) {
+	for _, scenario := range []string{"stopped_with_changes", "earlier_round_undecided", "never_damaged_complete"} {
+		for _, action := range []string{"preview", "promote", "reject"} {
+			t.Run(scenario+"/"+action, func(t *testing.T) {
+				ctx := t.Context()
+				const origBody = "package main\nfunc a() {}\n"
+				const editedBody = "package main\nfunc a() { /* kept */ }\n"
+				f := newRetainedLaneFixture(t, map[string][]byte{"main.go": []byte(origBody)}, false)
+
+				r1 := f.startRound(t, "job-r1", true)
+				testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "main.go"), []byte(editedBody), 0o644))
+				var targetJobID string
+				switch scenario {
+				case "stopped_with_changes":
+					testutil.FailErr(t, "stop r1", f.queue.FinishCanceled(ctx, r1.ID, nil))
+					testutil.FailErr(t, "deliver r1", f.queue.MarkOutcomeDelivered(ctx, r1.ID))
+					targetJobID = r1.ID
+				case "earlier_round_undecided":
+					r1Done := f.completeRound(t, r1)
+					targetJobID = r1Done.ID
+					r2 := f.startRound(t, "job-r2", false)
+					testutil.FailErr(t, "stop r2", f.queue.FinishCanceled(ctx, r2.ID, nil))
+					testutil.FailErr(t, "deliver r2", f.queue.MarkOutcomeDelivered(ctx, r2.ID))
+				case "never_damaged_complete":
+					r1Done := f.completeRound(t, r1)
+					targetJobID = r1Done.ID
+				}
+
+				// Delete the worker's child chat, closing the worker with chat_deleted.
+				testutil.FailErr(t, "delete child chat", sessionstore.NewSQL(f.db).Sessions.Delete(ctx, "child"))
+
+				// Restart engine on the same store.
+				f.restartEngine(t)
+
+				w, err := f.records.Worker(ctx, f.coord, f.workerID)
+				testutil.FailErr(t, "load closed worker", err)
+				if w.ClosedReason != workerrecords.CloseChatDeleted {
+					t.Fatalf("closed_reason = %q, want %q", w.ClosedReason, workerrecords.CloseChatDeleted)
+				}
+
+				switch action {
+				case "preview":
+					prev, err := f.merge.PreviewForSession(ctx, "coord", targetJobID, "", nil)
+					testutil.FailErr(t, "preview after chat deleted", err)
+					if prev.Status != api.WorkerMergeStatusPending {
+						t.Fatalf("preview status = %q, want pending", prev.Status)
+					}
+				case "promote":
+					res, err := f.merge.PromoteOverlay(ctx, "coord", targetJobID, api.PromoteOverlayInput{})
+					testutil.FailErr(t, "promote after chat deleted", err)
+					if res.Status != api.WorkerMergeStatusMerged {
+						t.Fatalf("promote status = %q, want merged", res.Status)
+					}
+					assertFileHolds(t, filepath.Join(f.source, "main.go"), editedBody)
+				case "reject":
+					out, err := f.merge.RejectOverlay(ctx, "coord", targetJobID, "discard changes")
+					testutil.FailErr(t, "reject after chat deleted", err)
+					if out.OverlayID != targetJobID {
+						t.Fatalf("reject overlay_id = %q, want %q", out.OverlayID, targetJobID)
+					}
+					assertFileHolds(t, filepath.Join(f.source, "main.go"), origBody)
+				}
+			})
 		}
 	}
 }

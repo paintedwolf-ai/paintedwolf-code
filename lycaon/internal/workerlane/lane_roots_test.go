@@ -41,9 +41,7 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 			Facts: workerlane.Facts{
 				Write:        true,
 				HasLane:      true,
-				LastChange:   workerlane.ChangeLanded,
 				LastResultID: "result-1",
-				RefreshDone:  true,
 			},
 			Roots:        rootsB,
 			ActiveRootID: "r1",
@@ -70,7 +68,6 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 			Facts: workerlane.Facts{
 				Write:      true,
 				HasLane:    true,
-				LastChange: workerlane.ChangeNone,
 			},
 			Roots:        rootsB,
 			ActiveRootID: "r1",
@@ -97,7 +94,7 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 			Facts: workerlane.Facts{
 				Write:        true,
 				HasLane:      true,
-				LastChange:   workerlane.ChangeNone,
+				BuildFrom: "cp-1",
 				LastResultID: "result-1",
 			},
 			Roots:        rootsB,
@@ -148,7 +145,7 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 			Facts: workerlane.Facts{
 				Write:        true,
 				HasLane:      true,
-				LastChange:   workerlane.ChangeNone,
+				BuildFrom: "cp-1",
 				LastResultID: "result-1",
 			},
 			Roots:        reqRoots,
@@ -277,9 +274,7 @@ func TestAdmitChecksResetAndUnreadableLaneMetadata(t *testing.T) {
 			Facts: workerlane.Facts{
 				Write:        true,
 				HasLane:      true,
-				LastChange:   workerlane.ChangeRejected,
 				LastResultID: "result-1",
-				ResetDone:    true,
 			},
 			Roots:        rootsB,
 			ActiveRootID: "r1",
@@ -305,7 +300,7 @@ func TestAdmitChecksResetAndUnreadableLaneMetadata(t *testing.T) {
 			Facts: workerlane.Facts{
 				Write:      true,
 				HasLane:    true,
-				LastChange: workerlane.ChangeLanded,
+				LaneLanded: true,
 			},
 			Roots:        rootsB,
 			ActiveRootID: "r1",
@@ -320,9 +315,7 @@ func TestAdmitChecksResetAndUnreadableLaneMetadata(t *testing.T) {
 			Facts: workerlane.Facts{
 				Write:        true,
 				HasLane:      true,
-				LastChange:   workerlane.ChangeLanded,
 				LastResultID: "result-1",
-				RefreshDone:  true,
 			},
 			Roots:        rootsB,
 			ActiveRootID: "r1",
@@ -412,12 +405,12 @@ func TestBaseStatesCarriedThroughSecondWriteRoundSameAndOtherFolder(t *testing.T
 			testutil.FailErr(t, "record child lane A", err)
 
 			// Same folder A: always goes for every base state including unknown.
-			if err := svc.CheckNextRoundWorkspace(ctx, nil, fakeCheckpoints{}, actor, wC.WorkerID, rootsA); err != nil {
+			if err := svc.CheckNextRoundWorkspace(ctx, fakeState{}, nil, fakeCheckpoints{}, actor, wC.WorkerID, rootsA); err != nil {
 				t.Fatalf("CheckNextRoundWorkspace(%s, same folder A) = %v, want nil", tc.name, err)
 			}
 
 			// Different folder B:
-			err = svc.CheckNextRoundWorkspace(ctx, nil, fakeCheckpoints{}, actor, wC.WorkerID, rootsB)
+			err = svc.CheckNextRoundWorkspace(ctx, fakeState{}, nil, fakeCheckpoints{}, actor, wC.WorkerID, rootsB)
 			if tc.wantOtherErr {
 				var mismatch *workerlane.WorkspaceMismatchError
 				if !errors.As(err, &mismatch) {
@@ -436,7 +429,7 @@ func TestBaseStatesCarriedThroughSecondWriteRoundSameAndOtherFolder(t *testing.T
 						_, err = records.SetChange(ctx, actor, workerrecords.Op{ID: "settle-p"}, "res-p", workerrecords.Change{State: workerrecords.ChangeRejected})
 					}
 					testutil.FailErr(t, "settle parent", err)
-					if err := svc.CheckNextRoundWorkspace(ctx, nil, fakeCheckpoints{}, actor, wC.WorkerID, rootsB); err != nil {
+					if err := svc.CheckNextRoundWorkspace(ctx, fakeState{}, nil, fakeCheckpoints{}, actor, wC.WorkerID, rootsB); err != nil {
 						t.Fatalf("CheckNextRoundWorkspace(%s after %s, folder B) = %v, want nil", tc.name, tc.thenSettle, err)
 					}
 				}

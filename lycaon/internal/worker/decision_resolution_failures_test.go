@@ -42,7 +42,7 @@ func decisionFailureFixture(t *testing.T) (*db.Store, *SQLDecisionResolver, api.
 }
 
 func TestDecisionResolutionPersistenceFailuresPreserveRetry(t *testing.T) {
-	for _, operation := range []string{"UPDATE ON worker_jobs", "DELETE ON worker_outcome_deliveries", "INSERT ON event_outbox", "DELETE ON worker_decisions"} {
+	for _, operation := range []string{"UPDATE ON worker_jobs", "INSERT ON event_outbox", "DELETE ON worker_decisions"} {
 		t.Run(operation, func(t *testing.T) {
 			database, resolver, decision := decisionFailureFixture(t)
 			_, err := database.ExecContext(t.Context(), "CREATE TRIGGER reject_resolution BEFORE "+operation+" BEGIN SELECT RAISE(ABORT, 'injected decision failure'); END")
@@ -56,7 +56,7 @@ func TestDecisionResolutionPersistenceFailuresPreserveRetry(t *testing.T) {
 			if status != "held" {
 				t.Fatalf("failed answer resumed job: %s", status)
 			}
-			for table, want := range map[string]int{"worker_decisions": 1, "worker_outcome_deliveries": 1, "messages": 0, "event_outbox": 0} {
+			for table, want := range map[string]int{"worker_decisions": 1, "messages": 0, "event_outbox": 0} {
 				var count int
 				testutil.FailErr(t, "read rolled-back "+table, database.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&count))
 				if count != want {

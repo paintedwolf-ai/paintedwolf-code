@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -41,6 +42,110 @@ func ValidateWorkspaceRoots(roots []api.WorkerJobRoot) error {
 		return fmt.Errorf("workspace roots must name exactly one primary folder, got %d", primaries)
 	}
 	return nil
+}
+
+// DamagedError is a job that was read but holds a value the host cannot use. Another read gives
+// the same answer. Task carries what is readable: enough to show the worker and to stop it, not
+// to decide anything about its result.
+type DamagedError struct {
+	Task *api.WorkerTask
+	Err  error
+}
+
+func (e *DamagedError) Error() string {
+	return fmt.Sprintf("worker job %s is damaged: %v", e.Task.ID, e.Err)
+}
+func (e *DamagedError) Unwrap() error { return e.Err }
+
+// Is reports the job as a damaged stored value, whichever of its values it is.
+func (e *DamagedError) Is(target error) bool { return target == db.ErrDamaged }
+
+// StoppableTask carries the readable identity, state, claim, and workspace of a
+// worker job — including a damaged one — without its scope, so stop and
+// settlement paths cannot infer a scope from an unreadable job.
+type StoppableTask struct {
+	ID                    string
+	ProjectID             string
+	ParentSessionID       string
+	ChildSessionID        string
+	AgentType             string
+	WorkflowRunID         string
+	WorkflowPhase         string
+	WorkflowWorkID        string
+	WorkerRecordID        string
+	ExecutionTarget       api.ExecutionTarget
+	Status                api.WorkerStatus
+	ClaimedBy             string
+	ClaimToken            string
+	Attempt               int
+	WorkspacePath         string
+	WorkspaceRootID       string
+	WorkspaceRoot         string
+	WorkspaceBaselinePath string
+	WorkspaceOverlayPath  string
+	OverlayID             string
+	Files                 []string
+	Result                *api.WorkerResult
+	Error                 string
+}
+
+// StoppableFromTask projects a healthy WorkerTask into a StoppableTask without scope.
+func StoppableFromTask(task *api.WorkerTask) *StoppableTask {
+	if task == nil {
+		return nil
+	}
+	return &StoppableTask{
+		ID:                    task.ID,
+		ProjectID:             task.ProjectID,
+		ParentSessionID:       task.ParentSessionID,
+		ChildSessionID:        task.ChildSessionID,
+		AgentType:             task.AgentType,
+		WorkflowRunID:         task.WorkflowRunID,
+		WorkflowPhase:         task.WorkflowPhase,
+		WorkflowWorkID:        task.WorkflowWorkID,
+		WorkerRecordID:        task.WorkerRecordID,
+		ExecutionTarget:       task.ExecutionTarget,
+		Status:                task.Status,
+		ClaimedBy:             task.ClaimedBy,
+		ClaimToken:            task.ClaimToken,
+		Attempt:               task.Attempt,
+		WorkspacePath:         task.WorkspacePath,
+		WorkspaceRootID:       task.WorkspaceRootID,
+		WorkspaceRoot:         task.WorkspaceRoot,
+		WorkspaceBaselinePath: task.WorkspaceBaselinePath,
+		WorkspaceOverlayPath:  task.WorkspaceOverlayPath,
+		OverlayID:             task.OverlayID,
+		Files:                 slices.Clone(task.Files),
+		Result:                task.Result,
+		Error:                 task.Error,
+	}
+}
+
+// ReadableForStop unwraps a healthy task or DamagedError into a StoppableTask
+// without exposing any Scope field to stop or cleanup paths.
+func ReadableForStop(task *api.WorkerTask, err error) (*StoppableTask, bool, error) {
+	if err == nil {
+		return StoppableFromTask(task), false, nil
+	}
+	var damaged *DamagedError
+	if errors.As(err, &damaged) && damaged.Task != nil {
+		return StoppableFromTask(damaged.Task), true, nil
+	}
+	return nil, false, err
+}
+
+// ReadableTask unwraps a DamagedError into its readable task projection so
+// callers that display, stop, or settle a job can proceed without guessing the
+// unreadable fields. Non-damage read errors are returned unchanged.
+func ReadableTask(task *api.WorkerTask, err error) (*api.WorkerTask, bool, error) {
+	if err == nil {
+		return task, false, nil
+	}
+	var damaged *DamagedError
+	if errors.As(err, &damaged) && damaged.Task != nil {
+		return damaged.Task, true, nil
+	}
+	return nil, false, err
 }
 
 // FromRow maps a generated worker_jobs row onto the wire type.
@@ -109,6 +214,13 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	}
 	if err := reader.resolveWorkerWorkspace(r, &task); err != nil {
 		return nil, err
+	}
+	if ms := db.StringFromNull(r.MergeStatus); ms != "" {
+		status := api.WorkerMergeStatus(ms)
+		if err := api.ValidateWorkerMergeStatus(status); err != nil {
+			return nil, fmt.Errorf("worker job %s: %w: %w", r.ID, db.ErrDamaged, err)
+		}
+		task.MergeStatus = status
 	}
 	if r.ToolLoopsUsed.Valid && r.ToolLoopsUsed.Int64 >= 0 {
 		task.ToolLoopsUsed = int(r.ToolLoopsUsed.Int64)
@@ -199,7 +311,15 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 			task.Error = task.Failure.Message
 		}
 		task.AfterWorkers = append(task.AfterWorkers, row.ID)
-		task.Dependencies = append(task.Dependencies, api.WorkerDependency{WorkerID: row.ID, State: api.WorkerOutputState(&upstream)})
+		task.Dependencies = append(task.Dependencies, api.WorkerDependency{
+			WorkerID: row.ID,
+			State: api.WorkerAssignmentState(api.WorkerAssignmentFacts{
+				LatestJob:            &upstream,
+				LatestRoundUnsettled: row.LatestRoundUnsettled != 0,
+				HasUnlandedChanges:   row.HasUnlandedChanges != 0,
+				LatestChangedState:   row.LatestChangedState,
+			}),
+		})
 	}
 	return nil
 }
@@ -214,6 +334,17 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		task.WorkerRecordID = round.WorkerRecordID
 		task.WorkerName = round.WorkerName
 		task.Round = int(round.Ordinal)
+		if (round.NextRound.Valid && round.NextRound.Int64 > 0) || round.NextRefused != "" {
+			if task.Result == nil {
+				task.Result = &api.WorkerResult{}
+			}
+			if round.NextRound.Valid && round.NextRound.Int64 > 0 {
+				task.Result.NextRound = int(round.NextRound.Int64)
+			}
+			if round.NextRefused != "" {
+				task.Result.NextRefused = api.WorkerRoundNextRefused(round.NextRefused)
+			}
+		}
 		loadedRound = &workerrecords.Round{
 			WorkerID:      round.WorkerRecordID,
 			Ordinal:       round.Ordinal,

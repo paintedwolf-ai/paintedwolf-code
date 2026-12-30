@@ -134,7 +134,9 @@ func TestDrainPendingSkipsNonActionable(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+		return api.WakeReasonNonActionable, nil
+	}
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil

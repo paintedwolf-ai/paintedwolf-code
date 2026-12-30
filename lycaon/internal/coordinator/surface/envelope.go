@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -68,14 +69,17 @@ type ImplementSessionState struct {
 	PendingOverlayIDs []string
 	// PendingOverlayPaths lists observed changes in pending overlays.
 	PendingOverlayPaths []string
-	WorkersInFlight     int
-	WorkersAsking       int
 	// WorkerReadUnknown is true when the parent worker reading failed or
 	// required dependencies were unavailable; consumers must never treat this
 	// as established idle.
 	WorkerReadUnknown bool
 	// WorkerGeneration carries the observed durable monotonic parent generation.
 	WorkerGeneration int64
+	// HasWakeablePendingOverlay is true when a worker with no round running or
+	// queued has open changes waiting to land (including earlier parts).
+	HasWakeablePendingOverlay bool
+	WorkersInFlight           int
+	WorkersAsking             int
 	// WorkersDelivered counts workers whose result awaits the coordinator.
 	WorkersDelivered int
 	// DeliveredJobIDs lists the result job IDs for delivered workers awaiting the coordinator.
@@ -91,6 +95,11 @@ type ImplementSessionState struct {
 	BatchReadyForSynthesis bool
 	// OpenRepairSinceUserIntent is true when a failed or partial worker leg needs repair.
 	OpenRepairSinceUserIntent bool
+	// WorkersNeedingCoordinatorNames lists the names of workers that currently
+	// need the coordinator (derived from worker records, decision 064).
+	WorkersNeedingCoordinatorNames []string
+	// FinishedWorkerJobs lists the workers that delivered a result and stopped.
+	FinishedWorkerJobs []FinishedWorkerJob
 	// VerifyUnverified marks an exhausted verification budget without a pass.
 	VerifyUnverified bool
 	// VerifyCommand is the project's declared test command.
@@ -130,18 +139,41 @@ func HostCycleTurn(history []api.Message) bool {
 	return HostLoopWakeTurn(history) || WorkerTaskFinishedTurn(history)
 }
 
-// TerminalWorkerCompletionMessage reports assistant envelopes for complete or partial workers.
-func TerminalWorkerCompletionMessage(msg api.Message) bool {
-	if msg.WorkerSummary == nil {
-		return false
-	}
-	return msg.WorkerSummary.Status.IsFinished()
+// FinishedWorkerJob is the latest job of a worker that delivered a result and
+// has no round running or queued, as the worker records say.
+type FinishedWorkerJob struct {
+	JobID     string
+	AgentType string
 }
 
-// LatestTerminalWorkerAgentType returns agent_type from the newest terminal worker envelope.
+// finishedWorkerSince returns the newest finished job the transcript reports at
+// or after sinceIdx.
+func finishedWorkerSince(history []api.Message, sinceIdx int, finished []FinishedWorkerJob) (FinishedWorkerJob, bool) {
+	for i := len(history) - 1; i >= max(sinceIdx, 0); i-- {
+		if history[i].WorkerSummary == nil {
+			continue
+		}
+		jobID := strings.TrimSpace(history[i].WorkerSummary.WorkerID)
+		at := slices.IndexFunc(finished, func(job FinishedWorkerJob) bool { return job.JobID == jobID })
+		if at >= 0 {
+			return finished[at], true
+		}
+	}
+	return FinishedWorkerJob{}, false
+}
+
+// settledNonContinuingSummary reports whether msg is the finished summary of a
+// worker that does not carry on after it.
+func settledNonContinuingSummary(msg api.Message) bool {
+	meta := msg.WorkerSummary
+	return meta != nil && meta.Status.IsFinished() && !api.WorkerCarriesOn(meta.NextRound, meta.NextRefused)
+}
+
+// LatestTerminalWorkerAgentType returns agent_type from the newest settled
+// non-continuing worker summary.
 func LatestTerminalWorkerAgentType(history []api.Message) string {
 	for i := len(history) - 1; i >= 0; i-- {
-		if !TerminalWorkerCompletionMessage(history[i]) {
+		if !settledNonContinuingSummary(history[i]) {
 			continue
 		}
 		if agentType := strings.TrimSpace(history[i].WorkerSummary.AgentType); agentType != "" {
@@ -152,36 +184,13 @@ func LatestTerminalWorkerAgentType(history []api.Message) string {
 	return ""
 }
 
-// TerminalWorkerCompletionSince finds a terminal worker envelope after sinceIdx.
+// TerminalWorkerCompletionSince finds a settled non-continuing worker summary
+// after sinceIdx.
 func TerminalWorkerCompletionSince(history []api.Message, sinceIdx int) bool {
 	for i := sinceIdx; i < len(history); i++ {
-		if TerminalWorkerCompletionMessage(history[i]) {
+		if settledNonContinuingSummary(history[i]) {
 			return true
 		}
 	}
 	return false
-}
-
-// PartialWorkerSummaryJobIDs returns job ids whose latest structured summary is partial.
-func PartialWorkerSummaryJobIDs(history []api.Message) []string {
-	var ids []string
-	seen := map[string]struct{}{}
-	for i := len(history) - 1; i >= 0; i-- {
-		meta := history[i].WorkerSummary
-		if meta == nil {
-			continue
-		}
-		id := strings.TrimSpace(meta.WorkerID)
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		if meta.Status == api.WorkerSummaryStatusPartial {
-			ids = append(ids, id)
-		}
-	}
-	return ids
 }

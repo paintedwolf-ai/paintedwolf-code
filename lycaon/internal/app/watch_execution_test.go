@@ -8,7 +8,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/scanning"
+	"github.com/lycaon/lycaon/internal/app/server"
 	"github.com/lycaon/lycaon/internal/app/sessions"
+	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -95,10 +98,7 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 		parents[key] = sess.ID
 		child, job := "child-"+key, "job-"+key
 		testdbseed.InsertChildSession(t, database, child, sess.ID)
-		_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs
-			(id,project_id,parent_session_id,child_session_id,agent_type,status,prompt,brief,created_at)
-			VALUES (?,?,?,?,'implementer','running','task','task',?)`, job, projectID, sess.ID, child, now.Format(time.RFC3339))
-		testutil.FailErr(t, "seed worker", err)
+		startWatchWorker(t, database, sess.ID, child, job)
 		testutil.FailErr(t, "open worker decision", decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: job, Question: "Proceed?", Options: []string{"continue", "stop"}}))
 		for _, status := range []api.CodeScanStatus{api.CodeScanStatusPending, api.CodeScanStatusComplete} {
 			id := key + "-" + string(status)
@@ -114,6 +114,11 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 		storage:  persistence.Runtime{Database: database, Sessions: sessionstore.NewSQL(database)},
 		sessions: &sessions.Runtime{Decisions: sessiondecisions.NewSQL(database)},
 		scanning: &scanning.Runtime{Store: scan.NewSQLStore(database)},
+		server: server.Runtime{Coordinator: coordinator.NewRuntime(coordinator.RuntimeDeps{
+			LoopWakeDeps: func() loopwake.LoopDeps {
+				return loopwake.LoopDeps{GetSession: repos.Sessions.Get, ParentWorkerReading: watchParentReader(database)}
+			},
+		})},
 	}
 	for key, sid := range parents {
 		snapshot, err := lookupCoordinatorWatchState(b, ctx, sid)

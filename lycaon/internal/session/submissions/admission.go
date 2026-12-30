@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -451,6 +452,12 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		lock.Unlock()
 		return Result(row)
 	}
+	return m.runClaimed(ctx, turn, row, lock)
+}
+
+// runClaimed runs a claimed receipt and closes it. The receipt of a wake stays
+// claimed if its turn did not begin although nothing refused it.
+func (m *Service) runClaimed(ctx context.Context, turn lifecycle.Turn, row *store.PromptSubmission, lock *promptstate.Lock) (*promptresult.Result, error) {
 	var in promptinput.Input
 	if err := in.ReadJournal(row.InputJSON); err != nil {
 		lock.Unlock()
@@ -475,15 +482,24 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		runCtx = context.WithValue(ctx, userPromptReceiptContextKey{}, true)
 	}
 	runCtx, dispatch := submissionstate.WithDispatch(runCtx, row.ID)
+	if owesTurn(row) {
+		dispatch.OweTurn()
+	}
 	resp, runErr := m.execute(runCtx, turn, row.SessionID, in, lock)
 	if m.leftToStop(turn, dispatch, runErr) {
 		return resp, runErr
 	}
-	if closeErr := m.finishSubmission(ctx, row, resp, runErr); closeErr != nil {
-		return nil, errors.Join(runErr, closeErr)
+	var unbegun *loopwake.UnbegunTurnError
+	if submissionstate.TurnOwed(runCtx) {
+		runErr = loopwake.UnbegunTurn(row.ID, runErr)
 	}
-	if !dispatch.Began() {
-		m.publishClosedWithoutTurn(context.WithoutCancel(ctx), row)
+	if !errors.As(runErr, &unbegun) {
+		if closeErr := m.finishSubmission(ctx, row, resp, runErr); closeErr != nil {
+			return nil, errors.Join(runErr, closeErr)
+		}
+		if !dispatch.Began() {
+			m.publishClosedWithoutTurn(context.WithoutCancel(ctx), row)
+		}
 	}
 	if !DispatchLoopActive(ctx) && (row.Origin == store.PromptSubmissionOriginUser || !UserReceiptOpen(ctx)) {
 		if drainErr := m.DrainPromptSubmissions(actionoutcome.IndependentWork(context.WithoutCancel(ctx)), row.SessionID); drainErr != nil {
@@ -491,6 +507,11 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		}
 	}
 	return resp, runErr
+}
+
+// owesTurn reports whether a receipt stands for a wake.
+func owesTurn(row *store.PromptSubmission) bool {
+	return row.Origin == store.PromptSubmissionOriginLoopWake
 }
 
 // Prompts closed before a turn starts have no lifecycle event.

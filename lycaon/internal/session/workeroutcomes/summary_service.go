@@ -24,7 +24,7 @@ type SummaryVerification interface {
 	WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error)
 }
 type SummaryResources interface {
-	DisposeRuntime(context.Context, string) error
+	ResetRuntime(context.Context, string) error
 }
 type SummaryDelivery interface {
 	Evaluate(context.Context, workercompletion.WorkerCompletionEnvelope) (DeliveryResult, error)

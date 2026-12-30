@@ -98,13 +98,13 @@ func TestRenderWorkerTaskAssignmentSurvivesSymbolRichScopeFile(t *testing.T) {
 	}
 }
 
-// Model-authored lists are bounded on the same contract as the outline.
+// Suggested paths are bounded while charter lists stay whole.
 func TestBuildWorkerTaskAssignmentDataBoundsModelAuthoredLists(t *testing.T) {
 	paths := make([]string, MaxScopePaths+7)
 	for i := range paths {
 		paths[i] = fmt.Sprintf("src/pkg%03d", i)
 	}
-	facts := make([]string, MaxCharterItems+3)
+	facts := make([]string, 30)
 	for i := range facts {
 		facts[i] = fmt.Sprintf("fact %d", i)
 	}
@@ -119,11 +119,11 @@ func TestBuildWorkerTaskAssignmentDataBoundsModelAuthoredLists(t *testing.T) {
 	if len(data.ScopePaths) != MaxScopePaths {
 		t.Fatalf("ScopePaths = %d, want %d", len(data.ScopePaths), MaxScopePaths)
 	}
-	if len(data.Charter.KnownFacts) != MaxCharterItems {
-		t.Fatalf("KnownFacts = %d, want %d", len(data.Charter.KnownFacts), MaxCharterItems)
+	if len(data.Charter.KnownFacts) != len(facts) {
+		t.Fatalf("KnownFacts = %d, want %d (charter shown whole)", len(data.Charter.KnownFacts), len(facts))
 	}
-	if len(data.Elisions) != 2 {
-		t.Fatalf("Elisions = %v, want one note per shortened list", data.Elisions)
+	if len(data.Elisions) != 1 {
+		t.Fatalf("Elisions = %v, want one note for shortened scope paths", data.Elisions)
 	}
 }
 

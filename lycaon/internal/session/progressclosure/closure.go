@@ -34,13 +34,18 @@ type Accounts interface {
 	AccountJobsTx(ctx context.Context, tx *sql.Tx, jobIDs []string) error
 }
 
+// StoppedWithWorkLeftChecker reports whether the worker that produced resultID
+// is currently stopped with work left (P32).
+type StoppedWithWorkLeftChecker func(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error)
+
 type Service struct {
-	mu        sync.Mutex
-	progress  Progress
-	tasks     Tasks
-	accounts  Accounts
-	names     Names
-	baselines scopedstore.LRU[guard.ProgressClosureBaseline]
+	mu                  sync.Mutex
+	progress            Progress
+	tasks               Tasks
+	accounts            Accounts
+	names               Names
+	stoppedWithWorkLeft StoppedWithWorkLeftChecker
+	baselines           scopedstore.LRU[guard.ProgressClosureBaseline]
 }
 
 var _ progress.TxReconciler = (*Service)(nil)
@@ -54,6 +59,9 @@ func New(accounts Accounts) *Service {
 func (m *Service) SetProgress(p Progress) { m.progress = p }
 func (m *Service) SetTasks(p Tasks)       { m.tasks = p }
 func (m *Service) SetNames(n Names)       { m.names = n }
+func (m *Service) SetStoppedWithWorkLeft(fn StoppedWithWorkLeftChecker) {
+	m.stoppedWithWorkLeft = fn
+}
 
 func (m *Service) Forget(id string) {
 	m.mu.Lock()

@@ -5,21 +5,23 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ResultFacts reads only the live disposition and acknowledgement state for
-// jobID without building changed path lists or loading unapplied instructions.
+// jobID without building changed path lists.
 // ok is false for a job that runs no worker round.
 func (s Source) ResultFacts(ctx context.Context, jobID string) (disposition string, acknowledged bool, ok bool, err error) {
 	round, found, err := s.Reader.Records.RoundByJob(ctx, jobID)
 	if err != nil || !found || s.Reader.Jobs == nil {
 		return "", false, false, err
 	}
-	job, hasJob := s.Reader.Jobs.Get(jobID)
-	if !hasJob || job == nil {
-		return "", false, false, nil
+	job, hasJob, err := s.Reader.Jobs.ReadTask(ctx, jobID)
+	if err != nil || !hasJob || job == nil {
+		return "", false, false, err
 	}
 	actor := workerrecords.Actor{SessionID: job.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: job.ParentSessionID}
 	names, _, err := s.Reader.Records.NamesByJob(ctx, jobID)
@@ -30,12 +32,14 @@ func (s Source) ResultFacts(ctx context.Context, jobID string) (disposition stri
 	if err != nil {
 		return "", false, false, err
 	}
-	return resultNoticeDisposition(changeState, round.FileResult), strings.TrimSpace(disp.AccountedAt) != "", true, nil
+	disp.ChangeState = changeState
+	change := workerops.RoundChangeForJob(round, *job, disp)
+	return resultNoticeDisposition(change), strings.TrimSpace(disp.AccountedAt) != "", true, nil
 }
 
 // ResultNotice describes a settled round for its coordinator's notice: the
 // worker, its result handle, the report status, live disposition and
-// acknowledgement state, the changed paths, and unreceived instructions.
+// acknowledgement state, and the changed paths.
 // A job with no round has no notice. Its attempt is not part of the rendered data.
 func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any, int, error) {
 	round, ok, err := s.Reader.Records.RoundByJob(ctx, jobID)
@@ -45,7 +49,10 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	if s.Reader.Jobs == nil {
 		return nil, 0, fmt.Errorf("worker job reader unavailable")
 	}
-	job, found := s.Reader.Jobs.Get(jobID)
+	job, found, err := s.Reader.Jobs.ReadTask(ctx, jobID)
+	if err != nil {
+		return nil, 0, err
+	}
 	if !found || job == nil {
 		return nil, 0, fmt.Errorf("worker round job %s unavailable", jobID)
 	}
@@ -62,10 +69,12 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	if err != nil {
 		return nil, 0, err
 	}
+	disp.ChangeState = changeState
+	change := workerops.RoundChangeForJob(round, *job, disp)
 	notice := map[string]any{
 		"worker":       w.Name,
 		"leg_status":   api.WorkerTaskLegStatus(*job),
-		"disposition":  resultNoticeDisposition(changeState, round.FileResult),
+		"disposition":  resultNoticeDisposition(change),
 		"acknowledged": strings.TrimSpace(disp.AccountedAt) != "",
 	}
 	if resultID != "" {
@@ -73,15 +82,6 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	}
 	summary := s.resultChangedSummary(job)
 	notice["changed"], notice["changed_omitted"] = summary.Sample, summary.Omitted
-	missed, err := s.Reader.Records.NotApplied(ctx, actor, w.ID, round.Ordinal)
-	if err != nil {
-		return nil, 0, err
-	}
-	var bodies []string
-	for _, m := range missed {
-		bodies = append(bodies, clip(m.Body))
-	}
-	notice["not_applied"] = bodies
 	return notice, job.Attempt, nil
 }
 
@@ -113,13 +113,19 @@ func (s Source) loadResultDisposition(
 	return disp, changeState, resultID, nil
 }
 
-func resultNoticeDisposition(changeState string, fileResult bool) string {
-	switch state := workerrecords.ResultDisposition(changeState, fileResult, ""); state {
-	case workerrecords.ResultOpen:
+func resultNoticeDisposition(change workerstate.ResultChange) string {
+	switch change {
+	case workerstate.ResultChangeLanded:
+		return "landed"
+	case workerstate.ResultChangeRejected:
+		return "rejected"
+	case workerstate.ResultChangeShelved:
+		return "shelved"
+	case workerstate.ResultChangeOpen:
 		return "pending"
-	case workerrecords.ResultUnaccounted:
+	case workerstate.ResultChangeNone:
 		return "none"
 	default:
-		return state
+		return "none"
 	}
 }

@@ -21,19 +21,21 @@ var outboxDoor = invariants.Decl("internal/eventoutbox", "Outbox.EnqueueTx")
 var silentMutators = []invariants.Exemption{
 	// Worker rounds settle inside job completion and cancellation, which
 	// announce the job; no event payload carries a round.
-	{Call: "check", Finding: "violation", Key: "internal/workerrecords/rounds.go:admitRoundRow", Reason: "records the round an admitted job runs; the job announces its own admission and no event carries the round"},
-	{Call: "check", Finding: "violation", Key: "internal/workerrecords/rounds.go:startRoundRow", Reason: "records the round an instruction starts and the child session's agent; the job announces its admission, and neither the round nor the agent is on an event payload"},
+	{Call: "check", Finding: "violation", Key: "internal/workerrecords/rounds.go:admitRoundWithQueries", Reason: "records the round an admitted job runs; the job announces its own admission and no event carries the round"},
 	// Workers bind inside the job's child-session transaction; the roster reads
 	// worker records on each request and no event payload carries one.
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:createWorkerRow", Reason: "creates a worker for the task that starts it; the job announces its admission"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:UpdatePlanned", Reason: "reconciles an unstarted planned worker from a blueprint; the roster reads worker records on each request"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:setCharterRow", Reason: "changes a worker's charter, which no event payload carries"},
+	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:SetResultsAhead", Reason: "changes how many results a worker may deliver ahead; the roster reads worker records on each request and no event payload carries the setting"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:closeWorkerRow", Reason: "closes a worker; the roster drops it on the next request"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:WithdrawPlannedOfRun", Reason: "closes unstarted planned workers for a run; the roster drops them on the next request"},
+	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:Discard", Reason: "rolls back a roundless worker and its create receipt when task admission fails before a job starts; no event announced the worker"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:AccountJobsTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:accountResultRow", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
+	{Call: "check", Finding: "violation", Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
 
 	// Path reservations.
 	{Call: "check", Finding: "violation", Key: "internal/call/manager_impl.go:Reserve", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},
@@ -108,10 +110,7 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/session/store/mid_turn_note_repairs.go:ExhaustPendingMidTurnNoteRepair", Reason: "exhausts an internal pending mid-turn note repair target; no wire event carries repair targets"},
 
 	// Worker and workflow internal receipts and leases.
-	{Call: "check", Finding: "violation", Key: "internal/worker/lease.go:RenewClaim", Reason: "extends a worker job's lease deadline"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_merge_lease.go:RenewMergeApply", Reason: "extends a worker job's merge-apply lease deadline"},
-	{Call: "check", Finding: "violation", Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "records that a worker outcome reached its parent; the parent's transcript append announces the delivery"},
-	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_enqueue.go:RequestCancellation", Reason: "fences a job's claims and outcomes before its runtime stops; the job announces when cancellation settles"},
 	{Call: "check", Finding: "violation", Key: "internal/workflow/persistence/verdicts.go:PrepareVerdictOperation", Reason: "prepares an internal replay/recovery receipt; the workflow transition announces atomically when the verdict commits"},
 	{Call: "check", Finding: "violation", Key: "internal/workflow/persistence/verdicts.go:MarkVerdictEvidencePublished", Reason: "marks the internal accepted receipt's evidence delivery; the verdict commit already announced the run projection"},
 	{Call: "check", Finding: "violation", Key: "internal/workflow/persistence/verdicts.go:ResolveVerdictOperationDiverged", Reason: "terminally resolves an internal recovery receipt without changing the run; diagnostic recovery state is not a workflow wire transition"},

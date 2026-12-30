@@ -44,8 +44,10 @@ type JobMetaLineage struct {
 	ParentCheckpointIDs       []string `json:"parent_checkpoint_ids,omitempty"`
 	LastPublishedCheckpointID string   `json:"last_published_checkpoint_id,omitempty"`
 	// LastPublishedCheckpointDigest is what that checkpoint held, so that it can be made again under its id.
-	LastPublishedCheckpointDigest string   `json:"last_published_checkpoint_digest,omitempty"`
-	CheckpointStoreDir            string   `json:"checkpoint_store_dir,omitempty"`
+	LastPublishedCheckpointDigest string `json:"last_published_checkpoint_digest,omitempty"`
+	// ReplacedCheckpointIDs were published on this branch and are gone; the tree was published again.
+	ReplacedCheckpointIDs []string `json:"replaced_checkpoint_ids,omitempty"`
+	CheckpointStoreDir    string   `json:"checkpoint_store_dir,omitempty"`
 	SelectedRootIDs               []string `json:"selected_root_ids,omitempty"`
 	FocusPathHints                []string `json:"focus_path_hints,omitempty"`
 }

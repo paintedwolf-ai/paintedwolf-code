@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -15,8 +16,7 @@ import (
 // SQL persists decisions in the main database.
 type SQL struct {
 	queries *db.Queries
-	onPut   func(ctx context.Context, decision api.WorkerDecisionRequest)
-	onClear func(ctx context.Context, childSessionID string)
+	changed func(ctx context.Context, childSessionID string)
 }
 
 // NewSQL returns a durable decision store.
@@ -27,13 +27,11 @@ func NewSQL(database db.Handle) *SQL {
 	return &SQL{queries: db.New(database)}
 }
 
-// SetWatchHooks attaches post-commit observers for decision creation and clearance.
-func (s *SQL) SetWatchHooks(onPut func(ctx context.Context, decision api.WorkerDecisionRequest), onClear func(ctx context.Context, childSessionID string)) {
-	if s == nil {
-		return
+// SetOnChanged attaches a post-commit observer of a worker's stored decision.
+func (s *SQL) SetOnChanged(changed func(ctx context.Context, childSessionID string)) {
+	if s != nil {
+		s.changed = changed
 	}
-	s.onPut = onPut
-	s.onClear = onClear
 }
 
 func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error {
@@ -51,11 +49,12 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error
 	if err := s.queries.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
 		ChildSessionID: decision.ChildSessionID, JobID: decision.WorkerID,
 		DecisionJson: string(raw), CreatedAt: timelayout.Format(time.Now().UTC()),
+		ID: uuid.NewString(),
 	}); err != nil {
 		return err
 	}
-	if s.onPut != nil {
-		s.onPut(ctx, decision)
+	if s.changed != nil {
+		s.changed(ctx, decision.ChildSessionID)
 	}
 	return nil
 }
@@ -95,8 +94,8 @@ func (s *SQL) Clear(ctx context.Context, childSessionID string) error {
 	if err := s.queries.DeleteWorkerDecision(ctx, strings.TrimSpace(childSessionID)); err != nil {
 		return err
 	}
-	if s.onClear != nil {
-		s.onClear(ctx, strings.TrimSpace(childSessionID))
+	if s.changed != nil {
+		s.changed(ctx, strings.TrimSpace(childSessionID))
 	}
 	return nil
 }

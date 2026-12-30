@@ -221,6 +221,20 @@ func (sm *Sampler) unsubscribeWatch(watchID string, heap *DeadlineHeap) {
 	}
 }
 
+func (sm *Sampler) rebindJobOwner(watchID, fromJobID, toJobID string) {
+	if sm == nil || watchID == "" || toJobID == "" {
+		return
+	}
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	for _, gid := range sm.watchToIDs[watchID] {
+		if grp, ok := sm.groupsByID[gid]; ok && grp.owner.WorkerJobID == fromJobID {
+			grp.owner.WorkerJobID = toJobID
+			grp.owner = grp.owner.Normalized()
+		}
+	}
+}
+
 // Reinsert deferred groups first. At equal deadlines heap sequence gives
 // them the next round before any group served in this pass.
 func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time, due []DeadlineEntry) error {
@@ -371,7 +385,7 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 		return false, nil
 	}
 
-	if allowed, _, err := checkWatchAuthority(s, ctx, reg); err != nil {
+	if allowed, _, err := checkWatchAuthority(s, ctx, reg, cond.Kind); err != nil {
 		return false, err
 	} else if !allowed {
 		return true, s.MarkSourceLost(ctx, reg.WatchID)

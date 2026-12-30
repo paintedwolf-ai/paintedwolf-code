@@ -46,6 +46,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workernotice"
 	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -456,10 +457,10 @@ func (b *serveBuilder) wireOrchestrator() error {
 		executor = scripted
 	}
 	b.worker.poller = worker.NewLocalWorkerPoller(b.workerRuntime.Queue, b.workerRuntime.Tasks, executor, b.worker.cfg, workerOutcomes)
+	b.workerRuntime.Outcomes = b.worker.poller.Outcomes
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
 	b.worker.poller.Quiet = b.quietRounds()
 	b.worker.poller.Blocked = b.blockedPrerequisites()
-	b.worker.poller.Parked = b.wakeParkedWorker
 	return nil
 }
 
@@ -509,8 +510,11 @@ func (b *serveBuilder) quietRounds() *worker.QuietRounds {
 		Notify: b.sessions.Manager.Coordinator.Workers.RoundNotice,
 		After:  b.worker.cfg.RoundPolicy().QuietNoticeAfter,
 		Waiting: func(ctx context.Context, task *wire.WorkerTask) bool {
-			pending, err := workerops.PrerequisitePending(ctx, queries.LatestRoundJobForJob, b.workerRuntime.Tasks.Get, *task)
-			return err == nil && pending
+			pending, err := workerops.PrerequisitePending(ctx, func(ctx context.Context, id string) (workerrecords.ProducerState, error) {
+				return workerrecords.ProducerStateFromQueries(ctx, queries, id)
+			}, b.workerRuntime.Tasks.ReadTask, *task)
+			// A quiet notice for a worker that may be waiting would mislead, so an unread prerequisite counts as waiting.
+			return err != nil || pending
 		},
 	}
 	if checkpoints, ok := b.sessions.Checkpoints.(*hitl.Checkpoints); ok {
@@ -599,12 +603,12 @@ func restoreWorkerDrafts(b *serveBuilder, ctx context.Context) error {
 	if b.workerRuntime == nil || b.workerRuntime.Promotions == nil {
 		return nil
 	}
-	pending, err := b.workerRuntime.Promotions.ListPendingOverlays(ctx)
+	landable, err := b.workerRuntime.Promotions.ListLandableOverlays(ctx)
 	if err != nil {
 		return err
 	}
-	jobs := make([]agentpresence.ReadyJob, 0, len(pending))
-	for _, job := range pending {
+	jobs := make([]agentpresence.ReadyJob, 0, len(landable))
+	for _, job := range landable {
 		if job.ParentSessionID != "" {
 			jobs = append(jobs, agentpresence.ReadyJob{ChatSessionID: job.ParentSessionID, JobID: job.JobID})
 		}

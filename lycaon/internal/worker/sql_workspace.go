@@ -86,23 +86,35 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 }
 
 // PendingOverlay is a completed job whose overlay awaits promotion.
-type PendingOverlay struct {
+type LandableOverlay struct {
 	JobID string
 	// ParentSessionID is the session that dispatched the job.
 	ParentSessionID string
 }
 
-// ListPendingOverlays returns completed jobs whose overlays await promotion, oldest first.
-func (s *SQLStore) ListPendingOverlays(ctx context.Context) ([]PendingOverlay, error) {
-	rows, err := s.queries.ListPendingOverlayWorkerJobs(ctx)
+// ListLandableOverlays returns finished write jobs whose overlays can still be
+// landed (including shelved results), oldest first.
+func (s *SQLStore) ListLandableOverlays(ctx context.Context) ([]LandableOverlay, error) {
+	rows, err := s.queries.ListLandableOverlayWorkerJobs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]PendingOverlay, 0, len(rows))
+	out := make([]LandableOverlay, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, PendingOverlay{JobID: row.ID, ParentSessionID: strings.TrimSpace(row.ParentSessionID.String)})
+		out = append(out, LandableOverlay{JobID: row.ID, ParentSessionID: strings.TrimSpace(row.ParentSessionID.String)})
 	}
 	return out, nil
+}
+
+// ClearWorkerWorkspace clears branch metadata after merge or abort.
+func (s *SQLStore) ClearWorkerWorkspace(ctx context.Context, jobID string) error {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return nil
+	}
+	return s.mutateInTx(ctx, jobID, func(q *db.Queries) error {
+		return q.ClearWorkerJobWorkspaceRoot(ctx, jobID)
+	})
 }
 
 // workspaceIdentity maps a branch and its baseline to their stored addresses.

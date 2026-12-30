@@ -14,87 +14,25 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
-// RecordCheckpointLanded persists explicit ancestry and target digest facts when a checkpoint promotes to trunk.
-func (c *Coordinator) RecordCheckpointLanded(receipt LandingReceipt) error {
-	return recordCheckpointLanded(c, receipt)
-}
-
-func recordCheckpointLanded(c *Coordinator, receipt LandingReceipt) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if strings.TrimSpace(receipt.CheckpointID) == "" || strings.TrimSpace(receipt.WorkerID) == "" {
-		return fmt.Errorf("%w: checkpoint_id and worker_id are required", ErrCorruptRecoveryMetadata)
-	}
-	receipt.FormatVersion = FormatVersion
-	if receipt.LandedAt.IsZero() {
-		receipt.LandedAt = time.Now().UTC()
-	}
-	return writeAtomicJSON(c, c.landingsDir, receipt.CheckpointID+".json", receipt)
-}
-
-// LoadLandingReceipt loads the recorded landing receipt for a checkpoint, if present.
-func (c *Coordinator) LoadLandingReceipt(checkpointID string) (LandingReceipt, bool, error) {
-	return loadLandingReceipt(c, checkpointID)
-}
-
-func (c *Coordinator) loadCheckpointLandingOutcome(checkpointID string) (bool, map[layeredfs.QualifiedPath]bool, bool, error) {
+func (c *Coordinator) loadCheckpointDroppedPaths(checkpointID string) (map[layeredfs.QualifiedPath]bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.cfg.CheckpointStore == nil {
-		return false, nil, false, fmt.Errorf("recovery: checkpoint store is required")
-	}
-	receipt, hasReceipt, rErr := loadLandingReceiptFromDir(c.landingsDir, checkpointID)
-	if rErr != nil {
-		return false, nil, false, fmt.Errorf("read landing receipt for %s: %w", checkpointID, rErr)
+		return nil, fmt.Errorf("recovery: checkpoint store is required")
 	}
 	promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + checkpointID)
 	if pErr != nil {
-		return false, nil, false, fmt.Errorf("read promotion record for %s: %w", checkpointID, pErr)
+		return nil, fmt.Errorf("read promotion record for %s: %w", checkpointID, pErr)
 	}
-	hasPromApplied := hasProm && promRec.State == checkpoint.PromotionStateApplied
-	if !hasReceipt && !hasPromApplied {
-		return false, nil, false, nil
+	if !hasProm || promRec.State != checkpoint.PromotionStateApplied || len(promRec.DroppedPaths) == 0 {
+		return nil, nil
 	}
-	var droppedList []layeredfs.QualifiedPath
-	if hasReceipt && (!hasPromApplied || receipt.IncludesDirectLanding) {
-		droppedList = receipt.DroppedPaths
-	} else {
-		droppedList = promRec.DroppedPaths
-	}
-	if len(droppedList) == 0 {
-		return true, nil, hasPromApplied, nil
-	}
-	dropped := make(map[layeredfs.QualifiedPath]bool, len(droppedList))
-	for _, p := range droppedList {
+	dropped := make(map[layeredfs.QualifiedPath]bool, len(promRec.DroppedPaths))
+	for _, p := range promRec.DroppedPaths {
 		dropped[p] = true
 	}
-	return true, dropped, hasPromApplied, nil
+	return dropped, nil
 }
-
-func loadLandingReceipt(c *Coordinator, checkpointID string) (LandingReceipt, bool, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return loadLandingReceiptFromDir(c.landingsDir, checkpointID)
-}
-
-func loadLandingReceiptFromDir(landingsDir, checkpointID string) (LandingReceipt, bool, error) {
-	raw, err := os.ReadFile(filepath.Join(landingsDir, checkpointID+".json"))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return LandingReceipt{}, false, nil
-		}
-		return LandingReceipt{}, false, err
-	}
-	var receipt LandingReceipt
-	if err := decodeVersionedJSON(raw, &receipt); err != nil {
-		return LandingReceipt{}, false, err
-	}
-	if receipt.CheckpointID != checkpointID {
-		return LandingReceipt{}, false, fmt.Errorf("%w: landing receipt id mismatch", ErrCorruptRecoveryMetadata)
-	}
-	return receipt, true, nil
-}
-
 // LoadInventory reads and validates the local-data inventory across all three buckets.
 func (c *Coordinator) LoadInventory() (LocalDataInventory, error) {
 	c.mu.Lock()

@@ -41,6 +41,7 @@ type PromotionJournalRecord struct {
 	ImportedRefs        map[string]string         `json:"imported_refs,omitempty"`
 	AppliedPaths        []layeredfs.QualifiedPath `json:"applied_paths,omitempty"`
 	DroppedPaths        []layeredfs.QualifiedPath `json:"dropped_paths,omitempty"`
+	TargetRoots         map[string]string         `json:"target_roots,omitempty"`
 	UpdatedAt           time.Time                 `json:"updated_at"`
 }
 
@@ -145,7 +146,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	rec := PromotionJournalRecord{
 		TransactionID: txID, CheckpointID: m.CheckpointID, PreviewID: req.Preview.PreviewID, State: PromotionStateApplied,
 		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus,
-		DroppedPaths: slices.Clone(req.Preview.DroppedPaths), UpdatedAt: time.Now().UTC(),
+		DroppedPaths: slices.Clone(req.Preview.DroppedPaths), TargetRoots: NormalizeTargetRoots(pr.cfg.TargetRoots), UpdatedAt: time.Now().UTC(),
 	}
 	for _, change := range req.Preview.PlannedChanges {
 		rec.AppliedPaths = append(rec.AppliedPaths, change.Path)
@@ -273,4 +274,25 @@ func sameTargetObservation(a, b TargetObservation) bool {
 	default:
 	}
 	return false
+}
+
+// NormalizeTargetRoots canonicalizes target root paths to cleaned absolute paths.
+func NormalizeTargetRoots(roots map[string]string) map[string]string {
+	if len(roots) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(roots))
+	for id, dir := range roots {
+		id = strings.TrimSpace(id)
+		dir = strings.TrimSpace(dir)
+		if id == "" || dir == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(dir); err == nil {
+			out[id] = filepath.Clean(abs)
+		} else {
+			out[id] = filepath.Clean(dir)
+		}
+	}
+	return out
 }

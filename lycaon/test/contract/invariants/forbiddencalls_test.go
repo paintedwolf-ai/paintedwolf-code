@@ -434,6 +434,11 @@ func fresh(root string, epoch any) bool {
 	}
 }
 
+// branchRemovalStub is the gate and the removal it allows.
+var branchRemovalStub = map[string]string{
+	"lycaon/internal/workspace/branch_removal.go": "package workspace\n\nimport \"os\"\n\ntype RemovalConsent struct{ root string }\n\nfunc checkedRemoval(root string) RemovalConsent { return RemovalConsent{root: root} }\n\nfunc (c RemovalConsent) removeTree() error { return os.RemoveAll(c.root) }\n",
+}
+
 // pongoStub stands in for the template module: the render methods of
 // *Template are what the ceiling rule derives and watches.
 var pongoStub = map[string]string{
@@ -959,6 +964,30 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			good: "_ = w",
 		},
 		{
+			name: "worker branch deleted outside the removal",
+			rule: "worker-branches-are-removed-with-consent",
+			files: invariantstest.With(branchRemovalStub, map[string]string{
+				"lycaon/internal/workspace/other.go": "package workspace\n\nimport \"os\"\n\nfunc drop(root string) { _ = os.RemoveAll(root) }\n",
+			}),
+			file: "internal/workspace/other.go",
+			line: 5,
+			fn:   "drop",
+			bad:  "os.RemoveAll(root)",
+			good: "os.Getenv(root)",
+		},
+		{
+			name: "removal consent given outside the gate",
+			rule: "worker-branches-are-removed-with-consent",
+			files: invariantstest.With(branchRemovalStub, map[string]string{
+				"lycaon/internal/workspace/other.go": "package workspace\n\nfunc none() RemovalConsent { return RemovalConsent{} }\nfunc drop(root string) error { return RemovalConsent{root: root}.removeTree() }\n",
+			}),
+			file: "internal/workspace/other.go",
+			line: 4,
+			fn:   "drop",
+			bad:  "RemovalConsent{root: root}",
+			good: "RemovalConsent{}",
+		},
+		{
 			name: "a test decides alone whether Python is required",
 			rule: "bundled-python-requirement-has-one-reader",
 			files: map[string]string{
@@ -1090,4 +1119,70 @@ func TestLaneBaseFromWorkerDependenciesInvariant(t *testing.T) {
 		invariantstest.Expect(t, res, invariantstest.Violates, 1)
 		invariantstest.ExpectSite(t, res.Violations, "internal/worker/promote_output.go", 3, "")
 	})
+}
+
+// workerstate.ResultFacts may be populated only inside workerops.Reader.resultFactsForRound.
+func TestWorkerResultFactsBuiltInOnePlace(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"lycaon/internal/workerstate/result.go": `package workerstate
+
+type ResultFacts struct {
+	Settled bool
+}
+`,
+		"lycaon/internal/workerops/facts.go": `package workerops
+
+import "github.com/lycaon/lycaon/internal/workerstate"
+
+type Reader struct{}
+
+func (r Reader) resultFactsForRound() workerstate.ResultFacts {
+	return workerstate.ResultFacts{Settled: true}
+}
+
+func (r Reader) zeroReturn() workerstate.ResultFacts {
+	return workerstate.ResultFacts{}
+}
+
+func (r Reader) duplicateBuilder() workerstate.ResultFacts {
+	return workerstate.ResultFacts{Settled: true}
+}
+`,
+	}
+	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "worker-result-facts-built-in-one-place"))
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/workerops/facts.go", 16, "internal/workerops/facts.go:duplicateBuilder")
+}
+
+func TestWorkerResultFilesBuiltInOnePlaceInvariant(t *testing.T) {
+	files := map[string]string{
+		"lycaon/internal/overlayplan/plan.go": `package overlayplan
+
+type ResultFiles struct {
+	Paths []string
+}
+`,
+		"lycaon/internal/worker/promote_paths.go": `package worker
+
+import "github.com/lycaon/lycaon/internal/overlayplan"
+
+type MergeService struct{}
+
+func (s *MergeService) ResultFiles() overlayplan.ResultFiles {
+	return overlayplan.ResultFiles{Paths: []string{"a.go"}}
+}
+
+func (s *MergeService) zeroReturn() overlayplan.ResultFiles {
+	return overlayplan.ResultFiles{}
+}
+
+func (s *MergeService) duplicateBuilder() overlayplan.ResultFiles {
+	return overlayplan.ResultFiles{Paths: []string{"b.go"}}
+}
+`,
+	}
+	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "worker-result-files-built-in-one-place"))
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/worker/promote_paths.go", 16, "internal/worker/promote_paths.go:duplicateBuilder")
 }

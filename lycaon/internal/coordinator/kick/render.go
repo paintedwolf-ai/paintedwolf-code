@@ -78,6 +78,9 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if live.PartialWorkers > 0 {
 		data["partial_workers"] = live.PartialWorkers
 	}
+	if len(live.PartialWorkerNames) > 0 {
+		data["partial_worker_names"] = append([]string(nil), live.PartialWorkerNames...)
+	}
 	if len(meta.promotedPaths) > 0 {
 		data["promoted_paths"] = append([]string(nil), meta.promotedPaths...)
 	}

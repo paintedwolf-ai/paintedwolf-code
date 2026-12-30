@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerplan"
 )
@@ -43,6 +46,46 @@ func TestPlanningIsRefusedUntilTheBlueprintIsApprovedAndReady(t *testing.T) {
 	testutil.FailErr(t, "workers", err)
 	if len(workers) != 0 {
 		t.Fatalf("refused planning created %d workers", len(workers))
+	}
+}
+
+// Planning refuses a task whose brief dispatch would refuse, before it creates
+// any worker.
+func TestPlanningRefusesTaskBriefsDispatchWouldRefuse(t *testing.T) {
+	many := func(n int) []string {
+		checks := make([]string, n)
+		for i := range checks {
+			checks[i] = "go test"
+		}
+		return checks
+	}
+	for _, tc := range []struct {
+		name, title, reason, limit string
+		verify                     []string
+		max                        int
+	}{
+		{name: "too many criteria", title: "Schema", verify: many(spawn.MaxTaskCharterItems), reason: "brief_list_too_long", limit: "max_items", max: spawn.MaxTaskCharterItems},
+		{name: "too much text", title: strings.Repeat("x", spawn.MaxTaskCharterRunes+1), reason: "brief_too_long", limit: "max_runes", max: spawn.MaxTaskCharterRunes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newPlanEnv(t)
+			tasks, err := json.Marshal([]map[string]any{
+				{"id": "leg-1", "title": "Service", "files": []string{"internal/svc/b.go"}},
+				{"id": "leg-2", "title": tc.title, "files": []string{"internal/db/a.go"}, "verify": tc.verify},
+			})
+			testutil.FailErr(t, "marshal tasks", err)
+			env.blueprintWith(featurePlan, string(tasks))
+			_, err = env.plan(t, "op-refused", featurePlan)
+			reject := toolrejection.AsToolReject(err)
+			if reject == nil || reject.Data["reason"] != tc.reason || reject.Data["task"] != "leg-2" || reject.Data[tc.limit] != tc.max {
+				t.Fatalf("err = %v, want %s for leg-2 with %s", err, tc.reason, tc.limit)
+			}
+			workers, err := env.records.Workers(t.Context(), env.coord)
+			testutil.FailErr(t, "workers", err)
+			if len(workers) != 0 {
+				t.Fatalf("refused planning created %d workers", len(workers))
+			}
+		})
 	}
 }
 

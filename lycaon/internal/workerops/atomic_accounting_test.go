@@ -160,12 +160,12 @@ func TestReplayingInstructionsKeepsTheRecordedWorkerAndProfile(t *testing.T) {
 		if got != want {
 			t.Fatalf("%s replay=%+v, original=%+v", id, got, want)
 		}
-		wakes := len(f.woken)
+		wakes := f.passes
 		other := in
 		other.Worker = "peer"
 		_, err = f.instruct(t, id, other, f.enqueue("wrong-worker"))
-		if !errors.Is(err, workerrecords.ErrOperationConflict) || len(f.woken) != wakes || len(f.enqueued) != 2 {
-			t.Fatalf("%s for peer: %v woken=%v queued=%d", id, err, f.woken, len(f.enqueued))
+		if !errors.Is(err, workerrecords.ErrOperationConflict) || f.passes != wakes || len(f.enqueued) != 2 {
+			t.Fatalf("%s for peer: %v woken=%v queued=%d", id, err, f.passes, len(f.enqueued))
 		}
 	}
 }

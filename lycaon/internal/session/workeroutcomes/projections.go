@@ -293,6 +293,29 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 	return p
 }
 
+// WakeableOverlayJobs lists the jobs whose open changes wait on the coordinator
+// now: those of every worker with no round running, queued, asking or held. A
+// worker still carrying on may add to its earlier parts, so they wait for it.
+func (r ParentReading) WakeableOverlayJobs() []string {
+	carryingOn := map[string]struct{}{}
+	for _, w := range r.Workers {
+		switch w.State {
+		case workerstate.Working, workerstate.Asking, workerstate.Waiting:
+			for _, id := range w.PendingOverlayJobs {
+				carryingOn[id] = struct{}{}
+			}
+		case workerstate.Planned, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Closed, workerstate.Recovering:
+		}
+	}
+	var out []string
+	for _, id := range r.PendingOverlayJobs {
+		if _, ok := carryingOn[id]; !ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // Obligations derives the unresolved coordinator obligations from r.
 func (r ParentReading) Obligations() ObligationsProjection {
 	p := ObligationsProjection{

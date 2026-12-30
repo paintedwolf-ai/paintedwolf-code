@@ -251,7 +251,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	beforeHash := overlayHashTree(t, f.primary)
 	missingBaselineTask := *task
 	missingBaselineTask.WorkspaceBaselinePath = ""
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &missingBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &missingBaselineTask, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted absent baseline")
 	}
 
@@ -259,7 +259,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-sqlite-manifest"), 0o600))
 	unreadableBaselineTask := *task
 	unreadableBaselineTask.WorkspaceBaselinePath = corruptBaseline
-	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
+	if _, err := AssessPromotePaths3Way(ctx, f.merge, ChatResults{SessionID: f.parent}, &unreadableBaselineTask, []string{"edit.go"}); err == nil {
 		t.Fatal("AssessPromotePaths3Way accepted unreadable baseline")
 	}
 	// Work remains pending and primary tree is untouched.
@@ -350,6 +350,7 @@ func TestOverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
 // =============================================================================
 
 type overlayDispositionHarness struct {
+	checkpoints *checkpoint.Store
 	*overlaySQLFixture
 	rootID    string
 	records   *workerrecords.Store
@@ -372,7 +373,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	ops := &workerops.Service{
 		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
 		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
@@ -384,6 +385,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	}))
 	return &overlayDispositionHarness{
 		overlaySQLFixture: f,
+		checkpoints:       openRecoveryCheckpointStore(t, f.svcs.Queue.Branches),
 		rootID:            rootID,
 		records:           records,
 		decisions:         decisions,
@@ -448,6 +450,9 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	}
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
+		testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
+			CheckpointID: "chk-" + jobID, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
+		}, nil))
 		comp, err := h.svcs.Queue.store.CompleteJob(
 			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
@@ -1076,13 +1081,13 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
 			{ID: "r2", Label: "foreign", Path: missingDir},
 		}
-		if err := svc.validatePromoteTargets(ctx, "j1", &api.WorkerTask{ID: "j1"}, roots, "", []string{"only_primary.go"}); err != nil {
+		if err := svc.validatePromoteTargets(ctx, "j1", &api.WorkerTask{ID: "j1"}, roots, checkpoint.Manifest{}, false, []string{"only_primary.go"}); err != nil {
 			t.Fatalf("validatePromoteTargets(untouched missing) = %v, want nil", err)
 		}
-		if err := svc.validatePromoteTargets(ctx, "j1", &api.WorkerTask{ID: "j1"}, roots, "", nil); err != nil {
+		if err := svc.validatePromoteTargets(ctx, "j1", &api.WorkerTask{ID: "j1"}, roots, checkpoint.Manifest{}, false, nil); err != nil {
 			t.Fatalf("validatePromoteTargets(empty paths) = %v, want nil", err)
 		}
-		err := svc.validatePromoteTargets(ctx, "j1", &api.WorkerTask{ID: "j1"}, roots, "", []string{"@foreign/edit.go"})
+		err := svc.validatePromoteTargets(ctx, "j1", &api.WorkerTask{ID: "j1"}, roots, checkpoint.Manifest{}, false, []string{"@foreign/edit.go"})
 		rej := overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
 		if rej.Data["root_status"] != "missing" || rej.Data["root_label"] != "foreign" || rej.Data["path"] != missingDir {
 			t.Fatalf("missing target data = %+v", rej.Data)
@@ -1093,7 +1098,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 		svc := &MergeService{}
 		err := svc.validatePromoteTargets(ctx, "j-unreadable", &api.WorkerTask{ID: "j-unreadable"}, []projectroot.RootRef{
 			{ID: "r1", Label: "repo", Path: unreadableDir, IsPrimary: true},
-		}, "", []string{"a.go"})
+		}, checkpoint.Manifest{}, false, []string{"a.go"})
 		rej := overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
 		if rej.Data["root_status"] != "inaccessible" || rej.Data["reason"] == "" {
 			t.Fatalf("inaccessible target data = %+v, want root_status=inaccessible with reason", rej.Data)
@@ -1101,7 +1106,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 
 		err = svc.validatePromoteTargets(ctx, "j-file", &api.WorkerTask{ID: "j-file"}, []projectroot.RootRef{
 			{ID: "r1", Label: "repo", Path: regularFile, IsPrimary: true},
-		}, "", []string{"a.go"})
+		}, checkpoint.Manifest{}, false, []string{"a.go"})
 		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
 		if rej.Data["root_status"] != "not a directory" {
 			t.Fatalf("not a directory target data = %+v, want root_status='not a directory'", rej.Data)
@@ -1124,11 +1129,11 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 				}, nil
 			},
 		}
-		if err := matching.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, "", []string{"primary.go"}); err != nil {
+		if err := matching.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"}); err != nil {
 			t.Fatalf("validatePromoteTargets(untouched folder changed) = %v, want nil", err)
 		}
 
-		err := matching.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, "", []string{"@foreign/file.go"})
+		err := matching.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
 		rej := overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
 		if rej.Data["root_label"] != "foreign" || rej.Data["path"] != filepath.Clean(secondDir) {
 			t.Fatalf("mismatch data = %+v", rej.Data)
@@ -1139,7 +1144,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 				return []projectroot.RootRef{{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true}}, nil
 			},
 		}
-		err = detached.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, "", []string{"@foreign/file.go"})
+		err = detached.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
 		overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetMismatch.String())
 
 		errored := &MergeService{
@@ -1147,7 +1152,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 				return nil, errors.New("session gone")
 			},
 		}
-		err = errored.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, "", []string{"primary.go"})
+		err = errored.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"})
 		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
 		if rej.Data["root_status"] != "unavailable" {
 			t.Fatalf("session error data = %+v", rej.Data)
@@ -1158,7 +1163,7 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 				return nil, nil
 			},
 		}
-		err = empty.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, "", []string{"primary.go"})
+		err = empty.validatePromoteTargets(ctx, legacyTask.ID, legacyTask, twoRoots, checkpoint.Manifest{}, false, []string{"primary.go"})
 		rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
 		if rej.Data["root_status"] != "unavailable" {
 			t.Fatalf("empty session roots data = %+v", rej.Data)

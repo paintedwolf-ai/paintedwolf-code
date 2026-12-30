@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -152,5 +153,37 @@ func TestCommitRewindClearsProgressItemsAndPreservesNextItemSeq(t *testing.T) {
 	testutil.FailErr(t, "get progress meta", err)
 	if meta.NextItemSeq != 3 || meta.DocumentVersion != 3 {
 		t.Fatalf("meta after rewind = %+v, want NextItemSeq=3 DocumentVersion=3", meta)
+	}
+}
+
+// A rewind removes the calls that armed the session's waits, so its own commit
+// ends them: a restart after it finds nothing to resume.
+func TestARewindEndsTheWaitsItRemoved(t *testing.T) {
+	st := openTurnSQLStore(t)
+	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "append anchor", st.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{
+		ID: "anchor", Role: api.MessageRoleUser, Content: "hi", Origin: api.MessageOriginUser,
+		Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierTrusted,
+	}))
+	waits := &awaitstore.Store{DB: st.DB()}
+	arm := func() awaitstore.Lease {
+		lease, err := waits.Arm(t.Context(), awaitstore.Lease{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call", ProfileID: "coordinator"})
+		testutil.FailErr(t, "arm a wait", err)
+		return lease
+	}
+	_, err = waits.SettleLease(t.Context(), arm().ID, "resolved", awaitstore.Condition{Kind: "process_done"})
+	testutil.FailErr(t, "end a wait whose result is not delivered yet", err)
+	open := arm()
+
+	rewindFrom(t, st, sess.ID, "anchor")
+
+	if _, armed, err := waits.ForSession(t.Context(), sess.ID); err != nil || armed {
+		t.Fatalf("wait %s is still armed: %v", open.ID, err)
+	}
+	pending, err := waits.PendingAgentResumes(t.Context())
+	testutil.FailErr(t, "read the results to resume with", err)
+	if len(pending) != 0 {
+		t.Fatalf("a restart would resume with %+v", pending)
 	}
 }

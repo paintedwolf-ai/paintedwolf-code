@@ -2,12 +2,16 @@ package worker
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,34 +35,161 @@ func (s *SQLStore) ListCancellationRequestsByRunID(ctx context.Context, runID st
 		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld, api.WorkerStatusCanceled)
 }
 
-// ListPendingOutcomes returns terminal or suspended jobs whose side effects are unacknowledged.
+// ListByWorkspacePath returns jobs sharing one workspace bucket.
+func (s *SQLStore) ListByWorkspacePath(ctx context.Context, workspacePath string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return s.list(ctx, workerListScope{workspaceKey: enginepaths.ProjectKey(workspacePath)}, statuses...)
+}
+
+// ListPendingOutcomes returns terminal or suspended jobs whose side effects are
+// unacknowledged. The error names each one that could not be read; the others
+// are returned with it.
 func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
 	ids, err := s.queries.ListPendingWorkerOutcomeIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]api.WorkerTask, 0, len(ids))
+	var unread unreadOutcomesError
 	for _, id := range ids {
-		task, ok := s.getTask(ctx, id)
-		if !ok {
-			return nil, fmt.Errorf("pending worker outcome %s missing", id)
+		task, ok, err := s.readTask(ctx, id)
+		if err != nil {
+			unread = append(unread, unreadOutcome{jobID: id, cause: err})
+		} else if ok {
+			out = append(out, *task)
 		}
-		out = append(out, *task)
+	}
+	if len(unread) > 0 {
+		return out, unread
 	}
 	return out, nil
 }
 
-// MarkOutcomeDelivered acknowledges all post-terminal side effects for a job.
+// HasOutcomeDelivery reports whether post-terminal side effects for jobID have been acknowledged.
+func (s *SQLStore) HasOutcomeDelivery(ctx context.Context, jobID string) (bool, error) {
+	n, err := s.queries.HasWorkerOutcomeDelivery(ctx, jobID)
+	return n != 0, err
+}
+
+// unreadOutcomesError names the jobs whose outcome is pending and could not be read.
+type unreadOutcomesError []unreadOutcome
+
+type unreadOutcome struct {
+	jobID string
+	cause error
+}
+
+func (o unreadOutcome) Error() string {
+	return "pending worker outcome " + o.jobID + " could not be read: " + o.cause.Error()
+}
+
+func (o unreadOutcome) Unwrap() error { return o.cause }
+
+func (e unreadOutcomesError) Error() string { return errors.Join(e.Unwrap()...).Error() }
+
+func (e unreadOutcomesError) Unwrap() []error {
+	causes := make([]error, 0, len(e))
+	for _, outcome := range e {
+		causes = append(causes, outcome)
+	}
+	return causes
+}
+
+// OutcomeKind distinguishes a terminal worker result from a pending decision.
+type OutcomeKind string
+
+const (
+	OutcomeKindResult   OutcomeKind = "result"
+	OutcomeKindDecision OutcomeKind = "decision"
+)
+
+// PendingOutcome identifies one specific undelivered outcome of a worker job.
+type PendingOutcome struct {
+	Task api.WorkerTask
+	Kind OutcomeKind
+	ID   string
+}
+
+// GetPendingOutcome reads the job's current undelivered outcome row and task.
+func (s *SQLStore) GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error) {
+	row, err := s.queries.GetPendingWorkerOutcome(ctx, jobID)
+	if db.IsNoRows(err) {
+		return PendingOutcome{}, false, nil
+	}
+	if err != nil {
+		return PendingOutcome{}, false, err
+	}
+	if !row.OutcomeID.Valid || strings.TrimSpace(row.OutcomeID.String) == "" {
+		return PendingOutcome{}, false, fmt.Errorf("%w: worker job %s missing %s outcome row", db.ErrDamaged, jobID, row.OutcomeKind)
+	}
+	task, ok, err := s.readTask(ctx, jobID)
+	if err != nil || !ok {
+		return PendingOutcome{}, false, err
+	}
+	return PendingOutcome{
+		Task: *task,
+		Kind: OutcomeKind(row.OutcomeKind),
+		ID:   row.OutcomeID.String,
+	}, true, nil
+}
+
+// MarkOutcomeDelivered acknowledges the current terminal result for a job.
 func (s *SQLStore) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
-	return s.queries.MarkWorkerOutcomeDelivered(ctx, db.MarkWorkerOutcomeDeliveredParams{
+	_, err := s.queries.MarkWorkerCurrentOutcomeDelivered(ctx, db.MarkWorkerCurrentOutcomeDeliveredParams{
 		WorkerJobID: jobID,
-		DeliveredAt: timelayout.Format(time.Now().UTC()),
+		DeliveredAt: sql.NullString{String: timelayout.Format(time.Now().UTC()), Valid: true},
 	})
+	return err
+}
+
+// MarkOutcomeDeliveredFor acknowledges one specific outcome row if it is still
+// the undelivered outcome for jobID. Zero rows affected returns (false, nil).
+func (s *SQLStore) MarkOutcomeDeliveredFor(ctx context.Context, jobID string, kind OutcomeKind, outcomeID string) (bool, error) {
+	now := sql.NullString{String: timelayout.Format(time.Now().UTC()), Valid: true}
+	switch kind {
+	case OutcomeKindResult:
+		n, err := s.queries.MarkWorkerResultDelivered(ctx, db.MarkWorkerResultDeliveredParams{
+			WorkerJobID: jobID,
+			OutcomeID:   outcomeID,
+			DeliveredAt: now,
+		})
+		return n > 0, err
+	case OutcomeKindDecision:
+		n, err := s.queries.MarkWorkerDecisionDelivered(ctx, db.MarkWorkerDecisionDeliveredParams{
+			WorkerJobID: jobID,
+			OutcomeID:   outcomeID,
+			DeliveredAt: now,
+		})
+		return n > 0, err
+	default:
+		return false, fmt.Errorf("mark outcome delivered for %s: unknown outcome kind %q", jobID, kind)
+	}
+}
+
+// readTaskForStop reads a task for stopping or finishing as a StoppableTask
+// without a scope, preserving the distinction between an absent row and an
+// unreadable store while unwrapping DamagedError into its readable identity,
+// state, claim, and workspace.
+func readTaskForStop(ctx context.Context, tasks WorkerTasks, jobID string) (*jobstate.StoppableTask, bool, error) {
+	task, ok, err := tasks.ReadTask(ctx, jobID)
+	if err == nil {
+		if !ok {
+			return nil, false, nil
+		}
+		return jobstate.StoppableFromTask(task), true, nil
+	}
+	readable, damaged, readErr := jobstate.ReadableForStop(nil, err)
+	if readErr != nil {
+		return nil, false, readErr
+	}
+	if damaged {
+		return readable, true, nil
+	}
+	return nil, false, nil
 }
 
 type workerListScope struct {
-	projectID, sessionID, workflowRunID string
-	cancellationRequestedOnly           bool
+	projectID, sessionID, workflowRunID, workspaceKey string
+	cancellationRequestedOnly                         bool
 }
 
 func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -77,6 +208,8 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 		rows, err = s.queries.ListSessionWorkerJobs(ctx, db.ListSessionWorkerJobsParams{ParentSessionID: db.NullString(scope.sessionID), StatusesJson: raw.String})
 	case scope.workflowRunID != "":
 		rows, err = s.queries.ListWorkflowWorkerJobs(ctx, db.ListWorkflowWorkerJobsParams{WorkflowRunID: db.NullString(scope.workflowRunID), StatusesJson: raw.String})
+	case scope.workspaceKey != "":
+		rows, err = s.queries.ListWorkerJobs(ctx, raw.String)
 	case scope.projectID != "":
 		rows, err = s.queries.ListProjectWorkerJobs(ctx, db.ListProjectWorkerJobsParams{ProjectID: scope.projectID, StatusesJson: raw.String})
 	default:
@@ -90,7 +223,7 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 		if scope.cancellationRequestedOnly && !r.CancelRequestedAt.Valid {
 			continue
 		}
-		if (scope.projectID != "" && r.ProjectID != scope.projectID) || (scope.workflowRunID != "" && r.WorkflowRunID.String != scope.workflowRunID) {
+		if (scope.projectID != "" && r.ProjectID != scope.projectID) || (scope.workflowRunID != "" && r.WorkflowRunID.String != scope.workflowRunID) || (scope.workspaceKey != "" && r.WorkspaceKey != scope.workspaceKey) {
 			continue
 		}
 		task, err := s.jobs.FromRow(ctx, s.db, r)

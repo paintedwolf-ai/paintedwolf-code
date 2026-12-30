@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
@@ -83,12 +81,21 @@ func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
 			}
 			pending, err := m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
 			if err != nil {
-				slog.WarnContext(ctx, "Read review verdict; its guidance stays queued", "session_id", sessionID, "error", err)
+				slog.WarnContext(ctx, "preserve review kick after active review read failure", "session_id", sessionID, "error", err)
+				return false
 			}
-			return err == nil && !pending
+			return !pending
 		}
 		if id == roundNotice {
-			return m.rounds != nil && !m.rounds.RoundRunning(subject)
+			if m.rounds == nil {
+				return false
+			}
+			running, err := m.rounds.RoundRunning(ctx, subject)
+			if err != nil {
+				slog.WarnContext(ctx, "preserve round notice after live task read failure", "session_id", sessionID, "job_id", subject, "error", err)
+				return false
+			}
+			return !running
 		}
 		if id == workerFinished || anchor.SameInform(id, anchor.WorkerTaskFinished) {
 			if m.rounds != nil && strings.TrimSpace(subject) != "" {
@@ -177,11 +184,9 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		itemRenderCtx := renderCtx
 		isWorkerFinished := anchor.SameInform(kickID, anchor.WorkerTaskFinished)
 		actionGroup := ""
-		workerID := ""
 		var notice *api.WorkerResultRef
 		if isWorkerFinished {
 			subject := strings.TrimSpace(kicks.StagedSubject(sessionID))
-			workerID = subject
 			var subjectObserved workeroutcomes.CompletionObservation
 			if subject != "" && subject == observedSubject {
 				subjectObserved = observed
@@ -206,12 +211,12 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		if !ok {
 			continue
 		}
-		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, workerID, rendered.Text, notice, rendered.Parts...)
+		if isWorkerFinished && actionGroup != "" {
+			seenWorkerActionGroups[actionGroup] = true
+		}
+		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, notice, rendered.Parts...)
 		if err != nil {
 			return err
-		}
-		if isWorkerFinished && actionGroup != "" && msg.ID != "" {
-			seenWorkerActionGroups[actionGroup] = true
 		}
 		subject := kicks.AckPendingNudge(sessionID, lease)
 		if m.onKickAdmitted != nil && msg.ID != "" {
@@ -240,7 +245,7 @@ func workerFinishedActionGroup(observed workeroutcomes.CompletionObservation) st
 
 func (m *Service) appendHostKickMessage(
 	ctx context.Context,
-	sessionID, kickID, workerID, nudge string, notice *api.WorkerResultRef,
+	sessionID, kickID, nudge string, notice *api.WorkerResultRef,
 	parts ...api.MessageContentPart,
 ) (api.Message, error) {
 	nudge = strings.TrimSpace(nudge)
@@ -248,7 +253,6 @@ func (m *Service) appendHostKickMessage(
 		return api.Message{}, nil
 	}
 	kickMsg := hostKickMessage(kickID, nudge, parts)
-	kickMsg.WorkerID = strings.TrimSpace(workerID)
 	if notice != nil {
 		kickMsg.WorkerID = strings.TrimSpace(notice.JobID)
 		saved, err := m.transcript.AppendWorkerNotice(ctx, sessionID, kickMsg, *notice)
@@ -313,7 +317,7 @@ func (m *Service) TakePhase(ctx context.Context, sessionID string) ([]api.Messag
 	if !ok {
 		return nil, nil
 	}
-	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, "", text, nil)
+	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -346,15 +350,16 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 		rc.BatchSeq = state.BatchSeq
 		rc.WorkersInFlight = state.WorkersInFlight
 		rc.PendingOverlays = len(state.PendingOverlayIDs)
+		rc.PartialWorkers = len(state.WorkersNeedingCoordinatorNames)
+		rc.PartialWorkerNames = state.WorkersNeedingCoordinatorNames
 	}
 	msgs, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
 		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
 	}
-	rc.PartialWorkers = len(surface.PartialWorkerSummaryJobIDs(msgs))
 	if !sess.IsWorkerChild() {
-		paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
-		if len(paths) > 0 {
+		paths, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
+		if err == nil && len(paths) > 0 {
 			rc.PromotedPaths = paths
 		}
 	}
@@ -411,32 +416,33 @@ func (m *Service) closureState(ctx context.Context, sessionID string) (open int,
 }
 
 // Only the active phase contributes open workflow obligations.
-func (m *Service) WorkflowObligationsOpen(ctx context.Context, sessionID string) bool {
+func (m *Service) WorkflowObligationsOpen(ctx context.Context, sessionID string) (bool, error) {
 	if m == nil || m.workflows == nil || m.frame == nil {
-		return false
+		return false, nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return false
+		return false, nil
 	}
 	run, err := m.workflows.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if run == nil || run.Status != api.WorkflowRunStatusRunning {
+		return false, nil
 	}
 	sess, err := m.sessionStore.Get(ctx, sessionID)
-	if err != nil || sess == nil {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if sess == nil {
+		return false, nil
 	}
 	frame, err := m.frame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
 	if err != nil {
-		return false
+		return false, err
 	}
-	for _, row := range frame.Runtime.Phases {
-		if row.ID == strings.TrimSpace(frame.RunContext.CurrentPhase) {
-			return slices.ContainsFunc(row.Gates, inject.WorkflowGateState.Blocks)
-		}
-	}
-	return len(frame.RunContext.FailedLeaves) > 0
+	return len(unsatisfiedFrameGateLeaves(frame)) > 0, nil
 }
 
 // Persisted failed leaves cover phases without runtime gate rows.
@@ -474,7 +480,6 @@ func (m *Service) GateObligations(ctx context.Context, sessionID string, frame i
 	if frame.Runtime.PhaseExit != nil {
 		extras = feedback.WithReviewAgents(extras, frame.Runtime.PhaseExit.ReviewAgents)
 	}
-	extras = feedback.WithRequireThreatModel(extras, frame.Runtime.PhaseRequireThreatModel)
 	extras = feedback.WithReaderFacts(extras, readerVars)
 	rows := fb.ProjectObligations(ctx, leaves, runCtx.AdvanceWhenGateMet, extras)
 	if len(rows) == 0 {

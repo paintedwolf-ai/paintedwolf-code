@@ -1,14 +1,18 @@
 package spawn
 
 import (
-	"strings"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // MaxTaskCharterRunes bounds the assignment retained from plan through dispatch.
 const MaxTaskCharterRunes = 4096
+
+// MaxTaskCharterItems bounds every list on a task charter to the template
+// engine's collection limit so an accepted charter always renders whole.
+const MaxTaskCharterItems = pongoplain.MaxCollectionItems
 
 func TaskCharterRunes(charter api.WorkerTaskCharter) int {
 	total := utf8.RuneCountInString(charter.Goal)
@@ -20,31 +24,54 @@ func TaskCharterRunes(charter api.WorkerTaskCharter) int {
 	return total
 }
 
-// FormatCharter is the text of a worker's task charter: every prompt and
-// frame that shows a charter shows this rendering of it.
-func FormatCharter(charter api.WorkerTaskCharter) string {
-	var out strings.Builder
-	out.WriteString("Goal:\n")
-	out.WriteString(charter.Goal)
-	for _, section := range []struct {
-		title string
-		items []string
-	}{
-		{title: "Known facts", items: charter.KnownFacts},
-		{title: "Constraints", items: charter.Constraints},
-		{title: "Done when", items: charter.DoneWhen},
-		{title: "Context references", items: charter.ContextRefs},
-	} {
-		if len(section.items) == 0 {
-			continue
+// CharterListTooLong reports the first list on charter (or its supplement)
+// whose length exceeds MaxTaskCharterItems.
+func CharterListTooLong(charter api.WorkerTaskCharter) (field string, count int, exceeded bool) {
+	check := func(c api.WorkerTaskCharter) (string, int, bool) {
+		for _, list := range []struct {
+			name  string
+			items []string
+		}{
+			{"known_facts", c.KnownFacts},
+			{"constraints", c.Constraints},
+			{"done_when", c.DoneWhen},
+			{"context_refs", c.ContextRefs},
+		} {
+			if len(list.items) > MaxTaskCharterItems {
+				return list.name, len(list.items), true
+			}
 		}
-		out.WriteString("\n\n")
-		out.WriteString(section.title)
-		out.WriteString(":\n- ")
-		out.WriteString(strings.Join(section.items, "\n- "))
+		return "", 0, false
 	}
-	if charter.SharedContext != "" {
-		out.WriteString("\n\nShared context:\n" + charter.SharedContext)
+	if name, n, over := check(charter); over {
+		return name, n, true
 	}
-	return out.String()
+	if charter.Supplement != nil {
+		return check(*charter.Supplement)
+	}
+	return "", 0, false
+}
+
+// CharterRows maps a worker task charter (and its optional coordinator
+// supplement) into template rows for partials/worker-charter.md.
+func CharterRows(charter api.WorkerTaskCharter) []map[string]any {
+	if charter.Goal == "" && charter.Supplement == nil {
+		return nil
+	}
+	row := func(c api.WorkerTaskCharter, supplement bool) map[string]any {
+		return map[string]any{
+			"goal":           c.Goal,
+			"known_facts":    c.KnownFacts,
+			"constraints":    c.Constraints,
+			"done_when":      c.DoneWhen,
+			"context_refs":   c.ContextRefs,
+			"shared_context": c.SharedContext,
+			"supplement":     supplement,
+		}
+	}
+	rows := []map[string]any{row(charter, false)}
+	if charter.Supplement != nil && charter.Supplement.Goal != "" {
+		rows = append(rows, row(*charter.Supplement, true))
+	}
+	return rows
 }

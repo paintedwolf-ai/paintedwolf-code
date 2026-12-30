@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,11 +36,23 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 	var recovered []api.WorkerTask
 	var errs []error
 	for _, id := range ids {
-		task, ok := tasks.Get(id)
-		if !ok || task.Status != api.WorkerStatusRunning || isJobCancellationRequested(ctx, queue, tasks, id) || jobstate.LeaseHeld(task.LeaseExpiresAt, time.Now()) {
+		task, ok, err := tasks.ReadTask(ctx, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read worker %s to recover its claim: %w", id, err))
 			continue
 		}
-		won, _, err := settleFailedClaim(ctx, queue, tasks, task, errors.New(workerClaimExpiredError))
+		if !ok || task.Status != api.WorkerStatusRunning || jobstate.LeaseHeld(task.LeaseExpiresAt, time.Now()) {
+			continue
+		}
+		// A stopped job is settled by its stop, not repeated.
+		if state, err := readJobStopState(ctx, queue, tasks, id); err != nil {
+			errs = append(errs, fmt.Errorf("recover worker %s claim: %w", id, err))
+			continue
+		} else if state.stopped {
+			continue
+		}
+		// Whoever held the claim no longer renews it, so nobody here has programs to end.
+		won, _, err := settleFailedClaim(ctx, queue, tasks, task, errors.New(workerClaimExpiredError), func() error { return nil })
 		if errors.Is(err, lifecycle.ErrStopping) {
 			won, err = queue.RequestClaimCancellation(ctx, task)
 			if err == nil && won {
@@ -53,7 +66,9 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 			continue
 		}
 		if won {
-			if current, ok := tasks.Get(id); ok && current.Status.IsUnsuccessful() {
+			if current, ok, err := tasks.ReadTask(ctx, id); err != nil {
+				errs = append(errs, fmt.Errorf("read recovered worker %s: %w", id, err))
+			} else if ok && current.Status.IsUnsuccessful() {
 				recovered = append(recovered, *current)
 			}
 		}
@@ -62,15 +77,11 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 }
 
 // A persisted stop still joins any surviving local runtime before cleanup.
-func (q *SQLQueue) recoverCancellations(ctx context.Context) ([]api.WorkerTask, error) {
-	ids, err := q.store.queries.ListInterruptedWorkerCancellationIDs(ctx, db.NullString(timelayout.Format(time.Now().UTC())))
+func recoverCancellations(ctx context.Context, queue *SQLQueue) ([]api.WorkerTask, error) {
+	ids, err := queue.store.queries.ListInterruptedWorkerCancellationIDs(ctx, db.NullString(timelayout.Format(time.Now().UTC())))
 	if err != nil {
 		return nil, err
 	}
-	return recoverCancellationJobs(ctx, q, q.reads, ids)
-}
-
-func recoverCancellationJobs(ctx context.Context, queue WorkerQueue, tasks WorkerTasks, ids []string) ([]api.WorkerTask, error) {
 	var recovered []api.WorkerTask
 	var errs []error
 	for _, id := range ids {
@@ -85,7 +96,9 @@ func recoverCancellationJobs(ctx context.Context, queue WorkerQueue, tasks Worke
 			errs = append(errs, fmt.Errorf("recover worker %s cancellation: %w", id, err))
 			continue
 		}
-		if task, ok := tasks.Get(id); ok && task.Status == api.WorkerStatusCanceled {
+		if task, ok, err := queue.reads.ReadTask(ctx, id); err != nil {
+			errs = append(errs, fmt.Errorf("read stopped worker %s: %w", id, err))
+		} else if ok && task.Status == api.WorkerStatusCanceled {
 			recovered = append(recovered, *task)
 		}
 	}
@@ -110,28 +123,39 @@ func queueHasActiveExecution(queue WorkerQueue, jobID string) bool {
 	return fn != nil && fn(jobID)
 }
 
-func isJobCancellationRequested(ctx context.Context, queue WorkerQueue, tasks WorkerTasks, jobID string) bool {
-	switch q := queue.(type) {
-	case *SQLQueue:
-		if q == nil || q.store == nil {
-			return false
-		}
-		fenceCtx, cancelFence := cancellationFenceContext(ctx)
-		defer cancelFence()
-		queryCtx, cancel := context.WithTimeout(fenceCtx, sqlQueueGetTimeout)
-		defer cancel()
-		row, err := q.store.queries.GetWorkerJob(queryCtx, jobID)
-		if err != nil {
-			return false
-		}
-		return row.CancelRequestedAt.Valid || row.Status == string(api.WorkerStatusCanceled)
-	default:
+// jobStopState is what the records say about ending a job.
+type jobStopState struct {
+	// fenced means no execution outcome of the job may commit any more.
+	fenced bool
+	// stopped means somebody asked for the job's end. A running worker may still
+	// deliver, but the job never starts or repeats work.
+	stopped bool
+}
+
+func readJobStopState(ctx context.Context, queue WorkerQueue, tasks WorkerTasks, jobID string) (jobStopState, error) {
+	q, ok := queue.(*SQLQueue)
+	if !ok {
 		if tasks == nil {
-			return false
+			return jobStopState{}, nil
 		}
-		cur, ok := tasks.Get(jobID)
-		return ok && cur != nil && cur.Status == api.WorkerStatusCanceled
+		task, found, err := tasks.ReadTask(ctx, jobID)
+		canceled := found && task.Status == api.WorkerStatusCanceled
+		return jobStopState{fenced: canceled, stopped: canceled}, err
 	}
+	fenceCtx, cancelFence := cancellationFenceContext(ctx)
+	defer cancelFence()
+	row, err := q.store.queries.GetWorkerJob(fenceCtx, jobID)
+	if db.IsNoRows(err) {
+		return jobStopState{}, nil
+	}
+	if err != nil {
+		return jobStopState{}, err
+	}
+	if row.CancelRequestedAt.Valid || row.Status == string(api.WorkerStatusCanceled) {
+		return jobStopState{fenced: true, stopped: true}, nil
+	}
+	stop, err := workerrecords.ReadJobStop(fenceCtx, q.store.queries, jobID)
+	return jobStopState{stopped: stop != nil}, err
 }
 
 func (q *SQLQueue) RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error) {
@@ -140,7 +164,7 @@ func (q *SQLQueue) RenewClaim(ctx context.Context, jobID, claimToken string) (bo
 
 // RecoverExpiredClaims tears down workspaces for terminal recoveries.
 func (q *SQLQueue) RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error) {
-	canceled, cancelErr := q.recoverCancellations(ctx)
+	canceled, cancelErr := recoverCancellations(ctx, q)
 	ids, err := q.store.queries.ListExpiredWorkerJobIDs(ctx, db.NullString(timelayout.Format(time.Now().UTC())))
 	if err != nil {
 		return canceled, errors.Join(cancelErr, err)

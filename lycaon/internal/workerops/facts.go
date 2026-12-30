@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -27,8 +28,15 @@ type Decisions interface {
 	Get(ctx context.Context, childSessionID string) (api.WorkerDecisionRequest, bool, error)
 }
 
-// Readiness reports a worker whose lane or latest landing needs recovery.
-type Readiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (recovery bool, err error)
+// Readiness reports why a worker's lane or latest landing needs recovery.
+type Readiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error)
+
+// Landings finds landings that have not settled.
+type Landings interface {
+	// LandingUnsettled reports one, besides a job's own, that shares changes
+	// with its result.
+	LandingUnsettled(ctx context.Context, jobID string) (bool, error)
+}
 
 // Reader gathers the facts a worker's state is derived from.
 type Reader struct {
@@ -36,8 +44,10 @@ type Reader struct {
 	Jobs      Jobs
 	Decisions Decisions
 	Readiness Readiness
+	// Landings finds landings under way. Nil knows only the job's own.
+	Landings Landings
 	// ApprovalWait reports a tool approval pending in the child session.
-	ApprovalWait func(ctx context.Context, childSessionID string) bool
+	ApprovalWait func(ctx context.Context, childSessionID string) (bool, error)
 }
 
 // Snapshot is one worker with its rounds, dispositions and derived state.
@@ -45,6 +55,7 @@ type Snapshot struct {
 	Worker               workerrecords.Worker
 	Rounds               []workerrecords.Round
 	Dispositions         map[string]workerrecords.Disposition
+	RoundChanges         map[string]workerstate.ResultChange
 	Facts                workerstate.Facts
 	View                 workerstate.View
 	LatestResultRound    *workerrecords.Round
@@ -72,22 +83,92 @@ func (s Snapshot) LatestResult() (workerrecords.Round, bool) {
 	return workerrecords.Round{}, false
 }
 
+// RoundChange returns the derived change state for a settled round of snap.
+func (s Snapshot) RoundChange(round workerrecords.Round) workerstate.ResultChange {
+	if round.ResultID == "" {
+		return workerstate.ResultChangeNone
+	}
+	if c, ok := s.RoundChanges[round.ResultID]; ok {
+		return c
+	}
+	return workerstate.ResultChangeNone
+}
+
 // LatestChanged returns the newest settled round that recorded file changes.
 func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 	if s.LatestChangedSettled != nil {
 		return *s.LatestChangedSettled, true
 	}
 	for i := len(s.Rounds) - 1; i >= 0; i-- {
-		if s.Rounds[i].SettledAt != "" && s.Rounds[i].FileResult && s.Rounds[i].ResultID != "" {
+		if s.Rounds[i].SettledAt != "" && s.Rounds[i].ResultID != "" && s.RoundChange(s.Rounds[i]) != workerstate.ResultChangeNone {
 			return s.Rounds[i], true
 		}
 	}
 	return workerrecords.Round{}, false
 }
 
+// LatestOpenChange finds w's newest settled round whose file changes are open
+// and derives whether workerstate.DeriveResult currently admits promoting it.
+// Rounds already disposed in worker_result_dispositions are skipped without
+// reading their jobs, and scanning stops as soon as the latest open change is
+// found.
+func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (workerrecords.Round, bool, bool, error) {
+	if w.ClosedAt != "" {
+		return workerrecords.Round{}, false, false, nil
+	}
+	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
+	if err != nil {
+		return workerrecords.Round{}, false, false, err
+	}
+	if len(rounds) == 0 {
+		return workerrecords.Round{}, false, false, nil
+	}
+	dispositions, err := r.Records.Dispositions(ctx, actor, w.ID)
+	if err != nil {
+		return workerrecords.Round{}, false, false, err
+	}
+	dispByResult := make(map[string]workerrecords.Disposition, len(dispositions))
+	for _, d := range dispositions {
+		dispByResult[d.ResultID] = d
+	}
+	for i := len(rounds) - 1; i >= 0; i-- {
+		round := rounds[i]
+		if round.SettledAt == "" || round.ResultID == "" {
+			continue
+		}
+		d := dispByResult[round.ResultID]
+		// If the recorded disposition already settled the change, skip reading its job.
+		if workerstate.RoundChange(workerstate.RoundChangeFacts{HasCheckpoint: true, ChangeState: d.ChangeState}) != workerstate.ResultChangeOpen {
+			continue
+		}
+		rf, err := r.resultFactsForRound(ctx, rounds, dispByResult, i, false)
+		if err != nil {
+			return workerrecords.Round{}, false, false, err
+		}
+		if rf.Change != workerstate.ResultChangeOpen {
+			continue
+		}
+		facts := workerstate.Facts{
+			SessionUnusable: w.ChildSessionID == "",
+		}
+		if r.Readiness != nil {
+			if facts.Recovery, err = r.Readiness(ctx, actor, w.ID); err != nil {
+				return workerrecords.Round{}, false, false, err
+			}
+		}
+		ops := workerstate.DeriveResult(facts, rf)
+		return round, slices.Contains(ops, workerstate.OpPromote), true, nil
+	}
+	return workerrecords.Round{}, false, false, nil
+}
+
 // Read derives one worker's state.
 func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (Snapshot, error) {
-	snap := Snapshot{Worker: w, Dispositions: map[string]workerrecords.Disposition{}}
+	snap := Snapshot{
+		Worker:       w,
+		Dispositions: map[string]workerrecords.Disposition{},
+		RoundChanges: map[string]workerstate.ResultChange{},
+	}
 	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
 	if err != nil {
 		return Snapshot{}, err
@@ -101,9 +182,10 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		snap.Dispositions[d.ResultID] = d
 	}
 	f := workerstate.Facts{
-		Closed:  w.ClosedAt != "",
-		Planned: w.LegID != "" && len(rounds) == 0,
-		Role:    workerstate.RoleUnbound,
+		Closed:          w.ClosedAt != "",
+		SessionUnusable: w.ClosedReason == workerrecords.CloseChatDeleted,
+		Planned:         w.LegID != "" && len(rounds) == 0,
+		Role:            workerstate.RoleUnbound,
 	}
 	if w.LegID != "" || w.WorkflowWorkID != "" {
 		f.Role = workerstate.RolePlanned
@@ -115,28 +197,26 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		if round.SettledAt == "" || round.ResultID == "" {
 			continue
 		}
-		job, _ := r.job(round.JobID)
+		job, _, err := r.readJob(ctx, round.JobID)
+		if err != nil {
+			return Snapshot{}, err
+		}
 		d := snap.Dispositions[round.ResultID]
-		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" {
+		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" && !workeroutcomes.TaskResultStanding(&job).CarriesOn() {
 			f.UnaccountedComplete = true
 		}
-		if round.FileResult {
-			switch d.ChangeState {
-			case "":
-				f.OpenChanges = true
-			case workerrecords.ChangeShelved:
-				f.ShelvedChanges = true
-			}
-		}
-	}
-	// A worker that has run but lost its child session cannot work again.
-	if !f.Closed && w.ChildSessionID == "" {
-		for _, round := range rounds {
-			f.SessionUnusable = f.SessionUnusable || round.SettledAt != ""
+		change := roundChange(round, job, d)
+		snap.RoundChanges[round.ResultID] = change
+		switch change {
+		case workerstate.ResultChangeOpen:
+			f.OpenChanges = true
+		case workerstate.ResultChangeShelved:
+			f.ShelvedChanges = true
+		case workerstate.ResultChangeNone, workerstate.ResultChangeLanded, workerstate.ResultChangeRejected:
 		}
 	}
 	if latest, ok := snap.Latest(); ok {
-		f.Latest, err = r.round(ctx, w, latest)
+		f.Latest, err = r.round(ctx, w, latest, snap.Dispositions)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -162,6 +242,7 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 	snap := Snapshot{
 		Worker:               w,
 		Dispositions:         map[string]workerrecords.Disposition{},
+		RoundChanges:         map[string]workerstate.ResultChange{},
 		LatestResultRound:    summary.LatestResult,
 		LatestChangedSettled: summary.LatestChangedSettled,
 	}
@@ -180,15 +261,52 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		}
 		slices.Reverse(recent)
 		snap.Rounds = recent
+		disps, dErr := r.Records.Dispositions(ctx, actor, w.ID)
+		if dErr != nil {
+			return Snapshot{}, dErr
+		}
+		for _, d := range disps {
+			snap.Dispositions[d.ResultID] = d
+		}
 	} else if summary.LatestRound != nil {
 		snap.Rounds = []workerrecords.Round{*summary.LatestRound}
 	}
+	fillRoundChange := func(round workerrecords.Round) error {
+		if round.SettledAt == "" || round.ResultID == "" {
+			return nil
+		}
+		if _, exists := snap.RoundChanges[round.ResultID]; exists {
+			return nil
+		}
+		job, _, jErr := r.readJob(ctx, round.JobID)
+		if jErr != nil {
+			return jErr
+		}
+		snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, job, snap.Dispositions[round.ResultID])
+		return nil
+	}
+	for _, round := range snap.Rounds {
+		if err := fillRoundChange(round); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if summary.LatestResult != nil {
+		if err := fillRoundChange(*summary.LatestResult); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if summary.LatestChangedSettled != nil {
+		if err := fillRoundChange(*summary.LatestChangedSettled); err != nil {
+			return Snapshot{}, err
+		}
+	}
 	f := workerstate.Facts{
-		Closed:         w.ClosedAt != "",
-		Planned:        w.LegID != "" && !summary.HasRounds,
-		Role:           workerstate.RoleUnbound,
-		OpenChanges:    summary.HasOpenChanges,
-		ShelvedChanges: summary.HasShelvedChanges,
+		Closed:          w.ClosedAt != "",
+		SessionUnusable: w.ClosedReason == workerrecords.CloseChatDeleted,
+		Planned:         w.LegID != "" && !summary.HasRounds,
+		Role:            workerstate.RoleUnbound,
+		OpenChanges:     summary.HasOpenChanges,
+		ShelvedChanges:  summary.HasShelvedChanges,
 	}
 	if w.LegID != "" || w.WorkflowWorkID != "" {
 		f.Role = workerstate.RolePlanned
@@ -197,17 +315,17 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		f.Role = workerstate.RoleReviewer
 	}
 	for _, jobID := range summary.UnaccountedJobs {
-		job, _ := r.job(jobID)
-		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) {
+		job, _, err := r.readJob(ctx, jobID)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && !workeroutcomes.TaskResultStanding(&job).CarriesOn() {
 			f.UnaccountedComplete = true
 			break
 		}
 	}
-	if !f.Closed && w.ChildSessionID == "" && summary.HasSettledRound {
-		f.SessionUnusable = true
-	}
 	if summary.LatestRound != nil {
-		f.Latest, err = r.round(ctx, w, *summary.LatestRound)
+		f.Latest, err = r.round(ctx, w, *summary.LatestRound, snap.Dispositions)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -274,39 +392,102 @@ func (r Reader) StateResultJobIDs(ctx context.Context, actor workerrecords.Actor
 	return ids, nil
 }
 
-func (r Reader) job(jobID string) (api.WorkerTask, bool) {
+// WorkerStoppedWithWorkLeft reports whether the worker that produced resultID
+// is open, has no round running or queued, and whose latest settled round did
+// not complete its assignment.
+func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error) {
+	if r.Records == nil || strings.TrimSpace(resultID) == "" {
+		return "", false, nil
+	}
+	ref, err := r.Records.Result(ctx, actor, strings.TrimSpace(resultID))
+	if errors.Is(err, workerrecords.ErrResultNotFound) || errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	w, err := r.Records.Worker(ctx, actor, ref.WorkerID)
+	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if w.ClosedAt != "" {
+		return w.Name, false, nil
+	}
+	snap, err := r.ReadBounded(ctx, actor, w, 0)
+	if err != nil {
+		return "", false, err
+	}
+	latest, ok := snap.Latest()
+	if !ok {
+		return w.Name, false, nil
+	}
+	need, err := r.need(ctx, snap, latest)
+	if err != nil {
+		return "", false, err
+	}
+	return w.Name, need.StoppedWithWorkLeft, nil
+}
+
+// need is what a worker's latest round asks of the coordinator. It reads the
+// job through ReadTask so a read failure is never mistaken for a missing job.
+func (r Reader) need(ctx context.Context, snap Snapshot, latest workerrecords.Round) (workeroutcomes.CoordinatorNeed, error) {
+	found, ok, err := r.readJob(ctx, latest.JobID)
+	if err != nil {
+		return workeroutcomes.CoordinatorNeed{}, err
+	}
+	var job *api.WorkerTask
+	if ok {
+		job = &found
+	}
+	return workeroutcomes.NeedOf(snap.Worker.ClosedAt != "", latest, job, snap.Dispositions[latest.ResultID]), nil
+}
+
+// readJob returns false without an error when there is no such job.
+func (r Reader) readJob(ctx context.Context, jobID string) (api.WorkerTask, bool, error) {
 	if r.Jobs == nil {
-		return api.WorkerTask{}, false
+		return api.WorkerTask{}, false, nil
 	}
-	job, ok := r.Jobs.Get(jobID)
-	if !ok || job == nil {
-		return api.WorkerTask{}, false
+	job, ok, err := r.Jobs.ReadTask(ctx, jobID)
+	if err != nil || !ok || job == nil {
+		return api.WorkerTask{}, false, err
 	}
-	return *job, true
+	return *job, true, nil
 }
 
 // PrerequisitePending reports a job one of whose producers has no ready
-// output yet. A long-lived producer is judged on its latest round, which
-// latestRoundJob names for the job a prerequisite was given as.
-func PrerequisitePending(ctx context.Context, latestRoundJob func(context.Context, string) (string, error), lookup func(string) (*api.WorkerTask, bool), job api.WorkerTask) (bool, error) {
+// assignment yet. A long-lived producer is judged on its latest round and
+// whether any settled result still has open or shelved changes.
+func PrerequisitePending(ctx context.Context, producerState func(context.Context, string) (workerrecords.ProducerState, error), lookup func(context.Context, string) (*api.WorkerTask, bool, error), job api.WorkerTask) (bool, error) {
 	for _, id := range job.AfterWorkers {
-		latest, err := latestRoundJob(ctx, id)
+		state, err := producerState(ctx, id)
 		if err != nil {
 			return false, err
 		}
-		upstream, _ := lookup(latest)
-		if !api.WorkerOutputReady(upstream) {
+		upstream, _, err := lookup(ctx, state.LatestJobID)
+		if err != nil {
+			return false, err
+		}
+		if !api.WorkerAssignmentReady(state.Facts(upstream)) {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest workerrecords.Round) (*workerstate.Round, error) {
-	job, found := r.job(latest.JobID)
+func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest workerrecords.Round, dispositions map[string]workerrecords.Disposition) (*workerstate.Round, error) {
+	job, found, err := r.readJob(ctx, latest.JobID)
+	if err != nil {
+		return nil, err
+	}
 	out := &workerstate.Round{Settled: latest.SettledAt != ""}
 	if out.Settled {
 		out.Reported = slices.Contains(api.AllCompletionLegStatusValues(), api.CompletionLegStatus(api.WorkerTaskLegStatus(job)))
+		if latest.ResultID != "" {
+			out.Unaccounted = dispositions[latest.ResultID].AccountedAt == ""
+		}
 		return out, nil
 	}
 	child := w.ChildSessionID
@@ -323,7 +504,7 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 			out.Hold(workerstate.HoldReason(job.HoldReason))
 		case api.WorkerStatusPending:
 			// A job waits on its prerequisites before it queues for a slot.
-			waiting, err := PrerequisitePending(ctx, r.Records.LatestRoundJob, r.Jobs.Get, job)
+			waiting, err := PrerequisitePending(ctx, r.Records.ProducerStateForJob, r.Jobs.ReadTask, job)
 			if err != nil {
 				return nil, err
 			}
@@ -336,7 +517,106 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 		}
 	}
 	if child != "" && r.ApprovalWait != nil {
-		out.ApprovalWait = r.ApprovalWait(ctx, child)
+		waiting, err := r.ApprovalWait(ctx, child)
+		if err != nil {
+			return nil, err
+		}
+		out.ApprovalWait = waiting
 	}
 	return out, nil
+}
+
+// ResultFacts gathers the host facts for one result of snap.
+func (r Reader) ResultFacts(ctx context.Context, snap Snapshot, resultID string) (workerstate.ResultFacts, error) {
+	idx := -1
+	for i := range snap.Rounds {
+		if snap.Rounds[i].ResultID == resultID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return workerstate.ResultFacts{}, nil
+	}
+	latestUnsettled := snap.Facts.Latest != nil && !snap.Facts.Latest.Settled
+	return r.resultFactsForRound(ctx, snap.Rounds, snap.Dispositions, idx, latestUnsettled)
+}
+
+// resultFactsForRound is the single production builder of workerstate.ResultFacts
+// from a worker's rounds, dispositions, and round index.
+func (r Reader) resultFactsForRound(
+	ctx context.Context,
+	rounds []workerrecords.Round,
+	dispositions map[string]workerrecords.Disposition,
+	idx int,
+	latestUnsettled bool,
+) (workerstate.ResultFacts, error) {
+	round := rounds[idx]
+	disp := dispositions[round.ResultID]
+	job, _, err := r.readJob(ctx, round.JobID)
+	if err != nil {
+		return workerstate.ResultFacts{}, err
+	}
+	change := roundChange(round, job, disp)
+	rf := workerstate.ResultFacts{
+		Settled:    round.SettledAt != "",
+		Change:     change,
+		Reviewable: round.CheckpointID != "",
+		Accounted:  disp.AccountedAt != "",
+	}
+	for _, later := range rounds[idx+1:] {
+		if later.SettledAt == "" {
+			rf.LaterRoundUnsettled = true
+			break
+		}
+	}
+	if !rf.LaterRoundUnsettled && latestUnsettled {
+		rf.LaterRoundUnsettled = true
+	}
+	if rf.Change != workerstate.ResultChangeNone {
+		inFlight, err := r.landingUnsettled(ctx, round.JobID)
+		if err != nil {
+			return workerstate.ResultFacts{}, err
+		}
+		rf.PromotionInFlight = inFlight
+	}
+	return rf, nil
+}
+
+// ResultOps derives the operations admitted on one result of snap.
+func (r Reader) ResultOps(ctx context.Context, snap Snapshot, resultID string) ([]workerstate.Operation, error) {
+	rf, err := r.ResultFacts(ctx, snap, resultID)
+	if err != nil {
+		return nil, err
+	}
+	return workerstate.DeriveResult(snap.Facts, rf), nil
+}
+
+func (r Reader) landingUnsettled(ctx context.Context, jobID string) (bool, error) {
+	job, ok, err := r.readJob(ctx, jobID)
+	if err != nil {
+		return false, err
+	}
+	if ok && job.MergeStatus == api.WorkerMergeStatusApplying {
+		return true, nil
+	}
+	if r.Landings == nil {
+		return false, nil
+	}
+	return r.Landings.LandingUnsettled(ctx, jobID)
+}
+
+// RoundChangeForJob derives a settled round's change state from its round
+// record, job facts, and recorded disposition.
+func RoundChangeForJob(round workerrecords.Round, job api.WorkerTask, disp workerrecords.Disposition) workerstate.ResultChange {
+	return workerstate.RoundChange(workerstate.RoundChangeFacts{
+		HasCheckpoint: round.CheckpointID != "",
+		ChangeState:   disp.ChangeState,
+		WriteScope:    job.EffectiveScope().IsWrite(),
+		MergeStatus:   api.WorkerMergeStatus(strings.TrimSpace(string(job.MergeStatus))),
+	})
+}
+
+func roundChange(round workerrecords.Round, job api.WorkerTask, disp workerrecords.Disposition) workerstate.ResultChange {
+	return RoundChangeForJob(round, job, disp)
 }

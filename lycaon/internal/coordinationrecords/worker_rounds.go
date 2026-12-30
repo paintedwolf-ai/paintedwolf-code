@@ -3,6 +3,7 @@ package coordinationrecords
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -37,22 +38,9 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		}
 	}
 	slices.SortFunc(out, func(a, b recordrelations.WorkerRoundsRow) int {
-		return cmp.Or(cmp.Compare(a.WorkerId, b.WorkerId), compareOrdinal(a.Round, b.Round), compareOrdinal(a.Seq, b.Seq))
+		return cmp.Or(cmp.Compare(a.WorkerId, b.WorkerId), cmp.Compare(a.Round, b.Round), cmp.Compare(a.Seq, b.Seq))
 	})
 	return out, nil, nil
-}
-
-func compareOrdinal(a, b *int64) int {
-	switch {
-	case a == b:
-		return 0
-	case a == nil:
-		return -1
-	case b == nil:
-		return 1
-	default:
-		return cmp.Compare(*a, *b)
-	}
 }
 
 func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.Worker, rounds []workerrecords.Round, messages []workerrecords.Message) ([]recordrelations.WorkerRoundsRow, error) {
@@ -67,10 +55,10 @@ func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.W
 	}
 	for _, r := range rounds {
 		row := base
-		row.Round = int64Ptr(r.Ordinal)
-		row.Settled = int64Ptr(boolInt64(r.SettledAt != ""))
+		row.Round = r.Ordinal
+		row.Settled = boolInt64(r.SettledAt != "")
 		if changed := r.Changed(); changed != nil {
-			row.Changed = int64Ptr(boolInt64(*changed))
+			row.Changed = boolInt64(*changed)
 		}
 		row.ResultHandle = strPtr(r.ResultID)
 		row.OverlayId = row.ResultHandle
@@ -90,12 +78,18 @@ func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.W
 }
 
 func messageRow(row recordrelations.WorkerRoundsRow, m workerrecords.Message) recordrelations.WorkerRoundsRow {
-	row.Seq = int64Ptr(m.Seq)
-	row.FromActor = strPtr(string(m.SenderRole))
+	row.Seq = m.Seq
+	row.FromActor = string(m.SenderRole)
 	row.Text = strPtr(m.Body)
 	row.NeedsReply = boolInt64(m.NeedsReply)
-	if m.ReplyToSeq > 0 {
-		row.ReplyTo = strPtr(fmt.Sprintf("[%d]", m.ReplyToSeq))
+	if len(m.ReplyTo) > 0 {
+		if raw, err := json.Marshal(m.ReplyTo); err == nil {
+			s := string(raw)
+			row.ReplyTo = &s
+		}
+	}
+	if m.ReplyState != "" {
+		row.ReplyState = strPtr(string(m.ReplyState))
 	}
 	row.CreatedAt = m.CreatedAt
 	row.RowUntrusted = m.Body != ""

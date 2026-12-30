@@ -106,12 +106,27 @@ func TestBranchWorkspaceRejectsMissingMeta(t *testing.T) {
 	mgr := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "p", "job-meta")
 	testutil.FailErr(t, "CreateWorkerBranch", err)
+	branch, err := newBranchWorkspace(binding.Root)
+	testutil.FailErr(t, "open intact branch", err)
+	testutil.FailErr(t, "validate intact branch", branch.ValidateMeta(t.Context()))
 	testutil.FailErr(t, "remove meta", os.RemoveAll(enginepaths.MetaDirForBranchRoot(binding.Root)))
 
-	branch, err := newBranchWorkspace(binding.Root)
-	testutil.FailErr(t, "newBranchWorkspace", err)
-	if err := branch.ValidateMeta(context.Background()); !os.IsNotExist(err) {
-		t.Fatalf("ValidateMeta error = %v, want missing metadata", err)
+	state, err := workspace.BranchWorkspaceState(binding.Root)
+	testutil.FailErr(t, "inspect surviving tree", err)
+	if state.Availability != workspace.BranchUnknown || !state.NeedsRecovery() {
+		t.Fatalf("surviving tree without metadata = %+v, want unknown pending recovery", state)
+	}
+	if err := branch.ValidateMeta(t.Context()); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("surviving tree validation = %v, want refusal without reporting absence", err)
+	}
+
+	missing := filepath.Join(base, "absent")
+	absent, err := newBranchWorkspace(missing)
+	testutil.FailErr(t, "open absent branch", err)
+	state, err = workspace.BranchWorkspaceState(missing)
+	testutil.FailErr(t, "inspect absent branch", err)
+	if err := absent.ValidateMeta(t.Context()); state.Availability != workspace.BranchAbsent || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing tree and metadata = (%+v, %v), want absence", state, err)
 	}
 }
 
@@ -160,9 +175,8 @@ func TestEnsureWorkerBranchRestoresPrimaryReadDeniesFromMetadata(t *testing.T) {
 	}
 }
 
-// jobLister serves fixed worker jobs for one parent session.
-// unboundWorkerTasks answers the project and database reads of a fake that
-// has neither: no project worker and no database assignment.
+// unboundWorkerTasks answers the reads a fake has nothing for: no project
+// worker, no database assignment, no pending outcome or overlay, no change.
 type unboundWorkerTasks struct{}
 
 func (unboundWorkerTasks) List(context.Context, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -173,6 +187,17 @@ func (unboundWorkerTasks) DatabaseAssignment(context.Context, string, string, st
 	return "", 0, howlworkspace.ErrUnavailable
 }
 
+func (unboundWorkerTasks) ListPendingOutcomesForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (unboundWorkerTasks) ListPendingOverlaysForParent(context.Context, string, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (unboundWorkerTasks) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
+// jobLister serves fixed worker jobs for one parent session.
 type jobLister struct {
 	unboundWorkerTasks
 	tasks []api.WorkerTask
@@ -187,7 +212,10 @@ func (j jobLister) ListBySession(_ context.Context, _, sessionID string, _ ...ap
 	}
 	return out, nil
 }
-func (jobLister) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) { return nil, nil }
+func (j jobLister) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return j.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+}
+
 func (q jobLister) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found := q.Get(id)
 	return task, found, nil
@@ -719,8 +747,4 @@ func (s *stubSiblingTaskQueue) Get(jobID string) (*api.WorkerTask, bool) {
 		}
 	}
 	return nil, false
-}
-
-func (*stubSiblingTaskQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
 }

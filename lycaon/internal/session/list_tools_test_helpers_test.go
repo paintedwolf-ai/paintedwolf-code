@@ -212,6 +212,9 @@ func registerContextualToolsCoordinatorExtras(
 		WorkerRecords: workerrecords.New(sqlDB),
 		Reviews:       &workerops.Service{Reader: workerops.Reader{Records: workerrecords.New(sqlDB), Jobs: services.Tasks}},
 		Plan:          plantest.New(t, plantest.Deps(workerrecords.New(sqlDB))),
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return brief.Goal, nil
+		},
 	}); err != nil {
 		testutil.FailErr(t, "worker.RegisterTaskTool failed", err)
 	}

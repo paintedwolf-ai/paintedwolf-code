@@ -2390,9 +2390,37 @@ CREATE INDEX IF NOT EXISTS idx_worker_jobs_claim
     ON worker_jobs(status, execution_target, project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_lease
     ON worker_jobs(status, lease_expires_at);
--- Completed overlays awaiting promotion restore their drafts at startup.
+-- Undecided overlays awaiting a decision restore their drafts at startup.
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_pending_overlay
-    ON worker_jobs(created_at, id) WHERE status = 'complete' AND merge_status = 'pending';
+    ON worker_jobs(created_at, id) WHERE merge_status = 'pending';
+
+-- Landable worker overlays are ended write workers with a folder and pending changes
+-- (including shelved changes, which can still be landed).
+CREATE VIEW IF NOT EXISTS landable_worker_overlays AS
+SELECT id, project_id, parent_session_id, COALESCE(workspace_relpath, '') AS workspace_relpath, created_at
+FROM worker_jobs
+WHERE status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+  AND json_valid(scope_json)
+  AND json_type(scope_json, '$.mode') = 'text'
+  AND json_extract(scope_json, '$.mode') = 'write'
+  AND TRIM(COALESCE(workspace_relpath, '')) != ''
+  AND merge_status = 'pending';
+
+-- Undecided worker overlays are landable overlays with no disposition yet deciding them.
+CREATE VIEW IF NOT EXISTS undecided_worker_overlays AS
+SELECT l.id, l.project_id, l.parent_session_id, l.workspace_relpath, l.created_at
+FROM landable_worker_overlays l
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM worker_results r
+    JOIN worker_result_dispositions d ON d.result_id = r.id
+    WHERE r.worker_job_id = l.id
+      AND COALESCE(d.change_state, '') != ''
+);
 
 -- Durable waits are the source of truth for a parked agent turn. The partial
 -- unique index makes replacing a wait atomic and recovery unambiguous.
@@ -2477,7 +2505,8 @@ CREATE TABLE IF NOT EXISTS worker_results (
     result_json TEXT CHECK (result_json = '' OR json_valid(result_json)),
     error TEXT NOT NULL DEFAULT '',
     failure_json TEXT CHECK (failure_json = '' OR json_valid(failure_json)),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    delivered_at TEXT
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_worker_results_created
@@ -2485,21 +2514,51 @@ CREATE INDEX IF NOT EXISTS idx_worker_results_created
 CREATE INDEX IF NOT EXISTS idx_worker_results_attempt
     ON worker_results(worker_attempt_id);
 
--- Outcome delivery is acknowledged after every recorder succeeds.
-CREATE TABLE IF NOT EXISTS worker_outcome_deliveries (
-    worker_job_id TEXT PRIMARY KEY REFERENCES worker_jobs(id) ON DELETE CASCADE,
-    delivered_at TEXT NOT NULL
-) STRICT, WITHOUT ROWID;
-
 CREATE TABLE IF NOT EXISTS worker_decisions (
     child_session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     job_id TEXT NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
     decision_json TEXT NOT NULL CHECK (decision_json = '' OR json_valid(decision_json)),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    id TEXT NOT NULL DEFAULT '',
+    delivered_at TEXT
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_decisions_job
     ON worker_decisions(job_id);
+
+-- Current deliverable outcome of each terminal or decision-held worker job.
+-- Missing outcome rows keep outcome_id NULL so readers surface that job as damaged.
+CREATE VIEW IF NOT EXISTS worker_current_outcomes AS
+SELECT
+    wj.id AS worker_job_id,
+    wj.project_id,
+    COALESCE(wj.parent_session_id, '') AS parent_session_id,
+    'result' AS outcome_kind,
+    wr.id AS outcome_id,
+    wr.delivered_at AS delivered_at,
+    wj.completed_at,
+    wj.created_at
+FROM worker_jobs wj
+LEFT JOIN worker_results wr ON wr.worker_job_id = wj.id
+WHERE wj.status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+UNION ALL
+SELECT
+    wj.id AS worker_job_id,
+    wj.project_id,
+    COALESCE(wj.parent_session_id, '') AS parent_session_id,
+    'decision' AS outcome_kind,
+    wd.id AS outcome_id,
+    wd.delivered_at AS delivered_at,
+    wj.completed_at,
+    wj.created_at
+FROM worker_jobs wj
+LEFT JOIN worker_decisions wd ON wd.job_id = wj.id
+WHERE wj.status = 'held'
+  AND wj.hold_reason = 'decision';
 
 -- Inter-agent call path reservations.
 CREATE TABLE IF NOT EXISTS call_reservations (
@@ -5672,6 +5731,7 @@ CREATE TABLE workers (
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    results_ahead INTEGER NOT NULL DEFAULT 8 CHECK (results_ahead >= 0),
     UNIQUE (session_id, name),
     CHECK ((closed_at IS NULL) = (closed_reason = '')),
     CHECK ((leg_id IS NULL) OR (delegation_id IS NOT NULL)),
@@ -5735,6 +5795,19 @@ CREATE TABLE worker_rounds (
     legacy_folder_holders INTEGER CHECK (legacy_folder_holders >= 0),
     -- The worker's standing brief when the round was admitted, after any change the admission made.
     brief TEXT NOT NULL DEFAULT '',
+    -- What caused this round to start: dispatch, instruction, or continuation.
+    started_by TEXT NOT NULL DEFAULT 'dispatch' CHECK (started_by IN (
+        -- values:pkg/api.WorkerRoundStartedBy
+        'dispatch', 'instruction', 'continuation'
+    )),
+    -- The round ordinal admitted in this round's settlement; NULL when none was admitted.
+    next_round INTEGER,
+    -- Why a next round called for at settlement was not admitted; '' when none was refused.
+    next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('',
+        -- codegen:WorkerRoundNextRefused:start
+        'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap'
+        -- codegen:WorkerRoundNextRefused:end
+    )),
     PRIMARY KEY (worker_id, ordinal),
     CHECK (settled_at IS NOT NULL OR (checkpoint_id IS NULL AND legacy_folder_holders IS NULL)),
     CHECK (settled_at IS NULL OR (checkpoint_id IS NULL) != (legacy_folder_holders IS NULL)),
@@ -5774,39 +5847,117 @@ CREATE TABLE worker_messages (
     round_ordinal INTEGER,
     body TEXT NOT NULL DEFAULT '',
     artifact_ref TEXT NOT NULL DEFAULT '',
-    reply_to_seq INTEGER,
     needs_reply INTEGER NOT NULL DEFAULT 0 CHECK (needs_reply IN (0, 1)),
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     UNIQUE (worker_id, seq),
     CHECK (body != '' OR artifact_ref != ''),
-    CHECK (reply_to_seq IS NULL OR reply_to_seq < seq),
-    FOREIGN KEY (worker_id, round_ordinal) REFERENCES worker_rounds(worker_id, ordinal),
-    FOREIGN KEY (worker_id, reply_to_seq) REFERENCES worker_messages(worker_id, seq)
+    FOREIGN KEY (worker_id, round_ordinal) REFERENCES worker_rounds(worker_id, ordinal)
 ) STRICT;
+
+CREATE INDEX idx_worker_messages_recipient_seq ON worker_messages(worker_id, recipient_role, seq);
+CREATE INDEX idx_worker_messages_recipient_created ON worker_messages(worker_id, recipient_role, created_at, seq);
 
 CREATE TRIGGER worker_messages_immutable BEFORE UPDATE ON worker_messages
 BEGIN SELECT RAISE(ABORT, 'worker messages are immutable'); END;
 
--- What each recipient session has been shown, per session generation. A page
--- is outstanding until a successful response commits it.
-CREATE TABLE worker_message_deliveries (
+-- Multi-target reply links from one message to one or more earlier messages
+-- on the same worker.
+CREATE TABLE worker_message_replies (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
-    recipient_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    generation INTEGER NOT NULL CHECK (generation >= 0),
-    delivered_through_seq INTEGER NOT NULL DEFAULT 0 CHECK (delivered_through_seq >= 0),
-    page_id TEXT NOT NULL DEFAULT '',
-    page_first_seq INTEGER,
-    page_last_seq INTEGER,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (worker_id, recipient_session_id, generation),
-    CHECK (
-        (page_id = '' AND page_first_seq IS NULL AND page_last_seq IS NULL)
-        OR (page_id != '' AND page_first_seq > delivered_through_seq AND page_last_seq >= page_first_seq)
-    )
+    message_seq INTEGER NOT NULL CHECK (message_seq > 0),
+    reply_to_seq INTEGER NOT NULL CHECK (reply_to_seq > 0 AND reply_to_seq < message_seq),
+    PRIMARY KEY (worker_id, message_seq, reply_to_seq),
+    FOREIGN KEY (worker_id, message_seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE,
+    FOREIGN KEY (worker_id, reply_to_seq) REFERENCES worker_messages(worker_id, seq)
 ) STRICT, WITHOUT ROWID;
 
-CREATE INDEX idx_worker_message_deliveries_recipient ON worker_message_deliveries(recipient_session_id);
+CREATE INDEX idx_worker_message_replies_target ON worker_message_replies(worker_id, reply_to_seq);
+
+CREATE TRIGGER worker_message_replies_immutable BEFORE UPDATE ON worker_message_replies
+BEGIN SELECT RAISE(ABORT, 'worker message replies are immutable'); END;
+
+-- Reply request lifecycle for messages stored with needs_reply = 1. A request
+-- opens waiting and closes once: answered by an opposite-side message naming
+-- it in reply_to, or ended when the worker is closed.
+CREATE TABLE worker_reply_requests (
+    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN (
+        -- values:pkg/api.WorkerReplyState
+        'waiting', 'answered', 'ended'
+    )),
+    closed_by TEXT NOT NULL DEFAULT '',
+    closed_at TEXT,
+    answer_seq INTEGER,
+    PRIMARY KEY (worker_id, seq),
+    CHECK ((state = 'waiting') = (closed_at IS NULL)),
+    CHECK ((state = 'waiting') = (closed_by = '')),
+    CHECK ((state = 'answered') = (answer_seq IS NOT NULL)),
+    CHECK (answer_seq IS NULL OR answer_seq > seq),
+    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE,
+    FOREIGN KEY (worker_id, answer_seq) REFERENCES worker_messages(worker_id, seq)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_worker_reply_requests_waiting ON worker_reply_requests(worker_id, seq) WHERE state = 'waiting';
+
+CREATE TRIGGER worker_reply_requests_close_once BEFORE UPDATE ON worker_reply_requests
+WHEN OLD.state != 'waiting'
+    OR NEW.worker_id IS NOT OLD.worker_id
+    OR NEW.seq IS NOT OLD.seq
+BEGIN SELECT RAISE(ABORT, 'a closed reply request cannot change'); END;
+
+-- When a message's complete body reached its recipient's model in an answered
+-- request. Written once: the first read stands and repeats are no-ops.
+CREATE TABLE worker_message_reads (
+    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    reader_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    read_at TEXT NOT NULL CHECK (read_at != ''),
+    source TEXT NOT NULL CHECK (source IN (
+        -- values:internal/workerrecords.ReadSource
+        'presented', 'query'
+    )),
+    ref TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (worker_id, seq, reader_session_id),
+    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_worker_message_reads_reader ON worker_message_reads(reader_session_id, worker_id, seq);
+
+CREATE TRIGGER worker_message_reads_immutable BEFORE UPDATE ON worker_message_reads
+BEGIN SELECT RAISE(ABORT, 'worker message reads are immutable'); END;
+
+-- The exact instructions a round opens with, by message identity.
+CREATE TABLE worker_round_openings (
+    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    round INTEGER NOT NULL CHECK (round > 0),
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    PRIMARY KEY (worker_id, round, seq),
+    FOREIGN KEY (worker_id, round) REFERENCES worker_rounds(worker_id, ordinal) ON DELETE CASCADE,
+    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_worker_round_openings_message ON worker_round_openings(worker_id, seq, round);
+
+-- Every stop asked for a job that had not ended. A second stop is another row;
+-- one that repeats keeps its id and its first row.
+CREATE TABLE worker_stops (
+    worker_job_id TEXT NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
+    id TEXT NOT NULL CHECK (id != ''),
+    requested_by TEXT NOT NULL CHECK (requested_by IN (
+        -- values:internal/workerrecords.StopRequester
+        'coordinator', 'person', 'host'
+    )),
+    reason TEXT NOT NULL DEFAULT '',
+    -- The worker's last message when the stop was asked for. What comes after it
+    -- was sent in knowledge of the stop.
+    message_seq INTEGER NOT NULL CHECK (message_seq >= 0),
+    requested_at TEXT NOT NULL CHECK (requested_at != ''),
+    PRIMARY KEY (worker_job_id, id)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER worker_stops_immutable BEFORE UPDATE ON worker_stops
+BEGIN SELECT RAISE(ABORT, 'a recorded stop is immutable'); END;
 
 -- How each result was handled. Accounting and the fate of its changes are
 -- separate: accounting lands nothing, and shelved changes may still land or
@@ -5854,6 +6005,89 @@ WHEN NEW.result_id IS NOT OLD.result_id OR NEW.worker_id IS NOT OLD.worker_id
     OR (OLD.criteria_outcomes_json != '[]' AND NEW.criteria_outcomes_json IS NOT OLD.criteria_outcomes_json)
 BEGIN SELECT RAISE(ABORT, 'a recorded disposition cannot be undone'); END;
 
+-- One row per worker: its latest round job, whether that round is unsettled,
+-- whether any settled result still has changes open or shelved, and the change
+-- state of the latest settled result that changed anything.
+CREATE VIEW IF NOT EXISTS worker_assignment_state AS
+SELECT
+    w.id AS worker_id,
+    CAST(COALESCE((
+        SELECT latest.job_id
+        FROM worker_rounds latest
+        WHERE latest.worker_id = w.id
+        ORDER BY latest.ordinal DESC
+        LIMIT 1
+    ), '') AS TEXT) AS latest_job_id,
+    CAST(COALESCE((
+        SELECT CASE WHEN latest.settled_at IS NULL THEN 1 ELSE 0 END
+        FROM worker_rounds latest
+        WHERE latest.worker_id = w.id
+        ORDER BY latest.ordinal DESC
+        LIMIT 1
+    ), 0) AS INTEGER) AS latest_round_unsettled,
+    CAST(EXISTS (
+        SELECT 1
+        FROM worker_rounds r
+        JOIN worker_jobs rj ON rj.id = r.job_id
+        LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
+        LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+        WHERE r.worker_id = w.id
+          AND r.settled_at IS NOT NULL
+          AND (
+              (r.checkpoint_id != '' AND res.id IS NOT NULL AND (
+                  COALESCE(d.change_state, '') = 'shelved'
+                  OR (COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') != 'merged' AND COALESCE(rj.merge_status, '') NOT IN (
+                      -- codegen:WorkerMergeStatus.refused:start
+                      'orphaned', 'rejected'
+                      -- codegen:WorkerMergeStatus.refused:end
+                  ))
+              ))
+              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND (
+                  (COALESCE(d.change_state, '') = 'shelved' AND COALESCE(rj.merge_status, '') NOT IN ('',
+                      -- codegen:WorkerMergeStatus=aborted:start
+                      'aborted'
+                      -- codegen:WorkerMergeStatus=aborted:end
+                  ))
+                  OR (COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') IN (
+                      -- codegen:WorkerMergeStatus.in_flight:start
+                      'pending', 'applying', 'rebasing'
+                      -- codegen:WorkerMergeStatus.in_flight:end
+                  ))
+              ))
+          )
+    ) AS INTEGER) AS has_unlanded_changes,
+    CAST(COALESCE((
+        SELECT CASE
+            WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
+            WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
+            WHEN COALESCE(d.change_state, '') = 'rejected' THEN 'rejected'
+            WHEN COALESCE(rj.merge_status, '') = 'merged' THEN 'landed'
+            WHEN COALESCE(rj.merge_status, '') IN (
+                -- codegen:WorkerMergeStatus.refused:start
+                'orphaned', 'rejected'
+                -- codegen:WorkerMergeStatus.refused:end
+            ) THEN 'rejected'
+            ELSE 'open'
+        END
+        FROM worker_rounds r
+        JOIN worker_jobs rj ON rj.id = r.job_id
+        LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
+        LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+        WHERE r.worker_id = w.id
+          AND r.settled_at IS NOT NULL
+          AND (
+              r.checkpoint_id != ''
+              OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('',
+                  -- codegen:WorkerMergeStatus=aborted:start
+                  'aborted'
+                  -- codegen:WorkerMergeStatus=aborted:end
+              ))
+          )
+        ORDER BY r.ordinal DESC
+        LIMIT 1
+    ), '') AS TEXT) AS latest_changed_state
+FROM workers w;
+
 -- Each workspace preparation for a worker: the promotion and preparation
 -- journal stages it followed, the source it selected, and the writable
 -- binding generation it produced.
@@ -5866,6 +6100,8 @@ CREATE TABLE worker_workspace_preparations (
     binding_generation INTEGER NOT NULL CHECK (binding_generation >= 0),
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
+    -- The workspace lacks the result the worker was started on, because a rejection took it out.
+    start_left_out INTEGER NOT NULL DEFAULT 0 CHECK (start_left_out IN (0, 1)),
     PRIMARY KEY (worker_id, generation)
 ) STRICT, WITHOUT ROWID;
 
@@ -5951,16 +6187,11 @@ BEGIN
     WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.worker_job_id);
 END;
 
-CREATE TRIGGER worker_parent_gen_deliveries_insert AFTER INSERT ON worker_outcome_deliveries
+CREATE TRIGGER worker_parent_gen_results_update AFTER UPDATE OF delivered_at ON worker_results
+WHEN OLD.delivered_at IS NOT NEW.delivered_at
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.worker_job_id);
-END;
-
-CREATE TRIGGER worker_parent_gen_deliveries_delete AFTER DELETE ON worker_outcome_deliveries
-BEGIN
-    UPDATE sessions SET worker_generation = worker_generation + 1
-    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = OLD.worker_job_id);
 END;
 
 CREATE TRIGGER worker_parent_gen_decisions_insert AFTER INSERT ON worker_decisions
@@ -5969,8 +6200,11 @@ BEGIN
     WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.job_id);
 END;
 
-CREATE TRIGGER worker_parent_gen_decisions_update AFTER UPDATE OF job_id, decision_json ON worker_decisions
-WHEN OLD.job_id IS NOT NEW.job_id OR OLD.decision_json IS NOT NEW.decision_json
+CREATE TRIGGER worker_parent_gen_decisions_update AFTER UPDATE OF id, job_id, decision_json, delivered_at ON worker_decisions
+WHEN OLD.id IS NOT NEW.id
+  OR OLD.job_id IS NOT NEW.job_id
+  OR OLD.decision_json IS NOT NEW.decision_json
+  OR OLD.delivered_at IS NOT NEW.delivered_at
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.job_id);
@@ -5988,11 +6222,19 @@ BEGIN
     WHERE id = NEW.session_id;
 END;
 
-CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id ON workers
-WHEN OLD.closed_at IS NOT NEW.closed_at OR OLD.child_session_id IS NOT NEW.child_session_id
+CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id, results_ahead ON workers
+WHEN OLD.closed_at IS NOT NEW.closed_at
+  OR OLD.child_session_id IS NOT NEW.child_session_id
+  OR OLD.results_ahead IS NOT NEW.results_ahead
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = NEW.session_id;
+END;
+
+CREATE TRIGGER worker_parent_gen_stops_insert AFTER INSERT ON worker_stops
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.worker_job_id);
 END;
 
 CREATE TRIGGER worker_parent_gen_rounds_insert AFTER INSERT ON worker_rounds
@@ -6001,8 +6243,11 @@ BEGIN
     WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);
 END;
 
-CREATE TRIGGER worker_parent_gen_rounds_update AFTER UPDATE OF settled_at, checkpoint_id ON worker_rounds
-WHEN OLD.settled_at IS NOT NEW.settled_at OR OLD.checkpoint_id IS NOT NEW.checkpoint_id
+CREATE TRIGGER worker_parent_gen_rounds_update AFTER UPDATE OF settled_at, checkpoint_id, next_round, next_refused ON worker_rounds
+WHEN OLD.settled_at IS NOT NEW.settled_at
+  OR OLD.checkpoint_id IS NOT NEW.checkpoint_id
+  OR OLD.next_round IS NOT NEW.next_round
+  OR OLD.next_refused IS NOT NEW.next_refused
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);

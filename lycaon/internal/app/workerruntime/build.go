@@ -2,7 +2,10 @@ package workerruntime
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/app/configuration"
 	"github.com/lycaon/lycaon/internal/app/execution"
@@ -42,14 +45,18 @@ type Dependencies struct {
 	Coordinator               func() *coordinator.Runtime
 	StartOrchestratedTopology func(ctx context.Context, sessionID string, run *wire.WorkflowRun) error
 	Progress                  func() progress.Store
+	TrackResource             func(name string, priority int, fn func(context.Context) error)
 }
 
 // BuildWorkers constructs workers, executors, cancellations, and links workflow hooks.
 func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
+	if deps.TrackResource == nil {
+		return errors.New("worker runtime: TrackResource is required")
+	}
 	r.SetDependencies(deps)
 
 	r.InjectRenderer = prompts.NewInjectRenderer(deps.Sessions.PromptEngine)
-	r.Executor = worker.NewLocalWorkerExecutor(deps.Sessions.Manager.Workers, r.Queue, deps.Sessions.Manager.Workspace, deps.Sessions.Manager.Submissions, deps.Sessions.Manager.Runner.Transcript, deps.Sessions.Manager.Runner.Execution, deps.Sessions.Manager.Workers.Cancel, deps.Sessions.Manager.Workers.Cancellations)
+	r.Executor = worker.NewLocalWorkerExecutor(deps.Sessions.Manager.Workers, r.Queue, deps.Sessions.Manager.Workspace, deps.Sessions.Manager.Submissions, deps.Sessions.Manager.Runner.Transcript, deps.Sessions.Manager.Runner.Execution, deps.Sessions.Manager.WorkerRecords, deps.Sessions.Manager.Workers.Cancellations)
 	r.Executor.Waits = &awaitstore.Store{DB: deps.Storage.Database}
 	r.Queue.SetSessionAdmission(deps.Sessions.Manager.Chats.Gate.WithSessionTreeAdmission)
 	r.Executor.SetPromptInjects(r.InjectRenderer)
@@ -68,6 +75,8 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Recovery = coordinator
 	r.Incarnations = branchgen.New()
 	r.Workspace = workspace.NewManager(r.BranchRoot, workspace.HostSelector(), workspace.Filesystem{}).WithPrivateGit(deps.Execution.PrivateGit).WithRecovery(coordinator).WithIncarnations(r.Incarnations)
+	ws := r.Workspace
+	deps.TrackResource("worker-branch-root", 160, func(context.Context) error { ws.GiveUpBranchRoot(); return nil })
 	r.Queue.Branches.SetWorkerWorkspaceManager(r.Workspace)
 	r.Queue.Branches.SetSettledChecks(deps.Sessions.Manager.Verification.SettledWorkerChecks)
 	r.Queue.Branches.SetBaselineStore(deps.Storage.SourceLedger.Baselines)
@@ -83,7 +92,6 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Cancel = &worker.CancelService{
 		Queue:         r.Queue,
 		Tasks:         r.Tasks,
-		Graceful:      deps.Sessions.Manager.Workers.Cancel,
 		Cancellations: deps.Sessions.Manager.Workers.Cancellations,
 		Events:        deps.Sessions.Manager.Coordinator.Workers,
 		Reject:        deps.Execution.Rejections,
@@ -139,9 +147,25 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	deps.Workflows.Manager.Fanout.PlannedWorkKnown = r.Plan.HasPlannedWorker
 	deps.Sessions.Manager.Coordinator.Guards.SetPlanCloseout(r.Plan)
 	r.Queue.SetRoundDeliveryHooks(r.roundCriteriaOutcomes, r.NotifySettledPlanCloseout)
+	worker.SetSettlementContinuation(r.Queue, r.Records, r.checkSettlementAdmission)
+	r.Executor.SettlementRounds = r.Records
+	if deps.Sessions != nil && deps.Sessions.Manager != nil && deps.Sessions.Manager.Coordinator.Loading != nil {
+		deps.Sessions.Manager.Coordinator.Loading.SetWorkerBriefs(r.lookupWorkerBrief)
+	}
 
 	if err := r.configureWorkflow(deps); err != nil {
 		return err
 	}
 	return r.wireWorkerContext(deps)
+}
+
+func (r *Runtime) lookupWorkerBrief(jobID string) (string, bool) {
+	readCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	round, ok, err := r.Records.RoundByJob(readCtx, jobID)
+	if err != nil || !ok {
+		return "", false
+	}
+	brief := strings.TrimSpace(round.Brief)
+	return brief, brief != ""
 }

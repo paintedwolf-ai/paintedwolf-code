@@ -182,7 +182,7 @@ func TestI15_CancelDuringWaitKeepsPendingInterruptedDistinctFromExit(t *testing.
 
 	// Interrupt the parked wait; wait settles interrupted while job %1 remains running.
 	recPark := <-parking.parked
-	interrupted := decodeOutcome(t, recPark.park.Interrupt(ctx))
+	interrupted := decodeOutcome(t, recPark.park.Interrupt(ctx).Result)
 	if interrupted.ProgramID != parked.ProgramID || interrupted.State != "interrupted" ||
 		interrupted.Status != 130 || interrupted.StopCode != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("interrupted wait outcome = %+v", interrupted)

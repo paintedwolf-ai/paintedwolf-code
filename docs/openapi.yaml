@@ -17672,7 +17672,16 @@ components:
         unread_message_count:
           type: integer
           minimum: 0
-          description: Worker messages not yet delivered to a coordinator turn.
+          description: Worker messages not yet read by the coordinator.
+        replies_waiting:
+          type: integer
+          minimum: 0
+          description: Open worker reply requests waiting for a coordinator answer.
+        message_history_revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
         updated_at:
           x-go-type: string
           type: string
@@ -23333,6 +23342,7 @@ components:
         - host_secret_redaction_notice
         - user_continuation
         - worker_assignment
+        - worker_continuation
         - worker_decision_answer
         - closeout_blocked
         - prompt_not_restored
@@ -24846,7 +24856,7 @@ components:
           description: 'worker: the worker''s role.'
         state:
           type: string
-          description: 'worker: the worker''s state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.'
+          description: 'worker: the worker''s state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.'
         used:
           type: integer
           format: int64
@@ -25375,6 +25385,13 @@ components:
         round:
           type: integer
           minimum: 1
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result_handle:
           type: string
           format: uuid
@@ -28964,6 +28981,16 @@ components:
           type: string
         hint_code:
           type: string
+        provenance:
+          $ref: '#/components/schemas/WorkerResultProvenance'
+          description: Host-recorded origin of the result.
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         policy_feedback:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerPolicyFeedback'
@@ -29293,6 +29320,11 @@ components:
           type: array
           items:
             type: string
+        carried_results:
+          description: Handles of the same worker's earlier results that landed with this one.
+          type: array
+          items:
+            type: string
         conflict_digest:
           type: array
           items:
@@ -29572,12 +29604,6 @@ components:
         - worker
         - person
         - host
-    WorkerInstructionStatus:
-      type: string
-      enum:
-        - applied
-        - queued
-        - not_applied
     WorkerHistoryRound:
       x-go-generate: true
       type: object
@@ -29622,6 +29648,15 @@ components:
         brief:
           type: string
           description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
+        started_by:
+          $ref: '#/components/schemas/WorkerRoundStartedBy'
+        next_round:
+          type: integer
+          minimum: 2
+          description: The round ordinal admitted in this round's settlement. Absent when none was admitted.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerResult'
@@ -29646,7 +29681,8 @@ components:
         - seq
         - sender_role
         - body
-        - delivered
+        - read
+        - read_state
         - created_at
       additionalProperties: false
       properties:
@@ -29658,19 +29694,35 @@ components:
         round_ordinal:
           type: integer
           minimum: 1
+        opened_round:
+          type: integer
+          minimum: 1
+          description: Latest later round whose opening set carried this instruction.
         body:
           type: string
         artifact_ref:
           type: string
         needs_reply:
           type: boolean
-        reply_to_seq:
-          type: integer
-          minimum: 1
-        delivered:
+        reply_to:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          description: Earlier message numbers this message answers.
+        reply_state:
+          $ref: '#/components/schemas/WorkerReplyState'
+          description: Reply request state when needs_reply is true.
+        read:
           type: boolean
-        instruction_status:
-          $ref: '#/components/schemas/WorkerInstructionStatus'
+          description: True exactly when read_at is present.
+        read_state:
+          $ref: '#/components/schemas/WorkerMessageReadState'
+        read_at:
+          x-go-type: string
+          type: string
+          format: date-time
+          description: When the recipient's model read the complete body; absent until read.
         created_at:
           x-go-type: string
           type: string
@@ -35137,6 +35189,16 @@ components:
         view:
           x-go-pointer: true
           $ref: '#/components/schemas/ViewContext'
+    WorkerRoundNextRefused:
+      type: string
+      description: Why a next round called for at settlement was not admitted.
+      enum:
+        - spend_limit
+        - workflow_stopped
+        - approval_withdrawn
+        - results_waiting
+        - result_unsealed
+        - write_overlap
     NavigationStatus:
       type: string
       enum:
@@ -35610,6 +35672,12 @@ components:
           items:
             type: string
           description: Host receipt IDs available for comparison when the worker settled.
+        changes_in_recovery_folder:
+          type: boolean
+          description: A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
+        changes_in_workspace:
+          type: string
+          description: The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone.
         mutation_tools:
           type: array
           items:
@@ -35624,6 +35692,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerDiffStat'
+    WorkerResultProvenance:
+      type: string
+      enum:
+        - complete_leg
+        - cancel_complete_leg
+        - decision_pending
+        - stopped
+        - report_missing
+        - spend_limit
     WorkerFailure:
       x-go-generate: true
       type: object
@@ -35661,6 +35738,9 @@ components:
         resolution:
           type: string
           description: Which declared resolution produced `tier`/`scope`.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Policy refusal that prevented a settlement-admitted round from claiming.
     ApprovalPathAccess:
       type: string
       enum:
@@ -36403,7 +36483,7 @@ components:
       additionalProperties: false
       required:
         - workspace_key
-        - binding_job_id
+        - preparation
         - label
         - state
         - roots
@@ -36419,7 +36499,13 @@ components:
         worker_record_id:
           type: string
           format: uuid
+        preparation:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Preparation number within this workspace (zero if unrecorded), stable across restores while incarnation identifies the open folder.
         binding_job_id:
+          description: Job bound to this preparation. Absent when no job has used it.
           type: string
           format: uuid
         worker_name:
@@ -44074,6 +44160,25 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerTask'
+    WorkerRoundStartedBy:
+      type: string
+      enum:
+        - dispatch
+        - instruction
+        - continuation
+    WorkerReplyState:
+      type: string
+      description: Lifecycle state of a message's reply request.
+      enum:
+        - waiting
+        - answered
+        - ended
+    WorkerMessageReadState:
+      type: string
+      description: Whether a message's complete body reached its recipient's model.
+      enum:
+        - read
+        - unread
     WorkerRosterWorkspaceState:
       type: string
       description: Derived workspace state for this worker.
@@ -44149,6 +44254,9 @@ components:
             format: uuid
         preview_stale:
           type: boolean
+        files_unread:
+          description: True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence.
+          type: boolean
     OverlayMergePlan:
       x-go-generate: true
       type: object
@@ -44168,6 +44276,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OverlayMergeSharedPath'
+        overlaps_unknown:
+          description: True when one or more entries have unread files, so overlaps with them are unknown.
+          type: boolean
         entries:
           type: array
           items:

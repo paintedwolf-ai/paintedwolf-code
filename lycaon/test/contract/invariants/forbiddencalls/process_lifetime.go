@@ -258,6 +258,122 @@ var workerViews = []invariants.Invariant{{
 		}
 		r.Expect(writes, "typed writes to api.Message.WorkerSummary")
 	},
+}, {
+	// A worker's branch can hold the only copy of its work. One function runs
+	// that check under the branch's locks and gives the consent, and the
+	// removal takes nothing else, so neither can be written a second time.
+	Name:  "worker-branches-are-removed-with-consent",
+	Claim: "A worker's tree goes only with a consent that the check for work nothing else holds has given.",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/workspace", "RemovalConsent.removeTree"),
+		invariants.Func("internal/workspace", "checkedRemoval"),
+	},
+	Check: func(r *invariants.Run) {
+		const (
+			removal = "internal/workspace/branch_removal.go"
+			gate    = "checkedRemoval"
+		)
+		for _, f := range r.GoFiles(invariants.Production, "internal/workspace") {
+			if f.Rel != removal {
+				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "deletes a tree outside the branch removal; take the gate's RemovalConsent")
+				}, invariants.Identity{Pkg: "os", Name: "RemoveAll"}, invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"})
+			}
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				if fn, ok := n.(*ast.FuncDecl); ok && f.Rel == removal && fn.Recv == nil && fn.Name.Name == gate {
+					return false
+				}
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok || len(lit.Elts) == 0 {
+					return true
+				}
+				if name, ok := lit.Type.(*ast.Ident); ok && name.Name == "RemovalConsent" {
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "gives a RemovalConsent without the check for work that nothing else holds")
+				}
+				return true
+			})
+		}
+	},
+}, {
+	Name:  "worker-result-facts-built-in-one-place",
+	Claim: "workerstate.ResultFacts is constructed in one production function (workerops.Reader.resultFactsForRound) so no caller can drift on the facts that govern result operations.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/workerstate", "ResultFacts"),
+		invariants.Func("internal/workerops", "Reader.resultFactsForRound"),
+	},
+	Check: func(r *invariants.Run) {
+		const (
+			ownerPkg = "github.com/lycaon/lycaon/internal/workerops"
+			ownerFn  = "resultFactsForRound"
+			factPkg  = "github.com/lycaon/lycaon/internal/workerstate"
+		)
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			for _, f := range pkg.Files {
+				if f.IsTest {
+					continue
+				}
+				f.Funcs(func(fn *ast.FuncDecl) {
+					if fn.Body == nil {
+						return
+					}
+					if pkg.Path == ownerPkg && fn.Name.Name == ownerFn {
+						return
+					}
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						lit, ok := n.(*ast.CompositeLit)
+						if !ok || len(lit.Elts) == 0 {
+							return true
+						}
+						if named, ok := pkg.Info.TypeOf(lit).(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
+							named.Obj().Pkg().Path() == factPkg && named.Obj().Name() == "ResultFacts" {
+							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel+":"+fn.Name.Name}, "constructs workerstate.ResultFacts outside workerops.Reader.resultFactsForRound")
+						}
+						return true
+					})
+				})
+			}
+		}
+	},
+}, {
+	Name:  "worker-result-files-built-in-one-place",
+	Claim: "overlayplan.ResultFiles is constructed in one production function (worker.MergeService.ResultFiles) so merge planning and landing agree on the files a result changes.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/overlayplan", "ResultFiles"),
+		invariants.Func("internal/worker", "MergeService.ResultFiles"),
+	},
+	Check: func(r *invariants.Run) {
+		const (
+			ownerPkg = "github.com/lycaon/lycaon/internal/worker"
+			ownerFn  = "ResultFiles"
+			filesPkg = "github.com/lycaon/lycaon/internal/overlayplan"
+		)
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			for _, f := range pkg.Files {
+				if f.IsTest {
+					continue
+				}
+				f.Funcs(func(fn *ast.FuncDecl) {
+					if fn.Body == nil {
+						return
+					}
+					if pkg.Path == ownerPkg && fn.Name.Name == ownerFn {
+						return
+					}
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						lit, ok := n.(*ast.CompositeLit)
+						if !ok || len(lit.Elts) == 0 {
+							return true
+						}
+						if named, ok := pkg.Info.TypeOf(lit).(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
+							named.Obj().Pkg().Path() == filesPkg && named.Obj().Name() == "ResultFiles" {
+							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel+":"+fn.Name.Name}, "constructs overlayplan.ResultFiles outside worker.MergeService.ResultFiles")
+						}
+						return true
+					})
+				})
+			}
+		}
+	},
 }}
 
 func inspectWorkerSummaryWrites(info *types.Info, file *ast.File, onWrite func(pos token.Pos, owner string)) {

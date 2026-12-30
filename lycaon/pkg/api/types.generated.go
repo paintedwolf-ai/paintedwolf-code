@@ -120,7 +120,7 @@ type ActionFact struct {
 	Egress string `json:"egress,omitempty"`
 	// worker: the worker's role.
 	Role string `json:"role,omitempty"`
-	// worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
+	// worker: the worker's state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
 	State string `json:"state,omitempty"`
 	// budget: amount used.
 	Used int64 `json:"used,omitempty"`
@@ -1538,8 +1538,12 @@ type BoardWorker struct {
 	DispositionLabel string `json:"disposition_label,omitempty"`
 	// Derived display label for workspace_state.
 	WorkspaceLabel string `json:"workspace_label,omitempty"`
-	// Worker messages not yet delivered to a coordinator turn.
+	// Worker messages not yet read by the coordinator.
 	UnreadMessageCount int `json:"unread_message_count,omitempty"`
+	// Open worker reply requests waiting for a coordinator answer.
+	RepliesWaiting int `json:"replies_waiting,omitempty"`
+	// Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
+	MessageHistoryRevision int64 `json:"message_history_revision,omitempty"`
 	// Most recent activity timestamp for recency ordering.
 	UpdatedAt      string   `json:"updated_at,omitempty"`
 	ReadPaths      []string `json:"read_paths,omitempty"`
@@ -6851,7 +6855,9 @@ type OverlayMergePlan struct {
 	// Result handles in landing order.
 	PromoteSequence []string                 `json:"promote_sequence,omitempty"`
 	SharedPaths     []OverlayMergeSharedPath `json:"shared_paths,omitempty"`
-	Entries         []OverlayMergePlanEntry  `json:"entries,omitempty"`
+	// True when one or more entries have unread files, so overlaps with them are unknown.
+	OverlapsUnknown bool                    `json:"overlaps_unknown,omitempty"`
+	Entries         []OverlayMergePlanEntry `json:"entries,omitempty"`
 }
 
 // OverlayMergePlanEntry One worker's latest pending result.
@@ -6870,6 +6876,8 @@ type OverlayMergePlanEntry struct {
 	// Handles of results this one must land before.
 	BlockedBy    []string `json:"blocked_by,omitempty"`
 	PreviewStale bool     `json:"preview_stale,omitempty"`
+	// True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence.
+	FilesUnread bool `json:"files_unread,omitempty"`
 }
 
 // OverlayMergeSharedPath
@@ -13118,11 +13126,15 @@ type WorkerChangeReport struct {
 	// Root identity for the settled source revision.
 	SourceRootDigest string `json:"source_root_digest,omitempty"`
 	// Host receipt IDs available for comparison when the worker settled.
-	SettledCheckIds []string         `json:"settled_check_ids,omitempty"`
-	MutationTools   []string         `json:"mutation_tools,omitempty"`
-	SurveyTools     []string         `json:"survey_tools,omitempty"`
-	ReceiptCount    int              `json:"receipt_count,omitempty"`
-	DiffStat        []WorkerDiffStat `json:"diff_stat,omitempty"`
+	SettledCheckIds []string `json:"settled_check_ids,omitempty"`
+	// A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
+	ChangesInRecoveryFolder bool `json:"changes_in_recovery_folder,omitempty"`
+	// The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone.
+	ChangesInWorkspace string           `json:"changes_in_workspace,omitempty"`
+	MutationTools      []string         `json:"mutation_tools,omitempty"`
+	SurveyTools        []string         `json:"survey_tools,omitempty"`
+	ReceiptCount       int              `json:"receipt_count,omitempty"`
+	DiffStat           []WorkerDiffStat `json:"diff_stat,omitempty"`
 }
 
 // WorkerCompletionFinding
@@ -13290,6 +13302,8 @@ type WorkerFailure struct {
 	Scope NoticeScope `json:"scope,omitempty"`
 	// Which declared resolution produced `tier`/`scope`.
 	Resolution string `json:"resolution,omitempty"`
+	// Policy refusal that prevented a settlement-admitted round from claiming.
+	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
 }
 
 // WorkerFindingDisposition
@@ -13304,16 +13318,24 @@ type WorkerFindingDisposition struct {
 
 // WorkerHistoryMessage
 type WorkerHistoryMessage struct {
-	Seq               int                     `json:"seq"`
-	SenderRole        WorkerMessageSenderRole `json:"sender_role"`
-	RoundOrdinal      int                     `json:"round_ordinal,omitempty"`
-	Body              string                  `json:"body"`
-	ArtifactRef       string                  `json:"artifact_ref,omitempty"`
-	NeedsReply        bool                    `json:"needs_reply,omitempty"`
-	ReplyToSeq        int                     `json:"reply_to_seq,omitempty"`
-	Delivered         bool                    `json:"delivered"`
-	InstructionStatus WorkerInstructionStatus `json:"instruction_status,omitempty"`
-	CreatedAt         string                  `json:"created_at"`
+	Seq          int                     `json:"seq"`
+	SenderRole   WorkerMessageSenderRole `json:"sender_role"`
+	RoundOrdinal int                     `json:"round_ordinal,omitempty"`
+	// Latest later round whose opening set carried this instruction.
+	OpenedRound int    `json:"opened_round,omitempty"`
+	Body        string `json:"body"`
+	ArtifactRef string `json:"artifact_ref,omitempty"`
+	NeedsReply  bool   `json:"needs_reply,omitempty"`
+	// Earlier message numbers this message answers.
+	ReplyTo []int `json:"reply_to,omitempty"`
+	// Reply request state when needs_reply is true.
+	ReplyState WorkerReplyState `json:"reply_state,omitempty"`
+	// True exactly when read_at is present.
+	Read      bool                   `json:"read"`
+	ReadState WorkerMessageReadState `json:"read_state"`
+	// When the recipient's model read the complete body; absent until read.
+	ReadAt    string `json:"read_at,omitempty"`
+	CreatedAt string `json:"created_at"`
 }
 
 // WorkerHistoryResponse
@@ -13360,12 +13382,17 @@ type WorkerHistoryRound struct {
 	CheckpointID string `json:"checkpoint_id,omitempty"`
 	ReviewOf     string `json:"review_of,omitempty"`
 	// The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
-	Brief         string             `json:"brief,omitempty"`
-	Result        *WorkerResult      `json:"result,omitempty"`
-	Failure       *WorkerFailure     `json:"failure,omitempty"`
-	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
-	CreatedAt     string             `json:"created_at"`
-	SettledAt     string             `json:"settled_at,omitempty"`
+	Brief     string               `json:"brief,omitempty"`
+	StartedBy WorkerRoundStartedBy `json:"started_by,omitempty"`
+	// The round ordinal admitted in this round's settlement. Absent when none was admitted.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused   WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	Result        *WorkerResult          `json:"result,omitempty"`
+	Failure       *WorkerFailure         `json:"failure,omitempty"`
+	WorkerSummary *WorkerSummaryMeta     `json:"worker_summary,omitempty"`
+	CreatedAt     string                 `json:"created_at"`
+	SettledAt     string                 `json:"settled_at,omitempty"`
 }
 
 // WorkerInstructReceipt
@@ -13475,7 +13502,13 @@ type WorkerResult struct {
 	Response         string                  `json:"response,omitempty"`
 	Status           string                  `json:"status,omitempty"`
 	HintCode         string                  `json:"hint_code,omitempty"`
-	PolicyFeedback   *WorkerPolicyFeedback   `json:"policy_feedback,omitempty"`
+	// Host-recorded origin of the result.
+	Provenance WorkerResultProvenance `json:"provenance,omitempty"`
+	// Round ordinal admitted in this round's settlement. Absent when none was.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused    WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	PolicyFeedback *WorkerPolicyFeedback  `json:"policy_feedback,omitempty"`
 	// The host evaluated the worker report at closeout; delivery evaluates a result that was not.
 	ReportEvaluated bool `json:"report_evaluated,omitempty"`
 }
@@ -13504,9 +13537,13 @@ type WorkerSummaryMeta struct {
 	WorkerRecordID string         `json:"worker_record_id,omitempty"`
 	WorkerName     string         `json:"worker_name,omitempty"`
 	Round          int            `json:"round,omitempty"`
-	ResultHandle   string         `json:"result_handle,omitempty"`
-	ReviewOf       string         `json:"review_of,omitempty"`
-	WorkerID       string         `json:"worker_id"`
+	// Round ordinal admitted in this round's settlement. Absent when none was.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused  WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	ResultHandle string                 `json:"result_handle,omitempty"`
+	ReviewOf     string                 `json:"review_of,omitempty"`
+	WorkerID     string                 `json:"worker_id"`
 	// Absent for a worker cancelled before it started a session.
 	ChildSessionID  string                 `json:"child_session_id,omitempty"`
 	AgentType       string                 `json:"agent_type"`
@@ -13529,9 +13566,12 @@ type WorkerWorkspaceChangeSummary struct {
 type WorkerWorkspaceDescriptor struct {
 	WorkspaceKey string `json:"workspace_key"`
 	// Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
-	Label              string                        `json:"label"`
-	WorkerRecordID     string                        `json:"worker_record_id,omitempty"`
-	BindingJobID       string                        `json:"binding_job_id"`
+	Label          string `json:"label"`
+	WorkerRecordID string `json:"worker_record_id,omitempty"`
+	// Preparation number within this workspace (zero if unrecorded), stable across restores while incarnation identifies the open folder.
+	Preparation int64 `json:"preparation"`
+	// Job bound to this preparation. Absent when no job has used it.
+	BindingJobID       string                        `json:"binding_job_id,omitempty"`
 	WorkerName         string                        `json:"worker_name,omitempty"`
 	AgentType          string                        `json:"agent_type,omitempty"`
 	Brief              string                        `json:"brief,omitempty"`

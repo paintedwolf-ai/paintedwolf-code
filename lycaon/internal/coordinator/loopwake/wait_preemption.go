@@ -38,13 +38,18 @@ func (l *WaitSubscriptions) AdmitWakeTurn(ctx context.Context, sessionID, turnID
 	if !ok || p.sessionID != sessionID || turnID == "" {
 		return nil
 	}
-	store := l.durableWaitStore()
-	if store == nil {
+	if l.durableWaitStore() == nil {
 		return fmt.Errorf("admitted wait preemption lost its store")
 	}
-	won, err := store.SettleLease(ctx, p.leaseID, "interrupted", awaitstore.Condition{Kind: "host_turn", Outcome: awaitstore.OutcomeInterrupted, Code: string(p.wake), Handle: turnID})
-	if won {
-		l.Waits.breakSleep(ctx, sessionID, string(p.wake), true)
-	}
-	return err
+	// The turn goes on whether or not the store can take this now.
+	l.end(ctx, &waitEnding{
+		lease: awaitstore.Lease{ID: p.leaseID, SessionID: sessionID}, status: "interrupted",
+		winner: awaitstore.Condition{Kind: "host_turn", Outcome: awaitstore.OutcomeInterrupted, Code: string(p.wake), Handle: turnID},
+		settled: func(ctx context.Context, answer waitAnswer) {
+			if answer.won {
+				l.Waits.breakSleep(ctx, sessionID, string(p.wake), true)
+			}
+		},
+	})
+	return nil
 }

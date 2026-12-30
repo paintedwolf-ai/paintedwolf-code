@@ -65,6 +65,7 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		resumeCh:  make(chan WaitDelivery, 8),
 		failureCh: make(chan RecoveredWaitFailure, 8),
 	}
+	t.Cleanup(func() { h.loop.ForgetSession(context.Background(), sessionID) })
 	deps := loopDepsForTest()
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
@@ -103,15 +104,15 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		h.promptCount.Add(1)
 		return &promptresult.Result{}, nil
 	}
-	deps.WorkerName = func(_ context.Context, jobID string) string {
+	deps.WorkerName = func(_ context.Context, jobID string) (string, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		for _, w := range h.reading.Workers {
 			if w.Key.JobID == jobID {
-				return w.Key.WorkerName
+				return w.Key.WorkerName, nil
 			}
 		}
-		return ""
+		return "", nil
 	}
 	h.deps = deps
 	h.loop.SetDeps(deps)
@@ -486,10 +487,9 @@ func TestRecoverWaitLeasesWholeSetTruthfulness(t *testing.T) {
 	})
 }
 
-func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
+func TestRecoverWaitLeasesWholeSetAsksAgain(t *testing.T) {
 	t.Run("transient_unknown_then_settled_with_no_later_events", func(t *testing.T) {
 		h := newWholeSetHarness(t, "parent-rec-transient")
-		h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
 		gen := h.bumpGen()
 		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient busy"}
 		h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
@@ -514,20 +514,20 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		testutil.FailErr(t, "Arm", err)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		h.pass()
 		select {
 		case delivery := <-h.resumeCh:
 			if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
 				t.Fatalf("unexpected recovery delivery: %+v", delivery)
 			}
 		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for bounded recheck to settle recovered all_workers_idle lease")
+			t.Fatal("timed out waiting for the pass to settle recovered all_workers_idle lease")
 		}
 	})
 
-	t.Run("persistent_unknown_exhausts_without_reporting_satisfaction", func(t *testing.T) {
+	t.Run("state_that_needs_repair_ends_the_wait_as_unknown", func(t *testing.T) {
 		h := newWholeSetHarness(t, "parent-rec-err")
-		h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
-		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "db busy"}
+		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownRecoveryRequired, SessionID: h.sessionID}
 		h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
 		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
 			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
@@ -538,6 +538,7 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		testutil.FailErr(t, "Arm", err)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		h.pass()
 		select {
 		case failure := <-h.failureCh:
 			if failure.LeaseID != lease.ID {
@@ -550,22 +551,21 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 				t.Fatalf("persistent unknown must NEVER report satisfied: %+v", failure.Condition)
 			}
 			if failure.Condition.Outcome != awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown) || failure.Condition.Code != workerStateUnknownCode {
-				t.Fatalf("unexpected exhaustion condition: %+v", failure.Condition)
+				t.Fatalf("unexpected condition: %+v", failure.Condition)
 			}
 		case <-time.After(3 * time.Second):
-			t.Fatal("timed out waiting for bounded recovery recheck exhaustion")
+			t.Fatal("timed out waiting for the recovered wait to end")
 		}
 		h.mu.Lock()
 		gotResumes := len(h.resumes)
 		h.mu.Unlock()
 		if gotResumes != 0 {
-			t.Fatalf("RunWaitResume calls = %d, want 0 (never launch a model on unknown exhaustion)", gotResumes)
+			t.Fatalf("RunWaitResume calls = %d, want 0 (never launch a model on unknown state)", gotResumes)
 		}
 	})
 
 	t.Run("repeated_generation_conflicts_recheck_and_settle_cleanly", func(t *testing.T) {
 		h := newWholeSetHarness(t, "parent-rec-genconflict")
-		h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
 		gen := h.bumpGen()
 		h.setReading(workeroutcomes.ParentReading{
 			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
@@ -576,14 +576,14 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		h.onRead = func(attempt int) {
 			if attempt <= maxGenerationCommitAttempts {
 				// Bump DB generation on every initial recovery attempt so the
-				// synchronous loop exhausts and schedules bounded recheck.
+				// synchronous loop gives up and leaves the wait to the pass.
 				nextGen := h.bumpGen()
 				h.mu.Lock()
 				h.reading.Generation = nextGen - 1 // stale by 1 during initial attempts
 				h.mu.Unlock()
 				return
 			}
-			// Stabilize on the first background recheck attempt with no later events.
+			// Stabilize on the pass with no later events.
 			tx, err := h.db.BeginTx(t.Context(), nil)
 			if err == nil {
 				cur, gErr := awaitstore.ParentGenerationFromTx(t.Context(), tx, h.sessionID)
@@ -605,13 +605,14 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		testutil.FailErr(t, "Arm", err)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		h.pass()
 		select {
 		case delivery := <-h.resumeCh:
 			if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
 				t.Fatalf("unexpected recovery delivery after generation conflicts: %+v", delivery)
 			}
 		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for bounded recheck after generation conflicts")
+			t.Fatal("timed out waiting for the pass after generation conflicts")
 		}
 	})
 
@@ -732,7 +733,7 @@ func TestHostWakeActionableNeverConsumesWakeOnUnknownStateRead(t *testing.T) {
 			return surface.ImplementSessionState{WorkerReadUnknown: true}
 		},
 	})
-	got := actionable(t.Context(), HostWakeActionableInput{
+	got, _ := actionable(t.Context(), HostWakeActionableInput{
 		SessionID:       "parent-unk",
 		Wake:            anchor.WorkerTaskFinished,
 		CompletingJobID: "job-1",

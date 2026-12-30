@@ -31,7 +31,10 @@ import {
   clearWorkerWorkspacesForTests,
   recordWorkerWorkspaces,
   requestWorkerWorkspacesRefresh,
+  resolveWorkerBufferFacts,
   restoreWorkerWorkspace,
+  workerRestoreState,
+  workerWorkspaceDescriptor,
 } from "../source/worker-workspaces.ts";
 import { WorkerDocumentBanner } from "../editor/WorkerDocumentBanner.tsx";
 import { clearFilesStoresForTests, projectFilesState } from "../documents/files-buffer-state.ts";
@@ -78,7 +81,7 @@ function createWorkerTreeFixture(args: {
     }),
     getSourceView: vi.fn(async () => viewState),
     releaseSourceView: vi.fn(async () => undefined),
-    createSourcePresentation: vi.fn(async () => ({ id: "pres-1", view: viewState })),
+    createSourcePresentation: vi.fn(async () => ({ id: "pres-" + viewState.projection_revision, view: viewState })),
     releaseSourcePresentation: vi.fn(async () => undefined),
     getSourceViewRows: vi.fn(async (_project, id, query) => {
       const start = query.offset ?? 0;
@@ -110,13 +113,22 @@ function createWorkerTreeFixture(args: {
     replaceSourceViewportInterest: vi.fn(async () => undefined),
     releaseSourceViewportInterest: vi.fn(async () => undefined),
   } as unknown as SourceViewsClient;
-  return { client, createdIntents };
+  return {
+    client, createdIntents,
+    replace(workspace: WorkerWorkspaceDescriptor, rows: SourceTreeRow[]) {
+      args.rows = rows;
+      viewState = { ...viewState, worker_workspaces: [workspace], projection_revision: "pr-2",
+        extent: { rows: rows.length, complete: true } };
+      requestWorkerWorkspacesRefresh();
+    },
+  };
 }
 
 function workerDescriptor(overrides: Partial<WorkerWorkspaceDescriptor> = {}): WorkerWorkspaceDescriptor {
   return {
     workspace_key: "ws-1",
     worker_record_id: "rec-1",
+    preparation: 1,
     binding_job_id: "job-1",
     label: "Audit imports",
     worker_name: "Audit imports",
@@ -203,6 +215,64 @@ describe("buildPagedTreeModel with Workers section", () => {
 describe("FilesTree Workers section UI", () => {
   beforeEach(() => {
     clearWorkerWorkspacesForTests();
+  });
+
+  it.each([
+    { change: "jobless replacement", update: { preparation: 2, incarnation: "replacement" }, keep: false },
+    { change: "changed summary", update: { change_summary: { changed: 0, deleted: 0 } }, keep: false },
+    { change: "unavailable changes", update: { changes_unavailable: true }, keep: false },
+    { change: "joining job", update: { binding_job_id: "joined" }, keep: true },
+  ])("checks painted rows and cached file facts across a $change", async ({ update, keep }) => {
+    const first = workerDescriptor({ binding_job_id: undefined, change_summary: { changed: 1, deleted: 0 } });
+    const file = { workspace_key: first.workspace_key, root_id: "r1", path: "edit.ts" };
+    const rows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+      { address: { ...file, root_id: first.workspace_key, path: "." }, name: first.label, kind: "workspace",
+        depth: 0, expanded: true, workspace_key: first.workspace_key, workspace_state: "ready", incarnation: first.incarnation },
+      { address: file, name: file.path, kind: "file", depth: 1, expanded: false, worker_change: "renamed", renamed_from: "old.ts" },
+    ];
+    const fixture = createWorkerTreeFixture({
+      roots: ROOTS, rows, sections: [{ kind: "project", start: 0 }, { kind: "workers", start: 1 }], worker_workspaces: [first],
+    });
+    const onOpenFile = vi.fn();
+    render(() => (
+      <FilesTree projectId="p1" workspaceId="w1" roots={ROOTS} client={fixture.client} chatId="painted"
+        activeFile={null} selectedEntry={null} onSelectEntry={vi.fn()} onOpenFile={onOpenFile} createEntry={vi.fn(async () => "x")} />
+    ));
+    const byPath = () => resolveWorkerBufferFacts("p1", { workspaceKey: file.workspace_key, rootId: file.root_id, path: file.path });
+    const button = await screen.findByTestId("files-tree-file");
+    expect(byPath().workerRenamedFrom).toBe("old.ts");
+    fireEvent.click(button);
+    expect(onOpenFile).toHaveBeenCalledOnce();
+    const load = fixture.client.getSourceViewRows;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    fixture.client.getSourceViewRows = async (...args) => {
+      await gate;
+      return load(...args);
+    };
+    const replacement = { ...first, ...update };
+    fixture.replace(replacement, keep ? rows : [rows[0]!, { ...rows[1]!, incarnation: replacement.incarnation }]);
+    try {
+      await waitFor(() => expect(workerWorkspaceDescriptor("p1", first.workspace_key)).toEqual(replacement));
+      expect(screen.getByTestId("files-tree-file")).toBe(button);
+      expect.soft(byPath().workerChangeKnown).toBe(keep ? true : undefined);
+      fireEvent.click(button);
+      expect.soft(onOpenFile).toHaveBeenCalledOnce();
+    } finally {
+      release();
+    }
+    if (keep) {
+      await waitFor(() => {
+        onOpenFile.mockClear();
+        fireEvent.click(screen.getByTestId("files-tree-file"));
+        expect(onOpenFile).toHaveBeenCalledWith(expect.objectContaining({ workerId: "joined", workerChange: "renamed" }), "permanent");
+      });
+      expect(byPath().workerRenamedFrom).toBe("old.ts");
+    } else {
+      await waitFor(() => expect(screen.queryByTestId("files-tree-file")).toBeNull());
+      expect(byPath().workerChangeKnown).toBeUndefined();
+    }
   });
 
   it("renders Workers section, lifecycle states, change marks, and runs Restore flow", async () => {
@@ -719,15 +789,8 @@ describe("FilesTree Workers section UI", () => {
     clearWorkerWorkspacesForTests();
   });
 
-  it("shares one in-flight Restore across quick double press and tree row + document banner, and links Restore report counts to worker detail", async () => {
+  function renderRestoreReaders(clearedWs: WorkerWorkspaceDescriptor, restoreSpy: () => Promise<RestoreWorkerWorkspaceResponse>) {
     clearFilesStoresForTests();
-    const clearedWs = workerDescriptor({
-      workspace_key: "ws-single-flight",
-      binding_job_id: "job-sf",
-      label: "Update parser",
-      worker_name: "Update parser",
-      state: "cleared",
-    });
     const rows: SourceTreeRow[] = [
       { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
       {
@@ -750,11 +813,6 @@ describe("FilesTree Workers section UI", () => {
       worker_workspaces: [clearedWs],
     });
 
-    let resolveRestore: (value: RestoreWorkerWorkspaceResponse) => void = () => {};
-    const restorePromise = new Promise<RestoreWorkerWorkspaceResponse>((res) => {
-      resolveRestore = res;
-    });
-    const restoreSpy = vi.fn(() => restorePromise);
     const client = stubClient({
       createSourceView: fixture.client.createSourceView,
       getSourceView: fixture.client.getSourceView,
@@ -785,8 +843,7 @@ describe("FilesTree Workers section UI", () => {
       new LycaonApiError("cleared", 410, "worker_workspace_cleared", { details: { restorable: true } }),
     );
     const buf = projectFilesState("p1").byKey[bufKey];
-    expect(buf).toBeDefined();
-    if (!buf) return;
+    if (!buf) throw new Error("missing worker buffer");
 
     const onOpenWorkerDetail = vi.fn();
     const onOpenWorker = vi.fn();
@@ -819,6 +876,119 @@ describe("FilesTree Workers section UI", () => {
       </div>
     ));
 
+    return { client, bufKey, onOpenWorker, onOpenWorkerDetail, onReload };
+  }
+
+  function pendingRestore() {
+    let resolve!: (value: RestoreWorkerWorkspaceResponse) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<RestoreWorkerWorkspaceResponse>((accept, fail) => {
+      resolve = accept;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  }
+
+  const cleared = workerDescriptor({
+    workspace_key: "ws-single-flight", binding_job_id: undefined, incarnation: undefined,
+    label: "Update parser", worker_name: "Update parser", state: "cleared",
+  });
+
+  it.each(["success", "error"])("ignores late %s when the tree restores another jobless preparation after the banner", async (outcome) => {
+    const old = pendingRestore();
+    const next = pendingRestore();
+    const restore = vi.fn(() => next.promise).mockImplementationOnce(() => old.promise);
+    const { client, bufKey, onReload } = renderRestoreReaders(cleared, restore);
+    await screen.findByTestId("files-tree-workspace-restore");
+    fireEvent.click(screen.getByTestId("files-editor-worker-restore"));
+    const key = cleared.workspace_key;
+    const previous = restoreWorkerWorkspace(client, "p1", "chat-sf", key);
+    expect(restore).toHaveBeenCalledOnce();
+
+    const replacement = { ...cleared, preparation: 2 };
+    recordWorkerWorkspaces("p1", [replacement]);
+    fireEvent.click(await screen.findByTestId("files-tree-workspace-restore"));
+    expect(restore).toHaveBeenCalledTimes(2);
+    const active = restoreWorkerWorkspace(client, "p1", "chat-sf", key);
+    const answer = (descriptor: WorkerWorkspaceDescriptor, incarnation: string): RestoreWorkerWorkspaceResponse => ({
+      descriptor: { ...descriptor, incarnation, state: "ready" },
+      restored: true, incarnation, unavailable_files: [incarnation], substituted_files: [],
+    });
+    if (outcome === "success") old.resolve(answer(cleared, "obsolete"));
+    else old.reject(new Error("obsolete"));
+    await expect(previous).rejects.toBeDefined();
+    expect(onReload).not.toHaveBeenCalled();
+    expect(projectFilesState("p1").byKey[bufKey]?.incarnation).toBe("inc-1");
+    expect(workerWorkspaceDescriptor("p1", key)).toEqual(replacement);
+    expect(workerRestoreState("p1", key)).toEqual({ restoring: true, report: null, error: null });
+    expect(restoreWorkerWorkspace(client, "p1", "chat-sf", key)).toBe(active);
+
+    next.resolve(answer(replacement, "current"));
+    await active;
+    expect(workerWorkspaceDescriptor("p1", key)?.incarnation).toBe("current");
+    expect(workerRestoreState("p1", key).report?.unavailableFiles).toEqual(["current"]);
+    recordWorkerWorkspaces("p1", [{ ...replacement, preparation: 3 }]);
+    expect(workerRestoreState("p1", key).report).toBeNull();
+  });
+
+  it.each(["success", "error"])("ignores a late %s after another reader opened a newer folder", async (outcome) => {
+    const old = pendingRestore();
+    const { client, bufKey, onReload } = renderRestoreReaders(cleared, () => old.promise);
+    await screen.findByTestId("files-tree-workspace-restore");
+    fireEvent.click(screen.getByTestId("files-editor-worker-restore"));
+    const key = cleared.workspace_key;
+    const previous = restoreWorkerWorkspace(client, "p1", "chat-sf", key);
+    const current = { ...cleared, state: "ready" as const, incarnation: "newer" };
+    recordWorkerWorkspaces("p1", [current]);
+    if (outcome === "success") old.resolve({
+      descriptor: { ...current, incarnation: "older", roots: [] },
+      restored: true, incarnation: "older", unavailable_files: ["old"], substituted_files: [],
+    });
+    else old.reject(new Error("obsolete"));
+    await expect(previous).rejects.toMatchObject({ name: "AbortError" });
+    expect(onReload).not.toHaveBeenCalled();
+    expect(projectFilesState("p1").byKey[bufKey]?.incarnation).toBe("inc-1");
+    expect(workerWorkspaceDescriptor("p1", key)).toEqual(current);
+    expect(workerRestoreState("p1", key)).toEqual({ restoring: false, report: null, error: null });
+  });
+
+  it("keeps the restore report when the tree observes the same opening before delivery", async () => {
+    const opening = pendingRestore();
+    recordWorkerWorkspaces("p1", [cleared]);
+    const client = stubClient({ restoreWorkerWorkspace: () => opening.promise });
+    const key = cleared.workspace_key;
+    const result = restoreWorkerWorkspace(client, "p1", "chat-sf", key);
+    const opened = { ...cleared, state: "ready" as const, incarnation: "opened", binding_job_id: "joined" };
+    recordWorkerWorkspaces("p1", [opened]);
+    opening.resolve({
+      descriptor: { ...opened, binding_job_id: undefined, roots: [] },
+      restored: true, incarnation: "opened", unavailable_files: ["missing"], substituted_files: [],
+    });
+    expect((await result).descriptor).toEqual(opened);
+    expect(workerWorkspaceDescriptor("p1", key)).toEqual(opened);
+    recordWorkerWorkspaces("p1", [{ ...opened, incarnation: "next" }]);
+    expect(workerRestoreState("p1", key).report?.unavailableFiles).toEqual(["missing"]);
+  });
+
+  it("rejects an answer from a different preparation before the tree refreshes", async () => {
+    recordWorkerWorkspaces("p1", [cleared]);
+    const client = stubClient({
+      restoreWorkerWorkspace: async () => ({
+        descriptor: { ...cleared, preparation: 2, state: "ready", incarnation: "other" },
+        restored: true, incarnation: "other", unavailable_files: ["old"], substituted_files: [],
+      }),
+    });
+    const key = cleared.workspace_key;
+    await expect(restoreWorkerWorkspace(client, "p1", "chat-sf", key)).rejects.toMatchObject({ name: "AbortError" });
+    expect(workerWorkspaceDescriptor("p1", key)).toEqual(cleared);
+    expect(workerRestoreState("p1", key)).toEqual({ restoring: false, report: null, error: null });
+  });
+
+  it("shares one in-flight Restore across quick double press and tree row + document banner, and links Restore report counts to worker detail", async () => {
+    const clearedWs = { ...cleared, binding_job_id: "previous-job" };
+    const { promise, resolve: resolveRestore } = pendingRestore();
+    const restoreSpy = vi.fn(() => promise);
+    const { client, onOpenWorker, onOpenWorkerDetail } = renderRestoreReaders(clearedWs, restoreSpy);
     const treeRestoreBtn = await screen.findByTestId("files-tree-workspace-restore");
     const bannerRestoreBtn = screen.getByTestId("files-editor-worker-restore");
 
@@ -833,6 +1003,7 @@ describe("FilesTree Workers section UI", () => {
       expect(screen.getByTestId("files-editor-worker-cleared").textContent).toContain("Restoring…");
       expect(screen.queryByTestId("files-editor-worker-restore")).toBeNull();
     });
+    recordWorkerWorkspaces("p1", [{ ...clearedWs, binding_job_id: "job-sf" }]);
     const joinedPromise = restoreWorkerWorkspace(client, "p1", "chat-sf", "ws-single-flight");
     expect(restoreSpy).toHaveBeenCalledTimes(1);
 

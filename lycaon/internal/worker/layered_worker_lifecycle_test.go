@@ -183,9 +183,9 @@ func TestUnderBudgetMaterializedWorkerRetainsGitAndCheckpointBases(t *testing.T)
 	fixture := newLayeredWorkerFixture(t, selector)
 	task := fixture.claim(t)
 
-	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
-	if !ok || snap.Readiness != claim.StateReady {
-		t.Fatalf("claim state ok=%v snap=%+v", ok, snap)
+	snap, readErr := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	if readErr != nil || snap.Availability != workspace.BranchPresent || snap.Readiness != claim.StateReady {
+		t.Fatalf("claim state err=%v snap=%+v", readErr, snap)
 	}
 	if snap.Adapter.AdapterID != adapter.AdapterEagerCopy || snap.Adapter.SelectionReason != adapter.SelectionUnderBudget {
 		t.Fatalf("a small worker was not materialized under its budget: %+v", snap.Adapter)
@@ -265,10 +265,10 @@ func TestMaterializedWorkerReachesOnlyItsOwnBranch(t *testing.T) {
 	task := fixture.claim(t)
 	root := task.WorkspaceRoot
 	binding := &workspace.Binding{ID: task.ID, Root: root}
-	t.Cleanup(func() { _ = fixture.manager.DestroyWorkerWorkspace(t.Context(), binding) })
-	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
-	if !ok || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
-		t.Fatalf("the default selector chose: ok=%v %+v", ok, snap.Adapter)
+	t.Cleanup(func() { _ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
+	snap, readErr := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	if readErr != nil || snap.Availability != workspace.BranchPresent || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
+		t.Fatalf("the default selector chose: err=%v %+v", readErr, snap.Adapter)
 	}
 	pristineRoots, err := os.ReadDir(enginepaths.PristineTreeForBranchRoot(root))
 	if err != nil || len(pristineRoots) != 1 {
@@ -322,8 +322,8 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	// Worker storage sits under the engine's state root, as it does in production.
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
 	task := fixture.claim(t)
-	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
-	if !ok {
+	snap, readErr := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	if readErr != nil || snap.Availability != workspace.BranchPresent {
 		t.Fatal("claim recorded no workspace state")
 	}
 	if snap.Adapter.PreparationKind != adapter.PreparationMounted {
@@ -333,7 +333,7 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	binding := &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}
 	t.Cleanup(func() {
 		if !destroyed {
-			_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), binding)
+			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding)
 		}
 	})
 	if snap.Readiness != claim.StateReady {
@@ -525,8 +525,8 @@ func requireMountedView(t *testing.T, selector *adapter.Selector, root string) *
 	if view, _, _, ok := workspace.LookupBranchPreparedView(root); ok && view != nil {
 		return view
 	}
-	state, ok := workspace.BranchWorkspaceState(root)
-	if !ok {
+	state, readErr := workspace.BranchWorkspaceState(root)
+	if readErr != nil || state.Availability != workspace.BranchPresent {
 		t.Fatalf("no workspace state for %s", root)
 	}
 	view, ok := adaptertest.LiveView(selector, state.Identity.ViewID)
@@ -584,7 +584,7 @@ func TestCompletionPublishesEachWorkerIntoTheRecoveryStoreAndDestroyDropsItsRete
 
 	testutil.FailErr(t, "destroy first", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: first.ID, Root: first.WorkspaceRoot}))
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: second.ID, Root: second.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: second.ID, Root: second.WorkspaceRoot})
 	})
 	if _, err := coordinator.LoadWorkerJournal(first.ID); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("destroy kept the journal: %v", err)
@@ -632,7 +632,7 @@ func TestRecordingARepeatedWriterDropsTheOnesThatEnded(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
 	task := fixture.claim(t)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
 	})
 	record := workspace.BranchProcessRecorder(task.WorkspaceRoot)
 	for range 3 {
@@ -653,7 +653,7 @@ func TestEngineLaunchesInAViewAreRecordedLikeCommands(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
 	task := fixture.claim(t)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
 	})
 	view := requireMountedView(t, fixture.selector, task.WorkspaceRoot)
 	coordinator := fixture.recovery

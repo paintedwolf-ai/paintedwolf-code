@@ -98,13 +98,13 @@ func (w *faultWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *w
 }
 
 type mutableLaneState struct {
-	inner   workerlane.LaneState
+	workerlane.LaneState
 	mu      sync.Mutex
 	recover bool
 }
 
 func (s *mutableLaneState) PromotionUnsettled(ctx context.Context, jobID string) (bool, error) {
-	return s.inner.PromotionUnsettled(ctx, jobID)
+	return s.LaneState.PromotionUnsettled(ctx, jobID)
 }
 
 func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, error) {
@@ -114,7 +114,7 @@ func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, er
 	if held {
 		return true, nil
 	}
-	return s.inner.Readiness(ctx, root)
+	return s.LaneState.Readiness(ctx, root)
 }
 
 type raceQualificationEnv struct {
@@ -161,7 +161,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 	fw := &faultWorkspaces{inner: mgr}
 	records := workerrecords.New(sqlDB)
-	ls := &mutableLaneState{inner: workerlane.NewM14State(queue.reads)}
+	ls := &mutableLaneState{LaneState: workerlane.NewM14State(queue.reads)}
 	lanes := &WorkerLanes{Lanes: workerlane.New(fw, records), Records: records, State: ls, Checkpoints: rec}
 	queue.Branches.SetWorkerLanes(lanes)
 
@@ -178,7 +178,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 			},
 		},
 		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 
 	cfg, err := guidance.LoadHintConfigStock()
@@ -212,9 +212,9 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	agents := orchestrationtest.Registry(t)
 	plan := plantest.New(t, plantest.Deps(records))
 	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
-		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan,
+		Lanes: lanes, ComposePrompt: testComposePrompt, Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan,
 	}))
-	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan}))
+	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Lanes: lanes, ComposePrompt: testComposePrompt, Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan}))
 	testutil.FailErr(t, "register overlay tools", RegisterOverlayTools(reg, OverlayToolDeps{Merge: merge, Results: ops}))
 	testutil.FailErr(t, "register answer tool", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{Answer: answer, Workers: ops}))
 	testutil.FailErr(t, "register cancel tool", RegisterWorkerCancelTool(reg, CancelToolDeps{Cancel: cancel, Workers: ops}))
@@ -768,4 +768,74 @@ func assertCollaborationSchemasExcludeInternalTokens(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T) {
+	t.Run("settled_pending_without_checkpoint", func(t *testing.T) {
+		e := newRaceQualificationEnv(t)
+		e.queue.Branches.SetWorkerLanes(nil)
+		e.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{e.workspaces.inner})
+		e.insertChildSession(t, "child-mat", "implementer")
+		_, eff, err := e.invoke(t, "task", "start-mat", map[string]any{
+			"name": "mat", "agent_type": "implementer", "scope": map[string]any{"mode": "write"},
+			"brief": map[string]any{"goal": "Edit main.go", "done_when": []any{"main.go updated"}},
+		})
+		testutil.FailErr(t, "start mat", err)
+		job1 := e.claimAndBranch(t, eff.Dispatch.WorkerID, "child-mat")
+		testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(job1.WorkspaceRoot, "main.go"), []byte("package main\n// mat\n"), 0o600))
+		won, err := e.queue.Complete(t.Context(), job1, api.WorkerResult{
+			Status:           "complete",
+			Summary:          "wrote mat",
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
+		})
+		if err != nil || !won {
+			t.Fatalf("complete mat: won=%v err=%v", won, err)
+		}
+		round1, ok, err := e.records.RoundByJob(t.Context(), job1.ID)
+		testutil.FailErr(t, "RoundByJob", err)
+		if !ok || round1.CheckpointID != "" {
+			t.Fatalf("materialized round = %+v (ok=%v), want empty checkpoint_id", round1, ok)
+		}
+		names, ok, err := e.records.NamesByJob(t.Context(), job1.ID)
+		testutil.FailErr(t, "NamesByJob", err)
+		if !ok || names.Handle == "" {
+			t.Fatalf("NamesByJob = %+v (ok=%v)", names, ok)
+		}
+		_, _, err = e.invoke(t, "preview_overlay", "preview-no-cp", map[string]any{"overlay_id": names.Handle})
+		testutil.FailErr(t, "preview_overlay without checkpoint", err)
+	})
+
+	t.Run("settled_with_checkpoint_while_later_round_running", func(t *testing.T) {
+		e := newRaceQualificationEnv(t)
+		e.insertChildSession(t, "child-run", "implementer")
+		_, eff1, err := e.invoke(t, "task", "start-run", map[string]any{
+			"name": "runner", "agent_type": "implementer", "scope": map[string]any{"mode": "write"},
+			"brief": map[string]any{"goal": "Edit main.go", "done_when": []any{"main.go updated"}},
+		})
+		testutil.FailErr(t, "start runner", err)
+		job1 := e.claimAndBranch(t, eff1.Dispatch.WorkerID, "child-run")
+		laneDir := lanePrimaryDir(t, job1.WorkspaceRoot)
+		testutil.FailErr(t, "edit v1", os.WriteFile(filepath.Join(laneDir, "main.go"), []byte("package main\n// v1\n"), 0o600))
+		won, err := e.queue.Complete(t.Context(), job1, api.WorkerResult{
+			Status:           "complete",
+			Summary:          "wrote v1",
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
+		})
+		if err != nil || !won {
+			t.Fatalf("complete r1: won=%v err=%v", won, err)
+		}
+		testutil.FailErr(t, "deliver r1", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
+		names1, ok, err := e.records.NamesByJob(t.Context(), job1.ID)
+		testutil.FailErr(t, "NamesByJob r1", err)
+		if !ok || names1.Handle == "" {
+			t.Fatalf("NamesByJob r1 = %+v (ok=%v)", names1, ok)
+		}
+		_, eff2, err := e.invoke(t, InstructWorkerTool, "instruct-r2", map[string]any{
+			"worker": "runner", "instructions": "continue working",
+		})
+		testutil.FailErr(t, "instruct r2", err)
+		_ = e.claimAndBranch(t, eff2.Dispatch.WorkerID, "child-run")
+		_, _, err = e.invoke(t, "preview_overlay", "preview-while-running", map[string]any{"overlay_id": names1.Handle})
+		testutil.FailErr(t, "preview_overlay on r1 while r2 is actively running", err)
+	})
 }

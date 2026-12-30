@@ -251,10 +251,13 @@ func TestWorkflowInjectNeverAdvertisesExcludedAgents(t *testing.T) {
 	block, err := RenderActiveWorkflowInject(context.Background(), renderer, testCoordReader(t), "sess-inject-test", frame, nil, nil, nil)
 	testutil.FailErr(t, "RenderActiveWorkflowInject failed", err)
 
-	var allowedLine string
+	var allowedLine, unavailableLine string
 	for _, line := range strings.Split(block, "\n") {
 		if strings.Contains(line, "**allowed_agents**") {
 			allowedLine = line
+		}
+		if strings.Contains(line, "**unavailable this turn**") {
+			unavailableLine = line
 		}
 	}
 	if allowedLine == "" {
@@ -264,8 +267,11 @@ func TestWorkflowInjectNeverAdvertisesExcludedAgents(t *testing.T) {
 		if strings.Contains(allowedLine, "`"+ex.Name+"`") {
 			t.Fatalf("excluded agent %q advertised as allowed: %s", ex.Name, allowedLine)
 		}
-		if !strings.Contains(block, "`"+ex.Name+"` ("+ex.Code+")") {
-			t.Fatalf("excluded agent %q not disclosed with code %q in:\n%s", ex.Name, ex.Code, block)
+		if !strings.Contains(unavailableLine, "`"+ex.Name+"` (") {
+			t.Fatalf("excluded agent %q not disclosed in unavailable line:\n%s", ex.Name, block)
+		}
+		if strings.Contains(unavailableLine, ex.Code) {
+			t.Fatalf("unavailable line exposed internal code %q:\n%s", ex.Code, unavailableLine)
 		}
 	}
 }

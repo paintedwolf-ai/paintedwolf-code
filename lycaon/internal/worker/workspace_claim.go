@@ -27,6 +27,9 @@ const workspacePreparationEmitInterval = 500 * time.Millisecond
 // ErrWorkerBranchClaimFailed is returned when a write worker cannot get an isolated sandbox.
 var ErrWorkerBranchClaimFailed = fmt.Errorf("worker branch claim failed")
 
+// ErrWorkerBranchUnread marks a worker branch whose state could not be read.
+var ErrWorkerBranchUnread = fmt.Errorf("worker branch unreadable")
+
 var workerWorkspaceLog = observability.LazyComponent("worker_workspace")
 
 // WorkerWorkspaceManager provisions isolated sandbox copies for write workers.
@@ -65,7 +68,9 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	if !ok || task == nil {
 		return nil, ErrWorkerBranchClaimFailed
 	}
-	if pending, err := workerops.PrerequisitePending(ctx, b.store.queries.LatestRoundJobForJob, func(id string) (*api.WorkerTask, bool) { return b.store.getTask(ctx, id) }, *task); err != nil {
+	if pending, err := workerops.PrerequisitePending(ctx, func(ctx context.Context, id string) (workerrecords.ProducerState, error) {
+		return workerrecords.ProducerStateFromQueries(ctx, b.store.queries, id)
+	}, b.store.readTask, *task); err != nil {
 		return nil, err
 	} else if pending {
 		return nil, ErrWorkerPrerequisitesPending
@@ -148,7 +153,7 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		}
 		return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false, nil)
 	}
-	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, baseJobLookup(lanes), b.store.getTask, ws)
+	parentCheckpoint, err := b.stackedParentCheckpoint(ctx, task, roots, ws)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 	}

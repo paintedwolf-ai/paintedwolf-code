@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerprogress"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -58,12 +59,13 @@ type WorkerQueue interface {
 	Park(ctx context.Context, claimed *api.WorkerTask) (bool, error)
 	ResumeReadyWaits(ctx context.Context) (int, error)
 	Fail(ctx context.Context, claimed *api.WorkerTask, err error) (bool, error)
-	RequestCancellation(ctx context.Context, id string) (bool, error)
+	// RequestCancellation records a stop and fences the job's claims and outcomes.
+	RequestCancellation(ctx context.Context, id string, stop workerrecords.Stop) (bool, error)
 	RequestClaimCancellation(ctx context.Context, claimed *api.WorkerTask) (bool, error)
 	// StopExecution fences the job and joins runtime without discarding its workspace.
 	StopExecution(ctx context.Context, id string) error
 	Cancel(ctx context.Context, id string, result *api.WorkerResult) error
-	FinishCanceled(ctx context.Context, id, reason string, result *api.WorkerResult) error
+	FinishCanceled(ctx context.Context, id string, result *api.WorkerResult) error
 	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
 	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
@@ -133,21 +135,23 @@ func captureWorkerSubject(tctx tools.ToolContext, queue subjectQueue, id string)
 }
 
 // filterLiveOverlays keeps the write overlays promote or reject can still
-// target: in-flight write workers, and completed ones that kept a workspace and
-// have no terminal merge status.
+// target: in-flight write workers, and ended ones that kept a workspace and
+// still have an in-flight merge status.
 func filterLiveOverlays(tasks []api.WorkerTask) []api.WorkerTask {
 	out := make([]api.WorkerTask, 0, len(tasks))
 	for _, task := range tasks {
 		if !task.EffectiveScope().IsWrite() {
 			continue
 		}
-		if strings.TrimSpace(task.WorkspaceRoot) == "" && task.Status == api.WorkerStatusComplete {
+		if !task.Status.IsTerminal() {
+			if task.MergeStatus == "" || task.MergeStatus.IsInFlight() {
+				out = append(out, task)
+			}
 			continue
 		}
-		if task.MergeStatus != "" && !task.MergeStatus.IsInFlight() {
-			continue
+		if strings.TrimSpace(task.WorkspaceRoot) != "" && task.MergeStatus.IsInFlight() {
+			out = append(out, task)
 		}
-		out = append(out, task)
 	}
 	return out
 }
@@ -190,15 +194,35 @@ type RunnableWakeSource interface {
 	RunnableWake() <-chan struct{}
 }
 
-type runnableSignal struct {
+// RunnableNotifier announces newly claimable durable queue state.
+type RunnableNotifier interface {
+	NotifyRunnable()
+}
+
+// QueueWakes are a queue's process-local notifications. Runnable follows new
+// claimable work. Outcomes follows every commit that leaves an outcome to
+// deliver, whichever operation ended the job.
+type QueueWakes struct {
+	Runnable <-chan struct{}
+	Outcomes <-chan struct{}
+}
+
+// WakeSource exposes a queue's notifications to its poller.
+type WakeSource interface {
+	Wakes() QueueWakes
+}
+
+// wakeSignal tells one reader that durable state changed. Raises coalesce, so
+// the reader reads all of that state for each wake.
+type wakeSignal struct {
 	wake chan struct{}
 }
 
-func newRunnableSignal() *runnableSignal {
-	return &runnableSignal{wake: make(chan struct{}, 1)}
+func newWakeSignal() *wakeSignal {
+	return &wakeSignal{wake: make(chan struct{}, 1)}
 }
 
-func (s *runnableSignal) NotifyRunnable() {
+func (s *wakeSignal) raise() {
 	if s == nil {
 		return
 	}
@@ -208,7 +232,7 @@ func (s *runnableSignal) NotifyRunnable() {
 	}
 }
 
-func (s *runnableSignal) RunnableWake() <-chan struct{} {
+func (s *wakeSignal) raised() <-chan struct{} {
 	if s == nil {
 		return nil
 	}
@@ -238,8 +262,9 @@ func (e *PermanentExecutionError) Unwrap() error {
 
 // settleFailedClaim returns a claim that ended in runErr to the queue, or
 // fails its job. What stopped the model no longer matters once its report was
-// accepted: the next attempt settles the job without it.
-func settleFailedClaim(ctx context.Context, queue WorkerQueue, tasks WorkerTasks, claimed *api.WorkerTask, runErr error) (won, returned bool, err error) {
+// accepted: the next attempt settles the job without it. beforeFail ends what
+// could still write to the job's files, which a failure saves.
+func settleFailedClaim(ctx context.Context, queue WorkerQueue, tasks WorkerTasks, claimed *api.WorkerTask, runErr error, beforeFail func() error) (won, returned bool, err error) {
 	if _, missing := errors.AsType[*workspace.MissingRepositoryError](runErr); missing {
 		won, err = queue.Fail(ctx, claimed, runErr)
 		return won, false, err
@@ -251,6 +276,9 @@ func settleFailedClaim(ctx context.Context, queue WorkerQueue, tasks WorkerTasks
 	if spent < maxWorkerExecutionAttempts && (reported || executionErrorRetryable(runErr)) {
 		won, err = queue.Retry(ctx, claimed, runErr)
 		return won, true, err
+	}
+	if err := beforeFail(); err != nil {
+		return false, false, err
 	}
 	won, err = queue.Fail(ctx, claimed, runErr)
 	return won, false, err

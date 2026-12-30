@@ -31,6 +31,12 @@ var turnContinuationHandoffSQL []byte
 //go:embed full_pass_workflow_entry.sql
 var fullPassWorkflowEntrySQL []byte
 
+//go:embed undecided_worker_overlays.sql
+var undecidedWorkerOverlaysSQL []byte
+
+//go:embed worker_outcome_receipts.sql
+var workerOutcomeReceiptsSQL []byte
+
 // Revision5 composes the transformations to revision 5. Until a published
 // build holds revision 5, a schema change appends its part here.
 func Revision5() Step {
@@ -38,9 +44,9 @@ func Revision5() Step {
 		RecoveryFormat(), ProgressVerification(), SecretVariables(), PythonReceipts(), FolderVariables(), SessionDeleteReclamations(),
 		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
-		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
-		PromotionRecoveryState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
-		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), WorkerJobRoots())
+		VerificationBindings(), MidTurnNoteRepairs(), WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
+		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
+		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(undecidedWorkerOverlaysSQL, recoveryStorageWriteBytes), sqlPart(workerOutcomeReceiptsSQL, recoveryStorageWriteBytes), sqlPart(workerJobRootsSQL, 0))
 }
 
 func composeStep(step Step, parts ...Part) Step {
@@ -121,10 +127,3 @@ func WorkflowManifestStorage() Part {
 
 //go:embed worker_job_roots.sql
 var workerJobRootsSQL []byte
-
-func WorkerJobRoots() Part {
-	return Part{Source: workerJobRootsSQL, Writes: func(context.Context, DBTX, uint64) (uint64, error) { return 0, nil }, Apply: func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, string(workerJobRootsSQL))
-		return err
-	}}
-}

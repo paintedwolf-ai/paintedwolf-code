@@ -216,7 +216,7 @@ func TestBB05_M08_ProcessAndWaitReadRaces(t *testing.T) {
 		t.Fatalf("expected parked wait, got %+v", parked)
 	}
 	recPark := <-parking.parked
-	interruptedRaw := recPark.park.Interrupt(t.Context())
+	interruptedRaw := recPark.park.Interrupt(t.Context()).Result
 	interrupted := decodeOutcome(t, interruptedRaw)
 	if interrupted.State != "interrupted" || interrupted.Status != 130 || interrupted.StopCode != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("interrupted parked wait = %+v", interrupted)

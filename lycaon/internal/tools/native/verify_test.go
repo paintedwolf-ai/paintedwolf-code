@@ -35,9 +35,9 @@ func TestVerifyRunsSelectedBashProgramWithOwnReceipt(t *testing.T) {
 	recovered, err := f.Runtime.ReceiptResult(t.Context(), f.Session, result.ProgramID)
 	testutil.FailErr(t, "recover program result", err)
 	var receipt command.ProgramOutcome
-	testutil.FailErr(t, "decode recovery", json.Unmarshal([]byte(recovered), &receipt))
+	testutil.FailErr(t, "decode recovery", json.Unmarshal([]byte(recovered.Result), &receipt))
 	if receipt.ResultVersion != 2 || receipt.Outcome != "" {
-		t.Fatalf("recovery version or invented verdict: %s", recovered)
+		t.Fatalf("recovery version or invented verdict: %s", recovered.Result)
 	}
 	var name string
 	testutil.FailErr(t, "parent tool identity", f.Database.QueryRowContext(t.Context(), "SELECT tool_name FROM invocation_receipts WHERE id = (SELECT parent_receipt_id FROM invocation_programs LIMIT 1)").Scan(&name))

@@ -96,7 +96,22 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 		return nil, nil, nil
 	}
 	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
-	return s.records.RoundHistory(ctx, actor, workerID)
+	rounds, err := s.records.Rounds(ctx, actor, workerID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var msgs []workerrecords.Message
+	for before := int64(0); ; before = msgs[len(msgs)-1].Seq {
+		page, err := s.records.Messages.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
+		if err != nil {
+			return nil, nil, err
+		}
+		msgs = append(msgs, page...)
+		if len(page) < workerrecords.MaxPageMessages {
+			break
+		}
+	}
+	return rounds, msgs, nil
 }
 
 func (s appWorkerRosterSource) WorkerTouchedPaths(_ context.Context, jobID string) ([]layeredfs.QualifiedPath, bool, error) {

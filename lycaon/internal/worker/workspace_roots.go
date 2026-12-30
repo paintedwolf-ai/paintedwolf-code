@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -99,50 +98,15 @@ func rootRefsFromTask(roots []api.WorkerJobRoot) []projectroot.RootRef {
 	return out
 }
 
-func effectivePromoteManifest(
-	s *MergeService,
-	ctx context.Context,
-	task *api.WorkerTask,
-	roots []projectroot.RootRef,
-	checkpointID string,
-) (checkpoint.Manifest, bool, error) {
-	if task == nil {
-		return checkpoint.Manifest{}, false, nil
-	}
-	_, manifest, hasCP, err := session.OpenTaskCheckpointStore(ctx, task, checkpointID)
-	if err != nil || !hasCP {
-		return checkpoint.Manifest{}, false, err
-	}
-	if len(manifest.ParentCheckpoints) == 0 || s == nil || s.Workspace == nil {
-		return manifest, true, nil
-	}
-	coordinator, err := s.Workspace.CheckpointCoordinator()
-	if err != nil {
-		return checkpoint.Manifest{}, false, err
-	}
-	targetRoots, _, err := session.TargetRootsForTaskCheckpoint(task, roots, manifest)
-	if err != nil {
-		return checkpoint.Manifest{}, false, err
-	}
-	effective, err := coordinator.EffectiveManifest(ctx, manifest.CheckpointID, targetRoots)
-	if err != nil {
-		return checkpoint.Manifest{}, false, err
-	}
-	return effective, true, nil
-}
-
 func (s *MergeService) validatePromoteTargets(
 	ctx context.Context,
 	overlayID string,
 	task *api.WorkerTask,
 	roots []projectroot.RootRef,
-	checkpointID string,
+	effective checkpoint.Manifest,
+	hasEffective bool,
 	paths []string,
 ) error {
-	effective, hasEffective, err := effectivePromoteManifest(s, ctx, task, roots, checkpointID)
-	if err != nil {
-		return err
-	}
 	touched := touchedPromoteRoots(roots, effective, hasEffective, paths)
 	if len(touched) == 0 {
 		return nil

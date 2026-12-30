@@ -31,8 +31,10 @@ type CoordinatorKickRenderContext struct {
 	DecisionPending bool
 	// DirectWorkReturns reports whether direct product writes return once workers and results settle.
 	DirectWorkReturns bool
-	// PartialWorkers counts workers whose latest report is partial.
-	PartialWorkers     int
+	// PartialWorkers counts workers that currently need the coordinator.
+	PartialWorkers int
+	// PartialWorkerNames lists the names of workers that need the coordinator.
+	PartialWorkerNames []string
 	PromotedPaths      []string
 	AdvanceWhenGateMet string
 	FailedLeaves       []string

@@ -213,7 +213,7 @@ func truncateMergeText(s string) string {
 	return runeclamp.CutBytes(s, max) + "\n" + runeclamp.Marker
 }
 
-func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, mergePaths []string) (PromoteAssessment, error) {
+func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, mergePaths []string) (PromoteAssessment, error) {
 	if task == nil {
 		return PromoteAssessment{}, nil
 	}
@@ -269,7 +269,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 	if err := out.refuseSharedTargets(promote.PromoteRoots, task); err != nil {
 		return PromoteAssessment{}, err
 	}
-	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, promote, &out, nil); err != nil {
+	if err := enrichAssessmentPromoteOrders(ctx, svc, chat.SessionID, promote, &out, nil); err != nil {
 		return PromoteAssessment{}, err
 	}
 	return out, nil

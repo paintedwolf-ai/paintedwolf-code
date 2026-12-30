@@ -230,6 +230,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
+	ObserveWorkerStartedInNewChat(gc, raised)
 	ObserveGitStashUnfinished(gc, raised)
 	var publication pythonPublication
 	if len(raised.PythonUnresolvedPlaces) > 0 {

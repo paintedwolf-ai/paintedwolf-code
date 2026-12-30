@@ -14,6 +14,9 @@ type Preparation struct {
 	BaseResultID      string `json:"base_result_id,omitempty"`
 	PreparationRef    string `json:"preparation_ref,omitempty"`
 	BindingGeneration int64  `json:"binding_generation"`
+	// StartLeftOut says that the workspace lacks the result the worker was started on, because a
+	// rejection took it out.
+	StartLeftOut bool `json:"start_left_out,omitempty"`
 }
 
 // PreparationReceipt names a recorded preparation.
@@ -56,11 +59,16 @@ func (s *Store) RecordPreparation(ctx context.Context, actor Actor, op Op, worke
 		case !db.IsNoRows(err):
 			return PreparationReceipt{}, err
 		}
+		startLeftOut := int64(0)
+		if prep.StartLeftOut {
+			startLeftOut = 1
+		}
 		if err := q.InsertWorkerWorkspacePreparation(ctx, db.InsertWorkerWorkspacePreparationParams{
 			WorkerID: w.ID, Generation: generation, SourceResultID: nullString(prep.SourceResultID),
 			BaseResultID:      prep.BaseResultID,
 			PreparationRef:    prep.PreparationRef,
 			BindingGeneration: prep.BindingGeneration, OperationID: op.ID, CreatedAt: s.stamp(),
+			StartLeftOut: startLeftOut,
 		}); err != nil {
 			return PreparationReceipt{}, err
 		}
@@ -81,6 +89,7 @@ type PreparationRecord struct {
 	PreparationRef    string `json:"preparation_ref,omitempty"`
 	BindingGeneration int64  `json:"binding_generation"`
 	CreatedAt         string `json:"created_at"`
+	StartLeftOut      bool   `json:"start_left_out,omitempty"`
 }
 
 // LatestPreparation returns the worker's most recent preparation.
@@ -103,5 +112,6 @@ func (s *Store) LatestPreparation(ctx context.Context, actor Actor, workerID str
 		Generation: p.Generation, SourceResultID: p.SourceResultID.String,
 		BaseResultID:   p.BaseResultID,
 		PreparationRef: p.PreparationRef, BindingGeneration: p.BindingGeneration, CreatedAt: p.CreatedAt,
+		StartLeftOut: p.StartLeftOut != 0,
 	}, true, nil
 }

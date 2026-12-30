@@ -3,11 +3,13 @@ package turnsettlement
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -52,7 +54,7 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 		{name: "approval released", hold: true, want: api.SessionStatusBusy},
 		{name: "escalated during hold", hold: true, escalated: true, want: api.SessionStatusIdle},
 		{name: "recovered admission", transient: true, want: api.SessionStatusBusy},
-		{name: "read recovery exhausted", persistent: true, want: api.SessionStatusIdle},
+		{name: "state needs repair", persistent: true, want: api.SessionStatusIdle},
 		{name: "successor owns the turn", want: api.SessionStatusBusy},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,23 +75,21 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 			deps.IsEscalated = func(string) bool { return escalated.Load() }
 			deps.GetSession = func(c context.Context, id string) (*api.Session, error) {
 				if unavailable.Load() {
+					if tc.persistent {
+						return nil, fmt.Errorf("read the session: %w", db.ErrDamaged)
+					}
 					return nil, errors.New("session unavailable")
 				}
 				return h.store.Sessions.Get(c, id)
 			}
-			deps.OnReadRecoveryExhausted = func(c context.Context, id string, err error) {
-				failures.Add(1)
-				if settleErr := h.svc.SettleBlocked(c, id, api.SessionIdleDispositionTurnError, ReadFailureCode); settleErr != nil {
-					t.Errorf("settle exhausted retry: %v", settleErr)
-				}
-			}
+			deps.OnStateNeedsRepair = func(context.Context, string, error) { failures.Add(1) }
 			if tc.deny != nil {
 				tc.deny(deps)
 			}
 			release := loop.Admission.BeginPromptExecution(ctx, h.sess.ID)
 			h.svc.Begin(h.sess.ID)
 			testutil.FailErr(t, "finish predecessor", h.svc.Finish(ctx, h.sess.ID, false, false, ""))
-			if got := loop.Nudges.HasPendingLoopWakes(h.sess.ID); got != (tc.deny == nil) {
+			if got := loop.Nudges.HasPendingLoopWakes(h.sess.ID); got != (tc.deny == nil && !tc.persistent) {
 				t.Fatalf("pending before predecessor release = %v", got)
 			}
 			if tc.transient {
@@ -110,6 +110,7 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 				testutil.FailErr(t, "release approval", h.svc.Drain(ctx, h.sess.ID))
 			}
 			if tc.persistent || tc.transient {
+				loop.Subscriptions.AskAgain(ctx)
 				testutil.WaitFor(t, "settlement retry completes", func() bool {
 					return !loop.Nudges.HasPendingLoopWakes(h.sess.ID) && !loop.Turns.Active(h.sess.ID)
 				})
@@ -131,12 +132,11 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 				return
 			}
 			wantDisposition := api.SessionIdleDispositionCompleted
-			var wantFailures int32
 			if tc.persistent {
 				wantDisposition = api.SessionIdleDispositionTurnError
-				wantFailures = 1
 			}
-			if prompts.Load() != 0 || failures.Load() != wantFailures || len(idle) != 1 || idle[0] != wantDisposition {
+			// The turn itself says why it stopped; nothing reports it a second time.
+			if prompts.Load() != 0 || failures.Load() != 0 || len(idle) != 1 || idle[0] != wantDisposition {
 				t.Fatalf("prompts=%d failures=%d idle=%v", prompts.Load(), failures.Load(), idle)
 			}
 		})
@@ -186,50 +186,34 @@ func TestDeniedContinuationAfterIdleVersionRace(t *testing.T) {
 	}
 }
 
-func TestLockedRecoveryStopsAtExhaustionAndAllowsANewTurn(t *testing.T) {
+// A turn whose progress cannot be read is neither closed nor continued until it can be.
+func TestATurnOutlastsUnreadableProgress(t *testing.T) {
 	ctx := t.Context()
-	var recovered atomic.Bool
-	var h *quiescenceHarness
-	var prompts atomic.Int32
-	h = newQuiescenceHarness(t, progress.Snapshot{}, nil, func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
-		prompts.Add(1)
-		h.svc.Begin(h.sess.ID)
+	h := newQuiescenceHarness(t, progress.Snapshot{}, nil, func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+		t.Error("an unread turn went on")
 		return &promptresult.Result{}, nil
 	})
 	id := h.sess.ID
-	h.deps.IsCoordinatorSession = func(context.Context, *api.Session) bool { return recovered.Load() }
-	h.deps.OnReadRecoveryExhausted = func(context.Context, string, error) {
-		t.Error("locked recovery also dispatched an asynchronous failure")
-	}
+	h.deps.IsCoordinatorSession = func(context.Context, *api.Session) bool { return false }
+	h.deps.OnStateNeedsRepair = func(context.Context, string, error) { t.Error("a store that does not answer was reported") }
 	h.svc.SetProgress(stubProgressReader{err: errors.New("progress unavailable")})
 	loop := h.rt.CoordinatorLoop()
 	h.svc.Begin(id)
 	testutil.FailErr(t, "finish with unavailable progress", h.svc.Finish(ctx, id, false, false, ""))
-	testutil.WaitFor(t, "blocked recovery settles the session", func() bool {
-		updated, err := h.store.Sessions.Get(ctx, id)
-		return err == nil && updated.Status == api.SessionStatusIdle && !loop.Turns.Active(id)
-	})
+	for range 20 {
+		loop.Subscriptions.AskAgain(ctx)
+		loop.Turns.WaitForAsyncTurns(ctx)
+	}
+	if !h.svc.Pending(id) || len(collectIdleEvents(t, h.eventCh)) != 0 {
+		t.Fatal("an unread turn was closed")
+	}
+	done := progress.NewSnapshot("run-1", progress.Row{ID: "p1", State: progress.ProgressStateDone, Label: "Complete"})
+	h.svc.SetProgress(stubProgressReader{snap: done})
+	loop.Subscriptions.AskAgain(ctx)
 	loop.Turns.WaitForAsyncTurns(ctx)
 	idle := collectIdleEvents(t, h.eventCh)
-	if len(idle) != 1 || idle[0].IdleDisposition != api.SessionIdleDispositionTurnError || idle[0].LastMessage == "" {
-		t.Fatalf("read failure events = %+v", idle)
-	}
-	if prompts.Load() != 0 || h.svc.Pending(id) || loop.Nudges.HasPendingLoopWakes(id) {
-		t.Fatalf("recovery outcome = %+v, prompts = %d, pending = %t", idle, prompts.Load(), h.svc.Pending(id))
-	}
-
-	testutil.FailErr(t, "start independent turn", h.store.Sessions.SetSessionStatus(ctx, id, api.SessionStatusBusy))
-	release := loop.Admission.BeginPromptExecution(ctx, id)
-	h.svc.Begin(id)
-	testutil.FailErr(t, "finish next turn", h.svc.Finish(ctx, id, false, false, ""))
-	recovered.Store(true)
-	release()
-	testutil.WaitFor(t, "new recovery episode delivers the wake", func() bool {
-		return prompts.Load() > 0 && !loop.Nudges.HasPendingLoopWakes(id)
-	})
-	loop.Turns.WaitForAsyncTurns(ctx)
-	if prompts.Load() != 1 || h.svc.Pending(id) || len(collectIdleEvents(t, h.eventCh)) != 0 {
-		t.Fatalf("successor prompts = %d, pending = %t", prompts.Load(), h.svc.Pending(id))
+	if len(idle) != 1 || idle[0].IdleDisposition != api.SessionIdleDispositionCompleted || h.svc.Pending(id) {
+		t.Fatalf("the read turn ended with %+v", idle)
 	}
 }
 

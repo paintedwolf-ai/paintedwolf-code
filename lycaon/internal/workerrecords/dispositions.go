@@ -270,7 +270,8 @@ type ResultRef struct {
 	LandedChangeID string `json:"landed_change_id,omitempty"`
 }
 
-// Result resolves a result for its worker's coordinator, also when the worker is closed.
+// Result resolves a result for its worker's coordinator, also when the worker is closed: what its
+// result still admits is derived from the worker's state.
 func (s *Store) Result(ctx context.Context, actor Actor, resultID string) (ResultRef, error) {
 	if err := actor.check(); err != nil {
 		return ResultRef{}, err

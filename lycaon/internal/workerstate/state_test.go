@@ -16,8 +16,8 @@ func TestDeriveStatesAndAdmittedOperations(t *testing.T) {
 		ops    []Operation
 	}{
 		{"closed", Facts{Closed: true, Latest: running}, Closed, ReasonWithdrawn, []Operation{OpHistory}},
-		{"unusable session", Facts{SessionUnusable: true}, Closed, ReasonSessionUnusable, []Operation{OpHistory}},
-		{"recovering", Facts{Recovery: true, Latest: running}, Recovering, ReasonRecovery, []Operation{OpRecover, OpHistory}},
+		{"unusable session", Facts{Closed: true, SessionUnusable: true}, Closed, ReasonSessionUnusable, []Operation{OpHistory}},
+		{"recovering", Facts{Recovery: RecoveryNeeded, Latest: running}, Recovering, ReasonRecovery, []Operation{OpRecover, OpHistory}},
 		{"planned", Facts{Planned: true, Role: RolePlanned}, Planned, ReasonNone, []Operation{OpStart, OpWithdraw, OpHistory}},
 		{"waiting", Facts{Latest: &Round{Held: true}}, Waiting, ReasonPrerequisite, []Operation{OpWithdraw, OpHistory}},
 		{"held by a pause", Facts{Latest: &Round{RunPaused: true}}, Waiting, ReasonRunPaused, []Operation{OpWithdraw, OpHistory}},
@@ -35,6 +35,8 @@ func TestDeriveStatesAndAdmittedOperations(t *testing.T) {
 			[]Operation{OpInstruct, OpPreview, OpPromote, OpReject, OpHistory}},
 		{"failed keeping changes", Facts{Latest: &Round{Settled: true}, OpenChanges: true}, Failed, ReasonNoReport,
 			[]Operation{OpInstruct, OpPreview, OpPromote, OpReject, OpShelve, OpHistory}},
+		{"failed unaccounted", Facts{Latest: &Round{Settled: true, Unaccounted: true}}, Failed, ReasonNoReport,
+			[]Operation{OpInstruct, OpAccount, OpHistory}},
 		{"failed without changes", Facts{Latest: &Round{Settled: true}}, Failed, ReasonNoReport, []Operation{OpInstruct, OpHistory}},
 	}
 	for _, tc := range cases {

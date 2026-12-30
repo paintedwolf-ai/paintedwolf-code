@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/resultlineage"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -106,6 +108,11 @@ func newLaneFixture(t *testing.T) *laneFixture {
 
 func (f *laneFixture) admit(t *testing.T, facts workerlane.Facts) (workerlane.Binding, error) {
 	t.Helper()
+	if facts.HasLane {
+		latest, _, err := f.records.LatestPreparation(t.Context(), f.actor, f.workerID)
+		testutil.FailErr(t, "latest preparation", err)
+		facts.Generation = latest.BindingGeneration
+	}
 	return f.lanes.Admit(t.Context(), workerlane.Request{
 		Actor: f.actor, Op: workerrecords.Op{ID: "admit-" + strconv.FormatInt(f.ops.Add(1), 10)}, WorkerID: f.workerID, Facts: facts,
 	})
@@ -124,7 +131,7 @@ func TestLaneIsKeptForCorrectionsAndSwitchedOnLandingAndRejection(t *testing.T) 
 		t.Fatalf("correction did not keep the lane: %+v", kept)
 	}
 
-	refreshed, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded})
+	refreshed, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LaneLanded: true})
 	testutil.FailErr(t, "after landing", err)
 	if refreshed.Generation != 2 || refreshed.Root == first.Root || f.ws.created[1].parent != "" {
 		t.Fatalf("landing did not refresh from source: %+v %+v", refreshed, f.ws.created)
@@ -133,7 +140,7 @@ func TestLaneIsKeptForCorrectionsAndSwitchedOnLandingAndRejection(t *testing.T) 
 		t.Fatalf("discarded a published generation: %v", f.ws.evicted)
 	}
 
-	reset, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeRejected, PriorCheckpoint: "cp-prior"})
+	reset, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LaneRefused: true, BuildFrom: "cp-prior"})
 	testutil.FailErr(t, "after rejection", err)
 	if reset.Generation != 3 || f.ws.created[2].parent != "cp-prior" {
 		t.Fatalf("rejection did not reset to the prior checkpoint: %+v %+v", reset, f.ws.created)
@@ -146,7 +153,7 @@ func TestLaneSwitchesOnlyWhenPreparationSucceeds(t *testing.T) {
 	first, err := f.admit(t, workerlane.Facts{Write: true})
 	testutil.FailErr(t, "first round", err)
 	f.ws.failNext = errors.New("disk full")
-	_, err = f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded})
+	_, err = f.admit(t, workerlane.Facts{Write: true, HasLane: true, LaneLanded: true})
 	if err == nil {
 		t.Fatal("failed preparation admitted")
 	}
@@ -159,7 +166,7 @@ func TestLaneSwitchesOnlyWhenPreparationSucceeds(t *testing.T) {
 		t.Fatalf("binding moved without a prepared view: %+v", kept)
 	}
 	// Only preparation is retried.
-	retried, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded})
+	retried, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LaneLanded: true})
 	testutil.FailErr(t, "retry preparation", err)
 	if retried.Generation != 2 {
 		t.Fatalf("retry = %+v", retried)
@@ -184,7 +191,8 @@ func TestLaneHoldsAndReadRoundsTouchNoWorkspace(t *testing.T) {
 	}
 }
 
-// One worker's lane operations run one at a time.
+// One worker's lane operations run one at a time, and those that read the lane
+// before it switched get that switch instead of another one.
 func TestLaneOperationsSerializePerWorker(t *testing.T) {
 	f := newLaneFixture(t)
 	_, err := f.admit(t, workerlane.Facts{Write: true})
@@ -196,7 +204,7 @@ func TestLaneOperationsSerializePerWorker(t *testing.T) {
 			defer wg.Done()
 			_, err := f.lanes.Admit(context.Background(), workerlane.Request{
 				Actor: f.actor, Op: workerrecords.Op{ID: "race-" + strconv.FormatInt(int64(i), 10)}, WorkerID: f.workerID,
-				Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+				Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: 1},
 			})
 			if err != nil {
 				t.Errorf("admit: %v", err)
@@ -207,8 +215,8 @@ func TestLaneOperationsSerializePerWorker(t *testing.T) {
 	if f.ws.maxSeen.Load() != 1 {
 		t.Fatalf("concurrent preparations for one worker = %d", f.ws.maxSeen.Load())
 	}
-	if n := len(f.ws.created); n != 9 {
-		t.Fatalf("preparations = %d, want one per admission", n)
+	if n := len(f.ws.created); n != 2 {
+		t.Fatalf("preparations = %d, want the first and one switch", n)
 	}
 }
 
@@ -241,7 +249,7 @@ func TestRefreshIdlePreparesWhileIdleAndIgnoresClosedWorker(t *testing.T) {
 
 	refreshed, did, err := f.lanes.RefreshIdle(t.Context(), workerlane.Request{
 		Actor: f.actor, Op: workerrecords.Op{ID: "idle-refresh-1"}, WorkerID: f.workerID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: 1},
 	})
 	testutil.FailErr(t, "idle refresh", err)
 	if !did || refreshed.Generation != 2 || refreshed.Root == first.Root {
@@ -254,7 +262,7 @@ func TestRefreshIdlePreparesWhileIdleAndIgnoresClosedWorker(t *testing.T) {
 	}
 	late, did, err := f.lanes.RefreshIdle(t.Context(), workerlane.Request{
 		Actor: f.actor, Op: workerrecords.Op{ID: "idle-refresh-late"}, WorkerID: f.workerID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: 2},
 	})
 	testutil.FailErr(t, "late refresh on closed worker", err)
 	if did || late.Generation != 0 {
@@ -279,7 +287,7 @@ func TestSwitchProtectsAJobThatStillNamesTheOldGeneration(t *testing.T) {
 		VALUES ('prior', ?, 'implementer', 'failed', 'p', 'b', '2026-01-01T00:00:00Z', ?)`,
 		testdbseed.DefaultProjectID, "worker-branches/project/"+filepath.Base(first.Root))
 	testutil.FailErr(t, "retain earlier result", err)
-	next, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded})
+	next, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LaneLanded: true})
 	testutil.FailErr(t, "land a subsequent result", err)
 	if first.Root == next.Root || len(f.ws.evicted) != 0 {
 		t.Fatalf("kept=%s current=%s evicted=%v", first.Root, next.Root, f.ws.evicted)
@@ -335,7 +343,7 @@ func TestRejectedBaseAfterResetRefreshesAcrossThreeRoundsAndRetry(t *testing.T) 
 		JobID: "job-b1", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit B round 1", err)
-	facts1, err := svc.FactsFor(ctx, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
+	facts1, err := svc.FactsFor(ctx, fakeState{}, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
 	testutil.FailErr(t, "facts B1", err)
 	b1, err := svc.Admit(ctx, workerlane.Request{
 		Actor: actor, Op: workerrecords.Op{ID: "lane:job-b1"}, WorkerID: wB.WorkerID, Facts: facts1,
@@ -354,7 +362,7 @@ func TestRejectedBaseAfterResetRefreshesAcrossThreeRoundsAndRetry(t *testing.T) 
 		JobID: "job-b2", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit B round 2", err)
-	facts2, err := svc.FactsFor(ctx, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
+	facts2, err := svc.FactsFor(ctx, fakeState{holds: "cp-b1"}, stackedResults("cp-b1"), cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
 	testutil.FailErr(t, "facts B2", err)
 	b2, err := svc.Admit(ctx, workerlane.Request{
 		Actor: actor, Op: workerrecords.Op{ID: "lane:job-b2"}, WorkerID: wB.WorkerID, Facts: facts2,
@@ -377,7 +385,7 @@ func TestRejectedBaseAfterResetRefreshesAcrossThreeRoundsAndRetry(t *testing.T) 
 		JobID: "job-b3", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit B round 3", err)
-	facts3, err := svc.FactsFor(ctx, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
+	facts3, err := svc.FactsFor(ctx, fakeState{}, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
 	testutil.FailErr(t, "facts B3", err)
 	prepBefore, _, err := records.LatestPreparation(ctx, actor, wB.WorkerID)
 	testutil.FailErr(t, "latest prep before fault", err)
@@ -414,7 +422,7 @@ func TestRejectedBaseAfterResetRefreshesAcrossThreeRoundsAndRetry(t *testing.T) 
 		t.Fatalf("B3 replay = %+v, want %+v", b3Replay, b3)
 	}
 	// Subsequent round keeps the refreshed trunk lane.
-	facts4, err := svc.FactsFor(ctx, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
+	facts4, err := svc.FactsFor(ctx, fakeState{}, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
 	testutil.FailErr(t, "facts B4", err)
 	if sel := workerlane.Select(facts4); sel.Action != workerlane.ActionKeep {
 		t.Fatalf("Select(facts4) = %+v, want ActionKeep (LaneBaseResultID=%q)", sel, facts4.LaneBaseResultID)
@@ -460,7 +468,7 @@ func TestResetToOwnUnlandedRoundPreservesOpenBaseDependency(t *testing.T) {
 	insertJob("job-b1")
 	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-b1"}, wB.WorkerID, workerrecords.RoundSpec{JobID: "job-b1", ExecutionTarget: "local", BaseResultID: "res-a1"})
 	testutil.FailErr(t, "admit B1", err)
-	f1, err := svc.FactsFor(ctx, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
+	f1, err := svc.FactsFor(ctx, fakeState{}, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
 	testutil.FailErr(t, "facts B1", err)
 	_, err = svc.Admit(ctx, workerlane.Request{Actor: actor, Op: workerrecords.Op{ID: "lane:job-b1"}, WorkerID: wB.WorkerID, Facts: f1})
 	testutil.FailErr(t, "admit lane B1", err)
@@ -477,7 +485,7 @@ func TestResetToOwnUnlandedRoundPreservesOpenBaseDependency(t *testing.T) {
 	insertJob("job-b3")
 	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-b3"}, wB.WorkerID, workerrecords.RoundSpec{JobID: "job-b3", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit B3", err)
-	f3, err := svc.FactsFor(ctx, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
+	f3, err := svc.FactsFor(ctx, fakeState{holds: "cp-b2"}, stackedResults("cp-b2"), cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
 	testutil.FailErr(t, "facts B3", err)
 	b3, err := svc.Admit(ctx, workerlane.Request{Actor: actor, Op: workerrecords.Op{ID: "lane:job-b3"}, WorkerID: wB.WorkerID, Facts: f3})
 	testutil.FailErr(t, "admit lane B3", err)
@@ -562,7 +570,7 @@ func TestUpgradedV10StackedStoreOpenParentAndChild(t *testing.T) {
 					testutil.FailErr(t, "land parent", err)
 				}
 
-				facts, err := svc.FactsFor(ctx, nil, fakeCheckpoints{}, actor, wC.WorkerID, workerlane.Assignment{Write: true})
+				facts, err := svc.FactsFor(ctx, fakeState{}, nil, fakeCheckpoints{}, actor, wC.WorkerID, workerlane.Assignment{Write: true})
 				if fate == "open" && !tc.wantStartWhile {
 					if !errors.Is(err, workerlane.ErrStackedBaseUnavailable) {
 						t.Fatalf("FactsFor(%s/%s) err = %v, want ErrStackedBaseUnavailable", tc.name, fate, err)
@@ -652,4 +660,22 @@ func TestResultUnchangedProofAndContradictions(t *testing.T) {
 			}
 		})
 	}
+}
+
+// stackedResults has the last checkpoint rejected and its parents still open.
+func stackedResults(last string) *resultlineage.Lineage {
+	results := []resultlineage.Result{{JobID: "job-a1", WorkerID: "a", CheckpointID: "cp-a1", Status: api.WorkerMergeStatusPending}}
+	parents := map[string][]string{"cp-b1": {"cp-a1"}, "cp-b2": {"cp-b1"}}
+	for _, id := range []string{"b1", "b2"} {
+		r := resultlineage.Result{JobID: "job-" + id, WorkerID: "b", CheckpointID: "cp-" + id, Status: api.WorkerMergeStatusPending}
+		if r.CheckpointID == last {
+			r.Status = api.WorkerMergeStatusRejected
+			results = append(results, r)
+			break
+		}
+		results = append(results, r)
+	}
+	return resultlineage.New(results, func(id string) (resultlineage.Checkpoint, error) {
+		return resultlineage.Checkpoint{Parents: parents[id]}, nil
+	})
 }

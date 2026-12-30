@@ -68,6 +68,16 @@ func ClaimPresentation(
 	}
 	return decision, tx.Commit()
 }
+
+// watchPresents reports whether a watch, or what collected it, tells the owner
+// of the occurrence.
+func watchPresents(ctx context.Context, s *Store, owner Owner, occurrenceID string) (presents bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM watch_presentation_claims
+		WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ? AND claim_kind != ?)`,
+		owner.SessionID, presentationScope(owner), occurrenceID, string(ClaimFallbackKick)).Scan(&presents)
+	return presents, err
+}
+
 func presentationScope(owner Owner) string {
 	owner = owner.Normalized()
 	if owner.WorkerJobID != "" {

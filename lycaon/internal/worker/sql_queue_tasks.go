@@ -14,9 +14,6 @@ import (
 // durable identity projections admission checks. It never changes a task;
 // settlement and its delivery marks stay with SQLQueue.
 type TaskReads struct {
-	// ParentReads serves the bounded reads scoped to one parent session.
-	ParentReads *ParentReadStore
-
 	store    *SQLStore
 	branches *BranchService
 }
@@ -40,6 +37,10 @@ func (r *TaskReads) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, 
 	return r.store.ListPendingOutcomes(ctx)
 }
 
+func (r *TaskReads) GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error) {
+	return r.store.GetPendingOutcome(ctx, jobID)
+}
+
 // ListBySession returns tasks for a project scoped to a coordinator session.
 func (r *TaskReads) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	tasks, err := r.store.ListBySession(ctx, projectID, sessionID, status...)
@@ -56,41 +57,39 @@ func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID s
 	return r.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
-// ListPendingOverlayPromote returns completed write workers awaiting overlay
-// promote. Shelved changes stay unlanded on purpose and are not listed.
-func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.ListBySession(ctx, "", sessionID, api.WorkerStatusComplete)
-	if err != nil {
-		return nil, err
-	}
-	shelvedIDs, err := r.store.queries.ListShelvedWorkerJobs(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	shelved := make(map[string]struct{}, len(shelvedIDs))
-	for _, id := range shelvedIDs {
-		shelved[id] = struct{}{}
-	}
-	var pending []api.WorkerTask
-	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-			continue
-		}
-		if task.MergeStatus != api.WorkerMergeStatusPending {
-			continue
-		}
-		if _, ok := shelved[task.ID]; ok {
-			continue
-		}
-		pending = append(pending, task)
-	}
-	return pending, nil
+func (r *TaskReads) ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return r.store.ListByWorkspacePath(ctx, workspacePath, status...)
 }
 
-// ListLiveOverlaysForSession returns actionable write overlays.
+// ListPendingOverlayPromote returns write workers with undecided changes on
+// record, however their round ended. Backed directly by undecided_worker_overlays,
+// so shelved and otherwise decided changes are not listed.
+func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, nil
+	}
+	ids, err := r.store.queries.ListUndecidedWorkerOverlayIDsBySession(ctx, db.NullString(sessionID))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.WorkerTask, 0, len(ids))
+	for _, id := range ids {
+		task, found, err := r.store.readTask(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if found && task != nil {
+			out = append(out, *task)
+		}
+	}
+	return out, nil
+}
+
+// ListLiveOverlaysForSession returns actionable write overlays, including
+// undecided changes left by failed or stopped rounds.
 func (r *TaskReads) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.ListBySession(ctx, "", sessionID,
-		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusComplete, api.WorkerStatusHeld)
+	tasks, err := r.ListBySession(ctx, "", sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -109,11 +108,7 @@ func (r *TaskReads) Get(jobID string) (*api.WorkerTask, bool) {
 func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
 	defer cancel()
-	task, ok, err := r.store.readTask(ctx, jobID)
-	if err == nil && ok && task != nil && r.branches != nil {
-		r.branches.decorateTask(task)
-	}
-	return task, ok, err
+	return r.store.readTask(ctx, jobID)
 }
 
 func (r *TaskReads) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {

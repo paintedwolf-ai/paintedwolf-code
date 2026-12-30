@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -94,6 +95,11 @@ func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worke
 	if deps.Plan == nil {
 		deps.Plan = plantest.New(t, plantest.Deps(deps.WorkerRecords))
 	}
+	if deps.ComposePrompt == nil {
+		deps.ComposePrompt = func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return brief.Goal, nil
+		}
+	}
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register task tool", worker.RegisterTaskTool(reg, deps))
 	return reg
@@ -120,6 +126,11 @@ func (c *captureQueue) EnqueueWithTx(
 ) (api.WorkerTask, error) {
 	*c.out = task
 	return c.WorkerQueue.EnqueueWithTx(ctx, projectID, task, write)
+}
+
+func (c *captureQueue) EnqueueWithRound(ctx context.Context, task api.WorkerTask, admit func(ctx context.Context, tx *sql.Tx, jobID, target string) error) (string, error) {
+	*c.out = task
+	return c.WorkerQueue.EnqueueWithRound(ctx, task, admit)
 }
 
 func TestTaskToolDraftScratchSpawnsImplementerWithWorkspacePath(t *testing.T) {
@@ -186,6 +197,23 @@ func TestTaskToolCapsAggregateBriefText(t *testing.T) {
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
 		t.Fatalf("err = %v want aggregate brief cap reject", err)
+	}
+
+	tooManyFacts := make([]any, spawn.MaxTaskCharterItems+1)
+	for i := range tooManyFacts {
+		tooManyFacts[i] = "f"
+	}
+	_, err = exec.Invoke(context.Background(), "task", map[string]any{
+		"agent_type": "implementer",
+		"brief": map[string]any{
+			"goal":        "short goal",
+			"known_facts": tooManyFacts,
+			"done_when":   []any{"done"},
+		},
+	}, toolContext("parent-1", dir))
+	reject = toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != "brief.known_facts" || reject.Data["max_items"] != spawn.MaxTaskCharterItems {
+		t.Fatalf("err = %v want brief_list_too_long reject naming brief.known_facts and max_items", err)
 	}
 }
 

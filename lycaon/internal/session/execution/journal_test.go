@@ -30,8 +30,12 @@ func TestDurableTurnOriginFollowsDeclaredHostTurnOrigins(t *testing.T) {
 		case !opens && err == nil:
 			t.Errorf("kind %q declares no host turn origin but opened %q", kind, got)
 		}
-		if got, err := durableTurnOrigin(child, in); err != nil || got != store.TurnOriginWorkerCloseout {
-			t.Errorf("worker child kind %q = %q, %v; want worker closeout", kind, got, err)
+		want := store.TurnOriginWorkerCloseout
+		if store.TurnOrigin(declared) == store.TurnOriginWorker {
+			want = store.TurnOriginWorker
+		}
+		if got, err := durableTurnOrigin(child, in); err != nil || got != want {
+			t.Errorf("worker child kind %q = %q, %v; want %q", kind, got, err, want)
 		}
 	}
 }

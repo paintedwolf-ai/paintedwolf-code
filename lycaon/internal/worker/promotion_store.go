@@ -9,7 +9,7 @@ import (
 type PromotionStore struct {
 	store    *SQLStore
 	changes  *jobChanges
-	runnable *runnableSignal
+	runnable *wakeSignal
 }
 
 // BeginMergeApply atomically leases a pending branch for apply.
@@ -37,7 +37,7 @@ func (p *PromotionStore) ReleaseMergeApply(ctx context.Context, jobID, claimToke
 		return err
 	}
 	p.changes.byID(ctx, jobID)
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	return nil
 }
 
@@ -57,12 +57,13 @@ func (p *PromotionStore) MergeApplyLapsed(ctx context.Context, jobID string) (bo
 	return p.store.MergeApplyLapsed(ctx, jobID)
 }
 
-// ListPendingOverlays returns completed jobs whose overlays await promotion.
-func (p *PromotionStore) ListPendingOverlays(ctx context.Context) ([]PendingOverlay, error) {
+// ListLandableOverlays returns finished write jobs whose overlays can still be
+// landed (including shelved results), oldest first.
+func (p *PromotionStore) ListLandableOverlays(ctx context.Context) ([]LandableOverlay, error) {
 	if p == nil || p.store == nil {
 		return nil, fmt.Errorf("promotion store not configured")
 	}
-	return p.store.ListPendingOverlays(ctx)
+	return p.store.ListLandableOverlays(ctx)
 }
 
 // ListMergeApplying returns job ids whose merge status is applying.
@@ -81,19 +82,19 @@ func (p *PromotionStore) SetMergeStatuses(ctx context.Context, updates []MergeSt
 	if err := p.store.SetMergeStatuses(ctx, updates); err != nil {
 		return err
 	}
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	for _, update := range updates {
 		p.changes.byID(ctx, update.JobID)
 	}
 	return nil
 }
 
-// LaterRounds reports the worker's later rounds carrying this job's changes.
-func (p *PromotionStore) LaterRounds(ctx context.Context, jobID string) ([]string, bool, error) {
+// WorkerBusy reports whether the job's worker has a later round that has not settled.
+func (p *PromotionStore) WorkerBusy(ctx context.Context, jobID string) (bool, error) {
 	if p == nil || p.store == nil {
-		return nil, false, fmt.Errorf("promotion store not configured")
+		return false, fmt.Errorf("promotion store not configured")
 	}
-	return p.store.LaterRounds(ctx, jobID)
+	return p.store.WorkerBusy(ctx, jobID)
 }
 
 // CommitPromotion finalizes one landed promotion under its lease.
@@ -105,22 +106,25 @@ func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken 
 		return err
 	}
 	p.changes.byID(ctx, jobID)
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	for _, update := range commit.ChildStatuses {
 		p.changes.byID(ctx, update.JobID)
+	}
+	for _, carried := range commit.Carried {
+		p.changes.byID(ctx, carried)
 	}
 	return nil
 }
 
-// ReleaseDisposedBranch retires a verified result before removing its last copy.
-func (p *PromotionStore) ReleaseDisposedBranch(ctx context.Context, jobID string, manager WorkerWorkspaceManager) error {
+// ClearWorkerWorkspace clears branch metadata after merge or abort.
+func (p *PromotionStore) ClearWorkerWorkspace(ctx context.Context, jobID string) error {
 	if p == nil || p.store == nil {
 		return fmt.Errorf("promotion store not configured")
 	}
-	if _, err := p.store.releaseBranch(ctx, jobID, false, manager); err != nil {
+	if err := p.store.ClearWorkerWorkspace(ctx, jobID); err != nil {
 		return err
 	}
 	p.changes.byID(ctx, jobID)
-	p.runnable.NotifyRunnable()
+	p.runnable.raise()
 	return nil
 }

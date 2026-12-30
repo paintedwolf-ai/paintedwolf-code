@@ -74,7 +74,16 @@ components:
         unread_message_count:
           type: integer
           minimum: 0
-          description: Worker messages not yet delivered to a coordinator turn.
+          description: Worker messages not yet read by the coordinator.
+        replies_waiting:
+          type: integer
+          minimum: 0
+          description: Open worker reply requests waiting for a coordinator answer.
+        message_history_revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
         updated_at:
           x-go-type: "string"
           type: string
@@ -545,6 +554,9 @@ components:
             format: uuid
         preview_stale:
           type: boolean
+        files_unread:
+          description: True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence.
+          type: boolean
     OverlayMergePlan:
       x-go-generate: true
       type: object
@@ -564,6 +576,9 @@ components:
           type: array
           items:
             $ref: board.yaml#/components/schemas/OverlayMergeSharedPath
+        overlaps_unknown:
+          description: True when one or more entries have unread files, so overlaps with them are unknown.
+          type: boolean
         entries:
           type: array
           items:

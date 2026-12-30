@@ -105,7 +105,7 @@ func TestSleepingSubscriptionDistinguishesWakeAdmissionFromSatisfaction(t *testi
 		{"undeclared.nudge", "undeclared.inform", false, false},
 	} {
 		event := pendingLoopWake{wake: tc.wake, inform: tc.inform}
-		accepted := loop.Subscriptions.waitWakeAccepted(ctx, sessionID, tc.wake, tc.inform, "", "", event.env)
+		_, accepted, _ := loop.Subscriptions.waitWakeAccepted(ctx, sessionID, event)
 		matched := loop.Subscriptions.matchesActiveWait(ctx, sessionID, event)
 		if accepted != tc.accepted || matched != tc.matched || !loop.Waits.IsSleeping(sessionID) {
 			t.Fatalf("wake %q inform %q: admitted=%v matched=%v sleeping=%v, want %v/%v/true", tc.wake, tc.inform, accepted, matched, loop.Waits.IsSleeping(sessionID), tc.accepted, tc.matched)

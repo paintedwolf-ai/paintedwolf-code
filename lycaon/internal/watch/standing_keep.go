@@ -212,7 +212,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 		}
 		return StandingWatch{}, CancelReceipt{}, &KeepUnavailableError{Handle: handle, Reason: "watch expired"}
 	}
-	if allowed, _, checkErr := checkWatchAuthority(e.store, ctx, agentReg); checkErr != nil {
+	if allowed, checkErr := checkWholeWatch(ctx, e.store, agentReg); checkErr != nil {
 		return StandingWatch{}, CancelReceipt{}, checkErr
 	} else if !allowed {
 		return StandingWatch{}, CancelReceipt{}, &KeepUnavailableError{Handle: handle, Reason: "source access has changed"}
@@ -268,7 +268,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if err := verifyStandingBindings(ctx, tx, prepared); err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
-	allowed, _, err := checkWatchAuthority(e.store, ctx, liveAgent)
+	allowed, err := checkWholeWatch(ctx, e.store, liveAgent)
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}

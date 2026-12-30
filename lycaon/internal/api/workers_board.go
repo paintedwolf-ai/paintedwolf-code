@@ -34,7 +34,8 @@ func validWorkerStatus(status wire.WorkerStatus) bool {
 
 func (s *Workers) handleWorkerCancel(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if _, err := s.workerCancel.CancelJob(r.Context(), id, ""); err != nil {
+	stopped, err := s.workerCancel.CancelJob(r.Context(), id, "")
+	if err != nil {
 		var reject *toolrejection.ToolReject
 		if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelNotFound {
 			s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
@@ -48,10 +49,9 @@ func (s *Workers) handleWorkerCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Graceful cancellation stays running until the worker publishes its terminal event.
-	task, ok := s.tasks.Get(id)
-	if !ok {
-		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
-		return
+	task, ok, err := s.tasks.ReadTask(r.Context(), id)
+	if err != nil || !ok {
+		task = &wire.WorkerTask{ID: stopped.JobID, Status: stopped.Status, AgentType: stopped.AgentType}
 	}
 	httpio.WriteJSON(w, http.StatusAccepted, task)
 }

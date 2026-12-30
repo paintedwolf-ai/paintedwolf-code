@@ -66,9 +66,9 @@ func TestCommandServicesComposeProgramParkingAndReceipts(t *testing.T) {
 	reported, err := runtime.Commands.ProgramReceiptResult(t.Context(), fixture.Session, ran.ProgramID)
 	testutil.FailErr(t, "report program from receipts", err)
 	var receipt command.ProgramOutcome
-	testutil.FailErr(t, "decode receipt result", json.Unmarshal([]byte(reported), &receipt))
+	testutil.FailErr(t, "decode receipt result", json.Unmarshal([]byte(reported.Result), &receipt))
 	if receipt.ProgramID != ran.ProgramID || receipt.State != "completed" || receipt.Status != 0 || receipt.StopCode != "" {
-		t.Fatalf("receipt result %s", reported)
+		t.Fatalf("receipt result %s", reported.Result)
 	}
 	var missing *CommandServices
 	if _, err := missing.ProgramReceiptResult(t.Context(), fixture.Session, ran.ProgramID); err == nil {

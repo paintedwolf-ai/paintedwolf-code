@@ -518,6 +518,17 @@ func testWorktreeChatSecondRound(t *testing.T) {
 	h1 := f.completeAndHandle(t, r1)
 	_, _, err = f.runTool(t, "promote_overlay", "call-r2-prom1", map[string]any{"overlay_id": h1})
 	testutil.FailErr(t, "promote round 1", err)
+	first, ok, err := f.app.Workers.Records.RoundByJob(t.Context(), r1.ID)
+	testutil.FailErr(t, "read first round", err)
+	if !ok || first.SettledAt == "" {
+		t.Fatalf("first round not settled: %+v", first)
+	}
+	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
+	prep, ok, err := f.app.Workers.Records.LatestPreparation(t.Context(), actor, first.WorkerID)
+	testutil.FailErr(t, "read previous lane", err)
+	if !ok || prep.PreparationRef == "" {
+		t.Fatalf("missing prepared lane: %+v", prep)
+	}
 
 	tctxR2, err := f.app.Sessions.Manager.ToolContext.Build(t.Context(), f.sess, toolprofiles.DefaultToolProfileID, inject.Machine{})
 	testutil.FailErr(t, "ToolContext.Build round 2", err)
@@ -532,6 +543,11 @@ func testWorktreeChatSecondRound(t *testing.T) {
 	testutil.FailErr(t, "instruct_worker round 2", err)
 
 	r2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
+	second, ok, err := f.app.Workers.Records.RoundByJob(t.Context(), r2.ID)
+	testutil.FailErr(t, "read follow-up round", err)
+	if !ok || second.WorkerID != first.WorkerID || second.Ordinal != first.Ordinal+1 || !r2.EffectiveScope().IsWrite() {
+		t.Fatalf("follow-up write round = %+v, first = %+v", second, first)
+	}
 	if !fileExists(filepath.Join(r2.WorkspaceRoot, "wt-only.txt")) {
 		t.Errorf("round 2 did NOT see wt-only.txt")
 	}

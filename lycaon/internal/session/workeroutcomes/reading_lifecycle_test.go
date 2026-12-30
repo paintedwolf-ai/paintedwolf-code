@@ -38,6 +38,17 @@ type failingLedger struct {
 	workeroutcomes.CycleLedger
 	listErr    error
 	pendingErr error
+	// failRead is the job read that fails, counted from 1; 0 fails none.
+	failRead int
+	reads    int
+}
+
+func (f *failingLedger) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	f.reads++
+	if f.reads == f.failRead {
+		return nil, false, errors.New("sqlite busy")
+	}
+	return f.CycleLedger.ReadTask(ctx, id)
 }
 
 func (f *failingLedger) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -47,11 +58,11 @@ func (f *failingLedger) ListBySession(ctx context.Context, projectID, sessionID 
 	return f.CycleLedger.ListBySession(ctx, projectID, sessionID, status...)
 }
 
-func (f *failingLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
+func (f *failingLedger) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
 	if f.pendingErr != nil {
 		return nil, f.pendingErr
 	}
-	return f.CycleLedger.ListPendingOutcomes(ctx)
+	return f.CycleLedger.ListPendingOutcomesForParent(ctx, projectID, parentSessionID)
 }
 
 type lifecycleFixture struct {
@@ -61,7 +72,7 @@ type lifecycleFixture struct {
 	records      *workerrecords.Store
 	decisions    *stubChildDecisions
 	approvals    map[string]bool
-	recovery     map[string]bool
+	recovery     map[string]workerstate.RecoveryCause
 	projectID    string
 	parentID     string
 	workspaceDir string
@@ -86,7 +97,7 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 		records:      workerrecords.New(sqlDB),
 		decisions:    &stubChildDecisions{byChild: map[string]api.WorkerDecisionRequest{}},
 		approvals:    map[string]bool{},
-		recovery:     map[string]bool{},
+		recovery:     map[string]workerstate.RecoveryCause{},
 		projectID:    projectID,
 		parentID:     parentID,
 		workspaceDir: workspaceDir,
@@ -224,15 +235,14 @@ func (f *lifecycleFixture) read(t *testing.T) workeroutcomes.ParentReading {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.tasks,
-		BoundedLedger:        f.tasks.ParentReads,
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records:   f.records,
 			Decisions: f.decisions,
-			Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
+			Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 				return f.recovery[workerID], nil
 			},
-			ApprovalWait: func(_ context.Context, childID string) bool {
-				return f.approvals[childID]
+			ApprovalWait: func(_ context.Context, childID string) (bool, error) {
+				return f.approvals[childID], nil
 			},
 		},
 	})
@@ -437,10 +447,16 @@ func TestParentReadingOverlaysAndTerminalDispositions(t *testing.T) {
 		if !r.Obligations().HasUnresolvedOverlays {
 			t.Fatal("expected Obligations().HasUnresolvedOverlays = true")
 		}
+		if got := r.WakeableOverlayJobs(); len(got) != 0 {
+			t.Fatalf("changes of a worker carrying on wait on the coordinator: %v", got)
+		}
 
 		// Settle ordinal 2 with no changes, account both; ordinal 1 overlay still pending.
 		f.settleJob(t, w, 2, job2, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
 		r = f.read(t)
+		if got := r.WakeableOverlayJobs(); !slices.Equal(got, []string{job1}) {
+			t.Fatalf("changes waiting on the coordinator = %v, want %s", got, job1)
+		}
 		if !r.WholeSetWait("").Satisfied {
 			t.Fatal("execution should be idle once round 2 settles")
 		}
@@ -448,16 +464,21 @@ func TestParentReadingOverlaysAndTerminalDispositions(t *testing.T) {
 			t.Fatalf("older pending overlay = %v, want [%s]", r.PendingOverlayJobs, job1)
 		}
 
-		// Shelve ordinal 1's overlay: must NOT count as pending promotion.
-		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = '' WHERE id = ?`, job1)
-		testutil.FailErr(t, "clear merge_status on shelve", err)
-		_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "shelve-1"}, res1, workerrecords.Change{
+		// Shelve ordinal 1's overlay through the real operation (leaving merge_status = 'pending'):
+		// must NOT count as pending promotion or wake the coordinator.
+		_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "shelve-1"}, res1, workerrecords.Change{
 			State: workerrecords.ChangeShelved, ShelveReason: "deferred to follow-up",
 		})
 		testutil.FailErr(t, "shelve change", err)
 		r = f.read(t)
 		if r.Work().PendingOverlayCount != 0 || r.Work().ShelvedOverlayCount != 1 {
 			t.Fatalf("shelved overlay should not count as pending promotion: work=%+v", r.Work())
+		}
+		if got := r.WakeableOverlayJobs(); len(got) != 0 {
+			t.Fatalf("shelved overlay should not wake coordinator: %v", got)
+		}
+		if len(r.PendingOverlayJobs) != 0 {
+			t.Fatalf("shelved overlay should not be in PendingOverlayJobs: %v", r.PendingOverlayJobs)
 		}
 	})
 
@@ -544,7 +565,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 
 		// Recovery required -> typed unknown, never satisfied.
 		wRec := f.createWorker(t, "recovering-w", "c-rec", "implementer", "write", "")
-		f.recovery[wRec.ID] = true
+		f.recovery[wRec.ID] = workerstate.RecoveryNeeded
 		r, err = workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 			ProjectID:            f.projectID,
 			CoordinatorSessionID: f.parentID,
@@ -552,7 +573,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 			Ledger:               f.tasks,
 			Facts: workeroutcomes.WorkerFactsPort{
 				Records: f.records,
-				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
+				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 					return f.recovery[workerID], nil
 				},
 			},
@@ -597,15 +618,15 @@ func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 
 	// Prove transaction rollback leaves neither a changed fact, a bumped generation,
 	// nor a phantom delivery.
-	genPreRollback, err := f.records.ParentGeneration(t.Context(), f.parentID)
+	genPreRollback, err := f.tasks.ParentGeneration(t.Context(), f.parentID)
 	testutil.FailErr(t, "ParentGeneration pre-rollback", err)
 
 	tx, err := f.db.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "BeginTx", err)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = tx.ExecContext(t.Context(),
-		`INSERT INTO worker_outcome_deliveries(worker_job_id, delivered_at) VALUES(?, ?)`, job1, now)
-	testutil.FailErr(t, "insert phantom delivery in tx", err)
+		`UPDATE worker_results SET delivered_at = ? WHERE worker_job_id = ?`, now, job1)
+	testutil.FailErr(t, "mark phantom delivery in tx", err)
 	_, err = tx.ExecContext(t.Context(),
 		`UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = ?`, now, job2)
 	testutil.FailErr(t, "update job2 in tx", err)
@@ -616,7 +637,7 @@ func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 	}
 	testutil.FailErr(t, "Rollback", tx.Rollback())
 
-	genPostRollback, err := f.records.ParentGeneration(t.Context(), f.parentID)
+	genPostRollback, err := f.tasks.ParentGeneration(t.Context(), f.parentID)
 	testutil.FailErr(t, "ParentGeneration post-rollback", err)
 	if genPostRollback != genPreRollback {
 		t.Fatalf("rollback leaked generation bump: pre=%d post=%d", genPreRollback, genPostRollback)
@@ -636,18 +657,17 @@ func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 	}
 }
 
-type mutatingGenReader struct {
-	delegate workeroutcomes.ParentGenerationReader
-	onCall   func(call int)
-	calls    int
+// mutatingLedger changes its parent's workers while a reading asks for the generation.
+type mutatingLedger struct {
+	workeroutcomes.CycleLedger
+	onCall func(call int)
+	calls  int
 }
 
-func (m *mutatingGenReader) ParentGeneration(ctx context.Context, parentID string) (int64, error) {
+func (m *mutatingLedger) ParentGeneration(ctx context.Context, parentID string) (int64, error) {
 	m.calls++
-	if m.onCall != nil {
-		m.onCall(m.calls)
-	}
-	return m.delegate.ParentGeneration(ctx, parentID)
+	m.onCall(m.calls)
+	return m.CycleLedger.ParentGeneration(ctx, parentID)
 }
 
 // TestTornReadExhaustionReturnsTypedUnknownThenRecovers proves that when
@@ -662,8 +682,8 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 
 	// Every even call is the post-read verification check; mutate on each one
 	// so every attempt tears, admitting a running worker on the final tear.
-	mutator := &mutatingGenReader{
-		delegate: f.records,
+	mutator := &mutatingLedger{
+		CycleLedger: f.tasks,
 		onCall: func(call int) {
 			switch call {
 			case 2:
@@ -680,10 +700,8 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               f.tasks,
-		BoundedLedger:        f.tasks.ParentReads,
+		Ledger:               mutator,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records},
-		Generations:          mutator,
 	})
 	uerr, ok := workeroutcomes.IsReadUnknown(err)
 	if !ok || uerr.Kind != workeroutcomes.ReadUnknownReadFailed || !errors.Is(err, workeroutcomes.ErrTornWorkerRead) {
@@ -700,40 +718,9 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 	}
 }
 
-type spyBoundedLedger struct {
-	*worker.TaskReads
-	fullPendingCalls   int
-	fullCompleteCalls  int
-	parentPendingCalls int
-	parentOverlayCalls int
-}
-
-func (s *spyBoundedLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
-	s.fullPendingCalls++
-	return s.TaskReads.ListPendingOutcomes(ctx)
-}
-
-func (s *spyBoundedLedger) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	if slices.Contains(status, api.WorkerStatusComplete) {
-		s.fullCompleteCalls++
-	}
-	return s.TaskReads.ListBySession(ctx, projectID, sessionID, status...)
-}
-
-func (s *spyBoundedLedger) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
-	s.parentPendingCalls++
-	return s.ParentReads.ListPendingOutcomesForParent(ctx, projectID, parentSessionID)
-}
-
-func (s *spyBoundedLedger) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
-	s.parentOverlayCalls++
-	return s.ParentReads.ListPendingOverlaysForParent(ctx, projectID, parentSessionID)
-}
-
-// TestBoundedParentReadIgnoresHistoryAndUnrelatedParents proves that
-// ReadParent uses parent-scoped unresolved SQL queries rather than scanning
-// all parents' pending outcomes or all historical completed jobs, while still
-// retaining an older unresolved overlay for this parent.
+// TestBoundedParentReadIgnoresHistoryAndUnrelatedParents: settled history and
+// another parent's pending outcome stay out of the reading, and an older
+// unresolved overlay of this parent stays in it.
 func TestBoundedParentReadIgnoresHistoryAndUnrelatedParents(t *testing.T) {
 	f := newLifecycleFixture(t)
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
@@ -765,27 +752,58 @@ func TestBoundedParentReadIgnoresHistoryAndUnrelatedParents(t *testing.T) {
 		f.settleJob(t, w, ord, j, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
 	}
 
-	spy := &spyBoundedLedger{TaskReads: f.tasks}
 	reading, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               spy,
-		BoundedLedger:        spy,
+		Ledger:               f.tasks,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records},
 	})
 	testutil.FailErr(t, "ReadParent bounded", err)
 
-	if spy.fullPendingCalls != 0 || spy.fullCompleteCalls != 0 {
-		t.Fatalf("expected bounded parent queries only; got fullPending=%d fullComplete=%d", spy.fullPendingCalls, spy.fullCompleteCalls)
-	}
-	if spy.parentPendingCalls == 0 || spy.parentOverlayCalls == 0 {
-		t.Fatalf("expected parent-scoped bounded queries to run; got parentPending=%d parentOverlay=%d", spy.parentPendingCalls, spy.parentOverlayCalls)
-	}
 	if len(reading.PendingDeliveryJobs) != 0 {
 		t.Fatalf("unrelated parent pending outcome leaked into reading: %v", reading.PendingDeliveryJobs)
 	}
 	if !slices.Equal(reading.PendingOverlayJobs, []string{oldOverlayJob}) {
 		t.Fatalf("older unresolved overlay = %v, want [%s]", reading.PendingOverlayJobs, oldOverlayJob)
+	}
+}
+
+// A job the reading cannot load leaves the whole reading unknown, whichever
+// read it was: absence and failure are different answers.
+func TestEveryUnreadableJobLeavesTheParentReadingUnknown(t *testing.T) {
+	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
+	f := newLifecycleFixture(t)
+
+	producer := f.createWorker(t, "producer", "c-prod", "implementer", "write", "")
+	producerJob := f.enqueueAndAdmit(t, producer, "job-prod", api.WorkerStatusRunning, writeScope, "wt/prod", nil)
+	dependent := f.createWorker(t, "dependent", "", "implementer", "write", "")
+	f.enqueueAndAdmit(t, dependent, "job-dep", api.WorkerStatusPending, writeScope, "wt/dep", []string{producerJob})
+	settled := f.createWorker(t, "settled", "c-set", "path-explorer", "read", "")
+	f.enqueueAndAdmit(t, settled, "job-set", api.WorkerStatusRunning, readScope, "", nil)
+	f.settleJob(t, settled, 1, "job-set", api.WorkerStatusComplete, "complete", "", "", true)
+
+	read := func(ledger *failingLedger) (workeroutcomes.ParentReading, error) {
+		return workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
+			ProjectID:            f.projectID,
+			CoordinatorSessionID: f.parentID,
+			WorkerEnabled:        true,
+			Ledger:               ledger,
+			Facts:                workeroutcomes.WorkerFactsPort{Records: f.records, Decisions: f.decisions},
+		})
+	}
+	whole := &failingLedger{CycleLedger: f.tasks}
+	reading, err := read(whole)
+	testutil.FailErr(t, "ReadParent", err)
+	if !reading.Known || whole.reads == 0 {
+		t.Fatalf("reading known=%v after %d job reads", reading.Known, whole.reads)
+	}
+	for n := 1; n <= whole.reads; n++ {
+		reading, err := read(&failingLedger{CycleLedger: f.tasks, failRead: n})
+		unknown, ok := workeroutcomes.IsReadUnknown(err)
+		if !ok || unknown.Kind != workeroutcomes.ReadUnknownReadFailed || reading.Known || reading.WholeSetWait("").Satisfied {
+			t.Errorf("job read %d of %d failed, reading = %+v, err = %v", n, whole.reads, reading, err)
+		}
 	}
 }

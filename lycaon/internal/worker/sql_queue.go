@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -45,7 +46,9 @@ type SQLQueue struct {
 	reads             *TaskReads
 	mu                sync.Mutex
 	cancelReports     ChangeReportDeps
-	runnable          *runnableSignal
+	runnable          *wakeSignal
+	outcomes          *wakeSignal
+	waitLoop          WaitLoop
 	changes           *jobChanges
 }
 
@@ -131,6 +134,17 @@ func (q *SQLQueue) SetRoundDeliveryHooks(
 	q.onRoundSettled = onSettled
 }
 
+// SetSettlementContinuation wires worker records and policy checks used when
+// settlement admits a worker's next round and when a continuation job is
+// claimed.
+func SetSettlementContinuation(q *SQLQueue, records *workerrecords.Store, check SettlementAdmissionCheck) {
+	if q == nil || q.store == nil {
+		return
+	}
+	q.store.records = records
+	q.store.settlementCheck = check
+}
+
 // SQLServices binds queue transitions, task reads and promotion persistence
 // to one installation.
 type SQLServices struct {
@@ -146,11 +160,11 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 	}
 	store := NewSQLStore(database)
 	changes := &jobChanges{store: store}
-	runnable := newRunnableSignal()
+	runnable := newWakeSignal()
 	branches := &BranchService{store: store, changes: changes, preparations: make(map[string]*api.WorkspacePreparation)}
-	reads := &TaskReads{store: store, branches: branches, ParentReads: &ParentReadStore{store: store}}
+	reads := &TaskReads{store: store, branches: branches}
 	q := &SQLQueue{
-		store: store, reads: reads, changes: changes, runnable: runnable,
+		store: store, reads: reads, changes: changes, runnable: runnable, outcomes: newWakeSignal(),
 		maxRunning: maxRunning, defaultTarget: api.ExecutionTargetLocal, Branches: branches,
 	}
 
@@ -159,15 +173,15 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 
 func (q *SQLQueue) NotifyRunnable() {
 	if q != nil {
-		q.runnable.NotifyRunnable()
+		q.runnable.raise()
 	}
 }
 
-func (q *SQLQueue) RunnableWake() <-chan struct{} {
+func (q *SQLQueue) Wakes() QueueWakes {
 	if q == nil {
-		return nil
+		return QueueWakes{}
 	}
-	return q.runnable.RunnableWake()
+	return QueueWakes{Runnable: q.runnable.raised(), Outcomes: q.outcomes.raised()}
 }
 
 // SetWorkersConfig applies enqueue defaults.

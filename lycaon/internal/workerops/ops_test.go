@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -49,7 +50,7 @@ type fixture struct {
 	coord          workerrecords.Actor
 	workerID       string
 	enqueued       []workerops.RoundJob
-	woken          []string
+	passes         int
 	observedRounds map[string]int64
 }
 
@@ -67,9 +68,9 @@ func newFixture(t *testing.T) *fixture {
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.svc = &workerops.Service{
 		Reader: workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
-		WakeParked: func(_ context.Context, jobID string) error {
-			f.woken = append(f.woken, jobID)
-			return nil
+		ResumeReadyWaits: func(context.Context) (int, error) {
+			f.passes++
+			return 0, nil
 		},
 		Agents: func(agent string) (bool, bool) {
 			switch agent {
@@ -248,8 +249,8 @@ func TestEveryQueuedInstructionAsksForTheWake(t *testing.T) {
 			testutil.FailErr(t, "admit", err)
 			receipt, err := f.instruct(t, "send", workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
 			testutil.FailErr(t, "instruct", err)
-			if receipt.Outcome != api.WorkerInstructOutcomeQueued || !reflect.DeepEqual(f.woken, []string{"job-1"}) {
-				t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
+			if receipt.Outcome != api.WorkerInstructOutcomeQueued || receipt.JobID != "job-1" || f.passes != 1 {
+				t.Fatalf("receipt = %+v passes = %d", receipt, f.passes)
 			}
 		})
 	}
@@ -386,8 +387,8 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
 	}
 	// The first call may have stopped before it asked.
-	if !reflect.DeepEqual(f.woken, []string{"job-2", "job-2"}) {
-		t.Fatalf("woken = %v", f.woken)
+	if f.passes != 2 {
+		t.Fatalf("passes = %d", f.passes)
 	}
 }
 
@@ -438,19 +439,22 @@ func TestHeldRoundSaysWhatItWaitsFor(t *testing.T) {
 	}
 }
 
-// A worker that has run and then lost its child session reads as closed
-// because its session is unusable.
+// Deleting a worker's chat closes the worker, and its state says why.
 func TestLostChildSessionMakesTheWorkerUnusable(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
 	if v := f.state(t); v.Reason == workerstate.ReasonSessionUnusable {
 		t.Fatalf("a worker with its session was unusable: %+v", v)
 	}
-	_, err := f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, f.workerID)
-	testutil.FailErr(t, "lose child", err)
+	f.deleteChat(t)
 	if v := f.state(t); v.State != workerstate.Closed || v.Reason != workerstate.ReasonSessionUnusable {
 		t.Fatalf("after losing the child session: %+v", v)
 	}
+}
+
+func (f *fixture) deleteChat(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "delete the worker's chat", store.NewSQL(f.db).Sessions.Delete(t.Context(), "child"))
 }
 
 // A pending round whose producer has not delivered waits on its

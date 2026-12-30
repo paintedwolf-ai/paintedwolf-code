@@ -1365,6 +1365,7 @@ export const MESSAGE_KIND_GROUPS = {
   host_secret_redaction_notice: [],
   user_continuation: [],
   worker_assignment: [],
+  worker_continuation: [],
   worker_decision_answer: [],
   closeout_blocked: ["structured_host_remedy"],
   prompt_not_restored: [],
@@ -1865,22 +1866,30 @@ export function isVerificationRunDispositionBound(value: string | undefined): bo
   return isVerificationRunDisposition(value) && (VERIFICATION_RUN_DISPOSITION_GROUPS[value] as readonly VerificationRunDispositionGroup[]).includes("bound");
 }
 
-export type WorkerMergeStatusGroup = "in_flight" | "refused" | "unclaimed" | "unlanded";
+export type WorkerMergeStatusGroup = "available" | "in_flight" | "refused" | "unclaimed";
 
 /** The groups each WorkerMergeStatus value belongs to. */
 export const WORKER_MERGE_STATUS_GROUPS = {
   pending: ["in_flight", "unclaimed"],
   applying: ["in_flight"],
-  merged: [],
+  merged: ["available"],
   rebasing: ["in_flight", "unclaimed"],
-  orphaned: ["unlanded", "refused"],
-  rejected: ["unlanded", "refused"],
-  aborted: ["unlanded"],
+  orphaned: ["refused"],
+  rejected: ["refused"],
+  aborted: ["available"],
 } as const satisfies Record<WorkerMergeStatus, readonly WorkerMergeStatusGroup[]>;
 
 /** Whether value is a WorkerMergeStatus this build knows. */
 export function isWorkerMergeStatus(value: string | undefined): value is WorkerMergeStatus {
   return value !== undefined && Object.hasOwn(WORKER_MERGE_STATUS_GROUPS, value);
+}
+
+/**
+ * available: The overlay landed or changed nothing, so nothing in it waits to
+ * land and work waiting on it can proceed.
+ */
+export function isWorkerMergeStatusAvailable(value: string | undefined): boolean {
+  return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("available");
 }
 
 /**
@@ -1893,8 +1902,8 @@ export function isWorkerMergeStatusInFlight(value: string | undefined): boolean 
 }
 
 /**
- * refused: The overlay's changes were rejected or lost, so a worker's later
- * rounds cannot build on them.
+ * refused: The overlay's changes were rejected or lost, so nothing can build
+ * on them.
  */
 export function isWorkerMergeStatusRefused(value: string | undefined): boolean {
   return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("refused");
@@ -1906,14 +1915,6 @@ export function isWorkerMergeStatusRefused(value: string | undefined): boolean {
  */
 export function isWorkerMergeStatusUnclaimed(value: string | undefined): boolean {
   return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("unclaimed");
-}
-
-/**
- * unlanded: The overlay's merge ended without landing, so work waiting on its
- * changes cannot proceed.
- */
-export function isWorkerMergeStatusUnlanded(value: string | undefined): boolean {
-  return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("unlanded");
 }
 
 export type WorkerStatusGroup = "contends" | "executing" | "in_progress" | "started_unsettled" | "terminal" | "unleased" | "unsettled" | "unsuccessful";
@@ -1995,17 +1996,17 @@ export function isWorkerStatusUnsuccessful(value: string | undefined): boolean {
   return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("unsuccessful");
 }
 
-export type WorkerSummaryStatusGroup = "finished" | "job_final" | "reactable" | "resumable" | "satisfies_dependents" | "succeeded" | "unfinished";
+export type WorkerSummaryStatusGroup = "finished" | "job_final" | "resumable" | "satisfies_dependents" | "succeeded" | "unfinished";
 
 /** The groups each WorkerSummaryStatus value belongs to. */
 export const WORKER_SUMMARY_STATUS_GROUPS = {
-  complete: ["satisfies_dependents", "succeeded", "finished", "reactable", "job_final"],
-  partial: ["finished", "reactable", "job_final", "unfinished"],
-  failed: ["reactable", "job_final"],
+  complete: ["satisfies_dependents", "succeeded", "finished", "job_final"],
+  partial: ["finished", "job_final", "unfinished"],
+  failed: ["job_final"],
   canceled: ["job_final"],
   held: ["resumable"],
-  open: ["satisfies_dependents", "succeeded", "reactable", "resumable", "job_final"],
-  needs_decision: ["reactable", "resumable", "unfinished"],
+  open: ["satisfies_dependents", "succeeded", "resumable", "job_final"],
+  needs_decision: ["resumable", "unfinished"],
 } as const satisfies Record<WorkerSummaryStatus, readonly WorkerSummaryStatusGroup[]>;
 
 /** Whether value is a WorkerSummaryStatus this build knows. */
@@ -2027,13 +2028,6 @@ export function isWorkerSummaryStatusFinished(value: string | undefined): boolea
  */
 export function isWorkerSummaryStatusJobFinal(value: string | undefined): boolean {
   return isWorkerSummaryStatus(value) && (WORKER_SUMMARY_STATUS_GROUPS[value] as readonly WorkerSummaryStatusGroup[]).includes("job_final");
-}
-
-/**
- * reactable: A result in this state wakes the coordinator.
- */
-export function isWorkerSummaryStatusReactable(value: string | undefined): boolean {
-  return isWorkerSummaryStatus(value) && (WORKER_SUMMARY_STATUS_GROUPS[value] as readonly WorkerSummaryStatusGroup[]).includes("reactable");
 }
 
 /**

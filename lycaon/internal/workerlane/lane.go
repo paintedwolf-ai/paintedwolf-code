@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -92,6 +94,9 @@ type Service struct {
 
 // New returns a lane service.
 func New(workspaces Workspaces, records *workerrecords.Store) *Service {
+	if workspaces == nil || (reflect.ValueOf(workspaces).Kind() == reflect.Pointer && reflect.ValueOf(workspaces).IsNil()) {
+		panic("workerlane: New requires workspaces")
+	}
 	return &Service{workspaces: workspaces, records: records}
 }
 
@@ -241,7 +246,10 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	if sel.FromCheckpoint != "" && req.Facts.HasUnlandedBase() {
 		prepBaseResultID = req.Facts.BaseResultID
 	}
-	if replay && latest.BaseResultID == prepBaseResultID {
+	if latest.BindingGeneration > req.Facts.Generation && req.Facts.Generation > 0 && !replay {
+		return Binding{}, fmt.Errorf("worker lane changed during preparation")
+	}
+	if replay && latest.BaseResultID == prepBaseResultID && latest.StartLeftOut == req.Facts.StartLeftOut {
 		return Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration, Action: sel.Action}, nil
 	}
 	targetRoots := req.Roots
@@ -281,6 +289,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		}
 		_, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
 			SourceResultID: source, BaseResultID: prepBaseResultID, PreparationRef: root, BindingGeneration: generation,
+			StartLeftOut: req.Facts.StartLeftOut,
 		})
 		return err
 	})
@@ -312,6 +321,7 @@ func (s *Service) current(ctx context.Context, actor workerrecords.Actor, worker
 func (s *Service) CheckNextRoundWorkspace(
 	ctx context.Context,
 	state LaneState,
+	lineage *resultlineage.Lineage,
 	checkpoints Checkpoints,
 	actor workerrecords.Actor,
 	workerID string,
@@ -331,7 +341,7 @@ func (s *Service) CheckNextRoundWorkspace(
 	if matched {
 		return nil
 	}
-	facts, err := s.FactsFor(ctx, state, checkpoints, actor, workerID, Assignment{Write: true})
+	facts, err := s.FactsFor(ctx, state, lineage, checkpoints, actor, workerID, Assignment{Write: true})
 	if err != nil {
 		return err
 	}
@@ -344,16 +354,15 @@ func (s *Service) CheckNextRoundWorkspace(
 // CheckResultWorkspace verifies that the job producing a base result belongs
 // to the same workspace folders as requested. Unknown or unreadable folder
 // metadata is refused rather than treated as a match.
-func CheckResultWorkspace(
+func (s *Service) CheckResultWorkspace(
 	ctx context.Context,
-	records *workerrecords.Store,
 	jobID, resultID string,
 	requested []projectroot.RootRef,
 ) error {
 	if len(requested) == 0 || strings.TrimSpace(jobID) == "" {
 		return nil
 	}
-	src, ok, err := records.JobFolderSource(ctx, jobID)
+	src, ok, err := s.records.JobFolderSource(ctx, jobID)
 	if err != nil {
 		return err
 	}

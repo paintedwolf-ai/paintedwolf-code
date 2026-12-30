@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -325,31 +326,36 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := core.queries.WithTx(tx)
-	treeIDs, err := db.SessionTreeIDs(ctx, tx, id)
-	if err != nil {
-		return fmt.Errorf("list session tree: %w", err)
-	}
-	if len(treeIDs) == 0 {
-		return ErrSessionNotFound
-	}
-	deletedSessions := make([]*api.Session, 0, len(treeIDs))
-	for _, treeID := range treeIDs {
-		row, getErr := qtx.GetSession(ctx, treeID)
-		if getErr != nil {
-			return getErr
+	var (
+		deletedSessions []*api.Session
+		spillRefs       []messageSpillRef
+	)
+	now := time.Now().UTC()
+	removed, projectID, err := db.DeleteSessionTreeOnly(ctx, tx, id, func(treeIDs []string) error {
+		deletedSessions = make([]*api.Session, 0, len(treeIDs))
+		for _, treeID := range treeIDs {
+			row, getErr := qtx.GetSession(ctx, treeID)
+			if getErr != nil {
+				return getErr
+			}
+			sess, mapErr := sessionFromRow(row)
+			if mapErr != nil {
+				return mapErr
+			}
+			deletedSessions = append(deletedSessions, sess)
 		}
-		sess, mapErr := sessionFromRow(row)
-		if mapErr != nil {
-			return mapErr
+		spillRows, spillErr := qtx.ListSessionTreeSpillRefs(ctx, id)
+		if spillErr != nil {
+			return fmt.Errorf("list session spill references: %w", spillErr)
 		}
-		deletedSessions = append(deletedSessions, sess)
-	}
-	spillRows, err := qtx.ListSessionTreeSpillRefs(ctx, id)
-	if err != nil {
-		return fmt.Errorf("list session spill references: %w", err)
-	}
-	spillRefs := spillRefsFromTreeRows(spillRows)
-	removed, projectID, err := db.DeleteSessionTreeOnly(ctx, tx, id)
+		spillRefs = spillRefsFromTreeRows(spillRows)
+		for _, treeID := range treeIDs {
+			if closeErr := workerrecords.CloseForDeletedChat(ctx, qtx, treeID, now); closeErr != nil {
+				return fmt.Errorf("close the chat's worker: %w", closeErr)
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
@@ -367,7 +373,7 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	// Logical delete and outbox events are durably committed; always run
 	// post-commit invalidation, spill reclaim, and outbox delivery before
 	// bounded physical reclamation.
-	for _, treeID := range treeIDs {
+	for _, treeID := range removed {
 		invalidateUntrusted(core, treeID)
 		invalidateSecretExposure(core, treeID)
 		evidence.ClearUncreditedRecords(treeID)

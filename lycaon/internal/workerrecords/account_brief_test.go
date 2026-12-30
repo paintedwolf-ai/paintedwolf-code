@@ -24,7 +24,12 @@ func TestAccountJobsTxSetBriefAndOperationLookup(t *testing.T) {
 
 	_, err = f.store.SetCharter(t.Context(), f.coord, op("brief-empty"), w.WorkerID, api.WorkerTaskCharter{Goal: "   ", DoneWhen: []string{"d"}})
 	wantErr(t, "empty goal", err, workerrecords.ErrInvalidProfile)
-	charter := api.WorkerTaskCharter{Goal: "Map the parser", DoneWhen: []string{"Entry points listed"}, KnownFacts: []string{"The lexer is hand-written."}}
+	charter := api.WorkerTaskCharter{
+		Goal:       "Map the parser",
+		DoneWhen:   []string{"Entry points listed"},
+		KnownFacts: []string{"The lexer is hand-written."},
+		Supplement: &api.WorkerTaskCharter{Goal: "Check error recovery", DoneWhen: []string{"Recovery paths noted"}},
+	}
 	updated, err := f.store.SetCharter(t.Context(), f.coord, op("brief-1"), w.WorkerID, charter)
 	testutil.FailErr(t, "set charter", err)
 	stored, err := f.store.Resolve(t.Context(), f.coord, updated.Name)

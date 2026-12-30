@@ -54,11 +54,11 @@ func TestLaneKeepsWorkAcrossRoundsOnARealBranch(t *testing.T) {
 		return b
 	}
 	// The fixture's lane came from the fake service; this lane starts real.
-	first := admit("real-1", workerlane.Facts{Write: true})
+	first := admit("real-1", workerlane.Facts{Write: true, Generation: 1})
 	notes := filepath.Join(primaryPath(t, first.Root), "notes.txt")
 	testutil.FailErr(t, "write in lane", os.WriteFile(notes, []byte("investigation\n"), 0o644))
 
-	kept := admit("real-2", workerlane.Facts{Write: true, HasLane: true})
+	kept := admit("real-2", workerlane.Facts{Write: true, HasLane: true, Generation: first.Generation})
 	if kept.Root != first.Root {
 		t.Fatalf("correction moved the lane: %s -> %s", first.Root, kept.Root)
 	}
@@ -71,7 +71,7 @@ func TestLaneKeepsWorkAcrossRoundsOnARealBranch(t *testing.T) {
 	testutil.FailErr(t, "landing receipt", err)
 	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "land-real"}, "result-1", workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-job-1"})
 	testutil.FailErr(t, "land", err)
-	refreshed := admit("real-3", workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded, LastResultID: "result-1"})
+	refreshed := admit("real-3", workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: first.Generation, LastResultID: "result-1"})
 	if refreshed.Root == first.Root || refreshed.Action != workerlane.ActionRefresh {
 		t.Fatalf("landing lane = %+v", refreshed)
 	}
@@ -136,13 +136,13 @@ func TestCommittedLaneOnReturningDisk(t *testing.T) {
 		testutil.FailErr(t, "commit lane", err)
 		check := func(present bool) {
 			t.Helper()
-			_, err := s.FactsFor(ctx, fakeState{}, nil, f.actor, f.workerID, workerlane.Assignment{Write: true})
+			_, err := s.FactsFor(ctx, fakeState{}, nil, nil, f.actor, f.workerID, workerlane.Assignment{Write: true})
 			if present && err != nil || !present && !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
 				t.Errorf("%s readiness: present=%v err=%v", name, present, err)
 			}
 			for _, facts := range []workerlane.Facts{
 				{Write: true, HasLane: true},
-				{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded, LastResultID: "result-1"},
+				{Write: true, HasLane: true, LaneLanded: true, LastResultID: "result-1"},
 			} {
 				b, err := s.Admit(ctx, workerlane.Request{Actor: f.actor, WorkerID: f.workerID, Facts: facts})
 				if present && (err != nil || b.Root != root || b.Generation != 2) ||

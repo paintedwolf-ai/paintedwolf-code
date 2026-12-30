@@ -44,7 +44,7 @@ Paths sibling workers hold (auto-recorded on write or via handoff_reserve) — i
 {% for hold in reserved_paths %}- {{ hold.path }}{% if hold.worker %} — worker `{{ hold.worker }}`{% endif %}{% if hold.leg_label %} ({{ hold.leg_label }}){% endif %}
 {% endfor %}
 {% endif %}{% if partial_collections %}
-**Partial host view:** {% for item in partial_collections %}{{ item }}{% if not forloop.Last %}; {% endif %}{% endfor %}. Use the relevant host tool or evidence source for the complete data.
+**Partial host view:** {% for item in partial_collections %}{% if item.list == "checklist" %}checklist{% elif item.list == "sibling_notes" %}peer findings{% elif item.list == "reserved_paths" %}reserved paths{% elif item.list == "failed_leaves" %}failed leaves{% elif item.list == "completion_criteria" %}completion criteria{% elif item.list == "allowed_tools" %}allowed tools{% elif item.list == "scan_digest" %}scan digest{% else %}layout entries{% endif %} ({{ item.shown }} shown, {{ item.omitted }} omitted){% if not forloop.Last %}; {% endif %}{% endfor %}. Use the relevant host tool or evidence source for the complete data.
 {% endif %}{% if requires_isolation %}
 ## Peer coordination (isolated overlay)
 {% if view_kind != "mounted" %}This is a private snapshot; sibling edits never appear live. {% endif %}{% if profile_has_record_finding %}Publish shared interfaces and corrections with `record_finding`. {% endif %}A path reference does not share its file. Request a decision if a missing dependency prevents progress.

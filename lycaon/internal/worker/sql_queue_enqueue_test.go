@@ -47,7 +47,7 @@ func TestSQLQueueEnqueueReturnsJobID(t *testing.T) {
 		t.Fatal("Enqueue returned empty job id")
 	}
 	select {
-	case <-q.RunnableWake():
+	case <-q.Wakes().Runnable:
 	default:
 		t.Fatal("committed enqueue did not wake the local claimer")
 	}
@@ -98,7 +98,7 @@ func TestSQLQueuePublishEnqueuedWakesClaimer(t *testing.T) {
 	q := NewSQLServices(sqlDB, 1).Queue
 	q.PublishEnqueued(t.Context(), "job-1")
 	select {
-	case <-q.RunnableWake():
+	case <-q.Wakes().Runnable:
 	default:
 		t.Fatal("published enqueue did not wake the claimer")
 	}
@@ -250,6 +250,12 @@ func TestInstructWorkerSameCallRetryAfterWriteFailureLeavesOneClaimableRound(t *
 			args := map[string]any{"worker": "steady", "instructions": "continue with same call"}
 			if _, _, err := f.runTool(t, InstructWorkerTool, callID, args, false); err == nil {
 				t.Fatalf("%s: first instruct_worker call succeeded despite injected write failure", tc.name)
+			}
+			var leftovers int
+			testutil.FailErr(t, "read jobs after refused round", f.db.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM worker_jobs WHERE child_session_id = 'inst-retry-child'`).Scan(&leftovers))
+			if leftovers != 1 {
+				t.Fatalf("refused instruction left %d jobs, want only the first", leftovers)
 			}
 			_, err = f.db.ExecContext(ctx, `DROP TRIGGER fail_inst_write;`)
 			testutil.FailErr(t, "drop trigger", err)

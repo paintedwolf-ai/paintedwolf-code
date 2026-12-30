@@ -167,6 +167,9 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 			})
 		}
 	}
+	if err == nil && (mutation.Workers.CancelRunning || mutation.Workers.CancelAll) {
+		err = recordRunStops(ctx, queries, run)
+	}
 	if err != nil {
 		return err
 	}

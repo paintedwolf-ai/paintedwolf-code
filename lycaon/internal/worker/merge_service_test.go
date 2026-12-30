@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 
@@ -52,6 +53,13 @@ func (s *mergeQueueStub) EnsureWorkerBranch(ctx context.Context, jobID string) (
 	return task, lease, worker.BranchEnsureReport{}, nil
 }
 
+func (s *mergeQueueStub) Lineage(context.Context, string, string) (*resultlineage.Lineage, error) {
+	if s.task == nil {
+		return resultlineage.New(nil, nil), nil
+	}
+	return resultlineage.New([]resultlineage.Result{{JobID: s.task.ID, Status: s.task.MergeStatus}}, nil), nil
+}
+
 type mergeStoreStub struct {
 	status    api.WorkerMergeStatus
 	cleared   bool
@@ -85,11 +93,6 @@ func (s *mergeStoreStub) ListMergeApplying(context.Context) ([]string, error) {
 	return nil, nil
 }
 
-func (s *mergeStoreStub) SetMergeStatus(_ context.Context, _ string, status api.WorkerMergeStatus) error {
-	s.status = status
-	return nil
-}
-
 func (s *mergeStoreStub) SetMergeStatuses(_ context.Context, updates []worker.MergeStatusUpdate) error {
 	if len(updates) > 0 {
 		s.status = updates[0].Status
@@ -97,8 +100,8 @@ func (s *mergeStoreStub) SetMergeStatuses(_ context.Context, updates []worker.Me
 	return nil
 }
 
-func (s *mergeStoreStub) LaterRounds(context.Context, string) ([]string, bool, error) {
-	return nil, false, nil
+func (s *mergeStoreStub) WorkerBusy(context.Context, string) (bool, error) {
+	return false, nil
 }
 
 func (s *mergeStoreStub) CommitPromotion(ctx context.Context, _ string, _ string, commit worker.PromotionCommit) error {

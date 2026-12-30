@@ -134,7 +134,7 @@ func investigateHardBlockActiveWithOpts(
 	if !ignoreWorkerFinished && WorkerTaskFinishedTurn(history) && workerTaskFinishedBlocksInvestigate(runCtx, history, state) {
 		return true
 	}
-	if HostLoopWakeTurn(history) && !idleLoopWakeAllowsInvestigate(history) {
+	if HostLoopWakeTurn(history) && !idleLoopWakeAllowsInvestigate(history, state.FinishedWorkerJobs) {
 		return true
 	}
 	return false
@@ -154,17 +154,19 @@ func workerTaskFinishedBlocksInvestigate(
 	if batchPhaseBlocksInvestigateSurface(state.BatchPhase) {
 		return true
 	}
-	capable, ok := prompts.AgentMutationCapable(LatestTerminalWorkerAgentType(history))
+	job, _ := finishedWorkerSince(history, 0, state.FinishedWorkerJobs)
+	capable, ok := prompts.AgentMutationCapable(job.AgentType)
 	return ok && capable
 }
 
 // idleLoopWakeAllowsInvestigate rejects wakes after terminal worker completion.
-func idleLoopWakeAllowsInvestigate(history []api.Message) bool {
+func idleLoopWakeAllowsInvestigate(history []api.Message, finished []FinishedWorkerJob) bool {
 	since := api.UserIntentBoundary(history)
 	if since == 0 {
 		return false
 	}
-	return !TerminalWorkerCompletionSince(history, since)
+	_, stopped := finishedWorkerSince(history, since, finished)
+	return !stopped
 }
 
 func batchPhaseBlocksInvestigateSurface(phase string) bool {

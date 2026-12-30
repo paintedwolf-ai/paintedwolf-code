@@ -89,3 +89,27 @@ func TestBuildActiveWorkflowInjectDataUsesRoster(t *testing.T) {
 		t.Fatalf("excluded = %+v", data.ExcludedAgents)
 	}
 }
+
+func TestResolveAgentRosterLaneMismatchCarriesLanes(t *testing.T) {
+	roster := ResolveAgentRoster(spawn.SurfaceImplementDispatch, []string{"implementer", "plan-writer"}, 1, false, true)
+	var found *ExcludedAgent
+	for i := range roster.Excluded {
+		if roster.Excluded[i].Name == "plan-writer" {
+			found = &roster.Excluded[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected plan-writer excluded, got %+v", roster)
+	}
+	if found.Code != RosterExcludeLane || found.SurfaceLane == "" || len(found.DeclaredLanes) == 0 {
+		t.Fatalf("lane exclusion missing structured facts: %+v", found)
+	}
+	rows := ExcludedAgentRows(roster.Excluded)
+	if len(rows) != len(roster.Excluded) {
+		t.Fatalf("rows = %d want %d", len(rows), len(roster.Excluded))
+	}
+	if rows[0]["surface_lane"] != found.SurfaceLane {
+		t.Fatalf("row surface_lane = %v want %q", rows[0]["surface_lane"], found.SurfaceLane)
+	}
+}

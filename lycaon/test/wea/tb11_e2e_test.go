@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -64,6 +65,10 @@ func (s *stubMergeQueue) Get(jobID string) (*api.WorkerTask, bool) {
 	return &cp, true
 }
 
+func (s *stubMergeQueue) Lineage(context.Context, string, string) (*resultlineage.Lineage, error) {
+	return resultlineage.New([]resultlineage.Result{{JobID: s.task.ID, Status: s.task.MergeStatus}}, nil), nil
+}
+
 func (s *stubMergeQueue) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
 	task, ok := s.Get(jobID)
 	if !ok {
@@ -91,14 +96,11 @@ func (s *stubMergeStore) ReclaimExpiredMergeApply(context.Context, string) (stri
 func (s *stubMergeStore) MergeApplyLapsed(context.Context, string) (bool, error) { return true, nil }
 
 func (s *stubMergeStore) ListMergeApplying(context.Context) ([]string, error) { return nil, nil }
-func (s *stubMergeStore) SetMergeStatus(context.Context, string, api.WorkerMergeStatus) error {
-	return nil
-}
 func (s *stubMergeStore) SetMergeStatuses(context.Context, []worker.MergeStatusUpdate) error {
 	return nil
 }
-func (s *stubMergeStore) LaterRounds(context.Context, string) ([]string, bool, error) {
-	return nil, false, nil
+func (s *stubMergeStore) WorkerBusy(context.Context, string) (bool, error) {
+	return false, nil
 }
 func (s *stubMergeStore) CommitPromotion(context.Context, string, string, worker.PromotionCommit) error {
 	s.commits++
@@ -107,6 +109,7 @@ func (s *stubMergeStore) CommitPromotion(context.Context, string, string, worker
 func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, worker.WorkerWorkspaceManager) error {
 	return nil
 }
+func (s *stubMergeStore) ClearWorkerWorkspace(context.Context, string) error { return nil }
 
 // tb11ApprovalGate requires human tool_approval on every evaluated action so the
 // real toolexecution.Executor -> hitl.Checkpoints -> ResolveApprovalOption ->

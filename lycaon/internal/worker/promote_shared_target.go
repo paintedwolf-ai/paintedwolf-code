@@ -3,10 +3,13 @@ package worker
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,9 +23,6 @@ func (assessment *PromoteAssessment) refuseSharedTargets(promote PromoteRoots, t
 	// A path that already holds the worker's result still states what its file must contain.
 	planned := make(map[string]bool, len(plans))
 	for _, plan := range plans {
-		if plan.noop {
-			continue
-		}
 		planned[plan.path] = true
 	}
 	for _, path := range assessment.CleanPaths {
@@ -59,28 +59,88 @@ func sharedConflictPaths(conflicts []PromoteConflict) []string {
 	return paths
 }
 
-// conflictsAfterResolutions reports what still stops a live landing once choices are made.
-// Checkpoint landings evaluate all conflicts in their single preview with final choices.
-func (s *MergeService) conflictsAfterResolutions(_ context.Context, work promoteWork, plans promotePlans) ([]PromoteConflict, error) {
-	if work.checkpointID != "" {
+// conflictsAfterResolutions reports what still stops the landing once the choices are made, from the
+// plan the landing follows.
+func (s *MergeService) conflictsAfterResolutions(ctx context.Context, work promoteWork, plans promotePlans) ([]PromoteConflict, error) {
+	promote := PromoteRootsForTask(work.task, work.roots)
+	if work.checkpointID == "" {
+		return sharedTargetConflicts(promote, work.task, plans.all)
+	}
+	if len(plans.choices) == 0 {
 		return nil, nil
 	}
-	promote := PromoteRootsForTask(work.task, work.roots)
-	return sharedTargetConflicts(promote, work.task, plans.all)
+	store, preview, err := s.previewWithChoices(ctx, work, plans.choices)
+	if err != nil || preview == nil {
+		return nil, err
+	}
+	var conflicts []PromoteConflict
+	for _, conflict := range preview.Conflicts {
+		path := session.QualifyCheckpointPath(conflict.Path, work.roots)
+		conflicts = append(conflicts, convertCheckpointConflict(store, readPromotePrimary(promote, work.task, path), conflict, path))
+	}
+	return conflicts, nil
+}
+
+func (s *MergeService) previewWithChoices(ctx context.Context, work promoteWork, choices map[string]checkpoint.ConflictResolution) (*checkpoint.Store, *checkpoint.PromotionPreview, error) {
+	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, work.task, work.roots, work.checkpointID)
+	if err != nil || !ok {
+		return nil, nil, err
+	}
+	preview, err := taskCheckpointPreview(ctx, s, work.chat, work.task, work.roots, manifest, promoter, choices)
+	return store, preview, err
 }
 
 // addDroppedChoices records each dropped resolution as kept, even when the worker result does not
 // name it, without overriding an existing choice on the same path.
 func addDroppedChoices(choices map[string]checkpoint.ConflictResolution, resolutions []api.WorkerPromoteResolution) {
 	for _, resolution := range resolutions {
-		path := normalizeOverlayFilterPath(resolution.Path)
-		if path == "" || resolution.Action != api.WorkerPromoteResolutionActionDrop {
-			continue
-		}
-		if _, exists := choices[path]; !exists {
-			choices[path] = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
+		if path := strings.TrimSpace(resolution.Path); path != "" && resolution.Action == api.WorkerPromoteResolutionActionDrop {
+			if clean := filepath.ToSlash(filepath.Clean(path)); clean != "." {
+				if _, exists := choices[clean]; !exists {
+					choices[clean] = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
+				}
+			}
 		}
 	}
+}
+
+// keptWithResolutions asks the preview which changes stay out because of what the resolutions keep,
+// and states them as drops. It also returns all choices as a checkpoint takes them; expanded holds
+// the resolutions with each dropped folder spelled out.
+func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork, resolutions, expanded []api.WorkerPromoteResolution, allowed map[string]struct{}) (map[string]checkpoint.ConflictResolution, []api.WorkerPromoteResolution, error) {
+	if work.checkpointID == "" || len(resolutions) == 0 {
+		return nil, nil, nil
+	}
+	choices := map[string]checkpoint.ConflictResolution{}
+	addDroppedChoices(choices, resolutions)
+	for _, resolution := range expanded {
+		path := strings.TrimSpace(resolution.Path)
+		if _, changed := allowed[path]; !changed {
+			continue
+		}
+		choice := checkpoint.ResolutionManualBytes
+		switch api.WorkerPromoteResolutionAction(strings.TrimSpace(string(resolution.Action))) {
+		case api.WorkerPromoteResolutionActionDrop, api.WorkerPromoteResolutionActionKeepOurs:
+			choice = checkpoint.ResolutionKeepTarget
+		case api.WorkerPromoteResolutionActionKeepTheirs:
+			choice = checkpoint.ResolutionApplyWorker
+		case api.WorkerPromoteResolutionActionKeepBoth:
+		}
+		choices[path] = checkpoint.ConflictResolution{Choice: choice}
+	}
+	_, preview, err := s.previewWithChoices(ctx, work, choices)
+	if err != nil || preview == nil {
+		return nil, nil, err
+	}
+	var kept []api.WorkerPromoteResolution
+	for _, change := range preview.Kept {
+		path := session.QualifyCheckpointPath(change, work.roots)
+		if _, changed := allowed[path]; changed {
+			choices[path] = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
+			kept = append(kept, api.WorkerPromoteResolution{Path: path, Action: api.WorkerPromoteResolutionActionDrop})
+		}
+	}
+	return choices, kept, nil
 }
 
 // readPromotePrimary reads the project's side of a path.
@@ -89,32 +149,22 @@ func readPromotePrimary(promote PromoteRoots, task *api.WorkerTask, path string)
 	if err != nil {
 		return promotePrimarySnapshot{unread: true}
 	}
-	snapshot, err := promote.observeProject(task, identity)
-	snapshot.unread = err != nil
-	return snapshot
+	project, err := promote.observeProject(task, identity)
+	if err != nil {
+		return promotePrimarySnapshot{unread: true}
+	}
+	return project
 }
 
 // sharedTargetConflicts asks the promotion transaction which of these changes it would refuse.
 func sharedTargetConflicts(promote PromoteRoots, task *api.WorkerTask, plans []promoteMutation) ([]PromoteConflict, error) {
-	checked := make([]promoteMutation, 0, len(plans))
-	for _, plan := range plans {
-		if plan.noop {
-			if (plan.live == nil || !plan.live.entryOnly) && plan.originalExists {
-				plan.noop = false
-				plan.target, plan.targetExists = plan.original, true
-				checked = append(checked, plan)
-			}
-			continue
-		}
-		checked = append(checked, plan)
-	}
-	roots, changes, err := promoteChanges(promote, task, checked)
+	roots, changes, err := promoteChanges(promote, task, plans)
 	if err != nil {
 		return nil, err
 	}
 	names := make(map[layeredfs.QualifiedPath]string, len(changes))
-	planned := make(map[string]promoteMutation, len(checked))
-	for i, plan := range checked {
+	planned := make(map[string]promoteMutation, len(plans))
+	for i, plan := range plans {
 		names[changes[i].Path], planned[plan.path] = plan.path, plan
 	}
 	shared, err := checkpoint.FindSharedTargets(roots, changes)
