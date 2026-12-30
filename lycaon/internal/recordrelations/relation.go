@@ -300,11 +300,11 @@ func (r *Readers) Read(ctx context.Context, name Name, req Request) ([][]any, []
 	return out, cov, nil
 }
 
-func text(v *string) any {
+func text[T ~string](v *T) any {
 	if v == nil {
 		return nil
 	}
-	return *v
+	return string(*v)
 }
 
 func integer(v *int64) any {
@@ -320,6 +320,10 @@ type row interface {
 
 type untrustedRow interface {
 	isUntrusted() bool
+}
+
+type validatingRow interface {
+	validate() error
 }
 
 func adapt[T row](name Name, read func(context.Context, Request) ([]T, []Incomplete, error)) reader {
@@ -341,6 +345,11 @@ func adapt[T row](name Name, read func(context.Context, Request) ([]T, []Incompl
 		}
 		out := make([]ReadRow, len(rows))
 		for i, r := range rows {
+			if v, ok := any(r).(validatingRow); ok {
+				if err := v.validate(); err != nil {
+					return nil, nil, err
+				}
+			}
 			var untrusted bool
 			if u, ok := any(r).(untrustedRow); ok {
 				untrusted = u.isUntrusted()

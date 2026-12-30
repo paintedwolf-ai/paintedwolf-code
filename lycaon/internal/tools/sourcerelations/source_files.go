@@ -199,11 +199,12 @@ func (b *rootBinder) buildSourceFileRow(
 	count int64,
 ) (recordrelations.SourceFilesRow, error) {
 	branchStr := b.cfg.Branch.String()
-	var headVID, tipState, tipSHA string
+	var headVID, tipSHA string
+	var tipState api.SourceVersionState
 	head, err := b.cfg.History.Files.ResolveHeadByFile(ctx, b.cfg.ProjectID, b.cfg.Branch, fileID)
 	if err == nil {
 		headVID = head.VersionID
-		tipState = string(head.State)
+		tipState = head.State
 		tipSHA = shortSHA(head.SHA256)
 	} else if !isHistoryMissing(err) {
 		return recordrelations.SourceFilesRow{}, fmt.Errorf("source_files head: %w", err)
@@ -275,9 +276,9 @@ func (b *rootBinder) workerUnrecordedFileRows(
 			hidden = true
 			continue
 		}
-		tipState := "content"
+		tipState := api.SourceVersionStateContent
 		if ch.Kind == workspacebaseline.ChangeDeleted {
-			tipState = "absent"
+			tipState = api.SourceVersionStateAbsent
 		}
 		rows = append(rows, recordrelations.SourceFilesRow{
 			RootId:      b.cfg.Root.ID,

@@ -24,10 +24,12 @@ func (o *Object) constraints(ctx context.Context, c *sql.Conn) error {
 			return fmt.Errorf("invalid check column on %s", o.Name)
 		}
 		allowed := map[any]bool{}
+		var values []string
 		for _, value := range strings.Split(m[2], ",") {
 			value = strings.TrimSpace(value)
 			if value[0] == '\'' && value[len(value)-1] == '\'' {
 				allowed[value[1:len(value)-1]] = true
+				values = append(values, value[1:len(value)-1])
 				continue
 			}
 			n, err := strconv.ParseInt(value, 10, 64)
@@ -36,7 +38,7 @@ func (o *Object) constraints(ctx context.Context, c *sql.Conn) error {
 			}
 			allowed[n] = true
 		}
-		o.Columns[i].domain = allowed
+		o.Columns[i].domain, o.Columns[i].Allowed = allowed, values
 	}
 	rows, err := c.QueryContext(ctx, `SELECT i.name,k.cid FROM pragma_index_list(?) i
  JOIN pragma_index_info(i.name) k WHERE i."unique"=1 ORDER BY i.seq,k.seqno`, o.Name)

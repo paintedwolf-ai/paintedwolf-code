@@ -80,9 +80,9 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			Name:           bw.Name,
 			AgentType:      strPtr(bw.AgentType),
 			Role:           role,
-			State:          string(bw.State),
+			State:          bw.State,
 			Reason:         strPtr(string(bw.Reason)),
-			WorkspaceState: strPtr(string(bw.WorkspaceState)),
+			WorkspaceState: strPtr(bw.WorkspaceState),
 			About:          strPtr(about),
 			ParkedReason:   strPtr(bw.ParkedReason),
 			ParkedUntil:    strPtr(bw.ParkedUntilAt),
@@ -140,7 +140,7 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 			row.Grounding = jsonPtr(task.Result.Grounding)
 			row.PolicyFeedback = jsonPtr(task.Result.PolicyFeedback)
 			if cr := task.Result.CompletionReport; cr != nil {
-				row.DeclaredLegStatus = strPtr(string(cr.DeclaredLegStatus))
+				row.DeclaredLegStatus = strPtr(cr.DeclaredLegStatus)
 				row.Brief = strPtr(cr.Brief)
 				row.SuggestedNextTask = strPtr(cr.SuggestedNextTask)
 				row.ObjectivesMet = jsonPtr(cr.ObjectivesMet)
@@ -244,9 +244,9 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 		}
 		rootID := strings.TrimSpace(task.WorkspaceRootID)
 		if task.Scope != nil {
-			add(task.ID, rootID, "scope", task.Scope.Paths)
+			add(task.ID, rootID, WorkerPathKindScope, task.Scope.Paths)
 		}
-		add(task.ID, rootID, "file", task.Files)
+		add(task.ID, rootID, WorkerPathKindFile, task.Files)
 		touchedPaths, complete, err := d.Workers.WorkerTouchedPaths(ctx, task.ID)
 		if err != nil {
 			return nil, nil, err
@@ -264,10 +264,10 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 				hidden = true
 				continue
 			}
-			addRow(task.ID, path.RootID, path.Rel, "touched")
+			addRow(task.ID, path.RootID, path.Rel, WorkerPathKindTouched)
 		}
 		if task.Result != nil && task.Result.CompletionReport != nil {
-			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)
+			add(task.ID, rootID, WorkerPathKindReported, task.Result.CompletionReport.FilesModified)
 		}
 	}
 	rootOf := func(row recordrelations.WorkerPathsRow) string {

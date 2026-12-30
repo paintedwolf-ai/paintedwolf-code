@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -91,6 +92,21 @@ func recordDatabaseReads(out *tools.ToolInvocationOut, frame *workspace.Frame, r
 		}
 		out.AddUncreditedRecordRead(read)
 	}
+}
+
+// recordUnlistedValues puts each closed column whose compared value left a
+// statement without rows on the call's result, for the command and Python.
+func recordUnlistedValues(out *tools.ToolInvocationOut, values []shell.UnlistedValue) {
+	if out == nil || len(values) == 0 {
+		return
+	}
+	out.WithLock(func(o *tools.ToolInvocationOut) {
+		for _, value := range values {
+			o.Facts = o.Facts.WithFeedback(policycode.RecordsValueUnknown, map[string]any{
+				"database_relation": value.Relation, "database_column": value.Column, "database_allowed_values": value.Allowed,
+			}, nil)
+		}
+	})
 }
 
 func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary, root *projectpaths.ProgramPaths, args commandprogram.Fields) (string, bool) {
@@ -252,6 +268,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s%s\n%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.EvidenceNote(result.UnresolvedCalls, result.LimitedFiles), incompleteReasons(result), meaning)
 				}
 				noteLimitedFiles(tc.Effects.DatabaseLimits, result)
+				recordUnlistedValues(tc.Effects.Out, result.UnlistedValues)
 				return outcome, err
 			}}, nil
 	}}

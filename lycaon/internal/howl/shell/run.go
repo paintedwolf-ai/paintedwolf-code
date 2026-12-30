@@ -197,6 +197,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if err := checkNewNames(p); err != nil {
 		return err
 	}
+	s.empty = false
 	if err := s.transact(ctx, func(own bool) error {
 		if err := s.admitWrite(ctx, p, deps, own); err != nil {
 			return err
@@ -217,6 +218,9 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		return nil
 	}); err != nil {
 		return err
+	}
+	if s.empty {
+		s.noteUnlistedValues(p)
 	}
 	s.store.retainViews()
 	stmt := StatementResult{Index: s.statements}
@@ -373,6 +377,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		return streamErr
 	}
 	s.countRows(out.rows)
+	s.empty = out.rows == 0 && !out.truncated
 	if out.truncated {
 		s.store.tracing = nil
 		if len(p.Writes) > 0 {

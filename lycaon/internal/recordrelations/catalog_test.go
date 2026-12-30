@@ -233,3 +233,22 @@ func TestStatementScopeOnCloseAndNilGuards(t *testing.T) {
 		t.Fatalf("OnClose execution order = %v, want [2 1 3]", order)
 	}
 }
+
+func TestGrantsRowValidatesStateOnRead(t *testing.T) {
+	valid := &Readers{
+		Grants: func(context.Context, Request) ([]GrantsRow, []Incomplete, error) {
+			return []GrantsRow{{Name: "network", State: "granted"}}, nil, nil
+		},
+	}
+	if _, _, err := valid.ReadRows(t.Context(), Grants, Request{}); err != nil {
+		t.Fatalf("valid grant state rejected: %v", err)
+	}
+	invalid := &Readers{
+		Grants: func(context.Context, Request) ([]GrantsRow, []Incomplete, error) {
+			return []GrantsRow{{Name: "network", State: "not-a-state"}}, nil, nil
+		},
+	}
+	if _, _, err := invalid.ReadRows(t.Context(), Grants, Request{}); err == nil {
+		t.Fatal("unlisted grant state was accepted")
+	}
+}

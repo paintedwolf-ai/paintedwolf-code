@@ -25,6 +25,8 @@ type Reader struct {
 	s      *session
 	ctx    context.Context
 	active *Cursor
+	// unlisted holds the closed session's corrections.
+	unlisted []UnlistedValue
 }
 
 // MaxStatements bounds every invocation, including changes to attached peers.
@@ -55,6 +57,14 @@ func OpenReader(ctx context.Context, in Invocation) (_ *Reader, err error) {
 	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil
 }
 
+// UnlistedValues returns what Result.UnlistedValues reports, once the reader is
+// closed and no statement can add to it.
+func (r *Reader) UnlistedValues() []UnlistedValue {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.unlisted
+}
+
 func (r *Reader) Close() error {
 	r.cancel()
 	r.mu.Lock()
@@ -71,6 +81,7 @@ func (r *Reader) Close() error {
 		}
 		r.active = nil
 	}
+	r.unlisted = r.s.result.UnlistedValues
 	err = errors.Join(err, r.s.store.leases["main"].Validate(r.parent), r.s.close(r.parent))
 	r.s = nil
 	report(r.parent, &err)
@@ -227,6 +238,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 	c.captureCoverage(c.reader.s.records.StatementCoverage())
 	defer func() { c.captureCoverage(c.reader.s.records.StatementCoverage()) }()
 	close(c.ready)
+	delivered := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -241,6 +253,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 			if err := rows.Err(); err != nil {
 				return err
 			}
+			c.reader.s.empty = !delivered
 			return c.Guard(func() error { return nil })
 		}
 		s := c.reader.s
@@ -270,6 +283,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 			return nil
 		case c.row <- values:
 			s.output.delivered.rows++
+			delivered = true
 		}
 	}
 }

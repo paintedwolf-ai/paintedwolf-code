@@ -101,12 +101,12 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 		SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
 			rootID := "r1"
 			return []recordrelations.SourceChangesRow{
-				{Epoch: "epoch-1", Seq: 7, RootId: &rootID, Path: "src/a.go", Actor: "coordinator", EffectKind: "edit", Timestamp: "2026-12-20T00:00:00Z"},
+				{Epoch: "epoch-1", Seq: 7, RootId: &rootID, Path: "src/a.go", Actor: "coordinator", EffectKind: "write", Timestamp: "2026-12-20T00:00:00Z"},
 			}, nil, nil
 		},
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanFindingsRow{
-				{ScanId: "scan-1", Fingerprint: "fp-1", Scanner: "gosec", Kind: "static", RuleId: "G101", Severity: "high", State: "open", Summary: "hardcoded check"},
+				{ScanId: "scan-1", Fingerprint: "fp-1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Severity: "high", State: "open", Summary: "hardcoded check"},
 			}, nil, nil
 		},
 	}

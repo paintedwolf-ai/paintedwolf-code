@@ -1,20 +1,5 @@
 package api
 
-// WorkerState is a worker's derived state.
-type WorkerState string
-
-const (
-	WorkerStatePlanned    WorkerState = "planned"
-	WorkerStateWaiting    WorkerState = "waiting"
-	WorkerStateWorking    WorkerState = "working"
-	WorkerStateAsking     WorkerState = "asking"
-	WorkerStateDelivered  WorkerState = "delivered"
-	WorkerStateIdle       WorkerState = "idle"
-	WorkerStateFailed     WorkerState = "failed"
-	WorkerStateRecovering WorkerState = "recovering"
-	WorkerStateClosed     WorkerState = "closed"
-)
-
 // WorkerStateReason qualifies a worker's state.
 type WorkerStateReason string
 

@@ -64,7 +64,7 @@ func (s *Source) hostResources(ctx context.Context, _ recordrelations.Request) (
 	for _, state := range snapshot.Resources {
 		mode, needs := route(state.Connections)
 		rows = append(rows, recordrelations.HostResourcesRow{
-			Id: state.ID, Kind: state.Family, Name: state.Label, Status: string(state.Status),
+			Id: state.ID, Kind: state.Family, Name: state.Label, Status: state.Status,
 			HostSupport: string(state.HostSupport), ConnectionMode: string(mode), AccessPolicy: string(state.Access),
 			RequiredGrant: known(needs.RequestField(), needs != 0),
 		})

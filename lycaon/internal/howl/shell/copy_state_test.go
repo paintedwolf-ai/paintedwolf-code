@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type copyStaticSource struct{}
@@ -114,7 +115,7 @@ func (b *copyFixtureBroker) Guard(_ context.Context, rootIDs []string, fn func()
 }
 
 func copyTestReaders() *recordrelations.Readers {
-	msgKind := "chat"
+	msgKind := api.MessageKindDraft
 	webSnip := "web observation payload"
 	localSnip := "local file snippet"
 	scanRoot := "root-A"
@@ -364,6 +365,13 @@ func copyGoName(snake string) string {
 
 func catalogAllFakeReaders(t *testing.T, rels []recordrelations.Relation) *recordrelations.Readers {
 	t.Helper()
+	allowed := map[string]map[string]string{}
+	for _, c := range closedRecordColumns(t) {
+		if allowed[c.object.Name] == nil {
+			allowed[c.object.Name] = map[string]string{}
+		}
+		allowed[c.object.Name][copyGoName(c.column.Name)] = c.column.Allowed[0]
+	}
 	readers := &recordrelations.Readers{}
 	v := reflect.ValueOf(readers).Elem()
 	for _, rel := range rels {
@@ -371,6 +379,7 @@ func catalogAllFakeReaders(t *testing.T, rels []recordrelations.Relation) *recor
 		if !field.IsValid() {
 			t.Fatalf("no reader slot for %s", rel.Name)
 		}
+		relName := string(rel.Name)
 		rowType := field.Type().Out(0).Elem()
 		field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
 			row := reflect.New(rowType).Elem()
@@ -383,7 +392,11 @@ func catalogAllFakeReaders(t *testing.T, rels []recordrelations.Relation) *recor
 				}
 				switch target.Kind() {
 				case reflect.String:
-					target.SetString("x")
+					val := allowed[relName][rowType.Field(i).Name]
+					if val == "" {
+						val = "x"
+					}
+					target.SetString(val)
 				case reflect.Bool:
 					target.SetBool(false)
 				default:

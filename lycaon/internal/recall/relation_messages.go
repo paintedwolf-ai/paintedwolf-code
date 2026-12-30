@@ -11,21 +11,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Part kinds of message_parts.
-const (
-	partText       = "text"
-	partToolResult = "tool_result"
-	partHandle     = "handle"
-	partContent    = "content"
-	partToolCall   = "tool_call"
-)
-
 type transcriptRow struct {
-	id, role, kind, workerID, createdAt, body string
-	ord, seq                                  int64
-	trust                                     api.ContentTrustTier
-	shortened                                 bool
-	handles, own, parts, calls, result        string
+	id, workerID, createdAt, body string
+	role                          api.MessageRole
+	kind                          api.MessageKind
+	ord, seq                            int64
+	trust                               api.ContentTrustTier
+	shortened                           bool
+	handles, own, parts, calls, result       string
 }
 
 func (r transcriptRow) untrusted() bool { return r.trust.Effective() != api.ContentTrustTierTrusted }
@@ -127,13 +120,13 @@ func (m transcriptRow) split() ([]recordrelations.MessagePartsRow, error) {
 			return nil, err
 		}
 	}
-	first := recordrelations.MessagePartsRow{Kind: partText, Body: &m.body, RowUntrusted: m.untrusted()}
-	if m.role == string(api.MessageRoleTool) {
+	first := recordrelations.MessagePartsRow{Kind: PartKindText, Body: &m.body, RowUntrusted: m.untrusted()}
+	if m.role == api.MessageRoleTool {
 		args, err := argumentText(result.ToolArgs)
 		if err != nil {
 			return nil, err
 		}
-		first.Kind, first.Tool, first.ToolCallId, first.Arguments = partToolResult, optional(result.Tool), optional(result.ToolCallID), args
+		first.Kind, first.Tool, first.ToolCallId, first.Arguments = PartKindToolResult, optional(result.Tool), optional(result.ToolCallID), args
 		if len(own) == 1 {
 			first.HandleId = &own[0]
 			handles = slices.DeleteFunc(handles, func(handle string) bool { return handle == own[0] })
@@ -141,11 +134,11 @@ func (m transcriptRow) split() ([]recordrelations.MessagePartsRow, error) {
 	}
 	parts := []recordrelations.MessagePartsRow{first}
 	for i := range handles {
-		parts = append(parts, recordrelations.MessagePartsRow{Kind: partHandle, HandleId: &handles[i]})
+		parts = append(parts, recordrelations.MessagePartsRow{Kind: PartKindHandle, HandleId: &handles[i]})
 	}
 	for i := range contents {
 		parts = append(parts, recordrelations.MessagePartsRow{
-			Kind: partContent, Body: &contents[i].Content, RowUntrusted: contents[i].TrustTier.Effective() != api.ContentTrustTierTrusted,
+			Kind: PartKindContent, Body: &contents[i].Content, RowUntrusted: contents[i].TrustTier.Effective() != api.ContentTrustTierTrusted,
 		})
 	}
 	for _, call := range calls {
@@ -154,7 +147,7 @@ func (m transcriptRow) split() ([]recordrelations.MessagePartsRow, error) {
 			return nil, err
 		}
 		parts = append(parts, recordrelations.MessagePartsRow{
-			Kind: partToolCall, Tool: optional(call.Name), ToolCallId: optional(call.ID), Arguments: args,
+			Kind: PartKindToolCall, Tool: optional(call.Name), ToolCallId: optional(call.ID), Arguments: args,
 		})
 	}
 	for i := range parts {

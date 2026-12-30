@@ -56,6 +56,7 @@ type session struct {
 	records    *recordsql.Module
 	copyState  *CopyState
 	release    func()
+	empty      bool
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
