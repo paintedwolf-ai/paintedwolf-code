@@ -113,6 +113,12 @@ type ProgramParking struct{ Subscriptions *WaitSubscriptions }
 
 var _ tools.ProgramParking = ProgramParking{}
 
+type unsettledPark struct {
+	winner    awaitstore.Condition
+	interrupt bool
+	deliver   bool
+}
+
 // parkedProgram serializes promotion, completion, and interruption for one wait lease.
 type parkedProgram struct {
 	loop        *WaitSubscriptions
@@ -131,7 +137,7 @@ type parkedProgram struct {
 	pending   *parkedEvent
 	// unsettled is how the wait ended when the store could not record it; the
 	// next event records that instead of its own ending.
-	unsettled *awaitstore.Condition
+	unsettled *unsettledPark
 }
 
 // ParkProgram arms the session's lease on the program's completion once the
@@ -254,16 +260,13 @@ func (p *parkedProgram) acceptEvent(event parkedEvent) (bool, error) {
 
 func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 	store, lease := p.loop.durableWaitStore(), p.lease()
-	if cr := p.loop.cacheRefreshManager(); cr != nil {
-		if lease.ID != "" {
-			cr.SettleLease(p.sessionID, p.agentID, lease.ID)
-		}
-		if event.interrupt {
-			cr.CancelSession(p.sessionID)
-		}
-	}
-	if p.unsettled != nil {
-		event.winner = *p.unsettled
+	p.armed.Lock()
+	unsettled := p.unsettled
+	p.armed.Unlock()
+	if unsettled != nil {
+		event.winner = unsettled.winner
+		event.interrupt = unsettled.interrupt
+		event.deliver = event.deliver || unsettled.deliver
 	} else if event.resume || event.interrupt {
 		event.winner = programWinner(p.programID, awaitstore.OutcomeInterrupted, p.interrupt(event.ctx))
 	}
@@ -274,10 +277,14 @@ func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 			if won, err = store.SettleLease(event.ctx, lease.ID, "resolved", event.winner); err != nil {
 				slog.Warn("parked program's wait not settled", "session", p.sessionID, "lease", lease.ID, "error", err)
 				p.armed.Lock()
-				p.unsettled, p.closing = &event.winner, false
+				p.unsettled = &unsettledPark{winner: event.winner}
+				p.closing = false
 				p.armed.Unlock()
 				return false, err
 			}
+		}
+		if cr := p.loop.cacheRefreshManager(); cr != nil && lease.ID != "" {
+			cr.SettleLease(p.sessionID, p.agentID, lease.ID)
 		}
 		p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
 		if won {
@@ -291,10 +298,17 @@ func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 		if won, err = store.SettleLease(event.ctx, lease.ID, "interrupted", event.winner); err != nil {
 			slog.Warn("parked program's interrupted wait not settled", "session", p.sessionID, "lease", lease.ID, "error", err)
 			p.armed.Lock()
-			p.unsettled, p.closing = &event.winner, false
+			p.unsettled = &unsettledPark{winner: event.winner, interrupt: true, deliver: event.deliver}
+			p.closing = false
 			p.armed.Unlock()
 			return false, err
 		}
+	}
+	if cr := p.loop.cacheRefreshManager(); cr != nil {
+		if lease.ID != "" {
+			cr.SettleLease(p.sessionID, p.agentID, lease.ID)
+		}
+		cr.CancelSession(p.sessionID)
 	}
 	p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
 	if won && event.deliver {
@@ -397,6 +411,24 @@ func (l *WaitSubscriptions) interruptParkedProgramResult(ctx context.Context, se
 		return false, nil
 	}
 	return value.(*parkedProgram).acceptEvent(parkedEvent{
+		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver,
+	})
+}
+
+func (l *WaitSubscriptions) interruptParkedProgramForLease(ctx context.Context, sessionID, leaseID string, deliver bool) (bool, error) {
+	leaseID = strings.TrimSpace(leaseID)
+	if l == nil || leaseID == "" {
+		return false, nil
+	}
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return false, nil
+	}
+	parked := value.(*parkedProgram)
+	if parked.LeaseID() != leaseID {
+		return false, nil
+	}
+	return parked.acceptEvent(parkedEvent{
 		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver,
 	})
 }
