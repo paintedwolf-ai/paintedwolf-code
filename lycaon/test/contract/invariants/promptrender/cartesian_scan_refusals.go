@@ -28,9 +28,9 @@ func scanRefusals() []scanRefusal {
 	one := map[string]any{"scan_id": "scan-1", "status": "running"}
 	pair := map[string]any{"scan_old_status": "complete", "scan_new_status": "running"}
 	out := []scanRefusal{
-		{code: policycode.ScanNotFound, tools: []string{"scan_query", "scan_summary"}, data: one},
-		{code: policycode.ScanNotComplete, tools: []string{"scan_query", "scan_summary"}, data: one},
-		{code: policycode.ScanPassNotFound, tools: []string{"scan_summary"}, data: map[string]any{"pass_id": "pass-1"}},
+		{code: policycode.ScanNotFound, tools: []string{"scan_query", "scan_summary", "scan_pack"}, data: one},
+		{code: policycode.ScanNotComplete, tools: []string{"scan_query", "scan_summary", "scan_pack"}, data: one},
+		{code: policycode.ScanPassNotFound, tools: []string{"scan_summary", "scan_pack"}, data: map[string]any{"pass_id": "pass-1"}},
 	}
 	for _, code := range []policycode.Code{
 		policycode.ScanCompareCoverageIncomplete, policycode.ScanCompareDefinitionMismatch, policycode.ScanCompareFingerprintSchemeMismatch,
@@ -43,7 +43,7 @@ func scanRefusals() []scanRefusal {
 }
 
 var (
-	scanToolNames     = regexp.MustCompile(`\bscan_(?:compare|query|summary|list)\b`)
+	scanToolNames     = regexp.MustCompile(`\bscan_(?:compare|pack|query|summary|list)\b`)
 	scanRelationNames = regexp.MustCompile(`\bscan_[a-z_]+\b`)
 )
 
@@ -71,7 +71,11 @@ func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cel
 					continue
 				}
 				reached[tool] = true
-				rejection := &toolrejection.ToolReject{Code: refusal.code, Data: refusal.data}
+				data := refusal.data
+				if refusal.code == policycode.ScanPassNotFound && tool == "scan_pack" {
+					data = map[string]any{"pass_id": "pass-1", "pass_unavailable_before_receipt": true}
+				}
+				rejection := &toolrejection.ToolReject{Code: refusal.code, Data: data}
 				if queried {
 					cause := &scan.DrilldownReject{Code: refusal.code, Data: refusal.data}
 					rejection = projectpaths.DatabaseStop(shell.RecordsCoded, &shell.StatementError{Index: 1, Err: cause}, shell.Result{Status: 1})
@@ -90,7 +94,7 @@ func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cel
 			}
 		}
 	}
-	for _, tool := range []string{"command", "scan_compare", "scan_query", "scan_summary"} {
+	for _, tool := range []string{"command", "scan_compare", "scan_pack", "scan_query", "scan_summary"} {
 		if !reached[tool] {
 			faults = append(faults, fmt.Errorf("no cell can call %s", tool))
 		}

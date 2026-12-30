@@ -6,6 +6,7 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {argument: scan_ids}
+    - {argument: completion}
 requires_facts: [paintedwolf.database_query, paintedwolf.rejection_code, paintedwolf.scan_id, paintedwolf.status]
 when: paintedwolf.rejection_code == "SCAN_NOT_COMPLETE"
 effect: block
