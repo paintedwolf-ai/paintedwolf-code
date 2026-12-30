@@ -318,16 +318,14 @@ function trackWorkflows(errors?: unknown[]) {
   let hasUnhandled = false;
   return {
     withWorkflow: (fn: () => Promise<void>) => {
-      const task = Promise.resolve()
-        .then(fn)
-        .catch((err) => {
-          if (errors) {
-            errors.push(err);
-          } else if (!hasUnhandled) {
-            hasUnhandled = true;
-            unhandled = err;
-          }
-        });
+      const task = fn().catch((err) => {
+        if (errors) {
+          errors.push(err);
+        } else if (!hasUnhandled) {
+          hasUnhandled = true;
+          unhandled = err;
+        }
+      });
       pending.push(task);
     },
     settle: async () => {
