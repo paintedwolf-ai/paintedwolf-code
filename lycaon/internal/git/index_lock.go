@@ -467,7 +467,7 @@ func (l *indexLock) settleLeft(ctx context.Context) error {
 // copyIndexFile keeps the time of the index: Git reads the files again that
 // are not older than it, and a newer copy would hide an edit made just before.
 func copyIndexFile(index, path string) error {
-	source, err := os.Open(index)
+	source, err := gitrepo.File(index).Open()
 	if os.IsNotExist(err) {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
