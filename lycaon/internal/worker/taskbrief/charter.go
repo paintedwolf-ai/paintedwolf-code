@@ -123,6 +123,15 @@ func Planned(planned *api.WorkerTaskCharter, args map[string]any) (api.WorkerTas
 		return Parse(args)
 	}
 	charter := *planned
+	if field, count, over := spawn.CharterListTooLong(charter); over {
+		return charter, &toolrejection.ToolReject{
+			Code: policycode.ToolArgsInvalid,
+			Data: map[string]any{
+				"field": "brief." + field, "tool": "task", "reason": "brief_list_too_long",
+				"count": count, "max_items": spawn.MaxTaskCharterItems,
+			},
+		}
+	}
 	if strings.TrimSpace(charter.Goal) == "" || len(charter.DoneWhen) == 0 || spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
 		return charter, Invalid("workflow_work_id", "invalid_planned_charter")
 	}
@@ -131,7 +140,7 @@ func Planned(planned *api.WorkerTaskCharter, args map[string]any) (api.WorkerTas
 		if err != nil {
 			return charter, err
 		}
-		charter.SharedContext += "\n\nCoordinator supplement:\n" + spawn.FormatCharter(supplemental)
+		charter.Supplement = &supplemental
 	} else if value, exists := args["shared_context"]; exists {
 		text, ok := value.(string)
 		if !ok || len(text) > 8192 {
@@ -139,7 +148,11 @@ func Planned(planned *api.WorkerTaskCharter, args map[string]any) (api.WorkerTas
 		}
 		charter.SharedContext += "\n\n" + guidance.StripHostBlocks(text)
 	}
-	if len(charter.SharedContext) > 16384 {
+	combinedContextBytes := len(charter.SharedContext)
+	if charter.Supplement != nil {
+		combinedContextBytes += len(charter.Supplement.SharedContext)
+	}
+	if combinedContextBytes > 16384 {
 		return charter, Invalid("shared_context", "combined_context_too_long")
 	}
 	return charter, nil
