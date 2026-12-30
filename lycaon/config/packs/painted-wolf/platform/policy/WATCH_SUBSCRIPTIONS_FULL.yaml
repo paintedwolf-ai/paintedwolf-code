@@ -13,8 +13,8 @@ x-paintedwolf-emit: guard:watch
 message: This session already watches as many queries as it may
 what: Nothing was started, because this session already watches as many queries as it may.
 cause: 'These are the queries that it watches: {{ paintedwolf.watch_reclaimable_handles }}.'
-why: Every watched query is read again whenever its records change.
-fix: End one that is no longer needed with subscribe --stop <handle>, then run the command again.
+why: Each live watch reserves space for its results.
+fix: If a listed watch is no longer needed, use subscribe --stop with its handle before trying again. Otherwise keep the existing watches.
 instead: Do not assume that the query is being watched
 x-paintedwolf-scenarios:
   - id: default

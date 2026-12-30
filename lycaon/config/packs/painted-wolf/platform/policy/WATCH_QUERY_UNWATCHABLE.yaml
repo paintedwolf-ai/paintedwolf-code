@@ -11,11 +11,11 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
 message: Query cannot be watched ({{ paintedwolf.rejection_reason }})
-what: Nothing is being watched, because the host cannot tell when the answer of this query changes ({{ paintedwolf.rejection_reason }}).
-cause: A watched query is one read-only SELECT over tables whose changes the host is told of, and it has to fit --new, --change or neither.
-why: Watching it anyway would miss changes, report ones that did not happen, or be woken by its own reports.
-fix: Change the query so that the reason no longer applies. With --preview it is only checked, and the tables it reads are listed.
-instead: Do not retry the same refused query unchanged
+what: The host refused this query before starting a watch.
+cause: A watch needs one read-only SELECT and a source that can report changes. Only numbered occurrences support --new. A calendar has no retained history.
+why: An ambiguous or incomplete watch can miss changes or report the wrong rows.
+fix: Check the source and the mode. For --new try --since start. For --change use a key that identifies each result row or compare whole rows. Check the revised query with --preview.
+instead: Do not repeat the same refused query unchanged
 x-paintedwolf-scenarios:
   - id: default
     vars:
