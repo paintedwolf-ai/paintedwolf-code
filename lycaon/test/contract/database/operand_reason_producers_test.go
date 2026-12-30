@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -111,6 +112,51 @@ func TestCommandsSayWhyTheyRefuseAWord(t *testing.T) {
 				t.Fatalf("does not say what was expected: %+v", out.Refusal)
 			}
 		})
+	}
+}
+
+// A command refused by the argv binder carries its declared catalog form in
+// expected_form, distinct from a command's own usage self-check.
+func TestBinderOperandRefusalCarriesCatalogArgvForm(t *testing.T) {
+	catalog, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "load command language catalog", err)
+	wantArgv := ""
+	for _, spec := range catalog.Commands {
+		if spec.Name == "head" {
+			wantArgv = spec.Argv
+			break
+		}
+	}
+	if wantArgv == "" || wantArgv == "head" {
+		t.Fatalf("catalog head argv = %q, want declared form beyond bare name", wantArgv)
+	}
+
+	f := newComposedProgramFixture(t)
+	out := callComposedProgram(t, f, "head -n")
+	if out.Refusal == nil || out.Refusal.Code != policycode.CommandOperandInvalid.String() || out.Refusal.DeliveryFailure != nil {
+		t.Fatalf("head -n outcome=%+v refusal=%+v", out, out.Refusal)
+	}
+	if out.Refusal.Details["command"] != "head" || out.Refusal.Details["operand_reason"] != string(projectpaths.OperandArguments) {
+		t.Fatalf("head -n refusal details = %+v", out.Refusal.Details)
+	}
+	if gotForm, _ := out.Refusal.Details["expected_form"].(string); gotForm != wantArgv {
+		t.Fatalf("head -n expected_form = %q, want catalog argv %q", gotForm, wantArgv)
+	}
+	if word, _ := out.Refusal.Details["word"].(string); word != "-n" {
+		t.Fatalf("head -n refused word = %q, want -n", word)
+	}
+
+	// Self-check usage refusal control: dirname validates its own operand count
+	// rather than hitting the missing-option-value binder path.
+	dirnameOut := callComposedProgram(t, f, "dirname one two")
+	if dirnameOut.Refusal == nil || dirnameOut.Refusal.Code != policycode.CommandOperandInvalid.String() || dirnameOut.Refusal.DeliveryFailure != nil {
+		t.Fatalf("dirname one two outcome=%+v refusal=%+v", dirnameOut, dirnameOut.Refusal)
+	}
+	if dirnameOut.Refusal.Details["command"] != "dirname" || dirnameOut.Refusal.Details["operand_reason"] != string(projectpaths.OperandArguments) {
+		t.Fatalf("dirname one two refusal details = %+v", dirnameOut.Refusal.Details)
+	}
+	if gotForm, _ := dirnameOut.Refusal.Details["expected_form"].(string); gotForm == "" || gotForm == "dirname" {
+		t.Fatalf("dirname one two expected_form = %q, want non-bare usage form", gotForm)
 	}
 }
 
