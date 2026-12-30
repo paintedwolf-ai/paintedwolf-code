@@ -15,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hostresources"
+	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/llmtest"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -351,14 +353,18 @@ func redactMessageStorageFixture(_ context.Context, msg api.Message) (api.Messag
 // A phase the coordinator enters with its own tool call is taught on its next
 // model call, even while another kick waits for the next turn start.
 func TestPhaseGuidanceIsDeliveredOnTheNextModelCall(t *testing.T) {
-	st := storetest.New(t, "project-1")
-	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+		Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}},
+	}))
+	mgr := NewHost(st, Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	const phaseGuidance = "claims phase fixture"
 	testutil.FailErr(t, "register phase fixture", engine.Register("kicks/coordinator-security-claims.md", phaseGuidance))
 	mgr.SetPromptEngine(engine)
-	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "project-1")
+	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
+	testdbseed.BindSessionWorkspace(t, st.DB(), sess.ID, t.TempDir())
 	kicks := mgr.Coordinator.Runtime.Kicks()
 	staged := anchor.InformRender(anchor.ComposeDone)
 	kicks.QueueDeferred(sess.ID, staged)
@@ -367,15 +373,32 @@ func TestPhaseGuidanceIsDeliveredOnTheNextModelCall(t *testing.T) {
 	}
 	kicks.QueueDeferredLatest(sess.ID, anchor.PhaseEntered.String(), "coordinator-security-claims")
 
-	msgs, err := mgr.Coordinator.Guidance.TakePhase(t.Context(), sess.ID)
-	testutil.FailErr(t, "take phase guidance", err)
-	if len(msgs) != 1 || msgs[0].Content != phaseGuidance || msgs[0].Visibility != api.MessageVisibilityInternal {
-		t.Fatalf("delivered = %+v, want the claims phase guidance", msgs)
+	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "continue")
+	testutil.FailErr(t, "run prompt with queued phase guidance", err)
+
+	req := rec.LastRequest()
+	foundInRequest := false
+	for _, m := range req.Messages {
+		if strings.Contains(m.Content, phaseGuidance) {
+			foundInRequest = true
+			break
+		}
 	}
-	stored, err := st.Transcript.GetMessage(t.Context(), sess.ID, msgs[0].ID)
-	testutil.FailErr(t, "read delivered guidance", err)
-	if stored.Content != msgs[0].Content {
-		t.Fatal("phase guidance was not persisted")
+	if !foundInRequest {
+		t.Fatalf("next model request did not contain phase guidance %q: %+v", phaseGuidance, req.Messages)
+	}
+
+	storedMsgs, err := st.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read persisted transcript", err)
+	foundPersisted := false
+	for _, m := range storedMsgs {
+		if m.Content == phaseGuidance && m.Visibility == api.MessageVisibilityInternal {
+			foundPersisted = true
+			break
+		}
+	}
+	if !foundPersisted {
+		t.Fatalf("phase guidance was not persisted as internal transcript message: %+v", storedMsgs)
 	}
 	if again, err := mgr.Coordinator.Guidance.TakePhase(t.Context(), sess.ID); err != nil || len(again) != 0 {
 		t.Fatalf("second take = %+v %v, want the guidance delivered once", again, err)
