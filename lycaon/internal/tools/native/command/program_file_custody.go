@@ -456,7 +456,12 @@ func (o *fileOrigins) changes(readStored func() (evidence.RecordedOrigins, error
 	}
 	for _, file := range slices.Sorted(maps.Keys(entries)) {
 		entry := entries[file]
-		content := entries.of(file, stored)
+		// A replacement records only its own content. Concurrent origins
+		// remain visible independently and pending writes can still fail.
+		content := entry.content
+		if entry.joined {
+			content = entries.of(file, stored)
+		}
 		if !content.Held && !entries.hidesOrigin(file, stored) {
 			continue
 		}

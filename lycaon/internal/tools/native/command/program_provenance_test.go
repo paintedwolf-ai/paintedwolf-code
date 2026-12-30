@@ -1118,8 +1118,8 @@ func TestARedirectReleasesItsStageWhenOriginReadsFail(t *testing.T) {
 
 func TestARedirectCannotClearAnotherWritersLaterContent(t *testing.T) {
 	ctx := t.Context()
-	for _, folder := range []bool{false, true} {
-		t.Run(fmt.Sprintf("folder=%t", folder), func(t *testing.T) {
+	for _, tc := range []struct{ folder, committed bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("folder=%t/committed=%t", tc.folder, tc.committed), func(t *testing.T) {
 			database := testdbfixture.Open(t, "writes.db")
 			testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
 			st := sessionstore.NewSQL(database)
@@ -1130,8 +1130,8 @@ func TestARedirectCannotClearAnotherWritersLaterContent(t *testing.T) {
 			old := evidence.FileOrigin{Path: name, URLs: []string{"https://old.example/page"}}
 			_, err := st.Evidence.CommitProgramHTTPProvenance(ctx, target, evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{old}})
 			testutil.FailErr(t, "seed old content", err)
-			current := evidence.FileOrigin{Path: name, External: true, URLs: []string{}, Folder: folder}
-			if folder {
+			current := evidence.FileOrigin{Path: name, External: true, URLs: []string{}, Folder: tc.folder}
+			if tc.folder {
 				current.Path = "dir"
 			}
 			change := evidence.ProgramHTTPProvenance{DirectWriteID: "other", Tool: "python", Origins: []evidence.FileOrigin{current}}
@@ -1149,8 +1149,23 @@ func TestARedirectCannotClearAnotherWritersLaterContent(t *testing.T) {
 				}
 			}
 			check("pending")
+			local, err := run.programHTTPProvenance(ctx)
+			testutil.FailErr(t, "collect local origins", err)
+			_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, target, local)
+			testutil.FailErr(t, "commit local content", err)
+			check("still pending")
+			if !tc.committed {
+				change.Origins = []evidence.FileOrigin{}
+			}
 			_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, target, change)
-			testutil.FailErr(t, "commit concurrent content", err)
+			testutil.FailErr(t, "settle concurrent content", err)
+			fresh := newInterleavingRun(st, "session", dir)
+			if got := mustLookupCustody(t, fresh, []string{name}); got.Held != tc.committed || len(got.URLs) != 0 {
+				t.Fatalf("after settlement got %+v, want outside=%t without an address", got, tc.committed)
+			}
+			if !tc.committed {
+				return
+			}
 			check("committed")
 			// A later local write covers both committed records.
 			redirect.StagedOutput = publishedOutput{}
