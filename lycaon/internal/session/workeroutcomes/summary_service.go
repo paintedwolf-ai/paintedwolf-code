@@ -13,7 +13,7 @@ import (
 )
 
 type SummaryLimits interface {
-	WorkerSummaryMaxChars(context.Context, *api.Session) int
+	WorkerSummaryMaxChars(context.Context, *api.Session) (int, error)
 }
 type SummaryDecisions interface {
 	GetByJob(context.Context, string) (api.WorkerDecisionRequest, bool, error)

@@ -157,8 +157,8 @@ func TestLoopWakeDeniedWhileHostObligationHeld(t *testing.T) {
 			return &api.Session{ID: "sess-ob"}, nil
 		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.DefaultSessionLimits()
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
 		},
 		ParentWorkerReading: idleParentReading,
 		WorkflowSource: workflowFixturePorts(hostObligationParkWF{
@@ -310,8 +310,8 @@ func TestLoopWakeBusyUsesPromptExecutionNotVisibleTurnStatus(t *testing.T) {
 			return &api.Session{ID: "sess-live", Status: api.SessionStatusBusy}, nil
 		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.DefaultSessionLimits()
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
 		},
 		ParentWorkerReading: idleParentReading,
 		WorkflowSource:      workflowFixturePorts(activeLoopWorkflow{}),
@@ -341,8 +341,8 @@ func TestUserTurnSettlementClaimOrdersLaterWakeAfterBoundary(t *testing.T) {
 			return &api.Session{ID: "sess-settling", Status: api.SessionStatusBusy}, nil
 		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.DefaultSessionLimits()
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
 		},
 		ParentWorkerReading: idleParentReading,
 		WorkflowSource:      workflowFixturePorts(activeLoopWorkflow{}),

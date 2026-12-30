@@ -35,11 +35,11 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 			d.IsCoordinatorSession = func(context.Context, *api.Session) bool { return false }
 		}, want: api.SessionStatusIdle},
 		{name: "disabled loop", deny: func(d *loopwake.LoopDeps) {
-			d.Limits = func(context.Context, *api.Session) settings.SessionLimits {
+			d.Limits = func(context.Context, *api.Session) (settings.SessionLimits, error) {
 				limits := settings.DefaultSessionLimits()
 				disabled := false
 				limits.CoordinatorLoop = &disabled
-				return limits
+				return limits, nil
 			}
 		}, want: api.SessionStatusIdle},
 		{name: "already escalated", deny: func(d *loopwake.LoopDeps) {

@@ -345,7 +345,11 @@ func TestPromptHistoryOverflowNeverLoadsFullTranscript(t *testing.T) {
 	loaded, err := mgr.Runner.History.Load(t.Context(), sess)
 	testutil.FailErr(t, "load bounded history", err)
 	// The bound follows the window the session resolves, plus two coverage notices and the active request.
-	bound := history.TailRows(mgr.Runner.History.Limits.Compaction(t.Context(), sess)) + 3
+	resolvedLimits, lookupErr := mgr.Runner.History.Limits.Compaction(t.Context(), sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	bound := history.TailRows(resolvedLimits) + 3
 	if len(loaded) > bound || len(loaded) >= len(rows) || probe.fullReads != 0 {
 		t.Fatalf("unbounded prompt load: rows=%d bound=%d full reads=%d", len(loaded), bound, probe.fullReads)
 	}

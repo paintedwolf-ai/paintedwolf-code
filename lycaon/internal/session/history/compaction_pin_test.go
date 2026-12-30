@@ -26,8 +26,15 @@ func TestCompactionSessionInfoUsesOriginalCurrentRequestForRelevance(t *testing.
 		{Role: api.MessageRoleUser, Content: "host wake", Visibility: api.MessageVisibilityInternal},
 	}
 
-	info := mgr.sessionInfo(context.Background(), sess, originals)
-	if info.MaxToolSpillBytes != mgr.Limits.Effective(t.Context(), sess).MaxToolSpillBytes {
+	info, err := mgr.sessionInfo(context.Background(), sess, originals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedLimits, lookupErr := mgr.Limits.Effective(t.Context(), sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if info.MaxToolSpillBytes != resolvedLimits.MaxToolSpillBytes {
 		t.Fatal("transcript compaction lost the session spill bound")
 	}
 	if info.LatestUserRequestID != "request" {

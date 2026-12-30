@@ -193,9 +193,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 				}
 				return append([]string(nil), paths...), nil
 			},
-			OverlayRootPaths: func(ctx context.Context, sess *api.Session) []string {
-				return m.Workspace.SettingsRoots(ctx, sess)
-			},
+			OverlayRootPaths: m.Workspace.SettingsRoots,
 			ToolObserved:     m.Loading.ObserveToolCall,
 			WebSearchEnabled: m.WebSearchEnabled,
 			CoordinatorFrame: m.Frame,
@@ -224,7 +222,11 @@ func (m *Context) Build() promptloop.ContextDeps {
 		if m.Policy.MCP == nil {
 			return nil
 		}
-		return m.Policy.MCP.ToolLoadingModes(ctx, m.Workspace.SettingsPath(ctx, sess))
+		projectDir, err := m.Workspace.SettingsPath(ctx, sess)
+		if err != nil {
+			return nil
+		}
+		return m.Policy.MCP.ToolLoadingModes(ctx, projectDir)
 	}
 
 	if m.Prompts != nil {

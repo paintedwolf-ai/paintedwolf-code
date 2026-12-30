@@ -146,7 +146,11 @@ func TestUnknownWindowAbsentDeciderFitsFloorAndMatchesOracle(t *testing.T) {
 	gittest.InitCommit(t, dir, "fixture")
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{ProviderID: "openai-compatible", Model: "unknown-deployment-model"}, dir)
 	contractcheck.FailErr(t, "create session", err)
-	if got := h.Sessions.Manager.Limits.Compaction(ctx, sess).ModelContextWindow; got != 24576 {
+	resolvedBudget, lookupErr := h.Sessions.Manager.Limits.Compaction(ctx, sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if got := resolvedBudget.ModelContextWindow; got != 24576 {
 		t.Fatalf("unknown model live budget = %d, want 24576 (75%% of 32768 fallback)", got)
 	}
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect current state")

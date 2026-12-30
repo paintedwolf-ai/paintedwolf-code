@@ -378,7 +378,10 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	}
 	setup.limits = settings.DefaultSessionLimits()
 	if l.Context.Deps.Limits != nil {
-		setup.limits = l.Context.Deps.Limits(ctx, setup.sess)
+		setup.limits, err = l.Context.Deps.Limits(ctx, setup.sess)
+		if err != nil {
+			return nil, err
+		}
 	}
 	err = l.Context.refreshCoordinatorSurface(
 		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state)
@@ -434,7 +437,11 @@ func (l *promptContext) refreshCoordinatorSurface(
 	}
 	st.coordinatorFrame.ProjectRootCount = l.projectRootCount(ctx, sess)
 	if l.Deps.OverlayRootPaths != nil {
-		st.coordinatorFrame.OverlayRootPaths = append([]string(nil), l.Deps.OverlayRootPaths(ctx, sess)...)
+		paths, err := l.Deps.OverlayRootPaths(ctx, sess)
+		if err != nil {
+			return err
+		}
+		st.coordinatorFrame.OverlayRootPaths = append([]string(nil), paths...)
 	}
 	profile, _ := l.resolveTurnProfile(ctx, sess, st.history, st.coordinatorFrame)
 	l.pinTurnSurface(st, sessionID, profile.SurfaceID)

@@ -19,8 +19,8 @@ func (chatSpend) ClearSpendWarning(context.Context, string) error               
 
 type oneDollar struct{}
 
-func (oneDollar) Effective(context.Context, *api.Session) settings.SessionLimits {
-	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 1}
+func (oneDollar) Effective(context.Context, *api.Session) (settings.SessionLimits, error) {
+	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 1}, nil
 }
 
 // The ceiling of a chat holds for every worker in it, at any depth.

@@ -484,8 +484,8 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 	buildTestLoop := func(maxBytes int, appended *[]api.Message) *PromptLoop {
 		return NewPromptLoopForTest(PromptLoopDeps{
 			Context: ContextDeps{
-				Limits: func(context.Context, *api.Session) settings.SessionLimits {
-					return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: 64 << 10}
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: 64 << 10}, nil
 				},
 			},
 			Projection: ProjectionDeps{

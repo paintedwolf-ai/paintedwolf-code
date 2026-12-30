@@ -343,7 +343,11 @@ func (m *Service) ObserveMintedCredential(ctx context.Context, sess *api.Session
 	if source == nil {
 		return
 	}
-	hit, ok := source.MintedCredentialRule(hitl.ProposedAction{Scope: hitl.ActionScope{ProjectDir: m.workspace.SettingsPath(ctx, sess),
+	projectDir, err := m.workspace.SettingsPath(ctx, sess)
+	if err != nil {
+		return
+	}
+	hit, ok := source.MintedCredentialRule(hitl.ProposedAction{Scope: hitl.ActionScope{ProjectDir: projectDir,
 		SessionID: sess.ID}, Invocation: hitl.ActionInvocation{Tool: tool,
 		Args: args},
 	})

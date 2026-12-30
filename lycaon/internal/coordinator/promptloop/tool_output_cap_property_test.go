@@ -52,8 +52,8 @@ func TestEveryCatalogToolResultIsFittedToItsCap(t *testing.T) {
 	}
 	dataDir := t.TempDir()
 	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.SessionLimits{MaxToolResultBytes: capPropertyResultBytes, MaxToolSpillBytes: capPropertySpillBytes}
+		Context: ContextDeps{Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.SessionLimits{MaxToolResultBytes: capPropertyResultBytes, MaxToolSpillBytes: capPropertySpillBytes}, nil
 		}},
 		Closeout: CloseoutDeps{HintConfig: loadCoordinatorTestHintConfig(t)},
 		Tools:    ToolsDeps{PolicyCode: stockPolicyCode, DataDir: dataDir},
@@ -172,8 +172,8 @@ func newFramingBoundaryPromptLoop(t *testing.T, maxBytes int) (*PromptLoop, stri
 	t.Helper()
 	dataDir := t.TempDir()
 	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: capPropertySpillBytes}
+		Context: ContextDeps{Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: capPropertySpillBytes}, nil
 		}},
 		Closeout: CloseoutDeps{HintConfig: loadCoordinatorTestHintConfig(t)},
 		Tools:    ToolsDeps{PolicyCode: stockPolicyCode, DataDir: dataDir},

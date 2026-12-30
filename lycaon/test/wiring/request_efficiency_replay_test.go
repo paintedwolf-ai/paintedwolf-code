@@ -723,7 +723,11 @@ waitPark:
 	}
 
 	// The stored view may have advanced since this request was fitted.
-	window := histSvc.Limits.Compaction(ownerCtx, sess).ModelContextWindow
+	resolvedBudget, lookupErr := histSvc.Limits.Compaction(ownerCtx, sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	window := resolvedBudget.ModelContextWindow
 	if got, cap := tokenest.EstimateDefault(resumedContinuation.Content), compaction.ContinuationRenderBudget(window); got > cap {
 		t.Fatalf("resumed continuation exceeded receiver budget: got=%d cap=%d", got, cap)
 	}

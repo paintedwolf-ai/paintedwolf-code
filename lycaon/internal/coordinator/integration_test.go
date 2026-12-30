@@ -288,7 +288,7 @@ func TestBuildCompletionMessagesWorkerLeg(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:  func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		Workers: assembly.Workers{Leg: stubWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg-1", Checklist: []string{"step"}}}},
 	}
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{AssemblyDeps: func() assembly.AssemblyDeps { return withFixtureReader(deps) }})
@@ -356,7 +356,7 @@ func TestSessionPromptCacheSecondIterationKeepsRunContext(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts:          pe,
 		Injects:          prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:           func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		CoordinatorFrame: stubCoordCtx{ctx: api.CoordinatorRunContext{WorkflowID: "wf-1", CoordinatorBrief: "b"}},
 	}
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{AssemblyDeps: func() assembly.AssemblyDeps { return withListedFixtureReader(deps, prompttest.CoordinatorTools) }})
@@ -382,7 +382,7 @@ func TestAssemblyImplementSpawnInjectWithoutWorkflow(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:  func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		CoordinatorFrame: stubCoordCtx{ctx: api.CoordinatorRunContext{
 			AllowedAgents: spawn.AmbientAllowedAgents(),
 		}},
@@ -416,7 +416,7 @@ func TestAssemblyWorkflowSessionIncludesSpawnRoster(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:  func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		CoordinatorFrame: stubCoordCtx{ctx: api.CoordinatorRunContext{
 			WorkflowID:    "implement",
 			CurrentPhase:  "work",
@@ -459,7 +459,7 @@ func TestAssemblyImplementSpawnInjectEveryIteration(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:  func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		CoordinatorFrame: stubCoordCtx{ctx: api.CoordinatorRunContext{
 			AllowedAgents: spawn.AmbientAllowedAgents(),
 		}},
@@ -519,7 +519,7 @@ func TestAssemblyWorkerLegInjectUsesRenderer(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:  func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		Workers: assembly.Workers{Leg: stubWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg-1", PhaseID: "implement", Checklist: []string{"step"}}}},
 		Board:   boardEng,
 	}
@@ -575,7 +575,7 @@ func TestBoardInjectHashViaAssembly(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts:          pe,
 		Injects:          prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:           func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		CoordinatorFrame: stubCoordCtx{ctx: api.CoordinatorRunContext{WorkflowID: "plan", CurrentPhase: "stub"}},
 		Board:            boardEng,
 	}
@@ -684,7 +684,7 @@ func TestTransitionInjectOncePerPromptTurn(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts:        pe,
 		Injects:        prompts.NewInjectRenderer(pe),
-		Limits:         func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:         func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		ExecutionModes: store,
 		ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 			return surface.ImplementSessionState{WorkersInFlight: 1, PendingOverlayIDs: []string{}}

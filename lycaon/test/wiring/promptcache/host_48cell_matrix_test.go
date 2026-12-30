@@ -750,7 +750,11 @@ func observeBoot(t *testing.T, ctx context.Context, h *wiring.Harness, sessID st
 	t.Helper()
 	sess, err := h.Store.Sessions.Get(ctx, sessID)
 	testutil.FailErr(t, "load session for its compaction window", err)
-	rec.ObserveCompactionWindow(h.Sessions.Manager.Limits.Compaction(ctx, sess).ModelContextWindow)
+	resolvedBudget, lookupErr := h.Sessions.Manager.Limits.Compaction(ctx, sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	rec.ObserveCompactionWindow(resolvedBudget.ModelContextWindow)
 	ledger.bind(h)
 }
 

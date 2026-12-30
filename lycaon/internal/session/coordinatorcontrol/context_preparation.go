@@ -80,7 +80,10 @@ func (m *Service) projectIdleRequest(ctx context.Context, sess *api.Session) (*l
 		return nil, emptyReq, false, nil
 	}
 	service := m.Model.LLMService
-	overlayRoots := m.Model.Workspace.SettingsRoots(ctx, sess)
+	overlayRoots, err := m.Model.Workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return nil, emptyReq, false, err
+	}
 	selection, err := service.Router.WithOverlayRoots(overlayRoots).ResolveSession(ctx, sess)
 	if err != nil {
 		return nil, emptyReq, false, err

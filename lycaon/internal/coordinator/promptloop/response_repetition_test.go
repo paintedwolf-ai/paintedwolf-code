@@ -170,10 +170,10 @@ func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
 
 		deps := promptloop.StoreDeps(messages)
 		deps.Model.LLM = &scriptedToolSequenceClient{turns: turns}
-		deps.Context.Limits = func(context.Context, *api.Session) settings.SessionLimits {
+		deps.Context.Limits = func(context.Context, *api.Session) (settings.SessionLimits, error) {
 			lim := settings.DefaultSessionLimits()
 			lim.MaxIterations = loopguard.DoomLoopMaxAttempts + 8
-			return lim
+			return lim, nil
 		}
 		deps.Context.Tools = reg
 		deps.Context.Policy = &fixedToolPolicy{metas: []tools.ToolMeta{

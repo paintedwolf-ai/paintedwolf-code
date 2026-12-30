@@ -18,7 +18,11 @@ func (m *Service) PromptRootRows(ctx context.Context, sess *api.Session) ([]map[
 	if m == nil || sess == nil {
 		return nil, 0, "", 0
 	}
-	refs, err := m.checkedWorktreeRoots(ctx, sess, m.project(ctx, sess.ProjectID).SourceRoots())
+	p, err := m.project(ctx, sess.ProjectID)
+	if err != nil {
+		return nil, 0, "", 0
+	}
+	refs, err := m.checkedWorktreeRoots(ctx, sess, p.SourceRoots())
 	if err != nil {
 		return nil, 0, "", 0
 	}

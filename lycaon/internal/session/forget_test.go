@@ -399,13 +399,19 @@ agent_pool:
 	mgr.Limits.SetProvider(settings.ProjectLimitsAdapter{Store: limStore})
 
 	sess := &api.Session{WorkspacePath: tmp}
-	got := mgr.Limits.Effective(t.Context(), sess)
+	got, lookupErr := mgr.Limits.Effective(t.Context(), sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if got.MaxToolResultBytes != 524288 || got.MaxCoordinatorLoopCycles != 256 {
 		t.Fatalf("kimi derived limits = bytes %d cycles %d", got.MaxToolResultBytes, got.MaxCoordinatorLoopCycles)
 	}
 
 	testutil.FailErr(t, "PutGlobal overlay", limStore.PutGlobal(settings.SessionLimits{MaxToolResultBytes: 99999}))
-	got = mgr.Limits.Effective(t.Context(), sess)
+	got, lookupErr = mgr.Limits.Effective(t.Context(), sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if got.MaxToolResultBytes != 99999 {
 		t.Fatalf("overlay MaxToolResultBytes = %d want 99999", got.MaxToolResultBytes)
 	}

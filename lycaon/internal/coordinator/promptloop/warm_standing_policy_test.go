@@ -521,7 +521,7 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 		Context: ContextDeps{
 			Tools:            reg,
 			Policy:           policy,
-			Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits:           func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
 			LoadedTools:      ledger.Active,
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {

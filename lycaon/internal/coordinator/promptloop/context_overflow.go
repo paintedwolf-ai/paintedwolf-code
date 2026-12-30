@@ -15,8 +15,9 @@ func (l *modelTurn) effectiveCompactionConfig(ctx context.Context, sess *api.Ses
 	var cfg compaction.CompactionConfig
 	hasConfig := false
 	if l != nil && l.Deps.CompactionConfig != nil {
-		cfg = l.Deps.CompactionConfig(ctx, sess)
-		hasConfig = true
+		var err error
+		cfg, err = l.Deps.CompactionConfig(ctx, sess)
+		hasConfig = err == nil
 	}
 	return cfg, hasConfig
 }

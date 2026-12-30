@@ -45,10 +45,18 @@ func capturePolicyFacts(ctx context.Context, deps EngineDeps, sess *api.Session)
 		}
 		facts.postureRules = postureRulesForSession(ctx, deps, sess)
 		if deps.ProjectRootCount != nil && sess != nil {
-			facts.projectRootCount = deps.ProjectRootCount(ctx, sess)
+			var err error
+			facts.projectRootCount, err = deps.ProjectRootCount(ctx, sess)
+			if err != nil {
+				return facts, err
+			}
 		}
 		if deps.OverlayRootPaths != nil && sess != nil {
-			facts.overlayRootPaths = deps.OverlayRootPaths(ctx, sess)
+			var err error
+			facts.overlayRootPaths, err = deps.OverlayRootPaths(ctx, sess)
+			if err != nil {
+				return facts, err
+			}
 		}
 	}
 	if agents, ok := TaskSpawnAllowlistFromContext(ctx); ok {

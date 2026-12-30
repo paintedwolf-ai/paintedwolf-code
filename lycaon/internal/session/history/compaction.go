@@ -76,7 +76,10 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	if err != nil {
 		return false, false, nil
 	}
-	info := m.sessionInfo(ctx, sess, originals)
+	info, err := m.sessionInfo(ctx, sess, originals)
+	if err != nil {
+		return false, false, nil
+	}
 	if priorOK {
 		info.PriorContinuation = effectivePriorContinuation(priorView, priorPending)
 	}
@@ -174,7 +177,10 @@ func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCo
 			return
 		}
 	}
-	info := m.sessionInfo(ctx, sess, view.Messages)
+	info, err := m.sessionInfo(ctx, sess, view.Messages)
+	if err != nil {
+		return
+	}
 	info.PriorContinuation = snapshot.Continuation
 	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), info, nil, snapshot)
 }
@@ -268,7 +274,11 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 			view.Continuation = prior.Continuation
 			if pending != nil {
 				if candidate, replaced := replaceCarriedCompactionSummary(view.Messages, prior.Messages, pending.Messages); replaced {
-					fits, fitErr := compaction.ProjectionDoesNotGrow(m.sessionInfo(ctx, sess, originals), view.Messages, candidate)
+					info, err := m.sessionInfo(ctx, sess, originals)
+					if err != nil {
+						return err
+					}
+					fits, fitErr := compaction.ProjectionDoesNotGrow(info, view.Messages, candidate)
 					if fitErr != nil {
 						return fitErr
 					}
@@ -300,17 +310,28 @@ func (m *Service) ScheduleChunks(ctx context.Context, sess *api.Session) error {
 	return nil
 }
 
-func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals []api.Message) compaction.SessionInfo {
-	projectDir, _ := m.Workspace.ActivePath(ctx, sess)
+func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals []api.Message) (compaction.SessionInfo, error) {
+	projectDir, err := m.Workspace.ActivePath(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
+	roots, err := m.Workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
+	limits, err := m.Limits.Effective(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
 	info := compaction.SessionInfo{
 		ID:                   sess.ID,
 		AgentType:            sess.AgentType,
 		ParentSessionID:      sess.ParentSessionID,
 		ProjectID:            sess.ProjectID,
 		ProjectDir:           projectDir,
-		SettingsRoots:        m.Workspace.SettingsRoots(ctx, sess),
+		SettingsRoots:        roots,
 		HostDataDir:          project.HostDataDir(m.dataDir, sess.ProjectID),
-		MaxToolSpillBytes:    m.Limits.Effective(ctx, sess).MaxToolSpillBytes,
+		MaxToolSpillBytes:    limits.MaxToolSpillBytes,
 		Posture:              sess.Posture,
 		CompactionGeneration: sess.CompactionGeneration,
 		RecallAvailable:      m.recallAvailable(ctx, sess),
@@ -366,7 +387,7 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		info.CurrentRequest = &request
 		info.LatestUserRequestID = request.ID
 	}
-	return info
+	return info, nil
 }
 
 // model uses the same routed selection as the receiving coordinator.
@@ -377,7 +398,11 @@ func (m *Service) Model(ctx context.Context, sess *api.Session) (string, string)
 	if m.router != nil {
 		var roots []string
 		if m.Workspace != nil {
-			roots = m.Workspace.SettingsRoots(ctx, sess)
+			var err error
+			roots, err = m.Workspace.SettingsRoots(ctx, sess)
+			if err != nil {
+				return "", ""
+			}
 		}
 		selection, err := m.router.WithOverlayRoots(roots).ResolveSession(ctx, sess)
 		if err == nil && selection != nil {
@@ -429,7 +454,10 @@ func (m *Service) compactionConfig(ctx context.Context, sess *api.Session) compa
 	}
 	resolved := *sess
 	resolved.ProviderID, resolved.Model = m.Model(ctx, sess)
-	cfg := m.Limits.Compaction(ctx, &resolved)
+	cfg, err := m.Limits.Compaction(ctx, &resolved)
+	if err != nil {
+		return compaction.CompactionConfig{}
+	}
 	if sess.IsWorkerChild() {
 		cfg = compaction.WorkerChildCompactionConfig(cfg)
 	}

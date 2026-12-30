@@ -46,9 +46,9 @@ type EngineDeps struct {
 	RejectFormatter  *guidance.ToolRejectFormatter
 	BlockPlane       *toolfeedback.BlockPlane
 	PreInvoke        PreInvokeGuard
-	ProjectRootCount func(context.Context, *api.Session) int
-	ProjectChat      func(context.Context, *api.Session) bool
-	OverlayRootPaths func(context.Context, *api.Session) []string
+	ProjectRootCount func(context.Context, *api.Session) (int, error)
+	ProjectChat      func(context.Context, *api.Session) (bool, error)
+	OverlayRootPaths func(context.Context, *api.Session) ([]string, error)
 	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
@@ -84,13 +84,21 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		filter.ProjectRootCount = roots
 		filter.Rootless = roots == 0
 	} else if e.deps.ProjectRootCount != nil && sess != nil {
-		filter.ProjectRootCount = e.deps.ProjectRootCount(ctx, sess)
+		count, err := e.deps.ProjectRootCount(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		filter.ProjectRootCount = count
 		filter.Rootless = filter.ProjectRootCount == 0
 	}
 	if profileID != toolcontract.CoordinatorProfileID {
 		filter.OmitStandingDraft = true
 	} else if e.deps.ProjectChat != nil && sess != nil {
-		filter.OmitStandingDraft = !e.deps.ProjectChat(ctx, sess)
+		belongs, err := e.deps.ProjectChat(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		filter.OmitStandingDraft = !belongs
 	} else if sess != nil && strings.TrimSpace(sess.ProjectID) == "" {
 		filter.OmitStandingDraft = true
 	}

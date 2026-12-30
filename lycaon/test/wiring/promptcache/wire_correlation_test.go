@@ -398,7 +398,10 @@ func verifySessionAndPlannerBinding(t *testing.T, ctx context.Context, h *wiring
 		t.Fatalf("persisted session binding = (%q, %q), want (%q, %q)", persisted.ProviderID, persisted.Model, client.providerID, client.modelID)
 	}
 
-	gotCfg := h.Sessions.Manager.Limits.Compaction(ctx, persisted)
+	gotCfg, lookupErr := h.Sessions.Manager.Limits.Compaction(ctx, persisted)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	wantSource := windowSource
 	if wantSource == "" {
 		wantSource = compaction.WindowSourceAuto

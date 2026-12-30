@@ -29,7 +29,7 @@ func TestProjectPromptCatalogIsolation(t *testing.T) {
 		SessionView: func(_ context.Context, sess *api.Session) *catalogview.View {
 			return &catalogview.View{Catalog: catalogs[sess.ProjectID]}
 		},
-		ProjectOverlayRootPaths: func(context.Context, *api.Session) []string { return nil },
+		ProjectOverlayRootPaths: func(context.Context, *api.Session) ([]string, error) { return nil, nil },
 	}))
 	for _, projectID := range []string{"a", "b", "a"} {
 		sess := &api.Session{ID: "session-" + projectID, ProjectID: projectID}

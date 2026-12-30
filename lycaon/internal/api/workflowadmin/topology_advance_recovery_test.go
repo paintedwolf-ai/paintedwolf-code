@@ -179,7 +179,7 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:     func(context.Context, *wire.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -333,7 +333,7 @@ func TestNonAdvanceTopologyFailureUnparksWithoutAdvanceHeldNudge(t *testing.T) {
 	)
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:     func(context.Context, *wire.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -429,7 +429,7 @@ func TestCommittedAdvanceWithFailingEntryHookStartsNextPhaseWithoutAdvanceHeldNu
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:     func(context.Context, *wire.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -540,7 +540,7 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:     func(context.Context, *wire.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -715,7 +715,7 @@ func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:     func(context.Context, *wire.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -817,7 +817,7 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 	)
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:     func(context.Context, *wire.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -916,7 +916,7 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 	})
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:     func(context.Context, *wire.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},

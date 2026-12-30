@@ -127,7 +127,10 @@ func TestCompactionColdStartReservesStaticStack(t *testing.T) {
 	}
 	receiver := *sess
 	receiver.ProviderID, receiver.Model = mgr.Runner.History.Model(ctx, sess)
-	cfg := mgr.Runner.History.Limits.Compaction(ctx, &receiver)
+	cfg, lookupErr := mgr.Runner.History.Limits.Compaction(ctx, &receiver)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	want := transcript + cfg.ColdStartOverhead(compaction.ResolveColdStartOverhead(""))
 	if got != want {
 		t.Fatalf("cold-start budget = %d want %d", got, want)

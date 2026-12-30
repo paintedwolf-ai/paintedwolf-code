@@ -48,7 +48,7 @@ type WorkerToolAffordances struct {
 }
 
 type ContextDeps struct {
-	Limits                func(context.Context, *api.Session) settings.SessionLimits
+	Limits                func(context.Context, *api.Session) (settings.SessionLimits, error)
 	Tools                 tools.ToolRegistry
 	RootSessionID         func(ctx context.Context, sessionID string) string
 	ResolveEffectiveMode  func(ctx context.Context, sessionID string) (store.RootAuthority, error)
@@ -97,7 +97,7 @@ type ContextSurfaceDeps struct {
 	WebSearchEnabled                func() bool
 	CoordinatorFrame                inject.CoordinatorTurnFrameSource
 	CoordinatorPostureRules         func(ctx context.Context, sess *api.Session) ([]string, error)
-	OverlayRootPaths                func(ctx context.Context, sess *api.Session) []string
+	OverlayRootPaths                func(ctx context.Context, sess *api.Session) ([]string, error)
 	MCPAlwaysLoad                   func(context.Context, *api.Session) map[string]bool
 	SetPromptTurnSurface            func(sessionID, surfaceID string)
 	ToolObserved                    func(ctx context.Context, sess *api.Session, toolCtx tools.ToolContext, tool string)
@@ -112,7 +112,7 @@ type ModelDeps struct {
 	LLM                              modelcall.LLMClient
 	LLMService                       *llm.Service
 	Cost                             cost.CostTracker
-	CompactionConfig                 func(ctx context.Context, sess *api.Session) compaction.CompactionConfig
+	CompactionConfig                 func(ctx context.Context, sess *api.Session) (compaction.CompactionConfig, error)
 	RecordCompactionTokenObservation func(sessionID, providerID, model string, reportedPromptTokens, transcriptEstimate int)
 	CompactAfterContextOverflow      func(ctx context.Context, sess *api.Session, history []api.Message, reportedWindow int) ([]api.Message, error)
 	SessionAreasFor                  func(ctx context.Context, sessionID string) projectroot.SessionAreas

@@ -92,7 +92,11 @@ func TestSettingsRoundTripE2E(t *testing.T) {
 	testSettingsModelPolicy(t, base)
 	testSettingsApprovals(t, base)
 	testSettingsLimits(t, base, func() settings.SessionLimits {
-		return h.Sessions.Manager.Limits.Effective(t.Context(), &wire.Session{ID: "settings-roundtrip"})
+		resolvedLimits, lookupErr := h.Sessions.Manager.Limits.Effective(t.Context(), &wire.Session{ID: "settings-roundtrip"})
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
+		return resolvedLimits
 	})
 }
 

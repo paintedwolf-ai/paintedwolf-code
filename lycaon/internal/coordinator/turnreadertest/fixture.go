@@ -62,7 +62,7 @@ func (f Fixture) TurnReader(ctx context.Context, sess *api.Session, history []ap
 	loop := promptloop.ContextDeps{
 		Policy: toolpolicy.NewEngine(toolpolicy.EngineDeps{
 			ToolLister:       lister{sess: sess, list: f.Lister},
-			ProjectRootCount: func(context.Context, *api.Session) int { return host.RootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return host.RootCount, nil },
 		}),
 		ImplementSessionState: f.ImplementState,
 		LoadedTools:           f.Loaded,

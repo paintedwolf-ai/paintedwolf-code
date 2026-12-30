@@ -196,7 +196,7 @@ type incidentPolicyRoots struct {
 	roots []projectroot.RootRef
 }
 
-func (r incidentPolicyRoots) Applies(context.Context, string, *api.Session) bool { return true }
+func (r incidentPolicyRoots) Applies(context.Context, string, *api.Session) (bool, error) { return true, nil }
 func (r incidentPolicyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return r.roots, nil
 }
@@ -265,7 +265,7 @@ func TestCredentialUnforcedControlAndSeparateCallIdentities(t *testing.T) {
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			Tools:  reg,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
@@ -553,7 +553,7 @@ func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBloc
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			Tools:  reg,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},

@@ -33,13 +33,13 @@ func commitEvidenceFromStore(store *store.Repositories) func(context.Context, st
 	}
 }
 
-func loopTestLimits(maxIter int) func(context.Context, *api.Session) settings.SessionLimits {
-	return func(context.Context, *api.Session) settings.SessionLimits {
+func loopTestLimits(maxIter int) func(context.Context, *api.Session) (settings.SessionLimits, error) {
+	return func(context.Context, *api.Session) (settings.SessionLimits, error) {
 		lim := settings.DefaultSessionLimits()
 		if maxIter > 0 {
 			lim.MaxIterations = maxIter
 		}
-		return lim
+		return lim, nil
 	}
 }
 

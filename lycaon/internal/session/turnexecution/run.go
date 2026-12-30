@@ -55,8 +55,16 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if sess, err = m.sessionStore.Get(ctx, id); err != nil {
 		return nil, err
 	}
+	ctx, err = m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
 	if m.llmSvc != nil && m.llmSvc.Policy != nil {
-		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(m.Workspace.SettingsRoots(ctx, sess))
+		overlayRoots, err := m.Workspace.SettingsRoots(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(overlayRoots)
 		if policyErr != nil {
 			return nil, policyErr
 		}

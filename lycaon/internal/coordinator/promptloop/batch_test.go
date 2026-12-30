@@ -246,8 +246,8 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 			Context: ContextDeps{
 				Tools:  reg,
 				Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "recall"}}},
-				Limits: func(context.Context, *api.Session) settings.SessionLimits {
-					return settings.DefaultSessionLimits()
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
 				},
 				BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 					return append([]api.Message(nil), history...), nil

@@ -255,7 +255,7 @@ func newProdStandingHarness(t *testing.T) *prodStandingHarness {
 	var transcript []api.Message
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 			Tools:  reg,
 			Policy: policyEngine,
 			ResolveEffectiveMode: func(context.Context, string) (store.RootAuthority, error) {

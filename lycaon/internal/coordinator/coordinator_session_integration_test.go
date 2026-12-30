@@ -115,7 +115,7 @@ func TestRuntimeAssemblyEngineDirect(t *testing.T) {
 	deps := assembly.AssemblyDeps{
 		Prompts:          pe,
 		Injects:          prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits:           func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 		CoordinatorFrame: &phaseStubCoordinator{phase: "implement", brief: "go"},
 	}
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{

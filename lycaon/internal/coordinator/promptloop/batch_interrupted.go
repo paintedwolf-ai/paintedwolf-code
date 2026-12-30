@@ -111,7 +111,10 @@ func (l *toolBatch) toolResultLimits(ctx context.Context, sess *api.Session) (in
 	if l.Context.Deps.Limits == nil {
 		return 0, 0
 	}
-	limits := l.Context.Deps.Limits(ctx, sess)
+	limits, err := l.Context.Deps.Limits(ctx, sess)
+	if err != nil {
+		return 0, 0
+	}
 	return limits.MaxToolResultBytes, limits.MaxToolSpillBytes
 }
 

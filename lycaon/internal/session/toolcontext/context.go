@@ -111,8 +111,16 @@ func (m *Service) buildSourceContext(ctx context.Context, sess *api.Session, pro
 }
 func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine, tctx tools.ToolContext) (tools.ToolContext, error) {
 	if m != nil {
-		tctx.Host.MaxToolSpillBytes = m.limits.Effective(ctx, sess).MaxToolSpillBytes
-		tctx.Host.ModelContextWindow = m.limits.Compaction(ctx, sess).ModelContextWindow
+		limits, err := m.limits.Effective(ctx, sess)
+		if err != nil {
+			return tools.ToolContext{}, err
+		}
+		tctx.Host.MaxToolSpillBytes = limits.MaxToolSpillBytes
+		cfg, err := m.limits.Compaction(ctx, sess)
+		if err != nil {
+			return tools.ToolContext{}, err
+		}
+		tctx.Host.ModelContextWindow = cfg.ModelContextWindow
 		tctx.Source.MutationRecorder = m.captures
 		tctx.Source.SourceLedger = m.SourceLedger
 		tctx.Source.OutsideReads = m.outsideReads

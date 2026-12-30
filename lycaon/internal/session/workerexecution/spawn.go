@@ -75,7 +75,11 @@ func (m *Service) assignWorkerModel(ctx context.Context, parent, child *api.Sess
 	if m.router == nil {
 		return nil
 	}
-	selection, err := m.router.WithOverlayRoots(m.workspace.SettingsRoots(ctx, parent)).Select(ctx)
+	overlayRoots, err := m.workspace.SettingsRoots(ctx, parent)
+	if err != nil {
+		return err
+	}
+	selection, err := m.router.WithOverlayRoots(overlayRoots).Select(ctx)
 	if err != nil {
 		return fmt.Errorf("select worker model: %w", err)
 	}
@@ -117,7 +121,7 @@ func (m *Service) WorkerSummaryMaxChars(ctx context.Context, child *api.Session)
 	if err != nil {
 		return 0, fmt.Errorf("worker brief limit: load parent of %s: %w", child.ID, err)
 	}
-	return m.limits.WorkerSummaryMaxChars(ctx, parent), nil
+	return m.limits.WorkerSummaryMaxChars(ctx, parent)
 }
 
 // WorkerSummaryFinalizeOpts returns host limits for worker survey bounding after child runs.

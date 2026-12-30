@@ -16,7 +16,7 @@ type Store interface {
 	Get(context.Context, string) (*wire.Session, error)
 }
 type Roots interface {
-	SettingsRoots(context.Context, *wire.Session) []string
+	SettingsRoots(context.Context, *wire.Session) ([]string, error)
 }
 type Policy interface {
 	GetForProjectRoots([]string) (llm.ModelPolicy, error)
@@ -68,7 +68,12 @@ func (m *Service) SharesCoordinatorCapacity(ctx context.Context, sess *wire.Sess
 	if m == nil || m.policy == nil || m.providers == nil {
 		return false
 	}
-	policy, err := m.policy.GetForProjectRoots(m.roots.SettingsRoots(ctx, sess))
+	// Defer optional curation until after the turn if capacity is unknown.
+	overlayRoots, err := m.roots.SettingsRoots(ctx, sess)
+	if err != nil {
+		return true
+	}
+	policy, err := m.policy.GetForProjectRoots(overlayRoots)
 	if err != nil {
 		return false
 	}
