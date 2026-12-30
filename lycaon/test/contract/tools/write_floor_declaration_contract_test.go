@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -293,30 +294,56 @@ func (p *writeFloorProgram) handlerFunction(pc uintptr) (*ssa.Function, string) 
 	return nil, fmt.Sprintf("%s at %s:%d (%d candidates)", name, file, line, len(candidates))
 }
 
-// pathToFloor returns the shortest call chain from root to the write floor.
+// pathToFloor returns a call chain from root to the write floor.
 // Dispatches to another registered tool's handler are not followed, and a
-// callback is followed only into a function a caller on the chain created.
+// callback is followed into any function created on any path reaching the
+// caller (re-visiting functions whenever additional callbacks arrive).
 func (p *writeFloorProgram) pathToFloor(root *ssa.Function) []string {
 	prev := map[*ssa.Function]*ssa.Function{root: nil}
-	queue := []*ssa.Function{root}
-	reach := func(from, to *ssa.Function) {
-		if _, seen := prev[to]; seen {
-			return
-		}
-		prev[to] = from
-		queue = append(queue, to)
+	available := map[*ssa.Function]map[*ssa.Function]bool{
+		root: maps.Clone(p.values(root)),
 	}
-	createdOnChain := func(fn, callee *ssa.Function) bool {
-		for a := fn; a != nil; a = prev[a] {
-			if p.values(a)[callee] {
+	queued := map[*ssa.Function]bool{root: true}
+	queue := []*ssa.Function{root}
+	isAncestor := func(candidate, fn *ssa.Function) bool {
+		for cur := fn; cur != nil; cur = prev[cur] {
+			if cur == candidate {
 				return true
 			}
 		}
 		return false
 	}
+	reach := func(from, to *ssa.Function) {
+		dest, seen := available[to]
+		changed := !seen
+		if !seen {
+			dest = maps.Clone(p.values(to))
+			if dest == nil {
+				dest = map[*ssa.Function]bool{}
+			}
+			available[to] = dest
+			prev[to] = from
+		}
+		for cb := range available[from] {
+			if !dest[cb] {
+				dest[cb] = true
+				changed = true
+			}
+		}
+		if changed {
+			if seen && !isAncestor(to, from) {
+				prev[to] = from
+			}
+			if !queued[to] {
+				queued[to] = true
+				queue = append(queue, to)
+			}
+		}
+	}
 	for len(queue) > 0 {
 		fn := queue[0]
 		queue = queue[1:]
+		delete(queued, fn)
 		if fn == p.floor {
 			var chain []string
 			for f := fn; f != nil; f = prev[f] {
@@ -334,7 +361,7 @@ func (p *writeFloorProgram) pathToFloor(root *ssa.Function) []string {
 		}
 		for _, edge := range node.Out {
 			callee := edge.Callee.Func
-			if dispatchesTool(edge) || isCallback(edge, root) && !createdOnChain(fn, callee) {
+			if dispatchesTool(edge) || isCallback(edge, root) && !available[fn][callee] {
 				continue
 			}
 			reach(fn, callee)
