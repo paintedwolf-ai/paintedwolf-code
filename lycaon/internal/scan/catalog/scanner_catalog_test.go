@@ -92,8 +92,27 @@ func TestScannerCatalogReportFileEntriesDeclareToken(t *testing.T) {
 	}
 	var withReportFile int
 	for _, entry := range cat.Entries() {
-		if CommandWantsReportFile(entry.Command) {
-			withReportFile++
+		if !CommandWantsReportFile(entry.Command) {
+			continue
+		}
+		withReportFile++
+		expanded, err := ExpandCommand(entry.Command, "/tmp/project", "/tmp/target", "/tmp/host-report.json")
+		if err != nil {
+			t.Fatalf("%q: ExpandCommand failed: %v", entry.ID, err)
+		}
+		foundReportPath := false
+		for i, arg := range expanded {
+			if arg == "/tmp/host-report.json" && i > 0 && strings.HasPrefix(expanded[i-1], "-") {
+				foundReportPath = true
+				break
+			}
+			if strings.HasPrefix(arg, "-") && strings.HasSuffix(arg, "=/tmp/host-report.json") {
+				foundReportPath = true
+				break
+			}
+		}
+		if !foundReportPath {
+			t.Fatalf("%q: expanded command %q did not bind host report path to a report flag", entry.ID, expanded)
 		}
 	}
 	if withReportFile == 0 {

@@ -4,6 +4,7 @@ package cadence
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,13 +25,16 @@ func TestCadenceDispatchRequeuesWhenCallerDeadlineExpires(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	err := cadence.BaselineRoot(ctx, dir)
-	if err == nil {
-		t.Fatalf("attach error = %v, want the deadline named", err)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("attach error = %v, want context.DeadlineExceeded", err)
 	}
 	canonical, err := scanbase.CanonicalPath(dir)
 	testutil.FailErr(t, "CanonicalPath", err)
 	rows, err := store.Series.ListSeriesForPath(context.Background(), canonical)
 	testutil.FailErr(t, "ListSeriesForPath", err)
+	if len(rows) == 0 {
+		t.Fatal("expected at least one claimed series row restored after deadline")
+	}
 	for _, row := range rows {
 		if row.DispatchToken != "" || row.DueAt.IsZero() {
 			t.Fatalf("scanner %s still holds a claim after the deadline: %+v", row.ScannerID, row)
