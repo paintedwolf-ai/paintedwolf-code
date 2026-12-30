@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,7 +70,7 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 	})
 	testutil.FailErr(t, "create worker", err)
 	f.workerID = w.WorkerID
-	f.ops = &workerops.Service{
+	f.ops = &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader:           workerops.Reader{Records: f.records, Jobs: f.queue.reads, Decisions: f.decisions},
 		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
@@ -461,7 +462,7 @@ func TestPrerequisiteFollowsTheProducersLatestRound(t *testing.T) {
 // a name in use is refused before anything is enqueued.
 func TestTaskStartsANamedWorker(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
+	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{Coordination: admissiontest.Allow(),
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
 		Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 	}))
@@ -645,7 +646,7 @@ func (unreadableStoppedWorker) WorkerStoppedWithWorkLeft(context.Context, worker
 // The review is admitted before its subject's worker is read, so a failed read is part of the reply.
 func TestReviewStartsAndReportsAnUnreadableSubjectWorker(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
+	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{Coordination: admissiontest.Allow(),
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records,
 		Reviews: unreadableStoppedWorker{f.ops}, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 	}))
@@ -670,7 +671,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	var accounted []string
 	f.ops.Accounted = func(_ string, jobs []string) { accounted = append(accounted, jobs...) }
-	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
+	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{Coordination: admissiontest.Allow(),
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(),
 		WorkerRecords: f.records, Reviews: f.ops, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
 	}))
@@ -1171,7 +1172,7 @@ func TestARepeatedCallAnswersFromTheJobAsItStands(t *testing.T) {
 				f := newWorkerToolsFixture(t)
 				queue := &refusingQueue{SQLQueue: f.queue, refuse: after.refuse}
 				f.ops.Held = queue
-				deps := TaskToolDeps{Queue: queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
+				deps := TaskToolDeps{Coordination: admissiontest.Allow(),Queue: queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
 					Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}
 				if call.receipts {
 					deps.TaskReceipt = f.queue.reads.TaskReceipt

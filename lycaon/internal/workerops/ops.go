@@ -1,6 +1,7 @@
 package workerops
 
 import (
+ "github.com/lycaon/lycaon/internal/session/workeradmission"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -77,6 +78,7 @@ func (r *Refusal) Error() string {
 
 // Instruction is what the coordinator sends.
 type Instruction struct {
+	CallerProfile string
 	Worker       string
 	Instructions string
 	AskMode      bool
@@ -145,6 +147,7 @@ var (
 
 // Service carries out coordinator operations on workers.
 type Service struct {
+	Coordination *workeradmission.Coordination
 	Reader Reader
 	Agents AgentLane
 	// Accounted hears of results an operation accounted for, by job, so the
@@ -237,6 +240,11 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		}
 	} else {
 		in.AgentType = ""
+	}
+	agent := w.AgentType
+	if in.AgentType != "" { agent = in.AgentType }
+	if err := s.Coordination.Check(ctx, "instruct_worker", actor.SessionID, in.CallerProfile, agent); err != nil {
+		return Receipt{}, err
 	}
 	if view.State == workerstate.Working {
 		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{

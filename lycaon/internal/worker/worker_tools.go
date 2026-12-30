@@ -80,6 +80,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			return "", err
 		}
 		in := workerops.Instruction{
+		CallerProfile: tctx.ProfileID(),
 			AskMode: tctx.Source.AskMode,
 			Worker:  strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
 			Goal: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),

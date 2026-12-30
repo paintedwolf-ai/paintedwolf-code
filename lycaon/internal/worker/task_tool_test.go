@@ -1,6 +1,7 @@
 package worker_test
 
 import (
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -86,7 +87,8 @@ func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worke
 	if wrap != nil {
 		queue = wrap(queue)
 	}
-	deps.Queue, deps.WorkerRecords = queue, workerrecords.New(sqlDB)
+	deps.Coordination = admissiontest.Allow()
+ deps.Queue, deps.WorkerRecords = queue, workerrecords.New(sqlDB)
 	deps.Reviews = &workerops.Service{Reader: workerops.Reader{Records: deps.WorkerRecords, Jobs: services.Tasks}}
 	if deps.Agents == nil {
 		deps.Agents = orchestrationtest.Registry(t)

@@ -1,6 +1,7 @@
 package wiring_test
 
 import (
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"database/sql"
 	"errors"
@@ -133,7 +134,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	)
 	records := workerrecords.New(store)
 	decisions := sessiondecisions.NewSQL(store)
-	ops := &workerops.Service{
+	ops := &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader:           workerops.Reader{Records: records, Jobs: svcs.Tasks, Decisions: decisions},
 		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },

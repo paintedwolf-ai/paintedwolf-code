@@ -1,6 +1,7 @@
 package workerops_test
 
 import (
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"fmt"
 	"sync"
@@ -41,7 +42,7 @@ func newOrderedFixture(t *testing.T) (*db.Store, worker.SQLServices, *workerreco
 	})
 	testutil.FailErr(t, "create worker", err)
 
-	svc := &workerops.Service{
+	svc := &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks, Decisions: decisions{}},
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 		Held:             q,

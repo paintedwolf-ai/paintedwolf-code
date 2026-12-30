@@ -3,6 +3,7 @@
 package workertopology
 
 import (
+ "github.com/lycaon/lycaon/internal/session/workeradmission"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 // Runtime binds topology units to worker records and the queue.
 type Runtime struct {
+	Coordination *workeradmission.Coordination
 	Records *workerrecords.Store
 	Queue   worker.WorkerQueue
 	Tasks   worker.WorkerTasks

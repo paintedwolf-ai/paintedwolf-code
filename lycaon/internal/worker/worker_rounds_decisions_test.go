@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"encoding/json"
 	"errors"
@@ -90,14 +91,14 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		State: workerlane.NewM14State(services.Tasks), Checkpoints: recCoord,
 	})
 	decisions := sessiondecisions.NewSQL(database)
-	ops := &workerops.Service{
+	ops := &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader:           workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
 		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
-	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
+	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{Coordination: admissiontest.Allow(),
 		Queue:         services.Queue,
 		Agents:        orchestrationtest.Registry(t),
 		Workers:       DefaultWorkersConfig(),
@@ -1354,7 +1355,7 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 
 	plan := plantest.New(t, plantest.Deps(f.records))
 	wfReg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register workflow task", RegisterTaskTool(wfReg, TaskToolDeps{
+	testutil.FailErr(t, "register workflow task", RegisterTaskTool(wfReg, TaskToolDeps{Coordination: admissiontest.Allow(),
 		Queue:         f.queue,
 		Agents:        orchestrationtest.Registry(t),
 		Workers:       DefaultWorkersConfig(),
@@ -1465,7 +1466,7 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 	planDeps.ActiveRuns = activeRunStub{run: &api.WorkflowRun{ID: "run-planned", CurrentPhase: "implement"}}
 	plan := plantest.New(t, planDeps)
 	wfReg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register planned task", RegisterTaskTool(wfReg, TaskToolDeps{
+	testutil.FailErr(t, "register planned task", RegisterTaskTool(wfReg, TaskToolDeps{Coordination: admissiontest.Allow(),
 		Queue:         f.queue,
 		Agents:        orchestrationtest.Registry(t),
 		Workers:       DefaultWorkersConfig(),

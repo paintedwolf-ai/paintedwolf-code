@@ -1,6 +1,7 @@
 package worker_test
 
 import (
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,7 +37,7 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 	sqlDB := taskStore(t, dir)
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run", "parent-1", testdbseed.DefaultProjectID)
 	bound := 0
-	deps := worker.TaskToolDeps{
+	deps := worker.TaskToolDeps{Coordination: admissiontest.Allow(),
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
 			bound++
 			if bound > 1 {
@@ -114,7 +115,7 @@ func TestTaskForARunThatJustEndedLeavesNothing(t *testing.T) {
 			_, err := sqlDB.ExecContext(t.Context(), `UPDATE workflow_runs SET status = 'canceled', completed_at = updated_at WHERE id = 'run'`)
 			testutil.FailErr(t, "end the run", err)
 		}}
-	}, worker.TaskToolDeps{
+	}, worker.TaskToolDeps{Coordination: admissiontest.Allow(),
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run", "execute", id
 			return nil
@@ -176,7 +177,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	reg := taskTool(t, sqlDB, func(q worker.WorkerQueue) worker.WorkerQueue {
 		q.(*worker.SQLQueue).SetWorkflowDomains(&worker.WorkflowDomains{Runs: receiptWorkflowChecker{}, Tasks: receiptWorkflowChecker{}})
 		return &captureQueue{WorkerQueue: q, out: &enqueued}
-	}, worker.TaskToolDeps{
+	}, worker.TaskToolDeps{Coordination: admissiontest.Allow(),
 		Plan: planSvc,
 		TaskReceipt: func(_ context.Context, parent, call string) (*api.WorkerTask, error) {
 			if enqueued.SourceCall.ID == call && enqueued.ParentSessionID == parent {
@@ -231,7 +232,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	services := worker.NewSQLServices(sqlDB, 1)
 	q := services.Queue
 	q.SetWorkflowDomains(&worker.WorkflowDomains{Runs: receiptWorkflowChecker{}, Tasks: receiptWorkflowChecker{}})
-	ops := &workerops.Service{
+	ops := &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
 		Agents:     prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },

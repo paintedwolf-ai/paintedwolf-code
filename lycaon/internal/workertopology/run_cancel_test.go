@@ -1,6 +1,7 @@
 package workertopology_test
 
 import (
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"errors"
 	"reflect"
@@ -113,6 +114,7 @@ func newCanceledRun(t *testing.T, unitCount int, configure ...func(*workflow.Run
 	f.gate = &runGate{policy: f.mgr.Policy}
 	f.sql.SetWorkflowDomains(&worker.WorkflowDomains{Runs: f.gate, Tasks: allowWorkflow{}})
 	f.rt = workertopology.New(f.records, f.queue, f.tasks)
+	f.rt.Coordination = admissiontest.Allow()
 	f.batch, f.units, err = f.createBatch(unitCount)
 	testutil.FailErr(t, "CreateBatch", err)
 	return f

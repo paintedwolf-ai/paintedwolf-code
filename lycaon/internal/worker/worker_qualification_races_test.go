@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"encoding/json"
 	"errors"
@@ -166,7 +167,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	queue.Branches.SetWorkerLanes(lanes)
 
 	decisions := sessiondecisions.NewSQL(sqlDB)
-	ops := &workerops.Service{
+	ops := &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader: workerops.Reader{
 			Records: records, Jobs: queue.reads, Decisions: decisions,
 			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
@@ -211,7 +212,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	reg := tools.NewDefaultRegistry()
 	agents := orchestrationtest.Registry(t)
 	plan := plantest.New(t, plantest.Deps(records))
-	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
+	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{Coordination: admissiontest.Allow(),
 		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan,
 	}))
 	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan}))

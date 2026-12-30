@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -861,7 +862,7 @@ func markJobDelivered(t *testing.T, f *settlementFixture, jobID string) {
 }
 
 func newOpsForFixture(f *settlementFixture) *workerops.Service {
-	return &workerops.Service{
+	return &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader: workerops.Reader{Records: f.records, Jobs: f.q.reads},
 		Held:   f.q,
 	}

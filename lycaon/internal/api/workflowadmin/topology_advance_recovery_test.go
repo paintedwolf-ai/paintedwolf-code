@@ -1,6 +1,7 @@
 package workflowadmin_test
 
 import (
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"errors"
 	"strings"
@@ -123,6 +124,7 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 
 	rec := &recordingTopologyWorkers{
 		TopologyWorkers: topoRuntime,

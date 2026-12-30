@@ -1,6 +1,7 @@
 package orchestration_test
 
 import (
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"context"
 	"errors"
 	"strings"
@@ -110,6 +111,8 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: spy, Tasks: spy})
 
 	topoRuntime := workertopology.New(records, queue, tasks)
+
+	topoRuntime.Coordination = admissiontest.Allow()
 	if rec == nil {
 		rec = &recordingWorkers{TopologyWorkers: topoRuntime, order: make([]string, 0, 8)}
 	} else {
