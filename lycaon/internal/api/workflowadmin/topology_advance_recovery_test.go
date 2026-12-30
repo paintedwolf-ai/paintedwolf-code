@@ -928,12 +928,12 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 			Approvals:   noHumanApproval{},
 			Obligations: wfMgr.Obligations,
 		},
-		HostWakeActionable: func(checkCtx context.Context, in loopwake.HostWakeActionableInput) wire.WakeReason {
+		HostWakeActionable: func(checkCtx context.Context, in loopwake.HostWakeActionableInput) (wire.WakeReason, error) {
 			closeReached.Do(func() { close(wakeReached) })
 			<-gate
-			reason := actionable(checkCtx, in)
+			reason, err := actionable(checkCtx, in)
 			closeDelivered.Do(func() { close(delivered) })
-			return reason
+			return reason, err
 		},
 		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			mu.Lock()
