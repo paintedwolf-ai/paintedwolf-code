@@ -777,8 +777,8 @@ func TestApplyIndexFileFolderReplacementAndForeignStage(t *testing.T) {
 		if !strings.Contains(r.stderr, "working tree files were written, but the index was not updated") {
 			t.Fatalf("stderr = %q, want working-tree-written warning", r.stderr)
 		}
-		if !strings.Contains(r.stderr, "git add") || !strings.Contains(r.stderr, "git restore") {
-			t.Fatalf("stderr = %q, want next-step guidance naming git add / git restore", r.stderr)
+		if !strings.Contains(r.stderr, "git add -A --") || strings.Contains(r.stderr, "git restore") {
+			t.Fatalf("stderr = %q, want git add -A -- without git restore", r.stderr)
 		}
 	})
 }

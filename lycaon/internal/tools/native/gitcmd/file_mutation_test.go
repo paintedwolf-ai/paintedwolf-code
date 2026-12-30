@@ -581,8 +581,8 @@ func TestMoveAndRemoveRefuseForeignIndexChangeBetweenReadAndStage(t *testing.T) 
 		if !strings.Contains(got.stderr, "working tree files were written, but the index was not updated") {
 			t.Fatalf("stderr = %q, want working-tree-written warning", got.stderr)
 		}
-		if !strings.Contains(got.stderr, "git add") || !strings.Contains(got.stderr, "git restore") {
-			t.Fatalf("stderr = %q, want next-step guidance naming git add / git restore", got.stderr)
+		if !strings.Contains(got.stderr, "git add -A --") || strings.Contains(got.stderr, "git restore") {
+			t.Fatalf("stderr = %q, want git add -A -- without git restore", got.stderr)
 		}
 	})
 
@@ -613,8 +613,37 @@ func TestMoveAndRemoveRefuseForeignIndexChangeBetweenReadAndStage(t *testing.T) 
 		if !strings.Contains(got.stderr, "working tree files were written, but the index was not updated") {
 			t.Fatalf("stderr = %q, want working-tree-written warning", got.stderr)
 		}
-		if !strings.Contains(got.stderr, "git add") || !strings.Contains(got.stderr, "git restore") {
-			t.Fatalf("stderr = %q, want next-step guidance naming git add / git restore", got.stderr)
+		if !strings.Contains(got.stderr, "git add -A --") || strings.Contains(got.stderr, "git restore") {
+			t.Fatalf("stderr = %q, want git add -A -- without git restore", got.stderr)
 		}
 	})
+}
+
+func TestWorktreeWrittenIndexRefusedMessageQuotesAndCapsPaths(t *testing.T) {
+	t.Parallel()
+
+	special := worktreeWrittenIndexRefusedMessage([]string{"a b.txt", "it's;echo pwn", "$(id)"})
+	if !strings.Contains(special, "git add -A -- 'a b.txt' 'it'\"'\"'s;echo pwn' '$(id)'") {
+		t.Fatalf("special paths not shell-quoted: %q", special)
+	}
+	if strings.Contains(special, "git restore") {
+		t.Fatalf("message must not mention git restore: %q", special)
+	}
+
+	twelve := []string{"p01", "p02", "p03", "p04", "p05", "p06", "p07", "p08", "p09", "p10", "p11", "p12"}
+	capped := worktreeWrittenIndexRefusedMessage(twelve)
+	if !strings.Contains(capped, "git add -A -- 'p01' 'p02' 'p03' 'p04' 'p05' 'p06' 'p07' 'p08' 'p09' 'p10'") {
+		t.Fatalf("first 10 paths missing or unquoted: %q", capped)
+	}
+	if !strings.Contains(capped, "and 2 more") || strings.Contains(capped, "p11") || strings.Contains(capped, "p12") {
+		t.Fatalf("expected cap at 10 with 'and 2 more': %q", capped)
+	}
+	if strings.Contains(capped, "git restore") {
+		t.Fatalf("capped message must not mention git restore: %q", capped)
+	}
+
+	empty := worktreeWrittenIndexRefusedMessage(nil)
+	if !strings.Contains(empty, "git add -A") || strings.Contains(empty, "git restore") {
+		t.Fatalf("empty message = %q, want git add -A without git restore", empty)
+	}
 }
