@@ -187,79 +187,82 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 		})
 	}
 
-	t.Run("normal reopen preserves completed run admission and publication", func(t *testing.T) {
-		handler := &capturingLogHandler{}
-		prev := slog.Default()
-		slog.SetDefault(slog.New(handler))
-		t.Cleanup(func() { slog.SetDefault(prev) })
+	t.Run("normal reopen preserves completed run admission and publication", assertNormalReopenPreservesCompletedRun)
+}
 
-		dir := t.TempDir()
-		store, err := NewFileReceiptStore(dir)
-		if err != nil {
-			t.Fatalf("NewFileReceiptStore: %v", err)
-		}
-		svc := &Service{
-			receiptSink:     store,
-			screener:        pythonevidence.TestSecretScreener{},
-			clock:           pythonruntime.NewSystemClock(),
-			runtimeManifest: &pythonruntime.ImageManifest{ImageID: "img-test"},
-		}
-		memAdm := pythonadmission.NewMemoryEvidenceStore()
-		memAdm.RecordAdmission(pythonadmission.AdmissionRecord{
-			ExecutionID: "exec-reopen",
-			OperationID: "op-adm-1",
-		})
-		memDoc := pythondocuments.NewEvidenceLog()
-		memDoc.RecordPublication(pythondocuments.PublicationRecord{
-			ExecutionID: "exec-reopen",
-			OperationID: "op-pub-1",
-			Target:      pythonruntime.CanonicalTarget{RelPath: "out.txt"},
-		})
-		resp := &ToolResponse{
-			ExecutionID:     "exec-reopen",
-			CleanCompletion: true,
-			ExitCode:        0,
-			Stdout:          "hello\n",
-		}
-		svc.finalizeResponse(t.Context(), settledRun{
-			req: ToolRequest{
-				SessionID: "sess-reopen",
-				CallID:    "call-reopen",
-				Actor:     "agent",
-				View:      "workspace",
-				Code:      "print('hello')",
-			},
-			memAdm: memAdm,
-			memDoc: memDoc,
-		}, resp, time.Now().UTC())
+func assertNormalReopenPreservesCompletedRun(t *testing.T) {
+	t.Helper()
+	handler := &capturingLogHandler{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(handler))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 
-		if len(handler.snapshot()) != 0 {
-			t.Fatalf("unexpected warnings on healthy save: %+v", handler.snapshot())
-		}
-		reopened, err := NewFileReceiptStore(dir)
-		if err != nil {
-			t.Fatalf("reopen NewFileReceiptStore: %v", err)
-		}
-		scope := pythonevidence.ViewerScope{
-			Role:      pythonevidence.RoleCoordinator,
+	dir := t.TempDir()
+	store, err := NewFileReceiptStore(dir)
+	if err != nil {
+		t.Fatalf("NewFileReceiptStore: %v", err)
+	}
+	svc := &Service{
+		receiptSink:     store,
+		screener:        pythonevidence.TestSecretScreener{},
+		clock:           pythonruntime.NewSystemClock(),
+		runtimeManifest: &pythonruntime.ImageManifest{ImageID: "img-test"},
+	}
+	memAdm := pythonadmission.NewMemoryEvidenceStore()
+	memAdm.RecordAdmission(pythonadmission.AdmissionRecord{
+		ExecutionID: "exec-reopen",
+		OperationID: "op-adm-1",
+	})
+	memDoc := pythondocuments.NewEvidenceLog()
+	memDoc.RecordPublication(pythondocuments.PublicationRecord{
+		ExecutionID: "exec-reopen",
+		OperationID: "op-pub-1",
+		Target:      pythonruntime.CanonicalTarget{RelPath: "out.txt"},
+	})
+	resp := &ToolResponse{
+		ExecutionID:     "exec-reopen",
+		CleanCompletion: true,
+		ExitCode:        0,
+		Stdout:          "hello\n",
+	}
+	svc.finalizeResponse(t.Context(), settledRun{
+		req: ToolRequest{
 			SessionID: "sess-reopen",
+			CallID:    "call-reopen",
 			Actor:     "agent",
 			View:      "workspace",
-		}
-		proj, err := reopened.ProjectPersistedForDen("exec-reopen", scope)
-		if err != nil {
-			t.Fatalf("ProjectPersistedForDen after reopen: %v", err)
-		}
-		if !proj.CleanCompletion || proj.ExitCode != 0 {
-			t.Fatalf("reopened projection did not preserve clean completion: %+v", proj)
-		}
-		adms, err := reopened.LoadAdmissionsForScope("exec-reopen", scope)
-		if err != nil || len(adms) != 1 {
-			t.Fatalf("reopened admissions = (%d, %v), want (1, nil)", len(adms), err)
-		}
-		pubs, err := reopened.LoadPublications("exec-reopen")
-		if err != nil || len(pubs) != 1 {
-			t.Fatalf("reopened publications = (%d, %v), want (1, nil)", len(pubs), err)
-		}
-	})
+			Code:      "print('hello')",
+		},
+		memAdm: memAdm,
+		memDoc: memDoc,
+	}, resp, time.Now().UTC())
+
+	if len(handler.snapshot()) != 0 {
+		t.Fatalf("unexpected warnings on healthy save: %+v", handler.snapshot())
+	}
+	reopened, err := NewFileReceiptStore(dir)
+	if err != nil {
+		t.Fatalf("reopen NewFileReceiptStore: %v", err)
+	}
+	scope := pythonevidence.ViewerScope{
+		Role:      pythonevidence.RoleCoordinator,
+		SessionID: "sess-reopen",
+		Actor:     "agent",
+		View:      "workspace",
+	}
+	proj, err := reopened.ProjectPersistedForDen("exec-reopen", scope)
+	if err != nil {
+		t.Fatalf("ProjectPersistedForDen after reopen: %v", err)
+	}
+	if !proj.CleanCompletion || proj.ExitCode != 0 {
+		t.Fatalf("reopened projection did not preserve clean completion: %+v", proj)
+	}
+	adms, err := reopened.LoadAdmissionsForScope("exec-reopen", scope)
+	if err != nil || len(adms) != 1 {
+		t.Fatalf("reopened admissions = (%d, %v), want (1, nil)", len(adms), err)
+	}
+	pubs, err := reopened.LoadPublications("exec-reopen")
+	if err != nil || len(pubs) != 1 {
+		t.Fatalf("reopened publications = (%d, %v), want (1, nil)", len(pubs), err)
+	}
 }
