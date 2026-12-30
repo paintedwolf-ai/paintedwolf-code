@@ -20,41 +20,82 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func testSolidPNG(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.Set(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	testutil.FailErr(t, "png.Encode", png.Encode(&buf, img))
+	return buf.Bytes()
+}
+
 func TestPackUnpackFilmstripRoundTrip(t *testing.T) {
 	frames := []CaptureFrame{
-		{Index: 0, Caption: "initial", Bytes: []byte{0x89, 0x50, 0x4e, 0x47}, Mime: "image/png"},
-		{Index: 1, Caption: "click #go", Bytes: []byte{0x89, 0x50, 0x4e, 0x48}, Mime: "image/png"},
+		{Index: 0, Caption: "initial", Bytes: testSolidPNG(t, 16, 12, color.RGBA{R: 200, G: 40, B: 40, A: 255}), Mime: "image/png"},
+		{Index: 1, Caption: "click #go", Bytes: testSolidPNG(t, 24, 16, color.RGBA{R: 40, G: 200, B: 40, A: 255}), Mime: "image/png"},
+	}
+	if bytes.Equal(frames[0].Bytes, frames[1].Bytes) {
+		t.Fatal("test fixture requires distinctive PNG bytes")
 	}
 	raw, err := PackFilmstripZip(frames)
 	testutil.FailErr(t, "PackFilmstripZip failed", err)
+
+	// Verify manifest identities and raw archived frame entries directly.
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	testutil.FailErr(t, "open filmstrip zip", err)
+	entries := map[string][]byte{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		testutil.FailErr(t, "open zip entry "+f.Name, err)
+		b, err := io.ReadAll(rc)
+		_ = rc.Close()
+		testutil.FailErr(t, "read zip entry "+f.Name, err)
+		entries[f.Name] = b
+	}
+	var man filmstripManifest
+	testutil.FailErr(t, "unmarshal filmstrip manifest", json.Unmarshal(entries["manifest.json"], &man))
+	if man.Version != 1 || len(man.Frames) != len(frames) {
+		t.Fatalf("manifest = %+v, want version 1 with %d frames", man, len(frames))
+	}
+	seenFiles := map[string]bool{}
+	for i, want := range frames {
+		mf := man.Frames[i]
+		wantFile := fmt.Sprintf("%03d.png", want.Index)
+		if mf.Index != want.Index || mf.File != wantFile || mf.Caption != want.Caption {
+			t.Fatalf("manifest frame %d = %+v, want index=%d file=%q caption=%q", i, mf, want.Index, wantFile, want.Caption)
+		}
+		if seenFiles[mf.File] {
+			t.Fatalf("duplicate manifest filename %q", mf.File)
+		}
+		seenFiles[mf.File] = true
+		if !bytes.Equal(entries[mf.File], want.Bytes) {
+			t.Fatalf("archived bytes for %s differ from input frame %d", mf.File, i)
+		}
+	}
+
 	got, err := unpackFilmstripZip(raw)
 	testutil.FailErr(t, "UnpackFilmstripZip failed", err)
-	if len(got) != 2 {
-		t.Fatalf("frames=%d", len(got))
+	if len(got) != len(frames) {
+		t.Fatalf("frames=%d want %d", len(got), len(frames))
 	}
-	if got[0].Caption != "initial" || got[1].Caption != "click #go" {
-		t.Fatalf("captions: %#v", got)
-	}
-	if string(got[1].Bytes) != string(frames[1].Bytes) {
-		t.Fatal("png bytes mismatch")
+	for i, want := range frames {
+		if got[i].Index != want.Index || got[i].Caption != want.Caption {
+			t.Fatalf("unpacked frame %d = {Index:%d Caption:%q}, want {Index:%d Caption:%q}", i, got[i].Index, got[i].Caption, want.Index, want.Caption)
+		}
+		if !bytes.Equal(got[i].Bytes, want.Bytes) {
+			t.Fatalf("unpacked frame %d PNG bytes mismatch", i)
+		}
 	}
 }
 
 func TestFilmstripPosterRendersContactSheetFromValidPNGFrames(t *testing.T) {
-	framePNG := func(w, h int, c color.RGBA) []byte {
-		img := image.NewRGBA(image.Rect(0, 0, w, h))
-		for y := range h {
-			for x := range w {
-				img.Set(x, y, c)
-			}
-		}
-		var buf bytes.Buffer
-		testutil.FailErr(t, "png.Encode", png.Encode(&buf, img))
-		return buf.Bytes()
-	}
 	frames := []CaptureFrame{
-		{Index: 0, Caption: "initial", Bytes: framePNG(64, 48, color.RGBA{R: 200, G: 40, B: 40, A: 255}), Mime: "image/png"},
-		{Index: 1, Caption: "click #next", Bytes: framePNG(64, 48, color.RGBA{R: 40, G: 200, B: 40, A: 255}), Mime: "image/png"},
+		{Index: 0, Caption: "initial", Bytes: testSolidPNG(t, 64, 48, color.RGBA{R: 200, G: 40, B: 40, A: 255}), Mime: "image/png"},
+		{Index: 1, Caption: "click #next", Bytes: testSolidPNG(t, 64, 48, color.RGBA{R: 40, G: 200, B: 40, A: 255}), Mime: "image/png"},
 	}
 	raw, err := PackFilmstripZip(frames)
 	testutil.FailErr(t, "PackFilmstripZip", err)
