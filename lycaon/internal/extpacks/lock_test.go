@@ -122,6 +122,51 @@ func TestEncodeLockDoesNotMutateInput(t *testing.T) {
 	}
 }
 
+func TestDiscoverContentForStateDoesNotMutateInput(t *testing.T) {
+	t.Run("error path with unsupported lock format preserves unsorted packages", func(t *testing.T) {
+		original := LockFile{
+			LockFormat: LockFormat + 1,
+			Packages: []LockedPackage{
+				samplePackage("acme/b", "1.0.0"),
+				samplePackage("acme/a", "1.0.0"),
+			},
+		}
+		before := append([]LockedPackage(nil), original.Packages...)
+		_, _, _, err := DiscoverContentForState(DeviceState{Desired: EmptyDesired(), Lock: original}, nil)
+		if err == nil {
+			t.Fatal("expected unsupported lock format error, got nil")
+		}
+		for i, pkg := range original.Packages {
+			if !reflect.DeepEqual(pkg, before[i]) {
+				t.Fatalf("DiscoverContentForState mutated input on error: package %d is %+v, want %+v", i, pkg, before[i])
+			}
+		}
+	})
+
+	t.Run("success path preserves caller unsorted packages and whitespace fields", func(t *testing.T) {
+		bPkg := samplePackage("acme/b", "1.0.0")
+		aPkg := samplePackage("acme/a", "1.0.0")
+		bPkg.Ref = "  v1.0.0  "
+		original := LockFile{
+			LockFormat: LockFormat,
+			Packages:   []LockedPackage{bPkg, aPkg},
+		}
+		before := append([]LockedPackage(nil), original.Packages...)
+		content, _, _, err := DiscoverContentForState(DeviceState{Desired: EmptyDesired(), Lock: original}, nil)
+		if err != nil {
+			t.Fatalf("DiscoverContentForState: %v", err)
+		}
+		if len(content) == 0 {
+			t.Fatal("expected discovered stock content")
+		}
+		for i, pkg := range original.Packages {
+			if !reflect.DeepEqual(pkg, before[i]) {
+				t.Fatalf("DiscoverContentForState mutated input on success: package %d is %+v, want %+v", i, pkg, before[i])
+			}
+		}
+	})
+}
+
 func TestStockDependencyVersionsDoNotPinTheHost(t *testing.T) {
 	for _, version := range []string{"0.9.0", "1.0.0", "2.0.0"} {
 		t.Run(version, func(t *testing.T) {
