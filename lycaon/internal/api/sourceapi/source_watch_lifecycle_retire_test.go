@@ -22,11 +22,15 @@ func TestRetiredProjectCleansUpWatchLifecycleMaps(t *testing.T) {
 	testutil.FailErr(t, "stop watch before retirement", server.Watch.StopProjectWatch(t.Context(), p.ID))
 
 	server.Watch.watchBindingMu.Lock()
-	_, hasStopped := server.Watch.watchStopped[p.ID]
-	_, hasEpoch := server.Watch.watchLifecycleEpoch[p.ID]
+	st, hasState := server.Watch.watchStates[p.ID]
+	parkedBefore := hasState && st.parked
+	epochBefore := uint64(0)
+	if hasState {
+		epochBefore = st.epoch
+	}
 	server.Watch.watchBindingMu.Unlock()
-	if !hasStopped || !hasEpoch {
-		t.Fatalf("expected stopped project lifecycle entries before delete, got stopped=%t epoch=%t", hasStopped, hasEpoch)
+	if !parkedBefore || epochBefore == 0 {
+		t.Fatalf("expected parked project lifecycle state before delete, got parked=%t epoch=%d", parkedBefore, epochBefore)
 	}
 
 	resume, err := server.Watch.SuspendProjectWatch(t.Context(), p.ID)
@@ -37,10 +41,9 @@ func TestRetiredProjectCleansUpWatchLifecycleMaps(t *testing.T) {
 	server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
 
 	server.Watch.watchBindingMu.Lock()
-	_, hasStoppedAfter := server.Watch.watchStopped[p.ID]
-	_, hasEpochAfter := server.Watch.watchLifecycleEpoch[p.ID]
+	_, hasStateAfter := server.Watch.watchStates[p.ID]
 	server.Watch.watchBindingMu.Unlock()
-	if hasStoppedAfter || hasEpochAfter {
-		t.Fatalf("expected retired project lifecycle maps cleaned up, got stopped=%t epoch=%t", hasStoppedAfter, hasEpochAfter)
+	if hasStateAfter {
+		t.Fatalf("expected retired project lifecycle state cleaned up, got state=%t", hasStateAfter)
 	}
 }

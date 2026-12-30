@@ -578,3 +578,145 @@ func testWatchReclaimUnparkedRemoveLastThenAttach(t *testing.T) {
 		t.Fatal("expected newly attached folder to be watched on unparked project")
 	}
 }
+
+func TestWatchUnifiedStateParkedAndPendingStart(t *testing.T) {
+	releaseWatchers := repochange.AcquireWatcherLifetime()
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release watcher lifetime", releaseWatchers(context.Background()))
+	})
+
+	t.Run("parked_project_stays_unwatched_on_passive_ensure_calls", func(t *testing.T) {
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+		})
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+		testutil.FailErr(t, "create watched project", err)
+		t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		waitWatchJobDrained(t, server.Watch, p.ID)
+		if !repochange.Coverage(p.Roots[0].Path).Watching {
+			t.Fatal("expected project watched before parking")
+		}
+
+		testutil.FailErr(t, "park project", server.Watch.StopProjectWatch(t.Context(), p.ID))
+		if repochange.Coverage(p.Roots[0].Path).Watching {
+			t.Fatal("expected project unwatched after parking")
+		}
+
+		server.Watch.EnsureSourceWatch(t.Context(), p.ID)
+		if repochange.Coverage(p.Roots[0].Path).Watching {
+			t.Fatal("EnsureSourceWatch unparked a parked project")
+		}
+
+		if server.Watch.ensureWorkspaceWatch(t.Context(), p) || repochange.Coverage(p.Roots[0].Path).Watching {
+			t.Fatal("ensureWorkspaceWatch unparked a parked project")
+		}
+
+		if server.Watch.ScheduleSourceWatchIfActive(t.Context(), p.ID) || repochange.Coverage(p.Roots[0].Path).Watching {
+			t.Fatal("ScheduleSourceWatchIfActive unparked a parked project")
+		}
+	})
+
+	t.Run("schedule_during_suspension_binds_after_resume", func(t *testing.T) {
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+		})
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+		testutil.FailErr(t, "create watched project", err)
+		t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+		resume, err := server.Watch.SuspendProjectWatch(t.Context(), p.ID)
+		testutil.FailErr(t, "suspend project watch", err)
+
+		// Request watch while suspended; it must not bind yet, and must not be lost.
+		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		waitWatchJobDrained(t, server.Watch, p.ID)
+		if repochange.Coverage(p.Roots[0].Path).Watching {
+			t.Fatal("expected project unwatched while still suspended")
+		}
+
+		resume()
+		waitWatchJobDrained(t, server.Watch, p.ID)
+		if !repochange.Coverage(p.Roots[0].Path).Watching {
+			t.Fatal("watch request during suspension was lost after resume")
+		}
+	})
+
+	t.Run("aborted_removal_with_async_drain_restores_watch", func(t *testing.T) {
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+		})
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+		testutil.FailErr(t, "create watched project", err)
+		t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		waitWatchJobDrained(t, server.Watch, p.ID)
+
+		// Hold project watch work so SuspendProjectWatch returns with async drain pending.
+		_, finishWork, err := server.Watch.beginProjectWatchWork(t.Context(), p.ID)
+		testutil.FailErr(t, "begin project watch work", err)
+
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		resume, suspendErr := server.Watch.SuspendProjectWatch(canceledCtx, p.ID)
+		if suspendErr == nil {
+			finishWork()
+			t.Fatal("expected SuspendProjectWatch with canceled context to return drain error")
+		}
+
+		// Aborted removal calls resume and re-schedules while draining is still finishing.
+		resume()
+		server.Watch.ScheduleSourceWatchIfActive(t.Context(), p.ID)
+		waitWatchJobDrained(t, server.Watch, p.ID)
+
+		// Complete the draining work; the watch must bind once draining clears.
+		finishWork()
+		testutil.WaitFor(t, "watch bound after async drain", func() bool {
+			return repochange.Coverage(p.Roots[0].Path).Watching
+		})
+		waitWatchJobDrained(t, server.Watch, p.ID)
+	})
+
+	t.Run("in_flight_schedule_get_racing_with_park_stays_parked", func(t *testing.T) {
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+		})
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+		testutil.FailErr(t, "create watched project", err)
+		t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseGet := func() { releaseOnce.Do(func() { close(release) }) }
+		defer releaseGet()
+
+		gated := &gatedProjectGetRegistry{
+			Registry:  server.Watch.ProjectRegistry,
+			targetID:  p.ID,
+			blockCall: 1,
+			entered:   entered,
+			release:   release,
+		}
+		server.Watch.ProjectRegistry = gated
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		}()
+		<-entered
+
+		// Park while the earlier ScheduleSourceWatch is still inside ProjectRegistry.Get.
+		testutil.FailErr(t, "park project during in-flight ScheduleSourceWatch", server.Watch.StopProjectWatch(t.Context(), p.ID))
+		releaseGet()
+		<-done
+		waitWatchJobDrained(t, server.Watch, p.ID)
+
+		if repochange.Coverage(p.Roots[0].Path).Watching {
+			t.Fatal("stale ScheduleSourceWatch unparked project parked while lookup was in flight")
+		}
+	})
+}

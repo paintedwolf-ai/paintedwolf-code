@@ -52,6 +52,10 @@ type projectState struct {
 	parkTimer       *time.Timer
 }
 
+func (p *projectState) hasActiveClaim() bool {
+	return p.workspaceClaims > 0 || len(p.turns) > 0 || len(p.sessions) > 0
+}
+
 // Tracker manages project active and parked states.
 type Tracker struct {
 	mu                sync.Mutex
@@ -253,7 +257,7 @@ func (t *Tracker) ParkNow(ctx context.Context, projectID string) bool {
 }
 
 func (t *Tracker) evaluateProjectLocked(ctx context.Context, projectID string, p *projectState) {
-	if p.parked || p.workspaceClaims > 0 || len(p.turns) > 0 || len(p.sessions) > 0 {
+	if p.parked || p.hasActiveClaim() {
 		if p.parkTimer != nil {
 			p.parkTimer.Stop()
 			p.parkTimer = nil
@@ -287,7 +291,7 @@ func (t *Tracker) evaluateProjectLocked(ctx context.Context, projectID string, p
 		if !ok || cur != p || cur.parked {
 			return
 		}
-		if cur.workspaceClaims > 0 || len(cur.turns) > 0 || len(cur.sessions) > 0 {
+		if cur.hasActiveClaim() {
 			cur.parkTimer = nil
 			return
 		}
@@ -322,7 +326,7 @@ func (t *Tracker) evictOldestActiveLocked(currentProjectID string) {
 	var oldestID string
 	var oldestTime time.Time
 	for id, p := range t.projects {
-		if id == currentProjectID || p.parked || p.workspaceClaims > 0 || len(p.turns) > 0 {
+		if id == currentProjectID || p.parked || p.hasActiveClaim() {
 			continue
 		}
 		if oldestID == "" || p.lastActive.Before(oldestTime) {
