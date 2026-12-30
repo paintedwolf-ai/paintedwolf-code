@@ -72,6 +72,8 @@ describe("applySessionTranscriptSnapshot", () => {
       emptyProjects,
     );
 
+    expect(callOrder.indexOf("workflow")).toBeGreaterThanOrEqual(0);
+    expect(callOrder.indexOf("installBaseline")).toBeGreaterThanOrEqual(0);
     expect(callOrder.indexOf("workflow")).toBeLessThan(
       callOrder.indexOf("installBaseline"),
     );
@@ -95,7 +97,8 @@ describe("applySessionTranscriptSnapshot", () => {
     const freshRun = { ...staleRun, revision: 7 };
     const client = stubClient({
       getActiveWorkflowRun: vi.fn(async () => freshRun),
-      listSessionWorkflowRuns: vi.fn(async () => ({ runs: [freshRun] })),
+      listSessionWorkflowRuns: vi.fn(async () => ({ runs: [staleRun] })),
+      getWorkflowRun: vi.fn(async () => staleRun),
       listWorkflows: vi.fn(async () => []),
       listBlueprints: vi.fn(async () => []),
     });
@@ -106,7 +109,18 @@ describe("applySessionTranscriptSnapshot", () => {
       "sess-1",
       "/tmp/p",
       {
-        messages: [],
+        messages: [
+          {
+            id: "m1",
+            role: "user" as const,
+            origin: "user" as const,
+            authority: "user" as const,
+            trust_tier: "trusted" as const,
+            content: "hello",
+            workflow_run_id: "run-1",
+            created_at: "t",
+          },
+        ],
         watermark: 0,
         turn_clocks: {},
         turn_loads: {},
