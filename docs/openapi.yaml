@@ -619,6 +619,27 @@ paths:
         Removes the session, its transcript, and its session-keyed projections. Refused with session_not_idle while a turn is in flight; worker child sessions are never deletable through this surface.
       parameters:
         - $ref: '#/components/parameters/SessionId'
+        - name: background_admission
+          in: query
+          required: false
+          description: |
+            Conditional admission mode for live background processes in the session tree. `reviewed` checks that every live process is in `expected_background_processes` (empty means known empty) and returns 409 `session_background_changed` otherwise. `uncertain` admits deletion when the person explicitly confirmed despite an unavailable process check. Omitting this parameter preserves legacy unguarded deletion.
+          schema:
+            type: string
+            enum:
+              - reviewed
+              - uncertain
+        - name: expected_background_processes
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: |
+            Process handles reviewed by the person when `background_admission=reviewed`. Rejected with 400 when supplied with `background_admission=uncertain` or without `background_admission`.
+          schema:
+            type: array
+            items:
+              type: string
       responses:
         '204':
           description: Session deleted
@@ -1438,123 +1459,6 @@ paths:
                 $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
-  /v1/sessions/{id}/archives:
-    post:
-      tags:
-        - sessions
-      operationId: reviewSessionDatabaseArchive
-      x-person-action: record
-      summary: Inspect or approve a scoped database export, import or checkpoint restoration
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DatabaseArchiveRequest'
-      responses:
-        '200':
-          description: Review details or final operation result
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DatabaseArchiveResult'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '413':
-          $ref: '#/components/responses/ContentTooLarge'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/sessions/{id}/investigations:
-    get:
-      tags:
-        - sessions
-      operationId: listSessionInvestigations
-      summary: Find committed tables eligible for a worker handoff
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-        - name: root_id
-          in: query
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: cursor
-          in: query
-          schema:
-            type: string
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 256
-            default: 256
-      responses:
-        '200':
-          description: Authorized parent and worker transfers
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/InvestigationOptions'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        default:
-          $ref: '#/components/responses/Error'
-    post:
-      tags:
-        - sessions
-      operationId: transferSessionInvestigation
-      x-person-action: record
-      summary: Copy one reviewed investigation into a new table
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/InvestigationTransfer'
-      responses:
-        '200':
-          description: Committed destination generation
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/InvestigationReceipt'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '413':
-          $ref: '#/components/responses/ContentTooLarge'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        default:
-          $ref: '#/components/responses/Error'
   /v1/sessions/{id}/rewind:
     post:
       tags:
@@ -1996,61 +1900,6 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/sessions/{id}/databases:
-    get:
-      tags:
-        - sessions
-      operationId: listSessionDatabases
-      summary: List authorized chat database metadata and source preview dispositions
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-      responses:
-        '200':
-          description: Committed metadata without SQL, query rows or private paths
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SessionDatabases'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/sessions/{id}/databases/review:
-    post:
-      tags:
-        - sessions
-      operationId: reviewSessionDatabase
-      x-person-action: record
-      summary: Inspect, explicitly apply or cancel one source edit proposal by digest
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DatabaseReviewRequest'
-      responses:
-        '200':
-          description: Exact source diff for review or settled disposition
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DatabaseReviewResult'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '413':
-          $ref: '#/components/responses/ContentTooLarge'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/artifacts:
@@ -3703,6 +3552,13 @@ paths:
             type: boolean
             default: false
           description: When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy.
+        - name: dependents_digest
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+          description: Optional canonical digest of the reviewed dependents from a prior root_busy response. When supplied with force=true, the detach proceeds only if the live dependents under admission still match this digest; otherwise the host returns 409 root_busy with the refreshed dependents before any cancellation.
       responses:
         '204':
           description: Root detached
@@ -4119,15 +3975,16 @@ paths:
         - projects
       operationId: createProjectSourceEntry
       x-person-action: record
-      summary: Create a new, empty project file or folder from the Files tree
+      summary: Create a new project file or folder
       description: |
         Creates a file or folder that does not exist yet, under the same path
         jail as the source read; kind picks which. Missing parent folders are
         created along the way, so one call handles a nested path. The target
         must be a new path — an existing file or folder is refused with 409
         source_already_exists rather than overwritten or adopted; use PUT to
-        change a file that already exists. A new file starts empty and is then
-        read like any other file, so its first content arrives through PUT.
+        change a file that already exists. A new file starts empty when content
+        is omitted, or is created atomically with optional initial text content
+        and encoding bounded to the 4 MiB encoded file limit.
         Creation always lands on the project roots — worker overlays are
         read-only.
       parameters:
@@ -4327,6 +4184,13 @@ paths:
           description: Required true when deleting a non-empty folder
           schema:
             type: boolean
+        - name: base_sha256
+          in: query
+          required: false
+          description: Expected SHA-256 hex digest of the file before moving to Trash; when provided and the live file differs, returns 409 source_write_conflict without deleting.
+          schema:
+            type: string
+            minLength: 1
         - $ref: '#/components/parameters/SourceReadOnlyWorkspaceKeyQuery'
       responses:
         '202':
@@ -10614,6 +10478,30 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/Error'
+    delete:
+      tags:
+        - scan
+      operationId: deleteProjectScanners
+      x-person-action: record
+      summary: Remove project scanner overrides
+      description: Removes scanners.yaml in the project overlay directory so the project inherits device scanner settings.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '204':
+          description: Project scanner overrides removed
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/projects/{id}/scanners/{scanner_id}:
     patch:
       tags:
@@ -12460,6 +12348,48 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/settings/review/skip-path:
+    post:
+      tags:
+        - settings
+      operationId: skipReviewPath
+      x-person-action: record
+      summary: Narrowly pause or remove exact-path edit review rules for one path
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkipReviewPathRequest'
+      responses:
+        '200':
+          description: Updated edit review settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewSettingsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/settings/file-summaries:
     get:
       tags:
@@ -13926,7 +13856,7 @@ paths:
       tags:
         - local-data
       operationId: getLocalData
-      summary: List rebuildable local-data bucket presence and sizes
+      summary: List local-data bucket presence and sizes
       responses:
         '200':
           description: Bucket status catalog
@@ -13979,12 +13909,6 @@ paths:
       tags:
         - local-data
       summary: Apply a reviewed history retention policy
-      parameters:
-        - name: project_id
-          in: query
-          schema:
-            type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -14028,6 +13952,12 @@ paths:
       tags:
         - local-data
       summary: Preview eligible historical bodies
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: string
+            format: uuid
       requestBody:
         required: true
         content:
@@ -14071,6 +14001,12 @@ paths:
       tags:
         - local-data
       summary: Prune one reviewed batch of historical bodies
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: string
+            format: uuid
       requestBody:
         required: true
         content:
@@ -14189,7 +14125,7 @@ paths:
         - local-data
       operationId: clearLocalData
       x-person-action: record
-      summary: Clear one or more rebuildable local-data buckets
+      summary: Clear one or more local-data buckets
       requestBody:
         required: true
         content:
@@ -17038,193 +16974,6 @@ components:
         API client token from `LYCAON_API_TOKEN` at serve time or `~/.config/paintedwolf/api.token` (mode 0600).
         Not stored in `daemon.json`. Required on all `/v1/*` routes.
   schemas:
-    InvestigationOffer:
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - owner
-        - digest
-        - worker
-        - table
-        - adopt
-        - source_generation
-        - destination_generation
-        - partial
-      properties:
-        owner:
-          type: string
-        digest:
-          type: string
-        worker:
-          type: string
-        round:
-          type: integer
-          minimum: 1
-          description: The worker round that holds or receives the table.
-        table:
-          type: string
-        adopt:
-          type: boolean
-        source_generation:
-          type: integer
-          format: int64
-        destination_generation:
-          type: integer
-          format: int64
-        partial:
-          type: boolean
-    InvestigationOptions:
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - offers
-      properties:
-        next_cursor:
-          type: string
-        offers:
-          type: array
-          items:
-            $ref: '#/components/schemas/InvestigationOffer'
-    InvestigationTransfer:
-      x-export-bounds: true
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - action
-        - root_id
-        - owner
-        - adopt
-        - operation_id
-        - digest
-        - destination
-      properties:
-        action:
-          type: string
-          enum:
-            - copy
-            - check
-        root_id:
-          type: string
-          format: uuid
-          x-go-name: RootID
-        adopt:
-          type: boolean
-        operation_id:
-          type: string
-          format: uuid
-          x-go-name: OperationID
-        owner:
-          type: string
-        digest:
-          type: string
-          minLength: 64
-          maxLength: 64
-        destination:
-          type: string
-          minLength: 1
-          maxLength: 256
-    InvestigationReceipt:
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - generation
-        - partial
-      properties:
-        generation:
-          type: integer
-          format: int64
-        partial:
-          type: boolean
-    DatabaseArchiveRequest:
-      x-export-bounds: true
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - action
-        - mode
-        - root_id
-        - generation
-        - operation_id
-        - table
-        - digest
-        - image
-      properties:
-        action:
-          type: string
-          enum:
-            - export
-            - import
-            - restore
-        mode:
-          type: string
-          enum:
-            - inspect
-            - apply
-            - check
-        root_id:
-          type: string
-          format: uuid
-          x-go-name: RootID
-        generation:
-          type: integer
-          format: int64
-        operation_id:
-          type: string
-          format: uuid
-          x-go-name: OperationID
-        table:
-          type: string
-          maxLength: 256
-        digest:
-          type: string
-          maxLength: 64
-        image:
-          type: string
-          maxLength: 11184812
-          description: Base64 of the approved SQLite file for import
-    DatabaseArchiveResult:
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - generation
-        - source_generation
-        - digest
-        - tables
-        - sources
-        - replaced_rows
-        - partial
-        - image
-      properties:
-        generation:
-          type: integer
-          format: int64
-        source_generation:
-          type: integer
-          format: int64
-        digest:
-          type: string
-        tables:
-          type: array
-          items:
-            type: string
-        sources:
-          type: array
-          items:
-            type: string
-        replaced_rows:
-          type: integer
-          format: int64
-        partial:
-          type: boolean
-        image:
-          type: string
-          description: Base64 SQLite image only on approved export
     Person:
       x-go-generate: true
       type: object
@@ -17626,10 +17375,6 @@ components:
         unstaged_count:
           type: integer
           minimum: 0
-        recent_commits:
-          type: array
-          items:
-            type: string
         others:
           type: array
           items:
@@ -18559,6 +18304,11 @@ components:
         context_usage:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerContextUsage'
+        workspace_kind:
+          $ref: '#/components/schemas/WorkerWorkspaceKind'
+        scope:
+          x-go-pointer: true
+          $ref: '#/components/schemas/TaskScope'
         workspace_preparation:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkspacePreparation'
@@ -23638,6 +23388,7 @@ components:
         - worker_continuation
         - worker_decision_answer
         - closeout_blocked
+        - prompt_not_restored
     MessageRole:
       type: string
       enum:
@@ -25572,151 +25323,6 @@ components:
           items:
             type: string
             format: uuid
-    SessionDatabases:
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - entries
-      properties:
-        entries:
-          type: array
-          items:
-            $ref: '#/components/schemas/SessionDatabase'
-    SessionDatabase:
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - root_id
-        - label
-        - name
-        - generation
-        - bytes
-        - last_commit
-        - partial
-        - read_only
-        - plans
-      properties:
-        root_id:
-          type: string
-          format: uuid
-          x-go-name: RootID
-        label:
-          type: string
-        name:
-          type: string
-        generation:
-          type: integer
-          format: int64
-        bytes:
-          type: integer
-          format: int64
-        last_commit:
-          type: string
-        partial:
-          type: boolean
-        read_only:
-          type: boolean
-        plans:
-          type: array
-          items:
-            $ref: '#/components/schemas/DatabasePlan'
-    DatabaseImpact:
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - table
-        - effect
-        - existing_rows
-      properties:
-        table:
-          type: string
-        effect:
-          type: string
-        existing_rows:
-          type: integer
-          format: int64
-    DatabasePlan:
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - proposal_id
-        - digest
-        - operation
-        - state
-        - files
-        - reason
-        - impacts
-        - generation
-        - parameter_count
-      properties:
-        proposal_id:
-          type: string
-          pattern: ^[a-f0-9]{64}$
-          x-go-name: ProposalID
-        digest:
-          type: string
-        operation:
-          type: string
-        state:
-          type: string
-        files:
-          type: integer
-        reason:
-          type: string
-        generation:
-          type: integer
-          format: int64
-        parameter_count:
-          type: integer
-        impacts:
-          type: array
-          items:
-            $ref: '#/components/schemas/DatabaseImpact'
-    DatabaseReviewRequest:
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - root_id
-        - proposal_id
-        - digest
-        - action
-      properties:
-        root_id:
-          type: string
-          format: uuid
-          x-go-name: RootID
-        proposal_id:
-          type: string
-          pattern: ^[a-f0-9]{64}$
-          x-go-name: ProposalID
-          minLength: 64
-          maxLength: 64
-        digest:
-          type: string
-          minLength: 64
-          maxLength: 64
-        action:
-          type: string
-          pattern: ^(inspect|apply|cancel|reconcile|authorize|decline)$
-    DatabaseReviewResult:
-      type: object
-      x-go-generate: true
-      additionalProperties: false
-      required:
-        - plan
-        - changes
-      properties:
-        plan:
-          $ref: '#/components/schemas/DatabasePlan'
-        changes:
-          type: array
-          items:
-            $ref: '#/components/schemas/ApprovalFileChange'
     ArtifactListResponse:
       x-go-generate: true
       type: object
@@ -25877,7 +25483,6 @@ components:
         - cited_evidence
         - evidence_records
         - evidence_record_count
-        - verification
       type: object
       additionalProperties: false
       required:
@@ -25944,9 +25549,6 @@ components:
           type: integer
           minimum: 0
           description: How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger.
-        verification:
-          x-go-pointer: true
-          $ref: '#/components/schemas/CitationVerification'
     CitationGroundingCheck:
       x-go-generate: true
       type: object
@@ -28561,6 +28163,8 @@ components:
       required:
         - scope
         - review_paths
+        - owned_review_paths
+        - inherited_review_paths
         - merged_from
       additionalProperties: false
       properties:
@@ -28570,6 +28174,19 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ContentReviewRule'
+        owned_review_paths:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentReviewRule'
+          description: Rules owned directly by the requested scope (editable layer).
+        inherited_review_paths:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentReviewRule'
+          description: Read-only rules inherited from lower layers (bundled or global).
+        revision:
+          type: string
+          description: Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
         merged_from:
           type: array
           items:
@@ -28589,6 +28206,26 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ContentReviewRule'
+        expected_revision:
+          type: string
+          description: Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently.
+    SkipReviewPathRequest:
+      x-go-generate: true
+      type: object
+      required:
+        - path
+        - mode
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+        tool:
+          type: string
+        mode:
+          type: string
+          enum:
+            - day
+            - always
     VerifySettingsResponse:
       x-go-generate: true
       type: object
@@ -29482,7 +29119,7 @@ components:
       description: |
         How a clean overlay path relates to pending sibling overlays on shared
         files. independent — 3-way clean; sibling order does not change outcome.
-        sequential — shares paths with siblings; promote one at a time and re-preview.
+        sequential — promote one at a time and re-preview when changes overlap or advice is incomplete.
         clean_if_first — clean now but conflicts if listed siblings land first.
         clean_after — not clean now; becomes clean after listed siblings promote.
       enum:
@@ -29698,6 +29335,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerPromotePathStatus'
+        siblings_unread:
+          $ref: '#/components/schemas/WorkerSiblingsUnread'
+          x-go-pointer: true
+          description: Present when ordering advice is incomplete. Promote sequentially.
         overlap_overlay_ids:
           type: array
           items:
@@ -29904,6 +29545,9 @@ components:
           format: uuid
         workspace_path:
           type: string
+        workspace_kind:
+          $ref: '#/components/schemas/WorkerWorkspaceKind'
+          description: Where this job works.
         merge_status:
           $ref: '#/components/schemas/WorkerMergeStatus'
           description: Lifecycle of this write overlay; every transition is an explicit event
@@ -30026,6 +29670,10 @@ components:
           $ref: '#/components/schemas/WorkerResultDisposition'
         shelve_reason:
           type: string
+        changed:
+          type: boolean
+          x-go-pointer: true
+          description: Whether the round changed files. Absent when the result or its change history is unknown.
         checkpoint_id:
           type: string
           pattern: ^\S*$
@@ -31950,6 +31598,7 @@ components:
         - checkpoint_not_found
         - approval_grant_not_found
         - session_not_idle
+        - session_background_changed
         - prompt_recovery_stale
         - rewind_anchor_not_found
         - rewind_anchor_ineligible
@@ -34555,7 +34204,7 @@ components:
           $ref: '#/components/schemas/InvocationIsolation'
         source_revision:
           type: string
-          description: Host worktree generation after this invocation settled. Verification evidence applies only while this exact generation remains current.
+          description: Source revision recorded when this invocation settled; a content digest for verification checks, or a host worktree generation for other tools.
         source_root_digest:
           type: string
           description: SHA-256 identity of the workspace root, without exposing its local path.
@@ -34819,7 +34468,7 @@ components:
       required:
         - method
         - reason
-      description: The validation scope the closeout declared. Retained on the grounding audit because the projected prose omits the trailer.
+      description: The validation scope declared in a structured worker completion report.
       properties:
         method:
           type: string
@@ -35852,6 +35501,14 @@ components:
           format: uuid
         state:
           $ref: '#/components/schemas/WorkerDependencyState'
+    WorkerWorkspaceKind:
+      type: string
+      description: Where a worker job works.
+      enum:
+        - project
+        - own_folder
+        - reviewed_state
+        - unreadable
     WorkerContextUsage:
       x-go-generate: true
       type: object
@@ -35884,6 +35541,7 @@ components:
         - volume_root_unwritable
         - volume_not_identified
         - placement_folder_not_private
+        - placement_folder_unrecognized
         - volume_ignores_ownership
     WorkspacePreparation:
       x-go-generate: true
@@ -36037,6 +35695,17 @@ components:
           $ref: '#/components/schemas/ChangedPathSummary'
         workspace_dirty:
           type: boolean
+        source_revision:
+          type: string
+          description: Source content identity at settlement, present only with source_root_digest.
+        source_root_digest:
+          type: string
+          description: Root identity for the settled source revision.
+        settled_check_ids:
+          type: array
+          items:
+            type: string
+          description: Host receipt IDs available for comparison when the worker settled.
         changes_in_recovery_folder:
           type: boolean
           description: A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
@@ -36189,7 +35858,6 @@ components:
         - key_material
         - control_plane_read
         - control_plane_write
-        - records
     PackageIdentityStatus:
       type: string
       description: Registry identity the host resolved for a package target.
@@ -37296,6 +36964,12 @@ components:
         transport:
           x-go-pointer: true
           $ref: '#/components/schemas/CommandExecutionTransport'
+    InvocationProgramNodeState:
+      type: string
+      description: Whether a command program came to a statement, including one it was then refused.
+      enum:
+        - not_started
+        - reached
     CommandProgramNode:
       x-go-generate: true
       type: object
@@ -37328,10 +37002,8 @@ components:
         column:
           type: integer
         state:
-          type: string
-          enum:
-            - not_started
-            - reached
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationProgramNodeState'
     CommandProgramReceiptPage:
       x-go-generate: true
       type: object
@@ -38890,13 +38562,22 @@ components:
         - path
       additionalProperties: false
       description: |
-        Completed in-app creation. Only the normalized path comes back — a new
-        file is read through GET /source like any other, which is where the
-        editor gets the sha256 its first save must echo.
+        Completed in-app creation. File creations also return the committed
+        sha256 and byte length so callers can guard subsequent mutations without
+        a separate read.
       properties:
         path:
           type: string
           description: Normalized repo-relative path (slash-separated)
+        sha256:
+          type: string
+          description: Lowercase hex SHA-256 of the created file bytes (omitted for folders)
+        size_bytes:
+          x-go-pointer: true
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size in bytes of the created file (omitted for folders)
     ProjectSourceLifecycleResponse:
       x-go-generate: true
       type: object
@@ -39375,10 +39056,11 @@ components:
         - kind
       additionalProperties: false
       description: |
-        In-app creation of one new, empty project file or folder. Missing parent
+        In-app creation of one new project file or folder. Missing parent
         folders are created along the way, so a nested path needs no separate
-        call per level. A new file starts empty — its content arrives through
-        PUT /source like any later edit.
+        call per level. A new file starts empty when content is omitted, or
+        carries initial text content and encoding bounded to the 4 MiB encoded
+        file limit, matching PUT /source.
       properties:
         operation_id:
           type: string
@@ -39400,6 +39082,11 @@ components:
           type: string
           format: uuid
           description: Attached root the new entry lands on; omitted uses the primary root
+        content:
+          type: string
+          description: Optional initial text content when creating a file (kind=file); written atomically with absent-only semantics and zero intermediate empty write. Refused for folders.
+        encoding:
+          $ref: '#/components/schemas/SourceEncoding'
         workspace_key:
           type: string
           format: uuid
@@ -44499,6 +44186,7 @@ components:
         - refreshed
         - reset
         - recovering
+        - unreadable
     OverlayMergeSharedPath:
       x-go-generate: true
       type: object
@@ -46049,7 +45737,6 @@ components:
         - scan_scratch
         - worker_branches
         - session_scratch
-        - investigations
     LocalDataBucketStatus:
       x-go-generate: true
       type: object
@@ -46075,7 +45762,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
+          description: Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
     LocalDataStatus:
       x-go-generate: true
       type: object
@@ -46197,7 +45884,6 @@ components:
         - debug_logs
         - scan_scratch
         - session_scratch
-        - investigations
     HistoryStorageLane:
       type: object
       x-go-generate: true
@@ -46286,7 +45972,7 @@ components:
       properties:
         id:
           type: string
-          pattern: ^[a-z0-9_-]+$
+          pattern: ^[a-z0-9_:-]+$
         class:
           type: string
         project_id:
@@ -50755,3 +50441,21 @@ components:
                 type: string
               why:
                 type: string
+    WorkerSiblingsUnread:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: Pending results whose changes or handles could not be read for ordering.
+      properties:
+        results:
+          type: array
+          description: Known result handles with incomplete information.
+          items:
+            type: string
+        omitted:
+          type: integer
+          minimum: 0
+          description: Number left unnamed, including results whose handles could not be read.
+        list_unread:
+          type: boolean
+          description: True when the pending list itself was unavailable. No count is given.
