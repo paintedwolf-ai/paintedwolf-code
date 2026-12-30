@@ -115,33 +115,161 @@ func (door admissionDoor) rule() invariants.Invariant {
 				r.ReportAt(pkg.Syntax()[0].Package, invariants.ID{Call: "check", Finding: "violation", Key: door.owner}, "missing active implementation of %s", door.owner)
 				return
 			}
-			var firstGate, firstOpen token.Pos
-
-			invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
-				var target string
+			callTarget := func(call *ast.CallExpr) string {
 				res := r.ResolveCall(fnFile, call)
 				switch {
 				case res.IsResolved() && res.Object.Pkg != "":
-					target = strings.TrimPrefix(res.Object.Pkg, engineInternal) + "." + res.Object.Name
+					return strings.TrimPrefix(res.Object.Pkg, engineInternal) + "." + res.Object.Name
 				case res.IsDynamicCall():
 					if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
-						target = door.dir + "." + id.Name
+						return door.dir + "." + id.Name
 					}
 				}
-				if target == "" {
-					return
-				}
-
-				if target == door.gate && firstGate == token.NoPos {
-					firstGate = call.Pos()
-				}
-				if target == door.open && firstOpen == token.NoPos {
-					firstOpen = call.Pos()
+				return ""
+			}
+			var gates, opens []token.Pos
+			invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
+				switch callTarget(call) {
+				case door.gate:
+					gates = append(gates, call.Pos())
+				case door.open:
+					opens = append(opens, call.Pos())
 				}
 			})
-			if firstGate == token.NoPos || firstOpen == token.NoPos || firstGate >= firstOpen {
+			if len(gates) == 0 || len(opens) == 0 {
 				r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: door.owner}, "%s must reserve via %s before %s", door.owner, door.gate, door.open)
+				return
+			}
+			// Every open call must be preceded by a gate call in the same or an
+			// enclosing statement list so a conditional gate cannot be bypassed
+			// by an unconditional or sibling-branch open.
+			if !blockGuardsAllOpens(fn.Body, false, callTarget, door.gate, door.open) {
+				r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: door.owner}, "%s reaches %s without an unconditionally preceding %s", door.owner, door.open, door.gate)
 			}
 		},
 	}
+}
+
+func blockGuardsAllOpens(block *ast.BlockStmt, guarded bool, callTarget func(*ast.CallExpr) string, gate, open string) bool {
+	if block == nil {
+		return true
+	}
+	for _, stmt := range block.List {
+		if !stmtGuardsAllOpens(stmt, &guarded, callTarget, gate, open) {
+			return false
+		}
+	}
+	return true
+}
+
+func stmtGuardsAllOpens(stmt ast.Stmt, guarded *bool, callTarget func(*ast.CallExpr) string, gate, open string) bool {
+	if stmt == nil {
+		return true
+	}
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		return blockGuardsAllOpens(s, *guarded, callTarget, gate, open)
+	case *ast.IfStmt:
+		localGuarded := *guarded
+		if s.Init != nil && !stmtGuardsAllOpens(s.Init, &localGuarded, callTarget, gate, open) {
+			return false
+		}
+		if !exprGuardsAllOpens(s.Cond, &localGuarded, callTarget, gate, open) {
+			return false
+		}
+		if !blockGuardsAllOpens(s.Body, localGuarded, callTarget, gate, open) {
+			return false
+		}
+		if s.Else != nil {
+			elseGuarded := localGuarded
+			if !stmtGuardsAllOpens(s.Else, &elseGuarded, callTarget, gate, open) {
+				return false
+			}
+		}
+		return true
+	case *ast.ForStmt:
+		localGuarded := *guarded
+		if s.Init != nil && !stmtGuardsAllOpens(s.Init, &localGuarded, callTarget, gate, open) {
+			return false
+		}
+		if s.Cond != nil && !exprGuardsAllOpens(s.Cond, &localGuarded, callTarget, gate, open) {
+			return false
+		}
+		if s.Post != nil && !stmtGuardsAllOpens(s.Post, &localGuarded, callTarget, gate, open) {
+			return false
+		}
+		return blockGuardsAllOpens(s.Body, localGuarded, callTarget, gate, open)
+	case *ast.RangeStmt:
+		localGuarded := *guarded
+		if !exprGuardsAllOpens(s.X, &localGuarded, callTarget, gate, open) {
+			return false
+		}
+		return blockGuardsAllOpens(s.Body, localGuarded, callTarget, gate, open)
+	case *ast.SwitchStmt:
+		localGuarded := *guarded
+		if s.Init != nil && !stmtGuardsAllOpens(s.Init, &localGuarded, callTarget, gate, open) {
+			return false
+		}
+		if s.Tag != nil && !exprGuardsAllOpens(s.Tag, &localGuarded, callTarget, gate, open) {
+			return false
+		}
+		for _, clause := range s.Body.List {
+			cc, ok := clause.(*ast.CaseClause)
+			if !ok {
+				continue
+			}
+			cg := localGuarded
+			for _, sub := range cc.Body {
+				if !stmtGuardsAllOpens(sub, &cg, callTarget, gate, open) {
+					return false
+				}
+			}
+		}
+		return true
+	case *ast.SelectStmt:
+		for _, clause := range s.Body.List {
+			cc, ok := clause.(*ast.CommClause)
+			if !ok {
+				continue
+			}
+			cg := *guarded
+			for _, sub := range cc.Body {
+				if !stmtGuardsAllOpens(sub, &cg, callTarget, gate, open) {
+					return false
+				}
+			}
+		}
+		return true
+	default:
+		ok := true
+		invariants.CallExprs(stmt, func(call *ast.CallExpr) {
+			switch callTarget(call) {
+			case gate:
+				*guarded = true
+			case open:
+				if !*guarded {
+					ok = false
+				}
+			}
+		})
+		return ok
+	}
+}
+
+func exprGuardsAllOpens(expr ast.Expr, guarded *bool, callTarget func(*ast.CallExpr) string, gate, open string) bool {
+	if expr == nil {
+		return true
+	}
+	ok := true
+	invariants.CallExprs(expr, func(call *ast.CallExpr) {
+		switch callTarget(call) {
+		case gate:
+			*guarded = true
+		case open:
+			if !*guarded {
+				ok = false
+			}
+		}
+	})
+	return ok
 }

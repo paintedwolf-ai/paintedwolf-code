@@ -1,9 +1,9 @@
 package forbiddencalls
 
 import (
-	"bytes"
 	"go/ast"
 	"go/token"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -54,10 +54,24 @@ var prompts = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if offset := bytes.IndexAny(f.Bytes(), "⟪⟫"); offset >= 0 {
-				pos := f.Syntax().FileStart + token.Pos(offset)
-				r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, "%s writes the retrieval delimiter outside internal/datamark", f.Rel)
-			}
+			reported := map[token.Pos]bool{}
+			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
+				if strings.ContainsAny(value, "⟪⟫") {
+					reported[lit.Pos()] = true
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "%s writes the retrieval delimiter outside internal/datamark", f.Rel)
+				}
+			})
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || lit.Kind != token.CHAR || reported[lit.Pos()] {
+					return true
+				}
+				if unquoted, err := strconv.Unquote(lit.Value); err == nil && strings.ContainsAny(unquoted, "⟪⟫") {
+					reported[lit.Pos()] = true
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "%s writes the retrieval delimiter outside internal/datamark", f.Rel)
+				}
+				return true
+			})
 		}
 	},
 }, {

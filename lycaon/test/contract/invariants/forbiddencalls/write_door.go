@@ -264,6 +264,38 @@ var runVars = []invariants.Invariant{{
 				r.ReportAt(w.writePos, invariants.ID{Call: "check", Finding: "violation", Key: site}, "writes vars outside %s", runVarsHome)
 				w.checkFreshLoad(r, site)
 			}
+			for _, decl := range f.Syntax().Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				var lockPos, stampPos token.Pos
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					sel, ok := call.Fun.(*ast.SelectorExpr)
+					if !ok {
+						return true
+					}
+					switch sel.Sel.Name {
+					case "Lock":
+						if !lockPos.IsValid() {
+							lockPos = call.Pos()
+						}
+					case runVarsCallerHoldsLock:
+						if !stampPos.IsValid() {
+							stampPos = call.Pos()
+						}
+					}
+					return true
+				})
+				if stampPos.IsValid() && (!lockPos.IsValid() || lockPos > stampPos) {
+					site := f.Rel + ":" + invariants.FuncName(fn)
+					r.ReportAt(stampPos, invariants.ID{Call: "check", Finding: "violation", Key: site + ":stamp-lock"}, "calls %s without acquiring the lock first", runVarsCallerHoldsLock)
+				}
+			}
 		}
 	},
 }, {
