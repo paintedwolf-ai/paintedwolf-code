@@ -326,8 +326,9 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	case ExecutionCommand:
 		allowed = allowed && r.CommandExecution && r.CommandScope != CommandScopeRecords
 	case ExecutionLoopbackProbe:
-		// Readiness probes do not require the broader sandbox kind.
-		allowed = r.LoopbackProbe
+		// Readiness probes do not require the broader sandbox kind,
+		// unless an explicit deny rule blocks the kind.
+		allowed = r.LoopbackProbe && !r.DeniedKinds[rel.Kind]
 	}
 	if !allowed {
 		return false, &NotAvailableError{Relation: rel.Name, Kind: rel.Kind, Reader: r.ReaderRole()}

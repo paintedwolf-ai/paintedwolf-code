@@ -51,6 +51,8 @@ type session struct {
 	statements int
 	// askPlanned is the last statement whose approvals were requested.
 	askPlanned int
+	// askRequested records that preflight already prompted once in this invocation.
+	askRequested bool
 	scripts    []string
 	output     outputUsage
 	retired    map[string]bool

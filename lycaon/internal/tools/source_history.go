@@ -45,6 +45,11 @@ type SourceReadViewOpener interface {
 // read view.
 func (h SourceHistory) OpenReadView(ctx context.Context) (SourceHistory, func() error, error) {
 	noop := func() error { return nil }
+	if custom, ok := h.Files.(interface {
+		OpenSourceHistoryView(context.Context, SourceHistory) (SourceHistory, func() error, error)
+	}); ok {
+		return custom.OpenSourceHistoryView(ctx, h)
+	}
 	opener, ok := h.Files.(SourceReadViewOpener)
 	if !ok {
 		return SourceHistory{}, noop, ErrReadViewUnsupported

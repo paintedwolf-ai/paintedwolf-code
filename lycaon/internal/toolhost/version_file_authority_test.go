@@ -256,8 +256,9 @@ func TestDatabaseBrokerUsesCurrentProfileForRootRecords(t *testing.T) {
 			Agent:     "default",
 		},
 		Host: tools.InvocationHost{
-			SessionOutputDir: filepath.Join(tmp, "output"),
-			Databases:        frame,
+			SessionOutputDir:    filepath.Join(tmp, "output"),
+			Databases:           frame,
+			RecordsApprovalGate: settings.NewRuleApprovalGate(nil, settingstest.EmptySources()),
 		},
 		Source: tools.InvocationSource{
 			ActiveRootID:        "r1",

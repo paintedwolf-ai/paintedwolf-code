@@ -8,6 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/survey"
@@ -70,5 +72,15 @@ func newWorkerProgramFixture(t *testing.T, privateGit *privategit.Manager, tools
 	}).compose(f.Recorder)
 	testutil.FailErr(t, "compose program owners", err)
 	f.Runtime.Owners = owners
+	origConfigure := f.Configure
+	defaultGate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
+	f.Configure = func(tc *tools.ToolContext) {
+		if origConfigure != nil {
+			origConfigure(tc)
+		}
+		if tc.Host.RecordsApprovalGate == nil {
+			tc.Host.RecordsApprovalGate = defaultGate
+		}
+	}
 	return f
 }

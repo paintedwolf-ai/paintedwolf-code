@@ -79,7 +79,7 @@ type preflight struct {
 // side-effect-free validation, so a statement that would be unreachable or
 // refused never prompts.
 func (s *session) askAhead(ctx context.Context, text string, toks []string) error {
-	if s.statements <= s.askPlanned || !s.records.HasAnyAsk() || !s.store.autocommit() {
+	if s.askRequested || s.statements <= s.askPlanned || !s.records.HasAnyAsk() || !s.store.autocommit() {
 		return nil
 	}
 	f := &preflight{s: s, ran: s.statements - 1}
@@ -92,6 +92,9 @@ func (s *session) askAhead(ctx context.Context, text string, toks []string) erro
 		return err
 	}
 	s.askPlanned = max(f.planned, s.statements)
+	if len(f.ask.order) > 0 {
+		s.askRequested = true
+	}
 	return f.ask.request(ctx)
 }
 

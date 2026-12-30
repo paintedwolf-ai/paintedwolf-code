@@ -843,8 +843,8 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		if evalDecorated.HintCode != policycode.WorkerEvidenceHandleUnknown {
 			t.Fatalf("%s: hint code = %q want %q", tc.name, evalDecorated.HintCode, policycode.WorkerEvidenceHandleUnknown)
 		}
-		if evalDecorated.HintData["citation_uncredited_reason"] != "aggregated" || evalDecorated.HintData["citation_uncredited_query"] != directQuery {
-			t.Fatalf("%s: HintData = %+v want reason=aggregated + directQuery", tc.name, evalDecorated.HintData)
+		if evalDecorated.HintData["citation_uncredited_reason"] != "aggregated" || evalDecorated.HintData["citation_uncredited_query"] != citedQuery {
+			t.Fatalf("%s: HintData = %+v want reason=aggregated + citedQuery", tc.name, evalDecorated.HintData)
 		}
 	}
 }

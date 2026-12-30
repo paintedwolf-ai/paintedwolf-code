@@ -334,7 +334,8 @@ func TestPublishMidTurnTextScopesUncreditedCitationFacts(t *testing.T) {
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "aggregated",
-		DirectQuery:  directQuery,
+		Database:     `"$db/records.db"`,
+		Query:        directQuery,
 		ProgramID:    "prog-mid-1",
 		Turn:         1,
 	})

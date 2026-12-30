@@ -559,6 +559,20 @@ type stubVersionAttributionHistory struct {
 	attribution map[string]sourceledger.AttributionResult
 }
 
+func (s stubVersionAttributionHistory) OpenSourceHistoryView(ctx context.Context, h tools.SourceHistory) (tools.SourceHistory, func() error, error) {
+	base := h
+	base.Files = s.SourceFileHistory
+	opened, closeView, err := base.OpenReadView(ctx)
+	if err != nil {
+		return tools.SourceHistory{}, closeView, err
+	}
+	opened.Files = stubVersionAttributionHistory{
+		SourceFileHistory: opened.Files,
+		attribution:       s.attribution,
+	}
+	return opened, closeView, nil
+}
+
 func (s stubVersionAttributionHistory) VersionAttribution(_ context.Context, _, versionID string) (sourceledger.AttributionResult, bool, error) {
 	res, ok := s.attribution[versionID]
 	return res, ok, nil

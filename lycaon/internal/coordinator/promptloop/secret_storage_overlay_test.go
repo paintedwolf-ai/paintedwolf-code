@@ -191,7 +191,7 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	sess.WorkspacePath = dir
 
-	var evidence, evidenceArg, compacted string
+	var recordedEvidence, evidenceArg, compacted string
 	var appended []api.Message
 	loop := NewPromptLoop(PromptLoopDeps{
 		Projection: ProjectionDeps{
@@ -208,7 +208,7 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
 			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, _ string) (string, string, error) {
-				evidence = output.Body
+				recordedEvidence = output.Body
 				evidenceArg, _ = args["token"].(string)
 				return sqlStore.Evidence.CommitEvidenceToolOutput(ctx, sessionID, dir, toolName, args, output, "")
 			},
@@ -251,9 +251,9 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	testutil.FailErr(t, "commit storage-safe note", err)
 	st.history = history
 
-	if strings.Contains(evidence, storageBoundarySecret) || strings.Contains(evidenceArg, storageBoundarySecret) ||
+	if strings.Contains(recordedEvidence, storageBoundarySecret) || strings.Contains(evidenceArg, storageBoundarySecret) ||
 		strings.Contains(compacted, storageBoundarySecret) {
-		t.Fatalf("pre-store consumer saw raw secret: evidence=%q arg=%q compacted=%q", evidence, evidenceArg, compacted)
+		t.Fatalf("pre-store consumer saw raw secret: evidence=%q arg=%q compacted=%q", recordedEvidence, evidenceArg, compacted)
 	}
 	for _, msg := range appended {
 		if strings.Contains(msg.Content, storageBoundarySecret) ||

@@ -43,6 +43,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	tc tools.ToolContext,
 ) (map[string]any, tools.ToolContext, bool, error) {
 	var err error
+	e.bindRecordsAuthority(&tc)
 	// Stamp SOCKS injection before building confinement requests.
 	if socks, reject := capabilityrequest.ParseSocksProxyArg(args); reject != nil {
 		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)

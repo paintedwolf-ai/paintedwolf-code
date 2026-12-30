@@ -227,7 +227,7 @@ func TestRecordsReachSweep(t *testing.T) {
 					"app.db":     newRootLease("app", staticSource{}, readers, reach),
 				}}
 				rows, withheld, err := reachRoutes[route](t, broker, probe)
-				if cell.kind == "withheld" || cell.kind == "denied" || cell.kind == "ask refused" || cell.scoped && !probe.scoped {
+				if cell.kind == "withheld" || cell.kind == "denied" || cell.kind == "ask refused" || cell.scoped && !probe.scoped || (cell.worker && !cell.assigned && probe.rel == recordrelations.ReviewSubjects) {
 					if shell.Kind(err) != shell.RecordsNotAvailable || len(rows) != 0 {
 						t.Errorf("%s, %s: %q gave %q and %v, want a refusal", route, cell, probe.sql, rows, err)
 					}
