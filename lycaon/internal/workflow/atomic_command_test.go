@@ -77,7 +77,7 @@ func TestWorkflowStartOperationReplaysOriginalRunAndRejectsRebinding(t *testing.
 		t.Fatalf("replayed run = %s want %s", replayed.ID, first.ID)
 	}
 	req.PresetID = "different"
-	if _, err := mgr.Starts.StartHuman(ctx, "sess-1", req); err == nil {
-		t.Fatal("expected workflow start idempotency conflict")
+	if _, err := mgr.Starts.StartHuman(ctx, "sess-1", req); !errors.Is(err, runstate.ErrOperationConflict) {
+		t.Fatalf("rebinding start operation err = %v, want ErrOperationConflict", err)
 	}
 }

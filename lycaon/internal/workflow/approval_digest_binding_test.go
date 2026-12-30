@@ -103,11 +103,21 @@ func TestApprovePlanPlainApprovalAndReplay(t *testing.T) {
 		t.Fatal("expected non-empty plan digest")
 	}
 
+	var canceledSessions []string
+	var cancelCalls int
+	mgr.Approvals.CaptureTurnForContinuation = func(sessionID string) func() {
+		canceledSessions = append(canceledSessions, sessionID)
+		return func() { cancelCalls++ }
+	}
+
 	callerCtx := workflowCaller(t, repositories)
 	approved, err := mgr.Approvals.ApprovePlan(callerCtx, run.ProjectID, run.BlueprintPath, projectDir, run.ID, run.Revision, reviewedDigest)
 	testutil.FailErr(t, "ApprovePlan", err)
 	if approved.CurrentPhase != "execute" {
 		t.Fatalf("approved run phase = %q, want execute", approved.CurrentPhase)
+	}
+	if len(canceledSessions) != 1 || canceledSessions[0] != run.SessionID || cancelCalls != 1 {
+		t.Fatalf("preceding turn cancellation = sessions %v calls %d, want [%s] and 1", canceledSessions, cancelCalls, run.SessionID)
 	}
 
 	// Replay with the same reviewed revision and digest returns cleanly without advancing again.
@@ -115,6 +125,9 @@ func TestApprovePlanPlainApprovalAndReplay(t *testing.T) {
 	testutil.FailErr(t, "ApprovePlan replay", err)
 	if replayed.ID != approved.ID || replayed.CurrentPhase != "execute" || replayed.Revision != approved.Revision {
 		t.Fatalf("replayed run = (%q, rev %d), want (execute, rev %d)", replayed.CurrentPhase, replayed.Revision, approved.Revision)
+	}
+	if cancelCalls != 1 {
+		t.Fatalf("replay re-invoked preceding turn cancellation: calls = %d, want 1", cancelCalls)
 	}
 }
 

@@ -72,6 +72,9 @@ func TestMissingRepositorySuppliesRecoveryLocations(t *testing.T) {
 	if out.Code != generic.Code || out.Message == generic.Message || out.Message != want.Message || out.SuggestedAction != want.SuggestedAction {
 		t.Fatalf("missing repository rendered as %+v, want %+v", out, want)
 	}
+	if !strings.Contains(out.Message, repo) || !strings.Contains(out.Message, root) {
+		t.Fatalf("missing repository notice omitted recovery locations: message=%q repo=%q folder=%q", out.Message, repo, root)
+	}
 }
 
 func TestRenderExecuteFailureWorkspaceStorageFull(t *testing.T) {
