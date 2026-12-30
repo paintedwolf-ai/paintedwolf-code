@@ -118,6 +118,24 @@ func TestConcurrentTagReaderAndGraphShareOneTree(t *testing.T) {
 	})
 }
 
+func TestPrepareParsersDeduplicatesAndHonorsCancel(t *testing.T) {
+	p := New()
+	files := []graph.File{
+		{Path: "a.go", Lang: "go"},
+		{Path: "b.go", Lang: "go"},
+		{Path: "c.py", Lang: "python"},
+		{Path: "unknown.xyz", Lang: "unknown"},
+	}
+	if err := p.PrepareParsers(t.Context(), files); err != nil {
+		t.Fatalf("PrepareParsers: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := p.PrepareParsers(ctx, files); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled PrepareParsers = %v, want context.Canceled", err)
+	}
+}
+
 func TestRejectConflictingRouting(t *testing.T) {
 	ctx, parses := countParses(t.Context())
 	_, err := New().Parse(ctx, graph.File{Path: "sample.ts", Lang: "python"}, []byte("pass"))

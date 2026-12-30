@@ -197,7 +197,15 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 	}
 	want := closure(tables)
 	if inventory || body {
-		if err := s.list(ctx); err != nil {
+		if err := relation.RunPreparation(ctx, func(prepCtx context.Context) error {
+			if err := s.list(prepCtx); err != nil {
+				return err
+			}
+			if !body {
+				return nil
+			}
+			return s.prepareParsers(prepCtx, tables, want, prefix)
+		}); err != nil {
 			return relation.Snapshot{}, err
 		}
 	}
