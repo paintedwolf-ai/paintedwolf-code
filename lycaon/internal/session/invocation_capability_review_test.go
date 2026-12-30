@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -976,62 +977,69 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 	t.Run("overlapping_publication_publishes_once", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
 		filePath := filepath.Join(outsideDir, "mod.zip")
-		entered := make(chan struct{}, 1)
-		release := make(chan struct{})
-		cp.onRequest = func(_ hitl.CheckpointRequest) {
+		synctest.Test(t, func(t *testing.T) {
+			entered := make(chan struct{}, 1)
+			release := make(chan struct{})
+			cp.onRequest = func(_ hitl.CheckpointRequest) {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-release
+			}
+			reviewDone := make(chan struct{})
+			go func() {
+				defer close(reviewDone)
+				broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+					SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+						SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
+						ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+					},
+					ActionID: "action-1",
+					Observation: confine.Observation{
+						Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
+						Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+							Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+							Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
+						}}},
+					},
+				})
+			}()
+			testutil.Receive(t, "first review enters RequestCheckpoint", entered)
+			authDone := make(chan command.SandboxWriteRootResult, 1)
+			go func() {
+				res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+					SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
+					ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+					ProposedWriteRoot: filePath,
+				})
+				if err != nil {
+					t.Errorf("Authorize error: %v", err)
+				}
+				authDone <- res
+			}()
+			// Wait until Authorize is durably blocked on the in-flight first review
+			// reservation before releasing the first review.
+			synctest.Wait()
 			select {
-			case entered <- struct{}{}:
+			case res := <-authDone:
+				t.Fatalf("Authorize finished before overlapping ReviewPathRefusals released: %+v", res)
 			default:
 			}
-			<-release
-		}
-		reviewDone := make(chan struct{})
-		go func() {
-			defer close(reviewDone)
-			broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
-				SandboxWriteRootAsk: command.SandboxWriteRootAsk{
-					SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
-					ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				},
-				ActionID: "action-1",
-				Observation: confine.Observation{
-					Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
-					Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
-						Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
-						Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
-					}}},
-				},
-			})
-		}()
-		<-entered
-		authStarted := make(chan struct{})
-		authDone := make(chan command.SandboxWriteRootResult, 1)
-		go func() {
-			close(authStarted)
-			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
-				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
-				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: filePath,
-			})
-			if err != nil {
-				t.Errorf("Authorize error: %v", err)
+			close(release)
+			testutil.AwaitClosed(t, "ReviewPathRefusals completes", reviewDone)
+			testutil.WaitFor(t, "overlapping authorize polls cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
+			if cp.count() != 1 {
+				t.Fatalf("overlapping publication minted %d cards, want 1", cp.count())
 			}
-			authDone <- res
-		}()
-		<-authStarted
-		close(release)
-		<-reviewDone
-		testutil.WaitFor(t, "overlapping authorize polls cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
-		if cp.count() != 1 {
-			t.Fatalf("overlapping publication minted %d cards, want 1", cp.count())
-		}
-		cp.resolve("cp-1", &hitl.CheckpointResponse{
-			Status: api.CheckpointStatusApproved,
-			Result: &hitl.DecisionResult{Approved: true},
+			cp.resolve("cp-1", &hitl.CheckpointResponse{
+				Status: api.CheckpointStatusApproved,
+				Result: &hitl.DecisionResult{Approved: true},
+			})
+			if res := testutil.Receive(t, "joined overlapping Authorize completes", authDone); !res.Authorized {
+				t.Fatalf("joined overlapping Authorize = %+v, want Authorized=true", res)
+			}
 		})
-		if res := <-authDone; !res.Authorized {
-			t.Fatalf("joined overlapping Authorize = %+v, want Authorized=true", res)
-		}
 	})
 
 	t.Run("transient_poll_error_preserves_live_ownership", func(t *testing.T) {
