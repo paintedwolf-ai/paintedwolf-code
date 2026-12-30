@@ -532,3 +532,49 @@ func TestWaitPresentationCoversExactlyTheSchemaInPriorityOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadToolRetirements_RejectsDuplicateKeysAndAllowsSharedSuccessor(t *testing.T) {
+	dir := t.TempDir()
+	dupPath := filepath.Join(dir, "dup.json")
+	dupBody := `{"vocabularies":{"tools":{"delegate_dispatch":["read"],"\u0064elegate_dispatch":["task"]}}}`
+	if err := os.WriteFile(dupPath, []byte(dupBody), 0o600); err != nil {
+		t.Fatalf("write dup retirements: %v", err)
+	}
+	if _, err := loadToolRetirements(dupPath); err == nil || !strings.Contains(err.Error(), "delegate_dispatch") {
+		t.Fatalf("expected duplicate key error, got %v", err)
+	}
+
+	okPath := filepath.Join(dir, "ok.json")
+	okBody := `{"vocabularies":{"tools":{"delegate_status":["pack_board"],"handoff_health":["pack_board"]}}}`
+	if err := os.WriteFile(okPath, []byte(okBody), 0o600); err != nil {
+		t.Fatalf("write valid retirements: %v", err)
+	}
+	got, err := loadToolRetirements(okPath)
+	if err != nil {
+		t.Fatalf("loadToolRetirements unexpected error: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 entries sharing successor, got %d", len(got))
+	}
+}
+
+func TestValidateWorkerDispatchTools_RejectsInvalidAndDuplicateNames(t *testing.T) {
+	cfg, _, _ := loadBundled(t)
+	got, err := cfg.ValidateWorkerDispatchTools([]string{"task"})
+	if err != nil || len(got) != 1 || got[0] != "task" {
+		t.Fatalf("ValidateWorkerDispatchTools([task]) = (%v, %v), want ([task], nil)", got, err)
+	}
+	for name, raw := range map[string][]string{
+		"empty":      nil,
+		"blank":      {" "},
+		"whitespace": {" task "},
+		"duplicate":  {"task", "task"},
+		"unknown":    {"no_such_tool"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := cfg.ValidateWorkerDispatchTools(raw); err == nil {
+				t.Fatalf("ValidateWorkerDispatchTools(%v) unexpectedly succeeded", raw)
+			}
+		})
+	}
+}

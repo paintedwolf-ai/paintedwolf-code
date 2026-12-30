@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/releasecontract"
 )
 
 // toolRetirement is one tools entry in schemas/agent-public-retirements.json:
@@ -49,7 +51,7 @@ func loadToolRetirements(path string) (map[string]toolRetirement, error) {
 			Tools json.RawMessage `json:"tools"`
 		} `json:"vocabularies"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := releasecontract.DecodeUniqueJSON(raw, &doc); err != nil {
 		return nil, fmt.Errorf("decode retirements: %w", err)
 	}
 	tools, err := decodeUniqueToolRetirements(doc.Vocabularies.Tools)
