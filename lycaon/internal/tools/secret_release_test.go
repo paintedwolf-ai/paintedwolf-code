@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
@@ -17,7 +18,7 @@ import (
 )
 
 func TestSecretScreenOffersTheReleaseLadder(t *testing.T) {
-	mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, nil)
 	fingerprints := []secretmatch.SecretFingerprint{"sf1_second", "sf1_first"}
@@ -130,7 +131,7 @@ func TestActiveSecretReleaseSkipsCheckpoint(t *testing.T) {
 }
 
 func TestSecretScreenDoesNotOfferPathBoundRelease(t *testing.T) {
-	mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, nil)
 	got, askErr := exec.Secrets.AskSecretScreen(context.Background(), secretmatch.Alert{
@@ -150,7 +151,7 @@ func TestSecretScreenDoesNotOfferPathBoundRelease(t *testing.T) {
 }
 
 func TestSecretScreenOffersProjectBoundReleaseWithoutProjectFolder(t *testing.T) {
-	mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, nil)
 	_, _ = exec.Secrets.AskSecretScreen(context.Background(), secretmatch.Alert{
@@ -166,7 +167,7 @@ func TestSecretScreenOffersProjectBoundReleaseWithoutProjectFolder(t *testing.T)
 			t.Fatalf("offer was not bound to canonical project identity: %+v", offer)
 		}
 	}
-	moved := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	moved := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	exec.Approvals.SetCheckpointManager(t.Context(), moved, nil)
 	_, _ = exec.Secrets.AskSecretScreen(context.Background(), secretmatch.Alert{
 		SessionID: "sess", ProjectID: "project-id", ProjectDir: "/moved/project", Surface: secretmatch.SurfaceMCP, DestinationID: "mcp-server",
@@ -184,7 +185,7 @@ func TestSecretScreenOffersProjectBoundReleaseWithoutProjectFolder(t *testing.T)
 }
 
 func TestReleaseQuietSendsUnchanged(t *testing.T) {
-	mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	gate := &secretReleaseGateStub{quiet: true}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
@@ -205,7 +206,7 @@ func TestReleaseQuietSendsUnchanged(t *testing.T) {
 }
 
 func TestQuietedUnredactableSecretScreenSendsUnchanged(t *testing.T) {
-	mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	gate := &secretReleaseGateStub{quiet: true}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
@@ -279,7 +280,7 @@ func (*secretReleaseGateStub) RevokeAskQuietInstalledBy(string, string) bool { r
 func (*secretReleaseGateStub) ForgetSession(string)                          {}
 
 func TestStandingRedactionStripsWithoutACard(t *testing.T) {
-	mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, &secretReleaseGateStub{standingRedact: true, covered: true})
 	got, askErr := exec.Secrets.AskSecretScreen(context.Background(), secretmatch.Alert{
@@ -299,7 +300,7 @@ func TestStandingRedactionStripsWithoutACard(t *testing.T) {
 }
 
 func TestStandingRedactionOnUnrewritableSurfaceStillAsks(t *testing.T) {
-	mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, &secretReleaseGateStub{standingRedact: true})
 	got, askErr := exec.Secrets.AskSecretScreen(context.Background(), secretmatch.Alert{
@@ -322,7 +323,7 @@ func TestStandingRedactionOnUnrewritableSurfaceStillAsks(t *testing.T) {
 }
 
 func TestRedactionContestRequiresReviewDespiteEarlierPermission(t *testing.T) {
-	mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, &secretReleaseGateStub{standingRedact: true, covered: true, quiet: true})
 	finding := secretmatch.Alert{
@@ -360,7 +361,7 @@ func TestRedactionContestRequiresReviewDespiteEarlierPermission(t *testing.T) {
 
 func TestServiceRecipientsRequireTheirOwnPermissionDespiteProcessQuiet(t *testing.T) {
 	for _, quiet := range []bool{false, true} {
-		mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+		mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 		exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 		exec.Approvals.SetCheckpointManager(t.Context(), mgr, &secretReleaseGateStub{quiet: quiet})
 		_, err := exec.Secrets.AskSecretScreen(t.Context(), secretmatch.Alert{

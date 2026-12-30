@@ -134,7 +134,7 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 		e.noteRepeatSuppressed(chat, in)
 		e.recordAskSuppressed(ctx, in, authzledger.AskSuppressedCauseQuiet)
 		return &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		}, nil
 	}
@@ -148,7 +148,7 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 		if suppressed {
 			e.noteRepeatSuppressed(chat, in)
 			e.recordAskSuppressed(ctx, in, authzledger.AskSuppressedCausePriorDeny)
-			return &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected}, nil
+			return &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected}, nil
 		}
 	}
 	if final, joined, err := e.joinCoalescedCard(ctx, in, chat, grantKey, toolCallID); joined || err != nil {
@@ -230,7 +230,7 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	if held := in.held(); held != nil && !held.UnlockOnly {
 		closed := e.Secrets.heldAsks.open(held.ChatSessionID)
 		final, err := hitl.WaitForCheckpoint(ctx, e.checkpointMgr, resp.CheckpointID)
-		closed(err == nil && final != nil && final.Status == hitl.DecisionStatusRejected)
+		closed(err == nil && final != nil && final.Status == api.CheckpointStatusRejected)
 		return final, err
 	}
 	return hitl.WaitForCheckpoint(ctx, e.checkpointMgr, resp.CheckpointID)

@@ -63,7 +63,7 @@ func (m *pipelineCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.Ch
 	id := fmt.Sprintf("pcp-%d", len(m.plans)+1)
 	m.plans = append(m.plans, plan)
 	m.requests = append(m.requests, req)
-	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
@@ -72,7 +72,7 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 	if m.decline {
 		return &hitl.CheckpointResponse{
 			CheckpointID: checkpointID,
-			Status:       hitl.DecisionStatusRejected,
+			Status:       api.CheckpointStatusRejected,
 			ResolvedBy:   "human",
 			Result:       &hitl.DecisionResult{Approved: false, OptionID: "deny"},
 		}, nil
@@ -107,7 +107,7 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 	_ = req
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		ResolvedBy:   "human",
 		Result:       &hitl.DecisionResult{Approved: true, OptionID: chosen.ID},
 	}, nil

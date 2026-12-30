@@ -483,7 +483,7 @@ describe("project request ordering", () => {
     expect(getProject).not.toHaveBeenCalled();
   });
 
-  it("drops a stale single-project read when the backend client changes mid-flight", async () => {
+  it("drops a stale single-project read on client switch alone before a healthy refresh", async () => {
     const { bus } = createBus();
     const initial = { ...wireProject("/a", "p1"), name: "Initial" };
     const stale = { ...initial, name: "StaleOldConnection" };
@@ -491,20 +491,78 @@ describe("project request ordering", () => {
     let answerOld!: (project: Project) => void;
     const oldGetProject = vi.fn(() => new Promise<Project>((resolve) => { answerOld = resolve; }));
     const newGetProject = vi.fn().mockResolvedValue(current);
-    let client = stubClient({ getProject: oldGetProject });
+    let client: ReturnType<typeof stubClient> = stubClient({ getProject: oldGetProject });
     const store = createProjectsStore(() => client, bus);
     store.load([initial]);
 
     const pending = store.refreshProject("p1");
     client = stubClient({ getProject: newGetProject });
-    const refreshed = await store.refreshProject("p1");
-    expect(refreshed?.name).toBe("NewConnection");
 
     answerOld(stale);
     const settled = await pending;
-    expect(settled?.name).toBe("NewConnection");
-    expect(store.byId("p1")?.name).toBe("NewConnection");
+    expect(settled).toEqual(initial);
+    expect(store.byId("p1")).toEqual(initial);
     expect(oldGetProject).toHaveBeenCalledTimes(1);
+    expect(newGetProject).not.toHaveBeenCalled();
+
+    const refreshed = await store.refreshProject("p1");
+    expect(refreshed?.name).toBe("NewConnection");
+    expect(store.byId("p1")?.name).toBe("NewConnection");
     expect(newGetProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a stale single-project read on disconnect alone before a healthy refresh", async () => {
+    const { bus } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial" };
+    const stale = { ...initial, name: "StaleDisconnectedRead" };
+    const reconnected = { ...initial, name: "Reconnected" };
+    let answerOld!: (project: Project) => void;
+    const oldGetProject = vi.fn(() => new Promise<Project>((resolve) => { answerOld = resolve; }));
+    const newGetProject = vi.fn().mockResolvedValue(reconnected);
+    let client: ReturnType<typeof stubClient> | null = stubClient({ getProject: oldGetProject });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const pending = store.refreshProject("p1");
+    client = null;
+
+    answerOld(stale);
+    const settled = await pending;
+    expect(settled).toEqual(initial);
+    expect(store.byId("p1")).toEqual(initial);
+    expect(oldGetProject).toHaveBeenCalledTimes(1);
+
+    client = stubClient({ getProject: newGetProject });
+    const refreshed = await store.refreshProject("p1");
+    expect(refreshed?.name).toBe("Reconnected");
+    expect(store.byId("p1")?.name).toBe("Reconnected");
+    expect(newGetProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears a previous client's optimistic hold and pending edit on refreshProject after switch", async () => {
+    const { bus } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial" };
+    const fresh = { ...initial, name: "FreshFromNewClient" };
+    let answerOldEdit!: (project: Project) => void;
+    const newGetProject = vi.fn().mockResolvedValue(fresh);
+    let client = stubClient({});
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const pendingEdit = store.applyPatch(
+      "p1",
+      { name: "OldPendingEdit" },
+      () => new Promise<Project>((resolve) => { answerOldEdit = resolve; }),
+    );
+    expect(store.byId("p1")?.name).toBe("OldPendingEdit");
+
+    client = stubClient({ getProject: newGetProject });
+    const refreshed = await store.refreshProject("p1");
+    expect(refreshed?.name).toBe("FreshFromNewClient");
+    expect(store.byId("p1")?.name).toBe("FreshFromNewClient");
+
+    answerOldEdit({ ...initial, name: "StaleOldEditAnswer" });
+    await pendingEdit;
+    expect(store.byId("p1")?.name).toBe("FreshFromNewClient");
   });
 });

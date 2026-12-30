@@ -2,6 +2,7 @@ package hitl
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/pkg/api"
 	"sync"
 	"time"
 )
@@ -30,7 +31,7 @@ func (c *Checkpoints) SetInvocationTerminalCheck(fn func(ctx context.Context, se
 type checkpointSettlement interface {
 	LockResolution(string) func()
 	announceResolved(context.Context, StoredCheckpoint, bool)
-	settlePending(context.Context, string, DecisionStatus, DecisionResult, Resolution) error
+	settlePending(context.Context, string, api.CheckpointStatus, DecisionResult, Resolution) error
 }
 
 // NewCheckpoints assembles the services sharing one durable checkpoint journal.

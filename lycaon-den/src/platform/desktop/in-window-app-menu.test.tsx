@@ -4,6 +4,9 @@ import { cleanup, render, screen } from "@solidjs/testing-library";
 import type { ContextMenuItem } from "../../components/ContextMenu.tsx";
 
 let tauri = true;
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async () => undefined),
+}));
 vi.mock("../runtime.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../runtime.ts")>()),
   tauriPlatform: () => "linux" as const,
@@ -27,10 +30,19 @@ vi.mock("../windows/current-window.ts", () => ({
 
 const { appMenuOpenRequests, inWindowAppMenuItems, requestAppMenuOpen } = await import("./in-window-app-menu.ts");
 const { attachAppMenuCommands, resetAppMenuForTests } = await import("./app-menu.ts");
-const { seedStockFrame, stockId } = await import("../../contributions/stock-frame-test.ts");
+const { seedStockFrame, stockBindingId, stockId } = await import("../../contributions/stock-frame-test.ts");
 const { resetContributionStoreForTest } = await import("../../contributions/contribution-store.ts");
 const { setShortcutPlatformForTests } = await import("../../shortcuts/platform.ts");
 const { registerCommandHandler, resetDispatcherForTests } = await import("../../shortcuts/dispatcher.ts");
+const { displayBinding } = await import("../../shortcuts/chord.ts");
+const { liveResolvedKeymap } = await import("../../contributions/frame-keymap.ts");
+const {
+  clearShortcutOverride,
+  resetShortcutPrefsForTests,
+  saveShortcutOverride,
+  shortcutOverrides,
+} = await import("../../settings/system/shortcut-prefs.ts");
+const { resetAppStateSnapshotForTests } = await import("../../store/app-state-snapshot.ts");
 const { setWindowFullscreenForTests, setWindowMaximizedForTests } = await import("../windows/window-maximized.ts");
 const { AppMenuButton } = await import("../../components/shell/AppMenuButton.tsx");
 const { APP_SCOPE, noticeScopeKey } = await import("../../notices/notice-scope.ts");
@@ -67,6 +79,8 @@ afterEach(() => {
   registerNoticePublisher(null);
   cleanup();
   document.body.replaceChildren();
+  resetShortcutPrefsForTests();
+  resetAppStateSnapshotForTests();
   resetDispatcherForTests();
   resetContributionStoreForTest();
   setShortcutPlatformForTests(null);
@@ -86,6 +100,33 @@ describe("inWindowAppMenuItems", () => {
     const shortcuts = help.submenu.find((item) => item.testId === `app-menu-item-${stockId("help-shortcuts")}`);
     // The one chord with an accelerator spelling, as the native bar shows it.
     expect(shortcuts?.shortcut).toBe("Ctrl+/");
+  });
+
+  it("reflects Linux shortcut overrides and reset in displayed chords matching the effective keymap", async () => {
+    const bindingId = stockBindingId("help-shortcuts");
+    const commandId = stockId("help-shortcuts");
+    const displayedFor = () =>
+      section(inWindowAppMenuItems(), "Help").submenu.find(
+        (item) => item.testId === `app-menu-item-${commandId}`,
+      )?.shortcut;
+    const effectiveAll = () =>
+      (liveResolvedKeymap("linux", shortcutOverrides()).byCommand.get(commandId) ?? []).map(
+        (chord) => displayBinding(chord, "linux"),
+      );
+
+    expect(displayedFor()).toBe("Ctrl+/");
+    expect(effectiveAll()).toContain("Ctrl+/");
+
+    const saved = await saveShortcutOverride(bindingId, "Mod+J");
+    expect(saved).toEqual({ ok: true });
+    expect(displayedFor()).toBe("Ctrl+J");
+    expect(effectiveAll()).toContain("Ctrl+J");
+    expect(effectiveAll()).not.toContain("Ctrl+/");
+
+    await clearShortcutOverride(bindingId);
+    expect(displayedFor()).toBe("Ctrl+/");
+    expect(effectiveAll()).toContain("Ctrl+/");
+    expect(effectiveAll()).not.toContain("Ctrl+J");
   });
 
   it("runs a chosen command through the menu activation gate", () => {

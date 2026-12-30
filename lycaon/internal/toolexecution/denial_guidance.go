@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/identitykey"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // UserGuidanceKey is the agent-public reject-data key read by policy templates.
@@ -18,7 +19,7 @@ func capabilityDenialKey(sessionID, toolCallID, actionID string) (identitykey.Ke
 
 // rememberCapabilityDenial carries a checkpoint refusal across callbacks without an error return.
 func (e *Rejections) rememberCapabilityDenial(sessionID, toolCallID, actionID string, final *hitl.CheckpointResponse) {
-	if e == nil || final == nil || final.Status != hitl.DecisionStatusRejected {
+	if e == nil || final == nil || final.Status != api.CheckpointStatusRejected {
 		return
 	}
 	key, err := capabilityDenialKey(sessionID, toolCallID, actionID)

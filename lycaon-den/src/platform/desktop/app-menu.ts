@@ -61,17 +61,15 @@ export function invalidateAppMenuProjection(): void {
 }
 
 function hostMenuItem(item: AppMenuItemSpec): HostAppMenuItemSpec {
-  const projected: HostAppMenuItemSpec = {
-    id: item.id,
-    title: item.title,
-    accelerator: item.accelerator,
-    enabled: item.enabled,
-    checked: item.checked,
+  const { id, title, accelerator, enabled, checked, submenu } = item;
+  return {
+    id,
+    title,
+    accelerator,
+    enabled,
+    ...(checked !== undefined ? { checked } : {}),
+    ...(submenu ? { submenu: submenu.map(hostMenuItem) } : {}),
   };
-  if (item.submenu) {
-    projected.submenu = item.submenu.map(hostMenuItem);
-  }
-  return projected;
 }
 
 function hostMenuSections(sections: AppMenuSpec[]): HostAppMenuSpec[] {
@@ -162,14 +160,12 @@ export function activateAppMenuCommand(id: string): boolean {
   if (!activateCommand || !contributionCommand(id)) return false;
   if (shortcutCommandsSuspended()) return false;
   if (!contributionCommandAvailable(id)) return false;
-  let item: AppMenuItemSpec | undefined;
-  for (const section of appliedSections) {
-    for (const group of section.groups) {
-      item = findMenuItem(group, id);
-      if (item) break;
-    }
-    if (item) break;
-  }
+  const item = findMenuItem(
+    appliedSections.flatMap((section) => section.groups.flat()),
+    id,
+  );
+  if (item?.submenu) return false;
+  if (item && !item.enabled) return false;
   if (
     item?.accelerator &&
     (!item.bindingId ||
