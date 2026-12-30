@@ -23,7 +23,11 @@ import (
 var (
 	ErrInvalidWorktreeID      = errors.New("worktree_id must be a valid UUID")
 	ErrConflictingWorktreeIDs = errors.New("multiple worktree_id values address the same repository")
+	ErrInvalidCheckoutTarget  = errors.New("checkout_target must be \"project\"")
+	ErrMissingCheckoutTarget  = errors.New("checkout_target=project or worktree_id is required for file writes")
 )
+
+const CheckoutTargetProject = "project"
 
 type Sessions interface {
 	Get(context.Context, string) (*wire.Session, error)
@@ -72,19 +76,47 @@ func cleanWorktreeIDs(raw []string) ([]string, error) {
 	return out, nil
 }
 
+func parseCheckoutTarget(raw []string) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	if len(raw) > 1 {
+		return "", ErrInvalidCheckoutTarget
+	}
+	if strings.TrimSpace(raw[0]) != CheckoutTargetProject {
+		return "", ErrInvalidCheckoutTarget
+	}
+	return CheckoutTargetProject, nil
+}
+
 func ResolveSessionProject(storeReader Sessions, ctx context.Context, p *project.Project, sessionID string) (SessionProject, error) {
-	return ResolveSessionProjectWithWorktrees(storeReader, ctx, p, sessionID, nil)
+	return ResolveProjectWithCheckoutScope(storeReader, ctx, p, sessionID, nil, nil, false)
 }
 
 // ResolveSessionProjectWithWorktrees resolves an optional session binding and explicit checkout overrides.
 func ResolveSessionProjectWithWorktrees(storeReader Sessions, ctx context.Context, p *project.Project, sessionID string, rawWorktreeIDs []string) (SessionProject, error) {
+	return ResolveProjectWithCheckoutScope(storeReader, ctx, p, sessionID, rawWorktreeIDs, nil, false)
+}
+
+// ResolveProjectWithCheckoutScope resolves checkout-scoped roots for reads or mutations.
+// When requireExplicit is true, either worktree_id or checkout_target=project must be supplied
+// and any session worktree binding is never applied to the resolved roots.
+func ResolveProjectWithCheckoutScope(storeReader Sessions, ctx context.Context, p *project.Project, sessionID string, rawWorktreeIDs []string, rawCheckoutTarget []string, requireExplicit bool) (SessionProject, error) {
+	checkoutTarget, err := parseCheckoutTarget(rawCheckoutTarget)
+	if err != nil {
+		return SessionProject{}, err
+	}
 	worktreeIDs, err := cleanWorktreeIDs(rawWorktreeIDs)
 	if err != nil {
 		return SessionProject{}, err
 	}
+	if requireExplicit && len(worktreeIDs) == 0 && checkoutTarget == "" {
+		return SessionProject{}, ErrMissingCheckoutTarget
+	}
 	roots := project.RootRefsFrom(p)
 	scope := SessionProject{Project: p, Roots: roots}
 	sessionID = strings.TrimSpace(sessionID)
+	applySessionBinding := !requireExplicit && checkoutTarget == ""
 
 	var row *store.WorktreeBinding
 	var bound bool
@@ -96,14 +128,16 @@ func ResolveSessionProjectWithWorktrees(storeReader Sessions, ctx context.Contex
 		if sess == nil || strings.TrimSpace(sess.ProjectID) != strings.TrimSpace(p.ID) {
 			return SessionProject{}, store.ErrSessionNotFound
 		}
-		row, bound, err = storeReader.GetWorktreeBinding(ctx, sessionID)
-		if err != nil {
-			return SessionProject{}, err
+		if applySessionBinding {
+			row, bound, err = storeReader.GetWorktreeBinding(ctx, sessionID)
+			if err != nil {
+				return SessionProject{}, err
+			}
 		}
 	}
 
 	if len(worktreeIDs) == 0 {
-		if !bound || row == nil {
+		if !applySessionBinding || !bound || row == nil {
 			return scope, nil
 		}
 		binding := project.Binding{
@@ -154,7 +188,7 @@ func ResolveSessionProjectWithWorktrees(storeReader Sessions, ctx context.Contex
 	}
 
 	curProject := p
-	if bound && row != nil {
+	if applySessionBinding && bound && row != nil {
 		rowTop := gitrepo.CanonicalDir(row.Toplevel)
 		overridden := (row.RepoID != "" && seenRepos[row.RepoID]) || (rowTop != "" && seenToplevels[rowTop])
 		if !overridden {
@@ -207,13 +241,36 @@ func ProjectForRequest(storeReader Sessions, responses *httpio.Responder, w http
 	return scope.Project, true
 }
 
+// MutationProjectForRequest resolves a project for a file write or editor document open.
+// Callers must name either worktree_id or checkout_target=project; session worktree bindings are never applied.
+func MutationProjectForRequest(storeReader Sessions, responses *httpio.Responder, w http.ResponseWriter, r *http.Request, p *project.Project) (*project.Project, bool) {
+	var rawWorktreeIDs, rawCheckoutTarget []string
+	var sessionID string
+	if r.URL != nil {
+		q := r.URL.Query()
+		rawWorktreeIDs = q["worktree_id"]
+		rawCheckoutTarget = q["checkout_target"]
+		sessionID = q.Get("session_id")
+	}
+	scope, err := ResolveProjectWithCheckoutScope(storeReader, r.Context(), p, sessionID, rawWorktreeIDs, rawCheckoutTarget, true)
+	if err != nil {
+		writeSessionProjectError(responses, w, r, err)
+		return nil, false
+	}
+	return scope.Project, true
+}
+
 // SessionProjectForRequest keeps the worktree binding or explicit checkouts that resolved the project.
 func SessionProjectForRequest(storeReader Sessions, responses *httpio.Responder, w http.ResponseWriter, r *http.Request, p *project.Project) (SessionProject, bool) {
-	var rawWorktreeIDs []string
+	var rawWorktreeIDs, rawCheckoutTarget []string
+	var sessionID string
 	if r.URL != nil {
-		rawWorktreeIDs = r.URL.Query()["worktree_id"]
+		q := r.URL.Query()
+		rawWorktreeIDs = q["worktree_id"]
+		rawCheckoutTarget = q["checkout_target"]
+		sessionID = q.Get("session_id")
 	}
-	scope, err := ResolveSessionProjectWithWorktrees(storeReader, r.Context(), p, r.URL.Query().Get("session_id"), rawWorktreeIDs)
+	scope, err := ResolveProjectWithCheckoutScope(storeReader, r.Context(), p, sessionID, rawWorktreeIDs, rawCheckoutTarget, false)
 	if err != nil {
 		writeSessionProjectError(responses, w, r, err)
 		return SessionProject{}, false
@@ -236,6 +293,10 @@ func writeSessionProjectError(responses *httpio.Responder, w http.ResponseWriter
 		responses.InvalidQueryParam(w, "worktree_id", "must be a valid checkout UUID")
 	case errors.Is(err, ErrConflictingWorktreeIDs):
 		responses.InvalidQueryParam(w, "worktree_id", "cannot select multiple checkouts for the same repository")
+	case errors.Is(err, ErrInvalidCheckoutTarget):
+		responses.InvalidQueryParam(w, "checkout_target", "must be \"project\"")
+	case errors.Is(err, ErrMissingCheckoutTarget):
+		responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "This file operation did not specify a checkout target; perform it again.")
 	case errors.Is(err, worktrees.ErrCheckoutNotFound):
 		responses.Fail(w, wire.ApiErrorCodeWorktreeNotFound, "That checkout is not registered for this repository.")
 	case errors.Is(err, worktrees.ErrCheckoutRetired), errors.Is(err, worktrees.ErrCheckoutUnavailable):

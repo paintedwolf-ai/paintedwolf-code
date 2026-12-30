@@ -3905,6 +3905,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: file_id
           in: query
           description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
@@ -4023,6 +4024,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -4105,6 +4107,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - $ref: '#/components/parameters/SourceReadOnlyWorkspaceKeyQuery'
       requestBody:
         required: true
@@ -4189,6 +4192,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: path
           in: query
           required: true
@@ -4524,6 +4528,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -5085,6 +5090,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: document_id
           in: path
           required: true
@@ -5421,6 +5427,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: document_id
           in: path
           required: true
@@ -5542,6 +5549,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: document_id
           in: path
           required: true
@@ -5814,6 +5822,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: file_id
           in: query
           description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
@@ -5950,6 +5959,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: path
           in: query
           required: true
@@ -6017,6 +6027,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -6100,6 +6111,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - $ref: '#/components/parameters/SourceRootIdQuery'
         - $ref: '#/components/parameters/SourceDirQuery'
         - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
@@ -6202,6 +6214,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -6262,6 +6276,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -6328,6 +6344,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -6406,6 +6423,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -7134,6 +7152,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: file_id
           in: query
           required: true
@@ -7209,6 +7228,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: version_id
           in: path
           required: true
@@ -7289,6 +7309,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - name: commit_sha
           in: path
           required: true
@@ -16727,6 +16748,15 @@ components:
           type: string
           format: uuid
       description: Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations
+    SourceCheckoutTargetQuery:
+      name: checkout_target
+      in: query
+      required: false
+      schema:
+        type: string
+        enum:
+          - project
+      description: Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding
     WorkerWorkspaceKeyQuery:
       name: workspace_key
       in: query
@@ -39494,6 +39524,9 @@ components:
           type: string
           minLength: 1
           description: Root-relative path.
+        branch_id:
+          type: string
+          description: Source branch identity of the checkout this activity targets; empty or omitted for the project folder trunk.
         kind:
           $ref: '#/components/schemas/AgentActivityKind'
     AgentPresenceExtent:
@@ -39578,6 +39611,9 @@ components:
           type: string
           minLength: 1
           description: Root-relative path.
+        branch_id:
+          type: string
+          description: Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
         document_id:
           type: string
           format: uuid
@@ -39661,6 +39697,9 @@ components:
           type: string
           minLength: 1
           description: Root-relative target path.
+        branch_id:
+          type: string
+          description: Source branch identity of the checkout this intent targets; empty or omitted for the project folder trunk.
         to_path:
           type: string
           description: Root-relative destination for move and copy.
@@ -39711,6 +39750,9 @@ components:
           type: string
           minLength: 1
           description: Root-relative path.
+        branch_id:
+          type: string
+          description: Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
         document_id:
           type: string
           format: uuid

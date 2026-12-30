@@ -57,7 +57,11 @@ func (m *Service) Binding(ctx context.Context, sess *api.Session) (project.Bindi
 	}
 	bindingSessionID := strings.TrimSpace(sess.ID)
 	if sess.IsWorkerChild() {
-		bindingSessionID = sessiontree.RootID(ctx, m.store, bindingSessionID)
+		rootID, err := sessiontree.ResolveRoot(ctx, m.store, bindingSessionID)
+		if err != nil {
+			return project.Binding{}, false, err
+		}
+		bindingSessionID = rootID
 	}
 	return m.bindingFor(ctx, bindingSessionID)
 }

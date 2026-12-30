@@ -33,7 +33,7 @@ modelIndependentWebE2e("chat links open known deletions and follow recreated pat
   };
   const create = async (path: string, content: string) => {
     const createId = randomUUID();
-    const created = await request.post(base, { headers, data: {
+    const created = await request.post(base, { headers, params: { checkout_target: "project" }, data: {
       operation_id: createId, root_id: rootId, path, kind: "file",
     } });
     await settled(created, createId);
@@ -41,7 +41,7 @@ modelIndependentWebE2e("chat links open known deletions and follow recreated pat
     expect(read.ok(), await read.text()).toBeTruthy();
     const source = await read.json() as ProjectSourceReadResponse;
     const saveId = randomUUID();
-    const saved = await request.put(base, { headers, data: {
+    const saved = await request.put(base, { headers, params: { checkout_target: "project" }, data: {
       operation_id: saveId, root_id: rootId, path,
       encoding: source.encoding, base_sha256: source.sha256, content,
     } });
@@ -51,7 +51,7 @@ modelIndependentWebE2e("chat links open known deletions and follow recreated pat
   await create(unseenPath, "// Existing file outside the agent's source context\n");
   const deleteId = randomUUID();
   const deleted = await request.delete(base, { headers, params: {
-    operation_id: deleteId, root_id: rootId, path,
+    checkout_target: "project", operation_id: deleteId, root_id: rootId, path,
   } });
   await settled(deleted, deleteId);
   const messageId = randomUUID();

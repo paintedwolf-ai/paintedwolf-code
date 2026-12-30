@@ -112,7 +112,7 @@ def await_state(observe, ready, detail, ended=lambda: None):
 def create_file(client, url, source):
     """Create an empty file. The host can answer before the create has ended."""
     operation = str(uuid4())
-    answer = client.request(url + "/source", dict(**source, kind="file", operation_id=operation))
+    answer = client.request(url + "/source?checkout_target=project", dict(**source, kind="file", operation_id=operation))
     if answer.get("operation_id") != operation:
         return
     ended = answer if answer["complete"] else await_state(

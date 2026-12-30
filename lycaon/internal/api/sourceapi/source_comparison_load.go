@@ -152,7 +152,6 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 			if !rootRetained {
 				if source.ExpectedAfterSHA256 != nil {
 					checkoutUnavailable = true
-					fallbackBeforeRootAbs = baseRootAbs
 				} else {
 					return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeWorktreeUnavailable, "That checkout is unavailable for this folder."}
 				}
@@ -168,7 +167,12 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 		if bp := strings.TrimSpace(source.BeforePath); bp != "" {
 			beforePath = bp
 		}
-		before := gitBlobComparisonSide(ctx, mgr, fallbackBeforeRootAbs, strings.TrimSpace(source.BeforeBlobOID))
+		var before sourceledger.ComparisonSide
+		if fallbackBeforeRootAbs != "" {
+			before = gitBlobComparisonSide(ctx, mgr, fallbackBeforeRootAbs, strings.TrimSpace(source.BeforeBlobOID))
+		} else {
+			before = unavailableWorkingSide(source.RootID, beforePath, nil)
+		}
 		before.RootID, before.Path = source.RootID, beforePath
 		after := unavailableWorkingSide(source.RootID, source.Path, source.ExpectedAfterSHA256)
 		return finalizeCommitComparison(before, after), nil

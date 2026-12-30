@@ -213,7 +213,7 @@ class CF05SidecarClient:
         operation_id: str | None = None,
     ) -> dict[str, object]:
         return self.transport.request(
-            f"/v1/projects/{project_id}/source",
+            f"/v1/projects/{project_id}/source?checkout_target=project",
             {
                 "operation_id": operation_id or str(uuid.uuid4()),
                 "root_id": root_id,
@@ -235,7 +235,7 @@ class CF05SidecarClient:
         operation_id: str | None = None,
     ) -> dict[str, object]:
         return self.transport.request(
-            f"/v1/projects/{project_id}/source",
+            f"/v1/projects/{project_id}/source?checkout_target=project",
             source_write_request(
                 operation_id=operation_id or str(uuid.uuid4()), root_id=root_id, path=rel_path, content=content,
                 encoding=encoding, base_sha256=base_sha256,
@@ -253,7 +253,7 @@ class CF05SidecarClient:
         operation_id: str | None = None,
     ) -> dict[str, object]:
         return self.transport.request(
-            f"/v1/projects/{project_id}/source/rename",
+            f"/v1/projects/{project_id}/source/rename?checkout_target=project",
             source_transfer_request(
                 operation_id=operation_id or str(uuid.uuid4()), root_id=root_id, source=src_path, destination=dst_path,
             ),
@@ -270,7 +270,7 @@ class CF05SidecarClient:
         operation_id: str | None = None,
     ) -> dict[str, object]:
         return self.transport.request(
-            f"/v1/projects/{project_id}/source/copy",
+            f"/v1/projects/{project_id}/source/copy?checkout_target=project",
             source_transfer_request(
                 operation_id=operation_id or str(uuid.uuid4()), root_id=root_id, source=src_path, destination=dst_path,
             ),
@@ -292,6 +292,7 @@ class CF05SidecarClient:
                 "path": rel_path,
                 "recursive": "true" if recursive else "false",
                 "operation_id": operation_id or str(uuid.uuid4()),
+                "checkout_target": "project",
             }
         )
         self.transport.request_raw(f"/v1/projects/{project_id}/source?{qs}", method="DELETE")
@@ -305,7 +306,7 @@ class CF05SidecarClient:
         client_id: str = "cfs-cf05-editor",
     ) -> dict[str, object]:
         return self.transport.request(
-            f"/v1/projects/{project_id}/editor-documents",
+            f"/v1/projects/{project_id}/editor-documents?checkout_target=project",
             editor_open_request(root_id=root_id, path=rel_path, client_id=client_id),
             method="POST",
         )
