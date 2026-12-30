@@ -63,7 +63,7 @@ func (s *proofCountSessions) Terminal(context.Context, string, string) {
 	s.terminalCalls.Add(1)
 }
 
-func (s *proofCountSessions) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (s *proofCountSessions) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {}
 
 func (s *proofCountSessions) ShouldNudge(context.Context, string, string, string) bool {
 	return s.shouldNudge

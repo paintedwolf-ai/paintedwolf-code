@@ -318,7 +318,7 @@ func (p *outcomeDeliveryProbe) Terminal(context.Context, string, string) {
 	p.terminal.Add(1)
 }
 
-func (p *outcomeDeliveryProbe) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (p *outcomeDeliveryProbe) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {}
 
 func (p *outcomeDeliveryProbe) ShouldNudge(context.Context, string, string, string) bool {
 	return true

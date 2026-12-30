@@ -1126,11 +1126,11 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 			t.Fatalf("expected continuation round 2")
 		}
 		cancelSvc.Tasks = unreadableJob{WorkerTasks: f.q.reads, id: comp.NextJobID}
-		if _, err := cancelSvc.cancelImmediate(t.Context(), runningSnapshot, "coord", askedByPerson()); !errors.Is(err, errJobUnreadable) {
+		if _, err := cancelSvc.cancelImmediate(t.Context(), runningSnapshot, "coord", workerrecords.NewStop(workerrecords.StopByPerson, "")); !errors.Is(err, errJobUnreadable) {
 			t.Fatalf("cancel with an unreadable next round: err = %v, want the read failure", err)
 		}
 		cancelSvc.Tasks = f.q.reads
-		res, err := cancelSvc.cancelImmediate(t.Context(), runningSnapshot, "coord", askedByPerson())
+		res, err := cancelSvc.cancelImmediate(t.Context(), runningSnapshot, "coord", workerrecords.NewStop(workerrecords.StopByPerson, ""))
 		testutil.FailErr(t, "cancelImmediate after race", err)
 		if res.JobID != comp.NextJobID || res.Status != api.WorkerStatusCanceled {
 			t.Fatalf("cancel result = %+v, want canceled %s", res, comp.NextJobID)
@@ -1217,7 +1217,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 		ID:    "job-fail-1",
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	}, nil)
-	won, _, err := f.q.store.FailJob(t.Context(), claimed1, "boom", nil, nil, "", "")
+	won, _, err := f.q.store.FailJob(t.Context(), claimed1, "boom", nil, keptChanges{}, "")
 	testutil.FailErr(t, "fail round 1", err)
 	if !won {
 		t.Fatalf("expected FailJob to win")
