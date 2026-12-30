@@ -2067,3 +2067,43 @@ func (c *continuityTracker) priorSnapshot(sessionID string) (PriorHistorySnapsho
 	}
 	return st.prior, true
 }
+
+func TestOmissionsExcludeRewoundMessagesAcrossCuts(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	svc, st := newCompactionManager(t, cfg)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	appendTurns := func(start int) []api.Message {
+		t.Helper()
+		var rows []api.Message
+		for i := start; i < start+4; i += 2 {
+			rows = append(rows,
+				api.Message{ID: fmt.Sprintf("q%d", i), Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "ask"},
+				api.Message{ID: fmt.Sprintf("a%d", i+1), Role: api.MessageRoleAssistant, Content: "answer"})
+		}
+		return appendAndReload(t, st, sess.ID, rows...)
+	}
+	appendTurns(1)
+	storetest.Rewind(t, st.Rewind, sess.ID, "q3")
+	all := appendTurns(5)
+	want := disjointOmissionIntervals(all, all[4:])
+	if len(want) != 2 {
+		t.Fatalf("expected two surviving spans, got %v", want)
+	}
+	check := func(stage string, rows []api.Message) {
+		t.Helper()
+		got := fittedOmissionIntervals(nil, snapshotCoverageNotices(rows))
+		if !slices.Equal(got, want) {
+			t.Errorf("%s omitted %v, surviving omitted rows span %v", stage, got, want)
+		}
+	}
+	snap, err := st.Compaction.ReadHistorySnapshot(ctx, sess.ID, 2)
+	testutil.FailErr(t, "read bounded snapshot", err)
+	rows, _, _, err := projectCanonicalTail(ctx, &svc.cutoffs, svc.cutoffKey(ctx, sess, cfg, nil), svc.recallAvailable, sess, snap, cfg)
+	testutil.FailErr(t, "project truncated chat", err)
+	check("tail", rows)
+	fitted, err := restoreRequestOmissions(ctx, nil, all, all[4:], true)
+	testutil.FailErr(t, "restore fitted omissions", err)
+	check("fit", fitted)
+}
