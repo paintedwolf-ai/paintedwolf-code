@@ -136,13 +136,26 @@ func runShutdownCase(t *testing.T, sig syscall.Signal, handler bool) {
 	if err := syscall.Kill(victim, sig); err != nil {
 		t.Fatalf("signal victim %d: %v", victim, err)
 	}
+	var exitErr error
 	select {
-	case <-waitErr:
+	case exitErr = <-waitErr:
 		reaped = true
 	case <-t.Context().Done():
-		t.Fatalf("victim %d did not exit within 90s of %s", victim, sig)
+		t.Fatalf("victim %d did not exit before test deadline after %s", victim, sig)
 	}
 	hostGone := time.Since(killAt)
+	if handler {
+		if exitErr != nil {
+			t.Fatalf("graceful victim %d exited with %v, want exit 0 (output=%s)", victim, exitErr, stderr.String())
+		}
+		output := stderr.String()
+		if !strings.Contains(output, "victim-signal received") {
+			t.Fatalf("graceful victim %d output missing %q: %s", victim, "victim-signal received", output)
+		}
+		if !strings.Contains(output, "victim-done") {
+			t.Fatalf("graceful victim %d output missing %q: %s", victim, "victim-done", output)
+		}
+	}
 
 	// Poll only the engine pids and run directories this victim owned. After an
 	// abrupt exit the reaper removes the directories once the engine is gone.

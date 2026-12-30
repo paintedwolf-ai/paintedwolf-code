@@ -1,15 +1,37 @@
 package scans
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/scan"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/security"
 	"github.com/lycaon/lycaon/test/wiring"
 )
+
+type blockingSecretScanner struct {
+	*scannerfixture.MockScanner
+	started     chan struct{}
+	release     chan struct{}
+	startedOnce sync.Once
+}
+
+func (b *blockingSecretScanner) Run(ctx context.Context, _ scan.ScanRequest) (*scanoutput.Result, error) {
+	b.startedOnce.Do(func() { close(b.started) })
+	select {
+	case <-b.release:
+		return &scanoutput.Result{}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 func TestAPIScanSARIFExportHappyPath(t *testing.T) {
 	projectDir := security.ScanFixtureDir(t)
@@ -49,9 +71,27 @@ func TestAPIScanSARIFExportHappyPath(t *testing.T) {
 }
 
 func TestAPIScanSARIFExportRejectsIncomplete(t *testing.T) {
-	h := wiring.BuildForTest(t, wiring.WithBundledScanners())
+	started, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+
+	reg := &scannerfixture.MockRegistry{Scanner: &blockingSecretScanner{
+		MockScanner: &scannerfixture.MockScanner{
+			CategoryList: []wire.ScanCategory{wire.ScanCategorySecret},
+		},
+		started: started,
+		release: release,
+	}}
+	h := wiring.BuildForTest(t, wiring.WithScanRegistry(reg))
+	h.Start(t)
 	projectDir := t.TempDir()
 	created := security.EnqueueCodeScan(t, h.Server, projectDir, []wire.ScanCategory{wire.ScanCategorySecret})
+	select {
+	case <-started:
+	case <-t.Context().Done():
+		t.Fatal("held scan never started before test context ended")
+	}
 
 	req := security.AuthedRequest(t, http.MethodGet, security.ScanURL(created.ProjectID, created.ID)+"/sarif", nil)
 	w := httptest.NewRecorder()

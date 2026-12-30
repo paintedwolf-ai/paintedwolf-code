@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/visual"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -56,7 +57,8 @@ func sendPromptWithBlobIDs(t *testing.T, srv *api.Server, sessionID string, blob
 }
 
 func TestPromptTextAttachmentAcceptedAndFenced(t *testing.T) {
-	srv := wiring.BuildForTest(t).Server
+	h := wiring.BuildForTest(t, wiring.WithRecordingLLM())
+	srv := h.Server
 	sess := createSessionHTTP(t, srv, t.TempDir())
 
 	receipt, up := uploadAttachment(t, srv, sess.ProjectID, "main.go", "text/plain", []byte("package main\n"))
@@ -68,6 +70,23 @@ func TestPromptTextAttachmentAcceptedAndFenced(t *testing.T) {
 	}
 	if w := sendPromptWithBlobIDs(t, srv, sess.ID, receipt.BlobID); w.Code != http.StatusAccepted {
 		t.Fatalf("prompt status = %d body = %s", w.Code, w.Body.String())
+	}
+	req, err := h.Recording.AwaitRequest(t.Context(), 0)
+	testutil.FailErr(t, "await recorded LLM request", err)
+	var sawFenced bool
+	for _, msg := range req.Messages {
+		if msg.Role != wire.MessageRoleUser {
+			continue
+		}
+		if strings.Contains(msg.Content, "main.go") &&
+			strings.Contains(msg.Content, "package main") &&
+			(strings.Contains(msg.Content, "```") || strings.Contains(msg.Content, "<attached_file") || strings.Contains(msg.Content, "<attachment")) {
+			sawFenced = true
+			break
+		}
+	}
+	if !sawFenced {
+		t.Fatalf("recorded model request did not contain fenced main.go attachment: %+v", req.Messages)
 	}
 }
 

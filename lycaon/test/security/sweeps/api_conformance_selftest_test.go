@@ -84,6 +84,8 @@ func TestConformanceSweepDetectsEachBrokenInvariant(t *testing.T) {
 			"renameWidget: changed body: no change answered 409 idempotency_conflict (label: 200)"},
 		{"limit ignored", widgetFaults{ignoresLimit: true}, rulePagination,
 			"listWidgets: walk: limit 1 answered 2 rows"},
+		{"walk visits different row identity", widgetFaults{wrongPageRow: true}, rulePagination,
+			"listWidgets: walk: visited row identities differ (missing [" + fixtureSecondWidgetID + "], unexpected [00000000-0000-4000-8000-000000000099])"},
 		{"mutation never succeeds", widgetFaults{refusesCreate: true}, ruleOperationsSucceed,
 			"createPart: success: never answered a success; last answer success answered 400 invalid_request map[field:name]"},
 		{"route without the bearer check", widgetFaults{unguardedRoute: true}, ruleRequestsNeedTheBearer,
@@ -103,6 +105,34 @@ func TestConformanceSweepDetectsEachBrokenInvariant(t *testing.T) {
 			}
 			t.Fatalf("%s findings do not include %q:\n%s", tc.rule, tc.want, strings.Join(found, "\n"))
 		})
+	}
+}
+
+// TestConformanceSweepRequiresReplayAfterPrerequisiteSuccess proves that when
+// a prerequisite request succeeds for a keyed operation and the main success
+// request then answers 409, the sweep still fails because replay and concurrent
+// first-use checks never ran.
+func TestConformanceSweepRequiresReplayAfterPrerequisiteSuccess(t *testing.T) {
+	t.Parallel()
+	sweep := newWidgetSweep(t, widgetFaults{conflictAfterPrereq: true})
+	if _, err := sweep.prerequisite(t.Context(), "renameWidget", successInputs{params: map[string]string{"id": fixtureWidgetID}}); err != nil {
+		t.Fatalf("prerequisite renameWidget failed: %v", err)
+	}
+	sweep.runAll(t.Context())
+	found := sweep.findings.list(ruleKeyedOperationsAreIdempotent)
+	wantReplay := "renameWidget: replay: keyed operation was never replayed"
+	wantFirstUse := "renameWidget: concurrent first use: concurrent first-use check never ran"
+	var sawReplay, sawFirstUse bool
+	for _, v := range found {
+		if strings.HasPrefix(v, wantReplay) {
+			sawReplay = true
+		}
+		if strings.HasPrefix(v, wantFirstUse) {
+			sawFirstUse = true
+		}
+	}
+	if !sawReplay || !sawFirstUse {
+		t.Fatalf("idempotency findings = %v; want prefixes %q and %q", found, wantReplay, wantFirstUse)
 	}
 }
 
