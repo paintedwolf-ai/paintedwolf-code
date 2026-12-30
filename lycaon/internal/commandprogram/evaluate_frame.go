@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -146,7 +148,32 @@ func ineligibilityReason(command string, result toolcontract.ProducerResult) str
 	if command == "" {
 		command = "a command"
 	}
-	return fmt.Sprintf("%s ended with %d", command, result.Status)
+	return fmt.Sprintf("%s ended with %d", visibleDiagnosticText(command), result.Status)
+}
+
+func visibleDiagnosticText(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r == 0x7f || !unicode.IsPrint(r) {
+				if r <= 0xff {
+					_, _ = fmt.Fprintf(&b, `\x%02x`, r)
+				} else {
+					_, _ = fmt.Fprintf(&b, `\u%04x`, r)
+				}
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
 }
 
 func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {

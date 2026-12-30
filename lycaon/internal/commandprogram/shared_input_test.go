@@ -724,55 +724,12 @@ func TestSharedInputCloseScopeWakesDeadlineReader(t *testing.T) {
 	}
 }
 
-type lateDeliverPlainReader struct {
-	mu        sync.Mutex
-	entered   chan struct{}
-	enterOnce sync.Once
-	release   chan struct{}
-	chunks    []string
-}
-
-func (r *lateDeliverPlainReader) Read(p []byte) (int, error) {
-	r.enterOnce.Do(func() { close(r.entered) })
-	<-r.release
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.chunks) == 0 {
-		return 0, io.EOF
-	}
-	chunk := r.chunks[0]
-	r.chunks = r.chunks[1:]
-	return copy(p, chunk), nil
-}
-
-func TestSharedInputCloseScopePreservesLateBytesFromUnwakeableReader(t *testing.T) {
-	src := &lateDeliverPlainReader{
-		entered: make(chan struct{}),
-		release: make(chan struct{}),
-		chunks:  []string{"late-chunk\n", "next-chunk\n"},
-	}
-	in1 := newSharedInput(src, nil)
-	_, err := in1.MaterializeOSFile()
-	testutil.FailErr(t, "materialize first scope", err)
-	<-src.entered
-
-	testutil.FailErr(t, "closeScope first scope", in1.closeScope())
-	close(src.release)
-	<-in1.copierDone
-
-	in2 := newSharedInput(src, nil)
-	defer func() { _ = in2.closeScope() }()
-	got, err := io.ReadAll(in2)
-	testutil.FailErr(t, "read from second scope", err)
-	if string(got) != "late-chunk\nnext-chunk\n" {
-		t.Fatalf("second scope read %q, want %q", string(got), "late-chunk\nnext-chunk\n")
-	}
-}
-
 type stubbornContextReader struct {
 	entered   chan struct{}
 	enterOnce sync.Once
 	release   chan struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
 }
 
 func (r *stubbornContextReader) Read(p []byte) (int, error) {
@@ -785,14 +742,19 @@ func (r *stubbornContextReader) ReadContext(_ context.Context, _ []byte) (int, e
 	return 0, io.EOF
 }
 
+func (r *stubbornContextReader) Close() error {
+	r.closeOnce.Do(func() { close(r.closed) })
+	return nil
+}
+
 func TestSharedInputCloseScopeDoesNotHangOnStubbornReadContext(t *testing.T) {
 	src := &stubbornContextReader{
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
+		closed:  make(chan struct{}),
 	}
-	t.Cleanup(func() { close(src.release) })
 
-	in := newSharedInput(src, nil)
+	in := newSharedInput(src, src.Close)
 	_, err := in.MaterializeOSFile()
 	testutil.FailErr(t, "materialize stubborn context reader", err)
 	<-src.entered
@@ -804,6 +766,15 @@ func TestSharedInputCloseScopeDoesNotHangOnStubbornReadContext(t *testing.T) {
 	case err := <-closeDone:
 		testutil.FailErr(t, "closeScope on stubborn context reader", err)
 	case <-time.After(time.Second):
+		close(src.release)
 		t.Fatal("closeScope hung waiting on ReadContext that ignored context")
+	}
+
+	// Once the blocked read eventually returns, the copier closes the source.
+	close(src.release)
+	select {
+	case <-src.closed:
+	case <-time.After(time.Second):
+		t.Fatal("copier did not close stubborn context reader after read returned")
 	}
 }

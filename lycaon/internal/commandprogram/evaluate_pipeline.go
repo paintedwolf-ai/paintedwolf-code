@@ -191,6 +191,9 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 			}
 		}
 	}
+	if !allowPublication && pipelineReason == "" {
+		pipelineReason = "the command did not finish"
+	}
 	if allowPublication && f.pipelineRedirects != nil {
 		for _, stage := range results {
 			*f.pipelineRedirects = append(*f.pipelineRedirects, stage.redirects...)
@@ -255,6 +258,9 @@ func finishPipelineRedirects(ctx context.Context, outcomes []PipelineStageOutcom
 				continue
 			}
 			failed, publish = true, false
+			if reason == "" {
+				reason = "an earlier output could not be written"
+			}
 			publicationErr = errors.Join(publicationErr, err)
 			outcomes[i].Result = ordinaryResult(scope.frame.state.control.Status())
 			outcomes[i].Result.PublicationEligible = false

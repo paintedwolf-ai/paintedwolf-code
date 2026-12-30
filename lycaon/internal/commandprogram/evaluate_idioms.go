@@ -284,15 +284,30 @@ func (entry *procSubstEntry) settle(ctx context.Context, f *frame) error {
 		status = 0
 	}
 	result := ordinaryResult(status)
+	endedByUs := false
 	if stop, ok := g.state.latch.Stop(); ok {
-		result = stop.Result
+		if entry.part.Operator == "<(" && g.state.latch.Contained() && stop.Kind == StopInterrupted && stop.Cause == InterruptConsumerClosed {
+			endedByUs = true
+			if g.publish.eligible() {
+				result = ordinaryResult(0)
+			} else {
+				result = stop.Result
+			}
+		} else {
+			result = stop.Result
+		}
 	}
 	entry.run.settle(ctx, result, err)
-	var publishReason string
-	if !result.PublicationEligible {
-		publishReason = ineligibilityReason(entry.part.Operator, result)
+	if !endedByUs || !g.publish.eligible() {
+		var publishReason string
+		if !result.PublicationEligible || !g.publish.eligible() {
+			publishReason = g.publish.ineligibilityReason()
+			if publishReason == "" {
+				publishReason = ineligibilityReason(entry.part.Operator, result)
+			}
+		}
+		f.publish.markWithReason(result.PublicationEligible && g.publish.eligible(), publishReason)
 	}
-	f.publish.markWithReason(result.PublicationEligible, publishReason)
 	if g.state.latch.Contained() {
 		// The consumer closed the stream; the producer's receipt keeps the
 		// interruption and the consuming program continues.
