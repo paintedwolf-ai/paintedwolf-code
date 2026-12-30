@@ -18,10 +18,17 @@ type TouchLedger struct {
 	byJob map[string]*roundTouches
 }
 
+type overlap struct {
+	other string
+	path  layeredfs.QualifiedPath
+}
 type roundTouches struct {
-	paths    map[layeredfs.QualifiedPath]string
-	complete bool
-	pending  int
+	projectID string
+	notified  map[overlap]bool
+	holds     map[string]string
+	paths     map[layeredfs.QualifiedPath]string
+	complete  bool
+	pending   int
 }
 
 // NewTouchLedger creates an empty touch ledger.
@@ -53,14 +60,68 @@ func (l *TouchLedger) round(jobID string, fromStart bool) *roundTouches {
 
 // RecordTouch records a repo-relative path written by a worker job.
 func (l *TouchLedger) RecordTouch(jobID string, path layeredfs.QualifiedPath, roots []projectroot.RootRef, activeRootID string) {
-	jobID = strings.TrimSpace(jobID)
-	path.Rel = sessioncheckpoint.NormalizePath(path.Rel)
-	if l == nil || jobID == "" || path.Rel == "" {
+	l.record(jobID, path, roots, activeRootID, "", false)
+}
+
+// reserve tracks only the outcome of the reservation. A file becomes a
+// private change only once its write commits.
+func (l *TouchLedger) reserve(jobID, display, holder string) {
+	if l == nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.round(jobID, false).paths[path] = projectroot.DisplayPath(roots, activeRootID, path.RootID, path.Rel)
+	r := l.round(jobID, false)
+	if r.holds == nil {
+		r.holds = map[string]string{}
+	}
+	r.holds[display] = holder
+}
+
+// record publishes the committed path and checks other rounds under the same
+// lock. At least one of two concurrent writers will see the other.
+func (l *TouchLedger) record(jobID string, path layeredfs.QualifiedPath, roots []projectroot.RootRef, activeRootID, projectID string, canTell bool) (display, outcome string) {
+	jobID = strings.TrimSpace(jobID)
+	path.Rel = sessioncheckpoint.NormalizePath(path.Rel)
+	if l == nil || jobID == "" || path.Rel == "" {
+		return "", ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.round(jobID, false)
+	display = projectroot.DisplayPath(roots, activeRootID, path.RootID, path.Rel)
+	r.paths[path] = display
+	if projectID == "" {
+		return display, ""
+	}
+	r.projectID = projectID
+	key := sessioncheckpoint.NormalizePath(display)
+	holder, reserved := r.holds[key]
+	delete(r.holds, key)
+	if !canTell || !reserved {
+		return display, ""
+	}
+	if r.notified == nil {
+		r.notified = map[overlap]bool{}
+	}
+	for id, other := range l.byJob {
+		if id == jobID || other.projectID != projectID || other.paths[path] == "" {
+			continue
+		}
+		notice := overlap{other: id, path: path}
+		if !r.notified[notice] {
+			r.notified[notice] = true
+			outcome = "overlap_reserved"
+		}
+	}
+	if holder != "" && holder != jobID {
+		notice := overlap{other: holder, path: path}
+		if outcome != "" || !r.notified[notice] {
+			r.notified[notice] = true
+			outcome = "blocked"
+		}
+	}
+	return display, outcome
 }
 
 func (l *TouchLedger) touched(jobID string, path layeredfs.QualifiedPath) bool {

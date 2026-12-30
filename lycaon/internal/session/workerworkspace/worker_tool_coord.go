@@ -7,9 +7,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -212,7 +214,13 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	if sessionID == "" || agent == "" || m.calls == nil {
 		return nil
 	}
-	_, err := m.calls.Reserve(ctx, sessionID, []string{relPath}, agent)
+	if strings.TrimSpace(tctx.Identity.ProjectID) == "" {
+		return fmt.Errorf("worker write requires project_id")
+	}
+	res, err := m.calls.Reserve(ctx, sessionID, []string{relPath}, agent)
+	if err == nil && res != nil {
+		m.Touches.reserve(tctx.Identity.WorkerJobID, relPath, res.BlockedBy[relPath])
+	}
 	return err
 }
 
@@ -224,7 +232,14 @@ func (m *Service) AfterWorkerWrite(ctx context.Context, tctx tools.ToolContext, 
 	job := tctx.Identity.WorkerJobID
 	m.RecordUpperWriteWithFacts(job, tctx.Identity.SessionID, tctx.ActiveRootPath(), tctx.Source.WorkerBranchRoot, tctx.Source.Roots, facts)
 	path := layeredfs.QualifiedPath{RootID: facts.RootID, Rel: facts.RelPath}
-	m.Touches.RecordTouch(job, path, tctx.Source.Roots, tctx.Source.ActiveRootID)
+	display, outcome := m.Touches.record(job, path, tctx.Source.Roots, tctx.Source.ActiveRootID, tctx.Identity.ProjectID, tctx.Effects.Out != nil)
+	if outcome != "" {
+		tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+			out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{
+				Relation: string(recordrelations.PathReservations), RowID: display, Outcome: outcome,
+			})
+		})
+	}
 	if m.events != nil && strings.TrimSpace(tctx.Identity.ProjectID) != "" {
 		m.events.PublishBoard(ctx, strings.TrimSpace(tctx.Identity.ProjectID), strings.TrimSpace(tctx.Identity.HandoffSessionID))
 	}

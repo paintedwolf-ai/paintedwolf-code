@@ -2,9 +2,12 @@ package call
 
 import (
 	"context"
+	"database/sql"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // SessionLookup resolves session rows for project binding.
@@ -25,6 +28,13 @@ func NewSQLStore(database db.Handle, sessions SessionLookup) *SQLStore {
 	return &SQLStore{Sessions: sessions, database: database, queries: db.New(database)}
 }
 
+// within returns the store on a caller's transaction.
+func (s *SQLStore) within(tx *sql.Tx) *SQLStore {
+	in := *s
+	in.queries = s.queries.WithTx(tx)
+	return &in
+}
+
 func (s *SQLStore) projectDir(ctx context.Context, sessionID string) (string, error) {
 	if s == nil || s.Sessions == nil {
 		return "", ErrSessionNotFound
@@ -38,6 +48,44 @@ func (s *SQLStore) projectDir(ctx context.Context, sessionID string) (string, er
 		return "", ErrSessionNotFound
 	}
 	return dir, nil
+}
+
+// InsertReservation records a path reservation for an agent on a session and
+// reports whether a new row was added.
+func (s *SQLStore) InsertReservation(ctx context.Context, sessionID, agent, path string) (bool, error) {
+	n, err := s.queries.InsertCallReservation(ctx, db.InsertCallReservationParams{
+		Path:      path,
+		Agent:     agent,
+		SessionID: db.NullString(sessionID),
+		CreatedAt: timelayout.Format(time.Now().UTC()),
+	})
+	return n > 0, err
+}
+
+// ReservationHolder returns the agent holding path in projectDir, if any.
+func (s *SQLStore) ReservationHolder(ctx context.Context, projectDir, path, exceptAgent string) (string, error) {
+	holder, err := s.queries.GetCallReservationHolder(ctx, db.GetCallReservationHolderParams{
+		Path:        path,
+		ExceptAgent: exceptAgent,
+		ProjectDir:  projectDir,
+	})
+	if db.IsNoRows(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(holder), nil
+}
+
+// DeleteReservation removes one reservation row and reports whether it was there.
+func (s *SQLStore) DeleteReservation(ctx context.Context, sessionID, agent, path string) (bool, error) {
+	n, err := s.queries.DeleteCallReservation(ctx, db.DeleteCallReservationParams{
+		SessionID: db.NullString(sessionID),
+		Agent:     agent,
+		Path:      path,
+	})
+	return n > 0, err
 }
 
 // DeleteAllReservationsForAgent clears every reservation for an agent on a session.

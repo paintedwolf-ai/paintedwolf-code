@@ -1,14 +1,17 @@
 package guidance
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,6 +42,90 @@ type ToolResultFacts struct {
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
+	// RecordOutcomeNotices holds committed row outcomes whose relation declares
+	// a caller-facing notice in its YAML specification.
+	RecordOutcomeNotices []RecordOutcomeNotice
+	// RecordOutcomeNoticesUnknown is set when the call wrote records whose
+	// committed outcomes could not be read (query failure or unreadable row).
+	RecordOutcomeNoticesUnknown bool
+	// RecordOutcomeUnknownRelations lists any relation names known for an
+	// unreadable outcome record.
+	RecordOutcomeUnknownRelations []string
+}
+
+// RecordOutcomeNotice identifies one committed row outcome to surface in tool
+// result feedback.
+type RecordOutcomeNotice struct {
+	Relation string `json:"relation"`
+	RowID    string `json:"row"`
+	Outcome  string `json:"outcome"`
+}
+
+// WithRecordOutcomeNotices appends unique record outcome notices in order.
+func (f ToolResultFacts) WithRecordOutcomeNotices(notices ...RecordOutcomeNotice) ToolResultFacts {
+	if len(notices) == 0 {
+		return f
+	}
+	out := slices.Clone(f.RecordOutcomeNotices)
+	for _, notice := range notices {
+		if !slices.Contains(out, notice) {
+			out = append(out, notice)
+		}
+	}
+	f.RecordOutcomeNotices = out
+	return f
+}
+
+// WithRecordOutcomeNoticesUnknown marks that committed row outcomes could not
+// be read for this call, recording any known relation names.
+func (f ToolResultFacts) WithRecordOutcomeNoticesUnknown(relations ...string) ToolResultFacts {
+	f.RecordOutcomeNoticesUnknown = true
+	out := slices.Clone(f.RecordOutcomeUnknownRelations)
+	for _, rel := range relations {
+		if rel != "" && !slices.Contains(out, rel) {
+			out = append(out, rel)
+		}
+	}
+	f.RecordOutcomeUnknownRelations = out
+	return f
+}
+
+// RenderRecordOutcomeNotices renders each declared outcome notice from its
+// relation's YAML outcome_notices specification.
+func RenderRecordOutcomeNotices(notices []RecordOutcomeNotice) []string {
+	var lines []string
+	for _, n := range notices {
+		rel, ok := recordrelations.Lookup(n.Relation)
+		if !ok || rel.Write == nil {
+			continue
+		}
+		text := strings.TrimSpace(rel.Write.OutcomeNotice(n.Outcome))
+		if text == "" {
+			continue
+		}
+		if n.RowID != "" {
+			lines = append(lines, fmt.Sprintf("%s %s: %s", n.Relation, n.RowID, text))
+		} else {
+			lines = append(lines, fmt.Sprintf("%s: %s", n.Relation, text))
+		}
+	}
+	return lines
+}
+
+// RenderRecordOutcomeUnknown renders the YAML-defined fallback notice when
+// committed row outcomes could not be read after a write.
+func RenderRecordOutcomeUnknown(unknown bool, relations []string) string {
+	if !unknown {
+		return ""
+	}
+	text := strings.TrimSpace(recordrelations.OutcomeNoticesUnknown)
+	if text == "" {
+		return ""
+	}
+	if len(relations) > 0 {
+		return fmt.Sprintf("%s: %s", strings.Join(relations, ", "), text)
+	}
+	return text
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts
@@ -227,6 +314,10 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next = next.WithPythonOutsidePaths(other.PythonOutsidePaths)
+	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
+	if other.RecordOutcomeNoticesUnknown {
+		next = next.WithRecordOutcomeNoticesUnknown(other.RecordOutcomeUnknownRelations...)
+	}
 	next.Confine = f.Confine.Merge(other.Confine)
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {

@@ -3,12 +3,12 @@ package platform
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -16,15 +16,18 @@ import (
 
 // PolicyContext is input for unified pre-tool policy evaluation.
 type PolicyContext struct {
-	NativeInputs    *hitl.NativeActionInputs
-	NativeOperation *toolcontract.BoundOperation
-	BoundStages     []toolcontract.ExecutionStage
-	EntryTool       string
-	ProfileID       string
-	ToolAccess      sandbox.ToolAccess
-	ToolName        string
-	ToolArgs        map[string]any
-	PathArguments   []string
+	// RecordWriteOperation identifies a row evaluated under a released tool's
+	// approval rules. Direct tool calls leave it empty.
+	RecordWriteOperation string
+	NativeInputs         *hitl.NativeActionInputs
+	NativeOperation      *toolcontract.BoundOperation
+	BoundStages          []toolcontract.ExecutionStage
+	EntryTool            string
+	ProfileID            string
+	ToolAccess           sandbox.ToolAccess
+	ToolName             string
+	ToolArgs             map[string]any
+	PathArguments        []string
 	// ResolvedFiles holds physical path identities for the invocation.
 	ResolvedFiles      []string
 	NativePathTargets  []hitl.NativePathTarget

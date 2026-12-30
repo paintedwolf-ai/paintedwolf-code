@@ -38,8 +38,8 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
 
 	// Path reservations.
-	{Call: "check", Finding: "violation", Key: "internal/call/manager_impl.go:Reserve", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},
-	{Call: "check", Finding: "violation", Key: "internal/call/manager_impl.go:Release", Reason: "releases one path reservation"},
+	{Call: "check", Finding: "violation", Key: "internal/call/sql_store.go:InsertReservation", Reason: "records one path reservation"},
+	{Call: "check", Finding: "violation", Key: "internal/call/sql_store.go:DeleteReservation", Reason: "releases one path reservation"},
 	{Call: "check", Finding: "violation", Key: "internal/call/sql_store.go:DeleteAllReservationsForAgent", Reason: "clears an agent's path reservations"},
 
 	// Project rows carry storage and allocation bookkeeping beside the wire.
