@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -61,7 +63,12 @@ func TestCancelledCommandDrainsEscapedOutputInline(t *testing.T) {
 		pid, readErr = strconv.Atoi(string(raw))
 		return readErr == nil && pid > 0
 	})
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	holderInc, ok := osprocess.IncarnationOf(pid)
+	if !ok {
+		t.Fatalf("detached holder pid %d unavailable before cancellation", pid)
+	}
+	t.Cleanup(func() { _ = osprocess.Signal(holderInc, syscall.SIGKILL) })
+	cancelAt := time.Now()
 	cancel()
 	select {
 	case err := <-result:
@@ -70,6 +77,12 @@ func TestCancelledCommandDrainsEscapedOutputInline(t *testing.T) {
 		}
 	case <-t.Context().Done():
 		t.Fatal("cancelled command did not settle")
+	}
+	if elapsed, maxElapsed := time.Since(cancelAt), lycexec.PipelineWaitDelay+3*time.Second; elapsed > maxElapsed {
+		t.Fatalf("cancelled command settled in %v, want <= %v", elapsed, maxElapsed)
+	}
+	if got := osprocess.StateOf(holderInc); got != osprocess.StateRunning {
+		t.Fatalf("detached holder state at settlement = %v, want StateRunning", got)
 	}
 	if jobs := f.Background.ActiveJobs(f.Session); len(jobs) != 0 {
 		t.Fatalf("cancelled leader promoted as background work: %+v", jobs)
