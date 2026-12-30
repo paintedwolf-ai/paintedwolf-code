@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -103,7 +104,10 @@ func TestWaitResumeRechecksLoopbackAuthority(t *testing.T) {
 
 func advisedWaitArgs(t *testing.T, workerName, jobID string) map[string]any {
 	t.Helper()
-	reader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load tool profiles", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1},
+		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 	testutil.FailErr(t, "load coordinator profile", err)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	advice, err := engine.Render(t.Context(), "partials/coordinator-needs-decision-resume.md", reader.Facts())
