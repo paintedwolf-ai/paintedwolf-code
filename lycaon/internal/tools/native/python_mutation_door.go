@@ -371,13 +371,9 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 		return pythondocuments.PublishResult{}, err
 	}
 	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return folderLanded(root, req.Target) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
-		mode := req.Mode
-		if mode == 0 {
-			mode = 0o755
-		}
 		target := d.mutationTargetFor(root, req.Target.RelPath)
 		target.Begin = markEffectStarted
-		if _, err := mkdirAgentPath(ctx, d.decided(false), target, mode); err != nil {
+		if _, err := mkdirAgentPath(ctx, d.decided(false), target, newEntryMode(req.Mode)); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
 		backingID, modNano, hasMod := observeBackingMeta(target.Abs)
