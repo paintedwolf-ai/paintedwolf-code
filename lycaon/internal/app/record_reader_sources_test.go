@@ -672,7 +672,7 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 		testdbseed.InsertSession(t, sqlDB, "sess-empty", testdbseed.DefaultProjectID)
 		recStore := workerrecords.New(sqlDB)
 		tasks := worker.NewSQLServices(sqlDB, 2).Tasks
-		roster := workerroster.Source{Reader: workerops.NewReader(recStore, tasks, nil, nil)}
+		roster := workerroster.Source{Reader: workerops.NewReader(recStore, tasks, nil, nil, nil)}
 		promo := promotionstate.New()
 		promo.SetLatestResults(roster.LatestResults)
 
@@ -701,7 +701,7 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 		f := newOverlayFixture(t)
 		closedDB := testdbfixture.Open(t, "overlay-roster-closed.db")
 		testutil.FailErr(t, "close roster db", closedDB.Close())
-		roster := workerroster.Source{Reader: workerops.NewReader(workerrecords.New(closedDB), f.tasks, nil, nil)}
+		roster := workerroster.Source{Reader: workerops.NewReader(workerrecords.New(closedDB), f.tasks, nil, nil, nil)}
 		promo := promotionstate.New()
 		promo.SetLatestResults(roster.LatestResults)
 

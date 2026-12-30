@@ -28,7 +28,7 @@ import (
 func (f *engineFixture) claimMaterializedWorker() *api.WorkerTask {
 	f.t.Helper()
 	ctx := f.t.Context()
-	f.bindWorkspace(adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()))
+	f.bindWorkspace(materializedSelector())
 	_, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: fixtureRootID,
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
@@ -428,4 +428,20 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 	if got := retainedFile(t, onlyRecord(t, engine, task.ID), "app.txt"); got != "unpromoted edit\n" {
 		t.Fatalf("retained %q", got)
 	}
+}
+
+func materializedSelector() *adapter.Selector {
+	return adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter())
+}
+
+func blockPublication(t *testing.T, root string) {
+	t.Helper()
+	writeTreeFile(t, root, "unreadable.txt", "no read bit\n")
+	testutil.FailErr(t, "remove read bit", os.Chmod(filepath.Join(root, "unreadable.txt"), 0))
+}
+
+func (f *engineFixture) reconcile() {
+	f.t.Helper()
+	_, err := f.engine.ReconcileWorkerSandboxes(f.t.Context(), []string{f.project})
+	testutil.FailErr(f.t, "reconcile worker folders", err)
 }

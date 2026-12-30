@@ -1,4 +1,4 @@
-package wiring_test
+package workers
 
 import (
 	"context"
@@ -137,8 +137,6 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		Reader:           workerops.Reader{Records: records, Jobs: svcs.Tasks, Decisions: decisions},
 		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
-		Release:          svcs.Queue.ReleaseAdmitted,
-		Cancel:           svcs.Queue.Cancel,
 	}
 	merge := &worker.MergeService{
 		Queue:    svcs.Tasks,
