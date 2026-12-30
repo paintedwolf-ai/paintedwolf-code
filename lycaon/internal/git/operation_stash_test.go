@@ -25,19 +25,20 @@ import (
 // later than the command of the previous step. A nil act only waits for it. An
 // error keeps the command from running.
 type gitStep struct {
-	before string
-	act    func() error
+	before    string
+	act       func() error
+	rehearsal bool
 }
 
 // operateWithSteps runs an operation with work of others between its commands.
 // The launch helper holds each Git process until its step has ended. The
-// rehearsal precedes the review, so the steps do not see it.
+// rehearsal precedes the review, so only rehearsal steps see it.
 func operateWithSteps(ctx context.Context, t *testing.T, dir string, req OperationRequest, steps ...gitStep) (OperationResult, error) {
 	t.Helper()
 	live := false
 	plan := lyexec.HostLaunch("git")
 	plan.RecordStart = func(pid int) error {
-		if !live || len(steps) == 0 {
+		if len(steps) == 0 || live == steps[0].rehearsal {
 			return nil
 		}
 		command, err := exec.Command("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
@@ -293,6 +294,9 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 				if !result.Attempted || result.Status != tc.status || result.Stash.Step != tc.step || len(result.Stash.Lost) != 0 {
 					t.Fatalf("result = attempted %t, %s %+v, want %s %q: %s", result.Attempted, result.Status, result.Stash, tc.status, tc.step, result.Diagnostics)
 				}
+				if tc.status == OperationConflicts && !slices.Contains(result.After.Conflicts, "shared.txt") {
+					t.Fatalf("conflicts = %v, want shared.txt", result.After.Conflicts)
+				}
 			}
 			if kept := slices.Contains(stashObjects(listStashes(t, dir)), own); kept != tc.kept {
 				t.Fatalf("the entry is listed: %t, want %t", kept, tc.kept)
@@ -404,6 +408,66 @@ func TestStashResultBringsBackAnEntryThatCouldNotBePutBack(t *testing.T) {
 			bringBack(t, dir, result.Stash)
 			if !slices.Contains(stashObjects(listStashes(t, dir)), other) {
 				t.Fatalf("%s is not listed after %q", other, result.Stash.StoreCommands())
+			}
+		})
+	}
+}
+
+func TestStashConflictRequiresALiveObservation(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"scratch", "refused", "changed", "unobserved", "applied"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			dir := operationFixture(t)
+			own := stashPath(t, dir, "shared.txt", "stashed\n")
+			operationWrite(t, dir, "shared.txt", "committed\n")
+			gittest.Run(t, dir, "commit", "-qam", "Change")
+			req := OperationRequest{Kind: "stash", Action: "pop", Ref: "stash@{0}"}
+			refusal := errors.New("refused")
+			var result OperationResult
+			var err error
+			wantEffect := toolcontract.EffectCompleted
+			switch phase {
+			case "scratch":
+				wantEffect = toolcontract.EffectNone
+				result, err = operateWithSteps(t.Context(), t, dir, req,
+					gitStep{before: "stash apply", rehearsal: true},
+					gitStep{before: "status --porcelain", rehearsal: true, act: func() error { return refusal }})
+				if err == nil || result.Attempted || result.Observation() != "rehearsal" {
+					t.Fatalf("scratch read returned %+v, %v", result, err)
+				}
+				requireFile(t, dir, "shared.txt", "committed\n")
+			case "refused", "changed":
+				wantEffect = toolcontract.EffectNone
+				req.Review = func(context.Context, []RestoreFile) error {
+					if phase == "refused" {
+						return refusal
+					}
+					operationWrite(t, dir, "shared.txt", "concurrent edit\n")
+					return nil
+				}
+				result, err = NewManager().Operate(t.Context(), dir, req)
+				if err == nil || result.Attempted || result.Status != OperationFailed {
+					t.Fatalf("review refusal returned %+v, %v", result, err)
+				}
+			case "unobserved":
+				result, err = operateWithSteps(t.Context(), t, dir, req, gitStep{before: "stash apply"},
+					gitStep{before: "status --porcelain", act: func() error { return refusal }})
+				if err == nil || !result.Attempted || result.AfterObserved || result.Status != OperationFailed || result.Observation() != "unobserved" {
+					t.Fatalf("unobserved apply returned %+v, %v", result, err)
+				}
+			case "applied":
+				result, err = NewManager().Operate(t.Context(), dir, req)
+				testutil.FailErr(t, "pop conflicting entry", err)
+				if result.Status != OperationConflicts || !slices.Contains(result.After.Conflicts, "shared.txt") {
+					t.Fatalf("live conflict missing from %+v", result)
+				}
+			}
+			if got := result.Effect(); got != wantEffect {
+				t.Fatalf("effect %q, want %q for %+v", got, wantEffect, result)
+			}
+			if !slices.Contains(stashObjects(listStashes(t, dir)), own) {
+				t.Fatal("conflicting entry was dropped")
 			}
 		})
 	}

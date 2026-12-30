@@ -95,7 +95,7 @@ func TestCommandDescendantsFollowsTheWholeTreeOnly(t *testing.T) {
 	}
 	// SIGSTOP leaves the lineage intact: a killed intermediate would orphan its
 	// child out of this tree, since only the real supervisor is a subreaper.
-	if n := signalCommandDescendants(root.Process.Pid, syscall.SIGSTOP); n != 2 {
+	if n := signalCommandDescendants(root.Process.Pid, syscall.SIGSTOP, nil); n != 2 {
 		t.Fatalf("signalled %d descendants, want 2", n)
 	}
 	for _, pid := range direct {
@@ -126,9 +126,10 @@ func TestSupervisionSettlesTheTree(t *testing.T) {
 	}{
 		{name: "primary completion terminates descendants", script: `sleep 30 & echo $!; wait`, grace: time.Minute, fakePrimary: true},
 		{name: "grace escalates to kill", script: ignoresTerm, grace: 200 * time.Millisecond, fakePrimary: true, minReaps: 2},
-		{name: "engine loss kills before the primary finishes", script: ignoresTerm, grace: time.Minute, loseEngine: -1},
+		{name: "engine loss terminates descendants gently", script: `sleep 30 & echo $!; wait`, grace: time.Minute, loseEngine: -1},
+		{name: "engine loss escalates to kill after grace", script: ignoresTerm, grace: 200 * time.Millisecond, loseEngine: -1},
 		{name: "terminate request then kill request", script: ignoresTerm, grace: time.Minute, events: []os.Signal{syscall.SIGTERM, syscall.SIGUSR2}},
-		{name: "terminate request then engine loss", script: ignoresTerm, grace: time.Minute, events: []os.Signal{syscall.SIGTERM}, loseEngine: 100 * time.Millisecond},
+		{name: "terminate request then engine loss escalates after grace", script: ignoresTerm, grace: 200 * time.Millisecond, events: []os.Signal{syscall.SIGTERM}, loseEngine: 50 * time.Millisecond},
 		{name: "kill request before the primary finishes", script: ignoresTerm, grace: time.Minute, events: []os.Signal{syscall.SIGUSR2}},
 	}
 	for _, tc := range cases {

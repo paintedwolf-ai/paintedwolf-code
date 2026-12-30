@@ -134,8 +134,11 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 				}
 			}
 
-			witness, alive := aliveWitness(members, ops.incarnationAlive)
+			witness, alive := ops.sessionWitness(leader.PID, members)
 			if !alive {
+				if _, moved := aliveWitness(members, ops.incarnationAlive); moved {
+					settled = allQuiesced && sessionEnded(leader, ops.processTable)
+				}
 				break
 			}
 			discovered, outcome := scanSession(leader.PID, witness, ops.processTable)
@@ -216,9 +219,28 @@ func aliveWitness(members []osprocess.Incarnation, alive func(osprocess.Incarnat
 	return osprocess.Incarnation{}, false
 }
 
+// A known process can change sessions. It still needs to end, but it no
+// longer prevents another session from taking the old number.
+func (table processTable) inSession(sid int, inc osprocess.Incarnation) bool {
+	if inc.PID == sid {
+		return table.incarnationAlive(inc)
+	}
+	current, status := table.inspectSessionMember(inc.PID, sid)
+	return status == osprocess.SessionMemberVerified && current == inc
+}
+
+func (table processTable) sessionWitness(sid int, known []osprocess.Incarnation) (osprocess.Incarnation, bool) {
+	for _, inc := range known {
+		if table.inSession(sid, inc) {
+			return inc, true
+		}
+	}
+	return osprocess.Incarnation{}, false
+}
+
 // scanSession binds the members of session sid while witness keeps its ID reserved.
 func scanSession(sid int, witness osprocess.Incarnation, table processTable) ([]osprocess.Incarnation, sessionScanOutcome) {
-	if !table.incarnationAlive(witness) {
+	if !table.inSession(sid, witness) {
 		return nil, scanWitnessLost
 	}
 	pids, status := table.sessionMembers(sid)
@@ -240,7 +262,7 @@ func scanSession(sid int, witness osprocess.Incarnation, table processTable) ([]
 			uncertain = true
 		}
 	}
-	if !table.incarnationAlive(witness) {
+	if !table.inSession(sid, witness) {
 		return nil, scanWitnessLost
 	}
 	if uncertain {

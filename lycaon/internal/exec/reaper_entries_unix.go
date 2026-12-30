@@ -17,12 +17,20 @@ import (
 
 type reaperOps struct {
 	processTable
+	ended           func(osprocess.Incarnation) bool
 	markedProcesses func(string) ([]osprocess.Incarnation, error)
 	stopPoll        func(time.Duration)
+	grace           time.Duration
 }
 
 func defaultReaperOps() reaperOps {
-	return reaperOps{processTable: hostProcessTable(), markedProcesses: sandboxmark.Processes, stopPoll: time.Sleep}
+	return reaperOps{
+		processTable:    hostProcessTable(),
+		ended:           osprocess.Incarnation.Ended,
+		markedProcesses: sandboxmark.Processes,
+		stopPoll:        time.Sleep,
+		grace:           TerminateGrace,
+	}
 }
 
 type reaperEntry struct {
