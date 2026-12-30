@@ -79,6 +79,7 @@ func fixture(t *testing.T) {
         accepted = [
             'testutil.FailErr(t, "run", err)',
             't.Fatalf("run: %v", err)',
+            't.Fatal(err, "context")',
             "log.Fatal(err)",
             "// t.Fatal(err) is refused.",
             'msg := "t.Fatal(err)"',
@@ -93,6 +94,29 @@ func fixture(t *testing.T) {
             fixture.parent.mkdir(parents=True)
             fixture.write_text("package corpus\n\nfunc fixture() {\n\tt.Fatal(err)\n}\n")
             self.assertEqual(self.check(root), 0)
+
+    def test_multiline_raw_string_is_not_rewritten_or_flagged_and_multiarg_fatal_is_accepted(self):
+        source = (
+            "package worker\n\n"
+            "func fixture(t *testing.T) {\n"
+            "\t_ = `\n"
+            "\terr := os.WriteFile(\"x\", nil, 0o600)\n"
+            "\tif err != nil {\n"
+            "\t\tt.Fatal(err)\n"
+            "\t}\n"
+            "`\n"
+            '\tt.Fatal(err, "context")\n'
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "lycaon/internal/worker/example_test.go"
+            path.parent.mkdir(parents=True)
+            path.write_text(source)
+            self.assertEqual(self.check(root), 0)
+            self.assertEqual(rewrite.rewrite_file(path, root), 0)
+            self.assertEqual(path.read_text(), source)
+            self.assertEqual(rewrite.bare_failures(source), [])
 
     def test_bare_failures_ignore_block_comments_escaped_strings_and_runes_while_keeping_line_numbers(self):
         source = (

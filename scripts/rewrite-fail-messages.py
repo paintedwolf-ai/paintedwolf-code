@@ -148,7 +148,7 @@ def _strip_go_literals_and_comments(content: str) -> str:
                 out.append("\n" if content[i] == "\n" else " ")
                 i += 1
         elif ch == '"':
-            out.append(" ")
+            out.append("_")
             i += 1
             while i < n:
                 if content[i] == "\\" and i + 1 < n:
@@ -162,7 +162,7 @@ def _strip_go_literals_and_comments(content: str) -> str:
                 if c == '"':
                     break
         elif ch == "`":
-            out.append(" ")
+            out.append("_")
             i += 1
             while i < n:
                 c = content[i]
@@ -171,7 +171,7 @@ def _strip_go_literals_and_comments(content: str) -> str:
                 if c == "`":
                     break
         elif ch == "'":
-            out.append(" ")
+            out.append("_")
             i += 1
             while i < n:
                 if content[i] == "\\" and i + 1 < n:
@@ -236,7 +236,8 @@ def _nesting(line: str) -> int:
 
 def transform(content: str, call: str) -> tuple[str, int]:
     """Replace labeled failures with calls to the selected helper."""
-    lines = content.splitlines(keepends=True)
+    orig_lines = content.splitlines(keepends=True)
+    lines = _strip_go_literals_and_comments(content).splitlines(keepends=True)
     out: list[str] = []
     i = 0
     changes = 0
@@ -251,7 +252,7 @@ def transform(content: str, call: str) -> tuple[str, int]:
             step = infer_step(lines, i)
             if step == UNKNOWN_STEP:
                 # An unknown assignment cannot supply a useful label.
-                out.append(lines[i])
+                out.append(orig_lines[i])
                 i += 1
                 continue
             indent = BLOCK_IF_RE.match(lines[i]).group(1)
@@ -272,12 +273,12 @@ def transform(content: str, call: str) -> tuple[str, int]:
             indent, callsite = m_init.group(1), m_init.group(2)
             step = step_for_call(callsite)
             if step == UNKNOWN_STEP:
-                out.append(lines[i])
+                out.append(orig_lines[i])
                 i += 1
                 continue
-            out.append(lines[i])  # keep: if err := foo(); err != nil {
+            out.append(orig_lines[i])  # keep: if err := foo(); err != nil {
             out.append(f'{indent}\t{call}(t, "{step}", err)\n')
-            out.append(lines[i + 2])  # keep: }
+            out.append(orig_lines[i + 2])  # keep: }
             i += 3
             changes += 1
             continue
@@ -288,7 +289,11 @@ def transform(content: str, call: str) -> tuple[str, int]:
             lines[i],
         )
         if m:
-            indent, cond = m.group(1), m.group(2)
+            m_orig = re.match(
+                r"^(\s*)\} else if (.+) \{\s*t\.Fatal\(err\)\s*\}\s*$",
+                orig_lines[i],
+            )
+            indent, cond = (m_orig or m).group(1), (m_orig or m).group(2)
             out.append(
                 f'{indent}}} else if {cond} {{\n'
                 f'{indent}\t{call}(t, "unexpected stat error", err)\n'
@@ -308,7 +313,7 @@ def transform(content: str, call: str) -> tuple[str, int]:
                 changes += 1
                 continue
 
-        out.append(lines[i])
+        out.append(orig_lines[i])
         i += 1
     return "".join(out), changes
 
@@ -320,26 +325,29 @@ RELABEL_RE = re.compile(
 
 def relabel(content: str, call: str) -> tuple[str, int]:
     """Replace generic failure labels when the surrounding assignment identifies a step."""
-    lines = content.splitlines(keepends=True)
+    orig_lines = content.splitlines(keepends=True)
+    masked_lines = _strip_go_literals_and_comments(content).splitlines(keepends=True)
     changes = 0
-    for i, line in enumerate(lines):
+    for i, line in enumerate(orig_lines):
         m = RELABEL_RE.match(line)
         if not m:
+            continue
+        if not re.match(r'^(\s*)((?:(?:testutil|contractcheck)\.)?FailErr)\(t,\s*_\s*,\s*err\)\s*$', masked_lines[i]):
             continue
         indent, callee = m.group(1), m.group(2)
         # Body of an `if <lhs> := f(); err != nil {` block — read the header.
         step = UNKNOWN_STEP
         if i > 0:
-            hdr = INIT_IF_RE.match(lines[i - 1])
+            hdr = INIT_IF_RE.match(masked_lines[i - 1])
             if hdr:
                 step = step_for_call(hdr.group(2))
         if step == UNKNOWN_STEP:
-            step = infer_step(lines, i)
+            step = infer_step(masked_lines, i)
         if step == UNKNOWN_STEP:
             continue
-        lines[i] = f'{indent}{callee}(t, "{step}", err)\n'
+        orig_lines[i] = f'{indent}{callee}(t, "{step}", err)\n'
         changes += 1
-    return "".join(lines), changes
+    return "".join(orig_lines), changes
 
 
 def ensure_import(content: str, import_path: str, alias: str = "") -> str:
