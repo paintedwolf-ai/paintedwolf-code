@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -292,8 +293,20 @@ func TestImmediateCoherenceAndBackgroundProcessStability(t *testing.T) {
 		raw, err := os.ReadFile(filepath.Join(mnt, "watch.out"))
 		return err == nil && string(raw) == "lsp-coherent-v1\n"
 	})
-	_ = os.WriteFile(filepath.Join(mnt, "stop.flag"), []byte("1"), 0o644)
-	_ = bgCmd.Wait()
+	if err := os.WriteFile(filepath.Join(mnt, "stop.flag"), []byte("1"), 0o644); err != nil {
+		t.Fatalf("write stop.flag: %v", err)
+	}
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- bgCmd.Wait() }()
+	select {
+	case err := <-waitDone:
+		if err != nil {
+			t.Fatalf("background watcher exited with error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		stopBG()
+		t.Fatal("timed out waiting for background watcher shutdown")
+	}
 }
 
 func TestBarrierFailsOnDeadServerAndReleaseRefusesUnownedPath(t *testing.T) {

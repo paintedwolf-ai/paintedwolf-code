@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -614,6 +615,8 @@ func TestInvalidationNeverBlocksRepliesItsKernelWorkWaitsOn(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	stop := make(chan struct{})
+	var invalidations atomic.Int64
+	invErrCh := make(chan error, 1)
 	var invalidator sync.WaitGroup
 	invalidator.Go(func() {
 		qp := layeredfs.QualifiedPath{RootID: "primary", Rel: "dir/" + name}
@@ -622,7 +625,14 @@ func TestInvalidationNeverBlocksRepliesItsKernelWorkWaitsOn(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				_ = v.adp.InvalidatePath(v.viewID, qp)
+				if err := v.adp.InvalidatePath(v.viewID, qp); err != nil {
+					select {
+					case invErrCh <- err:
+					default:
+					}
+					return
+				}
+				invalidations.Add(1)
 			}
 		}
 	})
@@ -638,6 +648,14 @@ func TestInvalidationNeverBlocksRepliesItsKernelWorkWaitsOn(t *testing.T) {
 		if err := os.Remove(other); err != nil {
 			t.Fatalf("remove %d: %v", i, err)
 		}
+	}
+	select {
+	case err := <-invErrCh:
+		t.Fatalf("InvalidatePath failed during directory mutations: %v", err)
+	default:
+	}
+	if invalidations.Load() == 0 {
+		t.Fatal("expected at least one InvalidatePath to overlap directory mutations")
 	}
 }
 
