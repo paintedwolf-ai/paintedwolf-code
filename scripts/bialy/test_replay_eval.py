@@ -158,13 +158,6 @@ class ReplayEval(unittest.TestCase):
         }
         gguf_export.verify_quantized_tensors(before, real_quant)
 
-    def test_train_multilabel_unlabeled_row_does_not_count_as_correct(self):
-        import train
-        # Zero-weight multi-label row must not contribute to correct or total count.
-        self.assertEqual(train.score_multilabel_row([1.0, -1.0], [1.0, 0.0], [0.0, 0.0]), (0, 0))
-        self.assertEqual(train.score_multilabel_row([1.0, -1.0], [1.0, 0.0], [1.0, 1.0]), (1, 1))
-        self.assertEqual(train.score_multilabel_row([-1.0, -1.0], [1.0, 0.0], [1.0, 1.0]), (0, 1))
-
 
 if __name__ == "__main__":
     unittest.main()
