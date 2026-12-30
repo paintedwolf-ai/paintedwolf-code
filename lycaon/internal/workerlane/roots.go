@@ -20,8 +20,8 @@ func SameRootSet(a, b []projectroot.RootRef) (bool, projectroot.RootRef, project
 	mapOf := func(roots []projectroot.RootRef) map[string]projectroot.RootRef {
 		out := make(map[string]projectroot.RootRef, len(roots))
 		for _, r := range roots {
-			id := strings.TrimSpace(r.ID)
-			if r.Outside || id == "" || strings.TrimSpace(r.Path) == "" {
+			id := r.ID
+			if r.Outside || id == "" || r.Path == "" {
 				continue
 			}
 			out[id] = r
@@ -30,18 +30,18 @@ func SameRootSet(a, b []projectroot.RootRef) (bool, projectroot.RootRef, project
 	}
 	ma, mb := mapOf(a), mapOf(b)
 	for _, ra := range a {
-		id := strings.TrimSpace(ra.ID)
-		if ra.Outside || id == "" || strings.TrimSpace(ra.Path) == "" {
+		id := ra.ID
+		if ra.Outside || id == "" || ra.Path == "" {
 			continue
 		}
 		rb, ok := mb[id]
-		if !ok || CanonicalRootPath(ra.Path) != CanonicalRootPath(rb.Path) {
+		if !ok || canonicalRootPath(ra.Path) != canonicalRootPath(rb.Path) {
 			return false, ra, rb
 		}
 	}
 	for _, rb := range b {
-		id := strings.TrimSpace(rb.ID)
-		if rb.Outside || id == "" || strings.TrimSpace(rb.Path) == "" {
+		id := rb.ID
+		if rb.Outside || id == "" || rb.Path == "" {
 			continue
 		}
 		if _, ok := ma[id]; !ok {
@@ -73,10 +73,10 @@ func RootLabel(r projectroot.RootRef) string {
 	if label := strings.TrimSpace(r.Label); label != "" {
 		return label
 	}
-	if id := strings.TrimSpace(r.ID); id != "" {
+	if id := r.ID; id != "" {
 		return id
 	}
-	if p := strings.TrimSpace(r.Path); p != "" {
+	if p := r.Path; p != "" {
 		return filepath.Base(filepath.Clean(p))
 	}
 	return ""
@@ -86,17 +86,17 @@ func RootLabel(r projectroot.RootRef) string {
 // non-outside root with a non-empty path.
 func FirstNonOutsideRoot(roots []projectroot.RootRef) (path, label string) {
 	for _, r := range roots {
-		if r.Outside || strings.TrimSpace(r.Path) == "" {
+		if r.Outside || r.Path == "" {
 			continue
 		}
-		return filepath.Clean(strings.TrimSpace(r.Path)), RootLabel(r)
+		return filepath.Clean(r.Path), RootLabel(r)
 	}
 	return "", ""
 }
 
-// CanonicalRootPath cleans and symlink-resolves a root path when possible.
-func CanonicalRootPath(p string) string {
-	clean := filepath.Clean(strings.TrimSpace(p))
+// canonicalRootPath cleans and symlink-resolves a root path when possible.
+func canonicalRootPath(p string) string {
+	clean := filepath.Clean(p)
 	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
 		return filepath.Clean(resolved)
 	}
@@ -129,13 +129,13 @@ func workspaceMismatchForReadErr(branchRoot string, requested []projectroot.Root
 func workspaceMismatchForCheckpoint(resultID string, cpRoots, requested []projectroot.RootRef) *WorkspaceMismatchError {
 	_, diffLane, diffReq := SameRootSet(cpRoots, requested)
 	lanePath, laneLabel := FirstNonOutsideRoot(cpRoots)
-	if strings.TrimSpace(diffLane.Path) != "" {
-		lanePath = filepath.Clean(strings.TrimSpace(diffLane.Path))
+	if diffLane.Path != "" {
+		lanePath = filepath.Clean(diffLane.Path)
 		laneLabel = RootLabel(diffLane)
 	}
 	reqPath, _ := FirstNonOutsideRoot(requested)
-	if strings.TrimSpace(diffReq.Path) != "" {
-		reqPath = filepath.Clean(strings.TrimSpace(diffReq.Path))
+	if diffReq.Path != "" {
+		reqPath = filepath.Clean(diffReq.Path)
 	}
 	return &WorkspaceMismatchError{
 		LanePath:      lanePath,
@@ -199,10 +199,10 @@ func resolveBranchRootForSource(src workerrecords.FolderSource) string {
 // CheckFolders identifies the first unavailable workspace folder.
 func CheckFolders(roots []projectroot.RootRef) (projectroot.RootRef, error) {
 	for _, root := range roots {
-		if root.Outside || strings.TrimSpace(root.Path) == "" {
+		if root.Outside || root.Path == "" {
 			continue
 		}
-		root.Path = filepath.Clean(strings.TrimSpace(root.Path))
+		root.Path = filepath.Clean(root.Path)
 		info, err := os.Stat(root.Path)
 		if err != nil {
 			return root, err
@@ -216,13 +216,13 @@ func CheckFolders(roots []projectroot.RootRef) (projectroot.RootRef, error) {
 
 func primaryRootID(roots []projectroot.RootRef) string {
 	for _, r := range roots {
-		if r.IsPrimary && !r.Outside && strings.TrimSpace(r.ID) != "" {
-			return strings.TrimSpace(r.ID)
+		if r.IsPrimary && !r.Outside && r.ID != "" {
+			return r.ID
 		}
 	}
 	for _, r := range roots {
-		if !r.Outside && strings.TrimSpace(r.ID) != "" {
-			return strings.TrimSpace(r.ID)
+		if !r.Outside && r.ID != "" {
+			return r.ID
 		}
 	}
 	return ""

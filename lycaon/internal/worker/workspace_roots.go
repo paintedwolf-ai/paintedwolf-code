@@ -33,30 +33,26 @@ func TaskRootRefs(ctx context.Context, task *api.WorkerTask, projects ProjectSto
 		}
 		return roots
 	}
-	if len(task.WorkspaceRoots) > 0 {
-		if jobstate.ValidateWorkspaceRoots(task.WorkspaceRoots) != nil {
-			return nil
-		}
-		return jobstate.RootRefs(task.WorkspaceRoots)
-	}
-	if strings.TrimSpace(task.ParentSessionID) == "" && projects != nil && strings.TrimSpace(task.ProjectID) != "" {
+	saved := task.WorkspaceRoots
+	if len(saved) == 0 && strings.TrimSpace(task.ParentSessionID) == "" && projects != nil && strings.TrimSpace(task.ProjectID) != "" {
 		p, err := projects.Get(ctx, task.ProjectID)
 		if err != nil || p == nil {
 			return nil
 		}
 		return project.RootRefsFrom(p)
 	}
-	path := strings.TrimSpace(task.WorkspacePath)
-	rootID := strings.TrimSpace(task.WorkspaceRootID)
-	if path == "" || rootID == "" {
+	if len(saved) == 0 {
+		saved = []api.WorkerJobRoot{{
+			ID:        task.WorkspaceRootID,
+			Label:     filepath.Base(filepath.Clean(task.WorkspacePath)),
+			Path:      task.WorkspacePath,
+			IsPrimary: true,
+		}}
+	}
+	if jobstate.ValidateWorkspaceRoots(saved) != nil {
 		return nil
 	}
-	return []projectroot.RootRef{{
-		ID:        rootID,
-		Label:     filepath.Base(filepath.Clean(path)),
-		Path:      path,
-		IsPrimary: true,
-	}}
+	return jobstate.RootRefs(saved)
 }
 
 func workerWorkspaceRoots(refs []projectroot.RootRef) ([]api.WorkerJobRoot, error) {
@@ -65,10 +61,7 @@ func workerWorkspaceRoots(refs []projectroot.RootRef) ([]api.WorkerJobRoot, erro
 	}
 	out := make([]api.WorkerJobRoot, 0, len(refs))
 	for _, r := range refs {
-		root := api.WorkerJobRoot(r)
-		root.ID = strings.TrimSpace(root.ID)
-		root.Path = strings.TrimSpace(root.Path)
-		out = append(out, root)
+		out = append(out, api.WorkerJobRoot(r))
 	}
 	if err := jobstate.ValidateWorkspaceRoots(out); err != nil {
 		return nil, err
@@ -123,7 +116,7 @@ func (s *MergeService) validatePromoteTargets(
 	if equal, mismatch, current := workerlane.SameRootSet(touched, chatRoots); !equal && mismatch.ID != "" {
 		return s.reject(ctx, policycode.OverlayPromoteTargetMismatch, map[string]any{
 			"job_id":         overlayID,
-			"path":           filepath.Clean(strings.TrimSpace(mismatch.Path)),
+			"path":           filepath.Clean(mismatch.Path),
 			"root_label":     workerlane.RootLabel(mismatch),
 			"requested_path": current.Path,
 		})
@@ -211,5 +204,5 @@ func promoteRootKey(r projectroot.RootRef) string {
 	if id := strings.TrimSpace(r.ID); id != "" {
 		return id
 	}
-	return filepath.Clean(strings.TrimSpace(r.Path))
+	return filepath.Clean(r.Path)
 }

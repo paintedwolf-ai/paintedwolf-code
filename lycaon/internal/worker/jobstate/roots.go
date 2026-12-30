@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -31,7 +32,7 @@ func DecodeWorkspaceRoots(raw string) ([]api.WorkerJobRoot, error) {
 
 // ValidateWorkspaceRoots checks a recorded folder list as a whole:
 // an empty list (older jobs) is valid; any non-empty list must give every
-// entry a non-empty id and path, unique ids, and exactly one primary folder.
+// entry a unique id and absolute path, and name exactly one primary folder.
 func ValidateWorkspaceRoots(roots []api.WorkerJobRoot) error {
 	if len(roots) == 0 {
 		return nil
@@ -39,10 +40,9 @@ func ValidateWorkspaceRoots(roots []api.WorkerJobRoot) error {
 	seen := make(map[string]struct{}, len(roots))
 	primaries := 0
 	for i, r := range roots {
-		id := strings.TrimSpace(r.ID)
-		path := strings.TrimSpace(r.Path)
-		if id == "" || path == "" {
-			return fmt.Errorf("workspace root %d missing id or path", i)
+		id := r.ID
+		if id == "" || id != strings.TrimSpace(id) || !filepath.IsAbs(r.Path) {
+			return fmt.Errorf("workspace root %d has an invalid id or path", i)
 		}
 		if _, dup := seen[id]; dup {
 			return fmt.Errorf("duplicate workspace root id %q", id)
@@ -62,10 +62,7 @@ func ValidateWorkspaceRoots(roots []api.WorkerJobRoot) error {
 func RootRefs(roots []api.WorkerJobRoot) []projectroot.RootRef {
 	var refs []projectroot.RootRef
 	for _, root := range roots {
-		ref := projectroot.RootRef(root)
-		ref.ID = strings.TrimSpace(ref.ID)
-		ref.Path = strings.TrimSpace(ref.Path)
-		refs = append(refs, ref)
+		refs = append(refs, projectroot.RootRef(root))
 	}
 	return refs
 }
