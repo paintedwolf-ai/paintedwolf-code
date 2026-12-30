@@ -96,7 +96,7 @@ func generateStructuredCloudPacksWithCatalog(catalog structuredCloudCatalog, loa
 	}
 	results := make([]bridgeGenerationResult, 0, len(planned))
 	for _, plan := range planned {
-		if err := writePlannedStructuredCloudPack(plan); err != nil {
+		if err := writePlannedStructuredCloudPack(plan, os.Rename, os.RemoveAll); err != nil {
 			return nil, fmt.Errorf("%s: %w", plan.provider.ID, err)
 		}
 		results = append(results, bridgeGenerationResult{
@@ -279,9 +279,11 @@ func plannedPackFiles(plan plannedStructuredCloudPack) map[string]bool {
 	return allowed
 }
 
-var renameStructuredPath = os.Rename
-
-func writePlannedStructuredCloudPack(plan plannedStructuredCloudPack) error {
+func writePlannedStructuredCloudPack(
+	plan plannedStructuredCloudPack,
+	rename func(string, string) error,
+	removeBackup func(string) error,
+) error {
 	parent := filepath.Dir(plan.packDir)
 	if err := os.MkdirAll(parent, 0o750); err != nil {
 		return err
@@ -305,13 +307,13 @@ func writePlannedStructuredCloudPack(plan plannedStructuredCloudPack) error {
 	var backupDir string
 	if _, err := os.Lstat(plan.packDir); err == nil {
 		backupDir = stagingDir + ".prev"
-		if err := renameStructuredPath(plan.packDir, backupDir); err != nil {
+		if err := rename(plan.packDir, backupDir); err != nil {
 			return err
 		}
 	}
-	if err := renameStructuredPath(stagingDir, plan.packDir); err != nil {
+	if err := rename(stagingDir, plan.packDir); err != nil {
 		if backupDir != "" {
-			if restoreErr := renameStructuredPath(backupDir, plan.packDir); restoreErr != nil {
+			if restoreErr := rename(backupDir, plan.packDir); restoreErr != nil {
 				return fmt.Errorf("publish %q failed: %w; restore previous pack from backup %q also failed: %w", plan.packDir, err, backupDir, restoreErr)
 			}
 		}
@@ -322,7 +324,9 @@ func writePlannedStructuredCloudPack(plan plannedStructuredCloudPack) error {
 		if err := verifyOwnedGeneratedPackDir(backupDir, plannedPackFiles(plan)); err != nil {
 			return fmt.Errorf("published %q but kept previous pack at %q: %w", plan.packDir, backupDir, err)
 		}
-		_ = os.RemoveAll(backupDir)
+		if err := removeBackup(backupDir); err != nil {
+			return fmt.Errorf("published %q but could not remove previous pack at %q: %w", plan.packDir, backupDir, err)
+		}
 	}
 	return nil
 }
