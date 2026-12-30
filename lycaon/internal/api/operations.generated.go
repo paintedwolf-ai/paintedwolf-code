@@ -53,6 +53,7 @@ var (
 	operationCancelLocalModelTransfer           = generatedOperation{ID: "cancelLocalModelTransfer", Method: "POST", Path: "/v1/providers/{provider_id}/local-model/cancel", Params: []string{"provider_id"}, RecordsPersonAction: true}
 	operationCancelMcpOAuth                     = generatedOperation{ID: "cancelMcpOAuth", Method: "POST", Path: "/v1/mcp/providers/{provider_id}/oauth/cancel", Params: []string{"provider_id"}}
 	operationCancelProjectPromotion             = generatedOperation{ID: "cancelProjectPromotion", Method: "DELETE", Path: "/v1/projects/{id}/promotion", Params: []string{"id"}, RecordsPersonAction: true}
+	operationCancelProjectRemoval               = generatedOperation{ID: "cancelProjectRemoval", Method: "DELETE", Path: "/v1/projects/{id}/removals/{operation_id}", Params: []string{"id", "operation_id"}, RecordsPersonAction: true}
 	operationCancelSourceOperation              = generatedOperation{ID: "cancelSourceOperation", Method: "POST", Path: "/v1/projects/{id}/source/operations/{operation_id}/cancel", Params: []string{"id", "operation_id"}, RecordsPersonAction: true}
 	operationCancelWatch                        = generatedOperation{ID: "cancelWatch", Method: "POST", Path: "/v1/sessions/{id}/watches/{watch_handle}/cancel", Params: []string{"id", "watch_handle"}, RecordsPersonAction: true}
 	operationCancelWorker                       = generatedOperation{ID: "cancelWorker", Method: "POST", Path: "/v1/workers/{id}/cancel", Params: []string{"id"}, RecordsPersonAction: true}
@@ -431,6 +432,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationCancelLocalModelTransfer,
 	operationCancelMcpOAuth,
 	operationCancelProjectPromotion,
+	operationCancelProjectRemoval,
 	operationCancelSourceOperation,
 	operationCancelWatch,
 	operationCancelWorker,

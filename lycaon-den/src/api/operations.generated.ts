@@ -35,6 +35,7 @@ export const API_OPERATIONS = {
     {"name":"project_id","type":"string"},
   ] },
   cancelProjectPromotion: { method: "DELETE", path: "/v1/projects/{id}/promotion" },
+  cancelProjectRemoval: { method: "DELETE", path: "/v1/projects/{id}/removals/{operation_id}" },
   cancelSourceOperation: { method: "POST", path: "/v1/projects/{id}/source/operations/{operation_id}/cancel" },
   cancelWatch: { method: "POST", path: "/v1/sessions/{id}/watches/{watch_handle}/cancel" },
   cancelWorker: { method: "POST", path: "/v1/workers/{id}/cancel" },
@@ -915,6 +916,7 @@ export type OperationPathParameters = {
   cancelLocalModelTransfer: { provider_id: string | number; };
   cancelMcpOAuth: { provider_id: string | number; };
   cancelProjectPromotion: { id: string | number; };
+  cancelProjectRemoval: { id: string | number; operation_id: string | number; };
   cancelSourceOperation: { id: string | number; operation_id: string | number; };
   cancelWatch: { id: string | number; watch_handle: string | number; };
   cancelWorker: { id: string | number; };

@@ -275,3 +275,78 @@ func TestHandleDetachProjectRootFencesBackgroundCommandsUnderFolder(t *testing.T
 	})
 	testutil.FailErr(t, "StartPipeline after refused detach", err)
 }
+
+type failingRootStopSessions struct {
+	projectcontrol.Sessions
+	sessions []*wire.Session
+}
+
+func (s *failingRootStopSessions) List(context.Context) ([]*wire.Session, error) {
+	return s.sessions, nil
+}
+
+type failingRootStops struct{ err error }
+
+func (f failingRootStops) Abort(context.Context, string, string) error { return f.err }
+
+type noopRootStatus struct{}
+
+func (noopRootStatus) PublishIdle(context.Context, string, wire.SessionIdleDisposition) {}
+
+func TestHandleDetachProjectRootFailedStopReturnsStructuredErrorNot500(t *testing.T) {
+	registry := projecttest.NewRegistry(t)
+	rootDir := t.TempDir()
+	created, err := registry.Create(t.Context(), project.CreateParams{
+		Roots: []project.AttachRootParams{{Path: rootDir, Label: "Work"}},
+	})
+	testutil.FailErr(t, "create project", err)
+	rootID := created.Roots[0].ID
+
+	sessions := &failingRootStopSessions{
+		sessions: []*wire.Session{{
+			ID:              "sess-stuck",
+			ProjectID:       created.ID,
+			WorkspaceRootID: rootID,
+			Title:           "Stuck Chat",
+			Status:          wire.SessionStatusBusy,
+		}},
+	}
+	pc := projectcontrol.New(sessions, nil, failingRootStops{err: errors.New("stop refused")}, noopRootStatus{}, nil, nil, nil, nil)
+	pc.SetProjects(registry)
+
+	resp := &httpio.Responder{}
+	projects := &Projects{
+		Registry:     registry,
+		MutationGate: project.NewMutationGate(),
+		responses:    resp,
+	}
+	roots := &Roots{
+		Projects:     projects,
+		Registry:     registry,
+		MutationGate: projects.MutationGate,
+		Sessions:     &session.Host{ProjectControl: pc},
+		responses:    resp,
+		sourceEditor: &editoradmin.Handler{},
+		sourceWatch:  &sourceapi.Watch{},
+	}
+
+	router := chi.NewRouter()
+	router.Delete("/v1/projects/{id}/roots/{root_id}", roots.HandleDetachProjectRoot)
+
+	// Guarded detach returns digest.
+	w1 := httptest.NewRecorder()
+	router.ServeHTTP(w1, httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/projects/"+created.ID+"/roots/"+rootID, nil))
+	if w1.Code != http.StatusConflict {
+		t.Fatalf("guarded detach status = %d, want 409; body=%s", w1.Code, w1.Body.String())
+	}
+	var busy wire.ErrorResponse
+	testutil.FailErr(t, "decode root_busy", json.Unmarshal(w1.Body.Bytes(), &busy))
+	digest, _ := busy.Details["dependents_digest"].(string)
+
+	// Forced detach with valid digest when chat stop fails returns structured 409 (not 500).
+	w2 := httptest.NewRecorder()
+	router.ServeHTTP(w2, httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/projects/"+created.ID+"/roots/"+rootID+"?force=true&dependents_digest="+digest, nil))
+	if w2.Code != http.StatusConflict {
+		t.Fatalf("failed forced detach status = %d, want 409 structured error; body=%s", w2.Code, w2.Body.String())
+	}
+}

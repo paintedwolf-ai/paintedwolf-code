@@ -127,6 +127,39 @@ func (s *CancelService) AbortWorkersForProject(ctx context.Context, projectID, r
 	return s.abortTasks(ctx, tasks, reason)
 }
 
+// AbortWorkerJobs immediately aborts only the specified unsettled jobs belonging to projectID.
+func (s *CancelService) AbortWorkerJobs(ctx context.Context, projectID string, jobIDs []string, reason string) error {
+	if s == nil || s.Queue == nil || s.Tasks == nil || len(jobIDs) == 0 {
+		return nil
+	}
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return nil
+	}
+	want := make(map[string]struct{}, len(jobIDs))
+	for _, id := range jobIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			want[id] = struct{}{}
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	fenceCtx, cancel := cancellationFenceContext(ctx)
+	defer cancel()
+	tasks, err := s.Tasks.List(fenceCtx, projectID, api.WorkerStatusUnsettledValues()...)
+	if err != nil {
+		return err
+	}
+	var selected []api.WorkerTask
+	for _, task := range tasks {
+		if _, ok := want[task.ID]; ok {
+			selected = append(selected, task)
+		}
+	}
+	return s.abortTasks(ctx, selected, reason)
+}
+
 // AbortAllWorkers immediately aborts every active job, including parked waits (session stop / shutdown).
 func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectID, reason string) error {
 	if s == nil || s.Queue == nil || s.Tasks == nil {

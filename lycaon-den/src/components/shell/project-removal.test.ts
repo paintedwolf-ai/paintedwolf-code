@@ -431,3 +431,25 @@ it("names unsaved files and active chats with overflow summary in forced removal
   expect(message).not.toContain("Chat 6");
   expect(message).toContain("and 2 more");
 });
+
+it("explains wait when busy with empty dependents list and lets user cancel", async () => {
+  const f = setup();
+  f.client.createProjectRemoval.mockResolvedValueOnce({
+    ...result,
+    project_state: "retained",
+    cleanup_state: "retained",
+    failure_code: "root_busy",
+    documents: 0,
+    sessions: 0,
+    workers: 0,
+    overlays: 0,
+    dependents_digest: "digest-empty",
+  });
+  f.confirm.mockResolvedValueOnce(false);
+  await f.remove("p");
+  expect(f.confirm).toHaveBeenCalledOnce();
+  const confirmReq = f.confirm.mock.calls[0]?.[0];
+  expect(confirmReq?.message).not.toContain("will be discarded or stopped");
+  expect(confirmReq?.message).toContain("wait");
+  expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(1);
+});

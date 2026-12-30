@@ -84,6 +84,22 @@ func (s *Removal) HandleGetProjectRemoval(w http.ResponseWriter, r *http.Request
 	httpio.WriteJSON(w, http.StatusOK, result)
 }
 
+// HandleCancelProjectRemoval cancels an in-flight removal waiting before deletion.
+func (s *Removal) HandleCancelProjectRemoval(w http.ResponseWriter, r *http.Request) {
+	projectID := chi.URLParam(r, "id")
+	result, err := s.Owner.Cancel(r.Context(), projectID, chi.URLParam(r, "operation_id"))
+	if errors.Is(err, projectremoval.ErrOperationNotFound) {
+		if _, ok := s.Projects.requireProject(w, r, projectID); !ok {
+			return
+		}
+	}
+	if err != nil {
+		s.writeRemovalLookupError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, result)
+}
+
 // writeRemovalLookupError answers a failed read of a project's removal
 // assessment or operation.
 func (s *Removal) writeRemovalLookupError(w http.ResponseWriter, r *http.Request, err error) {

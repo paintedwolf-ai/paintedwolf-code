@@ -2,6 +2,7 @@ package projectadmin
 
 import (
 	"context"
+	"errors"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"log/slog"
 	"strings"
@@ -61,8 +62,20 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	defer resumeCatalog()
 	if force && dependents.HasAny() {
 		if err := s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, id, dependents); err != nil {
+			var changed *projectcontrol.DependentsChangedError
+			if errors.As(err, &changed) {
+				refreshed, docErr := s.Roots.withEditorDocumentDependents(ctx, changed.Dependents, id, "")
+				if docErr != nil {
+					return docErr
+				}
+				refreshedDigest, digestErr := refreshed.Digest()
+				if digestErr != nil {
+					return digestErr
+				}
+				return projectRemovalBusyFailure(id, refreshed, refreshedDigest, "The project has in-flight dependents.")
+			}
 			return &projectremoval.Failure{
-				Code:    "project_removal_failed",
+				Code:    projectremoval.FailureCodeProjectRemovalFailed,
 				Message: err.Error(),
 			}
 		}
@@ -72,6 +85,12 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	}
 	if force {
 		if err := waitForDrain(ctx); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return &projectremoval.Failure{
+					Code:    projectremoval.FailureCodeProjectRemovalFailed,
+					Message: "Project deletion was canceled.",
+				}
+			}
 			return err
 		}
 	} else if !s.MutationGate.MutationDrained(id) {

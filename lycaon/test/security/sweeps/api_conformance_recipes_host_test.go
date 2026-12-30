@@ -95,8 +95,9 @@ var hostRecipes = map[string]successRecipe{
 	"updateWebResearchSettings": {stage: stageChange, prepare: hostRecipeUpdateResearchSettings},
 	"updateWebResearchProvider": {stage: stageChange, prepare: hostRecipeUpdateResearchProvider},
 
-	// Project removal read; its create runs in the host-wide stage.
-	"getProjectRemoval": {prepare: hostRecipeGetProjectRemoval},
+	// Project removal read/cancel; its create runs in the host-wide stage.
+	"getProjectRemoval":    {prepare: hostRecipeGetProjectRemoval},
+	"cancelProjectRemoval": {prepare: hostRecipeGetProjectRemoval},
 }
 
 func hostRecipeT(s *conformanceSweep) (*testing.T, error) {

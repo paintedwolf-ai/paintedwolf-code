@@ -50,6 +50,7 @@ export interface ProjectsClient {
   assessProjectRemoval(id: string): Promise<ProjectRemovalAssessment>;
   createProjectRemoval(id: string, request: ProjectRemovalRequest): Promise<ProjectRemovalResult>;
   getProjectRemoval(id: string, operationId: string): Promise<ProjectRemovalResult>;
+  cancelProjectRemoval(id: string, operationId: string): Promise<ProjectRemovalResult>;
   promoteProject(id: string, req: PromoteProjectRequest): Promise<Project>;
   cancelProjectPromotion(id: string): Promise<void>;
   cloneProject(req: CloneProjectRequest): Promise<Project>;
@@ -127,6 +128,7 @@ export function createProjectsClient(j: JsonRequester): ProjectsClient {
     assessProjectRemoval: (id) => j(`/v1/projects/${encodeURIComponent(id)}/removal-assessment`),
     createProjectRemoval: (id, req) => j(`/v1/projects/${encodeURIComponent(id)}/removals`, jsonRequest("POST", req)),
     getProjectRemoval: (id, operationId) => j(`/v1/projects/${encodeURIComponent(id)}/removals/${encodeURIComponent(operationId)}`),
+    cancelProjectRemoval: (id, operationId) => j(`/v1/projects/${encodeURIComponent(id)}/removals/${encodeURIComponent(operationId)}`, { method: "DELETE" }),
     promoteProject: (id, req) =>
       j(`/v1/projects/${id}/promotion`, jsonRequest("POST", req)),
     cancelProjectPromotion: (id) =>

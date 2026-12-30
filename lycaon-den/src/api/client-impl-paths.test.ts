@@ -135,6 +135,7 @@ const clientInvocations: Record<ClientMethod, ClientInvocation> = {
   assessProjectRemoval: (c) => c.assessProjectRemoval("p1"),
   createProjectRemoval: (c) => c.createProjectRemoval("p1", empty()),
   getProjectRemoval: (c) => c.getProjectRemoval("p1", "op1"),
+  cancelProjectRemoval: (c) => c.cancelProjectRemoval("p1", "op1"),
   promoteProject: (c) => c.promoteProject("p1", empty()),
   cancelProjectPromotion: (c) => c.cancelProjectPromotion("p1"),
   cloneProject: (c) => c.cloneProject(empty()),

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -38,11 +40,18 @@ type detachActions struct {
 	projects             []string
 	abortErr             error
 	abortWorkersErr      error
+	onAbort              func(id string)
 }
 
 func (a *detachActions) Abort(_ context.Context, id, _ string) error {
 	a.stopped = append(a.stopped, id)
-	return a.abortErr
+	if a.abortErr != nil {
+		return a.abortErr
+	}
+	if a.onAbort != nil {
+		a.onAbort(id)
+	}
+	return nil
 }
 func (a *detachActions) PublishIdle(_ context.Context, id string, _ api.SessionIdleDisposition) {
 	a.idle = append(a.idle, id)
@@ -65,7 +74,15 @@ func (p detachProjects) Get(context.Context, string) (*project.Project, error) {
 
 func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T) {
 	sessions := &detachSessions{sessions: []*api.Session{{ID: "busy", ProjectID: "project", WorkspaceRootID: "one", WorkspacePath: "cached", Status: api.SessionStatusBusy}, {ID: "idle", ProjectID: "project", Status: api.SessionStatusIdle}, {ID: "foreign", ProjectID: "foreign", WorkspacePath: "untouched", Status: api.SessionStatusBusy}, nil}}
-	actions := &detachActions{}
+	actions := &detachActions{
+		onAbort: func(id string) {
+			for _, sess := range sessions.sessions {
+				if sess != nil && sess.ID == id {
+					sess.Status = api.SessionStatusIdle
+				}
+			}
+		},
+	}
 	s := New(sessions, nil, actions, actions, nil, nil, nil, nil)
 	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}, {ID: "two", Path: t.TempDir()}}}})
 	s.SetWorkerAbort(actions)
@@ -80,7 +97,7 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	if err = s.ForceCancelForProjectDelete(t.Context(), "project", deps); err != nil {
 		t.Fatalf("s.ForceCancelForProjectDelete failed: %v", err)
 	}
-	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || !reflect.DeepEqual(actions.projects, []string{"project"}) || !reflect.DeepEqual(actions.kicks, []string{"busy", "idle"}) {
+	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || !reflect.DeepEqual(actions.kicks, []string{"busy", "idle"}) {
 		t.Fatalf("actions=%+v", actions)
 	}
 	s.ReassignSessionsAfterRootDetach(t.Context(), "project", "one", []projectroot.RootRef{{ID: "two", Path: t.TempDir(), IsPrimary: true}})
@@ -224,5 +241,169 @@ func TestForceCancelForProjectDeleteReturnsStopErrors(t *testing.T) {
 	err := s.ForceCancelForProjectDelete(t.Context(), "project", deps)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("ForceCancelForProjectDelete err = %v, want %v", err, wantErr)
+	}
+}
+
+type fakeOverlayPromoter struct {
+	rejected []string
+	failID   string
+	onReject func(overlayID string)
+}
+
+func (f *fakeOverlayPromoter) PromoteOverlay(context.Context, string, string, api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
+	return api.WorkerMergeResult{}, nil
+}
+
+func (f *fakeOverlayPromoter) RejectOverlay(_ context.Context, _, overlayID, _ string) (api.OverlayRejectOutcome, error) {
+	f.rejected = append(f.rejected, overlayID)
+	if overlayID == f.failID {
+		return api.OverlayRejectOutcome{}, errors.New("reject failed for " + overlayID)
+	}
+	if f.onReject != nil {
+		f.onReject(overlayID)
+	}
+	return api.OverlayRejectOutcome{}, nil
+}
+
+func TestForceCancelChatGoneBetweenListAndStopSucceeds(t *testing.T) {
+	// Session is already idle/gone in the store, so Abort returns not-found.
+	sessions := &detachSessions{sessions: []*api.Session{}}
+	actions := &detachActions{abortErr: errors.New("session not found")}
+	s := New(sessions, nil, actions, actions, nil, nil, nil, nil)
+	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}}}})
+	s.SetWorkerAbort(actions)
+	s.SetAnchors(actions)
+
+	deps := RootDependents{Sessions: []RootDependentSession{{SessionID: "gone-chat", Title: "Gone Chat", Status: api.SessionStatusBusy}}}
+	if err := s.ForceCancelForProjectDelete(t.Context(), "project", deps); err != nil {
+		t.Fatalf("ForceCancelForProjectDelete err = %v, want nil when chat is already gone", err)
+	}
+}
+
+type noopTranscriptStore struct{}
+
+func (noopTranscriptStore) ReadSourceTurn(context.Context, string, int) (messageview.SourceTurn, error) {
+	return messageview.SourceTurn{}, nil
+}
+
+type noopBatch struct{}
+
+func (noopBatch) Reconcile(context.Context, string) {}
+
+type noopInstructions struct{}
+
+func (noopInstructions) ActiveWorkflowRunID(context.Context, string) string { return "" }
+
+type noopTranscript struct{}
+
+func (noopTranscript) AppendPlain(context.Context, string, ...api.Message) error { return nil }
+
+func newDetachTestService(sessions Sessions, actions *detachActions, overlays OverlayPromoter) *Service {
+	s := New(sessions, noopTranscriptStore{}, actions, actions, quiescentAdmission{true}, noopBatch{}, noopInstructions{}, noopTranscript{})
+	s.SetWorkerAbort(actions)
+	s.SetOverlayPromoter(overlays)
+	s.SetAnchors(actions)
+	return s
+}
+
+func TestForceCancelAlwaysFailingChatPreservesAllOverlaysAndNamesChat(t *testing.T) {
+	sessions := &detachSessions{sessions: []*api.Session{
+		{ID: "stuck-chat", ProjectID: "project", WorkspaceRootID: "one", Title: "Stuck Chat", Status: api.SessionStatusBusy},
+	}}
+	workers := &detachWorkers{tasks: []api.WorkerTask{
+		{ID: "job-ov-1", ParentSessionID: "stuck-chat", ProjectID: "project", Status: api.WorkerStatusComplete, WorkspaceRoot: "/tmp/wt1", OverlayID: "ov-1", MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}},
+		{ID: "job-ov-2", ParentSessionID: "stuck-chat", ProjectID: "project", Status: api.WorkerStatusComplete, WorkspaceRoot: "/tmp/wt2", OverlayID: "ov-2", MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}},
+	}}
+	actions := &detachActions{abortErr: errors.New("stop refused")}
+	overlays := &fakeOverlayPromoter{}
+	s := newDetachTestService(sessions, actions, overlays)
+	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}}}})
+	s.SetWorkers(workers)
+
+	deps, err := s.ProjectDependents(t.Context(), "project")
+	if err != nil {
+		t.Fatalf("ProjectDependents err=%v", err)
+	}
+	err = s.ForceCancelForProjectDelete(t.Context(), "project", deps)
+	if err == nil {
+		t.Fatal("ForceCancelForProjectDelete err = nil, want failure naming stuck chat")
+	}
+	if !strings.Contains(err.Error(), "Stuck Chat") {
+		t.Fatalf("ForceCancelForProjectDelete err = %q, want it to name Stuck Chat", err.Error())
+	}
+	if len(overlays.rejected) != 0 {
+		t.Fatalf("overlays rejected before chat stop settled = %v, want none", overlays.rejected)
+	}
+}
+
+func TestForceCancelSecondOfThreeOverlaysFails(t *testing.T) {
+	sessions := &detachSessions{}
+	workers := &detachWorkers{tasks: []api.WorkerTask{
+		{ID: "job-ov-1", ParentSessionID: "s1", ProjectID: "project", Status: api.WorkerStatusComplete, WorkspaceRoot: "/tmp/wt1", OverlayID: "ov-1", MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}},
+		{ID: "job-ov-2", ParentSessionID: "s1", ProjectID: "project", Status: api.WorkerStatusComplete, WorkspaceRoot: "/tmp/wt2", OverlayID: "ov-2", MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}},
+		{ID: "job-ov-3", ParentSessionID: "s1", ProjectID: "project", Status: api.WorkerStatusComplete, WorkspaceRoot: "/tmp/wt3", OverlayID: "ov-3", MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}},
+	}}
+	actions := &detachActions{}
+	overlays := &fakeOverlayPromoter{
+		failID: "ov-2",
+		onReject: func(overlayID string) {
+			for i := range workers.tasks {
+				if workers.tasks[i].OverlayID == overlayID {
+					workers.tasks[i].MergeStatus = api.WorkerMergeStatusRejected
+				}
+			}
+		},
+	}
+	s := newDetachTestService(sessions, actions, overlays)
+	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}}}})
+	s.SetWorkers(workers)
+
+	deps, err := s.ProjectDependents(t.Context(), "project")
+	if err != nil {
+		t.Fatalf("ProjectDependents err=%v", err)
+	}
+	err = s.ForceCancelForProjectDelete(t.Context(), "project", deps)
+	if err == nil || !strings.Contains(err.Error(), "ov-2") {
+		t.Fatalf("ForceCancelForProjectDelete err = %v, want error naming ov-2", err)
+	}
+	if !reflect.DeepEqual(overlays.rejected, []string{"ov-1", "ov-2"}) {
+		t.Fatalf("overlays rejected = %v, want [ov-1 ov-2] (ov-3 preserved)", overlays.rejected)
+	}
+}
+
+func TestForceCancelNewWorkerStartedAfterListDoesNotSucceed(t *testing.T) {
+	sessions := &detachSessions{}
+	workers := &detachWorkers{tasks: []api.WorkerTask{
+		{ID: "job-new-2", ParentSessionID: "s1", ProjectID: "project", Status: api.WorkerStatusRunning},
+	}}
+	actions := &detachActions{}
+	overlays := &fakeOverlayPromoter{}
+	s := New(sessions, nil, actions, actions, nil, nil, nil, nil)
+	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}}}})
+	s.SetWorkers(workers)
+	s.SetWorkerAbort(actions)
+	s.SetOverlayPromoter(overlays)
+	s.SetAnchors(actions)
+
+	// Confirmed list only had job-old-1; job-new-2 appeared after the list.
+	confirmed := RootDependents{Workers: []RootDependentWorker{{JobID: "job-old-1", SessionID: "s1", Status: api.WorkerStatusRunning}}}
+	err := s.ForceCancelForProjectDelete(t.Context(), "project", confirmed)
+	if err == nil {
+		t.Fatal("ForceCancelForProjectDelete err = nil, want refusal because job-new-2 was not in confirmed list")
+	}
+}
+
+func TestRootDependentsLastFolderIncludesChatWithoutFolderID(t *testing.T) {
+	sessions := &detachSessions{sessions: []*api.Session{
+		{ID: "busy-no-root", ProjectID: "project", WorkspaceRootID: "", Title: "Orphan Chat", Status: api.SessionStatusBusy},
+	}}
+	s := New(sessions, nil, nil, nil, nil, nil, nil, nil)
+	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}}}})
+	deps, err := s.RootDependents(t.Context(), "project", "one")
+	if err != nil {
+		t.Fatalf("RootDependents err=%v", err)
+	}
+	if len(deps.Sessions) != 1 || deps.Sessions[0].SessionID != "busy-no-root" {
+		t.Fatalf("last-folder RootDependents sessions = %+v, want busy-no-root", deps.Sessions)
 	}
 }

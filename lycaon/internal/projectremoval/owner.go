@@ -30,6 +30,10 @@ type ProjectReader interface {
 	List(context.Context) ([]project.Project, error)
 }
 
+// FailureCodeProjectRemovalFailed is the default failure code for a retained
+// project whose deletion did not complete.
+const FailureCodeProjectRemovalFailed wire.ApiErrorCode = "project_removal_failed"
+
 // Failure carries structured lifecycle blockers.
 type Failure struct {
 	Code                                   wire.ApiErrorCode
@@ -59,6 +63,8 @@ type Owner struct {
 	mu               sync.Mutex
 	activeMu         sync.RWMutex
 	active           map[string]wire.ProjectRemovalResult
+	cancels          map[string]context.CancelFunc
+	canceled         map[string]bool
 }
 
 func (o *Owner) Result(ctx context.Context, projectID, operationID string) (wire.ProjectRemovalResult, error) {
@@ -87,12 +93,28 @@ func (o *Owner) Remove(ctx context.Context, projectID string, req wire.ProjectRe
 		return accepted.result, err
 	}
 	o.Run(ctx, func(runCtx context.Context) {
-		defer o.forget(req.OperationID)
-		if _, err := o.execute(runCtx, projectID, accepted.request, accepted.assessment, accepted.result); err != nil {
+		opCtx, cancel := context.WithCancel(runCtx)
+		o.setCancel(req.OperationID, cancel)
+		defer func() {
+			cancel()
+			o.forget(req.OperationID)
+		}()
+		if _, err := o.execute(opCtx, projectID, accepted.request, accepted.assessment, accepted.result); err != nil {
 			slog.ErrorContext(runCtx, "project removal could not save outcome", "project_id", projectID, "operation_id", req.OperationID, "err", err)
 		}
 	})
 	return o.Result(context.WithoutCancel(ctx), projectID, req.OperationID)
+}
+
+// Cancel stops an in-flight removal operation that has not yet deleted the project.
+func (o *Owner) Cancel(ctx context.Context, projectID, operationID string) (wire.ProjectRemovalResult, error) {
+	if result, cancel, ok := o.liveCancel(projectID, operationID); ok {
+		if cancel != nil {
+			cancel()
+		}
+		return result, nil
+	}
+	return o.Result(ctx, projectID, operationID)
 }
 
 type acceptedRemoval struct {
@@ -187,7 +209,7 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 }
 
 func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalResult, cause error) wire.ProjectRemovalResult {
-	result.CleanupState, result.FailureCode = "retained", "project_removal_failed"
+	result.CleanupState, result.FailureCode = "retained", string(FailureCodeProjectRemovalFailed)
 	_, err := project.GetForRemoval(ctx, o.Projects, result.ProjectID)
 	switch {
 	case errors.Is(err, project.ErrNotFound):

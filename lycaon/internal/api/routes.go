@@ -273,6 +273,7 @@ func (s *Server) registerProjectRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationAssessProjectRemoval, s.Admin.Project.Removal.HandleAssessProjectRemoval)
 	s.registerV1Operation(r, operationCreateProjectRemoval, s.Admin.Project.Removal.HandleCreateProjectRemoval)
 	s.registerV1Operation(r, operationGetProjectRemoval, s.Admin.Project.Removal.HandleGetProjectRemoval)
+	s.registerV1Operation(r, operationCancelProjectRemoval, s.Admin.Project.Removal.HandleCancelProjectRemoval)
 	s.registerV1Operation(r, operationListProjectArtifacts, s.Routes.Artifacts.HandleListProjectArtifacts)
 	s.registerV1Operation(r, operationDeleteProjectArtifact, s.Routes.Artifacts.HandleDeleteProjectArtifact)
 	s.registerV1Operation(r, operationListProjectSecretIgnores, s.Admin.Project.Secrets.HandleListSecretIgnores)

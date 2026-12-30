@@ -2,6 +2,7 @@ package projectadmin
 
 import (
 	"context"
+	"errors"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"log/slog"
 	"net/http"
@@ -81,6 +82,21 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	defer resumeCatalog()
 	if force && dependents.HasAny() {
 		if err := s.Sessions.ProjectControl.ForceCancelForRootDetach(r.Context(), id, rootID, dependents, detachedPath); err != nil {
+			var changed *projectcontrol.DependentsChangedError
+			if errors.As(err, &changed) {
+				refreshed, docErr := s.withEditorDocumentDependents(r.Context(), changed.Dependents, id, rootID)
+				if docErr != nil {
+					s.responses.InternalError(w, r, docErr)
+					return
+				}
+				s.Projects.writeRootBusy(w, refreshed)
+				return
+			}
+			var stopErr *projectcontrol.ForceStopError
+			if errors.As(err, &stopErr) {
+				s.responses.Fail(w, wire.ApiErrorCodeProjectBusy, stopErr.Error())
+				return
+			}
 			s.responses.InternalError(w, r, err)
 			return
 		}

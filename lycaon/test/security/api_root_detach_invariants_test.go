@@ -222,7 +222,8 @@ func TestRootDetachDirectAPIStopsIdleAndArchivedBackgroundCommandsUnderDetachedR
 		t.Fatalf("guarded root_busy missing dependents_digest: %+v", guardedBusy)
 	}
 
-	// Forced detach with the reviewed digest stops background commands under rootA in both idle and archived chats while preserving rootB.
+	// Forced detach with the reviewed digest stops background commands under
+	// rootA in both idle and archived chats while preserving rootB.
 	forceReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootAID+"?force=true&dependents_digest="+guardedDigest, nil)
 	forceW := httptest.NewRecorder()
 	h.Server.ServeHTTP(forceW, forceReq)
