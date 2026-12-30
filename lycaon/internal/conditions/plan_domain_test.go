@@ -263,4 +263,44 @@ func TestPlanSectionParsingRequiresWholeHeadingsAndNonEmptyBodies(t *testing.T) 
 	if got := conditions.PlanSectionContent(fencedBody, "## Fake heading"); got != "" {
 		t.Fatalf("heading inside fenced code block matched: %q", got)
 	}
+	// A unique heading only inside a tilde-fenced code block must be absent from list and gate.
+	tildeOnly := "## Goal\nreal goal\n## Assumptions\n~~~md\n## TildeOnly\nbody\n~~~\n"
+	for _, h := range conditions.MarkdownH2Headings(tildeOnly) {
+		if h == "## TildeOnly" {
+			t.Fatalf("tilde-fenced heading leaked into MarkdownH2Headings: %v", conditions.MarkdownH2Headings(tildeOnly))
+		}
+	}
+	if !conditions.PlanSectionMissing(tildeOnly, "## TildeOnly") || conditions.PlanSectionContent(tildeOnly, "## TildeOnly") != "" {
+		t.Fatal("tilde-fenced heading must be missing from gate and content")
+	}
+
+	// Metadata comments such as "## Goal" inside YAML frontmatter must not satisfy body gates.
+	frontmatterComment := "---\ntitle: Real Plan\nresearch_depth: none\n## Goal\n---\n\n## Assumptions\nvalid\n## Scope\nbounded\n## Breaking changes\nnone\n## Approach\ndirect\n"
+	if !conditions.PlanSectionMissing(frontmatterComment, "## Goal") {
+		t.Fatal("frontmatter comment ## Goal must not satisfy body gate")
+	}
+	if got := conditions.PlanSectionContent(frontmatterComment, "## Goal"); got != "" {
+		t.Fatalf("frontmatter comment ## Goal returned content %q, want empty", got)
+	}
+	if conditions.PlanStubValidText(frontmatterComment) {
+		t.Fatal("plan with ## Goal only in frontmatter must not pass PlanStubValidText")
+	}
+
+	// Empty ## Scope followed by populated ## Scope must return the populated body in both gate and content.
+	dupScope := "---\ntitle: Real Plan\nresearch_depth: none\n---\n\n## Goal\nship it\n## Scope\n\n## Scope\nbounded change\n"
+	if conditions.PlanSectionMissing(dupScope, "## Scope") {
+		t.Fatal("populated second ## Scope must satisfy gate")
+	}
+	if got := conditions.PlanSectionContent(dupScope, "## Scope"); got != "bounded change" {
+		t.Fatalf("PlanSectionContent(dupScope, ## Scope) = %q, want %q", got, "bounded change")
+	}
+
+	// Control: normal plan with frontmatter gives the same body sections.
+	normal := "---\ntitle: Real Plan\nresearch_depth: none\n---\n\n## Goal\nship it\n## Assumptions\nvalid\n## Scope\nbounded\n## Breaking changes\nnone\n## Approach\ndirect\n"
+	if !conditions.PlanStubValidText(normal) {
+		t.Fatalf("normal plan with frontmatter failed PlanStubValidText: missing=%v", conditions.PlanStubMissingRequired(normal))
+	}
+	if got := conditions.PlanSectionContent(normal, "## Goal"); got != "ship it" {
+		t.Fatalf("normal plan Goal = %q, want %q", got, "ship it")
+	}
 }

@@ -186,9 +186,11 @@ func closesFence(line string, ch byte, minLen int) bool {
 	return n >= minLen && strings.TrimSpace(rest[n:]) == ""
 }
 
-// parsePlanSections parses whole H1/H2 heading lines and their bodies in one pass,
-// ignoring indented code lines (4+ spaces or tab) and lines inside fenced code blocks.
+// parsePlanSections parses whole H1/H2 heading lines and their bodies in one pass
+// from the markdown body (after any YAML frontmatter), ignoring indented code lines
+// (4+ spaces or tab) and lines inside fenced code blocks.
 func parsePlanSections(text string) []planSection {
+	_, body := blueprintfile.SplitMarkdownFrontmatter(text)
 	var sections []planSection
 	var currentHeading string
 	var bodyLines []string
@@ -205,7 +207,7 @@ func parsePlanSections(text string) []planSection {
 		})
 		bodyLines = nil
 	}
-	for _, rawLine := range strings.Split(text, "\n") {
+	for _, rawLine := range strings.Split(body, "\n") {
 		line := strings.TrimRight(rawLine, "\r")
 		if inFence {
 			if closesFence(line, fenceChar, fenceLen) {
@@ -249,24 +251,9 @@ func MarkdownH2Headings(text string) []string {
 	return out
 }
 
-// PlanSectionContent returns the trimmed body under an exact H1/H2 heading line.
-func PlanSectionContent(text, heading string) string {
-	want, ok := normalizeHeading(heading)
-	if !ok {
-		return ""
-	}
-	for _, sec := range parsePlanSections(text) {
-		if sec.heading == want {
-			return sec.body
-		}
-	}
-	return ""
-}
-
-// PlanSectionMissing reports whether every listed heading is absent or empty.
-func PlanSectionMissing(text string, headings ...string) bool {
+func firstPopulatedSection(text string, headings ...string) (planSection, bool) {
 	if strings.TrimSpace(text) == "" {
-		return true
+		return planSection{}, false
 	}
 	accepted := make(map[string]struct{}, len(headings))
 	for _, heading := range headings {
@@ -275,14 +262,30 @@ func PlanSectionMissing(text string, headings ...string) bool {
 		}
 	}
 	if len(accepted) == 0 {
-		return true
+		return planSection{}, false
 	}
 	for _, sec := range parsePlanSections(text) {
 		if _, ok := accepted[sec.heading]; ok && sec.body != "" {
-			return false
+			return sec, true
 		}
 	}
-	return true
+	return planSection{}, false
+}
+
+// PlanSectionContent returns the trimmed body of the first populated section
+// matching an exact H1/H2 heading line.
+func PlanSectionContent(text, heading string) string {
+	sec, ok := firstPopulatedSection(text, heading)
+	if !ok {
+		return ""
+	}
+	return sec.body
+}
+
+// PlanSectionMissing reports whether every listed heading is absent or empty.
+func PlanSectionMissing(text string, headings ...string) bool {
+	_, ok := firstPopulatedSection(text, headings...)
+	return !ok
 }
 
 // ResearchRequiredText is true when a valid stub declares a depth that opens research.
