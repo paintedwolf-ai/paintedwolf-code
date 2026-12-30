@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/resultlineage"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -193,6 +194,7 @@ func (s *MergeService) landableResults(ctx context.Context, task *api.WorkerTask
 }
 
 func (s *MergeService) rejectLineageUnreadable(ctx context.Context, task *api.WorkerTask, cause error) error {
+	_ = session.ObserveResult(task, cause)
 	overlayID := task.ID
 	if handles := overlayHandles(ctx, s.Names, []string{task.ID}); len(handles) > 0 {
 		overlayID = handles[0]
@@ -203,7 +205,9 @@ func (s *MergeService) rejectLineageUnreadable(ctx context.Context, task *api.Wo
 		"cause":      cause.Error(),
 	}
 	if task.WorkspaceRoot != "" {
-		data["path"] = task.WorkspaceRoot
+		if info, statErr := os.Stat(task.WorkspaceRoot); statErr == nil && info.IsDir() {
+			data["path"] = task.WorkspaceRoot
+		}
 	}
 	return s.reject(ctx, policycode.OverlayResultUnreadable, data)
 }
