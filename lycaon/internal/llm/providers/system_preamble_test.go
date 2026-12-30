@@ -1,4 +1,4 @@
-package llm
+package providers_test
 
 import (
 	"bytes"
