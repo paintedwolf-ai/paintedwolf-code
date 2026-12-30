@@ -62,12 +62,14 @@ func TestTopologySplitReadAcrossOwnedMountReplacement(t *testing.T) {
 		testutil.FailErr(t, "decode split-read mount replacement facts", err)
 	}
 	if !facts.PrivateNamespace || !facts.FreshValid || facts.OldID == 0 || facts.NewID == 0 ||
-		facts.PrefixBytes <= 0 || facts.Replacements < 1 || facts.Replacements > 8 || facts.Predicate < -1 || facts.Predicate > int(topologyCycle) {
+		facts.PrefixBytes <= 0 || facts.FurtherRows == 0 || facts.Replacements < 1 || facts.Replacements > 8 || facts.Predicate < -1 || facts.Predicate > int(topologyCycle) {
 		t.Fatalf("split-read fixture lost isolation, bounded control or settled validity: %+v", facts)
 	}
-	if facts.Reproduced && (facts.OldID != facts.NewID || facts.RefusedID != int(facts.OldID) ||
-		facts.Predicate != int(topologyDuplicateIdentity) || !facts.PollChanged || !facts.Discarded || facts.FurtherRows == 0) {
-		t.Fatalf("duplicate reproduction lost its actual identity/epoch binding: %+v", facts)
+	if !facts.PollChanged || !facts.Discarded {
+		t.Fatalf("readIntakeMountTopology did not detect and discard the mid-read mount replacement: %+v", facts)
+	}
+	if facts.OldID == facts.NewID && (facts.Predicate != int(topologyDuplicateIdentity) || facts.RefusedID != int(facts.OldID)) {
+		t.Fatalf("reused mount ID %d was not refused as duplicate identity: %+v", facts.OldID, facts)
 	}
 	t.Logf("actual owned split-read identity and epoch facts: %s", out)
 }
