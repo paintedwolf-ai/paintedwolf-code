@@ -116,6 +116,10 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 			s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different invocation")
 			return
 		}
+		if strings.TrimSpace(receipt.ResponseJSON) == "" {
+			s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id already started; its outcome is unknown")
+			return
+		}
 		status, body, err := commandinvoke.DecodeResponse(receipt.ResponseJSON)
 		if err != nil {
 			s.responses.InternalError(w, r, err)
@@ -204,6 +208,13 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 		return
 	}
 
+	if err := s.Runtime.Receipts.Save(r.Context(), commandinvoke.Receipt{
+		OperationID: req.OperationID, InputDigest: digest, ResponseJSON: "",
+	}); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+
 	status, body, handled := s.executeCommand(w, r, scope, req, in)
 	if !handled {
 		return
@@ -214,7 +225,7 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if err := s.Runtime.Receipts.Save(r.Context(), commandinvoke.Receipt{
+	if err := s.Runtime.Receipts.Save(context.WithoutCancel(r.Context()), commandinvoke.Receipt{
 		OperationID: req.OperationID, InputDigest: digest, ResponseJSON: encoded,
 	}); err != nil {
 		s.responses.InternalError(w, r, err)
