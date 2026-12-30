@@ -1683,7 +1683,7 @@ func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) 
 			{ID: "tail-20", Ord: 20, Role: api.MessageRoleAssistant, Content: "tail start"},
 			{ID: "tail-21", Ord: 21, Role: api.MessageRoleAssistant, Content: "tail end"},
 		}
-		notices, err := tailOmissionNotices(ctx, svc.recallAvailable, sess, 0, 20, retained)
+		notices, err := tailOmissionNotices(ctx, svc.recallAvailable, sess, store.HistorySnapshot{Earlier: []store.MessageSpan{{First: 1, Last: 19}}}, 0, 20, retained)
 		testutil.FailErr(t, "build disjoint tail omission notices", err)
 		if len(notices) != 2 {
 			t.Fatalf("expected 2 disjoint omission notices ([2..4] and [6..19]), got %d", len(notices))

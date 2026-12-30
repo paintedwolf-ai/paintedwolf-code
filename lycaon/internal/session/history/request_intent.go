@@ -94,7 +94,7 @@ func restoreRequestOmissions(ctx context.Context, view *store.CompactionView, so
 	if through == 0 {
 		return rows, nil
 	}
-	intervals := omittedIntervalsInRange(from-1, through+1, rows)
+	intervals := omittedFromSource(historySpans(source, nil), omittedIntervalsInRange(from-1, through+1, rows))
 	if len(intervals) == 0 {
 		return rows, nil
 	}
