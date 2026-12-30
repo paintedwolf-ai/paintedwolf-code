@@ -14,7 +14,6 @@ import (
 
 // ObligationSpec validates one obligation kind.
 type ObligationSpec interface {
-	Kind() string
 	ValidateParams(params map[string]any) error
 }
 

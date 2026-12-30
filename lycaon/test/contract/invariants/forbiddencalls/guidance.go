@@ -16,16 +16,16 @@ var guidanceEmission = []invariants.Invariant{{
 	Name:  "guidance-no-inline-emission",
 	Claim: "Agent feedback is emitted through registered hint codes and templates, never as inline prose.",
 	Anchors: []invariants.Anchor{
-		invariants.Func("internal/coordinator/kick", "KickEngine.QueuePendingText"),
+		invariants.Func("internal/coordinator/kick", "KickEngine.QueuePendingGuidance"),
 		invariants.Func("internal/guidance", "FormatCoordinatorNudge"),
 	},
 	Check: func(r *invariants.Run) {
 		scan := invariants.GuidanceEmissionOf(r)
-		for _, site := range scan.QueuePendingTextSites {
-			r.ReportAt(site, "QueuePendingText", "queue a registered hint through the coordinator nudge")
+		for _, site := range scan.QueuePendingGuidanceSites {
+			r.ReportAt(site, invariants.ID{Call: "check", Finding: "violation", Key: "QueuePendingGuidance"}, "takes rendered text; queue a registered hint through the coordinator nudge")
 		}
 		for _, site := range scan.InlineCodeNudgeLiterals {
-			r.ReportAt(site, "inline-code", "inline \"Code: …\" nudge literal; register a hint and template")
+			r.ReportAt(site, invariants.ID{Call: "check", Finding: "violation", Key: "inline-code"}, "inline \"Code: …\" nudge literal; register a hint and template")
 		}
 	},
 }, {
@@ -46,7 +46,7 @@ var guidanceEmission = []invariants.Invariant{{
 							continue
 						}
 						if _, ok := invariants.LiteralString(value.Values[i]); ok {
-							r.ReportAt(name.Pos(), f.Site(name.Pos()), "const %s holds hint prose; use the hint registry", name.Name)
+							r.ReportAt(name.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(name.Pos())}, "const %s holds hint prose; use the hint registry", name.Name)
 						}
 					}
 				}
@@ -67,15 +67,15 @@ var catalogCopy = []invariants.Invariant{{
 	Claim:   "Production Go renders catalog copy instead of restating it: nothing renders both, so two copies drift apart unnoticed.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/guidance/host_markers.go", Reason: "the single spelling of markers the host writes and reads back; the catalog and the constant are one vocabulary"},
-		{Key: "internal/datamark/datamark.go", Reason: "the untrusted-retrieval teaching is rendered into every framed body as well as the prompt partial"},
+		{Call: "check", Finding: "violation", Key: "internal/guidance/host_markers.go", Reason: "the single spelling of markers the host writes and reads back; the catalog and the constant are one vocabulary"},
+		{Call: "check", Finding: "violation", Key: "internal/datamark/datamark.go", Reason: "the untrusted-retrieval teaching is rendered into every framed body as well as the prompt partial"},
 	},
 	Check: func(r *invariants.Run) {
 		windows := catalogCopyWindows(r)
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if source, ok := matchCatalogCopy(value, windows); ok {
-					r.ReportAt(lit.Pos(), f.Rel, "restates catalog copy from %s; render the catalog body", source)
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "restates catalog copy from %s; render the catalog body", source)
 				}
 			})
 		}
@@ -153,7 +153,7 @@ var prose = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		f := r.GoFile("internal/mcp/call_envelope.go")
 		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-			r.ReportAt(ref.Pos, f.Site(ref.Pos), "strings.%s classifies error prose", ref.Object.Name)
+			r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "strings.%s classifies error prose", ref.Object.Name)
 		},
 			invariants.Identity{Pkg: "strings", Name: "Contains"},
 			invariants.Identity{Pkg: "strings", Name: "ContainsAny"},
@@ -199,7 +199,7 @@ var userText = []invariants.Invariant{{
 							continue
 						}
 						if t := pkg.Info.TypeOf(sel.X); t != nil && types.Implements(t, errType) {
-							r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s over an error's text; use typed sentinels and errors.Is", target.Name)
+							r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s over an error's text; use typed sentinels and errors.Is", target.Name)
 						}
 					}
 				}, probeTargets...)
@@ -229,7 +229,7 @@ var userText = []invariants.Invariant{{
 					sinks = sinks || deliversGuidance(r, f, call)
 				})
 				if probes && sinks {
-					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s probes user text and reaches a behavior sink", fn.Name.Name)
+					r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
 				}
 			})
 		}

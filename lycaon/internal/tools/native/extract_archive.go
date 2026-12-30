@@ -192,7 +192,7 @@ func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolCon
 	info, err := os.Lstat(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			created, mkErr := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), 0o755)
+			created, mkErr := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), nil)
 			if created > 0 && budget != nil {
 				budget.addAuxiliaryDir(relSlash, resolved.Abs)
 			}

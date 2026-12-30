@@ -72,14 +72,6 @@ func (r *SandboxPathGrantRuntime) AbortMint(rootSessionID, toolCallID string) {
 	r.guard.abortMint(rootSessionID, toolCallID)
 }
 
-// Finish releases the pending review.
-func (r *SandboxPathGrantRuntime) Finish(rootSessionID, proposedRoot string) {
-	if r == nil {
-		return
-	}
-	r.guard.finish(rootSessionID, proposedRoot)
-}
-
 // FinishCheckpoint releases the pending review only when it still matches checkpointID.
 func (r *SandboxPathGrantRuntime) FinishCheckpoint(rootSessionID, proposedRoot, checkpointID string) {
 	if r == nil {

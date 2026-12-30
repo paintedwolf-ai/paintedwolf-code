@@ -97,17 +97,6 @@ func SkillReadRoots(loaded []skills.Skill) []string {
 	return dirs
 }
 
-func (m *Service) PromptSurface(
-	ctx context.Context,
-	sess *api.Session,
-	loaded []skills.Skill,
-	snapshot hostresources.Snapshot,
-	reach hostresources.Reach,
-	mutationCapable bool,
-) prompts.AgentPromptSurface {
-	return m.promptSurface(ctx, sess, loaded, snapshot, reach, mutationCapable, true)
-}
-
 func (m *Service) promptSurface(ctx context.Context, sess *api.Session, loaded []skills.Skill, snapshot hostresources.Snapshot, reach hostresources.Reach, mutationCapable, observe bool) prompts.AgentPromptSurface {
 	out := prompts.AgentPromptSurface{Posture: gate.PostureStrict}
 	if m == nil || sess == nil {

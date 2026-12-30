@@ -385,20 +385,29 @@ func (s *summaryStore) scopeChanges(changed []string) ([]string, bool) {
 }
 
 func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Root, scope TreeScope) (*summaryStore, error) {
+	s, _, err := c.lookupSummaryStore(ctx, projectID, root, scope, false)
+	return s, err
+}
+
+func (c *TreeStores) acquireSummaryStore(ctx context.Context, projectID string, root Root, scope TreeScope) (*summaryStore, func(), error) {
+	return c.lookupSummaryStore(ctx, projectID, root, scope, true)
+}
+
+func (c *TreeStores) lookupSummaryStore(ctx context.Context, projectID string, root Root, scope TreeScope, pin bool) (*summaryStore, func(), error) {
 	if scope.Key == "" {
-		return nil, errors.New("catalog read scope requires an identity")
+		return nil, nil, errors.New("catalog read scope requires an identity")
 	}
 	cleaned, err := cleanRoots([]Root{root})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	root = cleaned[0]
 	policy := c.policyFor(ctx, root.Path)
 	if err := policy.scope.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	key := "summary\x00" + rootKey(projectID, root) + "\x00" + scope.Key + fmt.Sprint(scope.PruneNestedVCS)
-	return admitStore(ctx, c, func(createdDir string) (*summaryStore, storeAdmission, error) {
+	s, err := admitStore(ctx, c, func(createdDir string) (*summaryStore, storeAdmission, error) {
 		if c.fenced[rootBinding{projectID, root.Path}] > 0 {
 			return nil, storeAdmission{}, pagedview.ErrExpired
 		}
@@ -411,6 +420,9 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 			found.mu.Lock()
 			retired := found.retired
 			retireGate := found.retireGate
+			if !retired && pin {
+				found.holders++
+			}
 			found.mu.Unlock()
 			if retired {
 				if retireGate == nil {
@@ -433,16 +445,30 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 		if gate := c.gates.covering(root.Path, file); gate != nil {
 			return nil, storeAdmission{gate: gate}, nil
 		}
+		holders := 0
+		if pin {
+			holders = 1
+		}
 		s := &summaryStore{
 			storeCore: storeCore{
-				projectID: projectID, root: root, file: file,
-				full: true, lastUsed: time.Now(), policy: policy,
+				projectID: projectID, stores: c, treeKey: key, root: root, file: file,
+				full: true, holders: holders, lastUsed: time.Now(), policy: policy,
 			},
 			scope: scope,
 		}
 		c.trees[key] = s
 		return s, storeAdmission{release: c.evictTreeStores(key)}, nil
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if !pin {
+		return s, func() {}, nil
+	}
+	var once sync.Once
+	return s, func() {
+		once.Do(func() { c.releaseStore(key, s) })
+	}, nil
 }
 
 // SummaryReader pins one read transaction over a published summary generation.
@@ -472,10 +498,11 @@ func (r *SummaryReader) Close() error {
 // discovery continues in the background. Wait bounds joining the shared build,
 // not its work.
 func (c *TreeStores) OpenSummary(ctx context.Context, projectID string, root Root, scope TreeScope, wait time.Duration) (*SummaryReader, TreeStatus, error) {
-	s, err := c.summaryStore(ctx, projectID, root, scope)
+	s, release, err := c.acquireSummaryStore(ctx, projectID, root, scope)
 	if err != nil {
 		return nil, TreeStatus{}, err
 	}
+	defer release()
 	status, err := openStore(ctx, s, wait, c)
 	if err != nil || status.State != StateReady {
 		return nil, status, err

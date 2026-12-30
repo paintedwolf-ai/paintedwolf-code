@@ -114,7 +114,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		if err := op.retainResult(ctx, folder); err != nil {
 			return err
 		}
-		created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), 0o755)
+		created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), nil)
 		result.Effects += created
 		if created > 0 {
 			result.folders = append(result.folders, folder)

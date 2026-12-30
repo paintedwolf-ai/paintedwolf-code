@@ -23,7 +23,7 @@ func TestPreparedMutationClassesRefuseStalePolicyWithoutEffects(t *testing.T) {
 			return err
 		},
 		"directory create": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			_, err := mkdirAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "destination")), 0o755)
+			_, err := mkdirAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "destination")), nil)
 			return err
 		},
 		"file remove": func(ctx context.Context, tc tools.ToolContext, root string) error {

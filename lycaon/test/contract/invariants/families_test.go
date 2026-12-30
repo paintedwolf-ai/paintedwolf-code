@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/messageclassifier"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 	"github.com/lycaon/lycaon/test/contract/invariants/providerboundary"
+	"github.com/lycaon/lycaon/test/contract/invariants/refusalwrites"
 	"github.com/lycaon/lycaon/test/contract/invariants/renderedsurface"
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
@@ -31,6 +32,7 @@ var families = []invariants.Family{
 	sqlschema.Family,
 	outbox.Family,
 	outbox.RunFamily,
+	refusalwrites.Family,
 	enumclosure.Family,
 	closure.Family,
 	failclosed.Family,

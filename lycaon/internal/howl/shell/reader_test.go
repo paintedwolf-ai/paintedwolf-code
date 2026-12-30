@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
 	"testing"
@@ -497,6 +498,40 @@ func TestReaderEndsTheTransactionOfAFailedQuery(t *testing.T) {
 			invoke(t, h, "add", 0, "", mainPath, "INSERT INTO saved VALUES(2)")
 			if err := read("SELECT n FROM saved"); Kind(err) != Stale {
 				t.Fatalf("read after another write: %v, want %v", err, Stale)
+			}
+		})
+	}
+}
+
+func TestReaderClosePreservesInnerTimeoutAndClosedPipe(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		innerErr error
+		wantNil  bool
+	}{
+		{"inner_timeout", context.DeadlineExceeded, false},
+		{"closed_pipe", io.ErrClosedPipe, false},
+		{"reader_cancel", context.Canceled, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := graphHost(t)
+			r, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+			testutil.FailErr(t, "open reader", err)
+			done := make(chan struct{})
+			close(done)
+			r.mu.Lock()
+			r.active = &Cursor{reader: r, done: done, err: tc.innerErr}
+			r.mu.Unlock()
+
+			closeErr := r.Close()
+			if tc.wantNil {
+				if closeErr != nil {
+					t.Fatalf("Close() = %v, want nil", closeErr)
+				}
+				return
+			}
+			if !errors.Is(closeErr, tc.innerErr) {
+				t.Fatalf("Close() = %v, want %v", closeErr, tc.innerErr)
 			}
 		})
 	}

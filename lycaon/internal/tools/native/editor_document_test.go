@@ -439,7 +439,7 @@ func TestRewritePreviewDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
 	resolved := projectpaths.Resolved{Root: tctx.Source.Roots[0], ScopeRel: "a.go", DisplayPath: "a.go"}
 	_, err := sourceview.LoadText(t.Context(), "code_rewrite", sourceview.AccessMutate, tctx, resolved)
 	testutil.FailErr(t, "preview without a prior read", err)
-	_, err = loadAgentSourceText(t.Context(), "code_rewrite", tctx, resolved)
+	_, _, err = loadAgentSourceText(t.Context(), "code_rewrite", tctx, resolved)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.EditorDocumentReadRequired {
 		t.Fatalf("preview authorized an unseen full snapshot: %v", err)

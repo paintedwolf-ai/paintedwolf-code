@@ -132,6 +132,8 @@ def create(args: argparse.Namespace) -> int:
         "effective_go_argv": _nul_items(args.go_argv),
         "environment": environment,
         "failed_packages": [],
+        "failed_tests": [],
+        "failed_packages_without_tests": [],
     }
     _atomic_json(args.output, value)
     return 0
@@ -144,6 +146,36 @@ def finalize(args: argparse.Namespace) -> int:
     if path.is_file():
         packages = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     value["failed_packages"] = sorted(set(packages))
+    failed_tests: list[dict[str, str]] = []
+    failed_packages_without_tests: list[str] = []
+    if args.failed_tests:
+        tests_path = pathlib.Path(args.failed_tests)
+        if not tests_path.is_file():
+            raise ValueError(f"missing failed-tests file: {tests_path}")
+        details = _read_json(str(tests_path))
+        if not isinstance(details, dict):
+            raise ValueError(f"damaged failed-tests file {tests_path}: root must be an object")
+        raw_tests = details.get("failed_tests")
+        raw_pkg_only = details.get("failed_packages_without_tests")
+        if not isinstance(raw_tests, list) or not isinstance(raw_pkg_only, list):
+            raise ValueError(f"damaged failed-tests file {tests_path}: lists are required")
+        for item in raw_tests:
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get("package"), str)
+                or not isinstance(item.get("test"), str)
+                or not item["package"]
+                or not item["test"]
+            ):
+                raise ValueError(f"damaged failed-tests entry in {tests_path}")
+            failed_tests.append({"package": item["package"], "test": item["test"]})
+        for item in raw_pkg_only:
+            if not isinstance(item, str) or not item:
+                raise ValueError(f"damaged failed_packages_without_tests entry in {tests_path}")
+            failed_packages_without_tests.append(item)
+        failed_packages_without_tests = sorted(set(failed_packages_without_tests))
+    value["failed_tests"] = failed_tests
+    value["failed_packages_without_tests"] = failed_packages_without_tests
     _atomic_json(args.manifest, value)
     return 0
 
@@ -237,6 +269,7 @@ def parser() -> argparse.ArgumentParser:
     finalize_parser = commands.add_parser("finalize")
     finalize_parser.add_argument("--manifest", required=True)
     finalize_parser.add_argument("--failed-packages", required=True)
+    finalize_parser.add_argument("--failed-tests", default=None)
     finalize_parser.set_defaults(func=finalize)
 
     replay_parser = commands.add_parser("replay")

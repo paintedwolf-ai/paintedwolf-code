@@ -12,7 +12,7 @@ import tempfile
 import unicodedata
 
 from ..process import run
-from .rasters.generate import LANGUAGES
+from .rasters.generate import LANGUAGES, expected_variants
 from .recovery import expect_png_rejection, png
 from .turn import submit
 
@@ -111,10 +111,14 @@ def observe_raster(path, language, combined, turn, provider, binding, decode):
     return report
 
 
+EXPECTED_FIXTURES = (
+    [f"{label}.png" for label, _ in expected_variants()]
+    + ["blank.png", "truncated.png", "empty.png", "wide.png", "recovery"]
+)
+
+
 def verify(turn, provider, binding, combined, cases, decode):
-    variants = [(f"rotation-{angle}", "eng") for angle in (0, 90, 180, 270)]
-    variants += [(f"scale-{size}", "eng") for size in (10, 14, 18, 22, 28, 34, 40)]
-    variants += [(f"language-{lang}", lang) for lang in LANGUAGES]
+    variants = expected_variants()
     for label, lang in variants:
         path = turn.workspace / (label + ".png")
         shutil.copyfile(INPUTS / path.name, path)
@@ -127,7 +131,7 @@ def verify(turn, provider, binding, combined, cases, decode):
                             ("empty.png", b"", "IMAGE_CORRUPTED"),
                             ("wide.png", png(4097, 1), "IMAGE_DIMENSIONS_EXCEEDED")]:
         (turn.workspace / name).write_bytes(raw)
-        cases.append(expect_png_rejection(turn, provider, name, code))
+        cases.append(dict(expect_png_rejection(turn, provider, name, code), fixture=name))
     path = turn.workspace / "rotation-0.png"
     recovery = read_image(turn, provider, path, struct.unpack(">II", path.read_bytes()[16:24]))
     cases.append(dict(recovery, fixture="recovery", passed=recovery["passed"] and norm(LANGUAGES["eng"]) in norm(recovery["text"])))

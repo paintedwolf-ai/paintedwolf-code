@@ -15,7 +15,9 @@ func evalIdentityFixture(t *testing.T, files map[string]string) []invariants.Fin
 	dir := t.TempDir()
 	all := map[string]string{
 		"lycaon/cmd/stub/stub.go": "package stub\n",
+		"lycaon/config/stub.go":   "package config\n",
 		"lycaon/pkg/stub/stub.go": "package stub\n",
+		"lycaon/test/stub.go":     "package test\n",
 	}
 	for rel, body := range files {
 		all[rel] = body
@@ -27,7 +29,7 @@ func evalIdentityFixture(t *testing.T, files map[string]string) []invariants.Fin
 	}
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "provider-identity-flow",
-		Claim:   "Code outside the provider adapters does not branch on a model or provider name.",
+		Claim:   "Go code outside declared provider adapters does not branch on provider identity strings.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/svc")},
 		Check:   checkGoIdentityReads,
 	})
