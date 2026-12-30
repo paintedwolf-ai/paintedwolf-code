@@ -2,6 +2,8 @@ package recovery
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
@@ -23,34 +26,17 @@ func (c *Coordinator) CollectGarbage(ctx context.Context) (*GarbageCollectionRep
 
 func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionReport, error) {
 	report := &GarbageCollectionReport{}
-	refs, err := collectReferences(c)
-	checkpointsKnown := false
+	refs, err := collectReferences(c, "")
 	if err == nil {
-		cpErr := collectCheckpoints(c, refs.checkpoints, report)
-		remaining, listErr := c.cfg.CheckpointStore.CheckpointIDs()
-		var expandErr error
-		if listErr == nil && len(remaining) > 0 {
-			expandErr = expandCheckpointReferences(c, refs, remaining)
-		}
 		report.RetainedCheckpoints = slices.Sorted(maps.Keys(refs.checkpoints))
 		report.RetainedBlobs = slices.Sorted(maps.Keys(refs.blobs))
-		err = errors.Join(cpErr, listErr, expandErr)
-		if listErr == nil {
-			checkpointsKnown = true
-		}
-		if listErr == nil && expandErr == nil {
-			err = errors.Join(
-				err,
-				collectBlobs(c, refs.blobs, report),
-				forgetCollectedCheckpoints(c, refs.checkpoints),
-				collectLandingReceipts(c, refs.checkpoints),
-			)
-		}
+		err = errors.Join(
+			collectCheckpoints(c, refs.checkpoints, report),
+			collectBlobs(c, refs.blobs, report),
+			forgetCollectedCheckpoints(c, refs.checkpoints),
+		)
 	}
-	if c.cfg.GitStore != nil && checkpointsKnown {
-		if leaseErr := reconcileOrphanedCheckpointLeases(c); leaseErr != nil {
-			err = errors.Join(err, leaseErr)
-		}
+	if c.cfg.GitStore != nil {
 		collected, gitErr := c.cfg.GitStore.CollectGarbage(ctx)
 		report.CollectedGitObjects = collected
 		err = errors.Join(err, gitErr)
@@ -59,59 +45,20 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 }
 
 func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *GarbageCollectionReport) error {
-	var errs []error
-	if err := c.cfg.CheckpointStore.FinishPendingRemovals(); err != nil {
-		errs = append(errs, err)
-	}
 	stored, err := c.cfg.CheckpointStore.CheckpointIDs()
 	if err != nil {
-		return errors.Join(append(errs, err)...)
+		return err
 	}
-	unreferenced := make(map[string]bool)
+	var errs []error
 	for _, id := range stored {
-		if !referenced[id] {
-			unreferenced[id] = true
+		if referenced[id] {
+			continue
 		}
-	}
-	parents := make(map[string][]string, len(unreferenced))
-	childCount := make(map[string]int, len(unreferenced))
-	for id := range unreferenced {
-		m, rErr := c.cfg.CheckpointStore.ReadManifest(id)
-		if rErr != nil {
-			if errors.Is(rErr, checkpoint.ErrCheckpointNotFound) {
-				continue
-			}
-			return errors.Join(append(errs, fmt.Errorf("read manifest of checkpoint %s: %w", id, rErr))...)
-		}
-		for _, p := range m.ParentCheckpoints {
-			if unreferenced[p] && p != id {
-				parents[id] = append(parents[id], p)
-				childCount[p]++
-			}
-		}
-	}
-	var ready []string
-	for id := range unreferenced {
-		if childCount[id] == 0 {
-			ready = append(ready, id)
-		}
-	}
-	slices.Sort(ready)
-	for len(ready) > 0 {
-		id := ready[0]
-		ready = ready[1:]
 		if err := c.cfg.CheckpointStore.RemoveCheckpoint(id); err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		report.CollectedCheckpoints = append(report.CollectedCheckpoints, id)
-		for _, p := range parents[id] {
-			childCount[p]--
-			if childCount[p] == 0 {
-				ready = append(ready, p)
-				slices.Sort(ready)
-			}
-		}
 	}
 	return errors.Join(errs...)
 }
@@ -136,24 +83,6 @@ func collectBlobs(c *Coordinator, referenced map[string]bool, report *GarbageCol
 	return errors.Join(errs...)
 }
 
-// collectLandingReceipts removes the landing receipts of unreferenced checkpoints. Only the promotion
-// of a child, which references its parents, reads one.
-func collectLandingReceipts(c *Coordinator, referenced map[string]bool) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entries, err := os.ReadDir(c.landingsDir)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, d := range entries {
-		if id, ok := strings.CutSuffix(d.Name(), ".json"); ok && !referenced[id] {
-			errs = append(errs, os.Remove(filepath.Join(c.landingsDir, d.Name())))
-		}
-	}
-	return errors.Join(errs...)
-}
-
 type references struct {
 	checkpoints map[string]bool
 	blobs       map[string]bool
@@ -167,7 +96,18 @@ func (r *references) addBlobs(shas ...string) {
 	}
 }
 
-func collectReferences(c *Coordinator) (*references, error) {
+// CheckpointOutlives reports that something still names a checkpoint, so collection keeps its content.
+// With a releasedWorker it answers for the time after ReleaseWorkerResult of that worker.
+func (c *Coordinator) CheckpointOutlives(checkpointID, releasedWorker string) (bool, error) {
+	refs, err := collectReferences(c, releasedWorker)
+	if err != nil {
+		return false, err
+	}
+	return refs.checkpoints[checkpointID], nil
+}
+
+// collectReferences leaves out what ReleaseWorkerResult of releasedWorker would drop.
+func collectReferences(c *Coordinator, releasedWorker string) (*references, error) {
 	refs := &references{checkpoints: make(map[string]bool), blobs: make(map[string]bool)}
 	claims, err := c.ListClaims()
 	if err != nil {
@@ -175,23 +115,18 @@ func collectReferences(c *Coordinator) (*references, error) {
 	}
 	var queue []string
 	for _, cl := range claims {
+		if releasedWorker != "" && cl.WorkerID == releasedWorker && cl.Kind.ReleasedWithWorkerResult() {
+			continue
+		}
 		queue = append(queue, cl.CheckpointIDs...)
 		refs.addBlobs(cl.Blobs...)
 	}
-	fromJournals, err := journalCheckpoints(c)
+	fromJournals, err := journalCheckpoints(c, releasedWorker)
 	if err != nil {
 		return nil, err
 	}
 	queue = append(queue, fromJournals...)
 
-	if err := expandCheckpointReferences(c, refs, queue); err != nil {
-		return nil, err
-	}
-	return refs, nil
-}
-
-func expandCheckpointReferences(c *Coordinator, refs *references, seeds []string) error {
-	queue := append([]string(nil), seeds...)
 	var errs []error
 	for len(queue) > 0 {
 		id := queue[0]
@@ -212,11 +147,14 @@ func expandCheckpointReferences(c *Coordinator, refs *references, seeds []string
 		collectManifestBlobs(m, refs.blobs)
 		queue = append(queue, m.ParentCheckpoints...)
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return refs, nil
 }
 
-// journalCheckpoints returns the checkpoints worker journals name.
-func journalCheckpoints(c *Coordinator) ([]string, error) {
+// journalCheckpoints returns the checkpoints that the journals of workers other than releasedWorker name.
+func journalCheckpoints(c *Coordinator, releasedWorker string) ([]string, error) {
 	entries, err := os.ReadDir(c.journalsDir)
 	if err != nil {
 		return nil, err
@@ -228,6 +166,9 @@ func journalCheckpoints(c *Coordinator) ([]string, error) {
 			continue
 		}
 		workerID := strings.TrimSuffix(d.Name(), ".json")
+		if workerID == releasedWorker {
+			continue
+		}
 		j, err := c.LoadWorkerJournal(workerID)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("read journal of worker %s: %w", workerID, err))
@@ -252,6 +193,72 @@ func collectManifestBlobs(m checkpoint.Manifest, refBlobs map[string]bool) {
 			}
 		}
 	}
+}
+
+func hasUnsealedMutationsBeyondCheckpoint(c *Coordinator, backingDir string, m checkpoint.Manifest) bool {
+	if strings.TrimSpace(backingDir) == "" {
+		return false
+	}
+	if m.CheckpointID != "" && c != nil && c.cfg.CheckpointStore != nil {
+		sameLane, _, err := splitLaneAndExternalParents(c, m)
+		if err != nil {
+			return true
+		}
+		m = composeSameLaneManifest(sameLane)
+	}
+	byPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry, len(m.Entries))
+	manifestSHAs := make(map[string]bool, len(m.Entries))
+	for _, e := range m.Entries {
+		byPath[e.Path] = e
+		if e.Final.SHA256 != "" {
+			manifestSHAs[e.Final.SHA256] = true
+		}
+	}
+
+	if entries, rErr := os.ReadDir(filepath.Join(backingDir, "working")); rErr == nil {
+		for _, d := range entries {
+			if d.IsDir() {
+				continue
+			}
+			raw, fErr := os.ReadFile(filepath.Join(backingDir, "working", d.Name()))
+			if fErr != nil {
+				return true
+			}
+			sum := sha256.Sum256(raw)
+			sha := hex.EncodeToString(sum[:])
+			if !manifestSHAs[sha] {
+				return true
+			}
+		}
+	}
+
+	raw, err := os.ReadFile(filepath.Join(backingDir, "journal", "journal.json"))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return dirSizeBytes(filepath.Join(backingDir, "working")) > 0 && len(m.Entries) == 0
+		}
+		return true
+	}
+	snap, err := layeredfs.ParseJournalSnapshot(raw)
+	if err != nil {
+		return true
+	}
+	for _, ch := range snap.Changes {
+		if !ch.LogicalChange {
+			continue
+		}
+		e, ok := byPath[ch.Path]
+		if !ok {
+			return true
+		}
+		if ch.Deleted != e.Deleted || ch.Kind != e.Kind {
+			return true
+		}
+		if !ch.Deleted && ch.Kind == layeredfs.EntryRegular && ch.Final.SHA256 != "" && ch.Final.SHA256 != e.Final.SHA256 {
+			return true
+		}
+	}
+	return false
 }
 
 func dirSizeBytes(dir string) int64 {

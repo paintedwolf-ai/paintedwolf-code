@@ -106,6 +106,11 @@ func newLaneFixture(t *testing.T) *laneFixture {
 
 func (f *laneFixture) admit(t *testing.T, facts workerlane.Facts) (workerlane.Binding, error) {
 	t.Helper()
+	if facts.HasLane {
+		latest, _, err := f.records.LatestPreparation(t.Context(), f.actor, f.workerID)
+		testutil.FailErr(t, "latest preparation", err)
+		facts.Generation = latest.BindingGeneration
+	}
 	return f.lanes.Admit(t.Context(), workerlane.Request{
 		Actor: f.actor, Op: workerrecords.Op{ID: "admit-" + strconv.FormatInt(f.ops.Add(1), 10)}, WorkerID: f.workerID, Facts: facts,
 	})
@@ -124,7 +129,7 @@ func TestLaneIsKeptForCorrectionsAndSwitchedOnLandingAndRejection(t *testing.T) 
 		t.Fatalf("correction did not keep the lane: %+v", kept)
 	}
 
-	refreshed, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded})
+	refreshed, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LaneLanded: true})
 	testutil.FailErr(t, "after landing", err)
 	if refreshed.Generation != 2 || refreshed.Root == first.Root || f.ws.created[1].parent != "" {
 		t.Fatalf("landing did not refresh from source: %+v %+v", refreshed, f.ws.created)
@@ -133,7 +138,7 @@ func TestLaneIsKeptForCorrectionsAndSwitchedOnLandingAndRejection(t *testing.T) 
 		t.Fatalf("discarded a published generation: %v", f.ws.evicted)
 	}
 
-	reset, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeRejected, PriorCheckpoint: "cp-prior"})
+	reset, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LaneRefused: true, BuildFrom: "cp-prior"})
 	testutil.FailErr(t, "after rejection", err)
 	if reset.Generation != 3 || f.ws.created[2].parent != "cp-prior" {
 		t.Fatalf("rejection did not reset to the prior checkpoint: %+v %+v", reset, f.ws.created)
@@ -146,7 +151,7 @@ func TestLaneSwitchesOnlyWhenPreparationSucceeds(t *testing.T) {
 	first, err := f.admit(t, workerlane.Facts{Write: true})
 	testutil.FailErr(t, "first round", err)
 	f.ws.failNext = errors.New("disk full")
-	_, err = f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded})
+	_, err = f.admit(t, workerlane.Facts{Write: true, HasLane: true, LaneLanded: true})
 	if err == nil {
 		t.Fatal("failed preparation admitted")
 	}
@@ -159,7 +164,7 @@ func TestLaneSwitchesOnlyWhenPreparationSucceeds(t *testing.T) {
 		t.Fatalf("binding moved without a prepared view: %+v", kept)
 	}
 	// Only preparation is retried.
-	retried, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded})
+	retried, err := f.admit(t, workerlane.Facts{Write: true, HasLane: true, LaneLanded: true})
 	testutil.FailErr(t, "retry preparation", err)
 	if retried.Generation != 2 {
 		t.Fatalf("retry = %+v", retried)
@@ -184,7 +189,8 @@ func TestLaneHoldsAndReadRoundsTouchNoWorkspace(t *testing.T) {
 	}
 }
 
-// One worker's lane operations run one at a time.
+// One worker's lane operations run one at a time, and those that read the lane
+// before it switched get that switch instead of another one.
 func TestLaneOperationsSerializePerWorker(t *testing.T) {
 	f := newLaneFixture(t)
 	_, err := f.admit(t, workerlane.Facts{Write: true})
@@ -196,7 +202,7 @@ func TestLaneOperationsSerializePerWorker(t *testing.T) {
 			defer wg.Done()
 			_, err := f.lanes.Admit(context.Background(), workerlane.Request{
 				Actor: f.actor, Op: workerrecords.Op{ID: "race-" + strconv.FormatInt(int64(i), 10)}, WorkerID: f.workerID,
-				Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+				Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: 1},
 			})
 			if err != nil {
 				t.Errorf("admit: %v", err)
@@ -207,8 +213,8 @@ func TestLaneOperationsSerializePerWorker(t *testing.T) {
 	if f.ws.maxSeen.Load() != 1 {
 		t.Fatalf("concurrent preparations for one worker = %d", f.ws.maxSeen.Load())
 	}
-	if n := len(f.ws.created); n != 9 {
-		t.Fatalf("preparations = %d, want one per admission", n)
+	if n := len(f.ws.created); n != 2 {
+		t.Fatalf("preparations = %d, want the first and one switch", n)
 	}
 }
 
@@ -241,7 +247,7 @@ func TestRefreshIdlePreparesWhileIdleAndIgnoresClosedWorker(t *testing.T) {
 
 	refreshed, did, err := f.lanes.RefreshIdle(t.Context(), workerlane.Request{
 		Actor: f.actor, Op: workerrecords.Op{ID: "idle-refresh-1"}, WorkerID: f.workerID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: 1},
 	})
 	testutil.FailErr(t, "idle refresh", err)
 	if !did || refreshed.Generation != 2 || refreshed.Root == first.Root {
@@ -254,7 +260,7 @@ func TestRefreshIdlePreparesWhileIdleAndIgnoresClosedWorker(t *testing.T) {
 	}
 	late, did, err := f.lanes.RefreshIdle(t.Context(), workerlane.Request{
 		Actor: f.actor, Op: workerrecords.Op{ID: "idle-refresh-late"}, WorkerID: f.workerID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: 2},
 	})
 	testutil.FailErr(t, "late refresh on closed worker", err)
 	if did || late.Generation != 0 {

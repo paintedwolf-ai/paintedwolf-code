@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -15,12 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// Invariant I34: landed is a recorded fact for the target, not inferred from
-// current target file contents. When a parent result lands and a person
-// restores, deletes, or recreates any of its files, landing a stacked child
-// that only changes another file leaves all of those person edits intact.
-// A landing record made for a different target does not count.
-func TestI34LandedAncestorIsRecordedFactPerTarget(t *testing.T) {
+// Invariant I34: what landed is told to the plan, never inferred from the
+// target's files. When a parent result has landed and a person restores,
+// deletes, or recreates any of its files, landing a stacked child that only
+// changes another file leaves all of those person edits intact.
+func TestI34ALandedAncestorIsNotAppliedAgain(t *testing.T) {
 	fx := newRecoveryFixture(t)
 	ctx := t.Context()
 
@@ -92,17 +90,14 @@ func TestI34LandedAncestorIsRecordedFactPerTarget(t *testing.T) {
 	testutil.FailErr(t, "person delete created.txt", os.Remove(filepath.Join(targetA, "created.txt")))
 	testutil.FailErr(t, "person recreate remove_me.txt", os.WriteFile(filepath.Join(targetA, "remove_me.txt"), []byte("person recreated\n"), 0o644))
 
-	// Child promotes to targetA: parent is already recorded as landed on targetA,
+	// Child promotes to targetA with no unlanded ancestor,
 	// so all three person reverts must remain intact and only other.go changes.
-	planA, err := fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
+	_, err = fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-i34",
 		TargetRoots:       map[string]string{"primary": targetA},
 		Promoter:          promoterA,
 	})
 	testutil.FailErr(t, "resolve child plan on targetA", err)
-	if !slices.Equal(planA.LandedAncestors, []string{"cp-parent-i34"}) || len(planA.UnlandedAncestors) != 0 {
-		t.Fatalf("targetA landed=%v unlanded=%v, want landed=[cp-parent-i34] unlanded=[]", planA.LandedAncestors, planA.UnlandedAncestors)
-	}
 	testutil.FailErr(t, "promote child on targetA", promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
 		ChildCheckpointID: "cp-child-i34",
 		TargetRoots:       map[string]string{"primary": targetA},
@@ -127,23 +122,6 @@ func TestI34LandedAncestorIsRecordedFactPerTarget(t *testing.T) {
 	testutil.FailErr(t, "read targetA other.go", err)
 	if string(gotOther) != "package main\n// child\n" {
 		t.Fatalf("targetA other.go = %q, want child edit", gotOther)
-	}
-
-	// A landing record made for targetA must NOT count for a different targetB.
-	targetB := filepath.Join(fx.baseDir, "target-b")
-	copyDirForTest(t, fx.trunkDir, targetB)
-	promoterB, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{
-		Store: fx.cpStore, TargetRoots: map[string]string{"primary": targetB}, PrimaryRoot: "primary",
-	})
-	testutil.FailErr(t, "new promoterB", err)
-	planB, err := fx.coord.ResolveStackedPromotionPlan(ctx, recovery.StackedPromotionRequest{
-		ChildCheckpointID: "cp-child-i34",
-		TargetRoots:       map[string]string{"primary": targetB},
-		Promoter:          promoterB,
-	})
-	testutil.FailErr(t, "resolve child plan on targetB", err)
-	if len(planB.LandedAncestors) != 0 || !slices.Equal(planB.UnlandedAncestors, []string{"cp-parent-i34"}) {
-		t.Fatalf("targetB landed=%v unlanded=%v, want landed=[] unlanded=[cp-parent-i34]", planB.LandedAncestors, planB.UnlandedAncestors)
 	}
 }
 
@@ -260,7 +238,7 @@ func TestRebuiltWorkspacePreservesChainedRoundsAndSealsSavedWork(t *testing.T) {
 			})
 			testutil.FailErr(t, "new promoter", err)
 			testutil.FailErr(t, "promote cp3", promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
-				ChildCheckpointID: "cp3", TargetRoots: map[string]string{"primary": target}, Promoter: promoter,
+				ChildCheckpointID: "cp3", Unlanded: []string{"cp2", "cp1"}, TargetRoots: map[string]string{"primary": target}, Promoter: promoter,
 			}))
 			for _, want := range []struct{ name, body string }{
 				{"a.txt", "from-r1\n"},

@@ -395,6 +395,8 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 		if (change == "" || change == workerrecords.ChangeShelved) && latest.SettledAt != "" && s.ResultUnreadable != nil && s.ResultUnreadable(prior.JobID) {
 			return api.WorkerRosterWorkspaceStateUnreadable, nil
 		}
+	} else if prep.StartLeftOut {
+		return api.WorkerRosterWorkspaceStateReset, nil
 	}
 	return api.WorkerRosterWorkspaceStateRetained, nil
 }

@@ -95,21 +95,12 @@ func (p *PromotionStore) SetMergeStatuses(ctx context.Context, updates []MergeSt
 	return nil
 }
 
-// LaterRounds reports the worker's later rounds carrying this job's changes.
-func (p *PromotionStore) LaterRounds(ctx context.Context, jobID string) ([]string, bool, error) {
+// WorkerBusy reports whether the job's worker has a later round that has not settled.
+func (p *PromotionStore) WorkerBusy(ctx context.Context, jobID string) (bool, error) {
 	if p == nil || p.store == nil {
-		return nil, false, fmt.Errorf("promotion store not configured")
+		return false, fmt.Errorf("promotion store not configured")
 	}
-	return p.store.LaterRounds(ctx, jobID)
-}
-
-// RejectedCheckpointAncestor reports whether checkpointID belongs to a rejected
-// or orphaned result in sessionID.
-func (p *PromotionStore) RejectedCheckpointAncestor(ctx context.Context, sessionID, checkpointID string) (string, bool, error) {
-	if p == nil || p.store == nil {
-		return "", false, fmt.Errorf("promotion store not configured")
-	}
-	return p.store.RejectedCheckpointAncestor(ctx, sessionID, checkpointID)
+	return p.store.WorkerBusy(ctx, jobID)
 }
 
 // CommitPromotion finalizes one landed promotion under its lease.
@@ -124,6 +115,9 @@ func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken 
 	p.runnable.raise()
 	for _, update := range commit.ChildStatuses {
 		p.changes.byID(ctx, update.JobID)
+	}
+	for _, carried := range commit.Carried {
+		p.changes.byID(ctx, carried)
 	}
 	return nil
 }

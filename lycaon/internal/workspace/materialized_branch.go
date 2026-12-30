@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -380,6 +381,13 @@ func restoreCheckpoint(ctx context.Context, stateRoot, branchRoot string, meta J
 			return discardErr
 		}
 	}
+	if !slices.Contains(meta.ReplacedCheckpointIDs, meta.LastPublishedCheckpointID) {
+		meta.ReplacedCheckpointIDs = append(meta.ReplacedCheckpointIDs, meta.LastPublishedCheckpointID)
+		if err := WriteJobMeta(metaDir, meta); err != nil {
+			return err
+		}
+	}
+	_, err = PublishBranchCheckpoint(ctx, m.stateRoot, branchRoot)
 	return err
 }
 

@@ -16,7 +16,9 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -316,6 +318,7 @@ func renderStructuralInjectVariants(
 		{"worker-round", map[string]any{"has_brief": true, "instruction_count": 0, "instructions_omitted": 0, "workspace": "reset", "prior_change": "open"}},
 		{"worker-round", map[string]any{"has_brief": false, "workspace": "retained", "prior_change": "none"}},
 		{"worker-round", map[string]any{"has_brief": false, "workspace": "restarted", "prior_change": "none"}},
+		{"worker-round", map[string]any{"round": 1, "started_by": "dispatch", "has_brief": true, "instruction_count": 0, "workspace": "", "prior_change": "", "start_rejected": true, "results_ahead": workerrecords.DefaultResultsAhead, "unhandled_results": 0}},
 	}
 	for i, tc := range cases {
 		out, err := injRenderer.Render(ctx, tc.ref, tc.data)
