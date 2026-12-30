@@ -449,7 +449,7 @@ echo "stderr-after-release" >&2
             self.assertIn("stderr-after-release", res_rel.stderr)
 
             # Hold lock in a background process and verify stderr still arrives after a refused acquire.
-            holder_proc = subprocess.Popen(
+            with subprocess.Popen(
                 [
                     "bash",
                     "-c",
@@ -459,8 +459,7 @@ echo "stderr-after-release" >&2
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
-            )
-            try:
+            ) as holder_proc:
                 assert holder_proc.stdout is not None
                 ready_line = holder_proc.stdout.readline().strip()
                 if ready_line != "LOCK_HELD":
@@ -477,9 +476,6 @@ exit 0
                 res_ref = subprocess.run(["bash", "-c", after_refused], capture_output=True, text=True)
                 self.assertEqual(res_ref.returncode, 0, res_ref.stderr)
                 self.assertIn("stderr-after-refused rc=1", res_ref.stderr)
-            finally:
-                holder_proc.kill()
-                holder_proc.wait()
 
 
 class UpgradeRehearseAndPrepareTests(unittest.TestCase):
