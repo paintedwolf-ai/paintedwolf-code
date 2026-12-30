@@ -68,6 +68,30 @@ MAX_CASE_BYTES = 32 << 20
 MAX_OBSERVATION_BYTES = 1 << 20
 
 
+def journal_document(binding: dict, capability: str, case: str, status: str, observations: dict) -> dict:
+    """Build the canonical execution journal document for one binding and case.
+
+    The preinstallation transaction runs before environment_id and variant_id
+    exist on the binding, so those fields are omitted for that transaction and
+    included whenever present on the binding for all other cases.
+    """
+    document = Journal(
+        format_version=1,
+        source_commit=binding["source_commit"],
+        artifact=binding["artifact"],
+        capability=capability,
+        case=case,
+        status=status,
+        observations=observations,
+    )
+    if (capability, case) != ("installation", "preinstallation-transaction"):
+        if isinstance(binding.get("environment_id"), str) and binding["environment_id"]:
+            document["environment_id"] = binding["environment_id"]
+        if isinstance(binding.get("variant_id"), str) and binding["variant_id"]:
+            document["variant_id"] = binding["variant_id"]
+    return document
+
+
 def retain(binding: dict, capability: str, case: str, evidence_root: Path, status: str,
            observations: dict, streams: dict[str, bytes] | None = None) -> dict:
     if status == "skipped" or status not in STATUSES or not all(IDENTIFIER.fullmatch(value) for value in (capability, case)):
@@ -80,12 +104,7 @@ def retain(binding: dict, capability: str, case: str, evidence_root: Path, statu
             or len(raw) > MAX_STREAM_BYTES for name, raw in streams.items())
             or sum(map(len, streams.values())) > MAX_CASE_BYTES):
         raise ValueError("installed case evidence stream exceeds its contract")
-    document = Journal(format_version=1, source_commit=binding["source_commit"], artifact=binding["artifact"],
-                       capability=capability, case=case, status=status, observations=observations)
-    if isinstance(binding.get("environment_id"), str) and binding["environment_id"]:
-        document["environment_id"] = binding["environment_id"]
-    if isinstance(binding.get("variant_id"), str) and binding["variant_id"]:
-        document["variant_id"] = binding["variant_id"]
+    document = journal_document(binding, capability, case, status, observations)
     document_raw = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode()
     if len(document_raw) > MAX_OBSERVATION_BYTES or len(document_raw) + sum(map(len, streams.values())) > MAX_CASE_BYTES:
         raise ValueError("installed case observations exceed the aggregate evidence contract")

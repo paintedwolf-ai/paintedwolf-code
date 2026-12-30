@@ -34,7 +34,7 @@ from .desktop_ime_dead_keys import IME_DEAD_KEY_CASES, execute_ime_dead_keys_cas
 from .desktop_ui import interactive_window
 from .x11.geometry_recovery import execute_geometry_recovery
 from .desktop_wayland import PURE_WAYLAND_CASES, execute_pure_wayland_case
-from .records import CaseUnavailable, FirstLaunch, Installation, Journal, retain
+from .records import CaseUnavailable, FirstLaunch, Installation, journal_document, retain
 
 
 def observed_journal(binding: dict, root: Path, transaction: dict, phase: str, *, first_launch=False) -> dict:
@@ -61,8 +61,7 @@ def observed_journal(binding: dict, root: Path, transaction: dict, phase: str, *
             if path.stat().st_size > 1 << 20:
                 raise ValueError("installation journal exceeds its bound")
             journal = json.loads(path.read_text())
-    expected = Journal(format_version=1, source_commit=binding["source_commit"], artifact=binding["artifact"],
-                       capability="installation", case=phase, status=row["status"], observations=row["observations"])
+    expected = journal_document(binding, "installation", phase, row["status"], row["observations"])
     if journal != expected or type(journal["format_version"]) is not int or not isinstance(row["observations"], dict):
         raise ValueError("installation journal differs from its actual retained operation")
     return row
