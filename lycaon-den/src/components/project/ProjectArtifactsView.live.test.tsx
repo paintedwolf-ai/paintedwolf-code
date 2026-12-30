@@ -378,4 +378,50 @@ describe("ProjectArtifactsView live updates", () => {
     expect(thumb1.querySelector("img")).toBe(img1);
     expect(revokeObjectURLSpy).not.toHaveBeenCalled();
   });
+
+  it("keeps the open lightbox item and reveal target stable when a newer artifact is prepended", async () => {
+    const older = {
+      ...makeItem("art-older", "Older capture", "2026-07-01T12:00:00Z"),
+      session_id: "sess-older",
+      message_id: "msg-older",
+    };
+    const newer = {
+      ...makeItem("art-newer", "Newer capture", "2026-07-02T12:00:00Z"),
+      session_id: "sess-newer",
+      message_id: "msg-newer",
+    };
+    let current = [older];
+    listProjectArtifacts.mockImplementation(async () => ({ artifacts: current }));
+
+    const onReveal = vi.fn();
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    render(() => (
+      <ProjectArtifactsView
+        projectId="proj-1"
+        appStore={appStore}
+        onRevealInTranscript={onReveal}
+      />
+    ));
+
+    const { thumb } = await readyThumb("Enlarge Older capture");
+    thumb.click();
+    const lightbox = await screen.findByTestId("project-artifacts-lightbox");
+    expect(lightbox.textContent).toContain("Older capture");
+    expect(screen.getByTestId("project-artifacts-lightbox-counter").textContent).toBe("1 / 1");
+
+    // Prepend a newer artifact while the lightbox is open on "Older capture".
+    current = [newer, older];
+    requestArtifactResync("proj-1");
+    await readyThumb("Enlarge Newer capture");
+
+    expect(screen.getByTestId("project-artifacts-lightbox").textContent).toContain("Older capture");
+    expect(screen.getByTestId("project-artifacts-lightbox-counter").textContent).toBe("2 / 2");
+
+    const revealBtn = screen.getByRole("button", { name: /reveal/i });
+    revealBtn.click();
+    expect(onReveal).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "sess-older" }),
+    );
+  });
 });
