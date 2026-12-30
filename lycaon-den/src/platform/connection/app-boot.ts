@@ -161,26 +161,34 @@ function applyPersistedBootScope(stores: AppBootStores): boolean {
   if (!projectId) return false;
   if (!stores.projects.byId(projectId)) return false;
 
-  const persisted = parsePersistedSessionSnapshot(state.lastSessionSnapshot);
-  if (!persisted) return false;
-  if (persisted.scope.projectId !== projectId) return false;
+  let persisted: ReturnType<typeof parsePersistedSessionSnapshot> = null;
+  try {
+    persisted = parsePersistedSessionSnapshot(state.lastSessionSnapshot);
+    if (!persisted) return false;
+    if (persisted.scope.projectId !== projectId) return false;
 
-  const selectedSessionId = state.lastActiveSessionId;
-  // Never paint a cached transcript that belongs to a different session than the committed selection.
-  if (selectedSessionId && persisted.scope.sessionId !== selectedSessionId) {
+    const selectedSessionId = state.lastActiveSessionId;
+    // Never paint a cached transcript that belongs to a different session than the committed selection.
+    if (selectedSessionId && persisted.scope.sessionId !== selectedSessionId) {
+      return false;
+    }
+
+    stores.appStore.actions.restoreSessionChatSnapshot(
+      toSessionChatSnapshot(persisted),
+    );
+    stores.shell.beginStageSwitch({ projectId, kind: "cross-project" });
+    stores.shell.commitStageScope({
+      projectId,
+      sessionId: persisted.scope.sessionId,
+    });
+    seedSessionChatCacheFromPersisted();
+    return true;
+  } catch (err) {
+    console.warn("[app-boot] ignoring unreadable persisted boot snapshot", err);
+    if (persisted) dropSessionChatCache(persisted.scope);
+    resetTransientBootScope(stores);
     return false;
   }
-
-  stores.appStore.actions.restoreSessionChatSnapshot(
-    toSessionChatSnapshot(persisted),
-  );
-  stores.shell.beginStageSwitch({ projectId, kind: "cross-project" });
-  stores.shell.commitStageScope({
-    projectId,
-    sessionId: persisted.scope.sessionId,
-  });
-  seedSessionChatCacheFromPersisted();
-  return true;
 }
 
 async function reconcileBootScope(stores: AppBootStores, signal?: AbortSignal): Promise<void> {

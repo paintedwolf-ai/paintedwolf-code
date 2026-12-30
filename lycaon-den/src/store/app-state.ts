@@ -882,12 +882,28 @@ export function createAppStore(
       setState((draft) => { delete draft.latestCodeScan; });
     },
     restoreSessionChatSnapshot(snapshot) {
-      settleSessionModeIntent(actions, snapshot.session);
       const sessionId = snapshot.scope.sessionId.trim();
       const transcript = copyTranscriptWindow(snapshot.transcript);
       const messages = materializeTranscriptWindow(transcript);
-      markTranscriptSessionHydrated(sessionId);
+      const turnClocks = mergeTurnClocks({}, snapshot.turnClocks);
+      const turnLoads = mergeTurnLoads({}, snapshot.turnLoads);
+      const workflowRuns = snapshot.workflowRuns.slice();
+      const workflowCatalog = snapshot.workflowCatalog.slice();
+      const blueprints = snapshot.blueprints.slice();
+      const pendingCheckpoints = snapshot.pendingCheckpoints.slice();
+      const workers = snapshot.workers.slice();
+      const sessionWorkers = workers.filter(
+        (w) => w.parent_session_id?.trim() === sessionId,
+      );
+      const workerTranscriptEntries = Object.entries(snapshot.workerTranscripts).map(
+        ([id, entry]) => {
+          const window = copyTranscriptWindow(entry.window);
+          return [id, { window, rows: materializeTranscriptWindow(window), hydrated: false }] as const;
+        },
+      );
       noteVisualArtifactIntroBaseline(messages);
+      settleSessionModeIntent(actions, snapshot.session);
+      markTranscriptSessionHydrated(sessionId);
       setState((draft) => {
         draft.currentSession = replaceSessionWithMode(draft.currentSession, snapshot.session);
         if (snapshot.queueDraft) {
@@ -899,24 +915,23 @@ export function createAppStore(
         replaceTranscriptMessages(draft, messages);
         draft.transcriptSessionId = sessionId;
         draft.transcriptWatermark = snapshot.transcriptWatermark;
-        draft.turnClocks = mergeTurnClocks({}, snapshot.turnClocks);
-        draft.turnLoads = mergeTurnLoads({}, snapshot.turnLoads);
+        draft.turnClocks = turnClocks;
+        draft.turnLoads = turnLoads;
         draft.activeWorkflowRun = snapshot.activeWorkflowRun;
-        draft.workflowRuns = snapshot.workflowRuns.slice();
-        draft.workflowCatalog = snapshot.workflowCatalog.slice();
-        draft.blueprints = snapshot.blueprints.slice();
-        draft.pendingCheckpoints = snapshot.pendingCheckpoints.slice();
+        draft.workflowRuns = workflowRuns;
+        draft.workflowCatalog = workflowCatalog;
+        draft.blueprints = blueprints;
+        draft.pendingCheckpoints = pendingCheckpoints;
         // Cached snapshots do not replace live activity.
         draft.contextUsage = undefined;
         const rest = draft.workers.filter(
           (w) => w.parent_session_id?.trim() !== sessionId,
         );
-        draft.workers = [...rest, ...snapshot.workers];
-        dropWorkerTranscripts(draft.workerTranscripts, draft.workers.filter((w) => w.parent_session_id?.trim() === sessionId), []);
+        draft.workers = [...rest, ...workers];
+        dropWorkerTranscripts(draft.workerTranscripts, sessionWorkers, []);
         // Restored runs hydrate again; the snapshot may predate their newest rows.
-        for (const [id, entry] of Object.entries(snapshot.workerTranscripts)) {
-          const window = copyTranscriptWindow(entry.window);
-          draft.workerTranscripts[id] = { window, rows: materializeTranscriptWindow(window), hydrated: false };
+        for (const [id, entry] of workerTranscriptEntries) {
+          draft.workerTranscripts[id] = entry;
         }
       });
     },

@@ -282,13 +282,18 @@ export async function forgetPersistedLastSessionSnapshot(scope: SessionChatScope
 }
 
 export function seedSessionChatCacheFromPersisted(): SessionChatScope | null {
-  const persisted = parsePersistedSessionSnapshot(
-    getAppStateSnapshot().lastSessionSnapshot,
-  );
-  if (!persisted) return null;
-  if (getSessionChatCache(persisted.scope)) return persisted.scope;
-  putSessionChatCache(toSessionChatSnapshot(persisted));
-  return persisted.scope;
+  try {
+    const persisted = parsePersistedSessionSnapshot(
+      getAppStateSnapshot().lastSessionSnapshot,
+    );
+    if (!persisted) return null;
+    if (getSessionChatCache(persisted.scope)) return persisted.scope;
+    putSessionChatCache(toSessionChatSnapshot(persisted));
+    return persisted.scope;
+  } catch (err) {
+    console.warn("[session-chat-persist] ignoring unreadable persisted session cache", err);
+    return null;
+  }
 }
 
 export async function syncCachedProjectsToDisk(
