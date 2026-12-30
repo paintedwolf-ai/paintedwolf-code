@@ -81,6 +81,12 @@ func (c *Cache) Stats() Stats {
 	return s
 }
 
+func (c *Cache) has(k key) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.byKey[k] != nil
+}
+
 func (c *Cache) pin(k key) *entry {
 	if e := c.byKey[k]; e != nil {
 		c.lru.MoveToFront(e)
