@@ -214,8 +214,7 @@ func sameCanonicalPath(a, b string) bool {
 }
 
 func canonicalDirPath(p string) (string, error) {
-	p = strings.TrimSpace(p)
-	if p == "" {
+	if strings.TrimSpace(p) == "" {
 		return "", ErrUnauthorizedGitDir
 	}
 	abs, err := filepath.Abs(p)

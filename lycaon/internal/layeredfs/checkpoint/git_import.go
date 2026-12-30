@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
 // GitRefImportRecord durably records checkpoint ref import intent and expected prior OIDs before ref mutation.
@@ -48,14 +49,13 @@ func ResolveGitDirs(repoRoot string, authorizedDirs ...string) (gitDir, commonGi
 		gitDir = dotGit
 	} else if st.Mode().IsRegular() {
 		raw, rErr := readBoundedFile(dotGit, 4096)
-		line := strings.TrimSpace(string(raw))
-		if rErr != nil || !strings.HasPrefix(line, "gitdir:") || strings.ContainsAny(line, "\r\n\x00") {
-			return "", "", fmt.Errorf("checkpoint: invalid .git file at %s", dotGit)
+		if rErr != nil {
+			return "", "", rErr
 		}
-		if gitDir = strings.TrimSpace(strings.TrimPrefix(line, "gitdir:")); !filepath.IsAbs(gitDir) {
-			gitDir = filepath.Join(repoRoot, gitDir)
+		gitDir, err = privategit.ParseGitdirPointer(repoRoot, string(raw))
+		if err != nil {
+			return "", "", fmt.Errorf("%w: invalid .git file at %s: %w", ErrUnauthorizedGitDir, dotGit, err)
 		}
-		gitDir = filepath.Clean(gitDir)
 		if err := validateResolvedGitDir(gitDir); err != nil {
 			return "", "", err
 		}
@@ -85,14 +85,9 @@ func resolveCommonGitDir(gitDir string) (string, error) {
 		if rErr != nil {
 			return "", rErr
 		}
-		if rel := strings.TrimSpace(string(rawCommon)); rel != "" {
-			if strings.ContainsAny(rel, "\r\n\x00") {
-				return "", fmt.Errorf("checkpoint: invalid commondir content at %s", commonFile)
-			}
-			if !filepath.IsAbs(rel) {
-				rel = filepath.Join(gitDir, rel)
-			}
-			commonGitDir = filepath.Clean(rel)
+		commonGitDir, err = privategit.ResolveMarker(gitDir, rawCommon)
+		if err != nil {
+			return "", fmt.Errorf("%w: invalid commondir content at %s: %w", ErrUnauthorizedGitDir, commonFile, err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err

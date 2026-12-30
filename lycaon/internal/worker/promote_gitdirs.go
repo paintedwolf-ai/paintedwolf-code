@@ -4,7 +4,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -75,18 +74,10 @@ func verifiedLinkedWorktreeGitDirs(rootDir string) (gitDir, commonDir string, ok
 	if err != nil {
 		return "", "", false
 	}
-	line := strings.TrimSpace(string(raw))
-	if !strings.HasPrefix(line, "gitdir:") || strings.ContainsAny(line, "\r\n\x00") {
+	target, err := privategit.ParseGitdirPointer(rootDir, string(raw))
+	if err != nil {
 		return "", "", false
 	}
-	target := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
-	if target == "" {
-		return "", "", false
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(rootDir, target)
-	}
-	target = filepath.Clean(target)
 	targetInfo, err := os.Lstat(target)
 	if err != nil || targetInfo.Mode()&os.ModeSymlink != 0 || !targetInfo.IsDir() {
 		return "", "", false
