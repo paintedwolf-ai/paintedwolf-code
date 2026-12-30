@@ -8,6 +8,7 @@ import (
 	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -121,4 +122,122 @@ var workflows = []invariants.Invariant{{
 			}
 		}
 	},
+}, {
+	Name:    "workflow-injects-close-over-pack-dependencies",
+	Claim:   "Every live workflow inject guidance template resolves within its owning pack's declared dependency closure.",
+	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "Resolve"), invariants.Func("internal/workflow/definition", "ResolveAllManifests")},
+	Check:   workflowInjectsCloseOverPackDependencies,
 }}
+
+type corpusPack struct {
+	id       string
+	dir      string
+	deps     []string
+	guidance map[string]bool
+}
+
+func workflowInjectsCloseOverPackDependencies(r *invariants.Run) {
+	const packRoot = "lycaon/config/packs/painted-wolf"
+	packsByID := map[string]*corpusPack{}
+	var packList []*corpusPack
+
+	for _, f := range r.Tree(packRoot, ".yaml") {
+		if !strings.HasSuffix(f.Rel, "/extension.yaml") && f.Rel != "extension.yaml" {
+			continue
+		}
+		file := packRoot + "/" + f.Rel
+		dir := strings.TrimSuffix(file, "extension.yaml")
+		manifest, err := extpacks.ParseManifest(dir, r.Bytes(file))
+		if err != nil {
+			r.ReportInput(snib.InputSite{File: file, Line: 1, Key: "manifest-parse"}, "parse pack manifest %s: %v", file, err)
+			continue
+		}
+		deps := make([]string, 0, len(manifest.Dependencies))
+		for dep := range manifest.Dependencies {
+			deps = append(deps, dep)
+		}
+		cp := &corpusPack{
+			id:       manifest.ID,
+			dir:      dir,
+			deps:     deps,
+			guidance: map[string]bool{},
+		}
+		packsByID[manifest.ID] = cp
+		packList = append(packList, cp)
+	}
+
+	ownerOf := func(file string) *corpusPack {
+		var best *corpusPack
+		for _, cp := range packList {
+			if strings.HasPrefix(file, cp.dir) {
+				if best == nil || len(cp.dir) > len(best.dir) {
+					best = cp
+				}
+			}
+		}
+		return best
+	}
+
+	for _, f := range r.Tree(packRoot, ".md") {
+		file := packRoot + "/" + f.Rel
+		cp := ownerOf(file)
+		if cp == nil {
+			continue
+		}
+		rel := strings.TrimPrefix(file, cp.dir)
+		if stem, ok := strings.CutPrefix(rel, "guidance/"); ok && !strings.Contains(stem, "/") {
+			cp.guidance[strings.TrimSuffix(stem, ".md")] = true
+		}
+	}
+
+	closureHasGuidance := func(packID, stem string) bool {
+		seen := map[string]bool{packID: true, extpacks.PlatformPackID: true}
+		queue := []string{packID, extpacks.PlatformPackID}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			cp, ok := packsByID[cur]
+			if !ok {
+				continue
+			}
+			if cp.guidance[stem] {
+				return true
+			}
+			for _, dep := range cp.deps {
+				if !seen[dep] {
+					seen[dep] = true
+					queue = append(queue, dep)
+				}
+			}
+		}
+		return false
+	}
+
+	set := declarations(r)
+	all := set.resolved(r)
+	r.Expect(len(all), "workflow manifests")
+	checked := 0
+	for key, m := range all {
+		file := set.files[key]
+		if strings.Contains(file, "/archive/") {
+			continue
+		}
+		owner := ownerOf(file)
+		if owner == nil {
+			r.ReportInput(set.site(r, key), "%s: live workflow %s has no owning pack extension.yaml", key, file)
+			continue
+		}
+		for _, inj := range m.Injects {
+			render := strings.TrimSpace(inj.Render)
+			// HintCode bindings deliver OAR hint copy via ResolvedInform.RenderHint rather than guidance/<render>.md.
+			if render == "" || strings.TrimSpace(inj.HintCode) != "" {
+				continue
+			}
+			checked++
+			if !closureHasGuidance(owner.id, render) {
+				r.ReportInput(set.site(r, key), "%s (%s) renders guidance/%s outside its declared dependency closure", key, owner.id, render)
+			}
+		}
+	}
+	r.Expect(checked, "workflow inject guidance references")
+}
