@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	storedb "github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -49,6 +50,11 @@ func (s *Service) OpenText(ctx context.Context, projectID string, branch sourceb
 	if err != nil {
 		return nil, false, err
 	}
+	return s.OpenProjectText(ctx, p, rootID, path)
+}
+
+// OpenProjectText reads editable text in an already resolved checkout.
+func (s *Service) OpenProjectText(ctx context.Context, p *project.Project, rootID, path string) (*Document, bool, error) {
 	snapshot, err := s.ResolveSourceSnapshot(ctx, p, projectsource.SourceReadRequest{Path: path, RootID: rootID}, AdmitEditable)
 	if errors.Is(err, projectsource.ErrSourceNotFound) || errors.Is(err, projectsource.ErrSourceBinary) || errors.Is(err, projectsource.ErrSourceUnsupportedEncoding) || errors.Is(err, projectsource.ErrSourceWriteTooLarge) || errors.Is(err, ErrReadOnly) {
 		return nil, false, nil

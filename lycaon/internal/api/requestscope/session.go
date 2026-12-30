@@ -248,6 +248,12 @@ func ProjectForRequest(storeReader Sessions, responses *httpio.Responder, w http
 // MutationProjectForRequest resolves a project for a file write or editor document open.
 // Callers must name either worktree_id or checkout_target=project; session worktree bindings are never applied.
 func MutationProjectForRequest(storeReader Sessions, responses *httpio.Responder, w http.ResponseWriter, r *http.Request, p *project.Project) (*project.Project, bool) {
+	scope, ok := SessionProjectForMutation(storeReader, responses, w, r, p)
+	return scope.Project, ok
+}
+
+// SessionProjectForMutation keeps the verified checkout metadata for an explicit file target.
+func SessionProjectForMutation(storeReader Sessions, responses *httpio.Responder, w http.ResponseWriter, r *http.Request, p *project.Project) (SessionProject, bool) {
 	var rawWorktreeIDs, rawCheckoutTarget []string
 	var sessionID string
 	if r.URL != nil {
@@ -259,9 +265,9 @@ func MutationProjectForRequest(storeReader Sessions, responses *httpio.Responder
 	scope, err := ResolveProjectWithCheckoutScope(storeReader, r.Context(), p, sessionID, rawWorktreeIDs, rawCheckoutTarget, true)
 	if err != nil {
 		writeSessionProjectError(responses, w, r, err)
-		return nil, false
+		return SessionProject{}, false
 	}
-	return scope.Project, true
+	return scope, true
 }
 
 // SessionProjectForRequest keeps the worktree binding or explicit checkouts that resolved the project.
@@ -283,12 +289,18 @@ func SessionProjectForRequest(storeReader Sessions, responses *httpio.Responder,
 }
 
 func ProjectForSession(storeReader Sessions, responses *httpio.Responder, w http.ResponseWriter, r *http.Request, p *project.Project, sessionID string) (*project.Project, bool) {
+	scope, ok := SessionProjectForChat(storeReader, responses, w, r, p, sessionID)
+	return scope.Project, ok
+}
+
+// SessionProjectForChat keeps the worktree binding that supplied the chat roots.
+func SessionProjectForChat(storeReader Sessions, responses *httpio.Responder, w http.ResponseWriter, r *http.Request, p *project.Project, sessionID string) (SessionProject, bool) {
 	scope, err := ResolveSessionProject(storeReader, r.Context(), p, sessionID)
 	if err != nil {
 		writeSessionProjectError(responses, w, r, err)
-		return nil, false
+		return SessionProject{}, false
 	}
-	return scope.Project, true
+	return scope, true
 }
 
 func writeSessionProjectError(responses *httpio.Responder, w http.ResponseWriter, r *http.Request, err error) {

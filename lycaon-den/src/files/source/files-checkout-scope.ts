@@ -167,13 +167,13 @@ export function singleCheckoutWorktreeId(
 
 /** Resolves the explicit checkout UUID addressing a specific buffer, independent of the visible tree. */
 export function bufferCheckoutWorktreeId(
-  projectId: string,
+  projectId: string | undefined,
   buffer: Pick<FileBuffer, "rootId"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId">>,
   fallbackWorktreeIds?: readonly string[],
 ): string | readonly string[] | undefined {
   const explicit = buffer.worktreeId?.trim() || worktreeIdFromBranchId(buffer.branchId);
   if (explicit) return explicit;
-  if (buffer.branchId === "") {
+  if (buffer.branchId === "" && projectId) {
     const trunkId = projectFolderWorktreeId(projectId, buffer.rootId);
     if (trunkId) return trunkId;
   }
@@ -195,19 +195,24 @@ export function resolveRootWriteTarget(
   return null;
 }
 
+/** A command captures the tab's own checkout. Only an unaddressed tab inherits the chat's checkout. */
+export function bufferCommandCheckout(
+  buffer: BufferAddress,
+  projectId?: string,
+): CheckoutWriteTarget | null | undefined {
+  if (buffer.checkoutUnavailable) return null;
+  const id = bufferCheckoutWorktreeId(projectId, buffer);
+  if (id) return { worktreeId: id };
+  return buffer.branchId === "" ? { checkoutTarget: "project" } : undefined;
+}
+
 /** Resolves the explicit checkout write target for a buffer, or null when unknown or unavailable. */
 export function resolveBufferWriteTarget(
   projectId: string,
   buffer: Pick<FileBuffer, "rootId"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable">>,
 ): CheckoutWriteTarget | null {
-  if (buffer.checkoutUnavailable) return null;
-  const explicit = buffer.worktreeId?.trim() || worktreeIdFromBranchId(buffer.branchId);
-  if (explicit) return { worktreeId: explicit };
-  if (buffer.branchId === "") {
-    const trunkId = projectFolderWorktreeId(projectId, buffer.rootId);
-    return trunkId ? { worktreeId: trunkId } : { checkoutTarget: "project" };
-  }
-  return resolveRootWriteTarget(projectId, buffer.rootId);
+  const captured = bufferCommandCheckout(buffer, projectId);
+  return captured === undefined ? resolveRootWriteTarget(projectId, buffer.rootId) : captured;
 }
 
 export const UNKNOWN_CHECKOUT_WRITE_ERROR =

@@ -33,19 +33,18 @@ func TestPromptReferencesNameEditorOnlyRootsByAbsolutePath(t *testing.T) {
 		{Path: facts.Work, IsPrimary: &primary}, {Path: facts.KeyMaterial},
 	}})
 	testutil.FailErr(t, "create project", err)
-	refs := &References{Projects: registry}
 	ids := map[string]string{}
 	for _, root := range p.SourceRoots() {
 		ids[root.Path] = root.ID
 	}
 
-	rel, target, err := refs.resolveReferencePath(t.Context(), p.ID, ids[facts.Work], "notes.txt", "")
+	rel, target, err := resolveReferencePath(p, ids[facts.Work], "notes.txt", "")
 	testutil.FailErr(t, "resolve admitted reference", err)
 	if rel != "notes.txt" || target.RootID != ids[facts.Work] || target.Path != "notes.txt" {
 		t.Fatalf("admitted reference = %q %+v", rel, target)
 	}
 
-	rel, target, err = refs.resolveReferencePath(t.Context(), p.ID, ids[facts.KeyMaterial], "config", "")
+	rel, target, err = resolveReferencePath(p, ids[facts.KeyMaterial], "config", "")
 	testutil.FailErr(t, "resolve editor-only reference", err)
 	if want := filepath.Join(facts.KeyMaterial, "config"); rel != want {
 		t.Fatalf("editor-only reference = %q, want absolute %q", rel, want)
@@ -170,7 +169,7 @@ func TestReferenceDepsResolveLiteralAndQualifiedPathsDeterministically(t *testin
 
 	refs := &References{Projects: registry, Caps: caps}
 	sess := &wire.Session{ID: "sess-1", ProjectID: p.ID, WorkspaceRootID: rootAID}
-	deps := refs.ReferenceDeps(t.Context(), sess)
+	deps := refs.ReferenceDepsForProject(t.Context(), sess, p)
 
 	// 1. Colliding-label across roots: root A "./@assets/deck.pptx" + uploaded PPTX from root A.
 	store := blobstore.Store{Root: t.TempDir(), Dir: tooloutput.AttachmentSpillDir}

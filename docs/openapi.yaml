@@ -14512,6 +14512,10 @@ paths:
         caller's frame_revision with subgraph equality, resolves the command
         from the captured frame, revalidates observables and authority, and
         executes against that same frame.
+        Editor actions use the session's checkout by default. To inspect
+        a selection from another checkout of the same project, supply
+        worktree_id or checkout_target=project. Edits require the
+        selection to match the session's checkout.
       parameters:
         - name: id
           in: path
@@ -14525,6 +14529,8 @@ paths:
           schema:
             type: string
             pattern: ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+:[a-z0-9]+(-[a-z0-9]+)*$
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:

@@ -407,13 +407,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 				}
 				return findings.SessionNamesPath(ctx, b.boards.Findings, sessionID, path)
 			},
-			DocumentRevision: func(ctx context.Context, projectID, rootID, path string) (int64, bool, error) {
-				p, err := b.storage.Projects.Get(ctx, projectID)
-				if err != nil || p == nil {
-					return 0, false, err
-				}
-				return editorDocuments.CurrentRevision(ctx, p, rootID, path)
-			},
+			DocumentRevision: editorDocuments.CurrentRevision,
 		},
 	}
 	return nil
