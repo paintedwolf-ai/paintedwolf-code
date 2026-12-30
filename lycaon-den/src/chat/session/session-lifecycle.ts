@@ -35,10 +35,10 @@ import {
 } from "./session-chrome.ts";
 import { cancelPromptSubmissions, reservePromptSubmission } from "../send/prompt-submission-order.ts";
 import {
-  isUncertainPromptReceiptError,
-  retainPromptRetryOperationId,
+  isClearPromptRefusal,
+  retainPromptRetry,
   sendPromptWithReceiptRetry,
-  takePromptRetryOperationId,
+  takePromptRetryRequest,
 } from "../send/prompt-receipt-retry.ts";
 import { beginSessionModeAdmission } from "./session-mode-state.ts";
 import { pendingPromptKind } from "../send/pending-sends.ts";
@@ -566,19 +566,34 @@ export async function sendChatPrompt(
   }
 
   const admission = beginSessionModeAdmission(appStore, sessionId, opts?.mode);
-  const promptPayload = {
-    ...(admission.mode && { mode: admission.mode }),
-    recovery: opts?.recovery,
-    recovery_continuation_id: opts?.recoveryContinuationId,
+  const draftContent = {
     text: trimmed,
     attachments: attachmentParts.length > 0 ? attachmentParts : undefined,
     references: referenceParts.length > 0 ? referenceParts : undefined,
     secrets: secretParts.length > 0 ? secretParts : undefined,
   };
-  const promptFingerprint = JSON.stringify(promptPayload);
-  const retryIdentity = takePromptRetryOperationId(appStore, sessionId, promptFingerprint);
+  const draftFingerprint = JSON.stringify(draftContent);
+  // Compare only what the person authored; mode is preserved on the kept request.
+  const promptFingerprint = JSON.stringify({
+    ...draftContent,
+    recovery: opts?.recovery,
+    recovery_continuation_id: opts?.recoveryContinuationId,
+  });
+  const retryIdentity = takePromptRetryRequest(
+    appStore,
+    sessionId,
+    promptFingerprint,
+    (freshOperationId) => ({
+      operation_id: freshOperationId,
+      ...(admission.mode && { mode: admission.mode }),
+      recovery: opts?.recovery,
+      recovery_continuation_id: opts?.recoveryContinuationId,
+      ...draftContent,
+    }),
+  );
+  const promptRequest = retryIdentity.request;
   // The host echoes the operation id as the user message id.
-  const operationId = retryIdentity.operationId;
+  const operationId = promptRequest.operation_id;
   let settleObserved: ((outcome: PromptSubmissionOutcome) => void) | null = null;
   if (currentSubmissionListener) {
     let settled = false;
@@ -613,6 +628,7 @@ export async function sendChatPrompt(
 
   let client: LycaonClient | undefined;
   let reachedSendPrompt = false;
+  let definiteHostOutcome = false;
   try {
     opts?.onPendingSend?.(kind === "queued_prompt" ? "queue" : "transcript");
     await submission.ready;
@@ -633,14 +649,17 @@ export async function sendChatPrompt(
 
     reachedSendPrompt = true;
     const accepted = await sendPromptWithReceiptRetry(
-      () => client!.sendPrompt(sessionId, {
-        operation_id: operationId,
-        ...promptPayload,
-      }),
+      () => client!.sendPrompt(sessionId, promptRequest),
       operationId,
       () => isSameBackend() && opts?.shouldSend?.(client!) !== false,
     );
     if (!isSameBackend()) {
+      retainPromptRetry(appStore, sessionId, {
+        projectId,
+        fingerprint: promptFingerprint,
+        draftFingerprint,
+        request: promptRequest,
+      });
       appStore.actions.removePendingSends(sessionId, [operationId]);
       settleObserved?.({
         kind: "rejected",
@@ -650,6 +669,7 @@ export async function sendChatPrompt(
       });
       return;
     }
+    definiteHostOutcome = true;
     // A replayed terminal submission remains a failure.
     const retryHint = {
       queued: null,
@@ -693,10 +713,15 @@ export async function sendChatPrompt(
     );
   } catch (err) {
     if (
-      (isUncertainPromptReceiptError(err) && isSameBackend()) ||
-      (!reachedSendPrompt && retryIdentity.reused && (!backendRead || isSameBackend()))
+      (reachedSendPrompt && !definiteHostOutcome && !isClearPromptRefusal(err)) ||
+      (!reachedSendPrompt && retryIdentity.reused)
     ) {
-      retainPromptRetryOperationId(appStore, sessionId, promptFingerprint, operationId);
+      retainPromptRetry(appStore, sessionId, {
+        projectId,
+        fingerprint: promptFingerprint,
+        draftFingerprint,
+        request: promptRequest,
+      });
     }
     settleObserved?.({
       kind: "rejected",
