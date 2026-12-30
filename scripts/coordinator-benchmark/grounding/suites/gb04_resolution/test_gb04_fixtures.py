@@ -279,6 +279,20 @@ class TestGB04GeneratedFamilies(unittest.TestCase):
             for span in c0.spans:
                 self.assertEqual(c0.markdown[span.start : span.end], span.text)
 
+    def test_r04_catalog_names_only_generated_citation_forms(self) -> None:
+        r04_spec = next(spec for spec in GB04_GENERATED_SPECS if spec.family_id == "R04")
+        observed_kinds: set[str] = set()
+        for idx in range(200):
+            case = build_r04_instance(BASE_SEEDS[0], idx)
+            observed_kinds.update(span.node_kind for span in case.spans)
+        catalog_citation_forms = {
+            name for name in r04_spec.variations_or_mutations if name.startswith("citation_")
+        }
+        self.assertTrue(
+            catalog_citation_forms <= observed_kinds,
+            f"R04 catalog names ungenerated citation forms: {sorted(catalog_citation_forms - observed_kinds)}",
+        )
+
     def test_r06_all_8_variations_grounded_on_darwin_and_linux(self) -> None:
         for base_seed in BASE_SEEDS:
             for platform in ("darwin", "linux"):
