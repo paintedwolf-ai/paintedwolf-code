@@ -86,7 +86,7 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 		retained[i] = task.ID
 		gaps = append(gaps, outputGaps(req, task)...)
 	}
-	return outputRows(got), append(gaps, seen.notRetained(req, retained, s.outputMissing(req))...), nil
+	return outputRows(got), append(gaps, seen.notRetained(req, retained, seen.outputMissing(req))...), nil
 }
 
 func outputRows(got bgprocess.OutputRows) []recordrelations.OutputRow {
@@ -145,8 +145,9 @@ func (l look) notRetained(req recordrelations.Request, retained []string, missin
 	wanted := pinned(req, "task_id")
 	gone := recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory}
 	for _, task := range l.tasks {
-		// A command no job was seen of has not started yet.
-		if _, held := l.live[task.ID]; !held && task.State != processruns.TaskDone {
+		// A running row without placement can still be between recording
+		// its start and entering the table.
+		if _, placed := l.output.Placed[task.ID]; !placed && task.State != processruns.TaskDone {
 			continue
 		}
 		if task.SubState == processruns.SubStateUnavailable || slices.Contains(retained, task.ID) ||
@@ -167,15 +168,14 @@ func (l look) notRetained(req recordrelations.Request, retained []string, missin
 // outputMissing says whether the read asked for output of a command this host
 // has let go. A number belongs to one run of the app, so a command of an
 // earlier run lacks nothing from this run's.
-func (s *source) outputMissing(req recordrelations.Request) func(taskID string) bool {
+func (l look) outputMissing(req recordrelations.Request) func(taskID string) bool {
 	first := req.Above["seq"] + 1
 	if one, ok := req.Equal["seq"].(int64); ok {
 		first = max(first, one)
 	}
 	_, thisRun := req.Equal["epoch"]
-	forgotten := s.Jobs.Output.Forgotten(s.SessionID)
 	return func(taskID string) bool {
-		last, ours := forgotten[taskID]
+		last, ours := l.output.Placed[taskID]
 		if ours {
 			return int64(last) >= first //nolint:gosec // A count of chunks fits.
 		}

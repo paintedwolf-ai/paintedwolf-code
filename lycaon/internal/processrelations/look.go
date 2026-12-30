@@ -37,8 +37,6 @@ func OpenSnapshot(ctx context.Context, database db.Handle, jobs *bgprocess.Regis
 type look struct {
 	tasks   []processruns.Task
 	details []processruns.Details
-	// live has the commands this host held a job of.
-	live map[string]processruns.Live
 	// confinements is what the held commands reached and were refused.
 	confinements   []bgprocess.TaskConfinement
 	confinementErr error
@@ -68,7 +66,7 @@ func (s *source) look(ctx context.Context) (look, error) {
 		return look{}, err
 	}
 	defer release()
-	seen := look{live: at.Live[s.SessionID]}
+	var seen look
 	if seen.tasks, err = processruns.Tasks(ctx, at, s.SessionID, ""); err != nil {
 		return look{}, err
 	}

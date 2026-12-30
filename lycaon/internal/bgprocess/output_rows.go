@@ -42,43 +42,14 @@ func (r *processTable) sessionSequence(sessionID string) *outputSequence {
 	return sequence
 }
 
-func (r *processTable) peekSequence(sessionID string) *outputSequence {
-	sessionID = strings.TrimSpace(sessionID)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.sequences[sessionID]
-}
-
-// Forgotten reports the number of the last chunk of each job this run of the
-// app no longer holds, or zero for one that wrote nothing.
-func (r *Output) Forgotten(sessionID string) map[string]uint64 {
-	sequence := r.jobs.peekSequence(sessionID)
-	if sequence == nil {
-		return nil
-	}
-	sequence.mu.Lock()
-	defer sequence.mu.Unlock()
-	last := make(map[string]uint64, len(sequence.forgotten))
-	for handle, bounds := range sequence.forgotten {
-		last[handle] = bounds.last
-	}
-	return last
-}
-
 // forget notes, for a job the table lets go, where its output ended.
 func (b *RingBuffer) forget(handle string) {
 	b.sequence.mu.Lock()
 	defer b.sequence.mu.Unlock()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	last := b.evicted
-	if len(b.chunks) > 0 {
-		last = b.chunks[len(b.chunks)-1].Seq
-	}
 	if b.sequence.forgotten == nil {
 		b.sequence.forgotten = map[string]outputRange{}
 	}
-	b.sequence.forgotten[handle] = outputRange{first: b.first, last: last}
+	b.sequence.forgotten[handle] = b.numbers
 }
 
 func (r *Output) newBuffer(sessionID string) *RingBuffer {
@@ -154,13 +125,16 @@ func (r *processTable) lastOutput() map[string]uint64 {
 type OutputWindow struct {
 	Known map[string]bool
 	Last  uint64
+	// Placed holds the last number of every visible job this host has held,
+	// including jobs in drain or already dropped. Zero means no output.
+	Placed map[string]uint64
 }
 
 // Window stops before the first write of any job outside the pinned database
 // snapshot. A reader resuming by sequence must never skip an intervening job,
 // even when that job has already lost its buffer.
 func (r *Output) Window(sessionID string, known map[string]bool, last uint64) OutputWindow {
-	window := OutputWindow{Known: known, Last: last}
+	window := OutputWindow{Known: known, Last: last, Placed: make(map[string]uint64)}
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
 	sequence := r.jobs.sequences[sessionID]
@@ -169,18 +143,20 @@ func (r *Output) Window(sessionID string, known map[string]bool, last uint64) Ou
 	}
 	sequence.mu.Lock()
 	defer sequence.mu.Unlock()
-	limit := func(handle string, first uint64) {
-		if !known[handle] && first > 0 {
-			window.Last = min(window.Last, first-1)
+	include := func(handle string, bounds outputRange) {
+		if known == nil || known[handle] {
+			window.Placed[handle] = bounds.last
+		} else if bounds.first > 0 {
+			window.Last = min(window.Last, bounds.first-1)
 		}
 	}
 	for handle, proc := range r.jobs.ownedProcessesLocked(sessionID) {
 		if proc.buffer != nil && proc.buffer.sequence == sequence {
-			limit(handle, proc.buffer.first)
+			include(handle, proc.buffer.numbers)
 		}
 	}
 	for handle, bounds := range sequence.forgotten {
-		limit(handle, bounds.first)
+		include(handle, bounds)
 	}
 	return window
 }

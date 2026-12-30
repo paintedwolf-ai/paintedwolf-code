@@ -51,9 +51,9 @@ func TestLivingChatDisposalKeepsOutputSequenceAndGapHistory(t *testing.T) {
 			testutil.FailErr(t, "dispose living session ("+string(tc.reason)+")",
 				reg.Lifecycle.DisposeSession(t.Context(), sessionID, tc.reason))
 
-			// Round 1's dropped job must remain in Forgotten so readers report the gap.
-			if forgotten := reg.Output.Forgotten(sessionID); forgotten[h1] != last1 {
-				t.Fatalf("Forgotten(%q)[%q] after %s = %d, want %d (full=%v)", sessionID, h1, tc.reason, forgotten[h1], last1, forgotten)
+			// Round 1's dropped job must remain in the window so readers report the gap.
+			if forgotten := reg.Output.Window(sessionID, nil, reg.jobs.lastOutput()[sessionID]).Placed; forgotten[h1] != last1 {
+				t.Fatalf("Placed(%q)[%q] after %s = %d, want %d (full=%v)", sessionID, h1, tc.reason, forgotten[h1], last1, forgotten)
 			}
 
 			// A subsequent round in the same chat must continue strictly above last1.
@@ -70,8 +70,8 @@ func TestLivingChatDisposalKeepsOutputSequenceAndGapHistory(t *testing.T) {
 			if last2 <= last1 {
 				t.Fatalf("last output of %q after round 2 = %d, want > %d (must not reset after %s)", sessionID, last2, last1, tc.reason)
 			}
-			if forgotten := reg.Output.Forgotten(sessionID); forgotten[h1] != last1 {
-				t.Fatalf("Forgotten(%q)[%q] after round 2 = %d, want %d", sessionID, h1, forgotten[h1], last1)
+			if forgotten := reg.Output.Window(sessionID, nil, reg.jobs.lastOutput()[sessionID]).Placed; forgotten[h1] != last1 {
+				t.Fatalf("Placed(%q)[%q] after round 2 = %d, want %d", sessionID, h1, forgotten[h1], last1)
 			}
 		})
 	}
@@ -135,8 +135,8 @@ func TestDeletedChatOrProjectReleasesOutputSequenceAfterRunningJobEnds(t *testin
 			if got := reg.jobs.lastOutput()[sessionID]; got != 0 {
 				t.Fatalf("last output of %q after %s = %d, want 0", sessionID, tc.reason, got)
 			}
-			if forgotten := reg.Output.Forgotten(sessionID); len(forgotten) != 0 {
-				t.Fatalf("Forgotten(%q) after %s = %v, want empty", sessionID, tc.reason, forgotten)
+			if forgotten := reg.Output.Window(sessionID, nil, reg.jobs.lastOutput()[sessionID]).Placed; len(forgotten) != 0 {
+				t.Fatalf("Placed(%q) after %s = %v, want empty", sessionID, tc.reason, forgotten)
 			}
 			reg.jobs.mu.Lock()
 			_, retained := reg.jobs.sequences[sessionID]
