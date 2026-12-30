@@ -1,8 +1,6 @@
 package shell
 
 import (
-	"context"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -55,31 +53,12 @@ func TestReferenceColumnTakesOnlyReadableRows(t *testing.T) {
 	}
 }
 
-// Naming a row reads it, so a reference to records that need approval asks for
-// them before the statement, and only when the statement names the column.
-func TestReferenceAsksForTheRecordsItReads(t *testing.T) {
-	for name, tc := range map[string]struct {
-		sql     string
-		answer  error
-		asked   []recordrelations.Name
-		applied int
-	}{
-		"approved":     {"INSERT INTO shared_findings(summary, body, ref) VALUES ('s', 'b', 'm-1')", nil, []recordrelations.Name{recordrelations.Messages}, 1},
-		"denied":       {"INSERT INTO shared_findings(summary, body, ref) VALUES ('s', 'b', 'm-1')", recordrelations.ErrAskDenied, []recordrelations.Name{recordrelations.Messages}, 0},
-		"no reference": {"INSERT INTO shared_findings(summary, body) VALUES ('s', 'b')", nil, nil, 1},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newRecordsHost(t)
-			var asked []recordrelations.Name
-			h.reach.AskKinds = map[recordrelations.Kind]bool{recordrelations.SessionKind: true}
-			h.reach.AdmitAsk = func(_ context.Context, _ []recordrelations.Kind, rels []recordrelations.Name) error {
-				asked = append(asked, rels...)
-				return tc.answer
-			}
-			_, _, err := h.run("op", findingsReferToMessages(), recordsPath, tc.sql)
-			if (err == nil) != (tc.applied == 1) || !slices.Equal(asked, tc.asked) || len(h.bench.Effects(recordcommitstest.Findings, "")) != tc.applied {
-				t.Fatalf("asked %v, applied %v, err %v", asked, h.bench.Effects(recordcommitstest.Findings, ""), err)
-			}
-		})
+func TestOmittedReferenceDoesNotRequireAccessToItsRelation(t *testing.T) {
+	h := newRecordsHost(t)
+	h.reach.Kinds = map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
+	_, _, err := h.run("op", findingsReferToMessages(), recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('s','b')")
+	testutil.FailErr(t, "insert without reference", err)
+	if applied := h.bench.Effects(recordcommitstest.Findings, ""); len(applied) != 1 {
+		t.Fatalf("applied %v", applied)
 	}
 }

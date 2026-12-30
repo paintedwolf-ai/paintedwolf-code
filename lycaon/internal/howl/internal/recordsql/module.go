@@ -248,9 +248,7 @@ func (m *Module) readsRow(ctx context.Context, alias string, ref recordrelations
 		if allowed, _ := reach.CanReadObject(string(target.Name), target.Database == recordrelations.RootDatabase); !allowed {
 			return false, nil
 		}
-		if err := reach.RequireApproval(target.Kind, target.Name, recordrelations.ApprovalRequired); err != nil {
-			return false, err
-		}
+
 	}
 	rows, _, err := m.readers[alias].ReadRows(ctx, target.Name, recordrelations.Request{Equal: map[string]any{ref.Column: value}})
 	if err != nil {

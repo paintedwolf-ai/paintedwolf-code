@@ -295,7 +295,7 @@ func relationRefusals() []databaseStopCase {
 			databaseStopCase{kind: shell.RecordsNotAvailable, relation: string(relation), refusal: &recordrelations.NotAvailableError{Relation: relation, Kind: recordrelations.CoordinationKind}},
 			databaseStopCase{kind: shell.DatabaseHostOwned, relation: string(relation), refusal: &recordrelations.HostOwnedError{Table: string(relation), Column: "round"}},
 		)
-		for _, reason := range []recordrelations.WriteRefusalReason{recordrelations.ReasonRoleDenied, recordrelations.ReasonContextNotAllowed, recordrelations.ReasonConflictClause} {
+		for _, reason := range []recordrelations.WriteRefusalReason{recordrelations.ReasonWriteKindWithheld, recordrelations.ReasonContextNotAllowed, recordrelations.ReasonConflictClause} {
 			refused := databaseStopCase{kind: shell.PlanInvalid, relation: string(relation), refusal: &recordrelations.RequestInvalidError{Table: string(relation), Reason: string(reason)}}
 			if relation == recordrelations.Workers && reason != recordrelations.ReasonConflictClause {
 				refused.tools = []string{"task", "worker_cancel"}
