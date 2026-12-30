@@ -307,7 +307,11 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		}
 		tasks = make([]wire.WorkerTask, 0, len(jobIDs))
 		for _, jobID := range jobIDs {
-			if task, ok := s.tasks.Get(jobID); ok && task != nil {
+			task, ok, readErr := s.tasks.ReadTask(ctx, jobID)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if ok && task != nil {
 				tasks = append(tasks, *task)
 			}
 		}

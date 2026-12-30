@@ -37,7 +37,7 @@ type Reader struct {
 	Decisions Decisions
 	Readiness Readiness
 	// ApprovalWait reports a tool approval pending in the child session.
-	ApprovalWait func(ctx context.Context, childSessionID string) bool
+	ApprovalWait func(ctx context.Context, childSessionID string) (bool, error)
 }
 
 // Snapshot is one worker with its rounds, dispositions and derived state.
@@ -336,7 +336,11 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 		}
 	}
 	if child != "" && r.ApprovalWait != nil {
-		out.ApprovalWait = r.ApprovalWait(ctx, child)
+		waiting, err := r.ApprovalWait(ctx, child)
+		if err != nil {
+			return nil, err
+		}
+		out.ApprovalWait = waiting
 	}
 	return out, nil
 }

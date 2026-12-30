@@ -58,7 +58,10 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 	if option == "" {
 		return AnswerDecisionResult{}, fmt.Errorf("answer is required")
 	}
-	task, ok := s.Tasks.Get(jobID)
+	task, ok, err := s.Tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		return AnswerDecisionResult{}, fmt.Errorf("load worker job: %w", err)
+	}
 	if !ok || task == nil {
 		return AnswerDecisionResult{}, s.reject(policycode.DecisionNotFound, map[string]any{"worker": worker})
 	}

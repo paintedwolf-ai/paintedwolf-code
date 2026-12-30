@@ -2,6 +2,7 @@ package taskbrief
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,7 +55,7 @@ func scopeAbsentOnDisk(projectDir string, paths []string) bool {
 		if base == "" || base == "." {
 			return false
 		}
-		if _, err := os.Stat(filepath.Join(projectDir, filepath.FromSlash(base))); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(projectDir, filepath.FromSlash(base))); !errors.Is(err, os.ErrNotExist) {
 			return false
 		}
 	}
