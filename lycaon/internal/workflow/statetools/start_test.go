@@ -2,6 +2,7 @@ package statetools
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -29,9 +30,20 @@ func TestStateStartRefusesIncompleteWorkflowIdentity(t *testing.T) {
 	root := t.TempDir()
 	reg := registerStart(t, root)
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}}}
-	for _, args := range []map[string]any{nil, {"workflow_id": "requested"}, {"workflow_version": "1.0.0"}} {
-		if out, err := reg.Run(t.Context(), "state_start", args, tctx); err == nil || out != "" {
-			t.Fatalf("state_start accepted %v output=%q", args, out)
+	for _, tc := range []struct {
+		args    map[string]any
+		wantSub string
+	}{
+		{nil, "workflow_id"},
+		{map[string]any{"workflow_id": "requested"}, "workflow_version"},
+		{map[string]any{"workflow_version": "1.0.0"}, "workflow_id"},
+	} {
+		out, err := reg.Run(t.Context(), "state_start", tc.args, tctx)
+		if err == nil || out != "" {
+			t.Fatalf("state_start accepted %v output=%q", tc.args, out)
+		}
+		if !strings.Contains(err.Error(), tc.wantSub) {
+			t.Fatalf("state_start(%v) err = %q, want mention of %q", tc.args, err.Error(), tc.wantSub)
 		}
 	}
 }

@@ -176,6 +176,9 @@ func TestSupersedingStartAnnouncesEveryRunBeforeItsRows(t *testing.T) {
 
 	// Two prompts, plus the superseded run's boundary row.
 	assertRunEventsPrecedeTheirRows(t, h.db, 3)
+	// Verify both the canceled first run's updated revision and the second run's initial revision are visible to their rows.
+	assertRowsSeeRunRevision(t, h.db, first.ID, uint64(first.Revision+1))
+	assertRowsSeeRunRevision(t, h.db, second.ID, uint64(second.Revision))
 }
 
 func TestCommitCommandAnnouncesTheRunBeforeItsRows(t *testing.T) {

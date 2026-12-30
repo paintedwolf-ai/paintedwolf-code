@@ -151,6 +151,15 @@ func TestStateStartChatDoesNotGrantApproval(t *testing.T) {
 	if !errors.Is(err, runstate.ErrWorkflowStartRequiresHumanApproval) {
 		t.Fatalf("Start err = %v want WORKFLOW_START_REQUIRES_HUMAN_APPROVAL after chat affirmation", err)
 	}
+	// Contrast with explicit human authorization on the exact same session and request.
+	started, err := mgr.Starts.StartHuman(context.Background(), sessionID, api.StartWorkflowRunRequest{
+		WorkflowID:      "plan",
+		WorkflowVersion: "1.0.1",
+	})
+	testutil.FailErr(t, "StartHuman after chat affirmation", err)
+	if started == nil || started.WorkflowID != "plan" {
+		t.Fatalf("StartHuman run = %+v, want plan run", started)
+	}
 }
 
 func TestStateStartRejectsAmbientAttachWorkflow(t *testing.T) {
