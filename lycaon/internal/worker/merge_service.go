@@ -229,7 +229,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	s.attachSourceEvidence(ctx, task, &out, entries, checkpointID)
 	s.reviews.replace(jobID, assessment.checkpointPreview, assessment.shownFiles())
 	s.recordPromoteOutput(ctx, sessionID, jobID, &out, scope)
-	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
+	attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	return out, nil
 }
 
