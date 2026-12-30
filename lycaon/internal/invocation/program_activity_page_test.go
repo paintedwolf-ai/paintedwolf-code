@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestProgramActivitiesKeepLedgerIdentityAndSourceCoordinates(t *testing.T) {
@@ -388,5 +389,60 @@ func TestReceiptRevisionTracksScopedActivityDisplayChange(t *testing.T) {
 	testutil.FailErr(t, "whole-program pinned read after rename", err)
 	if wholeAfter.Revision != wholeBefore.Revision {
 		t.Fatalf("whole-program revision changed after root rename: %s != %s", wholeAfter.Revision, wholeBefore.Revision)
+	}
+}
+
+func TestActivitySummaryRecoveryRequiresCompleteUtilityExit(t *testing.T) {
+	cases := []struct {
+		name       string
+		complete   bool
+		wantFailed int
+		wantState  wire.CommandActivityState
+	}{
+		{
+			name:       "incomplete nonzero foreground exit remains failed",
+			complete:   false,
+			wantFailed: 1,
+			wantState:  wire.CommandActivityStateFailed,
+		},
+		{
+			name:       "complete nonzero foreground exit recovers under succeeded parent",
+			complete:   true,
+			wantFailed: 0,
+			wantState:  wire.CommandActivityStateCompleted,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProgramReceiptFixture(t)
+			child := f.child(t)
+			f.start(t, child)
+			result := toolcontract.ProducerResult{
+				Status:          2,
+				Terminal:        toolcontract.ProducerFailed,
+				Complete:        tc.complete,
+				EffectCertainty: toolcontract.EffectNone,
+			}
+			testutil.FailErr(t, "settle foreground child", f.recorder.SettleChild(t.Context(), child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{
+				Result:          result,
+				OwnerInvoked:    true,
+				DetailReference: "output:exit",
+			}))
+			status := 0
+			testutil.FailErr(t, "settle succeeded parent program", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{
+				State:           wire.CommandProgramStateCompleted,
+				Status:          &status,
+				DetailReference: "output:program",
+			}))
+			summary, err := f.recorder.ActivitySummary(t.Context(), f.session, f.program)
+			testutil.FailErr(t, "read activity summary", err)
+			if len(summary.Activities) != 1 {
+				t.Fatalf("activities = %+v, want 1", summary.Activities)
+			}
+			got := summary.Activities[0]
+			if got.FailedCount != tc.wantFailed || got.State != tc.wantState {
+				t.Fatalf("complete=%v activity = %+v, want FailedCount=%d State=%s", tc.complete, got, tc.wantFailed, tc.wantState)
+			}
+		})
 	}
 }
