@@ -1294,7 +1294,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       disabledSW.watch_id,
       { revision: 3, state: "enabled" },
     );
-    expect(projectWatchesFor(PROJ_ID).standing.find((w) => w.watch_id === disabledSW.watch_id)).toMatchObject({
+    expect(projectWatchesFor(PROJ_ID).standingById.get(disabledSW.watch_id)).toMatchObject({
       state: "enabled",
       revision: 4,
     });
@@ -1304,7 +1304,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       disabledSW.watch_id,
       4,
     );
-    expect(projectWatchesFor(PROJ_ID).standing.find((w) => w.watch_id === disabledSW.watch_id)).toMatchObject({
+    expect(projectWatchesFor(PROJ_ID).standingById.get(disabledSW.watch_id)).toMatchObject({
       state: "enabled",
       revision: 5,
     });
@@ -1320,7 +1320,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       disabledSW.watch_id,
       disabledSW.revision,
     );
-    expect(projectWatchesFor(PROJ_ID).standing.find((w) => w.watch_id === disabledSW.watch_id)).toBeUndefined();
+    expect(projectWatchesFor(PROJ_ID).standingById.get(disabledSW.watch_id)).toBeUndefined();
 
     stopDisabledNotices();
     unregisterSink();
