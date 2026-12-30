@@ -45,6 +45,7 @@ class NativeImpactTests(unittest.TestCase):
                             target in recipes.get(task, {}).get("packages", ())
                             for name in selected
                             if lanes[name].get("platform") == "macos"
+                            and set(lanes[name].get("profiles", ())) & {"fast", "integration"}
                             for task in lanes[name]["targets"]
                         ), (target, selected))
 
