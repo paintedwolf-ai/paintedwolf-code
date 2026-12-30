@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { e2eChord } from "./shortcuts.ts";
 import {
   activateProject,
   apiFindHarnessProject,
@@ -56,8 +57,7 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect(page.getByText(NEEDLE).first()).toBeVisible({ timeout: 60_000 });
 
   await liveChatStage(page).getByTestId("chat-stream").click({ timeout: 15_000 });
-  // Non-Tauri browsers default to the macOS shortcut layout (Meta), even on Linux.
-  await page.keyboard.press("Meta+f");
+  await page.keyboard.press(e2eChord("Mod+F").press);
 
   const findInput = page.getByTestId("find-bar-input");
   await expect(findInput).toBeVisible({ timeout: 30_000 });
@@ -100,7 +100,7 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   expect((await activeMarkContext()).articleText).toContain(`please remember ${NEEDLE}`);
 
   // Forward navigation advances active mark to the assistant reply message.
-  await page.keyboard.press("Meta+g");
+  await page.keyboard.press(e2eChord("Mod+G").press);
   await expect(findCount).toHaveText(/^2 of 2$/);
   await expect.poll(activeMarkContext).toMatchObject({
     index: "1",
@@ -109,7 +109,7 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   expect((await activeMarkContext()).articleText).toContain(`ack ${NEEDLE}`);
 
   // Reverse navigation returns active mark to the user prompt message.
-  await page.keyboard.press("Shift+Meta+g");
+  await page.keyboard.press(e2eChord("Mod+Shift+G").press);
   await expect(findCount).toHaveText(/^1 of 2$/);
   await expect.poll(activeMarkContext).toMatchObject({
     index: "0",

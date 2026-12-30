@@ -3,17 +3,13 @@ import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { runFixtureGit } from "./fixtures/git-fixture.ts";
 import { modelIndependentWebE2e, openProjectFilesFixture } from "./helpers.ts";
+import { e2eChord } from "./shortcuts.ts";
 
 const GIT_IDENTITY = { name: "Files test", email: "files@example.test" };
+const REOPEN_CLOSED_TAB = e2eChord("Mod+Shift+T");
 
 function git(root: string, ...args: string[]) {
   runFixtureGit(root, args, { identity: GIT_IDENTITY });
-}
-
-async function appMod(page: Page): Promise<string> {
-  return (await page.evaluate(() => "__TAURI_INTERNALS__" in window))
-    ? "ControlOrMeta"
-    : "Meta";
 }
 
 async function fileAction(page: Page, name: string, action: string) {
@@ -67,7 +63,7 @@ modelIndependentWebE2e("git project folder: rename open file, save, and reopen c
   await page.getByTestId("files-tab-close").click();
   await expect(page.getByTestId("files-tab")).toHaveCount(0);
 
-  await page.keyboard.press(`${await appMod(page)}+Shift+T`);
+  await page.keyboard.press(REOPEN_CLOSED_TAB.press);
   await expect(page.getByTestId("files-tab").filter({ hasText: renamed })).toBeVisible();
   await expect(crumb.getByRole("button", { name: renamed, exact: true })).toHaveAttribute("data-path", renamed);
   await expect(page.getByTestId("files-editor-host").filter({ visible: true })).toContainText("Saved in a real Git project.");
