@@ -156,7 +156,7 @@ func TestFailedPromotionLeavesDocumentUnchanged(t *testing.T) {
 
 func TestHeldPromotionWinsExternalObservationRace(t *testing.T) {
 	f := newExternalFixture(t, map[string]string{"a.txt": "base\n"})
-	f.service.SetSourcePaths(projectsource.NewSourceMutationService(f.store.db, sourceledger.New(f.store.db, t.TempDir(), sourceledger.Timing{})).Paths)
+	f.service.SetSourceMutations(projectsource.NewSourceMutationService(f.store.db, sourceledger.New(f.store.db, t.TempDir(), sourceledger.Timing{})))
 	document := f.open(t, "a.txt")
 	hold := holdPromoted(t, f, "a.txt")
 	f.write(t, "a.txt", "base\npromoted\n")

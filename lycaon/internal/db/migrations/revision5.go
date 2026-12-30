@@ -40,7 +40,7 @@ func Revision5() Step {
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
 		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
 		PromotionRecoveryState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
-		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0))
+		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), DocumentEntries())
 }
 
 func composeStep(step Step, parts ...Part) Step {

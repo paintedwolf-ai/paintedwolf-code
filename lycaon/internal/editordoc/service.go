@@ -7,9 +7,11 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 )
 
@@ -17,6 +19,12 @@ type Ledger interface {
 	sourceledger.FileTracker
 	Prepare(context.Context, []sourceledger.RecordInput) (sourceledger.PreparedRecording, error)
 	PrepareHeldEdit(context.Context, sourceledger.HeldEdit) (sourceledger.PreparedHeldEdit, error)
+	OnDocumentsMoved(func(context.Context, []db.MovedEditorDocument))
+}
+
+// sourceOperations answers for file operations that are not recorded yet.
+type sourceOperations interface {
+	UnsettledOperation(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (operationID string, err error)
 }
 
 type serviceCore struct {
@@ -25,6 +33,7 @@ type serviceCore struct {
 	ledger        Ledger
 	history       *sourceledger.History
 	sourcePaths   *projectsource.SourcePaths
+	operations    sourceOperations
 	roots         RootSource
 	ops           sync.RWMutex
 	docLocks      keyedLocks
@@ -95,8 +104,9 @@ type LifecycleService struct {
 type filesystemSynchronizer struct{ s *Service }
 type externalReconciler struct{ s *Service }
 
-func (l *LifecycleService) SetSourcePaths(paths *projectsource.SourcePaths) {
-	l.s.sourcePaths = paths
+// SetSourceMutations connects the documents to the operations on their files.
+func (l *LifecycleService) SetSourceMutations(mutations *projectsource.SourceMutationService) {
+	l.s.sourcePaths, l.s.operations = mutations.Paths, mutations
 }
 
 // Change describes the projection needed after one document transition.
@@ -152,6 +162,7 @@ func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootS
 	s.LifecycleService.s = s
 	s.filesystemSynchronizer.s = s
 	s.externalReconciler.s = s
+	ledger.OnDocumentsMoved(s.documentsMoved)
 	return s
 }
 

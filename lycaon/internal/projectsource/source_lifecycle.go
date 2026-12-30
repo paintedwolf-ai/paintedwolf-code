@@ -1,7 +1,6 @@
 package projectsource
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -28,18 +27,11 @@ type SourceLifecycleResult struct {
 	Path   string
 }
 
-// SourceRenamePlan is a validated same-root move.
-type SourceRenamePlan struct {
-	OperationID      string
-	RootID, From, To string
-}
-
 // SourceRenameRequest is one same-root rename or move.
 type SourceRenameRequest struct {
 	RootID    string
 	From      string
 	To        string
-	Prepare   func(context.Context, SourceRenamePlan) error
 	SessionID string
 	Turn      int
 }

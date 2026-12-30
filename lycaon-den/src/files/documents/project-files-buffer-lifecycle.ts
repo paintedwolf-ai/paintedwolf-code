@@ -434,6 +434,7 @@ export function retargetFilesBufferStoreUnderPath(
   toPath: string,
   toRootId = rootId,
   worktreeId?: string,
+  staying: readonly string[] = [],
 ): void {
   const scopedWorktree = worktreeId?.trim() || undefined;
   ensureProject(projectId);
@@ -446,7 +447,7 @@ export function retargetFilesBufferStoreUnderPath(
         if (!buf || buf.rootId !== rootId) continue;
         if (linkedCheckoutWorktreeId(buf) !== scopedWorktree) continue;
         if (buf.source || isWorkerFileBuffer(buf)) continue; // Scoped and worker views retain their address.
-        const nextPath = retargetPathUnderPath(buf.path, fromPath, toPath);
+        const nextPath = retargetPathUnderPath(buf.path, fromPath, toPath, staying);
         if (nextPath == null) continue;
         updates.push({ oldKey: key, buf: { ...buf, rootId: toRootId, path: nextPath } });
       }

@@ -51,6 +51,8 @@ type DeleteInput struct {
 	DirectoriesOnly bool
 	Recursive       bool
 	Force           bool
+	// movedTo is where the one selected entry was copied before its removal.
+	movedTo string
 }
 
 // DeleteResult lists removed entries in removal order, including the entries
@@ -82,6 +84,8 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 		if err != nil {
 			return result, err
 		}
+		target := resolvedMutationTarget(resolved)
+		target.MovedTo = in.movedTo
 		info, err := os.Lstat(resolved.Abs)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -119,7 +123,7 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 				} else if resolved.ScopeRel != "" {
 					displayPath = filepath.ToSlash(resolved.ScopeRel)
 				}
-				if err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary, in.Memory); err != nil {
+				if err := removeAgentTree(ctx, tctx, target, displayPath, summary, in.Memory); err != nil {
 					return result, fmt.Errorf("delete %s: %w", relSlash, err)
 				}
 				result.Deleted = append(result.Deleted, summary.deleted...)
@@ -129,7 +133,6 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 			}
 		}
 		removed := removedText(ctx, tctx, resolved, info)
-		target := resolvedMutationTarget(resolved)
 		kind := fseffect.RemoveFile
 		if info.IsDir() {
 			kind = fseffect.RemoveFolder

@@ -7,7 +7,6 @@ import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import type { SourceChange } from "../../api/types.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
-import { retargetOpenFilesUnderPath } from "./project-files-retarget.ts";
 import { activeProjectWorktreeIds, linkedCheckoutWorktreeId, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
 
 export type LifecycleClient = Pick<
@@ -75,30 +74,17 @@ export function resolveRootRenameCheckout(projectId: string, rootId: string): Re
 export async function renameSourcePath(
   client: LifecycleClient,
   projectId: string,
-  args: { rootId: string; from: string; to: string; isDir: boolean; operationId?: string; retry?: boolean; retryCheckout?: ResolvedRenameCheckout },
+  args: { rootId: string; from: string; to: string; isDir: boolean; operationId?: string; retry?: boolean },
   hooks: LifecycleHooks,
   sessionId?: string,
 ): Promise<ProjectSourceLifecycleResponse> {
   const operationId = args.operationId ?? crypto.randomUUID();
   const req = { operation_id: operationId, root_id: args.rootId, from: args.from, to: args.to };
-  const initialCheckout = args.retry ? (args.retryCheckout ?? { known: false }) : resolveRootRenameCheckout(projectId, args.rootId);
-  let pickedWorktrees: readonly string[] | undefined;
   const res = args.retry
     ? await client.retrySourceOperation(projectId, operationId) as ProjectSourceLifecycleResponse
-    : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) => {
-      pickedWorktrees = wt;
-      return wt
-        ? client.renameProjectSource(projectId, req, sessionId, wt)
-        : client.renameProjectSource(projectId, req, sessionId);
-    });
-  const resolvedCheckout: ResolvedRenameCheckout = args.retry
-    ? initialCheckout
-    : pickedWorktrees && pickedWorktrees.length > 0 && !workspaceRootCheckout(projectId, args.rootId)
-      ? { known: false }
-      : initialCheckout;
-  if (resolvedCheckout.known) {
-    retargetOpenFilesUnderPath(projectId, args.rootId, args.from, res.path, args.rootId, resolvedCheckout.worktreeId);
-  }
+    : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) => wt
+      ? client.renameProjectSource(projectId, req, sessionId, wt)
+      : client.renameProjectSource(projectId, req, sessionId));
   hooks.confirmChange({
     root_id: res.root_id,
     path: res.path,

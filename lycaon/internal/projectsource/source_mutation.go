@@ -217,6 +217,9 @@ func (s *SourceMutationService) execute(ctx context.Context, operationID, projec
 	if s == nil || strings.TrimSpace(operationID) == "" {
 		return nil, fmt.Errorf("source mutation operation id required")
 	}
+	if err := s.settleStoppedMoves(ctx, projectID); err != nil {
+		return nil, err
+	}
 	s.History.policyMu.RLock()
 	defer s.History.policyMu.RUnlock()
 	unlock, err := s.operationLocks.Acquire(ctx, operationID)
@@ -255,6 +258,12 @@ func (s *SourceMutationService) execute(ctx context.Context, operationID, projec
 		return append(json.RawMessage(nil), row.Response...), nil
 	}
 	defer release()
+	if row.Status == SourceMutationPrepared {
+		if err := s.admitMove(ctx, row); err != nil {
+			row.Status, row.Error = SourceMutationFailed, err.Error()
+			return nil, errors.Join(err, s.Journal.update(context.WithoutCancel(ctx), row))
+		}
+	}
 	return s.resume(ctx, row)
 }
 

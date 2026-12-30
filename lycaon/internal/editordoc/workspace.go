@@ -290,6 +290,7 @@ func (o documentOpener) openObservedDocument(ctx context.Context, p *project.Pro
 	} else if err := s.store.MarkOpened(ctx, d.ID, time.Now()); err != nil {
 		return nil, err
 	}
+	s.noteEntry(ctx, p, d)
 	return s.admitDocument(ctx, d, clientID, options)
 }
 

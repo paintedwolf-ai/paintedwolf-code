@@ -274,6 +274,20 @@ describe("buffer-live lifecycle + divergence", () => {
     expect(state.byKey[key]).toBeUndefined();
   });
 
+  it("keeps the tab of a document that stayed behind", () => {
+    const stays = openLoaded("src/taken.ts", "body");
+    openLoaded("src/a.ts", "body");
+    applyFilesBufferDraft(PROJECT, stays, "unsaved");
+    applyBufferSourceChanged(
+      PROJECT,
+      evt({ op: "rename", path: "lib", from_path: "src", is_dir: true, staying_documents: ["src/taken.ts"] }),
+    );
+
+    const state = projectFilesState(PROJECT);
+    expect(Object.values(state.byKey).map((buf) => buf.path).sort()).toEqual(["lib/a.ts", "src/taken.ts"]);
+    expect(filesBufferText(state.byKey[stays]!)).toBe("unsaved");
+  });
+
   it("moves a dirty buffer to the destination root", () => {
     const key = openLoaded("src/old.ts", "body");
     applyFilesBufferDraft(PROJECT, key, "unsaved");
