@@ -3,10 +3,8 @@ package policyfacts
 import (
 	"context"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -40,7 +38,7 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	gc.Execution.ProcessRunning = obs.Running
 	gc.Execution.SettledProcesses = int64(obs.SettledProcesses)
 	observeSandboxRefusals(gc, obs.Refusals)
-	gc.Execution.GHCredentialStoreRefused = len(gc.Refusals.RefusedCredentialStorePaths) > 0 && hasFailedExecutableStage(obs.FailedStages, "gh")
+	gc.Execution.GHCredentialStoreRefused = len(gc.Refusals.RefusedCredentialStorePaths) > 0 && slices.Contains(obs.FailedCredentialReaders, "gh")
 	data := map[string]any{"tool": gc.Invocation.Tool}
 	if dest := obs.Destination; dest != "" {
 		data["destination"] = dest
@@ -96,25 +94,6 @@ func observeSSHRecovery(gc *oar.GuardContext, recoveries []confine.SSHRecoveryOb
 		}
 		return
 	}
-}
-
-func hasFailedExecutableStage(stages []string, wantBase string) bool {
-	for _, stage := range stages {
-		fields := strings.Fields(stage)
-		for _, token := range fields {
-			if strings.Contains(token, "=") && !strings.HasPrefix(token, "/") && !strings.HasPrefix(token, "./") {
-				continue
-			}
-			if token == "external" || token == "--" {
-				continue
-			}
-			if strings.Trim(filepath.Base(token), `"'`) == wantBase {
-				return true
-			}
-			break
-		}
-	}
-	return false
 }
 
 func observeGitTransport(gc *oar.GuardContext, transports []confine.GitTransportObservation, data map[string]any) {
