@@ -124,7 +124,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 	t.Run("compaction_texts_name_the_route_their_reader_has", func(t *testing.T) {
 		t.Parallel()
 		gr := prompts.NewGuidanceRenderer(s.Engine())
-		withheld := recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}
+		withheld := recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 		for ref, occ := range map[string]map[string]any{
 			"compaction/continuation-record": {
 				"level": "references", "omitted_through_ord": 8, "through_ord": 10,

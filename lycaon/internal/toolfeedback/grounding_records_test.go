@@ -28,8 +28,8 @@ func TestGroundingRejectionsReadRecordsOnlyWhenReadable(t *testing.T) {
 	} {
 		for name, reach := range map[string]*toolreach.Request{
 			"readable":   new(promptstest.RecordsReach(t, recordrelations.Reach{}, "command", "recall")),
-			"recall":     new(promptstest.RecordsReach(t, recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}, "command", "recall")),
-			"withheld":   new(promptstest.RecordsReach(t, recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}, "command")),
+			"recall":     new(promptstest.RecordsReach(t, recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}, "command", "recall")),
+			"withheld":   new(promptstest.RecordsReach(t, recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}, "command")),
 			"no command": new(promptstest.StockToolReach(t, "read")),
 			"no request": nil,
 		} {

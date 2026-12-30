@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -29,8 +28,8 @@ func (p programEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string)
 	return ctx, p.effects, nil
 }
 
-func (programEffectPolicy) TurnRecordsReach(context.Context, string, hitl.ActionScope, recordrelations.Topology) (recordrelations.Reach, error) {
-	return recordrelations.Reach{}, nil
+func (programEffectPolicy) ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool) {
+	return recordrelations.Reach{}, true
 }
 
 func (programEffectPolicy) CommandOperationAllowed(context.Context, string, string, string) (bool, error) {

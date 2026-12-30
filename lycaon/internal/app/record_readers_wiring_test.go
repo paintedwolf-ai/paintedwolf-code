@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -11,22 +10,17 @@ import (
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/board"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
-	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow"
@@ -168,13 +162,6 @@ func TestWorkflowPhasesListTheActiveRunsManifest(t *testing.T) {
 func TestProfileWithholdsCoordinationRecordsFromPromptAndSQL(t *testing.T) {
 	readers := &recordrelations.Readers{}
 	bindCoordinatorReaders(t, readers)
-	approvals, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.json"))
-	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	profileService := profiles.New(nil, nil, nil)
-	gate := settings.NewRuleApprovalGate(approvals, settingstest.EmptySources())
-	profileService.SetRecordRules(func(ctx context.Context, scope hitl.ActionScope) (map[recordrelations.Kind]bool, map[recordrelations.Kind]bool, error) {
-		return recordaccess.KindRules(ctx, gate, scope)
-	})
 	sess := &api.Session{ID: "sess-coord", ProjectID: "proj-1", WorkspacePath: t.TempDir()}
 	profile := recordsWorkerProfile()
 	profile.ID = prompts.CoordinatorProfileID

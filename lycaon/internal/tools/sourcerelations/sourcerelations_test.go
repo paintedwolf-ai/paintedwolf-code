@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -23,12 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type allowAllApprovalGate struct{ hitl.ApprovalGate }
-
-func (allowAllApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
-	return nil, nil
-}
 
 func newLedgerFixture(t *testing.T) (*sourceledger.Store, db.Handle, string, tools.ToolContext) {
 	t.Helper()
@@ -51,7 +44,7 @@ func newLedgerFixture(t *testing.T) (*sourceledger.Store, db.Handle, string, too
 
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "p1", SessionID: "s1"},
-		Host:     tools.InvocationHost{SessionOutputDir: outputDir, RecordsApprovalGate: allowAllApprovalGate{}},
+		Host:     tools.InvocationHost{SessionOutputDir: outputDir},
 		Source: tools.InvocationSource{
 			Roots:        []projectroot.RootRef{root},
 			ActiveRootID: "r1",
@@ -80,21 +73,6 @@ func (s staticBoundary) ProfileRecordsReach(_ context.Context, _, _ string, top 
 		return recordrelations.Reach{}, false
 	}
 	out := s.reach
-	out.Topology = top
-	return out, true
-}
-
-func (s staticBoundary) RecordsReach(_ context.Context, _, _ string, denied, asked map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool) {
-	if !s.profileOK {
-		return recordrelations.Reach{}, false
-	}
-	out := s.reach
-	if len(denied) > 0 {
-		out.DeniedKinds = denied
-	}
-	if len(asked) > 0 {
-		out.AskKinds = asked
-	}
 	out.Topology = top
 	return out, true
 }
@@ -153,7 +131,6 @@ func newVersionFixture(t *testing.T) *versionFixture {
 	}))
 
 	f := &versionFixture{outputDir: outputDir, tctx: tctx, readers: &recordrelations.Readers{}}
-	f.tctx.Host.RecordsApprovalGate = allowAllApprovalGate{}
 	sourcerelations.BindRoot(f.readers, sourcerelations.RootConfig{
 		ProjectID: "p1",
 		SessionID: "s1",
@@ -241,7 +218,6 @@ func TestCachedVersionStillNeedsCurrentAuthority(t *testing.T) {
 		authority sourcerelations.VersionAuthority
 		// hidden refusals look like a missing file; the rest name the refusal.
 		hidden         bool
-		approvalNeeded bool
 		code           policycode.Code
 	}{
 		{name: "no evaluator", authority: sourcerelations.ResolveVersionAuthority(t.Context(), nil, f.tctx)},
@@ -249,8 +225,7 @@ func TestCachedVersionStillNeedsCurrentAuthority(t *testing.T) {
 		{name: "no visible root", authority: positiveAuth(), hidden: true},
 		{name: "no read scope", authority: sourcerelations.VersionAuthority{Reach: positiveAuth("r1").Reach}},
 		{name: "path denied in a visible root", authority: resolve(staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}, deniedPaths: map[string]bool{"src/server.go": true}}), code: policycode.SurveyPathEscape},
-		{name: "root records denied", authority: resolve(staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds(), DeniedKinds: map[recordrelations.Kind]bool{recordrelations.RootKind: true}}})},
-		{name: "root records need approval", authority: resolve(staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds(), AskKinds: map[recordrelations.Kind]bool{recordrelations.RootKind: true}}}), approvalNeeded: true},
+		{name: "root records denied", authority: resolve(staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := sourcerelations.MaterializeVersionFile(t.Context(), f.tctx, tc.authority, f.outputDir, f.editedPath)

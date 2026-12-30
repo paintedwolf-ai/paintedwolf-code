@@ -53,11 +53,9 @@ type WorkerState struct {
 	WebSearch                bool
 	Vision                   bool
 	CommandExternalHidden    bool
-	// RecordsDenied is a session whose approval rules deny every record kind.
-	RecordsDenied   bool
-	ApprovalPosture gate.Posture
-	TempState       TempState
-	MCPState        MCPState
+	ApprovalPosture          gate.Posture
+	TempState                TempState
+	MCPState                 MCPState
 	// MutationCapable is whether the agent's tool profile in Overlay can mutate.
 	MutationCapable bool
 
@@ -244,11 +242,6 @@ func buildNarrowWorkerSeeds(ctx context.Context, domains *SeedDomains) []WorkerS
 	extHidden := baseMutating
 	extHidden.CommandExternalHidden = true
 	seeds = append(seeds, extHidden)
-
-	// Rules can deny the records to a worker that keeps command and recall.
-	noRecords := baseMutating
-	noRecords.RecordsDenied = true
-	seeds = append(seeds, noRecords)
 
 	// A spawned child has a scratch folder.
 	for _, ts := range []TempState{TempScratchOnly} {
@@ -460,9 +453,6 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 	)
 	pythonHost, pyClass := PythonHostForClass(seed.PythonHostClass, rootCount)
 	pythonHost.Source = toolcontract.PythonSource{Worker: true, OnBranch: onBranch, ReadOnly: parentAsk || !mutCapable}
-	if seed.RecordsDenied {
-		id += "/records=denied"
-	}
 	if seed.PythonHostClass != "" {
 		id += "/py=" + string(pyClass)
 	}
@@ -472,7 +462,7 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 		ID:              id, AgentID: agent.ID, ToolProfile: agent.ToolProfile,
 		Posture: seed.Posture, BranchView: bv, RootCount: rootCount, SecondaryRootGit: seed.SecondaryRootGit,
 		Loading: seed.Loading, ParentSessionMode: seed.ParentSessionMode, ParentUpgradedAskToAgent: seed.ParentUpgradedAskToAgent,
-		WebSearch: seed.WebSearch, Vision: seed.Vision, CommandExternalHidden: seed.CommandExternalHidden, RecordsDenied: seed.RecordsDenied,
+		WebSearch: seed.WebSearch, Vision: seed.Vision, CommandExternalHidden: seed.CommandExternalHidden,
 		ApprovalPosture: seed.ApprovalPosture, TempState: seed.TempState, MCPState: mcpState, MutationCapable: mutCapable,
 		HasGit: hasGit, HasAnyGitRoot: anyGit, OnWorkerBranch: onBranch,
 		SessionScratchDir: scratch,

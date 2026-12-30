@@ -21,7 +21,7 @@ import (
 // about the records of one kind.
 type reachCell struct {
 	worker   bool
-	kind     string // granted, withheld, denied, ask approved, ask refused
+	kind     string // granted, withheld
 	scoped   bool   // the profile's commands may read records only
 	roots    string
 	assigned bool
@@ -33,20 +33,8 @@ func (c reachCell) String() string {
 
 func (c reachCell) reach(kind recordrelations.Kind) *recordrelations.Reach {
 	r := &recordrelations.Reach{Kinds: recordrelations.AllKinds(), CommandExecution: true, LoopbackProbe: true}
-	switch c.kind {
-	case "withheld":
+	if c.kind == "withheld" {
 		delete(r.Kinds, kind)
-	case "denied":
-		delete(r.Kinds, kind)
-		r.DeniedKinds = map[recordrelations.Kind]bool{kind: true}
-	case "ask approved", "ask refused":
-		r.AskKinds = map[recordrelations.Kind]bool{kind: true}
-		r.AdmitAsk = func(context.Context, []recordrelations.Kind, []recordrelations.Name) error {
-			if c.kind == "ask refused" {
-				return recordrelations.ErrAskDenied
-			}
-			return nil
-		}
 	}
 	if c.scoped {
 		r.CommandScope = recordrelations.CommandScopeRecords
@@ -200,7 +188,7 @@ func withheldIn(coverage []recordrelations.CoverageEntry) bool {
 func reachCells() []reachCell {
 	var cells []reachCell
 	for _, worker := range []bool{false, true} {
-		for _, kind := range []string{"granted", "withheld", "denied", "ask approved", "ask refused"} {
+		for _, kind := range []string{"granted", "withheld"} {
 			for _, scoped := range []bool{false, true} {
 				for _, roots := range []string{"", "app", "app lib"} {
 					for _, assigned := range []bool{false, true} {
@@ -227,7 +215,7 @@ func TestRecordsReachSweep(t *testing.T) {
 					"app.db":     newRootLease("app", staticSource{}, readers, reach),
 				}}
 				rows, withheld, err := reachRoutes[route](t, broker, probe)
-				if cell.kind == "withheld" || cell.kind == "denied" || cell.kind == "ask refused" || cell.scoped && !probe.scoped || (cell.worker && !cell.assigned && probe.rel == recordrelations.ReviewSubjects) {
+				if cell.kind == "withheld" || cell.scoped && !probe.scoped || (cell.worker && !cell.assigned && probe.rel == recordrelations.ReviewSubjects) {
 					if shell.Kind(err) != shell.RecordsNotAvailable || len(rows) != 0 {
 						t.Errorf("%s, %s: %q gave %q and %v, want a refusal", route, cell, probe.sql, rows, err)
 					}

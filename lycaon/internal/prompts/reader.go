@@ -45,8 +45,6 @@ type HostFacts struct {
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.
 	SpawnAllowlist []string
-	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
-	DeniedRecordKinds map[recordrelations.Kind]bool
 	// RecordsDatabase is the quoted command word for the session records.
 	RecordsDatabase string
 }
@@ -153,7 +151,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if len(requestable) > 0 {
 		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
 	}
-	recordReach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
+	recordReach := sandbox.ProfileReach(profile, nil,
 		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
 	mode := surfacecatalog.ExecutionMode(surfaceID)
 	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, recordReach)

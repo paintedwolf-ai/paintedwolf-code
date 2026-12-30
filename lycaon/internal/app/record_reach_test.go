@@ -1,8 +1,6 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -17,8 +15,8 @@ import (
 )
 
 // The composed application answers which records a turn may read, for every
-// shipped profile that runs commands, from the profile and the rules in force.
-func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T) {
+// shipped profile that runs commands, from the profile.
+func TestRecordReachFollowsProfileInTheComposedApplication(t *testing.T) {
 	testutil.SkipIfShort(t, "assembles the production tool and session graph")
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-record-reach")
@@ -32,37 +30,22 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load shipped profiles", err)
 
-	// A repository's own rule narrows its sessions without a restart.
-	for _, denied := range []recordrelations.Kind{"", recordrelations.CoordinationKind, recordrelations.SessionKind} {
-		t.Run("denied "+string(denied), func(t *testing.T) {
-			rules := "rules: []\n"
-			if denied != "" {
-				rules = "rules:\n  - category: records\n    pattern: " + string(denied) + "\n    effect: deny\n"
-			}
-			testutil.FailErr(t, "create overlay", os.MkdirAll(filepath.Join(dir, ".paintedwolf"), 0o700))
-			testutil.FailErr(t, "write repository rules", os.WriteFile(filepath.Join(dir, ".paintedwolf", "approvals.yaml"), []byte(rules), 0o600))
-
-			host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess)
-			testutil.FailErr(t, "resolve reader facts", err)
-			if host.DeniedRecordKinds[denied] != (denied != "") {
-				t.Errorf("prompts withhold %v, want %q", host.DeniedRecordKinds, denied)
-			}
-			checked := 0
-			for _, profile := range profiles {
-				if !profile.ToolAllowed("command") {
-					continue
-				}
-				checked++
-				checkProfileRecordReach(t, app, sess, host, profile, denied)
-			}
-			if checked == 0 {
-				t.Fatal("no shipped profile runs commands")
-			}
-		})
+	host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess)
+	testutil.FailErr(t, "resolve reader facts", err)
+	checked := 0
+	for _, profile := range profiles {
+		if !profile.ToolAllowed("command") {
+			continue
+		}
+		checked++
+		checkProfileRecordReach(t, app, sess, host, profile)
+	}
+	if checked == 0 {
+		t.Fatal("no shipped profile runs commands")
 	}
 }
 
-func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, host prompts.HostFacts, profile sandbox.ToolProfile, denied recordrelations.Kind) {
+func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, host prompts.HostFacts, profile sandbox.ToolProfile) {
 	t.Helper()
 	ctx := sandbox.WithSessionID(t.Context(), sess.ID)
 	surface := ""
@@ -88,7 +71,7 @@ func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, ho
 		}[kind]
 		want := false
 		for _, held := range granted {
-			want = want || held == kind && kind != denied
+			want = want || held == kind
 		}
 		statement := []string{"sqlite3", "-readonly", host.RecordsDatabase, "SELECT * FROM " + string(relation)}
 		if got := turn.RecordRelation(string(relation), "", nil); got != want {
@@ -114,7 +97,7 @@ func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, ho
 		t.Errorf("%s: a step may list secrets = %v, holds the secret tools = %v", profile.ID, got, secrets)
 	}
 	// One withheld relation withholds the whole statement.
-	if denied != "" && turn.ProgramInvocation(ctx, "sqlite3", "-readonly", `"$db/records.db"`,
+	if (!turn.RecordRelation("messages", "", nil) || !turn.RecordRelation("workers", "", nil)) && turn.ProgramInvocation(ctx, "sqlite3", "-readonly", `"$db/records.db"`,
 		"SELECT m.message_id FROM messages m JOIN workers w ON w.worker_id = m.worker_id") {
 		t.Errorf("%s: a step joins a withheld relation", profile.ID)
 	}

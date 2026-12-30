@@ -2,13 +2,11 @@ package toolexecution
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -174,22 +172,17 @@ type turnRecords struct{ reach recordrelations.Reach }
 
 func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) (turnRecords, error) {
 	policy, ok := e.policy.(interface {
-		TurnRecordsReach(context.Context, string, hitl.ActionScope, recordrelations.Topology) (recordrelations.Reach, error)
+		ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
 	})
 	if !ok {
 		return turnRecords{}, fmt.Errorf("host records authority required")
 	}
-	reach, err := policy.TurnRecordsReach(ctx, filter.ProfileID, hitl.ActionScope{
-		ProjectID: filter.ProjectID, ProjectDir: filter.ProjectDir, SessionID: sandbox.SessionIDFromContext(ctx),
-	}, filter.RecordTopology)
-	if errors.Is(err, recordrelations.ErrUnavailable) {
-		return noTurnRecords, nil
+	reach, ok := policy.ProfileRecordsReach(ctx, sandbox.SessionIDFromContext(ctx), filter.ProfileID, filter.RecordTopology)
+	if !ok {
+		reach = recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	}
-	return turnRecords{reach: reach}, err
+	return turnRecords{reach: reach}, nil
 }
-
-// noTurnRecords withholds every kind, as a read does without its authority.
-var noTurnRecords = turnRecords{reach: recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}}
 
 func (r turnRecords) relation(name, _ string) bool {
 	return r.reach.CanRead(recordrelations.Name(name))

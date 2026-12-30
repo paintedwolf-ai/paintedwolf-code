@@ -1,13 +1,10 @@
 package recordrelations
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 )
 
 // CommandScope constrains which operations and relations a command surface may reach.
@@ -23,22 +20,12 @@ func ValidCommandScope(s CommandScope) bool {
 	return s == CommandScopeUnscoped || s == CommandScopeRecords
 }
 
-// Reasons a read that needs a person's approval was refused.
-const (
-	ApprovalDenied        = "approval_denied"
-	ApprovalUnanswered    = "approval_unanswered"
-	ApprovalRequired      = "approval_required"
-	ApprovalInTransaction = "approval_in_transaction"
-)
-
 // Reasons a worker was refused a relation it can never have rows of.
 const (
 	OnlyCoordinatorRows = "only_coordinator_rows"
 	OnlyReviewerRows    = "only_reviewer_rows"
 )
 
-// ErrAskDenied reports that a person refused the requested records.
-var ErrAskDenied = errors.New("reading these records was denied")
 // NotAvailableError reports a relation or scope request outside the actor's reach.
 type NotAvailableError struct {
 	Relation Name
@@ -54,10 +41,6 @@ func (e *NotAvailableError) Error() string {
 	}
 	return fmt.Sprintf("record relation %s is not available", e.Relation)
 }
-
-// ErrUnavailable reports that the profile or the approval rules that decide
-// record access cannot be read. Records are then withheld.
-var ErrUnavailable = errors.New("host records authority unavailable")
 
 // Topology carries the actor's session position, lineage, sandbox, root
 // visibility and review assignment. Reach derives solely from these facts and
@@ -92,34 +75,14 @@ func (top Topology) CanSeeCoordinationRow(rel Name, workerID, assignmentID strin
 	}
 }
 
-// AskDecision holds the person's record-read approval decisions for one tool
-// call, shared across every sqlite3 and Python program that runs within it.
-// Concurrent programs serialize on one decision so a shared kind asks once and
-// a refusal stops further questions for the rest of the call.
-type AskDecision struct {
-	mu       sync.Mutex
-	denied   bool
-	approved map[Kind]bool
-}
-
 // Reach pins an actor's effective record-kind, execution-capability, command-scope
 // and topology authority for one invocation.
 type Reach struct {
-	// Kinds lists the allowed record kinds after profile narrowing and deny rules.
+	// Kinds lists the allowed record kinds after profile narrowing.
 	// Nil means all five kinds are allowed.
 	Kinds map[Kind]bool
-	// DeniedKinds lists the kinds a rule withdrew, as distinct from kinds the
-	// profile never granted.
-	DeniedKinds map[Kind]bool
-	AskKinds    map[Kind]bool
 	// Withheld lists relations whose required tool the profile does not allow.
 	Withheld map[Name]bool
-	// AdmitAsk returns nil once a person approves and ErrAskDenied when one
-	// refuses. Any other error means that nobody decided.
-	AdmitAsk func(ctx context.Context, kinds []Kind, rels []Name) error
-	// Ask shares approval decisions across programs in the same tool call.
-	// When nil, CheckAskScope keeps decisions on this Reach alone.
-	Ask              *AskDecision
 	CommandScope     CommandScope
 	RootRelations    []string
 	CommandExecution bool
@@ -146,119 +109,12 @@ func (r Reach) ReaderRole() string {
 
 // AllowedKind reports whether k is within this actor's effective kind set.
 func (r Reach) AllowedKind(k Kind) bool {
-	if r.DeniedKinds[k] {
-		return false
-	}
 	if r.Kinds == nil {
 		return ValidKind(k)
 	}
 	return r.Kinds[k]
 }
 
-// NeedsApproval reports whether an ask approval rule applies to k.
-func (r Reach) NeedsApproval(k Kind) bool {
-	if r.AskKinds == nil || !r.AskKinds[k] {
-		return false
-	}
-	if r.Ask == nil {
-		return true
-	}
-	r.Ask.mu.Lock()
-	approved := r.Ask.approved[k]
-	r.Ask.mu.Unlock()
-	return !approved
-}
-
-// CheckAskScope asks for every requested kind that still needs approval, in one
-// question, before any reader runs. Decisions hold for the whole tool call:
-// an approved kind is not asked again, a kind that no card has named yet asks
-// once more, and after a refusal nothing more is asked in that call. No answer
-// is not a decision, so a later read may ask again. Ask only while no statement
-// time runs and no transaction is open.
-func (r *Reach) CheckAskScope(ctx context.Context, kinds []Kind, rels []Name) error {
-	if r == nil {
-		return nil
-	}
-	if r.Ask == nil {
-		r.Ask = &AskDecision{}
-	}
-	state := r.Ask
-	state.mu.Lock()
-	defer state.mu.Unlock()
-
-	pending := r.pendingApprovalLocked(state, kinds)
-	if len(pending) == 0 {
-		return nil
-	}
-	rels = slices.DeleteFunc(slices.Clone(rels), func(rel Name) bool {
-		if rel == "" {
-			return true
-		}
-		meta, ok := Lookup(string(rel))
-		return !ok || !slices.Contains(pending, meta.Kind)
-	})
-	slices.Sort(rels)
-	rels = slices.Compact(rels)
-	var first Name
-	if len(rels) > 0 {
-		first = rels[0]
-	}
-	if state.denied {
-		return r.unapproved(pending[0], first, ApprovalDenied)
-	}
-	if r.AdmitAsk == nil {
-		return r.unapproved(pending[0], first, ApprovalRequired)
-	}
-	if err := r.AdmitAsk(ctx, pending, rels); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if !errors.Is(err, ErrAskDenied) {
-			return r.unapproved(pending[0], first, ApprovalUnanswered)
-		}
-		state.denied = true
-		return r.unapproved(pending[0], first, ApprovalDenied)
-	}
-	if state.approved == nil {
-		state.approved = map[Kind]bool{}
-	}
-	for _, k := range pending {
-		state.approved[k] = true
-	}
-	return nil
-}
-
-// RequireApproval refuses a read of kind that still needs approval, without
-// asking. absent is the reason to give while nobody has decided.
-func (r *Reach) RequireApproval(kind Kind, rel Name, absent string) error {
-	if r == nil || !r.NeedsApproval(kind) {
-		return nil
-	}
-	reason := absent
-	if r.Ask != nil {
-		r.Ask.mu.Lock()
-		if r.Ask.denied {
-			reason = ApprovalDenied
-		}
-		r.Ask.mu.Unlock()
-	}
-	return r.unapproved(kind, rel, reason)
-}
-
-func (r *Reach) pendingApprovalLocked(state *AskDecision, kinds []Kind) []Kind {
-	var pending []Kind
-	for _, k := range kinds {
-		if r.AskKinds != nil && r.AskKinds[k] && !state.approved[k] && !slices.Contains(pending, k) {
-			pending = append(pending, k)
-		}
-	}
-	slices.Sort(pending)
-	return pending
-}
-
-func (r *Reach) unapproved(kind Kind, rel Name, reason string) *NotAvailableError {
-	return &NotAvailableError{Relation: rel, Kind: kind, Reader: r.ReaderRole(), Reason: reason}
-}
 // AllowedRootOwner reports whether owner is expanded by RootRelations.
 func (r Reach) AllowedRootOwner(owner string) bool {
 	return slices.Contains(r.RootRelations, owner)
@@ -328,7 +184,7 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	case ExecutionLoopbackProbe:
 		// Readiness probes do not require the broader sandbox kind,
 		// unless an explicit deny rule blocks the kind.
-		allowed = r.LoopbackProbe && !r.DeniedKinds[rel.Kind]
+		allowed = r.LoopbackProbe
 	}
 	if !allowed {
 		return false, &NotAvailableError{Relation: rel.Name, Kind: rel.Kind, Reader: r.ReaderRole()}

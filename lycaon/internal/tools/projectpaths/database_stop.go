@@ -89,14 +89,6 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 				data["records_only_coordinator"] = true
 			case recordrelations.OnlyReviewerRows:
 				data["records_only_reviewer"] = true
-			case recordrelations.ApprovalDenied:
-				data["records_approval_denied"] = true
-			case recordrelations.ApprovalUnanswered:
-				data["records_approval_unanswered"] = true
-			case recordrelations.ApprovalRequired:
-				data["records_approval_required"] = true
-			case recordrelations.ApprovalInTransaction:
-				data["records_approval_in_transaction"] = true
 			}
 		}
 		code = policycode.CommandRecordsNotAvailable

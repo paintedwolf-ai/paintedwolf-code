@@ -65,7 +65,6 @@ type WorkerSeed struct {
 	WebSearch                bool
 	Vision                   bool
 	CommandExternalHidden    bool
-	RecordsDenied            bool
 	ApprovalPosture          gate.Posture
 	TempState                TempState
 	MCPState                 MCPState

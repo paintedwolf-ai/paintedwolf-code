@@ -30,7 +30,7 @@ func TestDerivedRecordReadsPrepareOnlyForReadersWhoHoldTheKind(t *testing.T) {
 			if !CanRun(t.Context(), words, recordrelations.Reach{CommandExecution: true, LoopbackProbe: true}) {
 				t.Errorf("a reader of every kind cannot run %q", words[3])
 			}
-			withheld := recordrelations.Reach{CommandExecution: true, LoopbackProbe: true, DeniedKinds: map[recordrelations.Kind]bool{rel.Kind: true}}
+			withheld := recordrelations.Reach{CommandExecution: true, Kinds: map[recordrelations.Kind]bool{}}
 			if CanRun(t.Context(), words, withheld) {
 				t.Errorf("a reader without %s records can run %q", rel.Kind, words[3])
 			}

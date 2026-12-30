@@ -29,7 +29,7 @@ func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 	contractcheck.FailErr(t, "oar loader", err)
 	rules, err := loader.LoadEffectivePolicyWithCatalog(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load stock policy", err)
-	withheld := recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}
+	withheld := recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	readers := []struct {
 		name           string
 		reach          toolreach.Request

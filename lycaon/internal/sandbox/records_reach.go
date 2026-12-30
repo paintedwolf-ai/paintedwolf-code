@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"context"
-	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -16,30 +15,17 @@ func (b *Boundary) ProfileRecordsReach(
 	session, profile string,
 	topology recordrelations.Topology,
 ) (recordrelations.Reach, bool) {
-	return b.RecordsReach(ctx, session, profile, nil, nil, topology)
-}
-
-// RecordsReach intersects the live and pinned profiles under the denied and
-// asked kinds. Neither can restore access withheld by the other.
-func (b *Boundary) RecordsReach(
-	ctx context.Context,
-	session, profile string,
-	denied, asked map[recordrelations.Kind]bool,
-	topology recordrelations.Topology,
-) (recordrelations.Reach, bool) {
 	live, frozen, ok := b.resolveProfiles(ctx, session, profile)
 	if !ok {
 		return recordrelations.Reach{}, false
 	}
-	return ProfileReach(live, frozen, denied, asked, topology), true
+	return ProfileReach(live, frozen, topology), true
 }
 
-// ProfileReach is what a profile may read of the host records under the denied
-// and asked kinds. A frozen profile only narrows the live one.
+// ProfileReach narrows the live profile by the frozen one.
 func ProfileReach(
 	live ToolProfile,
 	frozen *ToolProfile,
-	denied, asked map[recordrelations.Kind]bool,
 	topology recordrelations.Topology,
 ) recordrelations.Reach {
 	kinds := ProfileRecordKinds(live)
@@ -76,8 +62,6 @@ func ProfileReach(
 
 	return recordrelations.Reach{
 		Kinds:            kinds,
-		DeniedKinds:      maps.Clone(denied),
-		AskKinds:         maps.Clone(asked),
 		Withheld:         relationsWithoutTool(live, frozen),
 		CommandScope:     scope,
 		RootRelations:    rootRelations,

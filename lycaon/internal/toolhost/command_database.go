@@ -331,8 +331,6 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		if err != nil {
 			return nil, err
 		}
-		reach.AdmitAsk = tc.Host.RecordsAdmitAsk
-		reach.Ask = tc.Host.RecordsAskDecision
 		return &reach, nil
 	}
 	if _, err := resolveReach(parent); err != nil {

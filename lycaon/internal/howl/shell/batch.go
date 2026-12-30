@@ -26,15 +26,7 @@ type batch struct {
 
 func (s *session) script(ctx context.Context, r io.Reader) error {
 	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true, line: s.progress.lines + 1}
-	err := b.run(ctx, s, func(first int, line string) error {
-		s.begin(ctx, first, line)
-		return s.dot(ctx, line)
-	}, func(first int, started bool, text string, start int, toks []string) error {
-		if started {
-			s.begin(ctx, first, text[start:])
-		}
-		return s.statement(ctx, text, toks)
-	})
+	err := b.run(ctx, s)
 	if err != nil && b.hasSQL {
 		// This input stopped before statement or dot could count it.
 		s.statements++
@@ -43,15 +35,6 @@ func (s *session) script(ctx context.Context, r io.Reader) error {
 	// Each command argument starts a line of its own.
 	s.progress.lines = b.line
 	return err
-}
-
-func (s *session) scanScript(ctx context.Context, r io.Reader, onDot func(line string) error, onStmt func(text string, toks []string) error) error {
-	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true}
-	return b.run(ctx, s, func(_ int, line string) error {
-		return onDot(line)
-	}, func(_ int, _ bool, text string, _ int, toks []string) error {
-		return onStmt(text, toks)
-	})
 }
 
 // sql marks the first token of a statement, after any leading comment.
@@ -104,7 +87,7 @@ func (b *batch) scriptText() (string, error) {
 	return text, nil
 }
 
-func (b *batch) run(ctx context.Context, s *session, onDot func(first int, line string) error, onStmt func(first int, started bool, text string, start int, toks []string) error) error {
+func (b *batch) run(ctx context.Context, s *session) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -141,7 +124,8 @@ func (b *batch) run(ctx context.Context, s *session, onDot func(first int, line 
 			line := strings.TrimRight(text, "\r\n")
 			b.text.Reset()
 			b.hasSQL = false
-			if err := onDot(b.first, line); err != nil {
+			s.begin(ctx, b.first, line)
+			if err := s.dot(ctx, line); err != nil {
 				return err
 			}
 			continue
@@ -190,7 +174,7 @@ func (b *batch) run(ctx context.Context, s *session, onDot func(first int, line 
 				b.sql()
 			}
 		case ch == ';':
-			if err := b.flush(ctx, s, true, onStmt); err != nil {
+			if err := b.flush(ctx, s, true); err != nil {
 				return err
 			}
 		case ch == '\'' || ch == '"' || ch == '\x60' || ch == '[':
@@ -204,11 +188,11 @@ func (b *batch) run(ctx context.Context, s *session, onDot func(first int, line 
 		}
 	}
 	if b.hasSQL {
-		return b.flush(ctx, s, false, onStmt)
+		return b.flush(ctx, s, false)
 	}
 	return nil
 }
-func (b *batch) flush(ctx context.Context, s *session, terminated bool, onStmt func(first int, started bool, text string, start int, toks []string) error) error {
+func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	text, err := b.scriptText()
 	if err != nil {
 		return err
@@ -223,5 +207,8 @@ func (b *batch) flush(ctx context.Context, s *session, terminated bool, onStmt f
 	b.text.Reset()
 	started := b.hasSQL
 	b.hasSQL = false
-	return onStmt(b.first, started, text, b.start, toks)
+	if started {
+		s.begin(ctx, b.first, text[b.start:])
+	}
+	return s.statement(ctx, text, toks)
 }

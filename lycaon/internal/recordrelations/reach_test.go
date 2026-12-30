@@ -1,10 +1,7 @@
 package recordrelations_test
 
 import (
-	"context"
 	"slices"
-	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -426,61 +423,5 @@ func TestFilterReadRowsWorkerNarrowedExactIDOnUnfilteredRows(t *testing.T) {
 		if withheld != tc.wantWithheld {
 			t.Errorf("%s: withheld = %t, want %t", tc.name, withheld, tc.wantWithheld)
 		}
-	}
-}
-
-func TestAskDecisionSerializesConcurrentCallers(t *testing.T) {
-	shared := &recordrelations.AskDecision{}
-	entered := make(chan struct{}, 1)
-	release := make(chan struct{})
-	var calls atomic.Int32
-
-	makeReach := func() recordrelations.Reach {
-		return recordrelations.Reach{
-			Kinds:    recordrelations.AllKinds(),
-			AskKinds: map[recordrelations.Kind]bool{recordrelations.ReviewKind: true},
-			Ask:      shared,
-			AdmitAsk: func(context.Context, []recordrelations.Kind, []recordrelations.Name) error {
-				calls.Add(1)
-				entered <- struct{}{}
-				<-release
-				return nil
-			},
-		}
-	}
-
-	r1 := makeReach()
-	r2 := makeReach()
-	errs := make([]error, 2)
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		errs[0] = r1.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind}, []recordrelations.Name{recordrelations.ReviewRuns})
-	}()
-
-	<-entered
-	secondDone := make(chan struct{})
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer close(secondDone)
-		errs[1] = r2.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind}, []recordrelations.Name{recordrelations.ReviewRuns})
-	}()
-
-	select {
-	case <-secondDone:
-		t.Fatal("second caller returned while first AdmitAsk was still in flight")
-	default:
-	}
-
-	close(release)
-	wg.Wait()
-
-	if errs[0] != nil || errs[1] != nil {
-		t.Fatalf("concurrent CheckAskScope errors = %v, want [nil nil]", errs)
-	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("AdmitAsk calls = %d, want 1", got)
 	}
 }

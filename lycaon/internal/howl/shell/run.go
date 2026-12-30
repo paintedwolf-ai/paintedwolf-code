@@ -79,22 +79,9 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	s.bindings = map[string]any{}
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
-			if s.records.HasAnyAsk() {
-				var buf []byte
-				buf, err = io.ReadAll(io.LimitReader(in.Stdin, int64(sqlconn.MaxSQL*MaxStatements)+1))
-				if err == nil && len(buf) > sqlconn.MaxSQL*MaxStatements {
-					err = fail(BudgetExceeded, "script exceeds input limit")
-				}
-				if err == nil {
-					s.scripts = []string{string(buf)}
-					err = s.script(ctx, bytes.NewReader(buf))
-				}
-			} else {
-				err = s.script(ctx, in.Stdin)
-			}
+			err = s.script(ctx, in.Stdin)
 		}
 	} else {
-		s.scripts = opts.Statements
 		for _, text := range opts.Statements {
 			if err = s.script(ctx, strings.NewReader(text)); err != nil {
 				break
@@ -115,43 +102,6 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 
 var errQuit = errors.New("end of SQLite input")
 
-type stmtClass int
-
-const (
-	stmtEmpty stmtClass = iota
-	stmtAttach
-	stmtMetadata
-	stmtSQL
-)
-
-type stmtDispatch struct {
-	class   stmtClass
-	attach  attachRequest
-	metaDB  string
-	metaSQL string
-}
-
-// classifyStatement performs side-effect-free statement classification and
-// static admission shared by preflight and execution.
-func (s *session) classifyStatement(toks []string) (stmtDispatch, error) {
-	if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
-		return stmtDispatch{class: stmtEmpty}, nil
-	}
-	switch admit.Fold(toks[0]) {
-	case "attach", "detach":
-		req, err := s.admitAttach(toks)
-		return stmtDispatch{class: stmtAttach, attach: req}, err
-	}
-	db, query, err := metadataQuery(toks)
-	if err != nil {
-		return stmtDispatch{class: stmtMetadata}, err
-	}
-	if query != "" {
-		return stmtDispatch{class: stmtMetadata, metaDB: db, metaSQL: query}, nil
-	}
-	return stmtDispatch{class: stmtSQL}, nil
-}
-
 func (s *session) statement(ctx context.Context, text string, toks []string) error {
 	if len(toks) == 0 || len(toks) == 1 && toks[0] == ";" {
 		return nil
@@ -163,22 +113,22 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
-	if err := s.askAhead(ctx, text, toks); err != nil {
-		return err
-	}
 	err := sqlconn.Meter(ctx, s.store.c, func(ctx context.Context) error {
-		d, err := s.classifyStatement(toks)
+		switch admit.Fold(toks[0]) {
+		case "attach", "detach":
+			req, err := s.admitAttach(toks)
+			if err != nil {
+				return err
+			}
+			clear(s.store.evaluated)
+			return s.executeAttach(ctx, req)
+		}
+		db, query, err := metadataQuery(toks)
 		if err != nil {
 			return err
 		}
-		switch d.class {
-		case stmtEmpty:
-			return nil
-		case stmtAttach:
-			clear(s.store.evaluated)
-			return s.executeAttach(ctx, d.attach)
-		case stmtMetadata:
-			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
+		if query != "" {
+			return s.withTemp(ctx, func() error { return s.metadata(ctx, db, query) })
 		}
 		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 		if err != nil {
@@ -201,9 +151,6 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 
 // executePlan runs one compiled statement for the command and the guest reader.
 func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
-	if err := s.requireApproval(p); err != nil {
-		return err
-	}
 	if err := s.bind(p); err != nil {
 		return err
 	}

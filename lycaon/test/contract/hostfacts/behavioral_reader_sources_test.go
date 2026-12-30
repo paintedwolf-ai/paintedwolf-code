@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -345,7 +346,12 @@ func assertRecordFactsFollowTheirKind(t *testing.T, host prompts.HostFacts, role
 		{prompts.ReaderFactCoordinationRecords, recordrelations.CoordinationKind},
 	}
 	for _, withheld := range []recordrelations.Kind{"", recordrelations.SessionKind, recordrelations.CoordinationKind} {
-		host.DeniedRecordKinds = map[recordrelations.Kind]bool{withheld: true}
+		host.Profiles = slices.Clone(host.Profiles)
+		for i := range host.Profiles {
+			if host.Profiles[i].ID == role.ProfileID {
+				host.Profiles[i].Records = slices.DeleteFunc(recordrelations.Kinds(), func(k recordrelations.Kind) bool { return k == withheld })
+			}
+		}
 		reader, err := prompts.NewReader(host, role)
 		contractcheck.FailErr(t, "build a reader with withheld records", err)
 		vars, err := prompts.Vars(reader, nil)

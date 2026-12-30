@@ -140,15 +140,14 @@ func MaterializeVersionFile(
 		}
 	}
 	allowed, _ := auth.Reach.CanReadObject(string(recordrelations.SourceChanges), true)
-	needsApproval := auth.Reach.NeedsApproval(recordrelations.RootKind)
-	if !allowed || needsApproval {
+	if !allowed {
 		return "", VersionMeta{}, &toolrejection.ToolReject{
 			Code: policycode.CommandRecordsNotAvailable,
 			Data: map[string]any{
 				"path":                      display,
 				"records_kind":              string(recordrelations.RootKind),
 				"records_reader":            auth.Reach.ReaderRole(),
-				"records_approval_required": allowed && needsApproval,
+
 			},
 		}
 	}

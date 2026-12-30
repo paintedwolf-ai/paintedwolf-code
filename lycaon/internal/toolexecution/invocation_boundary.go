@@ -14,27 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// bindRecordsAuthority gives every owner under this executor the one approval
-// gate for host records and the one card that asks for them.
-func (e *Executor) bindRecordsAuthority(tc *tools.ToolContext) {
-	if policy, ok := e.Metadata.policy.(*ApprovalPolicyEngine); ok && tc.Host.RecordsApprovalGate == nil {
-		tc.Host.RecordsApprovalGate = policy.gate
-	}
-	if tc.Host.RecordsAskDecision == nil {
-		tc.Host.RecordsAskDecision = &recordrelations.AskDecision{}
-	}
-	call := *tc
-	tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
-		return e.Approvals.ApproveRecordsKinds(ctx, call, kinds, rels)
-	}
-}
 // applyPreInvokeBoundary prepares and reviews confinement.
 func (e *Executor) applyPreInvokeBoundary(
 	ctx context.Context,
@@ -43,7 +28,6 @@ func (e *Executor) applyPreInvokeBoundary(
 	tc tools.ToolContext,
 ) (map[string]any, tools.ToolContext, bool, error) {
 	var err error
-	e.bindRecordsAuthority(&tc)
 	// Stamp SOCKS injection before building confinement requests.
 	if socks, reject := capabilityrequest.ParseSocksProxyArg(args); reject != nil {
 		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)

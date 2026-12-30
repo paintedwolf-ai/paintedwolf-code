@@ -497,13 +497,6 @@ type InvocationHost struct {
 	// BoundPython preserves host-bound Python cwd and script targets across the
 	// approval pause so execution revalidates the exact reviewed identity.
 	BoundPython any `json:"-"`
-	// RecordsApprovalGate evaluates per-kind records approval rules (deny/ask).
-	RecordsApprovalGate hitl.ApprovalGate `json:"-"`
-	// RecordsAdmitAsk raises one interactive approval card for the requested record kinds.
-	RecordsAdmitAsk func(context.Context, []recordrelations.Kind, []recordrelations.Name) error `json:"-"`
-	// RecordsAskDecision shares the person's record-read approval decisions across
-	// every sqlite3 and Python program in one tool call.
-	RecordsAskDecision *recordrelations.AskDecision `json:"-"`
 	// SandboxID is the authoritative sandbox isolation identity for records topology filtering.
 	// It stays empty unless bound by the actual isolation owner (never populated from runner ID).
 	SandboxID string `json:"-"`

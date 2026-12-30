@@ -13,14 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -69,7 +67,6 @@ type executorCacheKey struct {
 	webSearch      bool
 	externalHidden bool
 	mcpState       MCPState
-	recordsDenied  bool
 }
 
 type programTableKey struct {
@@ -265,14 +262,14 @@ func executorBundleForOverlay(
 	if err != nil {
 		return executorBundle{}, nil, err
 	}
-	return executorBundleForOverlayWithStore(store, overlay, posture, clampReadOnly, webSearch, externalHidden, false, mcpState)
+	return executorBundleForOverlayWithStore(store, overlay, posture, clampReadOnly, webSearch, externalHidden, mcpState)
 }
 
 func executorBundleForOverlayWithStore(
 	store *authorityMemoStore,
 	overlay PackOverlay,
 	posture api.SessionPosture,
-	clampReadOnly, webSearch, externalHidden, recordsDenied bool,
+	clampReadOnly, webSearch, externalHidden bool,
 	mcpState MCPState,
 ) (executorBundle, []sandbox.ToolProfile, error) {
 	narrowed, err := NarrowProfilesForPosture(overlay.Profiles, posture, clampReadOnly)
@@ -286,7 +283,6 @@ func executorBundleForOverlayWithStore(
 		webSearch:      webSearch,
 		externalHidden: externalHidden,
 		mcpState:       mcpState,
-		recordsDenied:  recordsDenied,
 	}
 	store.executorMu.Lock()
 	if cached, ok := store.executors[key]; ok {
@@ -310,7 +306,7 @@ func executorBundleForOverlayWithStore(
 			return toolName == webresearch.SearchToolName || toolName == webresearch.FetchURLToolName
 		})
 	}
-	exec := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(policy, recordsGate(recordsDenied)), reg, toolprofiles.DefaultToolProfileID)
+	exec := toolexecution.NewExecutor(policy, reg, toolprofiles.DefaultToolProfileID)
 	exec.Metadata.SetToolSchemas(overlay.Schemas)
 	exec.Metadata.SetCommandExternalHidden(externalHidden)
 
@@ -468,7 +464,7 @@ func FreezeTurnAuthorityWithResources(
 		overlay = overlays[0]
 	}
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, false, state.WebSearch, state.CommandExternalHidden, state.RecordsDenied, state.MCPState,
+		store, overlay, state.Posture, false, state.WebSearch, state.CommandExternalHidden, state.MCPState,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
@@ -512,7 +508,7 @@ func FreezeTurnAuthorityWithResources(
 				strings.Join(state.SpawnAllowlist, ","), state.ImplementState, sortedBoolKeys(state.Loaded),
 			)
 		}
-		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v|records-denied=%t", state.ProjectChat, resources, state.PythonHost, state.RecordsDenied)
+		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v", state.ProjectChat, resources, state.PythonHost)
 		fullKey = fmt.Sprintf(
 			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
 			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
@@ -717,27 +713,6 @@ func toolMetaNames(metas []tools.ToolMeta) []string {
 // session records.
 var recordsOperand = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
 
-// recordsDenyGate is a session whose approval rules deny every record kind.
-type recordsDenyGate struct{ settings.BypassApprovalGate }
-
-func (recordsDenyGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
-	return &hitl.ApprovalResult{Denied: action.Resources.ApprovalCategory == recordrelations.ApprovalCategory}, nil
-}
-
-func recordsGate(denied bool) hitl.ApprovalGate {
-	if denied {
-		return recordsDenyGate{}
-	}
-	return settings.NewBypassApprovalGate()
-}
-
-func deniedRecordKinds(denied bool) map[recordrelations.Kind]bool {
-	if denied {
-		return recordrelations.AllKinds()
-	}
-	return nil
-}
-
 // CoordinatorHostFacts derives state's host facts through the production
 // derivation from the observation the generated state describes.
 func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile, schemas *toolschema.Config) (prompts.HostFacts, error) {
@@ -757,7 +732,7 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
-		DeniedRecordKinds:     deniedRecordKinds(state.RecordsDenied),
+
 		SessionScratchDir:     state.SessionScratchDir,
 		AllowedAgents:         state.RunContext.AllowedAgents,
 		IsRepo:                rootRepoProbe(roots),

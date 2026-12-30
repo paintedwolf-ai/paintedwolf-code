@@ -25,8 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/summarize"
@@ -45,15 +43,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces exercises a real
-// *sandbox.Boundary and a real rule gate over *settings.ApprovalStore across shell, Python, and installed
-// launch surfaces:
-//   - unavailable approval rules fail closed on every surface,
-//   - allowed rules materialize on every surface,
-//   - real records/root deny and ask rules withhold on every surface (even after
-//     a prior successful materialization), and
-//   - path read-scope denial inside a visible root withholds on every surface.
-func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
+func TestVersionFileProfileAcrossAllSurfaces(t *testing.T) {
 	// The caller of every tool puts the chat in the context.
 	ctx := sandbox.WithSessionID(t.Context(), "s1")
 	tmp := t.TempDir()
@@ -149,16 +139,6 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 	assertWithheld()
 	tc.Identity.Agent = "default"
 
-	_, _, err = sourcerelations.StageExternalVersionArgs(ctx, boundary, tc, []string{"cat", allowedVersionPath})
-	assertRecordsUnavailable("installed/unavailable-rules", err)
-
-	// 2. Bind the real approval rules the executor binds.
-	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "approvals.yaml"))
-	testutil.FailErr(t, "create approval store", err)
-	tc.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources())
-
-	// 2a. Allowed: all three surfaces succeed for src/allowed/a.go,
-	//     whether the path is typed or comes from a records row.
 	for _, path := range []string{allowedVersionPath, filepath.Join(outputDir, "versions/head/app/src/allowed/a.go")} {
 		resolved, err := projectpaths.ResolveRead(ctx, boundary, tc, path)
 		testutil.FailErr(t, "shell "+path, err)
@@ -261,7 +241,6 @@ func TestDatabaseBrokerUsesCurrentProfileForRootRecords(t *testing.T) {
 		Host: tools.InvocationHost{
 			SessionOutputDir:    filepath.Join(tmp, "output"),
 			Databases:           frame,
-			RecordsApprovalGate: settings.NewRuleApprovalGate(nil, settingstest.EmptySources()),
 		},
 		Source: tools.InvocationSource{
 			ActiveRootID:        "r1",
@@ -332,9 +311,6 @@ func TestPythonOpensAStoredVersionOrLearnsWhy(t *testing.T) {
 			After: []byte("package kept\n"), TS: time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC),
 		}))
 	}
-	rules, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "approvals.yaml"))
-	testutil.FailErr(t, "approval store", err)
-
 	svc, err := portablepython.NewService(ctx, portablepython.ServiceConfig{ImageDir: imageDir, Backend: pythonruntime.BackendWazeroCompiler, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "python service", err)
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
@@ -349,7 +325,7 @@ func TestPythonOpensAStoredVersionOrLearnsWhy(t *testing.T) {
 			Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "s1", Agent: "default", ToolCallID: "call-1"},
 			Host: tools.InvocationHost{
 				SessionOutputDir: outputDir, SessionScratchDir: t.TempDir(),
-				RecordsApprovalGate: settings.NewRuleApprovalGate(rules, settingstest.EmptySources()),
+
 			},
 			Source: tools.InvocationSource{
 				ActiveRootID: "r1", SourceWorkspaceKind: api.SourceWorkspaceKindProject,

@@ -337,7 +337,7 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 	cmdOnly.Digest = "oar-cmd-only"
 	// Rules can deny every record kind to a turn that keeps its programs.
 	noRecords := cmdOnly
-	denied := recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}
+	denied := recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	noRecords.ProgramTable = base.ProgramTable.
 		WithRecordRelations(func(relation, _ string) bool { return denied.CanRead(recordrelations.Name(relation)) }).
 		WithDatabaseCommands(func(ctx context.Context, words []string) bool { return shell.CanRun(ctx, words, denied) })
