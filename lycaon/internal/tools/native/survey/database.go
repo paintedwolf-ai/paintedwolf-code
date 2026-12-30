@@ -277,7 +277,11 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, again bo
 		res.closeAdded(v.heldText())
 		return nil, false, ctxErr
 	}
-	if err := v.verifyRead(ctx, res.added); err != nil {
+	var pending []scanSelection
+	if len(sel.exact) == 0 && !res.partial && res.walkErr == nil {
+		pending = append(pending, sel)
+	}
+	if err := v.verifyRead(ctx, res.added, pending...); err != nil {
 		res.closeAdded(v.heldText())
 		if again && errors.Is(err, graph.ErrRevoked) {
 			return nil, true, nil

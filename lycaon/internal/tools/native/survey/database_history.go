@@ -267,10 +267,14 @@ func (b *historyView) list(ctx context.Context) {
 	}
 	err := b.tree.Walk(ctx, graph.MaxFiles*4, allow, func(name, blob string) error {
 		stated := v.reads(name)
-		if !stated {
-			if size, err := b.tree.BlobSize(blob); err != nil || size > graph.MaxFileBytes {
+		if size, err := b.tree.BlobSize(blob); err != nil || size > graph.MaxFileBytes {
+			if err != nil {
 				return err
 			}
+			if stated {
+				partial = true
+			}
+			return nil
 		}
 		raw, err := b.tree.Blob(blob)
 		if err != nil {

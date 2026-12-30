@@ -192,11 +192,11 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 				if profiles != 1 {
 					t.Fatalf("%d files used %d effective profile resolutions", n, profiles)
 				}
-				if len(files) != n || docs.visits != 1 || len(reads) != n || visits["src"] != 1 || visits["src/pkg"] != 1 || visits["blocked/private.py"] != 0 {
+				if len(files) != n || docs.visits != 2 || len(reads) != n || visits["src"] != 2 || visits["src/pkg"] != 2 || visits["blocked/private.py"] != 0 {
 					t.Fatalf("unexpected visits=%v reads=%v editor=%d", visits, reads, docs.visits)
 				}
 				for _, file := range files {
-					if visits[file.Path] != 1 || reads[file.Path] != 1 || file != databaseFile(t.Context(), file.Path, "answer = 42\n") {
+					if visits[file.Path] != 2 || reads[file.Path] != 1 || file != databaseFile(t.Context(), file.Path, "answer = 42\n") {
 						t.Fatalf("wrong capture %+v", file)
 					}
 				}
@@ -304,6 +304,24 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 					change()
 				}
 				result, err := source.Load(ctx, []string{"definitions"})
+				if when == "capture" && (phase == "arrival" || phase == "workspace") {
+					testutil.FailErr(t, "retry after "+phase, err)
+					wantFn := "disk.py:live"
+					if phase == "workspace" {
+						wantFn = "disk.py:published"
+					}
+					var functions []string
+					for _, row := range result.Tables["definitions"] {
+						if row[3] == "function" {
+							functions = append(functions, row[4].(string)+":"+row[1].(string))
+						}
+					}
+					slices.Sort(functions)
+					if !slices.Equal(functions, []string{wantFn}) {
+						t.Fatalf("transition %s after retry functions = %v, want [%s]", phase, functions, wantFn)
+					}
+					return
+				}
 				want := graph.ErrRevoked
 				switch phase {
 				case "authority", "reassigned":

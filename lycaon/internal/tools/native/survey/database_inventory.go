@@ -36,7 +36,7 @@ func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog
 
 // verifyRead compares every file, absent path and complete listing of this view
 // with the disk.
-func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databaseCapture) error {
+func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databaseCapture, pending ...scanSelection) error {
 	currentDrafts, err := v.drafts(ctx)
 	if err != nil || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
@@ -62,7 +62,7 @@ func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databas
 	if err := v.verifyMarkers(root); err != nil {
 		return err
 	}
-	if err := v.verifyListings(ctx); err != nil {
+	if err := v.verifyListings(ctx, pending...); err != nil {
 		return err
 	}
 	return ctx.Err()
@@ -103,7 +103,7 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, root *os.Root, name str
 
 // verifyListings proves that no file has joined what was listed completely, the
 // whole project or a prefix. Files that left or changed are caught by their own pins.
-func (v *DatabaseView) verifyListings(ctx context.Context) error {
+func (v *DatabaseView) verifyListings(ctx context.Context, pending ...scanSelection) error {
 	var complete []scanSelection
 	if v.loaded && v.indexErr == nil {
 		complete = append(complete, scanSelection{})
@@ -113,6 +113,7 @@ func (v *DatabaseView) verifyListings(ctx context.Context) error {
 			complete = append(complete, listing.sel)
 		}
 	}
+	complete = append(complete, pending...)
 	if len(complete) == 0 {
 		return nil
 	}

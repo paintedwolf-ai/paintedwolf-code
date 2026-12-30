@@ -73,7 +73,11 @@ func (a *analysis) files(files []File, partial bool) {
 }
 
 func (a *analysis) omit(f File, reason string) {
-	a.omissions = append(a.omissions, omission{file: f, reason: reason})
+	o := omission{file: f, reason: reason}
+	if moduleIdentityOf(f.Lang) == pythonLayout && f.Path != "" {
+		o.loss = pythonPathLoss(f.Path)
+	}
+	a.omissions = append(a.omissions, o)
 	relations := syntactic
 	if f.Path == "" {
 		relations = semantic

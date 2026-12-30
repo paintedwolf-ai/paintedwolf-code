@@ -2,6 +2,7 @@ package graph
 
 import (
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -67,6 +68,30 @@ func (l *loss) hides(name string) bool {
 
 // rebinds reports whether the lost text can bring in names it does not spell.
 func (l *loss) rebinds() bool { return l == nil || l.unread != nil || l.imports }
+
+// pythonPathLoss bounds the module names an unread or omitted Python file can
+// declare to the dotted suffixes allowed by its path, regardless of which
+// ancestor directories hold package markers.
+func pythonPathLoss(rel string) *loss {
+	base := strings.TrimSuffix(rel, path.Ext(rel))
+	parts := strings.Split(base, "/")
+	if len(parts) > 0 && parts[len(parts)-1] == "__init__" {
+		parts = parts[:len(parts)-1]
+	}
+	allowed := make(map[string]bool, len(parts))
+	for i := range parts {
+		if parts[i] == "" {
+			continue
+		}
+		allowed[strings.Join(parts[i:], ".")] = true
+	}
+	return &loss{unread: func(_, module string) bool {
+		if module == "" {
+			return true
+		}
+		return allowed[module]
+	}}
+}
 
 func (l *loss) bytes() int64 {
 	if l == nil {
