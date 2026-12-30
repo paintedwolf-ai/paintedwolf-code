@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fspath"
