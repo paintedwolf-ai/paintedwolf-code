@@ -181,7 +181,6 @@ print("ok")
 func TestWorkspaceFrameAuthority(t *testing.T) {
 	resp := runWorkspaceGuest(t, t.TempDir(), `
 import json, sqlite3
-from sqlite3 import dbapi2 as _workspace
 for payload in (b"{}", b"\xff", b'{"Action":"roots"}', b'{"action":"roots","sql":""}', b'{"action":"connect","action":"roots"}', b'{"action":"roots","authorized":true}', b'{"action":"roots"} {}', b'{"action":"connect","root":"private-a"}'):
     with open("/.pw_workspace/query","r+b",buffering=0) as f:
         f.write(payload)
@@ -199,7 +198,7 @@ with sqlite3.connect("$db/src.db") as db:
     except sqlite3.Error:
         pass
     try:
-        _workspace._request("fetch",connection=db._id,cursor=key,count=1)
+        db._call("fetch", connection=db._id, cursor=key, count=1)
         raise AssertionError("old handle")
     except sqlite3.Error:
         pass

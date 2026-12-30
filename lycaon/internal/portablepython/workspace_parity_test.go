@@ -20,16 +20,12 @@ type workload struct {
 	name, seed string
 	statements []string
 	readOnly   bool
-	deny       bool
 	// differs names each observation that may differ and why the route
 	// boundary makes it so.
 	differs map[string]string
 }
 
-const (
-	eachStatementCommits = "sqlite3 saves each statement; a Python program saves once, when it ends"
-	reviewsTheResult     = "sqlite3 asks before each statement runs; a Python program asks once, about what it would save"
-)
+const eachStatementCommits = "sqlite3 saves each statement; a Python program saves once, when it ends"
 
 var workloads = []workload{
 	{name: "insert", seed: "CREATE TABLE t(k INTEGER PRIMARY KEY, v)", statements: []string{"INSERT INTO t VALUES(1,'a')"}},
@@ -38,18 +34,16 @@ var workloads = []workload{
 		differs:    map[string]string{"generation": eachStatementCommits}},
 	{name: "transaction", seed: "CREATE TABLE t(k INTEGER PRIMARY KEY, v)",
 		statements: []string{"BEGIN", "INSERT INTO t VALUES(1,'a')", "INSERT INTO t VALUES(2,'b')", "COMMIT"}},
-	{name: "rollback", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"BEGIN", "DELETE FROM t", "ROLLBACK"},
-		differs: map[string]string{"review": reviewsTheResult}},
+	{name: "rollback", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"BEGIN", "DELETE FROM t", "ROLLBACK"}},
 	{name: "keyless update", seed: "CREATE TABLE t(v);INSERT INTO t VALUES('same'),('same'),('other')", statements: []string{"UPDATE t SET v='changed' WHERE rowid=2"}},
 	{name: "exact bytes", seed: "CREATE TABLE t(k INTEGER PRIMARY KEY, v);INSERT INTO t VALUES(1,x'80'),(2,CAST(x'80' AS TEXT))",
 		statements: []string{"UPDATE t SET v=CASE k WHEN 1 THEN x'81' ELSE CAST(x'81' AS TEXT) END"}},
 	{name: "storage classes", seed: "CREATE TABLE t(v)", statements: []string{"INSERT INTO t VALUES(NULL),(1),(1.0),('1'),(x'31'),(9223372036854775807),(1e308),('')"}},
 	{name: "delete all", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1),(2)", statements: []string{"DELETE FROM t"}},
-		{name: "drop", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"DROP TABLE t"}},
+	{name: "drop", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"DROP TABLE t"}},
 	{name: "added column", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"ALTER TABLE t ADD COLUMN w DEFAULT 'd'"}},
 	{name: "added then dropped column", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)",
-		statements: []string{"BEGIN", "ALTER TABLE t ADD COLUMN w", "INSERT INTO t VALUES(2,3)", "ALTER TABLE t DROP COLUMN w", "COMMIT"},
-		differs:    map[string]string{"review": reviewsTheResult}},
+		statements: []string{"BEGIN", "ALTER TABLE t ADD COLUMN w", "INSERT INTO t VALUES(2,3)", "ALTER TABLE t DROP COLUMN w", "COMMIT"}},
 	{name: "created from a query", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1),(2)", statements: []string{"CREATE TABLE copy AS SELECT v*2 AS w FROM t"}},
 	{name: "index and view", seed: "CREATE TABLE t(v)", statements: []string{"BEGIN", "CREATE UNIQUE INDEX i ON t(v)", "CREATE VIEW doubled AS SELECT v*2 AS w FROM t", "INSERT INTO t VALUES(4)", "COMMIT"}},
 	{name: "without rowid", seed: "CREATE TABLE t(a,b,PRIMARY KEY(b,a)) WITHOUT ROWID;INSERT INTO t VALUES(1,2)", statements: []string{"UPDATE t SET a=5"}},
@@ -57,19 +51,16 @@ var workloads = []workload{
 		statements: []string{"DELETE FROM p WHERE id=1"}},
 	{name: "trigger", seed: "CREATE TABLE t(v);CREATE TABLE audit(v);CREATE TRIGGER note AFTER INSERT ON t BEGIN INSERT INTO audit VALUES(new.v); END",
 		statements: []string{"INSERT INTO t VALUES(7)"}},
-	{name: "constraint", seed: "CREATE TABLE t(v UNIQUE);INSERT INTO t VALUES(1)", statements: []string{"INSERT INTO t VALUES(1)"},
-		differs: map[string]string{"review": reviewsTheResult}},
+	{name: "constraint", seed: "CREATE TABLE t(v UNIQUE);INSERT INTO t VALUES(1)", statements: []string{"INSERT INTO t VALUES(1)"}},
 	{name: "failure after a change", seed: "CREATE TABLE t(v UNIQUE)", statements: []string{"INSERT INTO t VALUES(1)", "INSERT INTO t VALUES(1)", "INSERT INTO t VALUES(2)"}},
 	{name: "syntax error", seed: "CREATE TABLE t(v)", statements: []string{"INSERT INTO t VALUES(("}},
 	{name: "missing table", seed: "CREATE TABLE t(v)", statements: []string{"INSERT INTO missing VALUES(1)"}},
 	{name: "host table", seed: "CREATE TABLE t(v)", statements: []string{"INSERT INTO definitions DEFAULT VALUES"}},
 	{name: "host table through a trigger", seed: "CREATE TABLE t(v)",
-		statements: []string{"CREATE TRIGGER bad AFTER INSERT ON t BEGIN DELETE FROM howl_objects; END", "INSERT INTO t VALUES(1)"},
-		differs:    map[string]string{"review": reviewsTheResult}},
+		statements: []string{"CREATE TRIGGER bad AFTER INSERT ON t BEGIN DELETE FROM howl_objects; END", "INSERT INTO t VALUES(1)"}},
 	{name: "read-only", seed: "CREATE TABLE t(v)", statements: []string{"INSERT INTO t VALUES(1)"}, readOnly: true},
 	{name: "temporary only", seed: "CREATE TABLE t(v)", statements: []string{"CREATE TEMP TABLE scratch AS SELECT 1 AS v", "INSERT INTO scratch VALUES(2)"}},
-	{name: "open transaction at exit", seed: "CREATE TABLE t(v)", statements: []string{"BEGIN", "INSERT INTO t VALUES(1)"},
-		differs: map[string]string{"review": reviewsTheResult}},
+	{name: "open transaction at exit", seed: "CREATE TABLE t(v)", statements: []string{"BEGIN", "INSERT INTO t VALUES(1)"}},
 }
 
 // observations is what a route left behind, by name.
@@ -180,6 +171,11 @@ except sqlite3.Error as e:
 		refusal = resp.Stdout
 		if d := resp.Databases; d != nil && d.Outcome != portablepython.DatabasePublished {
 			refusal += d.Reason
+			// The command reports unsaved writes as a stop. Python reports
+			// the same loss in its settlement after a normal program exit.
+			if d.Outcome == portablepython.DatabaseDiscarded && d.DiscardedStatements > 0 {
+				refusal += string(shell.UncommittedTransaction)
+			}
 		}
 	}
 	out := observeSaved(t, s.committed)

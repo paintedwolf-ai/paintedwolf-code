@@ -263,7 +263,7 @@ try:
     b2.commit()
     raise AssertionError("commit succeeded under main read lock")
 except sqlite3.DatabaseError as exc:
-    assert "stale" in str(exc), str(exc)
+    assert exc.host_code == "busy" and b2.in_transaction, exc
 rest = cur_m.fetchall()
 assert [r[0] for r in rest] == [2, 10], rest
 cur_m.close()
@@ -424,6 +424,20 @@ print(db.execute("SELECT k FROM notes").fetchall())
 	}
 }
 
+type detachOnHold struct {
+	shell.Broker
+	shell.Stager
+	shell.Holder
+	registry *stagedRegistry
+}
+
+func (b detachOnHold) Hold(ctx context.Context, stages []shell.Staging) (shell.Held, error) {
+	b.registry.Lock()
+	b.registry.inv.Roots = b.registry.inv.Roots[:1]
+	b.registry.Unlock()
+	return b.Holder.Hold(ctx, stages)
+}
+
 // TestSettlementRestsOnConsumedRoots detaches the second root after the
 // change is approved. Changes that never read it still publish; changes derived from
 // it do not, however its rows reached the first database.
@@ -439,21 +453,11 @@ func TestSettlementRestsOnConsumedRoots(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const seed = "CREATE TABLE items(n INTEGER);INSERT INTO items VALUES(1)"
 			s := newStagedDatabase(t, true, seed, seed)
-			validate := s.databases.Validate
-			s.databases.Validate = func(ctx context.Context, used ...string) error {
-				if len(used) == 0 {
-					return ctx.Err()
-				}
-				s.registry.Lock()
-				if len(s.registry.inv.Roots) > 1 {
-					s.registry.inv.Roots = s.registry.inv.Roots[:1]
-				}
-				s.registry.Unlock()
-				return validate(ctx, used...)
-			}
+			b := s.databases.Broker
+			s.databases.Broker = detachOnHold{b, b.(shell.Stager), b.(shell.Holder), s.registry}
 			resp := s.run(t, tc.code)
-			if resp.ExitCode != 0 || resp.Databases == nil {
-				t.Fatalf("program: %+v", resp)
+			if resp.ExitCode != 0 || resp.Databases == nil || len(s.registry.inv.Roots) != 1 {
+				t.Fatalf("program did not reach publication: %+v", resp)
 			}
 			rows := queryInt64(t, s.committed, "SELECT count(*) FROM items")
 			if published := resp.Databases.Outcome == portablepython.DatabasePublished; published != tc.published || (rows == 2) != tc.published {
