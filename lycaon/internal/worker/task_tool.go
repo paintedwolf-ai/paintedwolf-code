@@ -157,9 +157,6 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			Status:          api.WorkerStatusPending,
 			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
 		}
-		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {
-			return "", err
-		}
 		task.SourceCall.ID = strings.TrimSpace(tctx.Identity.ToolCallID)
 		if deps.BindWorkflowTask != nil {
 			if err := deps.BindWorkflowTask(ctx, tctx, identity.WorkflowWorkID, &task); err != nil {
