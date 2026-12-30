@@ -73,7 +73,7 @@ func TestSupervisorSettlesItsTree(t *testing.T) {
 			testutil.FailErr(t, "read the program's pid", err)
 			test.end(t, started{cmd: cmd, stdin: stdin, cleanup: cleanup})
 			if !test.deaf {
-				testutil.FailErr(t, "the supervisor's last report", end())
+				testutil.FailErr(t, "the supervisor's last report", end(nil))
 			}
 			_ = cmd.Wait()
 			waitForProcessGone(t, pid)

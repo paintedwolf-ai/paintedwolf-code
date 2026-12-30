@@ -131,6 +131,28 @@ func relayDescriptorFiles(layout string) ([]*os.File, error) {
 	return files, nil
 }
 
+// brokerExitReceipt carries the broker's final exit status so the parent can
+// distinguish a real exit from a relay killed before mirroring that status.
+type brokerExitReceipt struct {
+	Delivered bool `json:"delivered"`
+	Code      int  `json:"code,omitempty"`
+	Signal    int  `json:"signal,omitempty"`
+}
+
+func (r brokerExitReceipt) matches(state *os.ProcessState) bool {
+	if !r.Delivered || state == nil {
+		return false
+	}
+	ws, ok := state.Sys().(syscall.WaitStatus)
+	if !ok {
+		return false
+	}
+	if r.Signal != 0 {
+		return ws.Signaled() && ws.Signal() == syscall.Signal(r.Signal)
+	}
+	return ws.Exited() && ws.ExitStatus() == r.Code
+}
+
 // relayEvents forwards signals to the brokered supervisor and returns, or
 // re-raises, its exit.
 func relayEvents(channel *os.File, signals <-chan os.Signal, delivery *os.File) int {
@@ -175,7 +197,8 @@ func relayEvents(channel *os.File, signals <-chan os.Signal, delivery *os.File) 
 				held = nil
 			case event.Exited:
 				if delivery != nil {
-					if err := json.NewEncoder(delivery).Encode(true); err != nil {
+					receipt := brokerExitReceipt{Delivered: true, Code: event.Code, Signal: event.Signal}
+					if err := json.NewEncoder(delivery).Encode(receipt); err != nil {
 						return 125
 					}
 				}

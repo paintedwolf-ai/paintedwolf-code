@@ -109,8 +109,9 @@ type unixGuard struct {
 	record func(osprocess.Incarnation) error
 	// supervisorExit observes the unreaped child once for both Cancel and Wait.
 	supervisorExit func() bool
-	// supervisorEnd reads what a supervisor's own end left running.
-	supervisorEnd func() error
+	// supervisorEnd reads what a supervisor's own end left running and compares
+	// any broker exit receipt against the reaped process state.
+	supervisorEnd func(*os.ProcessState) error
 	// end is the session's one end. Programs that outlived its whole time limit do
 	// not get another one; release only looks at them again.
 	end *sessionEnd
@@ -289,7 +290,7 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	supervisorEnd := g.supervisorEnd
 	g.mu.Unlock()
 	if supervisorEnd != nil {
-		endErr := supervisorEnd()
+		endErr := supervisorEnd(cmd.ProcessState)
 		if errors.Is(endErr, ErrBrokerExitUnknown) {
 			waitErr = ErrBrokerExitUnknown
 		}

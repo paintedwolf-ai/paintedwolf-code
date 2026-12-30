@@ -3,6 +3,7 @@
 package exec
 
 import (
+	"os"
 	"os/exec"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
@@ -19,6 +20,6 @@ func commandSupervisor(*exec.Cmd) bool                   { return false }
 func runsSupervisor(osprocess.Incarnation) (bool, error) { return false, nil }
 func signalSupervisor(int, int64, bool) bool             { return false }
 
-func supervisorLaunch(*exec.Cmd) (int, func() error, error) { return 0, nil, nil }
+func supervisorLaunch(*exec.Cmd) (int, func(*os.ProcessState) error, error) { return 0, nil, nil }
 
 func launchTarget(cmd *exec.Cmd) string { return cmd.Path }

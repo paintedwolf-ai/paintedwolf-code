@@ -61,7 +61,7 @@ type supervisorStart struct {
 // run, end reads what the supervisor left of it, and blocks until the supervisor
 // has said so or is gone. The pipes are closed once the last report is in, whether
 // or not anybody asks for it. An unsupervised command reports nothing.
-func supervisorLaunch(cmd *exec.Cmd) (served int, end func() error, err error) {
+func supervisorLaunch(cmd *exec.Cmd) (served int, end func(*os.ProcessState) error, err error) {
 	value, ok := supervisorStarts.LoadAndDelete(cmd)
 	if !ok {
 		return 0, nil, nil
@@ -76,14 +76,30 @@ func supervisorLaunch(cmd *exec.Cmd) (served int, end func() error, err error) {
 		start.close()
 		return 0, nil, &os.PathError{Op: "fork/exec", Path: start.target, Err: syscall.Errno(result.Errno)}
 	}
-	left := make(chan error, 1)
+	left := make(chan supervisorEndOutcome, 1)
 	go func() { left <- start.takeEnd(cmd, reports) }()
-	return max(result.PID, 0), func() error { return <-left }, err
+	return max(result.PID, 0), func(state *os.ProcessState) error { return (<-left).err(state) }, err
+}
+
+type supervisorEndOutcome struct {
+	left    error
+	relayed bool
+	receipt brokerExitReceipt
+}
+
+func (o supervisorEndOutcome) err(state *os.ProcessState) error {
+	if o.relayed && !o.receipt.matches(state) {
+		if o.left == nil {
+			return ErrBrokerExitUnknown
+		}
+		return errors.Join(o.left, ErrBrokerExitUnknown)
+	}
+	return o.left
 }
 
 // takeEnd awaits the supervisor's last report. The companion learns the programs
 // that it names before the supervisor may go, so that somebody always knows them.
-func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) error {
+func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) supervisorEndOutcome {
 	defer s.close()
 	left := supervisorLeft(reports)
 	if left != nil {
@@ -92,16 +108,11 @@ func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) error {
 		}
 		_, _ = s.lifetime.Write([]byte{1}) // one that is gone needs no answer
 	}
-	if relayedCommand(cmd) {
-		var delivered bool
-		if err := reports.Decode(&delivered); err != nil || !delivered {
-			if left == nil {
-				return ErrBrokerExitUnknown
-			}
-			return errors.Join(left, ErrBrokerExitUnknown)
-		}
+	outcome := supervisorEndOutcome{left: left, relayed: relayedCommand(cmd)}
+	if outcome.relayed {
+		_ = reports.Decode(&outcome.receipt)
 	}
-	return left
+	return outcome
 }
 
 func (s supervisorStart) close() {

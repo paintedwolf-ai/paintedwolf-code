@@ -315,13 +315,28 @@ func TestRelayedProgramsResolveOnTheLaunchPath(t *testing.T) {
 }
 
 func TestBrokerRelayDistinguishesProcess125FromMissingDelivery(t *testing.T) {
+	runState := func(t *testing.T, script string) *os.ProcessState {
+		t.Helper()
+		cmd := exec.Command("sh", "-c", script)
+		_ = cmd.Run()
+		if cmd.ProcessState == nil {
+			t.Fatalf("no process state for %q", script)
+		}
+		return cmd.ProcessState
+	}
+	exit125 := runState(t, "exit 125")
+	killed := runState(t, "kill -KILL $$")
+	termed := runState(t, "kill -TERM $$")
 	for _, tc := range []struct {
-		name string
-		end  launchbroker.Event
+		name    string
+		end     launchbroker.Event
+		reaped  *os.ProcessState
+		wantErr bool
 	}{
-		{"target exit", launchbroker.Event{Exited: true, Code: 125}},
-		{"broker failure", launchbroker.Event{Error: "failed"}},
-		{"lost final event", launchbroker.Event{}},
+		{"target exit 125", launchbroker.Event{Exited: true, Code: 125}, exit125, false},
+		{"target exit 125 killed relay", launchbroker.Event{Exited: true, Code: 125}, killed, true},
+		{"broker failure", launchbroker.Event{Error: "failed"}, exit125, true},
+		{"lost final event", launchbroker.Event{}, exit125, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
@@ -340,9 +355,33 @@ func TestBrokerRelayDistinguishesProcess125FromMissingDelivery(t *testing.T) {
 			testutil.FailErr(t, "close reports", write.Close())
 			start := supervisorStart{read: read}
 			cmd := &exec.Cmd{Args: []string{"host", relayCommand, supervisorCommand}}
-			end := start.takeEnd(cmd, json.NewDecoder(read))
-			if code != 125 || errors.Is(end, ErrBrokerExitUnknown) == tc.end.Exited || tc.end.Exited && end != nil {
-				t.Fatalf("relay code %d, delivery error %v", code, end)
+			end := start.takeEnd(cmd, json.NewDecoder(read)).err(tc.reaped)
+			if code != 125 || errors.Is(end, ErrBrokerExitUnknown) != tc.wantErr || (!tc.wantErr && end != nil) {
+				t.Fatalf("relay code %d, delivery error %v (want unknown=%t)", code, end, tc.wantErr)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name    string
+		receipt brokerExitReceipt
+		reaped  *os.ProcessState
+		wantErr bool
+	}{
+		{"signal match", brokerExitReceipt{Delivered: true, Code: 128 + int(syscall.SIGTERM), Signal: int(syscall.SIGTERM)}, termed, false},
+		{"signal mismatch", brokerExitReceipt{Delivered: true, Code: 128 + int(syscall.SIGTERM), Signal: int(syscall.SIGTERM)}, killed, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			read, write, err := os.Pipe()
+			testutil.FailErr(t, "supervisor reports", err)
+			enc := json.NewEncoder(write)
+			reportEnd(enc, nil)
+			testutil.FailErr(t, "encode receipt", enc.Encode(tc.receipt))
+			testutil.FailErr(t, "close reports", write.Close())
+			start := supervisorStart{read: read}
+			cmd := &exec.Cmd{Args: []string{"host", relayCommand, supervisorCommand}}
+			end := start.takeEnd(cmd, json.NewDecoder(read)).err(tc.reaped)
+			if errors.Is(end, ErrBrokerExitUnknown) != tc.wantErr || (!tc.wantErr && end != nil) {
+				t.Fatalf("delivery error %v (want unknown=%t)", end, tc.wantErr)
 			}
 		})
 	}
