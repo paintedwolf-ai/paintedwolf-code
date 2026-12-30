@@ -420,7 +420,7 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 			authorizedFolders[i] = folder
 		}
 	}
-	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+	rootIDs, err := scope.resolvePackRootIDs(ctx, v.FullPasses, records)
 	if err != nil {
 		return nil, err
 	}

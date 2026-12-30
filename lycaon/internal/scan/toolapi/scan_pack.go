@@ -390,7 +390,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		anyDetailsUnavailable = anyDetailsUnavailable || unavailable
 		records = append(records, rec)
 	}
-	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+	rootIDs, err := options.scope.resolvePackRootIDs(ctx, v.FullPasses, records)
 	if err != nil {
 		return ScanPackToolResult{}, err
 	}

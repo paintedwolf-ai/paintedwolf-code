@@ -34,60 +34,32 @@ func (v ResultViews) runScanPack(
 	if securityScannersOff(secStore) {
 		return "", securityDisabledReject(rejectFmt)
 	}
-	// Root resolution owns the structured no-root rejection.
-	projectDir, err := resolveScanRoot(ctx, tctx)
-	if err != nil {
-		return "", err
-	}
-	selection := scanbase.SelectedScanners(ctx, scannerReg, projectDir)
-	var unread *scancatalog.UnreadSelectionError
-	selected := selection.Scanners(func(cause *scancatalog.UnreadSelectionError) {
-		unread = cause
-	})
-	selectionFault := ""
-	if unread != nil {
-		selectionFault = unread.Error()
-	}
-	categories, err := scanbase.ParseScanCategoryArgs(args["categories"])
-	if err != nil {
-		return "", scanbase.FormatPackReject(&scanbase.PackReject{
-			Code: policycode.ScanPackCategoryInvalid,
-			Data: map[string]any{
-				"detail":           err.Error(),
-				"valid_categories": packCategoryHintList(selected),
-			},
-		}, rejectFmt)
-	}
-	matching := selection.ForCategories(categories)
-	scanners := matching.Scanners(scanbase.LogUnreadSelection(ctx, projectDir))
-	if len(scanners) == 0 {
-		ids := ScannerIDs(selected)
-		return "", scanbase.FormatPackReject(&scanbase.PackReject{
-			Code: policycode.ScanPackNoHostEngine,
-			Data: map[string]any{
-				"categories":           categoryStrings(categories),
-				"project_dir":          scanRootDisplay(tctx),
-				"engines":              strings.Join(ids, ", "),
-				"scan_no_engines":      len(ids) == 0 && unread == nil,
-				"scan_selection_fault": selectionFault,
-				"valid_categories":     packCategoryHintList(selected),
-			},
-		}, rejectFmt)
-	}
-	paths, err := resolveScanPaths(ctx, args["paths"], tctx)
-	if err != nil {
-		return "", err
-	}
 	scope, err := v.resolveCallerScope(ctx, tctx)
 	if err != nil {
 		return "", err
 	}
+	folders, err := resolveScanPaths(ctx, args, tctx, scope)
+	if err != nil {
+		return "", err
+	}
+	var categories []api.ScanCategory
+	var faults []string
+	for i := range folders {
+		var fault string
+		categories, fault, err = folders[i].selectScanners(ctx, scannerReg, args["categories"], rejectFmt)
+		if err != nil {
+			return "", err
+		}
+		if fault != "" {
+			faults = append(faults, fault)
+		}
+	}
 	completion, _ := args["completion"].(string)
 	waits := strings.TrimSpace(completion) == "summary"
-	options := ReceiptOptions{scope: scope, selectionFault: selectionFault}
+	options := ReceiptOptions{scope: scope, selectionFault: strings.Join(faults, "\n")}
 	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
-	if len(paths) > 0 {
-		ids, err := enqueuePathScanPack(ctx, coord, scanners, projectDir, paths, sessionID)
+	if len(folders[0].paths) > 0 {
+		ids, err := enqueuePathScanPack(ctx, coord, folders, sessionID)
 		if err != nil {
 			return "", err
 		}
@@ -99,7 +71,7 @@ func (v ResultViews) runScanPack(
 		}
 		return v.waitForScanPackReceipt(ctx, ids, options, scanPackWaitDuration(args["timeout_ms"]))
 	}
-	pass, err := full.RequestFull(ctx, projectDir, nil, api.ScanTriggerScanPack, scanbase.FullScanContext{
+	pass, err := full.RequestFull(ctx, folders[0].root.Path, nil, api.ScanTriggerScanPack, scanbase.FullScanContext{
 		SessionID: sessionID, ProjectID: strings.TrimSpace(tctx.Identity.ProjectID), Categories: categories,
 	})
 	if err != nil {
@@ -136,15 +108,51 @@ func (v ResultViews) fullPassReceiptFromSnapshot(ctx context.Context, fallback s
 	return out, scanbase.MapDrilldownReject(err, rejectFmt)
 }
 
-// scanRootDisplay renders the scan root the way the model addresses the
-// folder it resolved from: an @label token for the session folder, never the
-// host path.
-func scanRootDisplay(tctx tools.ToolContext) string {
-	active, err := projectroot.ActiveRoot(tctx.Source.Roots, tctx.Source.ActiveRootID)
-	if err != nil || active.Label == "" {
+func (folder *scanFolder) selectScanners(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, rawCategories any, rejectFmt *guidance.StaticRejectFormatter) ([]api.ScanCategory, string, error) {
+	selection := scanbase.SelectedScanners(ctx, scannerReg, folder.root.Path)
+	var unread *scancatalog.UnreadSelectionError
+	selected := selection.Scanners(func(cause *scancatalog.UnreadSelectionError) {
+		unread = cause
+	})
+	selectionFault := ""
+	if unread != nil {
+		selectionFault = unread.Error()
+	}
+	categories, err := scanbase.ParseScanCategoryArgs(rawCategories)
+	if err != nil {
+		return nil, "", scanbase.FormatPackReject(&scanbase.PackReject{
+			Code: policycode.ScanPackCategoryInvalid,
+			Data: map[string]any{
+				"detail":           err.Error(),
+				"valid_categories": packCategoryHintList(selected),
+			},
+		}, rejectFmt)
+	}
+	matching := selection.ForCategories(categories)
+	scanners := matching.Scanners(scanbase.LogUnreadSelection(ctx, folder.root.Path))
+	if len(scanners) == 0 {
+		ids := ScannerIDs(selected)
+		return nil, "", scanbase.FormatPackReject(&scanbase.PackReject{
+			Code: policycode.ScanPackNoHostEngine,
+			Data: map[string]any{
+				"categories":           categoryStrings(categories),
+				"project_dir":          scanRootDisplay(folder.root),
+				"engines":              strings.Join(ids, ", "),
+				"scan_no_engines":      len(ids) == 0 && unread == nil,
+				"scan_selection_fault": selectionFault,
+				"valid_categories":     packCategoryHintList(selected),
+			},
+		}, rejectFmt)
+	}
+	folder.scanners = scanners
+	return categories, selectionFault, nil
+}
+
+func scanRootDisplay(root projectroot.RootRef) string {
+	if root.Label == "" {
 		return "."
 	}
-	return "@" + active.Label
+	return "@" + root.Label
 }
 
 func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.FullPass, options ReceiptOptions, timeout time.Duration, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
@@ -205,20 +213,4 @@ func scanPackWaitDuration(raw any) time.Duration {
 		return maxScanPackWait
 	}
 	return duration
-}
-
-// enqueuePathScanPack creates ad hoc scans of explicit paths.
-func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, scanners []scanbase.ScannerMeta, projectDir string, paths []string, sessionID string) ([]string, error) {
-	records, err := scanbase.EnqueueMatchingScanners(ctx, coord, scanners, scanbase.EnqueueRequest{
-		ProjectDir: projectDir, Paths: paths,
-		SessionID: sessionID, Trigger: api.ScanTriggerScanPack,
-	})
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(records))
-	for _, record := range records {
-		ids = append(ids, record.ID)
-	}
-	return ids, nil
 }
