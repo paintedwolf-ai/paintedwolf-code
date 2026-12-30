@@ -44,6 +44,7 @@ func WorkerScanDigest(ctx context.Context, list ScanLister, projectDir string) (
 		WarningSummary:   s.WarningSummary,
 		Categories:       s.Categories,
 		FindingsCount:    s.FindingsCount,
+		Error:            strings.TrimSpace(s.Error),
 		Trigger:          s.Trigger,
 		CreatedAt:        s.CreatedAt,
 		CompletedAt:      s.CompletedAt,
