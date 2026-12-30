@@ -10,7 +10,13 @@ import { recordInventoryOpen } from "../tree/file-inventory.ts";
 import { LatestOperation } from "../../shared/latest-operation.ts";
 import { flushFilesDraftSyncFor } from "./files-draft-sync.ts";
 import { filesBufferText, type FileBuffer } from "./files-buffer-state.ts";
-import { activeProjectWorktreeIds, bufferCheckoutWorktreeId, checkoutWriteTargetFor, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
+import {
+  activeProjectWorktreeIds,
+  bufferCheckoutWorktreeId,
+  checkoutWriteTargetFor,
+  UNKNOWN_CHECKOUT_WRITE_ERROR,
+  workspaceRootCheckout,
+} from "../source/files-checkout-scope.ts";
 import { saveProjectFileDocument } from "./project-file-document-save.ts";
 import { applyFilesBufferEditorDocument, discardFilesBufferDraft, markFilesBufferLoading, setFilesBufferEol } from "./project-files-buffer-io.ts";
 import { closeFilesBuffer, openFilesBuffer } from "./project-files-buffer-lifecycle.ts";
@@ -146,7 +152,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
             branchId: rootMeta.branchId,
             ...(rootMeta.worktreeId ? { worktreeId: rootMeta.worktreeId } : {}),
           }
-        : { branchId: "" }),
+        : {}),
       intent: "permanent",
     });
     recordInventoryOpen(projectId(), buffer);
@@ -164,6 +170,12 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
     const change = beginEditorStateChange();
     setSaveError(null);
     const worktreeId = bufferCheckoutWorktreeId(projectId(), buffer, activeProjectWorktreeIds(projectId()));
+    const target = checkoutWriteTargetFor(projectId(), buffer.rootId, worktreeId);
+    if (!target) {
+      setSaveError(UNKNOWN_CHECKOUT_WRITE_ERROR);
+      change.finish();
+      return;
+    }
     void c.makeProjectSourceEditable(
       projectId(),
       {
@@ -172,7 +184,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
         base_sha256: buffer.baseSha256,
       },
       sourceSessionId(),
-      checkoutWriteTargetFor(projectId(), buffer.rootId, worktreeId),
+      target,
     ).then(
       () => reloadBuffer(buffer.key),
       (err) => {
@@ -224,6 +236,15 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
     const initialLiveDestination = explicitDestinationWorktree ? undefined : resolveLiveDestination();
     const targetWorktreeId = explicitDestinationWorktree ?? initialLiveDestination?.worktreeId;
     const targetBranchId = targetWorktreeId ? undefined : initialLiveDestination?.branchId;
+    const writeTarget = targetWorktreeId
+      ? { worktreeId: targetWorktreeId }
+      : targetBranchId === ""
+        ? { checkoutTarget: "project" as const }
+        : null;
+    if (!writeTarget) {
+      setSaveError(UNKNOWN_CHECKOUT_WRITE_ERROR);
+      return null;
+    }
     const text = filesBufferText(buf);
     const isOriginContext = () =>
       projectId() === originProjectId &&
@@ -268,7 +289,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
             originProjectId,
             createReq,
             originSessionId,
-            targetWorktreeId ? { worktreeId: targetWorktreeId } : { checkoutTarget: "project" },
+            writeTarget,
           );
           baseSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
         } else {
@@ -293,7 +314,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
         originProjectId,
         req,
         originSessionId,
-        targetWorktreeId ? { worktreeId: targetWorktreeId } : { checkoutTarget: "project" },
+        writeTarget,
       );
       // Preserve the committed write; avoid stale UI updates if context or implicit destination changed in flight.
       if (!isOriginContext() || !isSameDestination()) return null;

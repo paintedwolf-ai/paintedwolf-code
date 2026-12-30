@@ -1,6 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError, type CheckoutWriteTarget } from "../../api/http.ts";
-import { checkoutWriteTargetFor } from "../source/files-checkout-scope.ts";
+import { checkoutWriteTargetFor, UNKNOWN_CHECKOUT_WRITE_ERROR } from "../source/files-checkout-scope.ts";
 import { isApiErrorCodeFileChanged } from "../../api/vocab-groups.generated.ts";
 import type {
   SourceCommitRestoreResponse,
@@ -80,6 +80,10 @@ export async function writeFileContent(
   },
   sessionId?: string,
 ): Promise<FilePutResult> {
+  const target = checkoutWriteTargetFor(projectId, args.rootId, args.worktreeId);
+  if (!target) {
+    return { ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR };
+  }
   try {
     const res = await client.replaceProjectSource(
       projectId,
@@ -92,7 +96,7 @@ export async function writeFileContent(
         base_sha256: args.baseSha256,
       },
       sessionId,
-      checkoutWriteTargetFor(projectId, args.rootId, args.worktreeId),
+      target,
     );
     return { ok: true, sha256: res.sha256 };
   } catch (err) {
@@ -172,6 +176,10 @@ export async function restoreFileVersion(
   target: FileVersionTarget,
   sessionId?: string,
 ): Promise<FileVersionRestoreResult> {
+  const checkout = target.checkout ?? checkoutWriteTargetFor(projectId, target.rootId);
+  if (!checkout) {
+    return { ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR };
+  }
   try {
     const response = await client.restoreProjectSourceVersion(
       projectId,
@@ -184,7 +192,7 @@ export async function restoreFileVersion(
         base: target.base,
       },
       sessionId,
-      target.checkout ?? checkoutWriteTargetFor(projectId, target.rootId),
+      checkout,
     );
     return { ok: true, response };
   } catch (err) {
@@ -215,6 +223,10 @@ export async function restoreCommitState(
   target: CommitRestoreTarget,
   sessionId?: string,
 ): Promise<CommitRestoreResult> {
+  const checkout = target.checkout ?? checkoutWriteTargetFor(projectId, target.rootId);
+  if (!checkout) {
+    return { ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR };
+  }
   try {
     const response = await client.restoreProjectSourceCommitState(
       projectId,
@@ -229,7 +241,7 @@ export async function restoreCommitState(
         base: target.base,
       },
       sessionId,
-      target.checkout ?? checkoutWriteTargetFor(projectId, target.rootId),
+      checkout,
     );
     return { ok: true, response };
   } catch (err) {
@@ -245,6 +257,10 @@ async function applyCreate(
   label?: string,
 ): Promise<FileMutationOutcome> {
   const name = fileBasename(member.path);
+  const target = checkoutWriteTargetFor(projectId, member.rootId, member.worktreeId);
+  if (!target) {
+    return { ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR };
+  }
   let created;
   try {
     created = await client.createProjectSourceEntry(
@@ -258,7 +274,7 @@ async function applyCreate(
         encoding: member.encoding,
       },
       sessionId,
-      checkoutWriteTargetFor(projectId, member.rootId, member.worktreeId),
+      target,
     );
   } catch (err) {
     return fileMutationError(err, "Could not recreate the file.");
@@ -334,13 +350,17 @@ async function applyDelete(
       return fileMutationError(err, "Could not read the file.");
     }
   }
+  const deleteTarget = checkoutWriteTargetFor(projectId, member.rootId, member.worktreeId);
+  if (!deleteTarget) {
+    return { ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR };
+  }
   try {
     await client.deleteProjectSource(projectId, member.path, {
       operationId: crypto.randomUUID(),
       rootId: member.rootId || undefined,
       baseSha256: expectedSha,
       sessionId,
-      ...checkoutWriteTargetFor(projectId, member.rootId, member.worktreeId),
+      ...deleteTarget,
     });
   } catch (err) {
     return fileMutationError(err, "Could not delete the file.");

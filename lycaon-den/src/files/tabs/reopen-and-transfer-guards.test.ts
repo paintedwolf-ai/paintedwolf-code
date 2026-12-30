@@ -286,4 +286,66 @@ describe("reopen checkout scope and tab transfer guards", () => {
     expect(movedOut).not.toHaveBeenCalled();
     expect(projectFilesState("p1").byKey[key]?.documentId).toBe("doc-2");
   });
+
+  it("preserves explicit empty branchId on external tab drop even when target window shows a linked worktree", async () => {
+    const { adoptFilesWorkspaceRoots } = await import("../documents/files-buffer-state.ts");
+    const { createFilesTabDrag } = await import("./files-tab-drag.ts");
+    adoptFilesWorkspaceRoots("p1", {
+      workspace_id: "ws-linked",
+      roots: [{ id: "r1", label: "repo", path: "/wt", is_primary: true, kind: "attached", branch_id: "worktree:wt-linked", worktree_id: "wt-linked" }],
+    });
+    const drag = createFilesTabDrag({
+      projectId: () => "p1",
+      state: () => projectFilesState("p1"),
+      filesRoots: () => [{ id: "r1", label: "repo", path: "/wt", is_primary: true, added_at: "2026-01-01T00:00:00Z", kind: "attached" as const }],
+      tabsElement: () => undefined,
+      scrollerElement: () => undefined,
+      fileTabWindowDrag: () => undefined,
+      openInNewWindow: () => undefined,
+      onFileTabMovedOut: () => undefined,
+      closeBuffer: () => undefined,
+    });
+    expect(drag.acceptExternalTabDrop({
+      kind: "drop",
+      projectId: "p1",
+      rootId: "r1",
+      path: "src/main.ts",
+      branchId: "",
+      x: 10,
+      y: 10,
+      label: "main.ts",
+    } as never, null)).toBe(true);
+    const active = projectFilesState("p1").byKey[projectFilesState("p1").activeKey!];
+    expect(active?.branchId).toBe("");
+    expect(active?.worktreeId).toBeUndefined();
+  });
+
+  it("publishes dirty draft before opening a new window on non-native tab pull-off", async () => {
+    const editorDoc = await import("../documents/editor-document.ts");
+    const order: string[] = [];
+    const publishSpy = vi.spyOn(editorDoc, "publishEditorDocumentDraft").mockImplementation(async () => {
+      order.push("publishDraft");
+      return true;
+    });
+    const { setFilesBufferDirty } = await import("../documents/project-files-buffer-io.ts");
+    const { createFilesTabDrag } = await import("./files-tab-drag.ts");
+    const key = openFilesBuffer("p1", { rootId: "r1", rootLabel: "repo", path: "src/dirty.ts", branchId: "", intent: "permanent" });
+    setFilesBufferDirty("p1", key, true);
+    const openSpy = vi.fn(async () => { order.push("openInNewWindow"); });
+    const closeSpy = vi.fn(async () => { order.push("releaseSource"); return "released" as const; });
+    const drag = createFilesTabDrag({
+      projectId: () => "p1",
+      state: () => projectFilesState("p1"),
+      filesRoots: () => [{ id: "r1", label: "repo", path: "/repo", is_primary: true, added_at: "2026-01-01T00:00:00Z", kind: "attached" as const }],
+      tabsElement: () => undefined,
+      scrollerElement: () => undefined,
+      fileTabWindowDrag: () => undefined,
+      openInNewWindow: () => openSpy,
+      onFileTabMovedOut: () => undefined,
+      closeBuffer: closeSpy,
+    });
+    drag.pullOffWithoutNativeDrag(key, { x: 20, y: 30 });
+    await vi.waitFor(() => expect(order).toEqual(["publishDraft", "openInNewWindow", "releaseSource"]));
+    publishSpy.mockRestore();
+  });
 });

@@ -99,6 +99,23 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
     return true;
   };
 
+  const pullOffWithoutNativeDrag = (key: FileBufferKey, position?: ItemWindowDropPosition) => {
+    const originProjectId = projectId();
+    const runTransfers = transfers;
+    const originOpening = runTransfers.captureOpening(originProjectId, key);
+    if (!originOpening) return;
+    void runTransfers.publishDraft(key, originProjectId, originOpening).then(
+      async () => {
+        if (dragDisposed || !runTransfers.isSameOpening(originProjectId, key, originOpening)) return;
+        await openInNewWindow()?.(key, position);
+        if (dragDisposed || !runTransfers.isSameOpening(originProjectId, key, originOpening)) return;
+        // Pull-off moves the source tab.
+        await runTransfers.releaseCommittedSource(key, originProjectId, originOpening);
+      },
+      (err) => console.debug("[item-window] move file failed", err),
+    );
+  };
+
   let transfers = createFilesTabTransfers({ projectId, closeBuffer, onFileTabMovedOut });
 
   let fileTabDropReady = false;
@@ -377,20 +394,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
           finishNativePull(nativePull, position);
           return;
         }
-        const originProjectId = projectId();
-        const runTransfers = transfers;
-        const originOpening = runTransfers.captureOpening(originProjectId, key);
-        if (!originOpening) return;
-        void runTransfers.publishDraft(key, originProjectId, originOpening).then(
-          async () => {
-            if (dragDisposed || !runTransfers.isSameOpening(originProjectId, key, originOpening)) return;
-            await openInNewWindow()?.(key, position);
-            if (dragDisposed || !runTransfers.isSameOpening(originProjectId, key, originOpening)) return;
-            // Pull-off moves the source tab.
-            await runTransfers.releaseCommittedSource(key, originProjectId, originOpening);
-          },
-          (err) => console.debug("[item-window] move file failed", err),
-        );
+        pullOffWithoutNativeDrag(key, position);
         return;
       }
       if (nativePull) cancelNativePull(nativePull);
@@ -488,5 +492,13 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       },
     );
   };
-  return { dragKey, visibleDropAt, pullOffPreview, onTabPointerDown, observeDrops };
+  return {
+    dragKey,
+    visibleDropAt,
+    pullOffPreview,
+    onTabPointerDown,
+    observeDrops,
+    acceptExternalTabDrop,
+    pullOffWithoutNativeDrag,
+  };
 }
