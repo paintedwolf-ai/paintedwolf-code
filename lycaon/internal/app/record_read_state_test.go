@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -130,7 +131,7 @@ func (w *readStateWorld) admit(worker *readStateWorker) {
 
 // roster is the board's worker list, counted by the store.
 func (w *readStateWorld) roster() appWorkerRosterSource {
-	return appWorkerRosterSource{rootSession: "sess-coord", records: w.store, namedWorkers: func(ctx context.Context, _ string) ([]api.BoardWorker, error) {
+	return appWorkerRosterSource{projectID: testdbseed.DefaultProjectID, tasks: worker.NewSQLServices(w.db, 1).Tasks, rootSession: "sess-coord", records: w.store, namedWorkers: func(ctx context.Context, _ string) ([]api.BoardWorker, error) {
 		var out []api.BoardWorker
 		for _, worker := range w.own() {
 			unread, err := w.store.Messages.UnreadCoordinatorCount(ctx, w.coord, worker.id)
@@ -141,7 +142,7 @@ func (w *readStateWorld) roster() appWorkerRosterSource {
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, api.BoardWorker{WorkerID: worker.id, Name: worker.child, State: api.WorkerStateWorking, UnreadMessageCount: unread, RepliesWaiting: waiting})
+			out = append(out, api.BoardWorker{WorkerID: worker.id, Name: worker.child, LatestJobID: worker.job, State: api.WorkerStateWorking, UnreadMessageCount: unread, RepliesWaiting: waiting})
 		}
 		return out, nil
 	}}
@@ -307,6 +308,12 @@ func (w *readStateWorld) checkReader(reader string, deps coordinationrecords.Dep
 	testutil.FailErr(w.t, "read worker_rounds", err)
 	rows := map[string]recordrelations.WorkerRoundsRow{}
 	for _, row := range got {
+		if row.Seq == 0 {
+			if row.Text != nil || row.ReadState != nil || row.ReadAt != nil || row.Unread != 0 || row.OpenedRound != nil {
+				w.t.Fatalf("round without a message carries delivery state %+v", row)
+			}
+			continue
+		}
 		rows[fmt.Sprintf("%s/%d", row.WorkerId, row.Seq)] = row
 	}
 	total := 0
@@ -333,8 +340,8 @@ func (w *readStateWorld) checkReader(reader string, deps coordinationrecords.Dep
 			w.checkRow(reader+" "+key, row, *m, opened, outstanding)
 		}
 	}
-	if len(got) != total {
-		w.t.Fatalf("step %d %s: %d rows, want %d", w.step, reader, len(got), total)
+	if len(rows) != total {
+		w.t.Fatalf("step %d %s: %d rows, want %d", w.step, reader, len(rows), total)
 	}
 	listed, _, err := readers.Workers(w.t.Context(), recordrelations.Request{})
 	testutil.FailErr(w.t, "read workers", err)

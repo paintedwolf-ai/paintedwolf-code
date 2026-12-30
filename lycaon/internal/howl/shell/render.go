@@ -175,6 +175,9 @@ func (f format) line(cols []string, values []any, body *bodySpans, offset int) (
 			for {
 				part, rest, more := strings.Cut(s, "\n")
 				b.WriteString(part)
+				if !more {
+					body.add(i, offset+start, offset+b.Len())
+				}
 				b.WriteByte('\n')
 				if !more {
 					break
@@ -182,7 +185,9 @@ func (f format) line(cols []string, values []any, body *bodySpans, offset int) (
 				if b.Len()+width+2 > maxOutput {
 					return "", errors.New("row exceeds output quota")
 				}
+				body.add(i, offset+start, offset+b.Len())
 				b.WriteString(strings.Repeat(" ", width+2))
+				start = b.Len()
 				s = rest
 			}
 		default:
@@ -195,7 +200,9 @@ func (f format) line(cols []string, values []any, body *bodySpans, offset int) (
 			}
 			b.WriteString(s)
 		}
-		body.add(i, offset+start, offset+b.Len())
+		if f.mode != "line" {
+			body.add(i, offset+start, offset+b.Len())
+		}
 		if b.Len() > maxOutput {
 			return "", errors.New("row exceeds output quota")
 		}

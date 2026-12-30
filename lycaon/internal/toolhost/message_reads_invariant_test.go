@@ -452,11 +452,19 @@ func TestScreeningOnlyBlocksMessagesWhoseContentWasScreened(t *testing.T) {
 		w := newMessageReadWorld(t, 0)
 		for i, body := range []string{"ordinary", screenedMessageText, "also ordinary"} {
 			m := &sentMessage{opening: fmt.Sprintf("before %d ", i), closing: fmt.Sprintf(" after %d", i), secret: i == 1}
+			if i == 2 && order == "ASC" || i == 0 && order == "DESC" {
+				body += "\nlast"
+			}
 			m.body = m.opening + body + m.closing
 			w.sendBody(0, m)
 		}
-		w.run(`sqlite3 -readonly "$db/records.db" "SELECT worker_id,round,seq,text,'sk-live-worker-' || 'message-value-1234567890' FROM worker_rounds ORDER BY seq `+order+`"`, true, w.sent)
-		if len(w.carries[0].whole) != 2 || len(w.carries[0].screened) != 1 {
+		query := `sqlite3 -readonly "$db/records.db" "SELECT worker_id,round,seq,text,'sk-live-worker-' || 'message-value-1234567890' FROM worker_rounds ORDER BY seq ` + order + `"`
+		if retry := w.run(query+" | head -n 3", true, w.sent); retry == "" || len(w.carries[0].whole) != 1 || len(w.carries[0].screened) != 1 {
+			t.Fatalf("mixed cut delivery %+v retry %q", w.carries, retry)
+		}
+		w.ask(false)
+		w.run(query, true, w.sent)
+		if len(w.carries[1].whole) != 2 || len(w.carries[1].screened) != 1 {
 			t.Fatalf("mixed delivery %+v", w.carries)
 		}
 		w.ask(true)

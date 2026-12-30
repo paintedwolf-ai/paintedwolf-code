@@ -32,7 +32,7 @@ func (r *rowPlans) mappings(mode string, values []any, output []byte, start int,
 	if pin, ok := r.credit.rowPin(mode, values, output[start:]); ok {
 		out = append(out, toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: pin.EndByte, OutputStartByte: int64(start), OutputEndByte: int64(len(output))})
 	}
-	if body == nil {
+	if body == nil || body.column >= len(values) || values[body.column] == nil {
 		return out
 	}
 	var data []byte
@@ -41,6 +41,12 @@ func (r *rowPlans) mappings(mode string, values []any, output []byte, start int,
 			return out
 		}
 		data = append(data, output[span[0]:span[1]]...)
+	}
+	if mode == "column" {
+		// Right alignment strips terminal spaces from the final cell.
+		if original, ok := values[body.column].(string); !ok || string(data) != original {
+			return out
+		}
 	}
 	pin, ok := r.reads.rowPin(mode, values, data)
 	if !ok {
