@@ -138,11 +138,11 @@ func TestHistoryBusyProjectsIsolatesEveryRetentionContributor(t *testing.T) {
 	seedDoc := func(t *testing.T, projectID string, dirty, diverged int, held string) (rootID, fileID, docID string) {
 		t.Helper()
 		rootID, fileID, docID = uuid.NewString(), uuid.NewString(), uuid.NewString()
-		_, err := database.ExecContext(ctx, `INSERT INTO project_roots (id, project_id, path, kind, added_at) VALUES (?, ?, ?, 'primary', ?)`,
+		_, err := database.ExecContext(ctx, `INSERT INTO project_roots (id, project_id, label, path, kind, added_at) VALUES (?, ?, 'main', ?, 'attached', ?)`,
 			rootID, projectID, "/proj/"+projectID, now)
 		testutil.FailErr(t, "seed root", err)
-		_, err = database.ExecContext(ctx, `INSERT INTO source_files (id, project_id, root_id, path, created_at, updated_at) VALUES (?, ?, ?, 'a.txt', ?, ?)`,
-			fileID, projectID, rootID, now, now)
+		_, err = database.ExecContext(ctx, `INSERT INTO source_files (id, project_id, entry_kind, created_ts) VALUES (?, ?, 'file', ?)`,
+			fileID, projectID, now)
 		testutil.FailErr(t, "seed file", err)
 		_, err = database.ExecContext(ctx, `INSERT INTO editor_documents
 			(branch_id, id, project_id, file_id, root_id, path, draft, base_content, base_sha256, encoding, size_bytes, eol, base_eol, dirty, diverged, created_at, updated_at, opened_at, held_agent_version_id)
@@ -182,7 +182,7 @@ func TestHistoryBusyProjectsIsolatesEveryRetentionContributor(t *testing.T) {
 			projectID, sessionID := newProject(t)
 			_, err := database.ExecContext(ctx, `INSERT INTO prompt_submissions
 				(id, session_id, admission_seq, project_id, input_digest, input_json, status, origin, created_at)
-				VALUES (?, ?, 1, ?, 'd', '{}', ?, 'user', ?)`,
+				VALUES (?, ?, 1, ?, 'd', '{}', ?, 'loop_wake', ?)`,
 				uuid.NewString(), sessionID, projectID, tc.status, now)
 			testutil.FailErr(t, "seed prompt submission", err)
 			assertBusy(t, projectID, tc.want)
@@ -235,7 +235,7 @@ func TestHistoryBusyProjectsIsolatesEveryRetentionContributor(t *testing.T) {
 		want   bool
 	}{
 		{"pending", true},
-		{"resolved", false},
+		{"approved", false},
 	} {
 		t.Run("checkpoint_scope/"+tc.status, func(t *testing.T) {
 			projectID, sessionID := newProject(t)
@@ -261,8 +261,8 @@ func TestHistoryBusyProjectsIsolatesEveryRetentionContributor(t *testing.T) {
 		t.Run("rewind_operation/"+tc.status, func(t *testing.T) {
 			projectID, sessionID := newProject(t)
 			_, err := database.ExecContext(ctx, `INSERT INTO rewind_operations
-				(id, session_id, anchor_message_id, input_digest, project_dir, journal_path, status, error, created_at, updated_at)
-				VALUES (?, ?, 'anchor', 'd', '/proj', '/journal.json', ?, '', ?, ?)`,
+				(id, session_id, anchor_message_id, input_digest, project_dir, status, error, created_at, updated_at)
+				VALUES (?, ?, 'anchor', 'd', '/proj', ?, '', ?, ?)`,
 				uuid.NewString(), sessionID, tc.status, now, now)
 			testutil.FailErr(t, "seed rewind operation", err)
 			assertBusy(t, projectID, tc.want)

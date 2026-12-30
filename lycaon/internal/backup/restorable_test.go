@@ -240,8 +240,10 @@ func appendArchiveFile(t *testing.T, raw []byte, rel string, content []byte) []b
 		if entry.Name == "manifest.json" {
 			var manifest Manifest
 			testutil.FailErr(t, "decode manifest", json.Unmarshal(data, &manifest))
-			manifest.Files = append(manifest.Files, ManifestFile{
+			manifest.Files = append(manifest.Files, FileEntry{
 				RelPath: rel,
+				Kind:    fileKindRegular,
+				Mode:    fileMode,
 				Size:    int64(len(content)),
 				SHA256:  hex.EncodeToString(sum[:]),
 			})

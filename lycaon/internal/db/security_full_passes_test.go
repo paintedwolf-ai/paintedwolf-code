@@ -10,6 +10,11 @@ func TestListFullPassMemberObligationsReportsDamagedScannerLists(t *testing.T) {
 	store := openTestDB(t)
 	ctx := t.Context()
 
+	_, err := store.ExecContext(ctx, `
+		INSERT INTO scan_series (canonical_path, scanner_id, categories_json, updated_at, owes_from_order)
+		VALUES ('/proj/d', 's1', '[]', '2026-12-01T00:00:00Z', 1)`)
+	testutil.FailErr(t, "seed scan series", err)
+
 	for _, seed := range []struct {
 		id, path, scanners, roots string
 		wantCorrupt               bool
