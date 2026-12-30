@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -240,6 +241,9 @@ func loadRecordedConnection(path string) (RecordedConnection, error) {
 	var rec RecordedConnection
 	if err := dec.Decode(&rec); err != nil {
 		return RecordedConnection{}, fmt.Errorf("%w: %s: %w", ErrInvalidConnectionRecord, path, err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return RecordedConnection{}, fmt.Errorf("%w: %s: trailing content", ErrInvalidConnectionRecord, path)
 	}
 	if rec.FormatVersion != RecordedConnectionFormat {
 		return RecordedConnection{}, fmt.Errorf("%w: %s: format %d", ErrInvalidConnectionRecord, path, rec.FormatVersion)
