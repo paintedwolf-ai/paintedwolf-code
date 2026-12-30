@@ -76,6 +76,10 @@ func loadReviewFile(path string) (ReviewConfig, error) {
 	if err != nil {
 		return ReviewConfig{}, err
 	}
+	return decodeReview(data)
+}
+
+func decodeReview(data []byte) (ReviewConfig, error) {
 	var cfg ReviewConfig
 	if err := decodeProjectFile(data, &cfg); err != nil {
 		return ReviewConfig{}, err
@@ -128,7 +132,7 @@ func (s *ReviewStore) readProject(projectDir string) (ReviewConfig, bool, *Proje
 	if projectDir == "" {
 		return ReviewConfig{}, false, nil
 	}
-	return readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
+	return readProjectFile(projectDir, settingsoverlay.BasenameReview, decodeReview)
 }
 
 // reviewEverythingRule stands in for a project review.yaml the host could not
