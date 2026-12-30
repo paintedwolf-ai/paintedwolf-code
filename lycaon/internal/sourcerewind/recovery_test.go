@@ -1,6 +1,7 @@
 package sourcerewind_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -977,4 +978,119 @@ func TestStopAfterPrepareBeforeDiskMutationAcrossOpKinds(t *testing.T) {
 			}
 		})
 	}
+}
+
+type prepareHookJournal struct {
+	sourceeffect.Journal
+	onPrepare func(sourceeffect.Plan)
+}
+
+func (j *prepareHookJournal) PrepareEffect(ctx context.Context, plan sourceeffect.Plan) (sourceeffect.Pending, error) {
+	p, err := j.Journal.PrepareEffect(ctx, plan)
+	if err == nil && j.onPrepare != nil {
+		j.onPrepare(plan)
+	}
+	return p, err
+}
+
+func TestExternalWriteMatchingTargetIsNotCompensatedAsRewind(t *testing.T) {
+	t.Run("single_file_external_write_matching_target_is_not_attributed", func(t *testing.T) {
+		fix := newRecoveryFixture(t)
+		fix.op.Files = fix.op.Files[:1]
+		targetBytes := string(fix.op.Files[0].Target.Content)
+		injected := false
+		fix.service.Mutations = &prepareHookJournal{
+			Journal: fix.mutations,
+			onPrepare: func(plan sourceeffect.Plan) {
+				if !injected && plan.Record.Path == "alpha.txt" {
+					injected = true
+					testutil.FailErr(t, "external write matching target",
+						os.WriteFile(filepath.Join(fix.rootDir, "alpha.txt"), []byte(targetBytes), 0o644))
+				}
+			},
+		}
+		err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error { return nil })
+		if err == nil {
+			t.Fatal("Apply succeeded despite external write replacing alpha.txt before publication")
+		}
+		if got := fix.readDisk(t, "alpha.txt"); got != targetBytes {
+			t.Fatalf("alpha.txt = %q, want external write %q retained", got, targetBytes)
+		}
+		if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewind); got != 0 {
+			t.Fatalf("alpha rewind history = %d, want 0", got)
+		}
+		if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewindRollback); got != 0 {
+			t.Fatalf("alpha rollback history = %d, want 0", got)
+		}
+	})
+
+	t.Run("two_file_rollback_does_not_reverse_external_write_matching_target", func(t *testing.T) {
+		fix := newRecoveryFixture(t)
+		targetBytes := string(fix.op.Files[0].Target.Content)
+		injected := false
+		fix.service.Mutations = &prepareHookJournal{
+			Journal: fix.mutations,
+			onPrepare: func(plan sourceeffect.Plan) {
+				if !injected && plan.Record.Path == "alpha.txt" {
+					injected = true
+					testutil.FailErr(t, "external write matching target",
+						os.WriteFile(filepath.Join(fix.rootDir, "alpha.txt"), []byte(targetBytes), 0o644))
+					testutil.FailErr(t, "external diverge on beta",
+						os.WriteFile(filepath.Join(fix.rootDir, "beta.txt"), []byte("beta-external-diverge\n"), 0o644))
+				}
+			},
+		}
+		err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error { return nil })
+		if err == nil {
+			t.Fatal("Apply succeeded despite external writes")
+		}
+		if got := fix.readDisk(t, "alpha.txt"); got != targetBytes {
+			t.Fatalf("alpha.txt = %q, want external write %q retained (not compensated back to A)", got, targetBytes)
+		}
+		if got := fix.readDisk(t, "beta.txt"); got != "beta-external-diverge\n" {
+			t.Fatalf("beta.txt = %q, want external write retained", got)
+		}
+		if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewind); got != 0 {
+			t.Fatalf("alpha rewind history = %d, want 0", got)
+		}
+		if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewindRollback); got != 0 {
+			t.Fatalf("alpha rollback history = %d, want 0", got)
+		}
+	})
+
+	t.Run("rename_external_write_matching_target_is_not_adopted", func(t *testing.T) {
+		fix := newRecoveryFixture(t)
+		fix.op.Files = fix.op.Files[:1]
+		fix.op.Files[0].Target.Path = "renamed.txt"
+		fix.op.Files[0].Target.Content = fix.op.Files[0].Expected.Content
+		fix.op.Files[0].Target.SHA256 = fix.op.Files[0].Expected.SHA256
+		targetBytes := string(fix.op.Files[0].Target.Content)
+		injected := false
+		fix.service.Mutations = &prepareHookJournal{
+			Journal: fix.mutations,
+			onPrepare: func(plan sourceeffect.Plan) {
+				if !injected && plan.Record.Path == "renamed.txt" {
+					injected = true
+					testutil.FailErr(t, "external write at rename target",
+						os.WriteFile(filepath.Join(fix.rootDir, "renamed.txt"), []byte(targetBytes), 0o644))
+				}
+			},
+		}
+		err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error { return nil })
+		if err == nil {
+			t.Fatal("Apply succeeded despite external file already present at rename target")
+		}
+		if got := fix.readDisk(t, "renamed.txt"); got != targetBytes {
+			t.Fatalf("renamed.txt = %q, want external file %q retained", got, targetBytes)
+		}
+		if got := fix.readDisk(t, "alpha.txt"); got != targetBytes {
+			t.Fatalf("alpha.txt = %q, want original file %q retained", got, targetBytes)
+		}
+		if got := fix.countHistory(t, "renamed.txt", sourceledger.CauseSessionRewind); got != 0 {
+			t.Fatalf("renamed rewind history = %d, want 0", got)
+		}
+		if got := fix.countHistory(t, "renamed.txt", sourceledger.CauseSessionRewindRollback); got != 0 {
+			t.Fatalf("renamed rollback history = %d, want 0", got)
+		}
+	})
 }

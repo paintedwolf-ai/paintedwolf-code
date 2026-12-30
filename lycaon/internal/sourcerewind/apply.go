@@ -270,8 +270,8 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 	if err != nil {
 		return err
 	}
-	applyErr := transition(f, before, after)
-	return errors.Join(applyErr, pending.Finish(ctx, nil, applyErr))
+	pub, applyErr := transition(f, before, after)
+	return errors.Join(applyErr, pending.Finish(ctx, pub, applyErr))
 }
 
 func (o *Operation) Verify() error {
