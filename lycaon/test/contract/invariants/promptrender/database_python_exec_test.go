@@ -115,6 +115,9 @@ func (fixtureView) Read(_ context.Context, f graph.File) ([]byte, error) {
 	}
 	return []byte(pythonFixture), nil
 }
+func (fixtureView) PythonPackageMarker(ctx context.Context, _ string) (graph.PackageMarker, error) {
+	return graph.PackageMarkerAbsent, ctx.Err()
+}
 func (fixtureView) Validate(ctx context.Context) error { return ctx.Err() }
 
 type fixtureBudget struct{ held atomic.Int64 }
@@ -168,15 +171,14 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir(), ReadOnly: !p.Writable}},
 		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases {
 			return portablepython.Databases{
-				Namespace:  p.Namespace,
-				Order:      []string{p.Basename},
-				Roots:      map[string]string{p.Basename: "/db/" + entries[0].Name},
-				Writable:   writableMap,
-				Broker:     broker,
-				Budget:     budget,
-				Validate:   validate,
-				AdmitWrite: func(context.Context, string, shell.Write) error { return nil },
-				Refusal:    func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
+				Namespace: p.Namespace,
+				Order:     []string{p.Basename},
+				Roots:     map[string]string{p.Basename: "/db/" + entries[0].Name},
+				Writable:  writableMap,
+				Broker:    broker,
+				Budget:    budget,
+				Validate:  validate,
+				Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 			}
 		}},
 	})

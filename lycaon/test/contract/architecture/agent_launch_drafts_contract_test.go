@@ -178,6 +178,12 @@ func (*launchDraftSaveStub) OpenDocument(context.Context, string, sourcebranch.I
 func (*launchDraftSaveStub) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
 	return nil
 }
+func (*launchDraftSaveStub) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	return nil, nil
+}
+func (*launchDraftSaveStub) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
 func (*launchDraftSaveStub) RetainRevision(context.Context, string, string, int64) error { return nil }
 func (*launchDraftSaveStub) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil

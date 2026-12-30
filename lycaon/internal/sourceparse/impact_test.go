@@ -48,8 +48,8 @@ func TestRevisionEvidenceThroughCommand(t *testing.T) {
 	if got := c.query(t, delta, 0); got != "" || c.parses.Load() != 1 {
 		t.Fatalf("identity: %q, parses %d", got, c.parses.Load())
 	}
-	if got := c.query(t, "SELECT count(*),sum(before_id=after_id) FROM definition_pairs;", 0); got != "2|0\n" {
-		t.Fatalf("cross-generation identity: %q", got)
+	if got := c.query(t, "SELECT count(*),sum(before_id=after_id) FROM definition_pairs;", 0); got != "2|2\n" {
+		t.Fatalf("unchanged file lost identity: %q", got)
 	}
 	w["shop.py"] = "def helper(): return 8\ndef run(): return helper() + helper()\n"
 	const affected = "SELECT x.name,n.kind,n.line,n.col,v.role FROM changes x JOIN changed_values v USING(change_id) JOIN nodes n ON n.id=v.value_id;"
@@ -219,8 +219,10 @@ func TestRepeatedNamesNeedExactUnchangedInput(t *testing.T) {
 	if got := c.query(t, delta, 0); got != "modified|other.helper\n" {
 		t.Fatalf("identical overloads became changes: %q", got)
 	}
-	if got := c.query(t, "SELECT count(DISTINCT before_id),count(DISTINCT after_id),sum(before_id=after_id) FROM definition_pairs;", 0); got != "3|3|0\n" {
-		t.Fatalf("missing pairs or reused identity %q", got)
+	const identities = `SELECT d.path,count(DISTINCT p.before_id),count(DISTINCT p.after_id),sum(p.before_id=p.after_id)
+FROM definition_pairs p JOIN definitions d ON d.id=p.after_id GROUP BY d.path ORDER BY d.path;`
+	if got := c.query(t, identities, 0); got != "other.py|1|1|0\nversions.py|2|2|2\n" {
+		t.Fatalf("only the unchanged overloads should keep their identity: %q", got)
 	}
 	w["other.py"] = c.base["other.py"]
 	if got := c.query(t, delta, 0); got != "" {

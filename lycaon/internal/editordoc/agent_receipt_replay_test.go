@@ -69,9 +69,12 @@ func TestReplayAgentEditReturnsOriginalCommittedRevisionAfterInterveningEdit(t *
 		EOL:             "lf",
 	})
 	testutil.FailErr(t, "type unsaved draft", err)
-	f.write(t, "a.go", "outside\n")
+	f.write(t, "a.go", "outside\xff\n")
 	observed, err := f.service.ObserveDisk(t.Context(), f.project, typed.ID, "window")
 	testutil.FailErr(t, "observe outside change", err)
+	if !observed.Diverged {
+		t.Fatal("binary change did not leave an unsaved draft")
+	}
 	edit3 := agentEdit(observed, "package a\n\nfunc First() {}\nfunc Second() {}\n// unsaved\nfunc Draft() {}\n")
 	res3, err := f.service.ApplyAgentEdit(t.Context(), edit3)
 	testutil.FailErr(t, "apply retained edit3", err)
