@@ -920,40 +920,46 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 
 				runA := newInterleavingRun(st, sessID, dir)
 				runB := newInterleavingRun(st, sessID, dir)
+				runA.root.Identity.ProgramID, runA.provenance.fallback = progA, st.Evidence
+				runB.root.Identity.ProgramID, runB.provenance.fallback = progB, st.Evidence
+				writeA := evidence.FileChange{Kind: evidence.FileWritten, Path: fAbs, HasURLs: sc.aDownloadsLocal}
+				if sc.aFetchURL != "" {
+					writeA.HasURLs, writeA.URLs = true, []string{sc.aFetchURL}
+				}
+				writeB := evidence.FileChange{Kind: evidence.FileWritten, Path: fAbs}
+				if sc.bCopiesToG {
+					writeB.Path, writeB.From = gAbs, []string{fAbs}
+				} else if sc.bFetchURL != "" {
+					writeB.HasURLs, writeB.URLs = true, []string{sc.bFetchURL}
+				}
 				var obsA, obsB func(...evidence.FileChange)
 				var trackerA *opProvenanceTracker
 
 				disk := map[string]string{"f.txt": sc.initialF}
 				var bRead string
-				var stepPosA, stepPosB [5]int
 				aIdx, bIdx := 0, 0
 
-				for pos, who := range order {
+				for _, who := range order {
 					if who == stepA {
-						stepPosA[aIdx] = pos
 						switch aIdx {
 						case 0: // read/begin
 							if sc.aDownloadsLocal {
 								trackerA = runA.beginOpTracker()
 								observed := runA.observeSources(ctx, trackerA)
 								var err error
-								obsA, err = evidence.BeginFileChanges(observed, evidence.FileChange{Path: fAbs, HasURLs: true})
+								obsA, err = evidence.BeginFileChanges(observed, writeA)
 								testutil.FailErr(t, "begin local download", err)
 							} else {
 								var err error
-								obsA, err = runA.fileChangeObserver(ctx, nil)()
+								obsA, err = runA.fileChangeObserver(ctx, nil)(writeA)
 								testutil.FailErr(t, "A begin", err)
 							}
 						case 1: // write
 							disk["f.txt"] = sc.aFetchURL
 						case 2: // record
+							obsA(writeA)
 							if sc.aDownloadsLocal {
-								obsA(evidence.FileChange{Path: fAbs, HasURLs: true})
 								runA.finishOpTracker(ctx, trackerA, outputStreamClass{}, false, outputStreamClass{}, false)
-							} else if sc.aFetchURL != "" {
-								obsA(evidence.FileChange{Kind: evidence.FileWritten, Path: fAbs, HasURLs: true, URLs: []string{sc.aFetchURL}})
-							} else {
-								obsA(evidence.FileChange{Kind: evidence.FileWritten, Path: fAbs})
 							}
 						case 3: // stage
 							var urls []string
@@ -966,11 +972,10 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 						}
 						aIdx++
 					} else {
-						stepPosB[bIdx] = pos
 						switch bIdx {
 						case 0: // read/begin
 							var err error
-							obsB, err = runB.fileChangeObserver(ctx, nil)()
+							obsB, err = runB.fileChangeObserver(ctx, nil)(writeB)
 							testutil.FailErr(t, "B begin", err)
 							bRead = disk["f.txt"]
 						case 1: // write
@@ -980,13 +985,7 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 								disk["f.txt"] = sc.bFetchURL
 							}
 						case 2: // record
-							if sc.bCopiesToG {
-								obsB(evidence.FileChange{Kind: evidence.FileWritten, Path: gAbs, From: []string{fAbs}})
-							} else if sc.bFetchURL != "" {
-								obsB(evidence.FileChange{Kind: evidence.FileWritten, Path: fAbs, HasURLs: true, URLs: []string{sc.bFetchURL}})
-							} else {
-								obsB(evidence.FileChange{Kind: evidence.FileWritten, Path: fAbs})
-							}
+							obsB(writeB)
 						case 3: // stage
 							var urls []string
 							if sc.bFetchURL != "" {
@@ -1008,14 +1007,7 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 						continue
 					}
 					gotURLs := origins.Of(file, nil).URLs
-					if slices.Contains(gotURLs, wantURL) {
-						continue
-					}
-					// The sole residual window is copying a file written by A on
-					// disk before A has committed its origin record to the ledger.
-					inResidualWindow := file == "g.txt" && sc.bCopiesToG && sc.aFetchURL != "" &&
-						stepPosA[1] < stepPosB[0] && stepPosB[2] < stepPosA[4]
-					if !inResidualWindow {
+					if !slices.Contains(gotURLs, wantURL) {
 						t.Fatalf("order #%d (%v): %s holds outside content %q but recorded origins = %v",
 							idx, order, file, wantURL, gotURLs)
 					}
