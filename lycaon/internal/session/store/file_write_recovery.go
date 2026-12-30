@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"strings"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
@@ -17,17 +16,18 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
-const maxFallbackAnnouncedPerPortion = 256
+type journalPage struct {
+	Header json.RawMessage `json:"header"`
+	Index  int             `json:"index"`
+	Data   json.RawMessage `json:"data"`
+}
 
 func (ev *sqlEvidence) RecordProgramPublicationFallback(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
 	if prov.Origins == nil {
 		prov.Origins = []evidence.FileOrigin{}
 	}
 	intent := programPublicationIntent{Target: target, Provenance: prov}
-	if err := intent.requireStatedOrigins(); err != nil {
-		return err
-	}
-	portions, err := splitFallbackPortions(intent)
+	header, pages, digest, err := intent.encode()
 	if err != nil {
 		return err
 	}
@@ -52,11 +52,14 @@ func (ev *sqlEvidence) RecordProgramPublicationFallback(ctx context.Context, tar
 			return fmt.Errorf("program is no longer preparing writes")
 		}
 	}
-	for _, portionJSON := range portions {
-		digest := programPublicationDigest(portionJSON, nil)
+	for i, page := range pages {
+		part, err := json.Marshal(journalPage{Header: json.RawMessage(header), Index: i, Data: json.RawMessage(page)})
+		if err != nil {
+			return err
+		}
 		if err := q.AppendProgramPublicationFallback(ctx, db.AppendProgramPublicationFallbackParams{
 			WriteID: prov.WriteID(), ProgramID: sql.NullString{String: prov.ProgramID, Valid: prov.ProgramID != ""},
-			SessionID: target.SessionID, ChatSessionID: target.ChatSessionID, FallbackJson: portionJSON, FallbackDigest: digest,
+			SessionID: target.SessionID, ChatSessionID: target.ChatSessionID, FallbackJson: string(part), FallbackDigest: digest,
 		}); err != nil {
 			return err
 		}
@@ -64,54 +67,52 @@ func (ev *sqlEvidence) RecordProgramPublicationFallback(ctx context.Context, tar
 	return tx.Commit()
 }
 
-func splitFallbackPortions(intent programPublicationIntent) ([]string, error) {
-	if len(intent.Provenance.AnnouncedFiles) <= maxFallbackAnnouncedPerPortion {
-		data, err := json.Marshal(intent)
-		if err != nil {
+// Writes are appended in one transaction. A reader must see every page
+// before the announced content can take part in an answer.
+type journalReader struct {
+	header, digest, sessionID, writeID string
+	pages                              []string
+	count                              int
+}
+
+func (r *journalReader) read(sessionID, writeID, data, digest string) (*programPublicationIntent, error) {
+	var part journalPage
+	if err := json.Unmarshal([]byte(data), &part); err != nil {
+		return nil, err
+	}
+	if len(r.pages) == 0 {
+		var header programPublicationHeader
+		if err := json.Unmarshal(part.Header, &header); err != nil {
 			return nil, err
 		}
-		if len(data) <= maxProgramPublicationIntentBytes {
-			return []string{string(data)}, nil
+		if header.PageCount <= 0 {
+			return nil, fmt.Errorf("missing file publication pages")
 		}
+		*r = journalReader{header: string(part.Header), digest: digest, sessionID: sessionID, writeID: writeID, count: header.PageCount}
 	}
-	announced := intent.Provenance.AnnouncedFiles
-	base := intent
-	base.Provenance.AnnouncedFiles = nil
-	var out []string
-	for start := 0; start < len(announced); {
-		end := min(start+maxFallbackAnnouncedPerPortion, len(announced))
-		for end > start {
-			chunk := base
-			if start > 0 {
-				chunk.Provenance.Origins = []evidence.FileOrigin{}
-			}
-			chunk.Provenance.AnnouncedFiles = announced[start:end]
-			data, err := json.Marshal(chunk)
-			if err != nil {
-				return nil, err
-			}
-			if len(data) <= maxProgramPublicationIntentBytes {
-				out = append(out, string(data))
-				start = end
-				break
-			}
-			if end-start == 1 {
-				return nil, fmt.Errorf("program publication fallback entry exceeds the storage limit")
-			}
-			end = start + (end-start)/2
-		}
+	if part.Index != len(r.pages) || r.header != string(part.Header) || r.digest != digest || r.writeID != writeID || r.sessionID != sessionID {
+		return nil, fmt.Errorf("inconsistent file publication pages")
 	}
-	if len(out) == 0 {
-		data, err := json.Marshal(base)
-		if err != nil {
-			return nil, err
-		}
-		if len(data) > maxProgramPublicationIntentBytes {
-			return nil, fmt.Errorf("program publication fallback exceeds the storage limit")
-		}
-		out = append(out, string(data))
+	r.pages = append(r.pages, string(part.Data))
+	if len(r.pages) != r.count {
+		return nil, nil
 	}
-	return out, nil
+	intent, err := readPublication(r.header, r.pages, digest)
+	if err != nil {
+		return nil, err
+	}
+	if intent.Target.SessionID != sessionID || intent.Provenance.WriteID() != writeID {
+		return nil, fmt.Errorf("file write belongs to another call")
+	}
+	*r = journalReader{}
+	return &intent, nil
+}
+
+func (r *journalReader) finish() error {
+	if len(r.pages) != 0 {
+		return fmt.Errorf("incomplete file publication journal")
+	}
+	return nil
 }
 
 func mergeFallbackOrigins(prev, next []evidence.FileOrigin) []evidence.FileOrigin {
@@ -224,12 +225,16 @@ func samePreExtractionFile(info os.FileInfo, af evidence.AnnouncedUnpackFile) bo
 func (ev *sqlEvidence) recoverFileWrites(ctx context.Context, sessionID, programID string, rows []db.ListProgramPublicationFallbacksRow) error {
 	portions := make([]programPublicationIntent, 0, len(rows))
 	var combined programPublicationIntent
-	for i, fb := range rows {
-		portion, err := decodeWriteIntent(sessionID, programID, fb.FallbackJson, fb.FallbackDigest)
+	var journal journalReader
+	for _, fb := range rows {
+		portion, err := journal.read(sessionID, programID, fb.FallbackJson, fb.FallbackDigest)
 		if err != nil {
 			return err
 		}
-		if i == 0 {
+		if portion == nil {
+			continue
+		}
+		if len(portions) == 0 {
 			combined.Target = portion.Target
 			combined.Provenance.ProgramID = portion.Provenance.ProgramID
 			combined.Provenance.DirectWriteID = portion.Provenance.DirectWriteID
@@ -242,7 +247,10 @@ func (ev *sqlEvidence) recoverFileWrites(ctx context.Context, sessionID, program
 		}
 		combined.Provenance.UntrustedContent = combined.Provenance.UntrustedContent || portion.Provenance.UntrustedContent
 		combined.Provenance.Origins = mergeFallbackOrigins(combined.Provenance.Origins, portion.Provenance.Origins)
-		portions = append(portions, portion)
+		portions = append(portions, *portion)
+	}
+	if err := journal.finish(); err != nil {
+		return err
 	}
 
 	resolved, err := resolveAnnouncedPortions(portions)
@@ -303,25 +311,6 @@ func (ev *sqlEvidence) recoverFileWrites(ctx context.Context, sessionID, program
 		records.applyTrust(s, combined.Target)
 	}
 	return nil
-}
-
-func decodeWriteIntent(sessionID, writeID, data, digest string) (programPublicationIntent, error) {
-	var portion programPublicationIntent
-	if programPublicationDigest(data, nil) != digest {
-		return portion, fmt.Errorf("program publication fallback digest mismatch")
-	}
-	dec := json.NewDecoder(strings.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&portion); err != nil {
-		return portion, fmt.Errorf("read program publication fallback: %w", err)
-	}
-	if err := portion.requireStatedOrigins(); err != nil {
-		return portion, err
-	}
-	if portion.Target.SessionID != sessionID || portion.Provenance.WriteID() != writeID {
-		return portion, fmt.Errorf("file write belongs to another call")
-	}
-	return portion, nil
 }
 
 // RecoverDirectWrites runs before new calls can start. Direct calls have no

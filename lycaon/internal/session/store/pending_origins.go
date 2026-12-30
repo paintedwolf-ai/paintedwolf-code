@@ -32,10 +32,14 @@ func addPendingOrigins(ctx context.Context, q *db.Queries, sessionID, excludeWri
 	if err != nil {
 		return err
 	}
+	var journal journalReader
 	for _, row := range writes {
-		intent, err := decodeWriteIntent(row.SessionID, row.WriteID, row.FallbackJson, row.FallbackDigest)
+		intent, err := journal.read(row.SessionID, row.WriteID, row.FallbackJson, row.FallbackDigest)
 		if err != nil {
 			return err
+		}
+		if intent == nil {
+			continue
 		}
 		ledger.IncludePending(roots, intent.Provenance.Origins)
 		for _, file := range intent.Provenance.AnnouncedFiles {
@@ -43,6 +47,9 @@ func addPendingOrigins(ctx context.Context, q *db.Queries, sessionID, excludeWri
 				Path: file.Path, External: true, URLs: intent.Provenance.ObservedURLs,
 			}})
 		}
+	}
+	if err := journal.finish(); err != nil {
+		return err
 	}
 	staged, err := q.ListPendingCustodyPublications(ctx, db.ListPendingCustodyPublicationsParams{
 		SessionID: sessionID, ExcludeWrite: excludeWrite,

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -443,26 +444,22 @@ func TestProgramPublicationRefusesMissingURLSetIndexAndNullURLSet(t *testing.T) 
 	}))
 
 	for _, tc := range []struct {
-		name   string
-		header string
-		page   string
+		name    string
+		payload string
 	}{
-		{
-			name:   "missing_u_field",
-			header: fmt.Sprintf(`{"target":{"SessionID":%q,"ProjectDir":%q},"program_id":%q,"url_sets":[["https://example.invalid/a"]],"page_count":1,"origin_count":1}`, sess.ID, sess.WorkspacePath, programID),
-			page:   `[{"p":"a.txt"}]`,
-		},
-		{
-			name:   "null_url_set",
-			header: fmt.Sprintf(`{"target":{"SessionID":%q,"ProjectDir":%q},"program_id":%q,"url_sets":[null],"page_count":1,"origin_count":1}`, sess.ID, sess.WorkspacePath, programID),
-			page:   `[{"p":"a.txt","u":0}]`,
-		},
+		{"missing reference", `{"url_sets":[["https://example.invalid/a"]],"origins":[{"p":"a.txt"}]}`},
+		{"null addresses", `{"url_sets":[null],"origins":[{"p":"a.txt","u":0}]}`},
+		{"invalid reference", `{"url_sets":[[]],"origins":[{"p":"a.txt","u":1}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			digest := programPublicationDigest(tc.header, []string{tc.page})
-			_, err := st.DB().ExecContext(ctx, `UPDATE invocation_program_publications SET intent_json=?, intent_digest=? WHERE program_id=?`, tc.header, digest, programID)
-			testutil.FailErr(t, "overwrite header", err)
-			_, err = st.DB().ExecContext(ctx, `UPDATE invocation_program_publication_pages SET page_json=? WHERE program_id=? AND page_index=0`, tc.page, programID)
+			var header string
+			testutil.FailErr(t, "get valid header", st.DB().QueryRowContext(ctx, `SELECT intent_json FROM invocation_program_publications WHERE program_id=?`, programID).Scan(&header))
+			page, err := json.Marshal([]byte(tc.payload))
+			testutil.FailErr(t, "encode page", err)
+			digest := programPublicationDigest(header, []string{string(page)})
+			_, err = st.DB().ExecContext(ctx, `UPDATE invocation_program_publications SET intent_digest=? WHERE program_id=?`, digest, programID)
+			testutil.FailErr(t, "update digest", err)
+			_, err = st.DB().ExecContext(ctx, `UPDATE invocation_program_publication_pages SET page_json=? WHERE program_id=? AND page_index=0`, string(page), programID)
 			testutil.FailErr(t, "overwrite page", err)
 			if err := st.Evidence.CommitProgramPublication(ctx, sess.ID, programID); err == nil {
 				t.Fatalf("%s: CommitProgramPublication accepted invalid origin encoding", tc.name)
@@ -643,5 +640,63 @@ func TestMarkProgramPublicationDamaged(t *testing.T) {
 	assertRecoverablePublications(t, st, "")
 	if err := st.Evidence.MarkProgramPublicationMaterialized(ctx, sess.ID, progID); err == nil {
 		t.Fatal("expected MarkProgramPublicationMaterialized to reject damaged publication")
+	}
+}
+
+func TestOriginAddressesSurviveJournalAndPublicationBoundaries(t *testing.T) {
+	ctx := t.Context()
+	urls := make([]string, 300)
+	for i := range urls {
+		urls[i] = fmt.Sprintf("https://example.invalid/%03d/%s", i, strings.Repeat("x", 4096))
+	}
+	for _, state := range []string{"interrupted", "staged", "torn journal"} {
+		t.Run(state, func(t *testing.T) {
+			st := newSQLTestStore(t)
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+			const id = "addresses"
+			seedPublicationProgram(t, st, sess.ID, id)
+			testutil.FailErr(t, "prepare", st.Evidence.BeginProgramPublication(ctx, sess.ID, id))
+			prov := evidence.ProgramHTTPProvenance{ProgramID: id, Origins: []evidence.FileOrigin{
+				{Path: "download", URLs: urls},
+				{Path: "folder", URLs: urls, Folder: true},
+				{Path: "unknown", External: true, URLs: []string{}},
+			}}
+			testutil.FailErr(t, "announce", st.Evidence.RecordProgramPublicationFallback(ctx, target, prov))
+			check := func() {
+				t.Helper()
+				ledger, err := st.Evidence.ExternalCustody(ctx, sess.ID, sess.WorkspacePath, "")
+				testutil.FailErr(t, "read origins", err)
+				for _, name := range []string{"download", "folder/item"} {
+					if got := ledger.Of(name, nil); !got.Held || !slices.Equal(got.URLs, urls) {
+						t.Fatalf("%s held=%t with %d addresses, want all %d", name, got.Held, len(got.URLs), len(urls))
+					}
+				}
+				if got := ledger.Of("unknown", nil); !got.Held || len(got.URLs) != 0 {
+					t.Fatalf("outside content without an address: %+v", got)
+				}
+			}
+			check()
+			switch state {
+			case "interrupted":
+				testutil.FailErr(t, "recover", st.Evidence.AbandonProgramPublication(ctx, sess.ID, id))
+			case "staged":
+				testutil.FailErr(t, "stage", st.Evidence.StageProgramPublication(ctx, target, prov))
+				check()
+				testutil.FailErr(t, "commit", st.Evidence.CommitProgramPublication(ctx, sess.ID, id))
+			case "torn journal":
+				_, err := st.DB().ExecContext(ctx, `DELETE FROM invocation_program_publication_fallbacks WHERE write_id=? AND portion_index=1`, id)
+				testutil.FailErr(t, "interrupt journal", err)
+				if _, err := st.Evidence.ExternalCustody(ctx, sess.ID, sess.WorkspacePath, ""); err == nil {
+					t.Fatal("read partial addresses")
+				}
+				if err := st.Evidence.AbandonProgramPublication(ctx, sess.ID, id); err == nil {
+					t.Fatal("settled incomplete announcement")
+				}
+				return
+			}
+			check()
+		})
 	}
 }
