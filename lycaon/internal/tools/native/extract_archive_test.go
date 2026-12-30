@@ -473,7 +473,7 @@ func TestExtractArchiveToolAnnouncesExactTargetFilesBeforeWriting(t *testing.T) 
 				return nil
 			})
 			tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-			_, err := tool.Run(ctx, map[string]any{"path": tc.archive, "dest": "out"}, nativefixture.Context(tmpDir))
+			_, err := tool.Extract(ctx, ExtractInput{Path: tc.archive, Dest: "out"}, nativefixture.Context(tmpDir))
 			testutil.FailErr(t, "extract "+tc.archive, err)
 
 			if existedAtAnnounce {
@@ -609,7 +609,7 @@ func TestExtractArchiveLarge25000FilesAppendOnlyPortionsAndRecovery(t *testing.T
 			})
 
 			tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-			_, runErr := tool.Run(obsCtx, map[string]any{"path": tc.archive, "dest": "out"}, nativefixture.Context(tmpDir))
+			_, runErr := tool.Extract(obsCtx, ExtractInput{Path: tc.archive, Dest: "out"}, nativefixture.Context(tmpDir))
 			if tc.stopLast {
 				if !errors.Is(runErr, errStopLast) {
 					t.Fatalf("expected stop in last portion, got %v", runErr)
@@ -640,14 +640,14 @@ func TestExtractArchiveLarge25000FilesAppendOnlyPortionsAndRecovery(t *testing.T
 				if _, statErr := os.Lstat(filepath.Join(tmpDir, filepath.FromSlash(rel))); statErr != nil {
 					t.Fatalf("expected extracted file %s on disk: %v", rel, statErr)
 				}
-				if got := origins.Of(rel); !slices.Equal(got, []string{originB}) {
-					t.Fatalf("origins[%s] = %v, want [%s]", rel, got, originB)
+				if got := origins.Of(rel); !slices.Equal(got.URLs, []string{originB}) {
+					t.Fatalf("origins[%s] = %+v, want [%s]", rel, got, originB)
 				}
 			}
 			if tc.stopLast {
 				lastRel := fmt.Sprintf("out/d%02d/f%05d.txt", (fileCount-1)%50, fileCount-1)
-				if got := origins.Of(lastRel); len(got) != 0 {
-					t.Fatalf("unwritten file %s origins = %v, want empty", lastRel, got)
+				if got := origins.Of(lastRel); got.Held {
+					t.Fatalf("unwritten file %s origins = %+v, want empty", lastRel, got)
 				}
 			}
 		})
@@ -702,7 +702,7 @@ func TestExtractFailureAfterCommitMatchesDiskAndOrigins(t *testing.T) {
 				tctx.Identity.ProjectID = "p1"
 				tctx.Source.SourceLedger = &failOnNthRecordLedger{fakeSourceLedger: &fakeSourceLedger{}, failAt: failAt}
 				tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-				_, err := tool.Run(obsCtx, map[string]any{"path": f.archive, "dest": "out"}, tctx)
+				_, err := tool.Extract(obsCtx, ExtractInput{Path: f.archive, Dest: "out"}, tctx)
 				if err == nil {
 					t.Fatal("expected extraction failure after ledger error")
 				}
@@ -771,7 +771,7 @@ func TestExtractUnreadableOriginsAtSecondPortionMarksEffectCarriedOut(t *testing
 	})
 
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	_, err := tool.Run(obsCtx, map[string]any{"path": "two-portions.zip", "dest": "out"}, nativefixture.Context(tmpDir))
+	_, err := tool.Extract(obsCtx, ExtractInput{Path: "two-portions.zip", Dest: "out"}, nativefixture.Context(tmpDir))
 	if err == nil {
 		t.Fatal("expected failure at portion 2")
 	}
@@ -818,7 +818,7 @@ func TestExtractRecordsAllOriginsInOneBatchedCall(t *testing.T) {
 		}, nil
 	})
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	_, err := tool.Run(obsCtx, map[string]any{"path": "batch.zip", "dest": "out"}, nativefixture.Context(tmpDir))
+	_, err := tool.Extract(obsCtx, ExtractInput{Path: "batch.zip", Dest: "out"}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "extract batch", err)
 	if recordCalls != 1 || totalChanges != 12 {
 		t.Fatalf("recordOrigins called %d times with %d changes, want 1 call with 12 changes", recordCalls, totalChanges)
@@ -835,7 +835,7 @@ func TestExtractAuxiliaryDirsCountAsEffectWhenFirstEntryFails(t *testing.T) {
 			return &toolrejection.ToolReject{Code: policycode.FileOriginUnreadable, BeforeEffect: true}
 		})
 		tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-		_, err := tool.Run(obsCtx, map[string]any{"path": "a.zip", "dest": "brand-new"}, nativefixture.Context(tmpDir))
+		_, err := tool.Extract(obsCtx, ExtractInput{Path: "a.zip", Dest: "brand-new"}, nativefixture.Context(tmpDir))
 		if err == nil {
 			t.Fatal("expected failure on first entry")
 		}
@@ -863,7 +863,7 @@ func TestExtractAuxiliaryDirsCountAsEffectWhenFirstEntryFails(t *testing.T) {
 		// Write a zip whose single entry in a new subfolder exceeds the expansion ratio (100x).
 		writeTestZip(t, filepath.Join(tmpDir, "big.zip"), map[string]string{"sub/big.txt": strings.Repeat("a", 50_000)})
 		tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-		_, err := tool.Run(ctx, map[string]any{"path": "big.zip", "dest": "out"}, nativefixture.Context(tmpDir))
+		_, err := tool.Extract(ctx, ExtractInput{Path: "big.zip", Dest: "out"}, nativefixture.Context(tmpDir))
 		if err == nil {
 			t.Fatal("expected ExtractSizeExceeded on first entry in new subfolder")
 		}

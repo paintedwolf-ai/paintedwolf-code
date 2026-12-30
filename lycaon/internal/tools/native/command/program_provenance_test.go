@@ -190,22 +190,22 @@ func TestObserveProvenanceFileReadTrackers(t *testing.T) {
 	nilRun.observeProvenanceFileRead(context.Background(), "a.txt")
 
 	run := &programRun{}
-	run.provenance.origins.replaceAt("a.txt", []string{"https://ext.example/a"}, false, nil)
-	run.provenance.origins.replaceAt("b.txt", []string{"https://ext.example/b"}, false, nil)
+	run.provenance.origins.replaceAt("a.txt", evidence.ExternalContentFrom("https://ext.example/a"), false, nil)
+	run.provenance.origins.replaceAt("b.txt", evidence.ExternalContentFrom("https://ext.example/b"), false, nil)
 	ctxTracker := &opProvenanceTracker{}
 	ctx := withOpTracker(context.Background(), ctxTracker)
 	run.observeProvenanceFileRead(ctx, "a.txt")
-	if got := ctxTracker.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/a"}) {
-		t.Fatalf("ctx tracker origins = %v, want [https://ext.example/a]", got)
+	if got := ctxTracker.contentOrigins(); !got.Held || !slices.Equal(got.URLs, []string{"https://ext.example/a"}) {
+		t.Fatalf("ctx tracker origins = %+v, want held [https://ext.example/a]", got)
 	}
 
 	other := run.beginOpTracker()
 	run.observeProvenanceFileRead(ctx, "b.txt")
-	if got := other.contentOrigins(); len(got) != 0 {
-		t.Fatalf("unrelated tracker inherited origins = %v, want empty", got)
+	if got := other.contentOrigins(); got.Held {
+		t.Fatalf("unrelated tracker inherited origins = %+v, want empty", got)
 	}
-	if !slices.Contains(ctxTracker.contentOrigins(), "https://ext.example/b") {
-		t.Fatalf("ctx tracker missing b origin: %v", ctxTracker.contentOrigins())
+	if !slices.Contains(ctxTracker.contentOrigins().URLs, "https://ext.example/b") {
+		t.Fatalf("ctx tracker missing b origin: %+v", ctxTracker.contentOrigins())
 	}
 }
 
@@ -214,20 +214,20 @@ func TestNoteInputRedirectReadRoutesCustody(t *testing.T) {
 	nilRun.noteInputRedirectRead(nil, "")
 
 	run := &programRun{}
-	run.provenance.origins.replaceAt("a.txt", []string{"https://ext.example/a"}, false, nil)
-	run.provenance.origins.replaceAt("b.txt", []string{"https://ext.example/b"}, false, nil)
+	run.provenance.origins.replaceAt("a.txt", evidence.ExternalContentFrom("https://ext.example/a"), false, nil)
+	run.provenance.origins.replaceAt("b.txt", evidence.ExternalContentFrom("https://ext.example/b"), false, nil)
 	run.noteInputRedirectRead(nil, "")
 
 	tracker := &opProvenanceTracker{}
 	run.noteInputRedirectRead(tracker, "a.txt")
-	if got := tracker.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/a"}) {
-		t.Fatalf("tracker origins = %v, want [https://ext.example/a]", got)
+	if got := tracker.contentOrigins(); !got.Held || !slices.Equal(got.URLs, []string{"https://ext.example/a"}) {
+		t.Fatalf("tracker origins = %+v, want held [https://ext.example/a]", got)
 	}
 
 	other := run.beginOpTracker()
 	run.noteInputRedirectRead(nil, "b.txt")
-	if got := other.contentOrigins(); len(got) != 0 {
-		t.Fatalf("unrelated tracker inherited origins = %v, want empty", got)
+	if got := other.contentOrigins(); got.Held {
+		t.Fatalf("unrelated tracker inherited origins = %+v, want empty", got)
 	}
 }
 
@@ -235,8 +235,8 @@ func TestOverlappingPipelineStagesKeepSeparateOriginsInBothStartOrders(t *testin
 	runOrder := func(t *testing.T, firstStageStartsFirst bool) map[string][]string {
 		t.Helper()
 		run := &programRun{}
-		run.provenance.origins.replaceAt("download.txt", []string{"https://ext.example/download"}, false, nil)
-		run.provenance.origins.replaceAt("local.txt", nil, false, nil)
+		run.provenance.origins.replaceAt("download.txt", evidence.ExternalContentFrom("https://ext.example/download"), false, nil)
+		run.provenance.origins.replaceAt("local.txt", evidence.ExternalContent{}, false, nil)
 
 		var stageA, stageB *opProvenanceTracker
 		var ctxA, ctxB context.Context

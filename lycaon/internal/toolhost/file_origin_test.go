@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -315,8 +316,8 @@ func (j unsettledEffects) PrepareEffect(ctx context.Context, plan sourceeffect.P
 	return unsettledEffect{pending}, err
 }
 
-func (p unsettledEffect) Finish(ctx context.Context, err error) error {
-	return errors.Join(p.Pending.Finish(ctx, err), errors.New("the change was not recorded"))
+func (p unsettledEffect) Finish(ctx context.Context, pub *fseffect.PublicationState, err error) error {
+	return errors.Join(p.Pending.Finish(ctx, pub, err), errors.New("the change was not recorded"))
 }
 
 // An operation that fails after its file is in place has given it an origin.

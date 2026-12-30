@@ -80,8 +80,8 @@ func TestAProgramsOwnDownloadsMarkEverythingItWrote(t *testing.T) {
 		testutil.FailErr(t, "follow the changes", err)
 		record(evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.Join(root, "table.csv"), Program: true})
 		run.finishOpTracker(ctx, tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
-		if got := run.provenance.origins.of("table.csv", sessionOrigins{}); !slices.Equal(got, want) {
-			t.Errorf("external %v: origin of the file = %v, want %v", external, got, want)
+		if got := run.provenance.origins.of("table.csv", sessionOrigins{}); !slices.Equal(got.URLs, want) {
+			t.Errorf("external %v: origin of the file = %+v, want %v", external, got, want)
 		}
 		if got := run.provenance.externalURLs; !slices.Equal(got, want) {
 			t.Errorf("external %v: origin of the output = %v, want %v", external, got, want)
