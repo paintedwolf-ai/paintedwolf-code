@@ -135,7 +135,7 @@ Promotion checks current evidence, conflicts and the syntax health of the prepar
 
 ### Scan visibility (host inject)
 
-The board and workflow show scan summaries and freshness. A workflow worker receives the IDs of all bound scans and a separate list of completed scans it can query. The scan list reports when more results are visible. [Findings](scan-findings.md) stay behind the scan tools.
+The board and workflow show scan summaries and freshness. Workers see only the folders, paths and counts their scan tools can read. A workflow worker receives visible bound scan IDs and a separate list of completed scans it can query. The scan list reports when more results are visible. [Findings](scan-findings.md) stay behind the scan tools.
 
 ## Authority declared up front
 

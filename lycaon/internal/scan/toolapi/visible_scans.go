@@ -52,7 +52,10 @@ func (v visibleScans) List(ctx context.Context, paths []string, limit int) ([]ap
 
 func (v visibleScans) workerEvidence(row api.CodeScan, folder AuthorizedFolder) (api.CodeScan, bool) {
 	narrowed, counts, withheld := v.Scope.NarrowScan(row, folder)
-	if scan.QueryableStatus(row.Status) && (!counts.Known || (withheld && narrowed.FindingsCount == 0)) {
+	if scan.QueryableStatus(row.Status) && !counts.Known {
+		return api.CodeScan{}, false
+	}
+	if withheld && narrowed.FindingsCount == 0 && len(narrowed.TargetPaths)+len(narrowed.DeletedPaths) == 0 {
 		return api.CodeScan{}, false
 	}
 	if withheld {
