@@ -42,16 +42,28 @@ func TestSourceIndexRetainsReadyRootsAlongsideUnavailableRoots(t *testing.T) {
 			if snapshot.State != SourceIndexReady || len(matches) != 1 || matches[0].RootID != ready.ID || len(snapshot.Coverage) != 2 {
 				t.Fatalf("snapshot=%+v matches=%+v", snapshot, matches)
 			}
+			var sawReady, sawOther bool
 			for _, coverage := range snapshot.Coverage {
-				if coverage.RootID != other.ID {
-					continue
+				switch coverage.RootID {
+				case ready.ID:
+					sawReady = true
+					if coverage.State != SourceIndexReady {
+						t.Fatalf("unexpected ready root coverage: %+v", coverage)
+					}
+				case other.ID:
+					sawOther = true
+					if failed && (coverage.State != SourceIndexFailed || coverage.Error == "") {
+						t.Fatalf("missing failed root: %+v", coverage)
+					}
+					if !failed && !coverage.Pending() {
+						t.Fatalf("missing pending root: %+v", coverage)
+					}
+				default:
+					t.Fatalf("unexpected root coverage entry: %+v", coverage)
 				}
-				if failed && (coverage.State != SourceIndexFailed || coverage.Error == "") {
-					t.Fatalf("missing failed root: %+v", coverage)
-				}
-				if !failed && !coverage.Pending() {
-					t.Fatalf("missing pending root: %+v", coverage)
-				}
+			}
+			if !sawReady || !sawOther {
+				t.Fatalf("coverage missing expected roots (ready=%v other=%v): %+v", sawReady, sawOther, snapshot.Coverage)
 			}
 		})
 	}
