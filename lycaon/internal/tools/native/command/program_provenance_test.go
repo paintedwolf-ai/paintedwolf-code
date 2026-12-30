@@ -342,6 +342,7 @@ func TestProducerStreamRecordsMappingsOnlyForMappedSinks(t *testing.T) {
 func TestFinishOpTrackerRouting(t *testing.T) {
 	store := newFakeProvenanceStore()
 	store.seed("sess-1", "alpha.txt", "https://ext.example/a.txt")
+	store.seed("sess-1", "local.txt", "https://ext.example/replaced")
 	run := &programRun{
 		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
 		custody: store,
