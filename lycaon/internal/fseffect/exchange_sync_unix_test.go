@@ -32,8 +32,10 @@ func TestExchangeReportsSyncFailureWithoutLosingEitherFile(t *testing.T) {
 			testutil.FailErr(t, "hold candidate parent", err)
 			defer to.close()
 			calls := 0
+			syncedFDs := make([]int, 0, 2)
 			err = exchangeParents(from, to, func(fd int) error {
 				calls++
+				syncedFDs = append(syncedFDs, fd)
 				if calls == failAt {
 					return syscall.EIO
 				}
@@ -41,6 +43,9 @@ func TestExchangeReportsSyncFailureWithoutLosingEitherFile(t *testing.T) {
 			})
 			if !errors.Is(err, syscall.EIO) || calls != 2 {
 				t.Fatalf("sync error=%v calls=%d", err, calls)
+			}
+			if len(syncedFDs) != 2 || syncedFDs[0] == syncedFDs[1] || syncedFDs[0] != from.fd || syncedFDs[1] != to.fd {
+				t.Fatalf("expected both distinct parent folders synced (%d, %d), got %v", from.fd, to.fd, syncedFDs)
 			}
 			for name, want := range map[string]string{"live": second, "work/candidate": first} {
 				got, err := fspath.EntryIdentity(filepath.Join(root, name))

@@ -176,6 +176,16 @@ func TestMountedWorkerWorkflowCheckpointCrashRecoveryAndStackedPromotion(t *test
 	childConnections := verifyRecoveredMountAndStackedChild(t, baseDir, trunkDir, cpStore, gitMgr, host, views, coord, recRes, headOIDA)
 	views.requireAbsent(t, childConnections)
 	views.requireAbsent(t, recConnections)
+
+	// Verify trunk Git metadata survived mounted view releases untouched.
+	trunkHead, err := os.ReadFile(filepath.Join(trunkDir, ".git", "HEAD"))
+	testutil.FailErr(t, "read trunk .git/HEAD after releases", err)
+	if len(trunkHead) == 0 {
+		t.Fatal("expected trunk .git/HEAD intact after mounted view releases")
+	}
+	if status := gittest.Run(t, trunkDir, "status", "--porcelain"); status != "" {
+		t.Fatalf("trunk git status dirtied after mounted view releases: %q", status)
+	}
 }
 
 func verifyRecoveredMountAndStackedChild(

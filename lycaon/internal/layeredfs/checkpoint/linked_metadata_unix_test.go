@@ -109,13 +109,30 @@ func TestHardLinkChoiceKeepsIndependentFields(t *testing.T) {
 				if after := projectState(t, root, true); !slices.Equal(before, after) {
 					t.Errorf("restored: %v, want %v", after, before)
 				}
+				checkAbsent := func(name, key string) {
+					t.Helper()
+					sz, err := unix.Llistxattr(name, nil)
+					testutil.FailErr(t, "attribute list size", err)
+					raw := make([]byte, sz)
+					n, err := unix.Llistxattr(name, raw)
+					testutil.FailErr(t, "attribute list", err)
+					if bytes.Contains(append([]byte{0}, raw[:n]...), []byte("\x00"+key+"\x00")) {
+						t.Errorf("attribute %s still present on %s after restore", key, name)
+					}
+				}
 				check(first, "user.project", "keep")
 				check(second, "user.project", "keep")
+				checkAbsent(first, "user.worker")
+				checkAbsent(second, "user.worker")
 				if field == "attribute" || field == "absent" {
 					check(first, "user.disputed", "one")
+				} else {
+					checkAbsent(first, "user.disputed")
 				}
 				if field == "attribute" {
 					check(second, "user.disputed", "two")
+				} else {
+					checkAbsent(second, "user.disputed")
 				}
 			})
 		}
