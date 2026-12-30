@@ -47,10 +47,8 @@ phases:
 		Paths:      []string{userWorkflow},
 	})
 	testutil.FailErr(t, "ValidateCatalog ModePaths", err)
-	for _, d := range pathDiags {
-		if d.Code == "surface_missing_update_progress" {
-			t.Fatalf("ModePaths reported bundled surface catalog error: %+v", d)
-		}
+	if len(pathDiags) != 0 {
+		t.Fatalf("ModePaths reported diagnostics for valid workflow: %+v", pathDiags)
 	}
 
 	bundledDiags, err := ValidateCatalog(t.Context(), CatalogValidateOptions{
@@ -67,5 +65,44 @@ phases:
 	}
 	if !found {
 		t.Fatalf("ModeBundled did not report bundled surface catalog error; got %+v", bundledDiags)
+	}
+}
+
+func TestModePathsResolvesExtendsAcrossSiblingPaths(t *testing.T) {
+	root := configlayout.FindModuleRootFrom(".")
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "base.yaml")
+	childPath := filepath.Join(dir, "child.yaml")
+	baseBody := `workflow_format: 1
+id: sibling-base
+version: 1.0.0
+title: Sibling Base
+description: Base workflow for sibling extends check.
+phases:
+  - id: work
+    title: Work
+    description: Do work.
+    surface: coordinator-surface-general
+    entry: true
+    terminal: true
+`
+	childBody := `workflow_format: 1
+id: sibling-child
+version: 1.0.0
+title: Sibling Child
+description: Extends sibling base workflow.
+extends: sibling-base@1.0.0
+`
+	testutil.FailErr(t, "write base workflow", os.WriteFile(basePath, []byte(baseBody), 0o600))
+	testutil.FailErr(t, "write child workflow", os.WriteFile(childPath, []byte(childBody), 0o600))
+
+	diags, err := ValidateCatalog(t.Context(), CatalogValidateOptions{
+		ConfigRoot: root,
+		Mode:       ModePaths,
+		Paths:      []string{basePath, childPath},
+	})
+	testutil.FailErr(t, "ValidateCatalog ModePaths sibling extends", err)
+	if len(diags) != 0 {
+		t.Fatalf("ModePaths failed on valid sibling extends chain: %+v", diags)
 	}
 }
