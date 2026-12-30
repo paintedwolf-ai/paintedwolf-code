@@ -77,7 +77,11 @@ func (e ExecutionRevisions) readOpenedWith(ctx context.Context, tc tools.ToolCon
 			observation.Commit()
 		}
 	}()
-	floor := fspath.FileChangeFloor(file)
+	observer := fspath.DiskReadObserverFromContext(ctx)
+	var floor fspath.ChangeFloor
+	if observer != nil {
+		floor = fspath.FileChangeFloor(file)
+	}
 	info, err := file.Stat()
 	if err != nil {
 		return nil, nil, err
@@ -88,7 +92,10 @@ func (e ExecutionRevisions) readOpenedWith(ctx context.Context, tc tools.ToolCon
 	if !resolved.Compressed && info.Size() > maximum {
 		return nil, nil, sourceview.AccessCommand.SizeReject("read", resolved.DisplayPath, info.Size(), maximum)
 	}
-	obsBefore := fspath.ObserveFile(info)
+	var obsBefore fspath.FileObservation
+	if observer != nil {
+		obsBefore = fspath.ObserveFile(info)
+	}
 	var reader io.Reader = file
 	if resolved.Compressed {
 		releaseDecoder, err := e.reserveWorking(ctx, zstdcodec.StreamReaderMemoryReservation)
@@ -108,7 +115,7 @@ func (e ExecutionRevisions) readOpenedWith(ctx context.Context, tc tools.ToolCon
 	if finalErr != nil {
 		return nil, nil, finalErr
 	}
-	if observer := fspath.DiskReadObserverFromContext(ctx); observer != nil {
+	if observer != nil {
 		afterInfo, afterErr := file.Stat()
 		var obsAfter fspath.FileObservation
 		if afterErr == nil {

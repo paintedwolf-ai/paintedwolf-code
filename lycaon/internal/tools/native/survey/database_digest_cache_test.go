@@ -190,7 +190,7 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 		testutil.FailErr(t, "write v1", os.WriteFile(target, []byte(v1), 0o600))
 		digests := newTestDigestCache(t)
 
-		// Capture returns an unstable proof (simulating obsBefore != obsAfter during read).
+		// Capture reports an unstable proof (obsBefore != obsAfter during read).
 		tc := testfixture.Context(root)
 		tc.Identity.ProjectID = "p"
 		v1View, _, _ := scopedSource(t, root, tc)
@@ -198,8 +198,15 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 		v1View.Digests = digests
 		baseCapture := v1View.Capture
 		v1View.Capture = func(ctx context.Context, path string) (string, func(), error) {
-			// Drop disk observer so readOpenedBytes does not mark it stable.
-			return baseCapture(context.WithoutCancel(ctx), path)
+			outer := fspath.DiskReadObserverFromContext(ctx)
+			innerCtx := fspath.WithDiskReadObserver(ctx, func(p fspath.DiskReadProof) {
+				if outer != nil {
+					p.Stable = false
+					p.Settled = false
+					outer(p)
+				}
+			})
+			return baseCapture(innerCtx, path)
 		}
 		_, err := v1View.Files(t.Context())
 		testutil.FailErr(t, "Files with unstable proof", err)
@@ -216,7 +223,41 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 		}
 	})
 
-	t.Run("write through mapping rereads", func(t *testing.T) {
+	t.Run("write through mapping after settle rereads", func(t *testing.T) {
+		root := t.TempDir()
+		target := filepath.Join(root, "a.go")
+		initial := "package p\nfunc A() {}\n"
+		testutil.FailErr(t, "write initial", os.WriteFile(target, []byte(initial), 0o600))
+		digests := newTestDigestCache(t)
+
+		files1 := settleDigestCache(t, root, digests, "a.go")
+		if got := digestByPath(files1)["a.go"]; got != textfile.StringSHA256(initial) {
+			t.Fatalf("settled digest = %q, want %q", got, textfile.StringSHA256(initial))
+		}
+
+		file, err := os.OpenFile(target, os.O_RDWR, 0)
+		testutil.FailErr(t, "open rw", err)
+		mapped, err := unix.Mmap(int(file.Fd()), 0, len(initial), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+		testutil.FailErr(t, "mmap", errors.Join(err, file.Close()))
+
+		idx := len("package p\nfunc ")
+		mapped[idx] = 'Y'
+		testutil.FailErr(t, "munmap", unix.Munmap(mapped))
+
+		var opened2 []string
+		v2 := newCachedCommandView(t, root, digests, &opened2)
+		files2, err := v2.Files(t.Context())
+		testutil.FailErr(t, "second Files after mmap write", err)
+		if len(opened2) == 0 {
+			t.Fatal("expected file written through mapping to be reread")
+		}
+		want2 := "package p\nfunc Y() {}\n"
+		if got := digestByPath(files2)["a.go"]; got != textfile.StringSHA256(want2) {
+			t.Fatalf("second digest = %q, want %q", got, textfile.StringSHA256(want2))
+		}
+	})
+
+	t.Run("write through earlier mapping rereads", func(t *testing.T) {
 		root := t.TempDir()
 		target := filepath.Join(root, "a.go")
 		initial := "package p\nfunc A() {}\n"
@@ -246,9 +287,9 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 		var opened2 []string
 		v2 := newCachedCommandView(t, root, digests, &opened2)
 		files2, err := v2.Files(t.Context())
-		testutil.FailErr(t, "second Files after mmap write", err)
+		testutil.FailErr(t, "second Files after earlier mmap write", err)
 		if len(opened2) == 0 {
-			t.Fatal("expected file written through mapping to be reread")
+			t.Fatal("expected file written through earlier mapping to be reread")
 		}
 		want2 := "package p\nfunc Y() {}\n"
 		if got := digestByPath(files2)["a.go"]; got != textfile.StringSHA256(want2) {
