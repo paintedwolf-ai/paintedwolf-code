@@ -427,14 +427,16 @@ func TestFetchURLPreservesPlainTextStartingWithAngleBracketAndHTMLAtPDFPath(t *t
 	t.Cleanup(srv.Close)
 
 	crawler := newTestCrawler()
-	plainRes, err := FetchURL(context.Background(), crawler, srv.URL+"/plain")
+	plainRaw, err := crawler.fetchBytes(context.Background(), FetchOptions{URL: srv.URL + "/plain"})
 	testutil.FailErr(t, "fetch plain text", err)
+	plainRes := fetchTextResult(plainRaw)
 	if plainRes.Markdown || plainRes.Text != "<note>keep tags verbatim</note>" {
 		t.Fatalf("plain text altered: markdown=%v text=%q", plainRes.Markdown, plainRes.Text)
 	}
 
-	htmlRes, err := FetchURL(context.Background(), crawler, srv.URL+"/report.pdf")
+	htmlRaw, err := crawler.fetchBytes(context.Background(), FetchOptions{URL: srv.URL + "/report.pdf"})
 	testutil.FailErr(t, "fetch text/html at .pdf URL", err)
+	htmlRes := fetchTextResult(htmlRaw)
 	if !htmlRes.Markdown || !strings.Contains(htmlRes.Text, "HTML body") {
 		t.Fatalf("html at .pdf URL not extracted: markdown=%v text=%q", htmlRes.Markdown, htmlRes.Text)
 	}
