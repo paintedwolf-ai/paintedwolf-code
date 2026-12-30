@@ -124,7 +124,6 @@ func RemoveTree() {}
 		"lycaon/internal/project/host_data.go": `package project
 import "github.com/lycaon/lycaon/internal/bloblifecycle"
 func RemoveDraftScratch() { bloblifecycle.RemoveTree() }
-func ReconcileHostStorage() { bloblifecycle.RemoveTree() }
 `,
 		"lycaon/internal/project/promotion_removal.go": `package project
 import "github.com/lycaon/lycaon/internal/fseffect"

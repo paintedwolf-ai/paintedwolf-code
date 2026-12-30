@@ -48,7 +48,6 @@ var persistenceSharedDirs = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/project")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/project/host_data.go:RemoveDraftScratch", Reason: "explicit deletion of draft storage"},
-		{Key: "internal/project/host_data.go:ReconcileHostStorage", Reason: "prunes storage after checking live project IDs"},
 		{Key: "internal/project/promotion_removal.go:remove", Reason: "binds the inspected entries and root identity to conditional removal"},
 	},
 	Check: func(r *invariants.Run) {

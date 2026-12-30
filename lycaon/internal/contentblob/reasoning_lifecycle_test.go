@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -85,7 +86,7 @@ func TestReasoningRetentionAndChatTreeDeletionUseProjectBlobLifecycle(t *testing
 	}
 }
 
-func TestProjectDeletionReconciliationReclaimsRetainedReasoning(t *testing.T) {
+func TestProjectRemovalReclaimsRetainedReasoning(t *testing.T) {
 	database, dataDir := openGCTestDB(t)
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	history := store.NewSQL(database)
@@ -95,12 +96,13 @@ func TestProjectDeletionReconciliationReclaimsRetainedReasoning(t *testing.T) {
 	output := settleReasoning(t, history, session)
 	var sha string
 	testutil.FailErr(t, "read project envelope", database.QueryRowContext(t.Context(), `SELECT content_blob_sha256 FROM model_outputs WHERE id=?`, output).Scan(&sha))
+	managed, operation := projectremoval.ManagedFiles{DataDir: dataDir}, uuid.NewString()
+	testutil.FailErr(t, "prepare project removal", managed.Prepare(t.Context(), session.ProjectID, operation))
 	testutil.FailErr(t, "delete owning project", project.NewSQLRegistry(database).Delete(t.Context(), session.ProjectID))
-	// Startup reconciliation finishes deletion interrupted after the database commit.
-	removed, err := project.ReconcileHostStorage(dataDir, map[string]struct{}{})
-	testutil.FailErr(t, "reconcile deleted project storage", err)
-	if removed != 1 {
-		t.Fatalf("removed %d project trees, want 1", removed)
+	state, err := managed.Remove(t.Context(), session.ProjectID, operation, true)
+	testutil.FailErr(t, "remove project files", err)
+	if state != api.ManagedFilesStateRemoved {
+		t.Fatalf("project files = %s", state)
 	}
 	_, err = contentblob.Read(contentblob.StoreFor(dataDir, session.ProjectID), sha)
 	if !errors.Is(err, contentblob.ErrMissing) {
