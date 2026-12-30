@@ -64,34 +64,98 @@ export type RetainedPromptRetry = {
   request: PromptRequest;
 };
 
-const retainedRetriesByStore = new WeakMap<object, Map<string, RetainedPromptRetry>>();
+type SessionPromptTracking = {
+  inFlight: Set<string>;
+  retained?: RetainedPromptRetry;
+  arrivedIds: Set<string>;
+};
+
+const trackingByStore = new WeakMap<object, Map<string, SessionPromptTracking>>();
+
+function getTracking(appStore: AppStore, sessionId: string): SessionPromptTracking | undefined {
+  return trackingByStore.get(appStore.actions)?.get(sessionId);
+}
+
+function ensureTracking(appStore: AppStore, sessionId: string): SessionPromptTracking {
+  let bySession = trackingByStore.get(appStore.actions);
+  if (!bySession) {
+    bySession = new Map();
+    trackingByStore.set(appStore.actions, bySession);
+  }
+  let tracking = bySession.get(sessionId);
+  if (!tracking) {
+    tracking = { inFlight: new Set(), arrivedIds: new Set() };
+    bySession.set(sessionId, tracking);
+  }
+  return tracking;
+}
+
+function pruneTracking(appStore: AppStore, sessionId: string): void {
+  const bySession = trackingByStore.get(appStore.actions);
+  const tracking = bySession?.get(sessionId);
+  if (!bySession || !tracking) return;
+  if (tracking.inFlight.size === 0 && !tracking.retained) {
+    bySession.delete(sessionId);
+    if (bySession.size === 0) trackingByStore.delete(appStore.actions);
+  }
+}
 
 /**
- * Consumes a retained prompt request when the person's content is unchanged
- * and the prompt has not yet appeared in the chat, otherwise discards any
- * stale entry and builds a fresh request with a new UUID.
+ * Single rule answering whether `operationId` has already arrived in `sessionId`,
+ * via a remembered message/queue echo (including for closed chats) or the loaded transcript.
  */
-export function takePromptRetryRequest(
+export function hasPromptArrived(
+  appStore: AppStore,
+  sessionId: string,
+  operationId: string,
+): boolean {
+  const id = operationId.trim();
+  if (!id) return false;
+  if (getTracking(appStore, sessionId)?.arrivedIds.has(id)) return true;
+  return (
+    appStore.state.transcriptSessionId?.trim() === sessionId.trim() &&
+    appStore.state.messages.some((m) => m.id === id)
+  );
+}
+
+/** Registers an unanswered prompt operation so incoming echoes are remembered for it. */
+export function trackInFlightPrompt(
+  appStore: AppStore,
+  sessionId: string,
+  operationId: string,
+): void {
+  ensureTracking(appStore, sessionId).inFlight.add(operationId);
+}
+
+/** Releases an unanswered prompt operation and prunes chat tracking when idle. */
+export function finishInFlightPrompt(
+  appStore: AppStore,
+  sessionId: string,
+  operationId: string,
+): void {
+  const tracking = getTracking(appStore, sessionId);
+  if (!tracking) return;
+  tracking.inFlight.delete(operationId);
+  pruneTracking(appStore, sessionId);
+}
+
+/**
+ * Consumes a retained prompt retry entry when the person's content is unchanged
+ * and the prompt has not yet arrived in the chat; otherwise discards any stale entry.
+ */
+export function takeRetainedPromptRetry(
   appStore: AppStore,
   sessionId: string,
   fingerprint: string,
-  buildFreshRequest: (operationId: string) => PromptRequest,
-): { request: PromptRequest; reused: boolean } {
-  const bySession = retainedRetriesByStore.get(appStore.actions);
-  const retained = bySession?.get(sessionId);
-  if (bySession && retained) {
-    bySession.delete(sessionId);
-    if (bySession.size === 0) retainedRetriesByStore.delete(appStore.actions);
-  }
-  if (retained && retained.fingerprint === fingerprint) {
-    const alreadyInTranscript =
-      appStore.state.transcriptSessionId?.trim() === sessionId.trim() &&
-      appStore.state.messages.some((m) => m.id === retained.request.operation_id);
-    if (!alreadyInTranscript) {
-      return { request: retained.request, reused: true };
-    }
-  }
-  return { request: buildFreshRequest(crypto.randomUUID()), reused: false };
+): RetainedPromptRetry | undefined {
+  const tracking = getTracking(appStore, sessionId);
+  const retained = tracking?.retained;
+  if (!tracking || !retained) return undefined;
+  const arrived = hasPromptArrived(appStore, sessionId, retained.request.operation_id);
+  tracking.retained = undefined;
+  pruneTracking(appStore, sessionId);
+  if (arrived || retained.fingerprint !== fingerprint) return undefined;
+  return retained;
 }
 
 /** Binds an uncertain prompt request to its content fingerprint for a manual resend. */
@@ -100,39 +164,14 @@ export function retainPromptRetry(
   sessionId: string,
   entry: RetainedPromptRetry,
 ): void {
-  let bySession = retainedRetriesByStore.get(appStore.actions);
-  if (!bySession) {
-    bySession = new Map();
-    retainedRetriesByStore.set(appStore.actions, bySession);
-  }
-  bySession.set(sessionId, entry);
+  if (hasPromptArrived(appStore, sessionId, entry.request.operation_id)) return;
+  ensureTracking(appStore, sessionId).retained = entry;
 }
 
-/**
- * Drops a retained prompt retry entry once the host echoes its operation_id
- * in the chat transcript or queue, and clears the restored draft if unchanged.
- */
-export function reconcileRetainedPromptOnMessageIds(
-  appStore: AppStore,
+function clearRestoredDraftIfUnchanged(
   sessionId: string,
-  messageIds: readonly (string | undefined)[],
+  retained: RetainedPromptRetry,
 ): void {
-  const bySession = retainedRetriesByStore.get(appStore.actions);
-  const retained = bySession?.get(sessionId);
-  if (!bySession || !retained) return;
-  const targetId = retained.request.operation_id;
-  if (!messageIds.some((id) => id?.trim() === targetId)) return;
-
-  bySession.delete(sessionId);
-  if (bySession.size === 0) retainedRetriesByStore.delete(appStore.actions);
-
-  if (appStore.state.pendingSends[sessionId]?.some((entry) => entry.operationId === targetId)) {
-    appStore.actions.removePendingSends(sessionId, [targetId]);
-  }
-  if (appStore.state.sessionActivity[sessionId]?.promptSubmissions?.some((hold) => hold.id === targetId)) {
-    appStore.actions.releasePromptSubmission(sessionId, targetId);
-  }
-
   const currentDraft = composerDraftForSession(sessionId).trim();
   const currentPending = pendingAttachmentsForSession(sessionId);
   if (!currentDraft && currentPending.length === 0) return;
@@ -154,4 +193,41 @@ export function reconcileRetainedPromptOnMessageIds(
   if (currentPending.length > 0) {
     void clearComposerDocumentAttachments(destination).catch(() => undefined);
   }
+}
+
+/**
+ * Records echoed message/queue IDs for a chat (open or closed) whenever an
+ * unanswered or retained prompt exists for it, retiring any matching retained
+ * entry and clearing its unchanged restored draft.
+ */
+export function recordPromptMessageEchoes(
+  appStore: AppStore,
+  sessionId: string,
+  messageIds: readonly (string | undefined)[],
+): void {
+  const tracking = getTracking(appStore, sessionId);
+  if (!tracking) return;
+
+  for (const raw of messageIds) {
+    const id = raw?.trim();
+    if (!id) continue;
+    if (tracking.inFlight.has(id) || tracking.retained?.request.operation_id === id) {
+      tracking.arrivedIds.add(id);
+    }
+  }
+
+  const retained = tracking.retained;
+  if (!retained) return;
+  const targetId = retained.request.operation_id;
+  if (!tracking.arrivedIds.has(targetId)) return;
+
+  tracking.retained = undefined;
+  if (appStore.state.pendingSends[sessionId]?.some((entry) => entry.operationId === targetId)) {
+    appStore.actions.removePendingSends(sessionId, [targetId]);
+  }
+  if (appStore.state.sessionActivity[sessionId]?.promptSubmissions?.some((hold) => hold.id === targetId)) {
+    appStore.actions.releasePromptSubmission(sessionId, targetId);
+  }
+  clearRestoredDraftIfUnchanged(sessionId, retained);
+  pruneTracking(appStore, sessionId);
 }
