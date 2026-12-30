@@ -8,6 +8,7 @@ import { buildAppMenuSpec, type AppMenuItemSpec, type AppMenuSpec } from "../../
 import { displayBinding } from "../../shortcuts/chord.ts";
 import { displayBindingFor } from "../../shortcuts/display-binding-for.ts";
 import { invokeCommand } from "../../shortcuts/dispatcher.ts";
+import { shortcutOverrides } from "../../settings/system/shortcut-prefs.ts";
 import {
   copyEditable,
   cutEditable,
@@ -22,7 +23,6 @@ import {
 import { isTauriRuntime } from "../runtime.ts";
 import { currentWindow } from "../windows/current-window.ts";
 import { windowFullscreen, windowMaximized } from "../windows/window-maximized.ts";
-import { shortcutOverrides } from "../../settings/system/shortcut-prefs.ts";
 import { activateAppMenuCommand } from "./app-menu.ts";
 
 /** Each keyboard request to open the menu; the title bar button consumes them. */
@@ -149,8 +149,11 @@ function fullscreenItem(): ContextMenuEntry[] {
  * native bar adds on its own.
  */
 export function inWindowAppMenuItems(): ContextMenuItem[] {
+  const overrides = shortcutOverrides();
   const sections = new Map(
-    buildAppMenuSpec({ overrides: shortcutOverrides() }).map((section) => [section.menu, section]),
+    buildAppMenuSpec({
+      overrides: Object.keys(overrides).length > 0 ? overrides : null,
+    }).map((section) => [section.menu, section]),
   );
   const section = (menu: AppMenuSpec["menu"], groups: ContextMenuItem[][]): ContextMenuItem[] => {
     const items = joinGroups(groups);

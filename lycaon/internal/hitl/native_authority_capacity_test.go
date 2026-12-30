@@ -115,7 +115,7 @@ func TestEveryDirectoryChoiceResolvesAfterRestartWithinProductionCapacity(t *tes
 			testutil.FailErr(t, "answer persisted directory choice", err)
 			row, err := resolving.manager.Store.Get(ctx, checkpointID)
 			testutil.FailErr(t, "read resolved directory choice", err)
-			if row.Status != hitl.DecisionStatusApproved || row.Result.OptionID != chosen.ID || len(installer.installed) != 1 {
+			if row.Status != api.CheckpointStatusApproved || row.Result.OptionID != chosen.ID || len(installer.installed) != 1 {
 				t.Fatal("directory decision did not commit exactly once")
 			}
 			if chosen.Authority[0].Grant != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
 
@@ -117,7 +118,7 @@ func (p *programApprovalPoller) ObserveCheckpointWait(ctx context.Context, _ str
 func (p *programApprovalPoller) PollCheckpoint(ctx context.Context, _ string) (*hitl.CheckpointResponse, error) {
 	select {
 	case <-p.answer:
-		return &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved}, nil
+		return &hitl.CheckpointResponse{Status: api.CheckpointStatusApproved}, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

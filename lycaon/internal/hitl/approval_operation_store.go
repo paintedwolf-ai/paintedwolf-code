@@ -80,14 +80,14 @@ func (s *SQLStore) commitApprovalOperation(
 		return false, fmt.Errorf("approval operation %s is not prepared", row.ID)
 	}
 	committed := row
-	committed.Status = DecisionStatusApproved
+	committed.Status = api.CheckpointStatusApproved
 	committed.Result = result
 	committed.ResolvedAt = &resolvedAt
 	committed.Resolution = &resolution
-	if err := stageCheckpointDecisionTx(ctx, tx, committed, DecisionStatusApproved); err != nil {
+	if err := stageCheckpointDecisionTx(ctx, tx, committed, api.CheckpointStatusApproved); err != nil {
 		return false, err
 	}
-	applied, err := patchCheckpointDecisionTx(ctx, tx, committed, DecisionStatusApproved)
+	applied, err := patchCheckpointDecisionTx(ctx, tx, committed, api.CheckpointStatusApproved)
 	if err != nil {
 		return false, err
 	}
@@ -114,7 +114,7 @@ func (s *SQLStore) commitApprovalOperation(
 	return viaOutbox, nil
 }
 
-func stageCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status DecisionStatus) error {
+func stageCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status api.CheckpointStatus) error {
 	toolCallID := checkpointToolCallID(row)
 	if toolCallID == "" {
 		return nil
@@ -139,7 +139,7 @@ func deleteCheckpointDecisionStampTx(ctx context.Context, tx *sql.Tx, row Stored
 	})
 }
 
-func patchCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status DecisionStatus) (bool, error) {
+func patchCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status api.CheckpointStatus) (bool, error) {
 	toolCallID := checkpointToolCallID(row)
 	if toolCallID == "" {
 		return false, nil

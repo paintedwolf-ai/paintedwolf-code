@@ -158,9 +158,9 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, 
 	}
 	if final.ContentResult == nil {
 		switch final.Status {
-		case hitl.DecisionStatusExpired:
+		case api.CheckpointStatusExpired:
 			return "", fmt.Errorf("%s", hitl.ErrContentApplyExpired)
-		case hitl.DecisionStatusCanceled:
+		case api.CheckpointStatusCanceled:
 			return "", context.Canceled
 		default:
 			return "", fmt.Errorf("%s", hitl.ErrContentApplyUnresolved)

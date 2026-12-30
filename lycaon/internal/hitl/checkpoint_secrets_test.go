@@ -102,7 +102,7 @@ func TestManagerSecretRedactionRequiresHostCapability(t *testing.T) {
 	mgr.Authority.SetApprovalAuthorityInstaller(noopApprovalInstaller{})
 	final, err := mgr.Authority.ResolveApprovalOption(ctx, sessionID, secret.CheckpointID, "send_redacted")
 	testutil.FailErr(t, "resolve model secret redaction", err)
-	if final.Status != hitl.DecisionStatusApproved || final.Result == nil || !final.Result.RedactSecrets {
+	if final.Status != api.CheckpointStatusApproved || final.Result == nil || !final.Result.RedactSecrets {
 		t.Fatalf("redacted final = %+v", final)
 	}
 }
