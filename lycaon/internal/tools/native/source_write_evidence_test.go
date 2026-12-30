@@ -352,7 +352,7 @@ func TestRemovalKeepsTreeReplacedAfterInspection(t *testing.T) {
 			testutil.FailErr(t, "install replacement folder", os.Mkdir(dst, 0700))
 			testutil.FailErr(t, "install replacement child", os.WriteFile(filepath.Join(dst, "new"), []byte("replacement"), 0600))
 			if operation == "move" {
-				err = renameAgentEntry(ctx, tc, testMutationTarget(src), testMutationTarget(dst), summary, memory)
+				_, err = renameAgentEntry(ctx, tc, testMutationTarget(src), testMutationTarget(dst), summary, memory)
 			} else {
 				err = removeAgentTree(ctx, tc, testMutationTarget(dst), "selected", summary, memory)
 			}

@@ -309,7 +309,19 @@ func (a activitySharedInput) SettledSourceMappings(ctx context.Context) ([]toolc
 	return a.shared.SettledSourceMappings(ctx)
 }
 
+func (s *sharedInput) Origins() (bool, []string) {
+	if s == nil {
+		return false, nil
+	}
+	if o, ok := s.src.(interface{ Origins() (bool, []string) }); ok {
+		return o.Origins()
+	}
+	return false, nil
+}
+
 func (a activitySharedInput) PipeIdentity() any { return a.shared.PipeIdentity() }
+
+func (a activitySharedInput) Origins() (bool, []string) { return a.shared.Origins() }
 
 func (a activitySharedInput) MaterializeOSFile() (*os.File, error) {
 	return a.shared.MaterializeOSFile()

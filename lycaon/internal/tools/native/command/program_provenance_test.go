@@ -272,8 +272,8 @@ func TestOverlappingPipelineStagesKeepSeparateOriginsInBothStartOrders(t *testin
 		finishB()
 
 		return map[string][]string{
-			"errA.txt": slices.Clone(redirA.urls),
-			"errB.txt": slices.Clone(redirB.urls),
+			"errA.txt": slices.Clone(redirA.content.URLs),
+			"errB.txt": slices.Clone(redirB.content.URLs),
 		}
 	}
 
