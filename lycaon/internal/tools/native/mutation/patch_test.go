@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -330,10 +333,23 @@ func TestPatchGoldenProgramsReadStdinFilesAndHeredocs(t *testing.T) {
 				files[name] = content
 			}
 			h := newHarness(t, files)
-			stdout := &strings.Builder{}
-			out, err := h.evaluateTo(golden.Program, stdout)
-			if err != nil || out.Stop != nil || stdout.String() != golden.Expected.Stdout {
-				t.Fatalf("evaluate = %v %+v stdout=%q", err, out.Stop, stdout.String())
+			parsed, err := commandsurfacetest.Admit(t, []byte(golden.Program), commandsurface.ParseOptions{SourceName: "program"})
+			testutil.FailErr(t, "parse", err)
+			limits, err := toolcontract.CatalogProgramMemoryLimits()
+			testutil.FailErr(t, "memory limits", err)
+			memory, err := toolcontract.NewProgramMemory(limits)
+			testutil.FailErr(t, "memory", err)
+			stdout, stderr := &strings.Builder{}, &strings.Builder{}
+			out, err := commandprogram.Evaluate(t.Context(), parsed.View(t), commandprogram.EvaluationPorts{
+				Invocation: h.invocation(),
+				Dispatch:   programDispatch{h},
+				Binder:     commandprogram.CatalogBinder{},
+				Memory:     memory,
+				Streams:    commandprogram.Streams{Output: stdout, Error: stderr},
+			})
+			if err != nil || out.Stop != nil || out.Status != golden.Expected.Status || stdout.String() != golden.Expected.Stdout || stderr.String() != golden.Expected.Stderr {
+				t.Fatalf("evaluate = %v stop=%+v status=%d (want %d) stdout=%q (want %q) stderr=%q (want %q)",
+					err, out.Stop, out.Status, golden.Expected.Status, stdout.String(), golden.Expected.Stdout, stderr.String(), golden.Expected.Stderr)
 			}
 			for _, effect := range golden.Expected.Effects {
 				if got := h.read(effect.Path); got != effect.Bytes {
