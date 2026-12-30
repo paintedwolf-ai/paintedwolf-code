@@ -123,3 +123,14 @@ func TestExtractDeclaredMCPCodeStructuredOnly(t *testing.T) {
 		t.Fatalf("missing structured field = %q", got)
 	}
 }
+
+func TestShapeMCPOutputRespectsEncodedCapAndUTF8(t *testing.T) {
+	max := int(safecmd.MCPCaps().InputBytes)
+	// Control characters expand 6x (\u0000) in JSON; multibyte runes must not be split.
+	huge := strings.Repeat("\x00🐺", max)
+	out, err := shapeMCPOutput("fixture", "ctrl", huge)
+	testutil.FailErr(t, "shape control+utf8", err)
+	if len(out) > max {
+		t.Fatalf("encoded MCP output len=%d exceeds cap %d", len(out), max)
+	}
+}

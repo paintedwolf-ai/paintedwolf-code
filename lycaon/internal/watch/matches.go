@@ -455,24 +455,49 @@ func boundInlineEvidence(input MatchInput) ([]byte, string, error) {
 		return nil, "", err
 	}
 	if len(clamped) > MaxInlineMatchBytes {
-		for _, key := range []string{"excerpt", "url", "host", "address"} {
+		for _, key := range []string{"excerpt", "url", "host", "address", "reason", "code", "method"} {
 			v, ok := summary[key].(string)
 			if !ok || len(v) == 0 {
 				continue
 			}
-			excess := len(clamped) - MaxInlineMatchBytes
-			if excess <= 0 {
+			if len(clamped) <= MaxInlineMatchBytes {
 				break
 			}
-			if len(v) > excess {
-				summary[key] = runeclamp.FitBytes(v, len(v)-excess)
-			} else {
-				delete(summary, key)
-			}
-			clamped, err = json.Marshal(summary)
+			// Binary search the longest FitBytes(v, mid) whose marshaled JSON stays within MaxInlineMatchBytes.
+			delete(summary, key)
+			withoutKey, err := json.Marshal(summary)
 			if err != nil {
 				return nil, "", err
 			}
+			if len(withoutKey) >= MaxInlineMatchBytes {
+				clamped = withoutKey
+				continue
+			}
+			lo, hi := 1, len(v)
+			bestBytes := withoutKey
+			bestVal := ""
+			for lo <= hi {
+				mid := lo + (hi-lo)/2
+				cand := runeclamp.FitBytes(v, mid)
+				summary[key] = cand
+				encodedCand, mErr := json.Marshal(summary)
+				if mErr != nil {
+					return nil, "", mErr
+				}
+				if len(encodedCand) <= MaxInlineMatchBytes {
+					bestBytes = encodedCand
+					bestVal = cand
+					lo = mid + 1
+				} else {
+					hi = mid - 1
+				}
+			}
+			if bestVal == "" {
+				delete(summary, key)
+			} else {
+				summary[key] = bestVal
+			}
+			clamped = bestBytes
 		}
 	}
 	return clamped, retainedRef, nil

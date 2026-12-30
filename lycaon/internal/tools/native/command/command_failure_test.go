@@ -4,7 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -14,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -325,5 +329,23 @@ func TestFailureStreakSourceGenerationRejectsDelayedOldOutcomes(t *testing.T) {
 	tracker.record(b, false)
 	if tracker.failures["s"].Count != 2 {
 		t.Fatalf("source generations conflated: %+v", tracker.failures["s"])
+	}
+}
+
+func TestUnstartedStatementsMultiline79ByteFirstLineKeepsMarkerWithinLimit(t *testing.T) {
+	first := strings.Repeat("a", 79)
+	src := first + "\nsecond\n"
+	run := &programRun{
+		source: src,
+	}
+	got := run.unstartedStatements([]commandprogram.UnstartedStatement{{
+		SourceUnitID: "submitted",
+		Span:         toolcontract.SourceSpan{StartByte: 0, EndByte: len(src)},
+	}})
+	if len(got.First) > maxUnstartedText {
+		t.Fatalf("First len=%d exceeds %d: %q", len(got.First), maxUnstartedText, got.First)
+	}
+	if !strings.HasSuffix(got.First, "…") {
+		t.Fatalf("First %q lost truncation marker", got.First)
 	}
 }

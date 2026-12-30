@@ -208,11 +208,7 @@ func (r *programRun) unstartedStatements(left []commandprogram.UnstartedStatemen
 	whole := strings.TrimSpace(source[span.StartByte:span.EndByte])
 	first, _, multiline := strings.Cut(whole, "\n")
 	if multiline {
-		if len(first)+len(runeclamp.Marker) <= maxUnstartedText {
-			first += runeclamp.Marker
-		} else {
-			first = runeclamp.FitBytes(first, maxUnstartedText)
-		}
+		first = runeclamp.FitMarkedBytes(first+runeclamp.Marker, maxUnstartedText, runeclamp.Marker)
 	} else {
 		first = runeclamp.FitBytes(first, maxUnstartedText)
 	}
