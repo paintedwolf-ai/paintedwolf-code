@@ -2,7 +2,10 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -236,26 +239,60 @@ func TestWorkflowEvidenceDigest(t *testing.T) {
 	}
 }
 
-func TestWorkflowWorkerScanDigestCarriesExactBoundSet(t *testing.T) {
-	digest, err := WorkflowWorkerScanDigest(context.Background(), stubWorkflowScanLedger{scans: []api.CodeScan{
-		{ID: "scan-run-sast", ScannerID: "sast", Status: api.CodeScanStatusComplete, FindingsCount: 2},
-		{ID: "scan-run-secret", ScannerID: "secret", Status: api.CodeScanStatusFailed, Error: "unavailable"},
-	}}, "run-1")
-	testutil.FailErr(t, "workflow worker scan digest", err)
-	joined := strings.Join(digest, "\n")
-	for _, want := range []string{"scan-run-sast", "scan-run-secret", `scan_ids: ["scan-run-sast","scan-run-secret"]`, "Do not substitute project-ambient scans"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("workflow scan digest missing %q:\n%s", want, joined)
+func TestWorkflowWorkerScanDigestSeparatesBoundAndQueryableScans(t *testing.T) {
+	var ledger stubWorkflowScanLedger
+	var bound, queryable []string
+	check := func() {
+		t.Helper()
+		digest, err := WorkflowWorkerScanDigest(t.Context(), ledger, "run-1")
+		testutil.FailErr(t, "workflow worker scan digest", err)
+		var data struct {
+			Run       string   `json:"workflow_run_id"`
+			Bound     []string `json:"bound_scan_ids"`
+			Queryable []string `json:"scan_ids"`
+			Scans     []struct {
+				ID        string                 `json:"scan_id"`
+				Status    api.CodeScanStatus     `json:"execution_status"`
+				Coverage  api.ScanCoverageStatus `json:"coverage_status"`
+				Available bool                   `json:"result_available"`
+				Count     int                    `json:"findings_count"`
+			} `json:"scans"`
+			Omitted int `json:"omitted_scans"`
+		}
+		testutil.FailErr(t, "read scan facts", json.Unmarshal([]byte(strings.Join(digest, "\n")), &data))
+		if data.Run != "run-1" || data.Bound == nil || !slices.Equal(data.Bound, bound) || !slices.Equal(data.Queryable, queryable) {
+			t.Fatalf("workflow evidence = %+v, want bound %v, queryable %v", data, bound, queryable)
+		}
+		if len(data.Scans)+data.Omitted != len(bound) || len(data.Scans) != min(len(bound), workerScanDigestMaxLines) {
+			t.Fatalf("unaccounted bound scans: %+v", data)
+		}
+		for i, row := range data.Scans {
+			input := ledger.scans[i]
+			if row.ID != input.ID || row.Status != input.Status || row.Coverage != input.Coverage ||
+				row.Available != slices.Contains(queryable, row.ID) || row.Count != input.FindingsCount {
+				t.Fatalf("scan facts = %+v for %+v", row, input)
+			}
 		}
 	}
-}
-
-func TestWorkflowWorkerScanDigestReportsMissingBoundSet(t *testing.T) {
-	digest, err := WorkflowWorkerScanDigest(t.Context(), stubWorkflowScanLedger{}, "run-1")
-	testutil.FailErr(t, "workflow worker scan digest", err)
-	if joined := strings.Join(digest, "\n"); !strings.Contains(joined, "No scans are bound") {
-		t.Fatalf("missing bound-set disclosure: %q", joined)
+	check()
+	for _, status := range api.AllCodeScanStatusValues() {
+		id := string(status)
+		ledger.scans = append(ledger.scans, api.CodeScan{
+			ID: id, Status: status, CoverageStatus: api.ScanCoveragePartial, FindingsCount: 226, FindingsStored: new(3),
+		})
+		bound = append(bound, id)
+		if status == api.CodeScanStatusComplete {
+			queryable = append(queryable, id)
+		}
+		check()
 	}
+	for i := range workerScanDigestMaxLines {
+		id := fmt.Sprintf("completed-%d", i)
+		ledger.scans = append(ledger.scans, api.CodeScan{ID: id, Status: api.CodeScanStatusComplete})
+		bound = append(bound, id)
+		queryable = append(queryable, id)
+	}
+	check()
 }
 
 func TestWorkflowWorkerScanDigestPropagatesLedgerFailure(t *testing.T) {
@@ -396,17 +433,6 @@ func TestWorkflowObligationExplainFullPassNamesNewestPass(t *testing.T) {
 				t.Fatalf("pass = %+v, want none", got)
 			}
 		})
-	}
-}
-
-func TestWorkflowWorkerDigestSeparatesExecutionFromCoverage(t *testing.T) {
-	digest, err := WorkflowWorkerScanDigest(t.Context(), stubWorkflowScanLedger{scans: []api.CodeScan{{ID: "sast", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoveragePartial, FindingsCount: 226}}}, "run")
-	testutil.FailErr(t, "read run scan digest", err)
-	joined := strings.Join(digest, "\n")
-	for _, fact := range []string{"execution_status=complete", "coverage_status=partial", "result_available=true", "findings_count=226"} {
-		if !strings.Contains(joined, fact) {
-			t.Fatalf("missing independent scan fact %s: %s", fact, joined)
-		}
 	}
 }
 

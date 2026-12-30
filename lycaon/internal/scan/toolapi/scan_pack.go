@@ -571,7 +571,7 @@ func loadScanPackRecords(ctx context.Context, store *scanbase.ReadStore, scanIDs
 		if record == nil {
 			return nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
 		}
-		if record.Status != api.CodeScanStatusComplete {
+		if !scanbase.QueryableStatus(record.Status) {
 			return nil, &scanbase.DrilldownReject{
 				Code: policycode.ScanNotComplete,
 				Data: map[string]any{"scan_id": id, "status": string(record.Status)},

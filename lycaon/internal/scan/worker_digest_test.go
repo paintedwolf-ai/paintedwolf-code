@@ -51,33 +51,3 @@ func TestWorkerScanDigestNilWithoutScans(t *testing.T) {
 		t.Fatalf("expected nil digest without scan data, got %v", lines)
 	}
 }
-
-type stubWorkflowScanLister struct {
-	scans []api.CodeScan
-	err   error
-}
-
-func (s stubWorkflowScanLister) ListByWorkflowRunID(_ context.Context, _ string) ([]api.CodeScan, error) {
-	return s.scans, s.err
-}
-
-func TestWorkflowWorkerScanDigestFailedWithFindingsIsNotUsable(t *testing.T) {
-	lines, err := WorkflowWorkerScanDigest(context.Background(), stubWorkflowScanLister{scans: []api.CodeScan{{
-		ID:             "scan-failed",
-		ScannerID:      "opengrep",
-		Status:         api.CodeScanStatusFailed,
-		FindingsCount:  5,
-		FindingsStored: new(5),
-		Error:          "scanner exited 2",
-	}}}, "wf-1")
-	if err != nil {
-		t.Fatalf("WorkflowWorkerScanDigest unexpected err: %v", err)
-	}
-	joined := strings.Join(lines, "\n")
-	if strings.Contains(joined, "scan_query(scan_id: scan-failed)") {
-		t.Fatalf("failed scan must not be offered as usable for scan_query: %q", joined)
-	}
-	if !strings.Contains(joined, "do not call scan_query on failed or canceled scans") {
-		t.Fatalf("expected explicit guidance not to query failed scans: %q", joined)
-	}
-}

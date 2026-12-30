@@ -86,51 +86,40 @@ func WorkflowWorkerScanDigest(ctx context.Context, list WorkflowRunScanLister, w
 	if err != nil {
 		return nil, fmt.Errorf("list scans for workflow run %s: %w", workflowRunID, err)
 	}
-	if len(scans) == 0 {
-		return []string{
-			"## Workflow scan evidence (host)",
-			"No scans are bound to this workflow run. Treat scan coverage as unavailable.",
-		}, nil
+	type row struct {
+		ID              string                 `json:"scan_id"`
+		Status          api.CodeScanStatus     `json:"execution_status"`
+		Coverage        api.ScanCoverageStatus `json:"coverage_status"`
+		ResultAvailable bool                   `json:"result_available"`
+		Findings        int                    `json:"findings_count"`
 	}
-	ids := make([]string, 0, len(scans))
-	lines := []string{
-		"## Workflow scan evidence (host)",
-		"These scans are bound to this workflow run. Do not substitute project-ambient scans.",
+	digest := struct {
+		WorkflowRunID string   `json:"workflow_run_id"`
+		Bound         []string `json:"bound_scan_ids"`
+		Queryable     []string `json:"scan_ids,omitempty"`
+		Scans         []row    `json:"scans,omitempty"`
+		Omitted       int      `json:"omitted_scans,omitempty"`
+	}{
+		WorkflowRunID: workflowRunID,
+		Bound:         make([]string, 0, len(scans)),
 	}
-	allTerminal := true
-	anyUsable := false
-	rowLimit := workerScanDigestMaxLines - 5
-	for i := range scans {
-		s := scans[i]
-		ids = append(ids, strings.TrimSpace(s.ID))
-		usable := s.Status == api.CodeScanStatusComplete
-		if usable {
-			anyUsable = true
+	for _, scan := range scans {
+		digest.Bound = append(digest.Bound, scan.ID)
+		available := QueryableStatus(scan.Status)
+		if available {
+			digest.Queryable = append(digest.Queryable, scan.ID)
 		}
-		if i < rowLimit {
-			lines = append(lines, fmt.Sprintf("- `%s` · execution_status=%s; coverage_status=%s; result_available=%t; findings_count=%d", s.ID, s.Status, s.CoverageStatus, usable, s.FindingsCount))
-		}
-		if !StatusTerminal(s.Status) {
-			allTerminal = false
+		if len(digest.Scans) < workerScanDigestMaxLines {
+			digest.Scans = append(digest.Scans, row{scan.ID, scan.Status, scan.CoverageStatus, available, scan.FindingsCount})
+		} else {
+			digest.Omitted++
 		}
 	}
-	if omitted := len(scans) - rowLimit; omitted > 0 {
-		lines = append(lines, fmt.Sprintf("- %d additional bound scan(s); all ids follow", omitted))
-	}
-	rawIDs, err := literaljson.Marshal(ids)
+	data, err := literaljson.Marshal(digest)
 	if err != nil {
-		return nil, fmt.Errorf("encode workflow scan ids: %w", err)
+		return nil, fmt.Errorf("encode workflow scan evidence: %w", err)
 	}
-	lines = append(lines, "scan_ids: "+string(rawIDs))
-	switch {
-	case !allTerminal:
-		lines = append(lines, "The bound set is not terminal; do not chase a different scan from scan_list.")
-	case !anyUsable:
-		lines = append(lines, "No bound scans completed with usable results; do not call scan_query on failed or canceled scans.")
-	default:
-		lines = append(lines, "Use this exact scan_ids array with scan_summary or scan_query; do not call scan_list to rediscover it.")
-	}
-	return capLines(lines, workerScanDigestMaxLines), nil
+	return []string{string(data)}, nil
 }
 
 func uniqueScanPaths(locations []api.BoardScanTopLocation, max int) []string {

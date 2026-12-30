@@ -289,7 +289,7 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 				Data: map[string]any{"scan_id": scanID},
 			}, rejectFmt)
 		}
-		if rec.Status != api.CodeScanStatusComplete {
+		if !scanbase.QueryableStatus(rec.Status) {
 			return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
 				Code: policycode.ScanNotComplete,
 				Data: map[string]any{"scan_id": scanID, "status": string(rec.Status)},
@@ -381,7 +381,7 @@ func (v ResultViews) queryFindingGroups(ctx context.Context, coord scanbase.Scan
 		if rec == nil {
 			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
 		}
-		if rec.Status != api.CodeScanStatusComplete {
+		if !scanbase.QueryableStatus(rec.Status) {
 			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotComplete, Data: map[string]any{"scan_id": id, "status": string(rec.Status)}}
 		}
 		scans = append(scans, *rec)
