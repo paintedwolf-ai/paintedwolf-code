@@ -159,7 +159,7 @@ func resolutionReasonsByPath(t *testing.T, snap relation.Snapshot) map[string]ma
 		if out[file] == nil {
 			out[file] = map[string]int{}
 		}
-		out[file][reason] += int(reqInt64(t, row, cols, "count"))
+		out[file][reason] += int(reqInt64(t, row, cols, "sites"))
 	}
 	return out
 }
