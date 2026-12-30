@@ -231,8 +231,19 @@ func TestLoopReloadsHistoryAfterToolBatchCompaction(t *testing.T) {
 		compactCalls++
 		return nil
 	}
+	const compactedBody = "compacted-tool-result-replacement"
 	deps.Tools.ReloadHistory = func(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error) {
-		return store.Transcript.GetMessages(ctx, sessionID)
+		rows, err := store.Transcript.GetMessages(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		out := append([]api.Message(nil), rows...)
+		for i := range out {
+			if out[i].Role == api.MessageRoleTool {
+				out[i].Content = compactedBody
+			}
+		}
+		return out, nil
 	}
 	loop := promptloop.NewPromptLoopForTest(deps)
 	result, err := loop.Run(ctx, promptloop.PromptRunInput{
@@ -250,5 +261,26 @@ func TestLoopReloadsHistoryAfterToolBatchCompaction(t *testing.T) {
 	}
 	if compactCalls != 1 {
 		t.Fatalf("compact calls = %d want 1 after first tool batch", compactCalls)
+	}
+	if len(client.requests) < 2 {
+		t.Fatalf("recorded model requests = %d, want >= 2", len(client.requests))
+	}
+	secondMsgs := client.requests[1].Messages
+	sawCompacted, sawOriginal, sawUserNeighbor := false, false, false
+	for _, m := range secondMsgs {
+		if m.Role == api.MessageRoleTool {
+			if strings.Contains(m.Content, compactedBody) {
+				sawCompacted = true
+			}
+			if m.Content == "ok" {
+				sawOriginal = true
+			}
+		}
+		if m.Role == api.MessageRoleUser && strings.Contains(m.Content, "go") {
+			sawUserNeighbor = true
+		}
+	}
+	if !sawCompacted || sawOriginal || !sawUserNeighbor {
+		t.Fatalf("second request did not consume compacted tool history with unchanged neighbor: sawCompacted=%v sawOriginal=%v sawUserNeighbor=%v msgs=%+v", sawCompacted, sawOriginal, sawUserNeighbor, secondMsgs)
 	}
 }
