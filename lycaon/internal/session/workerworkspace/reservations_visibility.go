@@ -30,7 +30,7 @@ func (m *Service) Reservations(ctx context.Context, sessionID string) ([]api.Boa
 	}
 	out := make([]api.BoardReservationEntry, 0, len(rows))
 	for _, row := range rows {
-		path := strings.TrimSpace(row.Path)
+		path := row.Path
 		jobID := strings.TrimSpace(row.Agent)
 		if path == "" || jobID == "" {
 			continue
