@@ -449,4 +449,26 @@ describe("SessionRecoverDialog", () => {
     expect(onDiscard).toHaveBeenCalledOnce();
     expect(onCancel).not.toHaveBeenCalled();
   });
+
+  it("hides Discard while running but keeps Close enabled", () => {
+    const onCancel = vi.fn();
+    const onDiscard = vi.fn();
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        busy
+        canDiscard
+        canClose
+        onDiscard={onDiscard}
+        onConfirm={() => {}}
+        onCancel={onCancel}
+      />
+    ));
+    expect(screen.queryByTestId("session-recover-discard")).toBeNull();
+    const closeBtn = screen.getByTestId("session-recover-cancel") as HTMLButtonElement;
+    expect(closeBtn.disabled).toBe(false);
+    expect(closeBtn.textContent?.trim()).toBe("Close");
+    fireEvent.click(closeBtn);
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
 });

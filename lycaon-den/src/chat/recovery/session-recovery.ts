@@ -55,6 +55,8 @@ export type RunRewindDeps = {
   sessionId: string;
   projectDir: string;
   projects: readonly Project[];
+  /** Optional liveness guard checked before applying post-commit local state. */
+  shouldApply?: () => boolean;
 };
 
 type RewindStagingState =
@@ -142,6 +144,7 @@ export type UnfinishedRewind =
       sessionId: string;
       target: RecoveryTarget;
       autoSendAfterRewind?: boolean;
+      running: boolean;
       dialogOpen: boolean;
       error: string | null;
     }
@@ -152,6 +155,7 @@ export type UnfinishedRewind =
       target: RecoveryTarget;
       planDigest: string;
       autoSendAfterRewind?: boolean;
+      running: boolean;
       dialogOpen: boolean;
       error: string | null;
     }
@@ -161,6 +165,8 @@ export type UnfinishedRewind =
       sessionId: string;
       target: RecoveryTarget;
       state: RewindRestorationState;
+      autoSendAfterRewind?: boolean;
+      running: boolean;
       dialogOpen: boolean;
       error: string | null;
     };
@@ -169,6 +175,16 @@ export function isSentOrCommittedRewind(
   record: UnfinishedRewind | null | undefined,
 ): record is Extract<UnfinishedRewind, { phase: "pending_host" | "committed_local" }> {
   return record?.phase === "pending_host" || record?.phase === "committed_local";
+}
+
+export function isActiveUnfinishedRewind(
+  record: UnfinishedRewind | null | undefined,
+): record is UnfinishedRewind {
+  return (
+    record !== null &&
+    record !== undefined &&
+    (record.running || isSentOrCommittedRewind(record))
+  );
 }
 
 const [unfinishedTick, setUnfinishedTick] = createSignal(0);
@@ -181,15 +197,23 @@ export function unfinishedRewindForSession(
   return unfinishedBySession.get(sessionId) ?? null;
 }
 
+export function isSameUnfinishedRecord(
+  sessionId: string,
+  operationId: string,
+): boolean {
+  const current = unfinishedBySession.get(sessionId);
+  return current !== undefined && current.target.operationId === operationId;
+}
+
 export function setUnfinishedRewind(record: UnfinishedRewind): void {
   unfinishedBySession.set(record.sessionId, record);
   setUnfinishedTick((n) => n + 1);
 }
 
-/** Reopens an unfinished sent/committed rewind for this chat and returns true when blocked. */
+/** Reopens an unfinished running, sent, or committed rewind for this chat and returns true when blocked. */
 export function reopenUnfinishedRewindIfActive(sessionId: string): boolean {
   const existing = unfinishedBySession.get(sessionId);
-  if (!isSentOrCommittedRewind(existing)) return false;
+  if (!isActiveUnfinishedRewind(existing)) return false;
   if (!existing.dialogOpen) {
     unfinishedBySession.set(sessionId, { ...existing, dialogOpen: true });
     setUnfinishedTick((n) => n + 1);
@@ -294,6 +318,7 @@ export async function completeCommittedRewind(
   deps: RunRewindDeps,
   prior: RewindRestorationState,
 ): Promise<RewindRestorationState> {
+  if (deps.shouldApply && !deps.shouldApply()) return prior;
   const { destination, response, fallbackText, preRewindDraft, preRewindAttachmentIds } = prior;
   let restoredPrompt = prior.restoredPrompt;
   let transcriptRefreshed = prior.transcriptRefreshed;
@@ -308,6 +333,7 @@ export async function completeCommittedRewind(
   if (!transcriptRefreshed) {
     try {
       const transcript = await deps.client.listSessionMessages(destination.sessionId);
+      if (deps.shouldApply && !deps.shouldApply()) return prior;
       await applySessionTranscriptSnapshot(
         deps.appStore,
         deps.client,
@@ -322,6 +348,7 @@ export async function completeCommittedRewind(
     }
   }
 
+  if (deps.shouldApply && !deps.shouldApply()) return prior;
   if (!draftRestored && restoredPrompt !== null) {
     const currentDraft = composerDraftForSession(destination.sessionId);
     // Preserve newer text typed while rewind or transcript refresh was in flight.
@@ -468,20 +495,7 @@ export async function runRewind(
     plan_digest: planDigest,
   });
 
-  // Pending sends cannot outlive transcript rewind.
-  try {
-    const lingering = deps.appStore.state.pendingSends[deps.sessionId];
-    if (lingering?.length) {
-      deps.appStore.actions.removePendingSends(
-        deps.sessionId,
-        lingering.map((entry) => entry.operationId),
-      );
-    }
-  } catch {
-    /* Post-commit cleanup failure must never bounce back to pre-commit preview. */
-  }
-
-  return completeCommittedRewind(deps, {
+  const initial: RewindRestorationState = {
     response: result,
     destination,
     restoredPrompt: projectRestoredPrompt(result, target.text),
@@ -497,5 +511,21 @@ export async function runRewind(
     draftRestored: false,
     attachmentsCleared: false,
     userEditedDuringRestore: false,
-  });
+  };
+  if (deps.shouldApply && !deps.shouldApply()) return initial;
+
+  // Pending sends cannot outlive transcript rewind.
+  try {
+    const lingering = deps.appStore.state.pendingSends[deps.sessionId];
+    if (lingering?.length) {
+      deps.appStore.actions.removePendingSends(
+        deps.sessionId,
+        lingering.map((entry) => entry.operationId),
+      );
+    }
+  } catch {
+    /* Post-commit cleanup failure must never bounce back to pre-commit preview. */
+  }
+
+  return completeCommittedRewind(deps, initial);
 }
