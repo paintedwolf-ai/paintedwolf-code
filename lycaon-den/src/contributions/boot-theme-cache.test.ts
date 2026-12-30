@@ -221,5 +221,12 @@ describe("boot fallback styles", () => {
 
     document.documentElement.setAttribute("data-den-appearance", "dark");
     expect(getComputedStyle(document.documentElement).getPropertyValue("--den-background").trim()).toBe("#0b0b10");
+    expect(getComputedStyle(document.documentElement).backgroundColor).toMatch(
+      /#0b0b10|rgb\(11,\s*11,\s*16\)|var\(--den-background,\s*#191817\)/,
+    );
+
+    // The dark memo rule must not leak onto the light appearance.
+    document.documentElement.setAttribute("data-den-appearance", "light");
+    expect(getComputedStyle(document.documentElement).getPropertyValue("--den-background").trim()).toBe("");
   });
 });
