@@ -68,6 +68,7 @@ type WorkerQueue interface {
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
 	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
 	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
+	MarkOutcomeDeliveredFor(ctx context.Context, jobID string, kind OutcomeKind, outcomeID string) (bool, error)
 	MarkOutcomeDelivered(ctx context.Context, jobID string) error
 }
 
@@ -86,6 +87,7 @@ type WorkerTasks interface {
 	// reported says so, and only later attempts count.
 	AttemptsSpent(ctx context.Context, jobID string) (spent int, reported bool, err error)
 	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
+	GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error)
 	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
 }
 

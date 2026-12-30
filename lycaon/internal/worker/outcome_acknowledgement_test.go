@@ -86,11 +86,11 @@ type acknowledgementQueue struct {
 	ackError error
 }
 
-func (q *acknowledgementQueue) MarkOutcomeDelivered(ctx context.Context, id string) error {
+func (q *acknowledgementQueue) MarkOutcomeDeliveredFor(ctx context.Context, id string, kind OutcomeKind, outcomeID string) (bool, error) {
 	if q.ackError != nil {
-		return q.ackError
+		return false, q.ackError
 	}
-	return q.SQLQueue.MarkOutcomeDelivered(ctx, id)
+	return q.SQLQueue.MarkOutcomeDeliveredFor(ctx, id, kind, outcomeID)
 }
 
 type acknowledgementRecorder struct {

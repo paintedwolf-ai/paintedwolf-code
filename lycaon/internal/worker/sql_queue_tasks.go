@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -38,7 +39,32 @@ func (r *TaskReads) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, 
 }
 
 func (r *TaskReads) GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error) {
-	return r.store.GetPendingOutcome(ctx, jobID)
+	// The outcome identity and the projected task must describe the same instant.
+	var pending PendingOutcome
+	err := db.InReadSnapshot(ctx, r.store.db, func(tx *sql.Tx) error {
+		q := r.store.queries.WithTx(tx)
+		row, err := q.GetPendingWorkerOutcome(ctx, jobID)
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !row.OutcomeID.Valid || strings.TrimSpace(row.OutcomeID.String) == "" {
+			return fmt.Errorf("%w: worker job %s missing %s outcome row", db.ErrDamaged, jobID, row.OutcomeKind)
+		}
+		job, err := q.GetWorkerJob(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		task, err := r.store.jobs.FromRow(ctx, tx, job)
+		if err != nil {
+			return err
+		}
+		pending = PendingOutcome{Task: *task, Kind: OutcomeKind(row.OutcomeKind), ID: row.OutcomeID.String}
+		return nil
+	})
+	return pending, err == nil && pending.ID != "", err
 }
 
 // ListBySession returns tasks for a project scoped to a coordinator session.
