@@ -12,10 +12,9 @@ const fixtureMessages: readonly Message[] = fixture.messages;
 
 const verbose: TranscriptBuildOptions = { verboseMode: true };
 
-/** The placed rows a display row draws; a diff card trails its group and has no place of its own. */
+/** The placed rows a display row draws, preserving actual emitted group member order. */
 function placedRows(
   items: readonly (RawTranscriptItem | DisplayTranscriptItem)[],
-  messages: readonly Message[],
 ): RawTranscriptItem[] {
   return items.flatMap((item): RawTranscriptItem[] => {
     if (item.kind === "activity_group") {
@@ -32,7 +31,7 @@ function placedRows(
           meta: approval.meta,
         })),
       ];
-      return sortTranscriptItemsByOrd(members, messages, verbose);
+      return members;
     }
     switch (item.kind) {
       case "pending_user":
@@ -46,23 +45,42 @@ function placedRows(
   });
 }
 
-/** Every adjacent pair of placed rows is in production order. */
+/** Independent expected order of fixture message anchors by their durable ord. */
+function expectedOrdByMessageId(messages: readonly Message[]): Map<string, number> {
+  const byId = new Map<string, number>();
+  for (const msg of messages) {
+    if (typeof msg.ord === "number") byId.set(msg.id, msg.ord);
+  }
+  return byId;
+}
+
+/** Every adjacent pair of placed rows is in production order, checked directly without re-sorting group members. */
 function expectOrderedByOrd(
   items: readonly (RawTranscriptItem | DisplayTranscriptItem)[],
   messages: readonly Message[],
 ): void {
-  const rows = placedRows(items, messages);
+  const rows = placedRows(items);
   expect(rows.length).toBeGreaterThan(0);
+  const ordById = expectedOrdByMessageId(messages);
   const keys: TranscriptOrdSortKey[] = rows.map((item) =>
     transcriptItemOrdSortKey(item, messages, verbose),
   );
   const show = (at: number) =>
     `${rows[at]!.kind}:${rows[at]!.key} (ord=${keys[at]!.ord},tier=${keys[at]!.tier},index=${keys[at]!.index})`;
-  for (let i = 1; i < keys.length; i++) {
-    expect(
-      compareTranscriptOrdSortKeys(keys[i - 1]!, keys[i]!),
-      `out of order at index ${i}: ${show(i - 1)} > ${show(i)}`,
-    ).toBeLessThanOrEqual(0);
+  let maxTopOrd = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    const directOrd = ordById.get(row.key);
+    if (directOrd !== undefined) {
+      expect(directOrd, `direct message ord regressed at ${row.key}`).toBeGreaterThanOrEqual(maxTopOrd);
+      maxTopOrd = directOrd;
+    }
+    if (i > 0) {
+      expect(
+        compareTranscriptOrdSortKeys(keys[i - 1]!, keys[i]!),
+        `out of order at index ${i}: ${show(i - 1)} > ${show(i)}`,
+      ).toBeLessThanOrEqual(0);
+    }
   }
 }
 

@@ -13,6 +13,7 @@ import {
   clearTranscriptEntryMemory,
 } from "../presentation/transcript-entry.ts";
 import { createAppStore } from "../../../store/app-state.ts";
+import { transcriptReaderReach } from "../history/transcript-reader-reach.ts";
 import { bindOverlayScrollbarInput } from "../../../platform/scrolling/overlay-scrollbar-input.ts";
 import {
   bindScrollportMotion,
@@ -1138,11 +1139,19 @@ describe("createTranscriptPaging", () => {
       controller.readerInput("up");
       for (let n = 0; n < 20; n++) await Promise.resolve();
       expect(store.state.messages[0]?.ord).toBe(293);
+      // Admitted older page is protected in reader reach before settlement, even if direction reverses early.
+      expect(transcriptReaderReach(sid)?.firstOrd).toBe(293);
+      controller.readerInput("down");
+      expect(transcriptReaderReach(sid)?.firstOrd).toBe(293);
 
       top = 6635;
       expect(frame).toBeTypeOf("function");
       frame!(0);
       expect(store.state.messages[0]?.ord).toBe(293);
+
+      // After settlement, reversing direction releases the admitted reach protection.
+      controller.readerInput("down");
+      expect(transcriptReaderReach(sid)?.firstOrd).toBeGreaterThan(293);
 
       controller.readerInput("up");
       for (let n = 0; n < 10; n++) await Promise.resolve();
