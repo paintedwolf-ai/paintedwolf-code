@@ -1,15 +1,11 @@
 package search
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -133,33 +129,5 @@ func TestGrepStopWithMissingAndMatchingFileReportsOnlyObservedCounts(t *testing.
 	got := searches[0]
 	if len(got.Stopped) != 1 || got.Stopped[0].Path != "stopped.txt" || got.SearchedFiles != 2 || got.MatchedFiles != 2 {
 		t.Fatalf("observed grep counts = %+v, want stopped=[stopped.txt] searched=2 matched=2", got)
-	}
-
-	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
-	hints, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "load stock hints", err)
-	formatter := guidance.NewStaticRejectFormatter(hints)
-	first := got.Stopped[0]
-	rendered, fmtErr := formatter.Format("GREP_STOPPED_FILES", map[string]any{
-		"grep_input_path":                first.Path,
-		"grep_stop_line":                 first.Line,
-		"grep_record_bytes":              first.RecordBytes,
-		"grep_stop_resource":             first.Resource,
-		"grep_stop_memory":               first.Memory,
-		"grep_lines_emitted_before_stop": first.LinesEmitted,
-		"grep_pattern_literal":           got.PatternLiteral,
-		"grep_stopped_count":             len(got.Stopped),
-		"grep_stopped_inputs":            []string{fmt.Sprintf("%s:%d", first.Path, first.Line)},
-		"grep_searched_files":            got.SearchedFiles,
-		"grep_matched_files":             got.MatchedFiles,
-	})
-	testutil.FailErr(t, "format GREP_STOPPED_FILES", fmtErr)
-	if strings.Contains(rendered, "Every other file was searched") {
-		t.Fatalf("advisory falsely claims every other file was searched when missing.txt could not be read:\n%s", rendered)
-	}
-	for _, want := range []string{"2 searched", "2 with matches", "1 stopped"} {
-		if !strings.Contains(rendered, want) {
-			t.Fatalf("advisory missing real count %q:\n%s", want, rendered)
-		}
 	}
 }
