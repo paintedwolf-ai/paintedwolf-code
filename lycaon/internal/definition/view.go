@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/filekind"
-	"github.com/lycaon/lycaon/internal/litprefilter"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -137,25 +136,25 @@ func (v *projectView) FilesAt(ctx context.Context, paths ...string) ([]graph.Fil
 }
 
 func (v *projectView) Mentioning(ctx context.Context, files []graph.File, word string) ([]graph.File, error) {
-	need := litprefilter.AllOf(word)
-	word = strings.ToLower(word)
-	keep := make([]bool, len(files))
-	each(ctx, len(files), func(i int) {
-		_, open := v.unsaved.Text[files[i].Path]
-		entry, listed := v.entries[files[i].Path]
-		if !open && listed && v.catalog.Literals.CanPrune(v.root.Path, need, entry) {
-			return
-		}
-		text, err := v.text(files[i].Path)
-		keep[i] = err != nil || strings.Contains(strings.ToLower(text), word)
-	})
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.Path
+	}
+	found, err := v.catalog.Literals.Mentions(ctx, sourcecatalog.MentionQuery{
+		Root: v.root.Path, Word: word, Read: v.text,
+		Entry: func(path string) (sourcecatalog.Entry, bool) {
+			_, open := v.unsaved.Text[path]
+			entry, listed := v.entries[path]
+			return entry, listed && !open && !slices.Contains(v.unsaved.Unread, path)
+		},
+	}, paths)
 	var out []graph.File
 	for i, f := range files {
-		if keep[i] {
+		if found[i] != sourcecatalog.MentionAbsent {
 			out = append(out, f)
 		}
 	}
-	return out, ctx.Err()
+	return out, err
 }
 
 func (v *projectView) Read(_ context.Context, f graph.File) ([]byte, error) {
