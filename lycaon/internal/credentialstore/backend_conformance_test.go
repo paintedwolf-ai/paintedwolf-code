@@ -46,9 +46,16 @@ func backendConformance(t *testing.T, newBackend func(t *testing.T) Backend) {
 		b := newBackend(t)
 		testutil.FailErr(t, "Set", b.Set("anthropic", "sk-first"))
 		testutil.FailErr(t, "Delete", b.Delete("anthropic"))
+		afterFirst, err := b.Snapshot()
+		testutil.FailErr(t, "Snapshot after first delete", err)
+		if _, present := afterFirst.Values["anthropic"]; present || len(afterFirst.Values) != 0 {
+			t.Fatalf("after first delete snapshot = %v, want anthropic absent", afterFirst.Values)
+		}
 		testutil.FailErr(t, "Delete absent", b.Delete("anthropic"))
-		if got := snapshotValue(t, b, "anthropic"); got != "" {
-			t.Fatalf("deleted credential still reads %q", got)
+		afterSecond, err := b.Snapshot()
+		testutil.FailErr(t, "Snapshot after second delete", err)
+		if _, present := afterSecond.Values["anthropic"]; present || len(afterSecond.Values) != 0 {
+			t.Fatalf("after second delete snapshot = %v, want anthropic absent", afterSecond.Values)
 		}
 	})
 
