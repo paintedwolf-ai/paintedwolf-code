@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // CounterKind identifies an engine-managed counter fact.
@@ -227,6 +228,9 @@ func (s *CounterStore) recordOccurrence(gc *GuardContext, anchor string, decisio
 func blockRunKey(decision *Decision) string {
 	if decision == nil {
 		return ""
+	}
+	if code := decision.RaisedCode(); !code.IsZero() && code != policycode.ApprovalRuleDenied {
+		return code.String()
 	}
 	if decision.Rule != "" {
 		return decision.Rule

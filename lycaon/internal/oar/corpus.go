@@ -145,11 +145,19 @@ func decodeFixture(raw []byte) (ConformanceFixture, error) {
 		return fx, err
 	}
 	for name, value := range fx.Input.Facts {
-		fx.Input.Facts[name] = fixtureNumbers(value)
+		converted, err := fixtureNumbers(value)
+		if err != nil {
+			return fx, fmt.Errorf("[OAR-CONF-13] fixture fact %q: %w", name, err)
+		}
+		fx.Input.Facts[name] = converted
 	}
 	for _, occ := range fx.Input.Occurrences {
 		for name, value := range occ.Facts {
-			occ.Facts[name] = fixtureNumbers(value)
+			converted, err := fixtureNumbers(value)
+			if err != nil {
+				return fx, fmt.Errorf("[OAR-CONF-13] fixture occurrence fact %q: %w", name, err)
+			}
+			occ.Facts[name] = converted
 		}
 	}
 	return fx, nil
@@ -229,29 +237,42 @@ func checkFixtureShape(raw []byte) error {
 	return nil
 }
 
-func fixtureNumbers(v any) any {
+func fixtureNumbers(v any) (any, error) {
 	switch t := v.(type) {
 	case json.Number:
-		if n, err := strconv.ParseInt(t.String(), 10, 64); err == nil {
-			return n
+		s := t.String()
+		if !strings.ContainsAny(s, ".eE") {
+			n, err := strconv.ParseInt(s, 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("integer %q out of int64 range: %w", s, err)
+			}
+			return n, nil
 		}
-		f, err := strconv.ParseFloat(t.String(), 64)
-		if err != nil && !errors.Is(err, strconv.ErrRange) {
-			return t.String()
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return nil, fmt.Errorf("number %q: %w", s, err)
 		}
-		return f
+		return f, nil
 	case map[string]any:
 		for k, e := range t {
-			t[k] = fixtureNumbers(e)
+			converted, err := fixtureNumbers(e)
+			if err != nil {
+				return nil, err
+			}
+			t[k] = converted
 		}
-		return t
+		return t, nil
 	case []any:
 		for i, e := range t {
-			t[i] = fixtureNumbers(e)
+			converted, err := fixtureNumbers(e)
+			if err != nil {
+				return nil, err
+			}
+			t[i] = converted
 		}
-		return t
+		return t, nil
 	}
-	return v
+	return v, nil
 }
 
 // RunCorpusDir evaluates every fixture in dir.

@@ -376,25 +376,43 @@ func publishFixtureObservations(pub *FactPublisher, gc *GuardContext, decl *Engi
 	return nil
 }
 
+func asFixtureInt64(raw any) (int64, bool) {
+	switch n := raw.(type) {
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case float64:
+		if !math.IsNaN(n) && !math.IsInf(n, 0) && n >= -0x1p63 && n < 0x1p63 && math.Trunc(n) == n {
+			return int64(n), true
+		}
+	}
+	return 0, false
+}
+
+func asFixtureFloat64(raw any) (float64, bool) {
+	switch n := raw.(type) {
+	case float64:
+		if !math.IsNaN(n) && !math.IsInf(n, 0) {
+			return n, true
+		}
+	case int64:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	}
+	return 0, false
+}
+
 func decodeFixtureFactValue(typ oarcore.FactType, raw any) any {
 	switch typ {
 	case oarcore.TypeInt:
-		switch n := raw.(type) {
-		case int64:
+		if n, ok := asFixtureInt64(raw); ok {
 			return n
-		case int:
-			return int64(n)
-		case float64:
-			if n >= -0x1p63 && n < 0x1p63 && math.Trunc(n) == n {
-				return int64(n)
-			}
 		}
 	case oarcore.TypeDouble:
-		switch n := raw.(type) {
-		case int:
-			return float64(n)
-		case int64:
-			return float64(n)
+		if f, ok := asFixtureFloat64(raw); ok {
+			return f
 		}
 	case oarcore.TypeListString:
 		if list, ok := raw.([]any); ok {

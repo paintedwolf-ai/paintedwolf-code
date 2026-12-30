@@ -462,3 +462,32 @@ func TestCheckRuleFiles_EffectiveCatalogSharesValidationAndKeepsBareTrustStrict(
 		t.Fatalf("bare on-disk CheckRuleFiles accepted host family declaration: %+v", got)
 	}
 }
+
+func TestCheckRuleFilesReportsNamedFileWithoutRule(t *testing.T) {
+	dir := t.TempDir()
+	hintOnly := filepath.Join(dir, "HINT_ONLY.yaml")
+	const hintDoc = `spec_version: "1.0"
+id: HINT_ONLY
+kind: hint
+on: tool.pre_invoke
+selector: {}
+what: "hint only, produces no rule"
+`
+	if err := os.WriteFile(hintOnly, []byte(hintDoc), 0o600); err != nil {
+		t.Fatalf("write hint file: %v", err)
+	}
+	results, err := CheckRuleFiles(context.Background(), []string{hintOnly}, authorCheckOpts(t))
+	if err != nil {
+		t.Fatalf("CheckRuleFiles: %v", err)
+	}
+	found := false
+	for _, res := range results {
+		if res.Code == RuleCheckLoadError && res.Path == normalizeCheckPath(hintOnly) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected RuleCheckLoadError for named file %s without a rule, got %+v", hintOnly, results)
+	}
+}

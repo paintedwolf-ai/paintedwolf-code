@@ -174,7 +174,7 @@ func loadRuleCheckAdmitted(loader *Loader, opts RuleCheckOptions, ruleDirs []rul
 		}
 		matchedFiles := make(map[string]bool, len(dir.files))
 		for _, rule := range rs.All() {
-			cleanSource := filepath.Clean(rule.Source)
+			cleanSource := normalizeCheckPath(rule.Source)
 			if len(dir.files) > 0 && !dir.files[cleanSource] {
 				unselected = append(unselected, rule)
 				continue
@@ -353,7 +353,7 @@ func classifyRulePaths(paths []string) ([]ruleCheckDir, []fixtureFileRef, error)
 			return nil, nil, fmt.Errorf("%s: %w", path, err)
 		}
 		if info.IsDir() {
-			cleanDir := filepath.Clean(path)
+			cleanDir := normalizeCheckPath(path)
 			if i, exists := dirIndex[cleanDir]; exists {
 				// Whole directory selection subsumes any prior file selections.
 				dirs[i].files = nil
@@ -371,8 +371,8 @@ func classifyRulePaths(paths []string) ([]ruleCheckDir, []fixtureFileRef, error)
 		case ".json":
 			fixtures = append(fixtures, fixtureFileRef{path: path, explicit: true})
 		case ".yaml", ".yml":
-			cleanDir := filepath.Clean(filepath.Dir(path))
-			cleanFile := filepath.Clean(path)
+			cleanDir := normalizeCheckPath(filepath.Dir(path))
+			cleanFile := normalizeCheckPath(path)
 			if i, exists := dirIndex[cleanDir]; exists {
 				if dirs[i].files != nil {
 					dirs[i].files[cleanFile] = true
@@ -420,10 +420,14 @@ func discoverFixtureFiles(dir string) []string {
 	return out
 }
 
+func normalizeCheckPath(p string) string {
+	return filepath.Clean(p)
+}
+
 func dedupeFixtureFiles(in []fixtureFileRef) []fixtureFileRef {
 	byPath := make(map[string]bool, len(in))
 	for _, ref := range in {
-		clean := filepath.Clean(ref.path)
+		clean := normalizeCheckPath(ref.path)
 		byPath[clean] = byPath[clean] || ref.explicit
 	}
 	paths := make([]string, 0, len(byPath))
@@ -454,7 +458,7 @@ func loadErrorResults(dir ruleCheckDir, err error) []RuleCheckResult {
 			ruleID = fields[len(fields)-1]
 			path = strings.Join(fields[:len(fields)-1], " ")
 		}
-		if len(dir.files) > 0 && !dir.files[filepath.Clean(path)] {
+		if len(dir.files) > 0 && !dir.files[normalizeCheckPath(path)] {
 			continue
 		}
 		out = append(out, RuleCheckResult{
