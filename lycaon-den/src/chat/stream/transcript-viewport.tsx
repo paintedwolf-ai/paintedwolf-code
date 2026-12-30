@@ -594,6 +594,7 @@ export function createTranscriptViewportController(opts: {
       if (stream && !gliding) commitStreamTail(stream, "jump");
     },
     jumpToTail: (smooth = true) => {
+      navigation.invalidate();
       // The active tail pin settles layout changes before paint.
       const pinned = following() && !gliding;
       // Closing a gap discards the history a glide would travel through.
