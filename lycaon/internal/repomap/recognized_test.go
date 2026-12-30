@@ -3,6 +3,8 @@ package repomap
 import (
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/filekind"
 )
 
 // One wrong place takes away what stands in it, not the rest of the file.
@@ -62,12 +64,16 @@ func TestBrokenFileKeepsWhatWasRecognized(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			read := sourceTags(t.Context(), tc.file, []byte(tc.source))
-			if read.Failure != nil || read.FaultLine == 0 {
-				t.Fatalf("the source must be read in part: %+v", read)
+			outcome, doc := DocumentTags(t.Context(), tc.file, []byte(tc.source), filekind.GrammarForPath(tc.file))
+			if doc == nil {
+				t.Fatalf("analysis failed: %v", outcome.Failure)
+			}
+			defer doc.Release()
+			if !doc.Tree.RootNode().HasErrorOrMissing() {
+				t.Fatal("the source must have a parse error")
 			}
 			var names []string
-			for _, span := range read.Definitions {
+			for _, span := range outcome.Definitions {
 				names = append(names, span.Name)
 			}
 			for _, want := range tc.keeps {

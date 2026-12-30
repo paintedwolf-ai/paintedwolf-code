@@ -17,14 +17,13 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tsparse"
-	"github.com/odvcencio/gotreesitter"
 )
 
 // declarationRules counts the changes to what a grammar is given to read and to
 // what is taken from its matches: text decoding and classification, the
 // corrections of a text, the language of a script and embedded_scripts in
 // grammars.yaml, which matches count, and the name, kind and line of each.
-const declarationRules = 8
+const declarationRules = 9
 
 // declarationVersion names everything that decides a stored declaration or fact,
 // so a build that would answer differently does not read the rows of another one.
@@ -142,13 +141,13 @@ func extractDeclarationsAndFacts(ctx context.Context, parser *sourceparse.Parser
 		}
 	}
 	var facts *filefacts.File
-	var onTree func(*gotreesitter.Tree, []repomap.DefinitionSpan)
+	var onDoc func(*repomap.Document)
 	if parser != nil {
-		onTree = func(tree *gotreesitter.Tree, definitions []repomap.DefinitionSpan) {
-			facts = parser.FactsOf(ctx, relPath, decoded, tree, definitions)
+		onDoc = func(doc *repomap.Document) {
+			facts = parser.FactsOf(ctx, relPath, decoded, doc)
 		}
 	}
-	symbols, broken, err := declarationsOf(fileoutline.AnalyzeDeclarations(ctx, relPath, decoded, onTree))
+	symbols, broken, err := declarationsOf(fileoutline.AnalyzeDeclarations(ctx, relPath, decoded, onDoc))
 	if parser != nil && err == nil && facts == nil {
 		facts = parser.Facts(ctx, relPath, decoded)
 	}
@@ -223,8 +222,14 @@ func contentDeclarations(ctx context.Context, relPath string, content []byte) (s
 
 func declarationsOf(analysis fileoutline.Result) (symbols []SourceSymbol, broken, err error) {
 	symbols, err = sourceSymbolsFromAnalysis(analysis)
-	if part := analysis.ReadInPart(); err == nil && part != "" {
-		broken = errors.New(part)
+	switch {
+	case err != nil:
+	case analysis.ReadInPart() != "":
+		broken = errors.New(analysis.ReadInPart())
+	case analysis.Parses != nil && !*analysis.Parses:
+		broken = syntaxError(analysis.Errors)
+	case len(analysis.UnreadScripts) > 0:
+		broken = fmt.Errorf("script at line %d is not read", analysis.UnreadScripts[0])
 	}
 	return symbols, broken, err
 }

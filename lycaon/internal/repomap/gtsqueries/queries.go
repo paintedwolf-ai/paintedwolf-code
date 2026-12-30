@@ -467,10 +467,14 @@ var tagsQueries = map[string]string{
 (snippet_statement (snippet_start (snippet_name) @name)) @definition.function
 `,
 	"vue": `
-(start_tag (tag_name) @name) @definition.tag
+(start_tag
+  (tag_name) @name
+  (#match? @name "^h[1-6]$")) @definition.section
 `,
 	"astro": `
-(element (start_tag (tag_name) @name)) @definition.tag
+(start_tag
+  (tag_name) @name
+  (#match? @name "^h[1-6]$")) @definition.section
 `,
 	"blade": `
 (section (parameter) @name) @definition.section

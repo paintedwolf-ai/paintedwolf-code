@@ -112,10 +112,10 @@ func TestCanceledBorrowerLeavesPeerAndAuthorityIsolated(t *testing.T) {
 		src := []byte("package p\nfunc Run() {}\n")
 		var waiterParses tsparsetest.Counter
 		waiter := waiterParses.Count(ctx)
-		source, cancel := context.WithCancel(waiter)
+		owner, cancel := context.WithCancel(waiter)
 		var left, kept, isolated FileTagOutcome
 		var leftErr, keptErr, isolatedErr error
-		go func() { left, leftErr = borrowedTags(source, "source.go", src) }()
+		go func() { left, leftErr = borrowedTags(owner, "owner.go", src) }()
 		synctest.Wait()
 		sibling, err := AttachAnalysisScope(t.Context(), ctx, "generation")
 		testutil.FailErr(t, "attach peer context", err)
@@ -125,7 +125,7 @@ func TestCanceledBorrowerLeavesPeerAndAuthorityIsolated(t *testing.T) {
 		cancel()
 		synctest.Wait()
 		if !errors.Is(leftErr, context.Canceled) || len(left.Tags) > 0 {
-			t.Fatalf("canceled source not detached: %v %+v", leftErr, left)
+			t.Fatalf("canceled owner not detached: %v %+v", leftErr, left)
 		}
 		close(release)
 		synctest.Wait()
@@ -218,35 +218,37 @@ func TestAttachRequiresMatchingLiveScope(t *testing.T) {
 	parent, revoke := context.WithCancel(t.Context())
 	defer cancel()
 	defer revoke()
-	source := WithAnalysisScope(parent, "root-a.revision")
+	owner := WithAnalysisScope(parent, "root-a.revision")
 	for _, token := range []string{"", "root-b.revision", "root-a.old"} {
-		if _, err := AttachAnalysisScope(child, source, token); err == nil {
+		if _, err := AttachAnalysisScope(child, owner, token); err == nil {
 			t.Fatalf("accepted different authority %q", token)
 		}
 	}
-	attached, err := AttachAnalysisScope(child, source, "root-a.revision")
+	attached, err := AttachAnalysisScope(child, owner, "root-a.revision")
 	testutil.FailErr(t, "attach matching scope", err)
 	if !WithinAnalysisScope(attached) || attached.Value(reservation{}) != 1 || WithinAnalysisScope(child) {
 		t.Fatal("scope attachment changed origin or dropped caller state")
 	}
 	cancel()
-	if _, err := borrowedTags(attached, "p.go", []byte("package p")); !errors.Is(err, context.Canceled) || source.Err() != nil {
+	if _, err := borrowedTags(attached, "p.go", []byte("package p")); !errors.Is(err, context.Canceled) || owner.Err() != nil {
 		t.Fatalf("child cancellation leaked: %v", err)
 	}
-	late, err := AttachAnalysisScope(t.Context(), source, "root-a.revision")
+	late, err := AttachAnalysisScope(t.Context(), owner, "root-a.revision")
 	testutil.FailErr(t, "attach live caller", err)
 	revoke()
 	if _, err := borrowedTags(late, "p.go", []byte("package p")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("released authority still admitted work: %v", err)
 	}
-	if _, err = AttachAnalysisScope(t.Context(), source, "root-a.revision"); !errors.Is(err, context.Canceled) {
+	if _, err = AttachAnalysisScope(t.Context(), owner, "root-a.revision"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("reattached to released authority: %v", err)
 	}
-	requireDrained(t, source)
+	requireDrained(t, owner)
 }
 
-// sourceTags reads src after the same grammar detection the file outline uses.
+// sourceTags tags src through DocumentTags after the same
+// grammar detection the file outline uses, releasing the parse.
 func sourceTags(ctx context.Context, rel string, src []byte) FileTagOutcome {
-	out := DocumentTags(ctx, rel, src, detectGrammar(ctx, filepath.Base(strings.TrimSpace(rel)), src, filekind.DepthDeep))
+	out, doc := DocumentTags(ctx, rel, src, detectGrammar(ctx, filepath.Base(strings.TrimSpace(rel)), src, filekind.DepthDeep))
+	doc.Release()
 	return out
 }

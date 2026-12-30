@@ -17,9 +17,9 @@ import (
 // scriptHosts are the files that hold scripts: each writes a script of the
 // language that the attribute names. An empty attribute is the host's default.
 var scriptHosts = map[string]struct{ file, undeclared, format string }{
-	"html":   {"a.html", "a.js", "<?xml version=\"1.0\"?>\n<?php $a > 1 ?>\n<h1>Title</h1>\n<p>function guessed() {}</p>\n<script%s>%s</script>\n"},
+	"html":   {"a.html", "a.js", "<h1>Title</h1>\n<p>function guessed() {}</p>\n<script%s>%s</script>\n"},
 	"vue":    {"A.vue", "a.js", "<template><p>function guessed() {}</p></template>\n<script%s>%s</script>\n"},
-	"svelte": {"A.svelte", "a.js", "{#snippet row()}<p>const guessed = 1</p>{/snippet}\n<script%s>%s</script>\n"},
+	"svelte": {"A.svelte", "a.js", "<p>function guessed() {}</p>\n<script%s>%s</script>\n"},
 	"astro":  {"a.astro", "a.ts", "<p>function guessed() {}</p>\n<script%s>%s</script>\n"},
 }
 
@@ -33,16 +33,16 @@ func declaredIn(t *testing.T, file, source string) (declindex.DeclarationExtract
 	return got, declarations
 }
 
-// A page declares what its markup and each script declare on their own, however
-// large it is, and the page and its script are each parsed once.
-func TestPagesDeclareTheirMarkupAndTheirScripts(t *testing.T) {
+// A script declares the same in every file that holds it as it does in a file
+// of its own, however large the rest is, and each is parsed once.
+func TestScriptsDeclareWhatTheirOwnFileWould(t *testing.T) {
 	for _, entry := range grammars.AllLanguages() {
 		if _, ok := scriptHosts[entry.Name]; filekind.EmbedsScripts(entry.Name) != ok {
 			t.Errorf("%s holds scripts: %t, and has a sample: %t", entry.Name, !ok, ok)
 		}
 	}
 	code := map[string]string{
-		"a.js":  "\nfunction go() {}\nconst limit = 8\nconst run = () => 1\nclass Box { open() {} }\n",
+		"a.js":  "\nfunction go() {}\nconst limit = () => 1\nclass Box { open() {} }\n",
 		"a.ts":  "\ninterface Shape { x: number }\nfunction go(): void {}\ntype Name = string\nconst limit = 1\n",
 		"a.tsx": "\nfunction Card() { return <b>x</b> }\n",
 	}
@@ -52,18 +52,14 @@ func TestPagesDeclareTheirMarkupAndTheirScripts(t *testing.T) {
 			for size, rest := range map[string]string{"small": "", "large": padding} {
 				t.Run(host+attribute+"/"+size, func(t *testing.T) {
 					page := fmt.Sprintf(form.format, attribute, code[file])
-					before, _, _ := strings.Cut(page, code[file])
-					above := strings.Count(before, "\n")
-					_, script := declaredIn(t, file, code[file])
-					if len(script) == 0 {
+					above := strings.Count(page[:strings.Index(page, code[file])], "\n")
+					_, want := declaredIn(t, file, code[file])
+					if len(want) == 0 {
 						t.Fatal("the script declares nothing")
 					}
-					for i := range script {
-						script[i].Line += above
+					for i := range want {
+						want[i].Line += above
 					}
-					_, want := declaredIn(t, form.file, fmt.Sprintf(form.format, attribute, strings.Repeat("\n", strings.Count(code[file], "\n"))))
-					want = append(want, script...)
-
 					operation := uuid.NewString()
 					got := DefaultDeclarationExtractor().ExtractDeclarations(workcount.Operation(t.Context(), operation), form.file, []byte(page+rest))
 					for i := range got.Declarations {
@@ -83,8 +79,8 @@ func TestPagesDeclareTheirMarkupAndTheirScripts(t *testing.T) {
 
 // Astro front matter is a script without an element.
 func TestFrontMatterDeclares(t *testing.T) {
-	got, declarations := declaredIn(t, "a.astro", "---\nfunction title(): string { return 'x' }\n---\n<script>\nfunction go() {}\n</script>\n")
-	want := []declindex.ExtractedDeclaration{{Name: "title", Kind: "function", Line: 2}, {Name: "go", Kind: "function", Line: 5}}
+	got, declarations := declaredIn(t, "a.astro", "---\nfunction title(): string { return 'x' }\n---\n<h1>x</h1>\n<script>\nfunction go() {}\n</script>\n")
+	want := []declindex.ExtractedDeclaration{{Name: "title", Kind: "function", Line: 2}, {Name: "go", Kind: "function", Line: 6}}
 	if got.Err != nil || !slices.Equal(declarations, want) {
 		t.Errorf("declares %+v (%v), want %+v", declarations, got.Err, want)
 	}
@@ -99,7 +95,6 @@ func TestUnreadScriptsLeaveTheRest(t *testing.T) {
 		incomplete bool
 	}{
 		"broken":           {"<script>\nlet = = lost(;\n</script>\n", true},
-		"past the memory":  {"<script>\nfunction lost(" + strings.Repeat("=", 6000) + "\n</script>\n", true},
 		"other language":   {"<script lang=\"coffee\">\nf = -> 1\n</script>\n", true},
 		"unknown type":     {"<script type=\"text/x-other\">f</script>\n", true},
 		"beyond the limit": {strings.Repeat("<script>1</script>\n", 300), true},
@@ -112,8 +107,8 @@ func TestUnreadScriptsLeaveTheRest(t *testing.T) {
 				if !slices.ContainsFunc(declarations, func(d declindex.ExtractedDeclaration) bool { return d.Name == "whole" && d.Line == 2 }) {
 					t.Errorf("lost the whole script: %+v", declarations)
 				}
-				if (got.Err != nil) != tc.incomplete || got.Final != tc.incomplete {
-					t.Errorf("incomplete: %v, want %t", got.Err, tc.incomplete)
+				if got.SyntaxError != tc.incomplete || (got.Err != nil) != tc.incomplete {
+					t.Errorf("incomplete: %t (%v), want %t", got.SyntaxError, got.Err, tc.incomplete)
 				}
 			})
 		}

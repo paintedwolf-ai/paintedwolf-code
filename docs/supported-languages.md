@@ -116,7 +116,6 @@ definition is not a call. Creating an object is a call; the database names its
 type but never resolves it to a function of that name, except in JavaScript,
 TypeScript and Vue, where classes and functions share their names. PromQL
 functions are listed as calls, though PromQL cannot declare one.
-
 A call is listed with a callee only when the language lets that name, at that
 place, mean that declaration. A bare name does not reach a member where the
 language asks for a receiver. An import from outside the project stays
@@ -135,12 +134,17 @@ out a hidden or ignored directory reads the files in it. When a spelled path has
 no supported language, is a symbolic link or may not be read, the answer is
 marked incomplete.
 
-## Scripts inside Vue files
+## Scripts inside pages and components
 
-The workspace database has the functions and calls of every script and event
-handler of a Vue file. It has none for HTML, whose relations describe the
-document itself. A script that is malformed or in an unsupported language is
+One reader lists the scripts, styles and Vue event handlers of a file, and
+outlines, symbol search and the workspace database all use that list. The
+database has the functions and calls of every Vue script and handler. It has
+none for HTML, whose relations describe the document itself. A script that is malformed or in an unsupported language is
 reported as a gap and leaves the rest of the file readable.
+
+Outlines and symbol search list what the scripts of HTML, Vue, Svelte and Astro
+files declare, each script read once with its own grammar. Text that only looks
+like a declaration is listed for files without a grammar alone.
 
 ## Highlighting
 

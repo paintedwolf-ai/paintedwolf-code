@@ -58,6 +58,7 @@ type ReadResponse struct {
 	Parses            *bool                          `json:"parses,omitempty"`
 	UnreadFromLine    int                            `json:"unread_from_line,omitempty"`
 	Errors            []fileoutline.SyntaxDiagnostic `json:"errors,omitempty"`
+	UnreadScripts     []int                          `json:"unread_scripts,omitempty"`
 	ParseFailure      *tsparse.Failure               `json:"parse_failure,omitempty"`
 	Diagnostics       *repomap.Diagnostics           `json:"diagnostics,omitempty"`
 	SurveyRecommended bool                           `json:"survey_recommended,omitempty"`
@@ -86,6 +87,7 @@ func OutlineResponse(path string, outline fileoutline.Result) (ReadResponse, err
 		resp.Parses = outline.Parses
 		resp.UnreadFromLine = outline.FaultLine
 		resp.Errors = outline.Errors
+		resp.UnreadScripts = outline.UnreadScripts
 		resp.Diagnostics = outline.Diagnostics
 		resp.ParseFailure = outline.ParseFailure
 		resp.TruncationBanner = toolkit.OutlineBanner(symbolOutlineSummary(path, outline, large))

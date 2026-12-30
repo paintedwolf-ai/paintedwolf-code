@@ -196,6 +196,7 @@ func analysisResultBytes(key string, result Result) int64 {
 	for _, diagnostic := range result.Errors {
 		size += int64(32 + len(diagnostic.Snippet) + len(diagnostic.Kind))
 	}
+	size += int64(8 * len(result.UnreadScripts))
 	if result.ParseFailure != nil {
 		size += int64(96 + len(result.ParseFailure.Error()))
 	}
@@ -240,6 +241,7 @@ func cloneResult(result Result) Result {
 	cloned.Symbols = append([]Symbol(nil), result.Symbols...)
 	cloned.Definitions = append([]repomap.DefinitionSpan(nil), result.Definitions...)
 	cloned.Errors = append([]SyntaxDiagnostic(nil), result.Errors...)
+	cloned.UnreadScripts = append([]int(nil), result.UnreadScripts...)
 	if result.Parses != nil {
 		parses := *result.Parses
 		cloned.Parses = &parses

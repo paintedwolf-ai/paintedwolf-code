@@ -32,16 +32,30 @@ func DefinitionSpans(ctx context.Context, langName, filename string, src []byte)
 	if entry == nil {
 		return nil, "", false, nil
 	}
-	out := DocumentTags(ctx, filename, src, entry)
-	switch {
-	case out.Failure != nil && out.Failure.Incomplete():
-		err = errors.Join(ErrDefinitionIncomplete, out.Failure)
-	case out.Failure != nil:
-		err = errors.Join(ErrDefinitionUnavailable, out.Failure)
-	case out.Skip.NoTagger != 0 || out.Skip.Oversized != 0:
-		err = ErrDefinitionUnavailable
+	language = entry.Name
+	var parsed tagParseResult
+	if filekind.EmbedsScripts(language) {
+		out, doc := DocumentTags(ctx, filename, src, entry)
+		doc.Release()
+		parsed = tagParseResult{facts: TreeFacts{Definitions: out.Definitions}, noTagger: out.Skip.NoTagger > 0, failure: out.Failure}
+	} else {
+		parsed = defaultTaggerCache.tag(ctx, *entry, src)
 	}
-	return out.Definitions, entry.Name, true, err
+	spans, err = parsed.definitions()
+	return spans, language, true, err
+}
+
+func (parsed tagParseResult) definitions() ([]DefinitionSpan, error) {
+	if parsed.failure != nil {
+		if parsed.failure.Incomplete() {
+			return nil, errors.Join(ErrDefinitionIncomplete, parsed.failure)
+		}
+		return nil, errors.Join(ErrDefinitionUnavailable, parsed.failure)
+	}
+	if parsed.noTagger {
+		return nil, ErrDefinitionUnavailable
+	}
+	return parsed.facts.Definitions, nil
 }
 
 func detectLangEntry(langName, filename string) *grammars.LangEntry {

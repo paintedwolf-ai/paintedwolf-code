@@ -3,83 +3,116 @@ package repomap
 import (
 	"context"
 	"slices"
+	"strings"
 
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
-	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// DocumentTags is the one reading of a file of up to tsparse.MaxAnalysisBytes:
-// its definitions with those of the scripts in it, whether its syntax is whole,
-// and where a part of it could not be read. Each script is read once, with its
-// own grammar, and all of it counts in one budget. A script that cannot be read
-// is such a part. Markdown is read by its renderer.
-func DocumentTags(ctx context.Context, relHint string, src []byte, entry *grammars.LangEntry) FileTagOutcome {
+// Document is a parsed file with the scripts in it. Its reader releases it.
+type Document struct {
+	Tree *gotreesitter.Tree
+	// Definitions are the document's own, without those of its scripts.
+	Definitions []DefinitionSpan
+	// Scripts are in source order.
+	Scripts []Script
+}
+
+// Script is one script in a page or component.
+type Script struct {
+	Region EmbeddedRegion
+	// Document counts places from the start of the script. It is nil when the
+	// script is not read: its language is not supported, or the file has more
+	// than MaxEmbeddedRegions and reading ends here.
+	Document *Document
+}
+
+// Release ends the use of every tree of the document.
+func (d *Document) Release() {
+	if d == nil {
+		return
+	}
+	for _, script := range d.Scripts {
+		script.Document.Release()
+	}
+	if d.Tree != nil {
+		d.Tree.Release()
+	}
+}
+
+// DocumentTags returns the definitions of a file of up to MaxAnalysisBytes,
+// with those of the scripts in it, each read once with its own grammar. Markdown
+// and a file without a grammar or a query have no document.
+func DocumentTags(ctx context.Context, relHint string, src []byte, entry *grammars.LangEntry) (out FileTagOutcome, doc *Document) {
 	if entry == nil {
-		return FileTagOutcome{Skip: SkipStats{NoGrammar: 1}}
+		return FileTagOutcome{Skip: SkipStats{NoGrammar: 1}}, nil
 	}
 	if len(src) > tsparse.MaxAnalysisBytes {
-		return FileTagOutcome{Language: entry.Name, Skip: SkipStats{Oversized: 1}}
+		return FileTagOutcome{Skip: SkipStats{Oversized: 1}}, nil
 	}
-	ctx, stop, err := startBudget(ctx, *entry)
-	if err != nil {
-		return failedTags(entry.Name, parseFailure(err, entry.Name, len(src)))
-	}
-	defer stop()
-	parsed := defaultTaggerCache.tag(ctx, *entry, src)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			doc.Release()
+			out, doc = failedTags(entry.Name, analysisPanic(entry.Name, len(src), recovered)), nil
+		}
+	}()
+	parsed := defaultTaggerCache.tagWithOptions(ctx, *entry, src, true)
 	if parsed.failure != nil {
-		return failedTags(entry.Name, parsed.failure)
+		return failedTags(entry.Name, parsed.failure), nil
 	}
-	text := newLineTexts(src)
-	out := parsed.facts.fileTags(relHint, entry.Name, text)
-	if len(parsed.regions) == 0 {
-		return out
+	if parsed.tree == nil {
+		return parsed.facts.FileTags(relHint, entry.Name, src), nil
 	}
-	for i, region := range parsed.regions {
-		grammar := grammars.DetectLanguageByName(region.Language)
-		if region.Language == "" || grammar == nil || i >= MaxEmbeddedRegions {
-			out.FaultLine = earliest(out.FaultLine, region.Row+1)
-			continue
+	doc = &Document{Tree: parsed.tree, Definitions: parsed.facts.Definitions}
+	out = parsed.facts.FileTags(relHint, entry.Name, src)
+	regions := EmbeddedRegions(ctx, entry.Name, parsed.tree)
+	if len(regions) == 0 {
+		return out, doc
+	}
+	lines := strings.Split(string(src), "\n")
+	out.Definitions = slices.Clone(out.Definitions)
+	readable := 0
+	for _, region := range regions {
+		if region.Language != "" {
+			readable++
 		}
-		script := defaultTaggerCache.tag(ctx, *grammar, src[region.Start:region.End])
-		if script.failure != nil {
-			if !script.failure.Final() {
-				return failedTags(entry.Name, script.failure)
+		if region.Handler && readable <= MaxEmbeddedRegions {
+			continue // A handler declares nothing.
+		}
+		script := Script{Region: region}
+		if grammar := grammars.DetectLanguageByName(region.Language); region.Language != "" && grammar != nil && readable <= MaxEmbeddedRegions {
+			read := defaultTaggerCache.tagWithOptions(ctx, *grammar, src[region.Start:region.End], true)
+			if read.failure != nil {
+				doc.Release()
+				return failedTags(entry.Name, read.failure), nil
 			}
-			out.FaultLine = earliest(out.FaultLine, region.Row+1)
-			continue
+			script.Document = &Document{Tree: read.tree, Definitions: read.facts.Definitions}
+			tags := region.fileTags(read.facts.Tags)
+			out.Tags = append(out.Tags, definitionTags(relHint, grammar.Name, tags, lines)...)
+			out.Definitions = append(out.Definitions, definitionSpans(tags)...)
 		}
-		tags := region.inFile(script.facts.Tags)
-		out.Tags = append(out.Tags, definitionTags(relHint, grammar.Name, tags, text)...)
-		out.Definitions = append(out.Definitions, definitionSpans(tags, len(src))...)
-		if line := script.facts.FaultLine; line > 0 {
-			out.FaultLine = earliest(out.FaultLine, region.Row+line)
-		}
-		out.Health = region.addHealth(out.Health, script.facts.Health)
+		doc.Scripts = append(doc.Scripts, script)
+	}
+	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
+		doc.Release()
+		return failedTags(entry.Name, failure), nil
 	}
 	sortTags(out.Tags)
 	out.Skip.NoTags = 0
 	if len(out.Tags) == 0 {
 		out.Skip.NoTags = 1
 	}
-	return out
+	return out, doc
 }
 
-func failedTags(language string, failure *tsparse.Failure) FileTagOutcome {
-	skip := SkipStats{ParseFailed: 1}
-	if failure.Incomplete() {
-		skip = SkipStats{ParseIncomplete: 1}
-	}
-	return FileTagOutcome{Language: language, Skip: skip, Failure: failure}
-}
-
-// inFile moves tags of the region's own text to their place in the file.
-func (r EmbeddedRegion) inFile(tags []gotreesitter.Tag) []gotreesitter.Tag {
-	out := slices.Clone(tags)
-	for i := range out {
-		out[i].Range, out[i].NameRange = r.fileRange(out[i].Range), r.fileRange(out[i].NameRange)
+// fileTags moves tags of the region's own text to their place in the file.
+func (r EmbeddedRegion) fileTags(tags []gotreesitter.Tag) []gotreesitter.Tag {
+	out := make([]gotreesitter.Tag, 0, len(tags))
+	for _, tag := range tags {
+		tag.Range, tag.NameRange = r.fileRange(tag.Range), r.fileRange(tag.NameRange)
+		out = append(out, tag)
 	}
 	return out
 }
@@ -94,27 +127,4 @@ func (r EmbeddedRegion) fileRange(at gotreesitter.Range) gotreesitter.Range {
 		point.Row += uint32(r.Row) //nolint:gosec // a region lies inside its file
 	}
 	return at
-}
-
-// addHealth judges a file with a script in it: a broken script breaks the file.
-func (r EmbeddedRegion) addHealth(file, script syntaxhealth.Report) syntaxhealth.Report {
-	if script.Status != syntaxhealth.StatusBroken {
-		return file
-	}
-	file.Status = syntaxhealth.StatusBroken
-	file.Burden.SpanBytes += script.Burden.SpanBytes
-	file.Burden.Faults += script.Burden.Faults
-	file.DiagnosticsTruncated = file.DiagnosticsTruncated || script.DiagnosticsTruncated
-	for _, d := range script.Diagnostics {
-		if d.Row == 1 {
-			d.Col += r.Column
-		}
-		if d.EndRow == 1 {
-			d.EndCol += r.Column
-		}
-		d.Row, d.EndRow = d.Row+r.Row, d.EndRow+r.Row
-		d.StartByte, d.EndByte = d.StartByte+r.Start, d.EndByte+r.Start
-		file.Diagnostics = append(file.Diagnostics, d)
-	}
-	return file
 }
