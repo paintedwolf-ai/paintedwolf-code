@@ -235,19 +235,34 @@ func stmtsAlwaysReturnError(prog *invariants.Program, pkg *invariants.TypedPacka
 		if stmtAlwaysReturnsError(prog, pkg, stmt) {
 			return true
 		}
-		if stmtExitsWithoutRejecting(stmt) {
+		if stmtExitsWithoutRejecting(prog, pkg, stmt) {
 			return false
 		}
 	}
 	return false
 }
 
-func stmtExitsWithoutRejecting(stmt ast.Stmt) bool {
-	switch stmt.(type) {
-	case *ast.BranchStmt, *ast.ReturnStmt:
+func stmtExitsWithoutRejecting(prog *invariants.Program, pkg *invariants.TypedPackage, stmt ast.Stmt) bool {
+	exits := false
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		if exits {
+			return false
+		}
+		switch s := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.BranchStmt:
+			exits = true
+			return false
+		case *ast.ReturnStmt:
+			if !returnsProvablyNonNilError(prog, pkg, s) {
+				exits = true
+				return false
+			}
+		}
 		return true
-	}
-	return false
+	})
+	return exits
 }
 
 func stmtAlwaysReturnsError(prog *invariants.Program, pkg *invariants.TypedPackage, stmt ast.Stmt) bool {
