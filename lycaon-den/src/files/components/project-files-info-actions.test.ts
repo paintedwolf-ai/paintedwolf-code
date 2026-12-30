@@ -9,10 +9,22 @@ describe("shared file actions", () => {
       copyPath: vi.fn(), copyRelativePath: vi.fn(), addToChat: vi.fn() };
     const items = filePathActionItems(handlers, prefix);
     expect(items[0]?.submenu?.map((item) => item.testId)).toEqual(["open-in-file-manager", "open-in-editor", "open-in-browser", "open-in-default-application"]);
-    for (const item of items) item.onSelect?.();
-    expect(handlers.copyPath).toHaveBeenCalledOnce();
-    expect(handlers.copyRelativePath).toHaveBeenCalledOnce();
-    expect(handlers.addToChat).toHaveBeenCalledOnce();
+
+    // Choose one menu item at a time and verify only its own handler runs.
+    items.find((item) => item.testId === `${prefix}-copy-path`)?.onSelect?.();
+    expect(handlers.copyPath).toHaveBeenCalledTimes(1);
+    expect(handlers.copyRelativePath).not.toHaveBeenCalled();
+    expect(handlers.addToChat).not.toHaveBeenCalled();
+
+    items.find((item) => item.testId === `${prefix}-copy-relative-path`)?.onSelect?.();
+    expect(handlers.copyPath).toHaveBeenCalledTimes(1);
+    expect(handlers.copyRelativePath).toHaveBeenCalledTimes(1);
+    expect(handlers.addToChat).not.toHaveBeenCalled();
+
+    items.find((item) => item.testId === `${prefix}-add-to-chat`)?.onSelect?.();
+    expect(handlers.copyPath).toHaveBeenCalledTimes(1);
+    expect(handlers.copyRelativePath).toHaveBeenCalledTimes(1);
+    expect(handlers.addToChat).toHaveBeenCalledTimes(1);
   });
   it("omits local destinations when the host does not share the device", () => {
     resetHostIdentityForTest(testHostInfo({ capabilities: [] }));

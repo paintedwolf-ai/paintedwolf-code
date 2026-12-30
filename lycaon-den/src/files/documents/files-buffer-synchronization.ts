@@ -106,7 +106,6 @@ export function bindFilesBufferSynchronization(options: BufferSynchronization): 
       setBulkClose({
         keys: bufs.map((b) => b.key),
         dirtyKeys: bufs.filter((b) => b.dirty).map((b) => b.key),
-        foreignDelete: { rootId, path },
       });
       setConfirm({
         intent: "bulk-close",
