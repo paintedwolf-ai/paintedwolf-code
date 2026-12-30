@@ -456,7 +456,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					observe := func(stage tools.ToolContext, stamped confine.StampedRefusal, hosts []confine.EgressHost, directIPApplied bool) {
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
-						opTrackerFromContext(ctx).addOrigins(reachedNetworkURLs(hosts))
+						opTrackerFromContext(ctx).addOrigins(evidence.ExternalContentFrom(reachedNetworkURLs(hosts)...))
 					}
 					if err := d.paths.CheckDeviceDatabase(ctx, externalArgv(execution.Argv.Values())); err != nil {
 						reject := toolrejection.AsToolReject(argvRejection(spec, err))
