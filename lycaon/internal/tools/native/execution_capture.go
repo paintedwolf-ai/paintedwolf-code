@@ -73,10 +73,10 @@ func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolCo
 	if err != nil {
 		return nil, nil, err
 	}
-	return e.readAdmittedBytes(ctx, resolved, file, info, maximum)
+	return e.readAdmittedBytes(ctx, resolved, file, info, maximum, nil)
 }
 
-func (e ExecutionRevisions) readAdmittedBytes(ctx context.Context, resolved projectpaths.Resolved, file *os.File, info fs.FileInfo, maximum int64) (data []byte, release func(), finalErr error) {
+func (e ExecutionRevisions) readAdmittedBytes(ctx context.Context, resolved projectpaths.Resolved, file *os.File, info fs.FileInfo, maximum int64, proof *inventoryProof) (data []byte, release func(), finalErr error) {
 	var observation *sourcecatalog.ContentRead
 	defer func() {
 		defer observation.Close()
@@ -95,13 +95,6 @@ func (e ExecutionRevisions) readAdmittedBytes(ctx context.Context, resolved proj
 			observation.Commit()
 		}
 	}()
-	observer := fspath.DiskReadObserverFromContext(ctx)
-	var floor fspath.ChangeFloor
-	var obsBefore fspath.FileObservation
-	if observer != nil {
-		floor = fspath.FileChangeFloor(file)
-		obsBefore = fspath.ObserveFile(info)
-	}
 	if !resolved.Compressed && info.Size() > maximum {
 		return nil, nil, sourceview.AccessCommand.SizeReject("read", resolved.DisplayPath, info.Size(), maximum)
 	}
@@ -124,18 +117,8 @@ func (e ExecutionRevisions) readAdmittedBytes(ctx context.Context, resolved proj
 	if finalErr != nil {
 		return nil, nil, finalErr
 	}
-	if observer != nil {
-		afterInfo, afterErr := file.Stat()
-		var obsAfter fspath.FileObservation
-		if afterErr == nil {
-			obsAfter = fspath.ObserveFile(afterInfo)
-		}
-		stable := !resolved.Compressed && afterErr == nil && obsBefore.Known && obsAfter == obsBefore
-		observer(fspath.DiskReadProof{
-			Observation: obsBefore,
-			Settled:     stable && floor.Settles(obsBefore),
-			Stable:      stable,
-		})
+	if proof != nil {
+		proof.finish(file)
 	}
 	return data, release, nil
 }
@@ -337,21 +320,36 @@ func (e ExecutionRevisions) InventorySources(tc tools.ToolContext, rootID string
 	}
 }
 
+// Only an unchanged descriptor on a settled filesystem can prove that a
+// later lookup still names the bytes just read.
+type inventoryProof struct {
+	floor fspath.ChangeFloor
+	seen  fspath.FileObservation
+}
+
+func (p *inventoryProof) finish(file *os.File) {
+	after, err := file.Stat()
+	if err != nil || !p.floor.Settles(p.seen) || fspath.ObserveFile(after) != p.seen {
+		p.seen = fspath.FileObservation{}
+	}
+}
+
 func (e ExecutionRevisions) captureInventoryFile(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maxBytes, headerBytes int64) (captured sourceview.InventoryCapture, err error) {
 	floor := fspath.FileChangeFloor(file)
 	info, err := e.admitOpenedStat(ctx, tc, resolved, file)
 	if err != nil {
 		return sourceview.InventoryCapture{}, err
 	}
+	proof := inventoryProof{floor: floor, seen: fspath.ObserveFile(info)}
 	defer func() {
-		if seen := fspath.ObserveFile(info); err == nil && floor.Settles(seen) {
-			captured.Seen = seen
+		if err == nil && !resolved.Compressed {
+			captured.Seen = proof.seen
 		}
 	}()
 	if !resolved.Compressed && maxBytes > 0 && info.Size() > maxBytes {
-		return e.streamOversizedInventory(ctx, file, maxBytes, headerBytes)
+		return e.streamOversizedInventory(ctx, file, maxBytes, headerBytes, &proof)
 	}
-	raw, release, err := e.readAdmittedBytes(ctx, resolved, file, info, sourceview.AccessCommand.MaxBytes())
+	raw, release, err := e.readAdmittedBytes(ctx, resolved, file, info, sourceview.AccessCommand.MaxBytes(), &proof)
 	if err != nil {
 		return sourceview.InventoryCapture{}, err
 	}
@@ -397,7 +395,7 @@ func (e ExecutionRevisions) oversizedInventoryHeader(ctx context.Context, digest
 	}, nil
 }
 
-func (e ExecutionRevisions) streamOversizedInventory(ctx context.Context, file *os.File, maxBytes, headerBytes int64) (captured sourceview.InventoryCapture, finalErr error) {
+func (e ExecutionRevisions) streamOversizedInventory(ctx context.Context, file *os.File, maxBytes, headerBytes int64, proof *inventoryProof) (captured sourceview.InventoryCapture, finalErr error) {
 	var releaseHeader func()
 	defer func() {
 		if closeErr := file.Close(); closeErr != nil {
@@ -441,6 +439,7 @@ func (e ExecutionRevisions) streamOversizedInventory(ctx context.Context, file *
 			return sourceview.InventoryCapture{}, readErr
 		}
 	}
+	proof.finish(file)
 	if total <= maxBytes {
 		return sourceview.InventoryCapture{}, io.ErrUnexpectedEOF
 	}

@@ -122,39 +122,8 @@ func (v *DatabaseView) walkSources(ctx context.Context, unlisted bool, visit fun
 }
 
 func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
-	if v.catalogProven {
-		v.catalogProven = v.settleCatalog(ctx)
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if v.catalogProven {
-			return nil
-		}
-	}
-	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
-		return graph.ErrRevoked
-	}
-	currentDrafts, err := v.drafts(ctx)
-	if err != nil || !maps.Equal(currentDrafts, v.draftsAtPin) {
-		return graph.ErrRevoked
-	}
-	return ctx.Err()
-}
-
-// confirmRead refuses to mix states of the project: what earlier statements and
-// this one read must still be on disk. An unmoved change counter spares the
-// comparison where it may be trusted. A moved one says nothing about the files
-// read, because a report can arrive long after its write.
-func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, added map[string]*databaseCapture) error {
-	epoch := repochange.CurrentEpoch(v.Root.Path)
-	if epoch == v.epoch && (initial || v.catalogProven) {
-		return nil
-	}
-	if err := v.verifyRead(ctx, added); err != nil {
-		return err
-	}
-	v.epoch = epoch
-	return nil
+	v.catalogProven = v.settleCatalog(ctx)
+	return v.verifyRead(ctx, nil)
 }
 
 // verifyRead compares every file, absent path and complete listing of this view
@@ -192,17 +161,27 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, root *os.Root, name str
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if pinned.seen.Known {
-		if info, err := root.Lstat(filepath.FromSlash(name)); err == nil && fspath.ObserveFile(info) == pinned.seen {
-			return nil
+	info, err := root.Lstat(filepath.FromSlash(name))
+	if err != nil {
+		// os.Root does not expose its escape error. Prove a path replacement
+		// from the directory entries without following any new link.
+		if v.pinned.absent(root, name) == nil {
+			return graph.ErrRevoked
 		}
+		return pinnedReadError(ctx, err)
+	}
+	if !info.Mode().IsRegular() {
+		return graph.ErrRevoked
+	}
+	if pinned.seen.Known && fspath.ObserveFile(info) == pinned.seen {
+		return nil
 	}
 	h := v.heldText()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	fresh, err := v.captureLocked(ctx, name)
 	if err != nil {
-		return graph.ErrRevoked
+		return pinnedReadError(ctx, err)
 	}
 	defer fresh.drop()
 	if fresh.file != pinned.file {

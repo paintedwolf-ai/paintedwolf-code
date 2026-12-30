@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -263,7 +264,6 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, again bo
 		return nil, false, err
 	}
 	v.ensureScope()
-	initial := v.files == nil
 	if err := v.pinGeneration(ctx); err != nil {
 		return nil, false, err
 	}
@@ -278,7 +278,7 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, again bo
 		res.closeAdded(v.heldText())
 		return nil, false, ctxErr
 	}
-	if err := v.confirmRead(ctx, initial, res.added); err != nil {
+	if err := v.verifyRead(ctx, res.added); err != nil {
 		res.closeAdded(v.heldText())
 		if again && errors.Is(err, graph.ErrRevoked) {
 			return nil, true, nil
@@ -394,6 +394,12 @@ func (c *scanCollection) closeAdded(h *heldText) { h.drop(c.added) }
 
 func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, drafts map[string]tools.EditorDocumentState) scanCollection {
 	res := scanCollection{added: map[string]*databaseCapture{}, partial: sel.refused}
+	root, err := v.pinned.open()
+	if err != nil {
+		res.revoked = true
+		return res
+	}
+	defer func() { _ = root.Close() }()
 	capFiles := v.fileCap()
 	res.walkErr = v.walkSources(ctx, sel.unlisted, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if !sel.acceptsEntry(e) {
@@ -414,7 +420,7 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 			res.partial = true
 			return sourcecatalog.WalkStop
 		}
-		item, isNew, err := v.pin(ctx, e.Path)
+		item, isNew, err := v.pin(ctx, root, e.Path)
 		if err != nil {
 			if errors.Is(err, graph.ErrRevoked) {
 				res.revoked = true
@@ -444,7 +450,7 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 			res.partial = true
 			continue
 		}
-		source, isNew, err := v.pin(ctx, name)
+		source, isNew, err := v.pin(ctx, root, name)
 		if err != nil {
 			if errors.Is(err, graph.ErrRevoked) {
 				res.revoked = true
@@ -468,14 +474,14 @@ func (v *DatabaseView) collectTaken(ctx context.Context, sel scanSelection, name
 	return taken && err == nil
 }
 
-func (v *DatabaseView) pin(ctx context.Context, name string) (*databaseCapture, bool, error) {
+func (v *DatabaseView) pin(ctx context.Context, root *os.Root, name string) (*databaseCapture, bool, error) {
 	if item, ok := v.files[name]; ok {
 		return item, false, nil
 	}
 	if _, missing := v.narrow[name]; missing {
 		return nil, false, graph.ErrRevoked
 	}
-	source, err := v.captureHeld(ctx, name)
+	source, err := v.pinContent(ctx, root, name)
 	if digest, answered := v.stored[name]; err == nil && answered && digest != "" && digest != source.file.Digest {
 		v.heldText().drop(map[string]*databaseCapture{name: source})
 		return nil, false, graph.ErrRevoked
@@ -550,6 +556,16 @@ func (v *DatabaseView) Header(ctx context.Context, f graph.File) ([]byte, error)
 }
 
 func (v *DatabaseView) load(ctx context.Context, item *databaseCapture) (string, []byte, error) {
+	if _, draft := v.draftsAtPin[item.file.Path]; !draft && item.close != nil {
+		root, err := v.pinned.open()
+		if err != nil {
+			return "", nil, err
+		}
+		defer func() { _ = root.Close() }()
+		if err := v.verifyPinned(ctx, root, item.file.Path, item); err != nil {
+			return "", nil, err
+		}
+	}
 	return v.heldText().load(ctx, item, func() (*databaseCapture, error) { return v.captureLocked(ctx, item.file.Path) })
 }
 

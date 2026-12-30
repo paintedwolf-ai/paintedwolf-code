@@ -108,9 +108,9 @@ func TestDatabaseViewLargeListingAndDefinitionsExceedingProgramMemory(t *testing
 	}
 
 	// Historical view over the committed tree obeys the same identity-only rule.
-	base, err := v.Base(ctx, nil)
+	base, err := v.Base(ctx, graph.ReadsPath)
 	testutil.FailErr(t, "open base view", err)
-	baseFiles, err := base.Files(ctx, nil)
+	baseFiles, err := base.Files(ctx, graph.ReadsPath)
 	testutil.FailErr(t, "list base files", err)
 	if len(baseFiles) != fileCount {
 		t.Fatalf("base files count = %d, want %d", len(baseFiles), fileCount)
@@ -142,15 +142,9 @@ func TestDatabaseViewVerifyPinnedMemoryLimitReportsLimitNotChange(t *testing.T) 
 	v.Capture = func(ctx context.Context, abs string) (sourceview.InventoryCapture, error) {
 		n := calls.Add(1)
 		if n == 1 {
-			// Leave the first capture unsettled so verifyPinned exercises the re-read path.
-			outer := fspath.DiskReadObserverFromContext(ctx)
-			ctx = fspath.WithDiskReadObserver(ctx, func(p fspath.DiskReadProof) {
-				if outer != nil {
-					p.Settled = false
-					outer(p)
-				}
-			})
-			return origCapture(ctx, abs)
+			captured, err := origCapture(ctx, abs)
+			captured.Seen = fspath.FileObservation{}
+			return captured, err
 		}
 		if n == 2 {
 			// Fill remaining state memory right before verifyPinned re-reads a.go.
@@ -204,7 +198,7 @@ func TestDatabaseViewFileChangedBetweenListingAndReadRevokesWithoutDeliveringNew
 	v, src, _, _ := newBoundedDatabaseView(t, root, 64<<20)
 	ctx := t.Context()
 
-	files, err := v.Files(ctx, nil)
+	files, err := v.Files(ctx, graph.ReadsPath)
 	testutil.FailErr(t, "initial list", err)
 	if len(files) != 1 || files[0].Path != "a.go" {
 		t.Fatalf("initial files = %+v, want [a.go]", files)
@@ -240,21 +234,15 @@ func TestDatabaseViewPlainReadErrorReportsUnreadableNotChange(t *testing.T) {
 			v, src, frame, mem := newBoundedDatabaseView(t, root, 64<<20)
 			origCapture := v.Capture
 			var calls atomic.Int32
-			v.Capture = func(ctx context.Context, abs string) (string, func(), error) {
+			v.Capture = func(ctx context.Context, abs string) (sourceview.InventoryCapture, error) {
 				n := calls.Add(1)
 				if n == 1 {
-					// Leave the first capture unsettled so verifyPinned exercises the re-read path.
-					outer := fspath.DiskReadObserverFromContext(ctx)
-					ctx = fspath.WithDiskReadObserver(ctx, func(p fspath.DiskReadProof) {
-						if outer != nil {
-							p.Settled = false
-							outer(p)
-						}
-					})
-					return origCapture(ctx, abs)
+					captured, err := origCapture(ctx, abs)
+					captured.Seen = fspath.FileObservation{}
+					return captured, err
 				}
 				if n == 2 {
-					return "", nil, tc.ioErr
+					return sourceview.InventoryCapture{}, tc.ioErr
 				}
 				return origCapture(ctx, abs)
 			}
@@ -394,8 +382,8 @@ func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComple
 	retainedMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
 	testutil.FailErr(t, "retained memory", err)
 	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: mem}
-	capture, closeReads := revisions.InventorySources(tc, tc.Source.Roots[0].ID)
-	t.Cleanup(closeReads)
+	reads := revisions.InventorySources(tc, tc.Source.Roots[0].ID, graph.MaxFileBytes, graph.MaxHeaderBytes)
+	t.Cleanup(reads.Close)
 	v := &DatabaseView{
 		Root:          tc.Source.Roots[0],
 		Tools:         tc,
@@ -403,7 +391,8 @@ func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComple
 		IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key},
 		Boundary:      boundary,
 		Memory:        mem,
-		Capture:       capture,
+		Capture:       reads.Capture,
+		Head:          reads.Head,
 	}
 	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: retainedMem})
 	src := graph.NewSourceWithBudget(cache, v, sourceparse.New(), projectpaths.DatabaseBudget{Memory: mem})

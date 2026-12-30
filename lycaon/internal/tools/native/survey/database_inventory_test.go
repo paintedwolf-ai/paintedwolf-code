@@ -1016,3 +1016,32 @@ func TestLateReportsRefuseNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestPinnedFileRejectsReplacedParent(t *testing.T) {
+	for _, link := range []bool{false, true} {
+		t.Run(fmt.Sprintf("link=%t", link), func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "src")
+			testutil.FailErr(t, "make folder", os.Mkdir(dir, 0o700))
+			testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "p.go"), []byte("package p"), 0o600))
+			v, _, _, _ := newBoundedDatabaseView(t, root, 64<<20)
+			files, err := v.Files(t.Context(), graph.ReadsPath)
+			testutil.FailErr(t, "list files", err)
+			if len(files) != 1 {
+				t.Fatalf("listed %v", files)
+			}
+			if _, err := v.Read(t.Context(), files[0]); err != nil {
+				testutil.FailErr(t, "read before replacement", err)
+			}
+			testutil.FailErr(t, "move folder", os.Rename(dir, filepath.Join(root, "saved")))
+			if link {
+				testutil.FailErr(t, "link outside root", os.Symlink(t.TempDir(), dir))
+			} else {
+				testutil.FailErr(t, "replace with file", os.WriteFile(dir, nil, 0o600))
+			}
+			if data, err := v.Read(t.Context(), files[0]); !errors.Is(err, graph.ErrRevoked) || data != nil {
+				t.Fatalf("after replacement got %q, %v", data, err)
+			}
+		})
+	}
+}
