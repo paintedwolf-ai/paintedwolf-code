@@ -101,7 +101,7 @@ func (w *recordWorld) invocation(session, name, operation, text string, records 
 		text = "ATTACH '" + filepath.Join(w.public, workspace.RecordsName) + "' AS records; " + text
 	}
 	return shell.Invocation{
-		Args: []string{filepath.Join(w.public, name+".db"), text}, Broker: recordBroker{broker, w.bench, session}, Budget: reviewBudget{},
+		Args: []string{filepath.Join(w.public, name+".db"), text}, Broker: recordBroker{broker, w.bench, session}, Budget: &testBudget{},
 		OperationID: operation, Records: records,
 	}
 }

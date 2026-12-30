@@ -179,13 +179,13 @@ func TestHoldRootLeavesOtherWritersAlone(t *testing.T) {
 // Releasing a lease only books 0 when the file does not exist; a
 // non-regular file or an Lstat error makes the inventory unknown so the chat
 // cannot exceed its quota.
-func TestAcquireUnknownInventoryOnNonRegularOrLstatError(t *testing.T) {
+func TestRecoveryUnknownInventoryOnNonRegularOrLstatError(t *testing.T) {
 	t.Run("non-regular file", func(t *testing.T) {
 		dir := t.TempDir()
 		d := NewDirectory(dir, nil)
 		path := filepath.Join(dir, "root.sqlite")
 		testutil.FailErr(t, "write root", os.WriteFile(path, make([]byte, 8192), 0o600))
-		release, err := d.acquire(t.Context(), "root")
+		release, err := d.claim(t.Context(), "root", true)
 		testutil.FailErr(t, "acquire", err)
 		testutil.FailErr(t, "remove root", os.Remove(path))
 		testutil.FailErr(t, "replace with symlink", os.Symlink(filepath.Join(dir, "elsewhere"), path))
@@ -202,7 +202,7 @@ func TestAcquireUnknownInventoryOnNonRegularOrLstatError(t *testing.T) {
 		d := NewDirectory(dir, nil)
 		path := filepath.Join(dir, "root.sqlite")
 		testutil.FailErr(t, "write root", os.WriteFile(path, make([]byte, 8192), 0o600))
-		release, err := d.acquire(t.Context(), "root")
+		release, err := d.claim(t.Context(), "root", true)
 		testutil.FailErr(t, "acquire reader", err)
 		// A non-directory parent makes Lstat fail even for a privileged process.
 		testutil.FailErr(t, "move directory", os.Rename(dir, dir+".away"))

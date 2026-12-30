@@ -14,6 +14,9 @@ import (
 // HoldRoot takes the writer lease of an existing root file so that recovery can
 // read its history. It never creates a file.
 func (d *Directory) HoldRoot(ctx context.Context, key string) (recordcommits.HeldRoot, error) {
+	if !filepath.IsLocal(key) || filepath.Base(key) != key {
+		return nil, ErrUnavailable
+	}
 	d.mu.Lock()
 	err := d.open(ctx)
 	d.mu.Unlock()
@@ -25,7 +28,7 @@ func (d *Directory) HoldRoot(ctx context.Context, key string) (recordcommits.Hel
 		return nil, err
 	}
 	path := filepath.Join(d.dir, key+".sqlite")
-	release, err := d.acquire(ctx, key)
+	release, err := d.claim(ctx, key, true)
 	if err != nil {
 		unpin()
 		if errors.Is(err, ErrBusy) {
