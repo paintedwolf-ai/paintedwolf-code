@@ -11,7 +11,7 @@ import (
 type blockedNoticeKey struct {
 	consumer string
 	producer string
-	reason string
+	reason   string
 }
 
 // BlockedPrerequisites tells a coordinator, once per active block, that a

@@ -12,19 +12,21 @@ import (
 
 var queryRules = []invariants.Invariant{
 	{
-		Name: "worker-instructions-have-one-reader-per-row",
+		Name:  "worker-instructions-have-one-reader-per-row",
 		Claim: "Worker and job instructions have one decoder per stored row.",
 		Anchors: []invariants.Anchor{
 			invariants.Func("internal/workerrecords", "Worker.readInstructions"),
-			invariants.Func("internal/worker/jobstate", "Reader.FromRow"),
+			invariants.Func("internal/worker/jobstate", "Reader.fromRow"),
 		},
 		Check: workerInstructionReaders,
 	},
 	{
-		Name: "only-the-effective-worker-round-decides-producer-readiness",
+		Name:  "only-the-effective-worker-round-decides-producer-readiness",
 		Claim: "Only the effective producer round determines readiness.",
 		Anchors: []invariants.Anchor{
 			invariants.Func("internal/worker/jobstate", "Prerequisite"),
+			invariants.Func("pkg/api", "WorkerAssignmentState"),
+			invariants.Func("pkg/api", "WorkerAssignmentReady"),
 			invariants.Func("pkg/api", "WorkerOutputState"),
 			invariants.Func("pkg/api", "WorkerOutputReady"),
 			invariants.Func("internal/worker/jobstate", "loadWorkerPrerequisites"),
@@ -36,7 +38,7 @@ var queryRules = []invariants.Invariant{
 	},
 	{
 		Name:    "sql-queries-guard-json-extract-with-json-valid",
-		Claim: "Stored JSON is validated before extraction.",
+		Claim:   "Stored JSON is validated before extraction.",
 		Anchors: []invariants.Anchor{invariants.Dir(queriesDir)},
 		Exempt:  reviewedExtractions(),
 		Check:   sqlQueriesGuardJSONExtractWithJSONValid,
@@ -217,7 +219,7 @@ func workerOutputOwner(r *invariants.Run) {
 			name := ref.Object.Name
 			reads[name]++
 			switch name {
-			case "WorkerOutputState":
+			case "WorkerAssignmentState":
 				if inside(owner) {
 					return
 				}
@@ -232,13 +234,15 @@ func workerOutputOwner(r *invariants.Run) {
 			}
 			r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s bypasses the typed worker observation", name)
 		},
+			invariants.Identity{Pkg: wire, Name: "WorkerAssignmentState"},
+			invariants.Identity{Pkg: wire, Name: "WorkerAssignmentReady"},
 			invariants.Identity{Pkg: wire, Name: "WorkerOutputState"},
 			invariants.Identity{Pkg: wire, Name: "WorkerOutputReady"},
 			invariants.Identity{Pkg: database, Recv: "Queries", Name: "WorkerPrerequisiteStates"},
 			invariants.Identity{Pkg: database, Recv: "Queries", Name: "LatestAcceptedWorkerReport"},
 		)
 	}
-	for _, name := range []string{"WorkerOutputState", "WorkerPrerequisiteStates", "LatestAcceptedWorkerReport"} {
+	for _, name := range []string{"WorkerAssignmentState", "WorkerPrerequisiteStates", "LatestAcceptedWorkerReport"} {
 		r.Expect(reads[name], name+" observations")
 	}
 }
@@ -262,7 +266,7 @@ func workerInstructionReaders(r *invariants.Run) {
 		}
 	}
 	register("Workers", r.FuncDecl("internal/workerrecords", "Worker.readInstructions"), "CharterJson", "FilesJson", "CriteriaJson")
-	register("WorkerJobs", r.FuncDecl("internal/worker/jobstate", "Reader.FromRow"), "FilesJson")
+	register("WorkerJobs", r.FuncDecl("internal/worker/jobstate", "Reader.fromRow"), "FilesJson")
 	reads := map[types.Object]int{}
 	for _, pkg := range r.TypedPackages("internal") {
 		if pkg.Types == database {
@@ -275,7 +279,7 @@ func workerInstructionReaders(r *invariants.Run) {
 				continue
 			}
 			if sel.Pos() < owner.Pos() || sel.Pos() >= owner.End() {
-				r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: pkg.Types.Path()+":"+field.Name()+":"+owner.Name.Name}, "%s bypasses %s", field.Name(), owner.Name.Name)
+				r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: pkg.Types.Path() + ":" + field.Name() + ":" + owner.Name.Name}, "%s bypasses %s", field.Name(), owner.Name.Name)
 				continue
 			}
 			reads[field]++

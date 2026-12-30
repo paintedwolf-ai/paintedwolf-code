@@ -3,12 +3,9 @@ package worker
 import (
 	"context"
 
-
 	"errors"
 	"fmt"
 	"strings"
-
-
 
 	"github.com/lycaon/lycaon/internal/session"
 

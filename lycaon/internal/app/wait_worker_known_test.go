@@ -30,7 +30,7 @@ type namedWait struct {
 	reg             *tools.DefaultRegistry
 	records         *workerrecords.Store
 	queue           *worker.SQLQueue
-	tasks *worker.TaskReads
+	tasks           *worker.TaskReads
 	actor           workerrecords.Actor
 	caller          tools.InvocationIdentity
 	repair          string

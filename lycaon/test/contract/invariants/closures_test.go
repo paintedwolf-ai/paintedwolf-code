@@ -207,7 +207,7 @@ var _ = []Copy{{}}
 `})
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 	invariantstest.Expect(t, result, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, result.Violations, path, 4, "")
+	invariantstest.ExpectSite(t, result.Violations, path, 4, 16, invariants.ID{Call: "check", Finding: "violation", Key: path + ":<package>"})
 }
 
 func TestUnsettledWorkerWakesReachWaits(t *testing.T) {
@@ -233,7 +233,7 @@ func send(n *Nudges) {
 				return
 			}
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, result.Violations, file, 6, "")
+			invariantstest.ExpectSite(t, result.Violations, file, 6, 18, invariants.ID{Call: "check", Finding: "violation", Key: file + ":send"})
 		})
 	}
 }

@@ -1139,8 +1139,8 @@ func TestARepeatedCallAnswersFromTheJobAsItStands(t *testing.T) {
 		f.settleRound(t, "", jobID)
 	}
 	since := map[string]struct {
-		then   []step
-		want   api.WorkerStatus
+		then []step
+		want api.WorkerStatus
 	}{
 		"nothing":               {want: api.WorkerStatusPending},
 		"it runs":               {then: []step{claim}, want: api.WorkerStatusRunning},

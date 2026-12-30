@@ -52,8 +52,7 @@ components:
 	}
 }
 
-// A document that invariantstest.Fails to load invariantstest.Fails every rule that reads it, not only
-// the first.
+// Every reader reports the same document loading failure.
 func TestFailedLoadFailsEveryReader(t *testing.T) {
 	t.Parallel()
 	corpus := invariantstest.Fixture(t, map[string]string{"docs/openapi.yaml": "paths: [unclosed\n"})

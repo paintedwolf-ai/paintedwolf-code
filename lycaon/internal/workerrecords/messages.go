@@ -181,6 +181,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64, AgentType: w.AgentType, JobID: jobID}, nil
 	})
 }
+
 // HasUnreadInstruction reports whether the round a job runs holds an
 // instruction its worker has not been shown.
 func (s *Store) HasUnreadInstruction(ctx context.Context, jobID string) (bool, error) {

@@ -20,13 +20,13 @@ type Reader struct {
 		Get(context.Context, string) (api.WorkerDecisionRequest, bool, error)
 	}
 	Readiness    func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error)
-	CarriesOn func(*api.WorkerTask) bool
+	CarriesOn    func(*api.WorkerTask) bool
 	ApprovalWait func(context.Context, string) (bool, error)
 }
 
 // State keeps the job and derived view together so callers need not read again.
 type State struct {
-	OpenDecision *api.WorkerDecisionRequest
+	OpenDecision    *api.WorkerDecisionRequest
 	LatestJob       *api.WorkerTask
 	LatestResultJob *api.WorkerTask
 	Facts           workerstate.Facts

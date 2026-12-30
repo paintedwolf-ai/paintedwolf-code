@@ -273,7 +273,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			ExistingWorkerID: w.ID,
 			RoundSpec: workerrecords.RoundSpec{
 				StartedBy: api.WorkerRoundStartedByInstruction,
-				JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+				JobID:     jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
 				ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
 			},
 			InsertJob:   hooks.Insert,

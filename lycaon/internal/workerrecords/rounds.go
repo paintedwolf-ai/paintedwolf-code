@@ -643,7 +643,6 @@ func listRounds(ctx context.Context, q *db.Queries, workerID string) ([]Round, e
 	return out, nil
 }
 
-
 // RoundByJob finds the round a job runs, for the host paths that run and
 // settle jobs. ok is false for a job that runs no worker round.
 func (s *Store) RoundByJob(ctx context.Context, jobID string) (Round, bool, error) {

@@ -459,7 +459,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 func (b *serveBuilder) blockedPrerequisites() *worker.BlockedPrerequisites {
 	queries := db.New(b.storage.Database)
 	return &worker.BlockedPrerequisites{
-		List: queries.WorkerPrerequisiteStates,
+		List:   queries.WorkerPrerequisiteStates,
 		Notify: b.sessions.Manager.Coordinator.Workers.PrerequisiteBlocked,
 	}
 }
@@ -491,7 +491,6 @@ func (b *serveBuilder) quietRounds() *worker.QuietRounds {
 		},
 		Notify: b.sessions.Manager.Coordinator.Workers.RoundNotice,
 		After:  b.worker.cfg.RoundPolicy().QuietNoticeAfter,
-
 	}
 	if checkpoints, ok := b.sessions.Checkpoints.(*hitl.Checkpoints); ok {
 		quiet.AwaitingApproval = func(ctx context.Context, childSessionID string) bool {

@@ -163,7 +163,7 @@ func TestUndecidedOverlaysUseTheView(t *testing.T) {
 				"lycaon/internal/db/queries/worker_jobs.sql": "SELECT id FROM worker_jobs WHERE merge_status = 'pending';\n",
 			},
 			want: invariantstest.Violates,
-			site: invariants.Finding{File: "lycaon/internal/db/queries/worker_jobs.sql", Line: 1, Key: "lycaon/internal/db/queries/worker_jobs.sql"},
+			site: invariants.Finding{File: "lycaon/internal/db/queries/worker_jobs.sql", Line: 1, Column: 28, Key: "lycaon/internal/db/queries/worker_jobs.sql"},
 		},
 		"aliased AND j.merge_status = pending fails": {
 			files: map[string]string{
@@ -171,7 +171,7 @@ func TestUndecidedOverlaysUseTheView(t *testing.T) {
 				"lycaon/internal/db/queries/workers.sql": "SELECT j.id FROM worker_jobs j WHERE j.project_id = ? AND j.merge_status = 'pending';\n",
 			},
 			want: invariantstest.Violates,
-			site: invariants.Finding{File: "lycaon/internal/db/queries/workers.sql", Line: 1, Key: "lycaon/internal/db/queries/workers.sql"},
+			site: invariants.Finding{File: "lycaon/internal/db/queries/workers.sql", Line: 1, Column: 55, Key: "lycaon/internal/db/queries/workers.sql"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -179,7 +179,7 @@ func TestUndecidedOverlaysUseTheView(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, tc.site.File, tc.site.Line, tc.site.Key)
+				invariantstest.ExpectSite(t, result.Violations, tc.site.File, tc.site.Line, tc.site.Column, invariants.ID{Call: "check", Finding: "violation", Key: tc.site.Key})
 			}
 		})
 	}
@@ -211,7 +211,15 @@ func TestSQLSchemaGuardedExtractions(t *testing.T) {
 			result := invariants.Evaluate(fixture, rule)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "internal/db/queries/items.sql", 1, "")
+				keys := map[string]string{
+					"other column": "data , '$.name'",
+					"sibling case arm": "item , '$.name'",
+					"literal": "item , '$.name'",
+					"subquery": "(select item from rows) , '$.id'",
+					"stored value": "t . value , '$.id'",
+					"alias in subquery": "t . item , '$.name'",
+				}
+				invariantstest.ExpectSite(t, result.Violations, "internal/db/queries/items.sql", 1, 1, invariants.ID{Call: "check", Finding: "violation", Key: "items.sql:Item:" + keys[name] + ":1"})
 			}
 		})
 	}
@@ -222,6 +230,8 @@ func TestWorkerObservationOwners(t *testing.T) {
 	rule := invariantstest.Rule(t, sqlschema.Family, "only-the-effective-worker-round-decides-producer-readiness")
 	fixture := invariantstest.Fixture(t, map[string]string{
 		"lycaon/pkg/api/api.go": `package api
+func WorkerAssignmentState() {}
+func WorkerAssignmentReady() {}
 func WorkerOutputState() {}
 func WorkerOutputReady() {}
 `,
@@ -234,7 +244,7 @@ func (Queries) LatestAcceptedWorkerReport() {}
 import "github.com/lycaon/lycaon/internal/db"
 import "github.com/lycaon/lycaon/pkg/api"
 type Reader struct{}
-func Prerequisite() { api.WorkerOutputState() }
+func Prerequisite() { api.WorkerAssignmentState() }
 func loadWorkerPrerequisites(q db.Queries) { q.WorkerPrerequisiteStates() }
 func (Reader) EnqueueJobEventTx(q db.Queries) { q.WorkerPrerequisiteStates() }
 `,
@@ -260,8 +270,8 @@ func read(q db.Queries) {
 	})
 	result := invariants.Evaluate(fixture, rule)
 	invariantstest.Expect(t, result, invariantstest.Violates, 4)
-	for line := 5; line <= 8; line++ {
-		invariantstest.ExpectSite(t, result.Violations, "internal/roster/roster.go", line, "")
+	for i, column := range []int{6, 8, 4, 6} {
+		invariantstest.ExpectSite(t, result.Violations, "internal/roster/roster.go", 5+i, column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/roster/roster.go:read"})
 	}
 }
 
@@ -281,7 +291,7 @@ func (*Worker) readInstructions(row db.Workers) { _, _, _ = row.CharterJson, row
 		"lycaon/internal/worker/jobstate/read.go": `package jobstate
 import "github.com/lycaon/lycaon/internal/db"
 type Reader struct{}
-func (Reader) FromRow(row db.WorkerJobs) { _ = row.FilesJson }
+func (Reader) fromRow(row db.WorkerJobs) { _ = row.FilesJson }
 `,
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Passes, 0)
@@ -298,7 +308,7 @@ func read(w *Alias, job nested) {
 `
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 	invariantstest.Expect(t, result, invariantstest.Violates, 4)
-	for line := 6; line <= 9; line++ {
-		invariantstest.ExpectSite(t, result.Violations, "internal/other/read.go", line, "")
+	for i, key := range []string{"CharterJson:readInstructions", "FilesJson:readInstructions", "CriteriaJson:readInstructions", "FilesJson:fromRow"} {
+		invariantstest.ExpectSite(t, result.Violations, "internal/other/read.go", 6+i, 6, invariants.ID{Call: "check", Finding: "violation", Key: "github.com/lycaon/lycaon/internal/other:" + key})
 	}
 }

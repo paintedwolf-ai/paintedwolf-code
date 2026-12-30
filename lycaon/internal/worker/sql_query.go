@@ -54,7 +54,7 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 	}
 	var (
 		out      []api.WorkerTask
-		unread unreadOutcomesError
+		unread   unreadOutcomesError
 		afterID  string
 		afterCmp string
 		afterCrt string

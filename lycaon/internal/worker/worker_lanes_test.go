@@ -23,8 +23,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -42,7 +42,7 @@ import (
 )
 
 type claimedLane struct {
-	manager *workspace.Manager
+	manager  *workspace.Manager
 	queue    *SQLQueue
 	records  *workerrecords.Store
 	coord    workerrecords.Actor
