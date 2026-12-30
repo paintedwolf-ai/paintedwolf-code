@@ -209,8 +209,8 @@ func (f *engineFixture) claimMountedWorker() *api.WorkerTask {
 
 func (f *engineFixture) liveView(root string) *adapter.PreparedView {
 	f.t.Helper()
-	state, readErr := workspace.BranchWorkspaceState(root)
-	if readErr != nil || state.Availability != workspace.BranchPresent {
+	state, ok := workspace.BranchWorkspaceState(root)
+	if !ok {
 		f.t.Fatalf("no workspace state for %s", root)
 	}
 	view, ok := adaptertest.LiveView(f.bound, state.Identity.ViewID)

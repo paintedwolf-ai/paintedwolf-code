@@ -111,7 +111,7 @@ func TestBatchReadyForSynthesisStaysClosedOnUnidentifiedSourceAndOpensOnExhauste
 	if reading.BatchReadyForSynthesis {
 		t.Fatalf("BatchReadyForSynthesis opened on unidentified source: %+v", reading)
 	}
-	if workeroutcomes.BatchReadyForSynthesis(reading, nil, snap, required, passed || unverified) {
+	if workeroutcomes.BatchReadyForSynthesis(reading, workeroutcomes.ParentReading{Known: true}, snap, required, passed || unverified) {
 		t.Fatalf("direct BatchReadyForSynthesis opened on unidentified source")
 	}
 
@@ -131,7 +131,7 @@ func TestBatchReadyForSynthesisStaysClosedOnUnidentifiedSourceAndOpensOnExhauste
 	if !reading.BatchReadyForSynthesis {
 		t.Fatalf("BatchReadyForSynthesis stayed closed after genuinely exhausted attempts: %+v", reading)
 	}
-	if !workeroutcomes.BatchReadyForSynthesis(reading, nil, snap, required, passed || unverified) {
+	if !workeroutcomes.BatchReadyForSynthesis(reading, workeroutcomes.ParentReading{Known: true}, snap, required, passed || unverified) {
 		t.Fatalf("direct BatchReadyForSynthesis stayed closed after genuinely exhausted attempts")
 	}
 }
