@@ -1,6 +1,12 @@
 package toolcontract
 
-import "testing"
+import (
+	"maps"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+)
 
 func TestHyphenatedCommandFormsInAdmitsDeclaredAliases(t *testing.T) {
 	corpus := "Run `repo-map` or its `survey-repo` spelling; `not-a-form` is undeclared."
@@ -29,6 +35,66 @@ func TestCommandLanguageReachableResolvesAliasGate(t *testing.T) {
 	}
 	if CommandLanguageReachable("repo-map", held) != CommandLanguageReachable("survey-repo", held) {
 		t.Fatal("alias and canonical form must agree")
+	}
+
+	catalog, err := LanguageV1()
+	testutil.FailErr(t, "load command catalog", err)
+	lang, err := loadCommandReachTables()
+	testutil.FailErr(t, "load command reach tables", err)
+
+	baseAdmitted := map[string]bool{
+		"command":                        true,
+		ReachCommandMutation:             true,
+		ReachCommandExternalExec:         true,
+		ReachCommandNetworkEgress:        true,
+		ReachCommandExternalExecSelector: true,
+	}
+	if CommandLanguageReachable("undeclared-alias-control", baseAdmitted) {
+		t.Fatal("undeclared alias control must not be reachable")
+	}
+
+	hyphenated, nonHyphenated := 0, 0
+	for _, spec := range catalog.Commands {
+		if len(spec.Aliases) == 0 {
+			continue
+		}
+		admitted := maps.Clone(baseAdmitted)
+		if tool := CommandFormToolOf(spec.Name); tool != "" {
+			admitted[tool] = true
+		}
+		denied := maps.Clone(admitted)
+		for _, id := range lang.identities[spec.Name] {
+			denied[ReachCommandDeniedPrefix+id] = true
+		}
+		noCommand := maps.Clone(admitted)
+		delete(noCommand, "command")
+
+		for _, alias := range spec.Aliases {
+			if strings.Contains(alias, "-") {
+				hyphenated++
+			} else {
+				nonHyphenated++
+			}
+			if !CommandLanguageReachable(spec.Name, admitted) || !CommandLanguageReachable(alias, admitted) {
+				t.Fatalf("alias %q (canonical %q) must be reachable under admitted tuple", alias, spec.Name)
+			}
+			if CommandLanguageReachable(spec.Name, denied) || CommandLanguageReachable(alias, denied) {
+				t.Fatalf("alias %q (canonical %q) must be excluded when canonical operation is denied", alias, spec.Name)
+			}
+			if CommandLanguageReachable(spec.Name, noCommand) || CommandLanguageReachable(alias, noCommand) {
+				t.Fatalf("alias %q (canonical %q) must not be reachable without command", alias, spec.Name)
+			}
+			if tool := CommandFormToolOf(spec.Name); tool != "" {
+				missingTool := maps.Clone(admitted)
+				delete(missingTool, tool)
+				if CommandLanguageReachable(alias, missingTool) {
+					t.Fatalf("alias %q must require dual-state tool %q", alias, tool)
+				}
+			}
+		}
+	}
+	if hyphenated == 0 || nonHyphenated == 0 {
+		t.Fatalf("expected both hyphenated and non-hyphenated catalog aliases, got hyphenated=%d nonHyphenated=%d", hyphenated, nonHyphenated)
 	}
 }
 
