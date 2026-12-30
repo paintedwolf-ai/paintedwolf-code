@@ -160,7 +160,7 @@ func (m *Service) BeforeFinish(
 			return nil
 		}); block {
 			if reject != nil && reject.Code() == policycode.CoordinatorHostTurnRequiresWait && m.closeouts != nil {
-				root := sessiontree.RootID(ctx, m.store, sess.ID)
+				root := sessiontree.Root(sess)
 				if _, retry := m.closeouts.DelayForState(sess.ID, root, closeouts.ProgressDelay, decision.SubstantiveKey, true, synthesisDelayMaxPerPrompt); !retry {
 					reject = reject.WithCause(guidance.ErrCloseoutStopped)
 				}

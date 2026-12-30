@@ -185,7 +185,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.ViewContexts = viewcontext.New(store.Transcript)
 	m.Limits = sessionlimits.New(cfg, m.Workspace)
 	bindModelSources(svc, turnCuration, m.Limits)
-	turnSpend := spendguard.New(store.Sessions, m.Limits, tracker)
+	turnSpend := spendguard.New(m.Limits, tracker)
 	var router *llm.StaticModelRouter
 	if svc != nil {
 		router = svc.Router
@@ -246,6 +246,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Coordinator.Batch = batchcontrol.New(store.Sessions, store.Transcript, workerState, m.Verification, m.Coordinator.Guidance)
 	turnSettlement := turnsettlement.New(store.Sessions, gate, &turnExecution.Prompt, turnStatus, m.Workspace, m.Coordinator.Batch)
 	turnSettlement.Clocks = turnClocks
+	m.Stops.SetStopEnded(turnSettlement.SettleAfterStop)
 	m.Coordinator.Nudges = turnnudges.New(m.Coordinator.Loading.Ledger, turnSpend)
 	turnInstructions := instructions.New(store.Sessions, store.Transcript, turnTranscript, captures, m.Coordinator.Guidance.DeliverPending)
 	turnInstructions.SetWaitEnds(func(ctx context.Context, sessionID string, deliver func(context.Context, string) error) error {

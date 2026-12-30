@@ -48,6 +48,7 @@ type Service struct {
 	workflowStop         WorkflowStop
 	checkpointStop       CheckpointStop
 	watchStop            WatchStop
+	stopEnded            func(context.Context)
 	progress             progress.Store
 	promptNotRestored    string
 	turnReleaseTimeout   time.Duration

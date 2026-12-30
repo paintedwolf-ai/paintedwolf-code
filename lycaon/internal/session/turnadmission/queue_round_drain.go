@@ -120,7 +120,11 @@ func (d *roundEndDrains) busy() bool {
 // turn-end check left queued because the round was still open. The report comes
 // after their dispatch, so that a waiting save does not start before them.
 func (m *Service) RoundEnd(ctx context.Context, sessionID string) {
-	if m == nil || (m.sessionStore == nil || m.submissionStore == nil) || m.Gate.InProgress(ctx, sessionID) {
+	if m == nil || (m.sessionStore == nil || m.submissionStore == nil) {
+		return
+	}
+	// The dispatch asks again under the gate, so an unread answer does not lose the queue.
+	if stopping, err := m.Gate.InProgress(ctx, sessionID); err == nil && stopping {
 		return
 	}
 	queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)

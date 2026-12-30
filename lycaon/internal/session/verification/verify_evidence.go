@@ -362,7 +362,7 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 	if m == nil || m.evidenceStore == nil || sess == nil {
 		return false, false, false, false, "", nil
 	}
-	runID := strings.TrimSpace(sessiontree.RootID(ctx, m.sessionStore, sess.ID))
+	runID := strings.TrimSpace(sessiontree.Root(sess))
 	if runID == "" {
 		return false, false, false, false, "", nil
 	}

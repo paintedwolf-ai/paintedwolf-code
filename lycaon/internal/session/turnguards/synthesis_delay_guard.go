@@ -39,7 +39,7 @@ func (m *Service) openProgressForDecision(
 	if !decision.WorkersIdleForCloseout() || pending <= 0 {
 		return nil, false
 	}
-	root := sessiontree.RootID(ctx, m.store, sess.ID)
+	root := sessiontree.Root(sess)
 	_, retry := m.closeouts.DelayForState(sess.ID, root, closeouts.ProgressDelay, decision.SubstantiveKey, true, synthesisDelayMaxPerPrompt)
 	reject, block := m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 		gc.Workers.WorkersIdle = true

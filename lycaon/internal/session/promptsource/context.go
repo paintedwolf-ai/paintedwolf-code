@@ -121,7 +121,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 			if m == nil || m.Progress == nil || sess == nil {
 				return 0, false
 			}
-			root := sessiontree.RootID(ctx, m.Sessions, sess.ID)
+			root := sessiontree.Root(sess)
 			if strings.TrimSpace(root) == "" {
 				return 0, false
 			}

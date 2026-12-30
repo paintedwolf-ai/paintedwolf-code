@@ -28,7 +28,7 @@ type SubmissionRepository interface {
 	PutPromptSubmission(ctx context.Context, in PromptSubmission) (*PromptSubmission, bool, error)
 	ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error)
 	SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error
-	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
+	RecoverPromptSubmissions(ctx context.Context) ([]QueuedPrompt, error)
 	UpdateQueuedPromptSubmissionInputs(
 		ctx context.Context,
 		updates []PromptSubmissionInputUpdate,
