@@ -95,7 +95,7 @@ func (l *TouchLedger) record(jobID string, path layeredfs.QualifiedPath, roots [
 		return display, ""
 	}
 	r.projectID = projectID
-	key := sessioncheckpoint.NormalizePath(display)
+	key := display
 	holder, reserved := r.holds[key]
 	delete(r.holds, key)
 	if !canTell || !reserved {

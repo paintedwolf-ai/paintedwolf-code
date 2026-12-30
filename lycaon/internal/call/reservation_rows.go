@@ -61,16 +61,17 @@ type ReservationRowPreparer struct {
 
 // preparedReservation is a request with everything its row does not say.
 type preparedReservation struct {
-	Path       string `json:"path"`
-	RawPath    string `json:"raw_path,omitempty"`
-	JobID      string `json:"job_id"`
-	SessionID  string `json:"session_id"`
-	ProjectDir string `json:"project_dir"`
-	RootID     string `json:"root_id,omitempty"`
+	Path      string `json:"path"`
+	RawPath   string `json:"raw_path,omitempty"`
+	JobID     string `json:"job_id"`
+	SessionID string `json:"session_id"`
+	Rel       string `json:"rel"`
+	RootID    string `json:"root_id,omitempty"`
 }
 
 // reservationFacts say which root a changed path is in.
 type reservationFacts struct {
+	Rel    string `json:"rel"`
 	RootID string `json:"root_id,omitempty"`
 }
 
@@ -83,7 +84,8 @@ func (p ReservationRowPreparer) Prepare(ctx context.Context, _ recordcommits.Com
 	if job == "" {
 		return nil, notOwnReservation(requests[0])
 	}
-	holder, err := p.Rows.calls.Holder(ctx, handoffSessionID(nil, p.Tool), job)
+	session := handoffSessionID(nil, p.Tool)
+	scope, err := p.Rows.calls.folders(ctx, session, job)
 	if err != nil {
 		return nil, reservationRefusal(requests[0], err)
 	}
@@ -93,7 +95,8 @@ func (p ReservationRowPreparer) Prepare(ctx context.Context, _ recordcommits.Com
 			return nil, notOwnReservation(r)
 		}
 		raw := requestedPath(r)
-		path, err := NormalizeRelativePath(raw)
+		file, err := scope.bind(raw)
+		path := file.display
 		if err != nil {
 			return nil, reservationRefusal(r, err)
 		}
@@ -102,8 +105,8 @@ func (p ReservationRowPreparer) Prepare(ctx context.Context, _ recordcommits.Com
 			rawDiff = raw
 		}
 		out[i], err = json.Marshal(preparedReservation{
-			Path: path, RawPath: rawDiff, JobID: holder.Agent, SessionID: holder.SessionID, ProjectDir: holder.ProjectDir,
-			RootID: strings.TrimSpace(p.Tool.Source.ActiveRootID),
+			Path: path, RawPath: rawDiff, JobID: job, SessionID: session, Rel: file.rel,
+			RootID: file.rootID,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("encode prepared path reservation: %w", err)
@@ -162,7 +165,7 @@ func (s *ReservationRows) Apply(ctx context.Context, tx *sql.Tx, _ recordcommits
 			result.Outcome, result.Changed, err = s.reserve(ctx, tx, p)
 		case recordrelations.RequestDelete:
 			var released []string
-			released, err = s.calls.ReleaseTx(ctx, tx, p.holder(), []string{p.Path})
+			released, err = s.calls.release(ctx, tx, p.SessionID, p.JobID, []reservedFile{p.file()})
 			result.Outcome, result.Changed = pathReleased, len(released) > 0
 		default:
 			err = fmt.Errorf("path reservation rows do not take %s", r.Op)
@@ -170,7 +173,7 @@ func (s *ReservationRows) Apply(ctx context.Context, tx *sql.Tx, _ recordcommits
 		if err != nil {
 			return nil, reservationRefusal(r, err)
 		}
-		if result.Facts, err = json.Marshal(reservationFacts{RootID: p.RootID}); err != nil {
+		if result.Facts, err = json.Marshal(reservationFacts{RootID: p.RootID, Rel: p.Rel}); err != nil {
 			return nil, fmt.Errorf("encode path reservation facts: %w", err)
 		}
 		out[i] = result
@@ -179,7 +182,7 @@ func (s *ReservationRows) Apply(ctx context.Context, tx *sql.Tx, _ recordcommits
 }
 
 func (s *ReservationRows) reserve(ctx context.Context, tx *sql.Tx, p preparedReservation) (outcome string, changed bool, err error) {
-	result, err := s.calls.ReserveTx(ctx, tx, p.holder(), []string{p.Path})
+	result, err := s.calls.reserve(ctx, tx, p.SessionID, p.JobID, []reservedFile{p.file()})
 	if err != nil {
 		return "", false, err
 	}
@@ -193,9 +196,7 @@ func (s *ReservationRows) reserve(ctx context.Context, tx *sql.Tx, p preparedRes
 	return outcome, len(result.Added) > 0, nil
 }
 
-func (p preparedReservation) holder() Holder {
-	return Holder{SessionID: p.SessionID, ProjectDir: p.ProjectDir, Agent: p.JobID}
-}
+func (p preparedReservation) file() reservedFile { return reservedFile{p.RootID, p.Rel, p.Path} }
 
 // decodeReservation restores a prepared request and refuses a field it does not
 // know, so no part of an approved request is dropped.
@@ -206,7 +207,7 @@ func decodeReservation(r recordrelations.WriteRequest) (preparedReservation, err
 	if err := dec.Decode(&p); err != nil {
 		return p, fmt.Errorf("%w: path reservation %d: %w", recordcommits.ErrPreparedUnreadable, r.Position, err)
 	}
-	if p.Path == "" || p.JobID == "" || p.SessionID == "" || p.ProjectDir == "" {
+	if p.Path == "" || p.JobID == "" || p.SessionID == "" || p.RootID == "" || p.Rel == "" {
 		return p, fmt.Errorf("%w: path reservation %d is incomplete", recordcommits.ErrPreparedUnreadable, r.Position)
 	}
 	return p, nil
@@ -227,7 +228,7 @@ func (s *ReservationRows) Committed(ctx context.Context, c recordcommits.Commit,
 		if !row.Changed || facts.RootID == "" {
 			continue
 		}
-		targets := []agentpresence.Target{{RootID: facts.RootID, Path: row.RowID}}
+		targets := []agentpresence.Target{{RootID: facts.RootID, Path: facts.Rel}}
 		switch row.Outcome {
 		case pathReserved, pathReservedNormalized:
 			s.presence.WorkerReserved(ctx, c.SessionID, targets)

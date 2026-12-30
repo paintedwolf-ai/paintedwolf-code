@@ -1,7 +1,6 @@
 package workerworkspace
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -65,12 +64,6 @@ func TestBuildTrunkChangeFromRepoEventDigestsRegularFileWithinLimit(t *testing.T
 	}
 }
 
-type staticSessionProjectDirs map[string]string
-
-func (m staticSessionProjectDirs) ProjectDir(_ context.Context, sessionID string) (string, error) {
-	return m[sessionID], nil
-}
-
 func newOverlapTestFixture(t *testing.T) (*Service, *call.SQLManager) {
 	t.Helper()
 	rawDB := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "overlap.db"))
@@ -79,11 +72,7 @@ func newOverlapTestFixture(t *testing.T) (*Service, *call.SQLManager) {
 	testdbseed.InsertSessionWithRoot(t, rawDB, "chat-1", testdbseed.DefaultProjectID, projA)
 	testdbseed.InsertSession(t, rawDB, "chat-2", testdbseed.DefaultProjectID)
 	testdbseed.InsertSessionWithRoot(t, rawDB, "other-proj-chat", "proj-b", projB)
-	calls := call.NewSQLManager(rawDB, staticSessionProjectDirs{
-		"chat-1":          projA,
-		"chat-2":          projA,
-		"other-proj-chat": projB,
-	})
+	calls := call.NewSQLManager(rawDB)
 	svc := New(nil, nil, nil)
 	svc.SetCalls(calls)
 	return svc, calls
@@ -245,12 +234,23 @@ func TestCommittedWorkerWriteOverlapConcurrencyAndMultiRoot(t *testing.T) {
 	// 4. Multi-root touches key by (rootID, exactPath): x.go in A overlaps @A/x.go
 	//    from B, while x.go in A does not overlap x.go in B.
 	t.Run("multi_root_same_and_distinct_folders", func(t *testing.T) {
-		svc, _ := newOverlapTestFixture(t)
+		rawDB := testdbfixture.Open(t, "multi.db")
 		dirA, dirB := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
 		roots := []projectroot.RootRef{
 			{ID: "root-a", Label: "A", Path: dirA, IsPrimary: true},
 			{ID: "root-b", Label: "B", Path: dirB},
 		}
+		for i, r := range roots {
+			testdbseed.InsertProjectRootWithID(t, rawDB, "proj-a", r.ID, r.Path)
+			sid := []string{"chat-1", "chat-2"}[i]
+			testdbseed.InsertSession(t, rawDB, sid, "proj-a")
+			_, err := rawDB.ExecContext(t.Context(), "UPDATE project_roots SET label=? WHERE id=?", r.Label, r.ID)
+			testutil.FailErr(t, "label root", err)
+			_, err = rawDB.ExecContext(t.Context(), "UPDATE sessions SET workspace_root_id=? WHERE id=?", r.ID, sid)
+			testutil.FailErr(t, "select root", err)
+		}
+		svc := New(nil, nil, nil)
+		svc.SetCalls(call.NewSQLManager(rawDB))
 		writeInRoot := func(sessionID, jobID, activeRootID, relPath string) []guidance.RecordOutcomeNotice {
 			out := &tools.ToolInvocationOut{}
 			tctx := tools.ToolContext{
@@ -281,30 +281,14 @@ func TestCommittedWorkerWriteOverlapConcurrencyAndMultiRoot(t *testing.T) {
 		wantAtA := guidance.RecordOutcomeNotice{
 			Relation: string(recordrelations.PathReservations),
 			RowID:    "@A/x.go",
-			Outcome:  "overlap_reserved",
+			Outcome:  "blocked",
 		}
 		if notices := writeInRoot("chat-2", "job-b", "root-b", "@A/x.go"); !slices.Equal(notices, []guidance.RecordOutcomeNotice{wantAtA}) {
 			t.Fatalf("chat-2 @A/x.go notices = %+v, want [%+v]", notices, wantAtA)
 		}
 
-		touchOnly := New(nil, nil, nil)
-		writeTouch := func(jobID, activeRootID, relPath string) []guidance.RecordOutcomeNotice {
-			out := &tools.ToolInvocationOut{}
-			tctx := tools.ToolContext{
-				Identity: tools.InvocationIdentity{ProjectID: "proj-a", WorkerJobID: jobID},
-				Source:   tools.InvocationSource{Roots: roots, ActiveRootID: activeRootID},
-				Effects:  tools.InvocationEffects{Out: out},
-			}
-			testutil.FailErr(t, "touch "+jobID, touchOnly.BeforeWorkerWrite(t.Context(), tctx, relPath))
-			touchOnly.Touches.reserve(jobID, relPath, "")
-			touchOnly.AfterWorkerWrite(t.Context(), tctx, tools.WorkerFileObservationFacts{RootID: activeRootID, RelPath: relPath})
-			return out.Facts.RecordOutcomeNotices
-		}
-		if notices := writeTouch("job-a", "root-a", "z.go"); len(notices) != 0 {
-			t.Fatalf("job-a z.go in A = %+v, want none", notices)
-		}
-		if notices := writeTouch("job-b", "root-b", "z.go"); len(notices) != 0 {
-			t.Fatalf("job-b z.go in B overlapped z.go in A: %+v", notices)
+		if notices := writeInRoot("chat-2", "job-b", "root-b", "x.go"); len(notices) != 0 {
+			t.Fatalf("same name in another folder overlapped: %+v", notices)
 		}
 	})
 }

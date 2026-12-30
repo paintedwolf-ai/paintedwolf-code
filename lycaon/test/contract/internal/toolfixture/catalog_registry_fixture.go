@@ -182,11 +182,9 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	if err := workflow.RegisterPersistTool(reg, persister); err != nil {
 		contractcheck.FailErr(t, "workflow.RegisterPersistTool failed", err)
 	}
-	callLookup := call.StoreSessionLookup{Get: func(context.Context, string) (string, error) {
-		return "/tmp/project", nil
-	}}
+
 	if err := call.RegisterHandoffTools(reg, call.HandoffToolDeps{
-		Calls: call.NewSQLManager(sqlDB, callLookup),
+		Calls: call.NewSQLManager(sqlDB),
 	}); err != nil {
 		contractcheck.FailErr(t, "call.RegisterHandoffTools failed", err)
 	}

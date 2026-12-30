@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -275,8 +275,8 @@ func seedWorkerReservation(t *testing.T, store *SQLStore, jobID, sessionID strin
 	testutil.FailErr(t, "bind worker session", execWorkerSQL(t, store, `
 		UPDATE worker_jobs SET parent_session_id = ? WHERE id = ?`, sessionID, jobID))
 	testutil.FailErr(t, "insert worker reservation", execWorkerSQL(t, store, `
-		INSERT INTO call_reservations(path, agent, session_id, created_at)
-		VALUES (?, ?, ?, ?)`, "src/main.go", jobID, sessionID, timelayout.Format(time.Now().UTC())))
+		INSERT INTO call_reservations(root_id, path, agent, session_id, created_at)
+		SELECT id, ?, ?, ?, ? FROM project_roots WHERE project_id=? AND is_primary=1`, "src/main.go", jobID, sessionID, timelayout.Format(time.Now().UTC()), testdbseed.DefaultProjectID))
 }
 
 func assertReservationCount(t *testing.T, store *SQLStore, sessionID string, want int) {
