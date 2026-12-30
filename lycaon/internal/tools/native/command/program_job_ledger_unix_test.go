@@ -75,8 +75,8 @@ func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = shown }
 	out, err := f.call(t, t.Context(), "external -- /bin/sh -c 'exit 3' &\nwait $!")
 	testutil.FailErr(t, "launch and wait & job", err)
-	if outcome := decodeOutcome(t, out); outcome.Status != 3 || len(shown.ShownEnds) != 1 {
-		t.Fatalf("wait status = %d with shown ends %v, want the job's exit", outcome.Status, shown.ShownEnds)
+	if outcome := decodeOutcome(t, out); outcome.Status != 3 || len(shown.RecordDeliveries.Ends) != 1 {
+		t.Fatalf("wait status = %d with shown ends %v, want the job's exit", outcome.Status, shown.RecordDeliveries.Ends)
 	}
 
 	f = newProgramFixture(t)
@@ -93,10 +93,14 @@ func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 			Identity: tools.InvocationIdentity{SessionID: f.Session}, Effects: tools.InvocationEffects{Out: result},
 		})
 		testutil.FailErr(t, "read job output", err)
-		return result.ShownEnds
+		var ids []string
+		for _, end := range result.RecordDeliveries.Ends {
+			ids = append(ids, end.SourceID)
+		}
+		return ids
 	}
-	if running := read(); len(running) != 0 || len(started.ShownEnds) != 0 {
-		t.Fatalf("a running job was shown as ended: %v, %v", started.ShownEnds, running)
+	if running := read(); len(running) != 0 || len(started.RecordDeliveries.Ends) != 0 {
+		t.Fatalf("a running job was shown as ended: %v, %v", started.RecordDeliveries.Ends, running)
 	}
 	_, err = f.Background.Lifecycle.Stop(f.Session, handle, bgprocess.TerminationStoppedByUser)
 	testutil.FailErr(t, "stop job", err)

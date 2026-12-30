@@ -128,7 +128,7 @@ func TestEveryGitToolReachesTheRepositoryOfALaterRound(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newSecondRoundHarness(t)
 			h.write("main.go", "package main // changed\n")
-			if err := use(t, h, native.GitMutations{Git: h.owners.Git, Boundary: h.owners.Boundary, PrivateGit: h.owners.PrivateGit}); err != nil {
+			if err := use(t, h, native.GitMutations{Git: h.owners.Git, Boundary: h.owners.Boundary}); err != nil {
 				t.Errorf("a worker in its second round: %v", err)
 			}
 		})

@@ -136,8 +136,12 @@ func TestTimedProcessWaitReturnsPublishedFailure(t *testing.T) {
 	if result.Status != "process_done" || len(result.Conditions) != 1 || result.Conditions[0].Report != report {
 		t.Fatalf("terminal failure was lost: %+v", result)
 	}
-	if !slices.Equal(shown.ShownEnds, result.Conditions[0].Handles) {
-		t.Fatalf("shown ends = %v, want %v", shown.ShownEnds, result.Conditions[0].Handles)
+	var shownIDs []string
+	for _, end := range shown.RecordDeliveries.Ends {
+		shownIDs = append(shownIDs, end.SourceID)
+	}
+	if !slices.Equal(shownIDs, result.Conditions[0].Handles) {
+		t.Fatalf("shown ends = %v, want %v", shownIDs, result.Conditions[0].Handles)
 	}
 	active, err := store.Active(t.Context())
 	testutil.FailErr(t, "read leases", err)
@@ -160,7 +164,7 @@ func TestTimedProcessWaitReportsUnavailableHandle(t *testing.T) {
 	testutil.FailErr(t, "wait on unavailable process", err)
 	var result WaitToolResult
 	testutil.FailErr(t, "decode unavailable outcome", json.Unmarshal([]byte(out), &result))
-	if len(result.Conditions) != 1 || result.Conditions[0].Outcome != "unavailable" || len(shown.ShownEnds) != 0 {
-		t.Fatalf("unknown handle presented as completion: %+v, shown %v", result, shown.ShownEnds)
+	if len(result.Conditions) != 1 || result.Conditions[0].Outcome != "unavailable" || len(shown.RecordDeliveries.Ends) != 0 {
+		t.Fatalf("unknown handle presented as completion: %+v, shown %v", result, shown.RecordDeliveries.Ends)
 	}
 }

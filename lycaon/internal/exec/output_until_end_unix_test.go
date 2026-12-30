@@ -138,5 +138,4 @@ func TestOutputHoldsAllThatWasWrittenBeforeTheEnd(t *testing.T) {
 			}
 		}
 	}
-	t.Cleanup(func() { t.Error("measured") })
 }

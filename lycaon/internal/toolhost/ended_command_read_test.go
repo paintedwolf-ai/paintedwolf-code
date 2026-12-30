@@ -53,7 +53,11 @@ func TestARecordsReadShowsTheEndsItDelivers(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			runRecordsCommand(t, f, tc.script)
-			got := slices.Sorted(slices.Values(out.ShownEnds))
+			var ids []string
+			for _, end := range out.RecordDeliveries.Ends {
+				ids = append(ids, end.SourceID)
+			}
+			got := slices.Sorted(slices.Values(ids))
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("%s shows %v, want %v", tc.script, got, tc.want)
 			}
