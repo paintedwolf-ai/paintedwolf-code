@@ -438,8 +438,8 @@ func (s *Service) resolveSubjectCheckpointRoots(
 	if rErr != nil {
 		return nil, fmt.Errorf("review subject %q workspace folders unavailable: %w", src.ResultID, rErr)
 	}
-	if err := verifyRootsExist(cpRoots); err != nil {
-		return nil, fmt.Errorf("review subject %q workspace folders gone: %w", src.ResultID, err)
+	if _, err := CheckFolders(cpRoots); err != nil {
+		return nil, fmt.Errorf("review subject %q workspace folders unavailable: %w", src.ResultID, err)
 	}
 	return cpRoots, nil
 }

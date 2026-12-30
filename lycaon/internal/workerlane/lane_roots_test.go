@@ -234,7 +234,7 @@ func TestAdmitReviewerViewFollowsSubjectFolders(t *testing.T) {
 		testutil.FailErr(t, "settle gone round", err)
 		testutil.FailErr(t, "remove subject folder", os.RemoveAll(goneDir))
 
-		_, err = f.lanes.Admit(ctx, workerlane.Request{
+		req := workerlane.Request{
 			Actor:    f.actor,
 			Op:       workerrecords.Op{ID: "admit-review-gone"},
 			WorkerID: f.workerID,
@@ -244,10 +244,15 @@ func TestAdmitReviewerViewFollowsSubjectFolders(t *testing.T) {
 			},
 			Roots:        rootsB,
 			ActiveRootID: "r1",
-		})
+		}
+		_, err = f.lanes.Admit(ctx, req)
 		var missing *os.PathError
 		if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &missing) || missing.Path != goneDir {
 			t.Fatalf("Admit(review of gone folder) = %v, want error naming gone folders", err)
+		}
+		testutil.FailErr(t, "replace subject folder with file", os.WriteFile(goneDir, []byte("replacement"), 0o600))
+		if _, err := f.lanes.Admit(ctx, req); !errors.Is(err, projectroot.ErrInvalidRootSet) {
+			t.Fatalf("Admit(review of replaced folder) = %v", err)
 		}
 	})
 }

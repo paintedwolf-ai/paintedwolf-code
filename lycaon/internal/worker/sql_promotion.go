@@ -35,14 +35,8 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 				return err
 			}
 			if update.ClaimToken != "" {
-				released, err := q.ReleaseWorkerJobMergeApply(ctx, db.ReleaseWorkerJobMergeApplyParams{
-					ID: jobID, ClaimToken: db.NullString(update.ClaimToken),
-				})
-				if err != nil {
+				if err := releaseMergeClaim(ctx, q, jobID, update.ClaimToken); err != nil {
 					return err
-				}
-				if released != 1 {
-					return errMergeApplyClaimLost
 				}
 			}
 			existingMerge := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(worker.MergeStatus)))

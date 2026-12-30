@@ -89,33 +89,21 @@ func (s *MergeService) validatePromoteTargets(
 	if len(touched) == 0 {
 		return nil
 	}
-	for _, r := range touched {
-		target := strings.TrimSpace(r.Path)
-		if target == "" {
-			continue
+	if root, err := workerlane.CheckFolders(touched); err != nil {
+		status, reason := "inaccessible", err.Error()
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			status, reason = "missing", ""
+		case errors.Is(err, projectroot.ErrInvalidRootSet):
+			status, reason = "not a directory", ""
 		}
-		st, err := os.Stat(target)
-		if err != nil {
-			status, reason := "inaccessible", err.Error()
-			if errors.Is(err, os.ErrNotExist) {
-				status, reason = "missing", ""
-			}
-			return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
-				"job_id":      overlayID,
-				"path":        target,
-				"root_label":  workerlane.RootLabel(r),
-				"root_status": status,
-				"reason":      reason,
-			})
-		}
-		if !st.IsDir() {
-			return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
-				"job_id":      overlayID,
-				"path":        target,
-				"root_label":  workerlane.RootLabel(r),
-				"root_status": "not a directory",
-			})
-		}
+		return s.reject(ctx, policycode.OverlayPromoteTargetUnavailable, map[string]any{
+			"job_id":      overlayID,
+			"path":        root.Path,
+			"root_label":  workerlane.RootLabel(root),
+			"root_status": status,
+			"reason":      reason,
+		})
 	}
 	if task == nil || len(task.WorkspaceRoots) > 0 || strings.TrimSpace(task.ParentSessionID) == "" || s.SessionRoots == nil {
 		return nil

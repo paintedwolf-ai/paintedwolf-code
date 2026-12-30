@@ -196,16 +196,22 @@ func resolveBranchRootForSource(src workerrecords.FolderSource) string {
 	return ""
 }
 
-func verifyRootsExist(roots []projectroot.RootRef) error {
-	for _, r := range roots {
-		if r.Outside || strings.TrimSpace(r.Path) == "" {
+// CheckFolders identifies the first unavailable workspace folder.
+func CheckFolders(roots []projectroot.RootRef) (projectroot.RootRef, error) {
+	for _, root := range roots {
+		if root.Outside || strings.TrimSpace(root.Path) == "" {
 			continue
 		}
-		if _, err := os.Stat(filepath.Clean(strings.TrimSpace(r.Path))); err != nil {
-			return fmt.Errorf("folder %q is unavailable: %w", filepath.Clean(strings.TrimSpace(r.Path)), err)
+		root.Path = filepath.Clean(strings.TrimSpace(root.Path))
+		info, err := os.Stat(root.Path)
+		if err != nil {
+			return root, err
+		}
+		if !info.IsDir() {
+			return root, fmt.Errorf("%w: %q is not a directory", projectroot.ErrInvalidRootSet, root.Path)
 		}
 	}
-	return nil
+	return projectroot.RootRef{}, nil
 }
 
 func primaryRootID(roots []projectroot.RootRef) string {

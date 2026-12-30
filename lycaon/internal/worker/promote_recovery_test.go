@@ -213,6 +213,32 @@ func TestRecoverOrphanedMergeAppliesEndsWithoutWaitingAfterRepair(t *testing.T) 
 	}
 }
 
+func TestGivingUpRecoveredWorkRequiresTheCurrentClaim(t *testing.T) {
+	ctx := t.Context()
+	store := obligationTestStore(t)
+	const id = "recover-claim"
+	old := insertApplyingWorker(t, store, id, t.TempDir())
+	testutil.FailErr(t, "release", store.ReleaseMergeApply(ctx, id, old))
+	current, won, err := store.BeginMergeApply(ctx, id)
+	if err != nil || !won {
+		t.Fatalf("new apply: won=%v err=%v", won, err)
+	}
+	giveUp := func(token string) error {
+		return store.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: id, ClaimToken: token, Status: api.WorkerMergeStatusRejected}})
+	}
+	if err := giveUp(old); !errors.Is(err, errMergeApplyClaimLost) {
+		t.Fatalf("stale removal: %v", err)
+	}
+	if renewed, err := store.RenewMergeApply(ctx, id, current); err != nil || !renewed {
+		t.Fatalf("stale removal displaced the current claim: renewed=%v err=%v", renewed, err)
+	}
+	testutil.FailErr(t, "give up current apply", giveUp(current))
+	task, err := store.queries.GetWorkerJob(ctx, id)
+	if err != nil || task.MergeStatus.String != string(api.WorkerMergeStatusRejected) || task.MergeClaimToken.Valid {
+		t.Fatalf("rejected work: status=%v claimed=%v err=%v", task.MergeStatus, task.MergeClaimToken.Valid, err)
+	}
+}
+
 // What an interrupted merge left is reported without a change to it, for the
 // record of this build and for the one of the released build. A file that
 // cannot be read any more is reported too.
