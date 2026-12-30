@@ -57,15 +57,21 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 		if len(opts.Paths) == 0 {
 			return nil, fmt.Errorf("ModePaths requires Paths")
 		}
-		base, err := workflowdef.RegistryFromDirs("")
+		rawCatalog, _, err := workflowdef.LoadRawCatalogWithSources(opts.ProjectDir)
 		if err != nil {
-			return nil, err
+			return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "catalog", //nolint:nilerr // the load error is returned as a api.ComposeValidationError, which is this API's error channel
+				map[string]any{"detail": err.Error()})}, nil
 		}
 		agents, err := loadAgents(ctx)
 		if err != nil {
 			return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "agents", //nolint:nilerr // the load error is returned as a api.ComposeValidationError, which is this API's error channel
 				map[string]any{"detail": err.Error()})}, nil
 		}
+		type loadedPath struct {
+			path     string
+			manifest workflowdef.Manifest
+		}
+		loaded := make([]loadedPath, 0, len(opts.Paths))
 		for _, p := range opts.Paths {
 			m, err := workflowdef.LoadManifestFromFile(p)
 			if err != nil {
@@ -77,12 +83,16 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 					map[string]any{"detail": err.Error()})))
 				continue
 			}
-			eff, err := resolveAgainstBaseUnpruned(m, base)
+			rawCatalog[m.ID+"@"+m.Version] = m
+			loaded = append(loaded, loadedPath{path: p, manifest: m})
+		}
+		for _, item := range loaded {
+			eff, err := workflowdef.ResolveManifestChainUnpruned(item.manifest, rawCatalog)
 			if err != nil {
-				out = append(out, extendsDiags(p, err)...)
+				out = append(out, extendsDiags(item.path, err)...)
 				continue
 			}
-			out = append(out, validateOne(opts, condReg, agents, p, eff, true)...)
+			out = append(out, validateOne(opts, condReg, agents, item.path, eff, true)...)
 		}
 		return out, nil
 	}
@@ -245,18 +255,6 @@ func validateManifestContract(m workflowdef.Manifest) []api.ComposeValidationErr
 		}
 	}
 	return out
-}
-
-func resolveAgainstBaseUnpruned(m workflowdef.Manifest, base *workflowdef.Registry) (workflowdef.Manifest, error) {
-	catalog := map[string]workflowdef.Manifest{}
-	if base != nil {
-		for k, v := range base.All() {
-			catalog[k] = v
-		}
-	}
-	key := m.ID + "@" + m.Version
-	catalog[key] = m
-	return workflowdef.ResolveManifestChainUnpruned(m, catalog)
 }
 
 func extendsDiags(path string, err error) []api.ComposeValidationError {
