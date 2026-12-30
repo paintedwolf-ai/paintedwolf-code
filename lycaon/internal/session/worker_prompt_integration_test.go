@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -56,6 +57,9 @@ func setupWorkerPromptFixture(t *testing.T) (*session.Host, *store.Repositories,
 	mgr.Profiles.SetAgentRegistry(agents)
 	wirePromptTestManager(t, mgr)
 	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	mgr.Promotion.SetLatestResults(func(context.Context, string) (map[string]overlayplan.LatestResult, error) {
+		return nil, nil
+	})
 	mgr.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: &board.SnapshotBuilder{
 		Repo: repotest.NewProvider(t),
 		Git:  git.NewManager(),
