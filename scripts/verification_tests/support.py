@@ -338,6 +338,12 @@ sys.exit(code)
         self.processes.append(process)
         return process
 
+    def run_queued(self, command, **kwargs):
+        """Run a command that waits on the fixture's execution queue, failing immediately if the queue is paused."""
+        if self.queue.status().get("paused"):
+            self.fail("BatchFixture queue is paused; call self.queue.resume() before running a command that waits on the queue")
+        return subprocess.run(command, **kwargs)
+
     def await_condition(self, predicate, producer=None):
         """Wait for queue state; a producer that exits before it holds fails the wait with its output."""
         await_state(self, predicate, processes=(producer,) if producer is not None else (),

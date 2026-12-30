@@ -112,7 +112,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
             first_env.pop(key, None)
         first_env.update(first_env_extra)
         self.queue.resume()
-        first = subprocess.run(
+        first = self.run_queued(
             [str(self.repo / "task"), "test:digest", "--", f"./{pkg_name}"],
             cwd=self.repo,
             env=first_env,
@@ -139,7 +139,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
             replay_env.pop(key, None)
         for key in first_env_extra:
             replay_env.pop(key, None)
-        replay = subprocess.run(
+        replay = self.run_queued(
             ["bash", "scripts/go-test-failed.sh"],
             cwd=self.repo,
             env=replay_env,
@@ -213,7 +213,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
                 replay_env = dict(self.env)
                 for key in REQUIREMENT_SWITCHES + REQUIREMENT_TOOLS:
                     replay_env.pop(key, None)
-                replay_missing = subprocess.run(
+                replay_missing = self.run_queued(
                     ["bash", "scripts/go-test-failed.sh"],
                     cwd=self.repo,
                     env=replay_env,
@@ -264,7 +264,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
         if extra_env:
             first_env.update(extra_env)
         self.queue.resume()
-        first = subprocess.run(
+        first = self.run_queued(
             [str(self.repo / "task"), "test:digest", "--", f"./{pkg_name}"],
             cwd=self.repo,
             env=first_env,
@@ -287,7 +287,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
             replay_env.pop(key, None)
         if extra_env:
             replay_env.update(extra_env)
-        return subprocess.run(
+        return self.run_queued(
             ["bash", "scripts/go-test-failed.sh"],
             cwd=self.repo,
             env=replay_env,
