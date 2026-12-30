@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -61,6 +62,9 @@ func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *
 			return err
 		}
 		isComplete, _, err := assessmentEstablishesAuthority(ctx, q, series, assessment.ID, required, members)
+		if errors.Is(err, ErrCorruptPassRoots) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -72,17 +76,25 @@ func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *
 		return nil
 	}
 	for _, current := range complete[0] {
-		for _, previous := range complete[1] {
-			if previous.CanonicalPath != current.CanonicalPath || previous.ScannerID != current.ScannerID || validateComparison(&previous, &current) != nil {
-				continue
+		for _, priorMembers := range complete[1:] {
+			matched := false
+			for _, previous := range priorMembers {
+				if previous.CanonicalPath != current.CanonicalPath || previous.ScannerID != current.ScannerID || validateComparison(&previous, &current) != nil {
+					continue
+				}
+				matched = true
+				if _, err := q.GetBoardComparison(ctx, db.GetBoardComparisonParams{OldSetID: previous.FindingSetID, NewSetID: current.FindingSetID}); err == nil {
+					break
+				} else if !db.IsNoRows(err) {
+					return err
+				}
+				if _, err := comparisonProjection(ctx, q, &previous, &current); err != nil {
+					return err
+				}
+				break
 			}
-			if _, err := q.GetBoardComparison(ctx, db.GetBoardComparisonParams{OldSetID: previous.FindingSetID, NewSetID: current.FindingSetID}); err == nil {
-				continue
-			} else if !db.IsNoRows(err) {
-				return err
-			}
-			if _, err := comparisonProjection(ctx, q, &previous, &current); err != nil {
-				return err
+			if matched {
+				break
 			}
 		}
 	}

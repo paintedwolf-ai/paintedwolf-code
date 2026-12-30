@@ -98,12 +98,17 @@ func WorkflowWorkerScanDigest(ctx context.Context, list WorkflowRunScanLister, w
 		"These scans are bound to this workflow run. Do not substitute project-ambient scans.",
 	}
 	allTerminal := true
+	anyUsable := false
 	rowLimit := workerScanDigestMaxLines - 5
 	for i := range scans {
 		s := scans[i]
 		ids = append(ids, strings.TrimSpace(s.ID))
+		usable := s.Status == api.CodeScanStatusComplete
+		if usable {
+			anyUsable = true
+		}
 		if i < rowLimit {
-			lines = append(lines, fmt.Sprintf("- `%s` · execution_status=%s; coverage_status=%s; result_available=%t; findings_count=%d", s.ID, s.Status, s.CoverageStatus, s.Status == api.CodeScanStatusComplete || (s.FindingsStored != nil && *s.FindingsStored > 0) || s.FindingsCount > 0, s.FindingsCount))
+			lines = append(lines, fmt.Sprintf("- `%s` · execution_status=%s; coverage_status=%s; result_available=%t; findings_count=%d", s.ID, s.Status, s.CoverageStatus, usable, s.FindingsCount))
 		}
 		if !StatusTerminal(s.Status) {
 			allTerminal = false
@@ -117,10 +122,13 @@ func WorkflowWorkerScanDigest(ctx context.Context, list WorkflowRunScanLister, w
 		return nil, fmt.Errorf("encode workflow scan ids: %w", err)
 	}
 	lines = append(lines, "scan_ids: "+string(rawIDs))
-	if allTerminal {
-		lines = append(lines, "Use this exact scan_ids array with scan_summary or scan_query; do not call scan_list to rediscover it.")
-	} else {
+	switch {
+	case !allTerminal:
 		lines = append(lines, "The bound set is not terminal; do not chase a different scan from scan_list.")
+	case !anyUsable:
+		lines = append(lines, "No bound scans completed with usable results; do not call scan_query on failed or canceled scans.")
+	default:
+		lines = append(lines, "Use this exact scan_ids array with scan_summary or scan_query; do not call scan_list to rediscover it.")
 	}
 	return capLines(lines, workerScanDigestMaxLines), nil
 }

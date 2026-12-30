@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
+	"os"
 
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -65,17 +68,23 @@ func (b *serveBuilder) wireScan() error {
 		Selected: func(ctx context.Context, canonicalPath string) ([]string, error) {
 			return scanbase.SelectedScannerIDs(ctx, b.scanning.Registry, canonicalPath)
 		},
-		ScannedDigest: func(ctx context.Context, revision, rootPath, path string) string {
+		ScannedDigest: func(ctx context.Context, revision, rootPath, path string) (string, error) {
 			snapshots := b.storage.SourceLedger.Snapshots
 			entry, found, err := snapshots.Lookup(ctx, revision, rootPath, path)
-			if err != nil || !found {
-				return ""
+			if err != nil {
+				return "", err
+			}
+			if !found {
+				return "", nil
 			}
 			digest, err := snapshots.Digest(ctx, entry)
-			if err != nil {
-				return ""
+			if errors.Is(err, sourcesnapshot.ErrContentUnavailable) || errors.Is(err, os.ErrNotExist) {
+				return "", nil
 			}
-			return digest
+			if err != nil {
+				return "", err
+			}
+			return digest, nil
 		},
 	}
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(func(ctx context.Context, tctx tools.ToolContext, rootID, epoch string, readers *recordrelations.Readers) {

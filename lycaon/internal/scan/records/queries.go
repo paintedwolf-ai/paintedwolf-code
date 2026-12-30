@@ -364,7 +364,11 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 			}
 			artifactDigest, known := digests[path]
 			if !known && p.ScannedDigest != nil && path != "" && s.SourceSnapshotID != "" {
-				artifactDigest = p.ScannedDigest(ctx, s.SourceSnapshotID, scope.CanonicalPath, path)
+				var digestErr error
+				artifactDigest, digestErr = p.ScannedDigest(ctx, s.SourceSnapshotID, scope.CanonicalPath, path)
+				if digestErr != nil {
+					return nil, nil, digestErr
+				}
 				digests[path] = artifactDigest
 			}
 			var introducedAt, introducedScanID string

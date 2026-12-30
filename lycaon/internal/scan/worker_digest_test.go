@@ -51,3 +51,22 @@ func TestWorkerScanDigestNilWithoutScans(t *testing.T) {
 		t.Fatalf("expected nil digest without scan data, got %v", lines)
 	}
 }
+
+func TestWorkflowWorkerScanDigestFailedWithFindingsIsNotUsable(t *testing.T) {
+	now := time.Date(2026, 6, 6, 12, 0, 0, 0, time.UTC)
+	lines := WorkflowWorkerScanDigest([]api.CodeScan{{
+		ID:             "scan-failed",
+		ScannerID:      "opengrep",
+		Status:         api.CodeScanStatusFailed,
+		FindingsCount:  5,
+		FindingsStored: 5,
+		ErrorMessage:   "scanner exited 2",
+	}}, now)
+	joined := strings.Join(lines, "\n")
+	if strings.Contains(joined, "scan_query(scan_id: scan-failed)") {
+		t.Fatalf("failed scan must not be offered as usable for scan_query: %q", joined)
+	}
+	if !strings.Contains(joined, "Do not call scan_query on failed or canceled scans") {
+		t.Fatalf("expected explicit guidance not to query failed scans: %q", joined)
+	}
+}

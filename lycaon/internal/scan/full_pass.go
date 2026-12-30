@@ -630,7 +630,8 @@ func (s *FullPassStore) FullPass(ctx context.Context, id string) (*FullPass, err
 	return result, err
 }
 
-// FullPassesForPath returns a root's recent passes, newest first.
+// FullPassesForPath returns a root's recent readable passes, newest first.
+// Passes with damaged stored folders are skipped so they never block new full scans.
 func (s *FullPassStore) FullPassesForPath(ctx context.Context, canonicalPath string) ([]FullPass, error) {
 	var out []FullPass
 	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
@@ -640,8 +641,19 @@ func (s *FullPassStore) FullPassesForPath(ctx context.Context, canonicalPath str
 		if err != nil {
 			return err
 		}
-		out, err = s.fullPasses(ctx, qtx, rows)
-		return err
+		roots := make(map[string]fullPassRoot)
+		out = make([]FullPass, 0, len(rows))
+		for _, row := range rows {
+			pass, err := s.readFullPass(ctx, qtx, row, roots)
+			if errors.Is(err, ErrCorruptPassRoots) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			out = append(out, pass)
+		}
+		return nil
 	})
 	return out, err
 }

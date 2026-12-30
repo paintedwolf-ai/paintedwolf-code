@@ -114,3 +114,87 @@ func TestAssessmentPriorityPreservesWorkAndIncompleteResults(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardComparisonSkipsForeignFolderPassBetweenSameRootPasses(t *testing.T) {
+	store := authorityTestStore(t)
+	ctx := t.Context()
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	at := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+
+	r1 := authorityScan("scan-a1", "pass-a1", rootA, "snap-a1", "sast", api.ScanTargetFull, nil)
+	r1.CreatedAt = at
+	testutil.FailErr(t, "insert a1", store.Runs.Insert(ctx, r1, nil, ""))
+	completeNextScan(t, store, findingstest.Finding("f1", api.FindingLevelHigh, "r1", "a.go", 1))
+
+	// Intermediate pass over a foreign folder rootB that also shares an assessment touching rootA?
+	// Specifically: a pass that binds both rootA (different scanner) or another complete pass whose
+	// scans do not have rootA+sast sits between pass-a1 and pass-a2.
+	rMid := authorityScan("scan-mid", "pass-mid", rootA, "snap-mid", "secrets", api.ScanTargetFull, nil)
+	rMid.CreatedAt = at.Add(time.Minute)
+	testutil.FailErr(t, "insert mid", store.Runs.Insert(ctx, rMid, nil, ""))
+	completeNextScan(t, store)
+
+	// Also add a pass on rootB to verify isolation.
+	rB := authorityScan("scan-b1", "pass-b1", rootB, "snap-b1", "sast", api.ScanTargetFull, nil)
+	rB.CreatedAt = at.Add(2 * time.Minute)
+	testutil.FailErr(t, "insert b1", store.Runs.Insert(ctx, rB, nil, ""))
+	completeNextScan(t, store)
+
+	r2 := authorityScan("scan-a2", "pass-a2", rootA, "snap-a2", "sast", api.ScanTargetFull, nil)
+	r2.CreatedAt = at.Add(3 * time.Minute)
+	testutil.FailErr(t, "insert a2", store.Runs.Insert(ctx, r2, nil, ""))
+	completeNextScan(t, store, findingstest.Finding("f2", api.FindingLevelHigh, "r2", "a.go", 2))
+
+	latest, err := store.Reads.Get(ctx, "scan-a2")
+	testutil.FailErr(t, "get scan-a2", err)
+	if latest.BaselineScanID != "scan-a1" {
+		t.Fatalf("BaselineScanID = %q, want scan-a1 despite intermediate non-matching pass", latest.BaselineScanID)
+	}
+	if latest.NewFindingsCount != 1 || latest.ResolvedFindingsCount != 1 {
+		t.Fatalf("counts = new:%d resolved:%d, want 1/1", latest.NewFindingsCount, latest.ResolvedFindingsCount)
+	}
+}
+
+func TestCorruptPassRootsDoNotBlockAssessmentViewOrFullPassesForPath(t *testing.T) {
+	store := authorityTestStore(t)
+	ctx := t.Context()
+	root := t.TempDir()
+	at := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+
+	good := authorityScan("scan-good", "pass-good", root, "snap-1", "sast", api.ScanTargetFull, nil)
+	good.CreatedAt = at
+	testutil.FailErr(t, "insert good", store.Runs.Insert(ctx, good, nil, ""))
+	completeNextScan(t, store)
+
+	// Insert a newer full pass with corrupt required_roots_json (missing scanners field) and a bound scan.
+	corrupt := authorityScan("scan-corrupt", "pass-corrupt", root, "snap-2", "sast", api.ScanTargetFull, nil)
+	corrupt.CreatedAt = at.Add(time.Minute)
+	testutil.FailErr(t, "insert corrupt scan", store.Runs.Insert(ctx, corrupt, nil, ""))
+	completeNextScan(t, store)
+	_, err := store.DB().ExecContext(ctx, `
+		INSERT INTO security_full_passes (id, project_id, trigger, status, requested_at, started_at, required_roots_json)
+		VALUES ('pass-corrupt', '', 'manual', 'running', ?, ?, ?)
+	`, at.Add(time.Minute).Format(time.RFC3339Nano), at.Add(time.Minute).Format(time.RFC3339Nano),
+		`[{"root_id":"r1","incarnation":"i1","canonical_path":"`+root+`"}]`)
+	testutil.FailErr(t, "insert corrupt full pass", err)
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO security_full_pass_scans (pass_id, scan_id, scanner_id, canonical_path)
+		VALUES ('pass-corrupt', 'scan-corrupt', 'sast', ?)
+	`, root)
+	testutil.FailErr(t, "bind corrupt scan", err)
+
+	view, err := store.Findings.AssessmentView(ctx, []string{root})
+	testutil.FailErr(t, "AssessmentView skips corrupt pass", err)
+	if view.LatestAttemptID != "pass-good" || view.CurrentID != "pass-good" {
+		t.Fatalf("AssessmentView = latest:%q current:%q, want pass-good", view.LatestAttemptID, view.CurrentID)
+	}
+
+	passes, err := store.FullPasses.FullPassesForPath(ctx, root, 10)
+	testutil.FailErr(t, "FullPassesForPath skips corrupt pass", err)
+	for _, p := range passes {
+		if p.ID == "pass-corrupt" {
+			t.Fatalf("corrupt pass should have been skipped in FullPassesForPath")
+		}
+	}
+}
