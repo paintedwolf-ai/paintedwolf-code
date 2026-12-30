@@ -6,9 +6,28 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func baseJobLookup(lanes *WorkerLanes) func(context.Context, *api.WorkerTask) (string, error) {
+	return func(ctx context.Context, t *api.WorkerTask) (string, error) {
+		if lanes == nil || lanes.Records == nil || t == nil {
+			return "", nil
+		}
+		baseRes, err := lanes.Records.BaseResultByJob(ctx, t.ID)
+		if err != nil || baseRes == "" {
+			return "", err
+		}
+		actor := workerrecords.Actor{SessionID: t.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: t.ParentSessionID}
+		ref, err := lanes.Records.ResultAnyState(ctx, actor, baseRes)
+		if err != nil {
+			return "", err
+		}
+		return ref.JobID, nil
+	}
+}
 
 // sealedOverlayPublisher states a finished materialized parent's overlay as a checkpoint.
 type sealedOverlayPublisher interface {

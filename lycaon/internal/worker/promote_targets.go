@@ -25,7 +25,7 @@ func (s *MergeService) effectivePromoteManifest(
 	if task == nil {
 		return checkpoint.Manifest{}, false, nil
 	}
-	_, manifest, hasCP, err := session.OpenTaskCheckpointStore(task, checkpointID)
+	_, manifest, hasCP, err := session.OpenTaskCheckpointStore(ctx, task, checkpointID)
 	if err != nil || !hasCP {
 		return checkpoint.Manifest{}, false, err
 	}

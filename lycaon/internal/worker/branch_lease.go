@@ -420,7 +420,7 @@ func (s *MergeService) holdBranch(ctx context.Context, task *api.WorkerTask) (*B
 		if task.WorkspaceOverlayPath != "" {
 			roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
 			if err == nil {
-				_, err = publishCapture(ctx, task, roots, func(_ context.Context, id string) (*api.WorkerTask, bool) {
+				_, err = publishCapture(ctx, task, roots, baseJobLookup(s.Lanes), func(_ context.Context, id string) (*api.WorkerTask, bool) {
 					return s.Queue.Get(id)
 				}, s.Workspace)
 			}

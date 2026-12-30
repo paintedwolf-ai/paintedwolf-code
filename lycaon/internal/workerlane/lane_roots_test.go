@@ -348,10 +348,10 @@ func TestBaseStatesCarriedThroughSecondWriteRoundSameAndOtherFolder(t *testing.T
 		baseMerge      string
 		baseCheckpoint string
 		baseResultJSON string
-		baseDisp       workerrecords.ChangeState
+		baseDisp       string
 		wantOtherErr   bool
 		wantErrReason  bool
-		thenSettle     workerrecords.ChangeState
+		thenSettle     string
 	}{
 		{name: "unchanged", baseMerge: "aborted", baseResultJSON: `{"status":"complete"}`, wantOtherErr: false},
 		{name: "open", baseMerge: "pending", baseCheckpoint: "cp-base", wantOtherErr: true, thenSettle: workerrecords.ChangeLanded},
@@ -385,7 +385,7 @@ func TestBaseStatesCarriedThroughSecondWriteRoundSameAndOtherFolder(t *testing.T
 			testutil.FailErr(t, "settle parent", err)
 			switch tc.baseDisp {
 			case workerrecords.ChangeShelved:
-				_, err = records.SetChange(ctx, actor, workerrecords.Op{ID: "sh-p"}, "res-p", workerrecords.Change{State: workerrecords.ChangeShelved, Reason: "later"})
+				_, err = records.SetChange(ctx, actor, workerrecords.Op{ID: "sh-p"}, "res-p", workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
 				testutil.FailErr(t, "shelve parent", err)
 			case workerrecords.ChangeLanded:
 				_, err = sqlDB.ExecContext(ctx, `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES ('lc-p', 'job-p', ?, '2026-01-01T00:02:00Z')`, dirA)

@@ -160,7 +160,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		}
 		if taskScope.Mode == api.TaskScopeModeWrite {
 			if err := checkLaneWorkspaceForNextRound(ctx, deps, coordinatorActor(tctx), w, tctx.Source.Roots); err != nil {
-				return "", "", err
+				return api.WorkerTask{}, err
 			}
 		}
 		if err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{

@@ -149,21 +149,7 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		}
 		return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false, nil)
 	}
-	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, func(c context.Context, t *api.WorkerTask) (string, error) {
-		if lanes == nil || lanes.Records == nil || t == nil {
-			return "", nil
-		}
-		baseRes, err := lanes.Records.BaseResultByJob(c, t.ID)
-		if err != nil || baseRes == "" {
-			return "", err
-		}
-		actor := workerrecords.Actor{SessionID: t.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: t.ParentSessionID}
-		ref, err := lanes.Records.ResultAnyState(c, actor, baseRes)
-		if err != nil {
-			return "", err
-		}
-		return ref.JobID, nil
-	}, b.store.getTask, ws)
+	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, baseJobLookup(lanes), b.store.getTask, ws)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 	}

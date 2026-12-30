@@ -139,7 +139,8 @@ func inspectShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, t
 			remains.Blocked = errors.Join(remains.Blocked, err)
 			continue
 		}
-		current, exists, mode, err := readOptionalPromoteFile(identity.Primary)
+		snapshot, err := promote.observeProject(task, identity)
+		current, exists, mode := snapshot.content, snapshot.exists, snapshot.mode
 		if err != nil {
 			remains.Blocked = errors.Join(remains.Blocked, err)
 			remains.Changed = append(remains.Changed, identity.Primary)
