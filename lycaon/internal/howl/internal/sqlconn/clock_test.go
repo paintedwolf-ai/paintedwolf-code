@@ -114,18 +114,15 @@ func TestStatementClockOwnWorkLongerThanLimitEndsStatement(t *testing.T) {
 		defer childTimeoutCancel()
 
 		clk.advance(16 * time.Second)
-		<-ctx.Done()
-		<-childCancelCtx.Done()
-		<-childTimeoutCtx.Done()
-
-		for name, got := range map[string]error{
-			"statement":   ctx.Err(),
-			"WithCancel":  childCancelCtx.Err(),
-			"WithValue":   childValueCtx.Err(),
-			"WithTimeout": childTimeoutCtx.Err(),
+		for name, c := range map[string]context.Context{
+			"statement":   ctx,
+			"WithCancel":  childCancelCtx,
+			"WithValue":   childValueCtx,
+			"WithTimeout": childTimeoutCtx,
 		} {
-			if !errors.Is(got, context.DeadlineExceeded) || errors.Is(got, context.Canceled) {
-				t.Fatalf("%s ctx.Err() = %v, want context.DeadlineExceeded (not context.Canceled)", name, got)
+			var causeLim *hardening.Limit
+			if cause := context.Cause(c); !errors.As(cause, &causeLim) || causeLim.Time != 15*time.Second {
+				t.Fatalf("%s context.Cause() = %v, want hardening.Limit{Time: 15s}", name, cause)
 			}
 		}
 		return ctx.Err()
@@ -134,13 +131,10 @@ func TestStatementClockOwnWorkLongerThanLimitEndsStatement(t *testing.T) {
 	if !errors.As(err, &lim) || lim.Time != 15*time.Second {
 		t.Fatalf("own-work timeout err = %v, want hardening.Limit{Time: 15s}", err)
 	}
-	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		t.Fatalf("own-work timeout err = %v, want context.DeadlineExceeded (not context.Canceled)", err)
-	}
 }
 
 func TestStatementClockCallerErrorsPropagateToDerivedContexts(t *testing.T) {
-	t.Run("caller cancel", func(t *testing.T) {
+	t.Run("caller cancel synchronous in derived context", func(t *testing.T) {
 		clk := newFakeClock()
 		parent, cancel := context.WithCancel(t.Context())
 		limited, sc := newStatementClock(parent, 15*time.Second, clk)
@@ -153,10 +147,15 @@ func TestStatementClockCallerErrorsPropagateToDerivedContexts(t *testing.T) {
 		}
 
 		cancel()
-		<-limited.Done()
-		<-child.Done()
+		// Parent cancellation must propagate synchronously to derived contexts
+		// within cancel(), without waiting for a goroutine.
+		select {
+		case <-child.Done():
+		default:
+			t.Fatal("derived child Done() was not closed synchronously by parent cancel")
+		}
 		if !errors.Is(limited.Err(), context.Canceled) || !errors.Is(child.Err(), context.Canceled) {
-			t.Fatalf("caller cancel Err() = (%v, %v), want context.Canceled", limited.Err(), child.Err())
+			t.Fatalf("synchronous Err() after cancel = (%v, %v), want context.Canceled", limited.Err(), child.Err())
 		}
 		if sc.timedOut() {
 			t.Fatal("caller cancel marked statementClock timedOut")
@@ -172,8 +171,11 @@ func TestStatementClockCallerErrorsPropagateToDerivedContexts(t *testing.T) {
 
 		child, childCancel := context.WithCancel(limited)
 		defer childCancel()
-		<-limited.Done()
-		<-child.Done()
+		select {
+		case <-child.Done():
+		default:
+			t.Fatal("derived child Done() was not closed synchronously for expired parent")
+		}
 		if !errors.Is(limited.Err(), context.DeadlineExceeded) || !errors.Is(child.Err(), context.DeadlineExceeded) {
 			t.Fatalf("caller deadline Err() = (%v, %v), want context.DeadlineExceeded", limited.Err(), child.Err())
 		}

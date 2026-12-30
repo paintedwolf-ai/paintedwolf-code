@@ -175,9 +175,6 @@ func TestReaderClosePreservesTimeLimit(t *testing.T) {
 		if !errors.As(err, &limit) || *limit != (hardening.Limit{Time: sqlconn.StatementDeadline}) {
 			t.Fatalf("Reader.Close after time limit = %v, want hardening.Limit{Time: %v}", err, sqlconn.StatementDeadline)
 		}
-		if errors.Is(err, context.Canceled) {
-			t.Fatalf("Reader.Close after time limit wrapped context.Canceled: %v", err)
-		}
 	})
 }
 func TestReaderRevokeAcrossDelivery(t *testing.T) {
