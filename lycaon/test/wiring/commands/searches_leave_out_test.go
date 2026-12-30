@@ -159,7 +159,37 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 					t.Errorf("missing omission facts: %s", result)
 				})
 			}
+			if shown["git log -p"] {
+				checkSharedTree(t, project.project, effect, call)
+			}
 		})
+	}
+}
+
+// Naming a folder and its hash together must not give the named folder
+// the visibility of another folder with the same contents.
+func checkSharedTree(t *testing.T, root, effect string, call func(pathTemplate) (string, int)) {
+	t.Helper()
+	for _, dir := range []string{"scoped", "open"} {
+		testutil.FailErr(t, "create shared tree", os.Mkdir(filepath.Join(root, dir), 0o755))
+		for _, name := range []string{"hidden.go", "neighbor.go"} {
+			testutil.FailErr(t, "write shared file", os.WriteFile(filepath.Join(root, dir, name), []byte("package shared\n"), 0o600))
+		}
+	}
+	gittest.CommitAll(t, root, "two copies")
+	testutil.FailErr(t, "cover one child", os.WriteFile(filepath.Join(root, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
+		fmt.Appendf(nil, "rules:\n  - {category: path, pattern: 'scoped/hidden.go', effect: %s}\n", effect), 0o600))
+	hash := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD:scoped"))
+	for _, command := range []string{"git show ", "git grep shared "} {
+		for _, words := range []string{"HEAD:scoped " + hash, hash + " HEAD:scoped"} {
+			raw, cards := call(folderCommand(command + words))
+			var result wire.ToolResult
+			testutil.FailErr(t, "read shared tree", json.Unmarshal([]byte(raw), &result))
+			out := decodeProgramOutcomeFromToolResult(t, result.Content)
+			if cards != 0 || strings.Count(out.Stdout, "hidden.go") != 1 || strings.Count(out.Stdout, "neighbor.go") != 2 {
+				t.Errorf("%s%s raised %d cards, output %q", command, words, cards, out.Stdout)
+			}
+		}
 	}
 }
 
