@@ -390,6 +390,7 @@ type WorkerTask struct {
 
 	WorkerFolders `json:"-"`
 
+	KeptWorkspace         string            `json:"kept_workspace,omitempty"`
 	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
 	Result                *WorkerResult     `json:"result,omitempty"`
 	Failure               *WorkerFailure    `json:"failure,omitempty"`
