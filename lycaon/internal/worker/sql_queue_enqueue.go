@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -44,7 +46,9 @@ func (q *SQLQueue) EnqueueWithTx(
 	write func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error),
 ) (api.WorkerTask, error) {
 	var stored api.WorkerTask
+	admitted := false
 	err := q.WithTaskAdmission(ctx, task, func() error {
+		admitted = true
 		current, ok, err := q.idempotentTask(ctx, task)
 		if err != nil {
 			return err
@@ -91,6 +95,9 @@ func (q *SQLQueue) EnqueueWithTx(
 		q.NotifyRunnable()
 		return nil
 	})
+	if !admitted && errors.Is(err, tree.ErrChatRead) && !errors.Is(err, sessionstore.ErrSessionNotFound) {
+		return stored, runstate.NotWritten(err)
+	}
 	return stored, err
 }
 

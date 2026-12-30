@@ -25,12 +25,15 @@ func Root(sess *api.Session) string {
 	return strings.TrimSpace(sess.ID)
 }
 
+// ErrChatRead identifies a failed session lookup before admission.
+var ErrChatRead = errors.New("read the chat of a session")
+
 // RootOf names the chat a session belongs to. A failed read names none: the
 // caller holds what it was about to do.
 func RootOf(ctx context.Context, store Reader, sessionID string) (string, error) {
 	sess, err := store.Get(ctx, strings.TrimSpace(sessionID))
 	if err != nil {
-		return "", fmt.Errorf("read the chat of session %s: %w", sessionID, err)
+		return "", fmt.Errorf("%w %s: %w", ErrChatRead, sessionID, err)
 	}
 	root := Root(sess)
 	if root == "" {
