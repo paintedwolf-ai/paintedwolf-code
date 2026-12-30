@@ -54,20 +54,6 @@ func (r *rowPlans) active() bool {
 	return r != nil && (r.credit.active() || r.reads.active())
 }
 
-// pins names every record one rendered row carries whole.
-func (r *rowPlans) pins(mode string, values []any, rowBytes []byte) []toolcontract.SourcePin {
-	if r == nil {
-		return nil
-	}
-	var pins []toolcontract.SourcePin
-	for _, plan := range []*rowCreditPlan{&r.credit, &r.reads} {
-		if pin, ok := plan.rowPin(mode, values, rowBytes); ok {
-			pins = append(pins, pin)
-		}
-	}
-	return pins
-}
-
 // rowColumns selects the catalog columns a plan needs from a relation; no
 // content columns means the relation takes no part in it.
 type rowColumns func(recordrelations.Relation) (identity, content []string)

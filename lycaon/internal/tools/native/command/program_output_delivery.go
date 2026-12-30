@@ -287,21 +287,20 @@ func (o *screenedProgramOutput) complete() bool {
 }
 
 // unreadMessages finds the messages the stream carries that the session has yet
-// to read. A redacted stream keeps no mappings, so its rows can only be screened.
+// to read. Only message delivery projects across redactions.
 func (o *screenedProgramOutput) unreadMessages(ctx context.Context, run *programRun, unread messagereads.Unread, mappings []toolcontract.StreamSourceMapping) (messagereads.Rows, error) {
 	if unread == nil || o.name != "stdout" {
 		return messagereads.Rows{}, nil
 	}
-	rows := messagereads.Shown(mappings)
 	if o.redacted {
 		raw, err := o.stream.snapshotMappings(ctx, o.stream.Len())
 		if err != nil {
 			return messagereads.Rows{}, err
 		}
 		defer func() { _ = raw.Close() }()
-		rows = messagereads.Screened(raw.Mappings, o.redactions)
+		mappings = raw.Mappings
 	}
-	return rows.KeepUnread(ctx, run.tc.Identity.SessionID, unread)
+	return messagereads.Project(mappings, o.redactions).KeepUnread(ctx, run.tc.Identity.SessionID, unread)
 }
 
 // deliver cuts the stream to what sample shows of it.

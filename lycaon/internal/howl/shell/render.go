@@ -117,7 +117,7 @@ func csvText(v any, f format) string {
 	return csvCell(s, f.sep)
 }
 
-func (f format) line(cols []string, values []any) (string, error) {
+func (f format) line(cols []string, values []any, body *bodySpans, offset int) (string, error) {
 	var b strings.Builder
 	width := 0
 	if f.mode == "line" {
@@ -131,6 +131,7 @@ func (f format) line(cols []string, values []any) (string, error) {
 	for i, k := range cols {
 		v := values[i]
 		s := text(v, f.null)
+		var start int
 		switch f.mode {
 		case "json":
 			if i != 0 {
@@ -139,6 +140,7 @@ func (f format) line(cols []string, values []any) (string, error) {
 			label, _ := encodeJSON(k)
 			b.Write(label)
 			b.WriteByte(':')
+			start = b.Len()
 			switch val := v.(type) {
 			case float64:
 				if math.IsInf(val, 0) {
@@ -168,6 +170,7 @@ func (f format) line(cols []string, values []any) (string, error) {
 		case "line":
 			b.WriteString(strings.Repeat(" ", width-uniseg.StringWidth(k)))
 			b.WriteString(k + ": ")
+			start = b.Len()
 			s = strings.TrimSuffix(s, "\n")
 			for {
 				part, rest, more := strings.Cut(s, "\n")
@@ -186,11 +189,13 @@ func (f format) line(cols []string, values []any) (string, error) {
 			if i != 0 {
 				b.WriteString(f.sep)
 			}
+			start = b.Len()
 			if f.mode == "csv" {
 				s = csvText(v, f)
 			}
 			b.WriteString(s)
 		}
+		body.add(i, offset+start, offset+b.Len())
 		if b.Len() > maxOutput {
 			return "", errors.New("row exceeds output quota")
 		}
@@ -255,7 +260,7 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 		for i, k := range cols {
 			labels[i] = k
 		}
-		if names, err = f.line(cols, labels); err != nil {
+		if names, err = f.line(cols, labels, nil, 0); err != nil {
 			return nil, err
 		}
 	}
@@ -286,7 +291,8 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 		} else if f.mode == "line" {
 			prefix = "\n"
 		}
-		row, err := f.line(cols, values)
+		body := plans.body()
+		row, err := f.line(cols, values, body, len(prefix))
 		if err != nil {
 			return nil, err
 		}
@@ -299,16 +305,7 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 			break
 		}
 		chunk := []byte(prefix + row)
-		var mappings []toolcontract.StreamSourceMapping
-		for _, pin := range plans.pins(f.mode, values, []byte(row)) {
-			mappings = append(mappings, toolcontract.StreamSourceMapping{
-				Source:          pin,
-				SourceStartByte: 0,
-				SourceEndByte:   int64(len(row)),
-				OutputStartByte: int64(len(prefix)),
-				OutputEndByte:   int64(len(prefix) + len(row)),
-			})
-		}
+		mappings := plans.mappings(f.mode, values, chunk, len(prefix), body)
 		if err := delivery.row(chunk, mappings...); err != nil {
 			return nil, err
 		}
@@ -397,6 +394,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 	if len(cells) == 0 && (out.truncated || !f.headerAlone() || rows.Err() != nil) {
 		return out, nil, rows.Err()
 	}
+	var body *bodySpans
 	render := func(row []string, numeric []bool) bool {
 		start := out.Len()
 		for i, s := range row {
@@ -411,6 +409,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 				leading = gap
 			}
 			_, _ = out.WriteString(strings.Repeat(" ", leading))
+			body.add(i, out.Len(), out.Len()+len(s))
 			_, _ = out.WriteString(s)
 			_, _ = out.WriteString(strings.Repeat(" ", gap-leading))
 			if out.Len()+1 > left {
@@ -441,32 +440,31 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 			_ = out.WriteByte('\n')
 		}
 		rowStart := out.Len()
+		body = plans.body()
 		for {
 			more := false
+			bodyContinues := false
 			for j, s := range row {
 				var ok bool
 				parts[j], row[j], ok = strings.Cut(s, "\n")
 				more = more || ok
+				if ok && body != nil && j == body.column {
+					bodyContinues = true
+				}
 			}
 			if !render(parts, align[i]) {
 				out.Truncate(start)
 				return out, mappings, rows.Err()
+			}
+			if bodyContinues {
+				body.add(body.column, out.Len()-1, out.Len())
 			}
 			if !more {
 				break
 			}
 		}
 		if i < len(rawRows) {
-			rowBytes := out.Bytes()[rowStart:out.Len()]
-			for _, pin := range plans.pins(f.mode, rawRows[i], rowBytes) {
-				mappings = append(mappings, toolcontract.StreamSourceMapping{
-					Source:          pin,
-					SourceStartByte: 0,
-					SourceEndByte:   int64(len(rowBytes)),
-					OutputStartByte: int64(rowStart),
-					OutputEndByte:   int64(out.Len()),
-				})
-			}
+			mappings = append(mappings, plans.mappings(f.mode, rawRows[i], out.Bytes(), rowStart, body)...)
 		}
 		out.rows++
 	}

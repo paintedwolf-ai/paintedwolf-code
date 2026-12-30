@@ -157,7 +157,7 @@ func newMessageReadWorld(t *testing.T, seed uint64) *messageReadWorld {
 		WorkerRounds: func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
 			var rows []recordrelations.WorkerRoundsRow
 			for _, m := range w.sent {
-				rows = append(rows, recordrelations.WorkerRoundsRow{WorkerId: m.ref.WorkerID, Round: 1, Seq: m.ref.Seq, FromActor: "worker", Text: &m.body, ReadState: "unread", CreatedAt: "2026-12-20T00:00:00Z"})
+				rows = append(rows, recordrelations.WorkerRoundsRow{WorkerId: m.ref.WorkerID, Round: 1, Seq: m.ref.Seq, FromActor: "worker", Text: &m.body, ReadState: new("unread"), CreatedAt: "2026-12-20T00:00:00Z"})
 			}
 			return rows, nil, nil
 		},
@@ -240,6 +240,10 @@ func (w *messageReadWorld) send() {
 		m.body = m.opening
 	}
 	m.body += m.closing
+	w.sendBody(i, m)
+}
+func (w *messageReadWorld) sendBody(i int, m *sentMessage) {
+	n := len(w.sent)
 	message, err := w.records.AppendMessage(w.t.Context(), w.workers[i], workerrecords.Op{ID: fmt.Sprintf("send-%d", n)}, w.ids[i], workerrecords.MessageSpec{Body: m.body})
 	testutil.FailErr(w.t, "send", err)
 	m.ref = workerrecords.MessageRef{WorkerID: w.ids[i], Seq: message.Seq}
@@ -268,12 +272,6 @@ func (w *messageReadWorld) run(script string, wholeRows bool, selected []*sentMe
 
 	var carried carriedReads
 	var want, got []string
-	// The full screened stream says whether anything in it was replaced.
-	full, err := os.ReadFile(filepath.Join(w.OutputDir, out.ProgramID+".stdout"))
-	if err != nil {
-		full = []byte(out.Stdout)
-	}
-	screened := strings.Contains(string(full), w.notice)
 	reads := map[workerrecords.MessageRef]api.CommandMessageRead{}
 	if receipt.MessageReads != nil {
 		for _, read := range receipt.MessageReads.Messages {
@@ -288,12 +286,11 @@ func (w *messageReadWorld) run(script string, wholeRows bool, selected []*sentMe
 		if _, read := w.reads[m.ref]; read || !wholeRows {
 			continue
 		}
-		shown := strings.Contains(out.Stdout, m.row())
+		shown := strings.Contains(out.Stdout, m.prefix()+m.body)
 		switch {
 		case m.secret && (strings.Contains(out.Stdout, m.opening+w.notice) || strings.Contains(out.Stdout, w.notice+m.closing)):
 			carried.screened = append(carried.screened, m.ref)
 			want = append(want, fmt.Sprintf("%s/%d %s", m.ref.WorkerID, m.ref.Seq, toolcontract.MessageReadBlocked))
-		case screened:
 		case shown:
 			carried.whole = append(carried.whole, m.ref)
 			want = append(want, fmt.Sprintf("%s/%d %s", m.ref.WorkerID, m.ref.Seq, toolcontract.MessageReadComplete))
@@ -447,6 +444,22 @@ func (w *messageReadWorld) agree(when string) {
 	}
 	if !maps.Equal(reads, w.reads) || !maps.Equal(blocks, w.blocks) {
 		w.t.Fatalf("%s, request %d:\nstored reads %v blocks %v\n  want reads %v blocks %v", when, w.request, reads, blocks, w.reads, w.blocks)
+	}
+}
+
+func TestScreeningOnlyBlocksMessagesWhoseContentWasScreened(t *testing.T) {
+	for _, order := range []string{"ASC", "DESC"} {
+		w := newMessageReadWorld(t, 0)
+		for i, body := range []string{"ordinary", screenedMessageText, "also ordinary"} {
+			m := &sentMessage{opening: fmt.Sprintf("before %d ", i), closing: fmt.Sprintf(" after %d", i), secret: i == 1}
+			m.body = m.opening + body + m.closing
+			w.sendBody(0, m)
+		}
+		w.run(`sqlite3 -readonly "$db/records.db" "SELECT worker_id,round,seq,text,'sk-live-worker-' || 'message-value-1234567890' FROM worker_rounds ORDER BY seq `+order+`"`, true, w.sent)
+		if len(w.carries[0].whole) != 2 || len(w.carries[0].screened) != 1 {
+			t.Fatalf("mixed delivery %+v", w.carries)
+		}
+		w.ask(true)
 	}
 }
 

@@ -70,31 +70,37 @@ func Without(mappings []toolcontract.StreamSourceMapping) []toolcontract.StreamS
 	})
 }
 
-// Shown finds the message rows a stream without redactions carries.
-func Shown(mappings []toolcontract.StreamSourceMapping) Rows {
-	var out Rows
-	for _, m := range mappings {
-		if _, message, ok := readRelationMessage(m.Source.SourceID); ok {
-			out.shown = append(out.shown, row{message: message, mapping: m, start: m.OutputStartByte, end: m.OutputEndByte})
-		}
-	}
-	return out
-}
-
-// Screened finds the message rows that redactions replaced part of. mappings
-// are those of the stream before screening.
-func Screened(mappings []toolcontract.StreamSourceMapping, redactions []secretmatch.StreamSpan) Rows {
+// Project maps body bytes into the screened output. The scanner reports
+// ordered, disjoint input spans and their absolute output offsets.
+func Project(mappings []toolcontract.StreamSourceMapping, redactions []secretmatch.StreamSpan) Rows {
 	var out Rows
 	for _, m := range mappings {
 		_, message, ok := readRelationMessage(m.Source.SourceID)
 		if !ok {
 			continue
 		}
-		for _, span := range redactions {
-			if span.InputStart < m.OutputEndByte && span.InputEnd > m.OutputStartByte {
-				out.screened = append(out.screened, row{message: message, mapping: m, start: span.OutputStart, end: span.OutputEnd})
+		i, _ := slices.BinarySearchFunc(redactions, m.OutputStartByte, func(span secretmatch.StreamSpan, start int64) int {
+			if span.InputEnd <= start {
+				return -1
 			}
+			return 1
+		})
+		if i < len(redactions) && redactions[i].InputStart < m.OutputEndByte {
+			for _, span := range redactions[i:] {
+				if span.InputStart >= m.OutputEndByte {
+					break
+				}
+				out.screened = append(out.screened, row{message: message, start: span.OutputStart, end: span.OutputEnd})
+			}
+			continue
 		}
+		if i > 0 {
+			prev := redactions[i-1]
+			delta := prev.OutputEnd - prev.InputEnd
+			m.OutputStartByte += delta
+			m.OutputEndByte += delta
+		}
+		out.shown = append(out.shown, row{message: message, mapping: m})
 	}
 	return out
 }
@@ -156,21 +162,37 @@ func (r Rows) delivered(ctx context.Context, memory *toolcontract.ProgramMemory,
 		if err != nil {
 			return nil, fmt.Errorf("project message rows: %w", err)
 		}
-		for _, group := range evidence.GroupDeliveries(window.Mappings) {
+		// Column layout can separate body fragments with padding and
+		// other cells. Only consecutive source bytes in output order join.
+		for remaining := window.Mappings; len(remaining) > 0; {
+			n := 1
+			for n < len(remaining) && remaining[n-1].Source == remaining[n].Source && remaining[n-1].SourceEndByte == remaining[n].SourceStartByte && remaining[n-1].OutputEndByte <= remaining[n].OutputStartByte {
+				n++
+			}
+			group := remaining[:n]
+			remaining = remaining[n:]
 			rel, message, ok := readRelationMessage(group[0].Source.SourceID)
 			if !ok {
 				continue
 			}
-			lines := make([]evidence.DeliveredLine, 0, len(group))
+			var body []byte
+			unnumbered := true
 			for _, fragment := range group {
-				lines = append(lines, evidence.DeliveredLine{Mapping: fragment, Bytes: part.Data[fragment.OutputStartByte:fragment.OutputEndByte]})
+				unnumbered = unnumbered && fragment.PrintedLine == 0
+				body = append(body, part.Data[fragment.OutputStartByte:fragment.OutputEndByte]...)
 			}
-			if merged, body, ok := evidence.JoinRecordFragments(lines); ok && evidence.ConfirmRecordRow(merged.Source, body, merged) == nil {
+			merged := group[0]
+			merged.OutputStartByte, merged.OutputEndByte = 0, int64(len(body))
+			merged.SourceEndByte = group[len(group)-1].SourceEndByte
+			if unnumbered && evidence.ConfirmRecordRow(merged.Source, body, merged) == nil {
 				state(message, toolcontract.MessageReadComplete, "")
 				continue
 			}
 			command := ""
-			if group[0].Source.EndByte <= int64(budget) {
+			// ReadRowCommand selects the three identity values, three
+			// separators, the body and a newline.
+			overhead := len(message.WorkerID) + len(strconv.FormatInt(message.Round, 10)) + len(strconv.FormatInt(message.Seq, 10)) + 4
+			if group[0].Source.EndByte <= int64(budget-overhead) {
 				command = recordrelations.ReadRowCommand(rel, message.WorkerID, message.Round, message.Seq)
 			}
 			state(message, toolcontract.MessageReadIncomplete, command)

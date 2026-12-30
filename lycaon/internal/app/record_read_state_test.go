@@ -361,11 +361,14 @@ func (w *readStateWorld) checkRow(name string, row recordrelations.WorkerRoundsR
 	if outstanding {
 		wantUnread = 1
 	}
-	if row.ReadState != m.state() || gotRead != m.readAt || gotOpened != opened || row.Unread != wantUnread {
-		w.t.Fatalf("step %d %s: state=%s read_at=%q opened=%d unread=%d, want %s %q %d %d",
-			w.step, name, row.ReadState, gotRead, gotOpened, row.Unread, m.state(), m.readAt, opened, wantUnread)
+	if row.ReadState == nil {
+		w.t.Fatalf("missing message state %+v", row)
 	}
-	w.states[row.ReadState]++
+	if *row.ReadState != m.state() || gotRead != m.readAt || gotOpened != opened || row.Unread != wantUnread {
+		w.t.Fatalf("step %d %s: state=%s read_at=%q opened=%d unread=%d, want %s %q %d %d",
+			w.step, name, *row.ReadState, gotRead, gotOpened, row.Unread, m.state(), m.readAt, opened, wantUnread)
+	}
+	w.states[*row.ReadState]++
 	if gotOpened != 0 {
 		w.laterOpenings++
 	}
