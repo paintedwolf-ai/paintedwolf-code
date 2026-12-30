@@ -180,9 +180,14 @@ export function FocusedSessionList(props: Props) {
   const togglePin = (row: SidebarChatRow) => applyNow(() => props.onTogglePin(row, row.pinRank == null));
   const movePin = (row: SidebarChatRow, position: number) => applyNow(() => props.onMovePin(row, position));
 
+  let activeGestureTeardown: (() => void) | null = null;
+  onCleanup(() => activeGestureTeardown?.());
+
   /** Drag direction selects pin reordering or window detachment. */
   const startRowGesture = (row: SidebarChatRow, rowGroup: Group, e: PointerEvent) => {
     if (e.button !== 0) return;
+    activeGestureTeardown?.();
+    const pointerId = e.pointerId;
     const startX = e.clientX;
     const startY = e.clientY;
     const listEl = (e.currentTarget as HTMLElement).closest("ul");
@@ -206,12 +211,17 @@ export function FocusedSessionList(props: Props) {
     const teardown = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("pointercancel", onPointerCancel);
       window.removeEventListener("keydown", escape, true);
+      if (activeGestureTeardown === cancel) activeGestureTeardown = null;
     };
     const cancel = () => {
       teardown();
       setDrag(null);
+    };
+    const onPointerCancel = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      cancel();
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !drag()) return;
@@ -220,6 +230,7 @@ export function FocusedSessionList(props: Props) {
       cancel();
     };
     const move = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
       const dx = event.clientX - startX;
       const dy = event.clientY - startY;
       const outside =
@@ -246,7 +257,8 @@ export function FocusedSessionList(props: Props) {
         count: rows.length,
       });
     };
-    const finish = () => {
+    const finish = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
       teardown();
       const settled = drag();
       setDrag(null);
@@ -257,9 +269,10 @@ export function FocusedSessionList(props: Props) {
         movePin(row, settled.to + 1);
       }
     };
+    activeGestureTeardown = cancel;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("pointercancel", onPointerCancel);
     window.addEventListener("keydown", escape, true);
   };
 
