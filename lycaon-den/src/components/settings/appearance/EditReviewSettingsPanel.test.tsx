@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { createSettingsStore } from "../../../store/settings-store.ts";
@@ -60,6 +61,7 @@ describe("edit review drafts", () => {
       merged_from: ["project"],
       rejected: [{ code: "project_unreadable", detail: ".paintedwolf/review.yaml: unknown field reson" }],
     });
+    flush();
     const input = screen.getByTestId("edit-review-path-0") as HTMLInputElement;
     expect(input.closest("fieldset")?.disabled).toBe(true);
     expect(update).not.toHaveBeenCalled();
