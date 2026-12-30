@@ -5,6 +5,7 @@ import { createFileRestoration } from "../history/file-restoration-commands.ts";
 import { clearOutsideRoot, recordOutsideRoot } from "../source/outside-namespace.ts";
 import {
   setupFilesEditorTests,
+  writeClipboardText,
 } from "./files-editor-test-harness.ts";
 
 import "../../test/document-outbox-fixture.ts";
@@ -467,18 +468,12 @@ describe("bars above the editor", () => {
     fireEvent.click(screen.getByTestId("files-editor-worker-open-project"));
     expect(onOpenCurrent).toHaveBeenCalledOnce();
     // Clicking the toolbar copy button exercises worker Copy path in FilesEditorChrome.
-    const writeText = vi.fn(async () => undefined);
-    const originalClipboard = navigator.clipboard;
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    try {
-      expect(screen.queryByTestId("file-version-trigger")).toBeNull();
-      expect(document.querySelectorAll("[data-state-action]")).toHaveLength(0);
-      const copyBtn = screen.getByTestId("files-editor-copy-toolbar");
-      fireEvent.click(copyBtn);
-      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    } finally {
-      Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
-    }
+    writeClipboardText.mockClear();
+    expect(screen.queryByTestId("file-version-trigger")).toBeNull();
+    expect(document.querySelectorAll("[data-state-action]")).toHaveLength(0);
+    const copyBtn = screen.getByTestId("files-editor-copy");
+    fireEvent.click(copyBtn);
+    await waitFor(() => expect(writeClipboardText).toHaveBeenCalledTimes(1));
   });
 
   it("shows a truncated findings notice in the editor when scan findings are incomplete", async () => {

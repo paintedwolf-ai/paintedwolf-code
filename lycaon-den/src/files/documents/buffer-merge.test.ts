@@ -1,4 +1,4 @@
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -8,6 +8,25 @@ import { filesBufferText, projectFilesState, setFilesStore } from "./files-buffe
 import { applyFilesBufferDraft, applyFilesBufferLoad } from "./project-files-buffer-io.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
 import { fileBufferKey } from "../components/project-files-model.ts";
+
+const resolveEditorConflictMock = vi.fn();
+
+vi.mock("./editor-document.ts", () => ({
+  resolveEditorConflict: (...args: unknown[]) => resolveEditorConflictMock(...args),
+  editorReplica: vi.fn(),
+  discardEditorDocument: vi.fn(),
+  evictEditorDocument: vi.fn(),
+  scheduleEditorDocumentDraft: vi.fn(),
+  flushEditorDocumentDraft: vi.fn(async () => undefined),
+  forgetEditorDocument: vi.fn(),
+  retainEditorDocument: vi.fn(),
+}));
+
+vi.mock("./files-draft-sync.ts", () => ({
+  flushFilesDraftSyncFor: vi.fn(),
+  cancelFilesDraftSyncFor: vi.fn(),
+  resetFilesDraftSyncForTests: vi.fn(),
+}));
 
 describe("buffer-merge", () => {
   const model: BufferMergeModel = {
@@ -42,6 +61,7 @@ describe("buffer-merge", () => {
       rootId: "r1",
       rootLabel: "repo",
       path: "src/a.ts",
+      fileId: "f1",
       documentId: "doc-merge-1",
     });
     applyFilesBufferLoad(pid, key, {
@@ -64,7 +84,8 @@ describe("buffer-merge", () => {
     });
 
     let rejectResolve!: (err: unknown) => void;
-    const resolveEditorDocumentConflict = vi.fn(
+    resolveEditorConflictMock.mockReset();
+    resolveEditorConflictMock.mockImplementation(
       () => new Promise<never>((_res, rej) => { rejectResolve = rej; }),
     );
     const getProjectSource = vi.fn(async () => {
@@ -72,7 +93,6 @@ describe("buffer-merge", () => {
     });
     const setSaveError = vi.fn();
     const client = stubClient({
-      resolveEditorDocumentConflict,
       getProjectSource,
     });
 
@@ -101,7 +121,7 @@ describe("buffer-merge", () => {
       // Cancelling merge retains draft bytes and saves nothing.
       commands.setMergeModel(null);
       expect(filesBufferText(projectFilesState(pid).byKey[key]!)).toBe("mine-draft\n");
-      expect(resolveEditorDocumentConflict).not.toHaveBeenCalled();
+      expect(resolveEditorConflictMock).not.toHaveBeenCalled();
 
       // Reopen merge, start first apply, and verify a second concurrent apply is refused.
       commands.setMergeModel(initialModel);
@@ -109,11 +129,14 @@ describe("buffer-merge", () => {
       const first = commands.applyMerge(payload);
       const second = commands.applyMerge(payload);
       await second;
+      flush();
       expect(commands.mergeApplying()).toBe(true);
+      expect(resolveEditorConflictMock).toHaveBeenCalledTimes(1);
 
       // Conflict followed by failed disk reload keeps merge open and surfaces the error.
-      rejectResolve(new LycaonApiError("Conflict", 409, "source_mutation_diverged"));
+      rejectResolve(new LycaonApiError("Conflict", 409, "source_write_conflict"));
       await first;
+      flush();
       expect(commands.mergeApplying()).toBe(false);
       expect(commands.mergeModel()).toEqual(initialModel);
       expect(commands.mergeNote()).toBeTruthy();

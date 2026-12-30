@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../../test/document-outbox-fixture.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { documentOutbox } from "./document-outbox.ts";
@@ -76,7 +76,9 @@ it("publishes retained tabs when an offline window reconnects", async () => {
 
   // Losing and restoring connection with the same retained IDs re-publishes retention.
   setClient(null);
+  flush();
   setClient(stubClient({ replaceEditorDocumentRetention: publish }));
+  flush();
   await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
   expect(publish.mock.calls[1]).toEqual([project, expect.any(String), ["document-1"], undefined]);
 });

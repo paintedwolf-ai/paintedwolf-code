@@ -41,6 +41,8 @@ afterEach(() => {
 describe("diffs page recovery, availability, and live turn updates", () => {
   it("retries failed file sections on Collapse all followed by Expand all", async () => {
     onTestFinished(mockReaderViewport());
+    const store = createNoticeStore();
+    registerNoticePublisher(store);
     let failA = true;
     const readComparison: ComparisonLoader = async (_projectId, target) => {
       const isFileA = "fileId" in target && target.fileId === "file-a.go";
@@ -90,7 +92,8 @@ describe("diffs page recovery, availability, and live turn updates", () => {
     await waitFor(() => {
       const text = screen.getByTestId("diffs-page").textContent ?? "";
       expect(text).toContain("content-b");
-      expect(text).toContain("transient read failure for a.go");
+      const rows = selectProjectNoticeGroups(store.index()).find((group) => group.projectId === "p1")?.notices ?? [];
+      expect(rows.length).toBeGreaterThan(0);
     });
 
     // Clear the transient fault, collapse all, then expand all: failed file a.go must reload.

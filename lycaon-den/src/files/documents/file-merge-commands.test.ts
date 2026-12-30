@@ -172,10 +172,10 @@ describe("createFileMergeCommands worker workspace resolution", () => {
     resolveEditorConflictMock.mockRejectedValueOnce(new LycaonApiError("Conflict", 409, "source_write_conflict"));
     const h = makeHarness({ jobId: "job-1" });
     try {
-      await expect(
-        h.cmds.applyMerge({ bufferKey: h.key, content: "merged", baseSha256: "base-sha", documentRevision: 1 }),
-      ).rejects.toThrow(WORKER_WORKSPACE_UNAVAILABLE);
+      await h.cmds.applyMerge({ bufferKey: h.key, content: "merged", baseSha256: "base-sha", documentRevision: 1 });
       expect(h.getProjectSource).not.toHaveBeenCalled();
+      expect(h.cmds.mergeNote()).toBe(WORKER_WORKSPACE_UNAVAILABLE);
+      expect(h.setSaveError).toHaveBeenCalledWith(WORKER_WORKSPACE_UNAVAILABLE);
     } finally {
       h.dispose();
     }

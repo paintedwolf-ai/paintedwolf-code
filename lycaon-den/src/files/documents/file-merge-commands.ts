@@ -20,6 +20,7 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
   );
   const [mergeNote, setMergeNote] = createSignal<string | null>(null);
   const [mergeApplying, setMergeApplying] = createSignal(false);
+  let applying = false;
   const readDiskVersion = (c: NonNullable<ReturnType<typeof client>>, buf: FileBuffer) => {
     const worktreeId = !buf.workspaceKey
       ? bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()))
@@ -66,7 +67,7 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
     baseSha256: string;
     documentRevision: number;
   }) => {
-    if (mergeApplying()) return;
+    if (applying || mergeApplying()) return;
     const c = client();
     const key = payload.bufferKey;
     const buf = state().byKey[key];
@@ -74,6 +75,7 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
       setSaveError("The file moved or closed before the merge was applied.");
       return;
     }
+    applying = true;
     flushFilesDraftSyncFor(projectId(), key);
     const eol = buf.eol;
     const editRevision = buf.editRevision;
@@ -125,6 +127,7 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
         setSaveError(sourceSaveErrorMessage(err));
       }
     } finally {
+      applying = false;
       setMergeApplying(false);
     }
   };
