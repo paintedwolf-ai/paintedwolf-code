@@ -1,7 +1,7 @@
 import DOMPurify from "isomorphic-dompurify";
 import { ByteCache } from "../../utils/byte-cache.ts";
 import { escapeHtml } from "./html-escape.ts";
-import { marked, type Token } from "marked";
+import { marked, type Token, type Tokens, type TokensList } from "marked";
 import { wrapInScrollportFrame } from "../../platform/scrolling/scrollport-frame-dom.ts";
 import { measureSync } from "../stream/den-main-thread-perf.ts";
 import { transformSanitizedMarkdown } from "./untrusted-markdown.ts";
@@ -27,6 +27,131 @@ let purifyConfigured = false;
 
 // XML and custom-element names remain visible prose, including unmatched closers.
 const CUSTOM_MARKUP_RE = /^<\/?[a-z][a-z\d]*[-_:][\w:.-]*(?=[\s/>]|$)/iu;
+
+const INVISIBLE_CHAR_RE =
+  /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\u2800\u2028\u2029]/u;
+const EXTENDED_PICTOGRAPHIC_RE = /\p{Extended_Pictographic}/u;
+const EMOJI_MODIFIER_RE = /\p{Emoji_Modifier}/u;
+const JOINER_SCRIPT_RE =
+  /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Nko}\p{Script=Mandaic}\p{Script=Mongolian}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}\p{Script=Tibetan}\p{Script=Thaana}]/u;
+
+function isEmojiJoinLeft(cps: readonly string[], index: number): boolean {
+  if (index < 0) return false;
+  const ch = cps[index];
+  if (!ch) return false;
+  if (EXTENDED_PICTOGRAPHIC_RE.test(ch) || EMOJI_MODIFIER_RE.test(ch)) {
+    return true;
+  }
+  if (ch === "\uFE0F" && index > 0) {
+    const prev = cps[index - 1];
+    return Boolean(prev && EXTENDED_PICTOGRAPHIC_RE.test(prev));
+  }
+  return false;
+}
+
+function isEmojiJoinRight(cps: readonly string[], index: number): boolean {
+  const ch = cps[index];
+  return Boolean(ch && EXTENDED_PICTOGRAPHIC_RE.test(ch));
+}
+
+/** Replaces invisible/control chars with [U+XXXX], preserving valid script/emoji joiners. */
+export function revealInvisibleBlueprintChars(text: string): string {
+  if (!INVISIBLE_CHAR_RE.test(text)) return text;
+  const cps = Array.from(text);
+  let out = "";
+  for (let i = 0; i < cps.length; i += 1) {
+    const ch = cps[i]!;
+    const cp = ch.codePointAt(0);
+    if (
+      cp === undefined ||
+      cp === 0x09 ||
+      cp === 0x0a ||
+      cp === 0x0d ||
+      !INVISIBLE_CHAR_RE.test(ch)
+    ) {
+      out += ch;
+      continue;
+    }
+    const prev = i > 0 ? cps[i - 1] : undefined;
+    const next = i + 1 < cps.length ? cps[i + 1] : undefined;
+    if (
+      (cp === 0xfe0e || cp === 0xfe0f) &&
+      ((prev && EXTENDED_PICTOGRAPHIC_RE.test(prev)) ||
+        (prev && /^[0-9#*]$/.test(prev) && next === "\u20E3"))
+    ) {
+      out += ch;
+      continue;
+    }
+    if (
+      (cp === 0x200c || cp === 0x200d) &&
+      prev &&
+      next &&
+      JOINER_SCRIPT_RE.test(prev) &&
+      JOINER_SCRIPT_RE.test(next)
+    ) {
+      out += ch;
+      continue;
+    }
+    if (
+      cp === 0x200d &&
+      isEmojiJoinLeft(cps, i - 1) &&
+      isEmojiJoinRight(cps, i + 1)
+    ) {
+      out += ch;
+      continue;
+    }
+    out += `[U+${cp.toString(16).toUpperCase().padStart(4, "0")}]`;
+  }
+  return out;
+}
+
+function revealInvisibleTextNodes(fragment: DocumentFragment): void {
+  const walker = fragment.ownerDocument.createTreeWalker(fragment, 4);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const value = node.nodeValue;
+    if (!value) continue;
+    const revealed = revealInvisibleBlueprintChars(value);
+    if (revealed !== value) node.nodeValue = revealed;
+  }
+}
+
+function exposeHiddenTokenList(tokens: readonly Token[]): Token[] {
+  const out: Token[] = [];
+  for (const token of tokens) {
+    if (token.type === "def") {
+      const raw = token.raw.replace(/\r?\n$/, "");
+      out.push({
+        type: "paragraph",
+        raw: token.raw,
+        text: raw,
+        tokens: [{ type: "html", raw, text: raw, pre: false, block: false }],
+      } as Tokens.Paragraph);
+      continue;
+    }
+    if (token.type === "blockquote" && "tokens" in token && token.tokens) {
+      out.push({
+        ...token,
+        tokens: exposeHiddenTokenList(token.tokens),
+      });
+      continue;
+    }
+    if (token.type === "list" && "items" in token && token.items) {
+      out.push({
+        ...token,
+        items: token.items.map((item: Tokens.ListItem) => ({
+          ...item,
+          tokens: exposeHiddenTokenList(item.tokens),
+        })),
+      });
+      continue;
+    }
+    out.push(token);
+  }
+  if ("links" in tokens) {
+    (out as TokensList).links = (tokens as TokensList).links;
+  }
+  return out;
+}
 
 // Strip source comments in one forward pass so emitted text stays literal.
 function stripHtmlComments(text: string): string {
@@ -86,6 +211,11 @@ function ensureMarkedConfigured(): void {
     gfm: true,
     renderer: {
       code({ text, lang, codeBlockStyle }) {
+        if (renderHtmlMode === "all") {
+          const info = lang?.trim();
+          const body = `<pre><code>${escapeHtml(text)}</code></pre>\n`;
+          return info ? `<p><code>${escapeHtml(info)}</code></p>\n${body}` : body;
+        }
         if (!linkProjectId || linkUntrusted) return false;
         if (lang?.trim() || codeBlockStyle === "indented") return false;
         return (
@@ -95,7 +225,19 @@ function ensureMarkedConfigured(): void {
           }) ?? false
         );
       },
-      link({ href, title, text }) {
+      link({ raw, href, title, text, tokens }) {
+        if (renderHtmlMode === "all") {
+          const renderedText = this.parser.parseInline(tokens);
+          const meta: string[] = [];
+          if (href && (href !== text || !renderedText)) meta.push(escapeHtml(href));
+          if (title) meta.push(`&quot;${escapeHtml(title)}&quot;`);
+          if (meta.length > 0) {
+            return renderedText
+              ? `${renderedText} (${meta.join(" ")})`
+              : `(${meta.join(" ")})`;
+          }
+          return renderedText || escapeHtml(raw);
+        }
         if (isProjectPathHref(href)) {
           const occurrence = navigationOccurrence(href, "link", linkNavigation);
           const request = !linkUntrusted ? renderNavigationRequest(href, text, occurrence) : undefined;
@@ -143,6 +285,13 @@ function ensureMarkedConfigured(): void {
             navigation: linkNavigation,
           }) ?? false
         );
+      },
+      image({ raw, href, title }) {
+        if (renderHtmlMode !== "all") return false;
+        let out = raw;
+        if (href && !out.includes(href)) out += ` (${href})`;
+        if (title && !out.includes(title)) out += ` "${title}"`;
+        return escapeHtml(out);
       },
       html({ text }) {
         if (renderHtmlMode === "all") return escapeHtml(text);
@@ -218,9 +367,22 @@ export function renderMarkdownHtml(
     html = measureSync(
       "markdown.render",
       () => {
-        const raw = typeof source === "string"
-          ? (inline ? marked.parseInline(source, { async: false }) : marked.parse(source, { async: false }))
-          : inline ? marked.Parser.parseInline(source) : marked.parser(source);
+        const raw =
+          literalHtml === "all" && !inline
+            ? marked.parser(
+                exposeHiddenTokenList(
+                  typeof source === "string"
+                    ? marked.lexer(source, { gfm: true })
+                    : source,
+                ),
+              )
+            : typeof source === "string"
+              ? inline
+                ? marked.parseInline(source, { async: false })
+                : marked.parse(source, { async: false })
+              : inline
+                ? marked.Parser.parseInline(source)
+                : marked.parser(source);
         ensureDOMPurifyConfigured();
         // Transforming nodes before serialization preserves attribute delimiters.
         const fragment = DOMPurify.sanitize(raw, {
@@ -246,6 +408,9 @@ export function renderMarkdownHtml(
           });
         }
         transformSanitizedMarkdown(fragment, { untrusted });
+        if (literalHtml === "all") {
+          revealInvisibleTextNodes(fragment);
+        }
         const holder = fragment.ownerDocument.createElement("div");
         holder.append(fragment);
         return holder.innerHTML;

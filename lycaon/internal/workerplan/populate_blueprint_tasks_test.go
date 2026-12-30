@@ -181,9 +181,10 @@ func TestPopulateBlueprintTasksSharedCases(t *testing.T) {
 		}
 	})
 
-	t.Run("unknown field in tasks block is refused", func(t *testing.T) {
+	t.Run("unknown field in tasks block is refused before approval and names the field", func(t *testing.T) {
 		bp := &api.Blueprint{
-			Title: "Unknown field",
+			Title:  "Unknown field",
+			Status: api.BlueprintStatusDraft,
 			Content: "# Unknown field\n\n<!-- lycaon:tasks " +
 				`[{"id":"t1","title":"Run","files":["a.go"],"hidden_note":"secret"}]` +
 				" -->\n",
@@ -195,8 +196,32 @@ func TestPopulateBlueprintTasksSharedCases(t *testing.T) {
 		if bp.TasksError == nil || bp.TasksError.Reason != "tasks_unknown_field" {
 			t.Fatalf("tasks_error = %+v, want tasks_unknown_field", bp.TasksError)
 		}
-		if !strings.Contains(strings.ToLower(bp.TasksError.Message), "unknown field") {
-			t.Fatalf("tasks_error.message = %q, want mention of unknown field", bp.TasksError.Message)
+		if !strings.Contains(bp.TasksError.Message, `"hidden_note"`) {
+			t.Fatalf("tasks_error.message = %q, want field name \"hidden_note\"", bp.TasksError.Message)
+		}
+	})
+
+	t.Run("already-approved plan with unknown field is not stopped", func(t *testing.T) {
+		bp := &api.Blueprint{
+			Title:  "Legacy approved",
+			Status: api.BlueprintStatusApproved,
+			Content: "# Legacy approved\n\n<!-- lycaon:tasks " +
+				`[{"id":"t1","title":"Run","files":["a.go"],"legacy_extra":"ok"}]` +
+				" -->\n",
+		}
+		legs, err := workerplan.ParseBlueprintLegsApproved(bp)
+		if err != nil {
+			t.Fatalf("ParseBlueprintLegsApproved returned error for already-approved plan: %v", err)
+		}
+		if len(legs) != 1 || legs[0].WorkID != "t1" {
+			t.Fatalf("legs = %+v, want 1 leg t1", legs)
+		}
+		workerplan.PopulateBlueprintTasks(bp)
+		if bp.TasksError != nil {
+			t.Fatalf("PopulateBlueprintTasks unexpected error on approved plan: %+v", bp.TasksError)
+		}
+		if len(bp.Tasks) != 1 || bp.Tasks[0].ID != "t1" {
+			t.Fatalf("tasks = %+v, want 1 task t1", bp.Tasks)
 		}
 	})
 }

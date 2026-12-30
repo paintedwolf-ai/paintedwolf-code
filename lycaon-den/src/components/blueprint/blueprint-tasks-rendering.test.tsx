@@ -478,4 +478,66 @@ describe("P3402 server-driven blueprint task rendering", () => {
     );
     card.unmount();
   });
+
+  it("shows link defs, fence info, link targets/titles, raw images, entities, and preserves Persian ZWNJ and emoji in BlueprintCard", () => {
+    const body = [
+      "[//]: # (HIDDEN_MD_COMMENT)",
+      "",
+      "```ts HIDDEN_FENCE_META",
+      "const x = 1;",
+      "```",
+      "",
+      '[Click](https://ex.test/HIDDEN_URL "HIDDEN_TITLE") [](https://empty.test/EMPTY_URL)',
+      "",
+      '![HIDDEN_ALT](https://img.test/pic.png "HIDDEN_IMG_TITLE")',
+      "",
+      "Entity &#8203; and \u200B: NOT_A_DEF",
+      "",
+      "Persian می‌خواهم and emoji 👨‍👩‍👧‍👦.",
+    ].join("\n");
+
+    const card = renderCardWithTasks({
+      content: body,
+      displayContent: body,
+      tasks: [{ id: "plan-1", title: "Worker leg", files: ["**/*"], default: true }],
+    });
+
+    const renderedBody = screen.getByTestId("blueprint-card-body");
+    const text = renderedBody.textContent ?? "";
+    expect(text).toContain("HIDDEN_MD_COMMENT");
+    expect(text).toContain("HIDDEN_FENCE_META");
+    expect(text).toContain("HIDDEN_URL");
+    expect(text).toContain("HIDDEN_TITLE");
+    expect(text).toContain("EMPTY_URL");
+    expect(text).toContain("HIDDEN_ALT");
+    expect(text).toContain("HIDDEN_IMG_TITLE");
+    expect(renderedBody.querySelector("img")).toBeNull();
+    expect(text).toContain("Entity [U+200B]");
+    expect(text).toContain("[U+200B]: NOT_A_DEF");
+    expect(text).toContain("Persian می‌خواهم");
+    expect(text).toContain("emoji 👨‍👩‍👧‍👦");
+    card.unmount();
+  });
+
+  it("expands a card whose heading or second frontmatter title differs from the card title", () => {
+    const secondTitle = renderCardWithTasks({
+      content: "---\ntitle: Server tasks plan\ntitle: Extra hidden title\n---\n",
+      displayContent: "---\ntitle: Server tasks plan\ntitle: Extra hidden title\n---\n",
+      tasks: [{ id: "plan-1", title: "Worker leg", files: ["**/*"], default: true }],
+    });
+    expect(screen.getByTestId("blueprint-card-body").textContent).toContain(
+      "Extra hidden title",
+    );
+    secondTitle.unmount();
+
+    const differentHeading = renderCardWithTasks({
+      content: "# Different heading text\n",
+      displayContent: "# Different heading text\n",
+      tasks: [{ id: "plan-1", title: "Worker leg", files: ["**/*"], default: true }],
+    });
+    expect(screen.getByTestId("blueprint-card-body").textContent).toContain(
+      "Different heading text",
+    );
+    differentHeading.unmount();
+  });
 });

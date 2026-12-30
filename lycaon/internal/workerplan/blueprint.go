@@ -71,7 +71,7 @@ func (s *Service) PlanFromBlueprint(ctx context.Context, req SeedRequest) (SeedR
 	if err != nil {
 		return SeedResult{}, err
 	}
-	legs, err := ParseBlueprintLegs(planDoc)
+	legs, err := ParseBlueprintLegsApproved(planDoc)
 	var graph *GraphError
 	if errors.As(err, &graph) {
 		reject := blueprintReject(tool, graph.Reason, path)

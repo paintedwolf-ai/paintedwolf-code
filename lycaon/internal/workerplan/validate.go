@@ -24,6 +24,12 @@ func ParseBlueprintLegs(plan *api.Blueprint) ([]LegSpec, error) {
 	return plantasks.ParseBlueprintLegs(plan, guidance.StripHostBlocks)
 }
 
+// ParseBlueprintLegsApproved parses an already-approved blueprint without
+// rejecting unknown JSON fields so plans under way continue uninterrupted.
+func ParseBlueprintLegsApproved(plan *api.Blueprint) ([]LegSpec, error) {
+	return plantasks.ParseBlueprintLegsApproved(plan, guidance.StripHostBlocks)
+}
+
 // PopulateBlueprintTasks fills ContentDigest, DisplayContent, and either Tasks
 // or TasksError on bp using ParseBlueprintLegs over bp.Content so every API
 // answer, preview, and approval digest come from the exact same bytes.

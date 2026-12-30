@@ -101,7 +101,7 @@ func planContent(ctx EvalContext, deps RegistryDeps) (string, bool, error) {
 }
 
 func validatePlanTasks(content string, stripTitle func(string) string) bool {
-	legs, err := plantasks.ParseBlueprintLegs(&api.Blueprint{Content: content}, stripTitle)
+	legs, err := plantasks.ParseBlueprintLegsApproved(&api.Blueprint{Content: content}, stripTitle)
 	if err != nil || len(legs) == 0 || legs[0].Default {
 		return false
 	}
