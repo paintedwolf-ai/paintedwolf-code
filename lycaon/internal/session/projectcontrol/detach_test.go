@@ -3,12 +3,14 @@ package projectcontrol
 import (
 	"context"
 	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
@@ -107,24 +109,77 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	}
 }
 
-// Every kind of dependent keeps the folder, is named in the refusal and survives the
-// merge over the roots.
+func twoFolderService(t *testing.T, sessions Sessions, workers detachWorkers) (*Service, string) {
+	t.Helper()
+	second := t.TempDir()
+	s := New(sessions, nil, nil, nil, nil, nil, nil, nil)
+	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{
+		{ID: "one", Path: t.TempDir(), IsPrimary: true},
+		{ID: "two", Path: second},
+	}}})
+	s.SetWorkers(workers)
+	return s, second
+}
+
+func pendingOverlay(job, overlay, root string) api.WorkerTask {
+	return api.WorkerTask{
+		ID: job, ParentSessionID: "parent", ProjectID: "project", Status: api.WorkerStatusComplete,
+		WorkspaceRootID: root, WorkspaceRoot: "/work/" + job, OverlayID: overlay,
+		MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+	}
+}
+
+// Every kind of dependent in the second folder must reach the project-wide
+// recheck and, by itself, prevent removal and appear in the refusal.
 func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
+	sessions := &detachSessions{Sessions: promotionSessions{}, sessions: []*api.Session{
+		{ID: "parent", ProjectID: "project", WorkspaceRootID: "two", Status: api.SessionStatusBusy},
+	}}
+	s, second := twoFolderService(t, sessions, detachWorkers{tasks: []api.WorkerTask{
+		{ID: "running", ProjectID: "project", ParentSessionID: "parent", WorkspaceRootID: "two", Status: api.WorkerStatusRunning},
+		pendingOverlay("finished", "overlay", "two"),
+	}})
+	processes := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	t.Cleanup(func() {
+		if err := processes.Lifecycle.Close(context.Background()); err != nil {
+			t.Errorf("close background registry: %v", err)
+		}
+	})
+	s.SetProcesses(processes)
+	handle, err := processes.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		ProjectID: "project", SessionID: "parent", Cwd: second, CommandLine: "background job",
+		Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			<-ctx.Done()
+			return bgprocess.ProgramJobResult{}, ctx.Err()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := s.RecheckProjectDependents(t.Context(), "project", func(context.Context) ([]RootDependentDocument, error) {
+		return []RootDependentDocument{{DocumentID: "doc", Path: "two/note.txt"}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live.BackgroundProcesses) != 1 || live.BackgroundProcesses[0].Handle != handle || live.BackgroundProcesses[0].RootID != "two" {
+		t.Fatalf("second folder command = %+v", live.BackgroundProcesses)
+	}
 	kinds := reflect.TypeFor[RootDependents]()
 	for i := range kinds.NumField() {
 		field := kinds.Field(i)
 		t.Run(field.Name, func(t *testing.T) {
+			list := reflect.ValueOf(live).Field(i)
+			if list.Len() != 1 {
+				t.Fatalf("got %d dependents across two folders, want 1", list.Len())
+			}
 			var deps RootDependents
-			list := reflect.ValueOf(&deps).Elem().Field(i)
-			list.Set(reflect.MakeSlice(field.Type, 1, 1))
+			reflect.ValueOf(&deps).Elem().Field(i).Set(list)
 			if !deps.HasAny() {
 				t.Error("it does not count as a dependent")
 			}
 			if got := reflect.ValueOf(deps.Details()[field.Tag.Get("json")]); !got.IsValid() || got.Len() != 1 {
 				t.Error("the refusal does not name it")
-			}
-			if got := reflect.ValueOf(RootDependents{}.merge(deps)).Field(i).Len(); got != 1 {
-				t.Error("it is lost between two roots")
 			}
 		})
 	}
@@ -157,15 +212,35 @@ func TestProjectPromotionWaitsForIdleCompletedRounds(t *testing.T) {
 	}
 }
 
-func TestRootDependencyMergeKeepsDistinctResourcesAndDeduplicatesSharedWork(t *testing.T) {
-	shared := RootDependents{Workers: []RootDependentWorker{{JobID: "shared", SessionID: "parent"}, {JobID: "shared", SessionID: "parent"}}, Overlays: []RootDependentOverlay{{OverlayID: "overlay", JobID: "shared", SessionID: "parent"}}, Documents: []RootDependentDocument{{DocumentID: "doc", Path: "one"}}}
-	merged := shared.merge(RootDependents{Workers: []RootDependentWorker{{JobID: "shared"}, {JobID: "second"}}, Overlays: []RootDependentOverlay{{OverlayID: "duplicate", JobID: "shared"}, {OverlayID: "second", JobID: "second"}}, Documents: []RootDependentDocument{{DocumentID: "doc", Path: "duplicate"}, {DocumentID: "next", Path: "two"}}})
-	details := merged.Details()
-	if len(merged.Workers) != 2 || len(merged.Overlays) != 2 || len(merged.Documents) != 2 || len(details["workers"].([]map[string]any)) != 2 || len(details["overlays"].([]map[string]any)) != 2 || len(details["documents"].([]map[string]any)) != 2 {
-		t.Fatalf("merged dependencies=%+v details=%v", merged, details)
+func TestProjectRecheckKeepsDistinctResourcesAndCountsSharedWorkOnce(t *testing.T) {
+	// The worker store has one row per job, even when both folders depend on it.
+	s, _ := twoFolderService(t, nil, detachWorkers{tasks: []api.WorkerTask{
+		{ID: "shared", ParentSessionID: "parent", ProjectID: "project", WorkspaceRootID: "one", Status: api.WorkerStatusRunning},
+		{ID: "second", ParentSessionID: "parent", ProjectID: "project", WorkspaceRootID: "two", Status: api.WorkerStatusRunning},
+		pendingOverlay("completed-one", "overlay", "one"),
+		pendingOverlay("completed-two", "next-overlay", "two"),
+	}})
+	for _, root := range []string{"one", "two"} {
+		deps, err := s.RootDependents(t.Context(), "project", root)
+		if err != nil || len(deps.Workers) != 2 || deps.Workers[0].JobID != "shared" || len(deps.Overlays) != 2 || deps.Overlays[0].OverlayID != "overlay" {
+			t.Fatalf("folder %s: expected shared worker and overlay, got %+v, err=%v", root, deps, err)
+		}
 	}
-	if merged.Overlays[0].OverlayID != "overlay" || merged.Documents[0].Path != "one" {
-		t.Fatalf("original resource identity replaced=%+v", merged)
+	docs := []RootDependentDocument{{DocumentID: "doc", Path: "one"}, {DocumentID: "next", Path: "two"}}
+	live, err := s.RecheckProjectDependents(t.Context(), "project", func(context.Context) ([]RootDependentDocument, error) {
+		return docs, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	details := live.Details()
+	if len(live.Workers) != 2 || len(live.Overlays) != 2 || len(live.Documents) != 2 || len(details["workers"].([]map[string]any)) != 2 || len(details["overlays"].([]map[string]any)) != 2 || len(details["documents"].([]map[string]any)) != 2 {
+		t.Fatalf("project dependencies=%+v details=%v", live, details)
+	}
+	if live.Workers[0].JobID != "shared" || live.Workers[1].JobID != "second" ||
+		live.Overlays[0].OverlayID != "overlay" || live.Overlays[1].OverlayID != "next-overlay" ||
+		live.Documents[0].Path != "one" || live.Documents[1].Path != "two" {
+		t.Fatalf("original resource identity replaced=%+v", live)
 	}
 }
 
