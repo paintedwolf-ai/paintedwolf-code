@@ -1342,6 +1342,13 @@ func attachResultRootExtraSplit(root *Node, split resultRootExtraSplit, arena *n
 	}
 	if split.canFoldVisibleExtras() {
 		foldResultRootExtras(root, split.visibleExtras, arena)
+	} else {
+		for _, extra := range split.allExtras {
+			if extra != nil && (extra.IsError() || extra.HasError()) {
+				root.setHasError(true)
+				break
+			}
+		}
 	}
 	extendResultRootRangeToExtras(root, split.allExtras)
 }

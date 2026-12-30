@@ -55,6 +55,102 @@ func reconcileStaleHasErrorFlags(n *Node, depth int) bool {
 	return has
 }
 
+// clearHasErrorIfRangeCovered clears n's error mark only when no child of n
+// carries an error and n's children cover every non-whitespace, non-comment
+// byte in source[start:end]. Otherwise n keeps hasError=true so recovery
+// passes never report truncated or dropped source as clean.
+func clearHasErrorIfRangeCovered(n *Node, source []byte, start, end uint32) bool {
+	if n == nil {
+		return false
+	}
+	for i, count := 0, nodeChildCount(n); i < count; i++ {
+		c := resultChildAt(n, i)
+		if c != nil && (c.IsError() || c.isMissing() || c.HasError()) {
+			n.setHasError(true)
+			return false
+		}
+	}
+	if !nodeChildrenCoverSourceRange(n, source, start, end) {
+		n.setHasError(true)
+		return false
+	}
+	n.setHasError(false)
+	return true
+}
+
+func nodeChildrenCoverSourceRange(n *Node, source []byte, start, end uint32) bool {
+	if n == nil {
+		return false
+	}
+	srcLen := uint32(len(source))
+	if end > srcLen {
+		end = srcLen
+	}
+	if start >= end {
+		return true
+	}
+	cursor := start
+	for i, count := 0, nodeChildCount(n); i < count; i++ {
+		c := resultChildAt(n, i)
+		if c == nil || c.endByte <= cursor {
+			continue
+		}
+		if c.startByte > cursor {
+			gapEnd := min(c.startByte, end)
+			if !rangeOnlyWhitespaceOrComments(source[cursor:gapEnd]) {
+				return false
+			}
+		}
+		if c.endByte > cursor {
+			cursor = c.endByte
+		}
+		if cursor >= end {
+			return true
+		}
+	}
+	if cursor < end {
+		return rangeOnlyWhitespaceOrComments(source[cursor:end])
+	}
+	return true
+}
+
+func rangeOnlyWhitespaceOrComments(b []byte) bool {
+	for i := 0; i < len(b); {
+		switch b[i] {
+		case ' ', '\t', '\n', '\r', '\f', '\v':
+			i++
+		case '/':
+			if i+1 < len(b) && b[i+1] == '/' {
+				i += 2
+				for i < len(b) && b[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			if i+1 < len(b) && b[i+1] == '*' {
+				i += 2
+				closed := false
+				for i+1 < len(b) {
+					if b[i] == '*' && b[i+1] == '/' {
+						i += 2
+						closed = true
+						break
+					}
+					i++
+				}
+				if !closed {
+					return false
+				}
+				continue
+			}
+			return false
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 type parseMaterializationTiming struct {
 	resultSelectionNanos               int64
 	transientParentMaterializeNanos    int64
