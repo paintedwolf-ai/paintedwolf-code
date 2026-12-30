@@ -149,6 +149,24 @@ func TestRunnerProbeBatchBoundPreservesEveryProbe(t *testing.T) {
 	if result.ProbesRun != 2 {
 		t.Fatalf("probes_run = %d want 2", result.ProbesRun)
 	}
+	if len(result.ProbeSummaries) != 2 {
+		t.Fatalf("probe summaries = %+v, want 2", result.ProbeSummaries)
+	}
+	if high := result.ProbeSummaries[0]; high.Label != "high" || high.Err != "" || high.MatchCount == 0 || high.Emitted == 0 {
+		t.Fatalf("high probe summary = %+v, want non-empty match without error", high)
+	}
+	if low := result.ProbeSummaries[1]; low.Label != "low" || low.Err != "" || low.MatchCount == 0 || low.Emitted == 0 {
+		t.Fatalf("low probe summary = %+v, want non-empty match without error", low)
+	}
+	paths := map[string]bool{}
+	for _, rec := range result.Ledger.Handles {
+		paths[rec.Path] = true
+	}
+	for _, want := range []string{"main.go", "internal/api.go", "pkg/routes/routes.go"} {
+		if !paths[want] {
+			t.Fatalf("delivered ledger paths = %v, missing %q", paths, want)
+		}
+	}
 }
 
 func TestRunnerBatchProbeFailureIsolation(t *testing.T) {
@@ -164,14 +182,81 @@ func TestRunnerBatchProbeFailureIsolation(t *testing.T) {
 	if result.ProbesRun != 1 {
 		t.Fatalf("probes_run = %d want 1", result.ProbesRun)
 	}
-	var sawErr bool
+	if len(result.ProbeSummaries) != 2 {
+		t.Fatalf("probe summaries = %+v, want 2", result.ProbeSummaries)
+	}
+	byLabel := map[string]survey.ProbeSummary{}
 	for _, s := range result.ProbeSummaries {
-		if s.Err != "" {
-			sawErr = true
+		byLabel[s.Label] = s
+	}
+	if okSum := byLabel["ok"]; okSum.Label != "ok" || okSum.Err != "" || okSum.MatchCount == 0 || okSum.Emitted == 0 {
+		t.Fatalf("ok probe summary = %+v, want clean match", okSum)
+	}
+	if badSum := byLabel["bad"]; badSum.Label != "bad" || badSum.Err == "" || badSum.Emitted != 0 {
+		t.Fatalf("bad probe summary = %+v, want isolated error with 0 emitted", badSum)
+	}
+	sawMain := false
+	for _, rec := range result.Ledger.Handles {
+		if rec.Path == "main.go" {
+			sawMain = true
 		}
 	}
-	if !sawErr {
-		t.Fatal("expected probe error summary")
+	if !sawMain {
+		t.Fatalf("surviving ok probe lost main.go record from ledger: %+v", result.Ledger.Handles)
+	}
+}
+
+func TestRunnerRolledMatchesActualGrouping(t *testing.T) {
+	dir := t.TempDir()
+	var body strings.Builder
+	body.WriteString("package routes\n")
+	for i := 0; i < 10; i++ {
+		body.WriteString(fmt.Sprintf("const p%d = \"/v1/item%d\"\n", i, i))
+	}
+	testutil.FailErr(t, "write routes", os.WriteFile(filepath.Join(dir, "routes.go"), []byte(body.String()), 0o644))
+
+	// Total raw matches (10) exceed EmitCap (5), but kept sampled records (3) do not:
+	// emitWithRollup does not group them, so Rolled must be false.
+	cat := &survey.Catalog{Bundles: map[string]survey.Bundle{
+		"sampled_no_rollup": {
+			ID: "sampled_no_rollup",
+			Probes: []survey.Probe{{
+				Kind: survey.ProbeGrep, Pattern: `"/v1/`, Path: ".", Label: "routes",
+				Priority: 10, EmitCap: 5,
+			}},
+		},
+		"sampled_with_rollup": {
+			ID: "sampled_with_rollup",
+			Probes: []survey.Probe{{
+				Kind: survey.ProbeGrep, Pattern: `"/v1/`, Path: ".", Label: "routes",
+				Priority: 10, EmitCap: 2,
+			}},
+		},
+	}}
+	caps := survey.DefaultCaps()
+	caps.GrepMatchCap = 3
+	runner := survey.NewRunner(cat, caps)
+
+	unrolled, err := runner.Run(context.Background(), "sampled_no_rollup", ".", testScope(t, dir))
+	testutil.FailErr(t, "Run sampled_no_rollup", err)
+	sum := unrolled.ProbeSummaries[0]
+	if !sum.Sampled || sum.MatchCount != 10 || sum.SampleCount != 3 {
+		t.Fatalf("sampled_no_rollup summary = %+v, want sampled 3 of 10", sum)
+	}
+	if sum.Rolled || sum.Emitted != 3 {
+		t.Fatalf("sampled_no_rollup summary = %+v, want Rolled=false Emitted=3", sum)
+	}
+	for _, rec := range unrolled.Ledger.Handles {
+		if rec.Kind == "rollup" {
+			t.Fatalf("unexpected rollup record when kept records <= EmitCap: %+v", rec)
+		}
+	}
+
+	rolled, err := runner.Run(context.Background(), "sampled_with_rollup", ".", testScope(t, dir))
+	testutil.FailErr(t, "Run sampled_with_rollup", err)
+	rolledSum := rolled.ProbeSummaries[0]
+	if !rolledSum.Rolled {
+		t.Fatalf("sampled_with_rollup summary = %+v, want Rolled=true", rolledSum)
 	}
 }
 
