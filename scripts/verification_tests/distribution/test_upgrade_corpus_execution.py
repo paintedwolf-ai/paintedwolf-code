@@ -449,12 +449,22 @@ class ReleaseProgressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             env = {
-                **os.environ,
+                k: v for k, v in os.environ.items()
+                if k not in {
+                    "GIT_DIR",
+                    "GIT_WORK_TREE",
+                    "GIT_INDEX_FILE",
+                    "GIT_OBJECT_DIRECTORY",
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                    "GIT_COMMON_DIR",
+                }
+            }
+            env.update({
                 "GIT_AUTHOR_NAME": "Test",
                 "GIT_AUTHOR_EMAIL": "test@example.com",
                 "GIT_COMMITTER_NAME": "Test",
                 "GIT_COMMITTER_EMAIL": "test@example.com",
-            }
+            })
             def git(*args):
                 return subprocess.check_output(["git", *args], cwd=root, env=env, text=True).strip()
 
