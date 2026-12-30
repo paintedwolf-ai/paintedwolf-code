@@ -41,8 +41,10 @@ type Props = {
   replacesUnsentComposer?: boolean;
   /** True when confirming a rewind will also send the restored ask immediately. */
   confirmWillSend?: boolean;
-  /** True when the rewind was already sent or committed, so Cancel only closes and Discard is separate. */
+  /** True when the rewind was already sent or committed, so Discard is offered when not busy. */
   canDiscard?: boolean;
+  /** True when Close remains enabled while running because the record stays active. */
+  canClose?: boolean;
   error?: string | null;
   onRefresh?: () => void;
   onConfirm: () => void;
@@ -61,18 +63,19 @@ export function SessionRecoverDialog(props: Props) {
   // The shared trap controls focus, Escape, and focus return.
   createModalFocusTrap(() => props.target != null, () => dialogEl, {
     onEscape: () => {
-      if (!props.busy) props.onCancel();
+      if (!props.busy || props.canClose) props.onCancel();
     },
   });
   return (
     <Show when={props.target} keyed>
       {(target) => {
         const copy = COPY[target.action];
+        const closeOnly = () => Boolean(props.canClose || props.canDiscard);
         return (
           <div
             class="den-dialog-backdrop"
             onClick={(e) => {
-              if (e.target === e.currentTarget && !props.busy) props.onCancel();
+              if (e.target === e.currentTarget && (!props.busy || props.canClose)) props.onCancel();
             }}
           >
             <ChromeDragSurface class="den-dialog-backdrop__chrome-drag" />
@@ -121,7 +124,7 @@ export function SessionRecoverDialog(props: Props) {
                   </p>
                 )}
               </Show>
-              <Show when={props.canDiscard && props.onDiscard}>
+              <Show when={props.canDiscard && !props.busy && props.onDiscard}>
                 <p class="den-dialog__hint">
                   {props.committed
                     ? "Discarding drops the unfinished local restore; the rewound message will not be restored to the composer."
@@ -135,7 +138,7 @@ export function SessionRecoverDialog(props: Props) {
                     Refresh preview
                   </DenButton>
                 </Show>
-                <Show when={props.canDiscard && props.onDiscard}>
+                <Show when={props.canDiscard && !props.busy && props.onDiscard}>
                   <DenButton
                     variant="ghost"
                     data-testid="session-recover-discard"
@@ -148,10 +151,10 @@ export function SessionRecoverDialog(props: Props) {
                 <DenButton
                   variant="ghost"
                   data-testid="session-recover-cancel"
-                  disabled={props.busy}
+                  disabled={props.busy && !props.canClose}
                   onClick={() => props.onCancel()}
                 >
-                  {props.canDiscard ? "Close" : "Cancel"}
+                  {closeOnly() ? "Close" : "Cancel"}
                 </DenButton>
                 <DenButton
                   variant="primary"

@@ -253,6 +253,7 @@ describe("entity retire", () => {
       sessionId: "s-del",
       target,
       planDigest: "d1",
+      running: false,
       dialogOpen: true,
       error: "network drop",
     });
@@ -262,6 +263,7 @@ describe("entity retire", () => {
       sessionId: "s-proj-del",
       target,
       planDigest: "d2",
+      running: false,
       dialogOpen: false,
       error: "network drop",
     });

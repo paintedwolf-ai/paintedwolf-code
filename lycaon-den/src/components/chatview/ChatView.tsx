@@ -15,6 +15,7 @@ import { createChatTabsState } from "./chat-tabs.ts";
 import { createChatWorkflowState } from "./chat-workflow-state.ts";
 import { createQueueController } from "./queue-controller.ts";
 import { SessionRecoverDialog } from "../transcript/SessionRecoverDialog.tsx";
+import { announce } from "../../platform/interaction/announcer.tsx";
 import { createInvocationLiveToolRecording } from "../../chat/visual/invocation-live-tool-recording.ts";
 import type { ChatViewProps } from "./chat-view-props.ts";
 import { createChatViewActivity } from "./chat-view-activity.ts";
@@ -132,7 +133,10 @@ export function ChatView(props: ChatViewProps) {
   const { sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner } = composer;
 
   const recoveryState = createChatViewRecovery(props, { chatLive, sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner, setComposerRehydrate, setComposerRefocus });
-  const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, canReplayRecovery, committedContinueOnly, replacesUnsentComposer, confirmWillSend, hasUnfinishedRewind, showUnfinishedBanner, recoverError, committedRecovery, confirmRecovery, cancelRecovery, discardRecovery, reopenRecovery } = recoveryState;
+  const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, canReplayRecovery, committedContinueOnly, replacesUnsentComposer, confirmWillSend, hasUnfinishedRewind, canDiscardRecovery, showUnfinishedBanner, recoverError, committedRecovery, confirmRecovery, cancelRecovery, discardRecovery, reopenRecovery } = recoveryState;
+  createEffect(showUnfinishedBanner, (shown) => {
+    if (shown) announce("A rewind in this chat is unfinished.");
+  });
 
   const gitBinding = createChatGitBinding({
     appStore: () => props.appStore,
@@ -225,7 +229,12 @@ export function ChatView(props: ChatViewProps) {
             recoveryState={recoveryState} sendWithStreamFollow={sendWithStreamFollow}
             connectedClient={connectedClient} chatNotices={chatNotices} surfaceActive={surfaceActive} />
           <Show when={showUnfinishedBanner()}>
-            <div class="den-chat-unfinished-rewind" data-testid="chat-unfinished-rewind-banner">
+            <div
+              class="den-chat-unfinished-rewind"
+              role="region"
+              aria-label="Unfinished rewind"
+              data-testid="chat-unfinished-rewind-banner"
+            >
               <span>A rewind in this chat is unfinished.</span>
               <button
                 type="button"
@@ -249,7 +258,8 @@ export function ChatView(props: ChatViewProps) {
           canReplay={canReplayRecovery()}
           replacesUnsentComposer={replacesUnsentComposer()}
           confirmWillSend={confirmWillSend()}
-          canDiscard={hasUnfinishedRewind()}
+          canClose={hasUnfinishedRewind()}
+          canDiscard={canDiscardRecovery()}
           preview={recoverPreview()}
           roots={currentProject()?.roots}
           previewLoading={recoverPreviewLoading()}
