@@ -61,7 +61,8 @@ func TestPromptTextAttachmentAcceptedAndFenced(t *testing.T) {
 	srv := h.Server
 	sess := createSessionHTTP(t, srv, t.TempDir())
 
-	receipt, up := uploadAttachment(t, srv, sess.ProjectID, "main.go", "text/plain", []byte("package main\n"))
+	const body = "package main\n"
+	receipt, up := uploadAttachment(t, srv, sess.ProjectID, "main.go", "text/plain", []byte(body))
 	if up.Code != http.StatusCreated {
 		t.Fatalf("upload status = %d body = %s", up.Code, up.Body.String())
 	}
@@ -78,9 +79,12 @@ func TestPromptTextAttachmentAcceptedAndFenced(t *testing.T) {
 		if msg.Role != wire.MessageRoleUser {
 			continue
 		}
-		if strings.Contains(msg.Content, "main.go") &&
-			strings.Contains(msg.Content, "package main") &&
-			(strings.Contains(msg.Content, "```") || strings.Contains(msg.Content, "<attached_file") || strings.Contains(msg.Content, "<attachment")) {
+		_, block, ok := strings.Cut(msg.Content, "```attachment ")
+		if !ok {
+			continue
+		}
+		header, payload, ok := strings.Cut(block, "\n")
+		if ok && strings.Contains(header, `filename="main.go"`) && strings.HasPrefix(payload, body+"\n```\n") {
 			sawFenced = true
 			break
 		}
