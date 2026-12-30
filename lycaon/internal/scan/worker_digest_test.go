@@ -62,7 +62,7 @@ func (s stubWorkflowScanLister) ListByWorkflowRunID(_ context.Context, _ string)
 }
 
 func TestWorkflowWorkerScanDigestFailedWithFindingsIsNotUsable(t *testing.T) {
-	lines, allTerminal := WorkflowWorkerScanDigest(context.Background(), stubWorkflowScanLister{scans: []api.CodeScan{{
+	lines, err := WorkflowWorkerScanDigest(context.Background(), stubWorkflowScanLister{scans: []api.CodeScan{{
 		ID:             "scan-failed",
 		ScannerID:      "opengrep",
 		Status:         api.CodeScanStatusFailed,
@@ -70,8 +70,8 @@ func TestWorkflowWorkerScanDigestFailedWithFindingsIsNotUsable(t *testing.T) {
 		FindingsStored: new(5),
 		Error:          "scanner exited 2",
 	}}}, "wf-1")
-	if !allTerminal {
-		t.Fatal("expected allTerminal = true")
+	if err != nil {
+		t.Fatalf("WorkflowWorkerScanDigest unexpected err: %v", err)
 	}
 	joined := strings.Join(lines, "\n")
 	if strings.Contains(joined, "scan_query(scan_id: scan-failed)") {

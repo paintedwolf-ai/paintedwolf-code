@@ -48,9 +48,9 @@ func (r *singleReadChangingRegistry) ListVisible(...api.ScanCategory) ([]scanbas
 	return nil, r.secondErr
 }
 
-func (r *singleReadChangingRegistry) List(...api.ScanCategory) []scanbase.ScannerMeta {
+func (r *singleReadChangingRegistry) List(...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
 	r.listCalls++
-	return nil
+	return nil, nil
 }
 
 type missingSnapshotRequester struct {

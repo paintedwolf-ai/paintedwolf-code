@@ -106,7 +106,7 @@ func TestInterruptedStartRecoversAcrossEveryStepFolderAndMode(t *testing.T) {
 						canonical: targetPath, snapshot: snapshot, headSHA: headSHA,
 						executions: executions, selections: selections,
 					}
-					cohorts := dispatchCohorts(claimed)
+					cohorts := dispatchCohorts(claimed, selections)
 					if len(cohorts) != 1 || cohorts[0].passID != pass1.ID {
 						t.Fatalf("cohorts = %+v, want single cohort for pass1 %s", cohorts, pass1.ID)
 					}

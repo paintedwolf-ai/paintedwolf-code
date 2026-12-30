@@ -187,7 +187,7 @@ func TestUnreadableSelectionKeepsTheStoredScanners(t *testing.T) {
 	for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
 		cadence.OnTerminal(t.Context(), scan)
 	}
-	overview, err := cadence.SecurityOverview(t.Context(), dir, nil)
+	overview, err := cadence.SecurityOverview(t.Context(), dir, nil, nil)
 	testutil.FailErr(t, "overview", err)
 	if overview.SelectionUnread != "broken settings" || len(overview.Scanners) != len(before) {
 		t.Errorf("overview = %+v, want the cause and scanners %v", overview, before)
@@ -263,7 +263,7 @@ func TestUnreadableSelectionOfANewProjectSchedulesNothing(t *testing.T) {
 	}
 	stored, err := store.Series.ScannerIDsForPath(t.Context(), dir)
 	testutil.FailErr(t, "read scanners", err)
-	overview, err := cadence.SecurityOverview(t.Context(), dir, nil)
+	overview, err := cadence.SecurityOverview(t.Context(), dir, nil, nil)
 	testutil.FailErr(t, "overview", err)
 	if len(stored) != 0 || overview.SelectionUnread != "broken settings" || len(overview.Scanners) != 0 {
 		t.Fatalf("stored %v, overview %+v, want no scanner and the cause", stored, overview)

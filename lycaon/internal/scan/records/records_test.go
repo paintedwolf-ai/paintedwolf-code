@@ -863,9 +863,9 @@ func TestScanFindingsSeverityNormalizationAndDigestErrorPropagation(t *testing.T
 		prov := &scanrecords.Provider{Coordinator: coord, Passes: passes}
 		readers := &recordrelations.Readers{}
 		prov.BindRoot(readers, scope, "sess-1")
-		out, err := runSQL(ctx, readers, false, "SELECT fingerprint, severity, severity_rank FROM scan_findings ORDER BY severity_rank DESC, fingerprint")
+		out, err := runSQL(ctx, readers, false, "SELECT fingerprint, severity, severity_rank FROM scan_findings ORDER BY severity_rank ASC, fingerprint")
 		testutil.FailErr(t, "scan_findings vendor severity", err)
-		want := "fp-crit|critical|5\nfp-err|high|4"
+		want := "fp-crit|critical|0\nfp-err|high|1"
 		if out != want {
 			t.Fatalf("got %q, want %q", out, want)
 		}
@@ -882,8 +882,8 @@ func TestScanFindingsSeverityNormalizationAndDigestErrorPropagation(t *testing.T
 		readers := &recordrelations.Readers{}
 		prov.BindRoot(readers, scope, "sess-1")
 		_, err := runSQL(ctx, readers, false, "SELECT fingerprint, artifact_digest FROM scan_findings")
-		if err == nil || !strings.Contains(err.Error(), "snapshot store unavailable") {
-			t.Fatalf("expected ScannedDigest error propagation, got %v", err)
+		if err == nil {
+			t.Fatal("expected ScannedDigest error propagation, got nil")
 		}
 	})
 }

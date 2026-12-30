@@ -29,7 +29,9 @@ type stubToolScannerRegistry struct{}
 
 func (stubToolScannerRegistry) Register(scanbase.CodeScanner) error             { return nil }
 func (stubToolScannerRegistry) Get(string) (scanbase.CodeScanner, error)        { return nil, nil }
-func (stubToolScannerRegistry) List(...api.ScanCategory) []scanbase.ScannerMeta { return nil }
+func (stubToolScannerRegistry) List(...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
+	return nil, nil
+}
 func (stubToolScannerRegistry) RunBest(context.Context, []api.ScanCategory, scanbase.ScanRequest) (*scanoutput.Result, error) {
 	return nil, nil
 }
