@@ -11,11 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
-	"time"
-
-	"github.com/go-rod/rod"
-	"github.com/go-rod/rod/lib/proto"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -28,13 +23,6 @@ const (
 	DownloadDenied    = "denied"
 	DownloadCanceled  = "canceled"
 	DownloadPending   = "incomplete"
-)
-
-// downloadSettle bounds the wait for an attachment that a step may have started,
-// and downloadFinish bounds the wait for started attachments to finish.
-var (
-	downloadSettle = 750 * time.Millisecond
-	downloadFinish = 15 * time.Second
 )
 
 // publishFile puts reviewed bytes into place when overridden by a test; nil
@@ -57,8 +45,12 @@ type DownloadRecord struct {
 	// Publication is how far saving a completed attachment got. Its file is in
 	// place even when a later step failed.
 	Publication fseffect.PublicationState `json:"-"`
-	// Failure is why an incomplete file was left at Path.
+	// Failure explains why a download could not be saved in full.
 	Failure error `json:"-"`
+}
+
+func (r *DownloadRecord) incomplete(err error) {
+	r.State, r.Failure = DownloadPending, err
 }
 
 // DownloadCandidate is one completed attachment at the path it is about to take.
@@ -73,132 +65,6 @@ type DownloadCandidate struct {
 // AdmitDownloads decides which attachments may appear at their final paths. It
 // returns one outcome for each file; an error leaves that file out.
 type AdmitDownloads func(ctx context.Context, files []DownloadCandidate) []error
-
-// setDownloadBehavior makes a page context's downloads explicit. Without a destination
-// the user chose, every download is denied; with one, the browser saves into staging.
-func setDownloadBehavior(ctx context.Context, b *rod.Browser, id proto.BrowserBrowserContextID, dir string) error {
-	req := proto.BrowserSetDownloadBehavior{
-		Behavior:         proto.BrowserSetDownloadBehaviorBehaviorDeny,
-		BrowserContextID: id,
-		EventsEnabled:    true,
-	}
-	if dir != "" {
-		req.Behavior = proto.BrowserSetDownloadBehaviorBehaviorAllowAndName
-		req.DownloadPath = dir
-	}
-	return req.Call(b.Context(ctx))
-}
-
-type downloadEntry struct {
-	record DownloadRecord
-	guid   string
-	done   bool
-}
-
-// pageDownloads observes the attachments started by one page's frames. The browser
-// saves into staging, inside its own write roots; the host publishes completed files
-// into dir, the destination the user chose.
-type pageDownloads struct {
-	staging  string
-	holdRoot string
-	dir      string
-	admit    AdmitDownloads
-	frame    proto.PageFrameID
-	mu       sync.Mutex
-	entries  []*downloadEntry
-	changed  chan struct{}
-}
-
-// watchDownloads listens for the page's lifetime, or until ctx ends.
-//
-//nolint:contextcheck // Download events follow the page lifetime, bounded by the request.
-func watchDownloads(ctx context.Context, page *rod.Page, staging, holdRoot, dir string, admit AdmitDownloads) *pageDownloads {
-	d := &pageDownloads{staging: staging, holdRoot: holdRoot, dir: dir, admit: admit, frame: proto.PageFrameID(page.TargetID), changed: make(chan struct{}, 1)}
-	listenCtx, cancel := context.WithCancel(page.GetContext())
-	context.AfterFunc(ctx, cancel)
-	b := page.Browser().Context(listenCtx)
-	wait := b.EachEvent(func(e *proto.BrowserDownloadWillBegin) {
-		d.begin(e)
-	}, func(e *proto.BrowserDownloadProgress) {
-		d.progress(e)
-	})
-	go wait()
-	return d
-}
-
-func (d *pageDownloads) notify() {
-	select {
-	case d.changed <- struct{}{}:
-	default:
-	}
-}
-
-func (d *pageDownloads) begin(e *proto.BrowserDownloadWillBegin) {
-	if e.FrameID != d.frame {
-		return
-	}
-	d.mu.Lock()
-	state := DownloadPending
-	if d.dir == "" {
-		state = DownloadDenied
-	}
-	d.entries = append(d.entries, &downloadEntry{guid: e.GUID, done: d.dir == "", record: DownloadRecord{
-		URL: e.URL, SuggestedFilename: e.SuggestedFilename, State: state,
-	}})
-	d.mu.Unlock()
-	d.notify()
-}
-
-func (d *pageDownloads) progress(e *proto.BrowserDownloadProgress) {
-	d.mu.Lock()
-	for _, entry := range d.entries {
-		if entry.guid != e.GUID || entry.done {
-			continue
-		}
-		switch e.State {
-		case proto.BrowserDownloadProgressStateCompleted:
-			entry.done = true
-			entry.record.State = DownloadCompleted
-		case proto.BrowserDownloadProgressStateCanceled:
-			entry.done = true
-			entry.record.State = DownloadCanceled
-		case proto.BrowserDownloadProgressStateInProgress:
-		}
-	}
-	d.mu.Unlock()
-	d.notify()
-}
-
-func (d *pageDownloads) settled() bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for _, entry := range d.entries {
-		if !entry.done {
-			return false
-		}
-	}
-	return true
-}
-
-// wait gives attachments the drive started a short time to complete.
-func (d *pageDownloads) wait(ctx context.Context) {
-	settle := time.NewTimer(downloadSettle)
-	defer settle.Stop()
-	finish := time.NewTimer(downloadFinish)
-	defer finish.Stop()
-	quiet := false
-	for !quiet || !d.settled() {
-		select {
-		case <-ctx.Done():
-			return
-		case <-finish.C:
-			return
-		case <-settle.C:
-			quiet = true
-		case <-d.changed:
-		}
-	}
-}
 
 // takenDownloads are a finished drive's attachments, independent of the page and
 // the browser that made them. Completed files rest in a host-owned folder and
@@ -258,13 +124,11 @@ func (d *pageDownloads) take() *takenDownloads {
 					}
 				}
 				if holdDirErr != nil {
-					record.State = DownloadPending
-					record.Failure = fmt.Errorf("hold download %s: %w", safeDownloadName(record.SuggestedFilename), holdDirErr)
+					record.incomplete(fmt.Errorf("hold download %s: %w", safeDownloadName(record.SuggestedFilename), holdDirErr))
 				} else {
 					dest := filepath.Join(taken.holdDir, fmt.Sprintf("%d", i))
 					if err := moveDownloadToHold(volumeRoot, staged, dest); err != nil {
-						record.State = DownloadPending
-						record.Failure = fmt.Errorf("hold download %s: %w", safeDownloadName(record.SuggestedFilename), err)
+						record.incomplete(fmt.Errorf("hold download %s: %w", safeDownloadName(record.SuggestedFilename), err))
 					} else {
 						taken.files[i] = dest
 					}
@@ -320,9 +184,12 @@ func (t *takenDownloads) publish(ctx context.Context) []DownloadRecord {
 		return t.records
 	}
 	folder, err := fspath.EntryIdentity(t.dir + string(filepath.Separator) + ".")
-	if err != nil || t.admit == nil {
+	if err == nil && t.admit == nil {
+		err = errors.ErrUnsupported
+	}
+	if err != nil {
 		for _, i := range open {
-			t.records[i].State = DownloadCanceled
+			t.records[i].incomplete(err)
 		}
 		return t.records
 	}
@@ -350,12 +217,12 @@ func (t *takenDownloads) publish(ctx context.Context) []DownloadRecord {
 					record.Path, record.Bytes, record.SHA256 = files[n].Path, files[n].Bytes, files[n].SHA256
 					record.Publication = published
 				case published == fseffect.PublicationIncomplete:
-					record.State, record.Path = DownloadPending, files[n].Path
-					record.Publication, record.Failure = published, err
+					record.Path, record.Publication = files[n].Path, published
+					record.incomplete(err)
 				case errors.Is(err, os.ErrExist):
 					again = append(again, i)
 				default:
-					record.State = DownloadCanceled
+					record.incomplete(err)
 				}
 			}
 		}
@@ -376,7 +243,7 @@ func (t *takenDownloads) place(open []int) ([]int, []DownloadCandidate) {
 			file.Path, err = freeDownloadPath(t.dir, t.records[i].SuggestedFilename, names)
 		}
 		if err != nil {
-			t.records[i].State = DownloadCanceled
+			t.records[i].incomplete(err)
 			continue
 		}
 		room -= len(file.Content)
@@ -462,6 +329,7 @@ func saveDownload(dir, folder, heldPath string, reviewed DownloadCandidate) (fse
 	})
 	return result.Publication, err
 }
+
 func safeDownloadName(name string) string {
 	name = filepath.Base(strings.ReplaceAll(strings.TrimSpace(name), "\\", "/"))
 	name = strings.Map(func(r rune) rune {
