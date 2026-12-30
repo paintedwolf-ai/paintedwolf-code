@@ -56,17 +56,28 @@ func TestClockLabelReadsMinutesSecondsAndTenths(t *testing.T) {
 	}
 }
 
+func solidFrame(w, h int, c color.RGBA) image.Image {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	return img
+}
+
 func TestFilmstripPosterComposesFramesFromZip(t *testing.T) {
-	var frameBuf bytes.Buffer
-	testutil.FailErr(t, "png.Encode", png.Encode(&frameBuf, frame(4, 4)))
+	var redBuf, blueBuf bytes.Buffer
+	testutil.FailErr(t, "png.Encode red", png.Encode(&redBuf, solidFrame(64, 64, color.RGBA{R: 220, G: 20, B: 20, A: 255})))
+	testutil.FailErr(t, "png.Encode blue", png.Encode(&blueBuf, solidFrame(64, 64, color.RGBA{R: 20, G: 20, B: 220, A: 255})))
 	var zbuf bytes.Buffer
 	zw := zip.NewWriter(&zbuf)
 	for _, entry := range []struct {
 		name string
 		data []byte
 	}{
-		{"000.png", frameBuf.Bytes()},
-		{"001.png", frameBuf.Bytes()},
+		{"000.png", redBuf.Bytes()},
+		{"001.png", blueBuf.Bytes()},
 		{"manifest.json", []byte(`{"version":1,"frames":[{"index":0,"file":"000.png","caption":"initial"},{"index":1,"file":"001.png","caption":"click #next"}]}`)},
 	} {
 		w, err := zw.CreateHeader(&zip.FileHeader{Name: entry.name, Method: zip.Store})
@@ -76,13 +87,31 @@ func TestFilmstripPosterComposesFramesFromZip(t *testing.T) {
 	}
 	testutil.FailErr(t, "Close", zw.Close())
 
+	assertCellsInOrder := func(label string, raw []byte) {
+		t.Helper()
+		img, err := png.Decode(bytes.NewReader(raw))
+		testutil.FailErr(t, label+": png.Decode", err)
+		b := img.Bounds()
+		if b.Dx() <= 0 || b.Dy() <= 0 {
+			t.Fatalf("%s: unexpected sheet dimensions: %v", label, b)
+		}
+		// Sample interiors below the label strip for cell 0 (left) and cell 1 (right).
+		sampleY := b.Min.Y + b.Dy()*2/3
+		leftX := b.Min.X + b.Dx()/4
+		rightX := b.Min.X + b.Dx()*3/4
+		lr, _, lb, _ := img.At(leftX, sampleY).RGBA()
+		rr, _, rb, _ := img.At(rightX, sampleY).RGBA()
+		if lr>>8 < 180 || lb>>8 > 60 {
+			t.Fatalf("%s: cell 0 interior pixel at (%d,%d) = (R=%d,B=%d), want red frame 0", label, leftX, sampleY, lr>>8, lb>>8)
+		}
+		if rb>>8 < 180 || rr>>8 > 60 {
+			t.Fatalf("%s: cell 1 interior pixel at (%d,%d) = (R=%d,B=%d), want blue frame 1", label, rightX, sampleY, rr>>8, rb>>8)
+		}
+	}
+
 	sheet, err := FilmstripPoster(zbuf.Bytes(), 0)
 	testutil.FailErr(t, "FilmstripPoster", err)
-	cfg, err := png.DecodeConfig(bytes.NewReader(sheet))
-	testutil.FailErr(t, "DecodeConfig", err)
-	if cfg.Width <= 0 || cfg.Height <= 0 {
-		t.Fatalf("unexpected sheet dimensions: %+v", cfg)
-	}
+	assertCellsInOrder("manifest fallback", sheet)
 	if got := FilmstripFrameLabel(0, ""); got != "#1" {
 		t.Fatalf("FilmstripFrameLabel(0, empty) = %q, want #1", got)
 	}
@@ -103,6 +132,7 @@ func TestFilmstripPosterComposesFramesFromZip(t *testing.T) {
 	if !bytes.Equal(fastSheet, sheet) {
 		t.Fatal("expected pre-composed poster.png bytes")
 	}
+	assertCellsInOrder("packed poster.png", fastSheet)
 
 	// Error cases.
 	if _, err := FilmstripPoster([]byte("not-a-zip"), 2048); err == nil {
