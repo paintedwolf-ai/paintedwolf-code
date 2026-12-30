@@ -2,10 +2,12 @@ package compaction
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -81,5 +83,58 @@ func TestTrimOverlayPromoteChunkDropsDigestSummariesKeepsSpill(t *testing.T) {
 	}
 	if !strings.Contains(out, "OVERLAY_PROMOTE_SPILL") {
 		t.Fatalf("guidance banners must be preserved: %q", out[len(out)-120:])
+	}
+}
+
+func TestTrimOverlayPromoteChunkPreservesSiblingReadStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		unread *api.WorkerSiblingsUnread
+	}{
+		{"all read", nil},
+		{"list unavailable", &api.WorkerSiblingsUnread{ListUnread: true}},
+		{"results unavailable", &api.WorkerSiblingsUnread{Results: []string{"first", "second"}, Omitted: 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := tooloutput.OverlayToolResult{
+				ResultHandle:   "selected",
+				Mode:           "preview",
+				SiblingsUnread: tc.unread,
+				ConflictDigest: []api.WorkerPromoteConflictDigest{{
+					Path:        "router.go",
+					BranchDelta: strings.Repeat("x", 2*overlayPromoteChunkBranchDeltaMax),
+				}},
+			}
+			raw, err := json.Marshal(in)
+			testutil.FailErr(t, "marshal overlay preview", err)
+			out, ok := TrimOverlayPromoteChunk(string(raw))
+			if !ok || len(out) >= len(raw) {
+				t.Fatalf("expected shorter preview, got %d bytes from %d", len(out), len(raw))
+			}
+			_, body, _, ok := hostmarker.SplitToolJSONBody(out)
+			if !ok {
+				t.Fatal("shortened preview has no JSON body")
+			}
+			var got tooloutput.OverlayToolResult
+			testutil.FailErr(t, "decode shortened preview", json.Unmarshal([]byte(body), &got))
+			if !reflect.DeepEqual(got.SiblingsUnread, tc.unread) {
+				t.Errorf("sibling read status = %+v, want %+v", got.SiblingsUnread, tc.unread)
+			}
+		})
+	}
+}
+
+func TestOverlayPromoteChunkMinimalIsolatesSiblingReadStatus(t *testing.T) {
+	in := tooloutput.OverlayToolResult{
+		SiblingsUnread: &api.WorkerSiblingsUnread{Results: []string{"pending"}, Omitted: 1},
+	}
+	got := overlayPromoteChunkMinimal(in)
+	if !reflect.DeepEqual(got.SiblingsUnread, in.SiblingsUnread) {
+		t.Fatalf("sibling read status = %+v, want %+v", got.SiblingsUnread, in.SiblingsUnread)
+	}
+	got.SiblingsUnread.Omitted++
+	got.SiblingsUnread.Results[0] = "changed"
+	if in.SiblingsUnread.Omitted != 1 || in.SiblingsUnread.Results[0] != "pending" {
+		t.Fatalf("changing shortened result changed original sibling status: %+v", in.SiblingsUnread)
 	}
 }
