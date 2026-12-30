@@ -76,12 +76,18 @@ fn scenarios(probe: &Driver, label: &str, failures: &mut Vec<String>) {
     scroll_to(probe, START_Y);
     probe.web.scrollWheel(&probe.wheel_event(CGScrollEventUnit::Line, -1, true, TARGET));
     probe.spin(Duration::from_millis(300));
-    check(&format!("{label}: native notch"), &samples(probe), 40.0, false, failures);
+    let native_samples = samples(probe);
+    let native_moved = native_samples.last().map_or(0.0, |sample| sample.1 - START_Y);
+    check(&format!("{label}: native notch"), &native_samples, 40.0, false, failures);
 
+    // Compare monitored displacement against the observed native displacement on this page,
+    // not only against the monitor's own expected value.
     scroll_to(probe, START_Y);
     let expected = probe.send_notch(-1, TARGET);
     probe.spin(Duration::from_millis(500));
-    check(&format!("{label}: single notch"), &samples(probe), expected, true, failures);
+    let single_samples = samples(probe);
+    check(&format!("{label}: single notch"), &single_samples, expected, true, failures);
+    check(&format!("{label}: single notch vs native"), &single_samples, native_moved, true, failures);
 
     scroll_to(probe, START_Y);
     let mut expected = 0.0;
@@ -90,7 +96,9 @@ fn scenarios(probe: &Driver, label: &str, failures: &mut Vec<String>) {
         probe.spin(Duration::from_millis(30));
     }
     probe.spin(Duration::from_millis(500));
-    check(&format!("{label}: burst of five"), &samples(probe), expected, true, failures);
+    let burst_samples = samples(probe);
+    check(&format!("{label}: burst of five"), &burst_samples, expected, true, failures);
+    check(&format!("{label}: burst of five vs native"), &burst_samples, native_moved * 5.0, true, failures);
 
     scroll_to(probe, 0.0);
     probe.send_notch(3, TARGET);
