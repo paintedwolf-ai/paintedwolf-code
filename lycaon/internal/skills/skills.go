@@ -33,7 +33,7 @@ type Skill struct {
 	ResourcesOmitted int // regular resources beyond the listing bound
 	Project          bool
 	// UserProvided marks project skills and skills from non-stock packs.
-	UserProvided      bool
+	UserProvided       bool
 	resourceFS         fs.FS
 	resourceRoot       string
 	resourceHostRoot   string
