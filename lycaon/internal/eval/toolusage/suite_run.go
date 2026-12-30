@@ -48,6 +48,7 @@ type SuiteReport struct {
 type CaseReport struct {
 	WorkflowRunID      string                         `json:"workflow_run_id,omitempty"`
 	WorkflowID         string                         `json:"workflow_id,omitempty"`
+	WorkflowVersion    string                         `json:"workflow_version,omitempty"`
 	Execution          *episode.Execution             `json:"execution,omitempty"`
 	TaskAllowance      *store.ModelLimit              `json:"task_allowance,omitempty"`
 	Preparation        *harnessfixture.PreludeReceipt `json:"preparation,omitempty"`

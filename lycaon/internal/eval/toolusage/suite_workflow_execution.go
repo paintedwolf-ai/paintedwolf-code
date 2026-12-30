@@ -35,6 +35,7 @@ func (c *liveClient) runWorkflowScenario(ctx context.Context, result *CaseReport
 		return &ExecutionFailure{Kind: "harness", Code: "workflow_binding"}
 	}
 	result.WorkflowRunID = run.ID
+	result.WorkflowVersion = run.WorkflowVersion
 	if err := progress(*result); err != nil {
 		return err
 	}
@@ -73,7 +74,9 @@ func (c *liveClient) observeWorkflow(ctx context.Context, result CaseReport) (bo
 }
 
 func validateWorkflowObservation(observation sessionobservation.WorkflowExecutionObservation, result CaseReport) error {
-	if observation.Run.ID != result.WorkflowRunID || observation.Run.WorkflowID != result.WorkflowID || observation.Run.SessionID != result.SessionID || observation.Execution.SessionID != result.SessionID {
+	if observation.Run.ID != result.WorkflowRunID || observation.Run.WorkflowID != result.WorkflowID ||
+		(result.WorkflowVersion != "" && observation.Run.WorkflowVersion != result.WorkflowVersion) ||
+		observation.Run.SessionID != result.SessionID || observation.Execution.SessionID != result.SessionID {
 		return &ExecutionFailure{Kind: "harness", Code: "workflow_binding"}
 	}
 	if observation.Execution.Settled && len(observation.Execution.Blockers) != 0 {
