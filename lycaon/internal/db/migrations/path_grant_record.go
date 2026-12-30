@@ -107,6 +107,7 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 	}
 	type keptEntry struct {
 		row           chatGrantRow
+		existing      bool
 		wasGeneric    bool
 		rewrittenJSON string
 		rewrittenBody string
@@ -136,40 +137,52 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 		}
 		for idx, rawDelta := range rewrittenList {
 			pathKey := grantrewrite.GenericGrantPathKeyJSON(rawDelta)
-			if idx == 0 {
-				entry := keptEntry{
-					row: r, wasGeneric: wasGeneric,
-					rewrittenJSON: string(rawDelta), rewrittenBody: newBody, rewrittenDig: newDigest,
-					changed: changed || bodyChanged,
-				}
-				if pathKey != "" {
-					dk := dedupKey{chatSessionID: r.chatSessionID, checkpointID: r.checkpointID, pathKey: pathKey}
-					if prev, exists := keptByPath[dk]; exists {
-						if !prev.wasGeneric && entry.wasGeneric {
+			row := r
+			if idx > 0 {
+				row.id = grantrewrite.DerivedExtraGrantID(r.id, idx)
+				row.deltaJSON = string(rawDelta)
+				row.authorityBody = newBody
+				row.authorityDigest = newDigest
+			}
+			entry := keptEntry{
+				row:           row,
+				existing:      idx == 0,
+				wasGeneric:    wasGeneric && idx == 0,
+				rewrittenJSON: string(rawDelta),
+				rewrittenBody: newBody,
+				rewrittenDig:  newDigest,
+				changed:       changed || bodyChanged,
+			}
+			if pathKey != "" {
+				dk := dedupKey{chatSessionID: row.chatSessionID, checkpointID: row.checkpointID, pathKey: pathKey}
+				if prev, exists := keptByPath[dk]; exists {
+					if !prev.wasGeneric && entry.wasGeneric {
+						if prev.existing {
 							deleteIDs = append(deleteIDs, [2]string{prev.row.chatSessionID, prev.row.id})
-							keptByPath[dk] = entry
-						} else {
-							deleteIDs = append(deleteIDs, [2]string{r.chatSessionID, r.id})
 						}
-						continue
+						keptByPath[dk] = entry
+					} else if entry.existing {
+						deleteIDs = append(deleteIDs, [2]string{row.chatSessionID, row.id})
 					}
-					keptByPath[dk] = entry
-				} else if entry.changed {
+					continue
+				}
+				keptByPath[dk] = entry
+			} else if entry.existing {
+				if entry.changed {
 					updates = append(updates, entry)
 				}
-				continue
+			} else {
+				inserts = append(inserts, row)
 			}
-			extra := r
-			extra.id = grantrewrite.DerivedExtraGrantID(r.id, idx)
-			extra.deltaJSON = string(rawDelta)
-			extra.authorityBody = newBody
-			extra.authorityDigest = newDigest
-			inserts = append(inserts, extra)
 		}
 	}
 	for _, entry := range keptByPath {
-		if entry.changed {
-			updates = append(updates, entry)
+		if entry.existing {
+			if entry.changed {
+				updates = append(updates, entry)
+			}
+		} else {
+			inserts = append(inserts, entry.row)
 		}
 	}
 	for _, pair := range deleteIDs {
