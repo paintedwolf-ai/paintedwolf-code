@@ -109,9 +109,18 @@ var PromptBudgetInjectMatrix = []PromptBudgetInjectSpec{
 	},
 	{
 		ID:       "board_orientation",
-		Hosts:    workerTurns,
+		Hosts:    coordinatorTurns,
 		Template: "inject/board-orientation.md",
 		Fixture:  "fatLangSnapshot + RenderBoardOrientationInject",
+		ExtraTrim: []string{
+			"lycaon/internal/coordinator/inject/board_orientation_inject.go",
+		},
+	},
+	{
+		ID:       "worker_board_orientation",
+		Hosts:    workerTurns,
+		Template: "inject/board-orientation.md",
+		Fixture:  "fatLangSnapshot + RenderWorkerBoardInject",
 		ExtraTrim: []string{
 			"lycaon/internal/coordinator/inject/board_orientation_inject.go",
 		},
