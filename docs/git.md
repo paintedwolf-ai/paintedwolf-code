@@ -68,6 +68,10 @@ flowchart LR
 
 **Signing is explicit.** Signing is pinned off, so a host-made commit never silently claims a signature. **Sign commit** in the Git strip asks for one: the identity and program come only from the person's global Git config, never the repository's, and if signing cannot run the commit fails with `GIT_SIGNING_UNSUPPORTED` instead of being made unsigned. Agent launches never inherit host signing configuration.
 
+## One pull
+
+A person's **Pull** and an agent's `git pull` are the same operation: a fetch, then the one commit that fetch marked for merging, taken by its id. Git writes the marks to `FETCH_HEAD`, and that name resolves to its first line whether or not the line is marked, so it is never merged by name. When nothing is marked (no upstream, a detached `HEAD`, an upstream deleted on the remote, or a remote named without a branch) or several branches are, the pull refuses with that reason and leaves the branch alone. The marks are read under the repository lease, which other programs do not take: a `git fetch` in a terminal at that moment can replace them. **Pull** only fast-forwards. It asks first whether the branch will move: one that already holds the commit is up to date, a diverged one is refused, and only then does it fetch Git LFS content, before it changes the checkout. The reflog records the move as a pull, so history can say so.
+
 ## Serialization and worktree state
 
 `gitlease` orders Git work against one repository inside the process, because Git's own locks prevent corruption but not a reader seeing half a write. Mutations lease the common Git directory, so a linked worktree and its checkout share one lease; `init` and clone destinations lease their path; a clone from a local source leases that source first. Clone claims its destination by exclusive creation and never recursively deletes a directory another writer may have filled. Merging a session worktree back is one transaction under the common-directory lease, merging the validated commit id rather than a branch name resolved later. The lease does not cover a repository the person also has open in a terminal.

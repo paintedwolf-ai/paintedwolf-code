@@ -29,6 +29,9 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 	p.opts.Identity = &identity
 	// Disable implicit effects that the structured request did not name.
 	p.opts.ExtraConfig = []string{"submodule.recurse=false", "merge.autoStash=false", "merge.log=false", "merge.branchdesc=false", "commit.cleanup=strip", "rerere.enabled=false", "core.splitIndex=false", "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false"}
+	if req.Pull {
+		p.opts.ReflogAction = pullReflogAction(req)
+	}
 	var err error
 	switch req.Kind {
 	case "checkout":

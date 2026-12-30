@@ -132,9 +132,6 @@ func TestLFSFilterPrefixWhenPresent(t *testing.T) {
 	e.lfsPath = func() (string, error) { return lfs, nil }
 
 	args := e.lfsFilterArgs()
-	if len(args) != 8 {
-		t.Fatalf("lfsFilterArgs len=%d, want 8", len(args))
-	}
 	// Filter values are command lines and may contain spaces.
 	q := "'" + lfs + "'"
 	want := []string{
@@ -142,6 +139,11 @@ func TestLFSFilterPrefixWhenPresent(t *testing.T) {
 		"filter.lfs.smudge=" + q + " smudge -- %f",
 		"filter.lfs.process=" + q + " filter-process",
 		"filter.lfs.required=true",
+		"lfs.customtransfer.lfs-standalone-file.path=" + lfs,
+		"lfs.customtransfer.lfs-standalone-file.args=standalone-file",
+	}
+	if len(args) != 2*len(want) {
+		t.Fatalf("lfsFilterArgs = %q, want %q", args, want)
 	}
 	for i, w := range want {
 		if args[i*2] != "-c" || args[i*2+1] != w {

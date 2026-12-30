@@ -1,7 +1,77 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - reason
+    - git_pull_branch
+    - git_pull_remote
+    - git_pull_named_remote
+    - git_pull_upstream
 title: Could not pull changes
 message: >-
-  Git could not fast-forward from the upstream branch. Check remote access, local changes, and branch divergence.
+  {% if reason == "pull_detached_head" -%}
+  No branch is checked out, so there is nothing to pull into.
+  {%- elif reason == "pull_without_upstream" -%}
+  {{ git_pull_branch }} has no upstream branch to pull from.
+  {%- elif reason == "pull_upstream_missing" -%}
+  {{ git_pull_upstream }} no longer exists{% if git_pull_remote %} on {{ git_pull_remote }}{% endif %}, so {{ git_pull_branch }} stayed as it was.
+  {%- elif reason == "pull_remote_without_branch" -%}
+  {{ git_pull_named_remote }} was fetched, but no branch was named to pull from it.
+  {%- elif reason == "pull_several_branches" -%}
+  Several remote branches are set to be pulled at once, so nothing was pulled.
+  {%- elif reason == "pull_branches_diverged" -%}
+  The local branch and the remote branch each have commits the other lacks, so nothing was pulled.
+  {%- else -%}
+  Git could not bring in the remote changes.
+  {%- endif %}
 suggested_action: >-
-  Commit or stash local changes and review diverged branches before retrying.
+  {% if reason == "pull_detached_head" -%}
+  Check out a branch, then pull again.
+  {%- elif reason == "pull_without_upstream" -%}
+  Check out a branch that has an upstream branch, then pull again.
+  {%- elif reason == "pull_upstream_missing" -%}
+  Check out another branch.
+  {%- elif reason == "pull_remote_without_branch" -%}
+  Name the branch, then pull again.
+  {%- elif reason == "pull_several_branches" -%}
+  Set one upstream branch, then pull again.
+  {%- elif reason == "pull_branches_diverged" -%}
+  Merge the remote branch, or rebase the local commits onto it.
+  {%- else -%}
+  Check remote access, and commit or stash local changes before retrying.
+  {%- endif %}
+scenarios:
+  - id: detached
+    vars:
+      reason: pull_detached_head
+  - id: without_upstream
+    vars:
+      reason: pull_without_upstream
+      git_pull_branch: topic
+  - id: upstream_missing
+    vars:
+      reason: pull_upstream_missing
+      git_pull_branch: topic
+      git_pull_remote: origin
+      git_pull_upstream: topic
+  - id: local_upstream_missing
+    vars:
+      reason: pull_upstream_missing
+      git_pull_branch: topic
+      git_pull_upstream: base
+  - id: remote_without_branch
+    vars:
+      reason: pull_remote_without_branch
+      git_pull_named_remote: mirror
+  - id: several_upstreams
+    vars:
+      reason: pull_several_branches
+      git_pull_branch: main
+      git_pull_remote: origin
+  - id: diverged
+    vars:
+      reason: pull_branches_diverged
+      git_pull_branch: main
+      git_pull_remote: origin
+  - id: other
+    vars: {}
