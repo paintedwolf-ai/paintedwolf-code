@@ -58,3 +58,36 @@ func TestApprovalCannotBindAParentThatVanishedAfterSelection(t *testing.T) {
 		t.Fatalf("missing parent yielded plan=%v, error=%v, details=%+v", plan, err, unavailable)
 	}
 }
+
+func TestPathAccessPlanChecksCreationWithoutRecordingHostWriteCreation(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve parent", err)
+	destination := filepath.Join(parent, "new.txt")
+	subject, err := pathgrant.FileToolSubject("write", destination, pathgrant.AccessWrite, nil)
+	testutil.FailErr(t, "select file", err)
+
+	plan, err := PathAccessPlan([]pathgrant.Subject{subject}, ProposedAction{})
+	testutil.FailErr(t, "PathAccessPlan without WithPathCreations", err)
+	if len(plan.PathSubjects) != 1 || len(plan.PathSubjects[0].Create) != 1 || plan.PathSubjects[0].Create[0] != subject.Path {
+		t.Fatalf("plan subjects = %+v, want Create=[%q]", plan.PathSubjects, subject.Path)
+	}
+	for _, opt := range plan.Options {
+		for _, delta := range opt.Authority {
+			if len(delta.CreateDirectories) != 0 {
+				t.Fatalf("option %q unexpectedly recorded creations without WithPathCreations: %+v", opt.ID, delta.CreateDirectories)
+			}
+		}
+	}
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		t.Fatalf("PathAccessPlan created destination on disk: %v", err)
+	}
+
+	entries, err := ApprovedCreationsForSubject(subject)
+	testutil.FailErr(t, "ApprovedCreationsForSubject", err)
+	withCreations, err := PathAccessPlan([]pathgrant.Subject{subject}, ProposedAction{}, WithPathCreations(subject.Path, entries))
+	testutil.FailErr(t, "PathAccessPlan with WithPathCreations", err)
+	rec, ok := withCreations.Option(withCreations.RecommendedOptionID)
+	if !ok || len(rec.Authority) != 1 || len(rec.Authority[0].CreateDirectories) != 1 || rec.Authority[0].CreateDirectories[0].Path != subject.Path {
+		t.Fatalf("recommended option with WithPathCreations = %+v", rec)
+	}
+}

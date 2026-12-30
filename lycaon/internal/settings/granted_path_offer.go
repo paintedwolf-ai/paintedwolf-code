@@ -35,7 +35,15 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	if !ok {
 		return nil, nil
 	}
-	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subject}, action, hitl.WithPathDecision(decision))
+	opts := []hitl.PathAccessPlanOption{hitl.WithPathDecision(decision)}
+	if len(subject.Create) > 0 {
+		creations, err := hitl.ApprovedCreationsForSubject(subject)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, hitl.WithPathCreations(subject.Path, creations))
+	}
+	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subject}, action, opts...)
 	if err != nil {
 		return nil, err
 	}

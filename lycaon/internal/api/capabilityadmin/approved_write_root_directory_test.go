@@ -292,3 +292,50 @@ func TestNativePathOfferCreatesNestedParentsAndFile(t *testing.T) {
 		t.Fatalf("dir A still exists after rollback: %v", err)
 	}
 }
+
+func TestApprovedHostWriteLeavesNothingOnDiskUntilWriteAndWhenCancelled(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve parent", err)
+	destination := filepath.Join(parent, "host-written.txt")
+
+	action := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{destination}},
+		Scope:      hitl.ActionScope{SessionID: "chat", ProjectID: "proj", ProjectDir: t.TempDir()},
+	}
+	decision := &gate.Decision{
+		Primary: api.GateOutsideRootsWrite,
+		File:    &gate.FileTarget{Path: destination, Mode: gate.ModeWrite, OutsideRoots: true},
+	}
+	plan, err := hitl.CompileApprovalPlan(hitl.CheckpointRequest{
+		ProposedAction: &action,
+		Decision:       decision,
+	})
+	testutil.FailErr(t, "compile host write approval plan", err)
+	option, ok := plan.Option(plan.RecommendedOptionID)
+	if !ok {
+		t.Fatalf("missing recommended option %q", plan.RecommendedOptionID)
+	}
+
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "approval store", err)
+	inst := &Installation{
+		Gate:        settings.NewRuleApprovalGate(store, settingstest.EmptySources()),
+		authorityMu: &sync.Mutex{},
+	}
+
+	// Approving the host write installs authority without creating an empty file on disk.
+	undo, err := inst.InstallApprovalOption(t.Context(), "cp-host-write", option)
+	testutil.FailErr(t, "install host write approval", err)
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		t.Fatalf("approving host write created destination before the write itself: %v", err)
+	}
+
+	// Cancelling / rolling back before the write runs also leaves nothing on disk.
+	undo()
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		t.Fatalf("cancelled host write left destination on disk: %v", err)
+	}
+	if grants := inst.Gate.ListGrants("chat"); len(grants) != 0 {
+		t.Fatalf("rolled-back grants = %d, want 0", len(grants))
+	}
+}
