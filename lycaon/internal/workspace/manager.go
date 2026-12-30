@@ -203,9 +203,6 @@ type Filesystem struct {
 	AvailableStorage func(path string) (bytes uint64, known bool, err error)
 }
 
-// WorkMoved records that a worker's unsealed work moved to recovery storage (or was cleared when rec is nil).
-type WorkMoved func(ctx context.Context, workerID string, rec *recovery.InterruptedWorkingRecord) error
-
 // Manager creates and destroys per-job worker sandboxes.
 type Manager struct {
 	branchRoot string
@@ -219,20 +216,10 @@ type Manager struct {
 	viewsMu      sync.Mutex
 	views        map[string]branchViewState
 	privateGit   *privategit.Manager
-	workMoved    WorkMoved
 
 	layeredOnce sync.Once
 	services    *layeredServices
 	servicesErr error
-}
-
-// ReportMovedWork names who hears of moved work.
-func (m *Manager) ReportMovedWork(report WorkMoved) {
-	if report == nil {
-		m.workMoved = func(context.Context, string, *recovery.InterruptedWorkingRecord) error { return nil }
-		return
-	}
-	m.workMoved = report
 }
 
 // NewManager creates worker sandboxes with the selected adapters.
@@ -255,7 +242,6 @@ func NewManager(branchRoot string, selector *adapter.Selector, filesystem Filesy
 		filesystem:   filesystem,
 		incarnations: branchgen.New(),
 		views:        make(map[string]branchViewState),
-		workMoved:    func(context.Context, string, *recovery.InterruptedWorkingRecord) error { return nil },
 	}
 }
 

@@ -34,7 +34,7 @@ type CycleState interface {
 	ForSession(context.Context, *api.Session) surface.ImplementSessionState
 }
 type RoundNotices interface {
-	RoundRunning(string) bool
+	RoundRunning(context.Context, string) (bool, error)
 	CompletionOwed(context.Context, string, string) (bool, workeroutcomes.ResultFacts, error)
 	ObserveCompletion(context.Context, string, string) (workeroutcomes.CompletionObservation, error)
 }

@@ -118,6 +118,7 @@ type WorkerReading struct {
 	Reason              workerstate.Reason
 	Ops                 []workerstate.Operation
 	JobStatus           api.WorkerStatus
+	OpenDecision        *api.WorkerDecision
 	OutcomeStatus       string
 	ResultID            string
 	LatestResultJobID   string

@@ -222,16 +222,9 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 			continue
 		}
 		snap.HasWorkerCycle = true
-		if !w.DecisionPending || b.sessions == nil || b.sessions.Decisions == nil {
-			continue
-		}
-		dec, ok, err := b.sessions.Decisions.Get(ctx, w.ChildSessionID)
-		if err != nil {
-			return snap, err
-		}
-		if ok && dec.WorkerID == w.Key.JobID {
+		if w.OpenDecision != nil && w.OpenDecision.WorkerID == w.Key.JobID {
 			snap.OpenDecisions = append(snap.OpenDecisions, watch.OpenWorkerDecisionFact{
-				WorkerHandle: w.Key.WorkerName, JobID: w.Key.JobID, Request: dec,
+				WorkerHandle: w.Key.WorkerName, JobID: w.Key.JobID, Request: *w.OpenDecision,
 			})
 		}
 	}

@@ -29,19 +29,19 @@ type M14State struct {
 
 // NewM14State reads branch state from the workspace package.
 func NewM14State(jobs JobLookup) M14State {
-	return M14State{Jobs: jobs, BranchOrigin: workspace.ReadBranchOrigin, BranchHolds: workspace.RoundStart, BranchState: workspace.BranchWorkspaceState}
+	return M14State{Jobs: jobs, BranchOrigin: workspace.ReadBranchOrigin, BranchHolds: workspace.BranchStartsFrom, BranchState: workspace.BranchWorkspaceState}
 }
 
-// PromotionUnsettled reports a landing still applying or rebasing.
+// PromotionUnsettled reports a landing still applying.
 func (s M14State) PromotionUnsettled(ctx context.Context, jobID string) (bool, error) {
 	task, ok, err := s.Jobs.ReadTask(ctx, strings.TrimSpace(jobID))
 	if err != nil || !ok {
 		return false, err
 	}
 	switch task.MergeStatus {
-	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
+	case api.WorkerMergeStatusApplying:
 		return true, nil
-	case api.WorkerMergeStatusPending, api.WorkerMergeStatusAborted, api.WorkerMergeStatusMerged,
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusAborted, api.WorkerMergeStatusMerged,
 		api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected, "":
 		return false, nil
 	default:

@@ -2,6 +2,7 @@ package workerrecords
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/db"
 )
@@ -140,13 +141,23 @@ func attachReplyMetadata(ctx context.Context, q *db.Queries, workerID string, ms
 	}
 	stateBySeq := make(map[int64]ReplyState, len(reqRows))
 	for _, r := range reqRows {
-		stateBySeq[r.Seq] = ReplyState(r.State)
+		st := ReplyState(r.State)
+		switch st {
+		case ReplyStateWaiting, ReplyStateAnswered, ReplyStateEnded:
+			stateBySeq[r.Seq] = st
+		default:
+			return fmt.Errorf("workerrecords: damaged reply request state %q on worker %s seq %d", r.State, workerID, r.Seq)
+		}
 	}
 	for i := range msgs {
 		if targets := repliesByMsg[msgs[i].Seq]; len(targets) > 0 {
 			msgs[i].ReplyTo = targets
 		}
-		if st, ok := stateBySeq[msgs[i].Seq]; ok {
+		st, hasReq := stateBySeq[msgs[i].Seq]
+		if msgs[i].NeedsReply != hasReq {
+			return fmt.Errorf("workerrecords: inconsistent reply state on worker %s seq %d (needs_reply=%t, has_request=%t)", workerID, msgs[i].Seq, msgs[i].NeedsReply, hasReq)
+		}
+		if hasReq {
 			msgs[i].ReplyState = st
 		}
 	}

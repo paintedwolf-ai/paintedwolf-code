@@ -83,10 +83,15 @@ func (b *BranchService) readBranchResult(row db.ListSessionWriteResultsRow, held
 		return
 	}
 	if result.Status != "" && row.WorkerID == "" && row.WorkspaceOverlayID == "" {
-		_, result.CheckpointID, _ = workspace.BranchCheckpoint(root)
+		if _, id, err := workspace.ReadBranchCheckpoint(root); err == nil {
+			result.CheckpointID = id
+		} else {
+			result.Unread = err
+			return
+		}
 	}
 	if result.CheckpointID == "" {
-		result.StartsFrom, result.Unread = workspace.RoundStart(root, func(checkpointID string) bool { return held[checkpointID] })
+		result.StartsFrom, result.Unread = workspace.BranchStartsFrom(root, func(checkpointID string) bool { return held[checkpointID] })
 	}
 }
 
@@ -126,7 +131,7 @@ func (s *MergeService) settledResults(ctx context.Context, task *api.WorkerTask)
 	}
 	landings, err := chat.Landings(task.ID)
 	if err != nil {
-		return ChatResults{}, err
+		return ChatResults{}, s.rejectLineageUnreadable(ctx, task, err)
 	}
 	for _, jobID := range landings {
 		other, ok := s.Queue.Get(jobID)
@@ -156,12 +161,28 @@ func (s *MergeService) landableResults(ctx context.Context, task *api.WorkerTask
 	}
 	line, err := chat.Of(task.ID)
 	if err != nil {
-		return ChatResults{}, err
+		return ChatResults{}, s.rejectLineageUnreadable(ctx, task, err)
 	}
 	if line.Obstacle != nil {
 		return ChatResults{}, s.rejectForObstacle(ctx, task.ID, line.Obstacle)
 	}
 	return chat, nil
+}
+
+func (s *MergeService) rejectLineageUnreadable(ctx context.Context, task *api.WorkerTask, cause error) error {
+	overlayID := task.ID
+	if handles := overlayHandles(ctx, s.Names, []string{task.ID}); len(handles) > 0 {
+		overlayID = handles[0]
+	}
+	data := map[string]any{
+		"overlay_id": overlayID,
+		"job_id":     task.ID,
+		"cause":      cause.Error(),
+	}
+	if task.WorkspaceRoot != "" {
+		data["path"] = task.WorkspaceRoot
+	}
+	return s.reject(ctx, policycode.OverlayResultUnreadable, data)
 }
 
 // rejectForObstacle names both results by handle, the form other calls accept.

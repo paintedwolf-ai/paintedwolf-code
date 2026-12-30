@@ -146,10 +146,10 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 	if !needsCoordinatorFacts(req.Conditions) {
 		return nil, nil, nil, nil
 	}
-	watchesAllWorkersIdle := false
+	needsGenerationGuard := false
 	for _, cond := range req.Conditions {
-		if cond.Kind == "all_workers_idle" {
-			watchesAllWorkersIdle = true
+		if cond.Kind == "all_workers_idle" || cond.Kind == "worker_decision_needed" {
+			needsGenerationGuard = true
 			break
 		}
 	}
@@ -158,7 +158,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 		return nil, nil, nil, err
 	}
 	var guard *awaitstore.ParentGenerationGuard
-	if watchesAllWorkersIdle && snap.HasParentGeneration && strings.TrimSpace(req.Owner.SessionID) != "" {
+	if needsGenerationGuard && snap.HasParentGeneration && strings.TrimSpace(req.Owner.SessionID) != "" {
 		guard = &awaitstore.ParentGenerationGuard{
 			ParentSessionID: strings.TrimSpace(req.Owner.SessionID),
 			Expected:        snap.ParentGeneration,

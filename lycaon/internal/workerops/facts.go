@@ -593,7 +593,7 @@ func (r Reader) landingUnsettled(ctx context.Context, jobID string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	if ok && (job.MergeStatus == api.WorkerMergeStatusApplying || job.MergeStatus == api.WorkerMergeStatusRebasing) {
+	if ok && job.MergeStatus == api.WorkerMergeStatusApplying {
 		return true, nil
 	}
 	if r.Landings == nil {

@@ -52,15 +52,17 @@ func buildRecordWorkerReading(
 	}
 
 	var latestJob *api.WorkerTask
+	var openDecision *api.WorkerDecision
 	if summary.LatestRound != nil {
 		if latestJob, err = readJob(ctx, req, summary.LatestRound.JobID); err != nil {
 			return WorkerReading{}, err
 		}
-		roundFacts, err := deriveRoundFacts(ctx, req, w.ChildSessionID, *summary.LatestRound, latestJob)
+		roundFacts, dec, err := deriveRoundFacts(ctx, req, w.ChildSessionID, *summary.LatestRound, latestJob)
 		if err != nil {
 			return WorkerReading{}, err
 		}
 		f.Latest = roundFacts
+		openDecision = dec
 	}
 	if req.Facts.Readiness != nil && !f.Closed {
 		recovery, err := req.Facts.Readiness(ctx, actor, w.ID)
@@ -113,6 +115,7 @@ func buildRecordWorkerReading(
 
 	if f.Latest != nil {
 		wr.DecisionPending = f.Latest.DecisionPending
+		wr.OpenDecision = openDecision
 		wr.ApprovalWait = f.Latest.ApprovalWait
 		wr.Parked = f.Latest.Parked
 		wr.Queued = f.Latest.Queued
@@ -217,30 +220,35 @@ func deriveRoundFacts(
 	childSessionID string,
 	latest workerrecords.Round,
 	job *api.WorkerTask,
-) (*workerstate.Round, error) {
+) (*workerstate.Round, *api.WorkerDecision, error) {
 	out := &workerstate.Round{Settled: latest.SettledAt != ""}
 	if out.Settled {
 		if job != nil {
 			out.Reported = workercompletion.IsLegStatus(api.WorkerTaskLegStatus(*job))
 		}
-		return out, nil
+		return out, nil, nil
 	}
+	var openDecision *api.WorkerDecision
 	if childSessionID != "" && req.Facts.Decisions != nil {
 		dec, ok, err := req.Facts.Decisions.Get(ctx, childSessionID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		out.DecisionPending = ok && dec.WorkerID == latest.JobID
+		if ok && dec.WorkerID == latest.JobID {
+			out.DecisionPending = true
+			copied := dec
+			openDecision = &copied
+		}
 	}
 	if job != nil {
 		if err := applyRoundJobStatus(ctx, req, job, out); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if childSessionID != "" && req.Facts.ApprovalWait != nil {
 		out.ApprovalWait = req.Facts.ApprovalWait(ctx, childSessionID)
 	}
-	return out, nil
+	return out, openDecision, nil
 }
 
 func applyRoundJobStatus(ctx context.Context, req ReadParentRequest, task *api.WorkerTask, round *workerstate.Round) error {

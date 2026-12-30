@@ -305,7 +305,10 @@ type OverlayRejectOutcome struct {
 	// carried these changes.
 	Later []string `json:"later_overlay_ids,omitempty"`
 	// Orphaned names the stacked results the rejection orphaned.
-	Orphaned       []string `json:"orphaned_overlay_ids,omitempty"`
+	Orphaned []string `json:"orphaned_overlay_ids,omitempty"`
+	// Unchecked names open results whose lineage could not be read, so the
+	// rejection left them open.
+	Unchecked      []string `json:"unchecked_overlay_ids,omitempty"`
 	CleanupPending bool     `json:"cleanup_pending,omitempty"`
 	ResultWorkerState
 }
