@@ -162,14 +162,17 @@ func verifyAdmittedTmpAndSlashDualMount(t *testing.T, rt Runtime, backend Backen
 			ExecutionID: id,
 			Mode:        ModeCode,
 			CWD:         "/tmp",
-			Code: `import os
+			Code: `import os, time
 assert open("/tmp/admitted.txt").read() == "from-admitted-tmp"
 assert open("/root_marker.txt").read() == "from-slash-root"
 td = os.environ["TMPDIR"]
 assert td != "/tmp", f"private temp must not mount over /tmp: {td}"
+token = "` + id + `"
 p = os.path.join(td, "priv.txt")
-open(p, "w").write("private-ok")
-assert open(p).read() == "private-ok"
+open(p, "w").write(token)
+time.sleep(0.05)
+got = open(p).read()
+assert got == token, f"private temp file collided: got={got!r} want={token!r}"
 print("dual-mount-ok")
 `,
 			Mounts: []MountSpec{
