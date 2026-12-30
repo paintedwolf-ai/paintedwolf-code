@@ -87,16 +87,9 @@ func (r *ToolApprovalCoalesce) waitReservation(ready chan struct{}, wait time.Du
 }
 
 // Begin consults the exact pending action identity. A Mint caller
-// follows RequestCheckpoint with RegisterPending, or AbortMint if the request fails.
-func (r *ToolApprovalCoalesce) Begin(chatSessionID, grantKey string) (ToolApprovalCoalesceBegin, string, error) {
-	action, existingID, _, err := r.BeginReservation(chatSessionID, grantKey)
-	return action, existingID, err
-}
-
-// BeginReservation consults the exact pending action identity and returns a
-// monotonic reservation token when Mint is granted so late RegisterPendingFor
-// or AbortMintFor calls cannot clobber a newer reservation.
-func (r *ToolApprovalCoalesce) BeginReservation(chatSessionID, grantKey string) (ToolApprovalCoalesceBegin, string, uint64, error) {
+// receives a monotonic reservation token to pass to RegisterPending or AbortMint
+// so a late answer cannot touch a newer reservation.
+func (r *ToolApprovalCoalesce) Begin(chatSessionID, grantKey string) (ToolApprovalCoalesceBegin, string, uint64, error) {
 	chat, err := identitykey.Of(chatSessionID)
 	if err != nil {
 		return ToolApprovalCoalesceMint, "", 0, ErrNoChatSession
@@ -167,16 +160,10 @@ func waitForMintReservation(ready chan struct{}, wait time.Duration) {
 	}
 }
 
-// RegisterPending records checkpointID for grantKey after a successful mint.
-// It refuses to overwrite a checkpoint that is already registered for grantKey.
-func (r *ToolApprovalCoalesce) RegisterPending(chatSessionID, grantKey, checkpointID, toolCallID string) {
-	r.RegisterPendingFor(chatSessionID, grantKey, 0, checkpointID, toolCallID)
-}
-
-// RegisterPendingFor records checkpointID for grantKey only if no other
+// RegisterPending records checkpointID for grantKey only if no other
 // checkpoint is already registered and, when reservationID is non-zero, the
 // current unfilled reservation still matches reservationID.
-func (r *ToolApprovalCoalesce) RegisterPendingFor(chatSessionID, grantKey string, reservationID uint64, checkpointID, toolCallID string) bool {
+func (r *ToolApprovalCoalesce) RegisterPending(chatSessionID, grantKey string, reservationID uint64, checkpointID, toolCallID string) bool {
 	chat, err := identitykey.Of(chatSessionID)
 	if r == nil || err != nil {
 		return false
@@ -267,14 +254,9 @@ func closeReady(ready chan struct{}) {
 	}
 }
 
-// AbortMint clears an unfilled exact-action reservation after Begin returned Mint.
-func (r *ToolApprovalCoalesce) AbortMint(chatSessionID, grantKey string) {
-	r.AbortMintFor(chatSessionID, grantKey, 0)
-}
-
-// AbortMintFor clears an unfilled exact-action reservation only when its
+// AbortMint clears an unfilled exact-action reservation only when its
 // reservation token matches reservationID (or when reservationID is 0).
-func (r *ToolApprovalCoalesce) AbortMintFor(chatSessionID, grantKey string, reservationID uint64) {
+func (r *ToolApprovalCoalesce) AbortMint(chatSessionID, grantKey string, reservationID uint64) {
 	chat, err := identitykey.Of(chatSessionID)
 	if r == nil || err != nil {
 		return

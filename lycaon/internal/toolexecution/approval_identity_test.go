@@ -30,9 +30,9 @@ type identityCoalescer struct {
 	called bool
 }
 
-func (c *identityCoalescer) Begin(string, string) (approvalstate.ToolApprovalCoalesceBegin, string, error) {
+func (c *identityCoalescer) Begin(string, string) (approvalstate.ToolApprovalCoalesceBegin, string, uint64, error) {
 	c.called = true
-	return approvalstate.ToolApprovalCoalesceMint, "", nil
+	return approvalstate.ToolApprovalCoalesceMint, "", 0, nil
 }
 
 func TestApprovalRejectsUnencodableIdentityBeforeCoalescing(t *testing.T) {
