@@ -13,12 +13,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -27,119 +25,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
-func mergeComplete(assessment PromoteAssessment) bool {
-	return len(assessment.CleanPaths) == 0 && len(assessment.Conflicts) == 0
-}
-
-func remainingPromoteWork(assessment PromoteAssessment, applied []string) PromoteAssessment {
-	done := map[string]struct{}{}
-	for _, p := range applied {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			done[p] = struct{}{}
-		}
-	}
-	mergeByPath := map[string]PromoteMergeResult{}
-	for _, mr := range assessment.MergeResults {
-		mergeByPath[mr.Path] = mr
-	}
-	deleted := map[string]struct{}{}
-	for _, p := range assessment.DeletedPaths {
-		deleted[p] = struct{}{}
-	}
-	var out PromoteAssessment
-	for _, p := range assessment.CleanPaths {
-		if _, ok := done[p]; !ok {
-			out.CleanPaths = append(out.CleanPaths, p)
-			if snapshot, ok := assessment.primary[p]; ok {
-				if out.primary == nil {
-					out.primary = make(map[string]promotePrimarySnapshot)
-				}
-				out.primary[p] = snapshot
-			}
-			if _, isDel := deleted[p]; isDel {
-				out.DeletedPaths = append(out.DeletedPaths, p)
-			}
-			if mr, ok := mergeByPath[p]; ok {
-				out.MergeResults = append(out.MergeResults, mr)
-			}
-		}
-	}
-	for _, c := range assessment.Conflicts {
-		if _, ok := done[c.Path]; !ok {
-			out.Conflicts = append(out.Conflicts, c)
-		}
-	}
-	return out
-}
-
-// unlandedPromotePaths names what a promotion result still leaves to land.
-func unlandedPromotePaths(out api.WorkerMergeResult) []string {
-	paths := append([]string(nil), out.CleanPaths...)
-	for _, conflict := range out.Conflicts {
-		paths = append(paths, conflict.Path)
-	}
-	return paths
-}
-
-// composedPromoteResult is the single composed view of a checkpoint-backed
-// result (folding any unlanded parent checkpoints) or legacy overlay paths,
-// shared by preview, paths, change list, and drop closure.
-type composedPromoteResult struct {
-	hasCheckpoint bool
-	manifest      checkpoint.Manifest
-	paths         []string
-	entries       []workercompletion.ChangedEntry
-	// carried names the jobs whose changes the manifest includes besides its own.
-	carried []string
-}
-
-func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (composedPromoteResult, error) {
-	if s == nil || task == nil {
-		return composedPromoteResult{}, nil
-	}
-	store, manifest, promoter, hasCP, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
-	if err != nil {
-		return composedPromoteResult{}, err
-	}
-	if !hasCP {
-		paths, pErr := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
-		if pErr != nil {
-			return composedPromoteResult{}, pErr
-		}
-		return composedPromoteResult{hasCheckpoint: false, paths: paths}, nil
-	}
-	effective := manifest
-	var carried []string
-	if len(manifest.ParentCheckpoints) > 0 {
-		plan, pErr := s.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter, nil)
-		if pErr != nil {
-			return composedPromoteResult{}, pErr
-		}
-		effective = plan.EffectiveManifest
-		line, lErr := chat.Of(task.ID)
-		if lErr != nil {
-			return composedPromoteResult{}, lErr
-		}
-		for _, r := range line.Unlanded {
-			carried = append(carried, r.JobID)
-		}
-	}
-	entries, err := session.InspectManifestChangedEntries(ctx, task, roots, store, effective)
-	if err != nil {
-		return composedPromoteResult{}, err
-	}
-	return composedPromoteResult{
-		hasCheckpoint: true,
-		manifest:      effective,
-		carried:       carried,
-		paths:         workercompletion.EntryPaths(entries),
-		entries:       entries,
-	}, nil
-}
-
 // ResultFiles returns the normalized workspace paths that landing task would
-// change, folding any unlanded parent checkpoints through resolveComposedResult.
+// change, folding any unlanded parent checkpoints through the landing plan.
 func (s *MergeService) ResultFiles(ctx context.Context, task *api.WorkerTask) (overlayplan.ResultFiles, error) {
 	if s == nil || task == nil {
 		return overlayplan.ResultFiles{}, nil
@@ -164,11 +51,11 @@ func (s *MergeService) jobPromotePaths(ctx context.Context, chat ChatResults, ta
 		return nil, nil
 	}
 	roots := s.taskRootRefs(ctx, task)
-	composed, err := s.resolveComposedResult(ctx, chat, task, roots, checkpointID)
+	entries, _, err := s.inspectPromotePlan(ctx, chat, task, roots, checkpointID)
 	if err != nil {
 		return nil, err
 	}
-	return composed.paths, nil
+	return workercompletion.EntryPaths(entries), nil
 }
 
 func unionPromotePaths(groups ...[]string) []string {
