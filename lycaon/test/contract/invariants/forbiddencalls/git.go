@@ -553,7 +553,7 @@ func checkPrivateGitBinding(r *invariants.Run) {
 					}
 				}
 			}
-			r.ReportAt(ref.Pos, f.Site(ref.Pos), "prepare private Git through tools.PrepareGitView with the recorded worker branch")
+			r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "prepare private Git through tools.PrepareGitView with the recorded worker branch")
 		}, invariants.Identity{Pkg: pkg, Name: "PrepareManagerViewOperation"}, invariants.Identity{Pkg: pkg, Name: "PrepareViewGitOperation"})
 	}
 	r.Expect(uses, "private Git preparation through the worker branch binding")

@@ -108,12 +108,13 @@ var agentDoors = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, fs+"/privategit") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall || !r.Exempt(f.Site(ref.Pos)) {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "private Git commands must keep the worker launch")
+				id := invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}
+				if ref.Use != invariants.RefCall || !r.Exempt(id) {
+					r.ReportAt(ref.Pos, id, "private Git commands must keep the worker launch")
 				}
 			}, invariants.Identity{Pkg: r.Go().Module + "/internal/gitexec", Name: "WithHostPurpose"})
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "private Git must leave worker file capture to the view")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "private Git must leave worker file capture to the view")
 			}, forbidden...)
 		}
 	},
