@@ -12,6 +12,7 @@ func TestCompletenessRulesValidateClosedReasons(t *testing.T) {
 		LedgerWindow:      {ReasonSettling, ReasonUnrecordedHistory, ReasonLedgerUnavailable, ReasonWithheld, ReasonNotRetained, ReasonBudget},
 		GitHistory:        {ReasonShallowHistory, ReasonLedgerUnavailable, ReasonBudget},
 		InventoryRevision: {ReasonInventoryRevisionMoved, ReasonSettling, ReasonWithheld, ReasonNotRetained, ReasonNotCompleted, ReasonNotStarted, ReasonBudget},
+		HostSnapshot:      {ReasonUnobserved, ReasonBudget},
 	}
 	for _, rule := range completenessRules {
 		allowed := map[IncompleteReason]bool{}

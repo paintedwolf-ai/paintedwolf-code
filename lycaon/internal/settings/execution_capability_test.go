@@ -113,3 +113,35 @@ func TestExecutionCapabilityCannotBecomeDurablePolicy(t *testing.T) {
 		t.Fatal("task permission became authorable durable policy")
 	}
 }
+
+// Approval to control processes also answers a listing of the host's
+// processes, and nothing else answers for a wider permission.
+func TestProcessControlAlsoAnswersAListing(t *testing.T) {
+	listing := hitl.ActionExecution{ProcessAccess: gate.ProcessAccessList}
+	signal := hitl.ActionExecution{ProcessAccess: gate.ProcessAccessSignal}
+	control := hitl.ActionExecution{Contained: hitl.Contained{ProcessControl: true}}
+	for _, tc := range []struct {
+		held   hitl.ExecutionCapability
+		asked  hitl.ActionExecution
+		covers bool
+	}{
+		{hitl.ExecutionCapabilityProcessControl, listing, true},
+		{hitl.ExecutionCapabilityProcessList, listing, true},
+		{hitl.ExecutionCapabilityCredentialStore, listing, false},
+		{hitl.ExecutionCapabilityProcessList, control, false},
+		{hitl.ExecutionCapabilityProcessControl, signal, false},
+		{hitl.ExecutionCapabilityProcessList, signal, false},
+	} {
+		action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command"}, Scope: hitl.ActionScope{SessionID: "chat"}, Execution: tc.asked}
+		approvals := ladderGate(t)
+		approvals.grants.put(hitl.ApprovalGrant{ID: "grant", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryExecutionCapability, Pattern: string(tc.held)}})
+		if got := approvals.executionCapabilityCovers(action); got != tc.covers {
+			t.Errorf("a chat grant of %s covers %+v: %t", tc.held, tc.asked, got)
+		}
+		action.Execution.AuthorizedExecutionCapabilities = []string{string(tc.held)}
+		if got := ladderGate(t).executionCapabilityCovers(action); got != tc.covers {
+			t.Errorf("an approved call with %s covers %+v: %t", tc.held, tc.asked, got)
+		}
+	}
+}

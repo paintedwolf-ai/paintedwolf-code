@@ -15,6 +15,7 @@ const (
 	ReasonShallowHistory         IncompleteReason = "shallow_history"
 	ReasonLedgerUnavailable      IncompleteReason = "ledger_unavailable"
 	ReasonInventoryRevisionMoved IncompleteReason = "inventory_revision_moved"
+	ReasonUnobserved             IncompleteReason = "unobserved"
 	ReasonBudget                 IncompleteReason = "budget"
 	// ReasonWithheld says that rows this reader may not see were left out. It
 	// never says which.
@@ -36,6 +37,7 @@ var incompleteReasons = []IncompleteReason{
 	ReasonShallowHistory,
 	ReasonLedgerUnavailable,
 	ReasonInventoryRevisionMoved,
+	ReasonUnobserved,
 	ReasonBudget,
 	ReasonWithheld,
 	ReasonNotRetained,
@@ -68,6 +70,8 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable
 	case InventoryRevision:
 		return r == ReasonInventoryRevisionMoved || r == ReasonSettling || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonNotCompleted || r == ReasonNotStarted
+	case HostSnapshot:
+		return r == ReasonUnobserved
 	default:
 		return false
 	}

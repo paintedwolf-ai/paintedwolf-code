@@ -135,7 +135,8 @@ type Request struct {
 	// contains, instead of only taking it from another relation's row.
 	Stated []string
 	// Columns names the columns the statement reads, or is nil when they are
-	// not known. A reader may leave any other column empty.
+	// not known. A reader may leave any other column empty, and reports a
+	// missing fact only where it was asked for.
 	Columns map[string]bool
 	// First is set when the statement needs only the first rows of an order.
 	// SQLite still orders and limits the rows, so a reader may ignore it.

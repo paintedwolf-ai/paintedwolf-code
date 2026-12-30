@@ -2,11 +2,15 @@ package toolexecution
 
 import (
 	"context"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -102,6 +106,43 @@ func (e *ProcessAuthority) executionCapabilityAction(ctx context.Context, tool s
 	return action
 }
 
+// CapabilityStandings reports where the session stands on every
+// capability_request field, by the policy that would answer a request.
+// offered are the fields this agent's process tools accept.
+func (e *ProcessAuthority) CapabilityStandings(ctx context.Context, tc tools.ToolContext, offered []string) ([]capabilitygrants.Standing, error) {
+	e.Boundary.applySessionListenGrant(ctx, &tc)
+	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
+	sandboxed := tc
+	sandboxed.Execution.HostExecution = false
+	call := capabilitygrants.Call{
+		Confined:      e.executionCapabilityAction(ctx, "command", map[string]any{}, sandboxed).Execution.Contained.FSJailed,
+		Request:       e.Boundary.actionConfineRequest(ctx, tc),
+		HostResources: len(tc.Host.HostResources) > 0, HostProcesses: tc.ObservesHostProcesses(),
+		Offered: offered,
+	}
+	if approvals := e.Approvals.approvalGate; approvals != nil {
+		call.Live = capabilitygrants.LiveScopes(approvals.ListGrants(tc.ChatSessionID()), tc.Identity.ProjectID, time.Now())
+	}
+	return call.Standings(func(capability toolcontract.Capability) (*hitl.ApprovalResult, error) {
+		return e.executionVerdict(ctx, tc, capability)
+	})
+}
+
+// executionVerdict is policy's answer to a command that requests one
+// capability, or nil for a field whose answer needs a target.
+func (e *ProcessAuthority) executionVerdict(ctx context.Context, tc tools.ToolContext, capability toolcontract.Capability) (*hitl.ApprovalResult, error) {
+	if capability == toolcontract.CapabilityDirectIP {
+		return e.Capabilities.directIPVerdict(ctx, tc)
+	}
+	tc.Execution.ProcessControl = capability == toolcontract.CapabilityProcessControl
+	tc.Execution.CredentialStore = capability == toolcontract.CapabilityCredentialStore
+	tc.Execution.HostExecution = capability == toolcontract.CapabilityHostExecution
+	if !tc.Execution.ProcessControl && !tc.Execution.CredentialStore && !tc.Execution.HostExecution {
+		return nil, nil
+	}
+	return e.Approvals.evaluatePreSpawn(ctx, e.executionCapabilityAction(ctx, "command", map[string]any{}, tc))
+}
+
 func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action hitl.ProposedAction, tc tools.ToolContext, result *hitl.ApprovalResult) error {
 	subject, targetKind, title, impact, consequence := executionCapabilityCopy(tc.Execution.HostExecution, tc.Execution.CredentialStore && !tc.Execution.ProcessControl)
 	targets := []hitl.ApprovalTarget{{Kind: targetKind, Label: action.Presentation.Command}}
@@ -111,13 +152,17 @@ func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action 
 		who = hitl.WhoAgentAction
 		title, impact, consequence = hitl.ProcessSignalTitle, hitl.ProcessSignalWhat, hitl.ProcessSignalIfWrong
 		targets = action.Execution.ProcessTargets
-		if action.Execution.ProcessAccess == "list" {
+		if action.Execution.ProcessAccess == gate.ProcessAccessList {
 			title, impact, consequence = hitl.ProcessListTitle, hitl.ProcessListWhat, hitl.ProcessListIfWrong
 		} else {
 			subject = hitl.ApprovalSubjectActionSet
 		}
 	}
-	options := []hitl.ApprovalOption{hitl.CurrentActionOption()}
+	once := hitl.CurrentActionOption()
+	if action.Execution.ProcessAccess == gate.ProcessAccessList {
+		once.Coverage, once.ReaskWhen = hitl.CoverageRestOfThisCall, hitl.ReaskWhenCallRunsAgain
+	}
+	options := []hitl.ApprovalOption{once}
 	offers := e.Approvals.grantOffers(action, result)
 	for _, offer := range offers {
 		options = append(options, hitl.GrantOption(offer))

@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 32163d377d6c3a1fcf1cb99bdbd403905ac00a3426aa47dc57b1a0e24e96fc2f
+DDL SHA-256 1d3487788116f231a95d4e0117ebc24976793e804e04ab4a79ba2671857bd38e
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -438,7 +438,7 @@ CREATE TABLE message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, 
 ## records.observations
 
 ```sql
-CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, kind TEXT NOT NULL, shape TEXT, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
+CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, kind TEXT NOT NULL, shape TEXT, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT /* when the host recorded it; NULL when an earlier release kept no time */, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
 ```
 
 ## records.observation_lines
@@ -498,13 +498,13 @@ CREATE TABLE worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT N
 ## records.worker_paths
 
 ```sql
-CREATE TABLE worker_paths(task_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(task_id,root_id,path,kind));
+CREATE TABLE worker_paths(task_id TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(task_id,root_id,path,kind));
 ```
 
 ## records.path_reservations
 
 ```sql
-CREATE TABLE path_reservations(path TEXT NOT NULL, task_id TEXT NOT NULL, leg_label TEXT, PRIMARY KEY(path,task_id));
+CREATE TABLE path_reservations(path TEXT NOT NULL, root_id TEXT, task_id TEXT NOT NULL, leg_label TEXT, PRIMARY KEY(path,task_id));
 ```
 
 ## records.overlay_paths
@@ -552,31 +552,31 @@ CREATE TABLE host_resources(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, na
 ## records.sandbox_roots
 
 ```sql
-CREATE TABLE sandbox_roots(path TEXT NOT NULL, access TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(path,access));
+CREATE TABLE sandbox_roots(path TEXT NOT NULL /* what the sandbox was opened for; other paths may be readable too */, access TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(path,access));
 ```
 
 ## records.grants
 
 ```sql
-CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER NOT NULL);
+CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL /* for a command; a rule may still refuse the target of a requestable one */, scope TEXT, ask_required INTEGER /* NULL when it depends on the target */);
 ```
 
 ## records.processes
 
 ```sql
-CREATE TABLE processes(pid INTEGER NOT NULL PRIMARY KEY, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, owned INTEGER NOT NULL, job_id TEXT, started_at TEXT);
+CREATE TABLE processes(pid INTEGER NOT NULL /* only what this session started, unless the call requests process_control */, incarnation TEXT NOT NULL /* tells this process from others that had its pid */, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT, owned INTEGER /* NULL when the host hides what started it */, job_id TEXT, started_at TEXT, cpu_ms INTEGER, resident_bytes INTEGER, captured_at TEXT NOT NULL, PRIMARY KEY(pid,incarnation));
 ```
 
 ## records.listening_ports
 
 ```sql
-CREATE TABLE listening_ports(port INTEGER NOT NULL, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, owned INTEGER NOT NULL, job_id TEXT, PRIMARY KEY(port,protocol,address));
+CREATE TABLE listening_ports(port INTEGER NOT NULL /* only this session's, unless the call requests process_control; no row does not mean it is free */, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, incarnation TEXT, owned INTEGER, job_id TEXT, captured_at TEXT NOT NULL, PRIMARY KEY(port,protocol,address,pid));
 ```
 
 ## records.system_info
 
 ```sql
-CREATE TABLE system_info(os TEXT NOT NULL, arch TEXT NOT NULL, os_version TEXT NOT NULL, cpu_count INTEGER NOT NULL, memory_bytes INTEGER NOT NULL);
+CREATE TABLE system_info(os TEXT NOT NULL, arch TEXT, os_version TEXT, cpu_count INTEGER, memory_bytes INTEGER);
 ```
 
 ## records.command_results
@@ -594,7 +594,7 @@ CREATE TABLE endpoint_readiness(target TEXT NOT NULL, protocol TEXT NOT NULL, me
 ## records.coverage
 
 ```sql
-CREATE TABLE coverage(relation TEXT NOT NULL, reason TEXT NOT NULL, subject TEXT, count INTEGER NOT NULL);
+CREATE TABLE coverage(relation TEXT NOT NULL, reason TEXT NOT NULL, subject TEXT, count INTEGER NOT NULL /* how much is missing; 1 when the number is not known */);
 ```
 
 ## records.costs

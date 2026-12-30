@@ -16,7 +16,7 @@ func TestProcessFormattingDoesNotFabricateStatisticsOrOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse columns: %v", err)
 	}
-	writePsCustomFormat(&out, cols, []hostprocess.VisibleProcess{p}, nil,
+	writePsCustomFormat(t.Context(), &out, cols, []hostprocess.VisibleProcess{p}, nil,
 		map[int]jobStatus{41: {Handle: "stale", Process: hostprocess.Process{PID: 41, Instance: "reused"}}}, &SessionJobs{})
 	if got, want := out.String(), "41 9 12 - - - - - - worker input\n"; got != want {
 		t.Fatalf("snapshot row = %q; want %q", got, want)

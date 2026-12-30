@@ -175,7 +175,7 @@ func (f jobBuiltin) Invoke(ctx context.Context, request commandprogram.Operation
 	return f(ctx, request, streams)
 }
 
-type hostedBody func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)
+type hostedBody func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)
 
 // preparedHostBuiltin binds inputs before the host records an owner start.
 func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(commandprogram.OperationRequest, commandprogram.BoundArgv) (hostedBody, error)) NativeOperation {
@@ -188,9 +188,7 @@ func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(co
 		if err != nil {
 			return NativePrepared{}, err
 		}
-		return NativePrepared{Review: bound.Review(spec.Name), Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return body(ctx, streams)
-		}}, nil
+		return NativePrepared{Review: bound.Review(spec.Name), Invoke: body}, nil
 	}}
 }
 
@@ -298,7 +296,7 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 		if _, _, ok := jobSignal(signal); !ok {
 			return nil, refuseSignal(spec.Name, spec.Argv, signal)
 		}
-		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			for _, handle := range targets {
 				if err := jobs.Signal(ctx, handle, signal); err != nil {
 					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {

@@ -569,10 +569,6 @@ func registerCommandToolsWithPython(
 	commandStopTool **command.CommandStopTool,
 	pythonRunner **portablePythonRunner,
 ) error {
-	service, err := hostprocess.New()
-	if err != nil {
-		return err
-	}
 	ft := command.NewCommandFailureTracker()
 	pyHandler := &portablePythonRunner{service: pythonSvc, boundary: boundary}
 	if pythonRunner != nil {
@@ -583,7 +579,7 @@ func registerCommandToolsWithPython(
 		Boundary:       boundary,
 		Supervisor:     &command.ProgramSupervisor{},
 		Evaluate:       commandprogram.Evaluate,
-		Ports:          service,
+		Ports:          hostprocess.New(),
 		FailureTracker: ft,
 		PortablePython: pyHandler,
 	}

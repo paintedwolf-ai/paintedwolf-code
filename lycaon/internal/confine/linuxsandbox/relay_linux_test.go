@@ -163,7 +163,7 @@ func runRelaunchErrorMarkerHelper() int {
 	var openBeforeClose bool
 	relaunchErr := func() error {
 		defer func() { _ = marker.Close() }()
-		_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{}"), Network{Mode: NetworkDeny}, marker, nil, nil)
+		_, _, _, err := Relaunch("/nonexistent/lycaon-helper", nil, []byte("{}"), Network{Mode: NetworkDeny}, Channels{Marker: marker})
 		runtime.GC()
 		runtime.GC()
 		_, fdErr := unix.FcntlInt(uintptr(dupFD), unix.F_GETFD, 0)

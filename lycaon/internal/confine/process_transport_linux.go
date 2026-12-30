@@ -15,6 +15,23 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// launchHelperReport returns what tells the host the sandbox's own processes,
+// over the pipe that later confirms the program. It is nil without that pipe.
+func launchHelperReport() (func(pids []int), error) {
+	if helperPinnedReadyFDArg < 0 {
+		return nil, nil
+	}
+	fd, err := unix.FcntlInt(uintptr(helperPinnedReadyFDArg), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("launch helper report: %w", err)
+	}
+	// The host reads the pipe to its end, so this end closes with the report.
+	return func(pids []int) {
+		_, _ = unix.Write(fd, launchHelpersRecord(pids))
+		_ = unix.Close(fd)
+	}, nil
+}
+
 func pinnedNamespaceTransport(args []string) ([]string, []*os.File, error) {
 	if helperPinnedReadyFDArg < 0 {
 		return args, nil, nil

@@ -171,6 +171,7 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 		}
 		return nil
 	}
+	inputs.AttributeTo(boundary)
 	release, err := confine.BindProcessInputs(ctx, cmd, inputs, selected, name, args, final.Env, check)
 	if err != nil {
 		cancel()

@@ -55,6 +55,8 @@ const (
 	ReaskWhenActionRunsAgain        = "the action runs again"
 	ReaskWhenQuietRevoked           = "Revoke it in Saved approvals, or start a new chat"
 	CoverageOnlyThisExactAction     = "only this exact action"
+	CoverageRestOfThisCall          = "every such listing until this call ends"
+	ReaskWhenCallRunsAgain          = "another call lists host processes"
 	CoverageOnlyExactActionArgs     = "only this exact action and arguments, apart from time limits and output framing"
 	CoverageOnlyEnumeratedActions   = "only the enumerated actions shown here"
 	ReaskWhenDifferentPath          = "a different path, direction, or project"
@@ -161,8 +163,8 @@ const (
 )
 
 const (
-	ProcessControlWhat     = "This command can signal processes outside its sandbox. Filesystem and network restrictions remain applied; individual signal targets are not observed."
-	ProcessControlIfWrong  = "It can interrupt processes your account may signal, including Painted Wolf Code and other tasks."
+	ProcessControlWhat     = "This command can signal processes outside its sandbox, and list the names, owners, resource use and open ports of other programs on this machine. Filesystem and network restrictions remain applied; individual signal targets are not observed."
+	ProcessControlIfWrong  = "It can interrupt processes your account may signal, including Painted Wolf Code and other tasks. What it lists can reveal other applications and work on this machine."
 	CredentialStoreWhat    = "This command can read credentials from the operating system's credential store. Filesystem, write, and network restrictions remain applied."
 	CredentialStoreIfWrong = "It can read saved logins and tokens that your account's credential store permits without an interactive prompt."
 	HostExecutionWhat      = "This command runs outside the command sandbox. Filesystem access, network destinations, and process effects are not restricted by that sandbox."
@@ -171,8 +173,8 @@ const (
 
 const (
 	ProcessListTitle     = "Inspect host processes"
-	ProcessListWhat      = "Reads process names, executable paths, owners, and process identities from this machine. Arguments and environment are not read."
-	ProcessListIfWrong   = "Process metadata can reveal other applications and work on this machine."
+	ProcessListWhat      = "Lists the names, owners, process IDs and open ports of other programs on this machine. Arguments and environment are not read."
+	ProcessListIfWrong   = "What it lists can reveal other applications and work on this machine."
 	ProcessSignalTitle   = "Signal processes this session started"
 	ProcessSignalWhat    = "Sends the requested signal to these exact process instances. The host rechecks identity before signaling; it does not signal by name or process group."
 	ProcessSignalIfWrong = "Signals can interrupt work or discard unsaved data. A delivered signal does not mean the process has exited."

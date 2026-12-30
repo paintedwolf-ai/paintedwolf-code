@@ -142,10 +142,11 @@ func startPerformer(fs Filesystem) error {
 		_ = unix.Close(pair[1])
 		return fmt.Errorf("performer stdio: %w", err)
 	}
+	process := -1
 	pid, err := syscall.ForkExec("/proc/self/exe", []string{"pw-confine-performer", PerformerFlag}, &syscall.ProcAttr{
 		Env:   coverageEnvironment(),
 		Files: []uintptr{uintptr(devnull), uintptr(devnull), 2, uintptr(pair[1])},
-		Sys:   &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL},
+		Sys:   &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, PidFD: &process},
 	})
 	_ = unix.Close(devnull)
 	_ = unix.Close(pair[1])
@@ -153,6 +154,12 @@ func startPerformer(fs Filesystem) error {
 		return fmt.Errorf("start performer: %w", err)
 	}
 	performerPID = pid
+	// The outer helper knows the performer by its handle: its number here is another one there.
+	err = sendHandoff(handoff{Kind: handoffPerformerProcess}, process)
+	_ = unix.Close(process)
+	if err != nil {
+		return fmt.Errorf("hand off performer process: %w", err)
+	}
 	if err := sendFloors(pair[0], floors); err != nil {
 		return fmt.Errorf("performer floors: %w", err)
 	}
