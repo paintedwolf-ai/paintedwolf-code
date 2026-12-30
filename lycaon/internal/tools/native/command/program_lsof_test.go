@@ -30,11 +30,8 @@ type lsofReview struct {
 
 func (r *lsofReview) install(f *programFixture) {
 	f.Configure = func(tc *tools.ToolContext) {
-		tc.Execution.ProcessReview = func(_ context.Context, operation string, processes []hostprocess.Process) error {
+		tc.Execution.ProcessReview = func(context.Context) error {
 			r.calls++
-			if operation != "list" || len(processes) != 0 {
-				return fmt.Errorf("unexpected review %s %v", operation, processes)
-			}
 			return r.err
 		}
 	}

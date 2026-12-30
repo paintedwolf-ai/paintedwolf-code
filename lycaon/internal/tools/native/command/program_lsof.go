@@ -89,7 +89,7 @@ func (o listenerInspection) inspect(ctx context.Context, query lineage.ListenerQ
 	case o.review == nil:
 		uninspected = fmt.Sprintf("lsof: port %d is held outside this session; host process inspection is unavailable here, so those holders were not inspected\n", query.Port)
 	default:
-		err := o.review(ctx, "list", nil)
+		err := o.review(ctx)
 		if err == nil {
 			shown = holders
 			break

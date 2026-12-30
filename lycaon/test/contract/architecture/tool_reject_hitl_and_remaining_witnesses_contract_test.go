@@ -264,7 +264,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		rejectinventory.Source{Function: executionPackage + ".isolationCheckpointReject", Target: rejectCarrier, Branch: "if =="})
 
 	execProcNoGate := newBatch6Executor(t, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
-		return "", tc.Execution.ProcessReview(ctx, "list", nil)
+		return "", tc.Execution.ProcessReview(ctx)
 	})
 	_, err = execProcNoGate.Invoke(ctx, "command", map[string]any{"command": "ps"}, baseTC)
 	witnesses.record(t,
