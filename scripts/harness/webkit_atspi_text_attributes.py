@@ -331,9 +331,33 @@ def run_scan(url: str) -> int:
                             totals["stale"] += 1
                             rescan_needed = True
                             break
-                        print(f"failed: {surface}: {probe_state['call']} on {probe_state['label']}: {error}", file=sys.stderr)
-                        print(f"  inside: {inside}", file=sys.stderr)
-                        return 1
+                        # On the last pass, confirm whether the same node still fails or went away / recovered.
+                        retry_state = {"call": "GetText", "label": label}
+                        try:
+                            totals["calls"] += probe_text_node(Atspi, node, label, retry_state)
+                            totals["stale"] += 1
+                            rescan_needed = True
+                            break
+                        except Exception as retry_error:  # noqa: BLE001
+                            ended = web_process_ended()
+                            if ended is None:
+                                refreshed_app = application()
+                                if refreshed_app is None:
+                                    return unverified(f"{surface}: the page left the accessibility bus")
+                                refreshed_objects: list[tuple[tuple[int, ...], object]] = []
+                                refreshed_unreadable: list[str] = []
+                                collect(refreshed_app, 0, refreshed_objects, (), refreshed_unreadable)
+                                if refreshed_unreadable:
+                                    return unverified(f"{surface}: unreadable accessibility subtree ({refreshed_unreadable[0]})")
+                                if not any(n is node for _, n in refreshed_objects):
+                                    totals["stale"] += 1
+                                    rescan_needed = True
+                                    break
+                            print(f"failed: {surface}: {retry_state['call']} on {retry_state['label']}: {retry_error}", file=sys.stderr)
+                            print(f"  inside: {inside}", file=sys.stderr)
+                            if ended is not None:
+                                print(f"  web process: {ended}", file=sys.stderr)
+                            return 1
                 if not rescan_needed:
                     totals["objects"] += len(objects)
                     reached.append(f"{surface} {len(objects)}")

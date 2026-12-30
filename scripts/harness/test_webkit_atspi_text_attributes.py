@@ -242,8 +242,27 @@ class WebKitAtspiTextAttributesTests(unittest.TestCase):
         app_deep = _FakeNode(_FakeAtspi.Role.APPLICATION, "Den", pid=4242, children=[ok_item, deep])
         self.assertEqual(self._run_with_desktop(lambda: _FakeNode("desktop", "desktop", children=[app_deep])), 2)
 
+    def test_different_node_going_away_on_each_pass_returns_unverified(self) -> None:
+        calls = {"count": 0}
+        ok_item = _FakeNode(_FakeAtspi.Role.LIST_ITEM, "ok", text=_FakeText("ok"))
 
-WebKitAtspiScannerTests = WebKitAtspiTextAttributesTests
+        def desktop_provider() -> _FakeNode:
+            calls["count"] += 1
+            if calls["count"] <= 3:
+                vanishing = _FakeNode(
+                    _FakeAtspi.Role.PARAGRAPH,
+                    f"transient-{calls['count']}",
+                    text=_FakeText("c", fail_on_attr=True),
+                )
+                app = _FakeNode(_FakeAtspi.Role.APPLICATION, "Den", pid=4242, children=[ok_item, vanishing])
+            else:
+                # On the final confirmation read, transient-3 has gone away.
+                app = _FakeNode(_FakeAtspi.Role.APPLICATION, "Den", pid=4242, children=[ok_item])
+            return _FakeNode("desktop", "desktop", children=[app])
+
+        with patch.object(scan, "SURFACES", [("s1", None)]):
+            rc = self._run_with_desktop(desktop_provider)
+        self.assertEqual(rc, 2)
 
 
 if __name__ == "__main__":
