@@ -106,7 +106,7 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 	unresolved := false
 	stopped := make(map[osprocess.Incarnation]bool, len(members))
 
-	if _, ok := aliveWitness(members, ops.incarnationAlive); ok {
+	if aliveWitness(members, ops.incarnationAlive) {
 		deadline := ops.now().Add(reapedStopWaitBudget)
 		settled := false
 		hadIncompleteScan := false
@@ -136,7 +136,7 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 
 			witness, alive := ops.sessionWitness(leader.PID, members)
 			if !alive {
-				if _, moved := aliveWitness(members, ops.incarnationAlive); moved {
+				if aliveWitness(members, ops.incarnationAlive) {
 					settled = allQuiesced && sessionEnded(leader, ops.processTable)
 				}
 				break
@@ -161,12 +161,12 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 					settled = true
 				}
 			case scanWitnessLost:
-				if _, stillAlive := aliveWitness(members, ops.incarnationAlive); stillAlive {
+				if aliveWitness(members, ops.incarnationAlive) {
 					continue
 				}
 			case scanListFailed, scanUncertain:
 				hadIncompleteScan = true
-				if _, stillAlive := aliveWitness(members, ops.incarnationAlive); stillAlive {
+				if aliveWitness(members, ops.incarnationAlive) {
 					continue
 				}
 				unresolved = true
@@ -176,7 +176,7 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 		if !settled {
 			if hadIncompleteScan {
 				unresolved = true
-			} else if _, alive := aliveWitness(members, ops.incarnationAlive); alive {
+			} else if aliveWitness(members, ops.incarnationAlive) {
 				unresolved = true
 			}
 		}
@@ -210,13 +210,13 @@ func awaitStoppedOrExited(inc osprocess.Incarnation, deadline time.Time, ops gua
 	}
 }
 
-func aliveWitness(members []osprocess.Incarnation, alive func(osprocess.Incarnation) bool) (osprocess.Incarnation, bool) {
+func aliveWitness(members []osprocess.Incarnation, alive func(osprocess.Incarnation) bool) bool {
 	for _, inc := range members {
 		if alive(inc) {
-			return inc, true
+			return true
 		}
 	}
-	return osprocess.Incarnation{}, false
+	return false
 }
 
 // A known process can change sessions. It still needs to end, but it no
