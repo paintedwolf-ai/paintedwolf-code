@@ -63,6 +63,10 @@ class StapleTests(unittest.TestCase):
         execute = Mock(side_effect=subprocess.TimeoutExpired("xcrun", 120))
         self.assertEqual(macos_staple.staple(self.arguments, self.directory, execute, Mock()), 1)
         self.assertEqual(execute.call_count, 3)
+        self.assertEqual(
+            [call.kwargs.get("timeout") for call in execute.call_args_list],
+            [120, 120, 120],
+        )
         with self.assertRaises(ValueError):
             macos_staple.check(self.directory)
 
