@@ -3,9 +3,12 @@ package rules
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/guidance"
 )
 
 // RulesConfig is the on-disk rules YAML shape.
@@ -25,19 +28,44 @@ type RuleAction struct {
 	Deny RuleDenial `yaml:"deny"`
 }
 
-// RuleDenial contains the guidance for a denied action.
+// RuleDenial contains the guidance for a denied action. MinRequired is the
+// required action when it differs from the message. Both are plan copy
+// (conditions.RenderPlanCopy).
 type RuleDenial struct {
-	Code              string `yaml:"code"`
-	Message           string `yaml:"message"`
-	PhaseRequired     string `yaml:"phase_required,omitempty"`
-	PhaseRequiredName string `yaml:"phase_required_name,omitempty"`
-	MinRequired       string `yaml:"min_required,omitempty"`
-	MaxPlaybook       string `yaml:"max_playbook,omitempty"`
+	Code          string `yaml:"code"`
+	Message       string `yaml:"message"`
+	PlanMilestone string `yaml:"plan_milestone,omitempty"`
+	MinRequired   string `yaml:"min_required,omitempty"`
+	MaxPlaybook   string `yaml:"max_playbook,omitempty"`
+}
+
+func (d RuleDenial) phase() (string, string, error) {
+	if d.PlanMilestone == "" {
+		return "", "", nil
+	}
+	milestones, err := guidance.PlanMilestonesFor("plan")
+	if err != nil {
+		return "", "", err
+	}
+	for i, m := range milestones {
+		if m.ID == d.PlanMilestone {
+			return strconv.Itoa(i), m.Label, nil
+		}
+	}
+	return "", "", fmt.Errorf("unknown plan milestone %q", d.PlanMilestone)
 }
 
 func (d RuleDenial) validate() error {
 	if strings.TrimSpace(d.Code) == "" || strings.TrimSpace(d.Message) == "" {
 		return fmt.Errorf("then.deny requires code and message")
+	}
+	if _, _, err := d.phase(); err != nil {
+		return err
+	}
+	for _, text := range []string{d.Message, d.MinRequired} {
+		if err := conditions.ValidatePlanCopy(text); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -51,13 +79,14 @@ func LoadRulesConfig(rel config.Rel) (*RulesConfig, error) {
 	return DecodeRulesConfig(data)
 }
 
-// DecodeRulesConfig validates each posture rule before evaluation.
+// DecodeRulesConfig validates each posture rule and its denial's text.
 func DecodeRulesConfig(data []byte) (*RulesConfig, error) {
 	var cfg RulesConfig
 	if err := config.DecodeYAML(data, &cfg); err != nil {
 		return nil, err
 	}
-	for _, rule := range cfg.Rules {
+	for i := range cfg.Rules {
+		rule := &cfg.Rules[i]
 		if _, err := CanonicalWhenLeaves(rule.When); err != nil {
 			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 		}

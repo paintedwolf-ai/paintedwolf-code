@@ -13,6 +13,7 @@ const (
 	srcBranchView           = "internal/session/workerworkspace:OnWorkerBranch holds for worker children only"
 	srcEditLimit            = "internal/tools/readcaps/caps.go:MaxMutationBytes"
 	srcRunnerTimings        = "internal/toolcontract:ProgramInlineWait and ProgramParkThreshold"
+	srcPlanFields           = "internal/conditions:PlanStubHeadings and PlanBlueprintField over the bundled plan fields"
 	srcCoordinatorScopes    = "internal/prompts:CoordinatorPathScopesFromProfiles over the coordinator profile globs"
 	srcCadence              = "internal/prompts/reader_facts.go:fillCoordinatorReaderFacts sets visual_review_cadence on_request"
 	srcAskUser              = "config/packs/painted-wolf/*/tools/profiles: no worker profile admits ask_user"
@@ -29,6 +30,8 @@ var readerFactConstraints = map[string]map[string]string{
 		"is_coordinator":                     srcCoordinatorRole,
 		"native_edit_limit_mib":              srcEditLimit,
 		"on_worker_branch":                   srcBranchView,
+		"plan_research_depths":               srcPlanFields,
+		"plan_stub_headings":                 srcPlanFields,
 		"read_globs":                         srcCoordinatorScopes,
 		"recall_may_widen":                   srcCoordinatorRole,
 		"reject_codes":                       srcWorkerOnlyFacts,
@@ -54,6 +57,8 @@ var readerFactConstraints = map[string]map[string]string{
 		"is_coordinator":             srcWorkerRole,
 		"lane_s_sync_tools":          srcCoordinatorOnlyFacts,
 		"native_edit_limit_mib":      srcEditLimit,
+		"plan_research_depths":       srcPlanFields,
+		"plan_stub_headings":         srcPlanFields,
 		"read_globs":                 srcCoordinatorOnlyFacts,
 		"recall_may_widen":           srcWorkerRole,
 		"reject_codes":               srcRejectCodes,

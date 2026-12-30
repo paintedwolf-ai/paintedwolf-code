@@ -109,7 +109,7 @@ func TestPlanStubRequiredLabelsCoverHeadingsAndFields(t *testing.T) {
 	if !strings.Contains(labels, conditions.ResearchDepthFieldKey) {
 		t.Errorf("required labels omit the research_depth field: %s", labels)
 	}
-	if !strings.Contains(labels, conditions.PlanStubTitleLabel) {
+	if !strings.Contains(labels, conditions.PlanStubTitleLabel()) {
 		t.Errorf("required labels omit title: %s", labels)
 	}
 }
