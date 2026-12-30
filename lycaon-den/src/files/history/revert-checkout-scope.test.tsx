@@ -290,6 +290,7 @@ it("surfaces a failed or rejected revert to the user even with no editor tab ope
   const client = stubClient({
     ...required(getLycaonClient()), ...tree.client,
     getSourceWorkspace: d.client.getSourceWorkspace,
+    getProjectSourceHistory: vi.fn(async () => ({ undo: null, redo: null })),
     browseProjectSource: vi.fn(async () => ({ workspace_id: "ws-a", root_id: rootId, dir: ".", watch_complete: true, entries: [] })),
     listProjectSourceWalk: d.client.listProjectSourceWalk,
     getProjectSourceComparison: vi.fn(async () => { throw new Error("comparison backend exploded"); }),
