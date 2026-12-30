@@ -106,6 +106,13 @@ func executeCreate(
 	if how == createGuarded || how == createExclusive {
 		openFlags |= layeredfs.OpenExclusive
 	} else if attrs.HasSize && attrs.Size == 0 {
+		if statErr == nil {
+			if rec, ok := s.handles.LookupByPath(dirRec.key.viewHash, childQPath); ok {
+				if err := s.stability.FlushKey(viewCore, s.handles, s.cfg.FaultInjector, rec.key); err != nil {
+					return zeroFH, layeredfs.EntryAttr{}, err
+				}
+			}
+		}
 		openFlags |= layeredfs.OpenTruncate
 	}
 	fd, _, err := viewCore.Open(childQPath, openFlags, perm)

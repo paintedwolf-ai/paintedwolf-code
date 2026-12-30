@@ -421,10 +421,39 @@ func TestOwnerCreatedReadOnlyWriteSyncAndFaultPropagation(t *testing.T) {
 	if st, data, _ := cli.read(roFH, 0, 64); st != nfs.NFSStatusOk || string(data) != "pack-header-pack-body-trailer" {
 		t.Fatalf("READ after COMMIT: st=%v data=%q", st, data)
 	}
+
+	// 4. FlushForCheckpoint must flush pending unstable writes and persist the journal snapshot to disk.
+	if st, _, _, _ := cli.write(roFH, 29, []byte("-flushed"), nfsserver.Unstable); st != nfs.NFSStatusOk {
+		t.Fatalf("UNSTABLE write before FlushForCheckpoint: %v", st)
+	}
+	if vb, vc, _ := nfsserver.PendingUnstableStats(env.Server, "view-ro-sync"); vb != 8 || vc != 1 {
+		t.Fatalf("expected pending unstable chunk before FlushForCheckpoint, got vb=%d vc=%d", vb, vc)
+	}
 	if err := env.Server.FlushForCheckpoint(t.Context(), "view-ro-sync"); err != nil {
 		t.Fatalf("FlushForCheckpoint: %v", err)
 	}
-	if changes, err := viewCore.EnumerateChanges(true); err != nil || len(changes) == 0 {
-		t.Fatalf("the view holds no change after the flush: %d err=%v", len(changes), err)
+	if vb, vc, _ := nfsserver.PendingUnstableStats(env.Server, "view-ro-sync"); vb != 0 || vc != 0 {
+		t.Fatalf("expected zero pending unstable chunks after FlushForCheckpoint, got vb=%d vc=%d", vb, vc)
+	}
+	// Reopen a fresh Core from the backing directory without releasing viewCore first to prove
+	// FlushForCheckpoint persisted both the journal snapshot and flushed file bytes on disk.
+	reopened, err := layeredfs.New(layeredfs.Config{
+		ViewID:     "view-ro-sync",
+		BackingDir: filepath.Join(env.StateDir, "view-ro-sync"),
+		Roots: []layeredfs.RootSpec{
+			{ID: nfsserver.ProjectRoot, Label: "project", TrunkPath: env.ProjDir, IsPrimary: true},
+			{ID: nfsserver.WorktreeRoot, Label: "worktree", TrunkPath: env.WorkDir},
+		},
+	})
+	if err != nil {
+		t.Fatalf("reopen layeredfs after FlushForCheckpoint: %v", err)
+	}
+	defer func() { _ = reopened.ReleaseView() }()
+	if changes, err := reopened.EnumerateChanges(true); err != nil || len(changes) == 0 {
+		t.Fatalf("persisted view holds no change after FlushForCheckpoint: %d err=%v", len(changes), err)
+	}
+	gotPersisted, err := reopened.ReadFile(layeredfs.QualifiedPath{RootID: nfsserver.ProjectRoot, Rel: "git-obj-0444.idx"})
+	if err != nil || string(gotPersisted) != "pack-header-pack-body-trailer-flushed" {
+		t.Fatalf("persisted git-obj-0444.idx after FlushForCheckpoint: err=%v data=%q", err, string(gotPersisted))
 	}
 }

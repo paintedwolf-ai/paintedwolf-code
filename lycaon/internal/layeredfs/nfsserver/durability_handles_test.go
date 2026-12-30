@@ -100,6 +100,10 @@ func TestDirectoryMutationCookieVerifierInvalidationAndO1HandleLookup(t *testing
 		if nst != nfs.NFSStatusOk {
 			t.Fatalf("create %s: %v", name, nst)
 		}
+		payload := []byte(fmt.Sprintf("file-%03d", i))
+		if wst, _, _, _ := cli.write(fh, 0, payload, nfsserver.FileSync); wst != nfs.NFSStatusOk {
+			t.Fatalf("write %s: %v", name, wst)
+		}
 		handles = append(handles, fh)
 	}
 
@@ -163,9 +167,52 @@ func TestDirectoryMutationCookieVerifierInvalidationAndO1HandleLookup(t *testing
 		t.Fatalf("fresh READDIRPLUS failed: %v", st)
 	}
 	for i, fh := range handles {
-		if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk {
-			t.Fatalf("READ through handle %d: %v %q", i, st, data)
+		want := fmt.Sprintf("file-%03d", i)
+		if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk || string(data) != want {
+			t.Fatalf("READ through handle %d: st=%v data=%q want=%q", i, st, data, want)
 		}
+	}
+}
+
+func TestUncheckedCreateTruncateClearsPendingUnstableWrites(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t, nil)
+	capCfg := env.createViewAndExport(t, "view-create-trunc", true)
+	cli := dialRPC(t, env.Server.Addr(), env.UID, env.GID)
+	_, rootFH := cli.mount(capCfg.ExportPath)
+
+	nst, fh := cli.create(rootFH, "trunc.txt", 0o644, 0, [8]byte{})
+	if nst != nfs.NFSStatusOk {
+		t.Fatalf("initial CREATE: %v", nst)
+	}
+	if st, _, comm, _ := cli.write(fh, 0, []byte("stale-unstable-bytes"), nfsserver.Unstable); st != nfs.NFSStatusOk || comm != nfsserver.Unstable {
+		t.Fatalf("UNSTABLE write: st=%v comm=%v", st, comm)
+	}
+
+	// Unchecked CREATE on the same name with sattr3 size=0 must flush/clear pending unstable
+	// writes before truncating so a subsequent COMMIT cannot resurrect the old bytes.
+	var args bytes.Buffer
+	putBytes(&args, rootFH)
+	putStr(&args, "trunc.txt")
+	putU32(&args, 0) // UNCHECKED
+	putU32(&args, 1) // set_mode = true
+	putU32(&args, 0o644)
+	putU32(&args, 0) // set_uid = false
+	putU32(&args, 0) // set_gid = false
+	putU32(&args, 1) // set_size = true
+	putU64(&args, 0) // size = 0
+	putU32(&args, 0) // set_atime = DONT_CHANGE
+	putU32(&args, 0) // set_mtime = DONT_CHANGE
+	_, r := cli.call(100003, 3, uint32(nfs.NFSProcedureCreate), args.Bytes())
+	if st := nfs.NFSStatus(getU32(t, r)); st != nfs.NFSStatusOk {
+		t.Fatalf("unchecked CREATE with size=0: %v", st)
+	}
+
+	if st, _ := cli.commit(fh, 0, 0); st != nfs.NFSStatusOk {
+		t.Fatalf("COMMIT after unchecked CREATE truncate: %v", st)
+	}
+	if st, data, _ := cli.read(fh, 0, 64); st != nfs.NFSStatusOk || len(data) != 0 {
+		t.Fatalf("READ after CREATE(size=0)+COMMIT: st=%v data=%q, want empty", st, data)
 	}
 }
 
