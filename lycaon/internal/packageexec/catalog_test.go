@@ -232,19 +232,22 @@ func TestPackageOptionValuesNeverBecomeCoordinates(t *testing.T) {
 					for _, before := range []bool{false, true} {
 						t.Run(fmt.Sprintf("%s/%d/%s/inline=%v/before=%v", executable, index, flag, inline, before), func(t *testing.T) {
 							coordinate := "example-package@1.2.3"
+							optionValue := "option-package@9.9.9"
 							switch rule.PackageMode {
 							case "maven_plugin_coordinates":
 								coordinate = "org.example:plugin:1.2.3:run"
+								optionValue = "org.option:plugin:9.9.9:run"
 							case "module_paths":
 								coordinate = "example.com/package@v1.2.3"
+								optionValue = "option.example.com/package@v9.9.9"
 							}
 							pkgArgs := []string{coordinate}
 							if rule.PackageMode == "flag_only" {
 								pkgArgs = []string{rule.PackageFlags[0], coordinate}
 							}
-							option := []string{flag, "/tmp/option-value"}
+							option := []string{flag, optionValue}
 							if inline {
-								option = []string{flag + "=/tmp/option-value"}
+								option = []string{flag + "=" + optionValue}
 							}
 							args := append([]string(nil), rule.Verbs...)
 							if before {
