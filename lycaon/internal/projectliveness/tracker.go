@@ -4,6 +4,7 @@ package projectliveness
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +44,6 @@ type Config struct {
 
 type projectState struct {
 	workspaceClaims int
-	sessions        map[string]int
 	turns           map[string]int
 	parked          bool
 	deliveredParked bool
@@ -53,7 +53,7 @@ type projectState struct {
 }
 
 func (p *projectState) hasActiveClaim() bool {
-	return p.workspaceClaims > 0 || len(p.turns) > 0 || len(p.sessions) > 0
+	return p.workspaceClaims > 0 || len(p.turns) > 0
 }
 
 // Tracker manages project active and parked states.
@@ -109,24 +109,6 @@ func (t *Tracker) ClaimWorkspace(projectID string) func() {
 	}, func(p *projectState) {
 		if p.workspaceClaims > 0 {
 			p.workspaceClaims--
-		}
-	})
-}
-
-// ClaimSession tracks an active chat session in the project.
-func (t *Tracker) ClaimSession(projectID, sessionID string) func() {
-	sessionID = strings.TrimSpace(sessionID)
-	return t.claim(projectID, func(p *projectState) {
-		if sessionID != "" {
-			p.sessions[sessionID]++
-		}
-	}, func(p *projectState) {
-		if sessionID != "" {
-			if count := p.sessions[sessionID] - 1; count > 0 {
-				p.sessions[sessionID] = count
-			} else {
-				delete(p.sessions, sessionID)
-			}
 		}
 	})
 }
@@ -199,8 +181,7 @@ func (t *Tracker) getOrCreateLocked(projectID string) *projectState {
 	p := t.projects[projectID]
 	if p == nil {
 		p = &projectState{
-			sessions: make(map[string]int),
-			turns:    make(map[string]int),
+			turns: make(map[string]int),
 		}
 		t.projects[projectID] = p
 	}
@@ -256,25 +237,29 @@ func (t *Tracker) ParkNow(ctx context.Context, projectID string) bool {
 	return true
 }
 
-func (t *Tracker) evaluateProjectLocked(ctx context.Context, projectID string, p *projectState) {
+// mayParkLocked reports whether projectID may be parked. Active claims, active
+// sessions, or session-check errors all keep the project active.
+func (t *Tracker) mayParkLocked(ctx context.Context, projectID string, p *projectState) bool {
 	if p.parked || p.hasActiveClaim() {
+		return false
+	}
+	if t.sessions != nil {
+		activeSince := t.now().Add(-t.activeWindow)
+		hasActive, err := t.sessions.HasActiveProjectSessions(ctx, projectID, activeSince)
+		if err != nil || hasActive {
+			return false
+		}
+	}
+	return true
+}
+
+func (t *Tracker) evaluateProjectLocked(ctx context.Context, projectID string, p *projectState) {
+	if !t.mayParkLocked(ctx, projectID, p) {
 		if p.parkTimer != nil {
 			p.parkTimer.Stop()
 			p.parkTimer = nil
 		}
 		return
-	}
-
-	if t.sessions != nil {
-		activeSince := t.now().Add(-t.activeWindow)
-		hasActive, err := t.sessions.HasActiveProjectSessions(ctx, projectID, activeSince)
-		if err == nil && hasActive {
-			if p.parkTimer != nil {
-				p.parkTimer.Stop()
-				p.parkTimer = nil
-			}
-			return
-		}
 	}
 
 	if p.parkTimer != nil {
@@ -291,17 +276,9 @@ func (t *Tracker) evaluateProjectLocked(ctx context.Context, projectID string, p
 		if !ok || cur != p || cur.parked {
 			return
 		}
-		if cur.hasActiveClaim() {
+		if !t.mayParkLocked(context.Background(), projectID, cur) {
 			cur.parkTimer = nil
 			return
-		}
-		if t.sessions != nil {
-			activeSince := t.now().Add(-t.activeWindow)
-			hasActive, err := t.sessions.HasActiveProjectSessions(context.Background(), projectID, activeSince)
-			if err == nil && hasActive {
-				cur.parkTimer = nil
-				return
-			}
 		}
 		cur.parked = true
 		cur.parkTimer = nil
@@ -323,27 +300,37 @@ func (t *Tracker) evictOldestActiveLocked(currentProjectID string) {
 		return
 	}
 
-	var oldestID string
-	var oldestTime time.Time
+	type candidate struct {
+		id         string
+		state      *projectState
+		lastActive time.Time
+	}
+	var candidates []candidate
 	for id, p := range t.projects {
 		if id == currentProjectID || p.parked || p.hasActiveClaim() {
 			continue
 		}
-		if oldestID == "" || p.lastActive.Before(oldestTime) {
-			oldestID = id
-			oldestTime = p.lastActive
-		}
+		candidates = append(candidates, candidate{id: id, state: p, lastActive: p.lastActive})
 	}
-	if oldestID == "" {
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].lastActive.Equal(candidates[j].lastActive) {
+			return candidates[i].id < candidates[j].id
+		}
+		return candidates[i].lastActive.Before(candidates[j].lastActive)
+	})
+
+	for _, c := range candidates {
+		if !t.mayParkLocked(context.Background(), c.id, c.state) {
+			continue
+		}
+		if c.state.parkTimer != nil {
+			c.state.parkTimer.Stop()
+			c.state.parkTimer = nil
+		}
+		c.state.parked = true
+		t.scheduleAsyncDeliveryLocked(c.id, c.state)
 		return
 	}
-	oldest := t.projects[oldestID]
-	if oldest.parkTimer != nil {
-		oldest.parkTimer.Stop()
-		oldest.parkTimer = nil
-	}
-	oldest.parked = true
-	t.scheduleAsyncDeliveryLocked(oldestID, oldest)
 }
 
 func (t *Tracker) beginSyncDeliveryLocked(p *projectState) bool {

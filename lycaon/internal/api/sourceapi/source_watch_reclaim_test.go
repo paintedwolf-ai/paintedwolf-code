@@ -43,6 +43,7 @@ type gatedProjectGetRegistry struct {
 	project.Registry
 	targetID  string
 	blockCall int32
+	heldErr   error
 	calls     atomic.Int32
 	entered   chan struct{}
 	release   chan struct{}
@@ -61,6 +62,9 @@ func (r *gatedProjectGetRegistry) Get(ctx context.Context, id string) (*project.
 		if r.blockCall > 0 && r.calls.Add(1) == r.blockCall {
 			close(r.entered)
 			<-r.release
+			if r.heldErr != nil {
+				return nil, r.heldErr
+			}
 		}
 		r.failMu.Lock()
 		err := r.failErr
@@ -719,4 +723,239 @@ func TestWatchUnifiedStateParkedAndPendingStart(t *testing.T) {
 			t.Fatal("stale ScheduleSourceWatch unparked project parked while lookup was in flight")
 		}
 	})
+
+	t.Run("folders_changed_after_read_retries_and_binds", func(t *testing.T) {
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+		})
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+		testutil.FailErr(t, "create watched project", err)
+		t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseGet := func() { releaseOnce.Do(func() { close(release) }) }
+		defer releaseGet()
+
+		// Call 1: scheduleSourceWatch Get; Call 2: ensureSourceWatchForEpoch Get (reads gen 1);
+		// Call 3: bindWorkspaceWatchForEpoch Get (blocked while a second root is attached).
+		baseReg := server.Watch.ProjectRegistry
+		gated := &gatedProjectGetRegistry{
+			Registry:  baseReg,
+			targetID:  p.ID,
+			blockCall: 3,
+			entered:   entered,
+			release:   release,
+		}
+		server.Watch.ProjectRegistry = gated
+
+		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		<-entered
+
+		root2 := t.TempDir()
+		_, err = baseReg.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: root2, Label: "Second"})
+		testutil.FailErr(t, "attach second root during bind", err)
+
+		releaseGet()
+		waitWatchJobDrained(t, server.Watch, p.ID)
+
+		if !repochange.Coverage(p.Roots[0].Path).Watching || !repochange.Coverage(root2).Watching {
+			t.Fatalf("expected both roots watched after generation change during bind (root1=%v root2=%v)",
+				repochange.Coverage(p.Roots[0].Path).Watching, repochange.Coverage(root2).Watching)
+		}
+	})
+
+	t.Run("transient_read_failure_retries_only_when_newer_generation_requested", func(t *testing.T) {
+		t.Run("same_generation", func(t *testing.T) {
+			testTransientWatchRead(t, false)
+		})
+		t.Run("newer_generation", func(t *testing.T) {
+			testTransientWatchRead(t, true)
+		})
+	})
+
+	t.Run("suspend_and_resume_between_admit_and_confirm_retries_and_binds", func(t *testing.T) {
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+		})
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+		testutil.FailErr(t, "create watched project", err)
+		t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseGet := func() { releaseOnce.Do(func() { close(release) }) }
+		defer releaseGet()
+
+		gated := &gatedProjectGetRegistry{
+			Registry:  server.Watch.ProjectRegistry,
+			targetID:  p.ID,
+			blockCall: 1,
+			entered:   entered,
+			release:   release,
+		}
+		server.Watch.ProjectRegistry = gated
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		}()
+		<-entered
+
+		// A suspension begins and ends while ScheduleSourceWatch is between admitWatchStart and confirmWatchStart.
+		resume, err := server.Watch.SuspendProjectWatch(t.Context(), p.ID)
+		testutil.FailErr(t, "suspend project watch", err)
+		resume()
+
+		releaseGet()
+		<-done
+		waitWatchJobDrained(t, server.Watch, p.ID)
+
+		if !repochange.Coverage(p.Roots[0].Path).Watching {
+			t.Fatal("expected ScheduleSourceWatch to retry and bind after suspend+resume between admit and confirm")
+		}
+	})
+
+	t.Run("stop_project_watch_parks_and_suspends_atomically", func(t *testing.T) {
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+		})
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+		testutil.FailErr(t, "create watched project", err)
+		t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+		// Hold active project watch work so StopProjectWatch blocks during drain after locking.
+		workCtx, finishWork, err := server.Watch.beginProjectWatchWork(t.Context(), p.ID)
+		testutil.FailErr(t, "begin project watch work", err)
+
+		stopDone := make(chan error, 1)
+		go func() {
+			stopDone <- server.Watch.StopProjectWatch(t.Context(), p.ID)
+		}()
+
+		// Wait until StopProjectWatch has canceled the work group (which happens inside the atomic lock).
+		<-workCtx.Done()
+
+		// While StopProjectWatch is still draining, both parked AND suspended must already be set.
+		server.Watch.watchBindingMu.Lock()
+		st := server.Watch.watchStates[p.ID]
+		parked := st != nil && st.parked
+		suspended := st != nil && st.suspended > 0
+		server.Watch.watchBindingMu.Unlock()
+		if !parked || !suspended {
+			finishWork()
+			<-stopDone
+			t.Fatalf("expected StopProjectWatch to set parked and suspended atomically (parked=%v suspended=%v)", parked, suspended)
+		}
+
+		// A waking ScheduleSourceWatch while draining must unpark and record pendingStart so it binds once drain finishes.
+		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		finishWork()
+		testutil.FailErr(t, "StopProjectWatch", <-stopDone)
+		waitWatchJobDrained(t, server.Watch, p.ID)
+
+		if !repochange.Coverage(p.Roots[0].Path).Watching {
+			t.Fatal("expected waking start during StopProjectWatch drain to bind once drain completed")
+		}
+	})
+
+	t.Run("overlapping_suspensions_keep_removed_until_last_resume", func(t *testing.T) {
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+		})
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+		testutil.FailErr(t, "create watched project", err)
+
+		resume1, err := server.Watch.SuspendProjectWatch(t.Context(), p.ID)
+		testutil.FailErr(t, "first suspend", err)
+		resume2, err := server.Watch.SuspendProjectWatch(t.Context(), p.ID)
+		testutil.FailErr(t, "second suspend", err)
+
+		// Mark the project removed while both suspensions are active, then clear ProjectRegistry
+		// so the second resume cannot re-observe ErrNotFound on its own.
+		server.Watch.retireProjectWatchLifecycle(p.ID)
+		server.Watch.ProjectRegistry = nil
+
+		resume1()
+		resume2()
+
+		server.Watch.watchBindingMu.Lock()
+		remaining := server.Watch.watchStates[p.ID]
+		server.Watch.watchBindingMu.Unlock()
+		if remaining != nil {
+			t.Fatalf("expected watchStates entry to be removed when last overlapping suspension ended, got %+v", remaining)
+		}
+	})
+
+	t.Run("begin_project_watch_work_creates_no_group_for_removed_project", func(t *testing.T) {
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+		})
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+		testutil.FailErr(t, "create watched project", err)
+
+		testutil.FailErr(t, "delete project", server.Watch.ProjectRegistry.Delete(t.Context(), p.ID))
+		server.Watch.retireProjectWatchLifecycle(p.ID)
+
+		if _, finish, err := server.Watch.beginProjectWatchWork(t.Context(), p.ID); err == nil {
+			finish()
+			t.Fatal("expected beginProjectWatchWork to refuse a removed project")
+		}
+		server.Watch.watchBindingMu.Lock()
+		group := server.Watch.projectWatchWork[p.ID]
+		server.Watch.watchBindingMu.Unlock()
+		if group != nil {
+			t.Fatal("expected no projectWatchWork group to be created for a removed project")
+		}
+	})
+}
+
+func testTransientWatchRead(t *testing.T, requestNewer bool) {
+	t.Helper()
+	server := newSourceHandlerFixture(t, func(d *Deps) {
+		d.WatchNeedsSeed = func(string) bool { return false }
+	})
+	watch := server.Watch
+	reg := watch.ProjectRegistry
+	p, err := projecttest.CreateWithRoot(t.Context(), reg, t.TempDir())
+	testutil.FailErr(t, "create watched project", err)
+	t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+	// The schedule lookup succeeds. Only the first worker read fails.
+	gated := &gatedProjectGetRegistry{
+		Registry:  reg,
+		targetID:  p.ID,
+		blockCall: 2,
+		heldErr:   errors.New("transient registry error"),
+		entered:   make(chan struct{}),
+		release:   make(chan struct{}),
+	}
+	release := sync.OnceFunc(func() { close(gated.release) })
+	defer release()
+	watch.ProjectRegistry = gated
+	watch.ScheduleSourceWatch(t.Context(), p.ID)
+	testutil.AwaitClosed(t, "worker read held", gated.entered)
+
+	// Both cases have two roots and two requests when the read fails.
+	// Only the request after attachment has seen the new generation.
+	if !requestNewer {
+		watch.ScheduleSourceWatch(t.Context(), p.ID)
+	}
+	root2 := t.TempDir()
+	_, err = reg.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: root2, Label: "Second"})
+	testutil.FailErr(t, "attach second root", err)
+	if requestNewer {
+		watch.ScheduleSourceWatch(t.Context(), p.ID)
+	}
+	release()
+	waitWatchJobDrained(t, watch, p.ID)
+
+	for _, root := range []string{p.Roots[0].Path, root2} {
+		if got := repochange.Coverage(root).Watching; got != requestNewer {
+			t.Fatalf("watching %q after failed read = %v, want %v", root, got, requestNewer)
+		}
+	}
 }

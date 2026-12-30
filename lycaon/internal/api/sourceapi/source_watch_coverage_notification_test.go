@@ -282,7 +282,10 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 	}
 
 	// Reopening the stopped project while still degraded must emit its first notice cleanly.
-	server.Watch.admitWatchStart(proj.ID, true)
+	_, epoch := server.Watch.admitWatchStart(proj.ID, true)
+	if result, _ := server.Watch.confirmWatchStart(proj.ID, epoch, true); result != watchStartAdmitted {
+		t.Fatalf("reopen admission = %v", result)
+	}
 	publishWatchCoverageForTest(t.Context(), server.Watch, &projBoth)
 	if got := len(sink.snapshot()); got != 3 {
 		t.Fatalf("got %d events after project reopen, want 3", got)

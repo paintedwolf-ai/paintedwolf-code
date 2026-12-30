@@ -219,11 +219,11 @@ func TestConcurrentClaimsAreAllCountedAndReleased(t *testing.T) {
 	})
 	defer tracker.Close()
 
-	counts := func() (workspace, session int, parkScheduled bool) {
+	counts := func() (workspace, turn int, parkScheduled bool) {
 		tracker.mu.Lock()
 		defer tracker.mu.Unlock()
 		p := tracker.projects["proj-1"]
-		return p.workspaceClaims, p.sessions["sess"], p.parkTimer != nil
+		return p.workspaceClaims, p.turns["turn-1"], p.parkTimer != nil
 	}
 
 	var claimed, released sync.WaitGroup
@@ -237,7 +237,7 @@ func TestConcurrentClaimsAreAllCountedAndReleased(t *testing.T) {
 			if i%2 == 0 {
 				done = tracker.ClaimWorkspace("proj-1")
 			} else {
-				done = tracker.ClaimSession("proj-1", "sess")
+				done = tracker.ClaimTurn("proj-1", "turn-1")
 			}
 			claimed.Done()
 			<-release
@@ -246,8 +246,8 @@ func TestConcurrentClaimsAreAllCountedAndReleased(t *testing.T) {
 	}
 
 	claimed.Wait()
-	if workspace, session, parkScheduled := counts(); workspace != claims/2 || session != claims/2 || parkScheduled {
-		t.Fatalf("held claims: workspace=%d session=%d park scheduled=%v, want %d each and no park", workspace, session, parkScheduled, claims/2)
+	if workspace, turn, parkScheduled := counts(); workspace != claims/2 || turn != claims/2 || parkScheduled {
+		t.Fatalf("held claims: workspace=%d turn=%d park scheduled=%v, want %d each and no park", workspace, turn, parkScheduled, claims/2)
 	}
 	if tracker.ParkNow(t.Context(), "proj-1") {
 		t.Fatal("parked a project with held workspace claims")
@@ -255,8 +255,8 @@ func TestConcurrentClaimsAreAllCountedAndReleased(t *testing.T) {
 
 	close(release)
 	released.Wait()
-	if workspace, session, parkScheduled := counts(); workspace != 0 || session != 0 || !parkScheduled {
-		t.Fatalf("released claims: workspace=%d session=%d park scheduled=%v, want none held and a park scheduled", workspace, session, parkScheduled)
+	if workspace, turn, parkScheduled := counts(); workspace != 0 || turn != 0 || !parkScheduled {
+		t.Fatalf("released claims: workspace=%d turn=%d park scheduled=%v, want none held and a park scheduled", workspace, turn, parkScheduled)
 	}
 	if !tracker.ParkNow(t.Context(), "proj-1") || !tracker.IsParked("proj-1") {
 		t.Fatal("project did not park after every claim was released")
