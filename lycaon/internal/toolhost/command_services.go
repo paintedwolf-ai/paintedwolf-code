@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/progress"
 	"slices"
@@ -335,6 +336,16 @@ func (r *CommandServices) ProgramReceiptResult(ctx context.Context, sessionID, p
 		return "", fmt.Errorf("command program runtime is not configured")
 	}
 	return programs.ReceiptResult(ctx, sessionID, programID)
+}
+
+// LostProgramResult is ProgramReceiptResult for a parked program the host lost,
+// with how to continue it.
+func (r *CommandServices) LostProgramResult(ctx context.Context, sessionID, programID string, resume json.RawMessage) (string, error) {
+	programs := r.programs()
+	if programs == nil {
+		return "", fmt.Errorf("command program runtime is not configured")
+	}
+	return programs.LostResult(ctx, sessionID, programID, resume)
 }
 
 // RecoverProgramPublications reconciles staged output across a host restart.

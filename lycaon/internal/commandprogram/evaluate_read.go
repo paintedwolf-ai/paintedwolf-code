@@ -75,6 +75,10 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 			}
 			return ordinaryResult(1), nil
 		}
+		if timed {
+			option, _ := bound.Last("-t")
+			defer f.wait.holdDuration(f.parent.SourceUnitID, option.Values, f.e.clock().Now().Add(duration), "")()
+		}
 		reader := recordReader{input: f.io.streams.Input, limit: f.e.limits["record_bytes"], delimiter: delim, raw: raw}
 		var record inputRecord
 		var readErr error

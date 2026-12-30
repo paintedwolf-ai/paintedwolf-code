@@ -152,10 +152,10 @@ type programRun struct {
 	parentReceipt string
 	source        string
 	sourcesMu     sync.RWMutex
-	sources       map[string]string
-	catalog       toolcontract.LanguageCatalog
-	commands      map[string]toolcontract.CommandSpecification
-	launch        programLaunch
+	sources        map[string]string
+	catalog        toolcontract.LanguageCatalog
+	commands       map[string]toolcontract.CommandSpecification
+	launch         programLaunch
 
 	// envelope carries the call's launch transport flags (socks_proxy) to each launch.
 	// Call-level capability_request declarations are reviewed once before the program starts.
@@ -291,6 +291,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, paths, dispatcher, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
+	ports.Cwd, _ = args["cwd"].(string)
 	callTC := tc
 	run.isolateEvaluationEffects()
 	park := call.park
@@ -348,6 +349,7 @@ func buildProgramEvaluationPorts(
 		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
 		Memory:              memory,
 		Clock:               clock,
+		Source:              run.source,
 		ResourceLimits:      confineLimits{},
 		Environment:         run.launch.environment,
 		ShellVariables:      paths.FolderVariables(),

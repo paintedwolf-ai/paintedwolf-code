@@ -117,6 +117,9 @@ type Condition struct {
 	Calendar     *CalendarSpec `json:"calendar,omitempty"`
 	// ProgramID names the command program a parked call waits on.
 	ProgramID string `json:"program_id,omitempty"`
+	// ProgramResume is the program owner's record of how to continue the
+	// program if the host loses it.
+	ProgramResume json.RawMessage `json:"program_resume,omitempty"`
 	// Report is the host's account of a settled wake: how a job or a parked
 	// program ended, or what the kernel refused a job while it runs.
 	Report string `json:"report,omitempty"`
@@ -308,6 +311,21 @@ func (s *Store) armWithGuard(ctx context.Context, lease Lease, guard *ParentGene
 		return Lease{}, err
 	}
 	return lease, nil
+}
+
+// KeepProgramResume replaces the program owner's record on an armed lease. A
+// lease that has settled keeps what it had.
+func (s *Store) KeepProgramResume(ctx context.Context, leaseID string, resume json.RawMessage) error {
+	if s == nil || s.DB == nil {
+		return fmt.Errorf("wait lease store is not configured")
+	}
+	record := string(resume)
+	if record == "" {
+		record = "null"
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE wait_leases SET conditions_json = json_set(conditions_json, '$[0].program_resume', json(?)), updated_at = ? WHERE id = ? AND status = 'armed' AND json_extract(conditions_json, '$[0].program_id') IS NOT NULL`,
+		record, time.Now().UTC().Format(time.RFC3339Nano), leaseID)
+	return err
 }
 
 // SettleLease resolves only the named lease.

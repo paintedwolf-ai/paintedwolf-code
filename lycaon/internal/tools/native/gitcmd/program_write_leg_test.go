@@ -208,6 +208,8 @@ func (parkedGitLease) Promote(context.Context, func() (tools.PromotedProgram, er
 
 func (parkedGitLease) LeaseID() string { return "lease" }
 
+func (parkedGitLease) KeepResume(context.Context, json.RawMessage) error { return nil }
+
 func (parkedGitLease) Settle(context.Context, string, error) {}
 
 // A parked call's result is settled at the park, so what ran before it is
