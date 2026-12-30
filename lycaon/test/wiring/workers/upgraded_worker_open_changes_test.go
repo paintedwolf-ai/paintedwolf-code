@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -128,6 +130,9 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	openBranch := materializeLegacyBranch("j-open", "open.txt", "from-open-1.0.x\n")
 
 	svcs := worker.NewSQLServices(store, 8)
+	manager := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	t.Cleanup(manager.CloseRecovery)
+	svcs.Queue.Branches.SetWorkerWorkspaceManager(manager)
 	svcs.Queue.Branches.SetBaselineStore(
 		workspacebaseline.New(store, sourceblob.New(filepath.Join(dataDir, "source-content")), filepath.Join(dataDir, "worker-baselines")),
 	)
@@ -139,11 +144,12 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	merge := &worker.MergeService{
-		Queue:    svcs.Tasks,
-		Branches: svcs.Queue.Branches,
-		Store:    svcs.Promotions,
-		Names:    records,
-		DataDir:  dataDir,
+		Queue:     svcs.Tasks,
+		Branches:  svcs.Queue.Branches,
+		Store:     svcs.Promotions,
+		Workspace: manager,
+		Names:     records,
+		DataDir:   dataDir,
 	}
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register overlay tools", worker.RegisterOverlayTools(reg, worker.OverlayToolDeps{
