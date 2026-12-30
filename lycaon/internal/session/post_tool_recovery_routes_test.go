@@ -287,7 +287,7 @@ func TestLiveSysVIPCPrivateObjectsEmitNoRefusalsOrCardPlans(t *testing.T) {
 	testutil.FailErr(t, "locate test executable", err)
 
 	f := newCapabilityReviewFixture(t, false)
-	broker := &WriteRootCheckpointBroker{Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
+	broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
 
 	roots := []string{f.context.ActiveRootPath()}
 	if coverDir := os.Getenv("GOCOVERDIR"); coverDir != "" {
@@ -376,7 +376,7 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	mgr := newPostToolGuidanceManager(t)
 	f := newCapabilityReviewFixture(t, false)
-	broker := &WriteRootCheckpointBroker{Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read}
+	broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read}
 	const sockPath = "/tmp/scratch/app.sock"
 	wantRef, wantURL := confine.SocketEndpointReferences(sockPath)
 

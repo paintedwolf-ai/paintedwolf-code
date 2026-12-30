@@ -141,7 +141,7 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 		write:                      writeRT, read: readRT, sockets: approvalstate.NewSocketCapabilityRuntime(ruleGate),
 		listen: listenRT, loopback: loopbackRT,
 	}
-	broker := &WriteRootCheckpointBroker{Checkpoints: c, Runtime: c.write, ReadRuntime: c.read, Authority: authority}
+	broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: c, Runtime: c.write, ReadRuntime: c.read, Authority: authority}
 	f := &capabilityReviewFixture{checkpoints: c, wantPaths: true, readPaths: []string{read}, writeRoots: []string{write}, context: tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "cap-session",
 			ProjectID:  "cap-project",
@@ -217,7 +217,7 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	f.executor.Boundary.SetSessionLoopbackGrant(func(_ context.Context, session, _ string) (bool, []uint16) {
 		return c.loopback.SessionPortsForProject(session, "")
 	})
-	f.executor.Capabilities.SetLocalNetworkGate(&LocalNetworkCheckpointBroker{Checkpoints: c, Listen: c.listen, Loopback: c.loopback, Authority: authority})
+	f.executor.Capabilities.SetLocalNetworkGate(&LocalNetworkCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: c, Listen: c.listen, Loopback: c.loopback, Authority: authority})
 	return f
 }
 
@@ -417,6 +417,7 @@ func TestProtectedReadSetSharesOneReview(t *testing.T) {
 func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 	f := newCapabilityReviewFixture(t, false)
 	broker := &WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read,
 		ApprovalsDisabled: func(string) bool { return true },
 	}
@@ -486,7 +487,7 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCapabilityReviewFixture(t, false)
-			broker := &WriteRootCheckpointBroker{Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
+			broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
 			parent, err := filepath.EvalSymlinks(t.TempDir())
 			testutil.FailErr(t, "resolve existing parent", err)
 			target := filepath.Join(parent, "new")
@@ -630,7 +631,7 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 			}
 
 			f := newCapabilityReviewFixture(t, false)
-			broker := &WriteRootCheckpointBroker{Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
+			broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: f.checkpoints, Runtime: f.checkpoints.write}
 			in := command.PathRefusalReview{
 				SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 					SessionID:  f.context.Identity.SessionID,
@@ -750,7 +751,7 @@ func newPendingCoalesceBroker(t *testing.T) (*WriteRootCheckpointBroker, *contro
 	testutil.FailErr(t, "resolve project dir", err)
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve outside dir", err)
-	return &WriteRootCheckpointBroker{Checkpoints: cp, Runtime: rt}, cp, projectDir, outsideDir
+	return &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: cp, Runtime: rt}, cp, projectDir, outsideDir
 }
 
 func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {

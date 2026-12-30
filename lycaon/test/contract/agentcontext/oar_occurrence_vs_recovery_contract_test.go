@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -231,6 +232,7 @@ func TestSandboxPathRejectionRequiresConfirmedHumanActorForUserDeclinedCopy(t *t
 			host.Executor.Rejections.SetBlockPlane(bp)
 			host.Executor.Approvals.SetCheckpointManager(t.Context(), cp, authority)
 			broker := &session.WriteRootCheckpointBroker{
+				Store:       testutil.StandaloneChats{},
 				Checkpoints: cp,
 				Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
 				ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),

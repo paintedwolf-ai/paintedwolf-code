@@ -205,6 +205,7 @@ func TestNativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 			chks := &grantCheckpoints{gate: ruleGate, selectRung: rung}
 			broker := &session.WriteRootCheckpointBroker{
+				Store:       testutil.StandaloneChats{},
 				Checkpoints: chks,
 				Runtime:     writeRT,
 				ReadRuntime: readRT,
@@ -286,6 +287,7 @@ func TestNativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 			chks := &grantCheckpoints{gate: ruleGate, selectRung: rung}
 			broker := &session.WriteRootCheckpointBroker{
+				Store:       testutil.StandaloneChats{},
 				Checkpoints: chks,
 				Runtime:     writeRT,
 				ReadRuntime: readRT,

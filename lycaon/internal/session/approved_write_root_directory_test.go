@@ -24,6 +24,7 @@ func TestWriteRootApprovalDisclosesNewDirectoryBeforeAnyMutation(t *testing.T) {
 	checkpoints := &cannedWriteRootCheckpoints{}
 	runtime := approvalstate.NewSandboxPathGrantRuntime()
 	broker := &WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: checkpoints, Runtime: runtime,
 		ApprovalsDisabled: func(string) bool { return true },
 		Posture:           func(string) gate.Posture { return gate.PostureLight },
@@ -95,6 +96,7 @@ func TestI6MkdirThenRedirectRaisesNoSecondCard(t *testing.T) {
 
 			checkpoints := &cannedWriteRootCheckpoints{}
 			broker := &WriteRootCheckpointBroker{
+				Store:       testutil.StandaloneChats{},
 				Checkpoints: checkpoints,
 				Runtime:     runtime,
 				Posture:     func(string) gate.Posture { return gate.PostureStrict },
@@ -127,6 +129,7 @@ func TestBroadFolderContainingControlPlaneNoLongerMarkedSensitive(t *testing.T) 
 	checkpoints := &cannedWriteRootCheckpoints{}
 	runtime := approvalstate.NewSandboxPathGrantRuntime()
 	broker := &WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: checkpoints,
 		Runtime:     runtime,
 		Posture:     func(string) gate.Posture { return gate.PostureStrict },
@@ -159,6 +162,7 @@ func TestWriteRootAndReadPathBrokerRefusePathTooLongBeforeCard(t *testing.T) {
 
 	checkpoints := &cannedWriteRootCheckpoints{}
 	broker := &WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: checkpoints,
 		Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
@@ -202,6 +206,7 @@ func TestRedirectSubjectCarriesNestedCreationsThroughBroker(t *testing.T) {
 
 	checkpoints := &cannedWriteRootCheckpoints{approve: false}
 	broker := &WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: checkpoints,
 		Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
 		Posture:     func(string) gate.Posture { return gate.PostureStrict },

@@ -496,6 +496,7 @@ func (r *deniedRecorder) AppendToolDenied(_ context.Context, rec authzledger.Too
 func readBroker(t *testing.T, authority hitl.ApprovalGate, recorder authzledger.Recorder) *WriteRootCheckpointBroker {
 	t.Helper()
 	return &WriteRootCheckpointBroker{
+		Store:             testutil.StandaloneChats{},
 		Checkpoints:       unusedWriteRootCheckpoints{t: t},
 		Runtime:           approvalstate.NewSandboxPathGrantRuntime(),
 		ReadRuntime:       approvalstate.NewSandboxPathGrantRuntime(),

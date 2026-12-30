@@ -300,6 +300,7 @@ func TestWriteRootBrokerReadsScratchFromTheAsk(t *testing.T) {
 		testutil.FailErr(t, "create scratch "+dir, os.MkdirAll(dir, 0o700))
 	}
 	broker := &WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: unusedWriteRootCheckpoints{t: t},
 		Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
 	}
@@ -332,6 +333,7 @@ func TestWriteRootAndReadPathBrokerResults(t *testing.T) {
 	readRT := approvalstate.NewSandboxPathGrantRuntime()
 	readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 	broker := &WriteRootCheckpointBroker{
+		Store:             testutil.StandaloneChats{},
 		Runtime:           writeRT,
 		ReadRuntime:       readRT,
 		Authority:         ruleGate,

@@ -621,6 +621,7 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 	loopbackRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
 
 	broker := &LocalNetworkCheckpointBroker{
+		Store:     testutil.StandaloneChats{},
 		Listen:    listenRT,
 		Loopback:  loopbackRT,
 		Authority: gateStore,
@@ -739,6 +740,7 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 	// Auto-grant route (ApprovalsDisabled) installs one grant in the gate store,
 	// Saved approvals lists it once, and revoking removes both directions at the boundary.
 	autoBroker := &LocalNetworkCheckpointBroker{
+		Store:             testutil.StandaloneChats{},
 		Listen:            listenRT,
 		Loopback:          loopbackRT,
 		Authority:         gateStore,
