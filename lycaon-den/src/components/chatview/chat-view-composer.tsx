@@ -229,12 +229,6 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     // Composer direction rejects the active approval without consuming staged non-secret attachments.
     const approval = approvalRedirectCheckpoint();
     if (approval) {
-      if (hasUnsupportedAttachments) {
-        chatNotices().reportError(
-          "Approval guidance cannot include staged files or pasted attachments. Remove them from the composer before sending.",
-        );
-        return false;
-      }
       const direction = payload.text?.trim() ?? "";
       if (!direction && !payload.secrets?.length) return { consumed: "none" };
       const client = getLycaonClient();
