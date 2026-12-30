@@ -59,7 +59,7 @@ func ResolveFullRef(ctx context.Context, projectDir, ref string) (string, bool, 
 	} else {
 		oid, err = resolveRef(repo, ref)
 	}
-	if errors.Is(err, errPackedRefsDamaged) {
+	if errors.Is(err, errPackedRefsDamaged) || errors.Is(err, errLooseRefDamaged) {
 		return "", false, err
 	}
 	if err != nil && !errors.Is(err, ErrRefNotFound) {
@@ -308,7 +308,7 @@ func readLooseRef(home, ref string) (value string, found bool, err error) {
 	}
 	value = trimGitSpace(raw)
 	if _, symbolic := headSymref(value); !symbolic && !validObjectID(value) {
-		return "", false, fmt.Errorf("loose ref %q is damaged", ref)
+		return "", false, fmt.Errorf("%w: loose ref %q is damaged", errLooseRefDamaged, ref)
 	}
 	return value, true, nil
 }
@@ -531,8 +531,11 @@ func packedRefsHave(commonDir, prefix string) (bool, error) {
 	return found, err
 }
 
-// A damaged line can be the one that named the reference sought.
-var errPackedRefsDamaged = errors.New("packed-refs is damaged")
+// A damaged line or loose ref can be the one that named the reference sought.
+var (
+	errPackedRefsDamaged = errors.New("packed-refs is damaged")
+	errLooseRefDamaged   = errors.New("loose ref is damaged")
+)
 
 // resolvePackedRef reads the shared packed-refs file, which only the common directory has.
 func resolvePackedRef(commonDir, ref string) (string, error) {
