@@ -129,9 +129,15 @@ describe("Files hot exit", () => {
 
     const persisted = getAppStateSnapshot().filesHotExit?.byProject[projectId];
     expect(persisted?.buffers).toHaveLength(1);
+    expect(persisted?.buffers[0]).toMatchObject({
+      rootId: "root-1",
+      path: "a.txt",
+      documentId: "doc-hot-exit-a",
+    });
     const serialized = JSON.stringify(persisted);
     expect(serialized).not.toContain("unsaved-local-draft-bytes");
     expect(serialized).not.toContain("base-disk-content");
+    expect(serialized).not.toContain("worker.txt");
   });
 
   it("persists the active index for stable-id buffers", async () => {
