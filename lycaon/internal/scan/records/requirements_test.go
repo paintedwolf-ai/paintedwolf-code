@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -43,7 +44,7 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 		f.Fingerprints.Primary = id
 		return f
 	}
-	scan := api.CodeScan{ID: "scan-1", AssessmentID: "pass-1", CanonicalPath: root, ScannerID: "osv", Status: api.CodeScanStatusComplete, SourceSnapshotID: "snap-1", Findings: []api.SecurityFinding{
+	scan := api.CodeScan{ID: "scan-1", AssessmentID: "pass-1", CanonicalPath: root, ScannerID: "osv", Status: api.CodeScanStatusComplete, SourceSnapshotID: "snap-1", FindingsCount: 3, Findings: []api.SecurityFinding{
 		finding("go", "go.mod", "go", "example.org/lib", "1.2.3"),
 		finding("locked", "package-lock.json", "npm", "shared", "1.0.0"),
 		finding("unread", "old/package-lock.json", "npm", "shared", "1.0.0"),
@@ -84,12 +85,55 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 		t.Errorf("gaps = %+v", gaps)
 	}
 
+	// A change between the two reads of one join affects only the next statement.
+	ctx := recordrelations.WithStatementScope(t.Context())
+	defer recordrelations.StatementScopeFrom(ctx).Close()
+	_, _, err = readers.ScanFindings(ctx, recordrelations.Request{})
+	testutil.FailErr(t, "pin findings", err)
 	write("go.mod", "// A line above it.\n"+manifest)
 	write("package-lock.json", lock+"\n")
 	testutil.FailErr(t, "remove", os.Remove(filepath.Join(root, "old/package-lock.json")))
+	pinned, _, err := readers.FindingRequirements(ctx, recordrelations.Request{})
+	testutil.FailErr(t, "requirements of the pinned files", err)
+	if len(pinned) != 1 || pinned[0].Requirement != "left" {
+		t.Errorf("requirements changed inside the statement: %v", pinned)
+	}
 	ask("changed files", packages, "osv:go|go|example.org/lib|1.2.3|1|0\nosv:locked|npm|shared|1.0.0|1|0\nosv:unread|npm|shared|1.0.0|1|0")
 	ask("requirements of a changed file", requirements, "")
 
 	provider.ScannedDigest = func(context.Context, string, string, string) string { return "" }
 	ask("scanned bytes that are no longer known", "SELECT count(*) FROM scan_findings WHERE artifact_current IS NULL", "3")
+	write("package-lock.json", lock)
+	store := provider.Passes.(*stubPassStore)
+	provider.ScannedDigest = func(_ context.Context, revision, _, path string) string {
+		if revision == "snap-1" {
+			return textfile.StringSHA256(scanned[path])
+		}
+		return ""
+	}
+	known, lost := scan, scan
+	known.Findings = []api.SecurityFinding{scan.Findings[1], finding("absent", "package-lock.json", "npm", "absent", "1")}
+	known.FindingsCount = len(known.Findings)
+	lost.ID, lost.SourceSnapshotID = "scan-2", "snap-2"
+	lost.Findings, lost.FindingsCount = []api.SecurityFinding{scan.Findings[1]}, 1
+	for range 2 {
+		scans := []api.CodeScan{known, lost}
+		for range 2 {
+			store.passScans["pass-1"] = scans
+			ask("neither missing package nor missing snapshot hides another finding", "SELECT scan_id, fingerprint, requirement FROM finding_requirements", "scan-1|locked|left")
+			_, gaps, err := readers.FindingRequirements(t.Context(), recordrelations.Request{})
+			testutil.FailErr(t, "gaps in the requirements", err)
+			var missing int64
+			for _, gap := range gaps {
+				if gap.Reason == recordrelations.ReasonUnreadable && gap.Subject == "package-lock.json" {
+					missing += gap.Count
+				}
+			}
+			if missing != 2 {
+				t.Errorf("want two missing findings, got %v", gaps)
+			}
+			slices.Reverse(scans)
+		}
+		slices.Reverse(known.Findings)
+	}
 }

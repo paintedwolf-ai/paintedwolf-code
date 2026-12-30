@@ -175,3 +175,110 @@ func TestUnreadLayoutsAreRefused(t *testing.T) {
 		t.Error("a requirement the lock file does not hold is ignored")
 	}
 }
+
+func TestSourcesKeepEqualVersionsOnSeparateDependencyPaths(t *testing.T) {
+	for file, lock := range map[string]string{
+		"Cargo.lock": `version = 4
+[[package]]
+name = "app"
+version = "1"
+dependencies = ["left", "right"]
+[[package]]
+name = "left"
+version = "1"
+source = "registry+a"
+dependencies = ["bridge 1 (registry+a)"]
+[[package]]
+name = "right"
+version = "1"
+source = "registry+a"
+dependencies = ["bridge 1 (registry+b)"]
+[[package]]
+name = "bridge"
+version = "1"
+source = "registry+a"
+dependencies = ["leaf"]
+[[package]]
+name = "bridge"
+version = "1"
+source = "registry+b"
+[[package]]
+name = "leaf"
+version = "1"
+source = "registry+a"`,
+		"uv.lock": `version = 1
+[[package]]
+name = "app"
+version = "1"
+source = { editable = "." }
+dependencies = [{name="left"}, {name="right"}]
+[[package]]
+name = "left"
+version = "1"
+source = { registry = "a" }
+dependencies = [{name="bridge",version="1",source={ registry="a" }}]
+[[package]]
+name = "right"
+version = "1"
+source = { registry = "a" }
+dependencies = [{name="bridge",version="1",source={ registry="b" }}]
+[[package]]
+name = "bridge"
+version = "1"
+source = { registry = "b" }
+[[package]]
+name = "bridge"
+version = "1"
+source = { registry = "a" }
+dependencies = [{name="leaf"}]
+[[package]]
+name = "leaf"
+version = "1"
+source = { registry = "a" }`,
+	} {
+		t.Run(file, func(t *testing.T) {
+			graph, err := Parse(file, []byte(lock))
+			testutil.FailErr(t, "parse", err)
+			for name, want := range map[string][]Package{
+				"leaf":   {{"left", "1"}},
+				"bridge": {{"left", "1"}, {"right", "1"}},
+			} {
+				got, locked := graph.BroughtInBy(Package{name, "1"})
+				if !locked || !slices.Equal(got, want) {
+					t.Errorf("%s: got %v, want %v", name, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestAliasedRequirementsRetainEveryImportName(t *testing.T) {
+	for file, lock := range map[string]string{
+		"package-lock.json": `{"lockfileVersion":3,"packages":{
+ "":{"dependencies":{"short":"npm:long@1","other":"npm:long@1"}},
+ "node_modules/short":{"name":"long","version":"1","dependencies":{"leaf":"1"}},
+ "node_modules/other":{"name":"long","version":"1","dependencies":{"leaf":"1"}},
+ "node_modules/leaf":{"version":"1"}}}`,
+		"pnpm-lock.yaml": `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      short: { version: long@1 }
+      other: { version: long@1 }
+snapshots:
+  long@1:
+    dependencies: { leaf: '1' }
+  leaf@1: {}`,
+	} {
+		t.Run(file, func(t *testing.T) {
+			graph, err := Parse(file, []byte(lock))
+			testutil.FailErr(t, "parse", err)
+			for _, name := range []string{"long", "leaf"} {
+				got, locked := graph.BroughtInBy(Package{name, "1"})
+				if !locked || !slices.Equal(got, []Package{{"other", "1"}, {"short", "1"}}) {
+					t.Errorf("%s: got %v, want both aliases", name, got)
+				}
+			}
+		})
+	}
+}
