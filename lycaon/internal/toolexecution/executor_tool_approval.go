@@ -151,7 +151,8 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 			return &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected}, nil
 		}
 	}
-	if final, joined, err := e.joinCoalescedCard(ctx, in, chat, grantKey, toolCallID); joined || err != nil {
+	final, mintReservation, joined, err := e.joinCoalescedCard(ctx, in, chat, grantKey, toolCallID)
+	if joined || err != nil {
 		return final, err
 	}
 
@@ -199,21 +200,21 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	if hitl.ApprovalPreparing(ctx) && checkpoint.ApprovalPlan == nil {
 		compiled, compileErr := hitl.CompileCheckpointApprovalPlan(checkpoint)
 		if compileErr != nil {
-			e.abortCoalescedMint(chat, grantKey)
+			e.abortCoalescedMint(chat, grantKey, mintReservation)
 			return nil, compileErr
 		}
 		checkpoint.ApprovalPlan = compiled
 	}
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
-		e.abortCoalescedMint(chat, grantKey)
+		e.abortCoalescedMint(chat, grantKey, mintReservation)
 		return nil, err
 	}
 	resp, err := e.checkpointMgr.RequestCheckpoint(ctx, checkpoint)
 	if err != nil {
-		e.abortCoalescedMint(chat, grantKey)
+		e.abortCoalescedMint(chat, grantKey, mintReservation)
 		return nil, err
 	}
-	e.registerCoalescedPending(chat, grantKey, resp.CheckpointID, toolCallID)
+	e.registerCoalescedPending(chat, grantKey, mintReservation, resp.CheckpointID, toolCallID)
 	if in.AttachRationale && e.aiRationale != nil {
 		e.aiRationale.AttachAsync(ctx, toolapproval.AIRationaleAttachRequest{
 			CheckpointID: resp.CheckpointID,

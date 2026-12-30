@@ -15,10 +15,10 @@ func TestToolApprovalCoalesceRefusesAChatlessSession(t *testing.T) {
 	const key = "grant-key"
 	for _, chat := range chatlessIDs {
 		rt := approvalstate.NewToolApprovalCoalesce()
-		if _, _, err := rt.Begin(chat, key); !errors.Is(err, approvalstate.ErrNoChatSession) {
+		if _, _, _, err := rt.Begin(chat, key); !errors.Is(err, approvalstate.ErrNoChatSession) {
 			t.Fatalf("Begin(%q) err = %v", chat, err)
 		}
-		rt.RegisterPending(chat, key, "cp-1", "tc-1")
+		rt.RegisterPending(chat, key, 0, "cp-1", "tc-1")
 		rt.RestorePending(chat, key, "cp-2", 2, []string{"tc-2"})
 		if got := rt.NoteJoin(chat, key, "tc-3"); got != 0 {
 			t.Fatalf("NoteJoin(%q) = %d", chat, got)
@@ -29,11 +29,11 @@ func TestToolApprovalCoalesceRefusesAChatlessSession(t *testing.T) {
 		if got := rt.JoinedToolCallIDs(chat, key); got != nil {
 			t.Fatalf("JoinedToolCallIDs(%q) = %v", chat, got)
 		}
-		rt.AbortMint(chat, key)
+		rt.AbortMint(chat, key, 0)
 		rt.ClearPending(chat, key)
 		rt.ForgetSession(chat)
 		for _, other := range chatlessIDs {
-			if _, _, err := rt.Begin(other, key); err == nil {
+			if _, _, _, err := rt.Begin(other, key); err == nil {
 				t.Fatalf("Begin(%q) after %q joined shared state", other, chat)
 			}
 		}
@@ -66,18 +66,18 @@ func TestGateRepeatLedgerKeepsNoChatlessRepeats(t *testing.T) {
 // coalescer mints and a restored card is joined.
 func TestToolApprovalCoalesceKeysByChatSession(t *testing.T) {
 	var none *approvalstate.ToolApprovalCoalesce
-	if _, _, err := none.Begin("", "key"); !errors.Is(err, approvalstate.ErrNoChatSession) {
+	if _, _, _, err := none.Begin("", "key"); !errors.Is(err, approvalstate.ErrNoChatSession) {
 		t.Fatalf("nil coalescer without a chat: %v", err)
 	}
-	if begin, id, err := none.Begin("chat", "key"); begin != approvalstate.ToolApprovalCoalesceMint || id != "" || err != nil {
+	if begin, id, _, err := none.Begin("chat", "key"); begin != approvalstate.ToolApprovalCoalesceMint || id != "" || err != nil {
 		t.Fatalf("nil coalescer: %v %q %v", begin, id, err)
 	}
 	rt := approvalstate.NewToolApprovalCoalesce()
 	rt.RestorePending("chat", "key", "cp-1", 2, []string{"tc-1"})
-	if begin, id, err := rt.Begin("chat", "key"); begin != approvalstate.ToolApprovalCoalesceJoin || id != "cp-1" || err != nil {
+	if begin, id, _, err := rt.Begin("chat", "key"); begin != approvalstate.ToolApprovalCoalesceJoin || id != "cp-1" || err != nil {
 		t.Fatalf("restored card: %v %q %v", begin, id, err)
 	}
-	if begin, _, err := rt.Begin("other-chat", "key"); begin != approvalstate.ToolApprovalCoalesceMint || err != nil {
+	if begin, _, _, err := rt.Begin("other-chat", "key"); begin != approvalstate.ToolApprovalCoalesceMint || err != nil {
 		t.Fatalf("another chat joined a restored card: %v %v", begin, err)
 	}
 }
