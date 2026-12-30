@@ -332,7 +332,7 @@ type AuthorizerFacts struct {
 	// says nothing about whether the recipient may read them.
 	Unserved []string
 	Removed  []string
-	// Redefined names saved views whose definition differs from the one the
+	// Redefined names saved tables and views whose definition differs from the one the
 	// statement was admitted with.
 	Redefined []string
 	// Saved are the recipient's own tables and views among Reads.
@@ -350,17 +350,26 @@ const UserDataStore = "user_data"
 type SavedObject struct {
 	Schema   string `json:"schema"`
 	Name     string `json:"name"`
-	Database string `json:"database"` // the entry name of the database that holds it
+	Database string `json:"database"` // the key of the database that holds it
 	View     bool   `json:"view,omitempty"`
 	// Digest identifies a view's definition. It is empty for a table.
 	Digest string     `json:"digest,omitempty"`
-	Keys   [][]string `json:"-"` // column sets that identify one row
+	Keys   [][]string `json:"keys,omitempty"`
+	Columns map[string]string `json:"columns,omitempty"`
+	// Earlier databases can acquire a table that shadows an attached one.
+	Earlier []string `json:"earlier,omitempty"`
 }
 
 func (o SavedObject) spec() RelationSpec {
 	spec := RelationSpec{
 		Name: o.Name, DatabaseClass: "root", Watchable: true, Kind: RelationState, RevisionScope: ScopeSession,
 		RevisionInputs: []RevisionInput{{Database: o.Database, Store: UserDataStore, Contract: ContractTransactional}},
+	}
+	for _, key := range o.Earlier {
+		spec.RevisionInputs = append(spec.RevisionInputs, RevisionInput{Database: key, Store: UserDataStore, Contract: ContractTransactional})
+	}
+	for name := range o.Columns {
+		spec.Columns = append(spec.Columns, name)
 	}
 	for _, columns := range o.Keys {
 		spec.Keys = append(spec.Keys, KeySpec{Columns: columns, Stability: KeyStable, Disclosure: KeyDisclosureRetained})
@@ -397,8 +406,13 @@ type AnalyzeRequest struct {
 	Destination    string
 	ReAdmission    bool
 	ExpectedParams int // if > 0, overrides placeholder count check when already counted
-	// Saved are the saved objects a registered statement was admitted with.
-	Saved []SavedObject
+	Saved SavedStatement
+}
+
+// SavedStatement pins how a statement resolved its saved objects and wakes.
+type SavedStatement struct {
+	Objects []SavedObject `json:"objects,omitempty"`
+	Inputs []RevisionInput `json:"inputs,omitempty"`
 }
 
 // Analysis is the typed result of an admitted subscription statement.

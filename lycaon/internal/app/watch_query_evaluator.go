@@ -113,10 +113,6 @@ func (e *appWatchQueryEvaluator) Authorize(ctx context.Context, route queryengin
 // prepareWatch compiles a statement and reports its read set. A relation the
 // recipient may not read, or that no owner serves here, is withheld.
 func prepareWatch(reader *watchReader, req sqlshape.AnalyzeRequest) (*shell.Prepared, sqlshape.AuthorizerFacts, error) {
-	lost, err := reader.lostDefinitions(req.Saved)
-	if err != nil || len(lost.Removed)+len(lost.Redefined) > 0 {
-		return nil, lost, err
-	}
 	prepared, err := reader.Prepare(req.SQL)
 	if denied, ok := shell.RecordsDenied(err); ok {
 		return nil, sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Withheld: []string{string(denied.Relation)}}, nil
@@ -125,6 +121,13 @@ func prepareWatch(reader *watchReader, req sqlshape.AnalyzeRequest) (*shell.Prep
 		return nil, sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Functions: []string{function}, CompileError: err.Error()}, nil
 	}
 	if err != nil {
+		// A dropped object or column can leave no statement to analyze.
+		if len(req.Saved.Objects) != 0 {
+			lost, checkErr := reader.missingInputs(req.Saved.Objects)
+			if checkErr != nil || len(lost.Removed)+len(lost.Redefined) > 0 {
+				return nil, lost, checkErr
+			}
+		}
 		return nil, sqlshape.AuthorizerFacts{}, err
 	}
 	plan, err := prepared.Facts()
@@ -139,17 +142,35 @@ func prepareWatch(reader *watchReader, req sqlshape.AnalyzeRequest) (*shell.Prep
 		facts.Reads = append(facts.Reads, sqlshape.AuthorizerRead(read))
 	}
 	for _, object := range plan.Saved {
-		facts.Saved = append(facts.Saved, sqlshape.SavedObject{
-			Schema: object.Schema, Name: object.Name, Database: reader.names[object.Schema],
+		saved := sqlshape.SavedObject{
+			Schema: object.Schema, Name: object.Name, Database: reader.keys[object.Schema],
 			View: object.View, Digest: object.Digest, Keys: object.Keys,
-		})
+			Columns: map[string]string{},
+		}
+		for _, read := range plan.Reads {
+			if read.Schema == object.Schema && read.Relation == object.Name && read.Column != "" {
+				name := strings.ToLower(read.Column)
+				saved.Columns[name] = object.Columns[name]
+			}
+		}
+		if i := slices.Index(reader.search, saved.Database); i > 0 {
+			saved.Earlier = reader.search[:i]
+		}
+		facts.Saved = append(facts.Saved, saved)
+	}
+	if len(req.Saved.Objects) != 0 && !req.Saved.SameObjects(facts.Saved) {
+		lost, err := reader.missingInputs(req.Saved.Objects)
+		if err != nil {
+			return nil, sqlshape.AuthorizerFacts{}, err
+		}
+		facts.Removed = lost.Removed
 	}
 	return prepared, facts, nil
 }
 
-// lostDefinitions compares the saved objects a statement was admitted with to
-// the ones its databases hold now.
-func (r *watchReader) lostDefinitions(admitted []sqlshape.SavedObject) (sqlshape.AuthorizerFacts, error) {
+// missingInputs distinguishes a missing table from a missing column when
+// compilation failed or resolved the statement to other objects.
+func (r *watchReader) missingInputs(admitted []sqlshape.SavedObject) (sqlshape.AuthorizerFacts, error) {
 	facts := sqlshape.AuthorizerFacts{Compiled: true}
 	for _, object := range admitted {
 		current, found, err := r.SavedObject(object.Schema, object.Name)
@@ -158,8 +179,10 @@ func (r *watchReader) lostDefinitions(admitted []sqlshape.SavedObject) (sqlshape
 			return sqlshape.AuthorizerFacts{}, err
 		case !found:
 			facts.Removed = append(facts.Removed, object.Name)
-		case current.View != object.View || current.Digest != object.Digest:
-			facts.Redefined = append(facts.Redefined, object.Name)
+		default:
+			if !object.SameDefinition(current.View, current.Digest, current.Keys, current.Columns) {
+				facts.Redefined = append(facts.Redefined, object.Name)
+			}
 		}
 	}
 	return facts, nil

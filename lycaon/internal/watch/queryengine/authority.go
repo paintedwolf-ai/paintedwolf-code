@@ -82,7 +82,7 @@ func AnalyzeStored(req sqlshape.AnalyzeRequest, catalog sqlshape.CatalogView, au
 	if len(auth.Removed) != 0 {
 		return nil, errRelationRemoved
 	}
-	if len(auth.Redefined) > 0 {
+	if len(auth.Redefined) > 0 || auth.Compiled && !auth.Stopped && len(req.Saved.Objects) > 0 && !req.Saved.SameObjects(auth.Saved) {
 		return nil, errDefinitionChanged
 	}
 	if err := UnservedOutage(auth); err != nil {
@@ -91,6 +91,9 @@ func AnalyzeStored(req sqlshape.AnalyzeRequest, catalog sqlshape.CatalogView, au
 	analysis, refusal := sqlshape.Analyze(req, catalog, auth)
 	switch {
 	case refusal == nil:
+		if len(req.Saved.Objects) != 0 && !req.Saved.SameInputs(analysis.RevisionInputs) {
+			return nil, errDefinitionChanged
+		}
 		return analysis, nil
 	case refusal.Reason == sqlshape.RefusalRelationRemoved:
 		return nil, errRelationRemoved
@@ -128,4 +131,11 @@ func statementEnd(err error) TerminalReason {
 		return TerminalRelationRemoved
 	}
 	return TerminalAuthorityLost
+}
+
+func savedStatement(auth sqlshape.AuthorizerFacts, analysis *sqlshape.Analysis) sqlshape.SavedStatement {
+	if len(auth.Saved) == 0 {
+		return sqlshape.SavedStatement{}
+	}
+	return sqlshape.SavedStatement{Objects: auth.Saved, Inputs: analysis.RevisionInputs}
 }

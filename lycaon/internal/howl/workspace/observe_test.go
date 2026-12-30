@@ -15,7 +15,7 @@ func TestWritersInterruptBackgroundReads(t *testing.T) {
 	var commits []Commit
 	d.OnCommit(func(c Commit) { commits = append(commits, c) })
 	f := &Frame{area: &Area{directory: d}}
-	app, other := Entry{Key: "a", Name: "app.db"}, Entry{Key: "b", Name: "other.db"}
+	app, other := Entry{Key: "a", Name: "app.db"}, Entry{Key: "b", Name: "app.db"}
 
 	reading, release, err := f.Observe(t.Context(), app)
 	testutil.FailErr(t, "observe", err)
@@ -51,7 +51,7 @@ func TestWritersInterruptBackgroundReads(t *testing.T) {
 		}
 		done()
 	}
-	if len(commits) != 1 || commits[0] != (Commit{Project: "s", Database: "app.db"}) {
+	if len(commits) != 1 || commits[0] != (Commit{Project: "s", Database: app.Key}) {
 		t.Fatalf("commits = %+v", commits)
 	}
 }

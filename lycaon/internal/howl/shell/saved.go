@@ -22,6 +22,7 @@ type SavedObject struct {
 	Digest string
 	// Keys are the column sets that identify one row of a table.
 	Keys [][]string
+	Columns map[string]string
 }
 
 // SavedObject returns a table or view as it is defined now, or false when the
@@ -81,7 +82,8 @@ func (s *workspaceStore) savedRead(ctx context.Context, read admit.Object) (Save
 			found.Digest = hex.EncodeToString(sum[:])
 			return found, true, nil
 		}
-		found.Keys, err = s.rowKeys(ctx, alias, read.Name)
+		found.Columns = make(map[string]string)
+		found.Keys, err = s.rowKeys(ctx, alias, read.Name, found.Columns)
 		return found, err == nil, err
 	}
 	return SavedObject{}, false, nil
@@ -90,20 +92,21 @@ func (s *workspaceStore) savedRead(ctx context.Context, read admit.Object) (Save
 // rowKeys lists the primary key and the unique indexes that hold for every
 // row. SQLite allows repeated NULLs, so a nullable column proves nothing. A
 // primary key without an index of its own is the rowid, which is never NULL.
-func (s *workspaceStore) rowKeys(ctx context.Context, alias, table string) (keys [][]string, err error) {
-	rows, err := s.c.QueryContext(ctx, `SELECT lower(name), pk, "notnull" OR pk AND NOT EXISTS (SELECT 1 FROM pragma_index_list(?1,?2) WHERE origin='pk') FROM pragma_table_info(?1,?2) ORDER BY pk`, table, alias)
+func (s *workspaceStore) rowKeys(ctx context.Context, alias, table string, definitions map[string]string) (keys [][]string, err error) {
+	rows, err := s.c.QueryContext(ctx, `SELECT lower(name), pk, hidden || ':' || "notnull" || ':' || lower(type), "notnull" OR pk AND NOT EXISTS (SELECT 1 FROM pragma_index_list(?1,?2) WHERE origin='pk') FROM pragma_table_xinfo(?1,?2) ORDER BY pk`, table, alias)
 	if err != nil {
 		return nil, err
 	}
 	always := map[string]bool{}
 	var primary []string
 	for rows.Next() {
-		var name string
+		var name, definition string
 		var position int
 		var present bool
-		if err := rows.Scan(&name, &position, &present); err != nil {
+		if err := rows.Scan(&name, &position, &definition, &present); err != nil {
 			return nil, errors.Join(err, rows.Close())
 		}
+		definitions[name] = definition
 		always[name] = present
 		if position > 0 {
 			primary = append(primary, name)
@@ -136,5 +139,7 @@ func (s *workspaceStore) rowKeys(ctx context.Context, alias, table string) (keys
 			keys = append(keys, columns)
 		}
 	}
-	return keys, nil
+	// Equivalent indexes can have different names after a table rebuild.
+	slices.SortFunc(keys, slices.Compare[[]string])
+	return slices.CompactFunc(keys, slices.Equal[[]string]), nil
 }

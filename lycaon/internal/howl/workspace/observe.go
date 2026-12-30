@@ -9,7 +9,7 @@ import (
 type Commit struct {
 	// Every chat and worker reading this database must hear about the commit.
 	Project string
-	// Database is the entry name, for example "app.db".
+	// Database identifies the entry independently of its visible name.
 	Database string
 }
 
@@ -89,7 +89,7 @@ func (d *Directory) write(ctx context.Context, e Entry, project string) (func(),
 		d.publishMu.Unlock()
 		release()
 		if attempted && d.committed != nil {
-			d.committed(Commit{Project: project, Database: e.Name})
+			d.committed(Commit{Project: project, Database: e.Key})
 		}
 	}), nil
 }

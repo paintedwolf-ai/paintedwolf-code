@@ -54,6 +54,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		}, nil
 	}
 
+	req.Saved = savedStatement(auth, analysis)
 	stmtHash := StatementHashWithDB(req.Database, analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached)
 	tempSub := &Subscription{
 		Route:         route,

@@ -87,8 +87,9 @@ type watchReader struct {
 	*shell.Reader
 	// attachments maps each operand to the identity it was opened under.
 	attachments map[string]string
-	// names maps each schema of the connection to its database's entry name.
-	names map[string]string
+	// keys maps each schema to the same database identity used by writers.
+	keys map[string]string
+	search []string
 	// roots maps each operand of a root database to its project root.
 	roots map[string]string
 	// ctx ends with workspace.ErrBusy when a writer needs one of the databases.
@@ -125,8 +126,8 @@ func (r *watchReader) generation(database string) (int64, bool) {
 	if r == nil {
 		return 0, false
 	}
-	for alias, name := range r.names {
-		if name == database {
+	for alias, key := range r.keys {
+		if key == database {
 			return r.Generation(alias)
 		}
 	}
@@ -136,7 +137,7 @@ func (r *watchReader) generation(database string) (int64, bool) {
 // read opens the main database and its attachments on one connection. It gives
 // way to a writer of any of them, so a watch never makes a commit fail.
 func (s *watchSource) read(ctx context.Context, database string, attached map[string]string) (_ *watchReader, err error) {
-	out := &watchReader{attachments: map[string]string{}, names: map[string]string{}, roots: map[string]string{}, ctx: ctx}
+	out := &watchReader{attachments: map[string]string{}, keys: map[string]string{}, roots: map[string]string{}, ctx: ctx}
 	defer func() {
 		if err != nil {
 			err = out.failure(ctx, err)
@@ -187,9 +188,10 @@ func (s *watchSource) observe(ctx context.Context, reader *watchReader, alias, o
 	reader.ctx = held
 	reader.release = append(reader.release, release)
 	reader.attachments[operand] = identity
-	reader.names[strings.ToLower(alias)] = entry.Name
+	reader.keys[strings.ToLower(alias)] = entry.Key
 	if root := entry.RootID(); root != "" {
 		reader.roots[operand] = root
+		reader.search = append(reader.search, entry.Key)
 	}
 	return filepath.Join(projectpaths.DatabaseDir(s.tools), entry.Name), nil
 }

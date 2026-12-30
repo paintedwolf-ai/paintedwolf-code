@@ -301,7 +301,7 @@ CREATE TABLE IF NOT EXISTS watch_wake_work (
 CREATE INDEX IF NOT EXISTS idx_watch_wake_work_store_table ON watch_wake_work(store, table_name, id);
 
 CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
-    saved_objects_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(saved_objects_json)),
+    saved_objects_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(saved_objects_json)),
     watch_id TEXT PRIMARY KEY CHECK (watch_id != ''),
     handle TEXT NOT NULL CHECK (handle != ''),
     invocation_id TEXT NOT NULL DEFAULT '',

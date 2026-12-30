@@ -166,7 +166,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	}
 	// The request is kept as it was analyzed, with the mode it left open.
 	req.Mode = analysis.Mode
-	req.Saved = auth.Saved
+	req.Saved = savedStatement(auth, analysis)
 
 	deliveryMode := in.DeliveryMode
 	if deliveryMode == "" {

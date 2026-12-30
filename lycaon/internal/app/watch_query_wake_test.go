@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,6 +38,7 @@ type watchApp struct {
 	session *wire.Session
 	context tools.ToolContext
 	calls   int
+	restart func()
 }
 
 func newWatchApp(t *testing.T) *watchApp { return newWatchAppWithRoots(t, "watched") }
@@ -47,10 +50,11 @@ func newWatchAppWithRoots(t *testing.T, labels ...string) *watchApp {
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	ctx := t.Context()
-	app, err := Build(ctx, testBuildConfig(t, configlayout.FindModuleRoot()))
+	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
+	app, err := Build(ctx, cfg)
 	testutil.FailErr(t, "build app", err)
 	t.Cleanup(func() { _ = app.Close() })
-	runWatchQueries(t, app)
+	stop := runWatchQueries(t, app)
 
 	roots := make([]project.AttachRootParams, len(labels))
 	for i, label := range labels {
@@ -66,7 +70,19 @@ func newWatchAppWithRoots(t *testing.T, labels ...string) *watchApp {
 	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "tool context", err)
 	tc.Turn.TurnSurfaceID = "implement_investigate"
-	return &watchApp{ServeApp: app, dir: roots[0].Path, session: sess, context: tc}
+	a := &watchApp{ServeApp: app, dir: roots[0].Path, session: sess, context: tc}
+	a.restart = func() {
+		stop()
+		testutil.FailErr(t, "close host", app.Close())
+		app, err = Build(ctx, cfg)
+		testutil.FailErr(t, "restart host", err)
+		a.ServeApp = app
+		stop = runWatchQueries(t, app)
+		a.context, err = app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
+		testutil.FailErr(t, "restore tool context", err)
+		a.context.Turn.TurnSurfaceID = "implement_investigate"
+	}
+	return a
 }
 
 // run executes one command program and returns its standard output.
@@ -396,7 +412,7 @@ func requireOneWakeTold(t *testing.T, app *ServeApp, sessionID string, handles m
 
 // runWatchQueries runs only the query engine's runner, so the test decides when
 // a scan completes.
-func runWatchQueries(t *testing.T, app *ServeApp) {
+func runWatchQueries(t *testing.T, app *ServeApp) func() {
 	t.Helper()
 	i := slices.IndexFunc(app.runners.runners, func(r backgroundRunner) bool { return r.name == "watch-queries" })
 	if i < 0 {
@@ -405,10 +421,48 @@ func runWatchQueries(t *testing.T, app *ServeApp) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- app.runners.runners[i].run(ctx) }()
-	t.Cleanup(func() {
+	stop := sync.OnceFunc(func() {
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Errorf("query engine runner: %v", err)
 		}
 	})
+	t.Cleanup(stop)
+	return stop
+}
+
+func TestWatchKeepsItsResolvedTablesAcrossRebuilds(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
+			a := newWatchAppWithRoots(t, "first", "second")
+			a.run(t, `sqlite3 "$db/second.db" "CREATE TABLE moved(id INTEGER); CREATE TABLE empty_match(id INTEGER)"`)
+			a.run(t, `sqlite3 "$db/first.db" "CREATE TABLE same(id INTEGER PRIMARY KEY); CREATE TABLE extra(id INTEGER PRIMARY KEY); CREATE TABLE retyped(id INTEGER PRIMARY KEY); CREATE TABLE rekeyed(id INTEGER PRIMARY KEY); CREATE TABLE renamed(id INTEGER PRIMARY KEY)"`)
+			handles := map[string]string{}
+			for _, name := range []string{"moved", "empty_match", "same", "extra", "retyped", "rekeyed", "renamed"} {
+				handles[name] = a.subscribe(t, `--attach second="$db/second.db" "$db/first.db" "SELECT id FROM `+name+` WHERE id=7"`)
+			}
+			if restart {
+				a.restart()
+			}
+			a.run(t, `sqlite3 "$db/first.db" "BEGIN;
+CREATE TABLE moved(id INTEGER); INSERT INTO moved VALUES(7);
+CREATE TABLE empty_match(id INTEGER);
+DROP TABLE same; CREATE TABLE same(id INTEGER PRIMARY KEY); INSERT INTO same VALUES(7);
+ALTER TABLE extra ADD COLUMN notes TEXT; INSERT INTO extra(id) VALUES(7);
+DROP TABLE retyped; CREATE TABLE retyped(id TEXT PRIMARY KEY); INSERT INTO retyped VALUES('7');
+DROP TABLE rekeyed; CREATE TABLE rekeyed(id INTEGER); INSERT INTO rekeyed VALUES(7);
+DROP TABLE renamed; CREATE TABLE renamed(new_id INTEGER PRIMARY KEY);
+COMMIT"`)
+			for name, handle := range handles {
+				got := a.wait(t, handle)
+				if name == "same" || name == "extra" {
+					if got.Reason != queryengine.DeliverySatisfied || len(got.Rows) != 1 || got.Rows[0].Values[0].Int64 != 7 {
+						t.Errorf("%s: expected row 7, got %+v", name, got)
+					}
+				} else if got.TerminalReason != queryengine.TerminalDefinitionChanged || len(got.Rows) != 0 {
+					t.Errorf("%s: expected a definition change without rows, got %+v", name, got)
+				}
+			}
+		})
+	}
 }
