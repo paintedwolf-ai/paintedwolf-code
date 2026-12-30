@@ -289,8 +289,8 @@ type outcomeDeliveryProbe struct {
 	terminal atomic.Int32
 }
 
-func (p *outcomeDeliveryProbe) ReadTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
-	return p.results.ReadTask(ctx, jobID)
+func (p *outcomeDeliveryProbe) TaskByID(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+	return p.results.TaskByID(ctx, jobID)
 }
 
 func (p *outcomeDeliveryProbe) ProjectResult(ctx context.Context, in workeroutcomes.SummaryInput, result api.WorkerResult) (string, error) {

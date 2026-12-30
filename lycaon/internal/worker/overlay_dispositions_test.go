@@ -143,10 +143,6 @@ func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context
 	return out, nil
 }
 
-func (l overlayPendingSessionLister) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	return l.ListPendingOverlayPromote(ctx, sessionID)
-}
-
 // =============================================================================
 // Changed-path proof, grounding, and baseline enforcement
 // =============================================================================

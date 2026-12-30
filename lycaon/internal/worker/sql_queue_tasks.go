@@ -112,16 +112,6 @@ func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID str
 	return out, nil
 }
 
-// ListLiveOverlaysForSession returns actionable write overlays, including
-// undecided changes left by failed or stopped rounds.
-func (r *TaskReads) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.ListBySession(ctx, "", sessionID)
-	if err != nil {
-		return nil, err
-	}
-	return filterLiveOverlays(tasks), nil
-}
-
 // Get returns a task within a bounded lookup for callers without a context.
 func (r *TaskReads) Get(jobID string) (*api.WorkerTask, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), sqlQueueGetTimeout)

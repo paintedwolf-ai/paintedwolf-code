@@ -36,7 +36,7 @@ type invariantMockSessions struct {
 	terminalCallsCount atomic.Int32
 }
 
-func (m *invariantMockSessions) ReadTask(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
+func (m *invariantMockSessions) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
 	return m.task, m.taskFound, nil
 }
 
