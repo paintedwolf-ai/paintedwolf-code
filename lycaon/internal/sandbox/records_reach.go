@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -19,7 +20,7 @@ func (b *Boundary) ProfileRecordsReach(
 	if !ok {
 		return recordrelations.Reach{}, false
 	}
-	return ProfileReach(live, frozen, denied, asked, topology), true
+	return ProfileReach(live, frozen, nil, nil, topology), true
 }
 
 // ProfileReach is what a profile may read of the host records under the denied
@@ -64,8 +65,8 @@ func ProfileReach(
 
 	return recordrelations.Reach{
 		Kinds:            kinds,
-		DeniedKinds:      deniedKinds,
-		AskKinds:         askKinds,
+		DeniedKinds:      maps.Clone(denied),
+		AskKinds:         maps.Clone(asked),
 		Withheld:         relationsWithoutTool(live, frozen),
 		CommandScope:     scope,
 		RootRelations:    rootRelations,

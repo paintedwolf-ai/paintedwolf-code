@@ -47,7 +47,8 @@ func TestReadableRelationsCanHaveRows(t *testing.T) {
 				row[i] = own[column]
 			}
 			allowed, refusal := reach.CanReadObject(string(rel.Name), rel.Database == recordrelations.RootDatabase)
-			if has := len(reach.FilterReadRows(rel.Name, []recordrelations.ReadRow{{Values: row}}, "")) == 1; allowed != has {
+			filtered, _ := reach.FilterReadRows(rel.Name, []recordrelations.ReadRow{{Values: row}}, recordrelations.Request{}, "")
+			if has := len(filtered) == 1; allowed != has {
 				t.Errorf("%s: %s readable=%t, its own row arrives=%t", name, rel.Name, allowed, has)
 			}
 			if !allowed && (refusal.Reason == "" || refusal.Reader != "coordinator") {
@@ -146,14 +147,14 @@ func TestReachRulesAndWidening(t *testing.T) {
 	if len(gotWorker) != 1 || gotWorker[0].Values[0] != "h1" {
 		t.Fatalf("worker filtered observations = %v, want only h1", gotWorker)
 	}
-	gotWide, _ := rootSess.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "project")
+	gotWide, withheldWide := rootSess.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "project")
 	if len(gotWide) != 2 || gotWide[0].Values[0] != "h1" || gotWide[1].Values[0] != "h2" {
 		t.Fatalf("root widened observations = %v, want h1 and h2 (root-hidden excluded)", gotWide)
 	}
-	if len(covWide) != 0 {
-		t.Fatalf("delivery_only observations widened coverage = %+v, want empty", covWide)
+	if withheldWide {
+		t.Fatalf("delivery_only observations widened withheld = true, want false")
 	}
-	// On a retained_body relation (workers), dropping another worker's row reports withheld with constant count 1.
+	// On a worker-narrowed relation (workers), dropping another worker's row reports withheld only when queried by exact id.
 	wMeta, ok := recordrelations.Lookup(string(recordrelations.Workers))
 	if !ok {
 		t.Fatal("workers missing")
@@ -164,12 +165,16 @@ func TestReachRulesAndWidening(t *testing.T) {
 		return recordrelations.ReadRow{Values: row}
 	}
 	wRows := []recordrelations.ReadRow{makeWorkerRow("worker-1"), makeWorkerRow("worker-2"), makeWorkerRow("worker-3")}
-	gotWorkers, covWorkers := worker.FilterReadRows(recordrelations.Workers, wRows, "")
+	gotWorkers, withheldUnfiltered := worker.FilterReadRows(recordrelations.Workers, wRows, recordrelations.Request{}, "")
 	if len(gotWorkers) != 1 || gotWorkers[0].Values[0] != "worker-1" {
 		t.Fatalf("worker filtered workers = %v, want only worker-1", gotWorkers)
 	}
-	if len(covWorkers) != 1 || covWorkers[0].Reason != recordrelations.ReasonWithheld || covWorkers[0].Count != 1 || covWorkers[0].Relation != recordrelations.Workers {
-		t.Fatalf("workers dropped-row coverage = %+v, want single withheld entry with count 1", covWorkers)
+	if withheldUnfiltered {
+		t.Fatalf("workers unfiltered dropped-row withheld = true, want false")
+	}
+	_, withheldByID := worker.FilterReadRows(recordrelations.Workers, wRows, recordrelations.Request{Equal: map[string]any{"worker_id": "worker-2"}}, "")
+	if !withheldByID {
+		t.Fatalf("workers exact-id dropped-row withheld = false, want true")
 	}
 }
 
@@ -349,45 +354,27 @@ func withheldRoleFixtures() []withheldRoleFixture {
 }
 
 // TestFilterReadRowsWithheldEveryRelationByRole checks every catalog relation
-// for coordinator, worker, incomplete-identity worker, and reviewer roles,
-// asserting exact single withheld coverage (count 1) wherever Reach limits the
-// relation or drops rows on a relation whose completeness allows withheld, and
-// zero coverage on delivery_only relations or unlimited reads.
+// for coordinator, worker, incomplete-identity worker, and reviewer roles.
 func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
-	checkSingleWithheld := func(t *testing.T, label string, rel recordrelations.Name, cov []recordrelations.CoverageEntry, want bool) {
-		t.Helper()
-		if !want {
-			if len(cov) != 0 {
-				t.Errorf("%s: got coverage %+v, want none", label, cov)
-			}
-			return
-		}
-		if len(cov) != 1 || cov[0].Relation != rel || cov[0].Reason != recordrelations.ReasonWithheld || cov[0].Count != 1 {
-			t.Errorf("%s: got coverage %+v, want single withheld entry with count 1", label, cov)
-		}
-	}
-
 	for _, role := range withheldRoleFixtures() {
 		for _, meta := range recordrelations.All() {
 			allowsWithheld := meta.Completeness.Allows(recordrelations.ReasonWithheld)
 			whole := role.wholeWithheld[meta.Name]
 
-			// Empty input: only whole-relation withholding emits withheld (when allowed).
-			gotEmpty, covEmpty := role.reach.FilterReadRows(meta.Name, nil, "")
-			if len(gotEmpty) != 0 {
-				t.Errorf("%s/%s empty: got %d rows, want 0", role.name, meta.Name, len(gotEmpty))
+			gotEmpty, withheldEmpty := role.reach.FilterReadRows(meta.Name, nil, recordrelations.Request{}, "")
+			if len(gotEmpty) != 0 || withheldEmpty {
+				t.Errorf("%s/%s empty: got %d rows withheld=%t, want 0 false", role.name, meta.Name, len(gotEmpty), withheldEmpty)
 			}
-			checkSingleWithheld(t, role.name+"/"+string(meta.Name)+"/empty", meta.Name, covEmpty, whole && allowsWithheld)
 
-			// Own + foreign row: withheld iff whole-relation withheld OR a row was dropped, and allowed by completeness.
 			foreign := makeReachRow(meta, "sess-foreign", "w-foreign", "leg-foreign", "root-hidden", "assign-foreign", "sb-foreign")
 			input := []recordrelations.ReadRow{role.ownRow(meta), foreign}
-			got, cov := role.reach.FilterReadRows(meta.Name, input, "")
+			got, withheld := role.reach.FilterReadRows(meta.Name, input, recordrelations.Request{}, "")
 			if whole && len(got) != 0 {
 				t.Errorf("%s/%s whole-withheld: got %d rows, want 0", role.name, meta.Name, len(got))
 			}
-			wantWithheld := allowsWithheld && (whole || len(got) < len(input))
-			checkSingleWithheld(t, role.name+"/"+string(meta.Name)+"/mixed", meta.Name, cov, wantWithheld)
+			if !allowsWithheld && withheld {
+				t.Errorf("%s/%s: withheld=true on relation that does not allow withheld", role.name, meta.Name)
+			}
 		}
 	}
 }

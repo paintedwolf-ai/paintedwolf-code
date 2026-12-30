@@ -64,11 +64,10 @@ type schemaBroker struct{ reach recordrelations.Reach }
 
 func (b schemaBroker) Open(_ context.Context, name string, _ bool) (*Lease, error) {
 	lease := &Lease{
-		RootID: schema.Digest(), New: true, Memory: true, ReadOnly: true,
+		RootID: "schema", New: true, Memory: true, ReadOnly: true,
 		Records: name == recordrelations.RecordsName, Reach: &b.reach,
-		Validate:  func(context.Context) error { return nil },
-		Authorize: func(context.Context, string) error { return nil },
-		Close:     func() error { return nil },
+		Validate: func(context.Context) error { return nil },
+		Close:    func() error { return nil },
 	}
 	if !lease.Records {
 		lease.Source = noRows{}
