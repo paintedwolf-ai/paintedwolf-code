@@ -253,7 +253,7 @@ export function ChatView(props: ChatViewProps) {
               </span>
               <button
                 type="button"
-                class="den-link-btn"
+                class="btn-link"
                 data-testid="chat-reopen-unfinished-rewind"
                 onClick={reopenRecovery}
               >

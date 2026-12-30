@@ -168,3 +168,88 @@
   background: transparent;
   color: var(--den-text-muted);
 }
+
+.den-blueprint-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--den-border);
+  border-radius: var(--den-radius);
+  background: var(--den-surface);
+  color: var(--den-text);
+}
+
+.den-blueprint-tasks--error {
+  border-color: var(--den-danger);
+  background: color-mix(in srgb, var(--den-danger) 8%, var(--den-surface));
+}
+
+.den-blueprint-tasks__status {
+  margin: 0;
+  font-size: var(--text-den-hint);
+  color: var(--den-text-muted);
+}
+
+.den-blueprint-tasks__error {
+  margin: 0;
+  font-size: var(--text-den-body);
+  color: var(--den-danger-text);
+}
+
+.den-blueprint-tasks__heading {
+  margin: 0;
+  font-size: var(--text-den-hint);
+  font-weight: 600;
+  color: var(--den-text-muted);
+}
+
+.den-blueprint-tasks__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.den-blueprint-tasks__item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--den-border);
+  border-radius: var(--den-radius-sm);
+}
+
+.den-blueprint-tasks__row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.den-blueprint-tasks__id {
+  font-family: var(--den-font-mono);
+  font-size: var(--text-den-hint);
+  color: var(--den-text-muted);
+  flex-shrink: 0;
+}
+
+.den-blueprint-tasks__title {
+  font-size: var(--text-den-body);
+  font-weight: 600;
+  color: var(--den-text);
+  min-width: 0;
+}
+
+.den-blueprint-tasks__meta {
+  margin: 0;
+  font-size: var(--text-den-hint);
+  color: var(--den-text-muted);
+}
+
+.den-blueprint-tasks__code {
+  font-family: var(--den-font-mono);
+  font-size: var(--text-den-hint);
+}
