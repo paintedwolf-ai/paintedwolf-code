@@ -345,7 +345,10 @@ func (cr *ConformanceRunner) run(ctx context.Context, fx ConformanceFixture) (ma
 
 // evaluateOccurrence runs one occurrence of a fixture's session.
 func (cr *ConformanceRunner) evaluateOccurrence(ctx context.Context, pipeline *GuardPipeline, session string, occ FixtureOccurrence) (*PipelineResult, error) {
-	gc := factsToContext(occ.Facts)
+	gc, err := factsToContext(occ.Facts)
+	if err != nil {
+		return nil, err
+	}
 	gc.Session.SessionID = session
 	gc.Session.RecentToolNames = occ.RecentTools
 	anchor := strings.TrimSpace(occ.Anchor)

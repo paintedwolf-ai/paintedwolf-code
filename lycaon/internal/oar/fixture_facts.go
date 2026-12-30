@@ -1,19 +1,21 @@
 package oar
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // factsToContext places a fixture's facts on a guard context: field-backed
 // observations get their fields, and every fact is published by name.
-func factsToContext(facts map[string]any) *GuardContext {
+func factsToContext(facts map[string]any) (*GuardContext, error) {
 	gc := NewGuardContext()
 	gc.FromScenario = true
 	if facts == nil {
-		return gc
+		return gc, nil
 	}
 	facts = fixtureFactBindings(facts)
 	if v, ok := facts["tool"].(string); ok {
@@ -92,7 +94,11 @@ func factsToContext(facts map[string]any) *GuardContext {
 	setStringList("content_trust_tiers", &gc.Content.ContentTrustTiers)
 	setStringList("content_sources", &gc.Content.ContentSources)
 	setStringList("principal_roles", &gc.Session.PrincipalRoles)
-	if v, ok := asFixtureInt64(facts["content_segment_count"]); ok {
+	if raw, present := facts["content_segment_count"]; present {
+		v, ok := asFixtureInt64(raw)
+		if !ok {
+			return nil, fmt.Errorf("fixture fact %q: expected int64, got %T (%v)", "content_segment_count", raw, raw)
+		}
 		gc.Content.ContentSegmentCount = v
 	}
 	setBool := func(key string, dst *bool) {
@@ -134,16 +140,32 @@ func factsToContext(facts map[string]any) *GuardContext {
 			}
 		}
 	}
-	if v, ok := asFixtureFloat64(facts["prompt_injection_score"]); ok {
+	if raw, present := facts["prompt_injection_score"]; present {
+		v, ok := asFixtureFloat64(raw)
+		if !ok {
+			return nil, fmt.Errorf("fixture fact %q: expected float64, got %T (%v)", "prompt_injection_score", raw, raw)
+		}
 		gc.Content.PromptInjectionScore = v
 	}
-	if v, ok := asFixtureFloat64(facts["jailbreak_score"]); ok {
+	if raw, present := facts["jailbreak_score"]; present {
+		v, ok := asFixtureFloat64(raw)
+		if !ok {
+			return nil, fmt.Errorf("fixture fact %q: expected float64, got %T (%v)", "jailbreak_score", raw, raw)
+		}
 		gc.Content.JailbreakScore = v
 	}
-	if v, ok := asFixtureInt64(facts["repeat_count"]); ok {
+	if raw, present := facts["repeat_count"]; present {
+		v, ok := asFixtureInt64(raw)
+		if !ok {
+			return nil, fmt.Errorf("fixture fact %q: expected int64, got %T (%v)", "repeat_count", raw, raw)
+		}
 		gc.Counters.RepeatCount = v
 	}
-	if v, ok := asFixtureInt64(facts["deferred_unactivated"]); ok {
+	if raw, present := facts["deferred_unactivated"]; present {
+		v, ok := asFixtureInt64(raw)
+		if !ok {
+			return nil, fmt.Errorf("fixture fact %q: expected int64, got %T (%v)", "deferred_unactivated", raw, raw)
+		}
 		gc.Counters.DeferredUnactivated = v
 	}
 	if m, ok := facts["path_outside_scope_by_tool"].(map[string]any); ok {
@@ -160,7 +182,7 @@ func factsToContext(facts map[string]any) *GuardContext {
 	gc.DeriveToolClassFacts()
 	attachFixtureMCPCatalog(gc, facts)
 	populateFixtureInputs(gc, facts)
-	return gc
+	return gc, nil
 }
 
 type fixtureMCPCatalog struct {
@@ -268,33 +290,11 @@ func attachFixtureReviewObservation(gc *GuardContext, decl *EngineDeclaration, f
 		if !ok {
 			continue
 		}
-		values[f.Name] = decodeFixtureReviewValue(f.Type, raw)
+		values[f.Name] = decodeFixtureFactValue(oarcore.FactType(f.Type), raw)
 	}
 	if len(values) > 0 {
 		gc.fixtureReviewValues = values
 	}
-}
-
-func decodeFixtureReviewValue(oarType string, raw any) any {
-	switch oarType {
-	case "int":
-		if f, ok := raw.(float64); ok && f == float64(int64(f)) {
-			return int64(f)
-		}
-	case "list<string>":
-		if list, ok := raw.([]any); ok {
-			out := make([]string, 0, len(list))
-			for _, item := range list {
-				s, isStr := item.(string)
-				if !isStr {
-					return raw
-				}
-				out = append(out, s)
-			}
-			return out
-		}
-	}
-	return raw
 }
 
 // fixtureFactBindings exposes published host facts to field-backed observations.

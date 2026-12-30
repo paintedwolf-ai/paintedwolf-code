@@ -421,6 +421,9 @@ func discoverFixtureFiles(dir string) []string {
 }
 
 func normalizeCheckPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
 	return filepath.Clean(p)
 }
 
