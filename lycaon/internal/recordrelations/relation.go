@@ -112,6 +112,8 @@ type Relation struct {
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
+	// Write declares how a relation may be written. Nil means read-only.
+	Write *WriteSpec
 }
 
 // Kinds returns every kind that a row of the relation can have, its own first.
@@ -136,6 +138,13 @@ func ValidOwner(owner string) bool {
 	return false
 }
 
+// ValidWriteOperation reports whether a compiled relation declares the operation.
+func ValidWriteOperation(id string) bool {
+	return slices.ContainsFunc(compiled, func(r Relation) bool {
+		return r.Write != nil && slices.ContainsFunc(r.Write.Operations, func(op WriteOperation) bool { return op.ID == id })
+	})
+}
+
 // Lookup returns the compiled relation with this name.
 func Lookup(name string) (Relation, bool) {
 	for _, r := range compiled {
@@ -144,6 +153,21 @@ func Lookup(name string) (Relation, bool) {
 		}
 	}
 	return Relation{}, false
+}
+
+// WriteService names the one service that applies every write of a relation.
+func WriteService(name Name) (string, error) {
+	rel, ok := Lookup(string(name))
+	if !ok || rel.Write == nil || len(rel.Write.Operations) == 0 {
+		return "", fmt.Errorf("relation %s has no writes", name)
+	}
+	service := rel.Write.Operations[0].Service
+	for _, op := range rel.Write.Operations[1:] {
+		if op.Service != service {
+			return "", fmt.Errorf("relation %s has writes of two services", name)
+		}
+	}
+	return service, nil
 }
 
 // Request carries the equality constraints SQLite pushed to a read, keyed by

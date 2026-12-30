@@ -11,7 +11,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead
+       operation_id, created_at, updated_at, results_ahead, text_copied
 FROM workers WHERE id = ?;
 
 -- name: ResolveHistoryWorkerID :one
@@ -31,7 +31,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead
+       operation_id, created_at, updated_at, results_ahead, text_copied
 FROM workers WHERE session_id = ? AND name = ?;
 
 -- name: ListSessionWorkers :many
@@ -39,7 +39,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead
+       operation_id, created_at, updated_at, results_ahead, text_copied
 FROM workers WHERE session_id = ? ORDER BY created_at, id;
 
 -- name: ListWorkflowRunWorkers :many
@@ -47,7 +47,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead
+       operation_id, created_at, updated_at, results_ahead, text_copied
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id;
 
 -- name: ListSessionBlueprintWorkers :many
@@ -55,7 +55,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead
+       operation_id, created_at, updated_at, results_ahead, text_copied
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id;
 
 -- name: UpdatePlannedWorker :execrows
@@ -257,13 +257,6 @@ FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq < sqlc.arg(before_seq)
 ORDER BY seq DESC LIMIT sqlc.arg(page_limit);
 
--- name: DeleteRoundlessWorker :execrows
-DELETE FROM workers WHERE id = ?
-  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
-
--- name: DeleteWorkerOperation :exec
-DELETE FROM worker_operations WHERE operation_id = ?;
-
 -- name: GetWorkerResultDisposition :one
 SELECT result_id, worker_id, accounted_operation_id, accounted_at, change_state,
        change_operation_id, landed_change_id, shelve_reason, changed_at, criteria_outcomes_json
@@ -372,7 +365,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead
+       operation_id, created_at, updated_at, results_ahead, text_copied
 FROM workers WHERE child_session_id = ?;
 
 -- name: ListSessionWriteResults :many
@@ -763,6 +756,13 @@ SELECT s.reason FROM worker_stops s
 JOIN worker_jobs j ON j.id = s.worker_job_id
 WHERE j.child_session_id = sqlc.arg(child_session_id) AND j.status = 'running' AND s.requested_by = 'coordinator'
 ORDER BY s.message_seq DESC, s.requested_at DESC, s.id DESC LIMIT 1;
+
+-- name: SetWorkerTextCopied :execrows
+UPDATE workers SET text_copied = 1, updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id);
+
+-- name: WorkerTextCopied :one
+SELECT w.text_copied FROM worker_rounds r JOIN workers w ON w.id = r.worker_id
+WHERE r.job_id = sqlc.arg(job_id);
 
 -- name: CountWorkerUnhandledResults :one
 -- Results the worker itself delivered that are neither accounted for nor

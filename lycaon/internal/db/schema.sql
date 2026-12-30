@@ -2381,7 +2381,7 @@ CREATE INDEX IF NOT EXISTS idx_worker_jobs_workflow ON worker_jobs(workflow_run_
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_child_session_created
     ON worker_jobs(child_session_id, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_jobs_source_tool_call
-    ON worker_jobs(parent_session_id, source_tool_call_id)
+    ON worker_jobs(parent_session_id, source_tool_call_id, source_args_digest)
     WHERE parent_session_id IS NOT NULL AND source_tool_call_id != '';
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_claim
     ON worker_jobs(status, execution_target, project_id, created_at);
@@ -5729,6 +5729,9 @@ CREATE TABLE workers (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     results_ahead INTEGER NOT NULL DEFAULT 8 CHECK (results_ahead >= 0),
+    -- Whether its assignment holds text copied from saved rows, or from text
+    -- this app did not author.
+    text_copied INTEGER NOT NULL DEFAULT 0 CHECK (text_copied IN (0, 1)),
     UNIQUE (session_id, name),
     CHECK ((closed_at IS NULL) = (closed_reason = '')),
     CHECK ((leg_id IS NULL) OR (delegation_id IS NOT NULL)),
@@ -7147,3 +7150,45 @@ CREATE INDEX IF NOT EXISTS idx_worker_decision_log_child
     ON worker_decision_log(child_session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_worker_decision_log_job
     ON worker_decision_log(job_id, created_at);
+
+-- One row for each SQL commit that asked the host to change session records.
+CREATE TABLE IF NOT EXISTS record_commits (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    operation_id TEXT NOT NULL CHECK (operation_id != ''),
+    position INTEGER NOT NULL CHECK (position > 0),
+    tool_call_id TEXT NOT NULL CHECK (tool_call_id != ''),
+    principal TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN (
+        -- values:internal/recordcommits.State
+        'prepared', 'committed', 'settled'
+    )),
+    set_aside TEXT NOT NULL DEFAULT '' CHECK (set_aside IN ('',
+        -- values:internal/recordcommits.SetAside
+        'root_unavailable', 'root_replaced', 'apply_unavailable', 'requests_unreadable'
+    )),
+    commit_requests TEXT CHECK (commit_requests IS NULL OR json_valid(commit_requests)),
+    end_requests TEXT CHECK (end_requests IS NULL OR json_valid(end_requests)),
+    commit_outcome TEXT CHECK (commit_outcome IS NULL OR json_valid(commit_outcome)),
+    end_outcome TEXT CHECK (end_outcome IS NULL OR json_valid(end_outcome)),
+    root_id TEXT NOT NULL DEFAULT '',
+    root_generation INTEGER NOT NULL DEFAULT 0 CHECK (root_generation >= 0),
+    holder TEXT NOT NULL CHECK (holder != ''),
+    fence INTEGER NOT NULL CHECK (fence > 0),
+    created_at TEXT NOT NULL,
+    settled_at TEXT NOT NULL DEFAULT '',
+    stopped_at TEXT NOT NULL DEFAULT '',
+    approval_id TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (session_id, operation_id, position),
+    CHECK (commit_requests IS NOT NULL OR end_requests IS NOT NULL),
+    CHECK ((root_id = '') = (root_generation = 0)),
+    CHECK (commit_requests IS NOT NULL OR commit_outcome IS NULL),
+    CHECK (end_requests IS NOT NULL OR end_outcome IS NULL),
+    CHECK (CASE state
+        WHEN 'prepared' THEN root_id != '' AND commit_outcome IS NULL AND end_outcome IS NULL AND settled_at = ''
+        WHEN 'committed' THEN (commit_requests IS NULL OR commit_outcome IS NOT NULL) AND end_requests IS NOT NULL AND end_outcome IS NULL AND settled_at = ''
+        ELSE (commit_requests IS NULL OR commit_outcome IS NOT NULL) AND (end_requests IS NULL OR end_outcome IS NOT NULL) AND set_aside = '' AND settled_at != ''
+    END)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_record_commits_unsettled ON record_commits(session_id) WHERE state != 'settled';
+CREATE INDEX IF NOT EXISTS idx_record_commits_call ON record_commits(session_id, tool_call_id);

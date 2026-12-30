@@ -25,6 +25,10 @@
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
 # reader        none: no current tool reads the relation
+# write         optional write block declaring owner rules, admitted forms,
+#               column authority (agent | host) and optional shape, settle point
+#               (commit | invocation_end), qualified Go service function and
+#               effect class (host_state | workspace | egress | credential)
 # Every entry states either fields or reader.
 
 relations:
@@ -350,17 +354,88 @@ relations:
     kind: coordination
     owner: workers
     evidence: { kind: none }
-    untrusted: [about, parked_reason]
+    untrusted: [about, parked_reason, brief, scope, files, shared_context, stop_reason]
     persistable: false
     completeness: retained_body
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
       - { field: worker.workerHistoryResult.scope_mode, drop: related }
-      - { field: worker.workerHistoryResult.brief, column: about }
+      - { field: worker.workerHistoryResult.brief, column: brief }
       - { field: worker.workerHistoryResult.rounds, drop: related }
       - { field: worker.workerHistoryResult.messages, drop: related }
       - { field: worker.workerHistoryResult.before, drop: paging }
       - { field: worker.workerHistoryResult.before_round, drop: paging }
+    write:
+      own_rows: true
+      columns:
+        worker_id: host
+        name: agent
+        agent_type: agent
+        role: host
+        state: host
+        reason: host
+        workspace_state: host
+        about: host
+        parked_reason: host
+        parked_until: host
+        latest_task_id: host
+        child_session_id: host
+        blueprint_path: host
+        unread_messages: host
+        replies_waiting: host
+        results_ahead: agent
+        brief: { authority: agent, shape: json }
+        scope: { authority: agent, shape: json }
+        files: { authority: agent, shape: json }
+        after_workers: { authority: agent, shape: json }
+        review_of: agent
+        shared_context: agent
+        workflow_work_id: agent
+        stop: agent
+        stop_reason: agent
+        outcome: host
+        round: host
+        attention_rank: host
+        started_at: host
+        updated_at: host
+        ended_at: host
+      operations:
+        - id: workers.insert
+          owner:
+            - role: coordinator_session
+              forbidden_columns: [stop, stop_reason]
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
+          effect: host_state
+          ask: read_scope
+          stable_key: [worker_id]
+          id_column: worker_id
+          host_defaults: [name, results_ahead]
+          permanent_rows: true
+          opens_new_round: true
+          released_tools: [task]
+        - id: workers.stop
+          owner:
+            - role: coordinator_workers
+          forms: ["update(stop,stop_reason)"]
+          discriminator: { column: stop, values: [requested] }
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [worker_id]
+          permanent_rows: true
+          released_tools: [worker_cancel]
+        - id: workers.results_ahead
+          owner:
+            - role: coordinator_workers
+          forms: [update(results_ahead)]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply
+          effect: host_state
+          stable_key: [worker_id]
+          permanent_rows: true
   worker_rounds:
     database: records
     kind: coordination
@@ -425,6 +500,29 @@ relations:
       - { field: api.Finding.has_body, drop: derived }
       - { field: api.Finding.agent, column: agent }
       - { field: api.Finding.recorded_at, column: created_at }
+    write:
+      columns:
+        finding_id: host
+        seq: host
+        agent: host
+        summary: agent
+        body: agent
+        ref: agent
+        created_at: host
+      operations:
+        - id: shared_findings.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          effect: host_state
+          stable_key: [finding_id]
+          id_column: finding_id
+          permanent_rows: true
+          immutable_rows: true
+          defaults: { ref: "" }
+          released_tools: [record_finding]
 
   review_runs:
     database: records
