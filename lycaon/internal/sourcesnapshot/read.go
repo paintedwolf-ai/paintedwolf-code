@@ -53,14 +53,17 @@ func (s *Store) open(ctx context.Context, id string) (*snapshotView, error) {
 }
 
 func (s *Store) load(ctx context.Context, id string) (Snapshot, []string, error) {
-	tx, owned, err := db.PinReadSnapshot(ctx, s.db)
-	if err != nil {
-		return Snapshot{}, nil, err
-	}
-	if owned {
-		defer func() { _ = tx.Rollback() }()
-	}
-	q := s.queries.WithTx(tx)
+	var snapshot Snapshot
+	var manifests []string
+	err := db.InReadSnapshot(ctx, s.db, func(tx *sql.Tx) error {
+		var err error
+		snapshot, manifests, err = readSnapshotMetadata(ctx, s.queries.WithTx(tx), id)
+		return err
+	})
+	return snapshot, manifests, err
+}
+
+func readSnapshotMetadata(ctx context.Context, q *db.Queries, id string) (Snapshot, []string, error) {
 	row, err := q.GetSourceSnapshot(ctx, id)
 	if err != nil {
 		return Snapshot{}, nil, snapshotError(id, err)
@@ -96,7 +99,7 @@ func (s *Store) load(ctx context.Context, id string) (Snapshot, []string, error)
 	if out.AdmissionMode == "" {
 		out.AdmissionMode = AdmissionScope
 	}
-	return out, manifests, tx.Commit()
+	return out, manifests, nil
 }
 
 // Get loads snapshot metadata; entries are read separately.
