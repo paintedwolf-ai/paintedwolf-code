@@ -54,10 +54,12 @@ class NixCacheRehearsalEdges(unittest.TestCase):
                 nar = candidate / "nar/payload.nar.xz"
                 app = candidate / ("0" * 32 + ".narinfo")
                 dependency = candidate / ("1" * 32 + ".narinfo")
-                if not nar.exists() or not dependency.exists():
+                if not nar.exists() or not app.exists() or not dependency.exists():
                     raise RefusalError("nix-missing-object", "missing cache object")
-                if nar.read_bytes() != b"signed NAR" or not app.exists() or app.read_text() != "NarSize: 10\n":
+                if nar.read_bytes() != b"signed NAR":
                     raise RefusalError("nix-corrupt-content", "changed cache closure")
+                if app.read_text() != "NarSize: 10\n":
+                    raise RefusalError("nix-untrusted-signature", "changed cache metadata")
 
             def validate_request(req, pol):
                 if pol["mode"] != req["mode"]:

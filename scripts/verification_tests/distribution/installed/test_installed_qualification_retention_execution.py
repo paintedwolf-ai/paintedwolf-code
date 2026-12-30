@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -45,32 +46,19 @@ def executed(root: Path, targets: list, receipts=RECEIPTS) -> argparse.Namespace
 
 class QualificationSelectionTests(unittest.TestCase):
     def test_api_reads_bounded_json_from_the_github_cli(self):
-        import io
-        def fake_proc(stdout_bytes, returncode=0):
-            class _Proc:
-                def __init__(self):
-                    self.stdout = io.BytesIO(stdout_bytes)
-                    self.killed = False
-                def kill(self):
-                    self.killed = True
-                def wait(self, timeout=None):
-                    return returncode
-                def __enter__(self):
-                    return self
-                def __exit__(self, *args):
-                    self.stdout.close()
-            return _Proc()
-
-        with patch.object(producer.subprocess, "Popen", return_value=fake_proc(b'{"id": 7}')) as popen:
+        with patch.object(producer, "run_bounded", return_value=b'{"id": 7}') as run:
             self.assertEqual(producer.api("repos/owner/repo"), {"id": 7})
-        self.assertEqual(popen.call_args.args[0], ["gh", "api", "repos/owner/repo"])
-        oversized = fake_proc(b"[" + b"0," * (9 << 20) + b"0]", returncode=0)
-        with patch.object(producer.subprocess, "Popen", return_value=oversized), self.assertRaises(ValueError):
-            producer.api("repos/owner/repo")
-        self.assertTrue(oversized.killed)
-        with patch.object(producer.subprocess, "Popen", return_value=fake_proc(b"{}", returncode=1)), \
-                self.assertRaises(ValueError):
-            producer.api("repos/owner/repo")
+        run.assert_called_once_with(["gh", "api", "repos/owner/repo"], limit=16 << 20, timeout=180)
+        for error in (
+            TimeoutError("command timed out after 180s"),
+            ValueError("command output exceeded 16777216 bytes"),
+            subprocess.CalledProcessError(1, ["gh", "api", "repos/owner/repo"]),
+            OSError("gh unavailable"),
+        ):
+            with self.subTest(error=type(error).__name__), \
+                    patch.object(producer, "run_bounded", side_effect=error), \
+                    self.assertRaisesRegex(ValueError, "protected controller artifact"):
+                producer.api("repos/owner/repo")
 
     def test_selected_inputs_need_exactly_the_declared_root_entries(self):
         with tempfile.TemporaryDirectory() as temporary:
