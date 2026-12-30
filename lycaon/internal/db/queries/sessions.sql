@@ -862,3 +862,17 @@ SELECT EXISTS(
         )
       )
 ) AS active;
+
+-- A rewind leaves gaps in immutable ordinals. Read only the indexed ordinals
+-- preceding the bounded tail and return one row per surviving run.
+-- name: ListEarlierMessageSpans :many
+WITH numbered AS (
+    SELECT ord, ord - ROW_NUMBER() OVER (ORDER BY ord) AS run_id
+    FROM messages
+    WHERE session_id = sqlc.arg(session_id) AND ord > 0 AND ord < sqlc.arg(before_ord)
+)
+SELECT CAST(MIN(ord) AS INTEGER) AS first_ord,
+       CAST(MAX(ord) AS INTEGER) AS last_ord
+FROM numbered
+GROUP BY run_id
+ORDER BY first_ord;
