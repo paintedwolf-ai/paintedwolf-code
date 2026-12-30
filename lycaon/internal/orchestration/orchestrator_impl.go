@@ -473,7 +473,7 @@ func (o *OrchestratorImpl) markCompletedPipelineStages(ctx context.Context, stag
 	if len(completed) == 0 {
 		return nil
 	}
-	if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, completed, workerIDs, ""); err != nil {
+	if err := o.recordTopologyStages(ctx, state.workflowRunID, completed, workerIDs, ""); err != nil {
 		return err
 	}
 	if len(state.stagePhases) > 0 {

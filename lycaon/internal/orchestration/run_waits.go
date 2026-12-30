@@ -123,12 +123,12 @@ func (o *OrchestratorImpl) updateUnit(ctx context.Context, workflowRunID, batchI
 	return refused
 }
 
-func (o *OrchestratorImpl) markStageComplete(ctx context.Context, state *runState, stage, output, designForkCriterion string) error {
-	if o == nil || o.workflows == nil || state == nil || strings.TrimSpace(state.workflowRunID) == "" {
+func (o *OrchestratorImpl) recordTopologyStages(ctx context.Context, workflowRunID string, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error {
+	if o == nil || o.workflows == nil || strings.TrimSpace(workflowRunID) == "" {
 		return nil
 	}
-	return o.awaitWrite(ctx, state.workflowRunID, "markStageComplete", func() error {
-		return o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, stage, output, designForkCriterion)
+	return o.awaitWrite(ctx, workflowRunID, "recordTopologyStages", func() error {
+		return o.workflows.Topology.RecordTopologyStages(ctx, workflowRunID, outputs, workerIDs, designForkCriterion)
 	})
 }
 

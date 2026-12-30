@@ -96,11 +96,15 @@ func (s *flappingStore) Get(_ context.Context, runID string) (*api.WorkflowRun, 
 	return &api.WorkflowRun{ID: runID, Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"}, nil
 }
 
-func (s *flappingStore) MarkTopologyStageComplete(context.Context, string, string, string, string) error {
+func (s *flappingStore) RecordTopologyStages(context.Context, string, map[string]string, map[string][]string, string) error {
 	if err := s.read("mark"); err != nil {
 		return &runstate.NotWrittenError{Cause: err}
 	}
 	return nil
+}
+
+func (s *flappingStore) TryAutoAdvanceWithEntry(_ context.Context, runID string) (*api.WorkflowRun, int64, error) {
+	return &api.WorkflowRun{ID: runID, Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"}, 0, nil
 }
 
 // A run keeps its place through failed reads and a pause, dispatches each worker
