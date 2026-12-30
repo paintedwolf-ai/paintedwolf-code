@@ -595,12 +595,12 @@ func restoreWorkerDrafts(b *serveBuilder, ctx context.Context) error {
 	if b.workerRuntime == nil || b.workerRuntime.Promotions == nil {
 		return nil
 	}
-	pending, err := b.workerRuntime.Promotions.ListPendingOverlays(ctx)
+	landable, err := b.workerRuntime.Promotions.ListLandableOverlays(ctx)
 	if err != nil {
 		return err
 	}
-	jobs := make([]agentpresence.ReadyJob, 0, len(pending))
-	for _, job := range pending {
+	jobs := make([]agentpresence.ReadyJob, 0, len(landable))
+	for _, job := range landable {
 		if job.ParentSessionID != "" {
 			jobs = append(jobs, agentpresence.ReadyJob{ChatSessionID: job.ParentSessionID, JobID: job.JobID})
 		}

@@ -44563,6 +44563,9 @@ components:
             format: uuid
         preview_stale:
           type: boolean
+        files_unread:
+          description: True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence.
+          type: boolean
     OverlayMergePlan:
       x-go-generate: true
       type: object
@@ -44582,6 +44585,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OverlayMergeSharedPath'
+        overlaps_unknown:
+          description: True when one or more entries have unread files, so overlaps with them are unknown.
+          type: boolean
         entries:
           type: array
           items:

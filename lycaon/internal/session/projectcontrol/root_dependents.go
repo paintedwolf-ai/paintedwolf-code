@@ -360,15 +360,12 @@ func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detac
 				Status:    task.Status,
 			})
 		}
-		complete, err := lister.List(ctx, projectID, api.WorkerStatusComplete)
+		allTasks, err := lister.List(ctx, projectID, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled)
 		if err != nil {
 			return RootDependents{}, err
 		}
-		for _, task := range complete {
-			if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-				continue
-			}
-			if task.MergeStatus != api.WorkerMergeStatusPending {
+		for _, task := range allTasks {
+			if !task.HasLandableOverlay() {
 				continue
 			}
 			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {

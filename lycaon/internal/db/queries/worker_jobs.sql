@@ -458,8 +458,7 @@ WHERE id = ? AND merge_status IN (
 UPDATE worker_jobs SET merge_status = 'applying',
     merge_claim_token = sqlc.arg(claim_token), merge_heartbeat_at = sqlc.arg(heartbeat_at),
     merge_lease_expires_at = sqlc.arg(lease_expires_at)
-WHERE id = sqlc.arg(id) AND merge_status = 'pending'
-  AND workspace_relpath IS NOT NULL AND TRIM(workspace_relpath) != '';
+WHERE worker_jobs.id = sqlc.arg(id) AND EXISTS (SELECT 1 FROM landable_worker_overlays l WHERE l.id = worker_jobs.id);
 
 -- name: RenewWorkerJobMergeClaim :execrows
 UPDATE worker_jobs
@@ -486,10 +485,10 @@ WHERE id = sqlc.arg(id) AND merge_status = 'applying'
 -- name: ListMergeApplyingWorkerJobIDs :many
 SELECT id FROM worker_jobs WHERE merge_status = 'applying' ORDER BY created_at, id;
 
--- ListPendingOverlayWorkerJobs names completed jobs whose overlay awaits promotion.
--- name: ListPendingOverlayWorkerJobs :many
-SELECT id, parent_session_id FROM worker_jobs
-WHERE status = 'complete' AND merge_status = 'pending'
+-- ListLandableOverlayWorkerJobs names finished write jobs whose overlay can
+-- still be landed (including shelved results), for restoring ready cards at startup.
+-- name: ListLandableOverlayWorkerJobs :many
+SELECT id, parent_session_id FROM landable_worker_overlays
 ORDER BY created_at, id;
 
 -- SetWorkerJobProgress stores usage counters at a model-turn boundary.
@@ -546,13 +545,14 @@ WHERE project_id = sqlc.arg(project_id)
 ORDER BY completed_at, created_at, id;
 
 -- name: ListPendingWorkerOverlayIDsByParent :many
-SELECT id FROM worker_jobs
+SELECT id FROM undecided_worker_overlays
 WHERE project_id = sqlc.arg(project_id)
   AND parent_session_id = sqlc.arg(parent_session_id)
-  AND status = 'complete'
-  AND merge_status = 'pending'
-  AND workspace_relpath IS NOT NULL
-  AND workspace_relpath != ''
+ORDER BY created_at, id;
+
+-- name: ListUndecidedWorkerOverlayIDsBySession :many
+SELECT id FROM undecided_worker_overlays
+WHERE parent_session_id = sqlc.arg(parent_session_id)
 ORDER BY created_at, id;
 
 -- name: HasWorkerOutcomeDelivery :one

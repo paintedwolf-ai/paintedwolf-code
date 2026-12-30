@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -133,6 +134,27 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResul
 	}, nil
 }
 
+// ResultFiles returns the normalized workspace paths that landing task would
+// change, folding any unlanded parent checkpoints through resolveComposedResult.
+func (s *MergeService) ResultFiles(ctx context.Context, task *api.WorkerTask) (overlayplan.ResultFiles, error) {
+	if s == nil || task == nil {
+		return overlayplan.ResultFiles{}, nil
+	}
+	chat, err := s.landableResults(ctx, task)
+	if err != nil {
+		return overlayplan.ResultFiles{}, err
+	}
+	checkpointID, err := promotionCheckpointID(task, nil)
+	if err != nil {
+		return overlayplan.ResultFiles{}, err
+	}
+	paths, err := s.jobPromotePaths(ctx, chat, task, checkpointID)
+	if err != nil {
+		return overlayplan.ResultFiles{}, err
+	}
+	return overlayplan.ResultFiles{Paths: overlayplan.NormalizePaths(paths)}, nil
+}
+
 func (s *MergeService) jobPromotePaths(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) ([]string, error) {
 	if s == nil || task == nil {
 		return nil, nil
@@ -142,10 +164,7 @@ func (s *MergeService) jobPromotePaths(ctx context.Context, chat ChatResults, ta
 	if err != nil {
 		return nil, err
 	}
-	if composed.hasCheckpoint {
-		return composed.paths, nil
-	}
-	return normalizeMergePaths(ctx, nil, *task, roots, checkpointID), nil
+	return composed.paths, nil
 }
 
 func unionPromotePaths(groups ...[]string) []string {

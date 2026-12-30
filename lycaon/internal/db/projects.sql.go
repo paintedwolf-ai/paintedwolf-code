@@ -111,11 +111,11 @@ SELECT (
             'complete', 'failed', 'canceled'
             -- codegen:WorkerStatus.terminal:end
         )
-        OR (status = 'complete' AND merge_status IN (
+        OR merge_status IN (
             -- codegen:WorkerMergeStatus.in_flight:start
             'pending', 'applying', 'rebasing'
             -- codegen:WorkerMergeStatus.in_flight:end
-        ))
+        )
       )
 ) AS count
 `
@@ -143,11 +143,11 @@ SELECT (
             'complete', 'failed', 'canceled'
             -- codegen:WorkerStatus.terminal:end
         )
-        OR (status = 'complete' AND merge_status IN (
+        OR merge_status IN (
             -- codegen:WorkerMergeStatus.in_flight:start
             'pending', 'applying', 'rebasing'
             -- codegen:WorkerMergeStatus.in_flight:end
-        ))
+        )
       )
 ) AS count
 `

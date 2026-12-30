@@ -3,8 +3,6 @@ package worker
 import (
 	"context"
 	"fmt"
-
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PromotionStore persists leased promotion outcomes and announces committed changes.
@@ -51,12 +49,13 @@ func (p *PromotionStore) ReclaimExpiredMergeApply(ctx context.Context, jobID str
 	return p.store.ReclaimExpiredMergeApply(ctx, jobID)
 }
 
-// ListPendingOverlays returns completed jobs whose overlays await promotion.
-func (p *PromotionStore) ListPendingOverlays(ctx context.Context) ([]PendingOverlay, error) {
+// ListLandableOverlays returns finished write jobs whose overlays can still be
+// landed (including shelved results), oldest first.
+func (p *PromotionStore) ListLandableOverlays(ctx context.Context) ([]LandableOverlay, error) {
 	if p == nil || p.store == nil {
 		return nil, fmt.Errorf("promotion store not configured")
 	}
-	return p.store.ListPendingOverlays(ctx)
+	return p.store.ListLandableOverlays(ctx)
 }
 
 // ListMergeApplying returns job ids whose merge status is applying.
@@ -65,19 +64,6 @@ func (p *PromotionStore) ListMergeApplying(ctx context.Context) ([]string, error
 		return nil, fmt.Errorf("promotion store not configured")
 	}
 	return p.store.ListMergeApplying(ctx)
-}
-
-// SetMergeStatus records coordinator merge state for a worker branch.
-func (p *PromotionStore) SetMergeStatus(ctx context.Context, jobID string, status api.WorkerMergeStatus) error {
-	if p == nil || p.store == nil {
-		return fmt.Errorf("promotion store not configured")
-	}
-	if err := p.store.SetMergeStatus(ctx, jobID, status); err != nil {
-		return err
-	}
-	p.changes.byID(ctx, jobID)
-	p.runnable.raise()
-	return nil
 }
 
 // SetMergeStatuses records a related set of coordinator merge transitions atomically.

@@ -47,8 +47,7 @@ const beginWorkerJobMergeApply = `-- name: BeginWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'applying',
     merge_claim_token = ?1, merge_heartbeat_at = ?2,
     merge_lease_expires_at = ?3
-WHERE id = ?4 AND merge_status = 'pending'
-  AND workspace_relpath IS NOT NULL AND TRIM(workspace_relpath) != ''
+WHERE worker_jobs.id = ?4 AND EXISTS (SELECT 1 FROM landable_worker_overlays l WHERE l.id = worker_jobs.id)
 `
 
 type BeginWorkerJobMergeApplyParams struct {
@@ -1251,6 +1250,41 @@ func (q *Queries) ListInterruptedWorkerCancellationIDs(ctx context.Context, expi
 	return items, nil
 }
 
+const listLandableOverlayWorkerJobs = `-- name: ListLandableOverlayWorkerJobs :many
+SELECT id, parent_session_id FROM landable_worker_overlays
+ORDER BY created_at, id
+`
+
+type ListLandableOverlayWorkerJobsRow struct {
+	ID              string         `json:"id"`
+	ParentSessionID sql.NullString `json:"parent_session_id"`
+}
+
+// ListLandableOverlayWorkerJobs names finished write jobs whose overlay can
+// still be landed (including shelved results), for restoring ready cards at startup.
+func (q *Queries) ListLandableOverlayWorkerJobs(ctx context.Context) ([]ListLandableOverlayWorkerJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLandableOverlayWorkerJobs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLandableOverlayWorkerJobsRow
+	for rows.Next() {
+		var i ListLandableOverlayWorkerJobsRow
+		if err := rows.Scan(&i.ID, &i.ParentSessionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLandedPathDeltas = `-- name: ListLandedPathDeltas :many
 SELECT changed_paths_json, deleted_paths_json
 FROM landed_changes
@@ -1444,41 +1478,6 @@ func (q *Queries) ListParkedWorkerWaits(ctx context.Context) ([]ListParkedWorker
 	return items, nil
 }
 
-const listPendingOverlayWorkerJobs = `-- name: ListPendingOverlayWorkerJobs :many
-SELECT id, parent_session_id FROM worker_jobs
-WHERE status = 'complete' AND merge_status = 'pending'
-ORDER BY created_at, id
-`
-
-type ListPendingOverlayWorkerJobsRow struct {
-	ID              string         `json:"id"`
-	ParentSessionID sql.NullString `json:"parent_session_id"`
-}
-
-// ListPendingOverlayWorkerJobs names completed jobs whose overlay awaits promotion.
-func (q *Queries) ListPendingOverlayWorkerJobs(ctx context.Context) ([]ListPendingOverlayWorkerJobsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingOverlayWorkerJobs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListPendingOverlayWorkerJobsRow
-	for rows.Next() {
-		var i ListPendingOverlayWorkerJobsRow
-		if err := rows.Scan(&i.ID, &i.ParentSessionID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listPendingWorkerOutcomeIDs = `-- name: ListPendingWorkerOutcomeIDs :many
 SELECT id FROM worker_jobs
 WHERE (
@@ -1568,13 +1567,9 @@ func (q *Queries) ListPendingWorkerOutcomeIDsByParent(ctx context.Context, arg L
 }
 
 const listPendingWorkerOverlayIDsByParent = `-- name: ListPendingWorkerOverlayIDsByParent :many
-SELECT id FROM worker_jobs
+SELECT id FROM undecided_worker_overlays
 WHERE project_id = ?1
   AND parent_session_id = ?2
-  AND status = 'complete'
-  AND merge_status = 'pending'
-  AND workspace_relpath IS NOT NULL
-  AND workspace_relpath != ''
 ORDER BY created_at, id
 `
 
@@ -2046,6 +2041,35 @@ func (q *Queries) ListSessionWorkerPage(ctx context.Context, arg ListSessionWork
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUndecidedWorkerOverlayIDsBySession = `-- name: ListUndecidedWorkerOverlayIDsBySession :many
+SELECT id FROM undecided_worker_overlays
+WHERE parent_session_id = ?1
+ORDER BY created_at, id
+`
+
+func (q *Queries) ListUndecidedWorkerOverlayIDsBySession(ctx context.Context, parentSessionID sql.NullString) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listUndecidedWorkerOverlayIDsBySession, parentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

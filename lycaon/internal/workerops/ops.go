@@ -2,7 +2,6 @@ package workerops
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +20,6 @@ type Refusal struct {
 	Worker string
 	Op     workerstate.Operation
 	View   workerstate.View
-	Cause  workerstate.RecoveryCause
 	// AgentChange is set when an agent or scope change was refused.
 	AgentChange workerstate.AgentChange
 	// ChangedResult is the handle of the newest result whose changes are
@@ -48,19 +46,23 @@ func resultRefusal(snap Snapshot, resultID string, rf workerstate.ResultFacts, o
 }
 
 func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
-	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, Cause: snap.Facts.Recovery, WorkflowWorkID: snap.Worker.WorkflowWorkID}
+	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID}
 	for i := len(snap.Rounds) - 1; i >= 0; i-- {
 		round := snap.Rounds[i]
-		if round.ResultID == "" || !round.FileResult {
+		change := snap.RoundChange(round)
+		if round.ResultID == "" || change == workerstate.ResultChangeNone {
 			continue
 		}
 		if r.ChangedResult == "" {
 			r.ChangedResult = round.ResultID
 		}
-		if snap.Dispositions[round.ResultID].ChangeState == "" {
+		if change == workerstate.ResultChangeOpen {
 			r.ChangedResult = round.ResultID
 			break
 		}
+	}
+	if r.ChangedResult == "" && snap.LatestChangedSettled != nil && snap.LatestChangedSettled.ResultID != "" {
+		r.ChangedResult = snap.LatestChangedSettled.ResultID
 	}
 	return r
 }
@@ -98,22 +100,9 @@ type RoundJob struct {
 	ScopeMode    string
 }
 
-// JobInsert inserts the round's worker job row inside the workerrecords
-// transaction that records the round.
-type JobInsert func(ctx context.Context, tx *sql.Tx) error
-
-// JobTxHooks inserts the round's worker job row and stages its outbox event
-// inside the workerrecords transaction that records the round.
-type JobTxHooks struct {
-	Insert   JobInsert
-	Announce JobInsert
-}
-
-// Enqueuer prepares and admits a round's job on the worker's child session,
-// then runs write with the prepared job id, execution target, and transactional
-// hooks, returning the stored worker task (whether freshly written or observed
-// as an existing receipt when write was skipped).
-type Enqueuer func(ctx context.Context, job RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks JobTxHooks) error) (api.WorkerTask, error)
+// Enqueuer enqueues a round's job on the worker's child session and returns
+// its id; a replayed call returns the job it enqueued before.
+type Enqueuer func(ctx context.Context, job RoundJob) (jobID, executionTarget string, err error)
 
 // AgentLane reports whether an agent writes, and whether it is known.
 type AgentLane func(agentType string) (write, ok bool)
@@ -125,7 +114,6 @@ type Receipt struct {
 	State          workerstate.State         `json:"state"`
 	Round          int64                     `json:"round,omitempty"`
 	JobID          string                    `json:"-"`
-	ChildSessionID string                    `json:"-"`
 	AgentType      string                    `json:"-"`
 	InstructionSeq int64                     `json:"instruction_seq"`
 	// Accounted names the result this instruction accounted for.
@@ -146,11 +134,11 @@ type Service struct {
 	// Accounted hears of results an operation accounted for, by job, so the
 	// checklist latch can release them.
 	Accounted func(sessionID string, jobIDs []string)
-
-	// WakeParked ends the wait of a round that is parked with an unread
-	// instruction; the worker resumes and reads it at its next model call. It
-	// decides from the stored state, so it is asked after every instruction.
-	WakeParked func(ctx context.Context, jobID string) error
+	// Release makes a round's job, enqueued held, claimable once the round
+	// is recorded.
+	Release func(ctx context.Context, jobID string) error
+	// Cancel ends a job queued for a round that was not admitted.
+	Cancel func(ctx context.Context, jobID string, result *api.WorkerResult) error
 	// ResumeReadyWaits resumes workers whose waits are over, which an unread
 	// instruction makes them. The queue asks on its own; asking after a stored
 	// instruction only has the worker read it sooner.
@@ -202,10 +190,6 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if snap, err = s.resolve(ctx, actor, in.Worker); err != nil {
 		return Receipt{}, err
 	}
-	subject, err := reviewSubject(snap)
-	if err != nil {
-		return Receipt{}, err
-	}
 	if prior, ok, err := s.replay(ctx, actor, op, snap); err != nil || ok {
 		return prior, err
 	}
@@ -250,7 +234,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			Observed: &in.ExpectedRound,
 		})
 		if err == nil {
-			return s.queuedReceipt(ctx, w, m)
+			return s.queued(ctx, w, m), nil
 		}
 		if !errors.Is(err, workerrecords.ErrNoRunningRound) {
 			return Receipt{}, staleRound(w.Name, err)
@@ -265,46 +249,25 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			return Receipt{}, refusal(snap, workerstate.OpInstruct)
 		}
 	}
-	latest, _ := snap.Latest()
-	var (
-		receipt Receipt
-		wrote   bool
-	)
-	if _, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope, LatestJobID: latest.JobID}, func(ctx context.Context, jobID, target string, hooks JobTxHooks) error {
-		res, err := s.Reader.Records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{
-			Actor:            actor,
-			RoundOp:          op,
-			ExistingWorkerID: w.ID,
-			RoundSpec: workerrecords.RoundSpec{
-				JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-				ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
-			},
-			InsertJob:   hooks.Insert,
-			AnnounceJob: hooks.Announce,
-		})
-		if err != nil {
-			return err
+	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
+	if err != nil {
+		return Receipt{}, err
+	}
+	start, err := s.Reader.Records.AdmitRound(ctx, actor, op, w.ID, workerrecords.RoundSpec{
+		JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+		ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
+	})
+	if err != nil {
+		if workerrecords.AdmissionRefused(err) {
+			// The job was queued held for this round, so nothing else will end it.
+			err = errors.Join(err, s.Cancel(context.WithoutCancel(ctx), jobID, nil))
 		}
-		if in.AgentType != "" {
-			w.AgentType = in.AgentType
-		}
-		receipt = s.started(actor, w, res.Round)
-		wrote = true
-		return nil
-	}); err != nil {
 		return Receipt{}, staleRound(w.Name, err)
 	}
-	if !wrote {
-		prior, ok, err := s.replay(ctx, actor, op, snap)
-		if err != nil {
-			return Receipt{}, err
-		}
-		if !ok {
-			return Receipt{}, workerrecords.ErrOperationConflict
-		}
-		return prior, nil
+	if in.AgentType != "" {
+		w.AgentType = in.AgentType
 	}
-	return receipt, nil
+	return s.started(ctx, actor, w, start)
 }
 
 // answeredResult is the unaccounted result an instruction to a delivered
@@ -317,30 +280,31 @@ func answeredResult(snap Snapshot) string {
 	return result.ResultID
 }
 
-// started tells of a round whose job may start.
-func (s *Service) started(actor workerrecords.Actor, w workerrecords.Worker, start workerrecords.RoundReceipt) Receipt {
+// started carries out what follows from a recorded round. Every step reads the
+// stored state, so a repeated instruction carries out what the first left.
+func (s *Service) started(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, start workerrecords.RoundReceipt) (Receipt, error) {
 	s.accounted(actor.SessionID, start.AccountedJob)
+	if err := s.Release(ctx, start.JobID); err != nil {
+		return Receipt{}, err
+	}
 	return Receipt{
 		Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal,
-		JobID: start.JobID, ChildSessionID: w.ChildSessionID, AgentType: w.AgentType, InstructionSeq: start.InstructionSeq, Accounted: start.Accounted,
-	}
-}
-
-func (s *Service) queuedReceipt(ctx context.Context, w workerrecords.Worker, m workerrecords.MessageReceipt) (Receipt, error) {
-	if s.WakeParked != nil {
-		if err := s.WakeParked(ctx, m.JobID); err != nil {
-			return Receipt{}, err
-		}
-	}
-	s.askForReadyWaits(ctx)
-	return Receipt{
-		Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: workerstate.Working,
-		Round: m.RoundOrdinal, JobID: m.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq,
+		JobID: start.JobID, AgentType: w.AgentType, InstructionSeq: start.InstructionSeq, Accounted: start.Accounted,
 	}, nil
 }
 
-// replay tells what an instruction did under this operation identity, and the
-// worker's state now. A round that was canceled since is refused.
+// queued carries out what follows from an instruction recorded on a running
+// round, on the terms of started.
+func (s *Service) queued(ctx context.Context, w workerrecords.Worker, m workerrecords.MessageReceipt) Receipt {
+	s.askForReadyWaits(ctx)
+	return Receipt{
+		Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal,
+		JobID: m.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq,
+	}
+}
+
+// replay returns what an instruction already did under this operation
+// identity: the worker's state has moved on since, so it is not re-derived.
 func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, snap Snapshot) (Receipt, bool, error) {
 	kind, raw, ok, err := s.Reader.Records.Operation(ctx, actor, op.ID)
 	if err != nil || !ok {
@@ -355,7 +319,8 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if start.WorkerID != "" && start.WorkerID != snap.Worker.ID {
 			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
-		return s.asOfNow(ctx, actor, snap.Worker, s.started(actor, snap.Worker, start))
+		receipt, err := s.started(ctx, actor, snap.Worker, start)
+		return receipt, err == nil, err
 	case "append_message":
 		var m workerrecords.MessageReceipt
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -364,22 +329,9 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if m.WorkerID != "" && m.WorkerID != snap.Worker.ID {
 			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
-		receipt, err := s.queuedReceipt(ctx, snap.Worker, m)
-		if err != nil {
-			return Receipt{}, false, err
-		}
-		return s.asOfNow(ctx, actor, snap.Worker, receipt)
+		return s.queued(ctx, snap.Worker, m), true, nil
 	}
 	return Receipt{}, false, workerrecords.ErrOperationConflict
-}
-
-func (s *Service) asOfNow(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, receipt Receipt) (Receipt, bool, error) {
-	now, err := s.Reader.Read(ctx, actor, w)
-	if err != nil {
-		return Receipt{}, false, err
-	}
-	receipt.State = now.View.State
-	return receipt, true, nil
 }
 
 // askForReadyWaits follows a stored instruction. The instruction stands whether
@@ -422,11 +374,12 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 		ops := workerstate.DeriveResult(snap.Facts, rf)
 		changed := false
 		for _, r := range snap.Rounds {
+			change := snap.RoundChange(r)
 			if r.ResultID == ref.ResultID {
-				changed = r.FileResult
+				changed = change != workerstate.ResultChangeNone
 				break
 			}
-			if r.ResultID != "" && r.FileResult && snap.Dispositions[r.ResultID].ChangeState == "" {
+			if r.ResultID != "" && change == workerstate.ResultChangeOpen {
 				carried = append(carried, r)
 			}
 		}
@@ -450,13 +403,14 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 }
 
 func (s *Service) shelveOne(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, resultID, jobID, reason string) (workerrecords.Disposition, error) {
-	d, err := s.Reader.Records.SetChange(ctx, actor, op, resultID, workerrecords.Change{
-		State:              workerrecords.ChangeShelved,
-		ShelveReason:       reason,
-		AccountOperationID: op.ID + ":account",
-	})
+	d, err := s.Reader.Records.SetChange(ctx, actor, op, resultID, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: reason})
 	if err != nil {
 		return workerrecords.Disposition{}, err
+	}
+	if d.AccountedAt == "" {
+		if d, err = s.Reader.Records.AccountResult(ctx, actor, workerrecords.Op{ID: op.ID + ":account"}, resultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
+			return workerrecords.Disposition{}, err
+		}
 	}
 	s.accounted(actor.SessionID, jobID)
 	return d, nil
@@ -475,11 +429,12 @@ type HistoryQuery struct {
 
 // HistoryPage is one page of a worker's story, newest first.
 type HistoryPage struct {
-	Worker    workerrecords.Worker
-	State     workerstate.View
-	Rounds    []workerrecords.Round
-	ResultOps map[string][]workerstate.Operation
-	Messages  []workerrecords.Message
+	Worker        workerrecords.Worker
+	State         workerstate.View
+	Rounds        []workerrecords.Round
+	ResultOps     map[string][]workerstate.Operation
+	ResultChanges map[string]workerstate.ResultChange
+	Messages      []workerrecords.Message
 	// Before continues to older messages; zero when none are left.
 	Before int64
 	// BeforeRound continues to older rounds; zero when none are left.
@@ -515,7 +470,7 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 		beforeRound = rounds[len(rounds)-1].Ordinal
 	}
 	slices.Reverse(rounds)
-	resultOps, err := s.historyResultOps(ctx, actor, snap, rounds)
+	resultOps, resultChanges, err := s.historyResultStates(ctx, actor, snap, rounds)
 	if err != nil {
 		return HistoryPage{}, err
 	}
@@ -524,17 +479,18 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 		return HistoryPage{}, err
 	}
 	return HistoryPage{
-		Worker:      snap.Worker,
-		State:       snap.View,
-		Rounds:      rounds,
-		ResultOps:   resultOps,
-		Messages:    msgs,
-		Before:      nextBefore,
-		BeforeRound: beforeRound,
+		Worker:        snap.Worker,
+		State:         snap.View,
+		Rounds:        rounds,
+		ResultOps:     resultOps,
+		ResultChanges: resultChanges,
+		Messages:      msgs,
+		Before:        nextBefore,
+		BeforeRound:   beforeRound,
 	}, nil
 }
 
-func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Actor, snap Snapshot, rounds []workerrecords.Round) (map[string][]workerstate.Operation, error) {
+func (s *Service) historyResultStates(ctx context.Context, actor workerrecords.Actor, snap Snapshot, rounds []workerrecords.Round) (map[string][]workerstate.Operation, map[string]workerstate.ResultChange, error) {
 	hasResult := false
 	for _, r := range rounds {
 		if r.ResultID != "" {
@@ -543,11 +499,11 @@ func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Acto
 		}
 	}
 	if !hasResult {
-		return nil, nil
+		return nil, nil, nil
 	}
 	dispositions, err := s.Reader.Records.Dispositions(ctx, actor, snap.Worker.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	evalSnap := snap
 	evalSnap.Rounds = rounds
@@ -555,18 +511,20 @@ func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Acto
 	for _, d := range dispositions {
 		evalSnap.Dispositions[d.ResultID] = d
 	}
-	out := make(map[string][]workerstate.Operation, len(rounds))
+	opsOut := make(map[string][]workerstate.Operation, len(rounds))
+	changesOut := make(map[string]workerstate.ResultChange, len(rounds))
 	for _, r := range rounds {
 		if r.ResultID == "" {
 			continue
 		}
-		ops, err := s.Reader.ResultOps(ctx, evalSnap, r.ResultID)
+		rf, err := s.Reader.ResultFacts(ctx, evalSnap, r.ResultID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		out[r.ResultID] = ops
+		opsOut[r.ResultID] = workerstate.DeriveResult(evalSnap.Facts, rf)
+		changesOut[r.ResultID] = rf.Change
 	}
-	return out, nil
+	return opsOut, changesOut, nil
 }
 
 // Result resolves a result handle for an operation on its changes while
@@ -608,17 +566,12 @@ type Stop struct {
 	JobID string `json:"job_id,omitempty"`
 	// Withdrawn closes a planned or waiting worker that never started.
 	Withdrawn bool `json:"withdrawn,omitempty"`
-	// Status and Result are populated when a repeated stop replays a job that
-	// has already reached a terminal state.
-	Status api.WorkerStatus  `json:"status,omitempty"`
-	Result *api.WorkerResult `json:"result,omitempty"`
 }
 
 // Stop stops a worker for worker_cancel. A working or asking worker's round
 // is stopped through cancel and keeps its work. A waiting worker's round is
 // cancelled, which settles it, and the worker is closed; a planned worker is
-// closed. Repeating the same operation ID finishes or reports the job chosen
-// on the first call and never hits a later round.
+// closed.
 func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, name, reason string, cancel func(ctx context.Context, jobID string) error) (Stop, error) {
 	snap, err := s.resolve(ctx, actor, name)
 	if err != nil {
@@ -627,9 +580,6 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 	defer s.lockWorker(snap.Worker.ID)()
 	if snap, err = s.resolve(ctx, actor, name); err != nil {
 		return Stop{}, err
-	}
-	if replayed, ok, err := s.replayStop(ctx, actor, op, snap, cancel); err != nil || ok {
-		return replayed, err
 	}
 	out := Stop{Worker: snap.Worker.Name}
 	latest, hasRound := snap.Latest()
@@ -645,9 +595,8 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 		out.JobID = jobID
 		return out, cancel(ctx, jobID)
 	case snap.View.Admits(workerstate.OpWithdraw):
-		closeOp := op
 		if hasRound && latest.SettledAt == "" {
-			jobID, err := s.Reader.Records.RequestWithdrawStop(ctx, actor, op, snap.Worker.ID, reason)
+			jobID, err := s.Reader.Records.RequestStop(ctx, actor, op, snap.Worker.ID, reason)
 			if err != nil {
 				return Stop{}, err
 			}
@@ -657,71 +606,17 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 					return Stop{}, err
 				}
 			}
-			closeOp = workerrecords.Op{ID: op.ID + ":close"}
 		}
 		if strings.TrimSpace(reason) == "" {
 			reason = "withdrawn"
 		}
-		if _, err := s.Reader.Records.Close(ctx, actor, closeOp, snap.Worker.ID, reason); err != nil {
+		if _, err := s.Reader.Records.Close(ctx, actor, op, snap.Worker.ID, reason); err != nil {
 			return Stop{}, err
 		}
 		out.Withdrawn = true
 		return out, nil
 	}
 	return Stop{}, refusal(snap, workerstate.OpCancel)
-}
-
-func (s *Service) replayStop(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, snap Snapshot, cancel func(ctx context.Context, jobID string) error) (Stop, bool, error) {
-	kind, raw, ok, err := s.Reader.Records.Operation(ctx, actor, op.ID)
-	if err != nil || !ok {
-		return Stop{}, false, err
-	}
-	out := Stop{Worker: snap.Worker.Name}
-	switch kind {
-	case "request_stop":
-		var rec workerrecords.StopReceipt
-		if err := json.Unmarshal(raw, &rec); err != nil {
-			return Stop{}, false, err
-		}
-		if rec.WorkerID != "" && rec.WorkerID != snap.Worker.ID {
-			return Stop{}, false, workerrecords.ErrOperationConflict
-		}
-		out.JobID = rec.JobID
-		if rec.JobID != "" {
-			job, found, err := s.Reader.readJob(ctx, rec.JobID)
-			if err != nil {
-				return Stop{}, false, err
-			}
-			if found && job.Status.IsTerminal() {
-				out.Status = job.Status
-				out.Result = job.Result
-			} else if err := cancel(ctx, rec.JobID); err != nil {
-				return out, true, err
-			}
-		}
-		if rec.Withdraw {
-			closeReason := strings.TrimSpace(rec.Reason)
-			if closeReason == "" {
-				closeReason = "withdrawn"
-			}
-			if _, err := s.Reader.Records.Close(ctx, actor, workerrecords.Op{ID: op.ID + ":close"}, snap.Worker.ID, closeReason); err != nil {
-				return Stop{}, true, err
-			}
-			out.Withdrawn = true
-		}
-		return out, true, nil
-	case "close":
-		var rec workerrecords.CloseReceipt
-		if err := json.Unmarshal(raw, &rec); err != nil {
-			return Stop{}, false, err
-		}
-		if rec.WorkerID != "" && rec.WorkerID != snap.Worker.ID {
-			return Stop{}, false, workerrecords.ErrOperationConflict
-		}
-		out.Withdrawn = true
-		return out, true, nil
-	}
-	return Stop{}, false, workerrecords.ErrOperationConflict
 }
 
 // AdjustReceipt confirms an updated results_ahead bound on a worker.
@@ -770,12 +665,6 @@ func (s *Service) Asking(ctx context.Context, actor workerrecords.Actor, name st
 	return latest.JobID, unlock, nil
 }
 
-// NoteReviewAccounted notifies the in-memory progress latch after the
-// reviewer's round and result accounting have committed.
-func (s *Service) NoteReviewAccounted(sessionID, jobID string) {
-	s.accounted(sessionID, jobID)
-}
-
 // ErrReviewNoChanges refuses a review of a result whose round changed nothing:
 // there is no sealed checkpoint to read.
 var ErrReviewNoChanges = errors.New("review subject has no changes")
@@ -784,7 +673,6 @@ var ErrReviewNoChanges = errors.New("review subject has no changes")
 // landed or rejected: nothing is left to review.
 type ReviewSettledError struct {
 	Worker string
-	State  workerstate.State
 	Change string
 }
 
@@ -820,7 +708,7 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 	}
 	switch change := snap.Dispositions[ref.ResultID].ChangeState; change {
 	case workerrecords.ChangeLanded, workerrecords.ChangeRejected:
-		return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, State: snap.View.State, Change: change}
+		return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, Change: change}
 	}
 	rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
 	if err != nil {
@@ -893,14 +781,11 @@ func (s *Service) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrec
 }
 
 // reviewSubject is the sealed subject a reviewer's every round reads.
-func reviewSubject(snap Snapshot) (json.RawMessage, error) {
-	var subject json.RawMessage
+func reviewSubject(snap Snapshot) json.RawMessage {
 	for _, r := range snap.Rounds {
-		if _, review, err := r.Subject(); err != nil {
-			return nil, err
-		} else if review && subject == nil {
-			subject = json.RawMessage(r.ReviewSubject)
+		if r.ReviewSubject != "" {
+			return json.RawMessage(r.ReviewSubject)
 		}
 	}
-	return subject, nil
+	return nil
 }

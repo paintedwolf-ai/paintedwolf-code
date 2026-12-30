@@ -128,7 +128,7 @@ type liveCountsLedger struct {
 func (l *liveCountsLedger) ListBySession(_ context.Context, projectID, sessionID string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	var selected []api.WorkerTask
 	for _, task := range l.tasks {
-		if task.ProjectID == projectID && task.ParentSessionID == sessionID && slices.Contains(statuses, task.Status) {
+		if task.ProjectID == projectID && task.ParentSessionID == sessionID && (len(statuses) == 0 || slices.Contains(statuses, task.Status)) {
 			selected = append(selected, task)
 		}
 	}

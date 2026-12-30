@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -281,20 +283,17 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	if review {
 		out.ReviewOf = subject.ResultID
 	}
-	if r.SettledAt != "" && r.ResultID != "" {
-		out.ResultHandle = r.ResultID
-		d := dispMap[r.ResultID]
-		out.ShelveReason = d.ShelveReason
-		out.ResultDisposition = wire.WorkerResultDisposition(workerrecords.ResultDisposition(d.ChangeState, r.FileResult, d.AccountedAt))
-	}
+
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
+	var job wire.WorkerTask
 	if s.tasks != nil {
 		task, ok, err := s.tasks.ReadTask(ctx, r.JobID)
 		if err != nil {
 			return wire.WorkerHistoryRound{}, err
 		}
 		if ok && task != nil {
+			job = *task
 			out.Status = task.Status
 			out.Result = workerresults.PublicResult(task.Result)
 			out.Failure = task.Failure
@@ -306,6 +305,29 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	}
 	if subjectErr != nil && out.Failure == nil {
 		out.Failure = jobstate.ReviewFailure(nil, "", subjectErr)
+	}
+	if r.SettledAt != "" && r.ResultID != "" {
+		out.ResultHandle = r.ResultID
+		d := dispMap[r.ResultID]
+		out.ShelveReason = d.ShelveReason
+		switch change := workerops.RoundChangeForJob(r, job, d); change {
+		case workerstate.ResultChangeLanded:
+			out.ResultDisposition = wire.WorkerResultLanded
+		case workerstate.ResultChangeRejected:
+			out.ResultDisposition = wire.WorkerResultRejected
+		case workerstate.ResultChangeShelved:
+			out.ResultDisposition = wire.WorkerResultShelved
+		case workerstate.ResultChangeOpen:
+			out.ResultDisposition = wire.WorkerResultOpen
+		case workerstate.ResultChangeNone:
+			if d.AccountedAt != "" {
+				out.ResultDisposition = wire.WorkerResultAccounted
+			} else {
+				out.ResultDisposition = wire.WorkerResultUnaccounted
+			}
+		default:
+			return wire.WorkerHistoryRound{}, fmt.Errorf("unknown round change %q", change)
+		}
 	}
 	summary, err := s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
 	if err != nil {

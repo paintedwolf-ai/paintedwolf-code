@@ -7,6 +7,8 @@ SELECT (
                           'pending', 'running', 'waiting', 'held'
                           -- codegen:WorkerStatus.unsettled:end
                         )
-                        OR (status = 'complete' AND merge_status = 'pending')
+                        OR EXISTS (
+                            SELECT 1 FROM landable_worker_overlays l WHERE l.id = worker_jobs.id
+                        )
                     )
                 )

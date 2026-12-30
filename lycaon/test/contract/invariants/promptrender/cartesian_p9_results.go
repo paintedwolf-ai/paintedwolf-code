@@ -37,24 +37,22 @@ func p9TurnStateMatrixInputs(reader prompts.Reader) []inject.TurnStateInjectInpu
 		{workerstate.Facts{Latest: &workerstate.Round{DecisionPending: true}}, workerstate.Asking},
 	}
 	for _, wv := range workerVariants {
-		for _, hasCP := range []bool{false, true} {
-			for _, change := range workerstate.AllResultChangeValues() {
-				for _, accounted := range []bool{false, true} {
-					for _, inFlight := range []bool{false, true} {
-						ops := workerstate.DeriveResult(wv.facts, workerstate.ResultFacts{
-							Settled:           true,
-							HasCheckpoint:     hasCP,
-							Change:            change,
-							Accounted:         accounted,
-							PromotionInFlight: inFlight,
-						})
-						key := string(wv.state) + ":" + joinOps(ops)
-						if seen[key] {
-							continue
-						}
-						seen[key] = true
-						opCases = append(opCases, p9OpCase{state: wv.state, ops: ops})
+		for _, change := range workerstate.AllResultChangeValues() {
+			for _, accounted := range []bool{false, true} {
+				for _, inFlight := range []bool{false, true} {
+					ops := workerstate.DeriveResult(wv.facts, workerstate.ResultFacts{
+						Settled:           true,
+						Change:            change,
+						Reviewable:        change != workerstate.ResultChangeNone,
+						Accounted:         accounted,
+						PromotionInFlight: inFlight,
+					})
+					key := string(wv.state) + ":" + joinOps(ops)
+					if seen[key] {
+						continue
 					}
+					seen[key] = true
+					opCases = append(opCases, p9OpCase{state: wv.state, ops: ops})
 				}
 			}
 		}
@@ -127,8 +125,8 @@ func runP35ResultChangesNotAdmittedMatrix(
 					}
 					rf := workerstate.ResultFacts{
 						Settled:             true,
-						HasCheckpoint:       change != workerstate.ResultChangeNone,
 						Change:              change,
+						Reviewable:          change != workerstate.ResultChangeNone,
 						LaterRoundUnsettled: wc.laterUnsettled,
 						PromotionInFlight:   inFlight,
 					}

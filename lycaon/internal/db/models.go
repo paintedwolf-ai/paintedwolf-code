@@ -1024,6 +1024,14 @@ type InvocationReceipts struct {
 	SettledAt            sql.NullString `json:"settled_at"`
 }
 
+type LandableWorkerOverlays struct {
+	ID               string         `json:"id"`
+	ProjectID        string         `json:"project_id"`
+	ParentSessionID  sql.NullString `json:"parent_session_id"`
+	WorkspaceRelpath string         `json:"workspace_relpath"`
+	CreatedAt        string         `json:"created_at"`
+}
+
 type LandedChanges struct {
 	ID               string         `json:"id"`
 	WorkerJobID      string         `json:"worker_job_id"`
@@ -2458,6 +2466,14 @@ type Turns struct {
 	UpdatedAt       string         `json:"updated_at"`
 	CompletedAt     sql.NullString `json:"completed_at"`
 	ProgressedAt    string         `json:"progressed_at"`
+}
+
+type UndecidedWorkerOverlays struct {
+	ID               string         `json:"id"`
+	ProjectID        string         `json:"project_id"`
+	ParentSessionID  sql.NullString `json:"parent_session_id"`
+	WorkspaceRelpath string         `json:"workspace_relpath"`
+	CreatedAt        string         `json:"created_at"`
 }
 
 type VaultUnlocks struct {

@@ -11,6 +11,8 @@ type Service struct {
 	mergeReconcile    scopedstore.LRU[map[string]struct{}]
 	promotePathStatus scopedstore.LRU[*promotePathSessionStore]
 	latestResults     LatestResults
+	resultFiles       ResultFiles
+	prerequisite      PrerequisiteResolver
 }
 
 func New() *Service { return &Service{} }

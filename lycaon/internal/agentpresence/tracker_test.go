@@ -423,3 +423,48 @@ func TestObserveDeliveredIgnoresUnrelatedTopicsAndRejectsMalformedPayloads(t *te
 		t.Fatal("malformed source_changed payload = nil error, want decode error")
 	}
 }
+
+func TestWorkerPendingMergeRequiresTerminalStatus(t *testing.T) {
+	a := Target{RootID: "root", Path: "a.go"}
+	drafts := fakeDrafts{
+		"job-held":     {{Target: a, Spans: []Span{line(1, 2)}}},
+		"job-failed":   {{Target: a, Spans: []Span{line(1, 2)}}},
+		"job-canceled": {{Target: a, Spans: []Span{line(1, 2)}}},
+	}
+
+	tracker, _, rec := newFixture()
+	tracker.SetDrafts(drafts)
+
+	deliver(t, tracker, api.EventTopicWorker, api.WorkerEvent{
+		WorkerID: "job-held", ParentSessionID: "chat",
+		Status: api.WorkerStatusHeld, MergeStatus: api.WorkerMergeStatusPending,
+	})
+	tracker.Settle()
+	rec.mu.Lock()
+	heldEvents := len(rec.events)
+	rec.mu.Unlock()
+	if heldEvents != 0 {
+		t.Fatalf("held worker with pending merge published %d events, want 0", heldEvents)
+	}
+
+	for _, tc := range []struct {
+		jobID  string
+		status api.WorkerStatus
+	}{
+		{jobID: "job-failed", status: api.WorkerStatusFailed},
+		{jobID: "job-canceled", status: api.WorkerStatusCanceled},
+	} {
+		t.Run(string(tc.status), func(t *testing.T) {
+			tr, _, r := newFixture()
+			tr.SetDrafts(drafts)
+			deliver(t, tr, api.EventTopicWorker, api.WorkerEvent{
+				WorkerID: tc.jobID, ParentSessionID: "chat",
+				Status: tc.status, MergeStatus: api.WorkerMergeStatusPending,
+			})
+			got := r.last(t).Presence.WorkerDrafts
+			if len(got) != 1 || got[0].State != api.AgentWorkerDraftStateReady {
+				t.Fatalf("%s worker drafts = %+v, want 1 ready draft", tc.status, got)
+			}
+		})
+	}
+}

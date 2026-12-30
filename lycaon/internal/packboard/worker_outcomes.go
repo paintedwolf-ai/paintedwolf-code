@@ -120,7 +120,9 @@ func workerStateLinesWithDetail(snapshot api.BoardSnapshot, now time.Time, inclu
 	if merge := FormatBranchMergeLine(tasks); merge != "" {
 		lines = append(lines, merge)
 	}
-	if planLine := FormatOverlayMergePlanLine(OverlayMergePlanFromSnapshot(snapshot)); planLine != "" {
+	if OverlayMergePlanUnread(snapshot) {
+		lines = append(lines, "Overlay plan: unavailable")
+	} else if planLine := FormatOverlayMergePlanLine(OverlayMergePlanFromSnapshot(snapshot)); planLine != "" {
 		lines = append(lines, planLine)
 	}
 	return lines

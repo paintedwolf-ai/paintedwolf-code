@@ -2387,9 +2387,37 @@ CREATE INDEX IF NOT EXISTS idx_worker_jobs_claim
     ON worker_jobs(status, execution_target, project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_lease
     ON worker_jobs(status, lease_expires_at);
--- Completed overlays awaiting promotion restore their drafts at startup.
+-- Undecided overlays awaiting a decision restore their drafts at startup.
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_pending_overlay
-    ON worker_jobs(created_at, id) WHERE status = 'complete' AND merge_status = 'pending';
+    ON worker_jobs(created_at, id) WHERE merge_status = 'pending';
+
+-- Landable worker overlays are ended write workers with a folder and pending changes
+-- (including shelved changes, which can still be landed).
+CREATE VIEW IF NOT EXISTS landable_worker_overlays AS
+SELECT id, project_id, parent_session_id, COALESCE(workspace_relpath, '') AS workspace_relpath, created_at
+FROM worker_jobs
+WHERE status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+  AND json_valid(scope_json)
+  AND json_type(scope_json, '$.mode') = 'text'
+  AND json_extract(scope_json, '$.mode') = 'write'
+  AND TRIM(COALESCE(workspace_relpath, '')) != ''
+  AND merge_status = 'pending';
+
+-- Undecided worker overlays are landable overlays with no disposition yet deciding them.
+CREATE VIEW IF NOT EXISTS undecided_worker_overlays AS
+SELECT l.id, l.project_id, l.parent_session_id, l.workspace_relpath, l.created_at
+FROM landable_worker_overlays l
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM worker_results r
+    JOIN worker_result_dispositions d ON d.result_id = r.id
+    WHERE r.worker_job_id = l.id
+      AND COALESCE(d.change_state, '') != ''
+);
 
 -- Durable waits are the source of truth for a parked agent turn. The partial
 -- unique index makes replacing a wait atomic and recovery unambiguous.
@@ -5972,31 +6000,33 @@ SELECT
         WHERE r.worker_id = w.id
           AND r.settled_at IS NOT NULL
           AND (
-              (r.checkpoint_id != '' AND res.id IS NOT NULL AND COALESCE(d.change_state, '') IN (
-                  -- codegen:ChangeState.unsettled:start
-                  '', 'shelved'
-                  -- codegen:ChangeState.unsettled:end
+              (r.checkpoint_id != '' AND res.id IS NOT NULL AND (
+                  COALESCE(d.change_state, '') = 'shelved'
+                  OR (COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') != 'merged' AND COALESCE(rj.merge_status, '') NOT IN (
+                      -- codegen:WorkerMergeStatus.refused:start
+                      'orphaned', 'rejected'
+                      -- codegen:WorkerMergeStatus.refused:end
+                  ))
               ))
-              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') IN (
-                  -- codegen:WorkerMergeStatus.in_flight:start
-                  'pending', 'applying', 'rebasing'
-                  -- codegen:WorkerMergeStatus.in_flight:end
+              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND (
+                  (COALESCE(d.change_state, '') = 'shelved' AND COALESCE(rj.merge_status, '') NOT IN ('',
+                      -- codegen:WorkerMergeStatus=aborted:start
+                      'aborted'
+                      -- codegen:WorkerMergeStatus=aborted:end
+                  ))
+                  OR (COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') IN (
+                      -- codegen:WorkerMergeStatus.in_flight:start
+                      'pending', 'applying', 'rebasing'
+                      -- codegen:WorkerMergeStatus.in_flight:end
+                  ))
               ))
           )
     ) AS INTEGER) AS has_unlanded_changes,
     CAST(COALESCE((
         SELECT CASE
-            WHEN r.checkpoint_id != '' AND res.id IS NOT NULL THEN
-                CASE
-                    WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
-                    WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
-                    WHEN COALESCE(d.change_state, '') = 'rejected' OR COALESCE(rj.merge_status, '') IN (
-                        -- codegen:WorkerMergeStatus.refused:start
-                        'orphaned', 'rejected'
-                        -- codegen:WorkerMergeStatus.refused:end
-                    ) THEN 'rejected'
-                    ELSE 'open'
-                END
+            WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
+            WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
+            WHEN COALESCE(d.change_state, '') = 'rejected' THEN 'rejected'
             WHEN COALESCE(rj.merge_status, '') = 'merged' THEN 'landed'
             WHEN COALESCE(rj.merge_status, '') IN (
                 -- codegen:WorkerMergeStatus.refused:start

@@ -74,6 +74,7 @@ type boardToolOverlayMergePlan struct {
 	PromoteSequence    []string                         `json:"promote_sequence,omitempty"`
 	SharedPaths        []api.OverlayMergeSharedPath     `json:"shared_paths,omitempty"`
 	SharedPathsOmitted int                              `json:"shared_paths_omitted,omitempty"`
+	OverlapsUnknown    bool                             `json:"overlaps_unknown,omitempty"`
 	Entries            []boardToolOverlayMergePlanEntry `json:"entries,omitempty"`
 }
 
@@ -90,6 +91,7 @@ type boardToolOverlayMergePlanEntry struct {
 	PromoteAfter         []string                   `json:"promote_after,omitempty"`
 	BlockedBy            []string                   `json:"blocked_by,omitempty"`
 	PreviewStale         bool                       `json:"preview_stale,omitempty"`
+	FilesUnread          bool                       `json:"files_unread,omitempty"`
 }
 
 func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardToolView {
@@ -160,6 +162,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 			PromoteSequence:    view.OverlayMergePlan.PromoteSequence,
 			SharedPaths:        shared,
 			SharedPathsOmitted: sharedOmitted,
+			OverlapsUnknown:    view.OverlayMergePlan.OverlapsUnknown,
 		}
 		if len(view.OverlayMergePlan.Entries) > 0 {
 			plan.Entries = make([]boardToolOverlayMergePlanEntry, 0, len(view.OverlayMergePlan.Entries))
@@ -189,6 +192,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 					PromoteAfter:         e.PromoteAfter,
 					BlockedBy:            e.BlockedBy,
 					PreviewStale:         e.PreviewStale,
+					FilesUnread:          e.FilesUnread,
 				})
 			}
 		}
