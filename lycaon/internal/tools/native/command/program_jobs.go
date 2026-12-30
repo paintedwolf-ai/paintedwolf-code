@@ -509,9 +509,15 @@ func (j *SessionJobs) Number(handle string) int {
 
 // reap removes a waited job from the job table; its outcome stays for a
 // later wait on its PID or handle.
-func (j *SessionJobs) reap(handle string) {
+func (j *SessionJobs) reap(ctx context.Context, handle string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if own, ok := ctx.Value(programJobsKey{}).(*programJobs); ok {
+		if own.joined == nil {
+			own.joined = map[string]bool{}
+		}
+		own.joined[handle] = true
+	}
 	j.order = slices.DeleteFunc(j.order, func(current string) bool { return current == handle })
 	delete(j.numbers, handle)
 }
@@ -556,17 +562,9 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	_, _, waitErr := j.Registry.Lifecycle.Wait(ctx, j.SessionID, handle)
 	j.mu.Lock()
 	outcome, ok := j.results[handle]
-	if ok {
-		if own, hasOwn := ctx.Value(programJobsKey{}).(*programJobs); hasOwn {
-			if own.joined == nil {
-				own.joined = map[string]bool{}
-			}
-			own.joined[handle] = true
-		}
-	}
 	registrar := j.DerivedWatches
 	j.mu.Unlock()
-	// The registry keeps few finished jobs; this table keeps every outcome.
+	// The registry keeps few finished jobs; a retained outcome may outlive its registry entry.
 	if waitErr != nil && !(ok && errors.Is(waitErr, bgprocess.ErrProcessNotFound)) {
 		return toolcontract.ProducerResult{}, jobLookupError(waitErr, handle)
 	}
@@ -577,7 +575,6 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	if binding, hasBinding := ctx.Value(sessionJobsKey{}).(programJobsBinding); hasBinding {
 		tc = binding.origin.ToolContext
 	}
-	tc.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
 	if registrar != nil {
 		if tc.Identity.SessionID == "" {
 			tc.Identity.SessionID = j.SessionID
@@ -585,9 +582,12 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 		if tc.Identity.ProjectID == "" {
 			tc.Identity.ProjectID = j.ProjectID
 		}
-		_ = registrar.ReconcileShellJoin(context.WithoutCancel(ctx), tc, handle)
+		if err := registrar.ReconcileShellJoin(context.WithoutCancel(ctx), tc, handle); err != nil {
+			return toolcontract.ProducerResult{}, fmt.Errorf("reconcile wait for %s: %w", handle, err)
+		}
 	}
-	j.reap(handle)
+	tc.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
+	j.reap(ctx, handle)
 	if outcome.result.Terminal == toolcontract.ProducerInterrupted && errors.Is(outcome.err, context.Canceled) {
 		// A stopped job's own cancellation is its status, not the waiter's failure.
 		return outcome.result, nil
