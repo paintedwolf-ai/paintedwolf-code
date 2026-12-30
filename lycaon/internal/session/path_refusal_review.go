@@ -181,7 +181,7 @@ func (b *WriteRootCheckpointBroker) checkPathRefusal(ctx context.Context, in com
 		result, _ := b.authorizeWriteRoot(ctx, ask, review)
 		return result.Authorized, result.DenialCause
 	case confine.RecoverCredentialStore, confine.RecoverSocketPath, confine.RecoverLocalListen,
-		confine.RecoverProcessControl, confine.RecoverOutboundPort, confine.RecoverHostExecution, confine.RecoverNone:
+		confine.RecoverProcessControl, confine.RecoverOutboundPort, confine.RecoverHostExecution, confine.RecoverNestedSandbox, confine.RecoverNone:
 		return false, isolation.PathDenialNone
 	}
 	return false, isolation.PathDenialNone

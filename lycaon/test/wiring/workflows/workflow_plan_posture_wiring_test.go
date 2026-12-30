@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blueprint/blueprinttest"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
@@ -182,6 +183,10 @@ func assertSessionPosture(t *testing.T, ctx context.Context, store *store.Reposi
 // workflow inject with the bundled hint and gate feedback catalogs.
 func renderWorkflowFrame(t *testing.T, ctx context.Context, loader *workflowruntime.CoordinatorFrames, sessionID string, codes []string) (inject.CoordinatorTurnFrame, string) {
 	t.Helper()
+	bindings, err := anchor.LoadRegistryFromConfigRoot()
+	testutil.FailErr(t, "load workflow bindings", err)
+	defer anchor.SetDefaultRegistry(anchor.DefaultRegistry())
+	anchor.SetDefaultRegistry(bindings)
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "LoadHintConfigStock", err)
 	gateFeedback, err := feedback.LoadGateFeedbackCatalog()
