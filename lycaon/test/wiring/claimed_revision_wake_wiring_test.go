@@ -1827,7 +1827,7 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 	})
 
 	// Attach a preceding turn before StartHuman, and attach an intervening turn
-	// between capture and parking inside OnPhaseEnter: start must cancel ONLY t1Ctx.
+	// during OnPhaseEnter. Replacement cancels the first turn before parking.
 	t1Ctx, err := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
 	testutil.FailErr(t, "attach turn", err)
 	var t2Ctx context.Context
@@ -1842,8 +1842,8 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 		WorkflowID: "host-hold-start", WorkflowVersion: "1.0.0", Request: "go",
 	})
 	testutil.FailErr(t, "StartHuman", err)
-	if !errors.Is(context.Cause(t1Ctx), lifecycle.ErrHostContinuation) {
-		t.Fatalf("preceding turn cause = %v, want ErrHostContinuation", context.Cause(t1Ctx))
+	if context.Cause(t1Ctx) != context.Canceled {
+		t.Fatalf("superseded turn cause = %v, want context.Canceled", context.Cause(t1Ctx))
 	}
 	testutil.FailErr(t, "attach intervening turn", attachErr)
 	if t2Ctx == nil {
