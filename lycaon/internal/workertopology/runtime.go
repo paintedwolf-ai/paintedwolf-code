@@ -377,6 +377,9 @@ func (r *Runtime) UpdateUnit(ctx context.Context, batchID string, unit orchestra
 		if unit.JobID == "" && cur[idx].JobID != "" {
 			unit.JobID = cur[idx].JobID
 		}
+		if strings.TrimSpace(unit.Prompt) == "" {
+			unit.Prompt = cur[idx].Prompt
+		}
 		cur[idx] = unit
 	}
 	r.mu.Unlock()

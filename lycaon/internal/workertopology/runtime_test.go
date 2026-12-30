@@ -74,12 +74,19 @@ func TestRuntimeBatchDispatchAndReload(t *testing.T) {
 	updated := units[0]
 	updated.Prompt = "Scan paths thoroughly"
 	testutil.FailErr(t, "UpdateUnit", rt.UpdateUnit(ctx, batch.ID, updated))
+	statusOnly := updated
+	statusOnly.Prompt = ""
+	testutil.FailErr(t, "status update", rt.UpdateUnit(ctx, batch.ID, statusOnly))
 
 	settledRead, err := workertopologytest.DispatchAndSettle(ctx, rt, queue, tasks, batch.ID, units[0].ID, api.WorkerResult{
 		Status:  "complete",
 		Summary: "Scanned target tree.",
 	})
 	testutil.FailErr(t, "DispatchAndSettle complete", err)
+	readJob, found, err := tasks.ReadTask(ctx, settledRead.JobID)
+	if err != nil || !found || readJob.Prompt != updated.Prompt {
+		t.Fatalf("status update changed worker instructions: %+v, %v", readJob, err)
+	}
 	if settledRead.Status != api.LegStatusComplete || settledRead.Summary != "Scanned target tree." {
 		t.Fatalf("settledRead = %+v", settledRead)
 	}
