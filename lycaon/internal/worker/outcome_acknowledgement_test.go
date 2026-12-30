@@ -441,6 +441,77 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 	}
 }
 
+type midBatchDecisionAnswerRecorder struct {
+	completed  []string
+	onFirst    func()
+	firstFired bool
+}
+
+func (r *midBatchDecisionAnswerRecorder) OnWorkerComplete(_ context.Context, jobID string, _ api.WorkerResult) error {
+	r.completed = append(r.completed, jobID)
+	if !r.firstFired && r.onFirst != nil {
+		r.firstFired = true
+		r.onFirst()
+	}
+	return nil
+}
+
+func (*midBatchDecisionAnswerRecorder) OnWorkerFailed(context.Context, string, error) error {
+	return nil
+}
+
+func (*midBatchDecisionAnswerRecorder) OnOutcomeDelivered(context.Context, api.WorkerTask) {}
+
+func TestDeliverPendingOutcomesSkipsQuestionAnsweredMidBatch(t *testing.T) {
+	ctx := t.Context()
+	q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent-1")
+	first := seedTerminalWorkerTask(t, q, api.WorkerStatusComplete)
+
+	decisionID, err := q.Enqueue(ctx, api.WorkerTask{
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		AgentType:       "implementer",
+		Prompt:          "needs decision",
+		Brief:           "needs decision",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue decision worker", err)
+	claimed, err := q.ClaimNext(ctx, ClaimRequest{ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim decision worker", err)
+	if claimed.ID != decisionID {
+		t.Fatalf("claimed %q, want %q", claimed.ID, decisionID)
+	}
+	won, err := q.Complete(ctx, claimed, api.WorkerResult{
+		Status:  string(api.WorkerSummaryStatusNeedsDecision),
+		Summary: "question pending",
+	})
+	testutil.FailErr(t, "hold worker for decision", err)
+	if !won {
+		t.Fatal("needs_decision completion did not commit")
+	}
+
+	recorder := &midBatchDecisionAnswerRecorder{}
+	recorder.onFirst = func() {
+		// Answer the held decision mid-batch so the second task resumes to pending.
+		_, err := q.store.db.ExecContext(ctx,
+			`UPDATE worker_jobs SET status = ?, hold_reason = '', outcome_delivered_at = NULL WHERE id = ?`,
+			string(api.WorkerStatusPending), decisionID)
+		testutil.FailErr(t, "resume answered decision job mid-batch", err)
+	}
+	poller := &LocalWorkerPoller{Queue: q, Tasks: q.reads, Outcomes: recorder}
+	testutil.FailErr(t, "deliverPendingOutcomes", poller.deliverPendingOutcomes(ctx))
+
+	if len(recorder.completed) != 1 || recorder.completed[0] != first.ID {
+		t.Fatalf("delivered outcomes = %v, want only [%s] (answered question must not deliver)", recorder.completed, first.ID)
+	}
+	var deliveredAt sql.NullString
+	testutil.FailErr(t, "read resumed task outcome_delivered_at",
+		q.store.db.QueryRowContext(ctx, `SELECT outcome_delivered_at FROM worker_jobs WHERE id = ?`, decisionID).Scan(&deliveredAt))
+	if deliveredAt.Valid {
+		t.Fatalf("resumed task was erroneously marked outcome_delivered_at=%q", deliveredAt.String)
+	}
+}
+
 func TestDeliverOutcomeAbsentJobPreservesExistingBehavior(t *testing.T) {
 	for _, status := range []api.WorkerStatus{
 		api.WorkerStatusComplete,
