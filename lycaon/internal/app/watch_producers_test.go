@@ -465,3 +465,58 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchProducersRetriesFailedRetireOwner(t *testing.T) {
+	database := testdbfixture.Open(t, "watch_retire_retry.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	repos := sessionstore.NewSQL(database)
+	ctx := t.Context()
+
+	parent, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+	testdbseed.InsertChildSession(t, database, "child-retire-1", parent.ID)
+	_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-retire-1', ?, ?, 'child-retire-1', 'implementer', 'running', 'work', 'work', '2026-05-01T13:00:00Z')`,
+		testdbseed.DefaultProjectID, parent.ID)
+	testutil.FailErr(t, "insert worker job", err)
+
+	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 13, 0, 0, 0, time.UTC))
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
+	res := newRuntimeResources()
+	t.Cleanup(func() { _ = (&ServeApp{resources: res}).Close() })
+	b := &serveBuilder{
+		startup:       startupBootstrap{ctx: ctx, resources: res},
+		storage:       persistence.Runtime{Database: database, Sessions: repos},
+		workerRuntime: &workerruntime.Runtime{Cancel: &worker.CancelService{}},
+	}
+	wireWatchProducers(b, ws)
+
+	owner := watch.JobOwner("child-retire-1", "job-retire-1")
+	owner.ProjectID = testdbseed.DefaultProjectID
+	rec, err := ws.Register(ctx, watch.RegisterRequest{
+		Owner:      owner,
+		Delivery:   watch.DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{"cmd-retire"}}},
+	})
+	testutil.FailErr(t, "register worker watch", err)
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	b.workerRuntime.Cancel.OnJobRetired(canceledCtx, "child-retire-1", "job-retire-1")
+
+	stillLive, err := ws.Inspect(ctx, owner, rec.Handle)
+	testutil.FailErr(t, "inspect watch after failed retire", err)
+	if stillLive.State != watch.StateLive {
+		t.Fatalf("watch state after failed retire = %q, want %q", stillLive.State, watch.StateLive)
+	}
+
+	clock.Advance(2 * time.Second)
+	testutil.FailErr(t, "AdvanceDue retry retire", ws.AdvanceDue(ctx))
+
+	retired, err := ws.Inspect(ctx, owner, rec.Handle)
+	testutil.FailErr(t, "inspect watch after retry", err)
+	if retired.State != watch.StateTerminal {
+		t.Fatalf("watch state after retry = %q, want %q", retired.State, watch.StateTerminal)
+	}
+}

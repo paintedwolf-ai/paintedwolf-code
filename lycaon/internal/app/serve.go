@@ -156,7 +156,9 @@ func (a *ServeApp) Run(ctx context.Context) error {
 	startupReady := false
 	defer func() {
 		if !startupReady && a.startup != nil {
-			_ = a.startup.Failed("serve_failed")
+			if err := a.startup.Failed("serve_failed"); err != nil {
+				slog.WarnContext(ctx, "report startup failure failed", "error", err)
+			}
 		}
 	}()
 	if a.startup != nil {

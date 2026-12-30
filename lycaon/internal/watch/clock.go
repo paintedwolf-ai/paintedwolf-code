@@ -40,6 +40,8 @@ const (
 	KindStandingRetention
 	KindSamplerProbe
 	KindProducerReplay
+	// KindEventRetry retries a failed watch event delivery; its ID is the dedupe key.
+	KindEventRetry
 	KindWaitDeadline
 )
 

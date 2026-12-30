@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
@@ -155,7 +156,10 @@ func newCoordinatorWatchStore(
 				subscriptions.Waits.BreakSleep(ctx, lease.SessionID, winner.Kind, true)
 			}
 			if workerRuntime != nil && workerRuntime.Queue != nil {
-				_, _ = workerRuntime.Queue.ResumeReadyWaits(ctx)
+				watchStore.DeliverOrRetry(ctx, "resume_ready_waits:"+lease.WorkerJobID, func(retryCtx context.Context) error {
+					_, err := workerRuntime.Queue.ResumeReadyWaits(retryCtx)
+					return err
+				})
 			}
 			return
 		}
@@ -204,7 +208,9 @@ func wireCoordinatorWatchDelivery(
 	if mgr.Coordinator.Guidance != nil {
 		mgr.Coordinator.Guidance.SetKickAdmittedObserver(func(ctx context.Context, sessionID, kickID, subject, receiptID string) {
 			if anchor.SameInform(kickID, anchor.ProcessFinished) && subject != "" {
-				_ = watch.MarkPresentationAdmittedByHandle(ctx, watchStore, sessionID, subject, receiptID)
+				watchStore.DeliverOrRetry(ctx, "mark_presentation:"+sessionID+":"+subject+":"+receiptID, func(retryCtx context.Context) error {
+					return watch.MarkPresentationAdmittedByHandle(retryCtx, watchStore, sessionID, subject, receiptID)
+				})
 			}
 		})
 	}
@@ -355,11 +361,13 @@ func (b *serveBuilder) wireMCP() error {
 	mcpOpts := mcp.RuntimeOptions{
 		OnSettingsChange: func() {
 			if b.events.Hub != nil {
-				_ = b.events.Hub.Publish(b.startup.ctx, wire.EventTopicSettings, events.PublishKey{Facet: string(wire.SettingsAreaMcp)}, wire.SettingsEvent{
+				if err := b.events.Hub.Publish(b.startup.ctx, wire.EventTopicSettings, events.PublishKey{Facet: string(wire.SettingsAreaMcp)}, wire.SettingsEvent{
 					Area:   wire.SettingsAreaMcp,
 					Scope:  wire.SettingsScopeGlobal,
 					Action: "updated",
-				})
+				}); err != nil {
+					slog.WarnContext(b.startup.ctx, "publish mcp settings change event failed", "error", err)
+				}
 			}
 		},
 	}

@@ -164,8 +164,8 @@ func (e *StandingEngine) Delete(ctx context.Context, actorPersonID, projectID, w
 	retireWatchRuntime(e.store, watchID)
 	emitStandingNotice(ctx, e, projectID, watchID, current.Name, NoticeStandingWatchPaused, "", true)
 	emitStandingNotice(ctx, e, projectID, watchID, current.Name, NoticeStandingWatchDisabled, "", true)
-	if err := e.DispatchProjectRuns(ctx, projectID); err != nil {
-		slog.WarnContext(ctx, "dispatch standing runs after disable failed", "project_id", projectID, "error", err)
+	if err := dispatchStandingOrRetry(ctx, e, projectID); err != nil {
+		slog.WarnContext(ctx, "dispatch standing runs after disable deferred", "project_id", projectID, "error", err)
 	}
 	return nil
 }

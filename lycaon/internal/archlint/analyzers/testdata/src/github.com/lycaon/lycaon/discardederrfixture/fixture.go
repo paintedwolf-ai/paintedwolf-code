@@ -29,6 +29,9 @@ func exercise() {
 	_, _ = genericRead[int]() // want "discarded error from github.com/lycaon/lycaon/discardederrfixture.genericRead"
 	_ = h.Cancel()            // want "discarded error from \\(github.com/lycaon/lycaon/discardederrfixture.handle\\).Cancel"
 	_ = h.Shutdown()          // want "discarded error from \\(github.com/lycaon/lycaon/discardederrfixture.handle\\).Shutdown"
+	writeState()              // want "discarded error from github.com/lycaon/lycaon/discardederrfixture.writeState"
+	h.Cancel()                // want "discarded error from \\(github.com/lycaon/lycaon/discardederrfixture.handle\\).Cancel"
+	h.Close()
 
 	_ = h.Close()
 	_ = h.Stop()

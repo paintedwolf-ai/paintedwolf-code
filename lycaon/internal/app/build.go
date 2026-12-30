@@ -83,6 +83,10 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 	}
 	b := &serveBuilder{startup: startupBootstrap{ctx: ctx, cfg: cfg, resources: resources, recovery: bootrecovery.New()},
 		storage: persistence.Runtime{CommitObserver: cfg.TestStoreCommitObserver}}
+	if err := resources.Err(); err != nil {
+		b.startup.closeFailedBuild(ctx)
+		return nil, fmt.Errorf("register runtime resources: %w", err)
+	}
 	for _, step := range []struct {
 		name  string
 		phase startupprotocol.Phase
@@ -152,6 +156,9 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 			}
 		}
 		err := step.fn()
+		if err == nil {
+			err = resources.Err()
+		}
 		buildPerf.Mark(step.name)
 		if err != nil {
 			if step.name == "store" && errors.Is(err, db.ErrStoreIncompatible) {

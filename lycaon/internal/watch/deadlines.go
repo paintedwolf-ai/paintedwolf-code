@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 )
 
@@ -46,6 +47,8 @@ func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.T
 		return expireWatch(ctx, s, key.ID, now)
 	case KindProducerReplay:
 		return retryProducerFacts(ctx, s, key.ID)
+	case KindEventRetry:
+		return s.runEventRetry(ctx, key.ID)
 	case KindWaitDeadline:
 		return settleDueLease(ctx, s, key.ID, now)
 	case KindWakeRetry:
@@ -98,4 +101,60 @@ func dispatchStandingOrRetry(ctx context.Context, e *StandingEngine, projectID s
 		return &dispatchDeferred{e.store.retryDeadline(ctx, entry, err)}
 	}
 	return nil
+}
+
+// Store returns the backing watch store for this standing engine.
+func (e *StandingEngine) Store() *Store {
+	if e == nil {
+		return nil
+	}
+	return e.store
+}
+
+// DeliverOrRetry runs fn once; on failure it schedules fn on the deadline heap
+// under key and logs the error so callers have no error left to drop. Callers
+// must pass an idempotent fn or one carrying a stable occurrence ID.
+func (s *Store) DeliverOrRetry(ctx context.Context, key string, fn func(context.Context) error) {
+	if !s.Configured() || fn == nil {
+		return
+	}
+	err := fn(ctx)
+	if err == nil {
+		s.clearEventRetry(key)
+		return
+	}
+	if strings.TrimSpace(key) == "" {
+		slog.WarnContext(ctx, "watch event delivery failed without retry key", "error", err)
+		return
+	}
+	s.retryEventsMu.Lock()
+	if s.retryEvents == nil {
+		s.retryEvents = make(map[string]func(context.Context) error)
+	}
+	s.retryEvents[key] = fn
+	s.retryEventsMu.Unlock()
+	s.scheduleDeadlineRetry(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindEventRetry, ID: key}}, err)
+}
+
+func (s *Store) runEventRetry(ctx context.Context, key string) error {
+	s.retryEventsMu.Lock()
+	fn := s.retryEvents[key]
+	s.retryEventsMu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	if err := fn(ctx); err != nil {
+		return err
+	}
+	s.clearEventRetry(key)
+	return nil
+}
+
+func (s *Store) clearEventRetry(key string) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	s.retryEventsMu.Lock()
+	delete(s.retryEvents, key)
+	s.retryEventsMu.Unlock()
 }
