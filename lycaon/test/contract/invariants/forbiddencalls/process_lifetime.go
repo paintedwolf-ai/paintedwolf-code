@@ -276,7 +276,7 @@ var workerViews = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal/workspace") {
 			if f.Rel != removal {
 				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "deletes a tree outside the branch removal; take the gate's RemovalConsent")
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "deletes a tree outside the branch removal; take the gate's RemovalConsent")
 				}, invariants.Identity{Pkg: "os", Name: "RemoveAll"}, invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"})
 			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
@@ -288,7 +288,7 @@ var workerViews = []invariants.Invariant{{
 					return true
 				}
 				if name, ok := lit.Type.(*ast.Ident); ok && name.Name == "RemovalConsent" {
-					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "gives a RemovalConsent without the check for work that nothing else holds")
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "gives a RemovalConsent without the check for work that nothing else holds")
 				}
 				return true
 			})
@@ -326,7 +326,7 @@ var workerViews = []invariants.Invariant{{
 						}
 						if named, ok := pkg.Info.TypeOf(lit).(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
 							named.Obj().Pkg().Path() == factPkg && named.Obj().Name() == "ResultFacts" {
-							r.ReportAt(lit.Pos(), f.Rel+":"+fn.Name.Name, "constructs workerstate.ResultFacts outside workerops.Reader.resultFactsForRound")
+							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel+":"+fn.Name.Name}, "constructs workerstate.ResultFacts outside workerops.Reader.resultFactsForRound")
 						}
 						return true
 					})
@@ -366,7 +366,7 @@ var workerViews = []invariants.Invariant{{
 						}
 						if named, ok := pkg.Info.TypeOf(lit).(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
 							named.Obj().Pkg().Path() == filesPkg && named.Obj().Name() == "ResultFiles" {
-							r.ReportAt(lit.Pos(), f.Rel+":"+fn.Name.Name, "constructs overlayplan.ResultFiles outside worker.MergeService.ResultFiles")
+							r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel+":"+fn.Name.Name}, "constructs overlayplan.ResultFiles outside worker.MergeService.ResultFiles")
 						}
 						return true
 					})
