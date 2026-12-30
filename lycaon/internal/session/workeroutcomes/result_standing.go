@@ -79,6 +79,18 @@ func TaskResultStanding(task *api.WorkerTask) workerstate.ResultStanding {
 	return factsFromResult(task.Status, task.Result).standing()
 }
 
+// Standing derives the standing of a projected worker outcome.
+func (in SummaryInput) Standing(projectedStatus string) workerstate.ResultStanding {
+	status := strings.TrimSpace(projectedStatus)
+	if status == "" {
+		status = strings.TrimSpace(in.Status)
+	}
+	return resultFacts{
+		status:    api.WorkerSummaryStatus(status),
+		legStatus: in.Report.LegStatus,
+	}.normalized().standing()
+}
+
 // ResultStandings reads, in tx, the standing of every finished job in jobIDs, earlier rounds
 // included. A job still running is left out. A job that does not exist, and a finished one whose
 // records cannot answer, is left out too and named in an ErrResultStandingUnknown beside the

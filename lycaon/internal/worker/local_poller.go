@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
-	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -60,7 +59,8 @@ type LocalWorkerPoller struct {
 	capacityWake     chan struct{}
 	inflight         sync.WaitGroup
 	maintaining      atomic.Bool
-	outcomeLocks     promptstate.MutexRegistry
+	deliveriesOnce   sync.Once
+	deliveries       *OutcomeDelivery
 	cancelMu         sync.Mutex
 	cancels          map[string]*pollerExecution
 	abortReasons     map[string]bgprocess.TerminationReason
@@ -694,6 +694,21 @@ func (p *LocalWorkerPoller) recoverExecute(ctx context.Context, task *api.Worker
 
 func terminalOutcomeContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), workerOutcomeDeliveryLimit)
+}
+
+func (p *LocalWorkerPoller) outcomeDelivery() *OutcomeDelivery {
+	p.deliveriesOnce.Do(func() {
+		p.deliveries = NewOutcomeDelivery(p.Queue, p.Tasks, p.Outcomes)
+	})
+	return p.deliveries
+}
+
+func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
+	return p.outcomeDelivery().DeliverPending(ctx)
+}
+
+func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerTask) error {
+	return p.outcomeDelivery().deliver(ctx, task)
 }
 
 func (p *LocalWorkerPoller) publishCommittedOutcome(ctx context.Context, jobID string) {

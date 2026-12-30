@@ -64,13 +64,6 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 		}
 	}
 	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
-	if task.NextRound == 0 && result.NextRound > 0 {
-		task.NextRound = result.NextRound
-	}
-	if task.NextRefused == "" && result.NextRefused != "" {
-		task.NextRefused = result.NextRefused
-	}
-	task.Provenance = result.Provenance
 	standing := task.Standing(status)
 	if b.OnWorkerWatchTerminal != nil && !standing.CarriesOn() {
 		b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
