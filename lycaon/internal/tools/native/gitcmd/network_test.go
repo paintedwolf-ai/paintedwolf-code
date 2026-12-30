@@ -514,15 +514,25 @@ func TestSSHAgentReachesGitOnlyThroughItsCapabilityEndpoint(t *testing.T) {
 		t.Fatalf("init bare: %d %s %s", code, out, errOut)
 	}
 	_, envLog := configureSSHTransport(t, h, bareParent, bareDir)
+	h.git("remote", "add", "origin", "git@ssh.example.test:org/remote.git")
 	agent := os.Getenv("SSH_AUTH_SOCK")
 	grant, err := confine.ResolveSocketRequest(agent)
 	testutil.FailErr(t, "resolve agent socket grant", err)
 	h.tc.Socket.SocketGrants = []confine.SocketGrant{grant}
 
-	if fetch := h.exec("git", "fetch", "origin"); fetch.err == nil && fetch.result.Status == 0 {
-		t.Fatalf("an unconfined launch resolved the agent's socket reference: %+v", fetch.result)
+	fetch := h.exec("git", "fetch", "origin")
+	testutil.FailErr(t, "ssh fetch origin", fetch.err)
+	if fetch.result.Status != 0 {
+		t.Fatalf("ssh fetch origin status = %d stderr=%q", fetch.result.Status, fetch.stderr)
 	}
-	if env, err := os.ReadFile(envLog); err == nil && strings.Contains(string(env), "SSH_AUTH_SOCK="+agent) {
-		t.Fatalf("Git received the agent's own path:\n%s", env)
+	envBytes, err := os.ReadFile(envLog)
+	testutil.FailErr(t, "read ssh env log", err)
+	envText := string(envBytes)
+	wantRef, _ := confine.SocketEndpointReferences(grant.ApprovedPath)
+	if wantRef == "" || !strings.Contains(envText, "SSH_AUTH_SOCK="+wantRef+"\n") {
+		t.Fatalf("Git did not receive capability socket endpoint %q:\n%s", wantRef, envText)
+	}
+	if strings.Contains(envText, "SSH_AUTH_SOCK="+agent+"\n") {
+		t.Fatalf("Git received the agent's own path:\n%s", envText)
 	}
 }
