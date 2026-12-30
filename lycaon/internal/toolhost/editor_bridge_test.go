@@ -384,7 +384,7 @@ func TestCommandBundledToolFileEditCaptureA17(t *testing.T) {
 
 type replayingEditorDocsStub struct {
 	pythonEditorDocsStub
-	applied map[string]int64
+	applied map[string]tools.EditorDocumentApplied
 }
 
 func (s *replayingEditorDocsStub) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
@@ -397,32 +397,29 @@ func (s *replayingEditorDocsStub) PreviewAgentEdits(ctx context.Context, project
 
 func (s *replayingEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	if s.applied == nil {
-		s.applied = map[string]int64{}
+		s.applied = map[string]tools.EditorDocumentApplied{}
 	}
 	for k, doc := range s.docs {
 		if doc.ID != edit.DocumentID {
 			continue
 		}
-		if origRev, ok := s.applied[edit.OperationID]; ok {
-			return tools.EditorDocumentApplied{
-				Document:          *doc,
-				Saved:             true,
-				Replayed:          true,
-				CommittedRevision: origRev,
-			}, nil
+		if original, ok := s.applied[edit.OperationID]; ok {
+			original.Document = *doc
+			original.Replayed = true
+			return original, nil
 		}
 		doc.Revision++
 		doc.Text = edit.Content
 		doc.Dirty = false
 		doc.Absent = false
 		s.docs[k] = doc
-		s.applied[edit.OperationID] = doc.Revision
-		return tools.EditorDocumentApplied{
+		doc.BaseSHA256 = pythondocuments.SHA256Hex([]byte(doc.Text))
+		s.applied[edit.OperationID] = tools.EditorDocumentApplied{
 			Document:          *doc,
 			Saved:             true,
-			Replayed:          false,
 			CommittedRevision: doc.Revision,
-		}, nil
+		}
+		return s.applied[edit.OperationID], nil
 	}
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
 }
@@ -479,13 +476,14 @@ func TestEditorBridgeReplayUsesOriginalRevisionAndRecordsSingleFileEdit(t *testi
 	intervening := docs.docs["r1/a.txt"]
 	intervening.Revision = 3
 	intervening.Text = "v3-by-other\n"
+	intervening.BaseSHA256 = pythondocuments.SHA256Hex([]byte(intervening.Text))
 	docs.docs["r1/a.txt"] = intervening
 
 	// Replay with the same opID must return original rev "2" and NOT append a second FileEdit.
 	revReplay, handled, err := bridge.PublishDraft(t.Context(), opID, "r1", "", "a.txt", base, []byte("v2\n"), func() {})
 	testutil.FailErr(t, "replay PublishDraft", err)
-	if !handled || revReplay.Version != 2 {
-		t.Fatalf("replay rev = %+v (handled=%t), want original rev 2 (not intervening rev 3)", revReplay, handled)
+	if !handled || revReplay != rev1 || rev1.DiskSHA256 == "" {
+		t.Fatalf("replay rev = %+v (handled=%t), want original %+v", revReplay, handled, rev1)
 	}
 	if len(out.FileEdits) != 1 {
 		t.Fatalf("replay appended duplicate FileEdit: got %d, want 1", len(out.FileEdits))
