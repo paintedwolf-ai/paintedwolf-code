@@ -20,6 +20,7 @@ import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixture
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import { noticeActions, resetNoticeActionSinksForTest } from "../../notices/notice-actions.ts";
 import { applyTurnOutcome, resetTurnOutcomesForTests } from "../../chat/recovery/turn-outcome.ts";
+import { resetUnfinishedRewindsForTests } from "../../chat/recovery/session-recovery.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import {
   pendingAttachmentsForSession,
@@ -184,10 +185,12 @@ beforeEach(() => {
   runRewind.mockClear();
   alignRevealTarget.mockClear();
   resetTurnOutcomesForTests();
+  resetUnfinishedRewindsForTests();
   resetNoticeActionSinksForTest();
 });
 
 afterEach(() => {
+  resetUnfinishedRewindsForTests();
   setLycaonClientForTest(null);
 });
 
