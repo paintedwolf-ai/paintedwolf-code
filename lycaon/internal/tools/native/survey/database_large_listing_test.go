@@ -334,3 +334,91 @@ func TestDatabaseViewOversizedFileListedByNameAndIsolatesIncompleteFolder(t *tes
 		t.Fatalf("huge/ definitions status=%d incomplete=%v, want 3/true", res.Status, res.IncompleteEvidence)
 	}
 }
+
+func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComplete(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "mkdir small", os.MkdirAll(filepath.Join(root, "small"), 0o700))
+	testutil.FailErr(t, "mkdir bulk", os.MkdirAll(filepath.Join(root, "bulk"), 0o700))
+	testutil.FailErr(t, "write small", os.WriteFile(filepath.Join(root, "small", "a.go"), []byte("package small\n\nfunc KeepMe() {}\n"), 0o600))
+	for i := range 60 {
+		name := fmt.Sprintf("m%02d.py", i)
+		body := fmt.Sprintf("def fn_%02d():\n    return %d\n", i, i)
+		testutil.FailErr(t, "write py", os.WriteFile(filepath.Join(root, "bulk", name), []byte(body), 0o600))
+	}
+
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	inventory := databaseRoots{workspace.Inventory{
+		Scope: workspace.Scope{Project: "p", Session: tc.Identity.SessionID, Actor: "reader"},
+		Roots: []workspace.Root{{ID: "r1", Label: "root", Visible: true, ReadOnly: true, Authority: "visible"}},
+	}}
+	dir := workspace.NewDirectory(filepath.Join(t.TempDir(), "session"), func() error { return graph.ErrRevoked })
+	t.Cleanup(func() { testutil.FailErr(t, "close directory", dir.Close()) })
+	frame, err := dir.Capture(t.Context(), inventory, inventory.Scope)
+	testutil.FailErr(t, "frame", err)
+	tc.Host.Databases = frame
+	boundary := testfixture.Boundary(t)
+	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
+	testutil.FailErr(t, "scope", err)
+	// Tight Working budget: enough for listing 61 files (~38 KiB) + one small
+	// folder, but smaller than moduleInventory's charge over 60 Python files (~61 KiB).
+	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 80 << 10, State: 64 << 20})
+	testutil.FailErr(t, "program memory", err)
+	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: mem}
+	capture, closeReads := revisions.InventorySources(tc, tc.Source.Roots[0].ID)
+	t.Cleanup(closeReads)
+	v := &DatabaseView{
+		Root:          tc.Source.Roots[0],
+		Tools:         tc,
+		Scope:         scope,
+		IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key},
+		Boundary:      boundary,
+		Memory:        mem,
+		Capture:       capture,
+	}
+	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: mem})
+	src := graph.NewSourceWithBudget(cache, v, sourceparse.New(), projectpaths.DatabaseBudget{Memory: mem})
+	t.Cleanup(func() {
+		_ = src.Close()
+		v.Close()
+		_ = cache.Close()
+	})
+	dbDir := t.TempDir()
+	broker, err := frame.StoredBroker(dbDir, false, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+		return src, io.NopCloser(strings.NewReader("")), nil
+	})
+	testutil.FailErr(t, "stored broker", err)
+	dbPath := filepath.Join(dbDir, frame.Entries()[0].Name)
+
+	// 1. Unscoped query over definitions hits memory limit -> incomplete answer (status 3), NOT a stop.
+	var allOut strings.Builder
+	res, err := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{dbPath, "SELECT count(*) FROM definitions"},
+		Broker: broker,
+		Budget: projectpaths.DatabaseBudget{Memory: mem},
+		Stdout: &allOut,
+	})
+	testutil.FailErr(t, "unscoped definitions over limit should shed, not stop", err)
+	if res.Status != 3 || !res.IncompleteEvidence {
+		t.Fatalf("unscoped definitions status=%d incomplete=%v, want 3/true", res.Status, res.IncompleteEvidence)
+	}
+	if strings.TrimSpace(allOut.String()) == "" {
+		t.Fatal("unscoped definitions returned no count row")
+	}
+
+	// 2. Folder-scoped query on small/ stays complete (status 0).
+	var smallOut strings.Builder
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{dbPath, "SELECT name FROM definitions WHERE path LIKE 'small/%'"},
+		Broker: broker,
+		Budget: projectpaths.DatabaseBudget{Memory: mem},
+		Stdout: &smallOut,
+	})
+	testutil.FailErr(t, "small/ definitions", err)
+	if res.Status != 0 || res.IncompleteEvidence {
+		t.Fatalf("small/ definitions status=%d incomplete=%v, want 0/false", res.Status, res.IncompleteEvidence)
+	}
+	if !strings.Contains(smallOut.String(), "KeepMe") {
+		t.Fatalf("small/ definitions = %q, want KeepMe", smallOut.String())
+	}
+}
