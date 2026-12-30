@@ -146,6 +146,7 @@ type discard struct{}
 func (discard) Start(_ context.Context, start Start) (Run, error) {
 	return Run{Handle: start.Handle, Attempt: 1, SessionID: start.SessionID}, nil
 }
+func (discard) Background(context.Context, Run) error       { return nil }
 func (discard) End(context.Context, Run, End) (bool, error) { return true, nil }
 func (discard) Unrecorded(string) map[string]End            { return nil }
 func (discard) WriteOwed(context.Context) error             { return nil }
