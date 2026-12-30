@@ -760,7 +760,7 @@ ORDER BY ordinal DESC, id;
 SELECT id FROM (
     SELECT id, ROW_NUMBER() OVER (PARTITION BY workspace_relpath ORDER BY ordinal DESC, id) AS place
     FROM worker_kept_workspaces
-) WHERE place = 1 ORDER BY id;
+) AS ranked WHERE place = 1 ORDER BY id;
 
 -- name: SettleWorkerJobKeptInWorkspace :execrows
 UPDATE worker_jobs SET merge_status = 'pending'
