@@ -79,8 +79,21 @@ func TestExactEdgeWhitespaceFileAndFolderGrants(t *testing.T) {
 				subj.Folder = true
 				plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, fileAction(tc.allow), hitl.WithPathDecision(askDecision(api.GateOutsideRootsWrite)))
 				testutil.FailErr(t, "PathAccessPlan", err)
-				if len(plan.Options) == 0 || len(plan.Options[0].Authority) == 0 || plan.Options[0].Authority[0].Grant.Predicate.Path.Path != tc.allow {
-					t.Fatalf("once plan option did not preserve exact path %q: %+v", tc.allow, plan.Options)
+				foundGrant := false
+				for _, opt := range plan.Options {
+					for _, auth := range opt.Authority {
+						if auth.Grant != nil && auth.Grant.Predicate.Path != nil {
+							if auth.Grant.Predicate.Path.Path == tc.allow {
+								foundGrant = true
+							}
+							if auth.Grant.Predicate.Path.Path == tc.deny {
+								t.Fatalf("plan option trimmed %q into %q", tc.allow, tc.deny)
+							}
+						}
+					}
+				}
+				if !foundGrant {
+					t.Fatalf("plan options did not preserve exact path %q: %+v", tc.allow, plan.Options)
 				}
 			} else {
 				offers := GrantedPathOffers(fileAction(tc.allow), gate.FileTarget{Path: tc.allow, Mode: gate.ModeWrite, Exists: &exists}, askDecision(api.GateOutsideRootsWrite), nil)
