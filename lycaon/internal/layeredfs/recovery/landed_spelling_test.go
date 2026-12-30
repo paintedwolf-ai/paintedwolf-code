@@ -389,10 +389,24 @@ func TestFoldedParentDoesNotReofferDroppedEdits(t *testing.T) {
 			testutil.FailErr(t, "conflict", os.WriteFile(target, []byte("local\n"), 0o644))
 			a := layeredfs.QualifiedPath{RootID: "primary", Rel: "a"}
 			roots := map[string]string{"primary": project}
-			testutil.FailErr(t, "keep target and land child", promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
+			req := recovery.StackedPromotionRequest{
 				ChildCheckpointID: "child", TargetRoots: roots, Promoter: promoter, Unlanded: []string{"parent"},
 				Resolutions: map[layeredfs.QualifiedPath]checkpoint.ConflictResolution{a: {Choice: checkpoint.ResolutionKeepTarget}},
-			}))
+			}
+			tx, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "first"})
+			testutil.FailErr(t, "begin", err)
+			req.Transaction = tx
+			_, err = fx.coord.PromoteStackedCheckpoint(t.Context(), req)
+			testutil.FailErr(t, "apply before rollback", err)
+			testutil.FailErr(t, "rollback", tx.Rollback(t.Context()))
+			if _, err := os.Stat(filepath.Join(project, "b")); !os.IsNotExist(err) {
+				t.Fatalf("child survived rollback: %v", err)
+			}
+			_, err = fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
+				ChildCheckpointID: "next", TargetRoots: roots, Promoter: promoter,
+			})
+			testutil.FailErr(t, "resolve without a dangling reference", err)
+			testutil.FailErr(t, "keep target and land child", promoteStackedAndCommit(t, fx.coord, req))
 			if got, err := os.ReadFile(target); err != nil || string(got) != "local\n" {
 				t.Fatalf("kept target = %q, %v", got, err)
 			}
