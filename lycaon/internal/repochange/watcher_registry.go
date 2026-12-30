@@ -213,8 +213,7 @@ func (r *watcherRegistry) DirWatched(root, dir string) bool {
 // watchTarget resolves a root-relative directory to the absolute path a watcher
 // registers it under, or "" when the directory escapes the root.
 func watchTarget(root, dir string) string {
-	dir = strings.TrimSpace(dir)
-	if dir == "" || dir == "." {
+	if strings.TrimSpace(dir) == "" || dir == "." {
 		return root
 	}
 	target := filepath.Clean(filepath.Join(root, filepath.FromSlash(dir)))

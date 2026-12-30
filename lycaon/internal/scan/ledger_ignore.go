@@ -150,8 +150,8 @@ func (s *IgnoreStore) InvalidateIgnoreDigest(ctx context.Context, canonicalPath 
 
 // IgnoreEntryKey is the id a row records; entries without one use source and predicates.
 func IgnoreEntryKey(rule scanignore.IgnoreRule) string {
-	if id := strings.TrimSpace(rule.ID); id != "" {
-		return id
+	if strings.TrimSpace(rule.ID) != "" {
+		return rule.ID
 	}
 	return string(rule.Source) + ":" + rule.MatchedOn()
 }
