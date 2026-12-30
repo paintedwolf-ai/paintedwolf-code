@@ -4,6 +4,7 @@ import { findLiteralOffsets } from "./find-match.ts";
 import { registerFindRevealHost } from "./find-reveal.ts";
 
 export type VirtualListMatch = { from: number; to: number; field?: string; toolCallId?: string };
+export type VirtualListSearchResult = VirtualListMatch[] | { matches: VirtualListMatch[]; incomplete?: boolean };
 
 /** Find uses the virtual list data, so scrolling never changes its match count. */
 export function bindVirtualListFind<T>(options: {
@@ -12,7 +13,7 @@ export function bindVirtualListFind<T>(options: {
   enabled: () => boolean;
   ownsCorpus?: boolean | (() => boolean);
   corpus?: (item: T) => string;
-  search?: (item: T, query: string, sensitive: boolean, signal: AbortSignal) => Promise<VirtualListMatch[]>;
+  search?: (item: T, query: string, sensitive: boolean, signal: AbortSignal) => Promise<VirtualListSearchResult>;
   reveal: (index: number, match: VirtualListMatch) => void;
 }) {
   type Match = VirtualListMatch & { index: number };
@@ -69,9 +70,11 @@ export function bindVirtualListFind<T>(options: {
           if (abort.signal.aborted) return;
           const item = items[index]!;
           try {
-            const matches = options.search
+            const result = options.search
               ? await options.search(item, query, sensitive, abort.signal)
               : findLiteralOffsets(options.corpus?.(item) ?? "", query, sensitive, 10000 - found.length).map(match => ({ from: match.start, to: match.start + match.length }));
+            const matches = Array.isArray(result) ? result : result.matches;
+            if (!Array.isArray(result) && result.incomplete) hadError = true;
             found.push(...matches.slice(0, 10000 - found.length).map(match => ({ ...match, index })));
           } catch {
             if (abort.signal.aborted) return;
