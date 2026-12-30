@@ -421,7 +421,11 @@ export function mergeIntoTail(
   const tailOldest = tail[0]?.ord;
   if (tailOldest != null) {
     for (const [key, rows] of Object.entries(pages)) {
-      if ((rows[rows.length - 1]?.ord ?? 0) >= tailOldest) delete pages[key];
+      if ((rows[rows.length - 1]?.ord ?? 0) < tailOldest) continue;
+      delete pages[key];
+      const prefix = rows.filter((row) => (row.ord ?? 0) < tailOldest);
+      const prefixKey = pageKey(prefix);
+      if (prefixKey) pages[prefixKey] = prefix;
     }
   }
   // Resident older rows keep the older edge; only a page that is now the oldest row moves it.
@@ -503,9 +507,13 @@ function selectEvictablePage(
   let fallbackKey: string | undefined;
   let fallbackRows: Message[] | undefined;
   let fallbackOrd = prefer === "newer" ? Infinity : -Infinity;
+  let outerFallbackOrd = prefer === "newer" ? Infinity : -Infinity;
   for (const [key, rows] of Object.entries(pages)) {
-    if (key === excludeKey) continue;
     const ord = rows[0]?.ord ?? 0;
+    if (prefer === "newer" ? ord < outerFallbackOrd : ord > outerFallbackOrd) {
+      outerFallbackOrd = ord;
+    }
+    if (key === excludeKey) continue;
     if (prefer === "newer" ? ord > bestOrd : ord < bestOrd) {
       bestOrd = ord;
       bestKey = key;
@@ -524,7 +532,8 @@ function selectEvictablePage(
     if (residentPageOrds(pages) <= TRANSCRIPT_RESIDENT_ORD_HARD_CAP) {
       return undefined;
     }
-    if (fallbackKey && fallbackRows) {
+    // Only evict the opposite-side fallback if it is the true outer edge of all resident pages.
+    if (fallbackKey && fallbackRows && fallbackOrd === outerFallbackOrd) {
       return {
         key: fallbackKey,
         rows: fallbackRows,
