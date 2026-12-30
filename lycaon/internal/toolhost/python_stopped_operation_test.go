@@ -412,4 +412,3 @@ func TestWorkerHTTPFailureMatchesPythonOwner(t *testing.T) {
 		t.Fatalf("worker render fixture differs from direct Python terminal observation: %+v", got)
 	}
 }
-

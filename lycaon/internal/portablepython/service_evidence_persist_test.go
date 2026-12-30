@@ -222,17 +222,13 @@ func assertNormalReopenPreservesCompletedRun(t *testing.T) {
 		ExitCode:        0,
 		Stdout:          "hello\n",
 	}
-	svc.finalizeResponse(t.Context(), settledRun{
-		req: ToolRequest{
-			SessionID: "sess-reopen",
-			CallID:    "call-reopen",
-			Actor:     "agent",
-			View:      "workspace",
-			Code:      "print('hello')",
-		},
-		memAdm: memAdm,
-		memDoc: memDoc,
-	}, resp, time.Now().UTC())
+	svc.finalizeResponse(t.Context(), ToolRequest{
+		SessionID: "sess-reopen",
+		CallID:    "call-reopen",
+		Actor:     "agent",
+		View:      "workspace",
+		Code:      "print('hello')",
+	}, resp, time.Now().UTC(), memAdm, memDoc)
 
 	if len(handler.snapshot()) != 0 {
 		t.Fatalf("unexpected warnings on healthy save: %+v", handler.snapshot())
@@ -310,13 +306,13 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			Stdout:          longStdout,
 			Stderr:          longStderr,
 		}
-		svc.finalizeResponse(t.Context(), settledRun{req: ToolRequest{
+		svc.finalizeResponse(t.Context(), ToolRequest{
 			SessionID: "sess-long-err",
 			CallID:    "call-long-err",
 			Actor:     "agent",
 			View:      "workspace",
 			Code:      "import sys; sys.stderr.write('x'*90)",
-		}}, resp, time.Now().UTC())
+		}, resp, time.Now().UTC(), nil, nil)
 
 		if resp.RetainedStdoutArtifactID == "" || resp.RetainedStderrArtifactID == "" {
 			t.Fatalf("expected both retained artifact IDs, got stdout=%q stderr=%q", resp.RetainedStdoutArtifactID, resp.RetainedStderrArtifactID)
@@ -373,12 +369,12 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			Stdout:          "0123456789abcdef",
 			Stderr:          "fedcba9876543210",
 		}
-		svc.finalizeResponse(t.Context(), settledRun{req: ToolRequest{
+		svc.finalizeResponse(t.Context(), ToolRequest{
 			SessionID: "sess-persist-err",
 			CallID:    "call-persist-err",
 			Actor:     "agent",
 			View:      "workspace",
-		}}, resp, time.Now().UTC())
+		}, resp, time.Now().UTC(), nil, nil)
 
 		records := handler.snapshot()
 		if len(records) != 2 {
