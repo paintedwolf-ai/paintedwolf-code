@@ -372,6 +372,7 @@ func mergeFallbackOrigins(prev, next []evidence.FileOrigin) []evidence.FileOrigi
 		for _, entry := range entries {
 			key := originKey{path: entry.Path, folder: entry.Folder}
 			if idx, ok := index[key]; ok {
+				merged[idx].External = merged[idx].External || entry.External
 				for _, u := range entry.URLs {
 					merged[idx].URLs = appendUniqueURL(merged[idx].URLs, u)
 				}
@@ -384,6 +385,7 @@ func mergeFallbackOrigins(prev, next []evidence.FileOrigin) []evidence.FileOrigi
 			index[key] = len(merged)
 			merged = append(merged, evidence.FileOrigin{
 				Path:                entry.Path,
+				External:            entry.External,
 				URLs:                urls,
 				Folder:              entry.Folder,
 				ObservedCustodySeqs: entry.ObservedCustodySeqs,
@@ -419,7 +421,8 @@ func resolveAnnouncedPortions(portions []programPublicationIntent) ([]evidence.F
 			if len(urls) == 0 {
 				urls = portion.Provenance.ObservedURLs
 			}
-			if af.AbsPath == "" || af.Path == "" || len(urls) == 0 {
+			external := portion.Provenance.UntrustedContent || len(urls) > 0
+			if af.AbsPath == "" || af.Path == "" || !external {
 				continue
 			}
 			info, err := os.Lstat(af.AbsPath)
@@ -441,9 +444,10 @@ func resolveAnnouncedPortions(portions []programPublicationIntent) ([]evidence.F
 	out := make([]evidence.FileOrigin, 0, len(order))
 	for _, p := range order {
 		out = append(out, evidence.FileOrigin{
-			Path:   p,
-			Folder: false,
-			URLs:   winner[p],
+			Path:     p,
+			Folder:   false,
+			External: true,
+			URLs:     winner[p],
 		})
 	}
 	return out, nil

@@ -9,16 +9,17 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type originPipeWriter interface {
-	AddOrigins([]string)
+	AddOrigins(held bool, urls []string)
 }
 
 type originPipeReader interface {
-	Origins() []string
+	Origins() (bool, []string)
 }
 
 type outputStreamClass struct {
@@ -31,16 +32,16 @@ type outputStreamClass struct {
 // redirect. The file keeps its own until the redirect is published.
 type trackedStagedOutput struct {
 	commandprogram.StagedOutput
-	run  *programRun
-	path string
-	mu   sync.Mutex
-	urls []string
+	run     *programRun
+	path    string
+	mu      sync.Mutex
+	content evidence.ExternalContent
 }
 
-func (o *trackedStagedOutput) addOrigin(urls []string) {
+func (o *trackedStagedOutput) addOrigin(content evidence.ExternalContent) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.urls = appendUniqueProvenanceStrings(o.urls, urls...)
+	o.content.Add(content)
 }
 
 func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.OutputPublished, error) {
@@ -50,17 +51,17 @@ func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.Outpu
 	switch {
 	case err != nil && published == commandprogram.OutputPublished{}: // The file keeps its content.
 	case published.Appended:
-		o.run.provenance.origins.add(o.path, o.urls, false)
+		o.run.provenance.origins.add(o.path, o.content, false)
 	default:
 		var seqs map[string]int
-		if len(o.urls) == 0 {
+		if !o.content.Held {
 			if _, currentSeqs, custodyErr := o.run.storedCustody(context.WithoutCancel(ctx)); custodyErr != nil {
 				o.run.recordCustodyError(custodyErr)
 			} else {
 				seqs = currentSeqs
 			}
 		}
-		o.run.provenance.origins.replaceAt(o.path, o.urls, false, seqs)
+		o.run.provenance.origins.replaceAt(o.path, o.content, false, seqs)
 	}
 	return published, err
 }
@@ -221,8 +222,8 @@ type countingStreamWriter struct {
 
 func (c *countingStreamWriter) Write(p []byte) (int, error) {
 	if len(p) > 0 && c.pipe != nil && c.tracker != nil {
-		if urls := c.tracker.contentOrigins(); len(urls) > 0 {
-			c.pipe.AddOrigins(urls)
+		if content := c.tracker.contentOrigins(); content.Held {
+			c.pipe.AddOrigins(content.Held, content.URLs)
 		}
 	}
 	n, err := c.w.Write(p)

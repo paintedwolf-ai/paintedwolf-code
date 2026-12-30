@@ -359,12 +359,22 @@ func ExternalContentFrom(urls ...string) ExternalContent {
 
 // Add joins other's content into c.
 func (c *ExternalContent) Add(other ExternalContent) {
-	c.Held = c.Held || other.Held
+	c.Held = c.Held || other.Held || len(other.URLs) > 0
 	for _, u := range other.URLs {
 		if u = strings.TrimSpace(u); u != "" && !slices.Contains(c.URLs, u) {
 			c.URLs = append(c.URLs, u)
 		}
 	}
+}
+
+// Equal reports whether c and other represent the same external content state.
+func (c ExternalContent) Equal(other ExternalContent) bool {
+	return c.Held == other.Held && slices.Equal(c.URLs, other.URLs)
+}
+
+// Clone returns a copy of c with an independent URL slice.
+func (c ExternalContent) Clone() ExternalContent {
+	return ExternalContent{Held: c.Held, URLs: slices.Clone(c.URLs)}
 }
 
 type governingCustody struct {

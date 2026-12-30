@@ -161,7 +161,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 		ov.dataShared = false
 		ov.contentModified = true
 		ov.keptHostContent = false
-		ov.originURLs = appendUniqueOrigins(nil, evidence.CurrentContentOrigins(ctx)...)
+		ov.origin = evidence.CurrentContentOrigins(ctx).Clone()
 		ov.originTracked = true
 		ov.modTime = a.now().UTC()
 		if ov.writeOriginFrame == nil {
@@ -174,7 +174,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 		ov.mutationSeq = a.allocSeqLocked()
 		a.recordOverlayEventLocked(parentOpID, "truncate", ov.target, nil, 0, req.OriginFrame)
 	}
-	return &overlayFile{adapter: a, node: ov, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, currentOrigins: func() []string { return evidence.CurrentContentOrigins(ctx) }}, pythonruntime.ErrnoSuccess
+	return &overlayFile{adapter: a, node: ov, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, currentOrigins: func() evidence.ExternalContent { return evidence.CurrentContentOrigins(ctx) }}, pythonruntime.ErrnoSuccess
 }
 
 func snapshotAccessTime(snap DocumentSnapshot, fallback time.Time) time.Time {
@@ -306,10 +306,10 @@ func (a *OverlayAdapter) openHostSnapshotLocked(ctx context.Context, parentOpID 
 	node.mu.Lock()
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
 		node.keptHostContent = false
-		node.originURLs = appendUniqueOrigins(nil, evidence.CurrentContentOrigins(ctx)...)
+		node.origin = evidence.CurrentContentOrigins(ctx).Clone()
 	} else {
 		node.keptHostContent = true
-		node.originURLs = nil
+		node.origin = evidence.ExternalContent{}
 	}
 	node.originTracked = true
 	node.mu.Unlock()
@@ -319,7 +319,7 @@ func (a *OverlayAdapter) openHostSnapshotLocked(ctx context.Context, parentOpID 
 	} else {
 		a.recordOverlayEventLocked(parentOpID, "open", node.target, nil, int64(len(data)), req.OriginFrame)
 	}
-	return &overlayFile{adapter: a, node: node, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, currentOrigins: func() []string { return evidence.CurrentContentOrigins(ctx) }}, pythonruntime.ErrnoSuccess
+	return &overlayFile{adapter: a, node: node, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, currentOrigins: func() evidence.ExternalContent { return evidence.CurrentContentOrigins(ctx) }}, pythonruntime.ErrnoSuccess
 }
 
 func (a *OverlayAdapter) createOverlayFileLocked(ctx context.Context, parentOpID string, k CanonicalKey, target pythonruntime.CanonicalTarget, req pythonruntime.OpenRequest) (pythonruntime.GuestFile, pythonruntime.Errno) {
@@ -345,13 +345,13 @@ func (a *OverlayAdapter) createOverlayFileLocked(ctx context.Context, parentOpID
 		mutationSeq:      a.allocSeqLocked(),
 		parentOpID:       parentOpID,
 		writeOriginFrame: req.OriginFrame,
-		originURLs:       appendUniqueOrigins(nil, evidence.CurrentContentOrigins(ctx)...),
+		origin:           evidence.CurrentContentOrigins(ctx).Clone(),
 		originTracked:    true,
 	}
 	a.overlay[k] = node
 	touchOverlayParentDir(ctx, a, target, now)
 	a.recordOverlayEventLocked(parentOpID, "open", target, nil, 0, req.OriginFrame)
-	return &overlayFile{adapter: a, node: node, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, currentOrigins: func() []string { return evidence.CurrentContentOrigins(ctx) }}, pythonruntime.ErrnoSuccess
+	return &overlayFile{adapter: a, node: node, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, currentOrigins: func() evidence.ExternalContent { return evidence.CurrentContentOrigins(ctx) }}, pythonruntime.ErrnoSuccess
 }
 
 func (a *OverlayAdapter) Stat(ctx context.Context, rawPath string) (pythonruntime.StatInfo, pythonruntime.Errno) {

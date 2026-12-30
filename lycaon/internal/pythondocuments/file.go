@@ -4,10 +4,10 @@ import (
 	"io"
 	"io/fs"
 	"math"
-	"slices"
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -23,7 +23,7 @@ type overlayFile struct {
 	writeOriginFrame *pythonruntime.DeclaredFrame
 	readSnapshot     []byte
 	hasReadSnapshot  bool
-	currentOrigins   func() []string
+	currentOrigins   func() evidence.ExternalContent
 
 	mu     sync.Mutex
 	offset int64
@@ -42,16 +42,6 @@ func (f *overlayFile) canRead() bool {
 
 func (f *overlayFile) canWrite() bool {
 	return f.flags&(pythonruntime.OpenWrite|pythonruntime.OpenAppend) != 0
-}
-
-func appendUniqueOrigins(dst []string, urls ...string) []string {
-	for _, u := range urls {
-		if u == "" || slices.Contains(dst, u) {
-			continue
-		}
-		dst = append(dst, u)
-	}
-	return dst
 }
 
 func (f *overlayFile) readableDataLocked() []byte {
@@ -121,7 +111,7 @@ func (f *overlayFile) Write(p []byte) (int, pythonruntime.Errno) {
 	f.offset += int64(n)
 	f.node.contentModified = true
 	if n > 0 && f.currentOrigins != nil {
-		f.node.originURLs = appendUniqueOrigins(f.node.originURLs, f.currentOrigins()...)
+		f.node.origin.Add(f.currentOrigins())
 		f.node.originTracked = true
 	}
 	f.node.modTime = f.adapter.now().UTC()
@@ -202,9 +192,9 @@ func (f *overlayFile) Truncate(size int64) pythonruntime.Errno {
 	if f.currentOrigins != nil {
 		if size == 0 {
 			f.node.keptHostContent = false
-			f.node.originURLs = appendUniqueOrigins(nil, f.currentOrigins()...)
+			f.node.origin = f.currentOrigins().Clone()
 		} else {
-			f.node.originURLs = appendUniqueOrigins(f.node.originURLs, f.currentOrigins()...)
+			f.node.origin.Add(f.currentOrigins())
 		}
 		f.node.originTracked = true
 	}

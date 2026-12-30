@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
@@ -27,7 +28,7 @@ type survivingMutation struct {
 	parentOpID          string
 	writeOriginFrame    *pythonruntime.DeclaredFrame
 	flushCloseFrame     *pythonruntime.DeclaredFrame
-	originURLs          []string
+	origin              evidence.ExternalContent
 	originTracked       bool
 	preservedOriginPath string
 }
@@ -222,7 +223,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		created := n.createdInOverlay
 		wFrame := n.writeOriginFrame
 		fcFrame := n.flushCloseFrame
-		originURLs := append([]string(nil), n.originURLs...)
+		originContent := n.origin.Clone()
 		originTracked := n.originTracked
 		var preservedOriginPath string
 		if n.keptHostContent && n.hostPath != "" {
@@ -288,7 +289,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					parentOpID:          parentOpID,
 					writeOriginFrame:    wFrame,
 					flushCloseFrame:     fcFrame,
-					originURLs:          originURLs,
+					origin:              originContent,
 					originTracked:       originTracked,
 					preservedOriginPath: preservedOriginPath,
 				})
@@ -308,7 +309,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					parentOpID:          parentOpID,
 					writeOriginFrame:    wFrame,
 					flushCloseFrame:     fcFrame,
-					originURLs:          originURLs,
+					origin:              originContent,
 					originTracked:       originTracked,
 					preservedOriginPath: preservedOriginPath,
 				})
@@ -351,7 +352,8 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 			Bytes:               m.data,
 			Mode:                m.mode,
 			Create:              m.op == pythonruntime.WorkspaceCreate,
-			OriginURLs:          m.originURLs,
+			OriginExternal:      m.origin.Held,
+			OriginURLs:          m.origin.URLs,
 			HasOriginURLs:       m.originTracked,
 			PreservedOriginPath: m.preservedOriginPath,
 		})
@@ -382,7 +384,8 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 			HasModifiedBytes:    m.hasModifiedBytes,
 			Bytes:               m.data,
 			Mode:                m.mode,
-			OriginURLs:          m.originURLs,
+			OriginExternal:      m.origin.Held,
+			OriginURLs:          m.origin.URLs,
 			HasOriginURLs:       m.originTracked,
 			PreservedOriginPath: m.preservedOriginPath,
 		})

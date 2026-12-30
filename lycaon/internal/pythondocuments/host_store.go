@@ -402,7 +402,7 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 			return PublishResult{}, err
 		}
 		if handled {
-			change := evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.Join(root.Dir, filepath.FromSlash(rel)), Program: !req.HasOriginURLs, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs}
+			change := evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.Join(root.Dir, filepath.FromSlash(rel)), Program: !req.HasOriginURLs, External: req.OriginExternal, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs}
 			if req.PreservedOriginPath != "" {
 				change.From = []string{req.PreservedOriginPath}
 			}
