@@ -1,8 +1,11 @@
 import { For, Show, createEffect, createSignal, untrack } from "solid-js";
 import {
+  blueprintHasTasksBlock,
   blueprintIsTitleOnly,
   blueprintPreviewSource,
 } from "../../blueprint/blueprint-workspace-modal.ts";
+import type { BlueprintTask, BlueprintTasksError } from "../../api/types.ts";
+import { BlueprintTasksPanel } from "./BlueprintTasksPanel.tsx";
 import {
   BLUEPRINT_CARD_COPY,
   blueprintCardDecision,
@@ -25,6 +28,8 @@ type Props = {
   view: BlueprintInlineCardView;
   blueprintName: string | null;
   content: string | null;
+  tasks?: readonly BlueprintTask[] | null;
+  tasksError?: BlueprintTasksError | null;
   loading: boolean;
   warning: string | null;
   choiceTransitions?: readonly BlueprintChoiceTransition[];
@@ -72,6 +77,7 @@ export function BlueprintCard(props: Props) {
   );
   const canApprove = () =>
     props.view.canApprove && !props.loading && props.onApprove &&
+    !props.tasksError &&
     props.content !== null && props.content === shownContent();
 
   const submitRevision = () => {
@@ -86,9 +92,13 @@ export function BlueprintCard(props: Props) {
     setExpanded((open) => !open);
   };
 
-  // Title-only blueprints have no expandable body.
+  // Title-only blueprints without a task list or tasks block have no expandable body.
   const hasBody = () =>
-    props.loading || !blueprintIsTitleOnly(props.content ?? "");
+    props.loading ||
+    !blueprintIsTitleOnly(props.content ?? "") ||
+    Boolean(props.tasksError) ||
+    Boolean(props.tasks?.some((task) => !task.default)) ||
+    blueprintHasTasksBlock(props.content ?? "");
 
   return (
     <article
@@ -129,10 +139,16 @@ export function BlueprintCard(props: Props) {
           <Show
             when={props.loading}
             fallback={
-              <MarkdownBody
-                source={blueprintPreviewSource(props.content ?? "")}
-                projectId={props.projectId}
-              />
+              <>
+                <MarkdownBody
+                  source={blueprintPreviewSource(props.content ?? "")}
+                  projectId={props.projectId}
+                />
+                <BlueprintTasksPanel
+                  tasks={props.tasks}
+                  tasksError={props.tasksError}
+                />
+              </>
             }
           >
             <p class="den-blueprint-inline-card__loading">Loading blueprint…</p>

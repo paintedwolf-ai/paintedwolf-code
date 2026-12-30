@@ -293,11 +293,15 @@ export function ChatView(props: ChatViewProps) {
           blueprintName={blueprint.name()}
           error={blueprint.error()}
           warning={blueprint.warning()}
+          tasks={blueprint.reviewTasks()}
+          tasksError={blueprint.reviewTasksError()}
+          tasksLoading={blueprint.reviewTasksLoading()}
+          tasksStale={blueprint.reviewTasksStale()}
           projectId={props.projectId}
           appStore={props.appStore}
           roots={currentProject()?.roots ?? []}
           awaitingApproval={blueprint.awaitingApproval()}
-          canApprove={blueprint.canApprove()}
+          canApprove={blueprint.reviewCanApprove()}
           changed={blueprint.blueprintChangedWarning()}
           choiceTransitions={blueprint.choiceTransitions()}
           onClose={() => blueprint.closeReview()}

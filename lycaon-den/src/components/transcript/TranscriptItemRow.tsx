@@ -107,6 +107,8 @@ function TranscriptBlueprintRow(props: {
       view={props.blueprintItem.view}
       blueprintName={props.blueprintItem.meta.blueprint_title}
       content={content()}
+      tasks={props.blueprint?.blueprintTasksFor(blueprintPath()) ?? null}
+      tasksError={props.blueprint?.blueprintTasksErrorFor(blueprintPath()) ?? null}
       loading={props.blueprint?.blueprintLoadingFor(blueprintPath()) ?? false}
       warning={props.blueprint?.blueprintWarningFor(blueprintPath()) ?? null}
       projectId={props.projectId}

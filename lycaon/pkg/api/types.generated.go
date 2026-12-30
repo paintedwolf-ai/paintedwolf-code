@@ -1284,12 +1284,18 @@ type Blueprint struct {
 	ProjectID      string `json:"project_id"`
 	Title          string `json:"title"`
 	// Project-relative path under the overlay blueprints/ directory
-	Path                string          `json:"path"`
-	SourceWorkflowID    string          `json:"source_workflow_id,omitempty"`
-	Content             string          `json:"content"`
-	Status              BlueprintStatus `json:"status"`
-	Version             int             `json:"version"`
-	CompatibleWorkflows []string        `json:"compatible_workflows,omitempty"`
+	Path             string `json:"path"`
+	SourceWorkflowID string `json:"source_workflow_id,omitempty"`
+	Content          string `json:"content"`
+	// SHA-256 hex digest of content, matching the digest approval binds to.
+	ContentDigest string `json:"content_digest,omitempty"`
+	// Parsed and validated task list from content. Omitted when task parsing was refused.
+	Tasks []BlueprintTask `json:"tasks,omitempty"`
+	// Reason the server refused the task block in content.
+	TasksError          BlueprintTasksError `json:"tasks_error,omitempty"`
+	Status              BlueprintStatus     `json:"status"`
+	Version             int                 `json:"version"`
+	CompatibleWorkflows []string            `json:"compatible_workflows,omitempty"`
 	// When the blueprint file was last written. A file carries no creation time.
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -1348,6 +1354,25 @@ type BlueprintSummary struct {
 	Version             int             `json:"version"`
 	CompatibleWorkflows []string        `json:"compatible_workflows,omitempty"`
 	UpdatedAt           time.Time       `json:"updated_at"`
+}
+
+// BlueprintTask
+type BlueprintTask struct {
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Files     []string `json:"files,omitempty"`
+	DependsOn []string `json:"depends_on,omitempty"`
+	Verify    []string `json:"verify,omitempty"`
+	// True when synthesized because the blueprint declared no explicit task list.
+	Default bool `json:"default"`
+}
+
+// BlueprintTasksError
+type BlueprintTasksError struct {
+	Reason    string `json:"reason"`
+	Task      string `json:"task,omitempty"`
+	OtherTask string `json:"other_task,omitempty"`
+	Message   string `json:"message"`
 }
 
 // BoardEvent

@@ -939,6 +939,10 @@ components:
       $ref: components/schemas/orchestration.yaml#/components/schemas/PoolSelection
     CreateBlueprintRequest:
       $ref: components/schemas/blueprint.yaml#/components/schemas/CreateBlueprintRequest
+    BlueprintTask:
+      $ref: components/schemas/blueprint.yaml#/components/schemas/BlueprintTask
+    BlueprintTasksError:
+      $ref: components/schemas/blueprint.yaml#/components/schemas/BlueprintTasksError
     Blueprint:
       $ref: components/schemas/blueprint.yaml#/components/schemas/Blueprint
     BlueprintApproveRequest:
