@@ -22,45 +22,48 @@ type goFuncSlot struct {
 	index int
 }
 
-// extractDocNamespaces extracts the declared package/namespace name, all
-// package/static-container exports, and Go top-level function slots for one
-// document. Shared by the analysis and the stored facts.
-func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
+// A single-file lookup needs its own package even before any exports are indexed.
+func documentPackage(u *unit) string {
 	pkg := ""
-	for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {
-		switch d.unit.nodes[i].Kind {
+	for i := u.first[0]; i != 0; i = u.next[i] {
+		switch u.nodes[i].Kind {
 		case "package_declaration", "package_header":
-			if name, ok := declaredPackageName(d.unit.nodes, d.unit.text, i); ok {
+			if name, ok := declaredPackageName(u.nodes, u.text, i); ok {
 				pkg = name
 			}
 		case "package_clause":
-			pkg = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(d.unit.raw(i), "package"), ";"))
+			pkg = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(u.raw(i), "package"), ";"))
 		case "groovy_package":
-			pkg = d.unit.name(d.unit.first[i])
+			pkg = u.name(u.first[i])
 		case "package_statement":
-			if d.packageName == "" {
-				d.packageName = d.unit.name(d.unit.field(i, "name"))
+			if pkg == "" {
+				pkg = u.name(u.field(i, "name"))
 			} else {
-				d.packageName = "?"
+				pkg = "?"
 			}
 		case "list":
-			if d.unit.file.Lang == "scheme" && d.unit.first[i] > 0 && d.unit.raw(d.unit.first[i]) == "define-library" {
-				pkg = schemeLibraryName(d.unit, d.unit.next[d.unit.first[i]])
+			if u.file.Lang == "scheme" && u.first[i] > 0 && u.raw(u.first[i]) == "define-library" {
+				pkg = schemeLibraryName(u, u.next[u.first[i]])
 			}
 		case "list_lit":
-			if d.unit.file.Lang == "clojure" && d.unit.raw(d.unit.first[i]) == "ns" {
-				pkg = d.unit.name(d.unit.next[d.unit.first[i]])
-			} else if d.unit.file.Lang == "commonlisp" && d.unit.first[i] > 0 && has("defpackage in-package", forms(d.unit).head(i)) {
-				pkg, _ = lispDesignator(d.unit, d.unit.next[d.unit.first[i]])
+			if u.file.Lang == "clojure" && u.raw(u.first[i]) == "ns" {
+				pkg = u.name(u.next[u.first[i]])
+			} else if u.file.Lang == "commonlisp" && u.first[i] > 0 && has("defpackage in-package", forms(u).head(i)) {
+				pkg, _ = lispDesignator(u, u.next[u.first[i]])
 			}
 		case "namespace_definition":
-			pkg = d.unit.name(d.unit.field(i, "name"))
+			pkg = u.name(u.field(i, "name"))
 		case "namespace_declaration":
-			if d.unit.file.Lang == "hack" {
-				pkg = d.unit.name(d.unit.field(i, "name"))
+			if u.file.Lang == "hack" {
+				pkg = u.name(u.field(i, "name"))
 			}
 		}
 	}
+	return pkg
+}
+
+func extractDocNamespaces(d *document) ([]packageExport, []goFuncSlot) {
+	pkg := d.packageName
 	var pkgs []packageExport
 	add := func(name string, index int) {
 		if name == "" {
@@ -81,8 +84,8 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 	if d.unit.file.Lang == "swift" {
 		add(d.analysis.layout.swiftTarget(d.unit.file.Path), 0)
 	}
-	if d.unit.file.Lang == "perl" && d.packageName != "" && d.packageName != "?" {
-		add(d.packageName, 0)
+	if d.unit.file.Lang == "perl" && pkg != "" && pkg != "?" {
+		add(pkg, 0)
 	}
 	if has("kotlin scala php clojure hack scheme commonlisp", d.unit.file.Lang) {
 		add(pkg, 0)
@@ -104,7 +107,7 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 			}
 		}
 	}
-	return pkg, pkgs, goFns
+	return pkgs, goFns
 }
 
 // Index declared packages and static containers independently of file names.
@@ -114,9 +117,9 @@ func (a *analysis) namespaces() {
 	a.goFiles = map[string][]goFile{}
 	a.packages = map[namespace][]decl{}
 	for _, d := range a.docs {
-		pkg, pkgs, goFns := extractDocNamespaces(d)
+		pkg := d.packageName
+		pkgs, goFns := extractDocNamespaces(d)
 		if d.unit.file.Lang == "go" && pkg != "" {
-			d.packageName = pkg
 			dir := path.Dir(d.unit.file.Path)
 			a.goFiles[dir] = append(a.goFiles[dir], goFile{d.unit.file.Path, pkg, d.ids[0]})
 			for _, g := range goFns {

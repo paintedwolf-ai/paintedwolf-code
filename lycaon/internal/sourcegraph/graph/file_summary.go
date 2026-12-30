@@ -171,10 +171,8 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 			})
 		}
 	}
-	pkg, pkgs, goFns := extractDocNamespaces(d)
-	if d.unit.file.Lang == "go" && pkg != "" {
-		d.packageName = pkg
-	}
+	pkg := d.packageName
+	pkgs, goFns := extractDocNamespaces(d)
 	for _, p := range pkgs {
 		m.exports.packages = append(m.exports.packages, packageExport{name: strings.Clone(p.name), index: p.index})
 	}

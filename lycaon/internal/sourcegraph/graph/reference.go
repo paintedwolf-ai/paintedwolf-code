@@ -410,9 +410,6 @@ func bindAlone(ctx context.Context, u *unit, layout sourceLayout) (*document, er
 	}
 	a.alone = true
 	d := a.docs[0]
-	if d.unit.file.Lang == "go" {
-		d.packageName, _, _ = extractDocNamespaces(d)
-	}
 	for i := range u.nodes {
 		if u.fault(i) {
 			continue

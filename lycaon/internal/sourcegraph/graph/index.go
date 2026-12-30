@@ -116,6 +116,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		unnamed: map[int]string{}, following: map[int]int{}, globs: map[int]bool{},
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, links: newModuleBindings(), parameters: map[int][]int{}, returns: map[int][]int{}}
 	d.circuit.doc = d
+	d.packageName = documentPackage(u)
 	a.docs = append(a.docs, d)
 	a.docByPath[u.file.Path] = d
 	if !a.alone {
