@@ -880,6 +880,7 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 	)
 	scenarios := []interleavingScenario{
 		{name: "outside_F_A_overwrites_B_copies", initialF: urlInit, aFetchURL: "", bCopiesToG: true},
+		{name: "outside_F_A_refetches_B_overwrites", initialF: urlInit, aFetchURL: urlInit},
 		{name: "outside_F_A_fetches_B_overwrites", initialF: urlInit, aFetchURL: urlA, bCopiesToG: false},
 		{name: "local_F_A_fetches_B_overwrites", initialF: "", aFetchURL: urlA, bCopiesToG: false},
 		{name: "local_F_A_fetches_B_copies", initialF: "", aFetchURL: urlA, bCopiesToG: true},

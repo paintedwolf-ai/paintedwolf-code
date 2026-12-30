@@ -246,7 +246,9 @@ func (r *programRun) recordFileChange(change evidence.FileChange, tracker *opPro
 	path := r.normalizeProvenancePath(change.Path)
 	switch change.Kind {
 	case evidence.FileWritten:
-		if content := r.originsOfContent(change, tracker, stored); !origins.of(path, stored).Equal(content) {
+		// A second download from the same source still needs its own
+		// record. An overlapping local write may clear the first one.
+		if content := r.originsOfContent(change, tracker, stored); content.Held || origins.of(path, stored).Held {
 			origins.replaceAt(path, content, change.Folder, seqs)
 		}
 	case evidence.FileJoined:
