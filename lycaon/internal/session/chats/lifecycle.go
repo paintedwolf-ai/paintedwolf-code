@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
@@ -93,7 +94,7 @@ func sessionListScope(q store.SummaryQuery) string {
 		pinned = fmt.Sprintf("%t", *q.Pinned)
 	}
 	return pagecursor.Scope(strings.TrimSpace(q.ProjectID), fmt.Sprintf("%t", q.Archived), pinned,
-		strings.ToLower(strings.TrimSpace(q.TitleQuery)), string(q.Sort), string(q.Order))
+		db.TitleFold(strings.TrimSpace(q.TitleQuery)), string(q.Sort), string(q.Order))
 }
 
 // SetArchived changes session list membership.

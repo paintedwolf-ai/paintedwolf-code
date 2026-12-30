@@ -329,7 +329,61 @@ func TestSessionSummaryTitlePagingAndSearchWithAccentedTitles(t *testing.T) {
 	}
 }
 
-func TestPlainSQLiteDriverExecutesSchemaAndWritesSessionsWithoutUnicodeLower(t *testing.T) {
+func TestSessionSummaryTitleFoldAcrossSingleRowPages(t *testing.T) {
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProject(t, database, testdbseed.DefaultProjectID)
+	sessions := NewSQL(database).Sessions
+	now := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	// Lowercasing alone puts final sigma before ordinary sigma, opposite
+	// the order of the IDs that must break the tie.
+	for id, title := range map[string]string{"a": "ΟΣ", "b": "ος", "c": "I", "d": "i", "e": "ı"} {
+		seedSummarySession(t, database, api.Session{
+			ID: id, ProjectID: testdbseed.DefaultProjectID, Title: title,
+			Posture: api.SessionPostureBuild, Status: api.SessionStatusIdle,
+			CreatedAt: now, ActivityAt: now, UpdatedAt: now,
+		})
+	}
+	for _, tc := range []struct {
+		query string
+		ids   []string
+	}{
+		{"Ο", []string{"a", "b"}},
+		{"ΟΣ", []string{"a", "b"}},
+		{"ος", []string{"a", "b"}},
+		{"i", []string{"c", "d"}},
+		{"ı", []string{"e"}},
+	} {
+		for _, order := range []api.SessionListOrder{api.SessionListOrderAsc, api.SessionListOrderDesc} {
+			t.Run(tc.query+"/"+string(order), func(t *testing.T) {
+				q := SummaryQuery{
+					ProjectID: testdbseed.DefaultProjectID, TitleQuery: tc.query,
+					Sort: api.SessionListSortTitle, Order: order, Limit: 1,
+				}
+				for i := range tc.ids {
+					index := i
+					if order == api.SessionListOrderDesc {
+						index = len(tc.ids) - 1 - i
+					}
+					page, err := sessions.ListProjectSummaries(t.Context(), q)
+					testutil.FailErr(t, "list one title", err)
+					if page.Total != len(tc.ids) || len(page.Sessions) != 1 || page.Sessions[0].ID != tc.ids[index] {
+						t.Fatalf("page %d: total=%d ids=%v, want total=%d id=%s", i, page.Total, summaryIDs(page.Sessions), len(tc.ids), tc.ids[index])
+					}
+					if (page.Next != nil) != (i+1 < len(tc.ids)) {
+						t.Fatalf("page %d: unexpected continuation %v", i, page.Next)
+					}
+					q.After = page.Next
+				}
+			})
+		}
+	}
+}
+
+func TestPlainSQLiteDriverExecutesSchemaAndWritesSessionsWithoutTitleFold(t *testing.T) {
+	app := testdbfixture.Open(t, "app.db")
+	var folded string
+	testutil.FailErr(t, "use app title function", app.QueryRowContext(t.Context(), `SELECT title_fold('É')`).Scan(&folded))
+
 	schemaBytes, err := os.ReadFile(filepath.Join("..", "..", "db", "schema.sql"))
 	testutil.FailErr(t, "read schema.sql", err)
 
@@ -341,10 +395,9 @@ func TestPlainSQLiteDriverExecutesSchemaAndWritesSessionsWithoutUnicodeLower(t *
 	_, err = plainDB.ExecContext(t.Context(), string(schemaBytes))
 	testutil.FailErr(t, "exec schema.sql on plain sqlite driver", err)
 
-	// Plain driver must NOT know the app-scoped unicode_lower function.
-	var folded string
-	if err := plainDB.QueryRowContext(t.Context(), `SELECT unicode_lower('É')`).Scan(&folded); err == nil {
-		t.Fatalf("plain sqlite driver unexpectedly registered unicode_lower (returned %q)", folded)
+	// Plain driver must NOT know the app-scoped title_fold function.
+	if err := plainDB.QueryRowContext(t.Context(), `SELECT title_fold('É')`).Scan(&folded); err == nil {
+		t.Fatalf("plain sqlite driver unexpectedly registered title_fold (returned %q)", folded)
 	}
 
 	// Plain driver must be able to insert and rename a session cleanly.
