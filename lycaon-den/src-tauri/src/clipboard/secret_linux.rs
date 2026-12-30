@@ -75,13 +75,16 @@ mod tests {
     #[test]
     fn secret_targets_include_text_and_history_hint() {
         let entries = target_specs();
-        assert_eq!(entries.len(), TEXT_TARGETS.len() + 1);
-        assert!(entries
-            .iter()
-            .any(|entry| entry.0 == SECRET_HINT && entry.1 == 1));
-        assert!(entries
-            .iter()
-            .any(|entry| entry.0 == "UTF8_STRING" && entry.1 == 0));
+        let expected: [(&str, u32); 7] = [
+            ("UTF8_STRING", 0),
+            ("COMPOUND_TEXT", 0),
+            ("TEXT", 0),
+            ("STRING", 0),
+            ("text/plain;charset=utf-8", 0),
+            ("text/plain", 0),
+            ("x-kde-passwordManagerHint", 1),
+        ];
+        assert_eq!(entries.as_slice(), expected.as_slice());
     }
 
     #[test]
