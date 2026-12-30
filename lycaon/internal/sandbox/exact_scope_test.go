@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -39,6 +41,23 @@ func TestScopesKeepLiteralNamesDistinct(t *testing.T) {
 			if got, want := scope.Filter(dir, true), filepath.Dir(selected) == dir; got != want {
 				t.Errorf("selected %q: traversal of %q = %v, want %v", selected, dir, got, want)
 			}
+		}
+	}
+}
+
+func TestAuthoredScopePaddingIsSeparateFromNames(t *testing.T) {
+	configtest.Overlay(t, map[config.Rel]string{
+		config.PathScopes: "scopes:\n  one: {read: [' a '], write: [' ** '], deny: [' a ']}\n",
+	})
+	scopes, err := LoadPathScopes()
+	testutil.FailErr(t, "load scopes", err)
+	scope := scopes["one"]
+	b := NewBoundary(Config{}, []ToolProfile{{ID: "one", ReadGlobs: scope.Read}})
+	for _, name := range []string{"a", " a ", "a "} {
+		read := b.AssertReadGlobs(t.Context(), name, "one") == nil
+		write := CheckWriteInScope(scope, "one", name) == nil
+		if read != (name == "a") || write == read {
+			t.Errorf("file %q: read=%v write=%v", name, read, write)
 		}
 	}
 }

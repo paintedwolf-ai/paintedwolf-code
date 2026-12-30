@@ -80,6 +80,11 @@ func TestReviewStoreSkipPathRejectsUnsafeAndInvalidWithoutWrites(t *testing.T) {
 		wantErr error
 	}{
 		{
+			name:    "different literal file",
+			project: []ContentReviewRule{{Tool: "write", Path: "src/a.ts"}},
+			tool:    "write", path: "src/a.ts ", mode: ReviewPathSkipModeAlways, wantErr: ErrReviewPathSkipUnsafe,
+		},
+		{
 			name:    "overlapping broad glob",
 			project: []ContentReviewRule{{Tool: "write", Path: "src/a.ts"}, {Tool: "write", Path: "src/**"}},
 			tool:    "write", path: "src/a.ts", mode: ReviewPathSkipModeDay, wantErr: ErrReviewPathSkipUnsafe,

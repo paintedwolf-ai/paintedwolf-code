@@ -39,7 +39,7 @@ func (g EntryGlob) Match(relPath string) bool {
 	if len(g.patterns) == 0 {
 		return true
 	}
-	relPath = filepath.ToSlash(strings.TrimSpace(relPath))
+	relPath = filepath.ToSlash(relPath)
 	for _, pattern := range g.patterns {
 		candidate := relPath
 		if !strings.Contains(pattern, "/") && !strings.Contains(pattern, "**") {

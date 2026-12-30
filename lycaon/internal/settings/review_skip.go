@@ -38,17 +38,16 @@ func hasReviewGlobMetacharacters(value string) bool {
 }
 
 func validateSkipTargetPath(rawPath string) (string, error) {
-	trimmed := strings.TrimSpace(rawPath)
-	if trimmed == "" {
+	if rawPath == "" {
 		return "", fmt.Errorf("%w: path is required", ErrReviewPathSkipInvalid)
 	}
-	if hasReviewGlobMetacharacters(trimmed) {
+	if hasReviewGlobMetacharacters(rawPath) {
 		return "", fmt.Errorf("%w: path contains glob metacharacters", ErrReviewPathSkipInvalid)
 	}
-	if filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "/") {
+	if filepath.IsAbs(rawPath) || strings.HasPrefix(rawPath, "/") {
 		return "", fmt.Errorf("%w: path must be repo-relative", ErrReviewPathSkipInvalid)
 	}
-	norm := pathglob.NormalizeRel(trimmed)
+	norm := pathglob.NormalizeRel(rawPath)
 	if norm == "" || norm == "." || norm == ".." || strings.HasPrefix(norm, "../") {
 		return "", fmt.Errorf("%w: path escapes repository root", ErrReviewPathSkipInvalid)
 	}
@@ -68,7 +67,7 @@ func reviewRuleIsExactForTarget(rule ContentReviewRule, tool, normalizedTarget s
 	if strings.TrimSpace(rule.Tool) != tool {
 		return false
 	}
-	rawPattern := strings.TrimSpace(rule.Path)
+	rawPattern := rule.Path
 	if rawPattern == "" || hasReviewGlobMetacharacters(rawPattern) {
 		return false
 	}
