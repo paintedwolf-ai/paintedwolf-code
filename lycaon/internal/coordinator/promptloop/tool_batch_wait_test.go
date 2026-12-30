@@ -53,8 +53,13 @@ func TestSanitizeToolCallsForExecutionPreservesRepeatableStatefulCalls(t *testin
 		{ID: "wo2", Name: "write", Args: map[string]any{"path": "out.txt", "content": "same"}},
 	}
 	got := sanitizeToolCallsForExecution(calls)
-	if len(got) != 7 {
-		t.Fatalf("calls = %d want 7 (distinct stateful calls kept, duplicate ID ts2 and overwrite wo2 dropped): %+v", len(got), got)
+	gotIDs := make([]string, len(got))
+	for i, c := range got {
+		gotIDs[i] = c.ID
+	}
+	wantIDs := []string{"ts1", "ts2", "pa1", "pa2", "w1", "w2", "wo1"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("sanitized IDs = %v, want %v (duplicate ID ts2 and overwrite wo2 dropped)", gotIDs, wantIDs)
 	}
 }
 

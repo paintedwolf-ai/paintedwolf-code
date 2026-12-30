@@ -28,6 +28,12 @@ import (
 )
 
 func TestLoopRuleRejectAppendsToolMessage(t *testing.T) {
+	readCalls := 0
+	reg := toolstest.NewRegistry()
+	testutil.FailErr(t, "register read", reg.Register("read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+		readCalls++
+		return "should not run", nil
+	}))
 	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 		Pattern: ".*",
 		ToolCalls: []llm.MockToolCall{{
@@ -39,6 +45,7 @@ func TestLoopRuleRejectAppendsToolMessage(t *testing.T) {
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	deps := promptloop.StoreDeps(store)
 	deps.Model.LLM = client
+	deps.Context.Tools = reg
 	deps.Context.Policy = denyToolPolicy{}
 	loop := promptloop.NewPromptLoopForTest(deps)
 	ctx := context.Background()
@@ -46,10 +53,13 @@ func TestLoopRuleRejectAppendsToolMessage(t *testing.T) {
 	testutil.FailErr(t, "create session in store", err)
 	_, err = loop.Run(ctx, promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, History: userHistory("go"), ProfileID: "explore_readonly"})
 	testutil.FailErr(t, "loop.Run failed", err)
+	if readCalls != 0 {
+		t.Fatalf("denied read tool executed %d times, want 0", readCalls)
+	}
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "store.GetMessages failed", err)
-	if len(msgs) < 2 || msgs[1].Role != api.MessageRoleTool {
-		t.Fatalf("expected tool reject message, got %+v", msgs)
+	if len(msgs) < 2 || msgs[1].Role != api.MessageRoleTool || msgs[1].ToolResult == nil || msgs[1].ToolResult.Outcome != api.ToolResultOutcomeRejected {
+		t.Fatalf("expected rejected tool message, got %+v", msgs)
 	}
 }
 
