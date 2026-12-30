@@ -101,11 +101,15 @@ describe("markup smuggled through an attribute value", () => {
 });
 
 describe("untrusted link destinations", () => {
-  it("shows the host and pins rel", () => {
+  it("shows the host and pins rel on markdown and raw HTML anchors", () => {
     const host = render(`[click](https://dest.test/path)`);
     const link = host.querySelector("a");
     expect(link?.getAttribute("data-tip")).toBe("https://dest.test/path");
+    expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
     expect(host.querySelector(".den-md-href-host")?.textContent).toBe("dest.test");
+
+    const rawHost = render(`<a href="https://dest.test/raw" rel="opener">raw</a>`);
+    expect(rawHost.querySelector("a")?.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
   it("drops a ping destination", () => {

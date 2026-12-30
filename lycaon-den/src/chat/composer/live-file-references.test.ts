@@ -239,9 +239,11 @@ describe("live file references", () => {
       { id: "root-a", path: "/repo-a" },
       { id: "root-b", path: "/repo-b" },
     ];
+    const bytesA = new TextEncoder().encode("PK\x03\x04root-a-deck");
+    const bytesB = new TextEncoder().encode("PK\x03\x04root-b-deck");
     vi.mocked(readPathBytes)
-      .mockResolvedValueOnce(new TextEncoder().encode("PK\x03\x04root-a-deck"))
-      .mockResolvedValueOnce(new TextEncoder().encode("PK\x03\x04root-b-deck"));
+      .mockResolvedValueOnce(bytesA)
+      .mockResolvedValueOnce(bytesB);
     upload
       .mockResolvedValueOnce({
         blob_id: "1".repeat(64),
@@ -269,6 +271,13 @@ describe("live file references", () => {
 
     expect(readPathBytes).toHaveBeenNthCalledWith(1, "/repo-a/slides/deck.pptx", "project", mockAttachmentCapabilities.max_upload_bytes);
     expect(readPathBytes).toHaveBeenNthCalledWith(2, "/repo-b/slides/deck.pptx", "project", mockAttachmentCapabilities.max_upload_bytes);
+    expect(upload).toHaveBeenCalledTimes(2);
+    const uploadedBytes = async (callIndex: number): Promise<Uint8Array> => {
+      const body = upload.mock.calls[callIndex]![3];
+      return body instanceof Uint8Array ? body : new Uint8Array(await (body as Blob).arrayBuffer());
+    };
+    expect(await uploadedBytes(0)).toEqual(bytesA);
+    expect(await uploadedBytes(1)).toEqual(bytesB);
     expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
       attachments: [{ blob_id: "1".repeat(64) }, { blob_id: "2".repeat(64) }],
       references: [
