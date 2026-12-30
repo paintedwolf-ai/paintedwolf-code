@@ -11,7 +11,7 @@ import (
 func TestRecordGrantsSurviveProfileChanges(t *testing.T) {
 	load := func(declaration string) ToolProfile {
 		t.Helper()
-		p, err := ParseToolProfile([]byte("id: reader\ntools: {command: true}\n"+declaration), nil)
+		p, err := ParseToolProfile([]byte("id: reader\ntools: {command: true, wait: true}\nwait_conditions: [http_ready]\n"+declaration), nil)
 		testutil.FailErr(t, "load reader", err)
 		return cloneToolProfiles([]ToolProfile{p})[0]
 	}
@@ -45,6 +45,7 @@ func TestRecordGrantsSurviveProfileChanges(t *testing.T) {
 			}{
 				{"observations", false, tc.session},
 				{"source_changes", true, tc.root},
+				{"endpoint_readiness", false, tc.session || tc.root},
 			} {
 				if got, _ := reach.CanReadObject(check.table, check.root); got != check.want {
 					t.Errorf("%s readable = %t, want %t", check.table, got, check.want)

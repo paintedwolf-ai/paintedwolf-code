@@ -13,7 +13,7 @@ import (
 func TestReaderAndExecutionAgreeOnRecordGrants(t *testing.T) {
 	for _, declaration := range []string{"", "records: []", "records: [session]", "records: [root]"} {
 		t.Run(declaration, func(t *testing.T) {
-			profile, err := sandbox.ParseToolProfile([]byte("id: reader\ntools: {command: true}\ncommand_effects: [read_only]\n"+declaration), nil)
+			profile, err := sandbox.ParseToolProfile([]byte("id: reader\ntools: {command: true, wait: true}\nwait_conditions: [http_ready]\ncommand_effects: [read_only]\n"+declaration), nil)
 			testutil.FailErr(t, "load reader profile", err)
 			profiles := []sandbox.ToolProfile{profile}
 			offered := []string{"command"}
@@ -25,7 +25,7 @@ func TestReaderAndExecutionAgreeOnRecordGrants(t *testing.T) {
 			if !ok || !reader.CanReachProgram("sqlite3") {
 				t.Fatal("expected the database program to be available")
 			}
-			for name, root := range map[recordrelations.Name]bool{"observations": false, "source_changes": true} {
+			for name, root := range map[recordrelations.Name]bool{"observations": false, "source_changes": true, "endpoint_readiness": false} {
 				want, _ := reach.CanReadObject(string(name), root)
 				if got := reader.CanReadRecordRelation(name); got != want {
 					t.Errorf("%s prompt access = %t, execution = %t", name, got, want)
