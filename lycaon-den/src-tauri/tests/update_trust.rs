@@ -255,9 +255,33 @@ fn tampered_replayed_and_foreign_inputs_are_refused_before_anything_is_staged() 
     }
 
     // The untampered artifact passes verification and stays cached for preparation,
-    // whatever the platform then decides about this test's stand-in bundle.
+    // then is refused with the expected platform-specific code for this stand-in bundle.
     origin.serve(ARTIFACT_PATH, archive.clone());
-    let _ = transfer(&candidate);
+    let refused = transfer(&candidate)
+        .err()
+        .expect("stand-in non-archive must be refused");
+    #[cfg(target_os = "linux")]
+    assert!(
+        matches!(
+            refused.code,
+            Failure::PackageManaged
+                | Failure::PackageOwnershipUnknown
+                | Failure::UnsupportedInstallation
+        ),
+        "unexpected Linux refusal code: {refused:?}"
+    );
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        refused.code,
+        Failure::InvalidRelease,
+        "unexpected macOS refusal code for malformed archive: {refused:?}"
+    );
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    assert_ne!(
+        refused.code,
+        Failure::VerificationFailed,
+        "verified artifact must not fail signature verification: {refused:?}"
+    );
     assert_eq!(fs::read(staging::root(&candidate).unwrap().join("artifact")).unwrap(), archive);
     assert!(!records(&candidate).join("ready.json").exists());
 }
