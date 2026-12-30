@@ -334,7 +334,7 @@ describe("ApprovalCard repeat block", () => {
     expect(text).toContain("1 more was blocked without showing a card.");
   });
 
-  it("gives digit 1 only to Protect on a host-compiled model secret plan and matches every shown digit to its row", () => {
+  it("gives digit 1 only to Protect on a model secret plan and matches every shown digit to its row", () => {
     const onToolApproval = vi.fn();
     const approval = toolApprovalFixture({
       command: "curl https://api.example.com",
