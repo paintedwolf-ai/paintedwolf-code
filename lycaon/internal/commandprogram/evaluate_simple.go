@@ -75,13 +75,23 @@ func (f *frame) expandWords(ctx context.Context, words []commandsurface.Deferred
 	if len(words) == 1 {
 		return f.state.expander.ExpandFields(ctx, f.scope(), words[0])
 	}
+	limits := f.state.expander.limits
 	var out Fields
+	var argv int64
 	for _, word := range words {
 		fields, err := f.state.expander.ExpandFields(ctx, f.scope(), word)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, fields...)
+		for _, field := range fields {
+			if argv += int64(len(field.Value)); argv > limits.argvBytes {
+				return nil, limits.exceeded("argv_bytes", argv, word.Span)
+			}
+			if count := int64(len(out) + 1); count > limits.fields {
+				return nil, limits.exceeded("expanded_fields", count, word.Span)
+			}
+			out = append(out, field)
+		}
 	}
 	return out, nil
 }
