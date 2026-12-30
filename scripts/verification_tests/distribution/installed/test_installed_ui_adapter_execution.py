@@ -172,7 +172,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
     def test_protected_onboarding_runs_second_authenticated_turn_after_first_app_stop(self):
         app, provider = MagicMock(), MagicMock()
         app.__enter__.return_value, provider.__enter__.return_value = app, provider
-        app.observations = {'private_api_available': False}
+        app.observations = {'private_api_available': False, 'capture_complete': True, 'output_limit': False}
         app.streams.return_value = {}
         provider.observations = {'requests': 0}
         with patch.object(conversation, 'InstalledApp', return_value=app), \

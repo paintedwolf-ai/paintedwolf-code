@@ -255,38 +255,74 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
     def test_restart_reads_streams_after_stop(self):
         order: list[str] = []
 
-        def make_app(tag: str, rev: int, pid: int):
+        def make_app(
+            tag: str,
+            rev: int,
+            pid: int,
+            *,
+            capture_complete: bool = True,
+            output_limit: bool = False,
+        ):
             app = MagicMock()
             app.__enter__.return_value = app
             app.__exit__.return_value = False
+            buf = {"stderr": bytearray(b"early-")}
             app.observations = {"engine_identity": {"pid": pid}}
             app.request.return_value = {"status": 200, "body": {"store_revision": rev}}
-            app.stop.side_effect = lambda: order.append(f"{tag}:stop")
-            app.streams.side_effect = lambda: (order.append(f"{tag}:streams"), {"stdout": b"ok"})[1]
+
+            def _stop():
+                order.append(f"{tag}:stop")
+                buf["stderr"].extend(b"late")
+                app.observations["capture_complete"] = capture_complete
+                app.observations["output_limit"] = output_limit
+
+            app.stop.side_effect = _stop
+            app.streams.side_effect = lambda: (
+                order.append(f"{tag}:streams"),
+                {"stderr": bytes(buf["stderr"])},
+            )[1]
             return app
 
-        provider = MagicMock()
-        provider.__enter__.return_value = provider
-        turn = MagicMock()
-        turn.__enter__.return_value = turn
-        turn.__exit__.return_value = False
-        turn.observations = {"project_id": "proj-1"}
-        turn.session_id = "sess-1"
-        turn.wait.return_value = [{"tool": "command", "outcome": "completed", "message_id": "m1", "tool_call_id": "c1"}]
+        def run_pair(a1, a2):
+            provider = MagicMock()
+            provider.__enter__.return_value = provider
+            turn = MagicMock()
+            turn.__enter__.return_value = turn
+            turn.__exit__.return_value = False
+            turn.observations = {"project_id": "proj-1"}
+            turn.session_id = "sess-1"
+            turn.wait.return_value = [{"tool": "command", "outcome": "completed", "message_id": "m1", "tool_call_id": "c1"}]
+            with patch.object(conversation_gui, "InstalledApp", side_effect=[a1, a2]), \
+                    patch.object(conversation_gui, "ReconnectProvider", return_value=provider), \
+                    patch.object(conversation_gui, "desktop_performance_capture"), \
+                    patch.object(conversation_gui, "reconnect_during_turn", return_value={"live_stream_reopened_before_completion": True}), \
+                    patch.object(conversation_gui, "interactive_window", return_value={"visible": True}), \
+                    patch.object(conversation_gui, "GuiToolTurn", return_value=turn), \
+                    patch.object(conversation_gui, "invocations", return_value=turn.wait.return_value), \
+                    patch.object(conversation_gui, "project_for_owned_root", return_value={"project_id": "proj-1"}), \
+                    patch.object(conversation_gui.profile_observer, "wait_session_idle", return_value=(True, "idle")), \
+                    patch.object(conversation_gui.profile_observer, "sessions_for_project", return_value=[{"id": "sess-1", "status": "idle"}]):
+                return conversation_gui.restart_and_reconnect_protected_gui({})
 
-        with patch.object(conversation_gui, "InstalledApp", side_effect=[make_app("a1", 4, 1001), make_app("a2", 5, 1002)]), \
-                patch.object(conversation_gui, "ReconnectProvider", return_value=provider), \
-                patch.object(conversation_gui, "desktop_performance_capture"), \
-                patch.object(conversation_gui, "reconnect_during_turn", return_value={"live_stream_reopened_before_completion": True}), \
-                patch.object(conversation_gui, "interactive_window", return_value={"visible": True}), \
-                patch.object(conversation_gui, "GuiToolTurn", return_value=turn), \
-                patch.object(conversation_gui, "invocations", return_value=turn.wait.return_value), \
-                patch.object(conversation_gui, "project_for_owned_root", return_value={"project_id": "proj-1"}), \
-                patch.object(conversation_gui.profile_observer, "wait_session_idle", return_value=(True, "idle")), \
-                patch.object(conversation_gui.profile_observer, "sessions_for_project", return_value=[{"id": "sess-1", "status": "idle"}]):
-            status, _, _ = conversation_gui.restart_and_reconnect_protected_gui({})
+        status, _, streams = run_pair(make_app("a1", 4, 1001), make_app("a2", 5, 1002))
         self.assertEqual(status, "passed")
         self.assertEqual(order, ["a1:stop", "a1:streams", "a2:stop", "a2:streams"])
+        self.assertEqual(streams["first-stderr"], b"early-late")
+        self.assertEqual(streams["second-stderr"], b"early-late")
+
+        for a1_kw, a2_kw in (
+            ({"capture_complete": False}, {}),
+            ({"output_limit": True}, {}),
+            ({}, {"capture_complete": False}),
+            ({}, {"output_limit": True}),
+        ):
+            with self.subTest(a1=a1_kw, a2=a2_kw):
+                bad_status, bad_obs, _ = run_pair(
+                    make_app("a1", 4, 1001, **a1_kw),
+                    make_app("a2", 5, 1002, **a2_kw),
+                )
+                self.assertEqual(bad_status, "failed")
+                self.assertEqual(bad_obs["reason"], "protected-gui-restart-capture-incomplete")
 
     def test_reconnect_requires_second_marker_once_and_in_order(self):
         ui = MagicMock()
