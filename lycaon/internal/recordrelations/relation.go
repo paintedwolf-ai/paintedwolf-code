@@ -126,9 +126,6 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
-	// Columns are the columns the statement reads, or nil when they are not
-	// known. A reader may skip the work behind a column that is not read.
-	Columns map[string]bool
 	// Above holds a lower bound per integer column: the statement keeps only
 	// rows whose value is greater. SQLite still filters, so a reader uses it
 	// only to tell whether rows it lost were asked for.
@@ -144,9 +141,6 @@ type Request struct {
 	// SQLite still orders and limits the rows, so a reader may ignore it.
 	First *First
 }
-
-// Reads reports whether the statement may read a column.
-func (r Request) Reads(column string) bool { return r.Columns == nil || r.Columns[column] }
 
 // States reports whether the statement itself contains a column's value.
 func (r Request) States(column string) bool { return slices.Contains(r.Stated, column) }

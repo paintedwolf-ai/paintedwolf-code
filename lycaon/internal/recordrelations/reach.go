@@ -1,6 +1,8 @@
 package recordrelations
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -43,6 +45,7 @@ type NotAvailableError struct {
 	Kind     Kind
 	Scope    string
 	Reader   string
+	Reason   string
 }
 
 func (e *NotAvailableError) Error() string {

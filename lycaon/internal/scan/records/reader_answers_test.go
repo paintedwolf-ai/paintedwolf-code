@@ -396,6 +396,7 @@ func TestScanTotalsForPassWithoutFrozenRootStaysIncomplete(t *testing.T) {
 	})
 	if !hasUnrecorded {
 		t.Fatalf("incomplete = %+v, want %q note", incomplete, recordrelations.ReasonUnrecordedHistory)
+	}
 }
 
 // A statement that names an earlier inventory gets the rows of the current one,
