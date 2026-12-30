@@ -2205,4 +2205,87 @@ describe("createChatViewRecovery end-to-end recovery contracts", () => {
       dispose();
     }
   });
+
+  it("drops auto-send when a peer window finishes the same running operation so the message is not sent twice", async () => {
+    localStorage.clear();
+    const sessionId = "sess-two-win-same-op";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [userMsg("m-tw", "Send once only")], 0);
+    flush();
+
+    let resolveRewind!: (value: RewindSessionResponse) => void;
+    const sendWithStreamFollow = vi.fn(async () => true);
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-tw", files: [], issues: [], truncated_message_count: 1 } as never)),
+        rewindSession: vi.fn(() => new Promise<RewindSessionResponse>((resolve) => { resolveRewind = resolve; })),
+        listSessionMessages: vi.fn(async () => []),
+      }),
+    );
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow,
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      const running = recoveryApi.rewindAndRetryLastAsk()!();
+      await vi.waitFor(() => expect(resolveRewind).toBeDefined());
+      flush();
+
+      // Another window finishes the same operation and removes it from shared app state.
+      const { unfinishedRewinds: _removed, ...rest } = getAppStateSnapshot();
+      setAppStateSnapshot(rest);
+      reconcileUnfinishedRewindsFromSnapshot();
+      flush();
+
+      // This window's in-flight rewind now completes: text is restored, NOT sent a second time.
+      resolveRewind(rewindResponse([], "Send once only"));
+      await running;
+      flush();
+
+      expect(composerDraftForSession(sessionId)).toBe("Send once only");
+      expect(sendWithStreamFollow).not.toHaveBeenCalled();
+
+      // Also verify the shared pending copy fits both reload and peer-window contexts.
+      const now = 1_800_000_000_000;
+      setAppStateSnapshot({
+        ...getAppStateSnapshot(),
+        unfinishedRewinds: {
+          "sess-peer-copy": {
+            projectId: PROJECT.id,
+            sessionId: "sess-peer-copy",
+            action: "rewind",
+            messageId: "m-pc",
+            operationId: "op-pc",
+            planDigest: "dg-pc",
+            savedAt: now - 5_000,
+          },
+        },
+      });
+      reconcileUnfinishedRewindsFromSnapshot(now);
+      expect(unfinishedRewindForSession("sess-peer-copy")?.error).toContain(
+        "A rewind of this chat was started and has not been finished here.",
+      );
+    } finally {
+      dispose();
+      localStorage.clear();
+    }
+  });
 });

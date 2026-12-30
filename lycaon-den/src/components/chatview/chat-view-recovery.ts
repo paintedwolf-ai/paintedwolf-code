@@ -450,9 +450,12 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     destination: { projectId: string; sessionId: string },
     target: RecoveryTarget,
     outcome: RewindRestorationState,
-    autoSendAfterRewind: boolean,
   ): Promise<void> => {
-    if (!isSameUnfinishedRecord(destination.sessionId, target.operationId)) return;
+    const activeBefore = unfinishedRewindForSession(destination.sessionId);
+    if (!activeBefore || activeBefore.target.operationId !== target.operationId) return;
+    const autoSendAfterRewind =
+      activeBefore.phase !== "expired_after_reload" &&
+      activeBefore.autoSendAfterRewind === true;
 
     if (!disposed && props.sessionId === destination.sessionId && props.projectId === destination.projectId) {
       setComposerRehydrate((n) => n + 1);
@@ -516,12 +519,18 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         }
         return;
       }
-      if (!isSameUnfinishedRecord(destination.sessionId, target.operationId)) return;
+      const activeBeforeSend = unfinishedRewindForSession(destination.sessionId);
+      if (!activeBeforeSend || activeBeforeSend.target.operationId !== target.operationId) return;
+      const shouldSendNow =
+        activeBeforeSend.phase !== "expired_after_reload" &&
+        activeBeforeSend.autoSendAfterRewind === true;
       clearUnfinishedRewind(destination.sessionId);
       if (!disposed && props.sessionId === destination.sessionId && props.projectId === destination.projectId) {
         setComposerRefocus((n) => n + 1);
       }
-      await submitRestoredAsk(outcome, target);
+      if (shouldSendNow) {
+        await submitRestoredAsk(outcome, target);
+      }
       return;
     }
 
@@ -565,9 +574,12 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         target,
         planDigest,
       );
-      await finishCommittedOutcome(destination, target, outcome, autoSendAfterRewind);
+      await finishCommittedOutcome(destination, target, outcome);
     } catch (err) {
-      if (!isSameUnfinishedRecord(destination.sessionId, target.operationId)) return;
+      const current = unfinishedRewindForSession(destination.sessionId);
+      if (!current || current.target.operationId !== target.operationId) return;
+      const keepAutoSend =
+        current.phase !== "expired_after_reload" && current.autoSendAfterRewind === true;
       const message = err instanceof Error ? err.message : "Could not complete that.";
       if (isDefinitivePreCommitRewindError(err)) {
         setUnfinishedRewind({
@@ -575,7 +587,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
           projectId: destination.projectId,
           sessionId: destination.sessionId,
           target,
-          autoSendAfterRewind,
+          autoSendAfterRewind: keepAutoSend,
           running: false,
           dialogOpen: true,
           error: message,
@@ -595,7 +607,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
           sessionId: destination.sessionId,
           target,
           planDigest,
-          autoSendAfterRewind,
+          autoSendAfterRewind: keepAutoSend,
           running: false,
           dialogOpen: true,
           error: message,
@@ -783,7 +795,6 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         active.state.destination,
         active.target,
         next,
-        active.autoSendAfterRewind === true,
       );
       return;
     }
