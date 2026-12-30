@@ -135,6 +135,7 @@ CONTROLLER_INPUTS = (
     "packaging/release-platforms.json",
     "Taskfile.yml",
     "scripts/verification-plan.json",
+    "lycaon/internal/scan/installed/fixtures.go",
 )
 
 
