@@ -89,7 +89,11 @@ func TestSIGPIPEWithoutAnEarlyReaderRemainsAFailure(t *testing.T) {
 		if !host {
 			stages = append(stages, Stage{Name: "cat"})
 		}
-		result, err := RunPipeline(t.Context(), stages, ExecOpts{Launch: HostLaunch("signal test"), HostConsumer: host})
+		opts := ExecOpts{Launch: HostLaunch("signal test")}
+		if host {
+			opts.HostConsumer = func(error) bool { return false }
+		}
+		result, err := RunPipeline(t.Context(), stages, opts)
 		testutil.FailErr(t, "run signaled producer", err)
 		if result.ExitCode != 141 || result.Signal != "SIGPIPE" || !result.Stages[0].Failed || result.Stages[0].ExpectedConsumerClosure() {
 			t.Fatalf("host consumer %t: result=%+v", host, result)

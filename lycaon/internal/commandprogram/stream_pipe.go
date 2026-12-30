@@ -28,7 +28,6 @@ type consumerEndpointIdentity struct{ marker byte }
 type consumerClosedError struct{ endpoint *consumerEndpointIdentity }
 
 func (consumerClosedError) Error() string                                       { return "command stream consumer closed" }
-func (consumerClosedError) ConsumerClosed() bool                                { return true }
 func (e consumerClosedError) consumerClosedEndpoint() *consumerEndpointIdentity { return e.endpoint }
 
 // The sentinel supports diagnostic classification; it carries no endpoint

@@ -11,14 +11,33 @@ import (
 // consumerWriter witnesses rejection by this stage's actual output endpoint.
 // A signal alone cannot distinguish a closed reader from an unrelated SIGPIPE.
 type consumerWriter struct {
-	dest   io.Writer
-	pipe   *os.File
+	dest io.Writer
+	pipe *os.File
+	*consumerEvidence
+}
+
+type consumerEvidence struct {
 	closed atomic.Bool
+	host   func(error) bool
+}
+
+func (c *consumerEvidence) rejected(err error) bool {
+	if c.host != nil {
+		return c.host(err)
+	}
+	return errors.Is(err, syscall.EPIPE)
+}
+
+func (c *consumerEvidence) wrap(dest io.Writer) io.Writer {
+	if dest == nil {
+		return nil
+	}
+	return &consumerWriter{dest: dest, consumerEvidence: c}
 }
 
 func (w *consumerWriter) Write(p []byte) (int, error) {
 	n, err := w.dest.Write(p)
-	if err != nil && (isConsumerClosedError(err) || w.pipe != nil && errors.Is(err, syscall.EPIPE)) {
+	if err != nil && w.rejected(err) {
 		w.closed.Store(true)
 	}
 	return n, err
@@ -33,8 +52,8 @@ func (w *consumerWriter) ReadFrom(r io.Reader) (int64, error) {
 	return io.Copy(struct{ io.Writer }{w}, r)
 }
 
-func (w *consumerWriter) expectedClosure(err error) bool {
-	return w != nil && w.closed.Load() && (killedBySIGPIPE(err) || isConsumerClosedError(err) || errors.Is(err, syscall.EPIPE))
+func (c *consumerEvidence) expectedClosure(err error) bool {
+	return c != nil && c.closed.Load() && (killedBySIGPIPE(err) || c.rejected(err))
 }
 
 // Before reaping a partial launch, drop all pending reader ends so a

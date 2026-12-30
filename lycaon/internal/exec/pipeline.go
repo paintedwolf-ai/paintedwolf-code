@@ -228,7 +228,7 @@ type wiredStage struct {
 	cleanup func()
 	// stdout is the read end of the pipe into the next stage.
 	stdout     *os.File
-	consumer   *consumerWriter
+	consumer   *consumerEvidence
 	pipeWriter *os.File
 }
 
@@ -381,21 +381,24 @@ func wirePipelineStages(
 			}
 			wired[i].stdout, wired[i].pipeWriter = reader, writer
 		}
+		if i == len(stages)-1 && opts.HostConsumer != nil {
+			// Either descriptor may reach the downstream pipe after shell redirection.
+			evidence := &consumerEvidence{host: opts.HostConsumer}
+			wired[i].consumer = evidence
+			call = callStreams{stdout: evidence.wrap(call.stdout), stderr: evidence.wrap(call.stderr)}
+		}
 		cmd.Stdout = stageSinkWriter(stage.Streams.StdoutSink(), wired[i].pipeWriter, call, files)
 		cmd.Stderr = stageSinkWriter(stage.Streams.StderrSink(), wired[i].pipeWriter, call, files)
 		if writer := wired[i].pipeWriter; writer != nil {
-			sink := &consumerWriter{dest: writer, pipe: writer}
+			sink := &consumerWriter{dest: writer, pipe: writer, consumerEvidence: &consumerEvidence{}}
 			if cmd.Stdout == writer {
 				cmd.Stdout = sink
-				wired[i].consumer = sink
+				wired[i].consumer = sink.consumerEvidence
 			}
 			if cmd.Stderr == writer {
 				cmd.Stderr = sink
-				wired[i].consumer = sink
+				wired[i].consumer = sink.consumerEvidence
 			}
-		} else if opts.HostConsumer && stage.Streams.StdoutSink().Kind == argv.SinkStdout && cmd.Stdout != nil {
-			wired[i].consumer = &consumerWriter{dest: cmd.Stdout}
-			cmd.Stdout = wired[i].consumer
 		}
 	}
 	return wired, nil

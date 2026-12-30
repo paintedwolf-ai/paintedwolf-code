@@ -321,11 +321,6 @@ func (s *sequenceRun) stageFailed(i int) bool {
 	return exitCodeFromWait(s.waitErrs[i]) != 0
 }
 
-func isConsumerClosedError(err error) bool {
-	var closed interface{ ConsumerClosed() bool }
-	return errors.As(err, &closed) && closed.ConsumerClosed()
-}
-
 func (s *sequenceRun) stopped() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

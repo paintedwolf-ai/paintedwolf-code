@@ -55,9 +55,8 @@ type ExecOpts struct {
 	// Stdout streams complete output to a host-owned consumer instead of capture.
 	// Stderr remains bounded diagnostics. The consumer must not block indefinitely.
 	Stdout io.Writer
-	// HostConsumer marks the final stage's stdout as read by a host consumer
-	// that may stop early, so its SIGPIPE death is an expected closure too.
-	HostConsumer bool
+	// HostConsumer recognizes a write rejected by this producer's downstream pipe.
+	HostConsumer func(error) bool
 	// ProcessPriority applies ScanProcessPolicy / engine below-normal posture when set.
 	ProcessPriority ProcessPriority
 	// Started observes the launched process before any waiter can reap it.
