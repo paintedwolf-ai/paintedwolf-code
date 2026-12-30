@@ -112,7 +112,7 @@ func fetchDiscoveredModels(p providerprofile.Profile) {
 `
 	res := eval(missingArm)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/llm/providerprofile/profile.go", 5, "anthropic")
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/llm/providerprofile/profile.go", 5, 2, invariants.ID{Call: "agree_2", Finding: "only_in_declared", Key: "anthropic"})
 
 	hiddenInClosure := `package llm
 import "github.com/lycaon/lycaon/internal/llm/providerprofile"
@@ -131,7 +131,7 @@ func fetchDiscoveredModels(p providerprofile.Profile) {
 `
 	res = eval(hiddenInClosure)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/llm/providerprofile/profile.go", 5, "anthropic")
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/llm/providerprofile/profile.go", 5, 2, invariants.ID{Call: "agree_2", Finding: "only_in_declared", Key: "anthropic"})
 
 	duplicateSwitch := `package llm
 import "github.com/lycaon/lycaon/internal/llm/providerprofile"
@@ -147,7 +147,7 @@ func fetchDiscoveredModels(p providerprofile.Profile) {
 `
 	res = eval(duplicateSwitch)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/llm/registry_discovery.go", 3, "fetchDiscoveredModels")
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/llm/registry_discovery.go", 3, 1, invariants.ID{Call: "check", Finding: "violation", Key: "fetchDiscoveredModels-switch-count"})
 }
 
 func TestSourceFeedDoorRule(t *testing.T) {
