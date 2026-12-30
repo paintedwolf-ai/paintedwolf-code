@@ -32,6 +32,34 @@ func lineContentIndex(rec Record, claimPath string) map[int]string {
 			return lines
 		}
 	}
+	if !rec.Survey && NormalizeLedgerPath(rec.Path) == claimPath && len(rec.LineRanges) == 1 {
+		lr := rec.LineRanges[0]
+		if lr.Start > 0 && lr.End >= lr.Start {
+			var lines []string
+			for _, body := range rec.Body {
+				lines = append(lines, strings.Split(body, "\n")...)
+			}
+			if len(lines) == lr.End-lr.Start+1 {
+				allNumberedInRange := true
+				for i, text := range lines {
+					if strings.TrimSpace(text) == "" {
+						continue
+					}
+					n, _, ok := hostmarker.ParseNumberedLine(text)
+					if !ok || n != lr.Start+i {
+						allNumberedInRange = false
+						break
+					}
+				}
+				if !allNumberedInRange {
+					for i, text := range lines {
+						idx[lr.Start+i] = text
+					}
+					return idx
+				}
+			}
+		}
+	}
 	for _, body := range rec.Body {
 		for _, line := range strings.Split(body, "\n") {
 			n, text, ok := hostmarker.ParseNumberedLine(line)
@@ -46,20 +74,6 @@ func lineContentIndex(rec Record, claimPath string) map[int]string {
 			for line, content := range byLine {
 				if line > 0 {
 					idx[line] = content
-				}
-			}
-		}
-	}
-	if len(idx) == 0 && !rec.Survey && NormalizeLedgerPath(rec.Path) == claimPath && len(rec.LineRanges) == 1 {
-		lr := rec.LineRanges[0]
-		if lr.Start > 0 && lr.End >= lr.Start {
-			var lines []string
-			for _, body := range rec.Body {
-				lines = append(lines, strings.Split(body, "\n")...)
-			}
-			if len(lines) == lr.End-lr.Start+1 {
-				for i, text := range lines {
-					idx[lr.Start+i] = text
 				}
 			}
 		}
@@ -135,43 +149,15 @@ func excerptLinesMatchAtAnchor(idx map[int]string, anchor int, exLines []string)
 // It returns (anchor, 1) for a unique match, (0, 0) when absent or invalid, and
 // (0, count) with count >= 2 when excerpt matches on multiple lines.
 func ReanchorExcerptInHandle(ev Ledger, handle, path, excerpt string) (int, int) {
-	excerpt = strings.TrimSpace(excerpt)
-	if len(excerpt) < EvidenceMinMeaningfulSpan {
-		return 0, 0
-	}
-	exLines := excerptLinesNormalized(excerpt)
-	if len(exLines) == 0 {
-		return 0, 0
-	}
 	rec, ok := ResolveHandle(ev, handle)
 	if !ok || rec.SupersededBy != "" || ev.BodyUnavailable(handle) {
 		return 0, 0
 	}
-	idx := lineContentIndex(rec, path)
-	if idx == nil {
-		return 0, 0
+	anchors := ExcerptAnchors(rec, path, excerpt)
+	if len(anchors) == 1 {
+		return anchors[0], 1
 	}
-	anchor := 0
-	count := 0
-	for line := range idx {
-		if line <= 0 {
-			continue
-		}
-		matches := excerptLinesMatchAtAnchor(idx, line, exLines)
-		if rec.SourceDelivery != nil {
-			matches, _ = verifyDeliveredSource(rec, Claim{Path: path, Line: line, Excerpt: excerpt})
-		}
-		if !matches {
-			continue
-		}
-		count++
-		if count == 1 {
-			anchor = line
-		} else {
-			anchor = 0
-		}
-	}
-	return anchor, count
+	return 0, len(anchors)
 }
 
 func reanchorExcerpt(ev Ledger, path string, excerpt string) (int, string, bool) {

@@ -60,7 +60,8 @@ func RecordUncreditedRecord(sessionID string, entry UncreditedRecordEntry) {
 		if list[i].Turn == entry.Turn &&
 			list[i].ProgramID == entry.ProgramID &&
 			list[i].Relation == entry.Relation &&
-			list[i].RecordID == entry.RecordID {
+			list[i].RecordID == entry.RecordID &&
+			list[i].Reason == entry.Reason {
 			if entry.CommandHandle == "" {
 				entry.CommandHandle = list[i].CommandHandle
 			}
@@ -182,9 +183,13 @@ func ResolveUncreditedCitation(sessionID string, currentTurn int, ungroundedHand
 			}
 			continue
 		}
-		if isCommandReceiptHandle(h) {
+		cmdHandle := h
+		if base, _, hasLine := strings.Cut(h, ":"); hasLine && isCommandReceiptHandle(base) {
+			cmdHandle = base
+		}
+		if isCommandReceiptHandle(cmdHandle) {
 			for _, e := range entries {
-				if e.Turn == currentTurn && e.CommandHandle != "" && strings.EqualFold(e.CommandHandle, h) {
+				if e.Turn == currentTurn && e.CommandHandle != "" && strings.EqualFold(e.CommandHandle, cmdHandle) {
 					addMatch(e)
 				}
 			}
