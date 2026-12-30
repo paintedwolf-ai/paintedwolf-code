@@ -6,12 +6,6 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 )
 
-// HostClosingMarkdown is what the host says when a turn ended with no answer to
-// deliver. It reports state and claims no finding.
-func HostClosingMarkdown(cause string, ev evidence.Ledger, progress string) string {
-	return HostClosingMarkdownKnown(cause, ev, true, progress)
-}
-
 // HostClosingMarkdownKnown formats the host closing message, omitting the
 // empty-read claim when evidence lookup failed.
 func HostClosingMarkdownKnown(cause string, ev evidence.Ledger, evidenceKnown bool, progress string) string {
