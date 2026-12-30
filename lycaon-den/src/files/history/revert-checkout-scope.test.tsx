@@ -57,6 +57,7 @@ function disk(operation: Operation, target: string, unknownCheckout = false) {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const { origin, pathname, searchParams: query } = new URL(url);
+    if (init.method && init.method !== "GET" && init.method !== "HEAD") mutations.push(query.get("worktree_id"));
     if (origin !== "http://fixture.invalid") return json({}, 404);
     const chat = query.get("session_id");
     const id = query.get("worktree_id") ?? (chat === "linked-chat" ? "b" : chat === "review-chat" ? reviewCheckout : "a");
@@ -89,7 +90,6 @@ function disk(operation: Operation, target: string, unknownCheckout = false) {
     if (init.method === "POST" ? bytes !== undefined : (body.base_sha256 ?? query.get("base_sha256")) !== side(bytes).sha256) {
       return json({}, 409);
     }
-    mutations.push(query.get("worktree_id"));
     files.set(id, init.method === "DELETE" ? undefined : body.content);
     return json({ path, root_id: rootId, ...side(files.get(id)) });
   });
@@ -97,8 +97,9 @@ function disk(operation: Operation, target: string, unknownCheckout = false) {
   return { client, files, current, before, comparisons, mutations, moveReview: () => { reviewCheckout = "b"; } };
 }
 
-async function fixture(start: Start | "review", operation: Operation, ledger = false, tree = "a", unknownCheckout = false, sourceChat?: string) {
-  const target = start === "editor" ? "b" : "a";
+async function fixture(start: Start | "review", operation: Operation, ledger = false, tree = "a",
+  { unknownCheckout = false, sourceChat, editor = "b" }: { unknownCheckout?: boolean; sourceChat?: string; editor?: "a" | "b" } = {}) {
+  const target = start === "editor" ? editor : "a";
   const d = disk(operation, ledger ? "a" : target, unknownCheckout);
   const { client } = d;
   setSidebarScope(PROJECT, { kind: ledger ? "new" : "commit" });
@@ -107,7 +108,7 @@ async function fixture(start: Start | "review", operation: Operation, ledger = f
   if (start === "review") d.moveReview();
   adoptFilesWorkspaceRoots(PROJECT, workspace(tree));
   const f = filesControllerFixture(PROJECT);
-  const key = openFilesBuffer(PROJECT, { rootId, path, rootLabel: "repo", branchId: "worktree:b", worktreeId: "b", intent: "permanent" });
+  const key = openFilesBuffer(PROJECT, { rootId, path, rootLabel: "repo", branchId: editor === "b" ? "worktree:b" : "", worktreeId: editor, intent: "permanent" });
   let chat = sourceChat ?? (ledger ? "linked-chat" : "project-chat");
   const scope = { ...f.scope, client: () => client, activeBuffer: () => f.state().byKey[key] ?? null,
     sourceSessionId: () => chat, aimedKey: () => key, versionForBuffer: () => null, setSaveError: vi.fn() };
@@ -181,7 +182,7 @@ it.each(["tree", "editor"] as const)("refuses a recorded comparison from another
 });
 
 it("keeps the identical open file when the review records a creation in another checkout", async () => {
-  const f = await fixture("editor", "delete", true, "b", false, "review-chat");
+  const f = await fixture("editor", "delete", true, "b", { sourceChat: "review-chat" });
   expect(f.files.get("b")).toBe("same bytes");
   expect(f.files.get("a")).toBe("same bytes");
   expect(f.mutations).toEqual([]);
@@ -189,8 +190,22 @@ it("keeps the identical open file when the review records a creation in another 
   expect(f.error).toHaveBeenCalledOnce();
 });
 
+it("reverts and undoes the creation in the reviewed editor even when the tree shows another checkout", async () => {
+  const f = await fixture("editor", "delete", true, "b", { sourceChat: "review-chat", editor: "a" });
+  expect(f.error).not.toHaveBeenCalled();
+  expect(f.comparisons.map(query => [query.get("file_id"), query.get("session_id")])).toEqual([["file-a", "review-chat"]]);
+  expect(f.mutations).toEqual(["a"]);
+  expect(f.files.get("a")).toBeUndefined();
+  expect(f.files.get("b")).toBe("same bytes");
+  await f.undo();
+  expect(f.error).not.toHaveBeenCalled();
+  expect(f.mutations).toEqual(["a", "a"]);
+  expect(f.files.get("a")).toBe("same bytes");
+  expect(f.files.get("b")).toBe("same bytes");
+});
+
 it("refuses a recorded file when its review checkout cannot be established", async () => {
-  const f = await fixture("tree", "change", true, "a", true);
+  const f = await fixture("tree", "change", true, "a", { unknownCheckout: true });
   expect(f.error).toHaveBeenCalledOnce();
   expect(f.comparisons).toEqual([]);
   expect(f.mutations).toEqual([]);
