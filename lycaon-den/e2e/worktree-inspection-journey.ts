@@ -1,5 +1,5 @@
 import { runFixtureGit } from "./fixtures/git-fixture.ts";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   expect,
@@ -272,6 +272,10 @@ export async function runWorktreeInspectionQualificationJourney(args: {
     await page.getByTestId("git-worktree-unbind-confirm").click();
     await expect(unbindModal.getByRole("alert")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("git-worktree-blocker-action")).toBeVisible();
+    expect(readFileSync(path.join(managedPath, "dirty-blocker.txt"), "utf8")).toBe("uncommitted blocker\n");
+    expect(readFileSync(path.join(workerOneDir, "src", "shared.ts"), "utf8")).toBe(
+      "export const checkout = 'worker-one-edit';\n",
+    );
 
     // Clean the managed worktree blocker and confirm removal; verify worker-one and unrelated stale registration survive.
     rmSync(path.join(managedPath, "dirty-blocker.txt"), { force: true });
@@ -279,6 +283,12 @@ export async function runWorktreeInspectionQualificationJourney(args: {
     await expect(unbindModal).toHaveCount(0, { timeout: 30_000 });
     expect(existsSync(managedPath)).toBe(false);
     expect(existsSync(workerOneDir)).toBe(true);
+    expect(readFileSync(path.join(workerOneDir, "src", "shared.ts"), "utf8")).toBe(
+      "export const checkout = 'worker-one-edit';\n",
+    );
+    expect(readFileSync(path.join(workerTwoDir, "src", "shared.ts"), "utf8")).toBe(
+      "export const checkout = 'worker-two-edit';\n",
+    );
     expect(existsSync(staleGitdirFile)).toBe(true);
 
     // A pick belongs to one chat: chat B shows its own worktree and chat A keeps its pick.
@@ -357,11 +367,25 @@ export async function runWorktreeInspectionQualificationJourney(args: {
     await expect(panel).toBeHidden();
 
     // A picked worktree whose folder is removed drops back to the default, and the tree still loads.
+    const alphaRootId = created.roots[0]!.id;
     await chooseRootWorktree("feat/worker-two");
     await expect(alphaTag).toHaveText("feat/worker-two", { timeout: 30_000 });
     rmSync(workerTwoDir, { recursive: true, force: true });
     await expect(alphaTag).toHaveCount(0, { timeout: 30_000 });
-    await expect(page.locator('[data-testid="files-tree-dir"][data-path="src"]').first()).toBeVisible({ timeout: 20_000 });
+    const alphaSrcDir = page.locator(`[data-testid="files-tree-dir"][data-root="${alphaRootId}"][data-path="src"]`);
+    await expect(alphaSrcDir).toBeVisible({ timeout: 20_000 });
+    const alphaSrcToggle = alphaSrcDir.getByTestId("files-tree-dir-toggle");
+    if ((await alphaSrcToggle.getAttribute("aria-expanded")) !== "true") {
+      await alphaSrcToggle.click();
+    }
+    const alphaSharedFile = page.locator(
+      `[data-testid="files-tree-file"][data-root="${alphaRootId}"][data-path="src/shared.ts"]`,
+    );
+    await expect(alphaSharedFile).toBeVisible({ timeout: 20_000 });
+    await alphaSharedFile.click();
+    await expect(
+      page.getByTestId("files-editor-host").filter({ visible: true }).locator(".cm-content"),
+    ).toContainText("alpha-primary", { timeout: 20_000 });
     await expect(page.getByTestId("files-tree").getByRole("alert")).toHaveCount(0);
 
     await page.screenshot({ path: testInfo.outputPath("worktree-qualification-win1.png") });
