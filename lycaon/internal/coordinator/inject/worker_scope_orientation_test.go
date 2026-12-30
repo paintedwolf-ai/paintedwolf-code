@@ -156,7 +156,7 @@ func TestRenderWorkerTaskAssignmentCarriesRecordedVerdicts(t *testing.T) {
 
 // An early-phase leg has no stamped verdict; the block stays out entirely.
 func TestRenderWorkerTaskAssignmentOmitsTheVerdictBlockWhenNoneRecorded(t *testing.T) {
-	_, err := RenderWorkerTaskAssignment(t.Context(), testInjectRenderer(t), WorkerTaskAssignmentInput{
+	out, err := RenderWorkerTaskAssignment(t.Context(), testInjectRenderer(t), WorkerTaskAssignmentInput{
 		Reader:      testWorkerReader(t),
 		SessionID:   "sess-no-verdicts",
 		ProjectDir:  t.TempDir(),
@@ -166,6 +166,12 @@ func TestRenderWorkerTaskAssignmentOmitsTheVerdictBlockWhenNoneRecorded(t *testi
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"src"}},
 	})
 	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)
+	if strings.TrimSpace(out) == "" {
+		t.Fatal("expected non-empty worker task assignment")
+	}
+	if strings.Contains(out, "Recorded by this run") {
+		t.Fatalf("empty recorded_verdicts must omit the recorded verdict section:\n%s", out)
+	}
 }
 
 // Carried verdicts are bounded like every other rendered list.
