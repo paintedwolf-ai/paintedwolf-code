@@ -1,13 +1,17 @@
 package gitcmd
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -35,7 +39,12 @@ func TestNetworkReadsReportTheirRemotes(t *testing.T) {
 		t.Fatalf("local transfer reported as a network read: %+v", got)
 	}
 
-	if paths := mergedPaths("/work/repo", []string{"src/a.go", " ", "README.md"}); !slices.Equal(paths, []string{filepath.Join("/work/repo", "src", "a.go"), filepath.Join("/work/repo", "README.md")}) {
+	if paths := mergedPaths("/work/repo", []string{"src/a.go", "", " note", "note", "README.md"}); !slices.Equal(paths, []string{
+		filepath.Join("/work/repo", "src", "a.go"),
+		filepath.Join("/work/repo", " note"),
+		filepath.Join("/work/repo", "note"),
+		filepath.Join("/work/repo", "README.md"),
+	}) {
 		t.Fatalf("merged paths = %v", paths)
 	}
 }
@@ -70,5 +79,124 @@ func TestGitCommandsReportTheirObjectStore(t *testing.T) {
 	reportObjectFlow(ctx, add, []string{"src/b.go"})
 	if len(flows) != 2 {
 		t.Fatalf("git add reported derived files: %+v", flows)
+	}
+}
+
+func TestSettleOperateEffectCertaintyOnErrorAndFailure(t *testing.T) {
+	t.Parallel()
+	prep := Prepared{command: &command{spec: toolcontract.CommandSpecification{Name: "git merge"}}}
+	cases := []struct {
+		name string
+		res  git.OperationResult
+		err  error
+		want toolcontract.EffectCertainty
+	}{
+		{
+			name: "error before attempt is none",
+			res:  git.OperationResult{Attempted: false},
+			err:  errors.New("precondition"),
+			want: toolcontract.EffectNone,
+		},
+		{
+			name: "error after attempt with unreadable final state is unknown",
+			res:  git.OperationResult{Attempted: true, AfterObserved: false},
+			err:  errors.New("final state unavailable"),
+			want: toolcontract.EffectUnknown,
+		},
+		{
+			name: "error after attempt with observed head change is completed",
+			res: git.OperationResult{
+				Attempted:     true,
+				AfterObserved: true,
+				Before:        git.RepositoryState{Head: "aaa"},
+				After:         git.RepositoryState{Head: "bbb"},
+			},
+			err:  errors.New("record Git history failed"),
+			want: toolcontract.EffectCompleted,
+		},
+		{
+			name: "failed status with confirmed unchanged state is none",
+			res: git.OperationResult{
+				Attempted:     true,
+				AfterObserved: true,
+				Status:        git.OperationFailed,
+				ExitCode:      1,
+				Before:        git.RepositoryState{Head: "aaa", Branch: "main"},
+				After:         git.RepositoryState{Head: "aaa", Branch: "main"},
+			},
+			want: toolcontract.EffectNone,
+		},
+		{
+			name: "failed status with observed change is completed",
+			res: git.OperationResult{
+				Attempted:     true,
+				AfterObserved: true,
+				Status:        git.OperationFailed,
+				ExitCode:      1,
+				Before:        git.RepositoryState{Head: "aaa"},
+				After:         git.RepositoryState{Head: "bbb"},
+			},
+			want: toolcontract.EffectCompleted,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var stdout, stderr bytes.Buffer
+			out := &meteredOutput{w: &stdout}
+			got, _ := settleOperate(t.Context(), prep, tc.res, out, &stderr, false, tc.err)
+			if got.EffectCertainty != tc.want {
+				t.Fatalf("EffectCertainty = %q, want %q", got.EffectCertainty, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunRestoreReportsWorktreeProvenanceOnlyWhenPlaced(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+
+	// 1. Worktree restore reports derived file provenance through InvokeOwner.
+	var flows []evidence.ContentFlow
+	ctx := evidence.WithContentFlowObserver(t.Context(), func(f evidence.ContentFlow) { flows = append(flows, f) })
+	prep := preparePolicyGit(t, h, "git", "restore", "a.txt")
+	var stdout, stderr bytes.Buffer
+	res, err := prep.InvokeOwner(ctx, h.tc, commandprogram.Streams{Output: &stdout, Error: &stderr})
+	testutil.FailErr(t, "worktree restore", err)
+	if res.Status != 0 {
+		t.Fatalf("worktree restore status = %d, stderr=%q", res.Status, stderr.String())
+	}
+	wantFile := filepath.Join(h.root, "a.txt")
+	if len(flows) != 2 || !slices.Equal(flows[1].Files, []string{wantFile}) {
+		t.Fatalf("worktree restore flows = %+v, want derived [%s]", flows, wantFile)
+	}
+
+	// 2. Staged-only restore (-S) does not place worktree files, so reports no derived files.
+	flows = nil
+	ctxStaged := evidence.WithContentFlowObserver(t.Context(), func(f evidence.ContentFlow) { flows = append(flows, f) })
+	prepStaged := preparePolicyGit(t, h, "git", "restore", "-S", "staged.txt")
+	stdout.Reset()
+	stderr.Reset()
+	res, err = prepStaged.InvokeOwner(ctxStaged, h.tc, commandprogram.Streams{Output: &stdout, Error: &stderr})
+	testutil.FailErr(t, "staged restore", err)
+	if res.Status != 0 {
+		t.Fatalf("staged restore status = %d, stderr=%q", res.Status, stderr.String())
+	}
+	if len(flows) != 1 {
+		t.Fatalf("staged-only restore unexpectedly reported derived files: %+v", flows)
+	}
+
+	// 3. Failed restore reports no derived files.
+	flows = nil
+	ctxFail := evidence.WithContentFlowObserver(t.Context(), func(f evidence.ContentFlow) { flows = append(flows, f) })
+	prepFail := preparePolicyGit(t, h, "git", "restore", "nonexistent.txt")
+	stdout.Reset()
+	stderr.Reset()
+	res, _ = prepFail.InvokeOwner(ctxFail, h.tc, commandprogram.Streams{Output: &stdout, Error: &stderr})
+	if res.Status == 0 {
+		t.Fatalf("failed restore unexpectedly succeeded")
+	}
+	if len(flows) != 1 {
+		t.Fatalf("failed restore unexpectedly reported derived files: %+v", flows)
 	}
 }

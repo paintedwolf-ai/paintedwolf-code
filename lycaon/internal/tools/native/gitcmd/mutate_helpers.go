@@ -18,11 +18,30 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out *meteredOutput, stderr io.Writer, quiet bool, err error) (toolcontract.ProducerResult, error) {
-	if err != nil {
-		return settleGitError(err, stderr, toolcontract.EffectNone)
+func operateEffectCertainty(res git.OperationResult) toolcontract.EffectCertainty {
+	if !res.Attempted {
+		return toolcontract.EffectNone
 	}
-	reportObjectFlow(ctx, p, res.Paths)
+	if !res.AfterObserved {
+		return toolcontract.EffectUnknown
+	}
+	if res.Before.Head != res.After.Head ||
+		res.Before.Branch != res.After.Branch ||
+		res.Before.MergeHead != res.After.MergeHead ||
+		res.Before.Stash != res.After.Stash ||
+		len(res.After.Conflicts) > 0 {
+		return toolcontract.EffectCompleted
+	}
+	return toolcontract.EffectNone
+}
+
+func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out *meteredOutput, stderr io.Writer, quiet bool, err error) (toolcontract.ProducerResult, error) {
+	if res.Attempted {
+		reportObjectFlow(ctx, p, res.Paths)
+	}
+	if err != nil {
+		return settleGitError(err, stderr, operateEffectCertainty(res))
+	}
 	diag := strings.TrimSpace(res.Diagnostics)
 	diagnostics := io.Writer(out)
 	if p.command.spec.Name == "git add" {
@@ -36,7 +55,7 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	case git.OperationFailed:
 		writeLine(stderr, diag)
 		code := max(res.ExitCode, 1)
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: operateEffectCertainty(res)}, nil
 	case git.OperationNoOp:
 		if !quiet && diag != "" {
 			writeLine(diagnostics, diag)
