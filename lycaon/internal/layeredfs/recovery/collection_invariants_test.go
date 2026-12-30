@@ -452,7 +452,7 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 		testutil.FailErr(t, "reopen stores", err)
 		_, err = coord2.CollectGarbage(t.Context())
 		testutil.FailErr(t, "collect after restore", err)
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{})
 		if got := gitMgr2.Store().ActiveLeases(); got != 0 {
 			t.Errorf("ActiveLeases = %d, want 0", got)
 		}
@@ -525,7 +525,7 @@ func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
 	testutil.FailErr(t, "release after restore", releaseWorker(t, coord2, "w-git-backing"))
 	_, err = coord2.CollectGarbage(ctx)
 	testutil.FailErr(t, "collect after restore", err)
-	assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+	assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{})
 	if got := gitMgr2.Store().ActiveLeases(); got != 0 {
 		t.Errorf("ActiveLeases = %d, want 0", got)
 	}
@@ -562,7 +562,7 @@ func testCheckpointMoveRefusalKeepsGitCheckpoint(t *testing.T) {
 	testutil.FailErr(t, "restore checkpoints permissions", os.Chmod(checkpointsDir, 0o700))
 	_, err = coord2.CollectGarbage(ctx)
 	testutil.FailErr(t, "collect after restore", err)
-	assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+	assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{})
 	if got := gitMgr2.Store().ActiveLeases(); got != 0 {
 		t.Errorf("ActiveLeases = %d, want 0", got)
 	}
@@ -629,7 +629,7 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		if got := fx.gitMgr.Store().Metrics().RetainedObjects; got != 0 {
 			t.Errorf("RetainedObjects after collect = %d, want 0", got)
 		}
-		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, map[string]bool{})
 	})
 
 	t.Run("stop_between_capture_and_claim_reconciled_on_reopen", func(t *testing.T) {
@@ -656,7 +656,7 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		if got := gitMgr2.Store().Metrics().RetainedObjects; got != 0 {
 			t.Errorf("RetainedObjects after collect = %d, want 0", got)
 		}
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{})
 	})
 
 	t.Run("preexisting_leaked_lease_cleared_while_live_kept", func(t *testing.T) {
@@ -677,7 +677,7 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		if !slices.Equal(leases, []string{cpGit.Artifact.LeaseID}) {
 			t.Fatalf("leases after reopen = %v, want only live lease [%s] (leaked %s and duplicate lease-checkpoint-000099 removed)", leases, cpGit.Artifact.LeaseID, leakedID)
 		}
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{"cp-live": true})
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, map[string]bool{"cp-live": true})
 	})
 
 	t.Run("empty_git_capture_creates_no_lease", func(t *testing.T) {
@@ -1046,7 +1046,7 @@ func TestRemoveCheckpointStopsAfterEachStepAndNextCleanupFinishes(t *testing.T) 
 					t.Errorf("%s still present after next cleanup: err=%v", gone, sErr)
 				}
 			}
-			assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+			assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, map[string]bool{})
 		})
 	}
 }

@@ -92,20 +92,7 @@ func setupStackedAncestorEvidenceFixture(t *testing.T, seed func(project string)
 	fx := newRecoveryFixture(t)
 	project := t.TempDir()
 	seed(project)
-	root := layeredfs.RootSpec{ID: "primary", Label: "primary", TrunkPath: project, IsPrimary: true}
-	publish := func(id string, parents []string, work func(*layeredfs.Core) error) {
-		core, err := layeredfs.New(layeredfs.Config{ViewID: id, BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{root}})
-		testutil.FailErr(t, "new core "+id, err)
-		defer func() { _ = core.ReleaseView() }()
-		testutil.FailErr(t, "work "+id, work(core))
-		publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
-			Core: core, Store: fx.cpStore, WorkerID: "worker-" + id, TaskID: "task", ProjectID: "project", SourceGeneration: "gen",
-			SelectedRoots: []layeredfs.RootSpec{root}, ParentCheckpoints: parents,
-		})
-		testutil.FailErr(t, "publisher "+id, err)
-		_, err = publisher.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: id})
-		testutil.FailErr(t, "publish "+id, err)
-	}
+	publish := stackedPublisher(t, fx, project)
 	publish("parent", nil, parentWork)
 	publish("child", []string{"parent"}, childWork)
 	promoter, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{Store: fx.cpStore, TargetRoots: map[string]string{"primary": project}, PrimaryRoot: "primary"})
@@ -366,4 +353,58 @@ func runStackedAncestorEvidenceLinkAndDetachCases(t *testing.T) {
 			t.Fatalf("detached folder landed = %v, want [parent]", plan.LandedAncestors)
 		}
 	})
+}
+
+func stackedPublisher(t *testing.T, fx *recoveryFixture, project string) func(string, []string, func(*layeredfs.Core) error) {
+	root := layeredfs.RootSpec{ID: "primary", Label: "primary", TrunkPath: project, IsPrimary: true}
+	return func(id string, parents []string, work func(*layeredfs.Core) error) {
+		core, err := layeredfs.New(layeredfs.Config{ViewID: id, BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{root}})
+		testutil.FailErr(t, "new core "+id, err)
+		defer func() { _ = core.ReleaseView() }()
+		testutil.FailErr(t, "work "+id, work(core))
+		publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+			Core: core, Store: fx.cpStore, WorkerID: "worker-" + id, TaskID: "task", ProjectID: "project", SourceGeneration: "gen",
+			SelectedRoots: []layeredfs.RootSpec{root}, ParentCheckpoints: parents,
+		})
+		testutil.FailErr(t, "publisher "+id, err)
+		_, err = publisher.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: id})
+		testutil.FailErr(t, "publish "+id, err)
+	}
+}
+
+func TestFoldedParentDoesNotReofferDroppedEdits(t *testing.T) {
+	for _, parent := range []string{"parent", "child"} {
+		t.Run(parent, func(t *testing.T) {
+			edit := func(path string) func(*layeredfs.Core) error {
+				return func(c *layeredfs.Core) error {
+					_, err := c.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: path}, []byte("worker\n"), 0o644)
+					return err
+				}
+			}
+			fx, project, promoter := setupStackedAncestorEvidenceFixture(t, func(project string) {
+				testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(project, "a"), []byte("base\n"), 0o644))
+			}, edit("a"), edit("b"))
+			stackedPublisher(t, fx, project)("next", []string{parent}, edit("c"))
+			target := filepath.Join(project, "a")
+			testutil.FailErr(t, "conflict", os.WriteFile(target, []byte("local\n"), 0o644))
+			a := layeredfs.QualifiedPath{RootID: "primary", Rel: "a"}
+			roots := map[string]string{"primary": project}
+			testutil.FailErr(t, "keep target and land child", promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
+				ChildCheckpointID: "child", TargetRoots: roots, Promoter: promoter, Unlanded: []string{"parent"},
+				Resolutions: map[layeredfs.QualifiedPath]checkpoint.ConflictResolution{a: {Choice: checkpoint.ResolutionKeepTarget}},
+			}))
+			if got, err := os.ReadFile(target); err != nil || string(got) != "local\n" {
+				t.Fatalf("kept target = %q, %v", got, err)
+			}
+			testutil.FailErr(t, "restore base", os.WriteFile(target, []byte("base\n"), 0o644))
+			testutil.FailErr(t, "land next", promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
+				ChildCheckpointID: "next", TargetRoots: roots, Promoter: promoter,
+			}))
+			for path, want := range map[string]string{"a": "base\n", "b": "worker\n", "c": "worker\n"} {
+				if got, err := os.ReadFile(filepath.Join(project, path)); err != nil || string(got) != want {
+					t.Errorf("%s = %q, %v, want %q", path, got, err, want)
+				}
+			}
+		})
+	}
 }
