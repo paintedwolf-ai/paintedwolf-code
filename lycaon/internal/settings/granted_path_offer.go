@@ -27,7 +27,7 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 			return nil
 		}
 	}
-	abs := filepath.Clean(strings.TrimSpace(target.Path))
+	abs := filepath.Clean(target.Path)
 	if !filepath.IsAbs(abs) {
 		return nil
 	}

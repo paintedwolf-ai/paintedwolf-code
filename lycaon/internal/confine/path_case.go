@@ -18,7 +18,10 @@ var nearestDirCache sync.Map // string -> string
 // FoldsCase reports whether path's filesystem folds filename case.
 // Unknown behavior is treated as folded for protected paths.
 func FoldsCase(path string) bool {
-	p := filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return true
+	}
+	p := filepath.Clean(path)
 	if p == "" || p == "." {
 		return true
 	}
@@ -126,7 +129,10 @@ func normalizeForCompare(path string) string {
 
 // nearestExistingDir returns the deepest existing ancestor.
 func nearestExistingDir(path string) string {
-	p := filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return ""
+	}
+	p := filepath.Clean(path)
 	if p == "" || p == "." {
 		return ""
 	}

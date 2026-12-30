@@ -342,8 +342,7 @@ func normalizePathList(in []string) []string {
 	seen := make(map[string]struct{}, len(in))
 	out := make([]string, 0, len(in))
 	for _, p := range in {
-		p = strings.TrimSpace(p)
-		if p == "" {
+		if strings.TrimSpace(p) == "" {
 			continue
 		}
 		if _, ok := seen[p]; ok {
@@ -363,9 +362,9 @@ func normalizeSocketGrantList(in []SocketGrant) ([]SocketGrant, error) {
 	byApproved := map[string]SocketGrant{}
 	order := make([]string, 0, len(in))
 	for _, g := range in {
-		approved := strings.TrimSpace(g.ApprovedPath)
-		resolved := strings.TrimSpace(g.ResolvedPath)
-		if approved == "" && resolved == "" {
+		approved := g.ApprovedPath
+		resolved := g.ResolvedPath
+		if strings.TrimSpace(approved) == "" && strings.TrimSpace(resolved) == "" {
 			continue
 		}
 		if prev, ok := byApproved[approved]; ok {

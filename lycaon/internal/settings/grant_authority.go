@@ -504,7 +504,7 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 	if grant.Predicate.Path != nil && strings.TrimSpace(grant.Predicate.Path.Path) != "" {
 		cp := *grant.Predicate.Path
-		raw := strings.TrimSpace(cp.Path)
+		raw := cp.Path
 		if canonical := pathgrant.Canonical(raw); canonical != "" {
 			if strings.TrimSpace(grant.ApprovedPath) == "" && raw != canonical {
 				grant.ApprovedPath = raw
@@ -516,7 +516,7 @@ func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 		return grant
 	}
 	if ApprovalCategory(grant.Predicate.Category) == ApprovalCategoryPath {
-		raw := strings.TrimSpace(grant.Predicate.Pattern)
+		raw := grant.Predicate.Pattern
 		if canonical := resolveGrantPath(raw, grant.ProjectDir); canonical != "" {
 			if strings.TrimSpace(grant.ApprovedPath) == "" && raw != canonical {
 				grant.ApprovedPath = raw
