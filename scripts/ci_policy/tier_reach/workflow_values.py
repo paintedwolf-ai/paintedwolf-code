@@ -11,7 +11,7 @@ TOKEN = re.compile(r"\s*(?:(?P<text>'(?:[^']|'')*')|(?P<number>-?\d+(?:\.\d+)?)|
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 OUTPUT_FILE = re.compile(r"\$\{?GITHUB_OUTPUT\b")
 # A line whose text names a static output key (`echo "a=1" >> "$GITHUB_OUTPUT"`), or the end of a `{ ...; }` group.
-WRITTEN_OUT = re.compile(r"""\s*(?:(?:echo|printf)\s+(?:-n\s+)?['"]?[A-Za-z_][\w-]*(?:=|<<)|\})\s""")
+WRITTEN_OUT = re.compile(r"""\s*(?:(?:echo|printf)\s+(?:-n\s+)?['"]?[A-Za-z_][\w-]*(?:=|<<)|\}\s)""")
 
 
 def written(value):
@@ -65,10 +65,10 @@ class Values:
         """Whether the condition of a step or job lets it run; None when only a run can tell."""
         condition = written(step.get("if", True)).strip()
         whole = EXPRESSION.fullmatch(condition)
-        found = self.evaluate(whole.group(1) if whole else condition)
+        found = self.evaluate(whole.group(1) if whole else condition, boolean=True)
         return None if found is None else bool(found)
 
-    def evaluate(self, source):
+    def evaluate(self, source, *, boolean=False):
         tokens, position = [], 0
         source = source.rstrip()
         while position < len(source):
@@ -77,43 +77,50 @@ class Values:
                 raise ValueError(f"unreadable workflow expression: {source}")
             tokens.append((match.lastgroup, match.group(match.lastgroup)))
             position = match.end()
-        found = self.either(tokens)
+        found = self.either(tokens, boolean=boolean)
         if tokens:
             raise ValueError(f"unreadable workflow expression: {source}")
         return found
 
-    # `a && b` is a when a is false and b otherwise; `a || b` the reverse. An unknown left side decides nothing.
-    def either(self, tokens):
-        left = self.both(tokens)
+    # `a && b` is a when a is false and b otherwise; `a || b` the reverse. An unknown left side decides nothing
+    # for value expressions, while a condition with a false right side is certainly false.
+    def either(self, tokens, *, boolean=False):
+        left = self.both(tokens, boolean=boolean)
         while self.take(tokens, "||"):
-            right = self.both(tokens)
-            left = None if left is None else left or right
+            right = self.both(tokens, boolean=boolean)
+            if left is None:
+                left = True if boolean and right is not None and right else None
+            else:
+                left = left or right
         return left
 
-    def both(self, tokens):
-        left = self.compared(tokens)
+    def both(self, tokens, *, boolean=False):
+        left = self.compared(tokens, boolean=boolean)
         while self.take(tokens, "&&"):
-            right = self.compared(tokens)
-            left = None if left is None else left and right
+            right = self.compared(tokens, boolean=boolean)
+            if left is None:
+                left = False if boolean and right is not None and not right else None
+            else:
+                left = left and right
         return left
 
-    def compared(self, tokens):
-        left = self.single(tokens)
+    def compared(self, tokens, *, boolean=False):
+        left = self.single(tokens, boolean=boolean)
         for operator in ("==", "!="):
             if self.take(tokens, operator):
-                right = self.single(tokens)
+                right = self.single(tokens, boolean=False)
                 if left is None or right is None:
                     return None
                 same = str(left).lower() == str(right).lower()
                 return same if operator == "==" else not same
         return left
 
-    def single(self, tokens):
+    def single(self, tokens, *, boolean=False):
         if self.take(tokens, "!"):
-            value = self.single(tokens)
+            value = self.single(tokens, boolean=True)
             return None if value is None else not value
         if self.take(tokens, "("):
-            value = self.either(tokens)
+            value = self.either(tokens, boolean=boolean)
             self.expect(tokens, ")")
             return value
         kind, token = tokens.pop(0) if tokens else ("end", "")

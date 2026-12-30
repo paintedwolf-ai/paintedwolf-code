@@ -77,7 +77,7 @@ class Reach:
         runs = [r for r in self.runs if r.selects_package(file.directory) and file.builds(r.goos, r.goarch, r.tags)
                 and r.selects_name(function.name) and self.skipped(clauses, r) is None]
         for subtest, chain in self.index.subtest_chains(function):
-            sub_runs = [r for r in runs if r.selects_name(subtest.name)]
+            sub_runs = [r for r in runs if r.selects_name(subtest.name, subtest.parts)]
             if not sub_runs:
                 yield subtest.name, "no run's -run selects it"
                 continue
