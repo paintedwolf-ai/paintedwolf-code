@@ -156,15 +156,8 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		role = ReaderRoleCoordinator
 	}
 
-	recordReach := recordrelations.Reach{
-		Kinds:            sandbox.ProfileRecordKinds(profile),
-		CommandScope:     profile.CommandScope,
-		RootRelations:    slices.Clone(profile.RootRelations),
-		CommandExecution: held["command"],
-		Topology: recordrelations.Topology{
-			IsWorker: hostKind == promptunit.HostWorker,
-		},
-	}
+	recordReach := sandbox.ProfileReach(profile, nil,
+		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
 
 	retained := resolved
 	retained.ProjectedSchemas = nil
