@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -180,8 +179,14 @@ func TestExecutionStreamCompressedProofsPreserveBytesAndRelease(t *testing.T) {
 	original := bytes.Repeat([]byte("a\x00\xff"), sourceBlockBytes)
 	compressed, err := zstdcodec.Compress(bytes.NewReader(original))
 	testutil.FailErr(t, "zstdcodec.Compress failed", err)
-	for _, mutate := range []bool{false, true} {
-		t.Run(fmt.Sprint(mutate), func(t *testing.T) {
+	alternate := bytes.Repeat([]byte("b\x00\xff"), sourceBlockBytes)
+	altCompressed, err := zstdcodec.Compress(bytes.NewReader(alternate))
+	testutil.FailErr(t, "zstdcodec.Compress alternate failed", err)
+	if len(altCompressed) != len(compressed) {
+		t.Fatalf("equal-length compressed fixture mismatch: %d vs %d", len(altCompressed), len(compressed))
+	}
+	for _, mode := range []string{"unchanged", "truncated", "same-size-mutated"} {
+		t.Run(mode, func(t *testing.T) {
 			f := newPinnedDiskFixture(t, map[string]string{"source": string(compressed)})
 			memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 4096})
 			testutil.FailErr(t, "toolcontract.NewProgramMemory failed", err)
@@ -193,16 +198,18 @@ func TestExecutionStreamCompressedProofsPreserveBytesAndRelease(t *testing.T) {
 			if stream.Revision.ContentSHA256 != textfile.SHA256(original) || stream.FirstNullOffset != 1 {
 				t.Fatal("wrong decoded pin")
 			}
-			if mutate {
-				if err = os.Truncate(filepath.Join(f.dir, "source"), 1); err != nil {
-					testutil.FailErr(t, "os.Truncate failed", err)
-				}
+			sourcePath := filepath.Join(f.dir, "source")
+			switch mode {
+			case "truncated":
+				testutil.FailErr(t, "os.Truncate failed", os.Truncate(sourcePath, 1))
+			case "same-size-mutated":
+				testutil.FailErr(t, "overwrite same-size compressed bytes", os.WriteFile(sourcePath, altCompressed, 0o644))
 			}
 			got, err := io.ReadAll(stream.Reader)
 			var conflict *ExecutionRevisionConflict
-			if mutate {
+			if mode != "unchanged" {
 				if len(got) != 0 || !errors.As(err, &conflict) {
-					t.Fatalf("changed compressed bytes %d %v", len(got), err)
+					t.Fatalf("%s compressed bytes %d %v", mode, len(got), err)
 				}
 			} else if err != nil || !bytes.Equal(got, original) {
 				t.Fatalf("decoded bytes %d %v", len(got), err)
