@@ -65,7 +65,7 @@ func TestRepeatedInterruptsStayBounded(t *testing.T) {
 	}()
 	awaitEngineRunning(t)
 	warmCancel()
-	if err := <-warmDone; !errors.Is(err, context.Canceled) {
+	if err := testutil.Receive(t, "warm-up scan returns after cancellation", warmDone); !errors.Is(err, context.Canceled) {
 		t.Fatalf("warm-up canceled scan returned %v, want context.Canceled", err)
 	}
 	awaitNoEngineProcesses(t)
@@ -87,7 +87,7 @@ func TestRepeatedInterruptsStayBounded(t *testing.T) {
 		awaitEngineRunning(t)
 		workingDir := awaitEngineWorking(t, os.Getpid())
 		cancel()
-		if err := <-done; !errors.Is(err, context.Canceled) {
+		if err := testutil.Receive(t, "repeated scan returns after cancellation", done); !errors.Is(err, context.Canceled) {
 			t.Errorf("iteration %d: canceled scan returned %v, want context.Canceled", i, err)
 		}
 		awaitNoEngineProcesses(t)
