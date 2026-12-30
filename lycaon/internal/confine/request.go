@@ -277,11 +277,11 @@ func prepareRequest(req Request) (preparedRequest, error) {
 		permits, _ = ParseDirectIPPermits(req.DirectIPDeclared)
 	}
 	var sessionScratchRoot string
-	if trimmed := strings.TrimSpace(req.SessionScratchRoot); trimmed != "" {
-		sessionScratchRoot = filepath.Clean(trimmed)
+	if strings.TrimSpace(req.SessionScratchRoot) != "" {
+		sessionScratchRoot = filepath.Clean(req.SessionScratchRoot)
 		if req.ReadOnlyProject {
 			var err error
-			sessionScratchRoot, err = readOnlyScratchRoot(trimmed)
+			sessionScratchRoot, err = readOnlyScratchRoot(req.SessionScratchRoot)
 			if err != nil {
 				return preparedRequest{}, err
 			}

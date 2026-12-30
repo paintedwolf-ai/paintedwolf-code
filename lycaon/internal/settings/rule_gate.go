@@ -428,10 +428,10 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 		if action.Invocation.NativePathTargets != nil && i < len(action.Invocation.NativePathTargets) {
 			pathWrite = action.Invocation.NativePathTargets[i].Write
 		}
-		path := strings.TrimSpace(f)
-		if !filepath.IsAbs(path) {
+		if strings.TrimSpace(f) == "" || !filepath.IsAbs(f) {
 			continue
 		}
+		path := f
 		access := pathgrant.AccessRead
 		if pathWrite {
 			access = pathgrant.AccessWrite

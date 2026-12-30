@@ -175,6 +175,22 @@ func TestExactEdgeWhitespaceFileAndFolderGrants(t *testing.T) {
 			if !found {
 				t.Fatalf("reloaded PathGrants missing exact %q", tc.allow)
 			}
+
+			// 4. Exact-action predicate and escape check keep edge whitespace distinct.
+			allowPred := GrantPredicateForAction(fileAction(tc.allow))
+			denyPred := GrantPredicateForAction(fileAction(tc.deny))
+			if allowPred.Pattern != tc.allow || denyPred.Pattern != tc.deny || allowPred.Pattern == denyPred.Pattern {
+				t.Fatalf("GrantPredicateForAction collapsed edge whitespace: allow=%q deny=%q", allowPred.Pattern, denyPred.Pattern)
+			}
+			if !PathEscapesRoots([]string{projectDir}, tc.allow) {
+				t.Fatalf("PathEscapesRoots must treat %q as outside %q", tc.allow, projectDir)
+			}
+			if PathEscapesRoots([]string{tc.allow}, tc.probe) {
+				t.Fatalf("PathEscapesRoots must treat %q as inside %q", tc.probe, tc.allow)
+			}
+			if !PathEscapesRoots([]string{tc.deny}, tc.probe) {
+				t.Fatalf("PathEscapesRoots must not treat %q as inside %q", tc.probe, tc.deny)
+			}
 		})
 	}
 }

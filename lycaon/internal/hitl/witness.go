@@ -11,8 +11,7 @@ import (
 func RootsDigest(roots []string) string {
 	cp := make([]string, 0, len(roots))
 	for _, root := range roots {
-		root = strings.TrimSpace(root)
-		if root != "" {
+		if strings.TrimSpace(root) != "" {
 			cp = append(cp, root)
 		}
 	}

@@ -267,7 +267,9 @@ func deviceSpatialCategory(cat ApprovalCategory) bool {
 func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot string, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
 	root := pathgrant.Canonical(rawRoot)
 	if root == "" {
-		root = strings.TrimSpace(rawRoot)
+		if strings.TrimSpace(rawRoot) != "" {
+			root = rawRoot
+		}
 	}
 	if root == "" {
 		return nil
@@ -289,8 +291,8 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 		pathPred := &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
 		coverage := "writes within `" + root + "`"
 		approvedPath := ""
-		if raw := strings.TrimSpace(rawRoot); raw != "" && raw != root {
-			approvedPath = raw
+		if strings.TrimSpace(rawRoot) != "" && rawRoot != root {
+			approvedPath = rawRoot
 		}
 		grant := hitl.ApprovalGrant{
 			Scope:         scope,
