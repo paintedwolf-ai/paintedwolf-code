@@ -37,14 +37,7 @@ func (u *unit) params(i int) []int {
 		}
 		return result
 	case "cairo":
-		if u.nodes[i].Kind == "function_item" {
-			for c := u.first[i]; c > 0; c = u.next[c] {
-				if u.nodes[c].Kind == "function" {
-					i = c
-					break
-				}
-			}
-		}
+		i = u.cairoSignature(i)
 	case "c", "cpp":
 		if j := u.field(i, "declarator"); j > 0 {
 			i = j
@@ -221,4 +214,15 @@ func dartTarget(u *unit, i int) string {
 		}
 	}
 	return target.String()
+}
+
+func (u *unit) cairoSignature(i int) int {
+	if u.nodes[i].Kind == "function_item" {
+		for c := u.first[i]; c > 0; c = u.next[c] {
+			if u.nodes[c].Kind == "function" {
+				return c
+			}
+		}
+	}
+	return i
 }

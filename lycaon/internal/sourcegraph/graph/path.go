@@ -71,13 +71,23 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	}
 	var files []File
 	var partial bool
-	if narrow && !s.loaded {
+	if narrow {
+		// Keep positive evidence if the narrower read cannot decide, but
+		// release the full listing before charging the path query.
+		var pinned File
+		if i, ok := slices.BinarySearchFunc(s.inventory, path, func(f File, path string) int { return strings.Compare(f.Path, path) }); ok {
+			pinned = s.inventory[i]
+		}
+		s.dropInventory()
 		var err error
 		files, err = view.FilesAt(ctx, ReadsPath, path)
 		if err != nil && !errors.Is(err, ErrInventoryPartial) {
 			return relation.Snapshot{}, err
 		}
 		partial = err != nil
+		if partial && len(files) == 0 && pinned.Path != "" {
+			files, partial = []File{pinned}, false
+		}
 		if len(files) > 1 || len(files) == 1 && files[0].Path != path {
 			return relation.Snapshot{}, ErrRevoked
 		}
