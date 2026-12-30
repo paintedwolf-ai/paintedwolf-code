@@ -176,7 +176,17 @@ func (a *OverlayAdapter) readlinkSingleLocked(ctx context.Context, target python
 		if n.kind == nodeTombstone {
 			return "", false, pythonruntime.ErrnoENOENT
 		}
+		if n.lazyHostTarget != nil && a.store != nil {
+			snap, errno := a.store.StatDocument(ctx, *n.lazyHostTarget)
+			if errno != pythonruntime.ErrnoSuccess {
+				return "", false, errno
+			}
+			return snap.LinkTarget, snap.IsSymlink, pythonruntime.ErrnoSuccess
+		}
 		return n.linkTarget, n.kind == nodeSymlink, pythonruntime.ErrnoSuccess
+	}
+	if a.hasShadowingAncestorLocked(k) {
+		return "", false, pythonruntime.ErrnoENOENT
 	}
 	if a.store == nil {
 		return "", false, pythonruntime.ErrnoENOENT
@@ -206,6 +216,31 @@ func (a *OverlayAdapter) ensureParentDirLocked(ctx context.Context, target pytho
 		return pythonruntime.ErrnoENOTDIR
 	}
 	return pythonruntime.ErrnoSuccess
+}
+
+func (a *OverlayAdapter) hasShadowingAncestorLocked(k CanonicalKey) bool {
+	if k.Namespace != pythonruntime.NamespaceWorkspace || k.RelPath == "" {
+		return false
+	}
+	cur := path.Dir(k.RelPath)
+	for cur != "." && cur != "" && cur != "/" {
+		pk := k
+		pk.RelPath = cur
+		if n, ok := a.overlay[pk]; ok {
+			if n.kind == nodeTombstone || n.kind != nodeDir {
+				return true
+			}
+			if n.createdInOverlay || n.originTarget != nil {
+				return true
+			}
+		}
+		next := path.Dir(cur)
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+	return false
 }
 
 func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonruntime.CanonicalTarget) (pythonruntime.StatInfo, pythonruntime.Errno) {
@@ -278,7 +313,22 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 		if n.kind == nodeTombstone {
 			return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
 		}
+		if n.lazyHostTarget != nil && a.store != nil {
+			snap, errno := a.store.StatDocument(ctx, *n.lazyHostTarget)
+			if errno != pythonruntime.ErrnoSuccess {
+				return pythonruntime.StatInfo{}, errno
+			}
+			info := snapshotStatInfo(snap)
+			info.Target = n.target
+			if n.target.RelPath != "" {
+				info.Name = path.Base(n.target.RelPath)
+			}
+			return applyOverlayDirModTime(info, a.dirModTime, k), pythonruntime.ErrnoSuccess
+		}
 		return applyOverlayDirModTime(nodeStatInfo(n), a.dirModTime, k), pythonruntime.ErrnoSuccess
+	}
+	if a.hasShadowingAncestorLocked(k) {
+		return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
 	}
 	if a.store == nil {
 		return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT

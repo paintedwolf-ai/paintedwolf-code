@@ -595,3 +595,79 @@ func TestPythonMutationDoorKeepsReplacementKind(t *testing.T) {
 		})
 	}
 }
+
+func TestPythonMutationDoorRefusesReplacedDirectoryOnRename(t *testing.T) {
+	ctx := context.Background()
+	dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+	oldDir := filepath.Join(dir, "old")
+	testutil.FailErr(t, "mkdir old", os.MkdirAll(oldDir, 0o750))
+	testutil.FailErr(t, "seed old/a.txt", os.WriteFile(filepath.Join(oldDir, "a.txt"), []byte("orig"), 0o644))
+
+	if errno := overlay.Rename(ctx, "old", "new"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("overlay Rename old -> new: %v", errno)
+	}
+
+	// Replace the directory on disk with a brand-new directory (different inode/identity)
+	// holding foreign content before settlement. Move the original aside so its
+	// inode cannot be immediately recycled by tmpfs.
+	testutil.FailErr(t, "move original old dir aside", os.Rename(oldDir, filepath.Join(dir, "old-aside")))
+	testutil.FailErr(t, "recreate foreign old dir", os.MkdirAll(oldDir, 0o750))
+	testutil.FailErr(t, "seed foreign content", os.WriteFile(filepath.Join(oldDir, "foreign.txt"), []byte("foreign"), 0o644))
+
+	if _, err := overlay.Settle(ctx, true); err == nil {
+		t.Fatal("Settle succeeded despite replaced directory identity; want RevisionConflictError")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "new")); !os.IsNotExist(err) {
+		t.Fatalf("foreign directory was moved to new: %v", err)
+	}
+	if body, err := os.ReadFile(filepath.Join(oldDir, "foreign.txt")); err != nil || string(body) != "foreign" {
+		t.Fatalf("foreign directory content altered: %q (%v)", body, err)
+	}
+}
+
+func TestPythonMutationDoorMoveOutFolderRenameAndLaterMutation(t *testing.T) {
+	ctx := context.Background()
+	for _, variant := range []string{"append", "re_move"} {
+		t.Run(variant, func(t *testing.T) {
+			dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+			oldDir := filepath.Join(dir, "old")
+			testutil.FailErr(t, "mkdir old", os.MkdirAll(oldDir, 0o750))
+			testutil.FailErr(t, "seed old/a.txt", os.WriteFile(filepath.Join(oldDir, "a.txt"), []byte("alpha"), 0o644))
+			testutil.FailErr(t, "seed old/b.txt", os.WriteFile(filepath.Join(oldDir, "b.txt"), []byte("beta"), 0o644))
+
+			if errno := overlay.Rename(ctx, "old/a.txt", "x.txt"); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("Rename old/a.txt -> x.txt: %v", errno)
+			}
+			if errno := overlay.Rename(ctx, "old", "new"); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("Rename old -> new: %v", errno)
+			}
+			wantFile := filepath.Join(dir, "x.txt")
+			wantBody := "alpha"
+			if variant == "append" {
+				writeOverlayFile(t, ctx, overlay, "x.txt", []byte("alpha-appended"))
+				wantBody = "alpha-appended"
+			} else {
+				if errno := overlay.Rename(ctx, "x.txt", "y.txt"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("Rename x.txt -> y.txt: %v", errno)
+				}
+				wantFile = filepath.Join(dir, "y.txt")
+			}
+
+			report, err := overlay.Settle(ctx, true)
+			testutil.FailErr(t, "Settle "+variant, err)
+			if len(report.Published) == 0 {
+				t.Fatalf("expected published mutations, got %+v", report)
+			}
+			gotMoved, err := os.ReadFile(wantFile)
+			testutil.FailErr(t, "read moved file", err)
+			if string(gotMoved) != wantBody {
+				t.Fatalf("moved file = %q, want %q", gotMoved, wantBody)
+			}
+			gotB, err := os.ReadFile(filepath.Join(dir, "new", "b.txt"))
+			testutil.FailErr(t, "read new/b.txt", err)
+			if string(gotB) != "beta" {
+				t.Fatalf("new/b.txt = %q, want beta", gotB)
+			}
+		})
+	}
+}
