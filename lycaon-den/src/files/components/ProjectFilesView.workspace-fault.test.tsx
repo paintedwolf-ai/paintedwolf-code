@@ -50,6 +50,7 @@ describe("ProjectFilesView workspace lookup faults", () => {
   afterEach(() => { registerNoticePublisher(null); vi.useRealTimers(); });
 
   it("faults instead of spinning when listings keep naming another workspace", async () => {
+    vi.useFakeTimers();
     const base = getLycaonClient()!;
     // Root listings answer for workspace-a; the identity lookup never agrees.
     const getSourceWorkspace = vi.fn(async () => sourceWorkspace("workspace-b"));
@@ -68,9 +69,8 @@ describe("ProjectFilesView workspace lookup faults", () => {
     );
 
     const hold = screen.getByTestId("project-loading-stage");
-    await waitFor(() => {
-      expect(hold.textContent).toContain(WORKSPACE_FAULT_IDENTITY_UNSTABLE);
-    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(hold.textContent).toContain(WORKSPACE_FAULT_IDENTITY_UNSTABLE);
     expect(hold.querySelector('[role="alert"]')).not.toBeNull();
     expect(getSourceWorkspace).toHaveBeenCalledTimes(
       1 + WORKSPACE_IDENTITY_RECONCILE_LIMIT,
@@ -78,9 +78,8 @@ describe("ProjectFilesView workspace lookup faults", () => {
     expect(screen.getByTestId("project-files-stage-boundary").getAttribute("data-ready")).toBe(
       "false",
     );
-    await waitFor(() => expect(!preparation.ready()).toBe(false));
+    expect(!preparation.ready()).toBe(false);
 
-    vi.useFakeTimers();
     await vi.advanceTimersByTimeAsync(20_000);
     expect(getSourceWorkspace).toHaveBeenCalledTimes(
       1 + WORKSPACE_IDENTITY_RECONCILE_LIMIT,
@@ -88,6 +87,7 @@ describe("ProjectFilesView workspace lookup faults", () => {
   });
 
   it("reports a refused lookup on the hold and lets the shell go", async () => {
+    vi.useFakeTimers();
     const base = getLycaonClient()!;
     const getSourceWorkspace = vi.fn(async () => {
       throw new LycaonApiError(
@@ -99,17 +99,15 @@ describe("ProjectFilesView workspace lookup faults", () => {
     renderFilesView(stubFilesClient({ ...base, getSourceWorkspace }));
 
     const hold = screen.getByTestId("project-loading-stage");
-    await waitFor(() => {
-      expect(hold.textContent).toContain("This project is not attached any more.");
-    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(hold.textContent).toContain("This project is not attached any more.");
     expect(hold.querySelector('[role="alert"]')).not.toBeNull();
     expect(screen.getByTestId("project-files-stage-boundary").getAttribute("data-ready")).toBe(
       "false",
     );
     // The shell veil is released so the person can navigate away.
-    await waitFor(() => expect(!preparation.ready()).toBe(false));
+    expect(!preparation.ready()).toBe(false);
 
-    vi.useFakeTimers();
     await vi.advanceTimersByTimeAsync(20_000);
     expect(getSourceWorkspace).toHaveBeenCalledTimes(1);
   });

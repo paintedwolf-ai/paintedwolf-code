@@ -159,6 +159,31 @@ try {
   if (JSON.stringify(loaded) !== JSON.stringify(expected)) {
     failures.push(`provider-boundary catalog union: expected ${JSON.stringify(expected)}, got ${JSON.stringify(loaded)}`);
   }
+
+  for (const omitted of ["provider-kinds.yaml", "providers.yaml"]) {
+    const partialTmp = mkdtempSync(path.join(os.tmpdir(), "den-provider-partial-"));
+    try {
+      const partialHostDir = path.join(partialTmp, "lycaon/config/packs/painted-wolf/platform/host");
+      mkdirSync(partialHostDir, { recursive: true });
+      if (omitted !== "provider-kinds.yaml") {
+        writeFileSync(path.join(partialHostDir, "provider-kinds.yaml"), "kinds:\n  kinds_only: {}\n");
+      }
+      if (omitted !== "providers.yaml") {
+        writeFileSync(path.join(partialHostDir, "providers.yaml"), "providers:\n  - kind: providers_only\n");
+      }
+      let threw = false;
+      try {
+        loadDeclaredProviderKinds(partialTmp);
+      } catch {
+        threw = true;
+      }
+      if (!threw) {
+        failures.push(`provider-boundary missing ${omitted}: expected loadDeclaredProviderKinds to throw`);
+      }
+    } finally {
+      rmSync(partialTmp, { recursive: true, force: true });
+    }
+  }
 } finally {
   rmSync(catalogTmp, { recursive: true, force: true });
 }

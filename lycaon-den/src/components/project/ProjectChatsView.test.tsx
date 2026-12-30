@@ -431,4 +431,44 @@ describe("project chats rows", () => {
     expect(screen.getByTestId("chat-list-row-chat-arch-2")).toBeTruthy();
     unmount();
   });
+
+  it("targets the selected second row for archive and pin lifecycle actions without hitting siblings", async () => {
+    const onSetArchived = vi.fn(async () => true);
+    const onSetPinned = vi.fn(async () => true);
+    listProjectSessions.mockResolvedValue({
+      sessions: [
+        chat({ id: "chat-1", title: "First chat", pin_rank: undefined }),
+        chat({ id: "chat-2", title: "Second chat", pin_rank: undefined }),
+      ],
+      total: 2,
+    });
+    render(() => (
+      <ProjectChatsView
+        projectId="proj-1"
+        appStore={createAppStore()}
+        onOpenSession={vi.fn()}
+        onSetArchived={onSetArchived}
+        onSetPinned={onSetPinned}
+        onDeleteSession={vi.fn(async () => true)}
+      />
+    ));
+
+    await screen.findByTestId("chat-list-row-chat-2");
+
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-2"));
+    flush();
+    fireEvent.click(screen.getByTestId("chat-list-menu-archive"));
+    expect(onSetArchived).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "chat-2" }),
+      true,
+    );
+
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-2"));
+    flush();
+    fireEvent.click(screen.getByTestId("chat-list-menu-pin"));
+    expect(onSetPinned).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "chat-2" }),
+      true,
+    );
+  });
 });

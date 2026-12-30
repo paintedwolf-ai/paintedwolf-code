@@ -97,8 +97,11 @@ vi.mock("../../platform/files/reveal-in-file-manager.ts", async (original) => ({
 }));
 
 const editorFixtures = new Map<string, DocumentFixture>();
+export function editorDocumentFixtureId(projectId: string, rootId: string, path: string): string {
+  return `document:${projectId}:${rootId}:${path}`;
+}
 export function editorDocumentFixtureFor(projectId: string, rootId: string, path: string): DocumentFixture {
-  const id = `document:${rootId}:${path}`;
+  const id = editorDocumentFixtureId(projectId, rootId, path);
   let fixture = editorFixtures.get(id);
   if (!fixture) {
     const buffer = Object.values(projectFilesState(projectId).byKey).find((b) => b.rootId === rootId && b.path === path);
@@ -255,7 +258,7 @@ vi.mock("../../platform/connection/app-connection.ts", async (importOriginal) =>
           truncated: false,
         })),
       }, (projectId, source) => {
-        const id = `document:${source.root_id}:${source.path}`;
+        const id = editorDocumentFixtureId(projectId, source.root_id ?? "r1", source.path);
         if (!source.writable || source.binary || source.over_limit || !source.encoding || source.deleted || editorFixtures.has(id)) return;
         const normalized = normalizeEolForEditor(source.content);
         editorFixtures.set(id, new DocumentFixture(normalized.text, {
