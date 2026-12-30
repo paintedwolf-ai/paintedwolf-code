@@ -47,15 +47,47 @@ func TestMutationHealthRejectsNonImprovingBrokenEdit(t *testing.T) {
 	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.MutationRepairNotImproved {
 		t.Fatalf("err = %v want MUTATION_REPAIR_NOT_IMPROVED", err)
 	}
+	if reject.Data["mutation_new_path"] != false {
+		t.Fatalf("existing broken path reported as new: %+v", reject.Data)
+	}
+	got, err := os.ReadFile(filepath.Join(tmpDir, "a.go"))
+	testutil.FailErr(t, "read preserved broken file", err)
+	if string(got) != broken {
+		t.Fatalf("non-improving broken edit modified file: %q", got)
+	}
 }
 
 func TestMutationHealthAllowsImprovingBrokenEdit(t *testing.T) {
 	tmpDir := t.TempDir()
-	broken := "package p\n\nfunc A( {\n\treturn 1\n}\n"
+	broken := "package p\n\nfunc A( {\n\treturn 1\n}\n\nfunc B( {\n\treturn 2\n}\n"
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "a.go"), []byte(broken), 0o644))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: strings.Replace(broken, "func A( {", "func A() {", 1)}, nativefixture.Context(tmpDir))
-	testutil.FailErr(t, "replace_lines", err)
+
+	// Partial repair: fixes one syntax error while another remains.
+	partial := strings.Replace(broken, "func A( {", "func A() {", 1)
+	out, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: partial}, nativefixture.Context(tmpDir))
+	testutil.FailErr(t, "partial repair", err)
+	if !out.Accepted || !out.Saved || out.PublicationError != nil || out.ResultBytes != len(partial) {
+		t.Fatalf("partial repair result = %+v", out)
+	}
+	got, err := os.ReadFile(filepath.Join(tmpDir, "a.go"))
+	testutil.FailErr(t, "read partial repair", err)
+	if string(got) != partial {
+		t.Fatalf("partial repair disk bytes = %q, want %q", got, partial)
+	}
+
+	// Complete repair: resolves the remaining syntax error.
+	fixed := strings.Replace(partial, "func B( {", "func B() {", 1)
+	out, err = tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: fixed}, nativefixture.Context(tmpDir))
+	testutil.FailErr(t, "complete repair", err)
+	if !out.Accepted || !out.Saved || out.PublicationError != nil || out.ResultBytes != len(fixed) {
+		t.Fatalf("complete repair result = %+v", out)
+	}
+	got, err = os.ReadFile(filepath.Join(tmpDir, "a.go"))
+	testutil.FailErr(t, "read complete repair", err)
+	if string(got) != fixed {
+		t.Fatalf("complete repair disk bytes = %q, want %q", got, fixed)
+	}
 }
 
 func TestMutationHealthRejectsBrokenNewFile(t *testing.T) {
@@ -103,10 +135,19 @@ func TestMutationHealthSilentOnCleanEdit(t *testing.T) {
 	tmpDir := t.TempDir()
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "a.go"), []byte(cleanGoFixture), 0o644))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: strings.Replace(cleanGoFixture, "return 1", "return 42", 1)}, nativefixture.Context(tmpDir))
+	want := strings.Replace(cleanGoFixture, "return 1", "return 42", 1)
+	out, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: want}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "replace_lines", err)
-	if strings.Contains(out.Note, "⚠") {
-		t.Fatalf("clean edit should not warn, got:\n%s", out.Note)
+	if !out.Accepted || !out.Saved || out.PublicationError != nil || out.ResultBytes != len(want) {
+		t.Fatalf("clean edit result = %+v", out)
+	}
+	if out.Note != "" {
+		t.Fatalf("clean edit should not emit a note, got:\n%s", out.Note)
+	}
+	got, err := os.ReadFile(filepath.Join(tmpDir, "a.go"))
+	testutil.FailErr(t, "read clean edit", err)
+	if string(got) != want {
+		t.Fatalf("clean edit disk bytes = %q, want %q", got, want)
 	}
 }
 
@@ -115,10 +156,19 @@ func TestMutationHealthSilentForNonCode(t *testing.T) {
 	tmpDir := t.TempDir()
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(tmpDir, "notes.txt"), []byte("one\ntwo\nthree\n"), 0o644))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Apply(context.Background(), WriteInput{Path: "notes.txt", Content: "one\nTWO ((\nthree\n"}, nativefixture.Context(tmpDir))
+	want := "one\nTWO ((\nthree\n"
+	out, err := tool.Apply(context.Background(), WriteInput{Path: "notes.txt", Content: want}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "replace_lines", err)
-	if strings.Contains(out.Note, "⚠") {
-		t.Fatalf("text file should not warn, got:\n%s", out.Note)
+	if !out.Accepted || !out.Saved || out.PublicationError != nil || out.ResultBytes != len(want) {
+		t.Fatalf("non-code write result = %+v", out)
+	}
+	if out.Note != "" {
+		t.Fatalf("text file should not emit a note, got:\n%s", out.Note)
+	}
+	got, err := os.ReadFile(filepath.Join(tmpDir, "notes.txt"))
+	testutil.FailErr(t, "read non-code write", err)
+	if string(got) != want {
+		t.Fatalf("non-code disk bytes = %q, want %q", got, want)
 	}
 }
 
