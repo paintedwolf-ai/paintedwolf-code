@@ -166,6 +166,8 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	}
 	if o.failLegs {
 		cfg.TestOrchestrator = failingLegsOrchestrator
+	} else if o.autoFailLegs {
+		cfg.TestOrchestrator = autoFailOrchestrator
 	} else if o.autoCompleteLegs {
 		cfg.TestOrchestrator = autoCompleteOrchestrator
 	}
@@ -212,7 +214,7 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		Store:           harnessStore,
 		testDir:         testDir,
 		dbPath:          dbPath,
-		settlesTopology: o.autoCompleteLegs,
+		settlesTopology: o.autoCompleteLegs || o.autoFailLegs,
 		startup:         startup,
 	}
 	return h
@@ -471,6 +473,12 @@ func (testCostPricer) EstimateCost(_, _ string, usage cost.TokenUsage) (cost.Cos
 func autoCompleteOrchestrator(deps orchestration.OrchestratorDeps) orchestration.Orchestrator {
 	runtime := deps.Workers.(*workertopology.Runtime)
 	deps.Workers = &autoCompleteTopologyWorkers{TopologyWorkers: runtime, queue: runtime.Queue, tasks: runtime.Tasks}
+	return orchestration.NewOrchestratorImpl(deps)
+}
+
+func autoFailOrchestrator(deps orchestration.OrchestratorDeps) orchestration.Orchestrator {
+	runtime := deps.Workers.(*workertopology.Runtime)
+	deps.Workers = &autoFailTopologyWorkers{TopologyWorkers: runtime, queue: runtime.Queue, tasks: runtime.Tasks}
 	return orchestration.NewOrchestratorImpl(deps)
 }
 
