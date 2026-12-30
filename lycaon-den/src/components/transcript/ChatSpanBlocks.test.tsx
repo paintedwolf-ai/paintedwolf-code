@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { render } from "@solidjs/testing-library";
 import type { Message, WorkflowRun } from "../../api/types.ts";
@@ -309,7 +309,9 @@ describe("ChatSpanBlocks", () => {
     expect(container.querySelector('section[id="msg-b1"] [data-msg-id="b1"]')).toBeTruthy();
     const bubble = resumed();
     expect(bubble).toBeTruthy();
-    setMessages((current) => [...current, user("earlier", 4, catalogRun), user("sibling", 5, { ...child, id: "sibling-run" })]);
+    flush(() => {
+      setMessages((current) => [...current, user("earlier", 4, catalogRun), user("sibling", 5, { ...child, id: "sibling-run" })]);
+    });
     expect(rowIds()).toEqual(["initial", "b1", "nested", "earlier", "sibling", "resumed"]);
     expect(resumed()).toBe(bubble);
   });

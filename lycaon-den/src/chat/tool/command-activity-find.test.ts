@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { LycaonApiError } from "../../api/http.ts";
-import { closeFind, openFind, resetFindControllerForTests, setFindQuery } from "../../find/find-controller.ts";
+import { closeFind, openFind, registerFindableView, resetFindControllerForTests, setFindQuery, setPrimaryFindableView } from "../../find/find-controller.ts";
 import { listFindRevealHosts } from "../../find/find-reveal.ts";
 import { bindVirtualListFind } from "../../find/virtual-list-find.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
@@ -67,7 +68,15 @@ it("pages retained tool content, retries once on expired cursor, and marks parti
 
   // Propagates incomplete through bindVirtualListFind up to isIncomplete while retaining healthy matches.
   vi.useFakeTimers();
-  const hostEl = {} as HTMLElement;
+  const hostEl = document.createElement("div");
+  document.body.appendChild(hostEl);
+  const unregisterView = registerFindableView({
+    id: "test-find",
+    kind: "dom",
+    label: "Test",
+    rootEl: () => hostEl,
+  });
+  setPrimaryFindableView("test-find");
   const dispose = createRoot((end) => {
     bindVirtualListFind({
       items: () => [partWithHealthyTitle],
@@ -79,8 +88,10 @@ it("pages retained tool content, retries once on expired cursor, and marks parti
     return end;
   });
   try {
-    openFind();
-    setFindQuery("test");
+    flush(() => {
+      openFind();
+      setFindQuery("test");
+    });
     await vi.advanceTimersByTimeAsync(150);
     const registered = listFindRevealHosts().find((host) => host.hostEl() === hostEl);
     expect(registered).toBeDefined();
@@ -90,5 +101,7 @@ it("pages retained tool content, retries once on expired cursor, and marks parti
     expect(registered?.isIncomplete?.()).toBe(true);
   } finally {
     dispose();
+    unregisterView();
+    hostEl.remove();
   }
 });

@@ -485,6 +485,7 @@ describe("mergeIntoTail", () => {
     for (let i = 1; i < pageOrds.length; i++) {
       expect(pageOrds[i]).toBe(pageOrds[i - 1]! + 1);
     }
-    expect(tw.hasMoreBefore).toBe(true);
+    expect(tw.hasTailGap).toBe(true);
+    expect(materializeTranscriptWindow(tw).some((m) => m.ord === 15)).toBe(true);
   });
 });
