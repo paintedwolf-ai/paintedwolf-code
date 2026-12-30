@@ -61,12 +61,60 @@ mod framing_tests {
 
     #[test]
     fn rejects_unbounded_and_empty_frames_before_payload_io() {
+        // Accepted control: valid small frame round-trips cleanly.
+        let mut valid_wire = Vec::new();
+        write_frame(&mut valid_wire, b"{}").unwrap();
+        assert_eq!(
+            read_frame(&mut Cursor::new(valid_wire)).unwrap().unwrap(),
+            b"{}"
+        );
+
+        struct HeaderOnly {
+            header: [u8; 4],
+            offset: usize,
+            payload_reads: usize,
+        }
+        impl Read for HeaderOnly {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if self.offset >= self.header.len() {
+                    self.payload_reads += 1;
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "payload IO attempted",
+                    ));
+                }
+                let n = (self.header.len() - self.offset).min(buf.len());
+                buf[..n].copy_from_slice(&self.header[self.offset..self.offset + n]);
+                self.offset += n;
+                Ok(n)
+            }
+        }
+
         for length in [0, MAX_FRAME_BYTES + 1] {
-            assert!(read_frame(&mut Cursor::new(length.to_le_bytes())).is_err());
+            let mut reader = HeaderOnly {
+                header: length.to_le_bytes(),
+                offset: 0,
+                payload_reads: 0,
+            };
+            let err = read_frame(&mut reader).unwrap_err();
+            assert!(
+                matches!(&err, Error::Protocol(msg) if msg.contains("exceeds the limit")),
+                "length {length}: got {err:?}, want Error::Protocol frame limit error"
+            );
+            assert_eq!(
+                reader.payload_reads, 0,
+                "length {length}: attempted payload IO after rejected header"
+            );
         }
         let mut output = Vec::new();
-        assert!(write_frame(&mut output, b"").is_err());
-        assert!(write_frame(&mut output, &vec![0; MAX_FRAME_BYTES as usize + 1]).is_err());
+        assert!(matches!(
+            write_frame(&mut output, b""),
+            Err(Error::Protocol(_))
+        ));
+        assert!(matches!(
+            write_frame(&mut output, &vec![0; MAX_FRAME_BYTES as usize + 1]),
+            Err(Error::Protocol(_))
+        ));
         assert!(output.is_empty());
     }
 
