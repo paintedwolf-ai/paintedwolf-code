@@ -115,8 +115,7 @@ func (v ResultViews) fullPassReceiptFromSnapshot(ctx context.Context, fallback s
 			return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
 				Code: policycode.ScanPassNotFound,
 				Data: map[string]any{
-					"pass_id":                         fallback.ID,
-					"pass_unavailable_before_receipt": true,
+					"pass_id": fallback.ID,
 				},
 			}, rejectFmt)
 		}
