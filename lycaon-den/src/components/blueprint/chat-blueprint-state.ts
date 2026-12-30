@@ -110,8 +110,8 @@ export type BlueprintApprovalDecision =
     };
 
 type BlueprintRead =
-  | { status: "loading" | "failed"; value?: Blueprint }
-  | { status: "ready"; value: Blueprint };
+  | { status: "loading" | "failed"; value?: Blueprint; finishedAt?: number }
+  | { status: "ready"; value: Blueprint; finishedAt: number };
 
 export type ChatBlueprintState = {
   name: Accessor<string | null>;
@@ -180,6 +180,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
   let reviewInstance = 0;
   let documentSession: ProjectFileDocumentSession | null = null;
   const fetchSeq = new Map<string, number>();
+  let finishCounter = 0;
 
   /** The catalog run when its recipe declares a blueprint, else null. */
   const blueprintRun = (): WorkflowRun | null => {
@@ -308,13 +309,18 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       ? `${targetProjectId}\0${blueprintPath.trim()}\0${runId}\0${clientId}\0`
       : `${targetProjectId}\0${blueprintPath.trim()}\0`;
     let latest: Blueprint | undefined;
+    let latestFinish = -1;
     for (const [k, entry] of reads()) {
       if (!entry.value || !k.startsWith(prefix)) continue;
       if (runId === undefined) {
         const parts = k.split("\0");
         if (parts[3] !== String(clientId)) continue;
       }
-      latest = entry.value;
+      const finish = entry.finishedAt ?? 0;
+      if (finish >= latestFinish) {
+        latestFinish = finish;
+        latest = entry.value;
+      }
     }
     return latest;
   };
@@ -506,18 +512,20 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     const key = blueprintKeyForProject(targetProjectId, blueprintPath, runId, clientId, planStamp);
     const seq = (fetchSeq.get(key) ?? 0) + 1;
     fetchSeq.set(key, seq);
+    const existing = reads().get(key);
     const cached =
-      reads().get(key)?.value ??
+      existing?.value ??
       latestReadValue(targetProjectId, blueprintPath, clientId, runId);
+    const cachedFinish = existing?.finishedAt;
     const publish = (read: BlueprintRead) => {
       if (fetchSeq.get(key) === seq && getLycaonClient() === client) {
         setReads(prior => new Map(prior).set(key, read));
       }
     };
-    publish({ status: "loading", value: cached });
+    publish({ status: "loading", value: cached, finishedAt: cachedFinish });
     void blueprintAtPath(client, targetProjectId, blueprintPath).then(
-      value => publish({ status: "ready", value }),
-      () => publish({ status: "failed", value: cached }),
+      value => publish({ status: "ready", value, finishedAt: ++finishCounter }),
+      () => publish({ status: "failed", value: cached, finishedAt: cachedFinish }),
     );
   };
 
