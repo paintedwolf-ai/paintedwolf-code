@@ -47,7 +47,7 @@ func TestRecordedLaneAfterRestart(t *testing.T) {
 	testutil.FailErr(t, "damage branch record", os.WriteFile(filepath.Join(metaDir, "state.json"), []byte("{"), 0o600))
 	f.db = testdbfixture.OpenPath(t, path)
 	f.records = workerrecords.New(f.db)
-	f.svc.Reader = workerops.NewReader(f.records, f.jobs, f.dec, nil)
+	f.svc.Reader = workerops.NewReader(f.records, f.jobs, f.dec, nil, nil)
 	board := workerroster.Source{Reader: f.svc.Reader}
 	rows, err := board.Board(t.Context(), "coord")
 	testutil.FailErr(t, "board", err)
@@ -55,7 +55,7 @@ func TestRecordedLaneAfterRestart(t *testing.T) {
 		t.Errorf("board after damage = %+v, want recovery required", rows)
 	}
 	lanes := workerlane.New(nil, f.records)
-	facts, err := lanes.FactsFor(t.Context(), workerlane.NewM14State(f.jobs), nil, f.coord, f.workerID, workerlane.Assignment{Write: true})
+	facts, err := lanes.FactsFor(t.Context(), workerlane.NewM14State(f.jobs), nil, nil, f.coord, f.workerID, workerlane.Assignment{Write: true})
 	if err == nil && workerlane.Select(facts).Hold != workerlane.HoldRecovery {
 		t.Errorf("damaged lane was not held: %+v", facts)
 	}

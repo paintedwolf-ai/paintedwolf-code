@@ -299,7 +299,7 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 	f.insertJob(t, "job-cap", coordSession, "child-cap", "running")
 	firstBody := strings.Repeat("A", 9000)
 	secondBody := strings.Repeat("B", 9000)
-	_, err := f.store.StartRound(t.Context(), f.coord, op("start-cap"), w.WorkerID, workerrecords.RoundStart{
+	_, err := f.store.AdmitRound(t.Context(), f.coord, op("start-cap"), w.WorkerID, workerrecords.RoundSpec{
 		JobID: "job-cap", ExecutionTarget: "local", Instruction: firstBody,
 	})
 	testutil.FailErr(t, "start cap round", err)
@@ -342,7 +342,7 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 		Charter:        api.WorkerTaskCharter{Goal: "Cut single oversized instruction"},
 	})
 	f.insertJob(t, "job-single", coordSession, "child-single", "running")
-	_, err = f.store.StartRound(t.Context(), f.coord, op("start-single"), wSingle.WorkerID, workerrecords.RoundStart{
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-single"), wSingle.WorkerID, workerrecords.RoundSpec{
 		JobID: "job-single", ExecutionTarget: "local", Instruction: strings.Repeat("Z", 20000),
 	})
 	testutil.FailErr(t, "start single oversized round", err)
@@ -372,7 +372,7 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 	f.insertJob(t, "job-utf8", coordSession, "child-utf8", "running")
 	// Prefix 1 ASCII byte so 4-byte runes straddle the 16 KiB cut boundary.
 	utf8Body := "x" + strings.Repeat("🔥", 5000)
-	_, err = f.store.StartRound(t.Context(), f.coord, op("start-utf8"), wUTF8.WorkerID, workerrecords.RoundStart{
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-utf8"), wUTF8.WorkerID, workerrecords.RoundSpec{
 		JobID: "job-utf8", ExecutionTarget: "local", Instruction: utf8Body,
 	})
 	testutil.FailErr(t, "start utf8 round", err)
@@ -400,7 +400,7 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 		Charter:        api.WorkerTaskCharter{Goal: "Count omitted middle instructions"},
 	})
 	f.insertJob(t, "job-mid", coordSession, "child-mid", "running")
-	_, err = f.store.StartRound(t.Context(), f.coord, op("start-mid"), wMid.WorkerID, workerrecords.RoundStart{
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-mid"), wMid.WorkerID, workerrecords.RoundSpec{
 		JobID: "job-mid", ExecutionTarget: "local", Instruction: strings.Repeat("F", 9000),
 	})
 	testutil.FailErr(t, "start mid round", err)

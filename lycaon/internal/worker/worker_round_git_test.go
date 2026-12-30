@@ -104,7 +104,7 @@ func TestEveryRoundOfAWorkerCommitsInItsFolder(t *testing.T) {
 		return err
 	})
 	commitInRound("job-2", func() error {
-		_, err := records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "go on"})
+		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local", Instruction: "go on"})
 		return err
 	})
 }
