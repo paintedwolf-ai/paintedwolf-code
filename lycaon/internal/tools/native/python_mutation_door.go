@@ -154,17 +154,9 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 			return pythondocuments.PublishResult{Conflict: conflict}, err
 		}
 		d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
-		backingID, modNano, hasMod := observeBackingMeta(target.Abs)
 		return pythondocuments.PublishResult{
-			CommittedRevision: pythondocuments.DocumentRevision{
-				RootID:          req.Target.RootID,
-				Branch:          req.Target.Branch,
-				DiskSHA256:      res.SHA256,
-				BackingIdentity: backingID,
-				ModTimeUnixNano: modNano,
-				HasModTime:      hasMod,
-			},
-			BytesWritten: res.Bytes,
+			CommittedRevision: landedRevision(root, req.Target, res.SHA256),
+			BytesWritten:      res.Bytes,
 		}, nil
 	})
 }
@@ -194,13 +186,7 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		}); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
-		return pythondocuments.PublishResult{
-			CommittedRevision: pythondocuments.DocumentRevision{
-				RootID: req.Target.RootID,
-				Branch: req.Target.Branch,
-				Absent: true,
-			},
-		}, nil
+		return removedEntry(req.Target), nil
 	})
 }
 
@@ -376,16 +362,7 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 		if _, err := mkdirAgentPath(ctx, d.decided(false), target, newEntryMode(req.Mode)); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
-		backingID, modNano, hasMod := observeBackingMeta(target.Abs)
-		return pythondocuments.PublishResult{
-			CommittedRevision: pythondocuments.DocumentRevision{
-				RootID:          req.Target.RootID,
-				Branch:          req.Target.Branch,
-				BackingIdentity: backingID,
-				ModTimeUnixNano: modNano,
-				HasModTime:      hasMod,
-			},
-		}, nil
+		return pythondocuments.PublishResult{CommittedRevision: landedRevision(root, req.Target, "")}, nil
 	})
 }
 

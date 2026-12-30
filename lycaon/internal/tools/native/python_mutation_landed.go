@@ -18,7 +18,7 @@ import (
 func landedRevision(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget, sha256 string) pythondocuments.DocumentRevision {
 	backingID, modNano, hasMod := observeBackingMeta(diskPath(root, target))
 	return pythondocuments.DocumentRevision{
-		RootID: target.RootID, Branch: target.Branch, DiskSHA256: sha256,
+		DocumentID: target.DocumentID, RootID: target.RootID, Branch: target.Branch, DiskSHA256: sha256,
 		BackingIdentity: backingID, ModTimeUnixNano: modNano, HasModTime: hasMod,
 	}
 }
@@ -61,10 +61,14 @@ func (d *PythonMutationDoor) writeLanded(ctx context.Context, req pythondocument
 	return pythondocuments.PublishResult{CommittedRevision: landedRevision(root, req.Target, sha), BytesWritten: int64(len(req.Bytes))}, true
 }
 
-func removalLanded(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget) (pythondocuments.PublishResult, bool) {
+func removedEntry(target pythonruntime.CanonicalTarget) pythondocuments.PublishResult {
 	return pythondocuments.PublishResult{
 		CommittedRevision: pythondocuments.DocumentRevision{DocumentID: target.DocumentID, RootID: target.RootID, Branch: target.Branch, Absent: true},
-	}, entryAbsent(root, target)
+	}
+}
+
+func removalLanded(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget) (pythondocuments.PublishResult, bool) {
+	return removedEntry(target), entryAbsent(root, target)
 }
 
 func renameLanded(ctx context.Context, root pythondocuments.HostRootConfig, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, bool) {
