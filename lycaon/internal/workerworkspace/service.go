@@ -470,7 +470,11 @@ func (s *Service) buildLaneBinding(
 	state, incarnation := StateVolumeUnavailable, ""
 	var roots []Root
 	if err := workspace.BranchVolumeAvailable(s.dataDir, branchRoot); err == nil {
-		state, incarnation = s.classifyLaneState(&latest, bindingTask, branchRoot, laneGen)
+		if bindingTask == nil && branchRoot != "" {
+			state, incarnation = s.preparedState(branchRoot, laneGen)
+		} else {
+			state, incarnation = s.classifyLaneState(&latest, bindingTask, branchRoot, laneGen)
+		}
 		roots = s.descriptorRoots(ctx, bindingTask, branchRoot)
 	} else if !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
 		return laneBinding{}, err
@@ -494,6 +498,28 @@ func (s *Service) buildLaneBinding(
 		desc.BindingJobID = bindingTask.ID
 	}
 	return laneBinding{descriptor: desc, bindingTask: bindingTask, members: members}, nil
+}
+
+func (s *Service) preparedState(root string, generation int64) (State, string) {
+	origin, err := workspace.ReadBranchOrigin(root)
+	if err != nil {
+		return StateRecovering, ""
+	}
+	snap, ok := workspace.BranchWorkspaceState(root)
+	if !ok || snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation {
+		return StateRecovering, ""
+	}
+	switch origin {
+	case workspace.BranchPresent:
+		return StateReady, s.incarnations.TokenForLane(root, generation)
+	case workspace.BranchRecoverable:
+		return StateCleared, ""
+	case workspace.BranchLost:
+		return StateGone, ""
+	case workspace.BranchUnknown:
+		return StateRecovering, ""
+	}
+	return StateRecovering, ""
 }
 
 func (s *Service) classifyLaneState(
