@@ -78,16 +78,21 @@ func TestAgentLaunchAuthorityRechecksBranchAndLiveAction(t *testing.T) {
 
 type launchObserver struct {
 	tools.WorkerWriteCoordinator
-	job string
+	job     string
+	settled []bool
 }
 
 func (o *launchObserver) BeginWorkerEffect(job string) func(bool) {
 	o.job = job
-	return nil
+	return func(delivered bool) {
+		o.settled = append(o.settled, delivered)
+	}
 }
 
 func TestWorkerProgramObservesOnlyWritableLaunches(t *testing.T) {
-	branch := t.TempDir()
+	parentDir := t.TempDir()
+	branch := filepath.Join(parentDir, "worker-branch")
+	unrelated := t.TempDir()
 	own := confine.WorkspaceRoots{OwnRootsOnly: true}
 	for _, tc := range []struct {
 		name string
@@ -99,15 +104,36 @@ func TestWorkerProgramObservesOnlyWritableLaunches(t *testing.T) {
 		{"worker", &confine.Confinement{Workspaces: own, Roots: []string{branch}}, "job"},
 		{"nested", &confine.Confinement{Workspaces: own, Roots: []string{filepath.Join(branch, "sub")}}, "job"},
 		{"file", &confine.Confinement{Workspaces: own, GrantedPaths: confine.GrantedPathSet{WriteFiles: []string{filepath.Join(branch, "new")}}}, "job"},
-		{"unrelated", &confine.Confinement{Workspaces: own, Roots: []string{t.TempDir()}}, ""},
+		{"protected descendant", &confine.Confinement{Workspaces: own, Roots: []string{unrelated}, ProtectedWriteGrants: []confine.ProtectedPathGrant{{ResolvedPath: filepath.Join(branch, "sub", "file")}}}, "job"},
+		{"policy descendant", &confine.Confinement{Workspaces: own, Roots: []string{unrelated}, PolicyWriteGrants: []confine.ProtectedPathGrant{{ResolvedPath: filepath.Join(branch, "sub", "file")}}}, "job"},
+		{"protected ancestor subtree", &confine.Confinement{Workspaces: own, Roots: []string{unrelated}, ProtectedWriteGrants: []confine.ProtectedPathGrant{{ResolvedPath: parentDir, Subtree: true}}}, "job"},
+		{"protected ancestor exact", &confine.Confinement{Workspaces: own, Roots: []string{unrelated}, ProtectedWriteGrants: []confine.ProtectedPathGrant{{ResolvedPath: parentDir, Subtree: false}}}, ""},
+		{"policy ancestor subtree", &confine.Confinement{Workspaces: own, Roots: []string{unrelated}, PolicyWriteGrants: []confine.ProtectedPathGrant{{ResolvedPath: parentDir, Subtree: true}}}, "job"},
+		{"policy ancestor exact", &confine.Confinement{Workspaces: own, Roots: []string{unrelated}, PolicyWriteGrants: []confine.ProtectedPathGrant{{ResolvedPath: parentDir, Subtree: false}}}, ""},
+		{"unrelated protected grant", &confine.Confinement{Workspaces: own, Roots: []string{unrelated}, ProtectedWriteGrants: []confine.ProtectedPathGrant{{ResolvedPath: t.TempDir(), Subtree: true}}}, ""},
+		{"unrelated", &confine.Confinement{Workspaces: own, Roots: []string{unrelated}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			observer := &launchObserver{}
 			worker := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job"}, Source: tools.InvocationSource{WorkerBranchRoot: branch, WorkerCoord: observer}}
 			launch := tools.AgentCommandLaunch(worker, "terminal_open", tc.box, nil, confine.EgressCommand{})
-			launch.BeginWriteAccess(launch.Confinement)
+			finish := launch.BeginWriteAccess(launch.Confinement)
 			if observer.job != tc.want {
 				t.Fatalf("observed job %q, want %q", observer.job, tc.want)
+			}
+			if tc.want == "" {
+				if finish != nil {
+					t.Fatal("non-writable launch returned a non-nil settlement callback")
+				}
+				return
+			}
+			if finish == nil {
+				t.Fatal("writable launch did not forward BeginWorkerEffect settlement callback")
+			}
+			finish(true)
+			finish(false)
+			if len(observer.settled) != 2 || !observer.settled[0] || observer.settled[1] {
+				t.Fatalf("forwarded settlement outcomes = %v, want [true false]", observer.settled)
 			}
 		})
 	}
