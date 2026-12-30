@@ -35,14 +35,25 @@ test.afterEach(async ({ page }, testInfo) => {
 modelIndependentWebE2e("hundreds of tabs retain only the admitted document working set", async ({ page, request, browserName }, testInfo) => {
   testInfo.setTimeout(180_000);
   const names = Array.from({ length: 300 }, (_, index) => `large-${index}.txt`);
+  const visitCount = 18;
+  const first = names[0];
+  const lastVisited = names[visitCount - 1];
+  const shared = names[1];
+  if (!first || !lastVisited || !shared) throw new Error("Missing source fixture.");
+  const firstSentinel = "Resumed document sentinel 0.";
+  const lastSentinel = "Outgoing document sentinel 17.";
+  const configuredBudget = 96 * 1024 * 1024;
   const text = "A bounded document working set.\n".repeat(65536);
   const { project } = await openProjectFilesFixture(page, request, {
     prefix: "editor-residency", name: "Editor residency",
     seed: root => {
-      const first = names[0];
-      if (!first) throw new Error("Missing source fixture.");
-      writeFileSync(path.join(root, first), text);
-      for (const name of names.slice(1)) linkSync(path.join(root, first), path.join(root, name));
+      writeFileSync(path.join(root, first), `${firstSentinel}\n${text}`);
+      writeFileSync(path.join(root, lastVisited), `${lastSentinel}\n${text}`);
+      writeFileSync(path.join(root, shared), text);
+      for (const name of names) {
+        if (name === first || name === lastVisited || name === shared) continue;
+        linkSync(path.join(root, shared), path.join(root, name));
+      }
     },
   });
   const rootId = project.roots[0]?.id;
@@ -52,16 +63,17 @@ modelIndependentWebE2e("hundreds of tabs retain only the admitted document worki
     const { openFilesBuffer } = await import(/* @vite-ignore */ url) as typeof import("../src/files/documents/project-files-buffer-lifecycle.ts");
     for (const name of names) openFilesBuffer(projectId, { rootId, rootLabel: "root", path: name, intent: "permanent" });
   }, { projectId: project.id, rootId, names });
+  const editor = page.locator('[data-testid="files-editor-host"] .cm-content:visible');
   await expect(page.getByTestId("files-tab")).toHaveCount(300);
-  await expect(page.locator('[data-testid="files-editor-host"] .cm-content:visible')).toContainText("A bounded document");
+  await expect(editor).toContainText("A bounded document");
   const heap = browserName === "chromium" ? await page.context().newCDPSession(page) : undefined;
   const samples: unknown[] = [];
-  await page.evaluate(async () => {
+  await page.evaluate(async budget => {
     const url = "/src/files/documents/document-residency.ts";
     const { documentResidency } = await import(/* @vite-ignore */ url) as typeof import("../src/files/documents/document-residency.ts");
-    documentResidency.setBudget(96 * 1024 * 1024);
-  });
-  for (let index = 0; index < 18; index++) {
+    documentResidency.setBudget(budget);
+  }, configuredBudget);
+  for (let index = 0; index < visitCount; index++) {
     const name = names[index];
     if (!name) throw new Error("Missing document fixture.");
     await page.evaluate(async ({ projectId, rootId, name }) => {
@@ -77,21 +89,33 @@ modelIndependentWebE2e("hundreds of tabs retain only the admitted document worki
       const residencyURL = "/src/files/documents/document-residency.ts", buffersURL = "/src/files/documents/files-buffer-state.ts";
       const { documentResidency } = await import(/* @vite-ignore */ residencyURL) as typeof import("../src/files/documents/document-residency.ts");
       const { projectFilesState } = await import(/* @vite-ignore */ buffersURL) as typeof import("../src/files/documents/files-buffer-state.ts");
-      const buffers = Object.values(projectFilesState(projectId).byKey);
-      return { ...documentResidency.snapshot, bodies: buffers.filter(b => b.content.state === "document" || b.content.state === "source").length,
-        suspended: buffers.filter(b => b.content.state === "suspended").length };
+      const state = projectFilesState(projectId);
+      const buffers = Object.values(state.byKey);
+      const activeBuffer = state.activeKey ? state.byKey[state.activeKey] : undefined;
+      return {
+        ...documentResidency.snapshot,
+        activePath: activeBuffer?.path ?? null,
+        activeState: activeBuffer?.content.state ?? null,
+        activeError: activeBuffer?.loadError ?? null,
+        bodies: buffers.filter(b => b.content.state === "document" || b.content.state === "source").length,
+        suspended: buffers.filter(b => b.content.state === "suspended").length,
+      };
     }, project.id);
     if (heap) await heap.send("HeapProfiler.collectGarbage");
     const memory = heap ? await heap.send("Runtime.getHeapUsage") : undefined;
     samples.push({ ...sample, heap: memory });
+    expect(sample.budget).toBe(configuredBudget);
+    expect(sample.activePath).toBe(name);
+    expect(sample.activeError).toBeNull();
+    expect(["document", "source"]).toContain(sample.activeState);
     expect(sample.acquiring).toBeLessThanOrEqual(2);
     expect(sample.bytes).toBeLessThanOrEqual(sample.budget);
     expect(sample.bodies).toBeLessThan(12);
     if (index >= 6) expect(sample.suspended).toBeGreaterThan(0);
   }
+  await expect(editor).toContainText(lastSentinel);
+  await expect(editor).not.toContainText(firstSentinel);
   // Returning to the first visited tab resumes a suspended document under the same budget.
-  const first = names[0];
-  if (!first) throw new Error("Missing document fixture.");
   const residencyOf = async (name: string) => page.evaluate(async ({ projectId, name }) => {
     const residencyURL = "/src/files/documents/document-residency.ts", buffersURL = "/src/files/documents/files-buffer-state.ts";
     const { documentResidency } = await import(/* @vite-ignore */ residencyURL) as typeof import("../src/files/documents/document-residency.ts");
@@ -106,10 +130,12 @@ modelIndependentWebE2e("hundreds of tabs retain only the admitted document worki
   await expect(firstTab).toHaveAttribute("aria-selected", "true");
   await expect(firstTab).toHaveAttribute("aria-busy", "false");
   await expect(page.getByTestId("files-pane-presentation")).toHaveAttribute("data-pending", "false");
-  await expect(page.locator('[data-testid="files-editor-host"] .cm-content:visible')).toContainText("A bounded document");
+  await expect(editor).toContainText(firstSentinel);
+  await expect(editor).not.toContainText(lastSentinel);
   // The source paints first; the resumed host document follows its adoption.
   await expect.poll(async () => (await residencyOf(first)).state).toBe("document");
   const resumed = await residencyOf(first);
+  expect(resumed.budget).toBe(configuredBudget);
   expect(resumed.bytes).toBeLessThanOrEqual(resumed.budget);
   expect(resumed.bodies).toBeLessThan(12);
   samples.push({ ...resumed, resumed: first });
