@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -133,16 +132,17 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				if hidden && got.Base+got.Primary+got.Branch != "" {
 					t.Errorf("%s: shows text beside a version it cannot show", state)
 				}
-				for side, sideState := range map[string]string{"base": baseState, "project": projectState, "worker": workerState} {
-					for listed, wantState := range map[string]string{"could not read: ": "unread", "too large to show: ": "large"} {
-						names := slices.ContainsFunc(got.Summary, func(line string) bool {
-							list, ok := strings.CutPrefix(line, listed)
-							return ok && slices.Contains(strings.Split(list, ", "), side)
-						})
-						if names != (sideState == wantState) {
-							t.Errorf("%s: %q in %q", state, listed+side, got.Summary)
-						}
-					}
+				want := readyChoice("")
+				switch {
+				case unread:
+					want = readyChoiceUnread
+				case baseState == "large" || projectState == "large" || workerState == "large":
+					want = readyChoiceLarge
+				case opaque:
+					want = readyChoiceOpaque
+				}
+				if got.omitted != want {
+					t.Errorf("%s: omitted %v want %v", state, got.omitted, want)
 				}
 				// The worker's change is told only against a base that is known.
 				told := !hidden && workerState == "read" && (baseState == "read" || baseState == "absent")

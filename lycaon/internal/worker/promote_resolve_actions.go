@@ -186,7 +186,7 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 		}
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
 		if exceedsPromoteTextLimit(project.size) || len(res.Hunks) > 0 && plan.live != nil && exceedsPromoteTextLimit(plan.live.worker.size) {
-			return promoteMutation{}, false, fmt.Errorf("%w for %q: choose keep_theirs, keep_ours, or drop", textfile.ErrRawTooLarge, path)
+			return promoteMutation{}, false, fmt.Errorf("%w for %q", textfile.ErrRawTooLarge, path)
 		}
 		if len(res.Hunks) > 0 {
 			plan.target, err = resolveHunkBytes(ctx, project, path, res.Hunks, shownFiles, store, entry, baseline, plan.live)

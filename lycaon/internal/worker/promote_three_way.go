@@ -33,7 +33,7 @@ type promotePathVerdict struct {
 }
 
 func unreadableMerge(rel string) promotePathVerdict {
-	return promotePathVerdict{unread: true, isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
+	return promotePathVerdict{unread: true, isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable, omitted: readyChoiceUnread}}
 }
 
 func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel string, baseline *workspacebaseline.Reader) (out promotePathVerdict) {
@@ -215,7 +215,7 @@ func assessWholeFile(rel string, base workspacebaseline.File, basePresent bool, 
 		}
 		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
 	}
-	conflict := PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved, baseUnknown: true}
+	conflict := PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved, baseUnknown: true, omitted: readyChoiceLarge}
 	if !worker.exists {
 		conflict.Reason = api.WorkerPromoteReasonBranchMissing
 	}
@@ -344,7 +344,7 @@ func artifactConflict(rel string) PromoteConflict {
 	return PromoteConflict{
 		Path:    rel,
 		Reason:  api.WorkerPromoteReasonArtifact,
-		Summary: []string{"binary or opaque content — host proposes keep_ours, keep_theirs, or drop"},
+		omitted: readyChoiceOpaque,
 	}
 }
 

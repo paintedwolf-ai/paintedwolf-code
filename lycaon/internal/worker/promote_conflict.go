@@ -38,6 +38,7 @@ type PromoteConflict struct {
 	Summary       []string `json:"summary,omitempty"`
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
+	omitted     readyChoice
 }
 
 // baseDelta is what the worker changed since the base, or nothing when no base

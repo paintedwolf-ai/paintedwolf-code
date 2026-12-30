@@ -16,6 +16,8 @@ type readyChoice string
 const (
 	readyChoiceClean        readyChoice = "clean"
 	readyChoiceOpaque       readyChoice = "opaque"
+	readyChoiceLarge        readyChoice = "large"
+	readyChoiceUnread       readyChoice = "unread"
 	readyChoiceSharedTarget readyChoice = "shared_target"
 	readyChoiceOverlapping  readyChoice = "overlapping"
 )
@@ -26,7 +28,7 @@ func buildReadyResolutions(ctx context.Context, assessment PromoteAssessment) ([
 	add := func(ready api.WorkerReadyResolution, choice readyChoice) error {
 		advisory, rendered := advisories[choice]
 		if !rendered {
-			text, err := guidance.RenderGuidance(ctx, "enrich/overlay-ready-advisory", map[string]any{"choice": string(choice)})
+			text, err := guidance.RenderGuidance(ctx, "enrich/overlay-ready-advisory", map[string]any{"choice": string(choice), "actions": choice.actionList()})
 			if err != nil {
 				return fmt.Errorf("render advisory for %s path: %w", choice, err)
 			}
@@ -83,6 +85,9 @@ func readyResolutionForConflict(c PromoteConflict) (api.WorkerReadyResolution, r
 		ConflictTier: tier,
 	}
 	ready.NeedsReview = true
+	if c.omitted != "" {
+		return ready, readyChoice(c.omitted)
+	}
 	return ready, readyChoiceOverlapping
 }
 
@@ -144,7 +149,7 @@ func countOverlappingEditHunks(hunks []api.WorkerMergeHunk) int {
 }
 
 func digestSummaryForConflict(c PromoteConflict, tier api.WorkerPromoteConflictTier) []string {
-	if c.Reason == api.WorkerPromoteReasonSharedTarget {
+	if c.omitted != "" || c.Reason == api.WorkerPromoteReasonSharedTarget {
 		return c.Summary
 	}
 	if tier == api.WorkerPromoteConflictTierLineShift {

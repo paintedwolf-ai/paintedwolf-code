@@ -230,10 +230,7 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 			out, rejErr := reopenStaleLiveReview(ctx, s, work, in.Detail, fresh)
 			return promotePlans{}, nil, out, rejErr
 		}
-		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
-			"job_id": work.overlayID,
-			"reason": err.Error(),
-		})
+		return promotePlans{}, nil, api.WorkerMergeResult{}, s.rejectResolution(ctx, work, validated, resolutionByPath, err)
 	}
 	var choices map[string]checkpoint.ConflictResolution
 	if len(validated) > 0 || len(in.Resolutions) > 0 {
@@ -457,10 +454,7 @@ func (s *MergeService) buildValidatedPromotePlans(
 		if errors.Is(err, errHunkConflictReopen) {
 			return promotePlans{}, nil, api.WorkerMergeResult{}, err
 		}
-		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
-			"job_id": work.overlayID,
-			"reason": err.Error(),
-		})
+		return promotePlans{}, nil, api.WorkerMergeResult{}, s.rejectResolution(ctx, work, validated, resolutionByPath, err)
 	}
 	mergePlans, err := prepareMergeMutations(assessment)
 	if err != nil {

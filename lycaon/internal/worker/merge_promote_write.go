@@ -574,7 +574,15 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 	if opaque && !shared && len(unread) == 0 {
 		out.Reason = api.WorkerPromoteReasonArtifact
 	}
-	if opaque || len(unread)+len(tooLarge) > 0 {
+	switch {
+	case len(unread) > 0:
+		out.omitted = readyChoiceUnread
+	case len(tooLarge) > 0:
+		out.omitted = readyChoiceLarge
+	case opaque:
+		out.omitted = readyChoiceOpaque
+	}
+	if out.omitted != "" {
 		out.Base, out.Primary, out.Branch = "", "", ""
 		return out
 	}
