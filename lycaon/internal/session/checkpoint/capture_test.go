@@ -94,13 +94,13 @@ func TestCheckpointMultiRootSamePathDifferentContentsAndCoverage(t *testing.T) {
 	}
 	op := &sourcerewind.Operation{}
 	// Both folders still match their captured pre-images: coverage passes.
-	if err := CheckCoverage(t.Context(), store.references, proj, "session", []string{"anchor"}, op); err != nil {
+	if err := CheckCoverage(t.Context(), store.stateRoot, store.references, proj, "session", []string{"anchor"}, op); err != nil {
 		t.Fatalf("unchanged multi-root coverage failed: %v", err)
 	}
 
 	// Mutating only root-b must block rewind with root-b/shared.txt, not root-a.
 	writeProjectFile(t, dirB, "shared.txt", "mutated-root-b")
-	err = CheckCoverage(t.Context(), store.references, proj, "session", []string{"anchor"}, op)
+	err = CheckCoverage(t.Context(), store.stateRoot, store.references, proj, "session", []string{"anchor"}, op)
 	var blocked *sourceledger.RewindBlockedError
 	if !errors.As(err, &blocked) {
 		t.Fatalf("expected RewindBlockedError, got %v", err)
@@ -265,6 +265,25 @@ func TestCheckpointIncompleteMarkSurvivesRestartAfterWriteFailure(t *testing.T) 
 	testutil.FailErr(t, "load after restart", err)
 	if !manifest.Truncated {
 		t.Fatal("incomplete checkpoint lost its truncated mark across restart")
+	}
+
+	// Rewind coverage check after restart must refuse with capture_incomplete.
+	proj := &project.Project{Roots: []project.Root{{ID: "root-a", Path: dir}}}
+	covErr := CheckCoverage(t.Context(), baseStore.stateRoot, baseStore.references, proj, "session", []string{"anchor"}, &sourcerewind.Operation{})
+	var blocked *sourceledger.RewindBlockedError
+	if !errors.As(covErr, &blocked) {
+		t.Fatalf("expected RewindBlockedError after restart, got %v", covErr)
+	}
+	if len(blocked.Issues) != 1 || blocked.Issues[0].Code != "capture_incomplete" {
+		t.Fatalf("issues = %+v, want capture_incomplete", blocked.Issues)
+	}
+
+	// MarkTruncated on a missing anchor must NOT write a truncated marker on disk.
+	if err := restartedStore.MarkTruncated(t.Context(), "session", "missing-anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
+		t.Fatalf("MarkTruncated(missing) = %v, want ErrMissing", err)
+	}
+	if restartedStore.hasTruncatedMarker("session", "missing-anchor") {
+		t.Fatal("MarkTruncated wrote a truncated marker for ErrMissing")
 	}
 }
 
