@@ -109,6 +109,14 @@ func TestMutationBrokeParseFixEndsWithCompleteActionAcrossSurfaces(t *testing.T)
 			if strings.HasSuffix(fix, ",") || !strings.HasSuffix(fix, ".") {
 				t.Fatalf("rendered fix ends mid-sentence: %q", fix)
 			}
+			if !strings.Contains(strings.ToLower(fix), "syntax") && !strings.Contains(strings.ToLower(fix), "fix") && !strings.Contains(strings.ToLower(fix), "edit") && !strings.Contains(strings.ToLower(fix), "write") {
+				t.Fatalf("%s: rendered fix lost correction action: %q", tc.name, fix)
+			}
+			hasTee := strings.Contains(fix, "tee")
+			wantTee := tc.commandSurface && tc.teeReachable
+			if hasTee != wantTee {
+				t.Fatalf("%s: fix tee offer = %v, want %v: %q", tc.name, hasTee, wantTee, fix)
+			}
 		})
 	}
 }
