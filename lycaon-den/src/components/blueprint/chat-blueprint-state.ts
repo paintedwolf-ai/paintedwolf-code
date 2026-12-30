@@ -298,15 +298,41 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
   ) => `${targetProjectId}\0${blueprintPath.trim()}\0${runId}\0${clientId}\0${planStamp}`;
   const blueprintKey = (blueprintPath: string) => blueprintKeyForProject(projectId(), blueprintPath);
   const readFor = (path: string) => reads().get(blueprintKey(path));
+  const latestReadValue = (
+    targetProjectId: string,
+    blueprintPath: string,
+    clientId: number,
+    runId?: string,
+  ): Blueprint | undefined => {
+    const prefix = runId !== undefined
+      ? `${targetProjectId}\0${blueprintPath.trim()}\0${runId}\0${clientId}\0`
+      : `${targetProjectId}\0${blueprintPath.trim()}\0`;
+    let latest: Blueprint | undefined;
+    for (const [k, entry] of reads()) {
+      if (!entry.value || !k.startsWith(prefix)) continue;
+      if (runId === undefined) {
+        const parts = k.split("\0");
+        if (parts[3] !== String(clientId)) continue;
+      }
+      latest = entry.value;
+    }
+    return latest;
+  };
+  const displayValueFor = (path: string): Blueprint | undefined => {
+    const exact = readFor(path)?.value;
+    if (exact) return exact;
+    if (blueprintRun()) return undefined;
+    return latestReadValue(projectId(), path, clientIdentity(getLycaonClient()));
+  };
   const name = () => {
     const path = activeBlueprintPath();
-    return path ? readFor(path)?.value?.title ?? null : null;
+    return path ? displayValueFor(path)?.title ?? null : null;
   };
 
-  const blueprintContentFor = (path: string) => readFor(path)?.value?.content ?? null;
+  const blueprintContentFor = (path: string) => displayValueFor(path)?.content ?? null;
 
   const blueprintDisplayContentFor = (path: string) =>
-    readFor(path)?.value?.display_content ?? null;
+    displayValueFor(path)?.display_content ?? null;
 
   const blueprintTasksFor = (path: string): readonly BlueprintTask[] | null => {
     const read = readFor(path);
@@ -480,7 +506,9 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     const key = blueprintKeyForProject(targetProjectId, blueprintPath, runId, clientId, planStamp);
     const seq = (fetchSeq.get(key) ?? 0) + 1;
     fetchSeq.set(key, seq);
-    const cached = reads().get(key)?.value;
+    const cached =
+      reads().get(key)?.value ??
+      latestReadValue(targetProjectId, blueprintPath, clientId, runId);
     const publish = (read: BlueprintRead) => {
       if (fetchSeq.get(key) === seq && getLycaonClient() === client) {
         setReads(prior => new Map(prior).set(key, read));

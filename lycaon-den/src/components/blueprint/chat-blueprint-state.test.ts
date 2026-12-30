@@ -123,7 +123,15 @@ function createBlueprintState(overrides: {
 describe("createChatBlueprintState", () => {
   it.each(["approved", "canceled", "complete", "replaced"] as const)("clears revision warnings when review is %s", async (transition) => {
     const [run, setRun] = createSignal<WorkflowRun>({ ...planRun, ui: { ...planUi, plan_revision_at: "r1" } });
-    const { state, dispose } = createBlueprintState({ catalogRun: run });
+    const { state, dispose } = createBlueprintState({
+      catalogRun: run,
+      appStore: minimalStore({
+        currentSession: {
+          id: "sess-1",
+          project_id: "project-1",
+        } as AppStore["state"]["currentSession"],
+      }),
+    });
     try {
       await Promise.resolve();
       setRun({ ...run(), ui: { ...planUi, ...run().ui, plan_revision_at: "r2" } });
@@ -151,7 +159,15 @@ describe("createChatBlueprintState", () => {
       ...planRun,
       ui: { ...planUi, human_approval_awaiting: false, blueprint_missing: ["Goal", "Approach"] },
     });
-    const { state, dispose } = createBlueprintState({ catalogRun: run });
+    const { state, dispose } = createBlueprintState({
+      catalogRun: run,
+      appStore: minimalStore({
+        currentSession: {
+          id: "sess-1",
+          project_id: "project-1",
+        } as AppStore["state"]["currentSession"],
+      }),
+    });
     try {
       await Promise.resolve();
       for (const name of ["Goal", "Approach"]) expect(state.blueprintWarningFor(BLUEPRINT_PATH)).toContain(name);
@@ -312,7 +328,15 @@ describe("createChatBlueprintState", () => {
   it("follows the run blueprint_path when the host retargets", () => {
     const nextPath = overlayRel("blueprints", "ship-it.md");
     const [run, setRun] = createSignal<WorkflowRun | null>(planRun);
-    const { state, dispose } = createBlueprintState({ catalogRun: run });
+    const { state, dispose } = createBlueprintState({
+      catalogRun: run,
+      appStore: minimalStore({
+        currentSession: {
+          id: "sess-1",
+          project_id: "project-1",
+        } as AppStore["state"]["currentSession"],
+      }),
+    });
     expect(state.selectedBlueprintPath()).toBe(BLUEPRINT_PATH);
     flush(() => setRun({ ...planRun, blueprint_path: nextPath } as WorkflowRun));
     expect(state.selectedBlueprintPath()).toBe(nextPath);
@@ -324,7 +348,15 @@ describe("createChatBlueprintState", () => {
       ...planRun,
       ui: { human_approval_awaiting: false },
     } as WorkflowRun);
-    const { state, dispose } = createBlueprintState({ catalogRun: run });
+    const { state, dispose } = createBlueprintState({
+      catalogRun: run,
+      appStore: minimalStore({
+        currentSession: {
+          id: "sess-1",
+          project_id: "project-1",
+        } as AppStore["state"]["currentSession"],
+      }),
+    });
     expect(state.reviewOpen()).toBe(false);
     flush(() => setRun({ ...planRun, ui: { human_approval_awaiting: true } } as WorkflowRun));
     expect(state.reviewOpen()).toBe(true);
@@ -741,7 +773,15 @@ describe("createChatBlueprintState", () => {
       id: "run-1",
       ui: { ...planUi, plan_revision_at: undefined },
     } as WorkflowRun);
-    const { state, dispose } = createBlueprintState({ catalogRun: run });
+    const { state, dispose } = createBlueprintState({
+      catalogRun: run,
+      appStore: minimalStore({
+        currentSession: {
+          id: "sess-1",
+          project_id: "project-1",
+        } as AppStore["state"]["currentSession"],
+      }),
+    });
     await vi.waitFor(() => expect(state.inlineApprovalFor(BLUEPRINT_PATH)).toBe("ready"));
     expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan A\n");
 
@@ -770,6 +810,12 @@ describe("createChatBlueprintState", () => {
     } as never);
     const errors: unknown[] = [];
     const { state, dispose } = createBlueprintState({
+      appStore: minimalStore({
+        currentSession: {
+          id: "sess-1",
+          project_id: "project-1",
+        } as AppStore["state"]["currentSession"],
+      }),
       withWorkflow: (fn) => void fn().catch((err) => errors.push(err)),
     });
     await vi.waitFor(() => expect(state.inlineApprovalFor(BLUEPRINT_PATH)).toBe("ready"));
