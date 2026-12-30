@@ -18,7 +18,7 @@ import (
 // ResolveEffectReach classifies declared action destinations.
 func ResolveEffectReach(tool string, args map[string]any, projectDir string, roots []string) string {
 	cmd := CommandTextForTool(tool, args)
-	processes := commandProcesses(cmd, nil)
+	processes := observedProcesses(nil, cmd, nil, projectDir)
 	if len(processes) < 2 {
 		return resolveCommandEffectReach(tool, cmd, args, projectDir, roots)
 	}
