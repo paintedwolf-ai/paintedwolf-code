@@ -136,7 +136,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		r.cacheCurrentFindings(scanCtx, job, contract, result)
 	}
 	coverage := scanoutput.CoverageForResult(result, job.SourceCaptureQuality, job.SourceAdmissionMode)
-	r.compareWithBase(scanCtx, job, contract, result)
+	baseDelta := r.compareWithBase(scanCtx, job, contract, result)
 	if !r.ingestScanResult(ctx, job, result, contract) {
 		return
 	}
@@ -169,7 +169,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		}
 		updated = job
 	}
-	r.recordFindingHistory(ctx, updated)
+	r.recordFindingHistoryWithBase(ctx, updated, baseDelta)
 	r.notifyTerminal(ctx, updated)
 }
 
