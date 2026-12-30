@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -52,6 +53,7 @@ func TestPreRunStageDecisionsFollowTheStageIdentity(t *testing.T) {
 	executor.Approvals.SetCheckpointManager(t.Context(), &asyncHITL{requested: make(chan struct{}, 1)}, &countingApprovalGate{})
 	root := t.TempDir()
 	checked, decided, entryDecisions := 0, 0, -1
+	checkedNames := map[string]bool{}
 	for _, spec := range catalog.Commands {
 		resolved, err := commandprogram.ResolveNativeOperations(t.Context(), spec.Name)
 		if err != nil || len(resolved.Operations) != 1 {
@@ -66,16 +68,20 @@ func TestPreRunStageDecisionsFollowTheStageIdentity(t *testing.T) {
 			Identity: tools.InvocationIdentity{SessionID: "task", ToolCallID: "call", Agent: "implement"},
 			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
 		}
-		// A call refused before it runs, such as a bare cd, decides nothing
-		// for its stage.
+		// Only a typed pre-run rejection (such as bare cd) may skip stage execution;
+		// unexpected errors fail the test.
 		if _, err := executor.Invoke(t.Context(), "command", map[string]any{"command": spec.Name}, tc); err != nil {
+			if toolrejection.AsToolReject(err) == nil {
+				t.Fatalf("%q failed with non-rejection error: %v", spec.Name, err)
+			}
 			continue
 		}
 		checked++
+		checkedNames[spec.Name] = true
 		policy.mu.Lock()
 		all := append([]stageDecision(nil), policy.decisions...)
 		policy.mu.Unlock()
-		entryCount := 0
+		entryCount, stageDecided := 0, 0
 		for _, decision := range all {
 			switch {
 			case decision.tool == "command" && decision.bound == "":
@@ -83,15 +89,24 @@ func TestPreRunStageDecisionsFollowTheStageIdentity(t *testing.T) {
 			case decision.entry != "command" || decision.tool != want || decision.bound != want:
 				t.Fatalf("%q stage decided as %+v, want %q bound to %q", spec.Name, decision, want, want)
 			default:
+				stageDecided++
 				decided++
 			}
+		}
+		if stageDecided == 0 {
+			t.Fatalf("%q ran without any pre-run stage decision (decisions=%+v)", spec.Name, all)
 		}
 		if entryDecisions >= 0 && entryCount != entryDecisions {
 			t.Fatalf("%q made %d decisions under the entry, other programs %d", spec.Name, entryCount, entryDecisions)
 		}
 		entryDecisions = entryCount
 	}
-	if checked == 0 || decided == 0 {
+	if checked == 0 || decided < checked {
 		t.Fatalf("%d reached stages ran, %d decided before the run", checked, decided)
+	}
+	for _, mustCheck := range []string{"ls", "pwd"} {
+		if !checkedNames[mustCheck] {
+			t.Fatalf("expected runnable stage %q was not checked", mustCheck)
+		}
 	}
 }
