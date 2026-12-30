@@ -582,6 +582,30 @@ func TestFailedGitAddDoesNotRecordStagedPaths(t *testing.T) {
 	}
 }
 
+func TestNoOpGitAddRecordsOnlyActuallyStagedPaths(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+
+	// Adding an unchanged tracked file is a no-op and must not record it in sessionStaged.
+	noop := h.exec("git", "add", "a.txt")
+	if noop.err != nil || noop.result.Status != 0 {
+		t.Fatalf("git add unchanged a.txt: status=%d err=%v stderr=%q", noop.result.Status, noop.err, noop.stderr)
+	}
+	if got := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root); len(got) != 0 {
+		t.Fatalf("no-op git add on unchanged file recorded %v, want empty", got)
+	}
+
+	// Adding an already-staged file is also a no-op, and keeps that actually staged path recorded.
+	already := h.exec("git", "add", "staged.txt")
+	if already.err != nil || already.result.Status != 0 {
+		t.Fatalf("git add already-staged staged.txt: status=%d err=%v stderr=%q", already.result.Status, already.err, already.stderr)
+	}
+	got := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root)
+	if len(got) != 1 || got[0] != "staged.txt" {
+		t.Fatalf("no-op git add on already-staged file recorded %v, want [staged.txt]", got)
+	}
+}
+
 func TestApplyIndexNonSucceededStageDoesNotRecordStagedPaths(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t)
