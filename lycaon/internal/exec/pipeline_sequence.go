@@ -42,6 +42,7 @@ type sequenceRun struct {
 	timeout *TimeoutError
 
 	interrupted error
+	closures    []bool
 
 	lastExit       int
 	lastPID        int
@@ -68,6 +69,7 @@ func newSequenceRun(
 		stdin:     stdin,
 		waitDelay: waitDelay,
 		waitErrs:  make([]error, len(stages)),
+		closures:  make([]bool, len(stages)),
 		cpu:       make([][2]time.Duration, len(stages)),
 		settled:   make([]int, len(stages)),
 		skipped:   skipped,
@@ -240,6 +242,7 @@ func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 	interrupted, waitErrs := waitWiredStages(ctx, wired)
 	copy(s.waitErrs[group.Start:group.End], waitErrs)
 	for i, stage := range wired {
+		s.closures[group.Start+i] = stage.consumer.expectedClosure(waitErrs[i])
 		if state := stage.cmd.ProcessState; state != nil {
 			s.cpu[group.Start+i] = [2]time.Duration{state.UserTime(), state.SystemTime()}
 		}
@@ -283,7 +286,7 @@ func (s *sequenceRun) recordLaunchFailure(group StageGroup, err error) {
 func (s *sequenceRun) groupExit(group StageGroup) int {
 	statuses := make([]int, 0, group.End-group.Start)
 	for i := group.Start; i < group.End; i++ {
-		if s.stageFailed(group, i) {
+		if s.stageFailed(i) {
 			statuses = append(statuses, exitCodeFromWait(s.waitErrs[i]))
 		}
 	}
@@ -297,7 +300,7 @@ func (s *sequenceRun) lastSignal() string {
 			continue
 		}
 		for i := group.End - 1; i >= group.Start; i-- {
-			if s.stageFailed(group, i) {
+			if s.stageFailed(i) {
 				if exitCodeFromWait(s.waitErrs[i]) != s.lastExit {
 					return ""
 				}
@@ -311,24 +314,11 @@ func (s *sequenceRun) lastSignal() string {
 
 // stageFailed reports a non-zero status, except SIGPIPE ending a stage whose
 // reader finished first: that is a successful early-consumer exit.
-func (s *sequenceRun) stageFailed(group StageGroup, i int) bool {
-	if s.expectedConsumerClosure(group, i) {
+func (s *sequenceRun) stageFailed(i int) bool {
+	if s.closures[i] {
 		return false
 	}
 	return exitCodeFromWait(s.waitErrs[i]) != 0
-}
-
-func (s *sequenceRun) expectedConsumerClosure(group StageGroup, i int) bool {
-	if !group.Final(i) {
-		return killedBySIGPIPE(s.waitErrs[i])
-	}
-	if !s.opts.HostConsumer {
-		return false
-	}
-	if closed, ok := s.call.stdout.(interface{ ConsumerClosed() bool }); ok && !closed.ConsumerClosed() {
-		return false
-	}
-	return killedBySIGPIPE(s.waitErrs[i]) || isConsumerClosedError(s.waitErrs[i])
 }
 
 func isConsumerClosedError(err error) bool {
@@ -398,14 +388,14 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 			}
 			if !s.skipped[i] {
 				code := exitCodeFromWait(s.waitErrs[i])
-				if s.expectedConsumerClosure(group, i) && isConsumerClosedError(s.waitErrs[i]) {
+				if s.closures[i] && !killedBySIGPIPE(s.waitErrs[i]) {
 					code = 0
 				}
 				stageRuns[i].ExitCode = &code
 				stageRuns[i].UserTime, stageRuns[i].SystemTime = s.cpu[i][0], s.cpu[i][1]
 				stageRuns[i].SettledProcesses = s.settled[i]
-				stageRuns[i].Failed = s.stageFailed(group, i)
-				stageRuns[i].expectedConsumerClosure = s.expectedConsumerClosure(group, i)
+				stageRuns[i].Failed = s.stageFailed(i)
+				stageRuns[i].expectedConsumerClosure = s.closures[i]
 			}
 		}
 	}
@@ -453,7 +443,7 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 	for _, group := range s.groups {
 		for i := group.Start; i < group.End; i++ {
 			err := s.waitErrs[i]
-			if s.skipped[i] || err == nil || errors.Is(err, osexec.ErrWaitDelay) || s.expectedConsumerClosure(group, i) {
+			if s.skipped[i] || err == nil || errors.Is(err, osexec.ErrWaitDelay) || s.closures[i] {
 				continue
 			}
 			var exitErr *osexec.ExitError

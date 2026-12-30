@@ -227,8 +227,8 @@ type wiredStage struct {
 	guard   runGuard
 	cleanup func()
 	// stdout is the read end of the pipe into the next stage.
-	stdout *os.File
-	// pipeWriter is the parent's copy of the pipe's write end, closed once the stage starts.
+	stdout     *os.File
+	consumer   *consumerWriter
 	pipeWriter *os.File
 }
 
@@ -383,6 +383,20 @@ func wirePipelineStages(
 		}
 		cmd.Stdout = stageSinkWriter(stage.Streams.StdoutSink(), wired[i].pipeWriter, call, files)
 		cmd.Stderr = stageSinkWriter(stage.Streams.StderrSink(), wired[i].pipeWriter, call, files)
+		if writer := wired[i].pipeWriter; writer != nil {
+			sink := &consumerWriter{dest: writer, pipe: writer}
+			if cmd.Stdout == writer {
+				cmd.Stdout = sink
+				wired[i].consumer = sink
+			}
+			if cmd.Stderr == writer {
+				cmd.Stderr = sink
+				wired[i].consumer = sink
+			}
+		} else if opts.HostConsumer && stage.Streams.StdoutSink().Kind == argv.SinkStdout && cmd.Stdout != nil {
+			wired[i].consumer = &consumerWriter{dest: cmd.Stdout}
+			cmd.Stdout = wired[i].consumer
+		}
 	}
 	return wired, nil
 }
@@ -415,11 +429,12 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 			err = wired[i].cmd.Start()
 		}
 		if err != nil {
+			closePipelineReaders(wired)
 			killWired(wired[:i])
 			reapWired(wired[:i])
 			return err
 		}
-		if wired[i].pipeWriter != nil {
+		if wired[i].pipeWriter != nil && wired[i].consumer == nil {
 			_ = wired[i].pipeWriter.Close()
 			wired[i].pipeWriter = nil
 		}
@@ -428,6 +443,7 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 			err = plan.confirmStage(ctx, wired[i].cmd, firstStage+i)
 		}
 		if err != nil {
+			closePipelineReaders(wired)
 			killWired(wired[:i+1])
 			reapWired(wired[:i+1])
 			return err
@@ -440,13 +456,7 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 			started(pid)
 		}
 	}
-	// Parent pipe handles must close after every stage starts.
-	for i := range wired {
-		if wired[i].stdout != nil {
-			_ = wired[i].stdout.Close()
-			wired[i].stdout = nil
-		}
-	}
+	closePipelineReaders(wired)
 	return nil
 }
 
@@ -470,6 +480,9 @@ func waitWiredStages(runCtx context.Context, wired []wiredStage) (interrupted er
 		var stages sync.WaitGroup
 		for i := range wired {
 			stages.Go(func() {
+				if pipe := wired[i].pipeWriter; pipe != nil {
+					defer func() { _ = pipe.Close() }()
+				}
 				if wired[i].guard != nil {
 					waitErrs[i] = wired[i].guard.wait(wired[i].cmd)
 				} else {
