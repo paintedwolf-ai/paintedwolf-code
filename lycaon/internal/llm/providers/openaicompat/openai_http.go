@@ -232,7 +232,7 @@ func (p *Provider) streamChatCompletionFromResponse(ctx context.Context, req mod
 		entry, _ := p.ModelEntry(model)
 		maxTokens := p.resolveRequestControls(req, model, controlOpts{}).MaxTokens
 		if len(toolAcc) > 0 {
-			toolCalls, toolDiags := providerwire.CollectToolCallsWithDiagnostics(toolAcc, finishReason == string(openai.FinishReasonLength), true)
+			toolCalls, toolDiags := providerwire.CollectToolCallsWithDiagnostics(toolAcc, failure.IsOutputLimitFinishReason(finishReason), true)
 			var truncErr error
 			if failure.IsOutputLimitFinishReason(finishReason) && modelcall.HasTruncatedToolCall(toolCalls) {
 				truncErr = modelcall.NewOutputTruncatedError(p.id, model, finishReason, usage, maxTokens, entry, toolCalls, toolDiags)
