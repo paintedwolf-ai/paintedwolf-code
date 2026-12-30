@@ -8,6 +8,19 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
+// offenderIdentityKeyField carries the full, untruncated offender identity so
+// stuck-loop detection distinguishes changes beyond the display sample cap.
+const offenderIdentityKeyField = "offenders_identity_key"
+
+func offenderIdentityKey(offenders []string) string {
+	var b strings.Builder
+	for _, tok := range offenders {
+		tok = strings.TrimSpace(tok)
+		fmt.Fprintf(&b, "%d:%s;", len(tok), tok)
+	}
+	return b.String()
+}
+
 // GroundingOffenderKey fingerprints a grounding reject for stuck-loop detection.
 // Citations-required keys are Code-only: the offender count drifts as the ledger grows.
 func GroundingOffenderKey(code string, data map[string]any) string {
@@ -20,6 +33,9 @@ func GroundingOffenderKey(code string, data map[string]any) string {
 	}
 	// A repair's own target IDs change between attempts; its values do not.
 	if key, ok := data[citationRepairKeyField].(string); ok {
+		return code + ":" + key
+	}
+	if key, ok := data[offenderIdentityKeyField].(string); ok && key != "" {
 		return code + ":" + key
 	}
 	sample, _ := data["offenders_sample"].(string)

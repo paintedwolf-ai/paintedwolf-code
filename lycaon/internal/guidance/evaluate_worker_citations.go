@@ -616,9 +616,10 @@ func GroundingHintData(offenders []string, ev evidence.Ledger) map[string]any {
 func OffenderHintData(offenders []string) map[string]any {
 	report := FormatOffenderReport(offenders)
 	return map[string]any{
-		"offender_count":    report.Count,
-		"offenders_sample":  report.Sample,
-		"offenders_omitted": report.Omitted,
+		"offender_count":         report.Count,
+		"offenders_sample":       report.Sample,
+		"offenders_omitted":      report.Omitted,
+		offenderIdentityKeyField: offenderIdentityKey(offenders),
 	}
 }
 
