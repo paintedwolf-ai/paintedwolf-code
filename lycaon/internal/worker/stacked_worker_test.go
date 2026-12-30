@@ -180,9 +180,14 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	testutil.FailErr(t, "coordinator", err)
 	claims, err := coordinator.ListClaims()
 	testutil.FailErr(t, "claims", err)
+	childRound, hasChildRound, err := workerrecords.New(fixture.db).RoundByJob(t.Context(), child.ID)
+	testutil.FailErr(t, "lookup child round", err)
+	isChildHolder := func(workerID string) bool {
+		return workerID == child.ID || (hasChildRound && workerID == childRound.WorkerID)
+	}
 	pinned := false
 	for _, claim := range claims {
-		pinned = pinned || (claim.Kind == recovery.ClaimStackedChild && (claim.WorkerID == child.ID || claim.WorkerID == child.WorkerRecordID))
+		pinned = pinned || (claim.Kind == recovery.ClaimStackedChild && isChildHolder(claim.WorkerID))
 	}
 	if !pinned {
 		t.Fatalf("child holds no retention on its parent: %+v", claims)
@@ -200,7 +205,7 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	claims, err = coordinator.ListClaims()
 	testutil.FailErr(t, "released claims", err)
 	for _, claim := range claims {
-		if claim.Kind == recovery.ClaimStackedChild && (claim.WorkerID == unchanged.ID || claim.WorkerID == unchanged.WorkerRecordID) {
+		if claim.Kind == recovery.ClaimStackedChild && isChildHolder(claim.WorkerID) {
 			t.Fatalf("unchanged child kept its parent claim: %+v", claim)
 		}
 	}
@@ -560,9 +565,11 @@ func TestClosedParentFolderRollsBackWhenChildCannotBeRead(t *testing.T) {
 		testutil.FailErr(t, "open child's folder", err)
 		cw.writeBytes("before/child", []byte("later"))
 	})
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = 'stacked-coord' WHERE id IN (?, ?)`, task.ID, child.ID)
+	testutil.FailErr(t, "bind parent session for child rebase", err)
 	svc := newMergeServiceForFixture(t, f)
 	svc.Sessions = overlayPendingSessionLister{queue: f.queue, ids: []string{child.ID}}
-	_, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
+	_, err = svc.PromoteOverlay(t.Context(), "stacked-coord", task.ID, api.PromoteOverlayInput{})
 	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), child.ID) {
 		t.Errorf("expected unreadable child %s, got %v", child.ID, err)
 	}

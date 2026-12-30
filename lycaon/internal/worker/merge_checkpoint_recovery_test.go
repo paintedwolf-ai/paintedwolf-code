@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -264,7 +265,7 @@ func checkInterruptedLanding(t *testing.T, stacked bool) {
 		t.Fatalf("wrong choice: checkpoint %q with parents %v", manifest.CheckpointID, manifest.ParentCheckpoints)
 	}
 	capture := &withdrawRecord{path: filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), enginepaths.WorkerRecord.Name())}
-	svc := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, DataDir: t.TempDir(), Workspace: f.manager, Captures: capture}
+	svc := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, Lanes: &WorkerLanes{Records: workerrecords.New(f.db)}, DataDir: t.TempDir(), Workspace: f.manager, Captures: capture}
 	result, err := svc.PromoteOverlay(ctx, "", task.ID, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "withdraw the selected record", capture.err)
 	if !capture.done || !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) || result.Status == api.WorkerMergeStatusMerged {

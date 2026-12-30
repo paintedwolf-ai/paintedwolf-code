@@ -13,19 +13,27 @@ import (
 
 func baseJobLookup(lanes *WorkerLanes) func(context.Context, *api.WorkerTask) (string, error) {
 	return func(ctx context.Context, t *api.WorkerTask) (string, error) {
-		if lanes == nil || lanes.Records == nil || t == nil {
+		if t == nil {
 			return "", nil
 		}
-		baseRes, err := lanes.Records.BaseResultByJob(ctx, t.ID)
-		if err != nil || baseRes == "" {
-			return "", err
+		if lanes != nil && lanes.Records != nil {
+			baseRes, err := lanes.Records.BaseResultByJob(ctx, t.ID)
+			if err != nil {
+				return "", err
+			}
+			if baseRes != "" {
+				actor := workerrecords.Actor{SessionID: t.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: t.ParentSessionID}
+				ref, err := lanes.Records.ResultAnyState(ctx, actor, baseRes)
+				if err != nil {
+					return "", err
+				}
+				return ref.JobID, nil
+			}
 		}
-		actor := workerrecords.Actor{SessionID: t.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: t.ParentSessionID}
-		ref, err := lanes.Records.ResultAnyState(ctx, actor, baseRes)
-		if err != nil {
-			return "", err
+		if t.Scope != nil {
+			return strings.TrimSpace(t.Scope.BaseOverlayID), nil
 		}
-		return ref.JobID, nil
+		return "", nil
 	}
 }
 

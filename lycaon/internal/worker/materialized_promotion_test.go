@@ -511,9 +511,14 @@ func completedWorkerResult(t *testing.T, source string, work func(branch string)
 	ledger := sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{})
 	queue.Branches.SetBaselineStore(ledger.Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(dataDir, "worker-branches"), selector, workspace.Filesystem{}))
+	jobRoots := []api.WorkerJobRoot{{ID: "root", Label: "root", Path: source, IsPrimary: true}}
+	for _, root := range attached {
+		jobRoots = append(jobRoots, api.WorkerJobRoot{ID: root.ID, Label: root.ID, Path: root.Path})
+	}
 	id, err := queue.Enqueue(ctx, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: source, WorkspaceRootID: "root",
-		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
-		AgentType: "implementer", Prompt: "edit", Brief: "edit",
+		WorkspaceRoots: jobRoots,
+		Scope:          &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+		AgentType:      "implementer", Prompt: "edit", Brief: "edit",
 	})
 	testutil.FailErr(t, "enqueue", err)
 	next, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
