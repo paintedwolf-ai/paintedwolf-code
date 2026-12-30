@@ -2,7 +2,7 @@ emit: banner
 category: informational
 severity: info
 message: >-
-  The file was saved at {{ paintedwolf.path }}{% if paintedwolf.synced %}, but its content could not be confirmed afterwards. Another program may have changed it.{% else %}, but the folder entry could not be confirmed on disk. The file may not survive a power cut.{% endif %}
+  The file was saved at {{ paintedwolf.path }}, but its content could not be confirmed afterwards.{% if paintedwolf.synced %} Another program may have changed it.{% else %} The folder entry could not be confirmed on disk either. The file may not survive a power cut.{% endif %}
 cause: >-
   The file took its name, and a later step of saving it failed.
 why: >-

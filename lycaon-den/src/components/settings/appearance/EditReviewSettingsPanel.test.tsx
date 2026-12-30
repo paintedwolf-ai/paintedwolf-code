@@ -135,6 +135,34 @@ describe("removing project review exceptions", () => {
     return { store, review, replies, view, switchProject: () => setProject(second.id) };
   }
 
+  it("keeps a confirmed removal when an earlier settings save returns", async () => {
+    const project = wireProject("/fixture", "project");
+    const projects = mockProjectsStore([project]);
+    const store = createSettingsStore();
+    const review = {
+      scope: "project" as const, revision: "start",
+      review_paths: [{ path: "old/**" }], owned_review_paths: [{ path: "old/**" }],
+      inherited_review_paths: [], merged_from: ["project"], skips: [{ id: "a", path: "a.go" }],
+    };
+    store.actions.setReview(review);
+    let reply!: (response: typeof review) => void;
+    const updateReviewSettings = vi.fn(() => new Promise<typeof review>((resolve) => { reply = resolve; }));
+    const client = { updateReviewSettings, deleteReviewSkip: async () => undefined };
+    const view = render(() => <EditReviewSettingsPanel alwaysProjectScope projectId={project.id}
+      client={client as never} settingsStore={store} appStore={createAppStore()} projects={projects} />);
+    const input = screen.getByTestId("edit-review-path-0");
+    fireEvent.input(input, { target: { value: "new/**" } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(updateReviewSettings).toHaveBeenCalled());
+    fireEvent.click(within(screen.getByTestId("edit-review-skips")).getByRole("button"));
+    await waitFor(() => expect(store.state.review?.skips).toEqual([]));
+    reply({ ...review, revision: "saved", owned_review_paths: [{ path: "new/**" }],
+      review_paths: [{ path: "new/**" }], skips: [...review.skips, { id: "b", path: "b.go" }] });
+    await waitFor(() => expect(store.state.review?.revision).toBe("saved"));
+    expect(store.state.review?.skips).toEqual([{ id: "b", path: "b.go" }]);
+    view.unmount();
+  });
+
   it("removes only each confirmed file from the current revision, even in reverse order", async () => {
     const { store, review, replies, view } = setup();
     store.actions.setReview({ ...review, revision: "edited", owned_review_paths: [{ path: "new/**" }] });

@@ -144,6 +144,18 @@ export function EditReviewSettingsPanel(props: Props) {
   ) => {
     props.settingsStore.actions.setError(undefined);
     const startClient = props.client;
+    const initialSkips = new Set((currentReview.skips ?? []).map((skip) => skip.id));
+    const applyReview = (response: ReviewSettingsResponse) => {
+      const current = props.settingsStore.state.review;
+      if (!current || initialSkips.size === 0) {
+        props.settingsStore.actions.setReview(response);
+        return;
+      }
+      // A concurrent DELETE can settle while an older PATCH or conflict reload is in flight.
+      const remaining = new Set(current.skips.map((skip) => skip.id));
+      const skips = response.skips.filter((skip) => !initialSkips.has(skip.id) || remaining.has(skip.id));
+      props.settingsStore.actions.setReview({ ...response, skips });
+    };
     inFlightSaves += 1;
     const saveId = ++saveSeq;
     inFlightSaveId = saveId;
@@ -166,7 +178,7 @@ export function EditReviewSettingsPanel(props: Props) {
         if (draftVersion === savedVersion) {
           lastSyncedVersion = savedVersion;
         }
-        props.settingsStore.actions.setReview(updated);
+        applyReview(updated);
       }
     } catch (err) {
       if (activeScopeKey() === saveScopeKey) {
@@ -180,7 +192,7 @@ export function EditReviewSettingsPanel(props: Props) {
                 draftBaseRevision = refreshed.revision;
                 lastSyncedVersion = savedVersion;
               }
-              props.settingsStore.actions.setReview(refreshed);
+              applyReview(refreshed);
             }
           } catch {
             // Keep conflict error visible even if reload fails.
