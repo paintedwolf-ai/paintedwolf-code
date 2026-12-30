@@ -11,6 +11,7 @@ import contextlib
 import difflib
 import hashlib
 import json
+import os
 import pathlib
 import sqlite3
 import subprocess
@@ -286,19 +287,104 @@ def read_sqlite_tables_ro(
     }
 
 
-def read_host_process_table(pids: Iterable[int]) -> dict[str, Any]:
-    """Read live host process table entries keyed by launched PIDs (D4)."""
+def read_host_process_table(
+    pids: Iterable[int] = (),
+    *,
+    marker: str | None = None,
+) -> dict[str, Any]:
+    """Read live host process table entries keyed by launched PIDs or command-line marker (D4)."""
+    if marker is not None:
+        token = str(marker).strip()
+        if not token:
+            return {
+                "available": False,
+                "error": "empty process marker",
+                "marker": token,
+                "queried_pids": [],
+                "alive": {},
+                "missing": [],
+            }
+        try:
+            proc = subprocess.run(
+                ["ps", "-e", "-ww", "-o", "pid=,ppid=,stat=,comm=,args="],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {
+                "available": False,
+                "error": f"ps failed: {exc}",
+                "marker": token,
+                "queried_pids": [],
+                "alive": {},
+                "missing": [],
+            }
+        if proc.returncode != 0:
+            detail = (proc.stderr or "").strip() or f"exit status {proc.returncode}"
+            return {
+                "available": False,
+                "error": f"ps failed: {detail}",
+                "marker": token,
+                "queried_pids": [],
+                "alive": {},
+                "missing": [],
+            }
+        self_pid = os.getpid()
+        alive: dict[str, dict[str, Any]] = {}
+        for line in proc.stdout.splitlines():
+            parts = line.strip().split(None, 4)
+            if len(parts) >= 5 and parts[0].isdigit():
+                pid_int = int(parts[0])
+                if pid_int == self_pid:
+                    continue
+                args_str = parts[4]
+                if token in args_str:
+                    alive[parts[0]] = {
+                        "pid": pid_int,
+                        "ppid": int(parts[1]) if parts[1].isdigit() else None,
+                        "stat": parts[2],
+                        "comm": parts[3],
+                        "args": args_str,
+                    }
+        return {
+            "available": True,
+            "marker": token,
+            "queried_pids": [],
+            "alive": alive,
+            "missing": [],
+        }
+
     clean_pids = sorted({int(p) for p in pids if int(p) > 0})
     if not clean_pids:
         return {"available": True, "queried_pids": [], "alive": {}, "missing": []}
     pid_arg = ",".join(str(p) for p in clean_pids)
-    proc = subprocess.run(
-        ["ps", "-o", "pid=,ppid=,stat=,comm=,args=", "-p", pid_arg],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    alive: dict[str, dict[str, Any]] = {}
+    try:
+        proc = subprocess.run(
+            ["ps", "-o", "pid=,ppid=,stat=,comm=,args=", "-p", pid_arg],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {
+            "available": False,
+            "error": f"ps failed: {exc}",
+            "queried_pids": clean_pids,
+            "alive": {},
+            "missing": [],
+        }
+    # `ps -p <pids>` exits 1 with empty stderr when none of the requested PIDs exist.
+    if proc.returncode != 0 and (proc.returncode != 1 or bool((proc.stderr or "").strip())):
+        detail = (proc.stderr or "").strip() or f"exit status {proc.returncode}"
+        return {
+            "available": False,
+            "error": f"ps failed: {detail}",
+            "queried_pids": clean_pids,
+            "alive": {},
+            "missing": [],
+        }
+    alive = {}
     for line in proc.stdout.splitlines():
         parts = line.strip().split(None, 4)
         if len(parts) >= 4 and parts[0].isdigit():
