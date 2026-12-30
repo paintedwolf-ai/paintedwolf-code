@@ -51,7 +51,7 @@ func newLedgerFixture(t *testing.T) (*sourceledger.Store, db.Handle, string, too
 
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "p1", SessionID: "s1"},
-		Host:     tools.InvocationHost{SessionOutputDir: outputDir},
+		Host:     tools.InvocationHost{SessionOutputDir: outputDir, RecordsApprovalGate: allowAllApprovalGate{}},
 		Source: tools.InvocationSource{
 			Roots:        []projectroot.RootRef{root},
 			ActiveRootID: "r1",

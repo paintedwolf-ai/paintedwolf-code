@@ -3,6 +3,7 @@ package toolhost
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/png"
@@ -203,11 +204,8 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 			if err != nil {
 				return "", err
 			}
-			var buf strings.Builder
-			for _, f := range res.Files {
-				buf.WriteString(f.Content)
-			}
-			return buf.String(), nil
+			raw, err := json.Marshal(res)
+			return string(raw), err
 		}},
 		{"view_image", "src/allowed/view.png", "src/view.png", `"width":3`, map[string]any{}, page.ViewImageHandler(page.ViewImageDeps{Boundary: boundary})},
 	} {

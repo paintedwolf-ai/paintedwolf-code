@@ -165,7 +165,7 @@ func (l *fittedCycleLedger) Get(id string) (*wire.WorkerTask, bool) {
 
 var _ workeroutcomes.CycleLedger = (*fittedCycleLedger)(nil)
 
-func fittedExecutionReceipt(batch, call, tool, digest, verdict, revision, root string, args map[string]any) wire.Message {
+func fittedExecutionReceipt(batch, call, tool, digest, verdict, revision, root string, args map[string]any, startedAt, settledAt time.Time) wire.Message {
 	receipt := &wire.InvocationReceipt{
 		ID:               "receipt-" + call,
 		Tool:             tool,
@@ -173,6 +173,8 @@ func fittedExecutionReceipt(batch, call, tool, digest, verdict, revision, root s
 		ArgsDigest:       digest,
 		Status:           wire.InvocationStatusCompleted,
 		Invoked:          true,
+		StartedAt:        startedAt,
+		SettledAt:        settledAt,
 		SourceVerdict:    verdict,
 		SourceRevision:   revision,
 		SourceRootDigest: root,
@@ -747,10 +749,15 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 	ctx := t.Context()
 	out := map[string]fittedMetrics{}
 
-	runCheck := func(name, passCall, passRev string) modelcall.CompletionRequest {
+	runCheck := func(name, passCall, passRev string, passAfterEdit bool) modelcall.CompletionRequest {
 		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{Content: "Checked verification state."},
 		}, true)
+		t0 := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+		passStart, passEnd := t0.Add(1500*time.Millisecond), t0.Add(2500*time.Millisecond)
+		if passAfterEdit {
+			passStart, passEnd = t0.Add(4*time.Second), t0.Add(5*time.Second)
+		}
 		err := h.store.Transcript.AppendMessages(ctx, h.sess.ID,
 			wire.Message{ID: "u-chk", Role: wire.MessageRoleUser, Content: "Verify after edit."},
 			wire.Message{
@@ -762,11 +769,11 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 				},
 			},
 			fittedExecutionReceipt("a-chk", "failing", "verify", "d-fail", wire.SourceVerdictFailed, "boot:1", "root",
-				map[string]any{"command": "project-check", "cwd": "."}),
+				map[string]any{"command": "project-check", "cwd": "."}, t0, t0.Add(time.Second)),
 			fittedExecutionReceipt("a-chk", "edit-1", "write", "d-edit", "", "boot:2", "root",
-				map[string]any{"path": "a.go"}),
+				map[string]any{"path": "a.go"}, t0.Add(2*time.Second), t0.Add(3*time.Second)),
 			fittedExecutionReceipt("a-chk", passCall, "verify", "d-pass", wire.SourceVerdictPassed, passRev, "root",
-				map[string]any{"command": "project-check", "cwd": "."}),
+				map[string]any{"command": "project-check", "cwd": "."}, passStart, passEnd),
 		)
 		testutil.FailErr(t, "append check receipts "+name, err)
 		req := runHostContinuation(t, h)
@@ -786,7 +793,7 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 		return parts
 	}
 
-	curReq := runCheck("current_check", "pass-cur", "boot:2")
+	curReq := runCheck("current_check", "pass-cur", "boot:2", true)
 	if parts := execStateParts(curReq); len(parts) != 0 {
 		t.Fatalf("current_check should emit 0 execution_state reminder parts after boot:2 pass, got %d", len(parts))
 	}
@@ -803,7 +810,7 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 		t.Fatal("current_check missing retained typed boot:2 passing receipt in history")
 	}
 
-	staleReq := runCheck("stale_check", "pass-stale", "boot:1")
+	staleReq := runCheck("stale_check", "pass-stale", "boot:1", false)
 	staleParts := execStateParts(staleReq)
 	if len(staleParts) < 2 {
 		t.Fatalf("stale_check expected typed execution_state parts (system + none), got %d", len(staleParts))
