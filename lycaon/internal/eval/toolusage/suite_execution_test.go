@@ -27,7 +27,8 @@ func seedExecutionCapture(t *testing.T, capture, sessionID string) string {
  CREATE TABLE turn_attempt_closeouts(turn_attempt_id,closeout_json);
  CREATE TABLE prompt_submissions(id,session_id,origin,admission_seq,status);
  CREATE TABLE worker_jobs(id,parent_session_id,status,result_json);
- CREATE TABLE worker_outcome_deliveries(worker_job_id);
+ CREATE TABLE worker_results(id,worker_job_id,delivered_at);
+ CREATE TABLE worker_decisions(id,job_id,delivered_at);
  CREATE TABLE checkpoints(session_id,status);
  CREATE TABLE workflow_runs(id,session_id,status,parent_run_id,created_at);
  CREATE TABLE session_model_limits(session_id,response_limit,exhausted_attempt_id);
@@ -99,7 +100,7 @@ func TestSettledExecutionRetainsUnansweredWorkerDecision(t *testing.T) {
 	testutil.FailErr(t, "open decision ledger", err)
 	defer func() { _ = database.Close() }()
 	_, err = database.Exec(`INSERT INTO worker_jobs VALUES ('decision', 'root', 'held', '{"status":"needs_decision"}');
-        INSERT INTO worker_outcome_deliveries VALUES ('decision')`)
+        INSERT INTO worker_decisions VALUES ('dec-1', 'decision', '2026-05-01T00:00:00Z')`)
 	testutil.FailErr(t, "deliver worker decision", err)
 	result := CaseReport{ID: "case", SessionID: "root", Status: "error", Error: "collector disconnected"}
 	testutil.FailErr(t, "collect unfinished decision", settleCapturedExecution(t.Context(), ledger, capture, &result))

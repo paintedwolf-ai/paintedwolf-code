@@ -40,9 +40,15 @@ func TestRecoveryCandidatesCoverEveryWorkerStatus(t *testing.T) {
 				VALUES (?, ?, ?, 'implementer', ?, ?, 'work', 'work', '2026-05-01T12:00:00Z')`,
 				job, testdbseed.DefaultProjectID, parent, string(status), holdReason)
 			testutil.FailErr(t, "insert worker job", err)
-			if delivered {
-				_, err = database.ExecContext(t.Context(), `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at) VALUES (?, '2026-05-01T12:01:00Z')`, job)
-				testutil.FailErr(t, "record delivery", err)
+			if status.IsTerminal() {
+				var deliveredAt any
+				if delivered {
+					deliveredAt = "2026-05-01T12:01:00Z"
+				}
+				_, err = database.ExecContext(t.Context(),
+					`INSERT INTO worker_results (id, worker_job_id, status, created_at, delivered_at) VALUES (?, ?, ?, '2026-05-01T12:00:30Z', ?)`,
+					"res-"+job, job, string(status), deliveredAt)
+				testutil.FailErr(t, "insert worker result", err)
 			}
 			cases = append(cases, candidate{parent: parent, want: !status.IsTerminal() || !delivered})
 		}
@@ -70,7 +76,9 @@ func TestRecoveryCandidatesIncludeFailedAndCanceledPendingOverlays(t *testing.T)
 			VALUES (?, ?, ?, 'implementer', ?, '{"mode":"write"}', 'lane', 'pending', 'work', 'work', '2026-05-01T12:00:00Z')`,
 			job, testdbseed.DefaultProjectID, parent, string(status))
 		testutil.FailErr(t, "insert worker job", err)
-		_, err = database.ExecContext(t.Context(), `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at) VALUES (?, '2026-05-01T12:01:00Z')`, job)
+		_, err = database.ExecContext(t.Context(),
+			`INSERT INTO worker_results (id, worker_job_id, status, created_at, delivered_at) VALUES (?, ?, ?, '2026-05-01T12:00:30Z', '2026-05-01T12:01:00Z')`,
+			"res-"+job, job, string(status))
 		testutil.FailErr(t, "record delivery", err)
 	}
 	parents, err := store.ParentSessionsWithWorkerState(t.Context())

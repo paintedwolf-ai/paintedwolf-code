@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -48,6 +49,7 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error
 	if err := s.queries.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
 		ChildSessionID: decision.ChildSessionID, JobID: decision.WorkerID,
 		DecisionJson: string(raw), CreatedAt: timelayout.Format(time.Now().UTC()),
+		ID: uuid.NewString(),
 	}); err != nil {
 		return err
 	}

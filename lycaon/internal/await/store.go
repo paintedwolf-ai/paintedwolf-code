@@ -165,15 +165,12 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 	if s == nil || s.DB == nil {
 		return nil, nil
 	}
-	var unsettled, settled []any
+	var unsettled []any
 	for _, status := range api.AllWorkerStatusValues() {
-		if status.IsTerminal() {
-			settled = append(settled, string(status))
-		} else {
+		if !status.IsTerminal() {
 			unsettled = append(unsettled, string(status))
 		}
 	}
-	args := append(append([]any{}, unsettled...), settled...)
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT DISTINCT parent_session_id FROM (
 			SELECT wj.parent_session_id
@@ -181,12 +178,10 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 			WHERE COALESCE(wj.parent_session_id, '') != ''
 			  AND wj.status IN (`+sqlPlaceholders(len(unsettled))+`)
 			UNION
-			SELECT wj.parent_session_id
-			FROM worker_jobs wj
-			LEFT JOIN worker_outcome_deliveries wod ON wod.worker_job_id = wj.id
-			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status IN (`+sqlPlaceholders(len(settled))+`)
-			  AND wod.worker_job_id IS NULL
+			SELECT wco.parent_session_id
+			FROM worker_current_outcomes wco
+			WHERE wco.parent_session_id != ''
+			  AND wco.delivered_at IS NULL
 			UNION
 			SELECT wj.parent_session_id
 			FROM worker_results wr
@@ -204,7 +199,7 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 			FROM undecided_worker_overlays
 			WHERE COALESCE(parent_session_id, '') != ''
 		)
-		ORDER BY 1`, args...)
+		ORDER BY 1`, unsettled...)
 	if err != nil {
 		return nil, err
 	}

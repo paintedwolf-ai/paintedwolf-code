@@ -625,8 +625,8 @@ func TestStaleReaderRacingNewOrdinalAndRollbackAtomicity(t *testing.T) {
 	testutil.FailErr(t, "BeginTx", err)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = tx.ExecContext(t.Context(),
-		`INSERT INTO worker_outcome_deliveries(worker_job_id, delivered_at) VALUES(?, ?)`, job1, now)
-	testutil.FailErr(t, "insert phantom delivery in tx", err)
+		`UPDATE worker_results SET delivered_at = ? WHERE worker_job_id = ?`, now, job1)
+	testutil.FailErr(t, "mark phantom delivery in tx", err)
 	_, err = tx.ExecContext(t.Context(),
 		`UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = ?`, now, job2)
 	testutil.FailErr(t, "update job2 in tx", err)
