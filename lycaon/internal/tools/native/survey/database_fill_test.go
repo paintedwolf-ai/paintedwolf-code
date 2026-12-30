@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -25,14 +26,22 @@ func TestWholeQuestionReadsEveryImport(t *testing.T) {
 			tc := testfixture.Context(root)
 			tc.Identity.ProjectID = "p"
 			for i := range total {
-				writeSurveyFixtureFile(t, root, fmt.Sprintf("part%d.py", i), []byte("import decimal\n"))
+				writeSurveyFixtureFile(t, root, fmt.Sprintf("part%d.py", i), fmt.Appendf(nil, "import decimal as part%d_%d\n", total, i))
 			}
 			catalog := sourcecatalog.New()
 			defer func() { testutil.FailErr(t, "drain catalog", catalog.Drain(t.Context())) }()
-			for range 2 {
+			for pass := range 2 {
 				view, source, _ := scopedSource(t, root, tc)
 				view.Catalog = catalog
-				got, ok, err := source.LoadQuestion(t.Context(), []string{"imports"}, relation.Question{})
+				// The shared worker outlives its caller, so it runs without
+				// the question's operation label.
+				var question tsparsetest.Counter
+				before := tsparsetest.Total(workcount.Background)
+				got, ok, err := source.LoadQuestion(question.Count(t.Context()), []string{"imports"}, relation.Question{})
+				shared := tsparsetest.Total(workcount.Background) - before
+				if question.Load() != 0 || pass == 0 && shared == 0 || pass > 0 && shared != 0 {
+					t.Errorf("pass %d made %d shared parses and %d separate parses", pass, shared, question.Load())
+				}
 				testutil.FailErr(t, "all imports", err)
 				if !ok || len(got.Tables["imports"]) != total {
 					t.Fatalf("answered %t with %d of %d imports", ok, len(got.Tables["imports"]), total)

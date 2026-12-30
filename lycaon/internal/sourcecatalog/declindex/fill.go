@@ -33,9 +33,10 @@ func (f *Fill) Wait(ctx context.Context, unread *filefacts.Unread) (int, error) 
 		return 0, nil
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	published := f.published // The worker only appends.
+	f.mu.Unlock()
 	read := 0
-	for _, name := range f.published {
+	for _, name := range published {
 		if unread.Has(name) {
 			read++
 		}

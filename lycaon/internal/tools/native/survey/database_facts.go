@@ -18,8 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// maxUnreadFacts is how many changed files are read before any question. With
-// more of them a question reads those it needs, and the rest is read in the
+// maxUnreadFacts is how many changed files are read ahead for a narrow question.
+// With more it reads those it needs, and the rest is read in the
 // background. A busy machine reads some 50 files a second of VS Code, so this
 // many take under three seconds of the fifteen that a statement has.
 const maxUnreadFacts = 128
@@ -95,10 +95,16 @@ func (v *DatabaseView) readFacts(ctx context.Context, q graph.FactQuestion, read
 	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, true, maxUnreadFacts
 	facts.WaitForFill = q.All
 	var unread *filefacts.Unread
+	var progress *relation.Filling
 	answer := func(s declindex.FactSnapshot) error {
-		unread = s.Reader.Unread
-		if q.All && unread.Left() > 0 {
-			return &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
+		unread, progress = s.Reader.Unread, nil
+		if unread.Left() > 0 {
+			// A narrow read takes the paths it asks for out of Unread
+			// before scanning them. Count only what was already read.
+			progress = &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
+			if q.All {
+				return progress
+			}
 		}
 		files, partial, err := v.storedFiles(s)
 		if err != nil {
@@ -120,31 +126,37 @@ func (v *DatabaseView) readFacts(ctx context.Context, q graph.FactQuestion, read
 	started := false
 	for {
 		res, err := v.Catalog.Trees.ReadFacts(ctx, query, facts, answer)
-		if unread.Left() == 0 {
+		if progress == nil {
 			if res.Retry {
 				v.fillFacts(ctx)
 			}
 			return err
 		}
+		if ctx.Err() != nil {
+			return errors.Join(progress, ctx.Err())
+		}
 		var waiting *relation.Filling
-		if started && errors.As(err, &waiting) {
+		if !errors.As(err, &waiting) {
+			v.fillFacts(ctx)
+			return err
+		}
+		if started {
 			return graph.ErrRevoked
 		}
 		var fill *declindex.Fill
 		fill, started = v.fillFacts(ctx)
-		progress := &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
-		if ctx.Err() != nil {
-			return errors.Join(progress, ctx.Err())
-		}
-		if !errors.As(err, &waiting) || fill == nil {
-			return err
+		if fill == nil {
+			if ctx.Err() != nil {
+				return errors.Join(progress, ctx.Err())
+			}
+			return graph.ErrRevoked
 		}
 		read, stopped := fill.Wait(ctx, unread)
 		if stopped != nil {
 			progress.Read += read
 			return errors.Join(progress, stopped)
 		}
-		unread = nil
+		unread, progress = nil, nil
 	}
 }
 
