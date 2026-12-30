@@ -210,9 +210,13 @@ func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
 	for name, stored := range storedCompletionShapes() {
 		t.Run(name, func(t *testing.T) {
 			queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+			now := time.Now().UTC().Format(time.RFC3339Nano)
 			_, err := queue.store.db.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, result_json, created_at, completed_at) VALUES ('job', ?, 'parent', 'implementer', 'complete', 'work', 'work', ?, ?, ?)`,
-				testdbseed.DefaultProjectID, stored, time.Now().UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
+				testdbseed.DefaultProjectID, stored, now, now)
 			testutil.FailErr(t, "insert settled job", err)
+			_, err = queue.store.db.ExecContext(t.Context(), `INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at) VALUES ('res-job', 'job', 'complete', ?, ?)`,
+				stored, now)
+			testutil.FailErr(t, "insert worker result", err)
 			recorder := &cancellationOutcomeRecorder{}
 			poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 			for range 2 {
@@ -491,5 +495,82 @@ func TestDeliverOutcomeAbsentJobPreservesExistingBehavior(t *testing.T) {
 					summaries.cards.Load(), probe.proofs.Load(), probe.wakes.Load())
 			}
 		})
+	}
+}
+
+type holdingDecisionRecorder struct {
+	onComplete   func(ctx context.Context, jobID string, result api.WorkerResult) error
+	deliveredCnt atomic.Int32
+}
+
+func (r *holdingDecisionRecorder) OnWorkerComplete(ctx context.Context, jobID string, result api.WorkerResult) error {
+	if r.onComplete != nil {
+		return r.onComplete(ctx, jobID, result)
+	}
+	return nil
+}
+
+func (r *holdingDecisionRecorder) OnWorkerFailed(context.Context, string, error) error { return nil }
+
+func (r *holdingDecisionRecorder) OnOutcomeDelivered(context.Context, api.WorkerTask) {
+	r.deliveredCnt.Add(1)
+}
+
+// TestN445DecisionReplacementClearsReceiptAndSkipsStaleAck verifies that
+// replacing a decision (even with identical words) gives it a fresh ID and
+// undelivered receipt, and that a stale in-flight delivery finishing after
+// replacement is a no-op that does not call OnOutcomeDelivered or ack the new
+// decision.
+func TestN445DecisionReplacementClearsReceiptAndSkipsStaleAck(t *testing.T) {
+	ctx := t.Context()
+	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-n445")
+	testdbseed.InsertSession(t, queue.store.db, "child-n445", testdbseed.DefaultProjectID)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := queue.store.db.ExecContext(ctx, `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, result_json, created_at)
+		VALUES ('job-n445', ?, 'parent-n445', 'child-n445', 'implementer', 'held', 'decision', 'work', 'work', '{"status":"needs_decision"}', ?)`,
+		testdbseed.DefaultProjectID, now)
+	testutil.FailErr(t, "insert decision-held job", err)
+
+	q := db.New(queue.store.db)
+	const sameWords = `{"question":"Proceed with option A?","options":["yes","no"]}`
+	testutil.FailErr(t, "upsert first decision", q.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
+		ChildSessionID: "child-n445", JobID: "job-n445", DecisionJson: sameWords, CreatedAt: now, ID: "dec-1",
+	}))
+
+	replaced := false
+	rec := &holdingDecisionRecorder{
+		onComplete: func(ctx context.Context, _ string, _ api.WorkerResult) error {
+			if !replaced {
+				replaced = true
+				// Simulate answering and asking a second question with identical words
+				// before the first delivery acknowledges.
+				testutil.FailErr(t, "upsert second identical decision", q.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
+					ChildSessionID: "child-n445", JobID: "job-n445", DecisionJson: sameWords, CreatedAt: now, ID: "dec-2",
+				}))
+			}
+			return nil
+		},
+	}
+
+	delivery := NewOutcomeDelivery(queue, queue.reads, rec)
+	testutil.FailErr(t, "first deliver (stale ack)", delivery.DeliverPending(ctx))
+	if rec.deliveredCnt.Load() != 0 {
+		t.Fatalf("stale ack called OnOutcomeDelivered %d times, want 0", rec.deliveredCnt.Load())
+	}
+
+	// Second question must still be pending and deliver cleanly on the next pass.
+	pending, err := queue.reads.ListPendingOutcomes(ctx)
+	testutil.FailErr(t, "list pending after replacement", err)
+	if len(pending) != 1 || pending[0].ID != "job-n445" {
+		t.Fatalf("pending after replacement = %+v, want [job-n445]", pending)
+	}
+	testutil.FailErr(t, "second deliver (fresh decision)", delivery.DeliverPending(ctx))
+	if rec.deliveredCnt.Load() != 1 {
+		t.Fatalf("fresh decision OnOutcomeDelivered = %d, want 1", rec.deliveredCnt.Load())
+	}
+	pending, err = queue.reads.ListPendingOutcomes(ctx)
+	testutil.FailErr(t, "list pending after fresh ack", err)
+	if len(pending) != 0 {
+		t.Fatalf("pending after fresh ack = %+v, want empty", pending)
 	}
 }

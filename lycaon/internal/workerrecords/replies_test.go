@@ -456,3 +456,19 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachReplyMetadataRefusesDamagedInconsistentRows(t *testing.T) {
+	f := newFixture(t)
+	w, child := f.workerWithRound(t, "w-damaged-reply", "child-damaged-reply", "job-damaged-reply")
+	q, err := f.store.AppendMessage(t.Context(), child, op("ask-damaged"), w.WorkerID, workerrecords.MessageSpec{
+		Body:       "Need an answer",
+		NeedsReply: true,
+	})
+	testutil.FailErr(t, "append question", err)
+	_, err = f.db.ExecContext(t.Context(), `DELETE FROM worker_reply_requests WHERE worker_id = ? AND seq = ?`, w.WorkerID, q.Seq)
+	testutil.FailErr(t, "delete reply request to simulate damage", err)
+
+	if _, err := f.store.Messages.History(t.Context(), f.coord, w.WorkerID, 0, 20); err == nil {
+		t.Fatal("History succeeded on damaged message with needs_reply=1 and missing worker_reply_requests row")
+	}
+}

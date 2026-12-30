@@ -224,3 +224,23 @@ func TestStatementScopeOnCloseAndNilGuards(t *testing.T) {
 		t.Fatalf("OnClose execution order = %v, want [2 1 3]", order)
 	}
 }
+
+func TestCloseRejectsDropOnExistingColumn(t *testing.T) {
+	catalog, err := Load()
+	if err != nil {
+		t.Fatalf("load catalog: %v", err)
+	}
+	entry := catalog.Relations[WorkerRounds]
+	entry.Fields = append(slices.Clone(entry.Fields), Field{
+		Field: "worker.workerHistoryMessage.reply_state",
+		Drop:  DropDerived,
+	})
+	mutated := Catalog{Relations: map[Name]Entry{}}
+	for k, v := range catalog.Relations {
+		mutated.Relations[k] = v
+	}
+	mutated.Relations[WorkerRounds] = entry
+	if _, err := Close(mutated, compiledTables(), compiledVocabulary()); err == nil {
+		t.Fatal("Close accepted drop on existing column reply_state")
+	}
+}
