@@ -8,15 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	"github.com/lycaon/lycaon/internal/workflow/drafts/draftstest"
-	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 )
 
 func newInternalTestPersister(t *testing.T) (*Persister, *workflowdrafts.SQL) {
@@ -26,7 +23,7 @@ func newInternalTestPersister(t *testing.T) (*Persister, *workflowdrafts.SQL) {
 	agents := orchestration.NewMemoryAgentRegistry()
 	_ = orchestration.LoadRequiredAgentRegistry(context.Background(), agents)
 	store := draftstest.NewStore(t, "sess-1", "s")
-	policy, err := workflowvalidation.LoadPolicy()
+	policy, err := LoadComposePolicy()
 	testutil.FailErr(t, "load workflow validation policy", err)
 	return &Persister{
 		SessionStore: store,
@@ -57,6 +54,16 @@ phases:
       - delegation_closeout_complete
       - evidence_passed:verify
 `
+}
+
+type cancelAtCleanup struct {
+	workflowdrafts.Store
+	cancel context.CancelFunc
+}
+
+func (s cancelAtCleanup) DeletePublished(ctx context.Context, draft workflowdrafts.Record) error {
+	s.cancel()
+	return s.Store.DeletePublished(ctx, draft)
 }
 
 func TestPersistCancellationAndRefusedTriggerFolders(t *testing.T) {
@@ -107,31 +114,29 @@ func TestPersistCancellationAndRefusedTriggerFolders(t *testing.T) {
 	})
 
 	t.Run("canceled after replacement removes draft and keeps new file", func(t *testing.T) {
-		_, store := newInternalTestPersister(t)
+		p, store := newInternalTestPersister(t)
 		projectDir := t.TempDir()
 		body := []byte(testWorkflowManifest("gamma"))
 		testutil.FailErr(t, "seed draft", store.Upsert(t.Context(), "sess-1", body, workflowdrafts.Coordinator, nil))
-		rec, err := store.Get(t.Context(), "sess-1", "gamma", "1.0.0")
-		testutil.FailErr(t, "get draft", err)
-
-		path := ProjectWorkflowOverlayPath("gamma")
-		target := fseffect.Location{
-			Root: filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", "gamma"),
-			Rel:  config.WorkflowManifestName,
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		p.SessionStore = cancelAtCleanup{Store: store, cancel: cancel}
+		var reviewed PersistFile
+		_, err := p.Persist(ctx, PersistRequest{
+			SessionID: "sess-1", ProjectDir: projectDir, WorkflowID: "gamma", Version: "1.0.0", Confirm: true,
+			Review: func(_ context.Context, file PersistFile) error { reviewed = file; return nil },
+		})
+		testutil.FailErr(t, "publish gamma", err)
+		if !errors.Is(ctx.Err(), context.Canceled) || reviewed.Rel != ProjectWorkflowOverlayPath("gamma") || len(reviewed.After) == 0 {
+			t.Fatalf("publication did not reach cleanup with reviewed file %q, context %v", reviewed.Rel, ctx.Err())
 		}
-		testutil.FailErr(t, "publishManifest", publishManifest(t.Context(), projectDir, target, PersistFile{Rel: path, After: body}, nil, nil))
-
-		canceledCtx, cancel := context.WithCancel(t.Context())
-		cancel()
-		testutil.FailErr(t, "deletePublishedDraft with canceled ctx", deletePublishedDraft(canceledCtx, store, path, *rec))
-
-		got, rErr := os.ReadFile(filepath.Join(target.Root, target.Rel))
+		got, rErr := os.ReadFile(filepath.Join(projectDir, reviewed.Rel))
 		testutil.FailErr(t, "read published file", rErr)
-		if string(got) != string(body) {
+		if string(got) != string(reviewed.After) {
 			t.Fatalf("published file content mismatch")
 		}
-		if _, getErr := store.Get(t.Context(), "sess-1", "gamma", "1.0.0"); getErr == nil {
-			t.Fatal("draft still exists after canceled-post-replace cleanup")
+		if _, getErr := store.Get(t.Context(), "sess-1", "gamma", "1.0.0"); !errors.Is(getErr, workflowdrafts.ErrNotFound) {
+			t.Fatalf("draft after publication: %v", getErr)
 		}
 	})
 

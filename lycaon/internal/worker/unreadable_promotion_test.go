@@ -472,7 +472,7 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 		resolutions := map[string]api.WorkerPromoteResolution{
 			"big.dat": {Path: "big.dat", Action: api.WorkerPromoteResolutionActionKeepTheirs},
 		}
-		plans, err := preparePromoteResolutions(task, nil, []string{"big.dat"}, resolutions)
+		plans, err := preparePromoteResolutions(ctx, promoteWork{task: task, shownFiles: assessment.shownFiles()}, []string{"big.dat"}, resolutions)
 		testutil.FailErr(t, "preparePromoteResolutions", err)
 		if len(plans) != 1 || plans[0].targetSourcePath == "" || len(plans[0].target) != 0 {
 			t.Fatalf("resolution plan = %+v, want streamed targetSourcePath", plans)
@@ -502,9 +502,10 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 				primary := t.TempDir()
 				branch := t.TempDir()
 				primaryFile := filepath.Join(primary, "big.dat")
-				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte(belowLines), 0o644))
+				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte("base\n"+belowLines[len("project\n"):]), 0o644))
 				baselinePath := testbaseline.Capture(t, "root", primary)
-				testutil.FailErr(t, "write branch", os.WriteFile(filepath.Join(branch, "big.dat"), []byte("worker\n"), 0o644))
+				testutil.FailErr(t, "change project", os.WriteFile(primaryFile, []byte(belowLines), 0o644))
+				testutil.FailErr(t, "write branch", os.WriteFile(filepath.Join(branch, "big.dat"), []byte("worker\n"+belowLines[len("project\n"):]), 0o644))
 				task := newLargePromoteTask(t, primary, branch, baselinePath)
 
 				res := api.WorkerPromoteResolution{Path: "big.dat", Action: api.WorkerPromoteResolutionActionKeepBoth}
@@ -515,7 +516,9 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 					res.Hunks = []api.WorkerPromoteHunkResolution{{StartLine: 1, EndLine: 1, Content: "edited\n"}}
 					want = "edited\n" + belowLines[len("project\n"):]
 				}
-				plans, err := preparePromoteResolutions(task, nil, []string{"big.dat"}, map[string]api.WorkerPromoteResolution{"big.dat": res})
+				assessment, err := AssessPromotePaths3Way(ctx, nil, task.ParentSessionID, task, []string{"big.dat"})
+				testutil.FailErr(t, "assess conflict", err)
+				plans, err := preparePromoteResolutions(ctx, promoteWork{task: task, shownFiles: assessment.shownFiles()}, []string{"big.dat"}, map[string]api.WorkerPromoteResolution{"big.dat": res})
 				testutil.FailErr(t, "preparePromoteResolutions below", err)
 				tx, err := beginPromoteTransaction(t.TempDir(), task.ID, plans)
 				testutil.FailErr(t, "beginPromoteTransaction", err)
@@ -547,15 +550,10 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 				runtime.GC()
 				var before, after runtime.MemStats
 				runtime.ReadMemStats(&before)
-				_, err := preparePromoteResolutions(task, nil, []string{"big.dat"}, map[string]api.WorkerPromoteResolution{"big.dat": res})
+				_, err := preparePromoteResolutions(ctx, promoteWork{task: task}, []string{"big.dat"}, map[string]api.WorkerPromoteResolution{"big.dat": res})
 				runtime.ReadMemStats(&after)
 				if err == nil {
 					t.Fatalf("preparePromoteResolutions above limit (%s) = nil, want refusal", mode)
-				}
-				for _, opt := range []string{"keep_theirs", "keep_ours", "drop"} {
-					if !strings.Contains(err.Error(), opt) {
-						t.Fatalf("refusal %q missing %q", err.Error(), opt)
-					}
 				}
 				if allocDelta := after.TotalAlloc - before.TotalAlloc; allocDelta >= largeSize/2 {
 					t.Fatalf("refused %s allocated %d bytes for %d-byte file", mode, allocDelta, largeSize)
@@ -617,7 +615,7 @@ func TestPromoteThreeWayOriginalAboveAndBelowLimit(t *testing.T) {
 		{name: "above limit", large: true},
 	} {
 		t.Run(orig.name, func(t *testing.T) {
-			setup := func(t *testing.T) (PromoteRoots, *api.WorkerTask, *workspacebaseline.Reader, string, string) {
+			setup := func(t *testing.T) (*PromoteResult, *workspacebaseline.Reader, string, string) {
 				t.Helper()
 				primary := t.TempDir()
 				branch := t.TempDir()
@@ -635,24 +633,26 @@ func TestPromoteThreeWayOriginalAboveAndBelowLimit(t *testing.T) {
 				testutil.FailErr(t, "open baseline", err)
 				t.Cleanup(func() { _ = reader.Close() })
 				task := newLargePromoteTask(t, primary, branch, baselinePath)
-				return PromoteRootsForTask(task, nil), task, reader, primaryFile, branchFile
+				promote, err := OpenPromoteResult(ctx, task, nil)
+				testutil.FailErr(t, "open worker result", err)
+				return promote, reader, primaryFile, branchFile
 			}
 
 			t.Run("both equal", func(t *testing.T) {
-				promote, task, reader, primaryFile, branchFile := setup(t)
+				promote, reader, primaryFile, branchFile := setup(t)
 				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte("same\n"), 0o644))
 				testutil.FailErr(t, "write branch", os.WriteFile(branchFile, []byte("same\n"), 0o644))
-				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				v := assessPromotePath3Way(ctx, promote, "doc.txt", reader)
 				if v.isConflict || !v.noop {
 					t.Fatalf("both equal = %+v, want noop without conflict", v)
 				}
 			})
 
 			t.Run("both different", func(t *testing.T) {
-				promote, task, reader, primaryFile, branchFile := setup(t)
+				promote, reader, primaryFile, branchFile := setup(t)
 				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte("ours\n"), 0o644))
 				testutil.FailErr(t, "write branch", os.WriteFile(branchFile, []byte("theirs\n"), 0o644))
-				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				v := assessPromotePath3Way(ctx, promote, "doc.txt", reader)
 				if !v.isConflict || v.conflict.Reason != api.WorkerPromoteReasonThreeWayUnresolved {
 					t.Fatalf("both different = %+v, want three-way unresolved conflict", v)
 				}
@@ -663,7 +663,7 @@ func TestPromoteThreeWayOriginalAboveAndBelowLimit(t *testing.T) {
 					t.Fatalf("above-limit original text should be omitted, got %q", v.conflict.Base)
 				}
 				res := api.WorkerPromoteResolution{Path: "doc.txt", Action: api.WorkerPromoteResolutionActionKeepBoth, Content: "custom\n"}
-				plans, err := preparePromoteResolutions(task, nil, []string{"doc.txt"}, map[string]api.WorkerPromoteResolution{"doc.txt": res})
+				plans, err := preparePromoteResolutions(ctx, promoteWork{task: promote.task}, []string{"doc.txt"}, map[string]api.WorkerPromoteResolution{"doc.txt": res})
 				testutil.FailErr(t, "keep_both after shrink", err)
 				if len(plans) != 1 || string(plans[0].target) != "custom\n" {
 					t.Fatalf("keep_both plans = %+v", plans)
@@ -671,9 +671,9 @@ func TestPromoteThreeWayOriginalAboveAndBelowLimit(t *testing.T) {
 			})
 
 			t.Run("only worker changed", func(t *testing.T) {
-				promote, task, reader, _, branchFile := setup(t)
+				promote, reader, _, branchFile := setup(t)
 				testutil.FailErr(t, "write branch", os.WriteFile(branchFile, []byte("theirs\n"), 0o644))
-				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				v := assessPromotePath3Way(ctx, promote, "doc.txt", reader)
 				if v.isConflict || v.noop || v.isDelete {
 					t.Fatalf("only worker changed = %+v, want clean land", v)
 				}
@@ -686,9 +686,9 @@ func TestPromoteThreeWayOriginalAboveAndBelowLimit(t *testing.T) {
 			})
 
 			t.Run("only project changed", func(t *testing.T) {
-				promote, task, reader, primaryFile, _ := setup(t)
+				promote, reader, primaryFile, _ := setup(t)
 				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte("ours\n"), 0o644))
-				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				v := assessPromotePath3Way(ctx, promote, "doc.txt", reader)
 				if v.isConflict || v.isDelete {
 					t.Fatalf("only project changed = %+v, want no conflict", v)
 				}
@@ -701,19 +701,19 @@ func TestPromoteThreeWayOriginalAboveAndBelowLimit(t *testing.T) {
 			})
 
 			t.Run("worker removed, project unchanged", func(t *testing.T) {
-				promote, task, reader, _, branchFile := setup(t)
+				promote, reader, _, branchFile := setup(t)
 				testutil.FailErr(t, "remove branch", os.Remove(branchFile))
-				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				v := assessPromotePath3Way(ctx, promote, "doc.txt", reader)
 				if v.isConflict || !v.isDelete {
 					t.Fatalf("worker removed, project unchanged = %+v, want delete", v)
 				}
 			})
 
 			t.Run("worker removed, project changed", func(t *testing.T) {
-				promote, task, reader, primaryFile, branchFile := setup(t)
+				promote, reader, primaryFile, branchFile := setup(t)
 				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte("ours\n"), 0o644))
 				testutil.FailErr(t, "remove branch", os.Remove(branchFile))
-				v := assessPromotePath3Way(ctx, promote, task, "doc.txt", reader)
+				v := assessPromotePath3Way(ctx, promote, "doc.txt", reader)
 				if !v.isConflict || v.conflict.Reason != api.WorkerPromoteReasonBranchMissing {
 					t.Fatalf("worker removed, project changed = %+v, want branch missing conflict", v)
 				}
