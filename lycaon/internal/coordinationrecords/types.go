@@ -154,6 +154,7 @@ type ReviewSource interface {
 type WorkerRosterSource interface {
 	BoardWorkers(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 	WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
+	JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error)
 	WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error)
 	WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error)
 	WorkerTouchedPaths(ctx context.Context, jobID string) (paths []layeredfs.QualifiedPath, complete bool, err error)

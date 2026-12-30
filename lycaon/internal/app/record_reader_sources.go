@@ -79,6 +79,10 @@ func (s appWorkerRosterSource) WorkerTasks(ctx context.Context, sessionID string
 	return s.tasks.ListBySession(ctx, s.projectID, sessionID)
 }
 
+func (s appWorkerRosterSource) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
+	return s.records.JobStop(ctx, jobID)
+}
+
 func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if s.records == nil || sessionID == "" {

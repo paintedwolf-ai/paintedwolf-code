@@ -382,8 +382,14 @@ func (f *rowsFixture) stop(t *testing.T, call, name, reason string) error {
 	w, err := f.records.Resolve(t.Context(), f.coord, name)
 	testutil.FailErr(t, "resolve "+name, err)
 	var prior any
-	if w.StopRequestedAt != "" {
-		prior = "requested"
+	rounds, err := f.records.Rounds(t.Context(), f.coord, w.ID)
+	testutil.FailErr(t, "list rounds", err)
+	if len(rounds) > 0 {
+		stop, err := f.records.JobStop(t.Context(), rounds[len(rounds)-1].JobID)
+		testutil.FailErr(t, "read prior stop", err)
+		if stop != nil {
+			prior = "requested"
+		}
 	}
 	c := f.store().Begin("coord", call, "coordinator")
 	p, err := c.Propose(t.Context(), "op-"+call, []recordrelations.WriteRequest{{

@@ -71,7 +71,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		if d.IsWorker {
 			// The board counts the coordinator's unread messages.
 			if unread, err = d.unreadForReader(ctx, wid); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		role := "worker"
@@ -117,9 +117,18 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		}
 		latest, found := taskByID[bw.LatestJobID]
 		if bw.LatestJobID != "" && !found || bw.LatestJobID == "" && rec.NextRoundOrdinal > 1 {
-			return nil, fmt.Errorf("worker %s has no job for its last round", wid)
+			return nil, nil, fmt.Errorf("worker %s has no job for its last round", wid)
 		}
 		workerAssignment(&row, rec, latest, taskByID)
+		if latest.ID != "" {
+			stop, err := d.Workers.JobStop(ctx, latest.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if stop != nil {
+				row.Stop, row.StopReason = strPtr("requested"), strPtr(stop.Reason)
+			}
+		}
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })

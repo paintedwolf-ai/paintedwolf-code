@@ -38,6 +38,10 @@ func (s *stubWorkerSource) BoardWorkers(_ context.Context, _ string) ([]api.Boar
 func (s *stubWorkerSource) WorkerTasks(_ context.Context, _ string) ([]api.WorkerTask, error) {
 	return s.tasks, nil
 }
+func (s *stubWorkerSource) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
+	return nil, nil
+}
+
 func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerrecords.Worker, error) {
 	return s.records, nil
 }

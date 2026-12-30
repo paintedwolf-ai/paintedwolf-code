@@ -33,6 +33,10 @@ func (r workerRoster) BoardWorkers(context.Context, string) ([]api.BoardWorker, 
 	return nil, nil
 }
 
+func (r workerRoster) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
+	return nil, nil
+}
+
 func (r workerRoster) WorkerRecords(context.Context, string) ([]workerrecords.Worker, error) {
 	return nil, nil
 }
@@ -218,6 +222,10 @@ func (e emptySources) BoardWorkers(context.Context, string) ([]api.BoardWorker, 
 
 func (e emptySources) WorkerTasks(context.Context, string) ([]api.WorkerTask, error) {
 	return nil, e.err
+}
+
+func (e emptySources) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
+	return nil, nil
 }
 
 func (e emptySources) WorkerRecords(context.Context, string) ([]workerrecords.Worker, error) {
