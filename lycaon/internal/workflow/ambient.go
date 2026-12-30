@@ -36,30 +36,27 @@ func (m *Ambient) StartAmbient(ctx context.Context, sessionID, workflowID, versi
 // an ambient run in a missing phase; a chosen workflow is left by its person.
 // Worker sessions retain their parent's execution scope.
 func (m *Ambient) EnsureSessionWorkflow(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
-	authority, err := m.Sessions.ResolveEffectiveMode(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	run, err := m.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if authority.Mode == api.SessionModeAsk && (run == nil || runstate.IsAmbientRun(run)) {
-		return nil, nil
-	}
-	if run != nil {
-		manifest, err := m.Resolver.ForRun(ctx, run)
-		if err == nil && runstate.IsAmbientRun(run) {
-			_, err = manifest.CurrentPhase(run)
+	for {
+		authority, err := m.Sessions.ResolveEffectiveMode(ctx, sessionID)
+		if err != nil {
+			return nil, err
 		}
-		var missing *workflowdef.PhaseMissingError
-		if !runstate.StoredDefinitionUnusable(err) && !errors.As(err, &missing) {
+		run, err := m.Runs.ActiveBySession(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if authority.Mode == api.SessionModeAsk && (run == nil || runstate.IsAmbientRun(run)) {
+			return nil, nil
+		}
+		if run == nil {
+			break
+		}
+		if !m.Resolver.Unusable(ctx, run) {
 			return run, nil
 		}
 		if err := m.Controls.EndUnusable(ctx, run.ID); err != nil {
 			return nil, err
 		}
-		return m.EnsureSessionWorkflow(ctx, sessionID)
 	}
 	sess, err := m.Sessions.Get(ctx, sessionID)
 	if err != nil {
