@@ -90,6 +90,8 @@ class NixCacheAdapterEdges(unittest.TestCase):
             self.assertEqual(report["closure"], closure)
             self.assertEqual(report["objects"], [{"name": "nix-cache-info"}])
             self.assertEqual(path_info.call_count, 2)
+            self.assertIsNone(path_info.call_args_list[0].kwargs.get("store"))
+            self.assertTrue(str(path_info.call_args_list[1].kwargs.get("store") or "").startswith("file://"))
             self.assertEqual(project.call_count, 2)
             self.assertEqual(verify.call_count, 1)
             self.assertTrue(any(args[0] == "copy" and "--to" in args for args, _ in calls))

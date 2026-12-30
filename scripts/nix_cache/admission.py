@@ -115,14 +115,16 @@ def closure_projection(value: dict, outputs: list[str]) -> dict:
 
 
 def derivation_projection(value: dict, closure: dict, request: dict) -> dict:
-    if not isinstance(value, dict) or set(value) != {"version", "derivations"} or value["version"] != 4 or not isinstance(value["derivations"], dict):
+    if not isinstance(value, dict) or set(value) != {"version", "derivations"} or type(value["version"]) is not int or value["version"] != 4 or not isinstance(value["derivations"], dict):
         raise ValueError("Nix derivation document requires supported schema 4")
     derivations = value["derivations"]
     result = {}
     for output in request["outputs"]:
         path = closure[output]["derivation"]
+        if not isinstance(path, str) or not path:
+            raise ValueError("Nix closure entry lacks a derivation path")
         row = derivations.get(Path(path).name)
-        if not isinstance(row, dict) or row.get("version") != 4 or row.get("system") != request["system"]:
+        if not isinstance(row, dict) or type(row.get("version")) is not int or row.get("version") != 4 or row.get("system") != request["system"]:
             raise RefusalError("derivation-system-mismatch", "Nix output derivation differs from the selected system or supported schema")
         outputs = row.get("outputs")
         if not isinstance(outputs, dict) or not any(
