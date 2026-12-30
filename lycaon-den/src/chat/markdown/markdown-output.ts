@@ -89,12 +89,12 @@ function envelopeOnlyWorkerReport(
   if (!trimmed) return null;
   const direct = decodeWorkerCompletionReport(trimmed);
   if (direct) return direct;
-  const match = JSON_FENCE_RE.exec(trimmed);
-  if (!match?.[1]) return null;
+  const matches = [...trimmed.matchAll(new RegExp(JSON_FENCE_RE.source, "gi"))];
+  if (matches.length !== 1 || !matches[0]?.[1]) return null;
   if (trimmed.replace(new RegExp(JSON_FENCE_RE.source, "gi"), "").trim() !== "") {
     return null;
   }
-  return decodeWorkerCompletionReport(match[1].trim());
+  return decodeWorkerCompletionReport(matches[0][1].trim());
 }
 
 function markdownBulletSection(title: string, items: string[]): string {
