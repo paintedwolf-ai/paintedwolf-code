@@ -9,14 +9,30 @@ import (
 	"time"
 )
 
-func (crawler *Crawler) fetchSitemapLinks(ctx context.Context, sitemapURL string, depth int, rankPhrases []string) []siteIndexLink {
-	if depth <= 0 || sitemapURL == "" {
-		return nil
+type cachedSitemap struct {
+	isIndex  bool
+	children []siteIndexLink
+	links    []siteIndexLink
+}
+
+type siteIndexBase struct {
+	robotsBody  string
+	sitemapURLs []string
+	staticLinks []indexCandidate
+	hubLinks    []indexCandidate
+}
+
+func (crawler *Crawler) loadSitemap(ctx context.Context, sitemapURL string) (cachedSitemap, bool) {
+	if crawler.sitemaps != nil {
+		if entry, ok := crawler.sitemaps.get(sitemapURL); ok {
+			return entry, true
+		}
 	}
 	body, err := crawler.fetchTextURL(ctx, sitemapURL)
 	if err != nil {
-		return nil
+		return cachedSitemap{}, false
 	}
+	var entry cachedSitemap
 	if strings.Contains(body, "<sitemapindex") {
 		var idx struct {
 			Sitemaps []struct {
@@ -25,11 +41,8 @@ func (crawler *Crawler) fetchSitemapLinks(ctx context.Context, sitemapURL string
 			} `xml:"sitemap"`
 		}
 		if err := xml.Unmarshal([]byte(body), &idx); err != nil {
-			return nil
+			return cachedSitemap{}, false
 		}
-		// Query-relevant child sitemaps first (a "/sitemap-reviews.xml" section
-		// beats yesterday's news dump for a review query), then recency, so the
-		// per-site fetch budget is spent on the sections most likely to match.
 		children := make([]siteIndexLink, 0, len(idx.Sitemaps))
 		for _, sm := range idx.Sitemaps {
 			loc := strings.TrimSpace(sm.Loc)
@@ -37,10 +50,68 @@ func (crawler *Crawler) fetchSitemapLinks(ctx context.Context, sitemapURL string
 				continue
 			}
 			children = append(children, siteIndexLink{URL: loc, Title: sitemapTitle(loc), Date: parseWebDate(sm.LastMod)})
+			if len(children) >= maxSitemapRawLinks {
+				break
+			}
 		}
+		entry = cachedSitemap{isIndex: true, children: children}
+	} else {
+		var set struct {
+			URLs []struct {
+				Loc     string `xml:"loc"`
+				LastMod string `xml:"lastmod"`
+				// Extension metadata improves ranking beyond the URL slug.
+				News struct {
+					Title   string `xml:"title"`
+					PubDate string `xml:"publication_date"`
+				} `xml:"news"`
+			} `xml:"url"`
+		}
+		if err := xml.Unmarshal([]byte(body), &set); err != nil {
+			return cachedSitemap{}, false
+		}
+		links := make([]siteIndexLink, 0, len(set.URLs))
+		for _, u := range set.URLs {
+			loc := strings.TrimSpace(u.Loc)
+			if loc == "" {
+				continue
+			}
+			title := strings.TrimSpace(u.News.Title)
+			if title == "" {
+				title = sitemapTitle(loc)
+			}
+			date := parseWebDate(u.LastMod)
+			if date.IsZero() {
+				date = parseWebDate(u.News.PubDate)
+			}
+			links = append(links, siteIndexLink{URL: loc, Title: title, Date: date})
+			if len(links) >= maxSitemapRawLinks {
+				break
+			}
+		}
+		entry = cachedSitemap{links: links}
+	}
+	if crawler.sitemaps != nil && ctx.Err() == nil && (len(entry.children) > 0 || len(entry.links) > 0) {
+		crawler.sitemaps.put(sitemapURL, entry)
+	}
+	return entry, true
+}
+
+func (crawler *Crawler) fetchSitemapLinks(ctx context.Context, sitemapURL string, depth int, rankPhrases []string) []siteIndexLink {
+	if depth <= 0 || sitemapURL == "" {
+		return nil
+	}
+	entry, ok := crawler.loadSitemap(ctx, sitemapURL)
+	if !ok {
+		return nil
+	}
+	if entry.isIndex {
+		// Query-relevant child sitemaps first (a "/sitemap-reviews.xml" section
+		// beats yesterday's news dump for a review query), then recency, so the
+		// per-site fetch budget is spent on the sections most likely to match.
 		var out []siteIndexLink
 		loaded := 0
-		for _, child := range rankSiteLinks(children, rankPhrases) {
+		for _, child := range rankSiteLinks(entry.children, rankPhrases) {
 			if loaded >= maxSitemapChildPages {
 				break
 			}
@@ -53,37 +124,7 @@ func (crawler *Crawler) fetchSitemapLinks(ctx context.Context, sitemapURL string
 		}
 		return ranked
 	}
-	var set struct {
-		URLs []struct {
-			Loc     string `xml:"loc"`
-			LastMod string `xml:"lastmod"`
-			// Extension metadata improves ranking beyond the URL slug.
-			News struct {
-				Title   string `xml:"title"`
-				PubDate string `xml:"publication_date"`
-			} `xml:"news"`
-		} `xml:"url"`
-	}
-	if err := xml.Unmarshal([]byte(body), &set); err != nil {
-		return nil
-	}
-	out := make([]siteIndexLink, 0, len(set.URLs))
-	for _, u := range set.URLs {
-		loc := strings.TrimSpace(u.Loc)
-		if loc == "" {
-			continue
-		}
-		title := strings.TrimSpace(u.News.Title)
-		if title == "" {
-			title = sitemapTitle(loc)
-		}
-		date := parseWebDate(u.LastMod)
-		if date.IsZero() {
-			date = parseWebDate(u.News.PubDate)
-		}
-		out = append(out, siteIndexLink{URL: loc, Title: title, Date: date})
-	}
-	ranked := rankSiteLinks(out, rankPhrases)
+	ranked := rankSiteLinks(entry.links, rankPhrases)
 	if len(ranked) > maxSitemapCached {
 		ranked = ranked[:maxSitemapCached]
 	}
@@ -202,8 +243,10 @@ const (
 	// siteIndexCacheTTL amortizes the crawl across a research session: agents
 	// issue bursts of queries over the same hosts, and sitemaps/feeds do not
 	// change minute-to-minute.
-	siteIndexCacheTTL      = 15 * time.Minute
-	siteIndexCacheMaxHosts = 64
+	siteIndexCacheTTL          = 15 * time.Minute
+	siteIndexCacheMaxHosts     = 64
+	siteSitemapCacheMaxEntries = 512
+	maxSitemapRawLinks         = 10000
 )
 
 // indexCandidate is a page URL discovered from a site index.
@@ -231,24 +274,36 @@ type siteIndexLink struct {
 	Date  time.Time
 }
 
-// discoverSiteIndexes crawls one site's published indexes. Primary probes
-// (robots.txt, llms.txt, /sitemap.xml, homepage) fire concurrently; robots
-// filtering applies after collection. Sites with no published index fall back
-// to the homepage's own links.
-func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string, rankPhrases []string) []indexCandidate {
-	ctx, cancel := context.WithTimeout(ctx, siteCrawlTimeout)
-	defer cancel()
+func filterLinksByRobots(robotsBody string, links []siteIndexLink, source candidateSource) []indexCandidate {
+	var out []indexCandidate
+	for _, link := range links {
+		if !urlAllowedByRobots(robotsBody, link.URL) {
+			continue
+		}
+		out = append(out, indexCandidate{
+			Title:  link.Title,
+			URL:    link.URL,
+			Notes:  link.Notes,
+			Source: source,
+			Date:   link.Date,
+		})
+	}
+	return out
+}
 
+func (crawler *Crawler) fetchSiteIndexBase(ctx context.Context, siteBase string) siteIndexBase {
 	type probeResult struct {
 		links  []siteIndexLink
 		source candidateSource
 	}
 
 	var (
-		wg         sync.WaitGroup
-		mu         sync.Mutex
-		results    []probeResult
-		robotsBody string
+		wg           sync.WaitGroup
+		mu           sync.Mutex
+		results      []probeResult
+		robotsBody   string
+		sitemapURLs  []string
+		homepageBody string
 	)
 	collect := func(links []siteIndexLink, source candidateSource) {
 		if len(links) == 0 {
@@ -259,8 +314,7 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 		mu.Unlock()
 	}
 
-	var homepageBody string
-	wg.Add(4)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		robotsBody = crawler.fetchRobotsTxt(ctx, siteBase)
@@ -270,9 +324,6 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 			crawler.storeRobotsBody(h, robotsBody)
 			crawler.politeSetCrawlDelay(h, robotsCrawlDelay(robotsBody))
 		}
-		// Sitemaps declared in robots.txt are fetched once robots arrives; the
-		// default /sitemap.xml probe already runs concurrently below.
-		var inner sync.WaitGroup
 		fetched := 0
 		for _, sm := range robotsSitemapURLs(robotsBody, siteBase) {
 			if strings.EqualFold(strings.TrimRight(sm, "/"), siteBase+"/sitemap.xml") {
@@ -282,21 +333,12 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 				break
 			}
 			fetched++
-			inner.Add(1)
-			go func(sm string) {
-				defer inner.Done()
-				collect(crawler.fetchSitemapLinks(ctx, sm, maxSitemapIndexDepth, rankPhrases), sourceSitemap)
-			}(sm)
+			sitemapURLs = append(sitemapURLs, sm)
 		}
-		inner.Wait()
 	}()
 	go func() {
 		defer wg.Done()
 		collect(crawler.fetchLLMsTxtLinks(ctx, siteBase+"/llms.txt"), sourceLLMsTxt)
-	}()
-	go func() {
-		defer wg.Done()
-		collect(crawler.fetchSitemapLinks(ctx, siteBase+"/sitemap.xml", maxSitemapIndexDepth, rankPhrases), sourceSitemap)
 	}()
 	go func() {
 		defer wg.Done()
@@ -319,26 +361,67 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 	}()
 	wg.Wait()
 
-	var out []indexCandidate
-	appendLinks := func(links []siteIndexLink, source candidateSource) {
-		for _, link := range links {
-			if !urlAllowedByRobots(robotsBody, link.URL) {
-				continue
-			}
-			out = append(out, indexCandidate{
-				Title:  link.Title,
-				URL:    link.URL,
-				Notes:  link.Notes,
-				Source: source,
-				Date:   link.Date,
-			})
-		}
-	}
+	sitemapURLs = append(sitemapURLs, siteBase+"/sitemap.xml")
+	var staticLinks []indexCandidate
 	for _, r := range results {
-		appendLinks(r.links, r.source)
+		staticLinks = append(staticLinks, filterLinksByRobots(robotsBody, r.links, r.source)...)
 	}
+	hubLinks := filterLinksByRobots(robotsBody, parseHubLinks(homepageBody, siteBase), sourceHub)
+	return siteIndexBase{
+		robotsBody:  robotsBody,
+		sitemapURLs: sitemapURLs,
+		staticLinks: staticLinks,
+		hubLinks:    hubLinks,
+	}
+}
+
+// discoverSiteIndexes crawls one site's published indexes. Query-independent
+// base probes (robots.txt, llms.txt, homepage/feeds) and individual sitemap
+// files are cached across queries; child sitemap selection and ranking run
+// per query so later queries are not locked into an earlier query's subset.
+func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string, rankPhrases []string) []indexCandidate {
+	ctx, cancel := context.WithTimeout(ctx, siteCrawlTimeout)
+	defer cancel()
+
+	var (
+		base   siteIndexBase
+		cached bool
+	)
+	if crawler.indexes != nil {
+		base, cached = crawler.indexes.get(siteBase)
+	}
+	if !cached {
+		base = crawler.fetchSiteIndexBase(ctx, siteBase)
+	}
+
+	var (
+		wg           sync.WaitGroup
+		mu           sync.Mutex
+		sitemapLinks []siteIndexLink
+	)
+	for _, sm := range base.sitemapURLs {
+		wg.Add(1)
+		go func(sm string) {
+			defer wg.Done()
+			links := crawler.fetchSitemapLinks(ctx, sm, maxSitemapIndexDepth, rankPhrases)
+			if len(links) == 0 {
+				return
+			}
+			mu.Lock()
+			sitemapLinks = append(sitemapLinks, links...)
+			mu.Unlock()
+		}(sm)
+	}
+	wg.Wait()
+
+	out := make([]indexCandidate, 0, len(base.staticLinks)+len(sitemapLinks))
+	out = append(out, base.staticLinks...)
+	out = append(out, filterLinksByRobots(base.robotsBody, sitemapLinks, sourceSitemap)...)
 	if len(out) == 0 {
-		appendLinks(parseHubLinks(homepageBody, siteBase), sourceHub)
+		out = append(out, base.hubLinks...)
+	}
+	if !cached && crawler.indexes != nil && ctx.Err() == nil && len(out) > 0 {
+		crawler.indexes.put(siteBase, base)
 	}
 	return out
 }

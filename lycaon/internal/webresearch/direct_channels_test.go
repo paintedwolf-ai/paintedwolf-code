@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -277,6 +278,109 @@ func TestFrontierAdmitPreservesProviderEvidenceOverMemoryCandidate(t *testing.T)
 	t.Run("not_found_still_drops_page", func(t *testing.T) {
 		run(t, "User-agent: *\nAllow: /\n", 0, 1)
 	})
+}
+
+func TestFrontierLateAndInFlightProviderFallbackPreservesRobotsStatus(t *testing.T) {
+	type arrivalMode string
+	const (
+		modeProviderFirst  arrivalMode = "provider_first"
+		modeProviderAfter  arrivalMode = "provider_after_probe"
+		modeProviderDuring arrivalMode = "provider_during_probe"
+	)
+
+	run := func(t *testing.T, mode arrivalMode, robots string, wantHits int) {
+		t.Helper()
+		var probeStarted chan struct{}
+		var releaseProbe chan struct{}
+		if mode == modeProviderDuring {
+			probeStarted = make(chan struct{})
+			releaseProbe = make(chan struct{})
+		}
+		var robotsFetches atomic.Int32
+		var pageFetches atomic.Int32
+		var signaled atomic.Bool
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/robots.txt" {
+				robotsFetches.Add(1)
+				if mode == modeProviderDuring && signaled.CompareAndSwap(false, true) {
+					close(probeStarted)
+					<-releaseProbe
+				}
+				fmt.Fprint(w, robots)
+				return
+			}
+			pageFetches.Add(1)
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		discovery := NewDiscovery(newTestCrawler())
+		d := &directDiscoverer{discovery: discovery}
+		scorer := newQueryScorer("widget frobnicator guide", nil, false, CurrentPeriod())
+		fr := newFrontier(5, maxHitsPerHost)
+
+		memCand := indexCandidate{
+			Title:  "Widget frobnicator",
+			URL:    srv.URL + "/docs/widget-frobnicator/",
+			Source: sourceIndexMemory,
+		}
+		provCand := indexCandidate{
+			Title:         "Widget frobnicator guide",
+			URL:           srv.URL + "/docs/widget-frobnicator",
+			Source:        sourceProviderSeed,
+			APISnippet:    "widget frobnicator guide discussion",
+			APIProviderID: "github",
+		}
+
+		switch mode {
+		case modeProviderFirst:
+			fr.admit(provCand, memCand)
+			fr.round(context.Background(), d, scorer, false)
+		case modeProviderAfter:
+			fr.admit(memCand)
+			fr.round(context.Background(), d, scorer, false)
+			fr.admit(provCand)
+			fr.flushLateFallbacks(scorer)
+		case modeProviderDuring:
+			fr.admit(memCand)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				fr.round(context.Background(), d, scorer, false)
+			}()
+			testutil.AwaitClosed(t, "probe started", probeStarted)
+			fr.admit(provCand)
+			close(releaseProbe)
+			testutil.AwaitClosed(t, "round finished", done)
+			fr.flushLateFallbacks(scorer)
+		}
+
+		hits := fr.finalHits()
+		if len(hits) != wantHits {
+			t.Fatalf("%s: hits = %+v, want %d", mode, hits, wantHits)
+		}
+		if wantHits == 1 {
+			if hits[0].Provider != "github" || !strings.Contains(hits[0].Snippet, "widget frobnicator") {
+				t.Fatalf("%s: hit = %+v, want provider github and API snippet", mode, hits[0])
+			}
+			if got := pageFetches.Load(); got != 0 {
+				t.Fatalf("%s: robots-blocked fallback fetched page %d times, want 0", mode, got)
+			}
+		}
+		if got := robotsFetches.Load(); got != 1 {
+			t.Fatalf("%s: robots.txt fetched %d times, want 1", mode, got)
+		}
+	}
+
+	for _, mode := range []arrivalMode{modeProviderFirst, modeProviderAfter, modeProviderDuring} {
+		t.Run(string(mode)+"_robots_blocked", func(t *testing.T) {
+			run(t, mode, "User-agent: *\nDisallow: /\n", 1)
+		})
+		t.Run(string(mode)+"_not_found", func(t *testing.T) {
+			run(t, mode, "User-agent: *\nAllow: /\n", 0)
+		})
+	}
 }
 
 func TestFrontierAdmitPairsSnippetWithItsProvider(t *testing.T) {
