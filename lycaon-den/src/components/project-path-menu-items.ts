@@ -35,10 +35,10 @@ export function projectPathChatRef(
   opts: ProjectPathMenuItemsOptions,
 ): ChatAttachmentRef | null {
   if (opts.chatDestination === null || opts.jobId) return null;
-  const abs = opts.absolutePath.trim();
+  const abs = opts.absolutePath;
   const projectId = opts.projectId.trim();
   const refs = opts.rootId ? opts.rootRefs.filter((root) => root.id === opts.rootId) : opts.rootRefs;
-  if (!projectId || refs.length === 0 || !abs) return null;
+  if (!projectId || refs.length === 0 || !abs.trim()) return null;
   const root = longestMatchingRoot(abs, refs);
   const path = root ? relativeUnderRoot(abs, root.path) : null;
   if (!root || path == null) return null;
@@ -51,7 +51,7 @@ export function projectPathChatRef(
 export function projectPathMenuItems(
   opts: ProjectPathMenuItemsOptions,
 ): ContextMenuItem[] {
-  const abs = opts.absolutePath.trim();
+  const abs = opts.absolutePath.trim() ? opts.absolutePath : "";
   const rootPaths = opts.rootRefs.map((root) => root.path);
   const unavailable = {
     disabled: true as const,
