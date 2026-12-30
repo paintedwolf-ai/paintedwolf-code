@@ -81,7 +81,7 @@ type Dependencies struct {
 	WorkflowRunsGet       func(context.Context, string) (*api.WorkflowRun, error)
 	WorkflowRunParams     func(context.Context, string, string, string) (map[string]any, error)
 	WorkflowRunEntryID    func(context.Context, string, string) (int64, bool, error)
-	OnDelta               func(context.Context, api.CodeScan, []api.SecurityFinding, []api.SecurityFinding)
+	OnDelta               func(context.Context, api.CodeScan, scanexecution.DeltaAttribution)
 	OnScanDone            func(context.Context, api.CodeScan)
 	OnScanCloseout        func(context.Context, api.CodeScan) error
 	WorkflowTerminals     func(context.Context, string) error
