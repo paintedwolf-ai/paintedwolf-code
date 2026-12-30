@@ -21,6 +21,7 @@ import {
   updateComposerDocumentDraft,
 } from "../../chat/composer/composer-document-store.ts";
 import { resetSharedComposerDocumentsForTests } from "../../chat/composer/shared-composer-document.ts";
+import { resetUnfinishedRewindsForTests } from "../../chat/recovery/session-recovery.ts";
 import { createChatViewRecovery } from "./chat-view-recovery.ts";
 
 const docHooks = vi.hoisted(() => ({
@@ -169,6 +170,7 @@ describe("createChatViewRecovery ownership, concurrency, and rollback safety", (
 
   afterEach(() => {
     setLycaonClientForTest(null);
+    resetUnfinishedRewindsForTests();
     docHooks.failSharedMutation = false;
     docHooks.throwStageMutation = false;
     docHooks.onReplaceDraftStart = null;

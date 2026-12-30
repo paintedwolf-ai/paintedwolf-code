@@ -28,12 +28,17 @@ type Props = {
   target: RecoveryTarget | null;
   busy?: boolean;
   preview?: RewindPreviewResponse | null;
+  canReplay?: boolean;
   roots?: readonly ProjectRoot[];
   previewLoading?: boolean;
   /** Recovery waits for the host to become idle. */
   stopsLive?: boolean;
   /** True when the host rewind already committed and only local restoration remains. */
   committed?: boolean;
+  /** True when committed restoration has only permanently unavailable parts left. */
+  continueOnly?: boolean;
+  /** True when unsent composer text or attachments will be replaced by the restored ask. */
+  replacesUnsentComposer?: boolean;
   error?: string | null;
   onRefresh?: () => void;
   onConfirm: () => void;
@@ -84,6 +89,11 @@ export function SessionRecoverDialog(props: Props) {
                   {" "}Wait for the current response to finish.
                 </Show>
               </p>
+              <Show when={props.replacesUnsentComposer && !props.committed}>
+                <p class="den-dialog__hint" data-testid="session-recover-unsent-warning">
+                  Unsent text or files in the composer will be replaced.
+                </p>
+              </Show>
               <Show when={props.previewLoading}>
                 <p class="den-dialog__hint" role="status">Checking file history…</p>
               </Show>
@@ -129,12 +139,19 @@ export function SessionRecoverDialog(props: Props) {
                     (!props.committed &&
                       (props.stopsLive ||
                         props.previewLoading ||
-                        !props.preview?.plan_digest ||
-                        props.preview.issues.length > 0))
+                        (!props.canReplay &&
+                          (!props.preview?.plan_digest ||
+                            props.preview.issues.length > 0))))
                   }
                   onClick={() => props.onConfirm()}
                 >
-                  {props.busy ? copy.busy : props.committed ? "Retry restore" : copy.confirm}
+                  {props.busy
+                    ? copy.busy
+                    : props.committed
+                      ? props.continueOnly
+                        ? "Continue"
+                        : "Retry restore"
+                      : copy.confirm}
                 </DenButton>
               </footer>
             </div>

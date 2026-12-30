@@ -132,7 +132,7 @@ export function ChatView(props: ChatViewProps) {
   const { sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner } = composer;
 
   const recoveryState = createChatViewRecovery(props, { chatLive, sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner, setComposerRehydrate, setComposerRefocus });
-  const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, recoverError, committedRecovery, confirmRecovery, cancelRecovery } = recoveryState;
+  const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, canReplayRecovery, committedContinueOnly, replacesUnsentComposer, recoverError, committedRecovery, confirmRecovery, cancelRecovery } = recoveryState;
 
   const gitBinding = createChatGitBinding({
     appStore: () => props.appStore,
@@ -232,6 +232,9 @@ export function ChatView(props: ChatViewProps) {
           busy={recoverBusy()}
           stopsLive={chatLive()}
           committed={Boolean(committedRecovery())}
+          continueOnly={committedContinueOnly()}
+          canReplay={canReplayRecovery()}
+          replacesUnsentComposer={replacesUnsentComposer()}
           preview={recoverPreview()}
           roots={currentProject()?.roots}
           previewLoading={recoverPreviewLoading()}
