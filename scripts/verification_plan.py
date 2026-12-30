@@ -347,6 +347,7 @@ def go_selection(arguments, target):
     """Validate flags; `shareable` records whether the package outcomes can serve other requests in a batch."""
     packages, named, flags = [], [], []
     shareable = True
+    has_explicit_run = False
     index = 0
     while index < len(arguments):
         arg = arguments[index]
@@ -357,6 +358,8 @@ def go_selection(arguments, target):
         else:
             name = arg.partition("=")[0]
             if name == "--named-tests":
+                if named:
+                    raise ValueError(f"{target}: --named-tests may be given only once. No verification was queued")
                 index, reference = flag_value(arguments, index, target)
                 named, pattern = named_tests(reference)
                 flags.append("-run=" + pattern)
@@ -365,6 +368,8 @@ def go_selection(arguments, target):
                 if name in GO_VALUES and not GO_VALUES[name][0].fullmatch(value):
                     raise ValueError(f"{target}: {name} requires {GO_VALUES[name][1]}, not {value!r}. "
                                      "No verification was queued")
+                if name == "-run":
+                    has_explicit_run = True
                 flags.append(f"{name}={value}")
             elif name in BOOL_FLAGS | {"-failfast"}:
                 flags.append(arg)
@@ -373,6 +378,9 @@ def go_selection(arguments, target):
             if name in EXCLUSIVE_GO_FLAGS:
                 shareable = False
         index += 1
+    if named and has_explicit_run:
+        raise ValueError(f"{target}: --named-tests sets -run itself; an extra -run flag cannot be combined with it. "
+                         "No verification was queued")
     if named and packages:
         raise ValueError(f"{target}: --named-tests runs the packages its list declares; {' '.join(packages)} "
                          "cannot be added. No verification was queued")
