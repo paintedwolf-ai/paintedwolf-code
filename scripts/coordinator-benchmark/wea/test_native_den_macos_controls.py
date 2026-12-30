@@ -172,3 +172,46 @@ class TestOwnedMacosDen(unittest.TestCase):
                 else:
                     self.assertNotIn("screenshot", saved)
                     self.assertNotIn("keyboard_steps", saved)
+
+    def test_macos_receipts_screen_leaked_tokens_before_writing_to_disk(self) -> None:
+        canary = "WEA_CANARY_macos_receipt_token_123456"
+        provenance = {"product_source": {"verified": True}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            app = root / "app"
+            app.write_bytes(b"desktop")
+            process = Mock(pid=42, returncode=1)
+            process.poll.return_value = 1
+            with patch.object(mac.platform, "system", return_value="Darwin"), \
+                    patch.object(mac, "collect_provenance", return_value=provenance), \
+                    patch.object(mac.subprocess, "Popen", return_value=process), \
+                    patch.object(mac, "read_host_process_table", return_value={}), \
+                    patch.object(mac, "_api_readback", return_value={"leaked": canary}):
+                result = mac.run_macos_tauri_native(
+                    app, root / "tauri-out", api_url="http://127.0.0.1", token=canary,
+                )
+            disk_text = (root / "tauri-out" / "native-den-macos-tauri-receipt.json").read_text(encoding="utf-8")
+            self.assertNotIn(canary, disk_text)
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual(result["blocked_reason"], "canary_in_receipt")
+            self.assertFalse(result["passed"])
+            self.assertEqual(json.loads(disk_text), result)
+
+            with patch.object(mac.platform, "system", return_value="Darwin"), \
+                    patch.object(mac, "collect_provenance", return_value=provenance), \
+                    patch.object(mac, "read_host_process_table", return_value={"alive": {"42": {}}}), \
+                    patch.object(mac, "_resolve_owned_window_id", return_value=19), \
+                    patch.object(mac, "_api_readback", return_value={"id": "fixture", "status": canary}), \
+                    patch.object(mac, "_read_focused_element", side_effect=["sidebar", "chat"]), \
+                    patch.object(mac, "_send_owned_keystrokes", return_value=[{"code": 48}]), \
+                    patch.object(mac, "capture_owned_window_screenshot", return_value={"captured": True}):
+                native_result = mac.run_macos_native_den(
+                    root / "native-out", api_url="http://127.0.0.1", token=canary,
+                    session_id="fixture", profile_dir=root / "profile", owned_pid=42,
+                )
+            native_disk = (root / "native-out" / "native-den-macos-receipt.json").read_text(encoding="utf-8")
+            self.assertNotIn(canary, native_disk)
+            self.assertEqual(native_result["status"], "blocked")
+            self.assertEqual(native_result["blocked_reason"], "canary_in_receipt")
+            self.assertFalse(native_result["passed"])
+            self.assertEqual(json.loads(native_disk), native_result)
