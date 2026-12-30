@@ -194,14 +194,20 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 	if !allowPublication && pipelineReason == "" {
 		pipelineReason = "the command did not finish"
 	}
+	var cleanupErr error
 	if allowPublication && f.pipelineRedirects != nil {
 		for _, stage := range results {
 			*f.pipelineRedirects = append(*f.pipelineRedirects, stage.redirects...)
 		}
-	} else if changed, publicationErr := finishPipelineRedirects(ctx, outcomes, results, allowPublication, pipelineReason); changed {
-		out, settleErr = SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
-		aggregate = pipelineResult(out)
-		stageErr = errors.Join(stageErr, publicationErr)
+	} else {
+		var changed bool
+		var publicationErr error
+		changed, publicationErr, cleanupErr = finishPipelineRedirects(ctx, outcomes, results, allowPublication, pipelineReason)
+		if changed {
+			out, settleErr = SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
+			aggregate = pipelineResult(out)
+			stageErr = errors.Join(stageErr, publicationErr)
+		}
 	}
 	f.publish.markWithReason(out.PublicationEligible, pipelineReason)
 	f.state.pipeStatus = out.PipeStatuses
@@ -217,15 +223,15 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 	if stop, ok := f.state.latch.Stop(); ok {
 		for _, r := range results {
 			if r.executionID == stop.ExecutionID && r.err != nil {
-				return r.err
+				return errors.Join(r.err, cleanupErr)
 			}
 		}
 		if stageErr != nil {
-			return stageErr
+			return errors.Join(stageErr, cleanupErr)
 		}
-		return &AdmissionStoppedError{Stop: stop}
+		return errors.Join(&AdmissionStoppedError{Stop: stop}, cleanupErr)
 	}
-	return settleErr
+	return errors.Join(stageErr, settleErr, cleanupErr)
 }
 
 func pipelineResult(out PipelineOutcome) toolcontract.ProducerResult {
@@ -238,9 +244,9 @@ func pipelineResult(out PipelineOutcome) toolcontract.ProducerResult {
 // finishPipelineRedirects applies the complete pipeline's eligibility to stage
 // destinations. A failed publish affects the stage status and prevents later
 // staged destinations from publishing.
-func finishPipelineRedirects(ctx context.Context, outcomes []PipelineStageOutcome, results []stageResult, publish bool, reason string) (bool, error) {
+func finishPipelineRedirects(ctx context.Context, outcomes []PipelineStageOutcome, results []stageResult, publish bool, reason string) (bool, error, error) {
 	var failed bool
-	var publicationErr error
+	var publicationErr, cleanupErr error
 	for i, stage := range results {
 		for _, scope := range stage.redirects {
 			if scope == nil {
@@ -254,7 +260,11 @@ func finishPipelineRedirects(ctx context.Context, outcomes []PipelineStageOutcom
 				}
 			}
 			err := scope.finish(finishCtx, publish)
-			if !publish || (err == nil && scope.frame.publish.eligible()) {
+			if !publish {
+				cleanupErr = errors.Join(cleanupErr, err)
+				continue
+			}
+			if err == nil && scope.frame.publish.eligible() {
 				continue
 			}
 			failed, publish = true, false
@@ -267,7 +277,7 @@ func finishPipelineRedirects(ctx context.Context, outcomes []PipelineStageOutcom
 			outcomes[i].Closure = ConsumerClosure{}
 		}
 	}
-	return failed, publicationErr
+	return failed, publicationErr, cleanupErr
 }
 
 // stage runs one stage statement and reports its producer: the stage's last
