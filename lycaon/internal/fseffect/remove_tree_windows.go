@@ -96,6 +96,11 @@ func (r *TreeRemoval) removeHandle(handle windows.Handle, rel string) error {
 			return ErrPostcondition
 		}
 	}
+	if r.Entries != nil && r.VerifyBeforeUnlink != nil {
+		if err := r.VerifyBeforeUnlink(rel, r.Entries[rel]); err != nil {
+			return err
+		}
+	}
 	if err := r.beforeUnlink(); err != nil {
 		return err
 	}
