@@ -130,7 +130,7 @@ func RoundStart(ctx context.Context, stateRoot, root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(changes.Entries) == 0 {
+	if len(changes.Entries) == 0 && !changes.RefsChanged {
 		return id, nil
 	}
 	id, err = PublishBranchCheckpoint(ctx, stateRoot, root)
