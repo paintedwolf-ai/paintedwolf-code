@@ -53,7 +53,9 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
         <div class="den-project-notices__cards">
           <For each={shown()}>
             {(notice) => {
-              const actions = noticeActions(notice);
+              const actions =
+                notice.interaction?.actions ??
+                noticeActions(notice).map((action) => ({ ...action, dismiss: true }));
               const primary = actions[0];
               const secondary = actions[1];
               const tertiary = actions[2];
@@ -78,8 +80,8 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
                           label: primary.label,
                           testId: "project-notice-action",
                           onClick: () => {
-                            primary.run();
-                            props.onDismiss(notice.id);
+                            primary.run?.();
+                            if (primary.dismiss !== false) props.onDismiss(notice.id);
                           },
                         }
                       : undefined
@@ -90,8 +92,8 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
                           label: secondary.label,
                           testId: "project-notice-action-secondary",
                           onClick: () => {
-                            secondary.run();
-                            props.onDismiss(notice.id);
+                            secondary.run?.();
+                            if (secondary.dismiss !== false) props.onDismiss(notice.id);
                           },
                         }
                       : undefined
@@ -102,8 +104,8 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
                           label: tertiary.label,
                           testId: "project-notice-action-tertiary",
                           onClick: () => {
-                            tertiary.run();
-                            props.onDismiss(notice.id);
+                            tertiary.run?.();
+                            if (tertiary.dismiss !== false) props.onDismiss(notice.id);
                           },
                         }
                       : undefined
