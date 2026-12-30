@@ -158,7 +158,8 @@ func (b *Bus) Render(ctx context.Context, sessionID string, id ID, vars map[stri
 	if binding == nil || strings.TrimSpace(binding.Render) == "" {
 		return kick.RenderedKick{}, fmt.Errorf("inform %s has no text", id)
 	}
-	return b.kicks.RenderSaved(ctx, sessionID, binding.Render, reader, kick.WithVars(vars), targetKickOption(binding, reg))
+	opts := append([]kick.Option{kick.WithVars(vars)}, bindingKickOptions(binding, reg)...)
+	return b.kicks.RenderSaved(ctx, sessionID, binding.Render, reader, opts...)
 }
 
 // EmitEager stages worker data for first-prompt rendering.
