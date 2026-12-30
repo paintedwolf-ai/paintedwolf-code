@@ -172,6 +172,17 @@ class TestImageAssetsFpdfPatch(unittest.TestCase):
             self.assertIn("self.use_mmap = bool(use_mmap and mmap is not None)", book.read_text(encoding="utf-8"))
             self.assertTrue(ical.read_text(encoding="utf-8").startswith("import dateutil.tz as _pw_dateutil_tz"))
 
+            # Execute patched jwks_client and xlrd.book with ssl and mmap absent.
+            with patch.dict(sys.modules, {"ssl": None, "mmap": None}):
+                ns_jwks: dict = {}
+                exec(compile(jwks.read_text(encoding="utf-8"), str(jwks), "exec"), ns_jwks)
+                self.assertIs(ns_jwks["SSLContext"], object)
+                ns_book: dict = {}
+                exec(compile(book.read_text(encoding="utf-8"), str(book), "exec"), ns_book)
+                b = ns_book["Book"]()
+                b.open(use_mmap=True)
+                self.assertFalse(b.use_mmap)
+
     def test_resolve_builder_layout_enforces_standalone_marker_and_module_origin(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()

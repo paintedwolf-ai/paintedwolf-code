@@ -546,6 +546,7 @@ def pack_deterministic_tar_gz(src_dir: Path, out_tar_gz: Path) -> None:
             ti.uname = ""
             ti.gname = ""
             ti.mtime = 0
+            ti.mode = 0o755 if ti.isdir() else (0o755 if (ti.mode & 0o111) else 0o644)
             if ti.isfile():
                 with p.open("rb") as f:
                     tf.addfile(ti, f)
@@ -872,8 +873,9 @@ def main() -> None:
         metered_wasm_sha256 = PINNED_METERED_WASM_SHA256
 
     # 4. Compute deterministic image_id & write image-manifest.json
+    notices_sha256 = sha256_file(notices_path)
     id_hash = hashlib.sha256(
-        f"{wasm_sha256}\n{stdlib_sha256}\n{packages_tree_sha256}\n".encode("ascii")
+        f"{wasm_sha256}\n{stdlib_sha256}\n{packages_tree_sha256}\n{notices_sha256}\n{metered_wasm_sha256}\n".encode("ascii")
     ).hexdigest()[:16]
     image_id = f"pp-cpython-{interp['version']}-wasi-{id_hash}"
     source_date_epoch = os.environ.get("SOURCE_DATE_EPOCH")
