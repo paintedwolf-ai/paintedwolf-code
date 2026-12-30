@@ -5,7 +5,9 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -36,8 +38,7 @@ func (s *detachSessions) UpdateSession(_ context.Context, id string, fn func(*ap
 
 type detachActions struct {
 	stopped, idle, kicks []string
-	roots                []string
-	projects             []string
+	jobs                 []string
 	abortErr             error
 	abortWorkersErr      error
 	onAbort              func(id string)
@@ -59,12 +60,8 @@ func (a *detachActions) PublishIdle(_ context.Context, id string, _ api.SessionI
 func (a *detachActions) Emit(_ context.Context, id string, _ anchor.ID, _ anchor.Envelope) {
 	a.kicks = append(a.kicks, id)
 }
-func (a *detachActions) AbortWorkersForRoot(_ context.Context, _, root string, _ []projectroot.RootRef, _ string) error {
-	a.roots = append(a.roots, root)
-	return a.abortWorkersErr
-}
-func (a *detachActions) AbortWorkersForProject(_ context.Context, projectID, _ string) error {
-	a.projects = append(a.projects, projectID)
+func (a *detachActions) AbortWorkerJobs(_ context.Context, _ string, jobIDs []string, _ string) error {
+	a.jobs = append(a.jobs, jobIDs...)
 	return a.abortWorkersErr
 }
 
@@ -388,8 +385,83 @@ func TestForceCancelNewWorkerStartedAfterListDoesNotSucceed(t *testing.T) {
 	// Confirmed list only had job-old-1; job-new-2 appeared after the list.
 	confirmed := RootDependents{Workers: []RootDependentWorker{{JobID: "job-old-1", SessionID: "s1", Status: api.WorkerStatusRunning}}}
 	err := s.ForceCancelForProjectDelete(t.Context(), "project", confirmed)
-	if err == nil {
-		t.Fatal("ForceCancelForProjectDelete err = nil, want refusal because job-new-2 was not in confirmed list")
+	var changed *DependentsChangedError
+	if !errors.As(err, &changed) {
+		t.Fatalf("ForceCancelForProjectDelete err = %v, want *DependentsChangedError", err)
+	}
+	if len(changed.Dependents.Workers) != 1 || changed.Dependents.Workers[0].JobID != "job-new-2" {
+		t.Fatalf("changed workers = %+v, want [job-new-2]", changed.Dependents.Workers)
+	}
+}
+
+type slowExitingWorkers struct {
+	exited atomic.Bool
+	task   api.WorkerTask
+}
+
+func (w *slowExitingWorkers) List(_ context.Context, _ string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	if w.exited.Load() {
+		return nil, nil
+	}
+	for _, st := range statuses {
+		if w.task.Status == st {
+			return []api.WorkerTask{w.task}, nil
+		}
+	}
+	return nil, nil
+}
+
+func TestForceCancelWorkerLeavesAfterSixSecondsSucceeds(t *testing.T) {
+	workers := &slowExitingWorkers{
+		task: api.WorkerTask{ID: "job-slow-6s", ParentSessionID: "s1", ProjectID: "project", Status: api.WorkerStatusRunning},
+	}
+	go func() {
+		time.Sleep(6 * time.Second)
+		workers.exited.Store(true)
+	}()
+	actions := &detachActions{}
+	s := newDetachTestService(&detachSessions{}, actions, &fakeOverlayPromoter{})
+	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}}}})
+	s.SetWorkers(workers)
+
+	confirmed := RootDependents{Workers: []RootDependentWorker{{JobID: "job-slow-6s", SessionID: "s1", Status: api.WorkerStatusRunning}}}
+	if err := s.ForceCancelForProjectDelete(t.Context(), "project", confirmed); err != nil {
+		t.Fatalf("ForceCancelForProjectDelete err = %v, want nil when worker leaves after 6s", err)
+	}
+}
+
+func TestForceCancelDocumentChangedDuringStopReturnsChanged(t *testing.T) {
+	sessions := &detachSessions{}
+	workers := &detachWorkers{tasks: []api.WorkerTask{
+		{ID: "job-ov-1", ParentSessionID: "s1", ProjectID: "project", Status: api.WorkerStatusComplete, WorkspaceRoot: "/tmp/wt1", OverlayID: "ov-1", MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}},
+	}}
+	actions := &detachActions{}
+	overlays := &fakeOverlayPromoter{}
+	s := newDetachTestService(sessions, actions, overlays)
+	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}}}})
+	s.SetWorkers(workers)
+
+	confirmed := RootDependents{
+		Overlays:  []RootDependentOverlay{{OverlayID: "ov-1", JobID: "job-ov-1", SessionID: "s1"}},
+		Documents: []RootDependentDocument{{DocumentID: "doc-1", Path: "a.go"}},
+	}
+	err := s.ForceCancelForProjectDelete(t.Context(), "project", confirmed, ForceCancelHooks{
+		ReadDocuments: func(context.Context) ([]RootDependentDocument, error) {
+			return []RootDependentDocument{
+				{DocumentID: "doc-1", Path: "a.go"},
+				{DocumentID: "doc-2", Path: "b.go"},
+			}, nil
+		},
+	})
+	var changed *DependentsChangedError
+	if !errors.As(err, &changed) {
+		t.Fatalf("ForceCancelForProjectDelete err = %v, want *DependentsChangedError", err)
+	}
+	if len(changed.Dependents.Documents) != 2 {
+		t.Fatalf("changed documents = %+v, want 2 documents", changed.Dependents.Documents)
+	}
+	if len(overlays.rejected) != 0 {
+		t.Fatalf("overlays rejected when document changed = %v, want none", overlays.rejected)
 	}
 }
 

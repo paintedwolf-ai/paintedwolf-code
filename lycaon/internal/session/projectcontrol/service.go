@@ -30,8 +30,7 @@ type Workers interface {
 	List(context.Context, string, ...api.WorkerStatus) ([]api.WorkerTask, error)
 }
 type WorkerAbort interface {
-	AbortWorkersForRoot(context.Context, string, string, []projectroot.RootRef, string) error
-	AbortWorkersForProject(context.Context, string, string) error
+	AbortWorkerJobs(ctx context.Context, projectID string, jobIDs []string, reason string) error
 }
 type Stops interface {
 	Abort(context.Context, string, string) error

@@ -353,3 +353,153 @@ func TestSecondOperationWhileRunningIsRefused(t *testing.T) {
 		t.Fatalf("settled = %+v", settled)
 	}
 }
+
+func TestOwnerCancelPhasesPointOfNoReturnAndShutdown(t *testing.T) {
+	t.Run("cancel before point of no return records stopped work and discarded overlays and allows second cancel before finish", func(t *testing.T) {
+		o, _, id := fixture(t)
+		entered, done := make(chan struct{}), make(chan struct{})
+		o.Run = func(ctx context.Context, work func(context.Context)) {
+			go func() { defer close(done); work(context.WithoutCancel(ctx)) }()
+		}
+		o.Delete = func(ctx context.Context, _ string, _ bool, _ string, _ func(wire.ProjectRemovalProgress)) error {
+			gate := CancelGateFromContext(ctx)
+			gate.RecordWorkStopped()
+			gate.RecordOverlayDiscarded()
+			gate.RecordOverlayDiscarded()
+			close(entered)
+			<-ctx.Done()
+			if gate.IsUserCanceled(ctx) {
+				return &Failure{Code: FailureCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
+			}
+			return ctx.Err()
+		}
+		opID := uuid.NewString()
+		_, err := o.Remove(t.Context(), id, wire.ProjectRemovalRequest{OperationID: opID})
+		testutil.FailErr(t, "accept removal", err)
+		<-entered
+
+		// Cancel twice before settlement: first succeeds; second before finish is harmless or ErrAlreadyFinished.
+		if _, err := o.Cancel(t.Context(), id, opID); err != nil {
+			t.Fatalf("first Cancel err = %v, want nil", err)
+		}
+		_, _ = o.Cancel(t.Context(), id, opID)
+		<-done
+
+		settled, err := o.Result(t.Context(), id, opID)
+		testutil.FailErr(t, "read canceled result", err)
+		if settled.ProjectState != "retained" || settled.FailureCode != string(FailureCodeProjectRemovalCanceled) {
+			t.Fatalf("canceled result = %+v, want retained + %s", settled, FailureCodeProjectRemovalCanceled)
+		}
+		if !strings.Contains(settled.Reason, "In-flight work was already stopped") || !strings.Contains(settled.Reason, "2 unmerged worker results") {
+			t.Fatalf("canceled reason = %q, want stopped work and 2 unmerged results", settled.Reason)
+		}
+		// Cancel after finish returns ErrAlreadyFinished (409).
+		if _, err := o.Cancel(t.Context(), id, opID); !errors.Is(err, ErrAlreadyFinished) {
+			t.Fatalf("Cancel after finish err = %v, want ErrAlreadyFinished", err)
+		}
+	})
+
+	t.Run("cancel after point of no return returns ErrCancelTooLate and commit finishes cleanly", func(t *testing.T) {
+		o, reg, id := fixture(t)
+		committed, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		o.Run = func(ctx context.Context, work func(context.Context)) {
+			go func() { defer close(done); work(context.WithoutCancel(ctx)) }()
+		}
+		o.Delete = func(ctx context.Context, _ string, _ bool, _ string, report func(wire.ProjectRemovalProgress)) error {
+			gate := CancelGateFromContext(ctx)
+			commitCtx, err := gate.EnterPointOfNoReturn(ctx)
+			if err != nil {
+				return err
+			}
+			report(wire.ProjectRemovalProgress{Phase: "chats", Completed: 1, Total: 2})
+			close(committed)
+			<-release
+			if commitCtx.Err() != nil {
+				return commitCtx.Err()
+			}
+			delete(reg.rows, id)
+			return nil
+		}
+		opID := uuid.NewString()
+		_, err := o.Remove(t.Context(), id, wire.ProjectRemovalRequest{OperationID: opID})
+		testutil.FailErr(t, "accept removal", err)
+		<-committed
+
+		if _, err := o.Cancel(t.Context(), id, opID); !errors.Is(err, ErrCancelTooLate) {
+			t.Fatalf("Cancel after point of no return err = %v, want ErrCancelTooLate", err)
+		}
+		close(release)
+		<-done
+
+		settled, err := o.Result(t.Context(), id, opID)
+		testutil.FailErr(t, "read deleted result", err)
+		if settled.ProjectState != "deleted" {
+			t.Fatalf("post-commit result = %+v, want deleted", settled)
+		}
+		if _, err := o.Cancel(t.Context(), id, opID); !errors.Is(err, ErrAlreadyFinished) {
+			t.Fatalf("Cancel after delete err = %v, want ErrAlreadyFinished", err)
+		}
+	})
+
+	t.Run("cancel winning race right before point of no return stops deletion", func(t *testing.T) {
+		o, _, id := fixture(t)
+		atPoint, proceed, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		o.Run = func(ctx context.Context, work func(context.Context)) {
+			go func() { defer close(done); work(context.WithoutCancel(ctx)) }()
+		}
+		o.Delete = func(ctx context.Context, _ string, _ bool, _ string, _ func(wire.ProjectRemovalProgress)) error {
+			gate := CancelGateFromContext(ctx)
+			close(atPoint)
+			<-proceed
+			if _, err := gate.EnterPointOfNoReturn(ctx); err != nil {
+				return &Failure{Code: FailureCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
+			}
+			return nil
+		}
+		opID := uuid.NewString()
+		_, err := o.Remove(t.Context(), id, wire.ProjectRemovalRequest{OperationID: opID})
+		testutil.FailErr(t, "accept removal", err)
+		<-atPoint
+		if _, err := o.Cancel(t.Context(), id, opID); err != nil {
+			t.Fatalf("Cancel before point of no return err = %v, want nil", err)
+		}
+		close(proceed)
+		<-done
+
+		settled, err := o.Result(t.Context(), id, opID)
+		testutil.FailErr(t, "read canceled result", err)
+		if settled.ProjectState != "retained" || settled.FailureCode != string(FailureCodeProjectRemovalCanceled) {
+			t.Fatalf("raced cancel result = %+v, want retained + %s", settled, FailureCodeProjectRemovalCanceled)
+		}
+	})
+
+	t.Run("server shutdown does not report user cancel", func(t *testing.T) {
+		o, _, id := fixture(t)
+		entered, done := make(chan struct{}), make(chan struct{})
+		shutdownCtx, shutdown := context.WithCancel(t.Context())
+		o.Run = func(_ context.Context, work func(context.Context)) {
+			go func() { defer close(done); work(shutdownCtx) }()
+		}
+		o.Delete = func(ctx context.Context, _ string, _ bool, _ string, _ func(wire.ProjectRemovalProgress)) error {
+			gate := CancelGateFromContext(ctx)
+			close(entered)
+			<-ctx.Done()
+			if gate.IsUserCanceled(ctx) {
+				return &Failure{Code: FailureCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
+			}
+			return ctx.Err()
+		}
+		opID := uuid.NewString()
+		_, err := o.Remove(t.Context(), id, wire.ProjectRemovalRequest{OperationID: opID})
+		testutil.FailErr(t, "accept removal", err)
+		<-entered
+		shutdown()
+		<-done
+
+		settled, err := o.Result(t.Context(), id, opID)
+		testutil.FailErr(t, "read shutdown result", err)
+		if settled.FailureCode == string(FailureCodeProjectRemovalCanceled) || strings.Contains(strings.ToLower(settled.Reason), "canceled") {
+			t.Fatalf("shutdown result = %+v, must not report user cancellation", settled)
+		}
+	})
+}

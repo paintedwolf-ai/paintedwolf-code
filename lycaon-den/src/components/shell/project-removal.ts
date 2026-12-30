@@ -27,9 +27,8 @@ const statusPause = (unanswered: number) =>
 
 type RemovalClient = Pick<
   LycaonClient,
-  "assessProjectRemoval" | "createProjectRemoval" | "getProjectRemoval"
-> &
-  Partial<Pick<LycaonClient, "cancelProjectRemoval">>;
+  "assessProjectRemoval" | "createProjectRemoval" | "getProjectRemoval" | "cancelProjectRemoval"
+>;
 
 const MAX_NAMED_DEPENDENTS = 5;
 
@@ -108,7 +107,11 @@ export function createProjectRemoval(options: {
   report: (error: unknown) => void;
   notify: (notice: NoticeInput) => void;
   extensionsChanged: () => void;
-  progress?: (projectId: string, progress: ProjectRemovalProgress | null) => void;
+  progress?: (
+    projectId: string,
+    progress: ProjectRemovalProgress | null,
+    cancel?: (() => Promise<void>) | null,
+  ) => void;
   /** Waits before the next status read; `unanswered` counts consecutive transport gaps. */
   pause?: (unanswered: number) => Promise<void>;
   operationId?: () => string;
@@ -199,9 +202,22 @@ export function createProjectRemoval(options: {
   const settle = async (client: RemovalClient, projectId: string, req: ProjectRemovalRequest) => {
     let result = await execute(client, projectId, req);
     let lastProgress = "";
+    const cancelRemoval = async () => {
+      try {
+        await client.cancelProjectRemoval(projectId, req.operation_id);
+      } catch (error) {
+        options.report(error);
+      }
+    };
     while (result.progress) {
       const current = JSON.stringify(result.progress);
-      if (current !== lastProgress) options.progress?.(projectId, result.progress);
+      if (current !== lastProgress) {
+        if (result.progress.phase === "preparing") {
+          options.progress?.(projectId, result.progress, cancelRemoval);
+        } else {
+          options.progress?.(projectId, result.progress);
+        }
+      }
       lastProgress = current;
       await (options.pause ?? statusPause)(0);
       result = await readStatus(client, projectId, req.operation_id);

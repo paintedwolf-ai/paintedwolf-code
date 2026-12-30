@@ -23,6 +23,9 @@ var (
 	ErrInvalidSelection  = errors.New("only extensions assessed as eligible may be selected")
 	ErrOperationConflict = errors.New("operation id was already used for another removal request")
 	ErrOperationNotFound = errors.New("project removal operation not found")
+	ErrCancelTooLate     = errors.New("project deletion has already started")
+	ErrAlreadyFinished   = errors.New("project deletion has already finished")
+	errUserCanceled      = errors.New("project deletion canceled by user")
 )
 
 type ProjectReader interface {
@@ -33,6 +36,106 @@ type ProjectReader interface {
 // FailureCodeProjectRemovalFailed is the default failure code for a retained
 // project whose deletion did not complete.
 const FailureCodeProjectRemovalFailed wire.ApiErrorCode = "project_removal_failed"
+
+// FailureCodeProjectRemovalCanceled is recorded when a person cancels deletion
+// before the point of no return.
+const FailureCodeProjectRemovalCanceled wire.ApiErrorCode = "project_removal_canceled"
+
+// CancelGate coordinates user cancellation with the point of no return under
+// the same lock so exactly one of cancel or commit wins.
+type CancelGate struct {
+	owner             *Owner
+	operationID       string
+	commitCtx         context.Context
+	mu                sync.Mutex
+	workStopped       bool
+	overlaysDiscarded int
+}
+
+type cancelGateKey struct{}
+
+// WithCancelGate attaches gate to ctx for a removal execution.
+func WithCancelGate(ctx context.Context, gate *CancelGate) context.Context {
+	return context.WithValue(ctx, cancelGateKey{}, gate)
+}
+
+// CancelGateFromContext returns the removal cancel gate on ctx, if any.
+func CancelGateFromContext(ctx context.Context) *CancelGate {
+	if ctx == nil {
+		return nil
+	}
+	gate, _ := ctx.Value(cancelGateKey{}).(*CancelGate)
+	return gate
+}
+
+// RecordWorkStopped notes that in-flight work was already stopped before cancel.
+func (g *CancelGate) RecordWorkStopped() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.workStopped = true
+	g.mu.Unlock()
+}
+
+// RecordOverlayDiscarded notes that one unmerged worker result was discarded.
+func (g *CancelGate) RecordOverlayDiscarded() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.overlaysDiscarded++
+	g.mu.Unlock()
+}
+
+// IsUserCanceled reports whether ctx ended due to user cancellation rather than
+// server shutdown or another error.
+func (g *CancelGate) IsUserCanceled(ctx context.Context) bool {
+	if g == nil || ctx == nil {
+		return false
+	}
+	return errors.Is(context.Cause(ctx), errUserCanceled)
+}
+
+// CanceledMessage describes what had already been stopped or discarded when the
+// cancellation took effect.
+func (g *CancelGate) CanceledMessage() string {
+	if g == nil {
+		return "Project deletion was canceled."
+	}
+	g.mu.Lock()
+	stopped := g.workStopped
+	overlays := g.overlaysDiscarded
+	g.mu.Unlock()
+	switch {
+	case stopped && overlays > 0:
+		unit := "unmerged worker results"
+		if overlays == 1 {
+			unit = "unmerged worker result"
+		}
+		return fmt.Sprintf("Project deletion was canceled. In-flight work was already stopped and %d %s were discarded.", overlays, unit)
+	case stopped:
+		return "Project deletion was canceled. In-flight work was already stopped."
+	case overlays > 0:
+		unit := "unmerged worker results"
+		if overlays == 1 {
+			unit = "unmerged worker result"
+		}
+		return fmt.Sprintf("Project deletion was canceled. %d %s were discarded.", overlays, unit)
+	default:
+		return "Project deletion was canceled. No work was stopped and no unmerged results were discarded."
+	}
+}
+
+// EnterPointOfNoReturn atomically checks whether user cancellation already won
+// and, if not, closes the cancel window and returns a context unreachable by
+// user cancel (still bound to server shutdown).
+func (g *CancelGate) EnterPointOfNoReturn(ctx context.Context) (context.Context, error) {
+	if g == nil || g.owner == nil {
+		return ctx, nil
+	}
+	return g.owner.commitOperation(g.operationID, g.commitCtx)
+}
 
 // Failure carries structured lifecycle blockers.
 type Failure struct {
@@ -63,8 +166,9 @@ type Owner struct {
 	mu               sync.Mutex
 	activeMu         sync.RWMutex
 	active           map[string]wire.ProjectRemovalResult
-	cancels          map[string]context.CancelFunc
+	cancels          map[string]context.CancelCauseFunc
 	canceled         map[string]bool
+	committed        map[string]bool
 }
 
 func (o *Owner) Result(ctx context.Context, projectID, operationID string) (wire.ProjectRemovalResult, error) {
@@ -93,28 +197,42 @@ func (o *Owner) Remove(ctx context.Context, projectID string, req wire.ProjectRe
 		return accepted.result, err
 	}
 	o.Run(ctx, func(runCtx context.Context) {
-		opCtx, cancel := context.WithCancel(runCtx)
+		opCtx, cancel := context.WithCancelCause(runCtx)
+		gate := &CancelGate{owner: o, operationID: req.OperationID, commitCtx: runCtx}
 		o.setCancel(req.OperationID, cancel)
 		defer func() {
-			cancel()
+			cancel(nil)
 			o.forget(req.OperationID)
 		}()
-		if _, err := o.execute(opCtx, projectID, accepted.request, accepted.assessment, accepted.result); err != nil {
+		if _, err := o.execute(WithCancelGate(opCtx, gate), runCtx, projectID, accepted.request, accepted.assessment, accepted.result); err != nil {
 			slog.ErrorContext(runCtx, "project removal could not save outcome", "project_id", projectID, "operation_id", req.OperationID, "err", err)
 		}
 	})
 	return o.Result(context.WithoutCancel(ctx), projectID, req.OperationID)
 }
 
-// Cancel stops an in-flight removal operation that has not yet deleted the project.
+// Cancel stops an in-flight removal operation before the point of no return.
+// Calling Cancel after the point of no return returns ErrCancelTooLate; calling
+// it after the operation has settled returns ErrAlreadyFinished.
 func (o *Owner) Cancel(ctx context.Context, projectID, operationID string) (wire.ProjectRemovalResult, error) {
-	if result, cancel, ok := o.liveCancel(projectID, operationID); ok {
+	result, cancel, status := o.liveCancel(projectID, operationID)
+	switch status {
+	case cancelStatusActive:
 		if cancel != nil {
-			cancel()
+			cancel(errUserCanceled)
 		}
 		return result, nil
+	case cancelStatusCommitted:
+		return wire.ProjectRemovalResult{}, ErrCancelTooLate
 	}
-	return o.Result(ctx, projectID, operationID)
+	row, found, err := o.Store.read(ctx, operationID)
+	if err != nil {
+		return wire.ProjectRemovalResult{}, err
+	}
+	if !found || row.ProjectID != projectID {
+		return wire.ProjectRemovalResult{}, ErrOperationNotFound
+	}
+	return wire.ProjectRemovalResult{}, ErrAlreadyFinished
 }
 
 type acceptedRemoval struct {
@@ -176,11 +294,14 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 	return acceptedRemoval{result: result, assessment: assessment, request: req, start: true}, nil
 }
 
-func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectRemovalRequest, assessment wire.ProjectRemovalAssessment, result wire.ProjectRemovalResult) (wire.ProjectRemovalResult, error) {
+func (o *Owner) execute(ctx, postCommitCtx context.Context, projectID string, req wire.ProjectRemovalRequest, assessment wire.ProjectRemovalAssessment, result wire.ProjectRemovalResult) (wire.ProjectRemovalResult, error) {
 	// Receipts outlive runner cancellation: a run stopped by shutdown still records the observed state.
-	receiptCtx := context.WithoutCancel(ctx)
+	receiptCtx := context.WithoutCancel(postCommitCtx)
 	if o.Managed != nil {
 		if err := o.Managed.Prepare(ctx, projectID, req.OperationID); err != nil {
+			if gate := CancelGateFromContext(ctx); gate != nil && gate.IsUserCanceled(ctx) {
+				err = &Failure{Code: FailureCodeProjectRemovalCanceled, Message: gate.CanceledMessage()}
+			}
 			result = o.deletionFailure(receiptCtx, result, err)
 			result.ManagedFilesState = wire.ManagedFilesStateRetained
 			return result, o.Store.save(receiptCtx, result, true)
@@ -204,7 +325,7 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 		return result, err
 	}
 	o.progress(req.OperationID, wire.ProjectRemovalProgress{Phase: "extensions"})
-	result = o.cleanup(ctx, assessment, req, result)
+	result = o.cleanup(postCommitCtx, assessment, req, result)
 	return result, o.Store.save(receiptCtx, result, true)
 }
 
