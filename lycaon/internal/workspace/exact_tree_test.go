@@ -82,6 +82,14 @@ func TestFlushTreeReachesEveryEntryAndLeavesItAsItIs(t *testing.T) {
 	if err := FlushTree(t.Context(), root); err == nil {
 		t.Fatal("an entry that could not be flushed went unsaid")
 	}
+	testutil.FailErr(t, "restore object mode", os.Chmod(object, 0o400))
+
+	// Also verify directory sync failure propagates when a subdirectory cannot be opened for sync.
+	testutil.FailErr(t, "make subdirectory unreadable", os.Chmod(nested, 0))
+	t.Cleanup(func() { _ = os.Chmod(nested, 0o700) })
+	if err := FlushTree(t.Context(), root); err == nil {
+		t.Fatal("a directory that could not be flushed went unsaid")
+	}
 }
 
 func TestCopyTreeExactErrorPreservesFilesPlacedInDestination(t *testing.T) {
