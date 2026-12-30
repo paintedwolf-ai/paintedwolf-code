@@ -516,8 +516,18 @@ func applyTaskCheckpoint(ctx context.Context, s *MergeService, chat ChatResults,
 	if err != nil {
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
-	if !ok || len(manifest.ParentCheckpoints) == 0 {
-		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, checkpointID, choices)
+	if !ok {
+		return nil
+	}
+	if len(manifest.ParentCheckpoints) == 0 {
+		preview, err := promoter.Preview(ctx, checkpoint.PreviewRequest{
+			CheckpointID: manifest.CheckpointID, ExpectedWorkerID: manifest.WorkerID, ExpectedProjectID: task.ProjectID,
+			Resolutions: session.CheckpointResolutions(task, manifest, roots, choices),
+		})
+		if err != nil {
+			return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
+		}
+		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, preview)
 	}
 	coordinator, request, err := s.stackedPromotionRequest(chat, task, roots, manifest, promoter, choices)
 	if err != nil {
