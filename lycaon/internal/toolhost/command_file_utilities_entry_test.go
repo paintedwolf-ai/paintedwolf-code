@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -20,22 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/ulikunitz/xz"
 )
-
-// fileUtilityGoldens are the catalog golden programs for du, cmp, od,
-// strings, tree, iconv and envsubst; each runs through the command entry.
-var fileUtilityGoldens = []string{"du-apparent-total", "cmp-silent-different", "cmp-list-offsets", "od-hex-bytes", "strings-min-length", "tree-gitignore-depth", "iconv-latin1-redirect", "envsubst-shell-format"}
-
-func TestCommandFileUtilityGoldenProgramsRunThroughTheEntry(t *testing.T) {
-	runEntryGoldens(t, fileUtilityGoldens)
-}
-
-// commonOptionGoldens are the catalog golden programs for the tar, diff,
-// date, realpath and basename option forms.
-var commonOptionGoldens = []string{"diff-new-file-tree", "diff-strip-trailing-cr", "date-relative-day", "date-bsd-parse", "realpath-relative-to", "basename-suffix-multiple", "tar-exclude-vcs"}
-
-func TestCommandCommonOptionGoldenProgramsRunThroughTheEntry(t *testing.T) {
-	runEntryGoldens(t, commonOptionGoldens)
-}
 
 func xzTar(t *testing.T, entries map[string]string) []byte {
 	t.Helper()
@@ -86,10 +69,24 @@ func TestCommandTarExtractsXZIntoScratchWithItsGuards(t *testing.T) {
 	}
 }
 
-// runEntryGoldens runs the named catalog golden programs through the command
-// entry against their setup files, checking bytes, status and effects.
-func runEntryGoldens(t *testing.T, ids []string) {
-	t.Helper()
+func TestCommandGoldenProgramsRunThroughTheEntry(t *testing.T) {
+	ids := []string{
+		"du-apparent-total",
+		"cmp-silent-different",
+		"cmp-list-offsets",
+		"od-hex-bytes",
+		"strings-min-length",
+		"tree-gitignore-depth",
+		"iconv-latin1-redirect",
+		"envsubst-shell-format",
+		"diff-new-file-tree",
+		"diff-strip-trailing-cr",
+		"date-relative-day",
+		"date-bsd-parse",
+		"realpath-relative-to",
+		"basename-suffix-multiple",
+		"tar-exclude-vcs",
+	}
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "catalog", err)
 	var contract struct {
@@ -110,12 +107,16 @@ func runEntryGoldens(t *testing.T, ids []string) {
 		} `json:"golden_programs"`
 	}
 	testutil.FailErr(t, "golden contract", json.Unmarshal(catalog.Contracts["golden"], &contract))
-	ran := 0
-	for _, golden := range contract.Golden {
-		if !slices.Contains(ids, golden.ID) {
-			continue
+	byID := make(map[string]int, len(contract.Golden))
+	for i, golden := range contract.Golden {
+		byID[golden.ID] = i
+	}
+	for _, id := range ids {
+		i, ok := byID[id]
+		if !ok {
+			t.Fatalf("catalog has no golden program %q", id)
 		}
-		ran++
+		golden := contract.Golden[i]
 		t.Run(golden.ID, func(t *testing.T) {
 			env := newPipeSemanticsEnv(t)
 			for name, raw := range golden.Setup.Files {
@@ -139,9 +140,6 @@ func runEntryGoldens(t *testing.T, ids []string) {
 				}
 			}
 		})
-	}
-	if ran != len(ids) {
-		t.Fatalf("ran %d of %d goldens", ran, len(ids))
 	}
 }
 
