@@ -109,10 +109,15 @@ func TestScanSummaryHTTPIntegration(t *testing.T) {
 		if sumW.Code != http.StatusOK {
 			t.Fatalf("GET summary status = %d", sumW.Code)
 		}
-		if err := json.Unmarshal(sumW.Body.Bytes(), &summary); err != nil {
+		var next wire.CodeScan
+		if err := json.Unmarshal(sumW.Body.Bytes(), &next); err != nil {
 			testutil.FailErr(t, "unmarshal JSON document", err)
 		}
-		return summary.Status == wire.CodeScanStatusComplete && len(summary.Guidance) > 0
+		if next.Status == wire.CodeScanStatusComplete && len(next.Guidance) > 0 {
+			summary = next
+			return true
+		}
+		return false
 	})
 
 	if summary.Guidance[0].Code != "SCAN_SQL_INJECTION" {
