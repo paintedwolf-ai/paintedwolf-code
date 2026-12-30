@@ -370,13 +370,10 @@ describe("worktree choice and lifecycle independence", () => {
     });
 
     const events: string[] = [];
-    let siblingMaterialized = false;
     scheduleFilesDraftSync(PROJECT_ID, keyA, () => {
       events.push("draft:a");
     });
-    scheduleFilesDraftSync(PROJECT_ID, keyB, () => {
-      siblingMaterialized = true;
-    });
+    scheduleFilesDraftSync(PROJECT_ID, keyB, () => {});
 
     let releaseFlush!: () => void;
     let releasePreserve!: () => void;
@@ -475,7 +472,6 @@ describe("worktree choice and lifecycle independence", () => {
     expect(vi.mocked(flushEditorDocumentDraft).mock.calls.map(([id]) => id)).toEqual(["doc-flush-a"]);
     // Sibling draft is not flushed by the bound worktree removal (tested independently of timer jitter).
     expect(vi.mocked(flushEditorDocumentDraft)).not.toHaveBeenCalledWith("doc-sibling-b");
-    expect(typeof siblingMaterialized).toBe("boolean");
 
     const dismissed = vi.fn();
     const dirtyViaStore = resolveWorktreeBlockerNavigation({
