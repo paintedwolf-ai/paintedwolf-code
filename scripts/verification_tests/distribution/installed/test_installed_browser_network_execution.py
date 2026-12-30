@@ -6,14 +6,15 @@ import unittest
 
 from linux_release.installed_cases import browser_network
 
-_LOCAL_PORT_SUBJECT = json.loads(
+_LOCAL_PORT_SUBJECTS = json.loads(
     (Path(__file__).resolve().parents[4] / 'lycaon/internal/hitl/testdata/local_port_approval_subject.json')
     .read_text(encoding='utf-8')
-)['connect']
+)
+_LOCAL_PORT_SUBJECT = _LOCAL_PORT_SUBJECTS['connect']
 
 SESSION = '11111111-1111-4111-8111-111111111111'
 CHECKPOINT = '22222222-2222-4222-8222-222222222222'
-ARGS = {'url': 'http://127.0.0.1:12345/qualification', 'capability_request': {'loopback_connect': {'ports': [12345]}}}
+ARGS = {'url': 'http://127.0.0.1:54321/qualification', 'capability_request': {'loopback_connect': {'ports': [54321]}}}
 CALLS = [{'id': 'fixture-call', 'name': 'page_open', 'args': ARGS}]
 
 
@@ -32,6 +33,10 @@ class InstalledBrowserNetworkTests(unittest.TestCase):
                    lambda row: row.update(session_id=CHECKPOINT),
                    lambda row: row['tool_approval'].update(joined_count=2),
                    lambda row: row['tool_approval']['plan']['subject'].update(kind='host_execution'),
+                   lambda row: row['tool_approval']['plan']['subject']['targets'][0]['details'].update(port=12345),
+                   lambda row: row['tool_approval']['plan'].update(subject=copy.deepcopy(_LOCAL_PORT_SUBJECTS['listen_only'])),
+                   lambda row: row['tool_approval']['plan'].update(subject=copy.deepcopy(_LOCAL_PORT_SUBJECTS['any_port'])),
+                   lambda row: row['tool_approval']['plan']['subject'].update(targets=[]),
                    lambda row: row['tool_approval']['plan'].update(stage='pre_send'),
                    lambda row: row['tool_approval']['plan'].update(held_release={}),
                    lambda row: row['tool_approval']['plan']['options'][0].update(kind='lease'),

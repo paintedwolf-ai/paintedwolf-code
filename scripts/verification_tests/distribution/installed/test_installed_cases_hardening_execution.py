@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, nullcontext
+import copy
 import json
 import os
 from pathlib import Path
@@ -304,6 +305,15 @@ class InstalledCasesHardeningTests(unittest.TestCase):
             browser_network.approval_selection(cp, "11111111-1111-4111-8111-111111111111", calls, args),
             ("22222222-2222-4222-8222-222222222222", "once-opt"),
         )
+        for bad_subject in (listen_subject, any_port_subject):
+            bad_cp = copy.deepcopy(cp)
+            bad_cp["tool_approval"]["plan"]["subject"] = bad_subject
+            with self.assertRaises(ValueError):
+                browser_network.approval_selection(bad_cp, "11111111-1111-4111-8111-111111111111", calls, args)
+        wrong_port_cp = copy.deepcopy(cp)
+        wrong_port_cp["tool_approval"]["plan"]["subject"]["targets"][0]["details"]["port"] = 12345
+        with self.assertRaises(ValueError):
+            browser_network.approval_selection(wrong_port_cp, "11111111-1111-4111-8111-111111111111", calls, args)
         self.assertIs(mcp_fixture.is_local_port_subject, git_review.is_local_port_subject)
 
     def test_portal_small_screen_rejects_second_app_incomplete_capture(self):
