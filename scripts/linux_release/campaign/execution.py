@@ -245,7 +245,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         binding["case_inputs"] = case_inputs
     if transaction is not None:
         binding["installation_transaction"] = transaction
-    if transaction is not None or artifact["identity"]["kind"] == "nix-closure":
+    if transaction is not None or (artifact.get("identity") or {}).get("kind") == "nix-closure":
         binding["execution_nonce"] = execution_nonce
         from ..installed_cases.desktop import ExistingProfilePrecludesFirstLaunch, prepare_first_launch
         try:
