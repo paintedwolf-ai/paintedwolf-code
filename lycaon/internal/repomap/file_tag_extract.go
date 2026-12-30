@@ -158,11 +158,31 @@ func failedTags(language string, failure *tsparse.Failure) FileTagOutcome {
 // FileTags projects successful extraction into the file-relative result of
 // DocumentTags. Pass the original source bytes.
 func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
+	return f.fileTags(rel, language, newLineTexts(src))
+}
+
+func (f TreeFacts) fileTags(rel, language string, text *lineTexts) FileTagOutcome {
 	if !f.HasTagger {
 		return FileTagOutcome{Language: language, Skip: SkipStats{NoTagger: 1}}
 	}
+	tags := make([]Tag, 0, len(f.Tags))
+	for _, t := range f.Tags {
+		if !strings.HasPrefix(t.Kind, "definition.") {
+			continue
+		}
+		line := int(t.NameRange.StartPoint.Row) + 1
+		tags = append(tags, Tag{
+			Kind:      strings.TrimPrefix(t.Kind, "definition."),
+			Name:      cleanTagName(language, t.Name),
+			File:      rel,
+			Line:      line,
+			Language:  language,
+			Signature: text.signature(line),
+			Doc:       text.doc(line),
+		})
+	}
 	out := FileTagOutcome{
-		Tags:        definitionTags(rel, language, f.Tags, strings.Split(string(src), "\n")),
+		Tags:        tags,
 		Definitions: f.Definitions,
 		Language:    language,
 	}

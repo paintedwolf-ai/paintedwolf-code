@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
@@ -245,13 +244,12 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 
 // fillHealth judges a file with its scripts: it parses when each of them does.
 func fillHealth(ctx context.Context, res *Result, language string, src []byte, doc *repomap.Document) {
-	var tree *gotreesitter.Tree
 	var scripts []repomap.Script
 	if doc != nil {
-		tree, scripts = doc.Tree, doc.Scripts
+		scripts = doc.Scripts
 	}
-	judge := func(language string, src []byte, tree *gotreesitter.Tree, at repomap.EmbeddedRegion) {
-		report := syntaxhealth.AnalyzeWithTree(ctx, language, "", src, tsparse.Analysis, tree)
+	judge := func(language string, src []byte, at repomap.EmbeddedRegion) {
+		report := syntaxhealth.Analyze(ctx, language, "", src, tsparse.Analysis)
 		if report.Failure != nil {
 			res.ParseFailure = report.Failure
 		}
@@ -268,13 +266,13 @@ func fillHealth(ctx context.Context, res *Result, language string, src []byte, d
 			res.Errors = append(res.Errors, diagnostic)
 		}
 	}
-	judge(language, src, tree, repomap.EmbeddedRegion{})
+	judge(language, src, repomap.EmbeddedRegion{})
 	for _, script := range scripts {
 		if script.Document == nil {
 			res.UnreadScripts = append(res.UnreadScripts, script.Region.Row+1)
 			continue
 		}
-		judge(script.Region.Language, src[script.Region.Start:script.Region.End], script.Document.Tree, script.Region)
+		judge(script.Region.Language, src[script.Region.Start:script.Region.End], script.Region)
 	}
 }
 
