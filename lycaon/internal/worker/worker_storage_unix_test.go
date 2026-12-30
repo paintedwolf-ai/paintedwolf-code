@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testvolume"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -1053,4 +1054,39 @@ func TestLiveMultiFilePartialResolutionPreservesShownHashes(t *testing.T) {
 	}
 	assertFileHolds(t, filepath.Join(f.source, "main.go"), "package both\n")
 	assertFileHolds(t, filepath.Join(f.source, "before", "child"), "both child\n")
+}
+
+func TestWholeFileChoicesPreserveUnreadableProjectFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses discretionary file permissions")
+	}
+	choices := readyChoiceUnread.actions()
+	if len(choices) != 2 {
+		t.Fatalf("unreadable inputs offered %v", choices)
+	}
+	for _, action := range choices {
+		t.Run(string(action), func(t *testing.T) {
+			f, task, w := claimReportFolder(t, "baseline")
+			const rel = "before/child"
+			w.writeBytes(rel, []byte("worker\n"))
+			f.completeUnsealed(t, task)
+			path := filepath.Join(f.source, rel)
+			testutil.FailErr(t, "make project unreadable", os.Chmod(path, 0))
+			svc := newMergeServiceForFixture(t, f)
+			in := api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: rel, Content: "replacement\n"}}}
+			_, err := svc.PromoteOverlay(t.Context(), "", task.ID, in)
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Code != policycode.OverlayPromoteResolutionsRequired {
+				t.Fatalf("unexpected refusal %#v", err)
+			}
+			if entries, _ := reject.Data["unread_file_choices"].([]string); len(entries) != 1 {
+				t.Fatalf("unread choices %v", reject.Data)
+			}
+			in.Resolutions[0] = api.WorkerPromoteResolution{Action: action, Path: rel}
+			_, err = svc.PromoteOverlay(t.Context(), "", task.ID, in)
+			testutil.FailErr(t, "preserve unreadable file", err)
+			testutil.FailErr(t, "read project again", os.Chmod(path, 0600))
+			assertFileHolds(t, path, "original\n")
+		})
+	}
 }

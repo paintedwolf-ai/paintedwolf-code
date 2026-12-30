@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -14,6 +15,7 @@ import (
 type readyChoice string
 
 const (
+	readyChoiceUnavailable  readyChoice = "unavailable"
 	readyChoiceClean        readyChoice = "clean"
 	readyChoiceOpaque       readyChoice = "opaque"
 	readyChoiceLarge        readyChoice = "large"
@@ -186,4 +188,70 @@ func shortenDeltaForInline(delta string) string {
 		return ""
 	}
 	return strings.Join(lines, "\n")
+}
+
+func (choice readyChoice) actions() []api.WorkerPromoteResolutionAction {
+	switch choice {
+	case readyChoiceOpaque, readyChoiceLarge, readyChoiceUnread:
+		out := preserveProjectActions()
+		if choice != readyChoiceUnread {
+			out = append(out, api.WorkerPromoteResolutionActionKeepTheirs)
+		}
+		return out
+	}
+	return nil
+}
+
+func (choice readyChoice) actionList() string {
+	var values []string
+	for _, action := range choice.actions() {
+		values = append(values, string(action))
+	}
+	return strings.Join(values, ", ")
+}
+
+// A caller can attempt a resolution without a preview. Use the same assessment
+// as a new preview, including current file sizes and unreadable inputs.
+func (s *MergeService) rejectResolution(ctx context.Context, work promoteWork, paths []string, byPath map[string]api.WorkerPromoteResolution, cause error) error {
+	data := map[string]any{"job_id": work.overlayID, "reason": cause.Error()}
+	assessment, err := s.assessMerge(ctx, work.sessionID, work.task, paths, work.checkpointID, nil)
+	if err == nil {
+		addResolutionChoices(data, assessment.Conflicts, byPath)
+	}
+	return s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, data)
+}
+
+func addResolutionChoices(data map[string]any, conflicts []PromoteConflict, byPath map[string]api.WorkerPromoteResolution) {
+	var entries []string
+	reasons := make(map[string]readyChoice)
+	for _, c := range conflicts {
+		res, asked := byPath[c.Path]
+		if !asked || c.omitted == "" || c.Reason == api.WorkerPromoteReasonSharedTarget {
+			continue
+		}
+		if res.Action != "" && res.Action != api.WorkerPromoteResolutionActionKeepBoth {
+			continue
+		}
+		entry := fmt.Sprintf("%q", c.Path)
+		if actions := c.omitted.actionList(); actions != "" {
+			entry += " (" + actions + ")"
+		}
+		entries = append(entries, entry)
+		reasons[entry] = c.omitted
+	}
+	if len(entries) == 0 {
+		return
+	}
+	sample, omitted := BoundRejectPathList(entries)
+	groups := make(map[readyChoice][]string)
+	for _, entry := range sample {
+		reason := reasons[entry]
+		groups[reason] = append(groups[reason], entry)
+	}
+	data["whole_file_count"] = len(entries)
+	data["paths_omitted"] = omitted
+	data["paths"] = groups[readyChoiceUnavailable]
+	data["large_file_choices"] = groups[readyChoiceLarge]
+	data["opaque_file_choices"] = groups[readyChoiceOpaque]
+	data["unread_file_choices"] = groups[readyChoiceUnread]
 }

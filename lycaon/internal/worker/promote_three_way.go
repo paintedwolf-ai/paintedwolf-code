@@ -306,6 +306,11 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			continue
 		}
 		if verdict.isConflict {
+			if verdict.conflict.omitted == readyChoiceUnread {
+				if _, _, err := preserveProjectResolution(promote.PromoteRoots, task, rel, false); err != nil {
+					verdict.conflict.omitted = readyChoiceUnavailable
+				}
+			}
 			out.Conflicts = append(out.Conflicts, verdict.conflict)
 			continue
 		}

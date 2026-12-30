@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -95,25 +96,33 @@ func verifyReviewedLivePath(shownFiles map[string]reviewedFileObservations, path
 	return nil
 }
 
+func preserveProjectActions() []api.WorkerPromoteResolutionAction {
+	return []api.WorkerPromoteResolutionAction{api.WorkerPromoteResolutionActionKeepOurs, api.WorkerPromoteResolutionActionDrop}
+}
+
+func preserveProjectResolution(promote PromoteRoots, task *api.WorkerTask, path string, checkpointed bool) (promoteMutation, bool, error) {
+	if checkpointed || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
+		return promoteMutation{}, false, nil
+	}
+	identity, err := promote.locateIdentity(task, path)
+	if err != nil {
+		return promoteMutation{}, false, err
+	}
+	live, err := observeLiveEntry(promote, task, identity)
+	if err != nil {
+		return promoteMutation{}, false, err
+	}
+	return promoteMutation{path: path, rootID: identity.RootID, noop: true, live: live}, true, nil
+}
+
 func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution, store *checkpoint.Store, entry checkpoint.ManifestEntry, shownFiles map[string]reviewedFileObservations) (promoteMutation, bool, error) {
 	path := res.Path
 	if path == "" {
 		return promoteMutation{}, false, nil
 	}
 	action := api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action)))
-	if action == api.WorkerPromoteResolutionActionDrop || action == api.WorkerPromoteResolutionActionKeepOurs {
-		if store != nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
-			return promoteMutation{}, false, nil
-		}
-		identity, err := promote.locateIdentity(task, path)
-		if err != nil {
-			return promoteMutation{}, false, err
-		}
-		live, err := observeLiveEntry(promote, task, identity)
-		if err != nil {
-			return promoteMutation{}, false, err
-		}
-		return promoteMutation{path: path, rootID: identity.RootID, noop: true, live: live}, true, nil
+	if slices.Contains(preserveProjectActions(), action) {
+		return preserveProjectResolution(promote, task, path, store != nil)
 	}
 	identity, err := promote.locateIdentity(task, path)
 	if err != nil {
