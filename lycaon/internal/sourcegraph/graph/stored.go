@@ -412,9 +412,13 @@ func (s *Stored) pythonModuleKind(module string) (pythonModule, certainty, strin
 
 func (file *storedFile) deferred(ref *filefacts.Reference) deferredRef {
 	kind := deferredKind(ref.Kind)
+	lang := file.Lang
+	if kind == deferImport {
+		lang = importLang(file.File)
+	}
 	return deferredRef{
-		kind: kind, runs: ref.Runs, lang: file.Lang, module: ref.Module.Name, name: ref.Name, dir: path.Dir(file.Path), pkg: ref.Package,
-		relative: ref.Relative, written: kind == deferModulePath,
+		kind: kind, runs: ref.Runs, lang: lang, module: ref.Module.Name, name: ref.Name, dir: path.Dir(file.Path), pkg: ref.Package,
+		relative: ref.Relative, written: ref.Written,
 		args: argShape{count: ref.Arguments.Count, labels: ref.Arguments.Labels, literal: ref.Arguments.Literal, exact: ref.Arguments.Exact},
 	}
 }
@@ -530,7 +534,11 @@ func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
 		n := Node{Kind: site.Kind, Parent: site.Parent, Start: site.Start, End: site.End, Line: site.Line, Column: site.Column}
 		at := callPlace{file: file.File, id: nodeID(file.prefix, site.Index, n), node: n, owner: decls[site.Owner]}
 		if !found {
-			a.leaveOpen(at, site.Spelling, meant.options, meant.basis, &remaining)
+			if site.Via != nil {
+				meant.through = storedNodeID(file, site.Via.Node)
+				meant.member = site.Via.Member
+			}
+			a.leaveOpen(at, site.Spelling, meant.options, meant.basis, &remaining, meant.through, meant.qualifier, meant.member)
 			continue
 		}
 		var returned any
@@ -544,13 +552,15 @@ func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
 // boundKey is everything that decides what a reference means.
 type boundKey struct {
 	kind                                             deferredKind
-	relative, test                                   bool
+	relative, test, written                          bool
 	runs, lang, module, name, dir, pkg, args, caller string
 }
 
 type boundReference struct {
-	options []decl
-	basis   relation.UnresolvedCallReason
+	options           []decl
+	basis             relation.UnresolvedCallReason
+	through           any
+	qualifier, member string
 }
 
 // maxBound limits the references that a question remembers.
@@ -558,7 +568,7 @@ const maxBound = 1 << 16
 
 func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference) boundReference {
 	ref := file.deferred(&stored)
-	key := boundKey{kind: ref.kind, relative: ref.relative, runs: ref.runs, lang: ref.lang, module: ref.module, name: ref.name, pkg: ref.pkg}
+	key := boundKey{kind: ref.kind, relative: ref.relative, written: ref.written, runs: ref.runs, lang: ref.lang, module: ref.module, name: ref.name, pkg: ref.pkg}
 	switch ref.kind {
 	case deferGoPackage:
 		key.dir = ref.dir
@@ -572,8 +582,10 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 	found, ok := s.bound[key]
 	if !ok {
 		from := caller{path: file.Path, module: file.module}
+		var imports []filefacts.Import
 		if ref.kind == deferGoImport && ref.module == "" {
-			imports, err := s.facts.Imports(file.id)
+			var err error
+			imports, err = s.facts.Imports(file.id)
 			if err != nil {
 				s.fail(err)
 				return boundReference{}
@@ -585,12 +597,47 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 			}
 		}
 		found.options, found.basis = bindDeferred(s, a.noteLeftOut, from, ref)
+		if ref.kind == deferGoImport && ref.module == "" && !proven(found.options, found.basis) {
+			index, qualifier, member := goRoute(s, from, ref, func(name string) bool {
+				return s.goDeclares(file, name)
+			})
+			found.qualifier, found.member = qualifier, member
+			for _, imp := range imports {
+				if imp.Index == index {
+					found.through = storedNodeID(file, imp.Node)
+					break
+				}
+			}
+		}
 		if len(s.bound) >= maxBound {
 			clear(s.bound)
 		}
 		s.bound[key] = found
 	}
 	return found
+}
+
+func storedNodeID(file *storedFile, n filefacts.Node) string {
+	return nodeID(file.prefix, n.Index, Node{Kind: n.Kind, Parent: n.Parent, Start: n.Start, End: n.End})
+}
+
+func (s *Stored) goDeclares(file *storedFile, name string) bool {
+	for _, f := range s.goFiles[path.Dir(file.Path)] {
+		if f.pkg != file.head.Header {
+			continue
+		}
+		decls, err := s.facts.Decls(s.byPath[f.path].id)
+		if err != nil {
+			s.fail(err)
+			return false
+		}
+		for _, d := range decls {
+			if d.Index != 0 && d.Scope == 0 && d.Name == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Stored) imports(a *analysis, file *storedFile, q *storedQuestion) {

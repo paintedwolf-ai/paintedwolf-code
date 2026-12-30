@@ -11,7 +11,7 @@ import (
 )
 
 // FactsVersion changes when the facts of an unchanged file change.
-const FactsVersion = "5"
+const FactsVersion = "6"
 
 // FileFacts is what one file says by itself, in the form that is stored.
 func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.File, error) {
@@ -21,7 +21,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 	}
 	var open []filefacts.Site
 	m, d, err := summarizeWith(ctx, u, func(d *document, i int, ref callReference) {
-		site := d.siteFacts(i, ref.target)
+		site := siteFacts(d, i, ref)
 		site.Reason = string(ref.basis)
 		// One more than can be compared shows that there are too many.
 		for _, dec := range ref.options[:min(len(ref.options), MaxCandidates+1)] {
@@ -58,10 +58,10 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 	}
 	references := map[string]int{}
 	for _, call := range m.sites.calls {
-		site := d.siteFacts(call.index, d.readReference(call.index).target)
+		site := siteFacts(d, call.index, d.readReference(call.index))
 		site.Target = call.target
 		if ref := call.deferred; ref.kind != deferNone {
-			stored := filefacts.Reference{Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: filefacts.Module{Name: ref.module}, Relative: ref.relative}
+			stored := filefacts.Reference{Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: filefacts.Module{Name: ref.module}, Relative: ref.relative, Written: ref.written}
 			if has(narrowedByArguments, f.Lang) {
 				stored.Arguments = shapeFacts(paramShape{count: ref.args.count, labels: ref.args.labels, literal: ref.args.literal, exact: ref.args.exact})
 			}
@@ -142,9 +142,12 @@ func (m moduleRef) facts() filefacts.Module {
 }
 
 // siteFacts is what is known of a call before it is bound.
-func (d *document) siteFacts(i int, target string) filefacts.Site {
+func siteFacts(d *document, i int, ref callReference) filefacts.Site {
 	u := d.unit
-	site := filefacts.Site{Node: nodeFacts(i, u.nodes[i]), Spelling: target, Target: -1, Reference: -1}
+	site := filefacts.Site{Node: nodeFacts(i, u.nodes[i]), Spelling: ref.target, Target: -1, Reference: -1}
+	if i := ref.through; i > 0 {
+		site.Via = &filefacts.Via{Node: nodeFacts(i, u.nodes[i]), Member: ref.member}
+	}
 	returned, use := d.result(i)
 	site.Use = use
 	if value, ok := returned.(int64); ok {

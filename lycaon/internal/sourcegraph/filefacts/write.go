@@ -98,12 +98,12 @@ func (w *Writer) Put(f *File) error {
 			d.Scope, w.name(d.Name), w.name(d.Qualified), w.name(d.Kind), flags, w.text(d.Shape, d.Shape.empty()))
 	}
 	for ord, s := range f.Sites {
-		w.exec("INSERT INTO fact_sites VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, ord, s.Index, s.Parent, s.Start, s.End, s.Line, s.Column, w.name(s.Kind),
+		w.exec("INSERT INTO fact_sites VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, ord, s.Index, s.Parent, s.Start, s.End, s.Line, s.Column, w.name(s.Kind),
 			s.Owner, w.name(s.Spelling), w.name(s.Use), s.Target, s.Reference, bit(s.Returned == nil, siteUnknownUse)|bit(s.Returned != nil && *s.Returned, siteReturned),
-			w.name(s.Reason), w.text(s.Options, len(s.Options) == 0))
+			w.name(s.Reason), w.text(s.Options, len(s.Options) == 0), w.text(s.Via, s.Via == nil))
 	}
 	for ord, r := range f.References {
-		w.exec("INSERT INTO fact_refs VALUES(?,?,?,?,?,?,?,?,?,?)", id, ord, r.Calls, int(r.Kind)|int(r.Module.From)*refAnchor|bit(r.Relative, refRelative),
+		w.exec("INSERT INTO fact_refs VALUES(?,?,?,?,?,?,?,?,?,?)", id, ord, r.Calls, int(r.Kind)|int(r.Module.From)*refAnchor|bit(r.Relative, refRelative)|bit(r.Written, refWritten),
 			w.name(r.Runs), w.name(r.Module.Name), r.Module.Own, w.name(r.Name), w.name(r.Package), w.text(r.Arguments, r.Arguments.empty()))
 	}
 	for ord, m := range f.Imports {

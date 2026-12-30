@@ -16,7 +16,7 @@ CREATE INDEX IF NOT EXISTS fact_decls_qualified ON fact_decls(qualified);
 CREATE TABLE IF NOT EXISTS fact_sites(
 	file INTEGER NOT NULL, ord INTEGER NOT NULL, idx INTEGER NOT NULL, parent INTEGER NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
 	line INTEGER NOT NULL, col INTEGER NOT NULL, node INTEGER NOT NULL, owner INTEGER NOT NULL, spelling INTEGER NOT NULL, use INTEGER NOT NULL,
-	target INTEGER NOT NULL, ref INTEGER NOT NULL, flags INTEGER NOT NULL, reason INTEGER NOT NULL, options TEXT, PRIMARY KEY(file, ord)) WITHOUT ROWID;
+	target INTEGER NOT NULL, ref INTEGER NOT NULL, flags INTEGER NOT NULL, reason INTEGER NOT NULL, options TEXT, via TEXT, PRIMARY KEY(file, ord)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS fact_refs(
 	file INTEGER NOT NULL, ord INTEGER NOT NULL, calls INTEGER NOT NULL, flags INTEGER NOT NULL, runs INTEGER NOT NULL, module INTEGER NOT NULL,
 	own INTEGER NOT NULL, name INTEGER NOT NULL, package INTEGER NOT NULL, arguments TEXT, PRIMARY KEY(file, ord)) WITHOUT ROWID;
@@ -70,4 +70,5 @@ const (
 	refKindBits = 4
 	refAnchor   = 1 << refKindBits
 	refRelative = 1 << (refKindBits + 3)
+	refWritten  = 1 << (refKindBits + 4)
 )

@@ -48,7 +48,7 @@ const (
 	fileColumns = "id, path, lang, size, problem, nodes, sites, python, flags, header, lost, gaps, open, stars"
 	declSelect  = `SELECT d.file, d.slot, d.idx, d.parent, d.start, d.stop, d.line, d.col, t.name, d.scope, n.name, q.name, k.name, d.flags, d.shape FROM fact_decls d
  JOIN fact_names t ON t.id=d.node JOIN fact_names n ON n.id=d.name JOIN fact_names q ON q.id=d.qualified JOIN fact_names k ON k.id=d.kind`
-	siteSelect = `SELECT s.idx, s.parent, s.start, s.stop, s.line, s.col, t.name, s.owner, l.name, u.name, s.target, s.ref, s.flags, r.name, s.options FROM fact_sites s
+	siteSelect = `SELECT s.idx, s.parent, s.start, s.stop, s.line, s.col, t.name, s.owner, l.name, u.name, s.target, s.ref, s.flags, r.name, s.options, s.via FROM fact_sites s
  JOIN fact_names t ON t.id=s.node JOIN fact_names l ON l.id=s.spelling JOIN fact_names u ON u.id=s.use JOIN fact_names r ON r.id=s.reason WHERE s.file=?`
 	refSelect = `SELECT r.calls, r.flags, x.name, m.name, r.own, n.name, p.name, r.arguments FROM fact_refs r JOIN fact_names x ON x.id=r.runs
  JOIN fact_names m ON m.id=r.module JOIN fact_names n ON n.id=r.name JOIN fact_names p ON p.id=r.package WHERE r.file=? ORDER BY r.ord`
@@ -76,7 +76,7 @@ func scanDecl(rows *sql.Rows) (file int64, slot int, d Decl, err error) {
 
 func scanSite(rows *sql.Rows) (s Site, err error) {
 	var flags int
-	err = rows.Scan(&s.Index, &s.Parent, &s.Start, &s.End, &s.Line, &s.Column, &s.Kind, &s.Owner, &s.Spelling, &s.Use, &s.Target, &s.Reference, &flags, &s.Reason, packed{&s.Options})
+	err = rows.Scan(&s.Index, &s.Parent, &s.Start, &s.End, &s.Line, &s.Column, &s.Kind, &s.Owner, &s.Spelling, &s.Use, &s.Target, &s.Reference, &flags, &s.Reason, packed{&s.Options}, packed{&s.Via})
 	if flags&siteUnknownUse == 0 {
 		returned := flags&siteReturned != 0
 		s.Returned = &returned
@@ -88,6 +88,7 @@ func scanReference(rows *sql.Rows) (r Reference, err error) {
 	var flags int
 	err = rows.Scan(&r.Calls, &flags, &r.Runs, &r.Module.Name, &r.Module.Own, &r.Name, &r.Package, packed{&r.Arguments})
 	r.Kind, r.Module.From, r.Relative = uint8(flags&(refAnchor-1)), uint8(flags>>refKindBits&7), flags&refRelative != 0
+	r.Written = flags&refWritten != 0
 	return r, err
 }
 

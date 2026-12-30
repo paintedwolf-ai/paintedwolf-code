@@ -201,10 +201,9 @@ func goShadowed(u *unit, masks []int, site int) bool {
 // goImportNamed is the import without a name of its own whose files carry the
 // package clause pkg, or -1. For a package outside the inventory only its own
 // project knows the clause.
-func goImportNamed(d *document, pkg string) int {
-	o := d.analysis.origins
-	for _, imp := range d.links.goImports {
-		to := o.locate("go", d.unit.file.Path, imp.path)
+func goImportNamed(o origins, from caller, pkg string) int {
+	for _, imp := range from.goImports {
+		to := o.locate("go", from.path, imp.path)
 		if to.place != placeHere {
 			continue
 		}

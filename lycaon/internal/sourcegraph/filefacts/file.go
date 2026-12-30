@@ -98,6 +98,14 @@ type Site struct {
 	Reason            string
 	// Options are the positions in Decls of the declarations it can mean.
 	Options []int
+	// Via records an explicit import. An implicit Go package name
+	// is resolved against the project when the reference is bound.
+	Via *Via
+}
+
+type Via struct {
+	Node
+	Member string
 }
 
 // Reference is a callee that other files decide, and how many calls of the file
@@ -106,7 +114,7 @@ type Reference struct {
 	Kind                uint8
 	Runs, Name, Package string
 	Module              Module
-	Relative            bool
+	Relative, Written   bool
 	Arguments           Shape
 	Calls               int
 }

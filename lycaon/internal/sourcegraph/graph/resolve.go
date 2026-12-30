@@ -470,36 +470,32 @@ func (a *analysis) bound(at callPlace, dec decl, returned any, use string) {
 	a.emit("calls", at.owner.qualified, dec.qualified, at.file.Path, int64(at.node.Line), returned, at.id, at.owner.id, dec.id, int64(at.node.Column), use, at.file.Lang)
 }
 
-// reached is the import that a call goes through, or -1, and the export of it
-// that the call asks for. When the import takes its name from a package that is
-// not here, the call's qualifier is all there is to tell which import it means.
-func (d *document) reached(site callReference) (through int, qualifier, member string) {
-	if site.deferred.kind != deferGoImport || site.deferred.module != "" {
-		return site.through, "", site.member
+// An unaliased Go import gets its name from the package it resolves to.
+// A package-level declaration can shadow the apparent qualifier.
+func goRoute(o origins, from caller, ref deferredRef, declares func(string) bool) (through int, qualifier, member string) {
+	if i := goImportNamed(o, from, ref.pkg); i >= 0 {
+		return i, "", firstSegment(ref.name)
 	}
-	member = firstSegment(site.deferred.name)
-	if i := goImportNamed(d, site.deferred.pkg); i >= 0 {
-		return i, "", member
-	}
-	if goPackageDeclares(d, site.deferred.pkg) {
+	if declares(ref.pkg) {
 		return -1, "", ""
 	}
-	return -1, site.deferred.pkg, member
+	return -1, ref.pkg, firstSegment(ref.name)
 }
 
 func (d *document) unresolved(i int, site callReference, options []decl, basis relation.UnresolvedCallReason) {
 	at := callPlace{file: d.unit.file, id: d.ids[i], node: d.unit.nodes[i], owner: d.decls[d.owner[i]]}
-	through, qualifier, member := d.reached(site)
-	d.analysis.leaveOpenThrough(at, site.target, options, basis, &d.candidateRemaining, d.id(through), qualifier, member)
+	through, qualifier, member := site.through, "", site.member
+	if ref := site.deferred; ref.kind == deferGoImport && ref.module == "" {
+		through, qualifier, member = goRoute(d.analysis.origins, d.caller(), ref, func(name string) bool {
+			return goPackageDeclares(d, name)
+		})
+	}
+	d.analysis.leaveOpen(at, site.target, options, basis, &d.candidateRemaining, d.id(through), qualifier, member)
 }
 
 // leaveOpen records a call that no declaration is proven for. remaining is how
 // many options the file's calls may still list.
-func (a *analysis) leaveOpen(at callPlace, name string, options []decl, basis relation.UnresolvedCallReason, remaining *int) {
-	a.leaveOpenThrough(at, name, options, basis, remaining, nil, "", "")
-}
-
-func (a *analysis) leaveOpenThrough(at callPlace, name string, options []decl, basis relation.UnresolvedCallReason, remaining *int, through any, qualifier, member string) {
+func (a *analysis) leaveOpen(at callPlace, name string, options []decl, basis relation.UnresolvedCallReason, remaining *int, through any, qualifier, member string) {
 	limit := min(len(options), MaxCandidates, *remaining)
 	*remaining -= limit
 	bounded := len(options) > 1 && limit == len(options) && basis == relation.ReasonLexicalBinding && at.file.Lang == "ql" && len(a.omissions) == 0
