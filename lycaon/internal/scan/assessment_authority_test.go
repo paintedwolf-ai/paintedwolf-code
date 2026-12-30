@@ -173,12 +173,14 @@ func TestCorruptPassRootsDoNotBlockAssessmentViewOrFullPassesForPath(t *testing.
 	corrupt.CreatedAt = at.Add(time.Minute)
 	testutil.FailErr(t, "insert corrupt scan", store.Runs.Insert(ctx, corrupt, nil, ""))
 	completeNextScan(t, store)
+	testutil.FailErr(t, "insert full pass", store.FullPasses.InsertFullPass(ctx, FullPassDraft{
+		ID: "pass-corrupt", CanonicalPath: root, Scanners: []string{"sast"},
+		Trigger: api.ScanTriggerManual, RequestedAt: at.Add(time.Minute),
+	}))
 	_, err := store.DB().ExecContext(ctx, `
-		INSERT INTO security_full_passes (id, project_id, trigger, status, requested_at, started_at, required_roots_json)
-		VALUES ('pass-corrupt', '', 'manual', 'running', ?, ?, ?)
-	`, at.Add(time.Minute).Format(time.RFC3339Nano), at.Add(time.Minute).Format(time.RFC3339Nano),
-		`[{"root_id":"r1","incarnation":"i1","canonical_path":"`+root+`"}]`)
-	testutil.FailErr(t, "insert corrupt full pass", err)
+		UPDATE security_full_passes SET required_roots_json = ? WHERE id = 'pass-corrupt'
+	`, `[{"root_id":"r1","incarnation":"i1","canonical_path":"`+root+`"}]`)
+	testutil.FailErr(t, "corrupt required_roots_json", err)
 	_, err = store.DB().ExecContext(ctx, `
 		INSERT INTO security_full_pass_scans (pass_id, scan_id, scanner_id, canonical_path)
 		VALUES ('pass-corrupt', 'scan-corrupt', 'sast', ?)

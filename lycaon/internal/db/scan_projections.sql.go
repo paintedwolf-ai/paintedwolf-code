@@ -159,7 +159,7 @@ WITH latest AS (
  ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1
 ), complete AS (
  SELECT b.id FROM security_assessments b WHERE b.canonical_path = ?1 AND b.is_complete = 1
- ORDER BY b.created_at DESC, b.rowid DESC LIMIT 2
+ ORDER BY b.created_at DESC, b.rowid DESC LIMIT 16
 )
 SELECT c.id, c.required_scanners_json, c.created_at, CAST(c.rowid AS INTEGER) AS admission_order
 FROM security_assessments c

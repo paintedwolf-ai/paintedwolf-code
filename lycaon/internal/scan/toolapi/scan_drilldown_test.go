@@ -412,6 +412,9 @@ func TestScanPackQueryReturnsFixedFindingsSince(t *testing.T) {
 	runScan("scan-sast-1", "lycaon-sast", "snap-before", t0, []wire.SecurityFinding{fixedFinding})
 	runScan("scan-sast-2", "lycaon-sast", "snap-after", t0.Add(time.Minute), nil)
 	runScan("scan-sca-1", "lycaon-sca", "snap-after", t0.Add(2*time.Minute), nil)
+	sast2, err := store.Reads.Get(t.Context(), "scan-sast-2")
+	testutil.FailErr(t, "get scan-sast-2", err)
+	testutil.FailErr(t, "record fixed event", store.Findings.RecordFindingEvents(t.Context(), sast2, nil, []wire.SecurityFinding{fixedFinding}, t0.Add(time.Minute)))
 
 	tctx := scanToolContext("sess-1", projectDir)
 	out, err := reg.Run(t.Context(), "scan_query", map[string]any{

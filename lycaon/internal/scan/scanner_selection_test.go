@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scan"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -46,12 +47,20 @@ func TestUnreadableSelectionIsNotTakenForNoScanner(t *testing.T) {
 				want = nil
 			}
 
+			sel, err := scan.RequireSelectedScanners(t.Context(), registry, t.TempDir(), api.ScanCategorySAST)
+			var gotScanners []scan.ScannerMeta
+			if err == nil {
+				gotScanners = sel.Scanners(func(*scancatalog.UnreadSelectionError) {})
+			}
+			if !errors.Is(err, want) || len(gotScanners) != len(last) {
+				t.Errorf("require selected = (%v, %v), want (%d scanners, %v)", gotScanners, err, len(last), want)
+			}
+
 			full := &fullScanRecorder{}
-			err := (&scan.WorkflowObligation{Triggers: triggers, Full: full}).OnPhaseEnter(t.Context(), nil, 0, t.TempDir(), map[string]any{
+			if err := (&scan.WorkflowObligation{Triggers: triggers, Full: full}).OnPhaseEnter(t.Context(), nil, 0, t.TempDir(), map[string]any{
 				"categories": []any{string(api.ScanCategorySAST)}, "full": true,
-			})
-			if !errors.Is(err, want) || len(full.scannerIDs) != len(last) {
-				t.Errorf("phase entry = %v for %v, want %v", err, full.scannerIDs, want)
+			}); err != nil {
+				t.Errorf("phase entry = %v, want nil", err)
 			}
 
 			plan, err := triggers.PrepareOverlayPromotion(t.Context(), api.WorkerTask{ID: "job", WorkspacePath: t.TempDir()}, []string{"main.go"}, nil)

@@ -96,29 +96,10 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	storedByID := make(map[string]scanbase.SeriesRow, len(stored))
 	now := nowUTC(p.c)
 	var retire []string
-	var clearActive []scanbase.SeriesRow
 	for i := range stored {
 		storedByID[stored[i].ScannerID] = stored[i]
 		if selection.State(stored[i].ScannerID) == scanbase.ScannerNotSelected {
-			if stored[i].ActiveScanID != "" {
-				row := stored[i]
-				row.DesiredPassID = ""
-				row.DesiredPaths = nil
-				row.DesiredTrigger = ""
-				row.DirtySinceAt = time.Time{}
-				row.DueAt = time.Time{}
-				row.MaxDueAt = time.Time{}
-				releaseClaim(&row)
-				row.UpdatedAt = now
-				clearActive = append(clearActive, row)
-			} else {
-				retire = append(retire, stored[i].ScannerID)
-			}
-		}
-	}
-	for _, row := range clearActive {
-		if err := p.c.series.ClearSeriesDemand(ctx, row); err != nil {
-			return nil, err
+			retire = append(retire, stored[i].ScannerID)
 		}
 	}
 	rows := make([]*scanbase.SeriesRow, 0, len(selected))

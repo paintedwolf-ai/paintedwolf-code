@@ -77,7 +77,7 @@ func TestWorkflowWorkerScanDigestFailedWithFindingsIsNotUsable(t *testing.T) {
 	if strings.Contains(joined, "scan_query(scan_id: scan-failed)") {
 		t.Fatalf("failed scan must not be offered as usable for scan_query: %q", joined)
 	}
-	if !strings.Contains(joined, "Do not call scan_query on failed or canceled scans") {
+	if !strings.Contains(joined, "do not call scan_query on failed or canceled scans") {
 		t.Fatalf("expected explicit guidance not to query failed scans: %q", joined)
 	}
 }
