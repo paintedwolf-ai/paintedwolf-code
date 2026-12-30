@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -17,7 +18,7 @@ import (
 )
 
 func TestTransactionRecovery(t *testing.T) {
-	for _, phase := range []string{"complete", "partial", "file divergence", "unrecorded child", "unknown journal field", "bad journal version", "escaping image digest", "changed root", "hard link restoration"} {
+	for _, phase := range []string{"complete", "partial", "file divergence", "file became directory", "unrecorded child", "unknown journal field", "bad journal version", "escaping image digest", "changed root", "hard link restoration"} {
 		t.Run(phase, func(t *testing.T) {
 			primary := t.TempDir()
 			testutil.FailErr(t, "seed original", os.WriteFile(filepath.Join(primary, "a.txt"), []byte("original\n"), 0640))
@@ -65,6 +66,17 @@ func TestTransactionRecovery(t *testing.T) {
 				_, err = txn.ApplyCheckpoint(t.Context(), promoter, request)
 				testutil.FailErr(t, "apply checkpoint", err)
 			}
+			if phase == "file became directory" {
+				path := filepath.Join(primary, "a.txt")
+				testutil.FailErr(t, "remove edited file", os.Remove(path))
+				testutil.FailErr(t, "replace with directory", os.Mkdir(path, 0755))
+				remains := InspectTransaction(TransactionConfig{Dir: dir})
+				resolved, err := filepath.EvalSymlinks(primary)
+				testutil.FailErr(t, "resolve primary", err)
+				if remains.Blocked == nil || !slices.Contains(remains.Changed, filepath.Join(resolved, "a.txt")) || slices.Contains(remains.Changed, filepath.Join(resolved, "nested")) {
+					t.Errorf("inspection = %+v, want the lost file and no parent directory", remains)
+				}
+			}
 			if phase == "file divergence" {
 				testutil.FailErr(t, "external edit", os.WriteFile(filepath.Join(primary, "a.txt"), []byte("external\n"), 0600))
 			}
@@ -100,6 +112,14 @@ func TestTransactionRecovery(t *testing.T) {
 			reopened, err := NewPromoter(config)
 			testutil.FailErr(t, "reopen promoter", err)
 			_, err = RecoverTransaction(t.Context(), TransactionConfig{Dir: dir})
+			if phase == "file became directory" {
+				info, statErr := os.Stat(filepath.Join(primary, "a.txt"))
+				testutil.FailErr(t, "observe replacement", statErr)
+				if err == nil || !info.IsDir() {
+					t.Errorf("recovery = %v, replacement = %v, want refusal with directory preserved", err, info)
+				}
+				return
+			}
 			if preservedJournal != nil {
 				if err == nil {
 					t.Fatal("invalid recovery journal was accepted")
