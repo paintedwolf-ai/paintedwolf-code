@@ -518,3 +518,66 @@ func TestABoundedStatementKeepsItsLimitFromTheReader(t *testing.T) {
 		}
 	}
 }
+
+func TestTextEqualityWithNonBinaryCollationDefersToSQLite(t *testing.T) {
+	var asked []recordrelations.Request
+	readers := &recordrelations.Readers{
+		SharedFindings: func(_ context.Context, req recordrelations.Request) ([]recordrelations.SharedFindingsRow, []recordrelations.Incomplete, error) {
+			asked = append(asked, req)
+			return []recordrelations.SharedFindingsRow{
+				{FindingId: "f-1", Seq: 1, Summary: "Alpha", Ref: "r1", CreatedAt: "2026-10-01T00:00:00Z"},
+				{FindingId: "f-2", Seq: 2, Summary: "Beta", Ref: "r2", CreatedAt: "2026-10-01T00:00:01Z"},
+			}, nil, nil
+		},
+	}
+	m, c := openRecordsWithReaders(t, readers)
+
+	// Plain BINARY equality pushes down Equal to the reader.
+	m.Begin(t.Context())
+	var id string
+	testutil.FailErr(t, "binary equality", c.QueryRowContext(t.Context(), `SELECT finding_id FROM shared_findings WHERE summary = 'Alpha'`).Scan(&id))
+	m.End()
+	if id != "f-1" || len(asked) != 1 || asked[0].Equal["summary"] != "Alpha" {
+		t.Fatalf("binary equality: id=%q asked=%+v", id, asked)
+	}
+
+	// Non-BINARY collation (NOCASE) must NOT push down Equal; SQLite compares case-insensitively.
+	asked = nil
+	m.Begin(t.Context())
+	testutil.FailErr(t, "nocase equality", c.QueryRowContext(t.Context(), `SELECT finding_id FROM shared_findings WHERE summary = 'alpha' COLLATE NOCASE`).Scan(&id))
+	m.End()
+	if id != "f-1" || len(asked) != 1 {
+		t.Fatalf("nocase equality: id=%q asked=%+v", id, asked)
+	}
+	if _, pushed := asked[0].Equal["summary"]; pushed {
+		t.Fatalf("non-BINARY collation equality was pushed down to reader: %+v", asked[0].Equal)
+	}
+}
+
+func TestSharedFindingsWorkerContinuationCursorQuery(t *testing.T) {
+	var asked recordrelations.Request
+	readers := &recordrelations.Readers{
+		SharedFindings: func(_ context.Context, req recordrelations.Request) ([]recordrelations.SharedFindingsRow, []recordrelations.Incomplete, error) {
+			asked = req
+			return []recordrelations.SharedFindingsRow{
+				{FindingId: "f-1", Seq: 1, Summary: "first", Ref: "r1", CreatedAt: "2026-10-01T00:00:00Z"},
+				{FindingId: "f-2", Seq: 2, Summary: "second", Ref: "r2", CreatedAt: "2026-10-01T00:00:01Z"},
+				{FindingId: "f-3", Seq: 3, Summary: "third", Ref: "r3", CreatedAt: "2026-10-01T00:00:02Z"},
+			}, nil, nil
+		},
+	}
+	m, c := openRecordsWithReaders(t, readers)
+	m.Begin(t.Context())
+	defer m.End()
+	var findingID, summary string
+	var seq int64
+	testutil.FailErr(t, "cursor query", c.QueryRowContext(t.Context(),
+		`SELECT finding_id, seq, summary FROM shared_findings WHERE seq > 1 ORDER BY seq ASC LIMIT 1`).Scan(&findingID, &seq, &summary))
+	if findingID != "f-2" || seq != 2 || summary != "second" {
+		t.Fatalf("continuation cursor row = (%q, %d, %q), want (f-2, 2, second)", findingID, seq, summary)
+	}
+	bound, ok := asked.Above["seq"]
+	if !ok || bound.AtLeast || bound.Value != 1 {
+		t.Fatalf("continuation cursor lower bound = %+v (ok=%v), want strict > 1", bound, ok)
+	}
+}
