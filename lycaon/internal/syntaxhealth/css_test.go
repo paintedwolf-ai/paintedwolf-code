@@ -1,9 +1,11 @@
 package syntaxhealth
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 func TestCSSSourceHealth(t *testing.T) {
@@ -91,5 +93,18 @@ func TestCSSMarkupBoundary(t *testing.T) {
 	report := Analyze(t.Context(), "", "style.css", []byte("\n  <style>body {}</style>"), tsparse.Validation)
 	if report.Status != StatusBroken || report.Diagnostics[0].Row != 2 || report.Diagnostics[0].Col != 3 {
 		t.Fatalf("wrapper diagnostic = %+v", report)
+	}
+}
+
+// The first line that could not be read stays the first one, however many
+// shorter faults follow it in a report that names only some.
+func TestTheFirstFaultIsNamed(t *testing.T) {
+	entry := grammars.DetectLanguageByName("css")
+	for _, more := range []int{0, 1, 3 * maxDiagnostics} {
+		read := Read(t.Context(), *entry, []byte("a {\n  background-color:;\n"+strings.Repeat("  b:;\n", more)+"}\n"), tsparse.Analysis)
+		if read.Report.Status != StatusBroken || read.FaultLine != 2 {
+			t.Errorf("%d more faults: %s from line %d", more, read.Report.Status, read.FaultLine)
+		}
+		read.Release()
 	}
 }

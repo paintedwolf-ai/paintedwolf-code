@@ -12,14 +12,15 @@ import (
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 // declarationRules counts the changes to what a grammar is given to read and to
-// what is taken from its matches: the corrections of a text, the language of a
-// script and embedded_scripts in grammars.yaml, which matches count, and the
-// name, kind and line of each.
-const declarationRules = 7
+// what is taken from its matches: text decoding and classification, the
+// corrections of a text, the language of a script and embedded_scripts in
+// grammars.yaml, which matches count, and the name, kind and line of each.
+const declarationRules = 8
 
 // declarationVersion names everything that decides a stored declaration, so a
 // build that would answer differently does not read the rows of another one.
@@ -41,11 +42,39 @@ func (e fileOutlineDeclarationExtractor) ParserVersion() string {
 	return e.version
 }
 
-// Provides reports whether the file's language has declarations that this
-// extractor can name. A grammar whose query does not load still counts, so that
-// its files are reported and not passed over.
-func (e fileOutlineDeclarationExtractor) Provides(ctx context.Context, relPath string, content []byte) bool {
-	entry := fileoutline.DeclarationGrammar(ctx, relPath, content)
+// decodeDeclarationText turns raw file bytes into analysable UTF-8 text with
+// its textfile class and size limit. Both the declaration index and live
+// declaration reads call this single step.
+func decodeDeclarationText(raw []byte, overLimit bool) (decoded []byte, class textfile.Class, err error) {
+	if overLimit || int64(len(raw)) > declindex.MaxFileBytes {
+		prefix := textfile.TrimIncompleteTail(raw)
+		detection := textfile.Classify(prefix)
+		if detection.Class == textfile.Binary {
+			return nil, textfile.Binary, nil
+		}
+		if detection.Class == textfile.Unsupported {
+			return nil, textfile.Unsupported, &SourceUnsupportedEncodingError{Detected: detection.Detected}
+		}
+		if doc, _, openErr := textfile.Open(prefix, textfile.LimitsForRaw(int64(len(prefix)))); openErr == nil {
+			return []byte(doc.Text()), textfile.Supported, nil
+		}
+		return prefix, textfile.Supported, nil
+	}
+	doc, detection, openErr := textfile.Open(raw, textfile.LimitsForRaw(declindex.MaxFileBytes))
+	if openErr != nil {
+		if detection.Class == textfile.Binary {
+			return nil, textfile.Binary, nil
+		}
+		if detection.Class == textfile.Unsupported {
+			return nil, textfile.Unsupported, &SourceUnsupportedEncodingError{Detected: detection.Detected}
+		}
+		return nil, textfile.Unsupported, &SourceUnsupportedEncodingError{Detected: textfile.Unknown}
+	}
+	return []byte(doc.Text()), textfile.Supported, nil
+}
+
+func providesDecoded(ctx context.Context, relPath string, decoded []byte) bool {
+	entry := fileoutline.DeclarationGrammar(ctx, relPath, decoded)
 	if entry == nil {
 		return false
 	}
@@ -59,23 +88,85 @@ func (e fileOutlineDeclarationExtractor) Provides(ctx context.Context, relPath s
 	})
 }
 
-func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
+type bytesDeclarationResult struct {
+	supported bool
+	final     bool
+	symbols   []SourceSymbol
+	decoded   []byte
+	err       error
+}
+
+func extractDeclarationsFromBytes(ctx context.Context, relPath string, raw []byte, overLimit bool) bytesDeclarationResult {
 	if err := ctx.Err(); err != nil {
-		return declindex.DeclarationExtraction{Err: err}
+		return bytesDeclarationResult{err: err}
 	}
-	if !e.Provides(ctx, relPath, content) {
-		return declindex.DeclarationExtraction{Err: ctx.Err()}
+	overLimit = overLimit || int64(len(raw)) > declindex.MaxFileBytes
+	decoded, class, decodeErr := decodeDeclarationText(raw, overLimit)
+	if class == textfile.Binary {
+		return bytesDeclarationResult{}
 	}
-	symbols, broken, err := contentDeclarations(ctx, relPath, content)
+	if !providesDecoded(ctx, relPath, decoded) {
+		return bytesDeclarationResult{err: ctx.Err()}
+	}
+	if overLimit {
+		return bytesDeclarationResult{
+			supported: true,
+			final:     true,
+			err:       fmt.Errorf("larger than %d bytes", declindex.MaxFileBytes),
+		}
+	}
+	if decodeErr != nil {
+		return bytesDeclarationResult{
+			supported: true,
+			final:     true,
+			err:       decodeErr,
+		}
+	}
+	symbols, broken, err := contentDeclarations(ctx, relPath, decoded)
 	if err := ctx.Err(); err != nil {
-		return declindex.DeclarationExtraction{Err: err}
+		return bytesDeclarationResult{err: err}
 	}
 	if err != nil {
 		var failure *tsparse.Failure
-		return declindex.DeclarationExtraction{Supported: true, Final: errors.As(err, &failure) && failure.Final(), Err: err}
+		return bytesDeclarationResult{
+			supported: true,
+			final:     errors.As(err, &failure) && failure.Final(),
+			decoded:   decoded,
+			err:       err,
+		}
 	}
-	out := declindex.DeclarationExtraction{Supported: true, Declarations: make([]declindex.ExtractedDeclaration, 0, len(symbols))}
-	for _, sym := range symbols {
+	return bytesDeclarationResult{
+		supported: true,
+		final:     broken != nil,
+		symbols:   symbols,
+		decoded:   decoded,
+		err:       broken,
+	}
+}
+
+// Provides reports whether the file's language has declarations that this
+// extractor can name. A grammar whose query does not load still counts, so that
+// its files are reported and not passed over.
+func (e fileOutlineDeclarationExtractor) Provides(ctx context.Context, relPath string, content []byte) bool {
+	decoded, class, _ := decodeDeclarationText(content, int64(len(content)) > declindex.MaxFileBytes)
+	if class == textfile.Binary {
+		return false
+	}
+	return providesDecoded(ctx, relPath, decoded)
+}
+
+func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
+	res := extractDeclarationsFromBytes(ctx, relPath, content, int64(len(content)) > declindex.MaxFileBytes)
+	if !res.supported {
+		return declindex.DeclarationExtraction{Err: res.err}
+	}
+	out := declindex.DeclarationExtraction{
+		Supported:    true,
+		Final:        res.final,
+		Err:          res.err,
+		Declarations: make([]declindex.ExtractedDeclaration, 0, len(res.symbols)),
+	}
+	for _, sym := range res.symbols {
 		if sym.Kind == SourceSymbolKindHeading || sym.Line < 1 {
 			continue
 		}
@@ -86,7 +177,6 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			Ordinal: len(out.Declarations),
 		})
 	}
-	out.Final, out.Err = broken != nil, broken
 	return out
 }
 

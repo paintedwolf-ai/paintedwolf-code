@@ -51,11 +51,14 @@ type Result struct {
 
 // ReadInPart says that symbols can be missing, and from which line on. It is
 // empty for a file that was read whole.
-func (r Result) ReadInPart() string {
-	if r.FaultLine == 0 {
+func (r Result) ReadInPart() string { return ReadInPart(r.FaultLine) }
+
+// ReadInPart is Result.ReadInPart for a reader that kept only the line.
+func ReadInPart(faultLine int) string {
+	if faultLine == 0 {
 		return ""
 	}
-	return fmt.Sprintf("read in part: something at line %d could not be read, so declarations from there on can be missing", r.FaultLine)
+	return fmt.Sprintf("read in part: something at line %d could not be read, so declarations from there on can be missing", faultLine)
 }
 
 var regexOutlinePatterns = []struct {

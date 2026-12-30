@@ -97,7 +97,8 @@ func (f *Failure) Incomplete() bool {
 }
 
 // Final reports a stop that the bytes decide, so that unchanged bytes meet it
-// again. Time, memory and a caller's end can differ the next time.
+// again. Time, a caller's end and the memory of the whole program can differ the
+// next time; what the parser itself holds for the text cannot.
 func (f *Failure) Final() bool {
 	if errors.Is(f.Cause, context.Canceled) || errors.Is(f.Cause, context.DeadlineExceeded) {
 		return false
@@ -106,6 +107,8 @@ func (f *Failure) Final() bool {
 	case gotreesitter.ParseStopIterationLimit, gotreesitter.ParseStopStackDepthLimit, gotreesitter.ParseStopNodeLimit,
 		gotreesitter.ParseStopNoStacksAlive, gotreesitter.ParseStopInvariantViolation, ReasonPanic, ReasonParserError, ReasonQuery:
 		return true
+	case gotreesitter.ParseStopMemoryBudget:
+		return f.ResourceSource == "arena" || f.ResourceSource == "scratch"
 	default:
 		return false
 	}

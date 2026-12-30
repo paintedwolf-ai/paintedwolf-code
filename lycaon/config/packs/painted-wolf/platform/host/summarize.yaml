@@ -4,9 +4,8 @@ version: 1
 gather:
   metadata_nodes: 512
   index_wait_ms: 100
-  file_read_bytes: 1048576
-  max_bytes: 4000000        # detailed source material before remaining scope stays in rollups/cursors
-  file_chunk_bytes: 1048576 # bounded parser window for file structure extraction
+  # Per-file read and chunk limits follow the parser analysis limit (tsparse.MaxAnalysisBytes).
+  max_bytes: 4194304        # detailed source material before remaining scope stays in rollups/cursors
   pattern_page_files: 32   # candidate source files per cursor page
   max_files_read: 32       # source reads shared by pattern probing and outlining
   max_list_depth: 6         # directory-gather recursion depth

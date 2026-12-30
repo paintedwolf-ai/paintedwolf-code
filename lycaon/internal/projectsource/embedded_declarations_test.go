@@ -99,6 +99,7 @@ func TestUnreadScriptsLeaveTheRest(t *testing.T) {
 		incomplete bool
 	}{
 		"broken":           {"<script>\nlet = = lost(;\n</script>\n", true},
+		"past the memory":  {"<script>\nfunction lost(" + strings.Repeat("=", 6000) + "\n</script>\n", true},
 		"other language":   {"<script lang=\"coffee\">\nf = -> 1\n</script>\n", true},
 		"unknown type":     {"<script type=\"text/x-other\">f</script>\n", true},
 		"beyond the limit": {strings.Repeat("<script>1</script>\n", 300), true},
