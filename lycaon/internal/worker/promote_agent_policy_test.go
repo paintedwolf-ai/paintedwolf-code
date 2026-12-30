@@ -84,7 +84,7 @@ func promotableInstructions(t *testing.T, diverged bool) (*worker.MergeService, 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	task := &api.WorkerTask{
 		ID: "job-review", ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkspaceRoot: branch, WorkspaceBaselinePath: baseline,
+		WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, branch), WorkspaceBaselinePath: baseline,
 		MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete, Scope: &scope,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)

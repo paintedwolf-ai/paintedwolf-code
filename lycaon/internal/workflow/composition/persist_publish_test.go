@@ -123,7 +123,7 @@ func TestPersistCancellationAndRefusedTriggerFolders(t *testing.T) {
 		p.SessionStore = cancelAtCleanup{Store: store, cancel: cancel}
 		var reviewed PersistFile
 		_, err := p.Persist(ctx, PersistRequest{
-			SessionID: "sess-1", ProjectDir: projectDir, WorkflowID: "gamma", Version: "1.0.0", Confirm: true,
+			SessionID: "sess-1", ProjectDir: projectDir, WorkflowID: "gamma", Version: "1.0.0", Confirm: true, Trigger: "/gamma",
 			Review: func(_ context.Context, file PersistFile) error { reviewed = file; return nil },
 		})
 		testutil.FailErr(t, "publish gamma", err)
