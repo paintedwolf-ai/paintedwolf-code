@@ -149,17 +149,6 @@ func previewReplaceGeneration(ctx context.Context, gen codeGeneration, req Repla
 	return result, err
 }
 
-func previewReplaceFiles(
-	ctx context.Context,
-	files []codeFile,
-	matcher replaceMatcher,
-	prefilter codePrefilter,
-	replacement string,
-	fileRoom, hunkRoom int,
-) replacePreviewPage {
-	return previewReplaceFilesBounded(ctx, files, matcher, prefilter, replacement, fileRoom, hunkRoom, replacePreviewMaxBytes)
-}
-
 func previewReplaceFilesBounded(
 	ctx context.Context,
 	files []codeFile,

@@ -27,7 +27,7 @@ func TestOrderedScansBoundLookahead(t *testing.T) {
 			done := make(chan int, 1)
 			go func() {
 				if preview {
-					out := previewReplaceFiles(t.Context(), files, gatedReplaceMatcher{gate: gate}, codePrefilter{}, "new", 1, 1)
+					out := previewReplaceFilesBounded(t.Context(), files, gatedReplaceMatcher{gate: gate}, codePrefilter{}, "new", 1, 1, replacePreviewMaxBytes)
 					done <- len(out.files)
 					return
 				}
