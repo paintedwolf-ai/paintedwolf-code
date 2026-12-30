@@ -165,6 +165,10 @@ export function AskUserDock(props: Props) {
     const other = composerText.trim();
     const picked = options().filter((o) => pickedMulti.has(o));
     if (other) {
+      if (options().length === 0) {
+        picked.push(other);
+        return { choices: picked };
+      }
       const matched = matchDeclaredOption(options(), other);
       if (matched) {
         if (!picked.some((p) => p.trim().toLowerCase() === matched.trim().toLowerCase())) {

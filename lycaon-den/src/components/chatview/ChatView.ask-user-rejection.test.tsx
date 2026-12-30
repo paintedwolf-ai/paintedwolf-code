@@ -180,7 +180,40 @@ describe("ChatView mounted composer AskUserDock rejection flows", () => {
     expect(notice.textContent).toMatch(/draft was kept/i);
   });
 
-  it("agrees with projected decision options: keeps options visible when the host refuses an unknown choice", async () => {
+  it("agrees with projected decision options: refuses unlisted choice client-side and keeps draft and options visible", async () => {
+    const pending: PendingFeedback = {
+      phase_id: "decide-2",
+      prompt: "Ship release?",
+      response_type: "single_choice",
+      options: ["ship", "hold"],
+    };
+    const resolveWorkflowFeedback = vi.fn();
+    const resolveWorkflowDecision = vi.fn();
+    const getActiveWorkflowRun = vi
+      .fn()
+      .mockResolvedValue(workflowRun(3, pending));
+
+    const { composer, setWorkflow } = mountChat({
+      resolveWorkflowFeedback,
+      resolveWorkflowDecision,
+      getActiveWorkflowRun,
+    });
+    setWorkflow(workflowRun(3, pending));
+
+    typeDraft(composer(), "maybe");
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("workflow-feedback-error").textContent).toContain("listed options"),
+    );
+    expect(resolveWorkflowDecision).not.toHaveBeenCalled();
+    expect(resolveWorkflowFeedback).not.toHaveBeenCalled();
+    expect(composer().value).toBe("maybe");
+    expect(screen.getByLabelText("ship")).toBeTruthy();
+    expect(screen.getByLabelText("hold")).toBeTruthy();
+  });
+
+  it("keeps options visible and reports the error when the host refuses a choice", async () => {
     const pending: PendingFeedback = {
       phase_id: "decide-2",
       prompt: "Ship release?",
