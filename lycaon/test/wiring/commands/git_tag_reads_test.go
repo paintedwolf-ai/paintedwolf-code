@@ -45,3 +45,38 @@ func TestTagApprovalFollowsTheDisplayedObject(t *testing.T) {
 		}
 	}
 }
+
+// A leading newline belongs to the first name, even after a tag annotation.
+func TestGitListingsKeepTheFirstFilenameWhole(t *testing.T) {
+	root := copyRefusalProject(t, newRefusalTemplate(t)).project
+	write := func(value string) {
+		for _, name := range []string{"\nheld.txt", "beside.txt"} {
+			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, name), []byte(value+"\n"), 0o600))
+		}
+	}
+	write("first")
+	gittest.CommitAll(t, root, "first")
+	write("second")
+	gittest.CommitAll(t, root, "second")
+	gittest.Run(t, root, "tag", "-a", "release-note", "-m", "note", "HEAD")
+	write("third")
+	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
+	s := newProgramHost(t).withClientAt(t, root, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
+	s.h.SeedProgress(t, t.Context(), s.session)
+	for _, phase := range []string{"before", "after"} {
+		if phase == "after" {
+			testutil.FailErr(t, "set path rule", os.WriteFile(filepath.Join(root, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
+				[]byte("rules:\n  - {category: path, pattern: '*held.txt', effect: ask}\n"), 0o600))
+		}
+		for _, command := range []string{"ls-files", "diff", "log -p", "show HEAD", "show release-note"} {
+			id := phase + "-" + strings.ReplaceAll(command, " ", "-")
+			config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: id, Name: "command", Args: map[string]any{"command": "git " + command}}}
+			before := approvalCards(t, s)
+			promptDeciding(t, s, declineCard)
+			out := s.outcome(t, id)
+			if approvalCards(t, s) != before || !strings.Contains(out.Stdout, "beside.txt") || strings.Contains(out.Stdout, "held.txt") != (phase == "before") {
+				t.Errorf("%s rule, git %s: %q", phase, command, out.Stdout)
+			}
+		}
+	}
+}
