@@ -178,7 +178,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	v.ensureScope()
 	initial := v.files == nil
 	if initial {
-		if err := v.pinRootIdentity(); err != nil {
+		if err := v.pinRootIdentity(ctx); err != nil {
 			return nil, err
 		}
 		v.epoch = repochange.CurrentEpoch(v.Root.Path)
@@ -450,7 +450,7 @@ func (v *DatabaseView) probePackageMarker(ctx context.Context, dir string) (grap
 	var root *os.Root
 	var err error
 	if v.rootIdentity != nil {
-		root, err = v.openVerifiedRoot()
+		root, err = v.openVerifiedRoot(ctx)
 		if errors.Is(err, graph.ErrRevoked) {
 			return graph.PackageMarkerUnknown, err
 		}

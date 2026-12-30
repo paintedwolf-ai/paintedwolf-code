@@ -72,7 +72,7 @@ func TestDatabaseViewLargeListingAndDefinitionsExceedingProgramMemory(t *testing
 	root := t.TempDir()
 	gittest.Init(t, root)
 	const fileCount = 40
-	padding := strings.Repeat("// padding line for source size exceeding state memory budget\n", 64)
+	padding := strings.Repeat("// padding line for source size exceeding state memory budget\n", 384)
 	for i := range fileCount {
 		name := fmt.Sprintf("f%02d.go", i)
 		srcText := fmt.Sprintf("package sample\n\n%s\nfunc Fn%02d() int { return %d }\n", padding, i, i)
@@ -80,8 +80,8 @@ func TestDatabaseViewLargeListingAndDefinitionsExceedingProgramMemory(t *testing
 	}
 	gittest.CommitAll(t, root, "seed")
 
-	// 40 files * ~4 KiB = ~160 KiB of source text, >5x the 32 KiB state budget.
-	v, src, _, _ := newBoundedDatabaseView(t, root, 32<<10)
+	// 40 files * ~24 KiB = ~960 KiB of source text, >3.7x the 256 KiB state budget.
+	v, src, _, _ := newBoundedDatabaseView(t, root, 256<<10)
 	ctx := t.Context()
 
 	snap, err := src.Load(ctx, []string{"files", "definitions"})
@@ -126,7 +126,7 @@ func TestDatabaseViewVerifyPinnedMemoryLimitReportsLimitNotChange(t *testing.T) 
 	body := "package sample\n\n" + strings.Repeat("// pad\n", 512) + "func Only() {}\n"
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "a.go"), []byte(body), 0600))
 
-	const stateLimit = 16 << 10
+	const stateLimit = 256 << 10
 	v, src, frame, mem := newBoundedDatabaseView(t, root, stateLimit)
 	origCapture := v.Capture
 	var calls atomic.Int32
@@ -140,7 +140,7 @@ func TestDatabaseViewVerifyPinnedMemoryLimitReportsLimitNotChange(t *testing.T) 
 		n := calls.Add(1)
 		if n == 2 {
 			// Fill remaining state memory right before verifyPinned re-reads a.go.
-			free, err := mem.ReserveProgramState(ctx, stateLimit-512)
+			free, err := mem.ReserveProgramState(ctx, stateLimit-2048)
 			if err != nil {
 				return "", nil, err
 			}

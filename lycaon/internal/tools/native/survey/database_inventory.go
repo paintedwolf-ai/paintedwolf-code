@@ -178,7 +178,7 @@ func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added ma
 	if currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
 	}
-	root, err := v.openVerifiedRoot()
+	root, err := v.openVerifiedRoot(ctx)
 	if err != nil {
 		return err
 	}
@@ -532,15 +532,15 @@ func verifyAbsent(ctx context.Context, root *os.Root, name string) error {
 
 // pinRootIdentity records which directory was admitted as the root without
 // holding it open between statements.
-func (v *DatabaseView) pinRootIdentity() error {
+func (v *DatabaseView) pinRootIdentity(ctx context.Context) error {
 	root, err := os.OpenRoot(v.Root.Path)
 	if err != nil {
-		return classifyViewError(nil, err)
+		return classifyViewError(ctx, err)
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Stat(".")
 	if err != nil {
-		return classifyViewError(nil, err)
+		return classifyViewError(ctx, err)
 	}
 	v.rootIdentity = info
 	return nil
@@ -548,13 +548,13 @@ func (v *DatabaseView) pinRootIdentity() error {
 
 // openVerifiedRoot opens the root only while its path still names the
 // directory that was admitted.
-func (v *DatabaseView) openVerifiedRoot() (*os.Root, error) {
+func (v *DatabaseView) openVerifiedRoot(ctx context.Context) (*os.Root, error) {
 	if v.rootIdentity == nil {
 		return nil, graph.ErrRevoked
 	}
 	root, err := openSameDirectory(os.OpenRoot, v.Root.Path, v.rootIdentity)
 	if err != nil {
-		return nil, classifyViewError(nil, err)
+		return nil, classifyViewError(ctx, err)
 	}
 	return root, nil
 }

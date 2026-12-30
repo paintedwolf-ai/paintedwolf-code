@@ -7,7 +7,6 @@ import (
 	"path"
 	"strings"
 
-	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -93,23 +92,23 @@ func (b *historyView) Read(ctx context.Context, f graph.File) ([]byte, error) {
 	if err := b.live.Boundary.AssertReadScope(ctx, b.live.Root.Path, f.Path, b.live.Tools.ProfileID()); err != nil {
 		return nil, classifyViewError(ctx, err)
 	}
+	if f.Size < 0 || f.Size > graph.MaxFileBytes {
+		return nil, graph.ErrRevoked
+	}
+	if b.live.Memory != nil {
+		release, err := b.live.Memory.ReserveProgramState(ctx, f.Size)
+		if err != nil {
+			return nil, classifyViewError(ctx, err)
+		}
+		defer release()
+	}
 	pinned := b.base.files[f.Path]
 	raw, err := b.tree.Blob(pinned.blobOID)
 	if err != nil {
 		return nil, classifyViewError(ctx, err)
 	}
 	text, _, decodeErr := textfile.Decode(raw, textfile.LimitsForRaw(graph.MaxFileBytes))
-	if decodeErr != nil || len(text) > graph.MaxFileBytes {
-		return nil, graph.ErrRevoked
-	}
-	if b.live.Memory != nil {
-		release, err := b.live.Memory.ReserveProgramState(ctx, int64(len(text)))
-		if err != nil {
-			return nil, classifyViewError(ctx, err)
-		}
-		defer release()
-	}
-	if databaseFile(f.Path, text) != f {
+	if decodeErr != nil || int64(len(text)) != f.Size || databaseFile(f.Path, text) != f {
 		return nil, graph.ErrRevoked
 	}
 	return []byte(text), nil
@@ -161,7 +160,7 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		}
 		return true
 	}
-	err := b.tree.Walk(ctx, graph.MaxFiles*4, allow, func(name string, oid plumbing.Hash, raw []byte) error {
+	err := b.tree.Walk(ctx, graph.MaxFiles*4, allow, func(name string, oid git.BlobID, raw []byte) error {
 		if _, dup := b.base.files[name]; dup || len(files) >= graph.MaxFiles {
 			return graph.ErrLimit
 		}

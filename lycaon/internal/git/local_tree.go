@@ -140,15 +140,18 @@ func (t *LocalTree) object(id plumbing.Hash, kind plumbing.ObjectType) ([]byte, 
 	return data, nil
 }
 
+// BlobID identifies a committed blob object within a LocalTree.
+type BlobID [20]byte
+
 // Blob reads one blob object by its identity under the tree's size limit.
-func (t *LocalTree) Blob(id plumbing.Hash) ([]byte, error) {
-	return t.object(id, plumbing.BlobObject)
+func (t *LocalTree) Blob(id BlobID) ([]byte, error) {
+	return t.object(plumbing.Hash(id), plumbing.BlobObject)
 }
 
 // Walk visits regular files only. Filter every path before opening a blob.
 // Symlinks and submodules are never followed. The traversal is iterative,
 // bounded independently of a user's file selection or tree depth.
-func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool) bool, visit func(string, plumbing.Hash, []byte) error) error {
+func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool) bool, visit func(string, BlobID, []byte) error) error {
 	type dir struct {
 		path string
 		oid  plumbing.Hash
@@ -209,7 +212,7 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 				if err != nil {
 					return err
 				}
-				if err := visit(name, hash, data); err != nil {
+				if err := visit(name, BlobID(hash), data); err != nil {
 					return err
 				}
 			case "120000", "160000":
