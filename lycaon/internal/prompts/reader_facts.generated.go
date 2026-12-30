@@ -9,6 +9,7 @@ var declaredReaderFactScalarNames = []string{
 	"can_any_git_read",
 	"can_ask_user_secret",
 	"can_command_external_selector",
+	"can_command_project",
 	"can_command_verify",
 	"can_git_bisect",
 	"can_git_commit",
@@ -83,6 +84,7 @@ var declaredReaderFactScalarNames = []string{
 	"runner_socks_proxy_tools",
 	"runner_write_root_tools",
 	"secret_process_env_admitted",
+	"secret_records",
 	"session_mode",
 	"session_records",
 	"session_scratch_dir",
@@ -111,6 +113,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_any_git_read":                   {Name: "can_any_git_read", Type: "bool", States: "At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command."},
 	"can_ask_user_secret":                {Name: "can_ask_user_secret", Type: "bool", States: "Ask-user is offered and its projected schema accepts response_type secret and the secret object."},
 	"can_command_external_selector":      {Name: "can_command_external_selector", Type: "bool", States: "Command is offered with external execution and the explicit external selector is visible."},
+	"can_command_project":                {Name: "can_command_project", Type: "bool", States: "Command is offered and reaches the attached project, not only host records and skill files."},
 	"can_command_verify":                 {Name: "can_command_verify", Type: "bool", States: "Command is offered and admits external execution for verification checks."},
 	"can_git_bisect":                     {Name: "can_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git bisect/worktree and external check execution through command."},
 	"can_git_commit":                     {Name: "can_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection, staging, and commit forms through command."},
@@ -185,6 +188,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"runner_socks_proxy_tools":           {Name: "runner_socks_proxy_tools", Type: "[]string", States: "Offered tools whose projected schema accepts socks_proxy."},
 	"runner_write_root_tools":            {Name: "runner_write_root_tools", Type: "[]string", States: "Offered host-runner tools that can write inside workspace roots."},
 	"secret_process_env_admitted":        {Name: "secret_process_env_admitted", Type: "bool", States: "A tool in runner_secret_variable_tools admits external execution so NAME=\"$VAR\" ./program is usable."},
+	"secret_records":                     {Name: "secret_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can list managed secrets there; empty otherwise."},
 	"session_mode":                       {Name: "session_mode", Type: "string", States: "Active session mode (agent or ask)."},
 	"session_records":                    {Name: "session_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query messages and observations there; empty otherwise."},
 	"session_scratch_dir":                {Name: "session_scratch_dir", Type: "string", States: "Session-private scratch directory path when allocated."},
@@ -244,6 +248,7 @@ var (
 	ReaderFactCanAnyGitRead                  = ReaderScalarKey[bool]{Name: "can_any_git_read", Type: "bool"}
 	ReaderFactCanAskUserSecret               = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
 	ReaderFactCanCommandExternalSelector     = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}
+	ReaderFactCanCommandProject              = ReaderScalarKey[bool]{Name: "can_command_project", Type: "bool"}
 	ReaderFactCanCommandVerify               = ReaderScalarKey[bool]{Name: "can_command_verify", Type: "bool"}
 	ReaderFactCanGitBisect                   = ReaderScalarKey[bool]{Name: "can_git_bisect", Type: "bool"}
 	ReaderFactCanGitCommit                   = ReaderScalarKey[bool]{Name: "can_git_commit", Type: "bool"}
@@ -318,6 +323,7 @@ var (
 	ReaderFactRunnerSocksProxyTools          = ReaderScalarKey[[]string]{Name: "runner_socks_proxy_tools", Type: "[]string"}
 	ReaderFactRunnerWriteRootTools           = ReaderScalarKey[[]string]{Name: "runner_write_root_tools", Type: "[]string"}
 	ReaderFactSecretProcessEnvAdmitted       = ReaderScalarKey[bool]{Name: "secret_process_env_admitted", Type: "bool"}
+	ReaderFactSecretRecords                  = ReaderScalarKey[string]{Name: "secret_records", Type: "string"}
 	ReaderFactSessionMode                    = ReaderScalarKey[string]{Name: "session_mode", Type: "string"}
 	ReaderFactSessionRecords                 = ReaderScalarKey[string]{Name: "session_records", Type: "string"}
 	ReaderFactSessionScratchDir              = ReaderScalarKey[string]{Name: "session_scratch_dir", Type: "string"}
