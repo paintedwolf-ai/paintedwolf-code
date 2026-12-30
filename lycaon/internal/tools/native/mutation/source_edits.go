@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -195,8 +194,8 @@ func runCodeRewrite(inv *invocation) error {
 	return nil
 }
 
-// applyStructuredEdit runs a structured edit and records a pre-effect source
-// revision pin matching the transform basis before landing any change.
+// applyStructuredEdit runs a structured edit and records the pre-effect source
+// revision pin from the single basis reading before landing any change.
 func (inv *invocation) applyStructuredEdit(
 	abs string,
 	transform func(resolved projectpaths.Resolved, source string, editor *tools.EditorDocumentText) (string, bool, error),
@@ -209,29 +208,20 @@ func (inv *invocation) applyStructuredEdit(
 			Operation: inv.owners.ops[inv.name()],
 			Path:      abs,
 			Memory:    inv.owners.Revisions.Memory,
-		},
-		inv.tc,
-		func(resolved projectpaths.Resolved, source string, editor *tools.EditorDocumentText) (string, bool, error) {
-			edited, changed, err := transform(resolved, source, editor)
-			if err != nil || !changed {
-				return edited, changed, err
-			}
-			src, capErr := inv.owners.Revisions.CaptureSource(inv.ctx, inv.tc, resolved.Abs)
-			if capErr != nil {
-				return "", false, capErr
-			}
-			defer src.Close()
-			pin := src.Revision
-			pin.ContentSHA256, pin.ContentBytes = textfile.StringSHA256(source), int64(len(source))
-			if !hasLastPin || pin != lastPin {
-				if pinErr := inv.recordPin(pin); pinErr != nil {
-					return "", false, pinErr
+			RecordSource: func(pin toolcontract.ExecutionRevision) error {
+				if hasLastPin && pin == lastPin {
+					return nil
+				}
+				if err := inv.recordPin(pin); err != nil {
+					return err
 				}
 				lastPin = pin
 				hasLastPin = true
-			}
-			return edited, changed, nil
+				return nil
+			},
 		},
+		inv.tc,
+		transform,
 	)
 }
 
