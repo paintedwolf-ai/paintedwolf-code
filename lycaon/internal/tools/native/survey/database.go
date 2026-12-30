@@ -116,6 +116,9 @@ func (v *DatabaseView) Validate(ctx context.Context) error {
 	if err := v.Tools.Host.Databases.Guard(ctx, []string{v.IdentityValue.RootID}, func() error { return nil }); err != nil {
 		return err
 	}
+	if v.stored != nil {
+		return v.confirmFacts(ctx)
+	}
 	// Revalidate at the graph's delivery barriers, never once per file.
 	// A new draft must invalidate a previously disk-only pin as well.
 	if v.draftsAtPin != nil {
