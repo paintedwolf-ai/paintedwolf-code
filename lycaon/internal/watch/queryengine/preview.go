@@ -111,8 +111,11 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 	if dueAt, ok := ComputeDueTime(analysis.ClockComparisons, snap); ok {
 		res.DueAt = &dueAt
 	}
-	if known, kErr := e.authority.evaluator.CheckKnownKeys(ctx, route, req, analysis); kErr == nil && len(known) > 0 {
-		res.KnownKeys = known
+	if len(auth.IDKinds) > 0 {
+		res.KnownKeys = make(map[string]bool, len(auth.IDKinds))
+		for key := range auth.IDKinds {
+			res.KnownKeys[key] = true
+		}
 	}
 
 	// Duplicate detection: identical normalized condition + typed params + owner + route.

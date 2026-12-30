@@ -619,37 +619,6 @@ func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route querye
 	return true, nil
 }
 
-// CheckKnownKeys reports which bound IDs name a row now. An incomplete read
-// leaves an ID it did not find unknown.
-func (e *appWatchQueryEvaluator) CheckKnownKeys(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (map[string]bool, error) {
-	if analysis == nil || len(analysis.BoundIDs) == 0 {
-		return nil, nil
-	}
-	reader, err := e.openReader(ctx, route, req)
-	if err != nil {
-		return nil, watchReadError(ctx, err)
-	}
-	defer func() { _ = reader.Close() }()
-	known := map[string]bool{}
-	for relation, ids := range analysis.BoundIDs {
-		schema, name := splitQualifiedRel(relation)
-		prepared, err := reader.Prepare("SELECT 1 FROM " + quoteSQLIdent(schema) + "." + quoteSQLIdent(name) + " WHERE id = ? LIMIT 1")
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			answer, err := reader.query(prepared, id.Any())
-			if err != nil {
-				return nil, err
-			}
-			if len(answer.rows) > 0 || !reader.IncompleteEvidence() {
-				known[sqlshape.IDKey(relation, id)] = len(answer.rows) > 0
-			}
-		}
-	}
-	return known, nil
-}
-
 func splitQualifiedRel(key string) (schema, rel string) {
 	if s, r, ok := strings.Cut(key, "."); ok {
 		return s, r

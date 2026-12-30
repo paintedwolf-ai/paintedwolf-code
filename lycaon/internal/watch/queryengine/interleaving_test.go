@@ -271,10 +271,6 @@ func (e steppedEvaluator) ValidateBasis(_ context.Context, _ RouteContext, snap 
 	return valid, e.j.failure("validate")
 }
 
-func (steppedEvaluator) CheckKnownKeys(context.Context, RouteContext, sqlshape.AnalyzeRequest, *sqlshape.Analysis) (map[string]bool, error) {
-	return nil, nil
-}
-
 type steppedStore struct {
 	*SQLStore
 	j *journey

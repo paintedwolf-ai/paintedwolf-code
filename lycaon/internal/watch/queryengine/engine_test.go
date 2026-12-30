@@ -101,10 +101,6 @@ func (m *mockEvaluator) ValidateBasis(_ context.Context, _ RouteContext, _ EvalS
 	defer m.mu.Unlock()
 	return m.validateOK, nil
 }
-func (m *mockEvaluator) CheckKnownKeys(_ context.Context, _ RouteContext, _ sqlshape.AnalyzeRequest, _ *sqlshape.Analysis) (map[string]bool, error) {
-	return nil, nil
-}
-
 func baseCatalog() *mockCatalog {
 	return &mockCatalog{
 		rels: map[string]sqlshape.RelationSpec{

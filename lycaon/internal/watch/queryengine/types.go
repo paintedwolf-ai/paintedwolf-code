@@ -289,9 +289,6 @@ type SourceEvaluator interface {
 	OpenWatermark(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (WatermarkSource, error)
 	Evaluate(ctx context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error)
 	ValidateBasis(ctx context.Context, route RouteContext, snap EvalSnapshot) (bool, error)
-	// CheckKnownKeys optionally checks whether bound unique key values exist in
-	// the preview snapshot.
-	CheckKnownKeys(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (map[string]bool, error)
 }
 
 // WatermarkSource reads one registration watermark.

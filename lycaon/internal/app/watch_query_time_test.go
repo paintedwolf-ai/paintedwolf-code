@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/db"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
@@ -201,7 +201,7 @@ func TestWatchFromOpenOccurrencesSkipsSettledOnes(t *testing.T) {
 	questions(t, f.store, func(tx *sql.Tx) error {
 		for i := range 5 {
 			if _, err := questionledgers.RecordDecisionOpenedTx(t.Context(), tx, questionledgers.DecisionOpenInput{
-				DecisionID: fmt.Sprintf("d-%d", i), ParentSessionID: f.route.SessionID, ChildSessionID: "child", JobID: job, Question: "which?", Round: 1, CreatedAt: f.clock.now,
+				DecisionID: fmt.Sprintf("d-%d", i), ParentSessionID: f.route.SessionID, ChildSessionID: "child-" + job, JobID: job, Question: "which?", Round: 1, CreatedAt: f.clock.now,
 			}); err != nil {
 				return err
 			}
@@ -240,12 +240,18 @@ func TestWatchFromOpenOccurrencesSkipsSettledOnes(t *testing.T) {
 // seedWorker gives the session one worker job.
 func (f *watchReadFixture) seedWorker(t *testing.T) string {
 	t.Helper()
-	testdbseed.InsertChildSession(t, f.store, "child", f.route.SessionID)
-	testdbseed.InsertWorkerJob(t, f.store, "job", "child")
-	_, err := f.store.ExecContext(t.Context(), `UPDATE worker_jobs SET project_id = ?1, parent_session_id = ?2 WHERE id = 'job'`, f.route.ProjectID, f.route.SessionID)
+	return f.seedJob(t, "job")
+}
+
+func (f *watchReadFixture) seedJob(t *testing.T, job string) string {
+	t.Helper()
+	child := "child-" + job
+	testdbseed.InsertChildSession(t, f.store, child, f.route.SessionID)
+	testdbseed.InsertWorkerJob(t, f.store, job, child)
+	_, err := f.store.ExecContext(t.Context(), `UPDATE worker_jobs SET project_id = ?1, parent_session_id = ?2 WHERE id = ?3`, f.route.ProjectID, f.route.SessionID, job)
 	testutil.FailErr(t, "seed worker", err)
-	testdbseed.InsertWorkerRound(t, f.store, "job")
-	return "job"
+	testdbseed.InsertWorkerRound(t, f.store, job)
+	return job
 }
 
 func (f *watchEngineFixture) Present(_ context.Context, _ string, env queryengine.DeliveryEnvelope) error {

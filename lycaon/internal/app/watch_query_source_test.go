@@ -80,7 +80,8 @@ func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.R
 	folders.BindNames(sessions.Sessions)
 	testutil.FailErr(t, "bind databases", workspace.BindDatabases(ctx, folders, boundary))
 	t.Cleanup(func() { _ = workspace.CloseDatabases() })
-	frame := workspace.DatabaseFrame(ctx, sess, "coordinator")
+	frame, err := workspace.DatabaseFrame(ctx, sess, "coordinator")
+	testutil.FailErr(t, "open database frame", err)
 	if frame == nil {
 		t.Fatal("no managed database frame")
 	}
@@ -156,6 +157,12 @@ func (f *watchReadFixture) subscription(t *testing.T, req sqlshape.AnalyzeReques
 // managedRows runs a statement on a plain managed reader.
 func (f *watchReadFixture) managedRows(t *testing.T, database, statement string) [][]sqlshape.ParamValue {
 	t.Helper()
+	rows, _ := f.managedRead(t, database, statement)
+	return rows
+}
+
+func (f *watchReadFixture) managedRead(t *testing.T, database, statement string) ([][]sqlshape.ParamValue, []recordrelations.CoverageEntry) {
+	t.Helper()
 	source, err := newWatchSource(t.Context(), f.tools, f.boundary)
 	testutil.FailErr(t, "managed source", err)
 	path, _, err := source.lease(t.Context(), database)
@@ -171,7 +178,7 @@ func (f *watchReadFixture) managedRows(t *testing.T, database, statement string)
 		row, err := cursor.Next()
 		testutil.FailErr(t, "managed row", err)
 		if row == nil {
-			return out
+			return out, cursor.Coverage()
 		}
 		values := make([]sqlshape.ParamValue, len(row))
 		for i, v := range row {
