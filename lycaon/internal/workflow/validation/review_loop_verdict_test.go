@@ -34,7 +34,7 @@ var reviewLoopFixtures = []reviewLoopFixture{
 	{"options", "1.0.1", "judge", "options_judge", "options_judge.json"},
 	{"security-survey", "2.0.1", "claims", "survey_claims", "survey_claims.json"},
 	{"security-survey", "2.0.1", "challenge", "survey_challenged", "survey_challenged.json"},
-	{"plan", "1.0.0", "review", "plan_review", "plan_review.json"},
+	{"plan", "1.0.1", "review", "plan_review", "plan_review.json"},
 }
 
 func reviewLoopDef(t *testing.T, f reviewLoopFixture) workflowdef.ReviewLoopDef {
@@ -51,6 +51,24 @@ func reviewLoopDef(t *testing.T, f reviewLoopFixture) workflowdef.ReviewLoopDef 
 		t.Fatalf("%s.%s evidence_key = %q want %q", f.workflowID, f.phaseID, phase.ReviewLoop.EvidenceKey, f.key)
 	}
 	return *phase.ReviewLoop
+}
+
+func TestParseVerdictClaimsRejectsDuplicateClaimIDAcrossFields(t *testing.T) {
+	def := workflowdef.ReviewLoopDef{
+		VerdictSchema: map[string]string{
+			workflowdef.VerdictDecisionKey: "enum",
+			"verified_claims":              workflowdef.VerdictClaimsType,
+			"disputed_claims":              workflowdef.VerdictClaimsType,
+		},
+	}
+	verdict := map[string]string{
+		workflowdef.VerdictDecisionKey: "revise",
+		"verified_claims":              `[{"id":"C1","statement":"verified","status":"verified"}]`,
+		"disputed_claims":              `[{"id":"C1","statement":"disputed","status":"disputed"}]`,
+	}
+	if _, err := workflowvalidation.ParseVerdictClaims(def, verdict); err == nil {
+		t.Fatal("ParseVerdictClaims accepted duplicate claim id C1 across two claim fields")
+	}
 }
 
 // reviewLoopRules are the run rules a fixture's workflow applies: its declared
