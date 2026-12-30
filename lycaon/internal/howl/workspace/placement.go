@@ -374,7 +374,7 @@ func (l *liveFile) standing(ctx context.Context, operation string) (generation i
 	if err := l.conn.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema").Scan(&objects); err != nil || objects == 0 {
 		return -1, false, err
 	}
-	err = l.conn.QueryRowContext(ctx, "SELECT generation, EXISTS(SELECT 1 FROM main.howl_commits WHERE operation=?) FROM main.howl_owner WHERE id=1", operation).Scan(&generation, &saved)
+	err = l.conn.QueryRowContext(ctx, "SELECT generation, EXISTS(SELECT 1 FROM main.howl_commits WHERE operation=?) FROM main.howl_identity WHERE id=1", operation).Scan(&generation, &saved)
 	return generation, saved, err
 }
 

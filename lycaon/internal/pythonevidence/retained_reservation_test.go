@@ -212,7 +212,7 @@ func TestRetainedArtifactStoreEvictForAndDeleteSession(t *testing.T) {
 	if store.TotalBytes() != 20 {
 		t.Fatalf("TotalBytes = %d, want 20", store.TotalBytes())
 	}
-	scope := ViewerScope{SessionID: "sess-1", Actor: "agent", View: "live"}
+	scope := ViewerScope{Role: RoleCoordinator, SessionID: "sess-1", Actor: "agent", View: "live"}
 	if _, err := store.Get(ctx, scope, first.ArtifactID); !errors.Is(err, ErrArtifactNotFound) {
 		t.Fatalf("evicted first artifact Get = %v, want ErrArtifactNotFound", err)
 	}

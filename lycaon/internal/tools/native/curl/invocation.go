@@ -168,6 +168,13 @@ func (inv *invocation) run() error {
 	inv.ctx = ctx
 	ex, err := httpaction.Perform(inv.ctx, inv.owners.HTTP, args, inv.tc, limits)
 	if err != nil {
+		if ex.Response.Status != 0 {
+			inv.exchange = &ex
+			inv.transfer = Transfer{
+				Status: ex.Response.Status, FinalURL: ex.FinalURL, SentBytes: ex.SentBodyBytes, SentSHA256: ex.SentBodySHA256,
+				ReceivedBytes: ex.Response.Bytes, ReceivedSHA256: ex.Response.SHA256,
+			}
+		}
 		return err
 	}
 	resp := ex.Response

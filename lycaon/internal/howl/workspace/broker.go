@@ -218,7 +218,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	d := b.frame.area.directory
 	known, ready := true, false
 	err := d.useLedger(ctx, "ro", func(db *sql.DB) error {
-		err := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
+		err := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE database_key=?", key).Scan(&ready)
 		if errors.Is(err, sql.ErrNoRows) {
 			known, err = false, nil
 		}
@@ -287,7 +287,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 				return err
 			}
 			return d.useLedger(ctx, "rw", func(db *sql.DB) error {
-				result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
+				result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE database_key=?", key)
 				if err != nil {
 					return err
 				}
@@ -306,7 +306,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 // activation reports whether a database file is ready.
 func (d *Directory) activation(ctx context.Context, key, mode string) (ready bool, err error) {
 	err = d.useLedger(ctx, mode, func(db *sql.DB) error {
-		qErr := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
+		qErr := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE database_key=?", key).Scan(&ready)
 		if errors.Is(qErr, sql.ErrNoRows) {
 			return nil
 		}
@@ -321,12 +321,12 @@ func (d *Directory) activation(ctx context.Context, key, mode string) (ready boo
 // announce records that a database will get its file. Until activated confirms
 // the file, the database reads as empty.
 func (d *Directory) announce(ctx context.Context, key string) error {
-	_, err := d.changeLedger(ctx, "INSERT INTO activations VALUES(?,0) ON CONFLICT(owner) DO NOTHING", key)
+	_, err := d.changeLedger(ctx, "INSERT INTO activations VALUES(?,0) ON CONFLICT(database_key) DO NOTHING", key)
 	return err
 }
 
 func (d *Directory) activated(ctx context.Context, key string) error {
-	n, err := d.changeLedger(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
+	n, err := d.changeLedger(ctx, "UPDATE activations SET ready=1 WHERE database_key=?", key)
 	if err == nil && n != 1 {
 		return ErrUnavailable
 	}

@@ -117,7 +117,7 @@ func meterWithClock(ctx context.Context, c *sql.Conn, ticks int32, limit time.Du
 			} else if e := ctx.Err(); e != nil {
 				err = errors.Join(e, err)
 			} else if sc.timedOut() && ctx.Err() == nil {
-				err = errors.Join(&hardening.Limit{Time: limit}, err)
+				err = errors.Join(&hardening.Limit{Time: StatementDeadline}, err)
 			}
 		}
 		if clearErr != nil {

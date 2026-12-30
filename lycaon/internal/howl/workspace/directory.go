@@ -37,10 +37,15 @@ func openLedger(ctx context.Context, dir string, mode string) (*sql.DB, error) {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", uri)
-	if err == nil {
-		db.SetMaxOpenConns(1)
+	if err != nil {
+		return nil, err
 	}
-	return db, err
+	db.SetMaxOpenConns(1)
+	if err := recognizeLedgerLayout(ctx, db, "main"); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
 }
 
 func ledgerURI(path, mode string) (string, error) {
@@ -242,6 +247,9 @@ func (d *Directory) copyNames(ctx context.Context, db *sql.DB, mode, to, from st
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := recognizeLedgerLayout(ctx, tx, "durable"); err != nil {
+		return err
+	}
 	for _, table := range []string{"namespaces", "generations", "reservations", "incarnations"} {
 		// Both schema copies are created by OpenLedger. Compare every column
 		// against the indexed destination and transfer only new or changed rows.

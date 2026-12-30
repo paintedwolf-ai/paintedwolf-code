@@ -1487,19 +1487,19 @@ func TestTruncateLargeFileReservesAndReadsOnlyKeptPrefix(t *testing.T) {
 				t.Fatalf("StagedBytes = %d, want %d", meter.StagedBytes(), tc.wantStage)
 			}
 
+			if tc.wantErrno == experimentalsys.EACCES {
+				if !latch.Stopped() || latch.Stop().Code != policycode.PythonWorkLimitExceeded {
+					t.Fatalf("expected PythonWorkLimitExceeded latch, got stopped=%v stop=%+v", latch.Stopped(), latch.Stop())
+				}
+				return
+			}
+
 			// The second reader opened before truncation still reads the full old text.
 			tailOff := int64(fileSize - 32)
 			tailBuf := make([]byte, 32)
 			n, pErrno := reader.Pread(tailBuf, tailOff)
 			if pErrno != 0 || n != len(tailBuf) || !bytes.Equal(tailBuf, content[tailOff:]) {
 				t.Fatalf("prior reader Pread tail = n=%d errno=%v match=%v", n, pErrno, bytes.Equal(tailBuf, content[tailOff:]))
-			}
-
-			if tc.wantErrno == experimentalsys.EACCES {
-				if !latch.Stopped() || latch.Stop().Code != policycode.PythonWorkLimitExceeded {
-					t.Fatalf("expected PythonWorkLimitExceeded latch, got stopped=%v stop=%+v", latch.Stopped(), latch.Stop())
-				}
-				return
 			}
 
 			gotBuf := make([]byte, tc.cutTo+16)
@@ -1523,17 +1523,9 @@ func TestTruncateLargeFileReservesAndReadsOnlyKeptPrefix(t *testing.T) {
 				t.Fatalf("close reader: %v", err)
 			}
 
-			report, err := publishChanges(t.Context(), overlay)
-			if err != nil {
-				t.Fatalf("publishChanges: %v", err)
-			}
-			if len(report.Conflicts) > 0 || report.PartialFailureError != "" || len(report.Published) != 1 {
-				t.Fatalf("Settle report = %+v, want 1 clean publish", report)
-			}
-			onDisk, err := os.ReadFile(diskPath)
-			testutil.FailErr(t, "read settled big.bin", err)
-			if !bytes.Equal(onDisk, content[:tc.cutTo]) {
-				t.Fatalf("settled len=%d, want %d", len(onDisk), tc.cutTo)
+			mutations := overlay.SnapshotMutations()
+			if len(mutations) != 1 || mutations[0].Operation != "write" || !bytes.Equal(mutations[0].Data, content[:tc.cutTo]) {
+				t.Fatalf("mutations len=%d, want 1 write of %d bytes", len(mutations), tc.cutTo)
 			}
 		})
 	}

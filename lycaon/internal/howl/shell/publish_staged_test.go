@@ -161,7 +161,7 @@ func (h *publishHarness) queryScalar(t *testing.T, sqlText string) any {
 
 func (h *publishHarness) generation(t *testing.T) int64 {
 	t.Helper()
-	return h.queryScalar(t, "SELECT generation FROM howl_owner WHERE id=1").(int64)
+	return h.queryScalar(t, "SELECT generation FROM howl_identity WHERE id=1").(int64)
 }
 
 // assertReopenedMatchesStaged is the independent SQLite oracle: it opens both

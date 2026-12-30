@@ -208,7 +208,7 @@ func (d *Directory) copyCommitted(ctx context.Context, key, committed, image str
 	}
 	defer func() { _ = tx.Rollback() }()
 	var root string
-	if err := tx.QueryRowContext(ctx, "SELECT root, generation FROM howl_owner WHERE id=1").Scan(&root, &generation); locked(err) {
+	if err := tx.QueryRowContext(ctx, "SELECT root, generation FROM howl_identity WHERE id=1").Scan(&root, &generation); locked(err) {
 		return 0, 0, ErrBusy
 	} else if err != nil || root != key || generation < 0 {
 		return 0, 0, ErrUnavailable

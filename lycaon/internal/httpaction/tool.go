@@ -145,6 +145,16 @@ func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.Too
 	}
 	ex, err := exchange(ctx, deps, args, tctx, opts)
 	if err != nil {
+		var settlementErr *ResponseSettlementError
+		if errors.As(err, &settlementErr) && ex.resp.Status != 0 {
+			return Exchange{
+				Response:       ex.resp,
+				FinalURL:       opts.Output.Text(ex.finalURL),
+				Redirects:      ex.redirects,
+				SentBodyBytes:  ex.resp.BodyBytesSent,
+				SentBodySHA256: sentBodyDigest(ex.outbound.body, ex.resp),
+			}, opts.Output.diagnostic(err)
+		}
 		return Exchange{}, opts.Output.diagnostic(err)
 	}
 	extURLs := externalObservedURLs(tctx.Effects.Secrets, ex.spec, ex.finalURL, ex.redirects)
@@ -314,24 +324,24 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 	}
 	cookies := saveCookieJar(ctx, deps, jarReq, jar)
 	if cookies != nil && !cookies.Persisted {
-		return exchanged{}, afterResponse(resp, &toolrejection.ToolReject{Code: policycode.HttpRequestCookieJarFailed, Data: cookies.facts()})
+		return exchanged{outbound: outbound, resp: resp, finalURL: resp.FinalURL, redirects: resp.Redirects}, afterResponse(resp, &toolrejection.ToolReject{Code: policycode.HttpRequestCookieJarFailed, Data: cookies.facts()})
 	}
 	if opts.DecodeManagedBody != nil && len(resp.Body) > 0 {
 		resp.Body, err = opts.DecodeManagedBody(resp.Headers, resp.Body, opts.MaxBodyBytes)
 		if err != nil {
-			return exchanged{}, afterResponse(resp, err)
+			return exchanged{outbound: outbound, resp: resp, finalURL: resp.FinalURL, redirects: resp.Redirects}, afterResponse(resp, err)
 		}
 	}
 	issuerID, issuerLabel := requestDestination(lastHop)
 	tokens, captureErr := captureResponseTokens(ctx, deps, tokenJar, tokenJarReq, spec.captureTokens, resp, issuerID, issuerLabel)
 	if captureErr != nil {
-		return exchanged{}, afterResponse(resp, captureErr)
+		return exchanged{outbound: outbound, resp: resp, finalURL: resp.FinalURL, redirects: resp.Redirects}, afterResponse(resp, captureErr)
 	}
 	if tokenJar != nil {
 		opts.Output.protect(tokenJar.Values()...)
 	}
 	if tokens != nil && !tokens.Persisted {
-		return exchanged{}, afterResponse(resp, &toolrejection.ToolReject{Code: policycode.HttpRequestTokenJarFailed, Data: tokens.facts()})
+		return exchanged{outbound: outbound, resp: resp, finalURL: resp.FinalURL, redirects: resp.Redirects}, afterResponse(resp, &toolrejection.ToolReject{Code: policycode.HttpRequestTokenJarFailed, Data: tokens.facts()})
 	}
 	var cookieRef, tokenRef string
 	if cookies != nil {

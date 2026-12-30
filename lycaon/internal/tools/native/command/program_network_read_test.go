@@ -77,7 +77,7 @@ func TestAProgramsOwnDownloadsMarkEverythingItWrote(t *testing.T) {
 		run.observeContentFlow(t.Context(), tracker, evidence.ContentFlow{Files: []string{written}})
 		run.finishOpTracker(t.Context(), tracker, outputStreamClass{redirectPath: printed, redirectOperator: ">"}, true, outputStreamClass{}, false)
 		for _, path := range []string{run.normalizeProvenancePath("", written), printed} {
-			if got := run.provenance.custodyFiles[path]; !slices.Equal(got, want) {
+			if got := run.provenance.custodyFiles[path]; !slices.Equal(got.URLs, want) {
 				t.Errorf("external %v: origin of %s = %v, want %v", external, path, got, want)
 			}
 		}

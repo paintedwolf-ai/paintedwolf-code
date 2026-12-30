@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -154,7 +155,7 @@ func (s *session) meter(ctx context.Context, fn func(context.Context) error) err
 	if s.reader == nil {
 		limit -= s.spent
 		if limit <= 0 {
-			return context.DeadlineExceeded
+			return &hardening.Limit{Time: sqlconn.StatementDeadline}
 		}
 		start := time.Now()
 		defer func() { s.spent += time.Since(start) }()
@@ -283,6 +284,9 @@ func (s *session) write(ctx context.Context, p *admit.Plan, deps proof) (err err
 	}
 	if p.Explain == 0 && len(p.Writes) != 0 {
 		if err := s.store.record(ctx, p, deps); err != nil {
+			return err
+		}
+		if err := s.connected.noteTemp(ctx, &s.store, p); err != nil {
 			return err
 		}
 	}

@@ -185,6 +185,15 @@ func (r *programRun) observeContentFlow(ctx context.Context, tracker *opProvenan
 	if r == nil || tracker == nil {
 		return
 	}
+	if len(flow.Files) > 0 {
+		tracker.mu.Lock()
+		for _, file := range flow.Files {
+			if norm := r.normalizeProvenancePath("", file); norm != "" {
+				tracker.writtenPaths = append(tracker.writtenPaths, norm)
+			}
+		}
+		tracker.mu.Unlock()
+	}
 	source := r.normalizeProvenancePath("", flow.Source)
 	if source == "" {
 		return
@@ -298,8 +307,15 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 	exchanges := append([]evidence.ExchangeProvenance(nil), tracker.exchanges...)
 	readPaths := append([]string(nil), tracker.readPaths...)
 	networkURLs := append([]string(nil), tracker.networkURLs...)
+	writtenPaths := append([]string(nil), tracker.writtenPaths...)
 	untrustedOutput := tracker.untrustedOutput
 	tracker.mu.Unlock()
+	if len(networkURLs) > 0 {
+		content := evidence.ExternalContentFrom(networkURLs...)
+		for _, written := range writtenPaths {
+			r.addCustodyFile(written, content)
+		}
+	}
 
 	opExternal := evidence.ExternalContent{Held: untrustedOutput}
 	r.routeExternalStream(outClass, opExternal)
