@@ -196,14 +196,14 @@ func (m *Variables) StampTopologyStages(ctx context.Context, runID string, outpu
 			return nil, nil
 		}
 		if err != nil || run == nil {
-			return nil, err
+			return nil, NotWritten(err)
 		}
 		if err := RefuseEnded(run); err != nil {
 			return nil, err
 		}
 		vars, err := m.reads.GetScaffoldVars(ctx, runID)
 		if err != nil {
-			return nil, err
+			return nil, NotWritten(err)
 		}
 		dir := m.projectDirForSession(ctx, run.SessionID)
 		err = m.writes.UpdateTopologyVars(ctx, run, dir, vars, outputs, workerIDs, designForkCriterion)

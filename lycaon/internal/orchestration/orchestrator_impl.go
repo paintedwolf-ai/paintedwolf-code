@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hostctx"
-	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -156,6 +156,10 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 	resolved, wfRun, err := o.resolveRunRequest(ctx, req)
 	if err != nil {
 		return nil, o.settleRunFailure(ctx, workflowContextFromInput(req), "", err)
+	}
+	if wfRun != nil && o.workflows != nil && o.workflows.UnreadWaits != nil {
+		projectID, _ := resolved.Input["project_id"].(string)
+		defer o.workflows.UnreadWaits.Follow(runstate.RunRef{ID: wfRun.runID, SessionID: resolved.SessionID, ProjectID: projectID})()
 	}
 	var result *RunResult
 	switch resolved.Topology.Pattern {
@@ -658,28 +662,25 @@ func (o *OrchestratorImpl) executePipelineStage(
 		return newRunFailure(RunFailureCodeStageMissing, stage.Name, fmt.Errorf("pipeline stage %q missing unit", stage.Name))
 	}
 	if len(stage.InputFrom) > 0 {
-		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
+		unit, err := o.readUnit(ctx, state.workflowRunID, batchID, unitID)
 		if err != nil {
 			return err
 		}
 		if unit.Status == api.LegStatusPending {
 			unit.Prompt = buildStagePrompt(req.Topology, stage, state.outputs, state.blueprintPath)
-			if err := o.workers.UpdateUnit(ctx, batchID, *unit); err != nil {
+			if err := o.updateUnit(ctx, state.workflowRunID, batchID, *unit); err != nil {
 				return err
 			}
 		}
 	}
 	for {
-		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
+		unit, err := o.readUnit(ctx, state.workflowRunID, batchID, unitID)
 		if err != nil {
 			return err
 		}
 		switch unit.Status {
 		case api.LegStatusPending:
-			if err := o.assertWorkflowRunnable(ctx, state.workflowRunID); err != nil {
-				return err
-			}
-			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
+			if err := o.dispatchUnit(ctx, state.workflowRunID, batchID, unitID); err != nil {
 				return err
 			}
 		case api.LegStatusComplete:
@@ -688,17 +689,10 @@ func (o *OrchestratorImpl) executePipelineStage(
 			return newRunFailure(RunFailureCodeStageFailed, stage.Name, fmt.Errorf("pipeline stage %q %s", stage.Name, unit.Status))
 		case api.LegStatusDispatched, api.LegStatusRunning, api.LegStatusHeld, api.LegStatusRetryPending:
 		}
-		if _, err := o.waitForUnit(ctx, batchID, unitID); err != nil {
+		if _, err := o.waitForUnit(ctx, state.workflowRunID, batchID, unitID); err != nil {
 			return err
 		}
 	}
-}
-
-func (o *OrchestratorImpl) assertWorkflowRunnable(ctx context.Context, workflowRunID string) error {
-	if o.workflows != nil && strings.TrimSpace(workflowRunID) != "" {
-		return o.workflows.Policy.AssertRunnable(ctx, workflowRunID)
-	}
-	return nil
 }
 
 func (o *OrchestratorImpl) refreshRunPhase(ctx context.Context, state *runState) {

@@ -33,6 +33,15 @@ func (m *Runs) publishedRun(ctx context.Context, run *api.WorkflowRun) *api.Work
 	return &projected
 }
 
+func (m *Runs) projectOf(ctx context.Context, run *api.WorkflowRun) string {
+	if run.ProjectID == "" {
+		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
+			return sess.ProjectID
+		}
+	}
+	return run.ProjectID
+}
+
 func (m *Runs) mutationEventsOutboxed() bool {
 	return m != nil && m.Transactions != nil && m.Transactions.MutationEventsOutboxed()
 }
@@ -77,6 +86,34 @@ func (m *Runs) PublishSession(ctx context.Context, run *api.WorkflowRun) {
 		return
 	}
 	m.publishUpdated(ctx, key, run)
+}
+
+// PublishProjection shows a run whose projection changed while its revision did
+// not, so no outboxed event carries it.
+func (m *Runs) PublishProjection(ctx context.Context, run *api.WorkflowRun) error {
+	projected := *run
+	if err := m.Projector.AttachRunUI(ctx, &projected); err != nil {
+		return err
+	}
+	m.Events.PublishWorkflow(ctx, m.projectOf(ctx, run), run.SessionID, api.WorkflowEvent{
+		Event:         api.WorkflowEventKindRunUpdated,
+		WorkflowID:    run.WorkflowID,
+		WorkflowRunID: run.ID,
+		Run:           &projected,
+		Phase:         run.CurrentPhase,
+		Status:        string(run.Status),
+	})
+	return nil
+}
+
+// PublishUnread tells that the record of a run cannot be read, so a client does
+// not go on showing its last known state as the present one.
+func (m *Runs) PublishUnread(ctx context.Context, run runstate.RunRef) {
+	m.Events.PublishWorkflow(ctx, run.ProjectID, run.SessionID, api.WorkflowEvent{
+		Event:         api.WorkflowEventKindRunUpdated,
+		WorkflowRunID: run.ID,
+		RunUnread:     true,
+	})
 }
 
 func (m *Runs) Publish(ctx context.Context, sess *api.Session, run *api.WorkflowRun) {

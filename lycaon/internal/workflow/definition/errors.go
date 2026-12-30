@@ -45,3 +45,10 @@ func (e *ExtendsError) Error() string {
 var ErrUnknownWorkflow = errors.New("unknown workflow")
 
 var ErrWorkflowParameterInvalid = errors.New("workflow parameter invalid")
+
+// PhaseMissingError reports a run in a phase its workflow does not have.
+type PhaseMissingError struct{ WorkflowID, Version, Phase string }
+
+func (e *PhaseMissingError) Error() string {
+	return fmt.Sprintf("workflow %s@%s has no phase %q", e.WorkflowID, e.Version, e.Phase)
+}

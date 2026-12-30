@@ -1,23 +1,23 @@
-package surface
+package surface_test
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestResolveTurnProfileImplementInvestigateFirstUser(t *testing.T) {
-	p := ResolveTurnProfile(api.CoordinatorRunContext{}, &api.Session{Posture: api.SessionPostureBuild}, []api.Message{visibleTurnMessage("Hello")})
+	p := surface.ResolveTurnProfile(api.CoordinatorRunContext{}, &api.Session{Posture: api.SessionPostureBuild}, []api.Message{visibleTurnMessage("Hello")})
 	if p.SurfaceID != toolcontract.SurfaceImplementInvestigate {
 		t.Fatalf("surface = %q want investigate default", p.SurfaceID)
 	}
-	askProfile := ResolveTurnProfileForSurface(
+	askProfile := surface.ResolveTurnProfileForSurface(
 		toolcontract.SurfaceImplementInvestigate,
 		api.CoordinatorRunContext{
 			RunID:                   "run-1",
@@ -29,13 +29,13 @@ func TestResolveTurnProfileImplementInvestigateFirstUser(t *testing.T) {
 	if askProfile.SessionMode != api.SessionModeAsk || !askProfile.WorkflowActive {
 		t.Fatalf("askProfile = %+v", askProfile)
 	}
-	if _, err := CompileToolPlan(askProfile, 1); err != nil {
+	if _, err := surface.CompileToolPlan(askProfile, 1); err != nil {
 		testutil.FailErr(t, "CompileToolPlan ask workflow", err)
 	}
 }
 
 func TestSelectSurfaceInvestigateDefersOperationalTools(t *testing.T) {
-	plan, err := CompileToolPlan(TurnProfile{SurfaceID: toolcontract.SurfaceImplementInvestigate}, 1)
+	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: toolcontract.SurfaceImplementInvestigate}, 1)
 	testutil.FailErr(t, "CompileToolPlan", err)
 	got := plan.DeferredNames()
 	found := map[string]bool{}
@@ -69,7 +69,7 @@ func TestSelectSurfaceInvestigateDefersOperationalTools(t *testing.T) {
 }
 
 func TestCompileToolPlansFromYAML(t *testing.T) {
-	plans, err := CompileToolPlans(1)
+	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
 	if len(plans) == 0 {
 		t.Fatal("expected non-empty coordinator surfaces from YAML")
@@ -84,7 +84,7 @@ func TestCompileToolPlansFromYAML(t *testing.T) {
 func TestCompileToolPlansFailClosedOnEmpty(t *testing.T) {
 	// Exclude the bundled catalog.
 	configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: "{}\n"})
-	_, err := CompileToolPlans(1)
+	_, err := surface.CompileToolPlans(1)
 	if err == nil {
 		t.Fatal("expected error for empty coordinator-surfaces.yaml")
 	}
@@ -99,7 +99,7 @@ review_adjudicate:
 no_folder_allowlist:
   floor: [submit_verdict]
 `})
-	_, err := CompileToolPlans(1)
+	_, err := surface.CompileToolPlans(1)
 	if err == nil || !strings.Contains(err.Error(), "mode_ref is required") {
 		t.Fatalf("err = %v, want missing mode_ref rejection", err)
 	}

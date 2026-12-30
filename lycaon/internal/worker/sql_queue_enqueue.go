@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -138,14 +139,14 @@ func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *a
 			return fmt.Errorf("worker queue: workflow run checker required for workflow-bound task %s", task.WorkflowRunID)
 		}
 		if err := q.workflowRuns.Runs.AssertRunnable(ctx, task.WorkflowRunID); err != nil {
-			return err
+			return runstate.NotWritten(err)
 		}
 		if task.WorkflowPhase != "" {
 			if q.workflowRuns.Tasks == nil {
 				return fmt.Errorf("worker queue: workflow task admission required for phase-bound task %s", task.WorkflowPhase)
 			}
 			if err := q.workflowRuns.Tasks.AssertWorkerTask(ctx, task); err != nil {
-				return err
+				return runstate.NotWritten(err)
 			}
 		}
 	}

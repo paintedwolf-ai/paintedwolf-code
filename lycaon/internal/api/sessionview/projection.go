@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,12 +70,15 @@ func (s *Projector) EnrichWorkflowRun(ctx context.Context, run *wire.WorkflowRun
 	if run == nil {
 		return
 	}
-	_ = s.Workflows.Presentation.AttachRunUI(ctx, run)
+	if err := s.Workflows.Presentation.AttachRunUI(ctx, run); err != nil && !runstate.RunCannotContinue(err) {
+		// What a client shows of the run is then not known, not what it was.
+		run.UI = &wire.WorkflowRunUi{WaitsForUnread: string(runstate.UnreadRun)}
+	}
 }
 
 func (s *Projector) EnrichWorkflowRuns(ctx context.Context, runs []*wire.WorkflowRun) {
 	for _, run := range runs {
-		_ = s.Workflows.Presentation.AttachRunUI(ctx, run)
+		s.EnrichWorkflowRun(ctx, run)
 	}
 }
 
