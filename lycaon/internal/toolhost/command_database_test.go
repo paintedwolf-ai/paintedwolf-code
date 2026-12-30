@@ -385,7 +385,7 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 			memory, err := toolcontract.NewProgramMemory(limits)
 			testutil.FailErr(t, "memory", err)
 			budget := projectpaths.DatabaseBudget{Memory: memory}
-			broker, err := databaseBroker(ctx, tc, f.Boundary, nil, memory, tc.Host.Databases, sourcecatalog.Process().Syntax, sourceparse.New(), budget, probe.name, false)
+			broker, err := databaseBroker(ctx, tc, f.Boundary, nil, memory, tc.Host.Databases, sourceparse.New(), budget, probe.name, false)
 			testutil.FailErr(t, "broker", err)
 			in := shell.Invocation{Args: []string{filepath.Join(projectpaths.DatabaseDir(tc), probe.file)}, Broker: broker, Budget: budget, OperationID: probe.name}
 			reader, err := shell.OpenReader(ctx, in)

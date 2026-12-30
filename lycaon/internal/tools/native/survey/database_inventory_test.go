@@ -960,9 +960,9 @@ func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
 // a new one refuses a view that has listed the project without it.
 func TestLateReportsRefuseNothing(t *testing.T) {
 	statements := map[string]func(context.Context, *DatabaseView) error{
-		"a path":    func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, "a.go"); return err },
-		"a hidden":  func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, ".hidden.go"); return err },
-		"a listing": func(ctx context.Context, v *DatabaseView) error { _, err := v.Files(ctx); return err },
+		"a path":    func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, nil, "a.go"); return err },
+		"a hidden":  func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, nil, ".hidden.go"); return err },
+		"a listing": func(ctx context.Context, v *DatabaseView) error { _, err := v.Files(ctx, nil); return err },
 	}
 	for _, status := range []repochange.SettleStatus{repochange.SettleUnproven, repochange.SettleQuiet} {
 		for _, reported := range []string{"first statement", "between statements", "later statement"} {
