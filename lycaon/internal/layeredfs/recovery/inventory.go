@@ -2,37 +2,14 @@ package recovery
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
-func (c *Coordinator) loadCheckpointDroppedPaths(checkpointID string) (map[layeredfs.QualifiedPath]bool, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.cfg.CheckpointStore == nil {
-		return nil, fmt.Errorf("recovery: checkpoint store is required")
-	}
-	promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + checkpointID)
-	if pErr != nil {
-		return nil, fmt.Errorf("read promotion record for %s: %w", checkpointID, pErr)
-	}
-	if !hasProm || promRec.State != checkpoint.PromotionStateApplied || len(promRec.DroppedPaths) == 0 {
-		return nil, nil
-	}
-	dropped := make(map[layeredfs.QualifiedPath]bool, len(promRec.DroppedPaths))
-	for _, p := range promRec.DroppedPaths {
-		dropped[p] = true
-	}
-	return dropped, nil
-}
 // LoadInventory reads and validates the local-data inventory across all three buckets.
 func (c *Coordinator) LoadInventory() (LocalDataInventory, error) {
 	c.mu.Lock()

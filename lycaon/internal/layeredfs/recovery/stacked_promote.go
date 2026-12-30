@@ -242,6 +242,10 @@ func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedP
 	if err != nil {
 		return nil, errors.Join(err, recordPromotionTransition(c, workerID, StateFailed, req.ChildCheckpointID, "promote_stacked"))
 	}
+	if err := c.indexFoldedDrops(req.Transaction, plan, rec); err != nil {
+		return nil, errors.Join(err, req.Transaction.Rollback(context.WithoutCancel(ctx)),
+			recordPromotionTransition(c, workerID, StateFailed, req.ChildCheckpointID, "promote_stacked"))
+	}
 	return rec, nil
 }
 
