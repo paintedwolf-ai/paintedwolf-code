@@ -11,24 +11,65 @@ import (
 )
 
 func TestRunnerSingleFlight(t *testing.T) {
-	r := NewRunner()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRunner()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
 
-	var runs atomic.Int32
-	start := make(chan struct{})
-	r.Trigger(ctx, "s1", func(context.Context) {
-		<-start
-		runs.Add(1)
+		var runs atomic.Int32
+		var active atomic.Int32
+		var maxActive atomic.Int32
+		firstEntered := make(chan struct{})
+		firstRelease := make(chan struct{})
+		var latestRan atomic.Bool
+
+		r.Trigger(ctx, "s1", func(context.Context) {
+			if cur := active.Add(1); cur > maxActive.Load() {
+				maxActive.Store(cur)
+			}
+			defer active.Add(-1)
+			close(firstEntered)
+			<-firstRelease
+			runs.Add(1)
+		})
+		testutil.AwaitClosed(t, "first trigger enters", firstEntered)
+
+		// Send a burst of triggers while the first pass is active; they must
+		// coalesce into a single follow-up pass, never running concurrently.
+		for range 3 {
+			r.Trigger(ctx, "s1", func(context.Context) {
+				if cur := active.Add(1); cur > maxActive.Load() {
+					maxActive.Store(cur)
+				}
+				defer active.Add(-1)
+				runs.Add(1)
+			})
+		}
+		r.Trigger(ctx, "s1", func(context.Context) {
+			if cur := active.Add(1); cur > maxActive.Load() {
+				maxActive.Store(cur)
+			}
+			defer active.Add(-1)
+			latestRan.Store(true)
+			runs.Add(1)
+		})
+		synctest.Wait()
+		if got := runs.Load(); got != 0 {
+			t.Fatalf("runs while first pass held = %d, want 0", got)
+		}
+
+		close(firstRelease)
+		r.Wait()
+		if got := maxActive.Load(); got != 1 {
+			t.Fatalf("max concurrent runs for same session = %d, want 1", got)
+		}
+		if got := runs.Load(); got != 2 {
+			t.Fatalf("runs = %d, want 2 (initial + single coalesced re-run)", got)
+		}
+		if !latestRan.Load() {
+			t.Fatal("coalesced follow-up did not run the latest queued trigger")
+		}
 	})
-	r.Trigger(ctx, "s1", func(context.Context) {
-		runs.Add(1)
-	})
-	close(start)
-	r.Wait()
-	if got := runs.Load(); got != 2 {
-		t.Fatalf("runs = %d want 2 (initial + coalesced re-run)", got)
-	}
 }
 
 func TestRunnerSurvivesCallerCancel(t *testing.T) {
@@ -51,91 +92,152 @@ func TestRunnerSurvivesCallerCancel(t *testing.T) {
 }
 
 func TestRunnerCancelSessionJoinsWorkAndDropsPending(t *testing.T) {
-	r := NewRunner()
-	started := make(chan struct{})
-	finished := make(chan struct{})
-	var runs atomic.Int32
-	r.Trigger(context.Background(), "s1", func(ctx context.Context) {
-		runs.Add(1)
-		close(started)
-		<-ctx.Done()
-		close(finished)
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRunner()
+		started := make(chan struct{})
+		canceled := make(chan struct{})
+		allowExit := make(chan struct{})
+		finished := make(chan struct{})
+		var runs atomic.Int32
+		r.Trigger(t.Context(), "s1", func(ctx context.Context) {
+			runs.Add(1)
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			<-allowExit
+			close(finished)
+		})
+		testutil.AwaitClosed(t, "active pass starts", started)
+		r.Trigger(t.Context(), "s1", func(context.Context) {
+			runs.Add(1)
+		})
+
+		cancelReturned := make(chan struct{})
+		go func() {
+			r.CancelSession("s1")
+			close(cancelReturned)
+		}()
+		testutil.AwaitClosed(t, "active pass receives cancellation", canceled)
+		synctest.Wait()
+		select {
+		case <-cancelReturned:
+			t.Fatal("CancelSession returned before active pass exited")
+		default:
+		}
+
+		close(allowExit)
+		testutil.AwaitClosed(t, "CancelSession returns after active pass exits", cancelReturned)
+		select {
+		case <-finished:
+		default:
+			t.Fatal("CancelSession returned before finished closed")
+		}
+		if got := runs.Load(); got != 1 {
+			t.Fatalf("runs = %d, want 1; pending pass must be dropped", got)
+		}
 	})
-	<-started
-	r.Trigger(context.Background(), "s1", func(context.Context) {
-		runs.Add(1)
-	})
-	r.CancelSession("s1")
-	select {
-	case <-finished:
-	default:
-		t.Fatal("CancelSession returned before the pass finished")
-	}
-	if got := runs.Load(); got != 1 {
-		t.Fatalf("runs = %d want 1; pending pass must be dropped", got)
-	}
 }
 
 func TestCompactionExecutionSerializesManualAndBackground(t *testing.T) {
-	r := NewRunner()
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	manualDone := make(chan error, 1)
-	go func() {
-		manualDone <- r.Execute(t.Context(), "session", func(context.Context) error {
-			close(entered)
-			<-release
-			return nil
-		})
-	}()
-	<-entered
-	backgroundDone := make(chan struct{})
-	r.Trigger(t.Context(), "session", func(ctx context.Context) {
-		err := r.Execute(ctx, "session", func(context.Context) error {
-			select {
-			case <-release:
-			default:
-				t.Error("background overlapped manual compaction")
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRunner()
+		manualEntered := make(chan struct{})
+		manualRelease := make(chan struct{})
+		manualDone := make(chan error, 1)
+		go func() {
+			manualDone <- r.Execute(t.Context(), "session", func(context.Context) error {
+				close(manualEntered)
+				<-manualRelease
+				return nil
+			})
+		}()
+		testutil.AwaitClosed(t, "manual execution enters", manualEntered)
+
+		backgroundEntered := make(chan struct{})
+		backgroundDone := make(chan struct{})
+		r.Trigger(t.Context(), "session", func(ctx context.Context) {
+			err := r.Execute(ctx, "session", func(context.Context) error {
+				close(backgroundEntered)
+				select {
+				case <-manualRelease:
+				default:
+					t.Error("background overlapped manual compaction")
+				}
+				close(backgroundDone)
+				return nil
+			})
+			if err != nil {
+				t.Errorf("background execution: %v", err)
 			}
-			close(backgroundDone)
-			return nil
 		})
-		if err != nil {
-			t.Errorf("background execution: %v", err)
+		synctest.Wait()
+		select {
+		case <-backgroundEntered:
+			t.Fatal("background entered Execute while manual compaction was still held")
+		default:
+		}
+
+		close(manualRelease)
+		if err := <-manualDone; err != nil {
+			t.Fatalf("manual execution: %v", err)
+		}
+		r.Wait()
+		select {
+		case <-backgroundDone:
+		default:
+			t.Fatal("background execution lost")
 		}
 	})
-	close(release)
-	if err := <-manualDone; err != nil {
-		t.Fatalf("manual execution: %v", err)
-	}
-	r.Wait()
-	select {
-	case <-backgroundDone:
-	default:
-		t.Fatal("background execution lost")
-	}
 }
 
 func TestCompactionExecutionCancellationJoinsManual(t *testing.T) {
-	r := NewRunner()
-	entered := make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		done <- r.Execute(t.Context(), "session", func(ctx context.Context) error {
-			close(entered)
-			<-ctx.Done()
-			return ctx.Err()
-		})
-	}()
-	<-entered
-	r.CancelSession("session")
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("manual cancellation: %v", err)
-	}
-	if err := r.Execute(t.Context(), "session", func(context.Context) error { return nil }); err != nil {
-		t.Fatalf("execute after cancellation: %v", err)
-	}
-	r.Wait()
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRunner()
+		entered := make(chan struct{})
+		canceled := make(chan struct{})
+		allowExit := make(chan struct{})
+		exited := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			done <- r.Execute(t.Context(), "session", func(ctx context.Context) error {
+				close(entered)
+				<-ctx.Done()
+				close(canceled)
+				<-allowExit
+				close(exited)
+				return ctx.Err()
+			})
+		}()
+		testutil.AwaitClosed(t, "manual execution enters", entered)
+
+		cancelReturned := make(chan struct{})
+		go func() {
+			r.CancelSession("session")
+			close(cancelReturned)
+		}()
+		testutil.AwaitClosed(t, "manual execution observes cancel", canceled)
+		synctest.Wait()
+		select {
+		case <-cancelReturned:
+			t.Fatal("CancelSession returned before manual Execute exited")
+		default:
+		}
+
+		close(allowExit)
+		testutil.AwaitClosed(t, "CancelSession returns after manual exit", cancelReturned)
+		select {
+		case <-exited:
+		default:
+			t.Fatal("CancelSession returned before manual exited marker")
+		}
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("manual cancellation: %v", err)
+		}
+		if err := r.Execute(t.Context(), "session", func(context.Context) error { return nil }); err != nil {
+			t.Fatalf("execute after cancellation: %v", err)
+		}
+		r.Wait()
+	})
 }
 
 func TestCompactionRunnerStopCancelsAndSealsAllPasses(t *testing.T) {
