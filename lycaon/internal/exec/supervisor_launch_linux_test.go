@@ -51,7 +51,7 @@ func gatedSupervisedSleep(t *testing.T, gate string, launchGrace time.Duration) 
 	testutil.FailErr(t, "create guard", err)
 	guard := created.(*unixGuard)
 	guard.timers.launchGrace = launchGrace
-	t.Cleanup(guard.release)
+	t.Cleanup(func() { _ = guard.release() })
 	guard.configure(cmd)
 	testutil.FailErr(t, "start supervisor", cmd.Start())
 	return cmd, guard
@@ -83,7 +83,7 @@ func TestTerminationBeforeSupervisorLaunchReportStopsLaunchedCommand(t *testing.
 	// The deadline elapses while the supervisor is still starting.
 	guard.terminate(cmd)
 	testutil.FailErr(t, "open supervisor gate", os.WriteFile(gate, nil, 0o600))
-	if err := guard.onStarted(cmd); err != nil {
+	if err := guard.onStarted(cmd, nil); err != nil {
 		guard.kill(cmd)
 		_ = cmd.Wait()
 		t.Fatalf("termination during startup failed the launch: %v", err)
@@ -95,7 +95,7 @@ func TestHeldTerminationKillsASupervisorThatNeverReportsLaunch(t *testing.T) {
 	// The gate never opens, so the supervisor stays before its launch report.
 	cmd, guard := gatedSupervisedSleep(t, filepath.Join(t.TempDir(), "gate"), 0)
 	guard.terminate(cmd)
-	if err := guard.onStarted(cmd); err == nil {
+	if err := guard.onStarted(cmd, nil); err == nil {
 		t.Fatal("unreported launch was confirmed")
 	}
 	waitSignalled(t, cmd, guard, syscall.SIGKILL)

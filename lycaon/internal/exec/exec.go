@@ -112,7 +112,7 @@ func Run(ctx context.Context, name string, args []string, opts ExecOpts) ([]byte
 			return res.Output, 0, err
 		}
 	}
-	if errors.Is(err, ErrOutputTruncated) {
+	if errors.Is(err, ErrOutputTruncated) || errors.Is(err, ErrStopIncomplete) {
 		return res.Output, exitCode, err
 	}
 	return res.Output, exitCode, nil
@@ -138,7 +138,7 @@ func RunSeparate(ctx context.Context, name string, args []string, opts ExecOpts)
 			return res.Output, res.Stderr, 0, runErr
 		}
 	}
-	if errors.Is(runErr, ErrOutputTruncated) {
+	if errors.Is(runErr, ErrOutputTruncated) || errors.Is(runErr, ErrStopIncomplete) {
 		return res.Output, res.Stderr, exitCode, runErr
 	}
 	return res.Output, res.Stderr, exitCode, nil

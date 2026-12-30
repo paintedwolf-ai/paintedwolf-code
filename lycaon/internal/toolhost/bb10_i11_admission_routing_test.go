@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitengine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -49,7 +50,7 @@ func TestBB10I11AdmissionSurvivesRouting(t *testing.T) {
 		}
 		rootID = tc.Source.ActiveRootID
 		tc.Source.EditorDocuments = docs
-		tc.Source.RecordViewProcess = func(int) error {
+		tc.Source.RecordViewProcess = func(osprocess.Incarnation) error {
 			launches.Add(1)
 			return nil
 		}

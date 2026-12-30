@@ -84,6 +84,8 @@ type processTable struct {
 	deletingProjects map[string]bool
 	deletingSessions map[string]bool
 	sequences        map[string]*outputSequence
+	// leftPrograms are the sessions of which a stop was incomplete.
+	leftPrograms     map[string]bool
 	closed           bool
 	maxBackground    int
 	maxAwaited       int

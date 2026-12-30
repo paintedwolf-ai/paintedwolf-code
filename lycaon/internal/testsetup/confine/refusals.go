@@ -13,7 +13,7 @@ import (
 
 func RequireRefusalReports(t *testing.T) {
 	t.Helper()
-	confine.StartRefusalWatch(t.Context(), "", nil)
+	confine.StartRefusalWatch(t.Context(), "", confine.ProcessCustody{})
 	t.Cleanup(confine.StopRefusalWatch)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

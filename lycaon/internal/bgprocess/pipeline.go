@@ -205,6 +205,7 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 		code: exitCode, signal: exitSignal, timedOut: res != nil && res.TimedOut, failure: failure, at: time.Now().UTC(),
 		publish: func() {
 			proc.Stages, proc.settledProcesses = finalStages, settledProcesses
+			r.jobs.noteStopLocked(proc, runErr)
 			delete(r.jobs.ports, proc.Handle)
 			delete(r.jobs.pids, proc.Handle)
 			r.jobs.pruneProjectCompletedLocked(proc.ProjectID)

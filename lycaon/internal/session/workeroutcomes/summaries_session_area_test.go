@@ -26,6 +26,7 @@ func (stubSummaryLimits) WorkerSummaryMaxChars(context.Context, *api.Session) in
 
 type stubSummaryResources struct{}
 
+func (stubSummaryResources) StopPrograms(context.Context, string) error   { return nil }
 func (stubSummaryResources) DisposeRuntime(context.Context, string) error { return nil }
 
 type stubSummaryVerification struct{}

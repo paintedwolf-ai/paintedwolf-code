@@ -4,35 +4,47 @@ package osprocess
 
 import (
 	"errors"
-	"fmt"
-	"os"
+	"io/fs"
+	"slices"
 	"syscall"
 	"testing"
 )
 
-// The session scan tells a vanished process from an unreadable one by ESRCH.
-func TestLinuxSessionOfReportsOnlyVanishedProcessesAsGone(t *testing.T) {
-	stat := func(pid, sid int) []byte {
-		return fmt.Appendf(nil, "%d (sleep) S 1 %d %d 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 12345 0 0", pid, sid, sid)
-	}
+// The table names a process it could not read, unless that process is gone or
+// hidden, and keeps every one it could.
+func TestAnUnreadableProcessCostsTheTableNoOther(t *testing.T) {
 	for name, tc := range map[string]struct {
-		raw     []byte
 		err     error
-		wantSID int
-		wantErr error
+		missing bool
 	}{
-		"readable":              {raw: stat(501, 500), wantSID: 500},
-		"vanished before open":  {err: os.ErrNotExist, wantErr: syscall.ESRCH},
-		"vanished during read":  {err: syscall.ESRCH, wantErr: syscall.ESRCH},
-		"another user's":        {err: os.ErrPermission, wantErr: os.ErrPermission},
-		"read failed":           {err: syscall.EIO, wantErr: syscall.EIO},
-		"not a stat record":     {raw: []byte("corrupt"), wantErr: errInvalidProcStat},
-		"record of another PID": {raw: stat(502, 500), wantErr: errInvalidProcStat},
+		"readable":             {},
+		"vanished before open": {err: fs.ErrNotExist},
+		"vanished during read": {err: syscall.ESRCH},
+		"another user's":       {err: fs.ErrPermission},
+		"read failed":          {err: syscall.EIO, missing: true},
+		"no descriptor left":   {err: syscall.EMFILE, missing: true},
+		"not a stat record":    {err: ErrInvalidLinuxStat, missing: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			sid, err := linuxSessionOf(func(int) ([]byte, error) { return tc.raw, tc.err }, 501)
-			if sid != tc.wantSID || !errors.Is(err, tc.wantErr) {
-				t.Fatalf("session = %d, %v; want %d, %v", sid, err, tc.wantSID, tc.wantErr)
+			table, err := linuxTable([]int{501, 502, 503}, func(pid int) (LinuxStat, error) {
+				if pid == 502 && tc.err != nil {
+					return LinuxStat{}, tc.err
+				}
+				return LinuxStat{PID: pid}, nil
+			})
+			if (err != nil) != tc.missing || tc.missing && !errors.Is(err, tc.err) {
+				t.Errorf("the table reported %v, want an error: %t", err, tc.missing)
+			}
+			var pids []int
+			for _, record := range table {
+				pids = append(pids, record.PID)
+			}
+			want := []int{501, 502, 503}
+			if tc.err != nil {
+				want = []int{501, 503}
+			}
+			if !slices.Equal(pids, want) {
+				t.Errorf("the table holds %v, want %v", pids, want)
 			}
 		})
 	}

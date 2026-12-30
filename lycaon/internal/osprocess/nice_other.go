@@ -1,10 +1,10 @@
 //go:build unix && !linux
 
-package exec
+package osprocess
 
 import "syscall"
 
-// processNice reads a process's nice value.
-func processNice(pid int) (int, error) {
+// Nice reads a process's nice value.
+func Nice(pid int) (int, error) {
 	return syscall.Getpriority(syscall.PRIO_PROCESS, pid)
 }

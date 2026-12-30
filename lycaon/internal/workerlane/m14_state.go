@@ -21,11 +21,13 @@ type M14State struct {
 	Jobs JobLookup
 	// BranchState returns a branch's recorded claim snapshot.
 	BranchState func(root string) (claim.WorkspaceStateSnapshot, bool)
+	// Held reports a branch an earlier engine left that has not recovered.
+	Held func(root string) bool
 }
 
 // NewM14State reads branch state from the workspace package.
 func NewM14State(jobs JobLookup) M14State {
-	return M14State{Jobs: jobs, BranchState: workspace.BranchWorkspaceState}
+	return M14State{Jobs: jobs, Held: workspace.BranchHeld, BranchState: workspace.BranchWorkspaceState}
 }
 
 // PromotionUnsettled reports a landing still applying or rebasing.
@@ -45,8 +47,12 @@ func (s M14State) PromotionUnsettled(ctx context.Context, jobID string) (bool, e
 	}
 }
 
-// Readiness reports a lane that needs recovery.
+// Readiness reports a lane that needs recovery or still runs commands. A lane
+// held since engine start has no state of its own yet.
 func (s M14State) Readiness(_ context.Context, root string) (bool, error) {
+	if s.Held != nil && s.Held(root) {
+		return true, nil
+	}
 	snap, ok := s.BranchState(root)
 	if !ok {
 		return false, nil

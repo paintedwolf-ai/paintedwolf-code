@@ -14,6 +14,8 @@ const (
 	ExecFailureRedirectCommit ExecFailureKind = "redirect_commit"
 	// ExecFailureStageLaunch: a sequenced stage's process never started.
 	ExecFailureStageLaunch ExecFailureKind = "stage_launch"
+	// ExecFailureStopIncomplete: a program of the stopped command may still run.
+	ExecFailureStopIncomplete ExecFailureKind = "stop_incomplete"
 	// ExecFailureRun: the run ended with an error of its own.
 	ExecFailureRun ExecFailureKind = "run"
 )
@@ -24,11 +26,11 @@ type ExecFailure struct {
 	Detail string          `json:"detail"`
 }
 
-// ExecFailureOf classifies the error a finished run returned. A timeout is
-// reported by the termination reason, so it is not a failure here.
+// ExecFailureOf classifies the error a finished run returned. The termination
+// reason reports a timeout, so one is a failure here only with another beside it.
 func ExecFailureOf(err error) *ExecFailure {
 	var timeout *exec.TimeoutError
-	if err == nil || errors.As(err, &timeout) {
+	if err == nil || errors.As(err, &timeout) && !errors.Is(err, exec.ErrStopIncomplete) && !errors.Is(err, exec.ErrRedirectCommit) {
 		return nil
 	}
 	kind := ExecFailureRun
@@ -37,6 +39,8 @@ func ExecFailureOf(err error) *ExecFailure {
 		kind = ExecFailureRedirectCommit
 	case errors.Is(err, exec.ErrStageNotLaunched):
 		kind = ExecFailureStageLaunch
+	case errors.Is(err, exec.ErrStopIncomplete):
+		kind = ExecFailureStopIncomplete
 	}
 	return &ExecFailure{Kind: kind, Detail: err.Error()}
 }

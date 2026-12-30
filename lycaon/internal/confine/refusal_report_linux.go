@@ -44,7 +44,7 @@ func (w *refusalWatchT) feedFor(tag string) *refusalFeed {
 // pipe of its own.
 func supervisedRefusalReports() bool { return true }
 
-func newRefusalSource(string, ProcessTracker) refusalSource { return nil }
+func newRefusalSource(string, ProcessCustody) refusalSource { return nil }
 
 // refusalReport opens the pipe a launch's supervising helper reports on and
 // reads it into the action's feed until the helper exits. The returned

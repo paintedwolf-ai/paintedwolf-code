@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
@@ -148,10 +149,11 @@ func lookupManagerView(mgr *Manager, rootOrBranchDir, workerID string) (*managed
 // callback retains Git objects. The adapter alone captures working files.
 func PrepareViewGitOperation(
 	ctx context.Context,
-	rootOrBranchDir, workerID string,
+	rootOrBranchDir string,
+	branch enginepaths.BranchName,
 ) (worktreeDir string, finish func() error, managed bool, err error) {
 	noop := func() error { return nil }
-	mgr, view, ok, lErr := lookupActiveView(rootOrBranchDir, workerID)
+	mgr, view, ok, lErr := lookupActiveView(rootOrBranchDir, string(branch))
 	if lErr != nil {
 		return "", noop, true, lErr
 	}
@@ -161,15 +163,16 @@ func PrepareViewGitOperation(
 	return prepareManagedViewOperation(ctx, mgr, view)
 }
 
-// PrepareManagerViewOperation prepares a view owned by mgr (or looked up via rootOrBranchDir/workerID).
+// PrepareManagerViewOperation prepares a view owned by mgr (or looked up via rootOrBranchDir/branch).
 func PrepareManagerViewOperation(
 	ctx context.Context,
 	mgr *Manager,
-	rootOrBranchDir, workerID string,
+	rootOrBranchDir string,
+	branch enginepaths.BranchName,
 ) (worktreeDir string, finish func() error, managed bool, err error) {
 	noop := func() error { return nil }
 	if mgr != nil {
-		matched, ok, lErr := lookupManagerView(mgr, rootOrBranchDir, workerID)
+		matched, ok, lErr := lookupManagerView(mgr, rootOrBranchDir, string(branch))
 		if lErr != nil {
 			return "", noop, true, lErr
 		}
@@ -177,7 +180,7 @@ func PrepareManagerViewOperation(
 			return prepareManagedViewOperation(ctx, mgr, matched)
 		}
 	}
-	return PrepareViewGitOperation(ctx, rootOrBranchDir, workerID)
+	return PrepareViewGitOperation(ctx, rootOrBranchDir, branch)
 }
 
 // WorkerViewFolder names the folder a worker's Git runs in, once PrepareManagerViewOperation has

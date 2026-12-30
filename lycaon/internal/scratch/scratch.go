@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -16,6 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
+
+// ErrProgramsLeft reports a folder kept because a program there could not be ended.
+var ErrProgramsLeft = errors.New("a program may still use a session folder")
 
 // ErrInvalidSessionID marks a session id that cannot name one folder.
 var ErrInvalidSessionID = errors.New("invalid session id")
@@ -28,6 +32,9 @@ type Folders struct {
 	databases      DatabaseClaims
 	names          Names
 	pending        map[string]error
+
+	inUseMu sync.Mutex
+	inUse   map[string]bool
 }
 
 // New locates session work areas under stateRoot.
@@ -87,6 +94,94 @@ func (f *Folders) SessionAreasFor(ctx context.Context, sessionID string) (projec
 		return projectroot.SessionAreas{}, err
 	}
 	return projectroot.SessionAreas{Scratch: dirs.Scratch, Output: dirs.Output}, nil
+}
+
+// KeepInUse marks folders of sessions that are gone while a program may still use
+// them. Nothing else names their session any more.
+func (f *Folders) KeepInUse(names ...string) {
+	f.inUseMu.Lock()
+	defer f.inUseMu.Unlock()
+	if f.inUse == nil {
+		f.inUse = make(map[string]bool, len(names))
+	}
+	for _, name := range names {
+		f.inUse[name] = true
+	}
+}
+
+// KeptInUse reports whether KeepInUse marked the folder.
+func (f *Folders) KeptInUse(name string) bool {
+	f.inUseMu.Lock()
+	defer f.inUseMu.Unlock()
+	return f.inUse[name]
+}
+
+// Remove deletes the folders of the given sessions. A missing folder is not an error.
+func (f *Folders) Remove(sessionIDs ...string) error {
+	var errs []error
+	for _, session := range sessionIDs {
+		id, err := f.sessionID(session)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, parent := range workAreaParents {
+			location := fseffect.Location{Root: f.stateRoot, Rel: filepath.Join(parent, id)}
+			identity, err := fspath.EntryIdentity(filepath.Join(location.Root, location.Rel))
+			if err == nil {
+				err = fseffect.RemoveTreeGuarded(location, identity)
+			}
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, fmt.Errorf("remove session folder %q: %w", id, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Hold claims a session so its work areas can be removed. It reports false while
+// the session is in use; release ends the claim.
+type Hold func(sessionID string) (release func(), ok bool)
+
+// Reclaim removes the folder of every session hold claims and keeps the
+// folders of sessions in use. It returns the ids it kept.
+func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
+	names := map[string]bool{}
+	for _, root := range []string{enginepaths.ScratchRootUnder(f.stateRoot), enginepaths.SessionOutputRootUnder(f.stateRoot)} {
+		entries, err := os.ReadDir(root)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("list session folders: %w", err)
+		}
+		for _, entry := range entries {
+			names[entry.Name()] = true
+		}
+	}
+	ordered := make([]string, 0, len(names))
+	for name := range names {
+		ordered = append(ordered, name)
+	}
+	sort.Strings(ordered)
+	var kept []string
+	var errs []error
+	for _, name := range ordered {
+		if err := ctx.Err(); err != nil {
+			return kept, err
+		}
+		release, ok := hold(name)
+		if !ok {
+			kept = append(kept, name)
+			continue
+		}
+		err := f.Remove(name)
+		release()
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return kept, errors.Join(errs...)
 }
 
 // Inventory reports whether an area of any session holds a file and the bytes

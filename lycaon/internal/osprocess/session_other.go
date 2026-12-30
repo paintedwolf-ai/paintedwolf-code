@@ -2,10 +2,10 @@
 
 package osprocess
 
-// SessionMembers reports that session listing is unavailable on this platform.
-func SessionMembers(int) ([]int, SessionListingStatus) { return nil, SessionListingFailed }
+import "errors"
 
-// InspectSessionMember reports uncertain when session inspection is unavailable.
-func InspectSessionMember(int, int) (Incarnation, SessionInspection) {
-	return Incarnation{}, SessionMemberUncertain
-}
+// SessionMembers has no session table to read on this platform.
+func SessionMembers(int) ([]Incarnation, error) { return nil, errors.ErrUnsupported }
+
+// InSession has no session table to read on this platform.
+func (Incarnation) InSession(int) bool { return false }

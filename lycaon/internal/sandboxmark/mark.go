@@ -36,6 +36,9 @@ func (m Launch) Path() string {
 	return filepath.Join(m.dir, ownName)
 }
 
+// At names the mark whose markers dir holds.
+func At(dir string) Launch { return Launch{dir: dir} }
+
 // Remove releases the marker after its launch has settled.
 func (m Launch) Remove() {
 	unregisterMarkDir(m.dir)

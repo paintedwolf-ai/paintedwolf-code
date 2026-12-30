@@ -30,6 +30,8 @@ type sequenceRun struct {
 	killed    bool
 	// commitErr stops the plan: a later group must not read a file that did not land.
 	commitErr error
+	// stopErr is what a stop could not end.
+	stopErr error
 
 	waitErrs []error
 	// cpu is each waited stage's user and system processor time.
@@ -76,7 +78,10 @@ func (s *sequenceRun) start(ctx context.Context) error {
 	if len(s.groups) == 0 {
 		return errors.New("pipeline requires at least one stage")
 	}
-	return s.startGroup(ctx, s.groups[0])
+	if err := s.startGroup(ctx, s.groups[0]); err != nil {
+		return errors.Join(err, s.stopErr)
+	}
+	return nil
 }
 
 // drive waits the first group and runs remaining groups in order.
@@ -116,6 +121,8 @@ func (s *sequenceRun) shouldRun(group StageGroup) bool {
 	}
 }
 
+// startGroup launches one group. What a failed launch leaves running is kept in
+// stopErr, beside the error it returns.
 func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 	s.mu.Lock()
 	if s.killed {
@@ -138,7 +145,7 @@ func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 		wired[i].cmd.WaitDelay = s.waitDelay
 	}
 	if err := s.wireStdin(group, stages, wired, files); err != nil {
-		releaseWired(wired)
+		s.release(wired)
 		files.close()
 		return err
 	}
@@ -146,7 +153,7 @@ func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 	s.mu.Lock()
 	if s.killed {
 		s.mu.Unlock()
-		releaseWired(wired)
+		s.release(wired)
 		files.close()
 		return context.Canceled
 	}
@@ -157,7 +164,7 @@ func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 		s.mu.Lock()
 		s.live, s.liveFiles = nil, nil
 		s.mu.Unlock()
-		releaseWired(wired)
+		s.release(wired)
 		files.close()
 		return err
 	}
@@ -215,6 +222,11 @@ func (s *sequenceRun) wireStdin(group StageGroup, stages []Stage, wired []wiredS
 	return nil
 }
 
+// release frees a group's stages and keeps what their stop left running.
+func (s *sequenceRun) release(wired []wiredStage) {
+	s.stopErr = errors.Join(s.stopErr, releaseWired(wired))
+}
+
 func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 	s.mu.Lock()
 	wired, files := s.live, s.liveFiles
@@ -241,7 +253,7 @@ func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 	s.mu.Lock()
 	s.live, s.liveFiles = nil, nil
 	s.mu.Unlock()
-	releaseWired(wired)
+	s.release(wired)
 	// The commit outlives the run deadline so output written before it still lands.
 	if err := files.commit(context.WithoutCancel(ctx)); err != nil {
 		// A group whose output did not land failed, whatever its exit status.
@@ -401,20 +413,27 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 		TimedOut:         s.timeout != nil,
 		SettledProcesses: settledTotal,
 	}
-	if s.timeout != nil {
-		return res, s.timeout
+	// A stage that never started has no exit status to explain the failure.
+	var launchErr error
+	for _, err := range s.waitErrs {
+		if errors.Is(err, ErrStageNotLaunched) {
+			launchErr = err
+			break
+		}
 	}
-	if s.commitErr != nil {
-		return res, s.commitErr
+	// A stop can come with a failure of its own, and each needs its own remedy.
+	var failures []error
+	if s.timeout != nil {
+		failures = append(failures, s.timeout)
+	}
+	if err := errors.Join(append(failures, s.commitErr, s.stopErr)...); err != nil {
+		return res, errors.Join(err, launchErr)
 	}
 	if err := s.opts.Launch.Confinement.SocketError(); err != nil {
 		return res, err
 	}
-	// A stage that never started has no exit status to explain the failure.
-	for _, err := range s.waitErrs {
-		if errors.Is(err, ErrStageNotLaunched) {
-			return res, err
-		}
+	if launchErr != nil {
+		return res, launchErr
 	}
 	if truncated {
 		return res, fmt.Errorf("%w at %d bytes", ErrOutputTruncated, maxOut)

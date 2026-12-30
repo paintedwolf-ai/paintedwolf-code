@@ -118,9 +118,9 @@ linters:
         - pattern: ^print(|ln)$
           msg: use slog instead of builtin print/println
         - pattern: ^syscall\.Kill$
-          msg: use osprocess.Signal or osprocess.SignalGroup instead of raw syscall.Kill
+          msg: end programs through internal/exec instead of raw syscall.Kill
         - pattern: ^(golang\.org/x/sys/)?unix\.(Kill|Killpg|PidfdSendSignal)$
-          msg: use osprocess.Signal or osprocess.SignalGroup instead of raw unix signal syscalls
+          msg: end programs through internal/exec instead of raw unix signal syscalls
         - pattern: ^os\.FindProcess$
           msg: use osprocess.Incarnation instead of wrapping an unverified PID with os.FindProcess
       analyze-types: true
@@ -341,8 +341,8 @@ linters:
         linters:
           - forbidigo
       # Low-level process identity and namespace plumbing owns raw signal syscalls.
-      - path: '^internal/(osprocess/|launchguard/|confine/linuxsandbox/|hostprocess/|exec/(supervisor_linux|supervisor_tree_linux|relay_linux)\.go$)'
-        text: 'use osprocess\.'
+      - path: '^internal/(osprocess/|launchguard/|confine/linuxsandbox/|hostprocess/|exec/(internal/procsignal/|supervisor_linux\.go$|relay_linux\.go$))'
+        text: 'use osprocess\.|end programs through internal/exec'
         linters:
           - forbidigo
       # Tests use fmt.Print* for diagnostic output during development.

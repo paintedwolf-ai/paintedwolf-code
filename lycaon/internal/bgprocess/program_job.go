@@ -136,6 +136,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 			code: exitCode, stopCode: settled.ProgramStop.Code, failure: hostcmd.ExecFailureOf(err), at: finishedAt,
 			observation: settled.Observation,
 			publish: func() {
+				r.jobs.noteStopLocked(proc, err)
 				proc.activityState = settled.ActivityState
 				if settled.ExitAlreadyObserved {
 					proc.exitObservationLocked().Observe()

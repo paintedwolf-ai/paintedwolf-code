@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -85,6 +86,9 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 		return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
+		if workspace.BranchHeld(task.WorkspaceRoot) {
+			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, workspace.ErrBranchInUse)
+		}
 		return task, nil
 	}
 	claimCtx, stopPreparation := b.withWorkspacePreparation(ctx, task)
@@ -214,7 +218,7 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 	}
 	if !won {
 		if !owned {
-			binding = &workspace.Binding{ID: task.ID}
+			binding = &workspace.Binding{}
 		}
 		if err := b.adoptExistingWorkerWorkspace(ctx, task, binding, ws); err != nil {
 			return err
@@ -375,6 +379,7 @@ func (b *BranchService) EnsureWorkerBranch(ctx context.Context, jobID string) (*
 	return task, lease, report, nil
 }
 
+
 // ListBranchJobs reports every job that still names a branch tree.
 func (b *BranchService) ListBranchJobs(ctx context.Context) ([]BranchJob, error) {
 	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)
@@ -393,17 +398,9 @@ func (b *BranchService) ListBranchJobs(ctx context.Context) ([]BranchJob, error)
 			}
 		}
 		out = append(out, BranchJob{
-			ID: row.ID, ProjectID: row.ProjectID, Branch: branchName(db.StringFromNull(row.WorkspaceRelpath)),
+			ID: row.ID, ProjectID: row.ProjectID, Branch: enginepaths.BranchNameOf(db.StringFromNull(row.WorkspaceRelpath)),
 			Sealed: branchJobSealed(status, mergeStatus, overlayID, branchRoot),
 		})
 	}
 	return out, nil
-}
-
-// branchName is the directory a branch root names, or "" for none.
-func branchName(root string) string {
-	if root = strings.TrimSpace(root); root == "" {
-		return ""
-	}
-	return filepath.Base(filepath.Clean(root))
 }

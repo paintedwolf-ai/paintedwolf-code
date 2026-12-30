@@ -133,7 +133,7 @@ func TestClearDoesNotTouchDurable(t *testing.T) {
 	testutil.FailErr(t, "ClearBuckets", err)
 	for _, res := range results {
 		if !res.OK {
-			t.Fatalf("clear %s failed: %s", res.ID, res.Error)
+			t.Fatalf("clear %s failed: %v", res.ID, res.Err)
 		}
 	}
 
@@ -289,7 +289,7 @@ func TestClearPartialReporting(t *testing.T) {
 	if len(results) != 2 {
 		t.Fatalf("results=%d", len(results))
 	}
-	if results[0].OK || results[0].Error == "" {
+	if results[0].OK || results[0].Err == nil {
 		t.Fatalf("want web_index failure: %+v", results[0])
 	}
 	if !results[1].OK {
