@@ -116,7 +116,7 @@ func bindGoImport(o origins, noteLeftOut func(lang, set string), from caller, re
 			leftOut = set
 			break
 		}
-		return goVisible(found, from.path, dir), relation.ReasonImportBinding
+		return goVisible(found, from.path, dir, true), relation.ReasonImportBinding
 	}
 	if leftOut != "" {
 		noteLeftOut("go", leftOut)
@@ -125,12 +125,12 @@ func bindGoImport(o origins, noteLeftOut func(lang, set string), from caller, re
 	return nil, basis
 }
 
-// goVisible keeps what the package in dir exports to the file from. Only the
+// goVisible keeps the declarations available to a caller inside or outside the package. Only the
 // tests of the same directory are compiled with its test files.
-func goVisible(found []decl, from, dir string) []decl {
+func goVisible(found []decl, from, dir string, imported bool) []decl {
 	tested := isGoTest(from) && path.Dir(from) == dir
 	return slices.DeleteFunc(slices.Clone(found), func(dec decl) bool {
-		return !token.IsExported(dec.name) || isGoTest(dec.file) && !tested
+		return imported && !token.IsExported(dec.name) || isGoTest(dec.file) && !tested
 	})
 }
 

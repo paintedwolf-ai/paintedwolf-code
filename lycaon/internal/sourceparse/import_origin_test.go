@@ -249,11 +249,12 @@ func packageImportOriginCases() []importOriginLayoutCase {
 		{
 			name: "go_qualified_call_complete",
 			files: workspace{
+				"go.mod": "module local.test/app\n",
 				"example/b/a.go": "package b\nfunc F() int { return 1 }\n",
-				"m.go":           "package m\nimport b \"example/b\"\nfunc g() int { return b.F() }\n",
+				"m.go":           "package m\nimport b \"local.test/app/example/b\"\nfunc g() int { return b.F() }\n",
 			},
 			callerPath:     "m.go",
-			wantImportRow:  "example.b|b|example/b/a.go|resolved\n",
+			wantImportRow:  "local.test/app/example/b|b|example/b|resolved\n",
 			wantImportEdge: 1,
 			wantCalls:      1,
 			wantImportGap:  false,
@@ -261,12 +262,13 @@ func packageImportOriginCases() []importOriginLayoutCase {
 		{
 			name: "go_qualified_call_one_file_malformed",
 			files: workspace{
+				"go.mod": "module local.test/app\n",
 				"example/b/a.go":   "package b\nfunc F() int { return 1 }\n",
 				"example/b/bad.go": "package b\nfunc Broken(\n",
-				"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.F() }\n",
+				"m.go":             "package m\nimport b \"local.test/app/example/b\"\nfunc g() int { return b.F() }\n",
 			},
 			callerPath:     "m.go",
-			wantImportRow:  "example.b|b||ambiguous\n",
+			wantImportRow:  "local.test/app/example/b|b||ambiguous\n",
 			wantImportEdge: 0,
 			wantCalls:      0,
 			wantImportGap:  true,
@@ -487,12 +489,13 @@ func TestQueryOrderPreservesExcludedFilesInExtend(t *testing.T) {
 func TestGoDirectoryWithDotDoesNotCollideWithSlash(t *testing.T) {
 	t.Run("dot_dir_alone", func(t *testing.T) {
 		w := workspace{
+			"go.mod": "module local.test/app\n",
 			"example.b/lib.go": "package b\nfunc F() int { return 1 }\n",
-			"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.F() }\n",
+			"m.go":             "package m\nimport b \"local.test/app/example/b\"\nfunc g() int { return b.F() }\n",
 		}
 		c := managed(t, w)
-		if got := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='m.go'"); got != "example.b|b||unresolved\n" {
-			t.Errorf("imports = %q, want example.b|b||unresolved", got)
+		if got := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='m.go'"); got != "local.test/app/example/b|b||unresolved\n" {
+			t.Errorf("imports = %q, want local.test/app/example/b|b||unresolved", got)
 		}
 		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='m.go'"); got != "0\n" {
 			t.Errorf("calls = %q, want 0", got)
@@ -501,13 +504,14 @@ func TestGoDirectoryWithDotDoesNotCollideWithSlash(t *testing.T) {
 
 	t.Run("dot_dir_beside_slash_dir", func(t *testing.T) {
 		w := workspace{
+			"go.mod": "module local.test/app\n",
 			"example.b/lib.go": "package b\nfunc F() int { return 1 }\n",
 			"example/b/lib.go": "package b\nfunc F() int { return 2 }\n",
-			"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.F() }\n",
+			"m.go":             "package m\nimport b \"local.test/app/example/b\"\nfunc g() int { return b.F() }\n",
 		}
 		c := managed(t, w)
-		if got := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='m.go'"); got != "example.b|b|example/b/lib.go|resolved\n" {
-			t.Errorf("imports = %q, want example.b|b|example/b/lib.go|resolved", got)
+		if got := anyStatus(t, c, "SELECT module, COALESCE(local_name, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='m.go'"); got != "local.test/app/example/b|b|example/b|resolved\n" {
+			t.Errorf("imports = %q, want local.test/app/example/b|b|example/b|resolved", got)
 		}
 		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='m.go'"); got != "1\n" {
 			t.Errorf("calls = %q, want 1", got)
@@ -605,16 +609,17 @@ func TestGoPackageMembershipExcludesTestFilesFromProductionAndImports(t *testing
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				w := workspace{
+					"go.mod": "module local.test/app\n",
 					"pkg/prod.go":     "package pkg\nfunc Real() int { return 1 }\n",
 					"pkg/foo_test.go": "package " + tc.testPkg + "\nfunc TestOnlyExport() int { return 2 }\n",
-					"use/main.go":     "package use\nimport \"pkg\"\nfunc g() int { return pkg.TestOnlyExport() }\n",
+					"use/main.go":     "package use\nimport \"local.test/app/pkg\"\nfunc g() int { return pkg.TestOnlyExport() }\n",
 				}
 				c := managed(t, w)
 				if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='use/main.go'"); got != "0\n" {
 					t.Errorf("calls to test-only export = %q, want 0", got)
 				}
-				if got := anyStatus(t, c, "SELECT COALESCE(target_path, ''), resolution FROM imports WHERE path='use/main.go'"); got != "pkg/prod.go|resolved\n" {
-					t.Errorf("imports = %q, want pkg/prod.go|resolved", got)
+				if got := anyStatus(t, c, "SELECT COALESCE(target_path, ''), resolution FROM imports WHERE path='use/main.go'"); got != "pkg|resolved\n" {
+					t.Errorf("imports = %q, want pkg|resolved", got)
 				}
 			})
 		}
@@ -643,26 +648,28 @@ func TestGoPackageMembershipExcludesTestFilesFromProductionAndImports(t *testing
 		}
 	})
 
-	t.Run("external_test_imports_production_not_sibling_tests", func(t *testing.T) {
+	t.Run("external_test_imports_its_test_build", func(t *testing.T) {
 		w := workspace{
+			"go.mod": "module local.test/app\n",
 			"pkg/prod.go":       "package pkg\nfunc Exported() int { return 1 }\n",
 			"pkg/other_test.go": "package pkg\nfunc TestOnlyExport() int { return 2 }\n",
-			"pkg/ext_test.go":   "package pkg_test\nimport \"pkg\"\nfunc a() int { return pkg.Exported() }\nfunc b() int { return pkg.TestOnlyExport() }\n",
+			"pkg/ext_test.go":   "package pkg_test\nimport \"local.test/app/pkg\"\nfunc a() int { return pkg.Exported() }\nfunc b() int { return pkg.TestOnlyExport() }\n",
 		}
 		c := managed(t, w)
-		if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='pkg/ext_test.go'"); got != "pkg.a|pkg.Exported\n" {
-			t.Errorf("external test calls = %q, want pkg.a|pkg.Exported", got)
+		if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='pkg/ext_test.go' ORDER BY caller"); got != "pkg.a|pkg.Exported\npkg.b|pkg.TestOnlyExport\n" {
+			t.Errorf("external test calls = %q, want production and test exports", got)
 		}
 	})
 
 	t.Run("production_file_with_test_suffix_package_name_is_importable", func(t *testing.T) {
 		w := workspace{
+			"go.mod": "module local.test/app\n",
 			"helpers/prod.go": "package helpers_test\nfunc Exported() int { return 1 }\n",
-			"caller/main.go":  "package caller\nimport ht \"helpers\"\nfunc g() int { return ht.Exported() }\n",
+			"caller/main.go":  "package caller\nimport ht \"local.test/app/helpers\"\nfunc g() int { return ht.Exported() }\n",
 		}
 		c := managed(t, w)
-		if got := anyStatus(t, c, "SELECT COALESCE(target_path, ''), resolution FROM imports WHERE path='caller/main.go'"); got != "helpers/prod.go|resolved\n" {
-			t.Errorf("imports = %q, want helpers/prod.go|resolved", got)
+		if got := anyStatus(t, c, "SELECT COALESCE(target_path, ''), resolution FROM imports WHERE path='caller/main.go'"); got != "helpers|resolved\n" {
+			t.Errorf("imports = %q, want helpers|resolved", got)
 		}
 		if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='caller/main.go'"); got != "caller.g|helpers.Exported\n" {
 			t.Errorf("calls = %q, want caller.g|helpers.Exported", got)
@@ -680,9 +687,10 @@ func TestGoPackageMembershipExcludesTestFilesFromProductionAndImports(t *testing
 		}
 
 		wBroken := workspace{
+			"go.mod": "module local.test/app\n",
 			"pkg/prod.go":   "package pkg\nfunc F() int { return 1 }\nfunc g() int { return F() }\n",
 			"pkg/broken.go": "package pkg\nfunc F( {\n",
-			"use/main.go":   "package use\nimport \"pkg\"\nfunc run() int { return pkg.F() }\n",
+			"use/main.go":   "package use\nimport \"local.test/app/pkg\"\nfunc run() int { return pkg.F() }\n",
 		}
 		cBroken := managed(t, wBroken)
 		if got := anyStatus(t, cBroken, "SELECT count(*) FROM calls WHERE path='pkg/prod.go'"); got != "0\n" {

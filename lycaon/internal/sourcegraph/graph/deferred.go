@@ -203,6 +203,7 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), from caller, ref 
 		if cert != certain {
 			return nil, relation.ReasonIncompletePackage
 		}
+		fns = goVisible(fns, from.path, ref.dir, false)
 		if len(fns) == 0 {
 			return nil, relation.ReasonUnresolvedTarget
 		}

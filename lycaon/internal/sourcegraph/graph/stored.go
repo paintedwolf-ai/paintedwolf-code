@@ -534,7 +534,7 @@ func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
 // boundKey is everything that decides what a reference means.
 type boundKey struct {
 	kind                                             deferredKind
-	relative                                         bool
+	relative, test                                   bool
 	runs, lang, module, name, dir, pkg, args, caller string
 }
 
@@ -552,9 +552,8 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 	switch ref.kind {
 	case deferGoPackage:
 		key.dir = ref.dir
-	case deferPythonChild:
-		key.caller = file.Path
-	case deferImport, deferModulePath, deferGoImport:
+		key.test = isGoTest(file.Path)
+	case deferPythonChild, deferImport, deferModulePath, deferGoImport:
 		key.caller = file.Path
 	}
 	if has(narrowedByArguments, ref.lang) {
