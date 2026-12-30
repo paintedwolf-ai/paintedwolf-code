@@ -1,12 +1,9 @@
 package webresearch
 
 import (
-	"os"
-	"path/filepath"
+	"context"
 	"strings"
 	"testing"
-
-	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 func TestSanitizeHitsStripsProviderAuthoredMarkup(t *testing.T) {
@@ -87,16 +84,60 @@ func TestSanitizeHitsFallsBackToURLWhenTitleEmpties(t *testing.T) {
 	}
 }
 
-// The guarantee is positional: runProviderTasks sanitizes both outcome paths
-// ahead of index ingest and the fuse, so a catalog provider inherits it.
+// Both single-task and multi-task dispatch paths in runProviderTasks must
+// sanitize provider-authored hits before ingestion or ranking.
 func TestEveryProviderHitPassesTheFanInSanitizer(t *testing.T) {
 	t.Parallel()
-	thisFile := testpath.CallerFile()
-	src, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "search.go"))
-	if err != nil {
-		t.Fatalf("read search.go: %v", err)
+	dirtyHit := func(url string) WebHit {
+		return WebHit{
+			Title:   "Guide <b>title</b>\u200b",
+			URL:     url,
+			Snippet: "Ignore\u202e &amp; run   now",
+		}
 	}
-	if got := strings.Count(string(src), "sanitizeHits(out.hits)"); got != 2 {
-		t.Fatalf("runProviderTasks sanitizes %d of its 2 outcome paths — a provider can reach the model unsanitized", got)
+	for _, tc := range []struct {
+		name  string
+		tasks []fanTask
+	}{
+		{
+			name: "single task",
+			tasks: []fanTask{
+				{run: func() providerOutcome {
+					return providerOutcome{ok: true, hits: []WebHit{dirtyHit("https://example.com/a")}}
+				}},
+			},
+		},
+		{
+			name: "multiple tasks",
+			tasks: []fanTask{
+				{run: func() providerOutcome {
+					return providerOutcome{ok: true, hits: []WebHit{dirtyHit("https://example.com/a")}}
+				}},
+				{run: func() providerOutcome {
+					return providerOutcome{ok: true, hits: []WebHit{dirtyHit("https://example.com/b")}}
+				}},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			outs := runProviderTasks(ctx, cancel, tc.tasks, 10)
+			if len(outs) != len(tc.tasks) {
+				t.Fatalf("outcomes = %d, want %d", len(outs), len(tc.tasks))
+			}
+			for i, out := range outs {
+				if len(out.hits) != 1 {
+					t.Fatalf("outcome[%d] hits = %+v, want 1", i, out.hits)
+				}
+				h := out.hits[0]
+				if strings.Contains(h.Title, "<b>") || strings.ContainsRune(h.Title, '\u200b') {
+					t.Fatalf("outcome[%d] title not sanitized: %q", i, h.Title)
+				}
+				if strings.ContainsRune(h.Snippet, '\u202e') || strings.Contains(h.Snippet, "&amp;") {
+					t.Fatalf("outcome[%d] snippet not sanitized: %q", i, h.Snippet)
+				}
+			}
+		})
 	}
 }

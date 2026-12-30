@@ -3,6 +3,7 @@ package webresearch
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -177,18 +178,37 @@ func TestWarmDeclaredURLsStaysOnNamedHosts(t *testing.T) {
 	})
 	index.Flush()
 
+	var srv2Hits atomic.Int32
+	srv1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><head><title>Widget guide</title></head><body>widget frobnicator guide content</body></html>`))
+	}))
+	t.Cleanup(srv1.Close)
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv2Hits.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><head><title>Second guide</title></head><body>widget frobnicator guide content</body></html>`))
+	}))
+	t.Cleanup(srv2.Close)
+
 	discovery := NewDiscovery(newTestCrawler())
 	w := NewWarmer(discovery, index, nil, nil, warmTestCfg(t))
 
+	caps := w.caps()
+	caps.TurnHosts = 1
+	caps.TurnProbes = 4
+	secondURL := strings.Replace(srv2.URL, "127.0.0.1", "localhost", 1) + "/widget-guide-example"
 	hosts, _ := w.warmCrawlTier(context.Background(), &directDiscoverer{discovery: discovery, index: index}, warmRequest{
 		trigger:  api.IndexWarmingTriggerDeclaredURL,
 		query:    "widget frobnicator guide",
-		pageURLs: []string{"https://named.example/docs/start"},
-	}, w.caps())
-	for _, h := range hosts {
-		if h == "other.example" {
-			t.Fatalf("declared URL warm added unrequested indexed host %q; hosts = %v", h, hosts)
-		}
+		pageURLs: []string{srv1.URL + "/widget-guide-example", secondURL},
+	}, caps)
+	wantHost := urlHost(srv1.URL)
+	if len(hosts) != 1 || hosts[0] != wantHost {
+		t.Fatalf("retained hosts = %v, want [%s]", hosts, wantHost)
+	}
+	if srv2Hits.Load() != 0 {
+		t.Fatalf("host beyond TurnHosts cap was probed %d times, want 0", srv2Hits.Load())
 	}
 }
 

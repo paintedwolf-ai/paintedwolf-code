@@ -10,16 +10,13 @@ import (
 )
 
 func TestProviderGoogleCSE(t *testing.T) {
+	var gotKey, gotCX, gotQuery string
+	var hasKeyParam bool
 	srv := withProviderHTTP(t, func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("X-goog-api-key"); got != "secret" {
-			t.Fatalf("api key = %q, want %q", got, "secret")
-		}
-		if got := r.URL.Query().Get("cx"); got != "cx123" {
-			t.Fatalf("cx = %q", got)
-		}
-		if r.URL.Query().Has("key") {
-			t.Fatalf("query has key parameter: %q", r.URL.RawQuery)
-		}
+		gotKey = r.Header.Get("X-goog-api-key")
+		gotCX = r.URL.Query().Get("cx")
+		gotQuery = r.URL.Query().Get("q")
+		hasKeyParam = r.URL.Query().Has("key")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"items": []map[string]string{{
 				"title": "Hit", "link": "https://example.com/hit", "snippet": "snippet",
@@ -27,8 +24,23 @@ func TestProviderGoogleCSE(t *testing.T) {
 		})
 	})
 	spec := googleCseRESTSpec()
+	realBuild := spec.BuildURL
 	spec.BuildURL = func(s Settings, query string, max int) (string, error) {
-		return srv.URL + "?cx=cx123&q=" + query, nil
+		raw, err := realBuild(s, query, max)
+		if err != nil {
+			return "", err
+		}
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			return "", err
+		}
+		target, err := url.Parse(srv.URL)
+		if err != nil {
+			return "", err
+		}
+		parsed.Scheme = target.Scheme
+		parsed.Host = target.Host
+		return parsed.String(), nil
 	}
 	out := NewRESTSearchProvider(spec, KindKeyedExtra, srv.exchange).Search(context.Background(), Settings{
 		Keys:                  map[string]string{"google_cse": "secret"},
@@ -37,6 +49,9 @@ func TestProviderGoogleCSE(t *testing.T) {
 	}, "query", 5)
 	if !out.ok || len(out.hits) != 1 || out.hits[0].Provider != "google_cse" {
 		t.Fatalf("out = %+v", out)
+	}
+	if gotKey != "secret" || gotCX != "cx123" || gotQuery != "query" || hasKeyParam {
+		t.Fatalf("observed request params = (key=%q, cx=%q, q=%q, hasKeyParam=%v)", gotKey, gotCX, gotQuery, hasKeyParam)
 	}
 }
 
