@@ -488,8 +488,8 @@ func (p *DefaultLoopbackProvenance) classifyListener(
 			kind = api.LoopbackHolderKindThisSession
 		}
 		targetSessionID := meta.RootSessionID
-		if targetSessionID == "" {
-			targetSessionID = info.SessionID
+		if targetSessionID == "" && !sameSession {
+			kind = api.LoopbackHolderKindUnknown
 		}
 		return LoopbackHolder{
 			Kind:         kind,
@@ -567,13 +567,8 @@ func (p *DefaultLoopbackProvenance) rootSessionID(ctx context.Context, sessionID
 	p.mu.RLock()
 	sessions := p.sessions
 	p.mu.RUnlock()
-	if sessions == nil {
-		return sessionID
-	}
-	if root := sessiontree.RootID(ctx, sessions, sessionID); root != "" {
-		return root
-	}
-	return sessionID
+	root, _ := sessiontree.RootOf(ctx, sessions, sessionID)
+	return root
 }
 
 func (p *DefaultLoopbackProvenance) resolveHolderSessionMeta(ctx context.Context, sessionID, lineageID, ownerSubject string) holderSessionMeta {
@@ -594,8 +589,7 @@ func (p *DefaultLoopbackProvenance) resolveHolderSessionMeta(ctx context.Context
 	}
 
 	meta := holderSessionMeta{
-		SessionID:     sessionID,
-		RootSessionID: sessionID,
+		SessionID: sessionID,
 	}
 	if processesFn != nil {
 		if reg := processesFn(); reg != nil && lineageID != "" {
@@ -632,7 +626,7 @@ func (p *DefaultLoopbackProvenance) resolveHolderSessionMeta(ctx context.Context
 	}
 
 	if sessions != nil && sessionID != "" {
-		rootID := sessiontree.RootID(ctx, sessions, sessionID)
+		rootID, _ := sessiontree.RootOf(ctx, sessions, sessionID)
 		if rootID != "" {
 			meta.RootSessionID = rootID
 		}

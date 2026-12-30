@@ -99,7 +99,10 @@ func (m *Rewinds) RewindToPrompt(ctx context.Context, operationID, sessionID, an
 	if err != nil {
 		return nil, err
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	rootID, err := sessiontree.RequireRoot(sess)
+	if err != nil {
+		return nil, err
+	}
 	anchorIDs := eligibleAnchorIDsFrom(msgs, anchorMessageID)
 	removed, err := m.executeRewind(ctx, cpStore, rootID, operationID, digest, sessionID, anchorMessageID, anchorIDs, planDigest, result)
 	if err != nil {
@@ -339,7 +342,10 @@ func (m *Rewinds) completeRecoveredRewind(ctx context.Context, op store.RewindOp
 	if err := journal.Cleanup(checkpoint); err != nil {
 		return fmt.Errorf("cleanup rewind %s: %w", op.ID, err)
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, op.SessionID)
+	rootID, err := sessiontree.RootOf(ctx, m.sessionStore, op.SessionID)
+	if err != nil {
+		return err
+	}
 	m.captures.Capture.DropAnchors(ctx, checkpoint, rootID, op.CheckpointAnchorIDs)
 	return nil
 }
@@ -366,7 +372,11 @@ func (m *Rewinds) sweepCommittedRewinds(ctx context.Context) error {
 			} else if !errors.Is(loadErr, os.ErrNotExist) {
 				sweepErr = errors.Join(sweepErr, fmt.Errorf("sweep rewind %s journal: %w", row.ID, loadErr))
 			}
-			rootID := sessiontree.RootID(ctx, m.sessionStore, row.SessionID)
+			rootID, readErr := sessiontree.RootOf(ctx, m.sessionStore, row.SessionID)
+			if readErr != nil {
+				sweepErr = errors.Join(sweepErr, readErr)
+				continue
+			}
 			m.captures.Capture.DropAnchors(ctx, checkpoint, rootID, row.CheckpointAnchorIDs)
 		}
 		if row.CreatedAt.After(cutoff) {

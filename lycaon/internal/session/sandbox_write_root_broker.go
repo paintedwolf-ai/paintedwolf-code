@@ -143,7 +143,10 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 			}, nil
 		}
 	}
-	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	invokingSessionID, rootSessionID, err := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	if err != nil {
+		return command.SandboxWriteRootResult{}, err
+	}
 	projectDir := strings.TrimSpace(in.ProjectDir)
 	roots := []string{}
 	if projectDir != "" {
@@ -512,7 +515,10 @@ func (b *WriteRootCheckpointBroker) SessionWriteRoots(ctx context.Context, sessi
 	if b == nil || b.Runtime == nil {
 		return nil
 	}
-	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	_, rootSessionID, err := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	if err != nil {
+		return nil
+	}
 	return b.Runtime.SessionWriteRoots(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
 }
 

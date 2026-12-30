@@ -28,6 +28,10 @@ func (m *Rewinds) PreviewRewind(ctx context.Context, sessionID, anchorID string)
 	if err != nil {
 		return nil, err
 	}
+	rootID, err := sessiontree.RequireRoot(sess)
+	if err != nil {
+		return nil, err
+	}
 	if err := m.assertRewindIdle(ctx, sess); err != nil {
 		return nil, err
 	}
@@ -54,7 +58,7 @@ func (m *Rewinds) PreviewRewind(ctx context.Context, sessionID, anchorID string)
 	}
 	source, err := m.sourceRewinds.Prepare(ctx, p, sessionID, eligibleAnchorIDsFrom(messages, anchorID))
 	if err == nil {
-		err = sessioncheckpoint.CheckCoverage(ctx, m.captures.references, p, sessiontree.RootID(ctx, m.sessionStore, sessionID), eligibleAnchorIDsFrom(messages, anchorID), source)
+		err = sessioncheckpoint.CheckCoverage(ctx, m.captures.references, p, rootID, eligibleAnchorIDsFrom(messages, anchorID), source)
 	}
 	var blocked *sourceledger.RewindBlockedError
 	if errors.As(err, &blocked) {

@@ -19,9 +19,7 @@ func TestAskUserComparePreference(t *testing.T) {
 	fx := setupAskUserIntegration(t)
 	ctx := context.Background()
 	store := visual.NewMemoryStore()
-	fx.wfMgr.SetVisualArtifacts(store, func(_ context.Context, sessionID string) string {
-		return sessionID
-	})
+	fx.wfMgr.SetVisualArtifacts(store)
 	run, err := fx.wfMgr.Starts.StartHuman(ctx, fx.sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "ask-user-int", WorkflowVersion: "1.0.0",
 	})
@@ -129,9 +127,7 @@ func TestAskUserCompareOtherEscape(t *testing.T) {
 	fx := setupAskUserIntegration(t)
 	ctx := context.Background()
 	store := visual.NewMemoryStore()
-	fx.wfMgr.SetVisualArtifacts(store, func(_ context.Context, sessionID string) string {
-		return sessionID
-	})
+	fx.wfMgr.SetVisualArtifacts(store)
 	run, err := fx.wfMgr.Starts.StartHuman(ctx, fx.sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "ask-user-int", WorkflowVersion: "1.0.0",
 	})
@@ -181,9 +177,7 @@ func TestAskUserCompareResolvesEvidenceHandles(t *testing.T) {
 	fx := setupAskUserIntegration(t)
 	ctx := context.Background()
 	store := visual.NewMemoryStore()
-	fx.wfMgr.SetVisualArtifacts(store, func(_ context.Context, sessionID string) string {
-		return sessionID
-	})
+	fx.wfMgr.SetVisualArtifacts(store)
 	_, err := fx.wfMgr.Starts.StartHuman(ctx, fx.sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "ask-user-int", WorkflowVersion: "1.0.0",
 	})

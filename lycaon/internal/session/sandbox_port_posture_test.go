@@ -79,6 +79,7 @@ func newPortBrokers(posture gate.Posture, prov LoopbackProvenanceResolver) portB
 	listenRT.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionListen)
 	loopbackRT.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionConnect)
 	net := &LocalNetworkCheckpointBroker{
+		Store:      brokerChats{},
 		Listen:     listenRT,
 		Loopback:   loopbackRT,
 		Authority:  gateStore,
@@ -767,4 +768,45 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 		t.Fatal("expected auto-grant revoke to return true")
 	}
 	assertBoundaryPorts(t, "auto-grant after revoke", "chat-auto", "proj-1", false, nil, false, nil)
+}
+
+type brokerChats struct {
+	worker *api.Session
+	err    error
+}
+
+func (c brokerChats) Get(_ context.Context, id string) (*api.Session, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	if c.worker != nil && c.worker.ID == id {
+		return c.worker, nil
+	}
+	return &api.Session{ID: id}, nil
+}
+
+func TestListenGrantNeedsTheWorkersStoredChat(t *testing.T) {
+	b := newPortBrokers(gate.PostureLight, fixedProvenance{})
+	ask := tools.LocalListenAsk{SessionID: "nested", ParentSessionID: "worker", ProjectDir: "/tmp/proj", Ports: []uint16{8123}}
+	unread := errors.New("session unreadable")
+	b.network.Store = brokerChats{err: unread}
+	if result, err := b.listen.Await(t.Context(), ask); !errors.Is(err, unread) || result.Authorized || result.Raised {
+		t.Fatalf("unidentified chat: %+v, %v", result, err)
+	}
+	for _, id := range []string{"nested", "worker", "chat"} {
+		if ok, _ := b.listenRT.SessionPortsForProject(id, ""); ok {
+			t.Fatalf("grant recorded under %q while the chat was unknown", id)
+		}
+	}
+	b.network.Store = brokerChats{worker: &api.Session{ID: "nested", ParentSessionID: "worker", RootSessionID: "chat"}}
+	result, err := b.listen.Await(t.Context(), ask)
+	testutil.FailErr(t, "listen in the known chat", err)
+	if !result.Authorized || result.Raised {
+		t.Fatalf("known chat: %+v", result)
+	}
+	for _, id := range []string{"nested", "worker", "chat"} {
+		if ok, _ := b.listenRT.SessionPortsForProject(id, ""); ok != (id == "chat") {
+			t.Fatalf("grant under %q: %v", id, ok)
+		}
+	}
 }

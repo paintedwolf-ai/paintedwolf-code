@@ -42,7 +42,8 @@ func TestRootSessionKeyedFindingsAppendRecentParityContract(t *testing.T) {
 
 	findingsStore := findingstest.New(t, parent.ID)
 	scopeKey := func(c context.Context, sessionID string) string {
-		return sessiontree.RootID(c, store.Sessions, sessionID)
+		root, _ := sessiontree.RootOf(c, store.Sessions, sessionID)
+		return root
 	}
 	reg := tools.NewDefaultRegistry()
 	contractcheck.FailErr(t, "register record_finding", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingsStore, scopeKey))

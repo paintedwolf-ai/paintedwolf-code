@@ -374,7 +374,11 @@ func (s *HarnessControl) handleHarnessVisualFixture(w http.ResponseWriter, r *ht
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "session_id is required")
 		return
 	}
-	root := sessiontree.RootID(r.Context(), s.sessionStore, sessionID)
+	root, err := sessiontree.RootOf(r.Context(), s.sessionStore, sessionID)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	caption := strings.TrimSpace(req.Caption)
 	if caption == "" {
 		caption = "harness fixture"

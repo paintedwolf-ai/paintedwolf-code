@@ -173,7 +173,10 @@ func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
 	})
 	r.deps.Sessions.Manager.SetVisualStore(r.Visual)
 	releaseVisual := providerwire.SetVisualBytesResolver(func(sessionID, artifactID string) ([]byte, string, bool) {
-		root := sessiontree.RootID(context.WithoutCancel(ctx), r.deps.Storage.Sessions.Sessions, sessionID)
+		root, err := sessiontree.RootOf(context.WithoutCancel(ctx), r.deps.Storage.Sessions.Sessions, sessionID)
+		if err != nil {
+			return nil, "", false
+		}
 		res := r.Visual.Resolve(context.WithoutCancel(ctx), root, artifactID)
 		if !res.IsPresent() {
 			return nil, "", false
@@ -182,7 +185,7 @@ func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
 	})
 	r.deps.Resources.Track("visual-bytes-resolver", 22, func(context.Context) error { releaseVisual(); return nil })
 	if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
-		r.deps.Workflows.Manager.SetVisualArtifacts(r.Visual, r.rootSessionKey)
+		r.deps.Workflows.Manager.SetVisualArtifacts(r.Visual)
 	}
 	if err := visual.RegisterTestProducer(r.deps.Execution.Host.Registry); err != nil {
 		return fmt.Errorf("emit_visual_fixture tool: %w", err)
@@ -365,7 +368,8 @@ type sessionRootResolver struct {
 }
 
 func (s sessionRootResolver) RootSessionID(ctx context.Context, sessionID string) string {
-	return sessiontree.RootID(ctx, s.store, sessionID)
+	root, _ := sessiontree.RootOf(ctx, s.store, sessionID)
+	return root
 }
 
 // ReleaseAccounted lets the checklist latch release worker finishes whose

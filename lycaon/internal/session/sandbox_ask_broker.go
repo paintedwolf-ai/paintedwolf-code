@@ -295,17 +295,11 @@ func recordSandboxAskSuppressed(ctx context.Context, req sandboxAskRequest, caus
 }
 
 // askSessionIDs returns the invoking session and its chat.
-func askSessionIDs(ctx context.Context, store sessiontree.Reader, sessionID, parentSessionID string) (string, string) {
+func askSessionIDs(ctx context.Context, store sessiontree.Reader, sessionID, parentSessionID string) (string, string, error) {
 	invokingSessionID := strings.TrimSpace(sessionID)
 	if invokingSessionID == "" {
 		invokingSessionID = strings.TrimSpace(parentSessionID)
 	}
-	if invokingSessionID == "" {
-		return "", ""
-	}
-	rootSessionID := sessiontree.RootID(ctx, store, invokingSessionID)
-	if rootSessionID == "" {
-		rootSessionID = invokingSessionID
-	}
-	return invokingSessionID, rootSessionID
+	rootSessionID, err := sessiontree.RootOf(ctx, store, invokingSessionID)
+	return invokingSessionID, rootSessionID, err
 }

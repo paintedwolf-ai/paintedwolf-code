@@ -277,7 +277,8 @@ func (r *Runtime) ProjectRootPaths(ctx context.Context) ([]string, error) {
 }
 
 func (r *Runtime) rootSessionKey(ctx context.Context, sessionID string) string {
-	return sessiontree.RootID(ctx, r.deps.Storage.Sessions.Sessions, sessionID)
+	root, _ := sessiontree.RootOf(ctx, r.deps.Storage.Sessions.Sessions, sessionID)
+	return root
 }
 
 // addressOrigin maps how evidence knows an address onto what a retrieval

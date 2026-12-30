@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/visual"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/publication"
@@ -95,18 +96,24 @@ func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserI
 		return UserInputHandle{}, err
 	}
 	if norm.rt == wire.FeedbackResponseSecret && norm.secret != nil && norm.secret.Variable != "" && m.SecretVariableCheck != nil && m.SessionStore != nil {
-		if sess, sessErr := m.SessionStore.Get(ctx, sessionID); sessErr == nil && sess != nil {
-			reason, holder, ok, checkErr := m.SecretVariableCheck(ctx, sess.ProjectID, m.treeRoot(ctx, sessionID), norm.secret.Scope, norm.secret.Variable)
-			if checkErr != nil {
-				return UserInputHandle{}, checkErr
+		sess, err := m.SessionStore.Get(ctx, sessionID)
+		if err != nil {
+			return UserInputHandle{}, err
+		}
+		root, err := sessiontree.RequireRoot(sess)
+		if err != nil {
+			return UserInputHandle{}, err
+		}
+		reason, holder, ok, checkErr := m.SecretVariableCheck(ctx, sess.ProjectID, root, norm.secret.Scope, norm.secret.Variable)
+		if checkErr != nil {
+			return UserInputHandle{}, checkErr
+		}
+		if !ok {
+			data := map[string]any{"field": "secret.variable", "reason": reason}
+			if holder != "" {
+				data["secret_variable_holder"] = holder
 			}
-			if !ok {
-				data := map[string]any{"field": "secret.variable", "reason": reason}
-				if holder != "" {
-					data["secret_variable_holder"] = holder
-				}
-				return UserInputHandle{}, askUserReject(policycode.SecretVariableInvalid, data)
-			}
+			return UserInputHandle{}, askUserReject(policycode.SecretVariableInvalid, data)
 		}
 	}
 	inputDigest, err := askUserInputDigest(norm)
@@ -306,7 +313,10 @@ func (m *Asks) resolveAskArtifacts(ctx context.Context, sessionID string, refs [
 	if m == nil || m.Artifacts == nil {
 		return out, askUserReject(policycode.AskUserArtifactNotFound, map[string]any{"ref": refs[0], "reason": "store_unavailable"})
 	}
-	root := m.treeRoot(ctx, sessionID)
+	root, err := sessiontree.RootOf(ctx, m.SessionStore, sessionID)
+	if err != nil {
+		return out, err
+	}
 	for _, ref := range refs {
 		id, err := m.resolveAskArtifact(ctx, sessionID, root, ref, workspace, &out)
 		if err != nil {
@@ -376,7 +386,6 @@ type Asks struct {
 	Publication         *publication.Runs
 	Cards               *Cards
 	Artifacts           visual.Store
-	RootSessionID       func(context.Context, string) string
 	SecretCapture       SecretCapture
 	SecretVariableCheck SecretVariableCheck
 	Approvals           AskApprovals
@@ -390,15 +399,6 @@ func (m *Asks) Guard(sessionID string) *sync.Mutex {
 	return guard.(*sync.Mutex)
 }
 func (m *Asks) ForgetSession(sessionID string) { m.guards.Delete(sessionID) }
-func (m *Asks) treeRoot(ctx context.Context, sessionID string) string {
-	sessionID = strings.TrimSpace(sessionID)
-	if m.RootSessionID != nil {
-		if root := strings.TrimSpace(m.RootSessionID(ctx, sessionID)); root != "" {
-			return root
-		}
-	}
-	return sessionID
-}
 func (m *Asks) CancelPendingAsk(vars map[string]any, reason string) map[string]any {
 	ask, ok := runstate.CoordinatorAskPendingFromVars(vars)
 	if !ok {

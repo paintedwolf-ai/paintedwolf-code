@@ -41,7 +41,10 @@ func (m *Service) Begin(ctx context.Context, sessionID string, newUserTurn bool)
 	if m == nil {
 		return func() {}
 	}
-	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	root, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		return func() {}
+	}
 	opens := newUserTurn && root == sessionID
 	if opens {
 		progress.OpenTurn(root)
@@ -70,7 +73,10 @@ func (m *Service) Lease(ctx context.Context, sessionID, activityID string, activ
 	if m == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(activityID) == "" {
 		return
 	}
-	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	root, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		return
+	}
 	if !active {
 		progress.LeaseClosed(root, activityID)
 		return
@@ -88,7 +94,10 @@ func (m *Service) SessionIdle(ctx context.Context, sessionID string) {
 	if m == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	root, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		return
+	}
 	stopped, unclosed := progress.ReleaseSessionLeases(root, sessionID, false)
 	if len(unclosed) > 0 {
 		slog.WarnContext(ctx, "turn clock released waits that never published a done edge",
@@ -105,7 +114,10 @@ func (m *Service) Anchor(ctx context.Context, sessionID, openingMessageID string
 	if m == nil || strings.TrimSpace(openingMessageID) == "" {
 		return
 	}
-	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	root, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		return
+	}
 	if root != sessionID {
 		return
 	}
@@ -128,7 +140,10 @@ func (m *Service) Wait(ctx context.Context, sessionID string) func() {
 	if m == nil || strings.TrimSpace(sessionID) == "" {
 		return func() {}
 	}
-	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	root, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		return func() {}
+	}
 	progress.WaitStarted(root)
 	return func() { progress.WaitFinished(root) }
 }
