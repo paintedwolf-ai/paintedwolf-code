@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -22,11 +21,14 @@ func periodToolRegistry(t *testing.T, fake *FakeDirectDiscoverer) *tools.Default
 	return reg
 }
 
-func runWebSearch(t *testing.T, reg *tools.DefaultRegistry, args map[string]any) (string, error) {
+func runWebSearch(t *testing.T, reg *tools.DefaultRegistry, args map[string]any) (string, string, error) {
 	t.Helper()
-	return reg.Run(context.Background(), "web_search", args, tools.ToolContext{
+	capture := &tools.ToolInvocationOut{}
+	out, err := reg.Run(context.Background(), "web_search", args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-period"},
+		Effects:  tools.InvocationEffects{Out: capture},
 	})
+	return out, capture.Facts.QueryYear, err
 }
 
 func fakeHits() []WebHit {
@@ -35,7 +37,7 @@ func fakeHits() []WebHit {
 
 func TestWebSearchDefaultsToCurrentWindow(t *testing.T) {
 	fake := &FakeDirectDiscoverer{Hits: fakeHits()}
-	out, err := runWebSearch(t, periodToolRegistry(t, fake), map[string]any{"query": "widget guide"})
+	out, _, err := runWebSearch(t, periodToolRegistry(t, fake), map[string]any{"query": "widget guide"})
 	testutil.FailErr(t, "reg.Run", err)
 	if !fake.LastPeriod.IsCurrent() {
 		t.Fatalf("period = %q, want current", fake.LastPeriod.String())
@@ -47,7 +49,7 @@ func TestWebSearchDefaultsToCurrentWindow(t *testing.T) {
 
 func TestWebSearchCarriesDeclaredWindowToThePipeline(t *testing.T) {
 	fake := &FakeDirectDiscoverer{Hits: fakeHits()}
-	out, err := runWebSearch(t, periodToolRegistry(t, fake),
+	out, _, err := runWebSearch(t, periodToolRegistry(t, fake),
 		map[string]any{"query": "payment outage postmortem", "period": "2024-2025"})
 	testutil.FailErr(t, "reg.Run", err)
 	if got := fake.LastPeriod.String(); got != "2024-2025" {
@@ -60,7 +62,7 @@ func TestWebSearchCarriesDeclaredWindowToThePipeline(t *testing.T) {
 
 func TestWebSearchRejectsUnreadableWindow(t *testing.T) {
 	fake := &FakeDirectDiscoverer{Hits: fakeHits()}
-	_, err := runWebSearch(t, periodToolRegistry(t, fake),
+	_, _, err := runWebSearch(t, periodToolRegistry(t, fake),
 		map[string]any{"query": "widget guide", "period": "last year"})
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) {
@@ -77,17 +79,14 @@ func TestWebSearchRejectsUnreadableWindow(t *testing.T) {
 // A bare past year with no declared window teaches; the results still stand.
 func TestWebSearchMarksBareYearForTeaching(t *testing.T) {
 	fake := &FakeDirectDiscoverer{Hits: fakeHits()}
-	out, err := runWebSearch(t, periodToolRegistry(t, fake),
+	out, year, err := runWebSearch(t, periodToolRegistry(t, fake),
 		map[string]any{"query": "enterprise design trends 2025"})
 	testutil.FailErr(t, "reg.Run", err)
-	if !strings.Contains(out, guidance.MarkerPeriodHint) {
-		t.Fatalf("want a period-hint marker on a bare-year query:\n%s", out)
+	if year != "2025" {
+		t.Fatalf("year = %q, want 2025", year)
 	}
 	if !strings.Contains(out, "https://example.com/doc") {
 		t.Fatal("the search must still return its results")
-	}
-	if year, ok := guidance.ParsePeriodHintMarker(lastLine(out)); !ok || year != "2025" {
-		t.Fatalf("marker year = %q ok=%v, want 2025", year, ok)
 	}
 }
 
@@ -103,16 +102,11 @@ func TestWebSearchDoesNotMarkSubjectYearsOrDeclaredWindows(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &FakeDirectDiscoverer{Hits: fakeHits()}
-			out, err := runWebSearch(t, periodToolRegistry(t, fake), tc.args)
+			_, year, err := runWebSearch(t, periodToolRegistry(t, fake), tc.args)
 			testutil.FailErr(t, "reg.Run", err)
-			if strings.Contains(out, guidance.MarkerPeriodHint) {
-				t.Fatalf("unexpected period hint:\n%s", out)
+			if year != "" {
+				t.Fatalf("unexpected period hint for %q", year)
 			}
 		})
 	}
-}
-
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
-	return lines[len(lines)-1]
 }

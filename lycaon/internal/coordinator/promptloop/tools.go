@@ -132,7 +132,7 @@ func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
 
 // asReject returns the settled refusal body and facts.
 func (t toolInvocation) asReject() *guidance.Refusal {
-	out := &guidance.Refusal{Body: t.content + t.facts.HostNote, Facts: t.facts}
+	out := &guidance.Refusal{Body: t.content, Facts: t.facts}
 	if t.reject != nil {
 		out.Copy = t.reject.Copy
 	}

@@ -12,8 +12,16 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// RedactionReceipt comes from the outbound screen for this invocation.
+type RedactionReceipt struct {
+	Token string
+	Count int
+}
+
 // ToolResultFacts records an invocation outcome and feedback.
 type ToolResultFacts struct {
+	Redaction *RedactionReceipt
+	QueryYear string
 	// HostNote includes the separator for the message. It never enters evidence.
 	HostNote string
 	// WorkflowAdvanced is the handler-stated advancement for this invocation.
@@ -212,6 +220,12 @@ func (f ToolResultFacts) WithOutcome(outcome api.ToolResultOutcome) ToolResultFa
 func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next := f.WithOutcome(other.Outcome)
 	next.HostNote += other.HostNote
+	if other.Redaction != nil {
+		next.Redaction = other.Redaction
+	}
+	if other.QueryYear != "" {
+		next.QueryYear = other.QueryYear
+	}
 	next.ContentReplaced = f.ContentReplaced || other.ContentReplaced
 	if other.WorkflowAdvanced != nil {
 		advanced := *other.WorkflowAdvanced

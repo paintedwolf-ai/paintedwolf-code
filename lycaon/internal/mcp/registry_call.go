@@ -93,6 +93,10 @@ func (r *ToolCalls) ListTools(ctx context.Context, scope CallScope, providerID s
 
 // CallTool invokes one MCP tool on behalf of scope.
 func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, toolName string, args map[string]any) (string, error) {
+	return r.callTool(ctx, scope, providerID, toolName, args, nil)
+}
+
+func (r *ToolCalls) callTool(ctx context.Context, scope CallScope, providerID, toolName string, args map[string]any, capture *tools.ToolInvocationOut) (string, error) {
 	entry, err := r.Catalog.resolveRunnable(ctx, scope, providerID)
 	if err != nil {
 		return "", err
@@ -175,8 +179,8 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 		// Invisible codepoints are stripped; trust marking comes from message provenance.
 		out = textguard.StripInvisibleFormatRunesUntilStable(out)
 	}
-	if err == nil && receipt.token != "" {
-		out += guidance.FormatSecretReceiptMarker(receipt.token, receipt.count)
+	if err == nil && capture != nil && receipt.token != "" {
+		capture.Facts.Redaction = &guidance.RedactionReceipt{Token: receipt.token, Count: receipt.count}
 	}
 	return out, err
 }

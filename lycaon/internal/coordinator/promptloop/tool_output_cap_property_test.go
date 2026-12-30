@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/runeclamp"
@@ -694,11 +695,18 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 	const pending = "pending_feedback: review-438"
 	sess := &api.Session{ID: "session", ProjectID: "project"}
 	large := strings.Repeat("line of text ", 1200)
+	lines := make([]string, 120)
+	for i := range lines {
+		lines[i] = strings.Repeat("word ", 20)
+	}
+	numbered, err := json.Marshal(map[string]any{"path": "main.go", "content": hostmarker.FormatNumberedLines(lines, 1)})
+	testutil.FailErr(t, "marshal numbered read", err)
 	for _, tc := range []struct {
 		name, body string
 		cut        bool
 	}{
 		{"opaque", large, true},
+		{"numbered", string(numbered), true},
 		{"structured", `{"path":"main.go","content":"` + large + `"}`, true},
 		{"multiple additions", "  observed\n\n" + pending + "\n", false},
 	} {
@@ -730,10 +738,24 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 				msg.Content != msg.ToolResult.Content || toolWireProjectionBytes(msg) > limit {
 				t.Fatalf("message does not preserve evidence and complete feedback: saved %d, message %d, notes %d", len(saved), len(msg.Content), len(notes))
 			}
+			if tc.name == "opaque" && !strings.HasPrefix(tc.body, saved) {
+				t.Fatal("opaque evidence is not an exact prefix of the tool result")
+			}
 			if !tc.cut && saved != tc.body {
 				t.Fatal("uncut evidence changed")
 			}
-			if tc.cut && (len(saved) == 0 || len(saved) >= len(tc.body) || strings.Contains(saved, pending) || !run.facts.HasCode(policycode.ToolOutputTruncated)) {
+			cutCode := policycode.ToolOutputTruncated
+			if tc.name == "numbered" {
+				cutCode = policycode.ToolSurveyByteClamped
+				var page struct {
+					End int `json:"end_line"`
+				}
+				testutil.FailErr(t, "decode retained read", json.Unmarshal([]byte(saved), &page))
+				if page.End <= 0 || page.End >= len(lines) || strings.Contains(saved, cutCode.String()) {
+					t.Fatal("survey did not preserve its range separately from the notice")
+				}
+			}
+			if tc.cut && (len(saved) == 0 || len(saved) >= len(tc.body) || strings.Contains(saved, pending) || !run.facts.HasCode(cutCode)) {
 				t.Fatal("incorrect cut or host feedback in evidence")
 			}
 			if json.Valid([]byte(tc.body)) && !json.Valid([]byte(saved)) {

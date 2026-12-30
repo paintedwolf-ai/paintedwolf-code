@@ -194,15 +194,18 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 				SourceRevision:   rev,
 				SourceRootDigest: digest,
 			}
-			// Account for the evidence handle tag prepended during commit enrichment
-			// so the initial fit reserves exact handle + projection overhead cleanly.
 			if candidate.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(candidate, tc.Name, tc.Args)) {
-				sampleHandle := "command#9999"
-				tagged := guidance.PrependHandleTag(probeMsg.Content, sampleHandle)
-				probeMsg.Content = tagged
-				probeMsg.ToolResult.Content = tagged
-				probeMsg.EvidenceHandles = append(append([]string(nil), probeMsg.EvidenceHandles...), sampleHandle)
+				probeMsg.EvidenceHandles = append(probeMsg.EvidenceHandles, "command#9999")
+				probeMsg.Content = prependEvidenceHandles(probeMsg.Content, probeMsg.EvidenceHandles)
+				probeMsg.ToolResult.Content = probeMsg.Content
+				var state promptLoopTurnState
+				state.noteDeliveryCoverage(candidate.captures.sourceDeliveries)
+				state.stateDeliveryCoverage(&probeMsg)
 			}
+		}
+		probeMsg.Content += candidate.facts.HostNote
+		if probeMsg.ToolResult != nil {
+			probeMsg.ToolResult.Content = probeMsg.Content
 		}
 		return toolWireProjectionBytes(probeMsg)
 	}
@@ -238,7 +241,7 @@ func (l *toolBatch) fitMeasuredToolOutput(
 		if run.facts.Resolution() == api.ToolResultOutcomeRejected || effectiveMaxBytes <= 0 {
 			return projected
 		}
-		actualWireBytes := measureProjected(*run) + len(run.facts.HostNote)
+		actualWireBytes := measureProjected(*run)
 		if actualWireBytes <= effectiveMaxBytes {
 			return projected
 		}

@@ -232,12 +232,12 @@ func (l *toolBatch) settleRejectedToolCall(
 	out := singleToolOutcome{
 		toolName:          tc.Name,
 		toolMsg:           l.Tools.toolRejectMessage(tc.Name, tc.ID, assistantMessageID, tc.Args, run.asReject()),
+		presentation:      run.presentation(api.MessageOriginTool, tc.Name),
 		breakToolLoop:     advance,
 		planItemCompleted: run.captures.planItemCompleted,
 	}
 	if run.captures.commandProgram != nil {
 		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected)
-		out.presentation = run.presentation(api.MessageOriginTool, tc.Name)
 		out.toolMsg = l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, api.MessageOriginTool, &run)
 	}
 	if out.toolMsg.ToolResult != nil {
