@@ -41,6 +41,14 @@ func (v *projectView) Identity() graph.Identity {
 
 func (v *projectView) Validate(ctx context.Context) error { return ctx.Err() }
 
+func (v *projectView) Lists(path string) bool {
+	if _, ok := v.entries[path]; ok {
+		return true
+	}
+	_, ok := v.unsaved.Text[path]
+	return ok
+}
+
 func (v *projectView) PythonPackageMarker(_ context.Context, dir string) (graph.PackageMarker, error) {
 	marker := dir + "/__init__.py"
 	if _, ok := v.entries[marker]; ok {

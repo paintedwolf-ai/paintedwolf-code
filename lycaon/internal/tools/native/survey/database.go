@@ -48,7 +48,6 @@ type DatabaseView struct {
 	narrow        map[string]error
 	prefixes      map[string]prefixListing
 	draftsAtPin   map[string]tools.EditorDocumentState
-	blockedAtPin  bool
 	epoch         repochange.Epoch
 	catalogProven bool
 	settled       bool
@@ -303,7 +302,7 @@ func (v *DatabaseView) pinGeneration(ctx context.Context) error {
 		return err
 	}
 	v.epoch = repochange.CurrentEpoch(v.Root.Path)
-	drafts, blocked, err := v.drafts(ctx)
+	drafts, err := v.drafts(ctx)
 	if err != nil {
 		return graph.ErrRevoked
 	}
@@ -311,9 +310,54 @@ func (v *DatabaseView) pinGeneration(ctx context.Context) error {
 	v.narrow = map[string]error{}
 	v.prefixes = map[string]prefixListing{}
 	v.draftsAtPin = drafts
-	v.blockedAtPin = blocked
-	v.module.blocked = blocked
 	return nil
+}
+
+// PythonPackageMarker reports whether dir contains an admitted __init__.py
+// marker without reading marker file contents.
+func (v *DatabaseView) PythonPackageMarker(ctx context.Context, dir string) (graph.PackageMarker, error) {
+	if err := ctx.Err(); err != nil {
+		return graph.PackageMarkerUnknown, err
+	}
+	if !fs.ValidPath(dir) || dir == "." || strings.ContainsAny(dir, "\\\x00") {
+		return graph.PackageMarkerUnknown, graph.ErrRevoked
+	}
+	v.ensureScope()
+	marker := dir + "/__init__.py"
+	if v.Scope.Filter != nil && !v.Scope.Filter(marker, false) {
+		return graph.PackageMarkerUnknown, nil
+	}
+	if draft, ok := v.draftsAtPin[marker]; ok && draft.ID != "" {
+		return graph.PackageMarkerPresent, nil
+	}
+	if cap, ok := v.files[marker]; ok {
+		if cap != nil {
+			return graph.PackageMarkerPresent, nil
+		}
+		return graph.PackageMarkerAbsent, nil
+	}
+	if !v.admitsPath(marker) {
+		return graph.PackageMarkerAbsent, nil
+	}
+	root, err := v.pinned.open()
+	if err != nil {
+		if errors.Is(err, graph.ErrRevoked) {
+			return graph.PackageMarkerUnknown, err
+		}
+		return graph.PackageMarkerUnknown, nil
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(marker)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return graph.PackageMarkerAbsent, nil
+		}
+		return graph.PackageMarkerUnknown, nil
+	}
+	if info.Mode().IsRegular() {
+		return graph.PackageMarkerPresent, nil
+	}
+	return graph.PackageMarkerAbsent, nil
 }
 
 func (v *DatabaseView) finishScan(ctx context.Context, sel scanSelection, files []graph.File, partial bool) ([]graph.File, error) {

@@ -134,8 +134,8 @@ func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
 	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
 		return graph.ErrRevoked
 	}
-	currentDrafts, currentBlocked, err := v.drafts(ctx)
-	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
+	currentDrafts, err := v.drafts(ctx)
+	if err != nil || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
 	}
 	return ctx.Err()
@@ -160,8 +160,8 @@ func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, added map[
 // verifyRead compares every file, absent path and complete listing of this view
 // with the disk.
 func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databaseCapture) error {
-	currentDrafts, currentBlocked, err := v.drafts(ctx)
-	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
+	currentDrafts, err := v.drafts(ctx)
+	if err != nil || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
 	}
 	root, err := v.pinned.open()
@@ -169,11 +169,7 @@ func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databas
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	module := map[string]*databaseCapture{}
-	if v.module.item != nil {
-		module["go.mod"] = v.module.item
-	}
-	for _, pinned := range []map[string]*databaseCapture{v.files, added, module} {
+	for _, pinned := range []map[string]*databaseCapture{v.files, added} {
 		for name, prev := range pinned {
 			if _, isDraft := v.draftsAtPin[name]; isDraft {
 				continue

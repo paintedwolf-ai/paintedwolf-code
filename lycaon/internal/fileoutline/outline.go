@@ -212,6 +212,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte, visit Doc
 func fillFromTags(ctx context.Context, res *Result, text string, src []byte, outcome repomap.FileTagOutcome, doc *repomap.Document) {
 	res.Language = outcome.Language
 	res.ParseFailure = outcome.Failure
+	res.FaultLine = outcome.FaultLine
 	res.Definitions = append([]repomap.DefinitionSpan(nil), outcome.Definitions...)
 	if outcome.Language == "markdown" {
 		res.Source = "markdown"

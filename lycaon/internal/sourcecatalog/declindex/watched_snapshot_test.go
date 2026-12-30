@@ -355,8 +355,8 @@ func TestCoverageHoldsForItsBoundaryOnly(t *testing.T) {
 					return WatchProof{Valid: true, BootID: "b", Epoch: 1, Opened: 1}
 				}
 			}
-			bounded := Boundary{Identity: "lib on demand", Path: func(rel string, isDir bool) string {
-				if isDir && rel == "lib" {
+			bounded := Boundary{Identity: "lib on demand", Path: func(dir string) string {
+				if dir == "lib" {
 					return "lib"
 				}
 				return ""
@@ -502,7 +502,7 @@ func TestPassingFailureStaysOpenUnderAnUnchangedProof(t *testing.T) {
 				req := Query{ProjectID: "p", RootID: "r", RootPath: root, Scope: Scope{HumanAudience: true, IncludeHidden: true}, Extractor: ext, WarmOnly: way == "lookup", BackgroundWarm: way == "filling"}
 				if proof == "watch" {
 					req.WatchState = func(context.Context) WatchProof {
-						return WatchProof{BootID: "boot", Epoch: 1, Opened: 1, PolicyIdentity: "policy", Valid: true}
+						return WatchProof{BootID: "boot", Epoch: 1, Opened: 1, Valid: true}
 					}
 				} else {
 					req.OpenCleanIndex = func(context.Context) (CleanIndex, bool) {
@@ -589,7 +589,7 @@ func TestDeclarationsGoWithTheirFile(t *testing.T) {
 				q := Query{ProjectID: "p", RootID: "r", RootPath: root, Scope: Scope{HumanAudience: true, IncludeHidden: true}, Extractor: stubWatchExtractor{}}
 				_, err := mgr.Enumerate(t.Context(), "k", q)
 				testutil.FailErr(t, "enumerate", err)
-				store, err := mgr.StoreFor(Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root})
+				store, err := mgr.StoreFor(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root})
 				testutil.FailErr(t, "open store", err)
 				db, _, release, err := store.acquireDB(t.Context(), "watch-v1")
 				testutil.FailErr(t, "open database", err)

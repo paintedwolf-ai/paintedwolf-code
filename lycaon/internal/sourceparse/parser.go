@@ -101,7 +101,7 @@ func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []by
 	}
 	var err error
 	if held != nil && held.Tree.Language() == entry.Language() {
-		err = repomap.VisitTree(entry.Name, held.Tree, repomap.TreeFacts{Definitions: held.Definitions}, visit)
+		err = repomap.VisitTree(entry.Name, held.Tree, repomap.TreeFacts{Definitions: held.Definitions, FaultLine: held.FaultLine, Health: held.Health}, visit)
 	} else {
 		err = repomap.BorrowFacts(ctx, entry, src, visit)
 	}

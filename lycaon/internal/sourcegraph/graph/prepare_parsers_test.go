@@ -175,7 +175,7 @@ func TestSourceLoadPreparesOnlyUncachedParsersInsidePreparation(t *testing.T) {
 		},
 	}
 	s3 := NewSourceWithBudget(c3, l, p3, c3.memory.external)
-	defer func() { _ = s3.Close(); c3.Revoke(l.id.RootID) }()
+	defer func() { _ = s3.Close(); _ = c3.Close() }()
 	if _, err := s3.Load(cancelCtx, []string{"nodes"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled PrepareParsers err = %v, want context.Canceled", err)
 	}

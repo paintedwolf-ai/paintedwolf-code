@@ -1,6 +1,7 @@
 package repomap
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
@@ -12,6 +13,7 @@ import (
 type FileTagOutcome struct {
 	Tags        []Tag
 	Definitions []DefinitionSpan
+	FaultLine   int
 	Health      syntaxhealth.Report
 	Language    string
 	Failure     *tsparse.Failure
@@ -99,15 +101,17 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 	return out
 }
 
-func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
+func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tree) (tags []gotreesitter.Tag, unnamed int) {
 	if q == nil || tree == nil || tree.RootNode() == nil {
-		return nil
+		return nil, 0
 	}
 	recovered := tree.RootNode().HasErrorOrMissing()
-	var tags []gotreesitter.Tag
 	add := func(m gotreesitter.QueryMatch) {
-		tag := extractTagFromMatch(m, w.src)
-		if tag.Kind != "" {
+		switch tag := extractTagFromMatch(m, w.src); {
+		case tag.Kind == "":
+		case tag.Name == "":
+			unnamed = cmp.Or(unnamed, int(tag.Range.StartPoint.Row)+1)
+		default:
 			tags = append(tags, tag)
 		}
 	}
@@ -131,14 +135,16 @@ func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tre
 			add(m)
 		}
 	}
-	return tags
+	return tags, unnamed
 }
 
 func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.Tag {
 	var tag gotreesitter.Tag
+	named := false
 	for _, c := range m.Captures {
 		switch {
 		case c.Name == "name":
+			named = true
 			tag.Name = c.Node.Text(source)
 			tag.NameRange = c.Node.Range()
 		case strings.HasPrefix(c.Name, "definition.") || strings.HasPrefix(c.Name, "reference."):
@@ -146,7 +152,7 @@ func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.
 			tag.Range = c.Node.Range()
 		}
 	}
-	if tag.Kind != "" && tag.Name == "" {
+	if tag.Kind != "" && !named {
 		tag.Name = string(source[tag.Range.StartByte:tag.Range.EndByte])
 		tag.NameRange = tag.Range
 	}
@@ -202,6 +208,7 @@ func (f TreeFacts) fileTags(rel, language string, text *lineTexts) FileTagOutcom
 	out := FileTagOutcome{
 		Tags:        tags,
 		Definitions: f.Definitions,
+		FaultLine:   f.FaultLine,
 		Health:      f.Health,
 		Language:    language,
 	}

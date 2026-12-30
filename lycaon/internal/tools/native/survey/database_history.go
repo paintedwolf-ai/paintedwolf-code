@@ -3,6 +3,8 @@ package survey
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/git"
@@ -53,6 +55,24 @@ func (v *DatabaseView) Base(ctx context.Context, reads graph.Reads) (graph.View,
 	h.others = append(h.others, b.forget)
 	b.list(ctx)
 	return b, nil
+}
+
+// open holds the pinned tree. Callers hold the text lock.
+func (b *historyView) PythonPackageMarker(ctx context.Context, dir string) (graph.PackageMarker, error) {
+	if err := b.Validate(ctx); err != nil {
+		return graph.PackageMarkerUnknown, err
+	}
+	if !fs.ValidPath(dir) || dir == "." || strings.ContainsAny(dir, "\\\x00") {
+		return graph.PackageMarkerUnknown, graph.ErrRevoked
+	}
+	marker := dir + "/__init__.py"
+	if b.live.Scope.Filter != nil && !b.live.Scope.Filter(marker, false) {
+		return graph.PackageMarkerUnknown, nil
+	}
+	if cap, ok := b.base.files[marker]; ok && cap != nil {
+		return graph.PackageMarkerPresent, nil
+	}
+	return graph.PackageMarkerAbsent, nil
 }
 
 // open holds the pinned tree. Callers hold the text lock.

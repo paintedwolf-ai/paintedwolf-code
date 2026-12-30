@@ -36,8 +36,8 @@ func (v prefixView) Identity() graph.Identity {
 	return id
 }
 
-func (v prefixView) Files(ctx context.Context) ([]graph.File, error) {
-	all, err := v.workspace.Files(ctx)
+func (v prefixView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
+	all, err := v.workspace.Files(ctx, reads)
 	if err != nil {
 		return nil, err
 	}
@@ -50,16 +50,20 @@ func (v prefixView) Files(ctx context.Context) ([]graph.File, error) {
 	return all, nil
 }
 
-func (v prefixView) FilesAt(ctx context.Context, paths ...string) ([]graph.File, error) {
-	all, err := v.workspace.Files(ctx)
+func (v prefixView) FilesAt(ctx context.Context, reads graph.Reads, paths ...string) ([]graph.File, error) {
+	all, err := v.workspace.Files(ctx, reads)
 	if err != nil {
 		return nil, err
 	}
 	return graph.SelectFiles(all, paths), nil
 }
 
-func (v prefixView) FilesUnder(ctx context.Context, prefix string) ([]graph.File, error) {
-	all, err := v.workspace.Files(ctx)
+func (v prefixView) Lists(path string) bool {
+	return v.workspace.Lists(path)
+}
+
+func (v prefixView) FilesUnder(ctx context.Context, reads graph.Reads, prefix string) ([]graph.File, error) {
+	all, err := v.workspace.Files(ctx, reads)
 	if err != nil {
 		return nil, err
 	}

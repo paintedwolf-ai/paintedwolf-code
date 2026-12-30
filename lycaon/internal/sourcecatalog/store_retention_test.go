@@ -344,9 +344,9 @@ func TestReconcileRemovesParkedAndDetachedDeclarationStoreAndKeepsInUse(t *testi
 		})
 		testutil.FailErr(t, "warm declarations for "+root.ID, err)
 	}
-	detachedStore, err := cat1.Trees.declManager().StoreFor(ctx, rootKey("p1", rootDetached), "p1", rootDetached.ID, rootDetached.Path)
+	detachedStore, err := cat1.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("p1", rootDetached), ProjectID: "p1", RootID: rootDetached.ID, RootPath: rootDetached.Path})
 	testutil.FailErr(t, "detached decl store", err)
-	activeStore, err := cat1.Trees.declManager().StoreFor(ctx, rootKey("p1", rootActive), "p1", rootActive.ID, rootActive.Path)
+	activeStore, err := cat1.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("p1", rootActive), ProjectID: "p1", RootID: rootActive.ID, RootPath: rootActive.Path})
 	testutil.FailErr(t, "active decl store", err)
 	detachedFile := detachedStore.File()
 	activeFile := activeStore.File()
@@ -664,7 +664,7 @@ func TestDetachSharedFolderRetiresDeclarationStoreForRetention(t *testing.T) {
 	if len(resB.Rows) != 1 || resB.Rows[0].Name != "Alpha" {
 		t.Fatalf("project B rows = %+v, want [Alpha]", resB.Rows)
 	}
-	storeB, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project-b", rootB), "project-b", rootB.ID, rootB.Path)
+	storeB, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project-b", rootB), ProjectID: "project-b", RootID: rootB.ID, RootPath: rootB.Path})
 	testutil.FailErr(t, "store B", err)
 
 	// Project A attaches and detaches the same folder three times while Project B
@@ -680,7 +680,7 @@ func TestDetachSharedFolderRetiresDeclarationStoreForRetention(t *testing.T) {
 		if len(resA.Rows) != 1 {
 			t.Fatalf("project A attach %d rows = %+v, want 1", i, resA.Rows)
 		}
-		storeA, storeErr := catalog.Trees.declManager().StoreFor(ctx, rootKey("project-a", rootA), "project-a", rootA.ID, rootA.Path)
+		storeA, storeErr := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project-a", rootA), ProjectID: "project-a", RootID: rootA.ID, RootPath: rootA.Path})
 		testutil.FailErr(t, "store A", storeErr)
 		detachedFiles = append(detachedFiles, storeA.File())
 
