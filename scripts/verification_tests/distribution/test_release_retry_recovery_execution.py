@@ -1103,31 +1103,55 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
         pending = origin.current(pending_key)
         self.assertEqual(pending["state"], "pending")
 
-        # 1. Damaged pending record stops the halt with a message naming the record and operator action.
-        origin.objects[pending_key] = encoded({**pending, "format_version": 2})
-        before_damaged = dict(origin.objects)
-        with self.assertRaises(ValueError) as damaged_exc:
-            repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
-        self.assertEqual(origin.objects, before_damaged)
-        self.assertIn(pending_key, str(damaged_exc.exception))
-        self.assertRegex(str(damaged_exc.exception), r"(?i)(repair|remove|inspect)")
+        # 1. Damaged pending record (wrong shape, non-JSON, non-object) stops the halt naming the record
+        # without advising removal; foreign origin/prefix is not called damaged.
+        for label, raw_bytes in (
+            ("wrong_format_version", encoded({**pending, "format_version": 2})),
+            ("non_json", b"{not-json"),
+            ("non_object", b"[]\n"),
+        ):
+            with self.subTest(damaged=label):
+                origin.objects[pending_key] = raw_bytes
+                before_damaged = dict(origin.objects)
+                with self.assertRaises(ValueError) as damaged_exc:
+                    repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+                self.assertEqual(origin.objects, before_damaged)
+                msg = str(damaged_exc.exception)
+                self.assertIn(pending_key, msg)
+                self.assertIn("damaged", msg.lower())
+                self.assertNotIn("remove", msg.lower())
+
+        for label, foreign_field in (
+            ("other_prefix", {"storage_prefix": "other/prefix"}),
+            ("other_base_url", {"base_url": "https://other.example.invalid"}),
+        ):
+            with self.subTest(foreign=label):
+                origin.objects[pending_key] = encoded({**pending, "plan": {**pending["plan"], **foreign_field}})
+                before_foreign = dict(origin.objects)
+                with self.assertRaises(ValueError) as foreign_exc:
+                    repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+                self.assertEqual(origin.objects, before_foreign)
+                msg = str(foreign_exc.exception)
+                self.assertIn(pending_key, msg)
+                self.assertNotIn("damaged", msg.lower())
+                self.assertNotIn("remove", msg.lower())
 
         # Restore valid pending and prepare abort rows.
         origin.objects[pending_key] = encoded(pending)
         rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
         saved_state = origin.objects[state_key]
 
-        # 2. Disappeared pending record between prepare and apply must refuse before any write.
+        # 2. Disappeared pending record between prepare and apply must refuse with "prepare again" and zero writes.
         del origin.objects[pending_key]
         before_missing = dict(origin.objects)
-        with patch.object(repository_withdrawal, "retain_generation",
-                          side_effect=AssertionError("must not upload before abort check")), \
-                self.assertRaises(ValueError) as missing_exc:
+        with self.assertRaises(ValueError) as missing_exc:
             repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
         self.assertEqual(origin.objects, before_missing)
         self.assertIn(pending_key, str(missing_exc.exception))
+        self.assertIn("prepare again", str(missing_exc.exception))
+        self.assertNotIn("needs a retry", str(missing_exc.exception))
 
-        # 3. Active state changed between prepare and apply must refuse before any write or retain_generation upload.
+        # 3. Active state changed between prepare and apply must refuse with "prepare again" and zero writes.
         origin.objects[pending_key] = encoded(pending)
         newer_active = {
             **origin.current(state_key),
@@ -1137,13 +1161,152 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
         }
         origin.objects[state_key] = encoded(newer_active)
         before_active_drift = dict(origin.objects)
-        with patch.object(repository_withdrawal, "retain_generation",
-                          side_effect=AssertionError("must not upload before active-state re-read")), \
-                self.assertRaises(ValueError) as active_exc:
+        with self.assertRaises(ValueError) as active_exc:
             repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
         self.assertEqual(origin.objects, before_active_drift)
         self.assertIn(state_key, str(active_exc.exception))
+        self.assertIn("prepare again", str(active_exc.exception))
+        self.assertNotIn("needs a retry", str(active_exc.exception))
         origin.objects[state_key] = saved_state
+
+    def test_halt_abort_rechecks_after_download_reports_per_family_steps_and_resumes_first_release_after_markers(self):
+        # 1. State changes during download (for both deb and rpm) -> refused before first write.
+        for family in ("deb", "rpm"):
+            with self.subTest(download_drift_family=family):
+                old_dir = self.work / f"dl-old-{family}"
+                offer_dir = self.work / f"dl-offer-{family}"
+                old = native_repositories.assemble(family, manifest(family, self.inputs, version="1.2.2"),
+                                                   self.inputs, old_dir, "preview", self.catalog, self.private,
+                                                   rehearsal=True, package=PACKAGE)
+                offer = native_repositories.assemble(family, manifest(family, self.inputs, version="1.2.3"),
+                                                     self.inputs, offer_dir, "preview", self.catalog, self.private,
+                                                     rehearsal=True, package=PACKAGE)
+                plan = halt_distribution("1.2.3", None, channels=("preview",))
+                pending_key = f"{PREFIX}/channels/{family}/preview/pending.json"
+                origin = RehearsalOrigin()
+                options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=origin)
+                repository_r2.publish_r2(old, old_dir, self.catalog, PREFIX, ORIGIN, None, True, transport=origin)
+                origin.fail_after_put = pending_key
+                with self.assertRaises(OSError):
+                    repository_r2.publish_r2(offer, offer_dir, self.catalog, PREFIX, ORIGIN, identity(old),
+                                              True, transport=origin)
+                origin.fail_after_put = None
+                rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+
+                mutated = {"done": False}
+                def drifting_fetch(base_url, row, directory):
+                    origin.fetch(base_url, row, directory)
+                    if not mutated["done"]:
+                        mutated["done"] = True
+                        del origin.objects[pending_key]
+
+                with self.assertRaises(ValueError) as exc:
+                    repository_withdrawal.apply(rows, ORIGIN, fetch=drifting_fetch, **options)
+                self.assertIn("prepare again", str(exc.exception))
+                self.assertNotIn(f"{PREFIX}/withdrawn/{identity(offer)}.json", origin.objects)
+
+        # 2. Two families (deb + rpm): one stale, one healthy -> healthy one is stopped;
+        # when one is stale and one has an upload failure, error names both steps.
+        deb_old_dir, deb_offer_dir = self.work / "two-deb-old", self.work / "two-deb-offer"
+        rpm_old_dir, rpm_offer_dir = self.work / "two-rpm-old", self.work / "two-rpm-offer"
+        deb_old = native_repositories.assemble("deb", manifest("deb", self.inputs, version="1.2.2"),
+                                               self.inputs, deb_old_dir, "preview", self.catalog, self.private,
+                                               rehearsal=True, package=PACKAGE)
+        deb_offer = native_repositories.assemble("deb", manifest("deb", self.inputs, version="1.2.3"),
+                                                 self.inputs, deb_offer_dir, "preview", self.catalog, self.private,
+                                                 rehearsal=True, package=PACKAGE)
+        rpm_old = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.2"),
+                                               self.inputs, rpm_old_dir, "preview", self.catalog, self.private,
+                                               rehearsal=True, package=PACKAGE)
+        rpm_offer = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.3"),
+                                                 self.inputs, rpm_offer_dir, "preview", self.catalog, self.private,
+                                                 rehearsal=True, package=PACKAGE)
+        plan = halt_distribution("1.2.3", None, channels=("preview",))
+        deb_pending_key = f"{PREFIX}/channels/deb/preview/pending.json"
+        rpm_pending_key = f"{PREFIX}/channels/rpm/preview/pending.json"
+        origin = RehearsalOrigin()
+        options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=origin)
+        for fam, old_rec, old_d, offer_rec, offer_d, p_key in (
+            ("deb", deb_old, deb_old_dir, deb_offer, deb_offer_dir, deb_pending_key),
+            ("rpm", rpm_old, rpm_old_dir, rpm_offer, rpm_offer_dir, rpm_pending_key),
+        ):
+            repository_r2.publish_r2(old_rec, old_d, self.catalog, PREFIX, ORIGIN, None, True, transport=origin)
+            origin.fail_after_put = p_key
+            with self.assertRaises(OSError):
+                repository_r2.publish_r2(offer_rec, offer_d, self.catalog, PREFIX, ORIGIN, identity(old_rec),
+                                          True, transport=origin)
+            origin.fail_after_put = None
+        rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+        saved_origin = dict(origin.objects)
+
+        # Case 2a: rpm stale (pending gone), deb healthy -> deb is stopped, error says prepare again for rpm.
+        del origin.objects[rpm_pending_key]
+        with self.assertRaises(ValueError) as one_stale_exc:
+            repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+        self.assertEqual(origin.current(deb_pending_key)["state"], "completed")
+        self.assertIn(f"{PREFIX}/withdrawn/{identity(deb_offer)}.json", origin.objects)
+        self.assertNotIn(f"{PREFIX}/withdrawn/{identity(rpm_offer)}.json", origin.objects)
+        self.assertIn("prepare again", str(one_stale_exc.exception))
+        self.assertIn("rpm preview", str(one_stale_exc.exception))
+        self.assertNotIn("needs a retry", str(one_stale_exc.exception))
+
+        # Case 2b: rpm stale + deb upload error -> error names both steps with their families.
+        origin.objects = dict(saved_origin)
+        del origin.objects[rpm_pending_key]
+        origin.fail_before_put = f"{PREFIX}/withdrawn/{identity(deb_offer)}.json"
+        with self.assertRaises(ValueError) as both_exc:
+            repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+        origin.fail_before_put = None
+        msg = str(both_exc.exception)
+        self.assertIn("prepare again", msg)
+        self.assertIn("retry", msg)
+        self.assertIn("rpm preview", msg)
+        self.assertIn("deb preview", msg)
+
+        # 3. F3: first-release abort breaks off after writing withdrawal markers,
+        # then prepare + apply again finish in the stopped state.
+        for family in ("deb", "rpm"):
+            with self.subTest(first_release_f3=family):
+                f3_origin = RehearsalOrigin()
+                f3_options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=f3_origin)
+                offer_dir = self.work / f"f3-offer-{family}"
+                empty_dir = self.work / f"f3-empty-{family}"
+                offer = native_repositories.assemble(family, manifest(family, self.inputs, version="1.2.3"),
+                                                     self.inputs, offer_dir, "preview", self.catalog, self.private,
+                                                     rehearsal=True, package=PACKAGE)
+                empty = native_repositories.assemble(
+                    family,
+                    {"format_version": 1, "source_commit": offer["source_commit"], "version": "1.2.3", "packages": []},
+                    self.inputs, empty_dir, "preview", self.catalog, self.private,
+                    rehearsal=True, architectures=["amd64"],
+                )
+                release_repositories.retain_withdrawal(
+                    empty, offer, empty_dir, ORIGIN, lambda _s: None, **f3_options
+                )
+                state_key = f"{PREFIX}/channels/{family}/preview/current.json"
+                pending_key = f"{PREFIX}/channels/{family}/preview/pending.json"
+                ver_marker_key = f"{PREFIX}/withdrawn-versions/{family}/preview/all/1.2.3.json"
+                f3_origin.fail_after_put = pending_key
+                with self.assertRaises(OSError):
+                    repository_r2.publish_r2(offer, offer_dir, self.catalog, PREFIX, ORIGIN, None, True, transport=f3_origin)
+                f3_origin.fail_after_put = None
+                self.assertIsNone(f3_origin.current(state_key))
+
+                rows1 = repository_withdrawal.prepare(plan, base_url=ORIGIN, **f3_options)
+                f3_origin.fail_after_put = ver_marker_key
+                with self.assertRaises(ValueError):
+                    repository_withdrawal.apply(rows1, ORIGIN, fetch=f3_origin.fetch, **f3_options)
+                f3_origin.fail_after_put = None
+                self.assertIn(f"{PREFIX}/withdrawn/{identity(offer)}.json", f3_origin.objects)
+                self.assertIn(ver_marker_key, f3_origin.objects)
+                self.assertIsNone(f3_origin.current(state_key))
+
+                rows2 = repository_withdrawal.prepare(plan, base_url=ORIGIN, **f3_options)
+                repository_withdrawal.apply(rows2, ORIGIN, fetch=f3_origin.fetch, **f3_options)
+                self.assertEqual(f3_origin.current(state_key)["generation"], identity(empty))
+                self.assertEqual(f3_origin.current(state_key)["packages"], [])
+                self.assertEqual(f3_origin.current(pending_key)["state"], "completed")
+                self._public_index_offers_version(family, f3_origin, identity(empty), identity(offer))
 
     def test_halt_withdraws_first_release_interrupted_publish_for_apt_rpm_and_pacman(self):
         for family in ("deb", "rpm", "pacman"):

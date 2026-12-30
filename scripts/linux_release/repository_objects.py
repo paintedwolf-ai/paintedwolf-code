@@ -37,6 +37,10 @@ def publication_parser(description):
     return parser
 
 
+def client_configuration_path(generation: str) -> str:
+    return f"generations/{generation}/client.conf"
+
+
 def encoded(value):
     return (json.dumps(value, sort_keys=True, indent=2) + "\n").encode()
 
