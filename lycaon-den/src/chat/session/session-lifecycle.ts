@@ -34,6 +34,12 @@ import {
   applySessionBootstrapWithReplay,
 } from "./session-chrome.ts";
 import { cancelPromptSubmissions, reservePromptSubmission } from "../send/prompt-submission-order.ts";
+import {
+  isUncertainPromptReceiptError,
+  retainPromptRetryOperationId,
+  sendPromptWithReceiptRetry,
+  takePromptRetryOperationId,
+} from "../send/prompt-receipt-retry.ts";
 import { beginSessionModeAdmission } from "./session-mode-state.ts";
 import { pendingPromptKind } from "../send/pending-sends.ts";
 import { PROMPT_REFERENCE_KIND, SESSION_STATUS } from "../../api/vocab.generated.ts";
@@ -559,8 +565,20 @@ export async function sendChatPrompt(
     return { consumed: "text-only" };
   }
 
+  const admission = beginSessionModeAdmission(appStore, sessionId, opts?.mode);
+  const promptPayload = {
+    ...(admission.mode && { mode: admission.mode }),
+    recovery: opts?.recovery,
+    recovery_continuation_id: opts?.recoveryContinuationId,
+    text: trimmed,
+    attachments: attachmentParts.length > 0 ? attachmentParts : undefined,
+    references: referenceParts.length > 0 ? referenceParts : undefined,
+    secrets: secretParts.length > 0 ? secretParts : undefined,
+  };
+  const promptFingerprint = JSON.stringify(promptPayload);
+  const retryIdentity = takePromptRetryOperationId(appStore, sessionId, promptFingerprint);
   // The host echoes the operation id as the user message id.
-  const operationId = crypto.randomUUID();
+  const operationId = retryIdentity.operationId;
   let settleObserved: ((outcome: PromptSubmissionOutcome) => void) | null = null;
   if (currentSubmissionListener) {
     let settled = false;
@@ -575,7 +593,6 @@ export async function sendChatPrompt(
     };
     currentSubmissionListener({ sessionId, operationId, outcome });
   }
-  const admission = beginSessionModeAdmission(appStore, sessionId, opts?.mode);
   const kind = pendingPromptKind(appStore, sessionId);
   appStore.actions.addPendingSend(sessionId, {
     kind,
@@ -595,6 +612,7 @@ export async function sendChatPrompt(
   };
 
   let client: LycaonClient | undefined;
+  let reachedSendPrompt = false;
   try {
     opts?.onPendingSend?.(kind === "queued_prompt" ? "queue" : "transcript");
     await submission.ready;
@@ -613,16 +631,15 @@ export async function sendChatPrompt(
     // Recents persistence does not block prompts.
     void recents.recordSessionActivity({ projectId, sessionId }).catch(() => undefined);
 
-    const accepted = await client.sendPrompt(sessionId, {
-      operation_id: operationId,
-      ...(admission.mode && { mode: admission.mode }),
-      recovery: opts?.recovery,
-      recovery_continuation_id: opts?.recoveryContinuationId,
-      text: trimmed,
-      attachments: attachmentParts.length > 0 ? attachmentParts : undefined,
-      references: referenceParts.length > 0 ? referenceParts : undefined,
-      secrets: secretParts.length > 0 ? secretParts : undefined,
-    });
+    reachedSendPrompt = true;
+    const accepted = await sendPromptWithReceiptRetry(
+      () => client!.sendPrompt(sessionId, {
+        operation_id: operationId,
+        ...promptPayload,
+      }),
+      operationId,
+      () => isSameBackend() && opts?.shouldSend?.(client!) !== false,
+    );
     if (!isSameBackend()) {
       appStore.actions.removePendingSends(sessionId, [operationId]);
       settleObserved?.({
@@ -632,9 +649,6 @@ export async function sendChatPrompt(
         reason: "Backend connection changed.",
       });
       return;
-    }
-    if (accepted.operation_id !== operationId) {
-      throw new Error("Prompt receipt operation_id does not match the submitted operation.");
     }
     // A replayed terminal submission remains a failure.
     const retryHint = {
@@ -678,6 +692,12 @@ export async function sendChatPrompt(
       () => undefined,
     );
   } catch (err) {
+    if (
+      (isUncertainPromptReceiptError(err) && isSameBackend()) ||
+      (!reachedSendPrompt && retryIdentity.reused && (!backendRead || isSameBackend()))
+    ) {
+      retainPromptRetryOperationId(appStore, sessionId, promptFingerprint, operationId);
+    }
     settleObserved?.({
       kind: "rejected",
       sessionId,
