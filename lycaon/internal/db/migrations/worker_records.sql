@@ -85,6 +85,7 @@ CREATE TABLE worker_rounds (
     checkpoint_id TEXT,
     -- Null is unknown. An empty ID means the prepared base itself.
     start_checkpoint_id TEXT,
+    preparation_generation INTEGER NOT NULL DEFAULT 0 CHECK (preparation_generation >= 0),
     -- Capture sole use at upgrade, before a second job can release its reference.
     legacy_folder_holders INTEGER CHECK (legacy_folder_holders >= 0),
     PRIMARY KEY (worker_id, ordinal),
@@ -221,6 +222,8 @@ CREATE TABLE worker_workspace_preparations (
     created_at TEXT NOT NULL,
     -- The workspace lacks the result the worker was started on, because a rejection took it out.
     start_left_out INTEGER NOT NULL DEFAULT 0 CHECK (start_left_out IN (0, 1)),
+    lost_round_job_id TEXT NOT NULL DEFAULT '',
+    lost_lane_ref TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (worker_id, generation)
 ) STRICT, WITHOUT ROWID;
 

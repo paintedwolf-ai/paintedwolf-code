@@ -74,7 +74,7 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 		start.Valid = true
 	}
 	return s.casInTx(ctx, jobID, func(q *db.Queries) (int64, error) {
-		if err := q.BindWorkerRoundStart(ctx, db.BindWorkerRoundStartParams{JobID: jobID, StartCheckpointID: start}); err != nil {
+		if err := q.BindWorkerRoundStart(ctx, db.BindWorkerRoundStartParams{JobID: jobID, StartCheckpointID: start, PreparationRef: root}); err != nil {
 			return 0, err
 		}
 		return q.SetWorkerJobWorkspace(ctx, db.SetWorkerJobWorkspaceParams{

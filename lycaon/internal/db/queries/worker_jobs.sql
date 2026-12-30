@@ -750,3 +750,18 @@ WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
       json_type(m.tool_result_json, '$.worker_report') IS NOT NULL
       ELSE 1 END
 ORDER BY m.ord DESC LIMIT 1;
+
+-- name: ListWorkerJobsKeptInWorkspace :many
+SELECT id, ordinal, worker_id FROM worker_kept_workspaces
+WHERE workspace_relpath = CAST(sqlc.arg(workspace_relpath) AS TEXT)
+ORDER BY ordinal DESC, id;
+
+-- name: ListKeptWorkerWorkspaces :many
+SELECT id FROM (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY workspace_relpath ORDER BY ordinal DESC, id) AS place
+    FROM worker_kept_workspaces
+) WHERE place = 1 ORDER BY id;
+
+-- name: SettleWorkerJobKeptInWorkspace :execrows
+UPDATE worker_jobs SET merge_status = 'pending'
+WHERE id = ? AND id IN (SELECT id FROM worker_kept_workspaces);
