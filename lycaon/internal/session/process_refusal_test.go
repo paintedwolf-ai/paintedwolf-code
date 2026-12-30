@@ -320,8 +320,12 @@ func TestInterruptedToolProjectionRetainsIdentityAcrossRecoveryPaths(t *testing.
 			for _, tool := range []string{"read", "command", "http_request"} {
 				seedInterruptedTool(t, st, recorder, sess.ID, tool)
 			}
-			_, err = recorder.InterruptRunning(t.Context())
-			testutil.FailErr(t, "interrupt tool owners", err)
+			if scoped {
+				testutil.FailErr(t, "stop session tools", manager.Stops.Recovery.InterruptTools(t.Context(), sess.ID))
+			} else {
+				_, err = recorder.InterruptRunning(t.Context())
+				testutil.FailErr(t, "interrupt tool owners", err)
+			}
 			for range 2 {
 				if scoped {
 					err = manager.Stops.Recovery.ReconcileToolResults(t.Context(), sess.ID)
