@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"reflect"
+	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -115,13 +118,65 @@ type CommitObserver func([]TableWrite)
 
 var preUpdateOps = map[int32]string{9: "delete", 18: "insert", 23: "update"}
 
+var (
+	appDriverOnce sync.Once
+	appDriver     *sqlite.Driver
+	appDriverErr  error
+)
+
+func appSQLiteDriver() (*sqlite.Driver, error) {
+	appDriverOnce.Do(func() {
+		drv := &sqlite.Driver{}
+		if err := drv.RegisterDeterministicScalarFunction(
+			"unicode_lower",
+			1,
+			func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+				if len(args) != 1 || args[0] == nil {
+					return "", nil
+				}
+				switch v := args[0].(type) {
+				case string:
+					return strings.ToLower(v), nil
+				case []byte:
+					return strings.ToLower(string(v)), nil
+				default:
+					return strings.ToLower(fmt.Sprint(v)), nil
+				}
+			},
+		); err != nil {
+			appDriverErr = fmt.Errorf("register unicode_lower function: %w", err)
+			return
+		}
+		appDriver = drv
+	})
+	return appDriver, appDriverErr
+}
+
+type appDriverConnector struct {
+	drv *sqlite.Driver
+	dsn string
+}
+
+func (c appDriverConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return c.drv.Open(c.dsn)
+}
+
+func (c appDriverConnector) Driver() driver.Driver { return c.drv }
+
 // openCounted opens dsn with every statement counted, and its commits
 // reported to observe when set.
 func openCounted(dsn string, observe CommitObserver) (*sql.DB, error) {
-	inner, err := sqlite.NewConnector(dsn)
+	if _, err := sqlite.NewConnector(dsn); err != nil {
+		return nil, err
+	}
+	drv, err := appSQLiteDriver()
 	if err != nil {
 		return nil, err
 	}
+	inner := appDriverConnector{drv: drv, dsn: dsn}
 	return sql.OpenDB(workConnector{inner: boundedConnector{inner, descriptors.Primary}, observe: observe}), nil
 }
 

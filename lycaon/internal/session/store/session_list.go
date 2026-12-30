@@ -50,7 +50,7 @@ func (q SummaryQuery) effectiveLimit() int {
 func (q SummaryQuery) sortExpression() string {
 	switch q.Sort {
 	case api.SessionListSortTitle:
-		return "lower(COALESCE(s.title, ''))"
+		return "unicode_lower(COALESCE(s.title, ''))"
 	case api.SessionListSortCreated:
 		return "s.created_at"
 	case api.SessionListSortPin:
@@ -99,7 +99,7 @@ func sessionSummaryFilter(q SummaryQuery) (string, []any) {
 	s.project_id = ?
 	AND s.parent_session_id IS NULL
 	AND ` + archived + pinned + `
-	AND (? = '' OR lower(COALESCE(s.title, '')) LIKE '%' || lower(?) || '%' ESCAPE '\')`,
+	AND (? = '' OR unicode_lower(COALESCE(s.title, '')) LIKE '%' || unicode_lower(?) || '%' ESCAPE '\')`,
 		[]any{strings.TrimSpace(q.ProjectID), needle, needle}
 }
 
