@@ -209,6 +209,7 @@ func TestRestartBeforeRetryRecoversRefusedEndAsUnknownAndPreservesCommitted(t *t
 	if !wrote {
 		t.Fatal("expected committed end to write 1 row")
 	}
+	beforeCommitted := readTerminal(t, database, "committed")
 
 	// Simulate host restart BEFORE any retry succeeds: drop trigger and open a fresh Store
 	// with a new incarnation against the same persisted DB.
@@ -225,16 +226,19 @@ func TestRestartBeforeRetryRecoversRefusedEndAsUnknownAndPreservesCommitted(t *t
 	if gotRefused.outcome != string(processruns.OutcomeLost) ||
 		gotRefused.subState != string(processruns.SubStateLost) ||
 		gotRefused.reason != string(processruns.ReasonEndUnknown) ||
+		gotRefused.exitCode.Valid ||
 		gotRefused.endedAt != "" {
-		t.Fatalf("recovered refused row = %+v, want lost/lost/end_unknown with empty ended_at", gotRefused)
+		t.Fatalf("recovered refused row = %+v, want lost/lost/end_unknown with no exit code and empty ended_at", gotRefused)
 	}
 
 	// Committed run must remain intact across restart and recovery.
 	gotCommitted := readTerminal(t, database, "committed")
 	if gotCommitted.outcome != string(processruns.OutcomeSucceeded) ||
 		gotCommitted.subState != string(processruns.SubStateExited) ||
+		!gotCommitted.exitCode.Valid ||
 		gotCommitted.exitCode.Int64 != 0 ||
-		gotCommitted.endedAt != timelayout.Format(committedEnd.At) {
-		t.Fatalf("committed row altered by recovery: %+v", gotCommitted)
+		gotCommitted.endedAt != timelayout.Format(committedEnd.At) ||
+		gotCommitted != beforeCommitted {
+		t.Fatalf("committed row altered by recovery: got=%+v before=%+v", gotCommitted, beforeCommitted)
 	}
 }
