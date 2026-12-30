@@ -308,6 +308,10 @@ func TestCompletionDeliveryRespectsTerminationReasonRouting(t *testing.T) {
 	f := &completionFixture{}
 	service := newCompletionFixtureService(t, f)
 	service.SetLoop(f, f)
+	var endedProjects []string
+	service.SetCommandEnded(func(_ context.Context, projectID string) {
+		endedProjects = append(endedProjects, projectID)
+	})
 	now := time.Now()
 
 	for _, teardownReason := range []bgprocess.TerminationReason{
@@ -319,6 +323,7 @@ func TestCompletionDeliveryRespectsTerminationReasonRouting(t *testing.T) {
 	} {
 		service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 			SessionID:         "session",
+			ProjectID:         "proj-1",
 			Handle:            "h-" + string(teardownReason),
 			OriginTool:        "command",
 			TerminationReason: teardownReason,
@@ -328,9 +333,13 @@ func TestCompletionDeliveryRespectsTerminationReasonRouting(t *testing.T) {
 	if len(f.emitted) != 0 || len(f.wakes) != 0 {
 		t.Fatalf("teardown completions delivered to session: emitted=%v wakes=%v", f.emitted, f.wakes)
 	}
+	if len(endedProjects) != 5 {
+		t.Fatalf("suppressed teardown completions notified commandEnded %d times, want 5 so queued chats can start", len(endedProjects))
+	}
 
 	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 		SessionID:         "session",
+		ProjectID:         "proj-1",
 		Handle:            "h-agent",
 		OriginTool:        "command",
 		TerminationReason: bgprocess.TerminationStoppedByAgent,
@@ -338,6 +347,9 @@ func TestCompletionDeliveryRespectsTerminationReasonRouting(t *testing.T) {
 	})
 	if len(f.emitted) != 0 {
 		t.Fatalf("stopped_by_agent emitted unrequested completion kick: %v", f.emitted)
+	}
+	if len(endedProjects) != 6 {
+		t.Fatalf("stopped_by_agent did not notify commandEnded to release queued chats: got %d", len(endedProjects))
 	}
 
 	for _, liveReason := range []bgprocess.TerminationReason{
