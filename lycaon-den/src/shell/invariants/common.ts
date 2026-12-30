@@ -2,7 +2,7 @@ import {
   loadTypeScriptCorpus,
   type TypeScriptSourceFile,
 } from "../../test/source-corpus.ts";
-import { execSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
@@ -67,11 +67,17 @@ export function rgMatches(
     "**/*.test.*",
   ],
 ): string[] {
-  const excludes = excludeGlobs.map((g) => `-g '!${g}'`).join(" ");
-  const out = execSync(
-    `rg -n '${pattern}' "${roots}" ${excludes} 2>/dev/null || true`,
-    { encoding: "utf8" },
-  ).trim();
+  const args = ["-n", pattern, roots, ...excludeGlobs.flatMap((g) => ["-g", `!${g}`])];
+  const result = spawnSync("rg", args, { encoding: "utf8" });
+  if (result.error) {
+    throw new Error(`rg failed for ${roots}: ${result.error.message}`);
+  }
+  if (result.status !== 0 && result.status !== 1) {
+    throw new Error(
+      `rg exited with status ${String(result.status)} for ${roots}: ${(result.stderr || "").trim()}`,
+    );
+  }
+  const out = (result.stdout || "").trim();
   if (!out) return [];
   return out.split("\n").filter((line) => line.length > 0);
 }
