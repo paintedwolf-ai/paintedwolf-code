@@ -32,6 +32,11 @@ func (k ClaimKind) ReleasedWithWorkerResult() bool {
 	return k == ClaimActiveView || k == ClaimCheckpoint || k == ClaimStackedChild
 }
 
+// OutlivesWorkers reports which claims remain after every worker is released.
+func (k ClaimKind) OutlivesWorkers() bool {
+	return k == ClaimPromotion || k == ClaimUnresolvedSettlement
+}
+
 // RetentionClaim pins checkpoint manifests, parent chains, blobs, and private Git objects.
 type RetentionClaim struct {
 	FormatVersion int       `json:"format_version"`
