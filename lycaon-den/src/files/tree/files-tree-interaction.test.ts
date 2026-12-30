@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
+import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
+import { setProjectFilesRevealRequest } from "./project-files-reveal.ts";
 import { filesControllerFixture } from "../../test/files-controller-fixture.ts";
 import { createFilesTreeInteraction } from "./files-tree-interaction.ts";
 import { applyFilesBufferDraft } from "../documents/project-files-buffer-io.ts";
@@ -28,19 +30,20 @@ function fixture(initialChatId = "chat") {
   const browse = vi.fn().mockResolvedValue({ entries: [] }); const create = vi.fn().mockImplementation(async (_project, request: { path: string }) => ({ path: request.path }));
   Object.assign(f.client, { browseProjectSource: browse, createProjectSourceEntry: create });
   const [settled, setSettled] = createSignal(false);
+  const [workspaceId, setWorkspaceId] = createSignal("workspace");
   const stage = document.createElement("div");
   const options = {
     props: { projectId: f.projectId }, scope: { ...f.scope, sourceSessionId: chatId, lifecycleHooks: () => ({
       guardDirtyUnderPath: async () => "proceed" as const, confirmChange: vi.fn(), openFile: vi.fn(), rootLabelFor: () => "Root" }), copyAbsolutePathRef: vi.fn(), copyRelativePathRef: vi.fn() },
     directoryEntries: () => [], confirmDirectoryChange: vi.fn(), observeDirectory: vi.fn(() => vi.fn()),
-    workspaceSettled: settled, filesWorkspaceId: () => "workspace", mountedTreeWorkspace: () => "workspace", scopeMarksVersion: () => 0,
+    workspaceSettled: settled, filesWorkspaceId: workspaceId, mountedTreeWorkspace: workspaceId, scopeMarksVersion: () => 0,
     stageEl: () => stage, showFilesTree: vi.fn(), setDeleteGuard: vi.fn(), requestCloseTab: vi.fn(), requestCloseFamily: vi.fn(), openFilesList: vi.fn(),
     editorContextActions: () => ({ editorSymbol: { target: { kind: "missing" as const, reason: "range" as const }, rename: vi.fn(), goToDefinition: vi.fn() } }), openReviewRowFile: vi.fn(), runFileRevert: vi.fn().mockResolvedValue(undefined),
   } satisfies Parameters<typeof createFilesTreeInteraction>[0];
   const interaction = createRoot(dispose => { disposers.push(dispose); return createFilesTreeInteraction(options); });
   const tree = { startCreate: vi.fn(), confirmChange: vi.fn(), revealPath: vi.fn(), collapseAll: vi.fn(), expandAll: vi.fn() } satisfies FilesTreeHandle;
   interaction.setTreeHandle(tree);
-  return { ...f, options, interaction, tree, setSettled, setChatId, browse, create, stage };
+  return { ...f, options, interaction, tree, setSettled, setWorkspaceId, setChatId, browse, create, stage };
 }
 
 it("resolves creation targets from folders, files, and the project root", () => {
@@ -80,12 +83,60 @@ it("observes selected directories only after settlement and releases them", () =
 });
 
 it("uses project and chat addresses for browse and create, then records lifecycle history", async () => {
-  const f = fixture(); await f.interaction.browse("root", "src");
+  const f = fixture();
+  adoptFilesWorkspaceRoots(f.projectId, {
+    workspace_id: "workspace",
+    session_scoped: false,
+    roots: [{
+      id: "root",
+      path: "/repo",
+      branch_id: "",
+      watch: { state: "live", recursive: true, unwatched_directories: 0 },
+    }],
+    outside_root_id: "outside",
+    inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
+  });
+  await f.interaction.browse("root", "src");
   expect(f.browse).toHaveBeenCalledWith(f.projectId, { rootId: "root", dir: "src" }, "chat");
   expect(await f.interaction.createEntry("file", "root", "src/new.ts")).toBe("src/new.ts");
   expect(await f.interaction.createEntry("folder", "root", "src/new")).toBe("src/new");
-  expect(f.create).toHaveBeenCalledWith(f.projectId, expect.objectContaining({ root_id: "root", path: "src/new.ts", kind: "file" }), "chat");
+  expect(f.create).toHaveBeenCalledWith(f.projectId, expect.objectContaining({ root_id: "root", path: "src/new.ts", kind: "file" }), "chat", { checkoutTarget: "project" });
   expect(history.noteLifecycleChange.mock.calls).toEqual([["Created file new.ts"], ["Created folder new"]]);
+});
+
+it("waits to reveal a checkout-bound file while checkout is unknown, then reveals once when it becomes known", () => {
+  const f = fixture();
+  f.setSettled(true);
+  flush();
+  setProjectFilesRevealRequest({
+    projectId: f.projectId,
+    rootId: "root",
+    path: "src/linked.ts",
+    isDir: false,
+    worktreeId: "wt-linked",
+  });
+  flush();
+  expect(f.tree.revealPath).not.toHaveBeenCalled();
+
+  adoptFilesWorkspaceRoots(f.projectId, {
+    workspace_id: "ws-linked",
+    session_scoped: false,
+    roots: [{
+      id: "root",
+      path: "/repo-linked",
+      branch_id: "worktree:wt-linked",
+      worktree_id: "wt-linked",
+      watch: { state: "live", recursive: true, unwatched_directories: 0 },
+    }],
+    outside_root_id: "outside",
+    inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
+  });
+  f.setWorkspaceId("ws-linked");
+  flush();
+  expect(f.tree.revealPath).toHaveBeenCalledExactlyOnceWith("root", "src/linked.ts", false);
+  f.interaction.setTreeHandle(f.tree);
+  flush();
+  expect(f.tree.revealPath).toHaveBeenCalledOnce();
 });
 
 it("guards dirty paths and projects confirmed changes into the tree", async () => {

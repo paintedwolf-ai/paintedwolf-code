@@ -492,7 +492,8 @@ describe("ProjectFilesView tab commands follow the aim", () => {
       expect(client.openEditorDocument).toHaveBeenCalledWith(
         PROJECT,
         expect.objectContaining({ path: "b.ts" }),
-        expect.anything(),
+        "session-aim",
+        { checkoutTarget: "project" },
       ),
     );
     expect(invokeCommand("files.closeTab")).toBe("ran");
@@ -519,7 +520,7 @@ describe("ProjectFilesView tab commands follow the aim", () => {
     await paint("a.ts");
     reveal("b.ts");
     await waitFor(() => expect(client.openEditorDocument).toHaveBeenCalledWith(
-      PROJECT, expect.objectContaining({ path: "b.ts" }), expect.anything(),
+      PROJECT, expect.objectContaining({ path: "b.ts" }), "session-aim", { checkoutTarget: "project" },
     ));
 
     expect(invokeCommand("files.closeTab")).toBe("ran");

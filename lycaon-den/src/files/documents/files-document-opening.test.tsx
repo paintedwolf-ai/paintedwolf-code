@@ -7,6 +7,7 @@ import { render, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
+import { adoptDocumentProjectFolder } from "../source/project-checkout-test-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { receiveOpenedEditorDocument, editorReplica, evictEditorDocument, resetEditorDocumentsForTests, resolveEditorDocument } from "./editor-document.ts";
 import { createFilesEditorSynchronization } from "../editor/files-editor-synchronization.ts";
@@ -20,6 +21,7 @@ afterEach(() => { resetEditorDocumentsForTests(); resetProjectFilesForTests(); }
 
 function setup(overrides = {}, reachable = () => true) {
   const host = new DocumentFixture();
+  adoptDocumentProjectFolder(host.wire);
   const open = vi.fn(async () => host.snapshot());
   const observe = vi.fn(async () => host.snapshot());
   const client = stubClient({ openEditorDocument: open, syncEditorDocument: host.sync,
@@ -59,6 +61,7 @@ describe("opening loaded files into collaborative documents", () => {
     const fixtures = Array.from({ length: 20 }, (_, index) => new DocumentFixture("base", {
       id: `document-${index}`, file_id: `file-${index}`, path: `file-${index}.txt`,
     }));
+    adoptDocumentProjectFolder(fixtures[0]!.wire);
     const keys = fixtures.map(host => {
       const key = openFilesBuffer(host.wire.project_id, { rootId: host.wire.root_id, rootLabel: "root", path: host.wire.path, intent: "permanent" });
       return applyFilesBufferLoad(host.wire.project_id, key, { file_id: host.wire.file_id, version_id: "", workspace_id: host.wire.workspace_id,

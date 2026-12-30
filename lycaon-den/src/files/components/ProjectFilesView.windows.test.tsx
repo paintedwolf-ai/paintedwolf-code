@@ -114,10 +114,10 @@ describe("ProjectFilesView stage chrome", () => {
     );
     window.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 
-    expect(onOpenInNewWindow).toHaveBeenCalledWith(buffer.key, {
+    await waitFor(() => expect(onOpenInNewWindow).toHaveBeenCalledWith(buffer.key, {
       x: 700,
       y: 420,
-    });
+    }));
     flush();
     expect(screen.queryByTestId("files-tab-pull-preview")).toBeNull();
     await waitFor(() => {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { publishProjectFolders } from "../source/project-checkout-test-fixture.ts";
 import { required } from "../../test/at.ts";
 import "../../test/document-outbox-fixture.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
@@ -148,6 +149,7 @@ describe("closing files tabs", () => {
   beforeEach(() => {
     resetProjectFilesForTests();
     resetEditorDocumentsForTests();
+    publishProjectFolders(PROJECT, "root-1");
     connect();
   });
   afterEach(() => {

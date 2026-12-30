@@ -4,6 +4,7 @@ import (
 	"maps"
 	"math"
 	"math/rand/v2"
+	"net/http"
 	"net/url"
 	"regexp"
 	"regexp/syntax"
@@ -76,10 +77,15 @@ func freshValue(schema *openapi3.Schema) string {
 	return uuid.NewString()
 }
 
-// requiredQuery answers every required query parameter.
+// requiredQuery answers every required query parameter. Writes also name the
+// project's own checkout: they need checkout_target or worktree_id, a choice
+// the contract cannot mark required.
 func (v *conformanceValues) requiredQuery(op *conformanceOp) url.Values {
 	query := url.Values{}
 	for _, p := range op.Query {
+		if p.Name == "checkout_target" && op.Method != http.MethodGet {
+			query.Set(p.Name, "project")
+		}
 		if p.Required {
 			for _, value := range v.queryValues(p) {
 				query.Add(p.Name, value)

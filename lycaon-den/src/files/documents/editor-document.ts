@@ -1,7 +1,6 @@
 import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
-import { isOutsideRoot } from "../source/outside-namespace.ts";
-import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
-import { activeProjectWorktreeIds, bufferCheckoutWorktreeId, linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
+import { outsideFileId } from "../source/outside-namespace.ts";
+import { linkedCheckoutWorktreeId, openByCheckout } from "../source/files-checkout-scope.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { EditorEditingBlock } from "./editor-draft.ts";
 import { applyFilesBufferDocumentStatus, projectFilesState, registerFilesBufferReplicaReader, suspendFilesBufferContent, type FileBuffer, type LoadedDocumentText } from "./files-buffer-state.ts";
@@ -258,15 +257,14 @@ async function openReplica(projectId: string, buffer: EditorDraft, connection: C
   const sessionId = connection?.sessionId();
   await prepareClientIdentity();
   const decodeAs = buffer.encoding === SOURCE_ENCODING.UTF_16LE || buffer.encoding === SOURCE_ENCODING.UTF_16BE ? buffer.encoding : undefined;
-  const worktreeId = bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
+  const fileId = outsideFileId(projectId, buffer);
   const openByAddress = () => {
     const req = {
       path: buffer.path, root_id: buffer.rootId,
-      ...(buffer.fileId && isOutsideRoot(projectId, buffer.rootId) ? { file_id: buffer.fileId } : {}),
+      ...(fileId ? { file_id: fileId } : {}),
       client_id: clientIdentity(), ...(decodeAs ? { decode_as: decodeAs } : {}),
     };
-    return recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
-      client.openEditorDocument(projectId, req, sessionId, ids ? { worktreeId: ids } : { checkoutTarget: "project" }));
+    return openByCheckout(projectId, buffer, fileId, target => client.openEditorDocument(projectId, req, sessionId, target));
   };
   let document: EditorDocument;
   if (buffer.documentId) {

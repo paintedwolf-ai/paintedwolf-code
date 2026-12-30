@@ -28,6 +28,7 @@ import {
   editorDocumentFixtureFor,
   editorProps,
   loadedBuffer,
+  sourceWorkspace,
 } from "../components/project-files-view-test-harness.ts";
 import { type DocumentReplica } from "../documents/document-replica.ts";
 import {
@@ -42,6 +43,7 @@ import {
 } from "../documents/files-buffer-state.ts";
 import { applyFilesBufferEditorDocument } from "../documents/project-files-buffer-io.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
+import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
 import { FilesEditor } from "./FilesEditor.tsx";
 import { getFilesEditorView, getFilesEditorViewDoc } from "./files-editor-host.ts";
 import { applyBufferReveal } from "./files-editor-reveal.ts";
@@ -67,6 +69,7 @@ async function openAndAttachDocumentReplica(
   replica: DocumentReplica;
   fixture: ReturnType<typeof editorDocumentFixtureFor>;
 }> {
+  adoptFilesWorkspaceRoots(PROJECT, sourceWorkspace());
   const fixture = editorDocumentFixtureFor(PROJECT, buf.rootId, buf.path);
   const client = stubClient({
     openEditorDocument: async () => fixture.snapshot(),

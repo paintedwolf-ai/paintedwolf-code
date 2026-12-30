@@ -1,10 +1,12 @@
 import "../../test/document-outbox-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSourceReadResponse } from "../../api/types.ts";
 import { documentResidency, DOCUMENT_MEMORY_BUDGET, windowDocumentBudget } from "../documents/document-residency.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { clearFilesStoresForTests } from "../documents/files-buffer-state.ts";
+import { adoptFilesWorkspaceRoots } from "./adopt-files-workspace-roots.ts";
 import { recordOutsideRoot } from "./outside-namespace.ts";
 import { openFileBufferSource, readFileBufferSource } from "./files-source-read.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
@@ -77,6 +79,15 @@ describe("Source reads with remembered encoding", () => {
 
 
 describe("file acquisition", () => {
+  beforeEach(() => {
+    adoptFilesWorkspaceRoots("p1", {
+      workspace_id: "workspace-1", session_scoped: false, outside_root_id: "outside",
+      roots: [{ id: "r1", path: "/repo", branch_id: "", watch: { state: "live", recursive: true, unwatched_directories: 0 } }],
+      inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
+    });
+  });
+  afterEach(clearFilesStoresForTests);
+
   it("opens a known working file as its host document in one request", async () => {
     const fixture = new DocumentFixture("hello", { project_id: "p1", root_id: "r1", path: "wide.txt" });
     const openEditorDocument = vi.fn(async () => fixture.snapshot());
@@ -86,7 +97,7 @@ describe("file acquisition", () => {
     expect(result.source).toMatchObject({ root_id: "r1", path: "wide.txt", writable: true, binary: false });
     expect(openEditorDocument).toHaveBeenCalledExactlyOnceWith("p1", {
       root_id: "r1", path: "wide.txt", client_id: expect.any(String),
-    }, "s1");
+    }, "s1", { checkoutTarget: "project" });
   });
   it("preserves an outside file's identity when falling back from the editor", async () => {
     const project = "p-outside", root = "outside", fileId = "file-1";
@@ -97,7 +108,7 @@ describe("file acquisition", () => {
       rootId: root, path: "home/me/diagram.png", fileId, encoding: null,
     });
     result.reservation?.release();
-    expect(openEditorDocument).toHaveBeenCalledExactlyOnceWith(project, { file_id: fileId, client_id: "window" }, undefined);
+    expect(openEditorDocument).toHaveBeenCalledExactlyOnceWith(project, { file_id: fileId, client_id: "window" }, undefined, { checkoutTarget: "project" });
     expect(getProjectSource).toHaveBeenCalledExactlyOnceWith(project, "home/me/diagram.png", expect.objectContaining({ fileId }));
   });
   it.each(["source_binary", "source_content_too_large", "source_read_only"] as const)("reads a file the host refuses as a document (%s) as source", async (code) => {

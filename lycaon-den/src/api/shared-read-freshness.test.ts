@@ -540,7 +540,7 @@ describe("connection-scoped shared read freshness", () => {
     const stale = client.getProject("p1");
     await vi.waitFor(() => expect(releaseFirstGet).toBeTypeOf("function"));
 
-    await client.deleteProjectSource("p1", "src/removed.ts", { operationId: "op-delete-1" });
+    await client.deleteProjectSource("p1", "src/removed.ts", { operationId: "op-delete-1", checkoutTarget: "project" });
     const freshPromise = client.getProject("p1");
     expect(getCalls).toBe(2);
     const fresh = await freshPromise;

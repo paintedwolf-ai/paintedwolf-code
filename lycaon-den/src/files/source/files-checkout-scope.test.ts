@@ -8,7 +8,8 @@ import { writeFileContent } from "../commands/file-mutations.ts";
 import { renameSourcePath } from "../commands/project-files-lifecycle.ts";
 import { applyProjectSourceHistory } from "../history/project-files-history.ts";
 import { createFileDocumentCommands } from "../documents/file-document-commands.ts";
-import { adoptFilesWorkspaceRoots, projectFilesState } from "../documents/files-buffer-state.ts";
+import { adoptFilesWorkspaceRoots } from "./adopt-files-workspace-roots.ts";
+import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
 import {
   activeProjectWorktreeIds,
@@ -124,7 +125,13 @@ describe("picked worktree ids for requests", () => {
     resetProjectFilesForTests();
     adoptFilesWorkspaceRoots("proj-open", {
       workspace_id: "ws-wt",
-      roots: [{ id: "r1", label: "repo", path: "/wt", is_primary: true, kind: "attached", branch_id: "worktree:wt-7", worktree_id: "wt-7" }],
+      session_scoped: false,
+      outside_root_id: "outside",
+      inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
+      roots: [{
+        id: "r1", path: "/wt", branch_id: "worktree:wt-7", worktree_id: "wt-7",
+        watch: { state: "live", recursive: true, unwatched_directories: 0 },
+      }],
     });
     commands.openCurrentProjectFile(previewBuf);
     const knownOpened = Object.values(projectFilesState("proj-open").byKey)[0];

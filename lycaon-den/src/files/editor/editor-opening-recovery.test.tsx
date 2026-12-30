@@ -7,6 +7,7 @@ import { createSignal } from "solid-js";
 import { render, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocumentFixture } from "../../test/document-fixture.ts";
+import { adoptDocumentProjectFolder } from "../source/project-checkout-test-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
@@ -22,6 +23,7 @@ afterEach(() => { resetEditorDocumentsForTests(); resetProjectFilesForTests(); }
 
 function fixture(overrides: Partial<LycaonClient> = {}) {
   const host = new DocumentFixture();
+  adoptDocumentProjectFolder(host.wire);
   const project = host.wire.project_id;
   let key = openFilesBuffer(project, { rootId: host.wire.root_id, rootLabel: "root", path: host.wire.path, intent: "permanent" });
   key = applyFilesBufferLoad(project, key, { file_id: host.wire.file_id, version_id: "", workspace_id: host.wire.workspace_id,

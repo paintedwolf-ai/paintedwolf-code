@@ -1,7 +1,7 @@
 import type { CheckoutWriteTarget } from "../../api/http.ts";
 import { findInventoryWorktree, worktreeChoiceScope } from "../../components/git/worktree-inventory.ts";
 export type { CheckoutWriteTarget };
-import { WORKTREE_KIND_LABELS } from "../../components/git/git-worktree-inspection.ts";
+import { recoverPickRefusal, WORKTREE_KIND_LABELS } from "../../components/git/git-worktree-inspection.ts";
 import { projectFilesStateIfPresent, type FileBuffer, type WorkspaceRootCheckout } from "../documents/files-buffer-state.ts";
 
 /** Reactive picked worktree ids of a project for the window's current chat, published by the window scope. */
@@ -92,7 +92,7 @@ export function linkedCheckoutWorktreeId(
   return worktreeIdFromBranchId(target?.branchId);
 }
 
-type BufferAddress = Pick<FileBuffer, "rootId" | "branchId" | "worktreeId">;
+type BufferAddress = Pick<FileBuffer, "rootId" | "branchId" | "worktreeId" | "checkoutUnavailable">;
 
 /** A tab can point to another checkout of a root while the tree stays put. */
 export function isDisplayedRootCheckout(projectId: string, buffer: BufferAddress): boolean {
@@ -104,8 +104,9 @@ export function isDisplayedRootCheckout(projectId: string, buffer: BufferAddress
 
 /** A path read carries the whole displayed workspace, but only the tab's checkout is required on retry. */
 export function bufferReadScope(projectId: string, buffer: BufferAddress) {
+  if (buffer.checkoutUnavailable) throw new Error("The file’s checkout is no longer available.");
   const displayed = isDisplayedRootCheckout(projectId, buffer);
-  const checkoutId = singleCheckoutWorktreeId(bufferCheckoutWorktreeId(projectId, buffer)) ?? undefined;
+  const checkoutId = singleCheckoutWorktreeId(resolveBufferWriteTarget(projectId, buffer)?.worktreeId) ?? undefined;
   const roots = projectFilesStateIfPresent(projectId)?.rootCheckouts;
   if (buffer.branchId === "" && !checkoutId && (!displayed || !roots?.[buffer.rootId])) {
     throw new Error("The project folder checkout is not available yet. Refresh and try again.");
@@ -120,6 +121,30 @@ export function bufferReadScope(projectId: string, buffer: BufferAddress) {
   }
   const selected = [...ids];
   return { checkoutId, worktreeIds: selected.length > 1 ? selected : selected[0] };
+}
+
+/** A refused pick for another repository can be dropped, but the file's own checkout must survive. */
+export function readByPath<T>(projectId: string, buffer: BufferAddress, read: (ids?: string | readonly string[]) => Promise<T>) {
+  const { checkoutId, worktreeIds } = bufferReadScope(projectId, buffer);
+  return recoverPickRefusal("read", { projectId, worktreeIds }, (ids) => {
+    if (checkoutId && !(typeof ids === "string" ? ids === checkoutId : ids?.includes(checkoutId))) {
+      throw new Error("The file’s checkout is no longer available.");
+    }
+    return read(ids);
+  });
+}
+
+/** Outside files are addressed by their project file ID. Path opens need a known checkout. */
+export function openByCheckout<T>(
+  projectId: string,
+  buffer: BufferAddress,
+  outsideId: string | undefined,
+  open: (target: CheckoutWriteTarget) => Promise<T>,
+) {
+  if (outsideId) return open({ checkoutTarget: "project" });
+  const target = resolveBufferWriteTarget(projectId, buffer);
+  if (!target) throw new Error(UNKNOWN_CHECKOUT_WRITE_ERROR);
+  return readByPath(projectId, buffer, ids => open(ids ? { worktreeId: ids } : target));
 }
 
 /**
