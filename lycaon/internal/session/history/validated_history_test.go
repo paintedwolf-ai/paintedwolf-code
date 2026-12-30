@@ -2108,7 +2108,7 @@ func TestOmissionsExcludeRewoundMessagesAcrossCuts(t *testing.T) {
 			_, raw, _ := strings.Cut(row.Content, "recall(history=")
 			var query recall.HistoryRequest
 			testutil.FailErr(t, "decode recovery call", json.NewDecoder(strings.NewReader(raw)).Decode(&query))
-			req := recall.Request{Caller: recall.Caller{SessionID: sess.ID}, History: &query, Limit: 1}
+			req := recall.Request{Caller: recall.Caller{SessionID: sess.ID, ProjectID: sess.ProjectID}, History: &query, Limit: 1}
 			var ids, expected []string
 			for _, stored := range all {
 				if stored.Ord >= from && stored.Ord <= through {
