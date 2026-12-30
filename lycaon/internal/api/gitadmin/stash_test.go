@@ -86,9 +86,13 @@ func postStashRequest(t *testing.T, h *Handler, projID, repoID string, payload w
 type interleavingStashManager struct {
 	*git.Manager
 	afterApply func()
+	dropErr    error
 }
 
 func (m *interleavingStashManager) Operate(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error) {
+	if req.Kind == "stash" && req.Action == "drop" && m.dropErr != nil {
+		return git.OperationResult{Status: git.OperationFailed}, m.dropErr
+	}
 	res, err := m.Manager.Operate(ctx, dir, req)
 	if err == nil && res.Status.Succeeded() && req.Kind == "stash" && req.Action == "apply" && m.afterApply != nil {
 		m.afterApply()
@@ -253,6 +257,39 @@ func TestHandleGitStashFailureCarriesActionAndCompletedStep(t *testing.T) {
 	}
 	if strings.Contains(popAfterApplyBody.Message, "save the working changes") {
 		t.Fatalf("partial pop still claims stash save failed: %q", popAfterApplyBody.Message)
+	}
+}
+
+func TestHandleGitStashPopPreservesCompletedStepOnGuardError(t *testing.T) {
+	dir, mgr := initRealGitRepoForTest(t)
+	proj := &project.Project{
+		ID:    "proj-pop-guard",
+		Name:  "PopGuard",
+		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
+	}
+	repos := git.DiscoverRepos(t.Context(), proj.SourceRoots())
+	if len(repos) != 1 {
+		t.Fatalf("expected 1 repo, got %d", len(repos))
+	}
+	testutil.FailErr(t, "write stashed change", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("popped-content\n"), 0o644))
+	testutil.FailErr(t, "create stash", mgr.Stash(t.Context(), dir, "pop-guard"))
+
+	h := &Handler{
+		ProjectRegistry: &stubProjectRegistry{project: proj},
+		Board:           &board.SnapshotBuilder{Git: mgr},
+		git:             mgr,
+		stashOps:        &interleavingStashManager{Manager: mgr, dropErr: git.ErrExpectedHeadMismatch},
+		responses:       &httpio.Responder{Notices: loadNoticeCatalogForTest(t), Logger: slog.Default()},
+	}
+
+	w := postStashRequest(t, h, proj.ID, repos[0].ID, wire.GitStashRequest{Action: "pop"})
+	if w.Code != wire.ApiErrorCodeGitStateChanged.HTTPStatus() {
+		t.Fatalf("HandleGitStash pop guard error status = %d, want %d (body=%s)", w.Code, wire.ApiErrorCodeGitStateChanged.HTTPStatus(), w.Body.String())
+	}
+	var body wire.ErrorResponse
+	testutil.FailErr(t, "decode guard error", json.Unmarshal(w.Body.Bytes(), &body))
+	if body.Details["action"] != "pop" || body.Details["completed_step"] != "apply" {
+		t.Fatalf("pop guard error details = %#v, want action=pop and completed_step=apply", body.Details)
 	}
 }
 

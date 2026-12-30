@@ -364,11 +364,11 @@ func writeCheckoutMutationError(
 ) {
 	switch {
 	case errors.Is(err, worktrees.ErrCheckoutNotFound):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeNotFound, WorktreeNotFoundMsg)
+		s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeNotFound, details, WorktreeNotFoundMsg)
 	case errors.Is(err, worktrees.ErrCheckoutRetired), errors.Is(err, worktrees.ErrCheckoutUnavailable):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, WorktreeUnavailableMsg)
+		s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeUnavailable, details, WorktreeUnavailableMsg)
 	case errors.Is(err, git.ErrExpectedHeadMismatch):
-		s.responses.Fail(w, wire.ApiErrorCodeGitStateChanged, GitStateChangedMsg)
+		s.responses.FailDetails(w, wire.ApiErrorCodeGitStateChanged, details, GitStateChangedMsg)
 	default:
 		s.gitCommandFailedDetails(w, r, fallbackCode, details, fallbackMessage, err)
 	}
