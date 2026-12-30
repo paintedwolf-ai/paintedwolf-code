@@ -302,10 +302,10 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 	// Listed closed workers must rank ahead of working workers (matching workerroster.priority).
 	var closedRank, workingRank *int64
 	for _, r := range rawRows {
-		if r.State == string(api.WorkerStateClosed) && closedRank == nil {
+		if r.State == api.WorkerStateClosed && closedRank == nil {
 			closedRank = r.AttentionRank
 		}
-		if r.State == string(api.WorkerStateWorking) && workingRank == nil {
+		if r.State == api.WorkerStateWorking && workingRank == nil {
 			workingRank = r.AttentionRank
 		}
 	}
