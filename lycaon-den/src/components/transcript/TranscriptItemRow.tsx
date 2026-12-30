@@ -364,8 +364,7 @@ export function TranscriptItemRow(props: {
         {(blueprintItem) => {
           const blueprintPath = blueprintItem.meta.blueprint_path;
           const blueprintState = props.blueprint;
-          const wireContent = blueprintItem.content;
-          const loadedContent = blueprintState?.blueprintContentFor(blueprintPath);
+          const content = createMemo(() => blueprintState?.blueprintContentFor(blueprintPath) ?? blueprintItem.content);
           return (
             <BlueprintCard
               anchorId={blueprintItem.key}
@@ -373,7 +372,7 @@ export function TranscriptItemRow(props: {
               entryKey={blueprintItem.key}
               view={blueprintItem.view}
               blueprintName={blueprintItem.meta.blueprint_title}
-              content={loadedContent ?? wireContent}
+              content={content()}
               loading={blueprintState?.blueprintLoadingFor(blueprintPath) ?? false}
               warning={blueprintState?.blueprintWarningFor(blueprintPath) ?? null}
               projectId={props.projectId}
@@ -388,7 +387,7 @@ export function TranscriptItemRow(props: {
               }}
               onApprove={() =>
                 blueprintState?.approve(blueprintPath, {
-                  reviewedContent: loadedContent ?? wireContent,
+                  reviewedContent: content(),
                 })
               }
               onReject={() => {
