@@ -218,7 +218,7 @@ func undecidedOverlaysUseTheView(r *invariants.Run) {
 		}
 		for _, match := range pendingMergeStatusPredicate.FindAllStringIndex(f.Text(), -1) {
 			file := "lycaon/internal/" + f.Rel
-			r.ReportInput(invariants.TextSite(file, f.Text(), match[0], file), "filters worker_jobs by merge_status = 'pending' outside undecided_worker_overlays")
+			r.ReportInput(invariants.TextSite(file, f.Text(), match[0], file), invariants.ID{Call: "check", Finding: "violation", Key: file}, "filters worker_jobs by merge_status = 'pending' outside undecided_worker_overlays")
 		}
 	}
 }

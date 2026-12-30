@@ -119,7 +119,7 @@ func TestCancelRunningGracefulOutlivesRequest(t *testing.T) {
 	reqCancel()
 	// Simulate poller finalization.
 	result := api.WorkerResult{Status: "canceled", Response: "canceled", Summary: "canceled"}
-	testutil.FailErr(t, "FinishCanceled (poller)", queue.FinishCanceled(context.Background(), jobID, "", &result))
+	testutil.FailErr(t, "FinishCanceled (poller)", queue.FinishCanceled(context.Background(), jobID, &result))
 	waitWorkerEvents(t, queue)
 	if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("task status = %v want canceled", task)
@@ -128,7 +128,7 @@ func TestCancelRunningGracefulOutlivesRequest(t *testing.T) {
 		t.Fatalf("terminal SSE = %d; want exactly one (poller sole finalize)", n)
 	}
 	// Repeated finalization is inert.
-	testutil.FailErr(t, "FinishCanceled (repeat)", queue.FinishCanceled(context.Background(), jobID, "", &result))
+	testutil.FailErr(t, "FinishCanceled (repeat)", queue.FinishCanceled(context.Background(), jobID, &result))
 	waitWorkerEvents(t, queue)
 	if n := hub.terminalCount(); n != 1 {
 		t.Fatalf("terminal SSE = %d after repeat finalize; idempotency guard must prevent double SSE", n)
