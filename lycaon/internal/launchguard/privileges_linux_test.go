@@ -3,8 +3,10 @@
 package launchguard
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -15,6 +17,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+type privilegeDropReport struct {
+	Completed bool   `json:"completed"`
+	UID       uint32 `json:"uid"`
+	GID       uint32 `json:"gid"`
+	Pinned    int    `json:"pinned"`
+	Checked   int    `json:"checked"`
+}
 
 // threadIdentity is one OS thread's own view of its credentials.
 type threadIdentity struct {
@@ -37,6 +47,8 @@ func readThreadIdentity() threadIdentity {
 // own record of every task must agree.
 func TestDropPrivilegesReachesEveryThread(t *testing.T) {
 	const childEnv = "PW_LAUNCH_PRIVILEGE_DROP_TEST"
+	const reportEnv = "PW_LAUNCH_PRIVILEGE_DROP_REPORT"
+	const pinned = 8
 	if os.Getenv(childEnv) == "" {
 		if out, err := exec.Command("sudo", "-n", "true").CombinedOutput(); err != nil {
 			t.Fatalf("the privilege drop contract needs passwordless sudo: %v %s", err, out)
@@ -47,10 +59,22 @@ func TestDropPrivilegesReachesEveryThread(t *testing.T) {
 		for _, group := range groups {
 			identity = append(identity, strconv.Itoa(group))
 		}
-		out, err := exec.Command("sudo", "-n", "env", childEnv+"="+strings.Join(identity, ","), os.Args[0],
-			"-test.run=^TestDropPrivilegesReachesEveryThread$", "-test.v").CombinedOutput()
+		reportPath := filepath.Join(t.TempDir(), "privilege-drop-report.json")
+		out, err := exec.Command("sudo", "-n", "env",
+			childEnv+"="+strings.Join(identity, ","),
+			reportEnv+"="+reportPath,
+			os.Args[0], "-test.run=^TestDropPrivilegesReachesEveryThread$", "-test.v").CombinedOutput()
 		if err != nil {
 			t.Fatalf("privilege drop child: %v\n%s", err, out)
+		}
+		raw, err := os.ReadFile(reportPath)
+		if err != nil {
+			t.Fatalf("privilege drop child did not write completion report: %v\n%s", err, out)
+		}
+		var report privilegeDropReport
+		testutil.FailErr(t, "decode privilege drop completion report", json.Unmarshal(raw, &report))
+		if !report.Completed || report.UID != uint32(os.Getuid()) || report.GID != uint32(os.Getgid()) || report.Pinned != pinned || report.Checked <= pinned {
+			t.Fatalf("unexpected privilege drop completion report %+v\n%s", report, out)
 		}
 		return
 	}
@@ -68,7 +92,6 @@ func TestDropPrivilegesReachesEveryThread(t *testing.T) {
 	for i, group := range caller.Groups {
 		wantGroups[i] = int(group)
 	}
-	const pinned = 8
 	ready := make(chan struct{}, pinned)
 	proceed := make(chan struct{})
 	reports := make(chan threadIdentity, pinned)
@@ -100,5 +123,16 @@ func TestDropPrivilegesReachesEveryThread(t *testing.T) {
 	testutil.FailErr(t, "kernel task credentials", err)
 	if checked <= pinned {
 		t.Fatalf("checked %d tasks, want more than the %d pinned threads", checked, pinned)
+	}
+	if reportPath := os.Getenv(reportEnv); reportPath != "" {
+		raw, err := json.Marshal(privilegeDropReport{
+			Completed: true,
+			UID:       caller.UID,
+			GID:       caller.GID,
+			Pinned:    pinned,
+			Checked:   checked,
+		})
+		testutil.FailErr(t, "encode privilege drop completion report", err)
+		testutil.FailErr(t, "write privilege drop completion report", os.WriteFile(reportPath, raw, 0o600))
 	}
 }
