@@ -1,12 +1,14 @@
 import { render } from "@solidjs/testing-library";
 import { createRoot, flush } from "solid-js";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createTranscriptViewportController,
   registerTranscriptViewport,
   TranscriptViewportProvider,
 } from "../../chat/stream/transcript-viewport.tsx";
-import { toolItem, userItem, virtualWindow } from "../../chat/stream/transcript-viewport-test-fixture.ts";
+import {
+  installViewportFixtureCleanup, streamFixture, toolItem, userItem, virtualWindow,
+} from "../../chat/stream/transcript-viewport-test-fixture.ts";
 import { clearRevealHighlight } from "../../chat/transcript/presentation/reveal-highlight.ts";
 import {
   TranscriptDisclosurePanel,
@@ -62,9 +64,9 @@ const first = { chicklet: "message", anchorId: "m1" } as const;
 const second = { chicklet: "message", anchorId: "m2" } as const;
 const tool = { chicklet: "tool", anchorId: "call-a", path: "src/app.ts" } as const;
 
-function fixture(sessionId: string, held?: string) {
+function fixture(sessionId: string, held?: string, viewportStream?: HTMLElement) {
   const load = deferredLoad();
-  const stream = document.createElement("div");
+  const stream = viewportStream ?? document.createElement("div");
   stream.className = "den-chat-stream";
   stream.dataset.sessionId = sessionId;
   document.body.append(stream);
@@ -81,7 +83,7 @@ function fixture(sessionId: string, held?: string) {
   const controller = createTranscriptViewportController({ sessionId: () => sessionId });
   controller.attachStream(stream);
   onTestFinished(registerTranscriptViewport(controller));
-  vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
+  if (!viewportStream) vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
   const scrollToIndex = vi.fn();
   const ensureAnchorLoaded = vi.fn((anchor: TranscriptRevealAnchor) =>
     anchor.anchorId === held ? load.pending : Promise.resolve(),
@@ -211,6 +213,38 @@ it.each(["loaded", "rejected"])("ignores a %s search after a direct transcript j
   expect(scrollToIndex).toHaveBeenCalledOnce();
   expect(reveal.pinnedRevealTool()).toBeNull();
   expect(reportError).not.toHaveBeenCalled();
+});
+
+describe("search in a scrolling transcript", () => {
+  installViewportFixtureCleanup();
+
+  it("keeps the latest messages in view when a held search finishes after the jump to latest", async () => {
+    const { stream, scrollTo, resize } = streamFixture({ content: 1_000, scrollTop: 700 });
+    const { controller, jump, load, rowB, ensureAnchorLoaded, scrollToIndex } = fixture("latest", "m1", stream);
+    const search = jump(first);
+    expect(ensureAnchorLoaded).toHaveBeenCalledExactlyOnceWith(first);
+    expect(controller.following()).toBe(false);
+    scrollTo(200);
+    expect(stream.scrollTop).toBe(200);
+
+    rowB.tabIndex = -1;
+    rowB.focus();
+    controller.jumpToTail(false);
+    expect(stream.scrollTop).toBe(700);
+    load.finish();
+    await paint();
+    const result = await search;
+    await paint();
+
+    expect(scrollToIndex).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(rowB);
+    expect(controller.following()).toBe(true);
+    expect(stream.scrollTop).toBe(700);
+    resize(1_200);
+    expect(stream.scrollTop).toBe(900);
+    expect(result).toBe("superseded");
+    expect(reportError).not.toHaveBeenCalled();
+  });
 });
 
 it("honors a direct transcript jump after a search has started painting", async () => {
