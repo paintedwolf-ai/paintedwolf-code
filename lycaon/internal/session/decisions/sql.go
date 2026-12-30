@@ -114,9 +114,6 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 			return existing, nil
 		}
 		// Replacing an active decision clears the superseded decision first.
-		if strings.TrimSpace(existing.DecisionID) == "" {
-			return api.WorkerDecisionRequest{}, fmt.Errorf("active decision for child %s missing decision_id", decision.ChildSessionID)
-		}
 		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, existing.DecisionID, questionledgers.DecisionCleared, now); err != nil {
 			return api.WorkerDecisionRequest{}, err
 		}
@@ -211,6 +208,9 @@ func decodeStoredDecision(childSessionID, jobID, raw string) (api.WorkerDecision
 	var decision api.WorkerDecisionRequest
 	if err := json.Unmarshal([]byte(raw), &decision); err != nil {
 		return api.WorkerDecisionRequest{}, false, fmt.Errorf("decode decision: %w", err)
+	}
+	if strings.TrimSpace(decision.DecisionID) == "" {
+		return api.WorkerDecisionRequest{}, false, fmt.Errorf("decision for job %s missing decision_id", jobID)
 	}
 	if strings.TrimSpace(decision.WorkerID) != strings.TrimSpace(jobID) {
 		return api.WorkerDecisionRequest{}, false, fmt.Errorf("decision job identity mismatch")
