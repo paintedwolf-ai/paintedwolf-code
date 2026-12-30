@@ -75,11 +75,12 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	_, err = guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "LoadHintConfig", err)
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
-	deps := workeradmission.WorkerCycleGuardDeps{
-		Workers: workertest.NewTasks(t, 8, testdbseed.DefaultProjectID, sess.ID),
-	}
 	q2, q2Reads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, sess.ID)
-	deps.Workers = q2Reads
+	deps := workeradmission.WorkerCycleGuardDeps{
+		Workers:         q2Reads,
+		MaxWorkers:      func(context.Context, string) int { return 2 },
+		MaxWriteWorkers: func(context.Context, string) int { return 2 },
+	}
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"internal/auth/**"}}
 	_, err = q2.Enqueue(ctx, api.WorkerTask{
 		ParentSessionID: sess.ID,
@@ -92,17 +93,42 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	})
 	testutil.FailErr(t, "enqueue write worker", err)
 
-	gc = oartest.ToolCallContext("task", nil)
-	testutil.FailErr(t, "Observe overlapping write", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
+	overlapArgs := map[string]any{
 		"agent_type": "implementer",
 		"brief":      map[string]any{"goal": "parallel write same area", "done_when": []any{"Return grounded results."}},
 		"scope": map[string]any{
 			"mode":  "write",
 			"paths": []any{"internal/auth/x.go"},
 		},
-	}), gc))
-	if len(gc.Invocation.ArgValidationErrors) > 0 {
-		t.Fatalf("expected overlapping write scope allowed: %v", gc.Invocation.ArgValidationErrors)
+	}
+	gc = oartest.ToolCallContext("task", nil)
+	testutil.FailErr(t, "Observe overlapping write", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, overlapArgs), gc))
+	if len(gc.Invocation.ArgValidationErrors) > 0 || gc.Workers.WorkerSpawnBlocked || len(gc.RejectData) > 0 {
+		t.Fatalf("expected overlapping write scope allowed: argErrors=%v blocked=%v rejectData=%v",
+			gc.Invocation.ArgValidationErrors, gc.Workers.WorkerSpawnBlocked, gc.RejectData)
+	}
+
+	overlapScope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"internal/auth/x.go"}}
+	_, err = q2.Enqueue(ctx, api.WorkerTask{
+		ParentSessionID: sess.ID,
+		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
+		AgentType: "implementer",
+		Prompt:    "parallel write auth",
+		Brief:     "fixture",
+		Scope:     &overlapScope,
+		Status:    api.WorkerStatusPending,
+	})
+	testutil.FailErr(t, "enqueue second overlapping write worker", err)
+
+	// Control: once active write workers reach the cap, a third overlapping dispatch is blocked.
+	gc = oartest.ToolCallContext("task", nil)
+	testutil.FailErr(t, "Observe third write at cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, overlapArgs), gc))
+	if !gc.Workers.WorkerSpawnBlocked || gc.Workers.ActiveWorkerCount != 2 || gc.Workers.MaxWorkers != 2 {
+		t.Fatalf("expected block at worker cap; blocked=%v active=%d max=%d",
+			gc.Workers.WorkerSpawnBlocked, gc.Workers.ActiveWorkerCount, gc.Workers.MaxWorkers)
+	}
+	if _, observed := gc.RejectData[policycode.CoordinatorWorkerInFlight.String()]; !observed {
+		t.Fatalf("guard did not stamp reject data at worker cap; reject data = %v", gc.RejectData)
 	}
 }
 
