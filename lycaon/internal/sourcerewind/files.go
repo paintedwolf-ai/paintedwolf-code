@@ -91,94 +91,125 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 	return nil
 }
 
-func removeState(root string, v sourceledger.RestorableVersion) error {
+func pubStatePtr(s fseffect.PublicationState) *fseffect.PublicationState {
+	return &s
+}
+
+func removeState(root string, v sourceledger.RestorableVersion) (*fseffect.PublicationState, error) {
 	loc, err := location(root, v.Path)
 	if err != nil {
-		return err
+		return pubStatePtr(fseffect.PublicationNotCommitted), err
 	}
 	if v.State == api.SourceVersionStateLink {
-		return fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveLink, Location: loc, LinkSHA256: v.SHA256})
+		if err := matchState(root, v); err != nil {
+			return pubStatePtr(fseffect.PublicationNotCommitted), err
+		}
+		return nil, fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveLink, Location: loc, LinkSHA256: v.SHA256})
 	}
-	return fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: loc, BeforeCommit: func(target fseffect.Target) error {
+	beforeCommitFailed := false
+	err = fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: loc, BeforeCommit: func(target fseffect.Target) error {
 		// The descriptor held by fseffect confines the last check and unlink.
 		file, err := target.Open()
 		if err != nil {
+			beforeCommitFailed = true
 			return err
 		}
 		raw, readErr := io.ReadAll(io.LimitReader(file, int64(len(v.Content))+1))
 		_ = file.Close()
 		if readErr != nil {
+			beforeCommitFailed = true
 			return readErr
 		}
 		if textfile.SHA256(raw) != v.SHA256 {
+			beforeCommitFailed = true
 			return fmt.Errorf("rewind file changed: %s", v.Path)
 		}
 		return nil
 	}})
+	if err != nil && beforeCommitFailed {
+		return pubStatePtr(fseffect.PublicationNotCommitted), err
+	}
+	return nil, err
 }
 
-func replaceState(root string, before, after sourceledger.RestorableVersion, mode uint32, allowedRoots []string) error {
+func replaceState(root string, before, after sourceledger.RestorableVersion, mode uint32, allowedRoots []string) (*fseffect.PublicationState, error) {
 	loc, err := location(root, after.Path)
 	if err != nil {
-		return err
+		return pubStatePtr(fseffect.PublicationNotCommitted), err
 	}
 	if textfile.SHA256(after.Content) != after.SHA256 {
-		return fmt.Errorf("rewind retained content failed integrity verification")
+		return pubStatePtr(fseffect.PublicationNotCommitted), fmt.Errorf("rewind retained content failed integrity verification")
 	}
 	if after.State == api.SourceVersionStateLink {
 		if len(allowedRoots) == 0 {
 			allowedRoots = []string{root}
 		}
 		if err := projectpaths.AdmitLinkTargetRoots(filepath.Join(root, filepath.FromSlash(after.Path)), string(after.Content), allowedRoots); err != nil {
-			return err
+			return pubStatePtr(fseffect.PublicationNotCommitted), err
 		}
-		return fseffect.Link(fseffect.LinkRequest{Location: loc, Target: string(after.Content), Replace: before.State != api.SourceVersionStateAbsent, BeforeCommit: func(fseffect.Target) error {
-			return matchState(root, before)
+		beforeCommitFailed := false
+		err = fseffect.Link(fseffect.LinkRequest{Location: loc, Target: string(after.Content), Replace: before.State != api.SourceVersionStateAbsent, BeforeCommit: func(fseffect.Target) error {
+			if err := matchState(root, before); err != nil {
+				beforeCommitFailed = true
+				return err
+			}
+			return nil
 		}})
+		if err != nil && beforeCommitFailed {
+			return pubStatePtr(fseffect.PublicationNotCommitted), err
+		}
+		return nil, err
 	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+	res, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: loc, Source: bytes.NewReader(after.Content), Mode: os.FileMode(mode), DirMode: 0o755,
 		BeforeCommit: func(_ fseffect.Target, _ fseffect.Result) error { return matchState(root, before) },
 	})
-	return err
+	pub := res.Publication
+	var pubErr *fseffect.PublicationError
+	if errors.As(err, &pubErr) {
+		pub = pubErr.Publication
+	}
+	return &pub, err
 }
 
-// A rename can be interrupted after publishing the retained target but before
-// removing the source path. Each retry checks both endpoints.
-func transition(f File, before, after sourceledger.RestorableVersion) error {
+// A rename publishes the target only while absent so an external file at the
+// destination is never adopted, then removes the source path.
+func transition(f File, before, after sourceledger.RestorableVersion) (*fseffect.PublicationState, error) {
 	if before.Path == after.Path {
-		if err := matchState(f.RootPath, after); err == nil {
-			return nil
-		}
-		if err := matchState(f.RootPath, before); err != nil {
-			return err
+		if before.State == after.State && before.SHA256 == after.SHA256 {
+			if err := matchState(f.RootPath, after); err != nil {
+				return pubStatePtr(fseffect.PublicationNotCommitted), err
+			}
+			return nil, nil
 		}
 		if after.State == api.SourceVersionStateAbsent {
+			if err := matchState(f.RootPath, before); err != nil {
+				return pubStatePtr(fseffect.PublicationNotCommitted), err
+			}
 			return removeState(f.RootPath, before)
 		}
 		return replaceState(f.RootPath, before, after, f.Mode, f.AllowedRoots)
 	}
 	if before.State != after.State || !before.State.IsContentBearing() {
-		return fmt.Errorf("rewind location transition requires content at both endpoints")
+		return pubStatePtr(fseffect.PublicationNotCommitted), fmt.Errorf("rewind location transition requires content at both endpoints")
 	}
 	absent := after
 	absent.State = api.SourceVersionStateAbsent
 	absent.SHA256 = ""
 	absent.Content = nil
-	if err := matchState(f.RootPath, after); err != nil {
-		if err := matchState(f.RootPath, before); err != nil {
-			return err
-		}
-		if err := replaceState(f.RootPath, absent, after, f.Mode, f.AllowedRoots); err != nil {
-			return err
-		}
+	if err := matchState(f.RootPath, before); err != nil {
+		return pubStatePtr(fseffect.PublicationNotCommitted), err
+	}
+	if pub, err := replaceState(f.RootPath, absent, after, f.Mode, f.AllowedRoots); err != nil {
+		return pub, err
 	}
 	absentBefore := before
 	absentBefore.State = api.SourceVersionStateAbsent
 	absentBefore.SHA256 = ""
 	absentBefore.Content = nil
 	if err := matchState(f.RootPath, absentBefore); err == nil {
-		return nil
+		return nil, nil
 	}
-	return removeState(f.RootPath, before)
+	_, err := removeState(f.RootPath, before)
+	return nil, err
 }
