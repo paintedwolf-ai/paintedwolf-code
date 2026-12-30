@@ -1,6 +1,7 @@
 import type { ProjectFileDocumentSession } from "../../files/components/project-files-view-props.ts";
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
-import type { ProjectRoot } from "../../api/types.ts";
+import type { BlueprintTask, BlueprintTasksError, ProjectRoot } from "../../api/types.ts";
+import { BlueprintTasksPanel } from "./BlueprintTasksPanel.tsx";
 import type { AppStore } from "../../store/app-state-model.ts";
 import {
   blueprintPreviewSource,
@@ -30,6 +31,10 @@ type Props = {
   roots: ProjectRoot[];
   error: string | null;
   warning: string | null;
+  tasks?: readonly BlueprintTask[] | null;
+  tasksError?: BlueprintTasksError | null;
+  tasksLoading?: boolean;
+  tasksStale?: boolean;
   awaitingApproval: boolean;
   canApprove: boolean;
   changed: boolean;
@@ -174,6 +179,12 @@ export function BlueprintReviewModal(props: Props) {
               {props.warning}
             </p>
           </Show>
+          <BlueprintTasksPanel
+            tasks={props.tasks}
+            tasksError={props.tasksError}
+            loading={props.tasksLoading}
+            stale={props.tasksStale}
+          />
           <Show
             keyed
             when={documentTarget()}
@@ -294,7 +305,13 @@ export function BlueprintReviewModal(props: Props) {
                 <DenButton
                   variant="primary"
                   data-testid="blueprint-review-approve"
-                  disabled={!props.canApprove || !documentTarget()}
+                  disabled={
+                    !props.canApprove ||
+                    !documentTarget() ||
+                    Boolean(props.tasksError) ||
+                    Boolean(props.tasksLoading) ||
+                    Boolean(props.tasksStale)
+                  }
                   onClick={props.onApprove}
                 >
                   {BLUEPRINT_CARD_COPY.approve}

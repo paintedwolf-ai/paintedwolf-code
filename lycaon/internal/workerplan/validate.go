@@ -31,11 +31,14 @@ var defaultCriteria = []string{"job:complete", "summary:present"}
 type LegSpec struct {
 	WorkID    string
 	Title     string
+	HasTitle  bool
+	Default   bool
 	Goal      string
 	AgentType string
 	ScopeMode string
 	Files     []string
 	DependsOn []string
+	Verify    []string
 	Criteria  []string
 }
 
@@ -71,6 +74,8 @@ func ParseBlueprintLegs(plan *api.Blueprint) ([]LegSpec, error) {
 		return []LegSpec{{
 			WorkID:    defaultLegWorkID,
 			Title:     "Worker leg",
+			HasTitle:  true,
+			Default:   true,
 			Goal:      brief,
 			AgentType: orchestration.ProfileImplementer,
 			ScopeMode: workerrecords.ScopeWrite,
@@ -85,11 +90,14 @@ func ParseBlueprintLegs(plan *api.Blueprint) ([]LegSpec, error) {
 		if trimmedID == "" || trimmedID != id || utf8.RuneCountInString(id) > maxWorkIDLen {
 			return nil, &GraphError{Reason: "task_id_invalid", Task: id}
 		}
-		legTitle := strings.TrimSpace(guidance.StripHostBlocks(task.Title))
+		rawTitle := strings.TrimSpace(guidance.StripHostBlocks(task.Title))
+		hasTitle := rawTitle != ""
+		legTitle := rawTitle
 		if legTitle == "" {
 			legTitle = "Plan task"
 		}
 		files := cleanPaths(task.Files)
+		verify := cleanVerify(task.Verify)
 		brief := legTitle
 		if len(files) > 0 {
 			brief = fmt.Sprintf("%s (files: %s)", legTitle, strings.Join(files, ", "))
@@ -97,11 +105,13 @@ func ParseBlueprintLegs(plan *api.Blueprint) ([]LegSpec, error) {
 		legs = append(legs, LegSpec{
 			WorkID:    id,
 			Title:     legTitle,
+			HasTitle:  hasTitle,
 			Goal:      brief,
 			AgentType: orchestration.ProfileImplementer,
 			ScopeMode: workerrecords.ScopeWrite,
 			Files:     files,
 			DependsOn: append([]string(nil), task.DependsOn...),
+			Verify:    verify,
 			Criteria:  blueprint.CompletionCriteria(task),
 		})
 	}
@@ -109,6 +119,85 @@ func ParseBlueprintLegs(plan *api.Blueprint) ([]LegSpec, error) {
 		return nil, err
 	}
 	return legs, nil
+}
+
+// PopulateBlueprintTasks fills ContentDigest and either Tasks or TasksError on
+// bp using ParseBlueprintLegs over bp.Content so every API answer and approval
+// digest come from the exact same bytes.
+func PopulateBlueprintTasks(bp *api.Blueprint) {
+	if bp == nil {
+		return
+	}
+	bp.ContentDigest = blueprint.ContentDigest(bp.Content)
+	legs, err := ParseBlueprintLegs(bp)
+	if err != nil {
+		bp.Tasks = nil
+		ge, ok := err.(*GraphError)
+		if !ok {
+			bp.TasksError = &api.BlueprintTasksError{
+				Reason:  "tasks_invalid",
+				Message: err.Error(),
+			}
+			return
+		}
+		bp.TasksError = &api.BlueprintTasksError{
+			Reason:    ge.Reason,
+			Task:      ge.Task,
+			OtherTask: ge.Other,
+			Message:   formatGraphError(ge),
+		}
+		return
+	}
+	bp.TasksError = nil
+	out := make([]api.BlueprintTask, 0, len(legs))
+	for _, leg := range legs {
+		out = append(out, api.BlueprintTask{
+			ID:        leg.WorkID,
+			Title:     leg.Title,
+			Files:     append([]string(nil), leg.Files...),
+			DependsOn: append([]string(nil), leg.DependsOn...),
+			Verify:    append([]string(nil), leg.Verify...),
+			Default:   leg.Default,
+		})
+	}
+	bp.Tasks = out
+}
+
+func formatGraphError(e *GraphError) string {
+	switch e.Reason {
+	case "tasks_block_unclosed":
+		return "The blueprint tasks block is missing its closing --> marker."
+	case "tasks_json_invalid":
+		return "The blueprint tasks block is not valid JSON."
+	case "task_id_invalid":
+		return fmt.Sprintf("Task ID %q is empty, has leading/trailing whitespace, or exceeds %d characters.", e.Task, maxWorkIDLen)
+	case "task_id_duplicate":
+		return fmt.Sprintf("Duplicate task ID %q.", e.Task)
+	case "dependency_invalid":
+		return fmt.Sprintf("Task %q has an invalid dependency %q.", e.Task, e.Other)
+	case "dependency_self":
+		return fmt.Sprintf("Task %q cannot depend on itself.", e.Task)
+	case "dependency_repeated":
+		return fmt.Sprintf("Task %q lists dependency %q more than once.", e.Task, e.Other)
+	case "dependency_unknown":
+		return fmt.Sprintf("Task %q depends on unknown task %q.", e.Task, e.Other)
+	case "dependency_cycle":
+		return fmt.Sprintf("Task dependency cycle involving %q.", e.Task)
+	case "write_paths_overlap":
+		return fmt.Sprintf("Unordered tasks %q and %q have overlapping write paths.", e.Task, e.Other)
+	default:
+		return e.Error()
+	}
+}
+
+func cleanVerify(in []string) []string {
+	var out []string
+	for _, raw := range in {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func extractStrictTasks(content string) ([]blueprint.Task, bool, error) {

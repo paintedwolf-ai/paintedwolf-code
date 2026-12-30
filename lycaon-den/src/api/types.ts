@@ -7291,6 +7291,21 @@ export interface components {
             path?: string;
             source_workflow_id?: string;
         };
+        BlueprintTask: {
+            id: string;
+            title: string;
+            files?: string[];
+            depends_on?: string[];
+            verify?: string[];
+            /** @description True when synthesized because the blueprint declared no explicit task list. */
+            default: boolean;
+        };
+        BlueprintTasksError: {
+            reason: string;
+            task?: string;
+            other_task?: string;
+            message: string;
+        };
         Blueprint: {
             /**
              * Format: uuid
@@ -7306,6 +7321,12 @@ export interface components {
             path: string;
             source_workflow_id?: string;
             content: string;
+            /** @description SHA-256 hex digest of content, matching the digest approval binds to. */
+            content_digest?: string;
+            /** @description Parsed and validated task list from content. Omitted when task parsing was refused. */
+            tasks?: components["schemas"]["BlueprintTask"][];
+            /** @description Reason the server refused the task block in content. */
+            tasks_error?: components["schemas"]["BlueprintTasksError"];
             status: components["schemas"]["BlueprintStatus"];
             version: number;
             compatible_workflows?: string[];
@@ -35216,6 +35237,8 @@ export type MessageChangeOp = components["schemas"]["MessageChangeOp"];
 export type AgentPool = components["schemas"]["AgentPool"];
 export type PoolSelection = components["schemas"]["PoolSelection"];
 export type CreateBlueprintRequest = components["schemas"]["CreateBlueprintRequest"];
+export type BlueprintTask = components["schemas"]["BlueprintTask"];
+export type BlueprintTasksError = components["schemas"]["BlueprintTasksError"];
 export type Blueprint = components["schemas"]["Blueprint"];
 export type BlueprintApproveRequest = components["schemas"]["BlueprintApproveRequest"];
 export type LaunchBlueprintRequest = components["schemas"]["LaunchBlueprintRequest"];

@@ -127,6 +127,22 @@ func TestImplementWorkflowReadyRequiresTasks(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("expected ready ok=%v err=%v", ok, err)
 	}
+	// A refused task graph (e.g. dependency cycle) must also fail implement_workflow_ready.
+	reg, err = conditions.NewDefaultRegistry(conditions.RegistryDeps{
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return "---\nresearch_depth: none\n---\n## Goal\n\nX\n\n## Assumptions\n\nY\n\n" +
+				`<!-- lycaon:tasks [{"id":"a","title":"A","files":["a.go"],"depends_on":["b"]},{"id":"b","title":"B","files":["b.go"],"depends_on":["a"]}] -->` + "\n", nil
+		},
+	})
+	testutil.FailErr(t, "build conditions registry", err)
+	ok, err = reg.Evaluate("implement_workflow_ready", conditions.EvalContext{
+		BlueprintPath: "p1",
+		ProjectDir:    "project",
+		Vars:          map[string]any{"gates": map[string]any{"human_approval": true}},
+	})
+	if err != nil || ok {
+		t.Fatalf("expected refused task graph not ready ok=%v err=%v", ok, err)
+	}
 }
 
 func TestPlanAwaitingApproval(t *testing.T) {

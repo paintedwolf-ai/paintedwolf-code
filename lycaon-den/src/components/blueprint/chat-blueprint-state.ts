@@ -1,6 +1,8 @@
 import { createEffect, createSignal, untrack, type Accessor } from "solid-js";
 import type {
   Blueprint,
+  BlueprintTask,
+  BlueprintTasksError,
   Project,
   WorkflowRun,
   WorkflowSummary,
@@ -114,6 +116,13 @@ export type ChatBlueprintState = {
   inlineApprovalFor: (blueprintPath: string) => "ready" | "failed" | "blocked";
   retryBlueprint: (blueprintPath: string) => void;
   blueprintContentFor: (blueprintPath: string) => string | null;
+  blueprintTasksFor: (blueprintPath: string) => readonly BlueprintTask[] | null;
+  blueprintTasksErrorFor: (blueprintPath: string) => BlueprintTasksError | null;
+  reviewTasks: Accessor<readonly BlueprintTask[] | null>;
+  reviewTasksError: Accessor<BlueprintTasksError | null>;
+  reviewTasksLoading: Accessor<boolean>;
+  reviewTasksStale: Accessor<boolean>;
+  reviewCanApprove: Accessor<boolean>;
 };
 
 async function sha256Hex(value: string): Promise<string> {
@@ -262,6 +271,16 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
 
   const blueprintContentFor = (path: string) => readFor(path)?.value?.content ?? null;
 
+  const blueprintTasksFor = (path: string): readonly BlueprintTask[] | null => {
+    const read = readFor(path);
+    return read?.status === "ready" ? (read.value.tasks ?? null) : null;
+  };
+
+  const blueprintTasksErrorFor = (path: string): BlueprintTasksError | null => {
+    const read = readFor(path);
+    return read?.status === "ready" ? (read.value.tasks_error ?? null) : null;
+  };
+
   // A cached preview stays visible during a refresh. Only a completed
   // read of the current plan can authorize approval from the transcript.
   const blueprintLoadingFor = (path: string) => {
@@ -272,7 +291,46 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     if (!canApprove() || activeBlueprintPath() !== path.trim()) return "blocked";
     const read = readFor(path);
     if (read?.status === "failed") return "failed";
-    return read?.status === "ready" && getLycaonClient() ? "ready" : "blocked";
+    if (read?.status !== "ready" || !getLycaonClient()) return "blocked";
+    if (read.value.tasks_error) return "blocked";
+    return "ready";
+  };
+
+  const activeRead = () => {
+    const path = activeBlueprintPath();
+    return path ? readFor(path) : undefined;
+  };
+  const openReviewBuffer = () => {
+    const key = documentBufferKey();
+    return key ? projectFilesState(projectId()).byKey[key] : undefined;
+  };
+  const reviewTasksLoading = () => activeRead()?.status === "loading";
+  const reviewTasksStale = () => {
+    const read = activeRead();
+    const buf = openReviewBuffer();
+    if (!buf || buf.dirty || read?.status !== "ready") return false;
+    const base = readBufferBaseContent(projectId(), documentBufferKey());
+    return base !== null && base !== read.value.content;
+  };
+  const reviewTasks = (): readonly BlueprintTask[] | null => {
+    const read = activeRead();
+    if (reviewTasksLoading() || reviewTasksStale() || read?.status !== "ready") return null;
+    return read.value.tasks ?? null;
+  };
+  const reviewTasksError = (): BlueprintTasksError | null => {
+    const read = activeRead();
+    if (reviewTasksLoading() || reviewTasksStale() || read?.status !== "ready") return null;
+    return read.value.tasks_error ?? null;
+  };
+  const reviewCanApprove = () => {
+    if (!canApprove()) return false;
+    const buf = openReviewBuffer();
+    if (buf?.dirty) return true;
+    const read = activeRead();
+    if (read?.status !== "ready") return false;
+    if (read.value.tasks_error) return false;
+    if (reviewTasksStale()) return false;
+    return true;
   };
 
   const fetchBlueprint = (blueprintPath: string, explicitProjectId?: string) => {
@@ -489,6 +547,9 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       );
       if (!currentReview()) return;
       const cachedBlueprint = reads().get(clickedKey)?.value ?? null;
+      if (!hadDirtyBuffer && cachedBlueprint?.tasks_error) {
+        throw new Error(cachedBlueprint.tasks_error.message || cachedBlueprint.tasks_error.reason);
+      }
 
       // Pin the exact bytes shown by the acting surface before any async work.
       let displayedContent: string | null;
@@ -712,5 +773,12 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     inlineApprovalFor,
     retryBlueprint,
     blueprintContentFor,
+    blueprintTasksFor,
+    blueprintTasksErrorFor,
+    reviewTasks,
+    reviewTasksError,
+    reviewTasksLoading,
+    reviewTasksStale,
+    reviewCanApprove,
   };
 }

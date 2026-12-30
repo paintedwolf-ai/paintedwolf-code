@@ -134,6 +134,50 @@ components:
         updated_at:
           type: string
           format: date-time
+    BlueprintTask:
+      x-go-generate: true
+      type: object
+      required:
+        - id
+        - title
+        - default
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        files:
+          type: array
+          items:
+            type: string
+        depends_on:
+          type: array
+          items:
+            type: string
+        verify:
+          type: array
+          items:
+            type: string
+        default:
+          type: boolean
+          description: True when synthesized because the blueprint declared no explicit task list.
+    BlueprintTasksError:
+      x-go-generate: true
+      type: object
+      required:
+        - reason
+        - message
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+        task:
+          type: string
+        other_task:
+          type: string
+        message:
+          type: string
     Blueprint:
       x-go-generate: true
       type: object
@@ -168,6 +212,17 @@ components:
           pattern: '^[a-z0-9_-]+$'
         content:
           type: string
+        content_digest:
+          type: string
+          description: SHA-256 hex digest of content, matching the digest approval binds to.
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlueprintTask'
+          description: Parsed and validated task list from content. Omitted when task parsing was refused.
+        tasks_error:
+          $ref: '#/components/schemas/BlueprintTasksError'
+          description: Reason the server refused the task block in content.
         status:
           $ref: '#/components/schemas/BlueprintStatus'
         version:

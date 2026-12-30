@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/workerplan"
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -47,6 +48,7 @@ func (s *BlueprintRoutes) HandleCreateBlueprint(w http.ResponseWriter, r *http.R
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	workerplan.PopulateBlueprintTasks(out)
 	httpio.WriteJSON(w, http.StatusCreated, out)
 }
 
@@ -134,6 +136,7 @@ func (s *BlueprintRoutes) HandleGetBlueprint(w http.ResponseWriter, r *http.Requ
 	}
 	if out != nil {
 		out.CompatibleWorkflows = s.compatibleWorkflowsFor(r.Context(), project.PrimaryRootPath(p), out.Path).IDs
+		workerplan.PopulateBlueprintTasks(out)
 	}
 	httpio.WriteJSON(w, http.StatusOK, out)
 }
@@ -182,6 +185,7 @@ func (s *BlueprintRoutes) HandleUpdateBlueprint(w http.ResponseWriter, r *http.R
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	workerplan.PopulateBlueprintTasks(out)
 	httpio.WriteJSON(w, http.StatusOK, out)
 	if out != nil {
 		s.Workflows.Blueprints.NotifyBlueprintPathWritten(r.Context(), "", projectID, out.Path)
