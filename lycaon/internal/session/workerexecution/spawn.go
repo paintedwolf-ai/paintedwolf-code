@@ -33,6 +33,14 @@ func (m *Service) SpawnChild(ctx context.Context, parentID string, req api.Spawn
 		if exposureErr != nil {
 			return fmt.Errorf("read parent secret-exposure state: %w", exposureErr)
 		}
+		var roots []string
+		if m.router != nil {
+			var err error
+			roots, err = m.workspace.SettingsRoots(ctx, parent)
+			if err != nil {
+				return err
+			}
+		}
 		var createErr error
 		child, createErr = m.sessionStore.CreateChild(ctx, parent, req)
 		if createErr != nil {
@@ -46,7 +54,7 @@ func (m *Service) SpawnChild(ctx context.Context, parentID string, req api.Spawn
 			}
 			return cause
 		}
-		if err := m.assignWorkerModel(ctx, parent, child); err != nil {
+		if err := m.assignWorkerModel(ctx, roots, child); err != nil {
 			return rollbackChild(err)
 		}
 		if parentUntrusted {
@@ -71,13 +79,9 @@ func (m *Service) SpawnChild(ctx context.Context, parentID string, req api.Spawn
 }
 
 // A worker keeps one pool assignment across completions and host restarts.
-func (m *Service) assignWorkerModel(ctx context.Context, parent, child *api.Session) error {
+func (m *Service) assignWorkerModel(ctx context.Context, overlayRoots []string, child *api.Session) error {
 	if m.router == nil {
 		return nil
-	}
-	overlayRoots, err := m.workspace.SettingsRoots(ctx, parent)
-	if err != nil {
-		return err
 	}
 	selection, err := m.router.WithOverlayRoots(overlayRoots).Select(ctx)
 	if err != nil {

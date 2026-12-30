@@ -42,6 +42,10 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 	if err != nil {
 		return compaction.CompactionReport{}, err
 	}
+	ctx, err = m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return compaction.CompactionReport{}, err
+	}
 	reader := compactionReader{transcript: m.transcriptStore, compaction: m.compactionStore}
 	cfg, err := m.compactionConfig(ctx, sess)
 	if err != nil {

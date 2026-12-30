@@ -63,6 +63,10 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	if err != nil {
 		return false, false, nil
 	}
+	ctx, err = m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return false, false, nil
+	}
 	reader := compactionReader{transcript: m.transcriptStore, compaction: m.compactionStore}
 	cfg, err := m.compactionConfig(ctx, sess)
 	if err != nil {
@@ -318,6 +322,10 @@ func (m *Service) ScheduleChunks(ctx context.Context, sess *api.Session) error {
 }
 
 func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals []api.Message) (compaction.SessionInfo, error) {
+	ctx, err := m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
 	projectDir, err := m.Workspace.ActivePath(ctx, sess)
 	if err != nil {
 		return compaction.SessionInfo{}, err

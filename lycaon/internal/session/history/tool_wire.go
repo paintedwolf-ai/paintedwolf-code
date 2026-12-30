@@ -16,6 +16,10 @@ func (m *Service) ToolWire(ctx context.Context, sess *api.Session, toolName, con
 	if content == "" || m == nil || sess == nil || m.Compactor == nil {
 		return content, nil
 	}
+	ctx, err := m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return content, nil
+	}
 	projectDir, err := m.Workspace.ActivePath(ctx, sess)
 	if err != nil {
 		return content, nil

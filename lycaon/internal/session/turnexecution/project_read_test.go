@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
+	"github.com/lycaon/lycaon/internal/session/workerexecution"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -67,6 +69,18 @@ func TestUnreadSettingsStopBeforeTheTurnBegins(t *testing.T) {
 	testutil.FailErr(t, "read turns", err)
 	if turns != 0 || projects.reads != 1 {
 		t.Fatalf("%d turns after %d project reads, want none after the first failure", turns, projects.reads)
+	}
+
+	// Workers must resolve their model policy before a child or its initial
+	// assignment can be stored, even if cleanup would normally remove both.
+	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER reject_child BEFORE INSERT ON sessions
+		BEGIN SELECT RAISE(ABORT, 'child inserted before settings'); END`)
+	testutil.FailErr(t, "reject a premature child insert", err)
+	projects.reads = 0
+	workers := workerexecution.New(st.Sessions, st.Evidence, workspace, svc.Execution.Gate, nil, nil, &llm.StaticModelRouter{}, workerexecution.PeerServices{})
+	child, err := workers.SpawnChild(ctx, sess.ID, api.SpawnChildRequest{AgentType: "implementer", Prompt: "Review the change."})
+	if child != nil || !errors.Is(err, projects.err) || projects.reads != 1 {
+		t.Fatalf("worker %v after %d project reads, error %v", child, projects.reads, err)
 	}
 
 	// A later move belongs to the following request, even when the model
