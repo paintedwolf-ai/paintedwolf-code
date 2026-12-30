@@ -45,10 +45,6 @@ func (*workerGeneration) ReadTask(context.Context, string) (*api.WorkerTask, boo
 	return nil, false, nil
 }
 
-func (*workerGeneration) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
-	return nil, false, nil
-}
-
 func TestWorkerGuidanceRetainsSuccessorAcrossAppendAndAck(t *testing.T) {
 	const session, job = "session", "job"
 	ctx := t.Context()

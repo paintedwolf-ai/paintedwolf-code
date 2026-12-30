@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
@@ -77,13 +78,6 @@ func coordinatorReaders(store *db.Store) *recordrelations.Readers {
 	})
 }
 
-type roundTasks map[string]*api.WorkerTask
-
-func (tasks roundTasks) Get(id string) (*api.WorkerTask, bool) {
-	task, ok := tasks[id]
-	return task, ok
-}
-
 // runEveryTransition drives the host's own writers through each transition the
 // question relations report.
 func runEveryTransition(t *testing.T, store *db.Store) {
@@ -103,7 +97,7 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 		overlay, time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "seed overlay", err)
 	done, err := jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)},
-		claimed.ClaimToken, api.WorkerMergeStatusPending, false, overlay+".db", "checkpoint-1", "")
+		claimed.ClaimToken, api.WorkerMergeStatusPending, overlay+".db", "checkpoint-1", "")
 	testutil.FailErr(t, "complete job", err)
 	if !done.Committed || done.Suspended {
 		t.Fatalf("completion = %+v, want committed", done)
@@ -122,13 +116,14 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	// Rounds end in each other way a round can.
 	startRound(t, store, api.WorkerTask{ID: "job-partial"}, nil)
 	claimed = claimRound(t, jobs)
-	_, err = jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)}, claimed.ClaimToken, "", false, "", "", "")
+	_, err = jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)}, claimed.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete part of a job", err)
 	failed := startRound(t, store, api.WorkerTask{ID: "job-failed"}, nil)
-	_, err = jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "", "")
+	queue := worker.NewSQLServices(store, 0).Queue
+	_, err = queue.Fail(ctx, claimRound(t, jobs), errors.New("boom"))
 	testutil.FailErr(t, "fail job", err)
 	startRound(t, store, api.WorkerTask{ID: "job-canceled"}, nil)
-	_, err = jobs.CancelJob(ctx, "job-canceled", nil, "")
+	err = queue.FinishCanceled(ctx, "job-canceled", nil)
 	testutil.FailErr(t, "cancel job", err)
 
 	// A workflow's reviewer works on that result and asks its coordinator to
@@ -164,7 +159,7 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 			}
 			return out, err
 		},
-		Jobs:   roundTasks{"job-waits": {ID: "job-waits", ParentSessionID: "coord-1", Status: api.WorkerStatusPending}},
+		Jobs:   worker.NewTaskReads(store),
 		Notify: workers.PrerequisiteBlocked,
 	}
 	blocked.Check(ctx)
@@ -364,37 +359,6 @@ func questionColumns(t *testing.T, readers *recordrelations.Readers) map[string]
 		}
 	}
 	return filled
-}
-
-// A round stopped with changes kept opens a promotion, and the requirement its
-// event names can be read.
-func TestStoppedRoundsWithKeptChangesOpenAReadablePromotion(t *testing.T) {
-	ctx := t.Context()
-	store := openHostRecordsTestDB(t)
-	jobs := worker.NewSQLStore(store)
-	startRound(t, store, api.WorkerTask{ID: "job-failed"}, nil)
-	failed, err := jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "kept-failed", "")
-	testutil.FailErr(t, "fail job", err)
-	startRound(t, store, api.WorkerTask{ID: "job-canceled"}, nil)
-	canceled, err := jobs.CancelJob(ctx, "job-canceled", nil, "kept-canceled")
-	testutil.FailErr(t, "cancel job", err)
-	if !failed || !canceled {
-		t.Fatalf("failed = %v, canceled = %v, want both committed", failed, canceled)
-	}
-
-	readers := coordinatorReaders(store)
-	events, _, err := readers.Events(ctx, recordrelations.Request{Equal: map[string]any{"kind": "promotion_opened"}})
-	testutil.FailErr(t, "read promotions opened", err)
-	if len(events) != 2 {
-		t.Fatalf("promotions opened = %+v, want one for each stopped round", events)
-	}
-	for _, ev := range events {
-		reqs, _, err := readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"id": *ev.RequirementId}})
-		testutil.FailErr(t, "read requirement "+*ev.RequirementId, err)
-		if len(reqs) != 1 || reqs[0].State != string(questionledgers.ReqOpen) {
-			t.Fatalf("requirement %s = %+v, want open", *ev.RequirementId, reqs)
-		}
-	}
 }
 
 // A notice's event is its only record, so a coordinator is not told of one

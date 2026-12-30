@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -15,19 +16,20 @@ import (
 )
 
 // endRound takes a claimed round to status by the store's own transition.
-func endRound(t *testing.T, jobs *worker.SQLStore, claimed *api.WorkerTask, status api.WorkerStatus) error {
+func endRound(t *testing.T, jobs *worker.SQLStore, queue *worker.SQLQueue, claimed *api.WorkerTask, status api.WorkerStatus) error {
 	t.Helper()
 	ctx, ended := t.Context(), false
 	var err error
 	switch status {
 	case api.WorkerStatusComplete:
 		var done worker.JobCompletion
-		done, err = jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}, claimed.ClaimToken, "", false, "", "", "")
+		done, err = jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}, claimed.ClaimToken, "", "", "", "")
 		ended = done.Committed
 	case api.WorkerStatusFailed:
-		ended, err = jobs.FailJob(ctx, claimed, "boom", nil, nil, "", "")
+		ended, err = queue.Fail(ctx, claimed, errors.New("boom"))
 	case api.WorkerStatusCanceled:
-		ended, err = jobs.CancelJob(ctx, claimed.ID, nil, "")
+		err = queue.FinishCanceled(ctx, claimed.ID, nil)
+		ended = err == nil
 	default:
 		t.Fatalf("no transition ends a job as %s", status)
 	}
@@ -80,13 +82,13 @@ func TestNothingOfAnEndedJobStaysOpen(t *testing.T) {
 			assertOpen(true)
 			_, err = store.ExecContext(ctx, `CREATE TRIGGER refuse_events BEFORE INSERT ON event_log BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 			testutil.FailErr(t, "refuse events", err)
-			if err := endRound(t, jobs, claimed, status); err == nil {
+			if err := endRound(t, jobs, worker.NewSQLServices(store, 0).Queue, claimed, status); err == nil {
 				t.Fatal("the round ended without its event")
 			}
 			assertOpen(true)
 			_, err = store.ExecContext(ctx, `DROP TRIGGER refuse_events`)
 			testutil.FailErr(t, "accept events", err)
-			testutil.FailErr(t, "end the round", endRound(t, jobs, claimed, status))
+			testutil.FailErr(t, "end the round", endRound(t, jobs, worker.NewSQLServices(store, 0).Queue, claimed, status))
 			assertOpen(false)
 		})
 	}
