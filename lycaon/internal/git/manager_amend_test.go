@@ -61,14 +61,62 @@ func TestCommitAmendPreservesHistoryAndUnrelatedIndex(t *testing.T) {
 
 func TestCommitAmendRequiresScopeBeforeStaging(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	gittest.Init(t, dir)
-	testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new\n"), 0o644))
-	_, err := NewManager().Commit(t.Context(), dir, GitCommitOpts{Message: "amend", Amend: true})
-	if err == nil {
-		t.Fatal("amend without paths succeeded")
-	}
-	if got := gittest.Run(t, dir, "diff", "--cached", "--name-only"); got != "" {
-		t.Errorf("unscoped amend staged files: %q", got)
-	}
+	t.Run("unborn_repo_does_not_stage", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		gittest.Init(t, dir)
+		testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new\n"), 0o644))
+		_, err := NewManager().Commit(t.Context(), dir, GitCommitOpts{Message: "amend", Amend: true})
+		if err == nil {
+			t.Fatal("amend without paths succeeded on unborn repo")
+		}
+		if got := gittest.Run(t, dir, "diff", "--cached", "--name-only"); got != "" {
+			t.Errorf("unscoped amend staged files: %q", got)
+		}
+	})
+
+	t.Run("reword_preserves_parent_tree_and_unrelated_index", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		gittest.Init(t, dir)
+		write := func(path, content string) {
+			t.Helper()
+			testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(dir, path), []byte(content), 0o644))
+		}
+		write("peer.txt", "original\n")
+		gittest.CommitAll(t, dir, "base")
+		base := gittest.Run(t, dir, "rev-parse", "HEAD")
+		write("feature.txt", "feature\n")
+		gittest.CommitAll(t, dir, "feature")
+		headBefore := gittest.Run(t, dir, "rev-parse", "HEAD")
+		treeBefore := gittest.Run(t, dir, "rev-parse", "HEAD^{tree}")
+
+		// Stage an unrelated edit and leave an untracked file on disk.
+		write("peer.txt", "staged peer\n")
+		gittest.Run(t, dir, "add", "--", "peer.txt")
+		stagedBlobBefore := gittest.Run(t, dir, "rev-parse", ":peer.txt")
+		write("new.txt", "untracked\n")
+
+		_, err := NewManager().Commit(t.Context(), dir, GitCommitOpts{Message: "reworded feature", Amend: true})
+		testutil.FailErr(t, "message-only amend", err)
+
+		if got := gittest.Run(t, dir, "rev-parse", "HEAD"); got == headBefore {
+			t.Fatal("message-only amend did not replace HEAD")
+		}
+		if got := gittest.Run(t, dir, "rev-parse", "HEAD^"); got != base {
+			t.Fatalf("parent = %q, want %q", got, base)
+		}
+		if got := gittest.Run(t, dir, "rev-parse", "HEAD^{tree}"); got != treeBefore {
+			t.Fatalf("tree = %q, want unchanged %q", got, treeBefore)
+		}
+		if got := strings.TrimSpace(gittest.Run(t, dir, "log", "-1", "--format=%s")); got != "reworded feature" {
+			t.Errorf("message = %q, want reworded feature", got)
+		}
+		if got := gittest.Run(t, dir, "diff", "--cached", "--name-only"); got != "peer.txt\n" {
+			t.Errorf("staged files = %q, want only peer.txt", got)
+		}
+		if got := gittest.Run(t, dir, "rev-parse", ":peer.txt"); got != stagedBlobBefore {
+			t.Errorf("staged peer.txt blob = %q, want %q", got, stagedBlobBefore)
+		}
+	})
 }
