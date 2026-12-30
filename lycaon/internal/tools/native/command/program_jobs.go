@@ -63,7 +63,7 @@ func jobActivityState(result toolcontract.ProducerResult, err error) api.Command
 	case toolcontract.ProducerFailed:
 		return api.CommandActivityStateFailed
 	}
-	if err == nil && (result.Status == 0 || (result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication)) {
+	if err == nil && (result.Status == 0 || completedComparison(result)) {
 		return api.CommandActivityStateCompleted
 	}
 	return api.CommandActivityStateFailed

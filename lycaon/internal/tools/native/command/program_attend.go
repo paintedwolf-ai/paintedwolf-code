@@ -531,8 +531,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 			BeforeAdmission: !hasAdmittedActivity && outcome.CompletedEffects == 0 && outcome.UncertainEffects == 0,
 		}
 	}
+	comparison := completedComparison(result)
 	if settledNow {
-		recordProgramAttempt(r.FailureTracker, e.failureAttempt, ctx, outcome)
+		recordProgramAttempt(r.FailureTracker, e.failureAttempt, ctx, outcome, comparison)
 		stampProgramRun(run.tc, run.source, e.paths.Cwd(), outcome, e.verification)
 		if err := settler.SettleProgram(context.WithoutCancel(ctx), e.objectiveBinding, run.source, run.tc, toObjectiveOutcome(outcome, hasAdmittedActivity)); err != nil {
 			releaseFeedback()
@@ -545,7 +546,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	} else {
 		delayed.onOutcome(ctx, outcome, hasAdmittedActivity)
 	}
-	settlement := programSettlement{outcome: outcome, unstarted: unstarted, comparison: result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication}
+	settlement := programSettlement{outcome: outcome, unstarted: unstarted, comparison: comparison}
 	if refusal != nil {
 		settlement.releaseFeedback = sync.OnceFunc(releaseFeedback)
 	} else {
