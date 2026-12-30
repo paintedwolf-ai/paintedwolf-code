@@ -115,7 +115,7 @@ func TestParkedToolResultKeepsPostPolicyFactsWithoutCompletionEnrichment(t *test
 		Anchor:      oar.AnchorToolPost,
 		When:        `tool == "command"`,
 		Effect:      oarcore.EffectBlock,
-		Code:        policycode.GrepStoppedFiles.String(),
+		Code:        policycode.GrepStoppedFiles,
 		Enforcement: "enforce",
 		OnError:     "fail_closed",
 	}})
