@@ -1,6 +1,7 @@
 package settings_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,10 +9,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -173,21 +178,92 @@ func TestAgentPolicyLeaseCoversItsSubject(t *testing.T) {
 	}
 }
 
+type allowAllPolicyEngine struct{}
+
+func (allowAllPolicyEngine) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
+	return &platform.PolicyDecision{Allowed: true}, nil
+}
+
+type recordingAgentPolicyGate struct {
+	hitl.ApprovalGate
+	lastAction hitl.ProposedAction
+	lastResult *hitl.ApprovalResult
+	calls      int
+}
+
+func (g *recordingAgentPolicyGate) Evaluate(ctx context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	g.calls++
+	g.lastAction = action
+	res, err := g.ApprovalGate.Evaluate(ctx, action)
+	g.lastResult = res
+	return res, err
+}
+
 func TestIndexOnlyInstructionChangeDoesNotEditInstructions(t *testing.T) {
 	approvalGate, project := agentPolicyGate(t, gate.PostureStrict)
-	result, err := approvalGate.Evaluate(t.Context(), hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			Tool: "git_restore",
+	recGate := &recordingAgentPolicyGate{ApprovalGate: approvalGate}
+	agentsPath := filepath.Join(project, "AGENTS.md")
+
+	registry := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register git_restore", registry.Register("git_restore", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		target, _ := args["target"].(string)
+		return "reviewed", tc.ReviewFileChanges(ctx, tools.FileChange{
+			Path: agentsPath,
+			Preview: api.ApprovalFileChange{
+				Path:      "AGENTS.md",
+				Target:    target,
+				Operation: "write",
+				Before:    "before",
+				After:     "after",
+			},
+		})
+	}))
+
+	executor := toolexecution.NewExecutor(allowAllPolicyEngine{}, registry, "implement")
+	executor.Approvals.SetCheckpointManager(t.Context(), nil, recGate)
+
+	tc := tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots:               []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
+			ActiveRootID:        "root",
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
 		},
-		Scope: hitl.ActionScope{
-			ProjectDir: project,
+		Identity: tools.InvocationIdentity{
+			ProjectID:  "project",
+			SessionID:  "task",
+			ToolCallID: "call-index-vs-worktree",
+			Agent:      "implement",
 		},
-		Mutations: hitl.ActionMutations{
-			FileChanges: []api.ApprovalFileChange{{Path: "AGENTS.md", Target: "index"}},
-		},
-	})
-	testutil.FailErr(t, "evaluate index-only change", err)
-	if asksAgentPolicy(result) {
-		t.Fatal("staging existing bytes asked to change instructions")
+	}
+
+	// Isolated index-only change to AGENTS.md must not classify as an instruction edit.
+	out, err := executor.Invoke(t.Context(), "git_restore", map[string]any{"target": tools.FileChangeTargetIndex}, tc)
+	testutil.FailErr(t, "invoke index-only change", err)
+	if out != "reviewed" {
+		t.Fatalf("index-only output = %q, want reviewed", out)
+	}
+	if recGate.calls != 1 {
+		t.Fatalf("index-only gate evaluations = %d, want 1", recGate.calls)
+	}
+	if len(recGate.lastAction.Mutations.AgentPolicy) != 0 {
+		t.Fatalf("index-only change classified AgentPolicy = %+v, want none", recGate.lastAction.Mutations.AgentPolicy)
+	}
+	if asksAgentPolicy(recGate.lastResult) {
+		t.Fatalf("index-only change asked %s: %+v", api.GateAgentPolicyChange, recGate.lastResult)
+	}
+
+	// Isolated worktree change to the same AGENTS.md path must classify as an instruction edit and trigger GateAgentPolicyChange.
+	_, err = executor.Invoke(t.Context(), "git_restore", map[string]any{"target": ""}, tc)
+	if err == nil {
+		t.Fatal("worktree change to AGENTS.md completed without requiring approval")
+	}
+	if recGate.calls != 2 {
+		t.Fatalf("worktree gate evaluations = %d, want 2", recGate.calls)
+	}
+	if len(recGate.lastAction.Mutations.AgentPolicy) != 1 {
+		t.Fatalf("worktree change AgentPolicy = %+v, want 1 target", recGate.lastAction.Mutations.AgentPolicy)
+	}
+	if !asksAgentPolicy(recGate.lastResult) {
+		t.Fatalf("worktree change did not ask %s: %+v", api.GateAgentPolicyChange, recGate.lastResult)
 	}
 }
