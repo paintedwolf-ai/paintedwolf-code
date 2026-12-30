@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -38,8 +39,11 @@ func (p *preparedOperation) statusArgs() []string {
 func (p *preparedOperation) copyNestedRepo(effect gitstate.Effect, root, scratch, path string) error {
 	clean := filepath.Clean(path)
 	source := filepath.Join(root, clean)
-	nested, ok := gitrepo.Discover(source)
-	if !ok || nested.Root != source {
+	nested, err := gitrepo.Discover(source)
+	if err != nil && !errors.Is(err, ErrNotRepository) {
+		return err
+	}
+	if err != nil || nested.Root != source {
 		return operationRefusal("unsupported_file_kind", clean)
 	}
 	head, err := ResolveOptionalObject(effect, source, "HEAD^{commit}")

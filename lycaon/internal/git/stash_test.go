@@ -3,12 +3,16 @@ package git
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 
 	lyexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -144,8 +148,30 @@ func TestGitManagerPushPullAheadBehind(t *testing.T) {
 		t.Fatalf("expected ahead 1 with upstream, got %#v", st)
 	}
 
+	watched, err := absProjectDir(a)
+	testutil.FailErr(t, "resolve checkout", err)
+	var mu sync.Mutex
+	var kinds []repochange.Kind
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if ev.ProjectDir == watched {
+			mu.Lock()
+			defer mu.Unlock()
+			kinds = append(kinds, ev.Kind)
+		}
+	}))
+	requireReported := func(step string, want repochange.Kind) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.Equal(kinds, []repochange.Kind{want}) {
+			t.Fatalf("%s reported %v, want %v", step, kinds, want)
+		}
+		kinds = nil
+	}
+
 	// Push clears the ahead count.
 	testutil.FailErr(t, "Push", mgr.Push(ctx, a))
+	requireReported("push", repochange.RefsChanged)
 	st, err = mgr.Status(ctx, a)
 	testutil.FailErr(t, "status after push", err)
 	if st.Ahead != 0 {
@@ -161,13 +187,17 @@ func TestGitManagerPushPullAheadBehind(t *testing.T) {
 	gitx(t, b, "commit", "-am", "c3")
 	gitx(t, b, "push", "origin", "HEAD")
 
-	gitx(t, a, "fetch")
+	if out, code, err := mgr.NetworkCommand(ctx, a, []string{"fetch"}, io.Discard); err != nil || code != 0 {
+		t.Fatalf("fetch: %d %v %s", code, err, out)
+	}
+	requireReported("fetch", repochange.RefsChanged)
 	st, err = mgr.Status(ctx, a)
 	testutil.FailErr(t, "status behind", err)
 	if st.Behind != 1 {
 		t.Fatalf("expected behind 1 after fetch, got %d", st.Behind)
 	}
 	testutil.FailErr(t, "Pull", mgr.Pull(ctx, a))
+	requireReported("pull", repochange.HeadMoved)
 	st, err = mgr.Status(ctx, a)
 	testutil.FailErr(t, "status after pull", err)
 	if st.Behind != 0 {

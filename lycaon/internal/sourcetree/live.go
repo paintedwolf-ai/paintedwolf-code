@@ -45,7 +45,7 @@ func (v *View) wakeLive() {
 	}
 }
 func (v *View) repositoryChanged(_ context.Context, event repochange.Event) {
-	if event.Kind == repochange.IndexChanged {
+	if event.Kind.LeavesTree() {
 		return
 	}
 	v.mu.Lock()

@@ -51,8 +51,8 @@ type Result struct {
 // index, or an unreadable one yields the zero Snapshot.
 func Take(root string) Snapshot {
 	root = strings.TrimSpace(root)
-	repo, ok := gitrepo.Discover(root)
-	if !ok || root == "" {
+	repo, err := gitrepo.Discover(root)
+	if err != nil {
 		return Snapshot{}
 	}
 	indexPath := filepath.Join(repo.GitDir, "index")

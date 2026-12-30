@@ -77,7 +77,7 @@ type worktreeWatcher struct {
 	syncCh       chan chan SettleStatus
 }
 
-func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegistrations) (*worktreeWatcher, error) {
+func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegistrations, repositories *repositoryWatches) (*worktreeWatcher, error) {
 	cfg, err := sourcescope.DefaultConfig()
 	if err != nil {
 		return nil, err
@@ -102,24 +102,19 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 		watched:     map[string]int{},
 		watchOwners: map[string]watchConsumers{},
 		rootInfo:    rootInfo,
-		refs:        refObserver{root: root, physicalRoot: physicalRoot},
+		refs:        refObserver{root: root, repositories: repositories, work: repositories.work},
 		syncCh:      make(chan chan SettleStatus),
 	}
 	w.mountMissing = watchMountOutage(root, physicalRoot)
 	if w.addMeasuredDir(root) != addRegistered {
 		w.setTruncated(1)
 	}
-	w.refs.arm(w.addRefDir)
 	return w, nil
 }
 
 // Live entry counts bound descriptor cost before a catalog is available.
 func (w *worktreeWatcher) addMeasuredDir(path string) addOutcome {
 	return w.addMeasuredDirFor(path, watchConsumerCatalog)
-}
-
-func (w *worktreeWatcher) addRefDir(path string) addOutcome {
-	return w.addMeasuredDirFor(path, watchConsumerRef)
 }
 
 func (w *worktreeWatcher) addMeasuredDirFor(path string, consumer watchConsumers) addOutcome {
@@ -151,8 +146,7 @@ const (
 // addDir registers one directory against the shared budget. An already
 // registered directory is a free no-op, so re-seeding stays idempotent. Under
 // a recursive stream the registration carries no cost and no cap: the root
-// already observes the directory, and registering it only names a git ref
-// surface or a tree the stream must extend to.
+// already observes the directory.
 func (w *worktreeWatcher) addDir(path string, cost int) addOutcome {
 	return w.addDirFor(path, cost, watchConsumerCatalog)
 }
@@ -221,7 +215,6 @@ func (w *worktreeWatcher) repriceDir(path string, cost int) bool {
 		_ = w.watcher.Remove(path)
 		delete(w.watched, path)
 		delete(w.watchOwners, path)
-		w.refs.forget(path)
 		w.spent -= previous
 		w.budget.Give(previous)
 		return false
@@ -253,7 +246,6 @@ func (w *worktreeWatcher) removeWatchLocked(watched string, cost int) {
 	_ = w.watcher.Remove(watched)
 	delete(w.watched, watched)
 	delete(w.watchOwners, watched)
-	w.refs.forget(watched)
 	w.spent -= cost
 	w.budget.Give(cost)
 	if watched == w.root {
@@ -523,8 +515,7 @@ func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
 			if !ok {
 				return
 			}
-			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
-			w.refs.reconcile(ctx, w.addRefDir)
+			w.handleWatcherResync(ctx)
 		case ack := <-w.syncCh:
 			status := w.drainPending(ctx)
 			ack <- status
@@ -533,6 +524,12 @@ func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
 			}
 		}
 	}
+}
+
+func (w *worktreeWatcher) handleWatcherResync(ctx context.Context) {
+	w.bumpLossEpoch()
+	w.refs.arm(ctx)
+	w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
 }
 
 func (w *worktreeWatcher) handleWatcherError(ctx context.Context, err error) {
@@ -548,8 +545,8 @@ func (w *worktreeWatcher) handleWatcherError(ctx context.Context, err error) {
 		return
 	}
 	slog.WarnContext(ctx, "worktree watcher coverage interrupted", "root_hash", observability.OpaqueRootHash(w.root), "error_class", watchErrorClass(err))
+	w.refs.arm(ctx)
 	w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherDrop)
-	w.refs.reconcile(ctx, w.addRefDir)
 }
 
 func watchErrorClass(err error) string {
@@ -613,9 +610,6 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 			}
 		}
 	}
-	if w.refs.contains(ev.Name) {
-		w.refs.observe(ctx, ev, w.addRefDir)
-	}
 	rel, err := filepath.Rel(w.root, ev.Name)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return
@@ -634,10 +628,8 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 	// outside the watched geometry, as it is for the catalog.
 	info, statErr := os.Lstat(ev.Name)
 	isDir := statErr == nil && info.IsDir()
-	if ev.Op&fsnotify.Create != 0 && isDir && relSlash == ".git" {
-		// A repository appeared under a watched root; start watching
-		// its ref surfaces.
-		w.refs.arm(w.addRefDir)
+	if relSlash == ".git" || w.refs.lookFailed() {
+		w.refs.arm(ctx)
 	}
 	if ev.Op&fsnotify.Create != 0 && isDir && !w.recursive {
 		if w.scope.BoundaryDir(relSlash) == "" && !w.isWatchedBy(ev.Name, watchConsumerCatalog) {
@@ -659,8 +651,8 @@ func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	count := w.overflow.count
 	w.mu.Unlock()
 	slog.WarnContext(ctx, "worktree watcher event queue overflowed; rescanning the root", "root_hash", observability.OpaqueRootHash(w.root), "overflows", count)
+	w.refs.arm(ctx)
 	Notify(ctx, Event{ProjectDir: w.root, Kind: WorktreeChanged, Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher, ProducerCause: CauseWatcherOverflow})
-	w.refs.reconcile(ctx, w.addRefDir)
 	w.mu.Lock()
 	w.overflow.open = false
 	w.mu.Unlock()

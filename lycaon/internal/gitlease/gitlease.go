@@ -135,5 +135,9 @@ func repositoryKey(ctx context.Context, dir string) (string, error) {
 		common = resolved
 	}
 	// Checkouts whose storage is linked write to the same references.
-	return filepath.Clean(gitrepo.SharedGitDir(common)), nil
+	shared, err := gitrepo.SharedGitDir(common)
+	if err != nil {
+		return "", fmt.Errorf("resolve git common directory: %w", err)
+	}
+	return filepath.Clean(shared), nil
 }

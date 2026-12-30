@@ -491,7 +491,7 @@ func withRequestReader(t *testing.T, tctx tools.ToolContext) tools.ToolContext {
 		WebSearch:      true,
 		OnWorkerBranch: tctx.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker && tctx.Source.WorkerBranchRoot != "",
 	}
-	if _, ok := gitrepo.Discover(tctx.ActiveRootPath()); ok && tctx.ActiveRootPath() != "" {
+	if gitrepo.MayHold(tctx.ActiveRootPath()) {
 		host.HasGit, host.HasAnyGitRoot = true, true
 	}
 	plan := tctx.Turn.TurnToolPlan

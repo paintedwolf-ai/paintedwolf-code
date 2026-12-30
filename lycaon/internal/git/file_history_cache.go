@@ -9,8 +9,8 @@ import (
 )
 
 func fileHistoryCacheKey(dir string, opts GitFileHistoryOpts) (string, bool) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.GitDir == "" || repo.CommonDir == "" {
+	repo, err := gitrepo.Discover(dir)
+	if err != nil {
 		return "", false
 	}
 	// Shallow boundaries and grafts change ancestry without changing object IDs.

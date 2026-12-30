@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -43,9 +44,12 @@ var (
 // changed. A root outside any repository yields nil; git failing to answer
 // is an error the caller treats as no index.
 func readGitIndex(ctx context.Context, root string) (*gitIndex, error) {
-	repo, ok := gitrepo.Discover(root)
-	if !ok {
+	repo, err := gitrepo.Discover(root)
+	if errors.Is(err, gitrepo.ErrNotRepository) {
 		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	prefix, err := filepath.Rel(repo.Root, root)
 	if err != nil {

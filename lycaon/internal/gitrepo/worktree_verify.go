@@ -127,8 +127,8 @@ func anchorAttachment(rootID, rootPath string) (trustedAttachment, bool) {
 	if info, err := os.Stat(rootCanon); err != nil || !info.IsDir() {
 		return trustedAttachment{}, false
 	}
-	repoRoot := FindRoot(rootCanon)
-	if repoRoot == "" {
+	repoRoot, err := findRoot(rootCanon)
+	if err != nil {
 		return trustedAttachment{}, false
 	}
 	gitDir, commonDir, ok := resolveTrustedRepoLayout(repoRoot)

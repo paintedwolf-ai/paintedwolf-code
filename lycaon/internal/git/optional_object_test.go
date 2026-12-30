@@ -324,10 +324,8 @@ func TestReferenceIsSeenWhileGitPacksIt(t *testing.T) {
 	t.Parallel()
 	dir := operationFixture(t)
 	want := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "main"))
-	repo, ok := gitrepo.Discover(dir)
-	if !ok {
-		t.Fatal("no repository")
-	}
+	repo, err := gitrepo.Discover(dir)
+	testutil.FailErr(t, "discover repository", err)
 	for range 2 {
 		got, err := looseThenPacked(repo, "refs/heads/main", func(commonDir, ref string) (string, error) {
 			oid, err := resolvePackedRef(commonDir, ref)

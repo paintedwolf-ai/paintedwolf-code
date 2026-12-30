@@ -169,9 +169,10 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 	}
 }
 
-// TestBuildWiresWatchProducers checks the event ingress paths owned by app
-// startup. Producer adapters are exercised through the assembled host.
-func TestBuildWiresWatchProducers(t *testing.T) {
+// buildWithWorkspace builds the host and starts a project watch on a new
+// folder, which prepare fills first.
+func buildWithWorkspace(t *testing.T, prepare func(root string)) (*ServeApp, string) {
+	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 
@@ -192,6 +193,18 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 		}
 	})
 
+	prepare(root)
+	testdbseed.InsertProjectRootWithID(t, built.DB, testdbseed.DefaultProjectID, "repo", root)
+	if _, exists := built.Server.Sources.Watch.EnsureSourceWatch(t.Context(), testdbseed.DefaultProjectID); !exists || !repochange.Coverage(root).Watching {
+		t.Fatal("Watch fixture did not bind its workspace")
+	}
+	return built, root
+}
+
+// TestBuildWiresWatchProducers checks the event ingress paths owned by app
+// startup. Producer adapters are exercised through the assembled host.
+func TestBuildWiresWatchProducers(t *testing.T) {
+	built, root := buildWithWorkspace(t, func(string) {})
 	ws := built.CoordinatorRuntime.CoordinatorLoop().Waits.Subscriptions.WatchStore()
 	if ws == nil {
 		t.Fatal("expected watch store wired by Build")
@@ -201,10 +214,6 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 		t.Fatal("expected background process registry wired by Build")
 	}
 
-	testdbseed.InsertProjectRootWithID(t, built.DB, testdbseed.DefaultProjectID, "repo", root)
-	if _, exists := built.Server.Sources.Watch.EnsureSourceWatch(t.Context(), testdbseed.DefaultProjectID); !exists || !repochange.Coverage(root).Watching {
-		t.Fatal("Watch fixture did not bind its workspace")
-	}
 	sess, err := built.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
 	testutil.FailErr(t, "create session", err)
 
