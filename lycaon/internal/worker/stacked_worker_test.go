@@ -45,10 +45,13 @@ func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (stri
 	testutil.FailErr(t, "enqueue stacked", err)
 	if baseID != "" {
 		records := workerrecords.New(f.db)
+		cp, err := f.manager.CheckpointCoordinator()
+		testutil.FailErr(t, "checkpoint coordinator", err)
 		f.queue.Branches.SetWorkerLanes(&WorkerLanes{
-			Records: records,
-			Lanes:   workerlane.New(f.manager, records),
-			State:   workerlane.NewM14State(f.queue.reads),
+			Records:     records,
+			Lanes:       workerlane.New(f.manager, records),
+			Checkpoints: cp,
+			State:       workerlane.NewM14State(f.queue.reads),
 		})
 		if f.db != nil {
 			testdbseed.InsertSession(t, f.db, "stacked-coord", testdbseed.DefaultProjectID)
@@ -116,11 +119,16 @@ func (f *layeredWorkerFixture) claimChild(t *testing.T, baseID string) *api.Work
 	testutil.FailErr(t, "claim next stacked", err)
 	child, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "claim stacked branch", err)
+	if f.db != nil {
+		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = '' WHERE id IN (?, ?) AND parent_session_id = 'stacked-coord'`, baseID, id)
+		testutil.FailErr(t, "restore parent_session_id", err)
+	}
 	next, ok := f.queue.reads.Get(id)
 	if !ok {
 		t.Fatal("stacked job not found")
 	}
 	child.ClaimToken = next.ClaimToken
+	child.ParentSessionID = next.ParentSessionID
 	return child
 }
 
@@ -1215,7 +1223,7 @@ func TestOpenLiveOverlayPredicateMatchesFilterLiveOverlays(t *testing.T) {
 					}
 					holdReason := ""
 					if st == api.WorkerStatusHeld {
-						holdReason = "waiting"
+						holdReason = "pause"
 					}
 					_, err := sqlDB.ExecContext(ctx, `
 						INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, hold_reason, scope_json, workspace_relpath, merge_status, prompt, brief, created_at)

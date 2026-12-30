@@ -102,7 +102,7 @@ func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 				Status:          status,
 			}
 			if status == wire.WorkerStatusHeld {
-				task.HoldReason = "waiting"
+				task.HoldReason = "pause"
 			}
 			_, err := h.Workers.Queue.Enqueue(t.Context(), task)
 			testutil.FailErr(t, "enqueue", err)
