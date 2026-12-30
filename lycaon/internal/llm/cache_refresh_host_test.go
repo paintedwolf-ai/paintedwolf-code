@@ -330,8 +330,8 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 	req2.Tools = []tools.ToolMeta{{Name: "read", Description: "read", ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}}}}
 	c2, err := fg.Complete(ctx, req2)
 	testutil.FailErr(t, "foreground warm resume", err)
-	if c2.Usage.CacheReadInputTokens == 0 {
-		t.Fatalf("expected warm 5m history cache READ after scheduled refresh, got %+v", c2.Usage)
+	if c2.Usage.CacheReadInputTokens < c1.Usage.CacheCreationInputTokens {
+		t.Fatalf("expected warm 5m history cache READ >= turn 1 cache write (%d), got %+v", c1.Usage.CacheCreationInputTokens, c2.Usage)
 	}
 }
 
