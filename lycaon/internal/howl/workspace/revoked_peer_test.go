@@ -72,8 +72,12 @@ func TestLosingAnAttachedFolderSavesNoCopy(t *testing.T) {
 				}}
 				out, err := shell.Run(ctx, in)
 				kept := lost == len(script)
-				if (err == nil) != kept || (len(out.Commits) == 1) != kept {
-					t.Fatalf("status %d commits %d err %v", out.Status, len(out.Commits), err)
+				wantCommits := 0
+				if kept {
+					wantCommits = 1
+				}
+				if (err == nil) != kept || (out.Status == 0) != kept || len(out.Commits) != wantCommits {
+					t.Fatalf("status %d commits %d (want %d) err %v", out.Status, len(out.Commits), wantCommits, err)
 				}
 				r.Roots[1].Visible = true
 				var rows bytes.Buffer

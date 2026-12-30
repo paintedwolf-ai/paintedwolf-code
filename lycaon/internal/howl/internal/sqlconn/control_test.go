@@ -341,3 +341,35 @@ func TestChangeRunsToItsEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestMeterJoinsInstructionLimitAndCallerCancellation(t *testing.T) {
+	c := connection(t, sqlite.NewPrivateDriver())
+	testutil.FailErr(t, "apply limits", Limits(c))
+
+	// Hitting the tick budget joins *hardening.Limit with the expected instruction count.
+	const tickBudget = 2
+	err := meter(t.Context(), c, tickBudget, func(ctx context.Context) error {
+		var n int64
+		return c.QueryRowContext(ctx, `WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 10000000) SELECT sum(x) FROM cnt`).Scan(&n)
+	})
+	var reached *hardening.Limit
+	if !errors.As(err, &reached) || reached.Instructions != int64(tickBudget)*sqlite.ProgressInstructions {
+		t.Fatalf("tick-limited error = %v (limit=%+v), want Instructions=%d", err, reached, int64(tickBudget)*sqlite.ProgressInstructions)
+	}
+
+	// Canceling the caller context before ticks are exhausted joins context.Canceled without a limit.
+	ctx, cancel := context.WithCancel(t.Context())
+	err = Meter(ctx, c, func(mctx context.Context) error {
+		cancel()
+		var n int64
+		return c.QueryRowContext(mctx, `WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 10000000) SELECT sum(x) FROM cnt`).Scan(&n)
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller-canceled error = %v, want context.Canceled", err)
+	}
+	reached = nil
+	if errors.As(err, &reached) {
+		t.Fatalf("caller-canceled error unexpectedly carried limit: %+v", reached)
+	}
+	checkUnmetered(t, c)
+}

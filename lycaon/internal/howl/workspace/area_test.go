@@ -465,4 +465,22 @@ func TestFrameReorderAndStaleAuthority(t *testing.T) {
 	if err := f.Guard(t.Context(), all, func() error { t.Fatal("stale namespace"); return nil }); err == nil {
 		t.Fatal("accepted reassigned namespace")
 	}
+
+	// A folder taken away (Visible=false) must not be listed by Visible(ctx),
+	// whereas a frozen or unread folder remains listed.
+	r.Namespace = ""
+	r.Roots = []workspace.Root{a, b}
+	r.Generation++
+	fVisible := captureWith(t, l, r)
+	r.Roots[0].Visible = false
+	r.Generation++
+	if listed, err := fVisible.Visible(t.Context()); err == nil {
+		t.Fatalf("Visible listed a taken-away folder: %+v", listed)
+	}
+	r.Roots[0].Visible = true
+	r.Roots[0].Unread = "permission denied"
+	r.Generation++
+	if listed, err := fVisible.Visible(t.Context()); err != nil || len(listed) != 3 {
+		t.Fatalf("Visible failed for unread folder: listed=%+v err=%v", listed, err)
+	}
 }
