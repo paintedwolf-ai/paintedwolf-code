@@ -493,28 +493,16 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 			}, callFailed)
 			return recovered, nil, rerr
 		}
-		completion, tokens := collected.completion, collected.tokens
 		providerID, model := collected.providerID, collected.model
-		// What the provider delivered, before the tool-call contract rewrites it.
-		delivered := completion
-		if truncErr := truncatedCompletionFault(ctx, l, sess, llmCallID, req, providerID, model, completion); truncErr != nil {
-			return completion, nil, truncErr
+		if truncErr := truncatedCompletionFault(ctx, l, sess, llmCallID, req, providerID, model, collected.completion); truncErr != nil {
+			return collected.completion, nil, truncErr
 		}
 
-		response, err := llm.ClassifyToolResponse(l.providerProfile(providerID), req, st.deferredToolNames(), completion, providerID, model)
+		response, err := l.classifyAndAccountStream(ctx, sess, st, llmCallID, req, sourceRequest, collected)
 		if err != nil {
-			l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, delivered)
 			return nil, nil, err
 		}
-		completion = response.Completion
-		completion.SourceContext = sourceRequest.ForCompletion(completion)
-		if st != nil {
-			st.output.sourceContext = completion.SourceContext
-		}
-
-		if err := l.recordUsage(ctx, sess, llmCallID, providerID, model, req, completion); err != nil {
-			slog.WarnContext(ctx, "record llm call usage", "call_id", llmCallID, "error", err)
-		}
+		completion := response.Completion
 		if stop, gateErr := l.checkModelOutput(ctx, sess, st, req, response, llmCallID, sessionID); stop {
 			return nil, nil, gateErr
 		}
@@ -538,7 +526,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		}
 		completion.ProviderID = providerID
 		completion.Model = model
-		return completion, tokens, nil
+		return completion, collected.tokens, nil
 	}
 	completion, tokens, err := call(prepBaseCtx, llmCallID, turn.Req, false)
 	if err != nil || !retryRequested {
@@ -548,6 +536,34 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	// or delivery budget. A replacement is a distinct paid request.
 	retryCtx, retryID := withTurnCallIdentity(prepBaseCtx, sessionID, callRole, st)
 	return call(retryCtx, retryID, proseRetryRequest(turn.Req), true)
+}
+
+// Account for the delivered response before the output gate can reject it.
+// Failed classification uses the original completion, before any tool-call recovery.
+func (l *modelTurn) classifyAndAccountStream(
+	ctx context.Context,
+	sess *api.Session,
+	st *promptLoopTurnState,
+	llmCallID string,
+	req modelcall.CompletionRequest,
+	sourceRequest *modelcall.SourceRequestCapture,
+	collected promptStreamCollection,
+) (*llm.ToolResponse, error) {
+	providerID, model := collected.providerID, collected.model
+	response, err := llm.ClassifyToolResponse(l.providerProfile(providerID), req, st.deferredToolNames(), collected.completion, providerID, model)
+	if err != nil {
+		l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, collected.completion)
+		return nil, err
+	}
+	completion := response.Completion
+	completion.SourceContext = sourceRequest.ForCompletion(completion)
+	if st != nil {
+		st.output.sourceContext = completion.SourceContext
+	}
+	if err := l.recordUsage(ctx, sess, llmCallID, providerID, model, req, completion); err != nil {
+		slog.WarnContext(ctx, "record llm call usage", "call_id", llmCallID, "error", err)
+	}
+	return response, nil
 }
 
 func (l *modelTurn) resolveAndTrackTurnRoute(ctx context.Context, sess *api.Session, st *promptLoopTurnState) (string, string) {
