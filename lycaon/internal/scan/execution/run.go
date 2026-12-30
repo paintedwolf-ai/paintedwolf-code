@@ -37,7 +37,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		r.failWithCode(ctx, job, scanbase.FailurePathsUnavailable, err)
 		return
 	}
-	contract, err := scanbase.SelectedScannerContract(ctx, r.Registry, job.CanonicalPath, job.ScannerID, job.Categories...)
+	contract, err := scanbase.SelectedScannerContract(ctx, r.Registry, job.ScanPolicyRoot(), job.ScannerID, job.Categories...)
 	if err != nil {
 		code := scanbase.FailureDefinitionChanged
 		var unread *scancatalog.UnreadSelectionError
@@ -140,7 +140,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		return
 	}
 	scanoutput.NormalizeResultPaths(result, source.ProjectDir)
-	if engineRan {
+	if engineRan && job.WorkerSource == nil {
 		r.cacheCurrentFindings(scanCtx, job, contract, result)
 	}
 	coverage := scanoutput.CoverageForResult(result, job.SourceCaptureQuality, job.SourceAdmissionMode)

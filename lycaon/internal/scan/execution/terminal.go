@@ -167,7 +167,7 @@ func (r *Runner) hostDataDir(ctx context.Context, job *api.CodeScan) string {
 }
 
 func (r *Runner) notifyTerminal(ctx context.Context, job *api.CodeScan) {
-	if r == nil || r.OnTerminal == nil || job == nil {
+	if r == nil || r.OnTerminal == nil || job == nil || job.WorkerSource != nil {
 		return
 	}
 	callbackCtx, cancel := terminalCallbackContext(ctx)

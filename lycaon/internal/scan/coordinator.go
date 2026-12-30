@@ -20,6 +20,7 @@ type HeadSHAReader interface {
 
 // EnqueueRequest is input for ScanCoordinator.Enqueue.
 type EnqueueRequest struct {
+	WorkerSource         *api.ScanWorkerSource
 	BaseSnapshotID       string
 	Assessment           *AssessmentDraft
 	ProjectDir           string
@@ -173,7 +174,8 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		}
 	}
 	if req.ExecutionManifest == nil && c.Registry != nil {
-		contract, contractErr := SelectedScannerContract(ctx, c.Registry, canonicalPath, scannerID, categories...)
+		source := api.CodeScan{CanonicalPath: canonicalPath, WorkerSource: req.WorkerSource}
+		contract, contractErr := SelectedScannerContract(ctx, c.Registry, source.ScanPolicyRoot(), scannerID, categories...)
 		if contractErr != nil {
 			return nil, contractErr
 		}
@@ -190,7 +192,11 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 	if err != nil {
 		return nil, err
 	}
+	if req.WorkerSource != nil && (req.SourceSnapshotID == "" || req.TargetKind != api.ScanTargetPaths || req.BaseSnapshotID != "") {
+		return nil, fmt.Errorf("worker scans require named targets on a published snapshot without a baseline")
+	}
 	reuseKey, err := scanReuseKey(api.CodeScan{
+		WorkerSource: req.WorkerSource,
 		ScannerID: scannerID, Categories: categories, TargetKind: req.TargetKind, TargetPaths: req.Paths,
 		DeletedPaths: req.DeletedPaths, ExecutionFingerprint: req.ExecutionFingerprint,
 		FingerprintScheme: api.ScanFingerprintScheme,
@@ -281,6 +287,7 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		SessionID:            sessionID,
 		HeadSHA:              headSHA,
 		SourceSnapshotID:     queueIdentity,
+		WorkerSource:         req.WorkerSource,
 		Trigger:              trigger,
 		AssessmentID:         req.AssessmentID,
 		TargetKind:           req.TargetKind,

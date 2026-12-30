@@ -58,6 +58,8 @@ Deltas never block anyone: no tool waits on one, no edit is held, and no turn is
 
 The board and workflow show scan summaries and freshness. Workers see only the folders, paths and counts their scan tools can read. Workflow evidence separates visible bound scan IDs from completed scans a worker can query. The scan list reports when more results are visible.
 
+An isolated worker scans its active branch folder, including when it omits paths. The record keeps the worker, round and original folder identity. The worker and its coordinator can read it by ID under that folder’s current rules after landing. It contributes no project findings, freshness or comparison baseline.
+
 ## The project ledger
 
 A run answers what one engine saw in one input. The ledger answers what the project has open and what has left, across every scanner it selects: one row per fingerprint per scanner, written in the same transaction as the finding history it projects, so the two cannot disagree.

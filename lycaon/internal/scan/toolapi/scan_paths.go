@@ -14,9 +14,11 @@ import (
 )
 
 type scanFolder struct {
-	root     projectroot.RootRef
-	paths    []string
-	scanners []scanbase.ScannerMeta
+	root      projectroot.RootRef
+	paths     []string
+	scanners  []scanbase.ScannerMeta
+	worker    *api.ScanWorkerSource
+	authority AuthorizedFolder
 }
 
 func invalidScanPaths(field string) error {
@@ -29,7 +31,9 @@ func invalidScanPaths(field string) error {
 // projectpaths resolved, in order of first appearance.
 func resolveScanPaths(ctx context.Context, args map[string]any, tctx tools.ToolContext, scope CallerScope) ([]scanFolder, error) {
 	raw, supplied := args["paths"]
-	if !supplied {
+	if !supplied && tctx.Source.WorkerBranchRoot != "" {
+		raw = []any{"."}
+	} else if !supplied {
 		active, err := projectpaths.ResolveRead(ctx, nil, tctx, ".")
 		if err != nil {
 			return nil, err
@@ -51,26 +55,37 @@ func resolveScanPaths(ctx context.Context, args map[string]any, tctx tools.ToolC
 		if err != nil {
 			return nil, err
 		}
-		root := resolved.Root
-		if resolved.ScopeRel == "" || root.Path == "" || root.External || root.Outside || resolved.External {
+		target := scanFolder{root: resolved.Root}
+		rel := resolved.ScopeRel
+		if resolved.Root.Path == "" || resolved.Root.External || resolved.Root.Outside || resolved.External {
 			return nil, invalidScanPaths(fmt.Sprintf("paths[%d]", i))
 		}
-		canonical, err := scanbase.CanonicalPath(root.Path)
-		if err != nil {
-			return nil, err
+		if tctx.Source.WorkerBranchRoot != "" {
+			target, rel, err = scope.branchTarget(tctx, resolved, modelPath)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			target.root.Path, err = scanbase.CanonicalPath(resolved.Root.Path)
+			if err != nil {
+				return nil, err
+			}
+			target.authority, _ = scope.FolderForPath(target.root.Path)
 		}
-		folder, ok := scope.FolderForPath(canonical)
-		if !scope.Enforced || !ok || folder.RootID != root.ID || !folder.Inventory.PathReadable(resolved.ScopeRel) {
+		if rel == "" {
+			return nil, invalidScanPaths(fmt.Sprintf("paths[%d]", i))
+		}
+		if !scope.Enforced || target.authority.RootID == "" || target.authority.RootID != target.root.ID ||
+			(rel != "." && !target.authority.Inventory.PathReadable(rel)) {
 			return nil, &toolrejection.ToolReject{Code: policycode.SandboxReadPathDenied, Data: map[string]any{"path": modelPath}}
 		}
-		root.Path = canonical
-		n, seen := index[root.Path]
+		n, seen := index[target.root.Path]
 		if !seen {
 			n = len(folders)
-			index[root.Path] = n
-			folders = append(folders, scanFolder{root: root})
+			index[target.root.Path] = n
+			folders = append(folders, target)
 		}
-		folders[n].paths = append(folders[n].paths, resolved.ScopeRel)
+		folders[n].paths = append(folders[n].paths, rel)
 	}
 	return folders, nil
 }
@@ -88,8 +103,15 @@ func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, fo
 		if err != nil {
 			return nil, err
 		}
+		if folder.worker != nil && folder.authority.Inventory.Readable != nil {
+			paths, err = folder.workerFiles(ctx, coord, snapshot.ID, paths)
+			if err != nil {
+				return nil, err
+			}
+		}
 		requests[i] = scanbase.EnqueueRequest{
-			ProjectDir: folder.root.Path, Paths: paths, TargetKind: api.ScanTargetPaths,
+			WorkerSource: folder.worker,
+			ProjectDir:   folder.root.Path, Paths: paths, TargetKind: api.ScanTargetPaths,
 			SourceSnapshotID: snapshot.ID, HeadSHA: head,
 			SessionID: sessionID, Trigger: api.ScanTriggerScanPack,
 		}

@@ -226,6 +226,19 @@ func (q *Queries) GetFindingRollup(ctx context.Context, findingSetID string) (st
 	return rollup_json, err
 }
 
+const getProjectScanSummary = `-- name: GetProjectScanSummary :one
+SELECT s.summary_json FROM scan_summaries s
+JOIN scan_run_facts f ON f.scan_id = s.scan_id
+WHERE s.scan_id = ?1 AND f.worker_source_json = ''
+`
+
+func (q *Queries) GetProjectScanSummary(ctx context.Context, scanID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getProjectScanSummary, scanID)
+	var summary_json string
+	err := row.Scan(&summary_json)
+	return summary_json, err
+}
+
 const getScanComparison = `-- name: GetScanComparison :one
 SELECT response_json FROM scan_comparisons
 WHERE old_set_id = ?1 AND new_set_id = ?2

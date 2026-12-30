@@ -128,6 +128,7 @@ const (
 )
 
 type CodeScan struct {
+	WorkerSource   *ScanWorkerSource  `json:"-"`
 	DetailPrunedAt string             `json:"detail_pruned_at,omitempty"`
 	ID             string             `json:"id"`
 	CanonicalPath  string             `json:"canonical_path,omitempty"`
@@ -187,4 +188,24 @@ type CodeScan struct {
 	ReplacementScanID     string                 `json:"replacement_scan_id,omitempty"`
 	Trigger               ScanTrigger            `json:"trigger,omitempty"`
 	Error                 string                 `json:"error,omitempty"`
+}
+
+// ScanWorkerSource identifies a private snapshot independently of the
+// lifetime of its branch directory. The job names the worker's round.
+type ScanWorkerSource struct {
+	WorkerID        string `json:"worker_id"`
+	JobID           string `json:"job_id"`
+	ParentSessionID string `json:"parent_session_id"`
+	ProjectID       string `json:"project_id"`
+	RootID          string `json:"root_id"`
+	Incarnation     string `json:"incarnation"`
+	ProjectRoot     string `json:"project_root"`
+}
+
+// ScanPolicyRoot identifies the project folder whose scanner selection applies.
+func (s *CodeScan) ScanPolicyRoot() string {
+	if s.WorkerSource != nil {
+		return s.WorkerSource.ProjectRoot
+	}
+	return s.CanonicalPath
 }

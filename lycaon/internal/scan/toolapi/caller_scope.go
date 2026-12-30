@@ -27,6 +27,9 @@ type CallerScope struct {
 	Enforced  bool
 	ProjectID string
 	Folders   []AuthorizedFolder
+	workerID  string
+	parentID  string
+	sessionID string
 }
 
 func (v ResultViews) resolveCallerScope(ctx context.Context, tctx tools.ToolContext) (CallerScope, error) {
@@ -38,6 +41,9 @@ func (v ResultViews) resolveCallerScope(ctx context.Context, tctx tools.ToolCont
 		return CallerScope{}, err
 	}
 	scope.Enforced = true
+	scope.workerID = tctx.Identity.WorkerRecordID
+	scope.parentID = tctx.Identity.ParentSessionID
+	scope.sessionID = tctx.Identity.SessionID
 	return scope, nil
 }
 
@@ -66,6 +72,10 @@ func (s CallerScope) FolderForPath(canonicalPath string) (AuthorizedFolder, bool
 // AuthorizeScan reports whether rec is readable by this invocation and returns
 // its matched AuthorizedFolder. An explicit foreign scan ID cannot confer access.
 func (s CallerScope) AuthorizeScan(ctx context.Context, passes *scanbase.FullPassStore, rec *api.CodeScan) (AuthorizedFolder, bool, error) {
+	if rec != nil && rec.WorkerSource != nil {
+		folder, ok := s.workerFolder(rec.WorkerSource)
+		return folder, ok, nil
+	}
 	if !s.Enforced {
 		return AuthorizedFolder{}, rec != nil, nil
 	}
