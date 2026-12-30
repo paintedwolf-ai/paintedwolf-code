@@ -143,7 +143,7 @@ func (e *Approvals) joinCoalescedCard(ctx context.Context, in toolApprovalRaise,
 			if !errors.Is(err, hitl.ErrCheckpointNotPending) {
 				return final, 0, true, err
 			}
-			e.approvalCoalesce.ClearPending(chat, grantKey)
+			e.approvalCoalesce.ClearPending(chat, grantKey, existingID)
 			continue
 		case approvalstate.ToolApprovalCoalesceMint:
 			reservation = token

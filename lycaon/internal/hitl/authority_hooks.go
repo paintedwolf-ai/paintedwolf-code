@@ -16,10 +16,10 @@ func (m *ApprovalAuthority) notifyToolApprovalTerminal(row StoredCheckpoint, sta
 	if chat == "" {
 		chat = row.SessionID
 	}
-	m.onToolApprovalTerminal(chat, key, status)
+	m.onToolApprovalTerminal(chat, key, row.ID, status)
 }
 
-func (m *ApprovalAuthority) SetToolApprovalTerminalHook(fn func(chatSessionID, grantKey string, status api.CheckpointStatus)) {
+func (m *ApprovalAuthority) SetToolApprovalTerminalHook(fn func(chatSessionID, grantKey, checkpointID string, status api.CheckpointStatus)) {
 	if m == nil {
 		return
 	}

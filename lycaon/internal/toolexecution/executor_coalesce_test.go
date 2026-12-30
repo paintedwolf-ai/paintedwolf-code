@@ -473,6 +473,150 @@ func TestExecutorCoalesceLateFailedMintDoesNotDropSecondCard(t *testing.T) {
 	})
 }
 
+type slowSuccessFirstHITL struct {
+	coalesceHITL
+	firstEntered  chan struct{}
+	releaseFirst  chan struct{}
+	secondMinted  chan struct{}
+	firstResolved atomic.Bool
+	onResolve     func(checkpointID string)
+}
+
+func (m *slowSuccessFirstHITL) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	m.mu.Lock()
+	m.requests++
+	n := m.requests
+	m.mu.Unlock()
+	if n == 1 {
+		close(m.firstEntered)
+		<-m.releaseFirst
+		return &hitl.CheckpointResponse{CheckpointID: "chk-first", Status: api.CheckpointStatusPending}, nil
+	}
+	select {
+	case m.secondMinted <- struct{}{}:
+	default:
+	}
+	return &hitl.CheckpointResponse{CheckpointID: "chk-second", Status: api.CheckpointStatusPending}, nil
+}
+
+func (m *slowSuccessFirstHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
+	if checkpointID == "chk-first" && m.firstResolved.Load() {
+		return &hitl.CheckpointResponse{
+			CheckpointID: checkpointID,
+			Status:       api.CheckpointStatusApproved,
+			Result:       &hitl.DecisionResult{Approved: true},
+		}, nil
+	}
+	if checkpointID == "chk-second" && m.approved.Load() {
+		return &hitl.CheckpointResponse{
+			CheckpointID: checkpointID,
+			Status:       api.CheckpointStatusApproved,
+			Result:       &hitl.DecisionResult{Approved: true},
+		}, nil
+	}
+	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: api.CheckpointStatusPending}, nil
+}
+
+func TestExecutorCoalesceSlowFirstSuccessDoesNotClearSecondCard(t *testing.T) {
+	tmp := t.TempDir()
+	stageApprovals(t, settings.ApprovalEffectAsk)
+	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
+	testutil.FailErr(t, "approval store", err)
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
+	reg := tools.NewDefaultRegistry()
+	if err := reg.Register("write", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		if err := reviewWriteFixture(ctx, args, tc); err != nil {
+			return "", err
+		}
+		return "ok", nil
+	}); err != nil {
+		testutil.FailErr(t, "reg.Register failed", err)
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		rt := approvalstate.NewToolApprovalCoalesce()
+		mgr := &slowSuccessFirstHITL{
+			firstEntered: make(chan struct{}),
+			releaseFirst: make(chan struct{}),
+			secondMinted: make(chan struct{}, 1),
+		}
+		policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), ruleGate)
+		exec := toolexecution.NewExecutor(policy, reg, "implement")
+		exec.Approvals.SetCheckpointManager(t.Context(), mgr, ruleGate)
+		exec.Approvals.SetToolApprovalCoalesce(rt)
+
+		baseTC := tools.ToolContext{
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: tmp, IsPrimary: true}},
+				ActiveRootID: "r1",
+			},
+			Identity: tools.InvocationIdentity{SessionID: "chat-slow-ok", Agent: "implement"},
+		}
+		args := map[string]any{"path": "a.txt", "content": "x"}
+		grantKey := hitl.GrantKey(hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: "write", Args: args},
+			Scope:      hitl.ActionScope{ProjectDir: tmp, SessionID: "chat-slow-ok"},
+		}).String()
+
+		// Ask 1 reserves and blocks in RequestCheckpoint for >10s before succeeding with chk-first.
+		firstDone := make(chan error, 1)
+		go func() {
+			tc := baseTC
+			tc.Identity.ToolCallID = "tc-1"
+			_, err := exec.Invoke(t.Context(), "write", args, tc)
+			firstDone <- err
+		}()
+		<-mgr.firstEntered
+
+		// Ask 2 waits past 10s, takes over, and opens chk-second.
+		secondDone := make(chan error, 1)
+		go func() {
+			tc := baseTC
+			tc.Identity.ToolCallID = "tc-2"
+			_, err := exec.Invoke(t.Context(), "write", args, tc)
+			secondDone <- err
+		}()
+		<-mgr.secondMinted
+
+		// Ask 1 now succeeds late with chk-first, then chk-first is answered (firing checkpoint-scoped ClearPending).
+		close(mgr.releaseFirst)
+		mgr.firstResolved.Store(true)
+		if err := <-firstDone; err != nil {
+			t.Fatalf("first ask failed: %v", err)
+		}
+		rt.ClearPending("chat-slow-ok", grantKey, "chk-first")
+		synctest.Wait()
+
+		// Ask 3 must still join Ask 2's open chk-second rather than minting a third card.
+		thirdDone := make(chan error, 1)
+		go func() {
+			tc := baseTC
+			tc.Identity.ToolCallID = "tc-3"
+			_, err := exec.Invoke(t.Context(), "write", args, tc)
+			thirdDone <- err
+		}()
+		synctest.Wait()
+		if mgr.joinedPatch.Load() == 0 {
+			t.Fatal("third ask did not join second ask's open card after chk-first settled")
+		}
+		mgr.mu.Lock()
+		reqs := mgr.requests
+		mgr.mu.Unlock()
+		if reqs != 2 {
+			t.Fatalf("RequestCheckpoint calls = %d, want 2 (chk-first + chk-second joined by third)", reqs)
+		}
+
+		mgr.approve()
+		if err := <-secondDone; err != nil {
+			t.Fatalf("second ask failed: %v", err)
+		}
+		if err := <-thirdDone; err != nil {
+			t.Fatalf("third ask failed: %v", err)
+		}
+	})
+}
+
 func TestExecutorNetworkCoalesceCrossWorkerRootSession(t *testing.T) {
 	mgr := &coalesceHITL{req: make(chan struct{}, 2)}
 	rt := approvalstate.NewToolApprovalCoalesce()
