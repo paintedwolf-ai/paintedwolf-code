@@ -193,7 +193,7 @@ and exports. Policy is in `scripts/arch-lint-policy.json`.
 artifact and step summary) reconciles live family and rule registrations across
 both invariant test binaries (`lycaon/test/contract/invariants` and
 `lycaon/test/contract/invariants/promptrender`) and all scheduled shards via
-`scripts/invariant_evidence.py`.
+`scripts/verification_lifecycle/invariant_evidence.py`.
 
 - **Informational only:** structural invariant evidence is reported separately
   from runtime Go statement coverage and adds no new structural percentage gate.

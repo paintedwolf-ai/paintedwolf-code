@@ -12,7 +12,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import coverage_changes
-import snib_coverage
+from verification_lifecycle import snib_coverage
 
 MODULE = "github.com/lycaon/lycaon"
 SAMPLE_PLAN = {

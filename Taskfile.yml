@@ -395,7 +395,7 @@ tasks:
   report:invariants:
     desc: Informational summary and JSON artifact of Snib invariant suite evidence (local equivalent of CI report)
     cmds:
-      - python3 {{.SCRIPTS_DIR}}/invariant_evidence.py collect-local {{.CLI_ARGS}}
+      - python3 {{.SCRIPTS_DIR}}/verification_lifecycle/invariant_evidence.py collect-local {{.CLI_ARGS}}
 
   test:nativegen:macos:
     desc: Native generation lifecycle, Apple crash diagnostics and macOS declaration metadata tests

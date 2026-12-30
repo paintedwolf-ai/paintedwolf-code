@@ -28,7 +28,7 @@ if [[ -z "${profile}" ]]; then
   bash "$ROOT/scripts/go-test-digest.sh" --name check:coverage:packages -- -covermode=atomic -coverprofile="${baseline}" ./internal/...
 
   echo "Measuring linked Snib invariant binaries into internal/* profile"
-  python3 "$ROOT/scripts/snib_coverage.py" measure-internal --baseline "${baseline}" --output "${profile}" --name check:coverage:packages
+  python3 "$ROOT/scripts/verification_lifecycle/snib_coverage.py" measure-internal --baseline "${baseline}" --output "${profile}" --name check:coverage:packages
 fi
 [[ -s "${profile}" ]] || { echo "coverage-packages: empty profile" >&2; exit 1; }
 
