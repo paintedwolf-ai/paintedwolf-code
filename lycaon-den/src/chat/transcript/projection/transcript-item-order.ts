@@ -195,22 +195,29 @@ export function sortTranscriptItemsByOrd<T extends RawTranscriptItem>(
  * A row whose message is outside the order shares its neighbor's key, so the stable sort keeps
  * it where the span placed it instead of sending it to the tail.
  */
-function holdUnorderedRowsInPlace(rows: { key: TranscriptOrdSortKey }[]): void {
+function holdUnorderedRowsInPlace(
+  rows: { key: TranscriptOrdSortKey; keepLast: boolean }[],
+): void {
   let previous: TranscriptOrdSortKey | undefined;
   for (const row of rows) {
     if (row.key.ord !== UNORDERED) previous = row.key;
-    else if (previous) row.key = previous;
+    else if (!row.keepLast && previous) row.key = previous;
   }
   const leading = rows.find((row) => row.key.ord !== UNORDERED)?.key;
   if (!leading) return;
   for (const row of rows) {
     if (row.key.ord !== UNORDERED) break;
-    row.key = leading;
+    if (!row.keepLast) row.key = leading;
   }
 }
 
 export function sortItemsInOrder<T extends RawTranscriptItem>(items: readonly T[], order: TranscriptOrder): T[] {
-  const indexed = items.map((item) => ({ item, key: transcriptItemOrdKey(item, order) }));
+  const indexed = items.map((item) => ({
+    item,
+    key: transcriptItemOrdKey(item, order),
+    // Known messages without a durable ordinal sort last rather than riding an earlier row's tier.
+    keepLast: order.ordById.get(item.key) === UNORDERED,
+  }));
   holdUnorderedRowsInPlace(indexed);
   indexed.sort((a, b) => compareTranscriptOrdSortKeys(a.key, b.key));
   return indexed.map((row) => row.item);
