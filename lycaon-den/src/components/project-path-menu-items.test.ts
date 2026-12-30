@@ -265,3 +265,59 @@ it("uses the same worker capabilities for every path-link surface", async () => 
   expect(items.find((item) => item.testId === "path-menu-copy-path")?.disabled).toBe(true);
   expect(projectPathChatRef(options)).toBeNull();
 });
+
+it("preserves exact trailing whitespace across chat attachment and file-manager reveal handoffs", async () => {
+  resetHostIdentityForTest(testHostInfo());
+  const { revealInFileManager } = await import("../platform/files/reveal-in-file-manager.ts");
+  const { copyTextToClipboard } = await import("../utils/clipboard.ts");
+  vi.mocked(revealInFileManager).mockClear();
+  vi.mocked(copyTextToClipboard).mockClear();
+  addToChat.mockClear();
+
+  const roots = [{ id: "root-a", path: "/proj" }];
+  const items = projectPathMenuItems({
+    absolutePath: "/proj/src/notes ",
+    projectId: "proj-1",
+    entryKind: "file",
+    rootRefs: roots,
+  });
+
+  items.find((item) => item.testId === "menu-add-to-chat")?.onSelect?.();
+  expect(addToChat).toHaveBeenCalledWith({
+    kind: "path-file",
+    projectId: "proj-1",
+    rootId: "root-a",
+    path: "src/notes ",
+    name: "notes ",
+  });
+
+  const revealItem = items
+    .find((item) => item.testId === "open-in-menu")
+    ?.submenu?.find((item) => item.testId === "open-in-file-manager");
+  expect(revealItem?.onSelect).toBeDefined();
+  revealItem!.onSelect!();
+  await vi.waitFor(() => {
+    expect(vi.mocked(revealInFileManager)).toHaveBeenCalledWith(
+      "/proj/src/notes ",
+      ["/proj"],
+      expect.objectContaining({ projectId: "proj-1" }),
+    );
+  });
+
+  items.find((item) => item.testId === "path-menu-copy-path")?.onSelect?.();
+  items.find((item) => item.testId === "path-menu-copy-relative-path")?.onSelect?.();
+  expect(vi.mocked(copyTextToClipboard).mock.calls.map((c) => c[0])).toEqual([
+    "/proj/src/notes ",
+    "src/notes ",
+  ]);
+
+  // Sibling root with trailing space does not match /proj and produces no chat ref.
+  const siblingItems = projectPathMenuItems({
+    absolutePath: "/proj /src/notes ",
+    projectId: "proj-1",
+    entryKind: "file",
+    rootRefs: roots,
+  });
+  expect(siblingItems.some((item) => item.testId === "menu-add-to-chat")).toBe(false);
+  expect(siblingItems.some((item) => item.testId === "path-menu-copy-relative-path")).toBe(false);
+});
