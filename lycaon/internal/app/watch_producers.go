@@ -145,10 +145,11 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	if watchStore == nil {
 		return
 	}
-	bridge.OnJobRetired = func(ctx context.Context, childSessionID, jobID string) {
+	bridge.OnJobSettled = func(ctx context.Context, childSessionID, jobID string) error {
 		if strings.TrimSpace(childSessionID) != "" && strings.TrimSpace(jobID) != "" {
-			_ = watchStore.RetireOwner(ctx, watch.JobOwner(childSessionID, jobID))
+			return watchStore.RetireOwner(ctx, watch.JobOwner(childSessionID, jobID))
 		}
+		return nil
 	}
 	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
