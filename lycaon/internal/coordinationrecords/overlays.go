@@ -30,7 +30,6 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 	unreadable := false
 	excludedByID := false
 
-	top := d.topology()
 	for _, e := range entries {
 		overlayID := strings.TrimSpace(e.OverlayID)
 		workerID := strings.TrimSpace(e.WorkerID)

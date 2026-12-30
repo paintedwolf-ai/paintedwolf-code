@@ -16,11 +16,22 @@ func (b *Boundary) ProfileRecordsReach(
 	session, profile string,
 	topology recordrelations.Topology,
 ) (recordrelations.Reach, bool) {
+	return b.RecordsReach(ctx, session, profile, nil, nil, topology)
+}
+
+// RecordsReach intersects the live and pinned profiles under the denied and
+// asked kinds. Neither can restore access withheld by the other.
+func (b *Boundary) RecordsReach(
+	ctx context.Context,
+	session, profile string,
+	denied, asked map[recordrelations.Kind]bool,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
 	live, frozen, ok := b.resolveProfiles(ctx, session, profile)
 	if !ok {
 		return recordrelations.Reach{}, false
 	}
-	return ProfileReach(live, frozen, nil, nil, topology), true
+	return ProfileReach(live, frozen, denied, asked, topology), true
 }
 
 // ProfileReach is what a profile may read of the host records under the denied

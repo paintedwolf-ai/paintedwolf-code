@@ -25,6 +25,14 @@ func (f *Frame) Operand(rootID, label string) (shell, basename string, readOnly 
 	return "", "", false
 }
 
+// RecordsOperand is the command word for the session records.
+func (f *Frame) RecordsOperand() string {
+	if f == nil {
+		return ""
+	}
+	return f.operand(f.records)
+}
+
 // Served returns the database that a lease's key names, and the command word
 // that opens it, or no word while the database cannot be opened.
 func (f *Frame) Served(key string) (entry Entry, operand string, ok bool) {
