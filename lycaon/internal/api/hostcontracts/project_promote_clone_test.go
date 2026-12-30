@@ -701,8 +701,8 @@ func TestPromoteDoesNotAnswerForReplacedDestination(t *testing.T) {
 	}
 
 	// Cancel destination A and queue destination B while request A is paused.
-	err = reg.DeletePromotion(t.Context(), p.ID)
-	testutil.FailErr(t, "delete promotion A", err)
+	_, err = reg.CancelPromotion(t.Context(), p.ID)
+	testutil.FailErr(t, "cancel promotion A", err)
 	_, err = project.NewPromotionEngine(reg, nil).Create(t.Context(), p.ID, destB, false)
 	testutil.FailErr(t, "queue promotion B", err)
 
