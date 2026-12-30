@@ -936,15 +936,15 @@ func seedProducerWorker(t *testing.T, database *db.Store, sessionID, childSessio
 
 func seedRoundRow(t *testing.T, database *db.Store, workerID string, ordinal int, jobID, now string, settled bool, checkpointID string) {
 	t.Helper()
-	var settledAt any
+	var settledAt, checkpoint any
 	if settled {
-		settledAt = now
+		settledAt, checkpoint = now, checkpointID
 	}
 	_, err := database.ExecContext(t.Context(), `
 		INSERT INTO worker_rounds (
 			worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id
 		) VALUES (?, ?, ?, 'local', ?, ?, ?, ?)`,
-		workerID, ordinal, jobID, fmt.Sprintf("op-r-%d", ordinal), now, settledAt, checkpointID)
+		workerID, ordinal, jobID, fmt.Sprintf("op-r-%d", ordinal), now, settledAt, checkpoint)
 	testutil.FailErr(t, "insert worker round", err)
 }
 
