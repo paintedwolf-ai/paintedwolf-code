@@ -166,6 +166,11 @@ describe("Files tree and editor navigation", () => {
     await view.resolveSource();
     await waitFor(() => expect(view.pane.dataset.pending).toBe("false"));
     await paint();
+    expect(
+      vi.mocked(view.client.browseProjectSource).mock.calls.some(
+        ([, input]) => input.dir === "nested",
+      ),
+    ).toBe(false);
     expect(view.row()).toBeNull();
     setProjectFilesRevealRequest({ projectId: PROJECT, rootId: "r1", path: "nested/second.ts", isDir: false });
     await waitFor(() => expect(view.row()).not.toBeNull());
