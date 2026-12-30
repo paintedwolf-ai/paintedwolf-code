@@ -410,6 +410,16 @@ const ordinaryDirMode os.FileMode = 0o755
 // mkdirAgentPath creates a directory and its missing parents. A named mode is
 // that directory's alone and exact; nil gives it the ordinary one.
 func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mode *os.FileMode) (int, error) {
+	return mkdirAgentPathMode(ctx, tctx, target, mode, true)
+}
+
+// mkdirAgentPathWithUmask creates a directory and its missing parents, applying
+// the process umask to any named mode (as os.mkdir does).
+func mkdirAgentPathWithUmask(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mode *os.FileMode) (int, error) {
+	return mkdirAgentPathMode(ctx, tctx, target, mode, false)
+}
+
+func mkdirAgentPathMode(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mode *os.FileMode, exact bool) (int, error) {
 	_, statErr := os.Lstat(target.Abs)
 	if statErr == nil {
 		return fseffect.MkdirAll(target.Location, ordinaryDirMode)
@@ -428,7 +438,7 @@ func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 	var created int
 	effectErr := applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
 		var err error
-		created, err = makeDirectory(target.Location, mode)
+		created, err = makeDirectory(target.Location, mode, exact)
 		if created == 0 {
 			return writeUnchanged, err
 		}
@@ -437,7 +447,7 @@ func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 	return created, effectErr
 }
 
-func makeDirectory(loc fseffect.Location, mode *os.FileMode) (int, error) {
+func makeDirectory(loc fseffect.Location, mode *os.FileMode, exact bool) (int, error) {
 	if mode == nil {
 		return fseffect.MkdirAll(loc, ordinaryDirMode)
 	}
@@ -446,7 +456,7 @@ func makeDirectory(loc fseffect.Location, mode *os.FileMode) (int, error) {
 		return parents, err
 	}
 	created, err := fseffect.MkdirAll(loc, *mode)
-	if err != nil || created == 0 {
+	if err != nil || created == 0 || !exact {
 		return parents + created, err
 	}
 	_, err = fseffect.UpdateMode(fseffect.ModeUpdateRequest{Location: loc, Update: func(os.FileMode) os.FileMode { return *mode }})

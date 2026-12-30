@@ -272,7 +272,7 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 		return pythondocuments.PublishResult{}, err
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
-	if _, err := mkdirAgentPath(ctx, d.tctx, target, newEntryMode(req.Mode)); err != nil {
+	if _, err := mkdirAgentPathWithUmask(ctx, d.tctx, target, newEntryMode(req.Mode)); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	return pythondocuments.PublishResult{

@@ -217,6 +217,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		times, setTimes := n.timeMutationLocked(k)
 		parentOpID := n.parentOpID
 		created := n.createdInOverlay
+		modeExplicit := n.modeExplicit
 		wFrame := n.writeOriginFrame
 		fcFrame := n.flushCloseFrame
 		n.mu.Unlock()
@@ -252,12 +253,16 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					flushCloseFrame:  fcFrame,
 				})
 			} else if created {
+				mkdirMode := fs.FileMode(0)
+				if modeExplicit {
+					mkdirMode = mode.Perm()
+				}
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
 					op:               pythonruntime.WorkspaceMkdir,
 					target:           target,
-					mode:             mode,
+					mode:             mkdirMode,
 					isDir:            true,
 					parentOpID:       parentOpID,
 					writeOriginFrame: wFrame,
