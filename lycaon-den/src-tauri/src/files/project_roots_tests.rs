@@ -501,13 +501,13 @@ fn all_four_commands_fail_closed_on_engine_failure() {
 #[test]
 fn project_event_evicts_only_the_named_project() {
     let cache = ProjectRootsCache::new_without_watcher();
-    {
-        let mut state = cache.inner.lock().unwrap();
-        state.entries.insert("p1".into(), vec!["/a".into()]);
-        state.entries.insert("p2".into(), vec!["/b".into()]);
-    }
     for (project_id, action) in [("p1", "deleted"), ("p1", "updated"), ("p1", "created")] {
-        let seq_before = cache.inner.lock().unwrap().invalidation_seq;
+        let seq_before = {
+            let mut state = cache.inner.lock().unwrap();
+            state.entries.insert("p1".into(), vec!["/a".into()]);
+            state.entries.insert("p2".into(), vec!["/b".into()]);
+            state.invalidation_seq
+        };
         cache.apply_sse_data_for_test(&project_event_line(project_id, action));
         let state = cache.inner.lock().unwrap();
         assert!(!state.entries.contains_key("p1"), "{action} must evict p1");
