@@ -40,6 +40,7 @@ func startRound(t *testing.T, store *db.Store, task api.WorkerTask, reviews json
 	task.AgentType, task.LegID = "implementer", "leg-"+task.ID
 	task.Prompt, task.Brief = "Finish "+task.ID, "Finish "+task.ID
 	task.ExecutionTarget = api.ExecutionTargetLocal
+	task.Scope = &api.TaskScope{Mode: api.TaskScopeModeWrite}
 	testdbseed.InsertChildSession(t, store, task.ChildSessionID, "coord-1")
 	testutil.FailErr(t, "insert "+task.ID, worker.NewSQLStore(store).InsertTask(t.Context(), task))
 	records := workerrecords.New(store)
