@@ -69,6 +69,11 @@ func (s *History) withReadTx(tx *sql.Tx) *History {
 	cp.readTx = tx
 	cp.commands = nil
 	cp.walk = nil
+	if s.viewCommands != nil {
+		cmds := s.viewCommands.withReadTx(tx)
+		cp.viewCommands = cmds
+		cp.commands = cmds
+	}
 	if s.viewRetention != nil {
 		ret := s.viewRetention.withReadTx(tx)
 		cp.viewRetention = ret
@@ -85,6 +90,11 @@ func (s *History) withReadTx(tx *sql.Tx) *History {
 		git := s.viewGit.withReadTx(tx)
 		cp.viewGit = git
 		cp.git = git
+	}
+	if s.viewWalk != nil {
+		walk := s.viewWalk.withReadTx(tx, cp.commands, cp.git)
+		cp.viewWalk = walk
+		cp.walk = walk
 	}
 	return &cp
 }

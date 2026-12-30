@@ -398,3 +398,45 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 		t.Fatalf("QueryRootEffects after close = %d effects, want 4", len(snap2.Effects))
 	}
 }
+
+func TestReadViewSupportsQueryFileVersionsAndReviewPathHistory(t *testing.T) {
+	store, ctx := openLedger(t)
+	mustRecord(t, store, ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
+		ProjectID:      "p1",
+		Op:             api.SourceChangeOpCreate,
+		Origin:         api.SourceChangeOriginUser,
+		OperationID:    "op-rv-1",
+		ActorLabel:     "user-v1",
+		After:          []byte("v1\n"),
+	})
+	fileID, _ := mustResolve(t, store, ctx, "a.txt")
+
+	rv, err := store.History.OpenReadView(ctx)
+	testutil.FailErr(t, "OpenReadView", err)
+	defer func() { _ = rv.Close() }()
+
+	// Concurrent write after ReadView snapshot opened.
+	mustRecord(t, store, ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
+		ProjectID:      "p1",
+		Op:             api.SourceChangeOpWrite,
+		Origin:         api.SourceChangeOriginAgent,
+		SessionID:      "sess-concurrent",
+		OperationID:    "op-rv-2",
+		Before:         []byte("v1\n"),
+		After:          []byte("v2\n"),
+	})
+
+	versions, err := rv.History.QueryFileVersions(ctx, "p1", fileID, 0, 10)
+	testutil.FailErr(t, "QueryFileVersions on ReadView", err)
+	if len(versions.Versions) != 1 || versions.Versions[0].ActorLabel != "user-v1" {
+		t.Fatalf("ReadView QueryFileVersions = %+v, want only v1", versions.Versions)
+	}
+
+	review, err := rv.History.ReviewPathHistory(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt", false)
+	testutil.FailErr(t, "ReviewPathHistory on ReadView", err)
+	if review.FileID != fileID || len(review.Effects) != 1 {
+		t.Fatalf("ReadView ReviewPathHistory = %+v, want fileID %s with 1 effect", review, fileID)
+	}
+}

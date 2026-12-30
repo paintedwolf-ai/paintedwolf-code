@@ -2,6 +2,7 @@ package sourceledger
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -712,4 +713,11 @@ type commandsInventoryPort interface {
 type commandsGitPort interface {
 	lockObservations(ctx context.Context, projectID string, roots []RootSpec) (func(), error)
 	observeGitState(ctx context.Context, projectID string, roots []RootSpec) (map[string]string, error)
+}
+
+func (s *Commands) withReadTx(tx *sql.Tx) *Commands {
+	if s == nil {
+		return nil
+	}
+	return &Commands{queries: s.queries.WithTx(tx)}
 }

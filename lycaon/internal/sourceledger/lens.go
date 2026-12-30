@@ -489,3 +489,15 @@ type walkCommandsPort interface {
 type walkGitPort interface {
 	GitTransitionsByIDs(ctx context.Context, ids []string) (map[string]GitTransition, error)
 }
+
+func (w *Walk) withReadTx(tx *sql.Tx, commands walkCommandsPort, git walkGitPort) *Walk {
+	if w == nil {
+		return nil
+	}
+	cp := *w
+	cp.queries = w.queries.WithTx(tx)
+	cp.sqlDB = nil
+	cp.commands = commands
+	cp.git = git
+	return &cp
+}
