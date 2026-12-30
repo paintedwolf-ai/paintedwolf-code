@@ -74,7 +74,7 @@ fn choose_from(prepared: &Prepared, opts: &EngineOptions, candidates: &[DeviceCh
     let basis = Basis {
         build: build_id(),
         checkpoint: prepared.label().to_string(),
-        qualify_ms: opts.qualify.map(millis),
+        qualify_ms: opts.qualify.map(|d| d.as_secs_f64() * 1000.0),
         hardware: candidates.iter().map(|c| c.hardware_key()).collect(),
     };
     let dir = opts.cache_dir.as_deref();
@@ -213,7 +213,7 @@ fn measure(
                 }
                 measured.push(Measured {
                     device,
-                    probe_ms: Some(millis(elapsed)),
+                    probe_ms: Some(elapsed.as_secs_f64() * 1000.0),
                     failure_kind: None,
                     error: None,
                 });
@@ -307,7 +307,7 @@ fn qualifies(elapsed: Duration, requirement: Option<Duration>) -> bool {
 }
 
 fn qualifies_ms(ms: f64, requirement: Option<Duration>) -> bool {
-    requirement.is_none_or(|limit| ms <= millis(limit))
+    requirement.is_none_or(|limit| ms <= limit.as_secs_f64() * 1000.0)
 }
 
 fn no_capable_device(measured: &[Measured]) -> Error {
@@ -501,6 +501,21 @@ mod tests {
         assert_ne!(verdict.chosen.as_deref(), Some(device.as_str()));
         assert_eq!(next.is_ok(), verdict.chosen.is_some());
         assert!(!cache.join(LOADING_FILE).exists());
+    }
+
+    #[test]
+    fn sub_tenth_over_limit_is_refused_without_rounding() {
+        let dir = scratch_dir("select-exact-limit");
+        write_tiny_checkpoint(&dir);
+        let cache = dir.join("cache");
+        let mut opts = options(&dir, &cache, Some(Duration::from_millis(5)));
+        opts.probe_exe = Some(fake_probe(&dir, r#"echo '{"probe_ms": 5.04}'"#));
+        let err = auto(&opts).unwrap_err();
+        assert!(matches!(err, Error::NoCapableDevice { .. }), "{err}");
+
+        opts.cache_dir = Some(dir.join("cache-at-limit"));
+        opts.probe_exe = Some(fake_probe(&dir, r#"echo '{"probe_ms": 5.0}'"#));
+        assert!(auto(&opts).is_ok());
     }
 
     #[test]

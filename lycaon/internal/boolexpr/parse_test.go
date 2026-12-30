@@ -168,3 +168,22 @@ func TestEvalKnownReportsOnlyUndecidedReads(t *testing.T) {
 		}
 	}
 }
+
+func TestParseAcceptsUnicodeWhitespace(t *testing.T) {
+	node, err := Parse("a\u00a0and\u00a0not\u2003(b\u3000or\u00a0c)")
+	testutil.FailErr(t, "Parse with Unicode whitespace failed", err)
+	and, ok := node.(And)
+	if !ok {
+		t.Fatalf("root = %T, want And", node)
+	}
+	if left, ok := and.Left.(Ident); !ok || left.Name != "a" {
+		t.Fatalf("left = %#v, want Ident(a)", and.Left)
+	}
+	notNode, ok := and.Right.(Not)
+	if !ok {
+		t.Fatalf("right = %T, want Not", and.Right)
+	}
+	if _, ok := notNode.Expr.(Or); !ok {
+		t.Fatalf("not.expr = %T, want Or", notNode.Expr)
+	}
+}
