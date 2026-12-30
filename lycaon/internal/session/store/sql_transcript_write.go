@@ -259,7 +259,6 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	if err != nil {
 		return api.Message{}, err
 	}
-	msg = screenMessageForStore(messageScreenContext(ctx, projectID, sessionID), msg)
 	// Creation metadata is immutable.
 	existing, err := qtx.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{
 		SessionID: sessionID,
@@ -280,7 +279,10 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	if preserved, parseErr := db.ParseTime(existing.Ts); parseErr == nil {
 		msg.CreatedAt = preserved
 	}
-	carryCheckpointDecisions(&msg, db.StringFromNull(existing.ToolResultJson))
+	if err := carryCheckpointDecisions(&msg, db.StringFromNull(existing.ToolResultJson)); err != nil {
+		return api.Message{}, err
+	}
+	msg = screenMessageForStore(messageScreenContext(ctx, projectID, sessionID), msg)
 	encoded, err := encodeMessageJSONFields(msg)
 	if err != nil {
 		return api.Message{}, err

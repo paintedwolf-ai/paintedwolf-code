@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -62,22 +61,6 @@ func requireWorkflowRunStamp(msg api.Message) error {
 		kind = "progress"
 	}
 	return fmt.Errorf("%w (%s)", ErrWorkflowRunStampRequired, kind)
-}
-
-// carryCheckpointDecisions preserves settled decisions across stale row writes.
-func carryCheckpointDecisions(msg *api.Message, storedToolResultJSON string) {
-	if msg == nil || msg.ToolResult == nil || strings.TrimSpace(storedToolResultJSON) == "" {
-		return
-	}
-	var stored api.ToolResult
-	if err := json.Unmarshal([]byte(storedToolResultJSON), &stored); err != nil {
-		return
-	}
-	if msg.ToolResult.CheckpointDecision == nil || (stored.FurtherDecision && !msg.ToolResult.FurtherDecision) {
-		msg.ToolResult.CheckpointDecision = stored.CheckpointDecision
-		msg.ToolResult.RecordedDecision = stored.RecordedDecision
-		msg.ToolResult.FurtherDecision = stored.FurtherDecision
-	}
 }
 
 // takeCallDecisionsTx puts the first waiting decision of a call into the

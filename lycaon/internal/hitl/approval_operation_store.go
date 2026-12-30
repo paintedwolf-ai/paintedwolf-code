@@ -5,10 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -114,7 +115,7 @@ func recordCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheck
 		return nil
 	}
 	decision := checkpointDecisionMeta(row, status)
-	afterResult, err := showOnRecordedResultTx(ctx, tx, row.SessionID, toolCallID, &decision)
+	afterResult, err := sessionstore.ShowFurtherDecisionTx(ctx, tx, row.SessionID, toolCallID, &decision)
 	if err != nil {
 		return err
 	}
@@ -130,31 +131,6 @@ func recordCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheck
 		SessionID: row.SessionID, CheckpointID: row.ID, ToolCallID: toolCallID, DecisionJson: string(raw),
 		AfterResult: late, CreatedAt: timelayout.Format(time.Now().UTC()),
 	})
-}
-
-// showOnRecordedResultTx shows people the decision on the call's result and
-// reports whether that result is recorded. What the model reads of it stays.
-func showOnRecordedResultTx(ctx context.Context, tx *sql.Tx, sessionID, toolCallID string, decision *api.CheckpointDecisionMeta) (bool, error) {
-	qtx := db.New(tx)
-	rows, err := qtx.ListSessionToolResults(ctx, sessionID)
-	if err != nil {
-		return false, err
-	}
-	for _, message := range rows {
-		var result api.ToolResult
-		if err := json.Unmarshal([]byte(message.ToolResultJson.String), &result); err != nil || result.ToolCallID != toolCallID {
-			continue
-		}
-		result.AddFurtherDecision(decision)
-		updated, err := json.Marshal(result)
-		if err != nil {
-			return false, err
-		}
-		return true, qtx.UpdateMessageToolResult(ctx, db.UpdateMessageToolResultParams{
-			ToolResultJson: db.NullString(string(updated)), ID: message.ID, SessionID: sessionID,
-		})
-	}
-	return false, nil
 }
 
 func (s *SQLStore) rollbackApprovalOperation(ctx context.Context, checkpointID string) error {

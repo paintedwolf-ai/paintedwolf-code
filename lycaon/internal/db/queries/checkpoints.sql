@@ -116,12 +116,6 @@ ORDER BY created_at, checkpoint_id;
 UPDATE checkpoint_decision_stamps SET after_result = 1
 WHERE session_id = ? AND tool_call_id = ?;
 
--- name: ListSessionToolResults :many
-SELECT id, tool_result_json
-FROM messages
-WHERE session_id = ? AND role = 'tool' AND tool_result_json IS NOT NULL
-ORDER BY ord, ts;
-
 -- name: UpdateMessageToolResult :exec
 UPDATE messages
 SET tool_result_json = sqlc.arg(tool_result_json)
