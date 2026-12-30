@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
+	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/security"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -71,10 +72,10 @@ func TestAPIScanSARIFExportHappyPath(t *testing.T) {
 }
 
 func TestAPIScanSARIFExportRejectsIncomplete(t *testing.T) {
+	projectDir := t.TempDir()
 	started, release := make(chan struct{}), make(chan struct{})
-	var releaseOnce sync.Once
-	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(unblock)
+	// Release the scanner before harness cleanup joins the running host.
+	defer close(release)
 
 	reg := &scannerfixture.MockRegistry{Scanner: &blockingSecretScanner{
 		MockScanner: &scannerfixture.MockScanner{
@@ -85,13 +86,8 @@ func TestAPIScanSARIFExportRejectsIncomplete(t *testing.T) {
 	}}
 	h := wiring.BuildForTest(t, wiring.WithScanRegistry(reg))
 	h.Start(t)
-	projectDir := t.TempDir()
 	created := security.EnqueueCodeScan(t, h.Server, projectDir, []wire.ScanCategory{wire.ScanCategorySecret})
-	select {
-	case <-started:
-	case <-t.Context().Done():
-		t.Fatal("held scan never started before test context ended")
-	}
+	testutil.AwaitClosed(t, "secret scanner starts before SARIF export", started)
 
 	req := security.AuthedRequest(t, http.MethodGet, security.ScanURL(created.ProjectID, created.ID)+"/sarif", nil)
 	w := httptest.NewRecorder()
