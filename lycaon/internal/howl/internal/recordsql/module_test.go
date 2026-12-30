@@ -577,7 +577,7 @@ func TestSharedFindingsWorkerContinuationCursorQuery(t *testing.T) {
 		t.Fatalf("continuation cursor row = (%q, %d, %q), want (f-2, 2, second)", findingID, seq, summary)
 	}
 	bound, ok := asked.Above["seq"]
-	if !ok || bound.AtLeast || bound.Value != 1 {
-		t.Fatalf("continuation cursor lower bound = %+v (ok=%v), want strict > 1", bound, ok)
+	if !ok || bound != 1 {
+		t.Fatalf("continuation cursor lower bound = %d (ok=%v), want > 1", bound, ok)
 	}
 }
