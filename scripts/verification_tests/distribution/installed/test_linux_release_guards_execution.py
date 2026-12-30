@@ -334,12 +334,13 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
         ui.windows.return_value = [("owned", frame)]
         ui.visible.return_value = True
 
-        def node_with(text: str):
+        def node_with(text: str, name: str = ""):
             n = MagicMock()
-            n.name = ""
+            n.name = name
             n.queryText.return_value.getText.return_value = text
             return n
 
+        transcript = node_with("", name="Conversation")
         provider = MagicMock()
         provider.before = "First marker abc"
         provider.after = " Second marker abc"
@@ -353,8 +354,15 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
         other.observations = {"project_id": "proj-2"}
         other.open_project.return_value = other
 
-        def run_with_nodes(nodes):
-            ui.descendants.return_value = nodes
+        def run_with_tree(transcript_nodes, *, frame_siblings=()):
+            def _descendants(root, _deadline):
+                if root is frame:
+                    return [*frame_siblings, transcript, *transcript_nodes]
+                if root is transcript:
+                    return list(transcript_nodes)
+                return []
+
+            ui.descendants.side_effect = _descendants
             with patch.object(reconnect, "DesktopUI", return_value=ui), \
                     patch.object(reconnect, "current_project"), \
                     patch.object(reconnect, "sessions_for_project", return_value=[{"id": "sess-1", "status": "busy"}]), \
@@ -362,17 +370,29 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
                     patch.object(reconnect, "wait_closed_stream", return_value={"closed": True}):
                 return reconnect.reconnect_during_turn(turn, provider, Path("/tmp/proj-2"), 1.0)
 
-        # In order and once -> succeeds.
-        res = run_with_nodes([node_with("First marker abc"), node_with("Second marker abc")])
+        # In order and once inside Conversation -> succeeds, even if a sibling outside echoes the second marker.
+        res = run_with_tree(
+            [node_with("First marker abc"), node_with("Second marker abc")],
+            frame_siblings=[node_with("", name="Second marker abc")],
+        )
         self.assertTrue(res["live_stream_reopened_before_completion"])
 
-        # Out of order -> CaseFailed.
-        with self.assertRaisesRegex(CaseFailed, "out of order"):
-            run_with_nodes([node_with("Second marker abc"), node_with("First marker abc")])
+        # First marker only in a visible sibling outside Conversation -> fails (does not satisfy transcript).
+        with patch.object(reconnect.time, "monotonic", side_effect=[0.0, 0.5, 20.0]), \
+                patch.object(reconnect.time, "sleep"):
+            with self.assertRaisesRegex(CaseFailed, "both markers once and in order"):
+                run_with_tree(
+                    [node_with("Second marker abc")],
+                    frame_siblings=[node_with("", name="First marker abc")],
+                )
 
-        # Duplicated second marker -> CaseFailed.
+        # Out of order inside Conversation -> CaseFailed.
+        with self.assertRaisesRegex(CaseFailed, "out of order"):
+            run_with_tree([node_with("Second marker abc"), node_with("First marker abc")])
+
+        # Duplicated second marker inside Conversation -> CaseFailed.
         with self.assertRaisesRegex(CaseFailed, "duplicated"):
-            run_with_nodes([node_with("First marker abc"), node_with("Second marker abc"), node_with("Second marker abc")])
+            run_with_tree([node_with("First marker abc"), node_with("Second marker abc"), node_with("Second marker abc")])
 
     def _run_diagnostic_with_case_driver(self, tmp: str, execute_case_fn):
         inputs = Path(tmp).resolve() / "inputs"
@@ -444,6 +464,35 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
             summary = contrast.measure_surface_contrast(MagicMock(), {}, screenshot_bytes=b"")
         self.assertEqual(summary["aa_fail_count"], 1)
         self.assertEqual(summary["unmeasured_count"], 1)
+
+    def test_contrast_default_failure_survives_unavailable_high_contrast(self):
+        hc = {"val": "false"}
+        app = MagicMock()
+        app.observations = {"session": {}}
+        app.__enter__.return_value = app
+        app.__exit__.return_value = False
+        default_fail = {"aa_fail_count": 1, "median_contrast": 2.1, "unmeasured_count": 0}
+        recoveries: list[dict] = []
+
+        def fake_set(_session, _schema, _key, value, **_kw):
+            hc["val"] = value
+
+        with patch.object(a11y, "_gsettings_get", side_effect=lambda *_: hc["val"]), \
+                patch.object(a11y, "_gsettings_set", side_effect=fake_set), \
+                patch.object(a11y, "InstalledApp", return_value=app), \
+                patch.object(a11y, "interactive_window", return_value={"visible": True}), \
+                patch.object(a11y, "DesktopUI", return_value=MagicMock()), \
+                patch("linux_release.installed_cases.desktop_a11y_media.wait_for_portal_boolean", return_value={"observed": True}), \
+                patch.object(
+                    contrast,
+                    "measure_surface_contrast",
+                    side_effect=[default_fail, CaseUnavailable("contrast-background-measurement-unavailable")],
+                ):
+            with self.assertRaisesRegex(CaseFailed, "default-contrast-wcag-threshold-not-met") as ctx:
+                contrast._run_contrast_phase({}, {}, recoveries)
+        self.assertEqual(hc["val"], "false")
+        self.assertEqual(ctx.exception.observations["default_contrast"]["aa_fail_count"], 1)
+        self.assertIn("high_contrast_unavailable", ctx.exception.observations)
 
     def test_contrast_restore_readback_mismatch_fails(self):
         # Restore call succeeds without raising, but read-back still differs -> CaseFailed.

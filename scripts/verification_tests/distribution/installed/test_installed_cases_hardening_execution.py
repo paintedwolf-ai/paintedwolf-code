@@ -256,6 +256,33 @@ class InstalledCasesHardeningTests(unittest.TestCase):
         self.assertIn("restart-analogs-unread", facts["remaining_requirements"])
         self.assertTrue(any(f.get("analog") == "startup.bad" and f.get("sample_index") == 1 for f in facts["failures"]))
 
+    def test_performance_restart_judges_readable_startup_without_declared_waits(self):
+        fake_app = mock.MagicMock()
+        fake_app.__enter__.return_value = fake_app
+        fake_app.__exit__.return_value = False
+        fake_app.observations = {"engine_identity": {"pid": 123}, "capture_complete": True, "output_limit": False}
+        fake_app.streams.return_value = {}
+        readable_no_waits = {"counters": {"startup_tasks": {"task": 2}}, "gauges": {}}
+
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(performance, "SAMPLES", 1))
+            stack.enter_context(mock.patch.object(performance, "InstalledApp", return_value=fake_app))
+            stack.enter_context(mock.patch("linux_release.installed_cases.desktop_ui.interactive_window",
+                                           return_value={"visible": True}))
+            stack.enter_context(mock.patch.object(performance, "process_identity", return_value={"pid": 123}))
+            stack.enter_context(mock.patch.object(performance.work_snapshot, "enable_snapshot", return_value={}))
+            stack.enter_context(mock.patch.object(performance.work_snapshot, "disable_snapshot"))
+            stack.enter_context(mock.patch.object(performance.work_snapshot, "forget_snapshot"))
+            stack.enter_context(mock.patch.object(performance.work_snapshot, "started_read",
+                                                  return_value=readable_no_waits))
+            stack.enter_context(mock.patch.object(performance.work_snapshot, "waits_read", return_value=False))
+            stack.enter_context(mock.patch.object(performance.work_snapshot, "judge_startup",
+                                                  return_value=[{"analog": "startup.task-ran-twice"}]))
+            stack.enter_context(mock.patch.object(performance.work_snapshot, "wait_evidence", return_value={}))
+            obs, _ = performance.start_samples({})
+        self.assertEqual(obs["failures"], [{"analog": "startup.task-ran-twice", "sample_index": 0}])
+        self.assertIn("restart-analogs-unread", obs["remaining_requirements"])
+
     def test_local_port_shared_reader_accepts_hitl_local_port_and_rejects_listen_only(self):
         # Loaded directly from Go hitl.LocalPort.TargetDetails() golden fixture.
         connect_subject = LOCAL_PORT_SUBJECTS["connect"]
