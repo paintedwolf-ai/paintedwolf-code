@@ -509,3 +509,53 @@ func TestDeleteSessionTreeBatchedBoundsWorkOnSingleOutsideFileWithManyVersions(t
 		t.Fatalf("remaining files=%d versions=%d effects=%d ops=%d watermarks=%d, want 0/0/0/0/0", remFiles, remVers, remEffs, remOps, remWatermarks)
 	}
 }
+
+func TestReclaimDeletedSessionsStepCountsOnlyDeletedFiles(t *testing.T) {
+	store := openTestDB(t)
+	ctx := t.Context()
+	const projectID = "proj-reclaim-count"
+	testdbseed.InsertProject(t, store, projectID)
+	outsideRootID, err := New(store).GetProjectOutsideRootID(ctx, projectID)
+	testutil.FailErr(t, "get outside root", err)
+
+	// 1. Deleted session with zero chat files and zero unreferenced outside files.
+	testdbseed.InsertSession(t, store, "sess-empty", projectID)
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin empty delete", err)
+	_, _, err = DeleteSessionTreeOnly(ctx, tx, "sess-empty")
+	testutil.FailErr(t, "delete empty session", err)
+	testutil.FailErr(t, "commit empty delete", tx.Commit())
+
+	reclaimed, err := ReclaimDeletedSessionsStep(ctx, store)
+	testutil.FailErr(t, "reclaim empty step", err)
+	if reclaimed != 0 {
+		t.Fatalf("reclaim empty step = %d, want 0", reclaimed)
+	}
+	var pending int
+	testutil.FailErr(t, "count pending after empty", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations`).Scan(&pending))
+	if pending != 0 {
+		t.Fatalf("pending reclamations = %d, want 0", pending)
+	}
+
+	// 2. Deleted session with 3 unreferenced outside files returns 3, then 0 on marker cleanup.
+	testdbseed.InsertSession(t, store, "sess-three", projectID)
+	files := seedOutsideSessionFiles(t, store, projectID, outsideRootID, "sess-three", 3, "cnt")
+	_, err = store.ExecContext(ctx, `DELETE FROM source_chat_files WHERE session_id = 'sess-three'`)
+	testutil.FailErr(t, "detach chat files", err)
+	tx, err = store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin three delete", err)
+	_, _, err = DeleteSessionTreeOnly(ctx, tx, "sess-three")
+	testutil.FailErr(t, "delete three session", err)
+	testutil.FailErr(t, "commit three delete", tx.Commit())
+
+	reclaimed, err = ReclaimDeletedSessionsStep(ctx, store)
+	testutil.FailErr(t, "reclaim outside files step", err)
+	if reclaimed != int64(len(files)) {
+		t.Fatalf("reclaim outside files step = %d, want %d", reclaimed, len(files))
+	}
+	reclaimed, err = ReclaimDeletedSessionsStep(ctx, store)
+	testutil.FailErr(t, "complete marker step", err)
+	if reclaimed != 0 {
+		t.Fatalf("complete marker step = %d, want 0", reclaimed)
+	}
+}

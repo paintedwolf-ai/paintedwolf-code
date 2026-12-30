@@ -178,13 +178,16 @@ func ReclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, er
 		return deletedChatFiles, nil
 	}
 	// Step 2: drain one bounded batch of unreferenced outside files for projectID.
-	var progressed bool
+	var (
+		deletedOutsideFiles int64
+		progressed          bool
+	)
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	_, progressed, err = releaseOutsideFilesBatchStep(ctx, tx, projectID, outsideFileCursor{}, false)
+	_, deletedOutsideFiles, progressed, err = releaseOutsideFilesBatchStep(ctx, tx, projectID, outsideFileCursor{}, false)
 	if err != nil {
 		return 0, err
 	}
@@ -197,7 +200,7 @@ func ReclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, er
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	return 1, nil
+	return deletedOutsideFiles, nil
 }
 
 // ReleaseOutsideFilesBatched deletes the history of outside files nothing holds
@@ -244,7 +247,7 @@ func releaseOutsideFilesPass(ctx context.Context, runBatch func(func(DBTX) error
 	for {
 		var progressed bool
 		err := runBatch(func(dbtx DBTX) error {
-			nextCursor, didWork, err := releaseOutsideFilesBatchStep(ctx, dbtx, projectID, cursor, hasCursor)
+			nextCursor, _, didWork, err := releaseOutsideFilesBatchStep(ctx, dbtx, projectID, cursor, hasCursor)
 			if err != nil {
 				return err
 			}
@@ -278,13 +281,13 @@ func releaseOutsideFilesBatchStep(
 	projectID string,
 	cursor outsideFileCursor,
 	hasCursor bool,
-) (outsideFileCursor, bool, error) {
+) (outsideFileCursor, int64, bool, error) {
 	candidates, err := listReleasedOutsideFilesBatch(ctx, dbtx, projectID, cursor, hasCursor, outsideFileReleaseBatch)
 	if err != nil {
-		return cursor, false, err
+		return cursor, 0, false, err
 	}
 	if len(candidates) == 0 {
-		return cursor, false, nil
+		return cursor, 0, false, nil
 	}
 
 	var (
@@ -295,7 +298,7 @@ func releaseOutsideFilesBatchStep(
 	for _, cand := range candidates {
 		rows, err := countOutsideFileRows(ctx, dbtx, cand.fileID)
 		if err != nil {
-			return cursor, false, err
+			return cursor, 0, false, err
 		}
 		if rows > outsideFileRowBudget {
 			if len(smallBatch) > 0 {
@@ -305,15 +308,15 @@ func releaseOutsideFilesBatchStep(
 			// effects and non-head versions in bounded chunks before removing the file.
 			drained, err := drainLargeOutsideFileStep(ctx, dbtx, projectID, cand.fileID, outsideFileChildBatch)
 			if err != nil {
-				return cursor, false, err
+				return cursor, 0, false, err
 			}
 			if drained {
-				return cursor, true, nil
+				return cursor, 0, true, nil
 			}
 			if err := deleteReleasedOutsideFileBatch(ctx, dbtx, projectID, []string{cand.fileID}); err != nil {
-				return cursor, false, err
+				return cursor, 0, false, err
 			}
-			return cand.cursor, true, nil
+			return cand.cursor, 1, true, nil
 		}
 		if len(smallBatch) > 0 && rows > rowBudget {
 			break
@@ -324,9 +327,9 @@ func releaseOutsideFilesBatchStep(
 	}
 
 	if err := deleteReleasedOutsideFileBatch(ctx, dbtx, projectID, smallBatch); err != nil {
-		return cursor, false, err
+		return cursor, 0, false, err
 	}
-	return lastCursor, true, nil
+	return lastCursor, int64(len(smallBatch)), true, nil
 }
 
 func countOutsideFileRows(ctx context.Context, dbtx DBTX, fileID string) (int, error) {
