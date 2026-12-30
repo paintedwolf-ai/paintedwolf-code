@@ -1,6 +1,5 @@
 import { For, Show, createEffect, createSignal, untrack } from "solid-js";
 import {
-  blueprintHasTasksBlock,
   blueprintIsTitleOnly,
   blueprintPreviewSource,
 } from "../../blueprint/blueprint-workspace-modal.ts";
@@ -28,8 +27,10 @@ type Props = {
   view: BlueprintInlineCardView;
   blueprintName: string | null;
   content: string | null;
+  displayContent?: string | null;
   tasks?: readonly BlueprintTask[] | null;
   tasksError?: BlueprintTasksError | null;
+  tasksMissing?: boolean;
   loading: boolean;
   warning: string | null;
   choiceTransitions?: readonly BlueprintChoiceTransition[];
@@ -75,9 +76,12 @@ export function BlueprintCard(props: Props) {
       else setExpanded(true);
     },
   );
+  const tasksMissing = () =>
+    Boolean(props.tasksMissing) ||
+    (!props.loading && props.content !== null && !props.tasksError && !props.tasks?.length);
   const canApprove = () =>
     props.view.canApprove && !props.loading && props.onApprove &&
-    !props.tasksError &&
+    !props.tasksError && !tasksMissing() &&
     props.content !== null && props.content === shownContent();
 
   const submitRevision = () => {
@@ -92,13 +96,16 @@ export function BlueprintCard(props: Props) {
     setExpanded((open) => !open);
   };
 
-  // Title-only blueprints without a task list or tasks block have no expandable body.
+  const previewText = () => props.displayContent ?? props.content ?? "";
+
+  // Title-only blueprints without a task list or server-stripped tasks block have no expandable body.
   const hasBody = () =>
     props.loading ||
-    !blueprintIsTitleOnly(props.content ?? "") ||
+    !blueprintIsTitleOnly(previewText()) ||
     Boolean(props.tasksError) ||
+    tasksMissing() ||
     Boolean(props.tasks?.some((task) => !task.default)) ||
-    blueprintHasTasksBlock(props.content ?? "");
+    (props.displayContent != null && props.content != null && props.displayContent !== props.content);
 
   return (
     <article
@@ -141,12 +148,13 @@ export function BlueprintCard(props: Props) {
             fallback={
               <>
                 <MarkdownBody
-                  source={blueprintPreviewSource(props.content ?? "")}
+                  source={blueprintPreviewSource(previewText())}
                   projectId={props.projectId}
                 />
                 <BlueprintTasksPanel
                   tasks={props.tasks}
                   tasksError={props.tasksError}
+                  tasksMissing={tasksMissing()}
                 />
               </>
             }

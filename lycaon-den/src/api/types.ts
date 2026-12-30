@@ -7321,6 +7321,8 @@ export interface components {
             path: string;
             source_workflow_id?: string;
             content: string;
+            /** @description Blueprint content with the server-read tasks block removed for preview rendering. */
+            display_content?: string;
             /** @description SHA-256 hex digest of content, matching the digest approval binds to. */
             content_digest?: string;
             /** @description Parsed and validated task list from content. Omitted when task parsing was refused. */

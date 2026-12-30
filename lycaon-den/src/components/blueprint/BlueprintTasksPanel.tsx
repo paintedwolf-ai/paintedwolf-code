@@ -4,6 +4,7 @@ import type { BlueprintTask, BlueprintTasksError } from "../../api/types.ts";
 type Props = {
   tasks?: readonly BlueprintTask[] | null;
   tasksError?: BlueprintTasksError | null;
+  tasksMissing?: boolean;
   loading?: boolean;
   stale?: boolean;
 };
@@ -11,12 +12,18 @@ type Props = {
 /** Renders server-parsed blueprint tasks as plain DOM elements (never Markdown). */
 export function BlueprintTasksPanel(props: Props) {
   const hasContent = () =>
-    Boolean(props.loading || props.stale || props.tasksError || props.tasks?.length);
+    Boolean(
+      props.loading ||
+        props.stale ||
+        props.tasksError ||
+        props.tasksMissing ||
+        props.tasks?.length,
+    );
 
   const heading = () => {
     const tasks = props.tasks;
     if (!tasks?.length) return "Tasks";
-    if (tasks.length === 1 && tasks[0].default) return "Tasks (1 default)";
+    if (tasks.length === 1 && tasks[0]?.default) return "Tasks (1 default)";
     return `Tasks (${tasks.length})`;
   };
 
@@ -25,7 +32,7 @@ export function BlueprintTasksPanel(props: Props) {
       <section
         class={[
           "den-blueprint-tasks",
-          { "den-blueprint-tasks--error": Boolean(props.tasksError) },
+          { "den-blueprint-tasks--error": Boolean(props.tasksError || props.tasksMissing) },
         ]}
         data-testid="blueprint-tasks"
       >
@@ -42,7 +49,15 @@ export function BlueprintTasksPanel(props: Props) {
           <Show
             when={props.tasksError}
             fallback={
-              <Show when={props.tasks?.length}>
+              <Show
+                when={!props.tasksMissing}
+                fallback={
+                  <p class="den-blueprint-tasks__error" data-testid="blueprint-tasks-missing">
+                    Blueprint tasks are unavailable from the server. Reload before approving.
+                  </p>
+                }
+              >
+                <Show when={props.tasks?.length}>
                 <h4 class="den-blueprint-tasks__heading" data-testid="blueprint-tasks-heading">
                   {heading()}
                 </h4>
@@ -125,6 +140,7 @@ export function BlueprintTasksPanel(props: Props) {
                     )}
                   </For>
                 </ul>
+                </Show>
               </Show>
             }
           >

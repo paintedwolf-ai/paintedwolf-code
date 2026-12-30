@@ -19915,6 +19915,10 @@ components:
           pattern: ^[a-z0-9_-]+$
         content:
           type: string
+        display_content:
+          x-go-pointer: true
+          type: string
+          description: Blueprint content with the server-read tasks block removed for preview rendering.
         content_digest:
           type: string
           description: SHA-256 hex digest of content, matching the digest approval binds to.
@@ -19924,6 +19928,7 @@ components:
             $ref: '#/components/schemas/BlueprintTask'
           description: Parsed and validated task list from content. Omitted when task parsing was refused.
         tasks_error:
+          x-go-pointer: true
           $ref: '#/components/schemas/BlueprintTasksError'
           description: Reason the server refused the task block in content.
         status:

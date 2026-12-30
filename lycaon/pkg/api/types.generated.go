@@ -1287,15 +1287,17 @@ type Blueprint struct {
 	Path             string `json:"path"`
 	SourceWorkflowID string `json:"source_workflow_id,omitempty"`
 	Content          string `json:"content"`
+	// Blueprint content with the server-read tasks block removed for preview rendering.
+	DisplayContent *string `json:"display_content,omitempty"`
 	// SHA-256 hex digest of content, matching the digest approval binds to.
 	ContentDigest string `json:"content_digest,omitempty"`
 	// Parsed and validated task list from content. Omitted when task parsing was refused.
 	Tasks []BlueprintTask `json:"tasks,omitempty"`
 	// Reason the server refused the task block in content.
-	TasksError          BlueprintTasksError `json:"tasks_error,omitempty"`
-	Status              BlueprintStatus     `json:"status"`
-	Version             int                 `json:"version"`
-	CompatibleWorkflows []string            `json:"compatible_workflows,omitempty"`
+	TasksError          *BlueprintTasksError `json:"tasks_error,omitempty"`
+	Status              BlueprintStatus      `json:"status"`
+	Version             int                  `json:"version"`
+	CompatibleWorkflows []string             `json:"compatible_workflows,omitempty"`
 	// When the blueprint file was last written. A file carries no creation time.
 	UpdatedAt time.Time `json:"updated_at"`
 }

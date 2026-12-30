@@ -31,8 +31,11 @@ type Props = {
   roots: ProjectRoot[];
   error: string | null;
   warning: string | null;
+  serverContent?: string | null;
+  displayContent?: string | null;
   tasks?: readonly BlueprintTask[] | null;
   tasksError?: BlueprintTasksError | null;
+  tasksMissing?: boolean;
   tasksLoading?: boolean;
   tasksStale?: boolean;
   awaitingApproval: boolean;
@@ -83,6 +86,18 @@ export function BlueprintReviewModal(props: Props) {
       setChangesSending(false);
     }
   });
+
+  const tasksMissing = () =>
+    Boolean(props.tasksMissing) ||
+    (!props.tasksLoading && !props.tasksStale && !props.tasksError && !props.tasks?.length);
+  const previewSource = (source: string) =>
+    blueprintPreviewSource(
+      props.serverContent != null &&
+        props.displayContent != null &&
+        source === props.serverContent
+        ? props.displayContent
+        : source,
+    );
 
   const footerLead = () => {
     if (!props.awaitingApproval) return null;
@@ -182,6 +197,7 @@ export function BlueprintReviewModal(props: Props) {
           <BlueprintTasksPanel
             tasks={props.tasks}
             tasksError={props.tasksError}
+            tasksMissing={tasksMissing()}
             loading={props.tasksLoading}
             stale={props.tasksStale}
           />
@@ -203,7 +219,7 @@ export function BlueprintReviewModal(props: Props) {
                   rootId: target.rootId,
                   path: target.path,
                   initialMarkdownView: props.initialView,
-                  previewSource: blueprintPreviewSource,
+                  previewSource,
                   onSessionChange: props.onDocumentSessionChange,
                 }}
               />
@@ -310,7 +326,8 @@ export function BlueprintReviewModal(props: Props) {
                     !documentTarget() ||
                     Boolean(props.tasksError) ||
                     Boolean(props.tasksLoading) ||
-                    Boolean(props.tasksStale)
+                    Boolean(props.tasksStale) ||
+                    tasksMissing()
                   }
                   onClick={props.onApprove}
                 >

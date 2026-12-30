@@ -1,28 +1,10 @@
 export type BlueprintReviewView = "preview" | "code";
 
 const LEADING_FRONTMATTER_RE = /^---\r?\n(?:[\s\S]*?\r?\n)?---\r?\n?/;
-const TASKS_BLOCK_START = "<!-- lycaon:tasks";
-const TASKS_BLOCK_END = "-->";
 
-/** Removes the raw tasks HTML comment block from rendered Markdown preview text. */
-export function stripBlueprintTasksBlock(content: string): string {
-  const start = content.indexOf(TASKS_BLOCK_START);
-  if (start < 0) return content;
-  const rest = content.slice(start + TASKS_BLOCK_START.length);
-  const end = rest.indexOf(TASKS_BLOCK_END);
-  if (end < 0) return content;
-  const after = start + TASKS_BLOCK_START.length + end + TASKS_BLOCK_END.length;
-  return `${content.slice(0, start)}${content.slice(after)}`;
-}
-
-/** True when content contains a tasks block marker. */
-export function blueprintHasTasksBlock(content: string): boolean {
-  return content.includes(TASKS_BLOCK_START);
-}
-
-/** Removes frontmatter and the raw tasks block already shown as structured DOM. */
+/** Removes leading frontmatter from blueprint Markdown preview text. */
 export function blueprintPreviewSource(content: string): string {
-  return stripBlueprintTasksBlock(content.replace(LEADING_FRONTMATTER_RE, ""));
+  return content.replace(LEADING_FRONTMATTER_RE, "");
 }
 
 const LEADING_TITLE_HEADING_RE = /^\s*#(?!#)[^\n]*\n?/;

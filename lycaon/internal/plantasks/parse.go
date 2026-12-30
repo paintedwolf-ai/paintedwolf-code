@@ -1,0 +1,493 @@
+// Package plantasks parses and validates blueprint task blocks into planned
+// execution legs without depending on higher-level workflow or guidance packages.
+package plantasks
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"path"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/pathglob"
+)
+
+const (
+	tasksMarkerStart = "<!-- lycaon:tasks"
+	tasksMarkerEnd   = "-->"
+	defaultLegWorkID = "plan-1"
+	maxWorkIDLen     = 64
+	defaultAgentType = "implementer"
+	defaultScopeMode = "write"
+)
+
+var defaultCriteria = []string{"job:complete", "summary:present"}
+
+type rawTask struct {
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Files     []string `json:"files"`
+	DependsOn []string `json:"depends_on,omitempty"`
+	Verify    []string `json:"verify"`
+}
+
+// LegSpec is one validated Blueprint task ready to reconcile into workerrecords.
+type LegSpec struct {
+	WorkID    string
+	Title     string
+	HasTitle  bool
+	Default   bool
+	Goal      string
+	AgentType string
+	ScopeMode string
+	Files     []string
+	DependsOn []string
+	Verify    []string
+	Criteria  []string
+}
+
+// GraphError reports why a Blueprint's task block cannot be planned. Task and
+// Other name the task ids involved, when the reason concerns any.
+type GraphError struct {
+	Reason string
+	Task   string
+	Other  string
+}
+
+func (e *GraphError) Error() string { return "blueprint tasks: " + e.Reason }
+
+// Message returns a human-readable explanation of why the blueprint tasks block was refused.
+func (e *GraphError) Message() string {
+	if e == nil {
+		return ""
+	}
+	return formatGraphError(e)
+}
+
+// ParseBlueprintLegs extracts and validates the task graph embedded in plan.
+// A Blueprint with no task block produces one default implementation leg. A
+// malformed block, a cycle, an unknown dependency or unordered tasks that
+// write the same paths return a GraphError.
+func ParseBlueprintLegs(plan *api.Blueprint, stripTitle func(string) string) ([]LegSpec, error) {
+	legs, _, _, err := ParseBlueprintLegsWithRange(plan, stripTitle)
+	return legs, err
+}
+
+// ParseBlueprintLegsWithRange parses blueprint tasks and also returns the byte
+// range [blockStart, blockEnd) of the closed tasks block read by the parser.
+func ParseBlueprintLegsWithRange(plan *api.Blueprint, stripTitle func(string) string) ([]LegSpec, int, int, error) {
+	var content, title string
+	if plan != nil {
+		content = plan.Content
+		title = strings.TrimSpace(plan.Title)
+	}
+	cleanTitle := func(s string) string {
+		if stripTitle != nil {
+			return stripTitle(s)
+		}
+		return s
+	}
+	tasks, blockStart, blockEnd, hasMarker, err := extractStrictTasks(content)
+	if err != nil {
+		return nil, blockStart, blockEnd, err
+	}
+	if !hasMarker || len(tasks) == 0 {
+		brief := "Implement approved plan"
+		if title != "" {
+			brief = "Implement plan: " + cleanTitle(title)
+		}
+		return []LegSpec{{
+			WorkID:    defaultLegWorkID,
+			Title:     "Worker leg",
+			HasTitle:  true,
+			Default:   true,
+			Goal:      brief,
+			AgentType: defaultAgentType,
+			ScopeMode: defaultScopeMode,
+			Files:     []string{"**/*"},
+			Criteria:  append([]string(nil), defaultCriteria...),
+		}}, blockStart, blockEnd, nil
+	}
+	legs := make([]LegSpec, 0, len(tasks))
+	for _, task := range tasks {
+		id := task.ID
+		trimmedID := strings.TrimSpace(id)
+		if trimmedID == "" || trimmedID != id || utf8.RuneCountInString(id) > maxWorkIDLen {
+			return nil, blockStart, blockEnd, &GraphError{Reason: "task_id_invalid", Task: id}
+		}
+		rawTitle := strings.TrimSpace(cleanTitle(task.Title))
+		hasTitle := rawTitle != ""
+		legTitle := rawTitle
+		if legTitle == "" {
+			legTitle = "Plan task"
+		}
+		files := CleanPaths(task.Files)
+		verify := cleanVerify(task.Verify)
+		brief := legTitle
+		if len(files) > 0 {
+			brief = fmt.Sprintf("%s (files: %s)", legTitle, strings.Join(files, ", "))
+		}
+		legs = append(legs, LegSpec{
+			WorkID:    id,
+			Title:     legTitle,
+			HasTitle:  hasTitle,
+			Goal:      brief,
+			AgentType: defaultAgentType,
+			ScopeMode: defaultScopeMode,
+			Files:     files,
+			DependsOn: append([]string(nil), task.DependsOn...),
+			Verify:    verify,
+			Criteria:  completionCriteria(task),
+		})
+	}
+	if err := validateLegGraph(legs); err != nil {
+		return nil, blockStart, blockEnd, err
+	}
+	return legs, blockStart, blockEnd, nil
+}
+
+// PopulateBlueprintTasks fills ContentDigest, DisplayContent, and either Tasks
+// or TasksError on bp using ParseBlueprintLegsWithRange over bp.Content.
+func PopulateBlueprintTasks(bp *api.Blueprint, stripTitle func(string) string) {
+	if bp == nil {
+		return
+	}
+	sum := sha256.Sum256([]byte(bp.Content))
+	bp.ContentDigest = hex.EncodeToString(sum[:])
+	legs, blockStart, blockEnd, err := ParseBlueprintLegsWithRange(bp, stripTitle)
+	display := stripTasksBlockRange(bp.Content, blockStart, blockEnd)
+	bp.DisplayContent = &display
+	if err != nil {
+		bp.Tasks = nil
+		ge, ok := err.(*GraphError)
+		if !ok {
+			bp.TasksError = &api.BlueprintTasksError{
+				Reason:  "tasks_invalid",
+				Message: err.Error(),
+			}
+			return
+		}
+		bp.TasksError = &api.BlueprintTasksError{
+			Reason:    ge.Reason,
+			Task:      ge.Task,
+			OtherTask: ge.Other,
+			Message:   ge.Message(),
+		}
+		return
+	}
+	bp.TasksError = nil
+	out := make([]api.BlueprintTask, 0, len(legs))
+	for _, leg := range legs {
+		out = append(out, api.BlueprintTask{
+			ID:        leg.WorkID,
+			Title:     leg.Title,
+			Files:     append([]string(nil), leg.Files...),
+			DependsOn: append([]string(nil), leg.DependsOn...),
+			Verify:    append([]string(nil), leg.Verify...),
+			Default:   leg.Default,
+		})
+	}
+	bp.Tasks = out
+}
+
+func stripTasksBlockRange(content string, blockStart, blockEnd int) string {
+	if blockStart < 0 || blockEnd < blockStart || blockEnd > len(content) {
+		return content
+	}
+	return content[:blockStart] + content[blockEnd:]
+}
+
+func completionCriteria(task rawTask) []string {
+	out := []string{"job:complete", "summary:present"}
+	for _, f := range task.Files {
+		f = strings.TrimSpace(f)
+		if f != "" {
+			out = append(out, "file:modified:"+f)
+		}
+	}
+	for _, cmd := range task.Verify {
+		cmd = strings.TrimSpace(cmd)
+		if cmd != "" {
+			out = append(out, "test:pass:"+cmd)
+		}
+	}
+	return out
+}
+
+func formatGraphError(e *GraphError) string {
+	switch e.Reason {
+	case "tasks_block_unclosed":
+		return "The blueprint tasks block is missing its closing --> marker."
+	case "tasks_json_invalid":
+		return "The blueprint tasks block is not valid JSON."
+	case "task_id_invalid":
+		return fmt.Sprintf("Task ID %q is empty, has leading/trailing whitespace, or exceeds %d characters.", e.Task, maxWorkIDLen)
+	case "task_id_duplicate":
+		return fmt.Sprintf("Duplicate task ID %q.", e.Task)
+	case "dependency_invalid":
+		return fmt.Sprintf("Task %q has an invalid dependency %q.", e.Task, e.Other)
+	case "dependency_self":
+		return fmt.Sprintf("Task %q cannot depend on itself.", e.Task)
+	case "dependency_repeated":
+		return fmt.Sprintf("Task %q lists dependency %q more than once.", e.Task, e.Other)
+	case "dependency_unknown":
+		return fmt.Sprintf("Task %q depends on unknown task %q.", e.Task, e.Other)
+	case "dependency_cycle":
+		return fmt.Sprintf("Task dependency cycle involving %q.", e.Task)
+	case "write_paths_overlap":
+		return fmt.Sprintf("Unordered tasks %q and %q have overlapping write paths.", e.Task, e.Other)
+	default:
+		return e.Error()
+	}
+}
+
+func cleanVerify(in []string) []string {
+	var out []string
+	for _, raw := range in {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func extractStrictTasks(content string) ([]rawTask, int, int, bool, error) {
+	start := strings.Index(content, tasksMarkerStart)
+	if start < 0 {
+		return nil, -1, -1, false, nil
+	}
+	rest := content[start+len(tasksMarkerStart):]
+	end := strings.Index(rest, tasksMarkerEnd)
+	if end < 0 {
+		return nil, -1, -1, true, &GraphError{Reason: "tasks_block_unclosed"}
+	}
+	blockEnd := start + len(tasksMarkerStart) + end + len(tasksMarkerEnd)
+	raw := strings.TrimSpace(rest[:end])
+	if raw == "" {
+		return nil, start, blockEnd, true, nil
+	}
+	var tasks []rawTask
+	if err := json.Unmarshal([]byte(raw), &tasks); err != nil {
+		return nil, start, blockEnd, true, &GraphError{Reason: "tasks_json_invalid"}
+	}
+	return tasks, start, blockEnd, true, nil
+}
+
+func validateLegGraph(legs []LegSpec) error {
+	byID := make(map[string]LegSpec, len(legs))
+	for _, leg := range legs {
+		if _, exists := byID[leg.WorkID]; exists {
+			return &GraphError{Reason: "task_id_duplicate", Task: leg.WorkID}
+		}
+		byID[leg.WorkID] = leg
+	}
+	for _, leg := range legs {
+		seen := make(map[string]bool, len(leg.DependsOn))
+		for _, raw := range leg.DependsOn {
+			dep := strings.TrimSpace(raw)
+			switch {
+			case dep == "" || dep != raw:
+				return &GraphError{Reason: "dependency_invalid", Task: leg.WorkID, Other: raw}
+			case dep == leg.WorkID:
+				return &GraphError{Reason: "dependency_self", Task: leg.WorkID}
+			case seen[dep]:
+				return &GraphError{Reason: "dependency_repeated", Task: leg.WorkID, Other: dep}
+			case byID[dep].WorkID == "":
+				return &GraphError{Reason: "dependency_unknown", Task: leg.WorkID, Other: dep}
+			}
+			seen[dep] = true
+		}
+	}
+	ancestors, err := computeAncestors(legs, byID)
+	if err != nil {
+		return err
+	}
+	for i := 0; i < len(legs); i++ {
+		for j := i + 1; j < len(legs); j++ {
+			a, b := legs[i], legs[j]
+			if ancestors[a.WorkID][b.WorkID] || ancestors[b.WorkID][a.WorkID] {
+				continue
+			}
+			if a.ScopeMode == defaultScopeMode && b.ScopeMode == defaultScopeMode && PathsOverlap(a.Files, b.Files) {
+				return &GraphError{Reason: "write_paths_overlap", Task: a.WorkID, Other: b.WorkID}
+			}
+		}
+	}
+	return nil
+}
+
+func computeAncestors(legs []LegSpec, byID map[string]LegSpec) (map[string]map[string]bool, error) {
+	visiting := make(map[string]bool, len(legs))
+	memo := make(map[string]map[string]bool, len(legs))
+	var visit func(string) (map[string]bool, error)
+	visit = func(id string) (map[string]bool, error) {
+		if visiting[id] {
+			return nil, &GraphError{Reason: "dependency_cycle", Task: id}
+		}
+		if got, ok := memo[id]; ok {
+			return got, nil
+		}
+		visiting[id] = true
+		set := make(map[string]bool)
+		for _, dep := range byID[id].DependsOn {
+			set[dep] = true
+			trans, err := visit(dep)
+			if err != nil {
+				return nil, err
+			}
+			for up := range trans {
+				set[up] = true
+			}
+		}
+		visiting[id] = false
+		memo[id] = set
+		return set, nil
+	}
+	for _, leg := range legs {
+		if _, err := visit(leg.WorkID); err != nil {
+			return nil, err
+		}
+	}
+	return memo, nil
+}
+
+// PathsOverlap reports whether two write-path scopes can touch the same file.
+func PathsOverlap(a, b []string) bool {
+	ca := CleanPaths(a)
+	cb := CleanPaths(b)
+	if len(ca) == 0 || len(cb) == 0 {
+		return true
+	}
+	for _, pa := range ca {
+		for _, pb := range cb {
+			if singlePathOverlap(pa, pb) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func singlePathOverlap(a, b string) bool {
+	if isUniversalGlob(a) || isUniversalGlob(b) || a == b {
+		return true
+	}
+	globA := hasGlobMeta(a)
+	globB := hasGlobMeta(b)
+	switch {
+	case !globA && !globB:
+		return pathglob.Covers(a, b) || pathglob.Covers(b, a)
+	case globA && !globB:
+		return globOverlapsLiteral(a, b)
+	case !globA && globB:
+		return globOverlapsLiteral(b, a)
+	}
+	segsA := strings.Split(a, "/")
+	segsB := strings.Split(b, "/")
+	minLen := min(len(segsA), len(segsB))
+	for i := 0; i < minLen; i++ {
+		if segsA[i] == "**" || segsB[i] == "**" {
+			return true
+		}
+		if segmentsDisjoint(segsA[i], segsB[i]) {
+			return false
+		}
+	}
+	return len(segsA) == len(segsB)
+}
+
+func globOverlapsLiteral(pattern, literal string) bool {
+	if pathglob.Covers(pattern, literal) {
+		return true
+	}
+	normLit := pathglob.NormalizeRel(literal)
+	if normLit == "" {
+		return false
+	}
+	return globMatchesUnderDir(strings.Split(pattern, "/"), strings.Split(normLit, "/"))
+}
+
+func globMatchesUnderDir(patSegs, dirSegs []string) bool {
+	if len(dirSegs) == 0 {
+		return len(patSegs) > 0
+	}
+	if len(patSegs) == 0 {
+		return false
+	}
+	if patSegs[0] == "**" {
+		return true
+	}
+	if !pathglob.Match(patSegs[0], dirSegs[0]) {
+		return false
+	}
+	return globMatchesUnderDir(patSegs[1:], dirSegs[1:])
+}
+
+func hasGlobMeta(s string) bool {
+	return strings.ContainsAny(s, "*?[")
+}
+
+// segmentsDisjoint reports whether two single-segment path patterns can be
+// proven to have an empty intersection. When in doubt, it returns false so
+// callers conservatively treat the patterns as overlapping.
+func segmentsDisjoint(a, b string) bool {
+	globA := hasGlobMeta(a)
+	globB := hasGlobMeta(b)
+	switch {
+	case !globA && !globB:
+		return a != b
+	case globA && !globB:
+		return !pathglob.Match(a, b)
+	case !globA && globB:
+		return !pathglob.Match(b, a)
+	default:
+		preA := a[:strings.IndexAny(a, "*?[")]
+		preB := b[:strings.IndexAny(b, "*?[")]
+		if n := min(len(preA), len(preB)); preA[:n] != preB[:n] {
+			return true
+		}
+		sufA := literalGlobSuffix(a)
+		sufB := literalGlobSuffix(b)
+		if n := min(len(sufA), len(sufB)); sufA[len(sufA)-n:] != sufB[len(sufB)-n:] {
+			return true
+		}
+		return false
+	}
+}
+
+func literalGlobSuffix(p string) string {
+	idx := strings.LastIndexAny(p, "*?[]")
+	if idx < 0 {
+		return p
+	}
+	return p[idx+1:]
+}
+
+func isUniversalGlob(p string) bool {
+	return p == "." || p == "*" || p == "**" || p == "**/*"
+}
+
+// CleanPaths normalizes and deduplicates task write-path entries.
+func CleanPaths(in []string) []string {
+	var out []string
+	seen := make(map[string]bool, len(in))
+	for _, raw := range in {
+		trimmed := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+		trimmed = strings.TrimPrefix(trimmed, "./")
+		if trimmed == "" {
+			continue
+		}
+		cleaned := path.Clean(trimmed)
+		if strings.Contains(trimmed, "**") {
+			cleaned = trimmed
+		}
+		if !seen[cleaned] {
+			seen[cleaned] = true
+			out = append(out, cleaned)
+		}
+	}
+	return out
+}

@@ -44,6 +44,18 @@ func (s *BlueprintRoutes) HandleApproveBlueprint(w http.ResponseWriter, r *http.
 			s.responses.Fail(w, wire.ApiErrorCodeWorkflowRunNotFound, "workflow run not found")
 			return
 		}
+		var tasksErr *workerplan.GraphError
+		if errors.As(err, &tasksErr) {
+			details := map[string]any{"reason": tasksErr.Reason}
+			if tasksErr.Task != "" {
+				details["task"] = tasksErr.Task
+			}
+			if tasksErr.Other != "" {
+				details["other_task"] = tasksErr.Other
+			}
+			s.responses.FailDetails(w, wire.ApiErrorCodeHumanApprovalNotReady, details, tasksErr.Message())
+			return
+		}
 		if errors.Is(err, runstate.ErrHumanApprovalNotReady) {
 			s.responses.Fail(w, wire.ApiErrorCodeHumanApprovalNotReady, "human approval is not ready")
 			return
