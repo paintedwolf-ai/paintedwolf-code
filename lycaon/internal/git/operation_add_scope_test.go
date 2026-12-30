@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -53,6 +54,16 @@ func namedAddPreparationVisits(t *testing.T, tracked bool, unrelated int) int {
 	repo, ok := gitrepo.Discover(root)
 	if !ok {
 		t.Fatal("repository unavailable")
+	}
+	_, initialStatus, err := readRepositoryStateAndStatus(t.Context(), repo.Root)
+	testutil.FailErr(t, "read initial full listing", err)
+	initialListingEntries := strings.Count(initialStatus, "\x00")
+	wantInitial := 1 + unrelated
+	if tracked {
+		wantInitial = 1
+	}
+	if initialListingEntries != wantInitial {
+		t.Fatalf("initial full listing entries = %d, want %d (tracked=%v unrelated=%d)", initialListingEntries, wantInitial, tracked, unrelated)
 	}
 	visitedEntries := 0
 	ctx := context.WithValue(t.Context(), operationVisitKey{}, func(count int) { visitedEntries += count })
