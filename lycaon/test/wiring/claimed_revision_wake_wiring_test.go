@@ -534,6 +534,7 @@ type stubObligationKind struct {
 	status       atomic.Value
 	onEnterErr   error
 	onEnterCalls atomic.Int32
+	onEnterHook  func()
 }
 
 func (s *stubObligationKind) Kind() string                          { return s.name }
@@ -541,6 +542,9 @@ func (s *stubObligationKind) ValidateParams(_ map[string]any) error { return nil
 
 func (s *stubObligationKind) OnPhaseEnter(_ context.Context, _ *api.WorkflowRun, _ int64, _ string, _ map[string]any) error {
 	s.onEnterCalls.Add(1)
+	if s.onEnterHook != nil {
+		s.onEnterHook()
+	}
 	return s.onEnterErr
 }
 
@@ -1819,8 +1823,15 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 		},
 	})
 
-	// Attach a preceding turn before StartHuman: start must cancel ONLY this turn.
+	// Attach a preceding turn before StartHuman, and attach an intervening turn
+	// between capture and parking inside OnPhaseEnter: start must cancel ONLY t1Ctx.
 	t1Ctx := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
+	var t2Ctx context.Context
+	pendingOb.onEnterHook = func() {
+		if t2Ctx == nil {
+			t2Ctx = h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
+		}
+	}
 
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID: "host-hold-start", WorkflowVersion: "1.0.0", Request: "go",
@@ -1829,9 +1840,14 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 	if !errors.Is(context.Cause(t1Ctx), lifecycle.ErrHostContinuation) {
 		t.Fatalf("preceding turn cause = %v, want ErrHostContinuation", context.Cause(t1Ctx))
 	}
+	if t2Ctx == nil {
+		t.Fatal("intervening turn was not attached between capture and parking")
+	}
+	if t2Ctx.Err() != nil {
+		t.Fatalf("intervening turn attached between capture and park was canceled: %v (cause=%v)", t2Ctx.Err(), context.Cause(t2Ctx))
+	}
 
-	// Attach a new turn (human answer under host hold) and reconcile: must NOT be canceled.
-	t2Ctx := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
+	// Reconcile while parked: must NOT cancel the intervening turn.
 	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, run.ID)
 	testutil.FailErr(t, "ReconcileRun during host hold", err)
 	if t2Ctx.Err() != nil {
