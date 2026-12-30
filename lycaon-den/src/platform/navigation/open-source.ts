@@ -169,13 +169,11 @@ export function resolveProjectPath(
   const resolveProject = requestedRootId
     ? { roots: project.roots.filter((root) => root.id === requestedRootId) }
     : { roots: project.roots, activeRootId };
-  const resolved = resolveProjectFile(resolveProject, path, undefined, { preserveWhitespace: true });
+  const resolved = resolveProjectFile(resolveProject, path);
   if ("error" in resolved) return { status: "noop", reason: "resolve_failed" };
   const root = resolveProject.roots.find((root) => root.id === resolved.rootId);
   if (!root) return { status: "noop", reason: "resolve_failed" };
-  const relativePath = relativeUnderRoot(resolved.absolutePath, root.path, undefined, {
-    preserveWhitespace: true,
-  });
+  const relativePath = relativeUnderRoot(resolved.absolutePath, root.path);
   if (relativePath == null) return { status: "noop", reason: "resolve_failed" };
   const checkoutRoot = args.worktreeId?.trim()
     ? resolveCheckoutRootPath(projectId, resolved.rootId, args.worktreeId, root.path)
