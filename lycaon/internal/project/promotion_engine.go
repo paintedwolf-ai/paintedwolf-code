@@ -527,8 +527,12 @@ func (e *PromotionEngine) removeUnchangedDraft(ctx context.Context, promotion *P
 		return false, nil
 	}
 	if err := e.remove(tree, survivingFolder{promotion.DestinationPath, promotion.DestinationIdentity}, ""); err != nil {
-		if errors.Is(err, fseffect.ErrPostcondition) || errors.Is(err, fseffect.ErrUnsupported) {
-			return false, nil
+		// A refusal alone leaves the draft in place. A joined restore or
+		// rescue error also tells the user where their changes ended up.
+		for _, refusal := range []error{fseffect.ErrPostcondition, fseffect.ErrUnsupported} {
+			if errorTreeAll(err, nil, func(leaf error) bool { return errors.Is(leaf, refusal) }) {
+				return false, nil
+			}
 		}
 		return false, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
 	}
