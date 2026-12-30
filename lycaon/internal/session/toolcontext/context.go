@@ -140,9 +140,11 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 // recordBinding binds worker lineage first, because readers scope their rows by it.
 func (m *Service) recordBinding(sess *api.Session) func(context.Context, *tools.ToolContext) error {
 	return func(ctx context.Context, tctx *tools.ToolContext) error {
-		if err := m.bindWorkerSubtree(ctx, sess, tctx); err != nil {
+		children, err := m.ChildWorkerSessions(ctx, sess)
+		if err != nil {
 			return err
 		}
+		tctx.Host.ChildWorkerSessions = children
 		if len(m.rootRecordBinders) > 0 {
 			call := *tctx
 			tctx.Host.RootRecordReaders = func(rootID, incarnation string) *recordrelations.Readers {
@@ -168,11 +170,11 @@ func (m *Service) recordBinding(sess *api.Session) func(context.Context, *tools.
 	}
 }
 
-// bindWorkerSubtree populates authoritative descendant worker and child session
-// identities for non-worker sessions from the worker records.
-func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx *tools.ToolContext) error {
+// ChildWorkerSessions maps each worker below a session that is no worker itself
+// to that worker's session, read from the worker ledger.
+func (m *Service) ChildWorkerSessions(ctx context.Context, sess *api.Session) (map[string]string, error) {
 	if m == nil || m.workers == nil || sess == nil || sess.IsWorkerChild() || strings.TrimSpace(sess.ID) == "" {
-		return nil
+		return nil, nil
 	}
 	queue := []string{strings.TrimSpace(sess.ID)}
 	visited := map[string]bool{queue[0]: true}
@@ -182,7 +184,7 @@ func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx
 		queue = queue[1:]
 		workers, err := m.workers.Workers(ctx, workerrecords.Actor{SessionID: parentID, Role: workerrecords.RoleCoordinator, PrincipalID: parentID})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, worker := range workers {
 			if children == nil {
@@ -196,8 +198,7 @@ func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx
 			}
 		}
 	}
-	tctx.Host.ChildWorkerSessions = children
-	return nil
+	return children, nil
 }
 
 // AttachSkillReadRoots derives confinement read roots from the compiled machine or effective skills.

@@ -97,7 +97,7 @@ func redactedSpan(kind api.RedactionKind) *api.HostSecretRedactionMeta {
 
 func TestHostSecretRedactionNoticeUsesStructuredProvenance(t *testing.T) {
 	literal := []api.Message{{Role: api.MessageRoleTool, Content: "literal [REDACTED] {{paintedwolf-secret:018ff2db-85f7-7f31-8da2-b9e81cd1a150}} text"}}
-	if got := AppendHostSecretRedactionNotice(literal); len(got) != 1 {
+	if got := AppendHostSecretRedactionNotice(t.Context(), literal); len(got) != 1 {
 		t.Fatalf("literal marker triggered host notice: %+v", got)
 	}
 
@@ -105,35 +105,35 @@ func TestHostSecretRedactionNoticeUsesStructuredProvenance(t *testing.T) {
 		Role: api.MessageRoleTool, Content: "token=[REDACTED]",
 		HostSecretRedaction: redactedSpan(api.RedactionKindSecret),
 	}}
-	got := AppendHostSecretRedactionNotice(marked)
-	if len(got) != 2 || got[1].Role != api.MessageRoleSystem || got[1].Content != HostSecretRedactionNotice(true, false) {
+	got := AppendHostSecretRedactionNotice(t.Context(), marked)
+	if len(got) != 2 || got[1].Role != api.MessageRoleSystem || got[1].Content != HostSecretRedactionNotice(t.Context(), true, false) {
 		t.Fatalf("notice projection = %+v", got)
 	}
 	if got[1].Kind != api.MessageKindHostSecretRedactionNotice || got[1].HostSecretRedaction != nil {
 		t.Fatalf("notice identity/provenance = %+v", got[1])
 	}
-	if again := appendHostSecretRedactionNotice(got, secretReplacements{redactions: 2}); len(again) != len(got) {
+	if again := appendHostSecretRedactionNotice(t.Context(), got, secretReplacements{redactions: 2}); len(again) != len(got) {
 		t.Fatalf("notice projection duplicated: %+v", again)
 	}
 }
 
 func TestHostSecretRedactionNoticeNamesReferencesByKind(t *testing.T) {
 	referenced := []api.Message{{Role: api.MessageRoleTool, HostSecretRedaction: redactedSpan(api.RedactionKindManagedReference)}}
-	got := AppendHostSecretRedactionNotice(referenced)
-	if len(got) != 2 || got[1].Content != HostSecretRedactionNotice(false, true) {
+	got := AppendHostSecretRedactionNotice(t.Context(), referenced)
+	if len(got) != 2 || got[1].Content != HostSecretRedactionNotice(t.Context(), false, true) {
 		t.Fatalf("reference-only notice = %+v", got)
 	}
 
-	definitions := appendHostSecretRedactionNotice([]api.Message{{Role: api.MessageRoleUser}}, secretReplacements{references: 1})
-	if len(definitions) != 2 || definitions[1].Content != HostSecretRedactionNotice(false, true) {
+	definitions := appendHostSecretRedactionNotice(t.Context(), []api.Message{{Role: api.MessageRoleUser}}, secretReplacements{references: 1})
+	if len(definitions) != 2 || definitions[1].Content != HostSecretRedactionNotice(t.Context(), false, true) {
 		t.Fatalf("tool-definition reference was not announced: %+v", definitions)
 	}
 
-	if HostSecretRedactionNotice(false, false) != "" {
+	if HostSecretRedactionNotice(t.Context(), false, false) != "" {
 		t.Fatal("a notice was written with nothing replaced")
 	}
-	for _, variant := range []string{HostSecretRedactionNotice(false, true), HostSecretRedactionNotice(true, true)} {
-		if variant == HostSecretRedactionNotice(true, false) {
+	for _, variant := range []string{HostSecretRedactionNotice(t.Context(), false, true), HostSecretRedactionNotice(t.Context(), true, true)} {
+		if variant == HostSecretRedactionNotice(t.Context(), true, false) {
 			t.Fatal("a notice naming references reads the same as one naming only redactions")
 		}
 	}
@@ -142,19 +142,19 @@ func TestHostSecretRedactionNoticeNamesReferencesByKind(t *testing.T) {
 // An earlier projection announces what it saw; a later screen that writes a
 // reference restates that one notice rather than adding a second.
 func TestHostSecretRedactionNoticeIsRestatedInPlace(t *testing.T) {
-	announced := AppendHostSecretRedactionNotice([]api.Message{{
+	announced := AppendHostSecretRedactionNotice(t.Context(), []api.Message{{
 		Role: api.MessageRoleTool, HostSecretRedaction: redactedSpan(api.RedactionKindSecret),
 	}})
 	later := append(append([]api.Message(nil), announced...), api.Message{
 		Role: api.MessageRoleTool, HostSecretRedaction: redactedSpan(api.RedactionKindManagedReference),
 	})
 
-	got := AppendHostSecretRedactionNotice(later)
+	got := AppendHostSecretRedactionNotice(t.Context(), later)
 
-	if len(got) != 3 || got[1].Kind != api.MessageKindHostSecretRedactionNotice || got[1].Content != HostSecretRedactionNotice(true, true) {
+	if len(got) != 3 || got[1].Kind != api.MessageKindHostSecretRedactionNotice || got[1].Content != HostSecretRedactionNotice(t.Context(), true, true) {
 		t.Fatalf("restated notice = %+v", got)
 	}
-	if later[1].Content != HostSecretRedactionNotice(true, false) {
+	if later[1].Content != HostSecretRedactionNotice(t.Context(), true, false) {
 		t.Fatal("restating the notice mutated the caller's messages")
 	}
 }

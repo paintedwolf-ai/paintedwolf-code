@@ -308,8 +308,8 @@ func TestToolProfileCapabilityVarsImplementVerify(t *testing.T) {
 
 func TestToolProfileCapabilityVarsWebResearch(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "web_research")
-	if vars["profile_has_command"] != false {
-		t.Fatalf("web_research must not have command")
+	if vars["profile_has_command"] != true {
+		t.Fatal("web_research reads the records through command")
 	}
 	mcp, _ := vars["tool_check_scan_drilldown_tools"].([]string)
 	if !reflect.DeepEqual(mcp, []string{"scan_query"}) {

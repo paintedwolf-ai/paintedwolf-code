@@ -645,7 +645,7 @@ func redactModelRequest(
 ) modelcall.CompletionRequest {
 	screen := &redactionScreen{ctx: ctx, matcher: matcher, keep: keep}
 	out := walkModelRequest(screen, req)
-	out.Messages = appendHostSecretRedactionNotice(out.Messages, screen.definitions)
+	out.Messages = appendHostSecretRedactionNotice(ctx, out.Messages, screen.definitions)
 	return out
 }
 

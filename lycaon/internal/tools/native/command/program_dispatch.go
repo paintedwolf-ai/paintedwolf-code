@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -265,10 +266,9 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
 	}
-	if reader, only := d.run.recordsOnly(ctx); only {
-		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil {
-			reject := recordsScopeReject(spec.Name, reader)
-			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, reject, streams))
+	if d.run.tc.Source.RecordsOnly() {
+		if _, form := recordrelations.LookupRecordsCommandForm(spec.Name); !form {
+			return d.refuseArgv(ctx, spec, request, recordaccess.OutsideRecords(d.run.tc, request.Argv[0].Value), streams)
 		}
 	}
 	switch {
@@ -373,6 +373,11 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		reject = enrichProgramReject(reject, command, request.Invocation.Span)
 		d.writeStatementRefusal(streams, command, reject)
 		return commandprogram.Produced(refusedResult(reject.Code), reject)
+	}
+	if d.run.tc.Source.RecordsOnly() {
+		reject := recordaccess.OutsideRecords(d.run.tc, request.Argv[0].Value)
+		d.writeStatementRefusal(streams, request.Argv[0].Value, reject)
+		return refusedResult(reject.Code), reject
 	}
 	spec := d.run.commands[external]
 	if reader, only := d.run.recordsOnly(ctx); only {
@@ -492,9 +497,6 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	prepared, err := operation.Prepare(ctx, d.paths, d, prepareReq)
 	if err != nil {
-		if reader, only := d.run.recordsOnly(ctx); only {
-			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(spec.Name, reader), streams))
-		}
 		if gap := unsupportedForm(spec, err); gap != nil && (operation.Tool != "" || len(operation.Tools) > 0) && d.GapLaunchable(request) {
 			request.Gap = gap
 			return d.invokeExternal(ctx, request, streams)
@@ -516,9 +518,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
-	if reader, only := d.run.recordsOnly(ctx); only {
-		if scopeErr := checkRecordsScopePrepared(ctx, d, spec, mode, request, prepared, reader); scopeErr != nil {
-			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, scopeErr, streams))
+	if d.run.tc.Source.RecordsOnly() {
+		if err := d.checkRecordsForm(ctx, spec, mode, request, prepared); err != nil {
+			return d.refuseArgv(ctx, spec, request, err, streams)
 		}
 	}
 	if err := checkPhysicalTargets(d.paths, prepared.Review.PathTargets); err != nil {

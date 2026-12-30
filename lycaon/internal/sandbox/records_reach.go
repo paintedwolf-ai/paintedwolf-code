@@ -13,19 +13,21 @@ import (
 func (b *Boundary) ProfileRecordsReach(
 	ctx context.Context,
 	session, profile string,
+	scope recordrelations.CommandScope,
 	topology recordrelations.Topology,
 ) (recordrelations.Reach, bool) {
 	live, frozen, ok := b.resolveProfiles(ctx, session, profile)
 	if !ok {
 		return recordrelations.Reach{}, false
 	}
-	return ProfileReach(live, frozen, topology), true
+	return ProfileReach(live, frozen, scope, topology), true
 }
 
 // ProfileReach narrows the live profile by the frozen one.
 func ProfileReach(
 	live ToolProfile,
 	frozen *ToolProfile,
+	scope recordrelations.CommandScope,
 	topology recordrelations.Topology,
 ) recordrelations.Reach {
 	kinds := ProfileRecordKinds(live)
@@ -37,7 +39,7 @@ func ProfileReach(
 			}
 		}
 	}
-	scope := live.CommandScope
+	scope = scope.Narrow(live.CommandScope)
 	rootRelations := slices.Clone(live.RootRelations)
 	if frozen != nil {
 		if frozen.CommandScope == recordrelations.CommandScopeRecords {

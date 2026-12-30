@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -51,12 +52,15 @@ func TestScratchCopyClaimMatchesDispatch(t *testing.T) {
 			if vars["profile_has_command"] != true {
 				continue
 			}
-			effects, err := surfacecatalog.AdmittedCommandEffects(profiles, p.ID, surfaceID)
-			testutil.FailErr(t, "admitted effects "+p.ID+"/"+surfaceID, err)
-			done, seen := copied[effects]
+			authority, err := surfacecatalog.AdmittedCommandAuthority(profiles, p.ID, surfaceID, false)
+			testutil.FailErr(t, "admitted authority "+p.ID+"/"+surfaceID, err)
+			if authority.Scope == recordrelations.CommandScopeRecords {
+				continue
+			}
+			done, seen := copied[authority.Effects]
 			if !seen {
-				done = copyIntoScratch(t, f, effects, len(copied))
-				copied[effects] = done
+				done = copyIntoScratch(t, f, authority.Effects, len(copied))
+				copied[authority.Effects] = done
 			}
 			claim := vars["profile_command_mutation"] == false
 			if claim == done {

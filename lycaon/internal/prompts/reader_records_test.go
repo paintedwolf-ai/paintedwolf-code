@@ -21,7 +21,7 @@ func TestReaderAndExecutionAgreeOnRecordGrants(t *testing.T) {
 				ProfileID: profile.ID, Plan: toolsurface.Compile(offered, nil), Offered: offered,
 			})
 			testutil.FailErr(t, "build prompt reader", err)
-			reach, ok := sandbox.NewBoundary(sandbox.Config{}, profiles).ProfileRecordsReach(t.Context(), "child", profile.ID, recordrelations.Topology{IsWorker: true})
+			reach, ok := sandbox.NewBoundary(sandbox.Config{}, profiles).ProfileRecordsReach(t.Context(), "child", profile.ID, recordrelations.CommandScopeUnscoped, recordrelations.Topology{IsWorker: true})
 			if !ok || !reader.CanReachProgram("sqlite3") {
 				t.Fatal("expected the database program to be available")
 			}

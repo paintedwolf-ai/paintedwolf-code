@@ -175,7 +175,7 @@ func TestSecretCanaryNeverEchoedByAnyReferenceTool(t *testing.T) {
 	background := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	background.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	runner := hostcmd.NewRunner()
-	capturedCommand := &command.CommandTool{Runner: runner, Boundary: boundary, Background: background}
+	capturedCommand := &command.CommandTool{Runner: runner, Boundary: boundary, Background: background, Programs: programtest.Authority(boundary, "implement")}
 	verify := &native.VerifyTool{Programs: program.Runtime}
 	verifyExecutor := program.Runtime.Executor
 	verifyExecutor.Approvals.SetCheckpointManager(t.Context(), review, authority)

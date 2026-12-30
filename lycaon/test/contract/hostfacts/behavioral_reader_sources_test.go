@@ -60,6 +60,7 @@ var readerScalarBehavioralFamily = map[string]string{
 	"has_file_tools":                "derived_capability",
 	"more_tools_loadable":           "derived_capability",
 	"recall_may_widen":              "derived_capability",
+	"can_command_project":           "derived_capability",
 	"can_orient":                    "derived_capability",
 	"can_ask_user_secret":           "derived_capability",
 	"can_name_secret_variable":      "derived_capability",
@@ -79,6 +80,7 @@ var readerScalarBehavioralFamily = map[string]string{
 	"private_tmp_programs":          "derived_capability",
 	"session_records":               "derived_capability",
 	"coordination_records":          "derived_capability",
+	"secret_records":                "derived_capability",
 
 	// Catalog, profile, runner, and tool-check scalars.
 	"tool_profile":                     "catalog_and_runner",
@@ -335,7 +337,8 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 }
 
 // assertRecordFactsFollowTheirKind withholds one kind of records at a time:
-// only the fact that addresses that kind becomes empty.
+// only the fact that addresses that kind becomes empty. Managed secrets are
+// listed only to a reader that holds the secret tools.
 func assertRecordFactsFollowTheirKind(t *testing.T, host prompts.HostFacts, role prompts.TurnProjection) {
 	t.Helper()
 	facts := []struct {
@@ -344,8 +347,9 @@ func assertRecordFactsFollowTheirKind(t *testing.T, host prompts.HostFacts, role
 	}{
 		{prompts.ReaderFactSessionRecords, recordrelations.SessionKind},
 		{prompts.ReaderFactCoordinationRecords, recordrelations.CoordinationKind},
+		{prompts.ReaderFactSecretRecords, recordrelations.SandboxKind},
 	}
-	for _, withheld := range []recordrelations.Kind{"", recordrelations.SessionKind, recordrelations.CoordinationKind} {
+	for _, withheld := range []recordrelations.Kind{"", recordrelations.SessionKind, recordrelations.CoordinationKind, recordrelations.SandboxKind} {
 		host.Profiles = slices.Clone(host.Profiles)
 		for i := range host.Profiles {
 			if host.Profiles[i].ID == role.ProfileID {
@@ -358,7 +362,7 @@ func assertRecordFactsFollowTheirKind(t *testing.T, host prompts.HostFacts, role
 		contractcheck.FailErr(t, "read its facts", err)
 		for _, f := range facts {
 			want := `"$db/records.db"`
-			if f.kind == withheld {
+			if f.kind == withheld || f.kind == recordrelations.SandboxKind && role.ProfileID != prompts.CoordinatorProfileID {
 				want = ""
 			}
 			assertScalar(t, fmt.Sprintf("%s without %q records", role.ProfileID, withheld), vars, f.fact, want)

@@ -20,7 +20,7 @@ func TestSecretRecordsFollowTheSecretTools(t *testing.T) {
 			contract, ok := toolcontract.Lookup(name)
 			holds = holds || ok && contract.Owner == "secrets" && profile.ToolAllowed(name)
 		}
-		reach := ProfileReach(profile, nil, recordrelations.Topology{})
+		reach := ProfileReach(profile, nil, recordrelations.CommandScopeUnscoped, recordrelations.Topology{})
 		if got := reach.CanRead(recordrelations.Secrets); got != holds {
 			t.Errorf("%s reads secrets = %v, holds a secret tool = %v", profile.ID, got, holds)
 		}
@@ -28,7 +28,7 @@ func TestSecretRecordsFollowTheSecretTools(t *testing.T) {
 			readers++
 			narrow := profile
 			narrow.DenyTools = append([]string{"secret_*"}, profile.DenyTools...)
-			if reach := ProfileReach(profile, &narrow, recordrelations.Topology{}); reach.CanRead(recordrelations.Secrets) {
+			if reach := ProfileReach(profile, &narrow, recordrelations.CommandScopeUnscoped, recordrelations.Topology{}); reach.CanRead(recordrelations.Secrets) {
 				t.Errorf("%s: a frozen profile without the tools still reads secrets", profile.ID)
 			}
 		} else {

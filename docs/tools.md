@@ -91,9 +91,11 @@ Result prose is presentation; outcomes, codes, handles, verdicts, and evidence r
 
 ## Surfaces and turn plan
 
-A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further. The profile answers what may be requested; the effect boundary still decides each effect.
+A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Surfaces and posture narrow it further; the effect boundary still decides each effect.
 
-Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions. The provider's schemas, invocation reachability and `request_tools` all read that plan. A surface's `floor` is offered on every call; `loadable` tools join when the turn decision predicts them, `request_tools` asks for them or the chat used them. A call to a tool not offered receives `TOOL_NOT_OFFERED` without running, so the model can load it. A surface that fails to compile is closed, never unrestricted.
+`command_scope: records`, on a profile or surface, limits `command` to host records and attached skills. Resolved once per call and carried by the invocation, it makes path resolution, file tests, globs, redirections and jobs refuse everything else. Such calls only read; folderless projects always use it.
+
+Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions, which schemas, reachability and `request_tools` all read. A surface's `floor` is always offered; `loadable` tools join on turn decision, `request_tools` or prior use. Calling an unoffered tool returns `TOOL_NOT_OFFERED` without running. A surface that fails to compile is closed, never unrestricted.
 
 Calls in one response run together only as their `batch_policy` allows: `serial` for anything that mutates, spawns or holds a resource; `shared` for different bounded reads; `same_tool` for calls to one name. Each keeps its own receipt.
 

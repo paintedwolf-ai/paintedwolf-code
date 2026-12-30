@@ -15,7 +15,7 @@ what: 'The changes in that result from worker `{{ paintedwolf.worker }}` were al
 cause: A review reads changes the coordinator has not yet landed or rejected.
 why: Landed changes are part of the source and rejected ones are gone; a reviewer reads a result still awaiting a decision.
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code REVIEW_OF_NOT_ADMITTED; review the worker's current result instead
+instead: Do not request another review of this settled result.
 x-paintedwolf-scenarios:
   - id: merged
     vars:

@@ -95,6 +95,7 @@ var guidanceCaseBuilders = []func(context.Context, *guidanceCaseEnv) ([]guidance
 	skillProcedureCases,
 	citationGroundingCases,
 	specPostureCases,
+	secretReplacementCases,
 	boardOrientationCases,
 	workerTaskAssignmentCases,
 	workerLegCases,

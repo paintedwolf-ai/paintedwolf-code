@@ -160,6 +160,7 @@ type CoordinatorState struct {
 	WebSearch             bool
 	Vision                bool
 	CommandExternalHidden bool
+	RecordsDenied         bool
 	ApprovalPosture       gate.Posture
 	TempState             TempState
 	MCPState              MCPState
@@ -204,22 +205,23 @@ func (s CoordinatorState) CoordinatingReadOnly() bool {
 }
 
 type coordinatorSeed struct {
-	overlayIdx int
-	mode       api.SessionMode
-	posture    api.SessionPosture
-	wf         WorkflowState
-	surfaceID  string
-	roots      RootTopology
-	loading    LoadingMode
-	web        bool
-	vision     bool
-	extHidden  bool
-	approval   gate.Posture
-	temp       TempState
-	mcp        MCPState
-	pythonHost PythonHostClass
-	loaded     []string
-	binding    *PhaseBinding
+	overlayIdx    int
+	mode          api.SessionMode
+	posture       api.SessionPosture
+	wf            WorkflowState
+	surfaceID     string
+	roots         RootTopology
+	loading       LoadingMode
+	web           bool
+	vision        bool
+	extHidden     bool
+	recordsDenied bool
+	approval      gate.Posture
+	temp          TempState
+	mcp           MCPState
+	pythonHost    PythonHostClass
+	loaded        []string
+	binding       *PhaseBinding
 }
 
 var (
@@ -518,6 +520,22 @@ func buildOverlayAndEnvSeeds(
 			}
 		}
 	}
+	// An empty grant withholds records from a coordinator that keeps command and recall,
+	// with and without workers, and when it writes its report.
+	for _, mode := range modes {
+		for _, load := range []LoadingMode{LoadingFloorOnly, LoadingAllLoaded} {
+			for _, at := range []struct {
+				wf        WorkflowState
+				surfaceID string
+			}{{wf: WorkflowAmbientIdle}, {wf: WorkflowWorkersInFlight}, {wf: WorkflowPendingOverlays}, {WorkflowActivePhase, "implement_synthesis"}} {
+				seeds = append(seeds, coordinatorSeed{
+					mode: mode, posture: api.SessionPostureBuild, wf: at.wf, surfaceID: at.surfaceID, roots: RootsSingleGit,
+					loading: load, web: true, recordsDenied: true,
+					approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+				})
+			}
+		}
+	}
 	// Sweep all PythonHost domain classes across Ask/Agent and Build/Spec so
 	// Runtime, Resolver, and ProjectID independently witness python_resolves_secrets.
 	for _, mode := range modes {
@@ -614,6 +632,9 @@ func resolveCoordinatorSeed(
 		id += "/bind=" + seed.binding.WorkflowID + ":" + seed.binding.PhaseID
 	}
 	pyHost, pyClass := PythonHostForClass(seed.pythonHost, len(roots))
+	if seed.recordsDenied {
+		id += "/records=none"
+	}
 	if seed.pythonHost != "" {
 		id += "/py=" + string(pyClass)
 	}
@@ -621,7 +642,7 @@ func resolveCoordinatorSeed(
 	if err != nil {
 		return CoordinatorState{}, err
 	}
-	cmdEffects, err := surfacecatalog.AdmittedCommandEffects(narrowed, prompts.CoordinatorProfileID, tp.SurfaceID)
+	authority, err := surfacecatalog.AdmittedCommandAuthority(narrowed, prompts.CoordinatorProfileID, tp.SurfaceID, len(roots) == 0)
 	if err != nil {
 		return CoordinatorState{}, err
 	}
@@ -637,12 +658,12 @@ func resolveCoordinatorSeed(
 		PythonHostClass: pyClass,
 		WorkflowState:   seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
 		Loading: seed.loading, WebSearch: seed.web, Vision: seed.vision,
-		CommandExternalHidden: seed.extHidden, ApprovalPosture: seed.approval,
+		CommandExternalHidden: seed.extHidden, RecordsDenied: seed.recordsDenied, ApprovalPosture: seed.approval,
 		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, ActiveRootID: activeRootID, RootCount: len(roots), ProjectChat: len(roots) > 0,
 		HasGit: hasGit, HasAnyGitRoot: anyGit, SessionScratchDir: scratch,
 		SpawnAllowlist: allowlist,
 		RunContext:     runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,
-		TurnProfile: tp, Plan: plan, CommandEffects: cmdEffects, DirectWorkReturns: directWorkReturns,
+		TurnProfile: tp, Plan: plan, CommandEffects: authority.Effects, DirectWorkReturns: directWorkReturns,
 		Loaded: loaded, Overlay: overlay,
 		Excluded: excludedReason != "", ExcludedReason: excludedReason,
 	}, nil

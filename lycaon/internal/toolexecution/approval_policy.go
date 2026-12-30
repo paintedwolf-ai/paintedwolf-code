@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -46,12 +47,12 @@ func (p *ApprovalPolicyEngine) WatchConditions(profileID string) []string {
 	return p.profile.WatchConditions(profileID)
 }
 
-// CommandEffects delegates to the underlying profile policy engine.
-func (p *ApprovalPolicyEngine) CommandEffects(ctx context.Context, profileID string) (toolcontract.CommandEffects, error) {
+// CommandAuthority delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) CommandAuthority(ctx context.Context, profileID string) (sandbox.CommandAuthority, error) {
 	if p == nil || p.profile == nil {
-		return 0, nil
+		return sandbox.CommandAuthority{}, nil
 	}
-	return p.profile.CommandEffects(ctx, profileID)
+	return p.profile.CommandAuthority(ctx, profileID)
 }
 
 // ProfileRecordsReach delegates to the underlying profile policy engine.
@@ -59,12 +60,12 @@ func (p *ApprovalPolicyEngine) ProfileRecordsReach(
 	ctx context.Context,
 	sessionID string,
 	profileID string,
-	topology recordrelations.Topology,
+	scope recordrelations.CommandScope, topology recordrelations.Topology,
 ) (recordrelations.Reach, bool) {
 	if p == nil || p.profile == nil {
 		return recordrelations.Reach{}, false
 	}
-	return p.profile.ProfileRecordsReach(ctx, sessionID, profileID, topology)
+	return p.profile.ProfileRecordsReach(ctx, sessionID, profileID, scope, topology)
 }
 
 // EvaluateForList returns tools allowed by the sandbox profile only (not approval ask/deny).

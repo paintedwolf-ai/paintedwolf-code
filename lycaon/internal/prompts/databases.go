@@ -151,7 +151,7 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 
 func (v readerView) queriesDatabases() bool {
 	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	return toolcontract.CommandLanguageReachable(toolcontract.SessionDatabaseCommand(), v.Held) && v.Effects.Allows(query) &&
+	return toolcontract.CommandLanguageReachable(toolcontract.SessionDatabaseCommand(), v.Held) && v.Authority.Effects.Allows(query) &&
 		toolschema.SchemaAcceptsField(v.Schemas.byTool["command"], "command")
 }
 

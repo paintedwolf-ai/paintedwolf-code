@@ -47,9 +47,7 @@ type HostFacts struct {
 	SpawnAllowlist []string
 	// RecordsUnreadable reports a failed read of the session database.
 	RecordsUnreadable bool
-	// ReviewAssignments are the reviews a worker holds. They decide whether it
-	// can have rows of the relations about them.
-	ReviewAssignments map[string]bool
+	RecordTopology    recordrelations.Topology
 	// RecordsDatabase is the quoted command word for the session records.
 	RecordsDatabase string
 	// FolderDatabase reports that a folder's database can be listed. A folder
@@ -102,7 +100,7 @@ type readerView struct {
 	Mode        string
 	Offered     []string
 	Requestable []string
-	Effects     toolcontract.CommandEffects
+	Authority   sandbox.CommandAuthority
 	// ReadableTables are the tables the reader can query with sqlite3.
 	ReadableTables  []string
 	RecordsDatabase string
@@ -198,7 +196,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if profileID == CoordinatorProfileID || surfaceID != "" {
 		hostKind = promptunit.HostCoordinator
 	}
-	effects, err := surfacecatalog.AdmittedCommandEffects(host.Profiles, profileID, surfaceID)
+	authority, err := surfacecatalog.AdmittedCommandAuthority(host.Profiles, profileID, surfaceID, host.RootCount == 0)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -210,14 +208,14 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 
 	// A requestable tool is not held until it loads: copy that names it would
 	// name a tool the request does not offer.
-	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
+	held := readerProfileHeldSet(profile, toolNameSet(offered), authority, host.CommandExternalHidden)
 	reachable := held
 	if len(requestable) > 0 {
-		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
+		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), authority, host.CommandExternalHidden)
 	}
 	mode := surfacecatalog.ExecutionMode(surfaceID)
 	loadNativeToolFamilies()
-	command := commandEffectFlags(held["command"], effects)
+	command := commandEffectFlags(held["command"], authority.Effects)
 	catalogSchemas, effectiveSchemas := resolveReaderToolSchemas(host, resolved, profile, offered, host.Catalog, command.externalExec)
 	role := ReaderRoleWorker
 	if hostKind == promptunit.HostCoordinator {
@@ -238,7 +236,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		Mode:              mode,
 		Offered:           offered,
 		Requestable:       requestable,
-		Effects:           effects,
+		Authority:         authority,
 		RecordsDatabase:   host.RecordsDatabase,
 		RecordsUnreadable: host.RecordsUnreadable,
 		PythonRuntime:     host.PythonServices.Runtime,
@@ -248,8 +246,9 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		Schemas:           schemas,
 	}
 	if view.queriesDatabases() {
-		reach := sandbox.ProfileReach(profile, nil,
-			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker, ReviewAssignments: host.ReviewAssignments})
+		topology := host.RecordTopology
+		topology.IsWorker = hostKind == promptunit.HostWorker
+		reach := sandbox.ProfileReach(profile, nil, authority.Scope, topology)
 		view.ReadableTables = readableTables(reach, map[recordrelations.Database]bool{
 			recordrelations.RootDatabase:    host.FolderDatabase,
 			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
@@ -417,7 +416,7 @@ func readerSessionMode(raw string) (api.SessionMode, error) {
 func readerProfileHeldSet(
 	profile sandbox.ToolProfile,
 	tools map[string]bool,
-	effects toolcontract.CommandEffects,
+	authority sandbox.CommandAuthority,
 	externalHidden bool,
 ) map[string]bool {
 	held := make(map[string]bool, len(tools)+4)
@@ -426,16 +425,19 @@ func readerProfileHeldSet(
 			held[name] = true
 		}
 	}
-	for mark, ok := range toolcontract.ReachMarks(held["command"], effects) {
+	for mark, ok := range toolcontract.ReachMarks(held["command"], authority.Effects) {
 		if ok {
 			held[mark] = true
 		}
+	}
+	if held["command"] && authority.Scope == recordrelations.CommandScopeRecords {
+		maps.Copy(held, toolcontract.RecordsOnlyMarks(recordrelations.RecordsCommandForms()))
 	}
 	if externalHidden {
 		delete(held, toolcontract.ReachCommandExternalExecSelector)
 	}
 	if len(profile.DenyTools) > 0 {
-		for mark, ok := range toolcontract.DeniedCommandMarks(held, effects, profile.ToolDenied) {
+		for mark, ok := range toolcontract.DeniedCommandMarks(held, authority.Effects, profile.ToolDenied) {
 			if ok {
 				held[mark] = true
 			}
@@ -501,7 +503,7 @@ func (r Reader) Offered() []string { return slices.Clone(r.view.Offered) }
 func (r Reader) Requestable() []string { return slices.Clone(r.view.Requestable) }
 
 // Effects returns the command effects admitted for this reader.
-func (r Reader) Effects() toolcontract.CommandEffects { return r.view.Effects }
+func (r Reader) Effects() toolcontract.CommandEffects { return r.view.Authority.Effects }
 
 // Held returns the tool and command reach set currently held by this reader.
 func (r Reader) Held() map[string]bool { return maps.Clone(r.view.Held) }

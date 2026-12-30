@@ -66,6 +66,7 @@ type executorCacheKey struct {
 	askClamped     bool
 	webSearch      bool
 	externalHidden bool
+	recordsDenied  bool
 	mcpState       MCPState
 }
 
@@ -73,6 +74,7 @@ type programTableKey struct {
 	profileID string
 	surfaceID string
 	rootCount int
+	workers   int
 }
 
 type executorBundle struct {
@@ -262,7 +264,7 @@ func executorBundleForOverlay(
 	if err != nil {
 		return executorBundle{}, nil, err
 	}
-	return executorBundleForOverlayWithStore(store, overlay, posture, clampReadOnly, webSearch, externalHidden, mcpState)
+	return executorBundleForOverlayWithStore(store, overlay, posture, clampReadOnly, webSearch, externalHidden, mcpState, false)
 }
 
 func executorBundleForOverlayWithStore(
@@ -270,13 +272,21 @@ func executorBundleForOverlayWithStore(
 	overlay PackOverlay,
 	posture api.SessionPosture,
 	clampReadOnly, webSearch, externalHidden bool,
-	mcpState MCPState,
+	mcpState MCPState, recordsDenied bool,
 ) (executorBundle, []sandbox.ToolProfile, error) {
 	narrowed, err := NarrowProfilesForPosture(overlay.Profiles, posture, clampReadOnly)
 	if err != nil {
 		return executorBundle{}, nil, err
 	}
+	if recordsDenied {
+		for i := range narrowed {
+			if narrowed[i].ID == prompts.CoordinatorProfileID {
+				narrowed[i].Records = []recordrelations.Kind{}
+			}
+		}
+	}
 	key := executorCacheKey{
+		recordsDenied:  recordsDenied,
 		revision:       overlay.Catalog.Revision,
 		posture:        posture,
 		askClamped:     clampReadOnly,
@@ -324,7 +334,7 @@ func executorBundleForOverlayWithStore(
 }
 
 func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFilter) (toolreach.Programs, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, workers: len(filter.RecordTopology.ChildWorkerSessions)}
 	b.tablesMu.Lock()
 	if cached, ok := b.reaches[key]; ok {
 		b.tablesMu.Unlock()
@@ -342,7 +352,7 @@ func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFi
 }
 
 func (b executorBundle) programTable(ctx context.Context, filter platform.ToolFilter) (*toolreach.ProgramTable, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, workers: len(filter.RecordTopology.ChildWorkerSessions)}
 	b.tablesMu.Lock()
 	if cached, ok := b.tables[key]; ok {
 		b.tablesMu.Unlock()
@@ -464,7 +474,7 @@ func FreezeTurnAuthorityWithResources(
 		overlay = overlays[0]
 	}
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, false, state.WebSearch, state.CommandExternalHidden, state.MCPState,
+		store, overlay, state.Posture, false, state.WebSearch, state.CommandExternalHidden, state.MCPState, state.RecordsDenied,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
@@ -508,7 +518,7 @@ func FreezeTurnAuthorityWithResources(
 				strings.Join(state.SpawnAllowlist, ","), state.ImplementState, sortedBoolKeys(state.Loaded),
 			)
 		}
-		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v", state.ProjectChat, resources, state.PythonHost)
+		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v|records-denied=%t|workers=%d", state.ProjectChat, resources, state.PythonHost, state.RecordsDenied, len(coordinatorTopology(state).ChildWorkerSessions))
 		fullKey = fmt.Sprintf(
 			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
 			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
@@ -545,7 +555,9 @@ func FreezeTurnAuthorityWithResources(
 			ProfileID:        prompts.CoordinatorProfileID,
 			SurfaceID:        resolvedSurfaceID,
 			ProjectRootCount: state.RootCount,
+			Rootless:         state.RootCount == 0,
 			RecordsDatabase:  recordsOperand,
+			RecordTopology:   coordinatorTopology(state),
 		}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
@@ -713,6 +725,19 @@ func toolMetaNames(metas []tools.ToolMeta) []string {
 // session records.
 var recordsOperand = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
 
+// coordinatorTopology is the session position of a coordinator with the workers
+// the state counts.
+func coordinatorTopology(state CoordinatorState) recordrelations.Topology {
+	top := recordrelations.Topology{SessionID: coordinatorFixtureSession(state).ID}
+	for i := range state.ImplementState.WorkersInFlight + state.ImplementState.WorkersDelivered {
+		if top.ChildWorkerSessions == nil {
+			top.ChildWorkerSessions = map[string]string{}
+		}
+		top.ChildWorkerSessions[fmt.Sprintf("worker-%d", i+1)] = fmt.Sprintf("worker-session-%d", i+1)
+	}
+	return top
+}
+
 // CoordinatorHostFacts derives state's host facts through the production
 // derivation from the observation the generated state describes.
 func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile, schemas *toolschema.Config) (prompts.HostFacts, error) {
@@ -733,7 +758,7 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
-
+		RecordTopology:        coordinatorTopology(state),
 		SessionScratchDir:     state.SessionScratchDir,
 		AllowedAgents:         state.RunContext.AllowedAgents,
 		IsRepo:                rootRepoProbe(roots),

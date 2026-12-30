@@ -5,6 +5,7 @@
 # the prompt cache goes cold. Resource families load together. Whatever is
 # loadable but not loaded stays requestable, so loadable surfaces carry
 # request_tools on the floor.
+# command_scope: records leaves command the host's records and skill files.
 # Overlay inspection belongs on promotion and synthesis surfaces.
 # Approved blueprints seed planned workers via plan_from_blueprint; task starts rounds.
 # exit selects report, verdict, plan, or none. prose_finish lets a turn end
@@ -217,6 +218,7 @@ workflow_compose:
   template: agents/coordinator-surface-compose.md
   requires_agent: true
   command_effects: [read_only]
+  command_scope: records
   activity_label: Setting up the workflow
   mode_ref: compose
   turn_class: orchestration
@@ -225,7 +227,7 @@ workflow_compose:
     rule: Author the workflow.
   exit: plan
   publishes_mid_turn_text: true
-  floor: [recall, workflow_compose, workflow_compose_from_template, workflow_catalog_summaries, workflow_persist, state_start, ask_user]
+  floor: [recall, command, workflow_compose, workflow_compose_from_template, workflow_catalog_summaries, workflow_persist, state_start, ask_user]
 
 plan_stub:
   requires_agent: true
@@ -411,7 +413,8 @@ observe_synthesis:
   prose_finish: true
   floor: [recall, command, python, command_output, command_stop, read_findings, scan_pack, web_search, view_image, view_video, update_progress, scan_query, scan_summary, scan_list, scan_compare, summarize, survey_repo]
 
-# Rootless turns intersect this floor with their surface.
+# Rootless turns intersect this floor and command scope with their surface.
 no_folder_allowlist:
+  command_scope: records
   publishes_mid_turn_text: true
-  floor: [recall, web_search, fetch_url, wait, watch, watch_control, update_progress, read_findings, answer_decision, instruct_worker, worker_history, task, worker_cancel, ask_user, summarize]
+  floor: [recall, command, web_search, fetch_url, wait, watch, watch_control, update_progress, read_findings, answer_decision, instruct_worker, worker_history, task, worker_cancel, ask_user, summarize]

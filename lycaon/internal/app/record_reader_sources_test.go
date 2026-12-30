@@ -589,7 +589,7 @@ func (f *boundWorkerFixture) open(t *testing.T, childSessionID, jobID, workerID 
 	}
 	readers := &recordrelations.Readers{}
 	f.host.recordReaders().bindCoordination(t.Context(), tctx, readers)
-	reach, ok := f.boundary.ProfileRecordsReach(t.Context(), childSessionID, recordsWorkerProfile().ID, recordaccess.Topology(tctx))
+	reach, ok := f.boundary.ProfileRecordsReach(t.Context(), childSessionID, recordsWorkerProfile().ID, recordrelations.CommandScopeUnscoped, recordaccess.Topology(tctx))
 	if !ok {
 		t.Fatalf("no profile for record access in %s", childSessionID)
 	}

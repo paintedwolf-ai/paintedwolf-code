@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
 )
@@ -38,10 +39,10 @@ type SpawnRosterData struct {
 	MaxInFlight        int
 }
 
-// SpawnToolSurface supplies a variable agent's callable tools and command effects.
+// SpawnToolSurface supplies a variable agent's callable tools and command authority.
 type SpawnToolSurface struct {
-	Tools          []string
-	CommandMutates bool
+	Tools   []string
+	Command sandbox.CommandAuthority
 }
 
 // LoadSpawnRosterSurface uses committed device state when no catalog is supplied.
@@ -139,8 +140,8 @@ func spawnAgentView(
 		EnabledTools: enabled,
 		DeniedTools:  denied,
 		CanEdit:      ToolProfileMutationCapable(prof),
-		CanCommand:   prof.Tools["command"],
-		ReadsProject: len(orderedEnabledTools(surveyToolDisplayOrder, prof.Tools)) > 0,
+		CanCommand:   prof.Tools["command"] && prof.CommandScope != recordrelations.CommandScopeRecords,
+		ReadsProject: len(surveyTools(prof.Tools, prof.CommandScope)) > 0,
 		CheckIns:     CheckIns(enabled),
 	}, nil
 }
@@ -165,9 +166,9 @@ func surfaceVariableAgentView(agent agentdef.Profile, toolProfile string, surfac
 		Description:     strings.TrimSpace(agent.Description),
 		ToolProfile:     toolProfile,
 		EnabledTools:    enabled,
-		CanEdit:         set["restore_version"] || ((set["command"] || set["python"]) && surface.CommandMutates),
-		CanCommand:      set["command"],
-		ReadsProject:    len(orderedEnabledTools(surveyToolDisplayOrder, set)) > 0,
+		CanEdit:         set["restore_version"] || ((set["command"] || set["python"]) && commandEffectFlags(true, surface.Command.Effects).mutation),
+		CanCommand:      set["command"] && surface.Command.Scope != recordrelations.CommandScopeRecords,
+		ReadsProject:    len(surveyTools(set, surface.Command.Scope)) > 0,
 		Delegates:       set["task"] || set["instruct_worker"],
 		SurfaceVariable: true,
 	}

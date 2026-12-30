@@ -193,7 +193,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		for i, meta := range filtered {
 			selection.offer(meta, out.Metas[i], "", nil, unprojected)
 		}
-		out.DeferredSchemas = deferredToolSchemas(plan, "", all, nil, false, nil)
+		out.DeferredSchemas = deferredToolSchemas(plan, "", false, all, nil, false, nil)
 		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
@@ -224,8 +224,8 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	selection.withhold(plan, all)
 	plan = filterToolPlanForPermitted(plan, all, taskAllowlist, selection.decisions)
 	verdict := phaseVerdictSchema(frame)
-	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, unprojected, taskAllowlist, verdict), floor), plan
-	out.DeferredSchemas = deferredToolSchemas(plan, surfaceID, all, taskAllowlist, true, verdict)
+	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, rootCount == 0, all, unprojected, taskAllowlist, verdict), floor), plan
+	out.DeferredSchemas = deferredToolSchemas(plan, surfaceID, rootCount == 0, all, taskAllowlist, true, verdict)
 	out.WorkerRoster = tools.TurnWorkerRoster{
 		Known:      workerAff.Roster.Known,
 		Unreadable: workerAff.Roster.Unreadable,
@@ -236,7 +236,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 
 // deferredToolSchemas projects the provider schemas of the plan's deferred
 // tools as a load would offer them.
-func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.ToolMeta, taskAllowlist []string, coordinator bool, verdict map[string]any) map[string]map[string]any {
+func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, rootless bool, all []tools.ToolMeta, taskAllowlist []string, coordinator bool, verdict map[string]any) map[string]map[string]any {
 	if len(plan.DeferredNames()) == 0 {
 		return nil
 	}
@@ -247,7 +247,7 @@ func deferredToolSchemas(plan toolsurface.Plan, surfaceID string, all []tools.To
 		}
 		var proj tools.ToolMeta
 		if coordinator {
-			proj, _, _ = projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist, verdict)
+			proj, _, _ = projectCoordinatorOffer(plan, surfaceID, rootless, meta, taskAllowlist, verdict)
 		} else {
 			proj = tools.ProjectProviderToolMeta(meta)
 		}

@@ -80,7 +80,10 @@ func Resolve(input ResolveInput) (CapabilitySurface, error) {
 		profiles = loaded
 	}
 
-	surfaceToolOverride := coordinatorSurfaceToolOverride(spawnAllowlist, resolvedTools, surfaceCommandMutates(surfaceID, profiles))
+	surfaceToolOverride, err := coordinatorSurfaceToolOverride(spawnAllowlist, resolvedTools, surfaceID, input.RootCount == 0, profiles)
+	if err != nil {
+		return CapabilitySurface{}, err
+	}
 	maxInFlight := input.MaxInFlight
 	if maxInFlight <= 0 {
 		maxInFlight = spawn.MaxInFlightTaskWorkers
@@ -120,20 +123,15 @@ func (s CapabilitySurface) MergeSpawnInjectVars() map[string]any {
 	return vars
 }
 
-func surfaceCommandMutates(surfaceID string, profiles []sandbox.ToolProfile) bool {
-	effects, err := surfacecatalog.AdmittedCommandEffects(profiles, coordinatorAgentID, surfaceID)
-	if err != nil {
-		return false
-	}
-	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	return err == nil && effects.Allows(mutation)
-}
-
-func coordinatorSurfaceToolOverride(allowedAgents []string, resolvedTools []string, commandMutates bool) map[string]prompts.SpawnToolSurface {
+func coordinatorSurfaceToolOverride(allowedAgents []string, resolvedTools []string, surfaceID string, rootless bool, profiles []sandbox.ToolProfile) (map[string]prompts.SpawnToolSurface, error) {
 	if !containsAgentID(allowedAgents, coordinatorAgentID) {
-		return nil
+		return nil, nil
 	}
-	return map[string]prompts.SpawnToolSurface{coordinatorAgentID: {Tools: append([]string(nil), resolvedTools...), CommandMutates: commandMutates}}
+	authority, err := surfacecatalog.AdmittedCommandAuthority(profiles, coordinatorAgentID, surfaceID, rootless)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]prompts.SpawnToolSurface{coordinatorAgentID: {Tools: append([]string(nil), resolvedTools...), Command: authority}}, nil
 }
 
 func containsAgentID(ids []string, want string) bool {

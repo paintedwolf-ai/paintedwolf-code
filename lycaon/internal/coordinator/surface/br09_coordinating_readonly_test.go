@@ -141,11 +141,11 @@ func TestBR09RoutingAndReadOnlyCommandEffectsBesideWorkers(t *testing.T) {
 
 					// No inline execution beside a worker (non-manifest-bound).
 					if inFlight > 0 {
-						eff, err := surfacecatalog.AdmittedCommandEffects(profiles, toolcontract.CoordinatorProfileID, ev.SurfaceID)
-						testutil.FailErr(t, "AdmittedCommandEffects "+ev.SurfaceID, err)
-						if eff != readOnlyOnly {
+						authority, err := surfacecatalog.AdmittedCommandAuthority(profiles, toolcontract.CoordinatorProfileID, ev.SurfaceID, false)
+						testutil.FailErr(t, "AdmittedCommandAuthority "+ev.SurfaceID, err)
+						if authority.Effects != readOnlyOnly {
 							t.Fatalf("inFlight=%d delivered=%d pending=%d posture=%s surface=%s: effects=%v want read_only only",
-								inFlight, delivered, pending, posture, ev.SurfaceID, eff)
+								inFlight, delivered, pending, posture, ev.SurfaceID, authority.Effects)
 						}
 					}
 				}

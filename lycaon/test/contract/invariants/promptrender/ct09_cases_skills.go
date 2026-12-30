@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -108,7 +109,7 @@ func atomRefs(atom string) []string {
 // offered command and the admitted command effects.
 var commandFacts = []string{
 	"profile_command_mutation", "profile_command_external_exec", "profile_command_network_egress",
-	"can_command_verify", "can_request_command_verify", "can_command_external_selector",
+	"can_command_project", "can_command_verify", "can_request_command_verify", "can_command_external_selector",
 	"profile_has_terminal_capture", "can_git_read", "can_any_git_read", "can_request_git_read", "can_git_commit",
 }
 
@@ -271,8 +272,10 @@ func readerKnobs(facts []string) []casegen.Knob {
 		}
 		knobs = append(knobs, casegen.Knob{Name: "effects", Facts: commandFactsOf(facts), Values: values, Labels: labels})
 	}
-	if slices.ContainsFunc(facts, func(f string) bool { return f == "root_count" || f == "has_workspace_roots" }) {
-		knobs = append(knobs, casegen.Knob{Name: "roots", Facts: []string{"root_count", "has_workspace_roots", casegen.AnyFact}, Values: []any{1, 0, 2}})
+	if slices.ContainsFunc(facts, func(f string) bool {
+		return f == "root_count" || f == "has_workspace_roots" || f == "can_command_project"
+	}) {
+		knobs = append(knobs, casegen.Knob{Name: "roots", Facts: []string{"root_count", "has_workspace_roots", "can_command_project", casegen.AnyFact}, Values: []any{1, 0, 2}})
 	}
 	if slices.Contains(facts, "session_scratch_dir") {
 		knobs = append(knobs, casegen.Knob{Name: "scratch", Facts: []string{"session_scratch_dir"}, Values: []any{"/tmp/pw-scratch", ""}, Labels: []string{"set", "none"}})
@@ -413,7 +416,10 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 		}
 	}
 	names := append(slices.Collect(maps.Keys(base.Tools)), extra...)
-	profile := sandbox.ToolProfile{ID: skillCaseProfileID, Tools: map[string]bool{}, StickyTools: map[string]bool{}, DeferredTools: map[string]bool{}, WriteGlobs: base.WriteGlobs, ReadGlobs: base.ReadGlobs, CommandEffects: c.effects}
+	profile := sandbox.ToolProfile{ID: skillCaseProfileID, Tools: map[string]bool{}, StickyTools: map[string]bool{}, DeferredTools: map[string]bool{}, WriteGlobs: base.WriteGlobs, ReadGlobs: base.ReadGlobs, CommandEffects: c.effects, CommandScope: base.CommandScope}
+	if profile.CommandScope == recordrelations.CommandScopeRecords {
+		profile.CommandEffects &= base.CommandEffects
+	}
 	var immediate, deferred []string
 	for _, name := range names {
 		// toolpolicy's listing drops addressed-session tools from a worker child.
@@ -437,9 +443,9 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 		immediate = append(immediate, "request_tools")
 	}
 	// worker/task_tool.go refuses a spawn without project roots unless
-	// prompts.AgentRunsWithoutWorkspace: no mutation and no command, the
-	// only tree-survey tool.
-	if c.roots == 0 && (profile.Tools["command"] || prompts.ToolProfileMutationCapable(profile)) {
+	// prompts.AgentRunsWithoutWorkspace: no mutation and no command that
+	// reads the project, the only tree-survey tool.
+	if c.roots == 0 && (profile.Tools["command"] && profile.CommandScope != recordrelations.CommandScopeRecords || prompts.ToolProfileMutationCapable(profile)) {
 		return prompts.Reader{}, false, nil
 	}
 	plan := toolsurface.Compile(immediate, deferred)
@@ -574,7 +580,7 @@ func (p *skillCaseProducer) targets(l *interactions.ConditionLedger) ([]casegen.
 // Production invariants over skill guard atoms.
 const (
 	srcCoordinatorNoFolder = "internal/coordinator/promptloop/worker_tool_plan.go:filterToolPlanForRootCount and prompts/reader.go:CompileSurfacePlan " +
-		"keep only coordinator-surfaces.yaml no_folder_allowlist at zero roots, which omits command, command_output, render_view and skills_read"
+		"keep only coordinator-surfaces.yaml no_folder_allowlist at zero roots, which omits command_output, render_view and skills_read"
 	srcWorkerHostResources = "toolvocab.SkillToolsOfferedForReader admits a host_resources skill only with runner_host_resources_tools, the tools whose schema accepts " +
 		"capability_request.host_resources (command, terminal_open, verify); native-tools.yaml lists all three under requires_worker_branch, so the agent is " +
 		"mutation-capable and internal/worker/task_tool.go refuses its zero-root spawn (WORKER_WORKSPACE_REQUIRED)"
@@ -602,13 +608,6 @@ func (p *skillCaseProducer) skillDerived(site interactions.ConditionSite, recipi
 	var c independence.Constraints
 	has := func(a string) bool { return slices.Contains(site.Atoms, a) }
 	if recipient == interactions.RecipientWorker {
-		for _, a := range rootAtoms {
-			if has("profile_has_command") && has(a) {
-				c.Implications = append(c.Implications, independence.Implication{
-					If: "profile_has_command", Then: a, Source: srcWorkerWorkspace,
-				})
-			}
-		}
 		if sk, ok := p.skills[skillNameOf(site.ID)]; ok && strings.TrimSpace(sk.Metadata["host_resources"]) != "" {
 			for _, a := range rootAtoms {
 				if has(a) {
@@ -621,7 +620,7 @@ func (p *skillCaseProducer) skillDerived(site interactions.ConditionSite, recipi
 	if recipient != interactions.RecipientCoordinator {
 		return c
 	}
-	for _, tool := range []string{"profile_has_command", "profile_has_command_output", "profile_has_render_view", "profile_has_skills_read"} {
+	for _, tool := range []string{"profile_has_command_output", "profile_has_render_view", "profile_has_skills_read"} {
 		for _, root := range rootAtoms {
 			if has(tool) && has(root) {
 				c.Implications = append(c.Implications, independence.Implication{If: tool, Then: root, Source: srcCoordinatorNoFolder})

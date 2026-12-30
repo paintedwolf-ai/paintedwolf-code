@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -73,7 +74,7 @@ type Observation struct {
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
 	RecordsUnreadable     bool
-	ReviewAssignments     map[string]bool
+	RecordTopology        recordrelations.Topology
 	RecordsDatabase       string
 	FolderDatabase        bool
 	SessionScratchDir     string
@@ -115,7 +116,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
 		RecordsUnreadable:     obs.RecordsUnreadable,
-		ReviewAssignments:     obs.ReviewAssignments,
+		RecordTopology:        obs.RecordTopology,
 		RecordsDatabase:       obs.RecordsDatabase,
 		FolderDatabase:        obs.FolderDatabase,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
@@ -197,7 +198,7 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
 		RecordsUnreadable:     unreadable,
-		ReviewAssignments:     topology.ReviewAssignments,
+		RecordTopology:        topology,
 		RecordsDatabase:       databases.RecordsOperand(),
 		FolderDatabase:        databases.ListsFolder(),
 		IsRepo:                isRepo,

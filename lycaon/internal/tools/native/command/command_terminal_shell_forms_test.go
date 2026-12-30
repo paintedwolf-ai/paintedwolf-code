@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -76,5 +77,6 @@ func newCommandTool(t *testing.T) (*command.CommandTool, *bgprocess.Registry) {
 		Runner:     hostcmd.NewRunner(),
 		Boundary:   boundary,
 		Background: reg,
+		Programs:   programtest.Authority(boundary, "implement"),
 	}, reg
 }

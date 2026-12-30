@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -49,7 +50,7 @@ func newLaunchDoorWorld(t *testing.T) *launchDoorWorld {
 	w.tc.Source.EditorDocuments = w.documents
 	w.tc.Effects.Out = &tools.ToolInvocationOut{}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{ID: w.tc.Identity.Agent, Tools: map[string]bool{"command": true}}})
-	w.capture = &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: boundary, Background: bg}
+	w.capture = &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: boundary, Background: bg, Programs: programtest.Authority(boundary, w.tc.Identity.Agent)}
 	testutil.FailErr(t, "make subdirectory", os.Mkdir(filepath.Join(f.dir, "sub"), 0o755))
 	w.write("a.txt", "saved\n")
 	w.write("sub/b.txt", "saved b\n")

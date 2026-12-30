@@ -11,6 +11,9 @@ facts:
   - name: can_command_external_selector
     type: bool
     states: Command is offered with external execution and the explicit external selector is visible.
+  - name: can_command_project
+    type: bool
+    states: Command is offered and reaches the attached project, not only host records and skill files.
   - name: can_command_verify
     type: bool
     states: Command is offered and admits external execution for verification checks.
@@ -233,6 +236,9 @@ facts:
   - name: runner_write_root_tools
     type: "[]string"
     states: Offered host-runner tools that can write inside workspace roots.
+  - name: secret_records
+    type: string
+    states: Quoted sqlite3 operand of the session records when this reader can list managed secrets there; empty otherwise.
   - name: session_mode
     type: string
     states: Active session mode (agent or ask).

@@ -157,7 +157,7 @@ func TestUnifiedFolderBlockGrammarAtEveryRootCount(t *testing.T) {
 				refs = r
 				activeID = active.ID
 			}
-			vars := map[string]any{"profile_has_command": true, "root_count": len(refs)}
+			vars := map[string]any{"can_command_project": true, "root_count": len(refs)}
 			prompts.MergeWorkspaceRootsVars(vars, refs, activeID)
 
 			block, err := engine.Render(ctx, "partials/workspace-roots.md", vars)

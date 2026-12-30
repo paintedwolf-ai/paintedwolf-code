@@ -155,6 +155,47 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		}
 	})
 
+	t.Run("standing_texts_follow_what_a_rule_leaves_readable", func(t *testing.T) {
+		t.Parallel()
+		// The tool that answers what a relation of the session records answers.
+		answers := map[recordrelations.Name]string{
+			recordrelations.Workers: "pack_board", recordrelations.Workflows: "workflow_catalog_summaries", recordrelations.Secrets: "secret_list",
+		}
+		names := func(text string, relation recordrelations.Name) bool {
+			return strings.Contains(text, "FROM "+string(relation)+" ") || strings.Contains(text, "FROM "+string(relation)+`"`)
+		}
+		compared, workers := map[string]bool{}, map[bool]bool{}
+		for _, denied := range states {
+			if denied.Excluded || !denied.RecordsDenied {
+				continue
+			}
+			workers[denied.ImplementState.WorkersInFlight > 0] = true
+			allowed := denied
+			allowed.RecordsDenied = false
+			with, without := renderStandingForWitness(t, s, allowed, ""), renderStandingForWitness(t, s, denied, "")
+			auth := freezeCoord(t, denied)
+			for relation, tool := range answers {
+				reads := auth.Reach.RecordRelation(string(relation), "", nil)
+				if told := auth.Reader.CanQueryTable(string(relation)); told != reads {
+					t.Errorf("%s: the prompt takes %s as readable = %t, a call reads it = %t", denied.ID, relation, told, reads)
+				}
+				if names(without, relation) && !reads {
+					t.Errorf("%s: a query of %s is named and refused", denied.ID, relation)
+				}
+				if !names(with, relation) || reads || !auth.Reader.Held()[tool] {
+					continue
+				}
+				compared[tool] = true
+				if !slices.Contains(toolvocab.ToolsIn(s.Names, without), tool) {
+					t.Errorf("%s: %s is offered and not named in place of the records", denied.ID, tool)
+				}
+			}
+		}
+		if !compared["pack_board"] || !compared["secret_list"] || !workers[true] || !workers[false] {
+			t.Errorf("states compared for %v, with and without workers %v", compared, workers)
+		}
+	})
+
 	t.Run("temporary_storage_follows_session_scratch", func(t *testing.T) {
 		t.Parallel()
 		temp := func(ts hoststate.TempState) hoststate.CoordinatorState {

@@ -14,8 +14,9 @@ import (
 // column equals its value: for evidence, the columns that identify a row, then
 // its content; for a host listing, which carries none, every column. It is
 // empty when evidence is read without naming a row, or when where names a
-// column the relation lacks or leaves out one it requires.
-func RecordRead(name recordrelations.Name, where map[string]string) string {
+// column the relation lacks or leaves out one it requires. Naming columns reads
+// only those.
+func RecordRead(name recordrelations.Name, where map[string]string, columns ...string) string {
 	rel, ok := recordrelations.Lookup(string(name))
 	if !ok || rel.Evidence.Carried() && len(where) == 0 {
 		return ""
@@ -52,9 +53,15 @@ func RecordRead(name recordrelations.Name, where map[string]string) string {
 		}
 		equal = append(equal, column+" = "+literal)
 	}
-	columns := rel.Evidence.Columns()
-	if !rel.Evidence.Carried() {
-		columns = nil
+	for _, column := range columns {
+		if objects[at].Position(column) < 0 {
+			return ""
+		}
+	}
+	if len(columns) == 0 {
+		columns = rel.Evidence.Columns()
+	}
+	if len(columns) == 0 {
 		for _, column := range objects[at].Columns {
 			if !column.Hidden {
 				columns = append(columns, column.Name)

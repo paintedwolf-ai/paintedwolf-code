@@ -69,7 +69,7 @@ func TestVerificationEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 			tool, handler := "verify", (&native.VerifyTool{Programs: f.Runtime}).Run
 			if tc.capture != "" {
 				args["verification"], args[tc.capture] = true, map[string]any{}
-				tool, handler = "command", (&command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Background: f.Background}).Run
+				tool, handler = "command", (&command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Background: f.Background, Programs: f.Runtime}).Run
 			}
 			raw, err := f.Invoke(t, t.Context(), tool, args, handler)
 			testutil.FailErr(t, "run check", err)

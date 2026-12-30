@@ -32,7 +32,7 @@ func makeTestReaderWithEffects(t *testing.T, surfaceID string, effects toolcontr
 	}
 	plan := toolsurface.Compile([]string{"command"}, nil)
 	reader, err := prompts.NewReader(
-		prompts.HostFacts{Profiles: profiles},
+		prompts.HostFacts{Profiles: profiles, RootCount: 1},
 		prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			SurfaceID: surfaceID,

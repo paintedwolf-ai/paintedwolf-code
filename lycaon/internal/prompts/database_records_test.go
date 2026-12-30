@@ -100,7 +100,7 @@ func TestReviewAssignmentNamesReviewRecords(t *testing.T) {
 	testutil.FailErr(t, "load shipped profiles", err)
 	subjects := func(profileID string, assignments map[string]bool) []string {
 		reader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles: profiles, RootCount: 1, ReviewAssignments: assignments,
+			Profiles: profiles, RootCount: 1, RecordTopology: recordrelations.Topology{ReviewAssignments: assignments},
 		}, prompts.TurnProjection{ProfileID: profileID, Declared: true})
 		testutil.FailErr(t, "build "+profileID, err)
 		vars, err := prompts.Vars(reader, nil)

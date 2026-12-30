@@ -7,11 +7,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/watchkind"
 )
@@ -147,7 +145,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 	case "watch_control":
 		meta.ArgsSchema = pruneWatchControlSchema(meta.ArgsSchema, profileID)
 	case toolcontract.ToolPython:
-		effects := e.commandEffectsForFilter(ctx, filter)
+		effects := e.commandAuthorityForFilter(ctx, filter).Effects
 		authority := filter.PythonSession.RequestAuthority(true, e.PythonServices(), effects)
 		meta = tools.ProjectPythonDescription(meta, authority.ResolvesSecrets)
 	case "command":
@@ -158,7 +156,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 				}
 			}
 		}
-		meta = ProjectCommandMeta(meta, e.commandEffectsForFilter(ctx, filter), e.externalHidden, e.commandProgramAllowed(ctx, filter, "cat"))
+		meta = ProjectCommandMeta(meta, e.commandAuthorityForFilter(ctx, filter).Effects, e.externalHidden, e.commandProgramAllowed(ctx, filter, "cat"))
 		if !e.toolVisibleForFilter(ctx, filter, "update_progress") {
 			meta.ArgsSchema = toolschema.NarrowToolSchema("command", meta.ArgsSchema, toolschema.ProjectOptions{
 				CommandHideProgress: true,
@@ -265,28 +263,3 @@ func (e *Metadata) SetPolicy(policy platform.PolicyEngine) {
 		e.policy = policy
 	}
 }
-
-// ProfileCommandScope reports whether this invocation may only read records, and as
-// which reader. A profile that cannot be resolved has the narrowest scope. A
-// host without profiles limits none.
-func (e *Metadata) ProfileCommandScope(ctx context.Context, tc tools.ToolContext) (reader string, recordsOnly bool) {
-	if e == nil {
-		return "", false
-	}
-	source, ok := e.policy.(recordsPolicy)
-	if !ok {
-		return "", false
-	}
-	topology := recordaccess.Topology(tc)
-	reach, ok := source.ProfileRecordsReach(ctx, topology.SessionID, tc.ProfileID(), topology)
-	if !ok {
-		reach.Topology = topology
-	}
-	return reach.ReaderRole(), !ok || reach.CommandScope == recordrelations.CommandScopeRecords
-}
-
-type recordsPolicy interface {
-	ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
-}
-
-var _ recordsPolicy = (*ApprovalPolicyEngine)(nil)

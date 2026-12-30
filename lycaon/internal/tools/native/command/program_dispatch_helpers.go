@@ -13,14 +13,13 @@ import (
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
 
 var _ commandprogram.NestedCommand = (*ProgramDispatcher)(nil)
@@ -274,98 +273,34 @@ func (d *ProgramDispatcher) Files() commandprogram.FrameFiles {
 			files.Sources = scopedSource{bound.Sources, paths, d.run}
 		}
 	}
-	return files
+	forkPaths := d.paths.Fork()
+	in, out := d.redirections(forkPaths, d.publication.admission())
+	return d.publication.wrapInput(in, forkPaths), d.publication.wrapOutput(out, forkPaths)
 }
 
-func (run *programRun) recordsOnly(ctx context.Context) (reader string, only bool) {
-	if run == nil || run.executor == nil {
-		return "", false
-	}
-	return run.executor.Metadata.ProfileCommandScope(ctx, run.tc)
-}
-
-// File operations performed by the evaluator do not pass through native
-// command dispatch. Check the invocation and the live profile at each use.
-func (run *programRun) checkFile(ctx context.Context, paths *projectpaths.ProgramPaths, command, path string, write bool) error {
-	if reader, only := run.recordsOnly(ctx); only && (write || !isAdmittedSkillPath(ctx, paths, path)) {
-		return recordsScopeReject(command, reader)
-	}
-	return nil
-}
-
-func recordsScopeCommand(name string) bool {
-	_, ok := recordrelations.LookupRecordsCommandForm(name)
-	return ok
-}
-
-func recordsScopeReject(cmd, reader string) *toolrejection.ToolReject {
-	return &toolrejection.ToolReject{
-		Code: policycode.CommandRecordsNotAvailable,
-		Data: map[string]any{
-			"command":        cmd,
-			"records_kind":   string(recordrelations.RootKind),
-			"records_reader": reader,
-		},
-		NoFallback: true,
-	}
-}
-
-func isAdmittedSkillPath(ctx context.Context, paths *projectpaths.ProgramPaths, raw string) bool {
-	if paths == nil || strings.TrimSpace(raw) == "" {
-		return false
-	}
-	skillRoots := paths.ToolContext().Files.ReadRoots
-	if len(skillRoots) == 0 {
-		return false
-	}
-	bound, err := paths.Bind(ctx, raw, false)
-	if err != nil || bound.Null || strings.TrimSpace(bound.Resolved.Abs) == "" {
-		return false
-	}
-	canonicalTarget := fspath.CanonicalPath(bound.Resolved.Abs)
-	for _, root := range skillRoots {
-		canonicalRoot := fspath.CanonicalPath(root)
-		if canonicalRoot != "" && confine.PathAtOrUnder(canonicalTarget, canonicalRoot) {
-			return true
-		}
-	}
-	return false
-}
-
-func checkRecordsScopePrepared(
-	ctx context.Context,
-	d *ProgramDispatcher,
-	spec toolcontract.CommandSpecification,
-	mode string,
-	request commandprogram.OperationRequest,
-	prepared NativePrepared,
-	reader string,
-) error {
+// checkRecordsForm refuses a prepared form that a reader of host records may
+// not run. Its paths are admitted here, before the operation asks for anything.
+func (d *ProgramDispatcher) checkRecordsForm(ctx context.Context, spec toolcontract.CommandSpecification, mode string, request commandprogram.OperationRequest, prepared NativePrepared) error {
+	outside := recordaccess.OutsideRecords(d.run.tc, spec.Name)
 	form, ok := recordrelations.LookupRecordsCommandForm(spec.Name)
 	if !ok {
-		return recordsScopeReject(spec.Name, reader)
+		return outside
 	}
 	if form.ManagedDatabaseOnly {
 		if d.DeviceOperand(spec, request.Argv) || mode != "query" {
-			return recordsScopeReject(spec.Name, reader)
+			return outside
 		}
 		return nil
 	}
 	if form.RequireQuietFlag {
 		bound, err := d.binder.Bind(spec, request.Argv)
-		if err != nil {
-			return recordsScopeReject(spec.Name, reader)
-		}
-		if len(bound.Options("-n")) == 0 || len(bound.Options("-i")) > 0 || len(bound.Options("-I")) > 0 ||
-			mode == "-i" || mode == "w-files" || mode == "w-command" {
-			return recordsScopeReject(spec.Name, reader)
+		if err != nil || len(bound.Options("-n")) == 0 {
+			return outside
 		}
 	}
-	if form.SkillReadOnlyTargets {
-		for _, target := range prepared.Review.PathTargets {
-			if target.Write || !isAdmittedSkillPath(ctx, d.paths, target.Path) {
-				return recordsScopeReject(spec.Name, reader)
-			}
+	for _, target := range prepared.Review.PathTargets {
+		if _, err := d.paths.Bind(ctx, target.Path, target.Write); err != nil {
+			return err
 		}
 	}
 	return nil

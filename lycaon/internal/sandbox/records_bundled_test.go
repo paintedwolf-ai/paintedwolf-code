@@ -16,7 +16,7 @@ func TestBundledRecordsReach(t *testing.T) {
 		t.Fatalf("load bundled profiles: %v, count %d", err, len(profiles))
 	}
 	b := NewBoundary(Config{}, profiles)
-	if _, ok := b.ProfileRecordsReach(t.Context(), "chat", "missing", recordrelations.Topology{}); ok {
+	if _, ok := b.ProfileRecordsReach(t.Context(), "chat", "missing", recordrelations.CommandScopeUnscoped, recordrelations.Topology{}); ok {
 		t.Fatal("unreadable profile granted record access")
 	}
 	external, err := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
@@ -25,7 +25,7 @@ func TestBundledRecordsReach(t *testing.T) {
 		t.Run(profile.ID, func(t *testing.T) {
 			ctx, err := b.WithToolProfileSnapshot(WithSessionID(t.Context(), "chat"), profile.ID)
 			testutil.FailErr(t, "pin bundled profile", err)
-			if _, ok := b.ProfileRecordsReach(ctx, "other", profile.ID, recordrelations.Topology{}); ok {
+			if _, ok := b.ProfileRecordsReach(ctx, "other", profile.ID, recordrelations.CommandScopeUnscoped, recordrelations.Topology{}); ok {
 				t.Fatal("profile pinned to another chat granted access")
 			}
 			for _, worker := range []bool{false, true} {
@@ -35,7 +35,7 @@ func TestBundledRecordsReach(t *testing.T) {
 				} else {
 					top.ChildWorkerSessions = map[string]string{"worker": "child"}
 				}
-				reach, ok := b.ProfileRecordsReach(ctx, "chat", profile.ID, top)
+				reach, ok := b.ProfileRecordsReach(ctx, "chat", profile.ID, recordrelations.CommandScopeUnscoped, top)
 				if !ok {
 					t.Fatalf("worker=%t: cannot read bundled profile", worker)
 				}

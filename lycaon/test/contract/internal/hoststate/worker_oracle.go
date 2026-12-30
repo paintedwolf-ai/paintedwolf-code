@@ -41,7 +41,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 	}
 	askChild := state.ParentSessionMode == api.SessionModeAsk
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, mcpState,
+		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, mcpState, false,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
@@ -92,7 +92,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 			return TurnAuthority{}, fmt.Errorf("worker ProjectTurnTools: %w", pErr)
 		}
 		offeredMetas, plan := turn.Metas, turn.Plan
-		filter := platform.ToolFilter{ProfileID: state.ToolProfile, ProjectRootCount: state.RootCount, RecordsDatabase: recordsOperand,
+		filter := platform.ToolFilter{ProfileID: state.ToolProfile, ProjectRootCount: state.RootCount, Rootless: state.RootCount == 0, RecordsDatabase: recordsOperand,
 			RecordTopology: recordrelations.Topology{IsWorker: true}}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
@@ -196,8 +196,8 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
 
-		SessionScratchDir:     state.SessionScratchDir,
-		IsRepo:                func(path string) bool { return repos[path] },
+		SessionScratchDir: state.SessionScratchDir,
+		IsRepo:            func(path string) bool { return repos[path] },
 	}
 	if state.BranchView == BranchIsolatedWorker {
 		obs.BranchRoot, obs.OnWorkerBranch = workerFixtureBranch, true
@@ -255,13 +255,13 @@ func WorkerReaderForSession(ctx context.Context, sessionState CoordinatorState, 
 		Vision:                sessionState.Vision,
 		CommandExternalHidden: sessionState.CommandExternalHidden,
 
-		ApprovalPosture:       sessionState.ApprovalPosture,
-		MutationCapable:       mutCapable,
-		HasGit:                sessionState.HasGit,
-		HasAnyGitRoot:         sessionState.HasAnyGitRoot,
-		OnWorkerBranch:        bv == BranchIsolatedWorker,
-		Loaded:                map[string]bool{},
-		Overlay:               overlay,
+		ApprovalPosture: sessionState.ApprovalPosture,
+		MutationCapable: mutCapable,
+		HasGit:          sessionState.HasGit,
+		HasAnyGitRoot:   sessionState.HasAnyGitRoot,
+		OnWorkerBranch:  bv == BranchIsolatedWorker,
+		Loaded:          map[string]bool{},
+		Overlay:         overlay,
 	}
 	auth, err := FreezeWorkerAuthority(ctx, ws)
 	if err != nil {

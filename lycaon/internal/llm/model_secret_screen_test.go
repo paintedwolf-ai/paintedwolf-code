@@ -65,7 +65,7 @@ func TestModelSecretScreenRedactsEphemeralRequestWithProvenance(t *testing.T) {
 		t.Fatalf("host redaction provenance = %+v", got.Messages[0].HostSecretRedaction)
 	}
 	if len(got.Messages) != 2 || got.Messages[1].Role != api.MessageRoleSystem ||
-		got.Messages[1].Content != HostSecretRedactionNotice(true, false) {
+		got.Messages[1].Content != HostSecretRedactionNotice(t.Context(), true, false) {
 		t.Fatalf("host redaction notice = %+v", got.Messages)
 	}
 	if !strings.Contains(original.Messages[0].Content, modelScreenGitHubToken) {

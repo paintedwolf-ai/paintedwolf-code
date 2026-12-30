@@ -258,7 +258,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 			messages = deps.ScanGuidance.PrependGuidance(ctx, sess.ID, messages)
 		}
 		messages = append(messages, liveSignals...)
-		return transcript.ProjectFor(contentAudience(sess, e.cache.LoadTurn(sess.ID).SurfaceID), llm.AppendHostSecretRedactionNotice(messages)), nil
+		return transcript.ProjectFor(contentAudience(sess, e.cache.LoadTurn(sess.ID).SurfaceID), llm.AppendHostSecretRedactionNotice(ctx, messages)), nil
 	}
 
 	turn := e.cache.LoadTurn(sess.ID)
@@ -361,7 +361,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	} else {
 		out = append(out, messages...)
 	}
-	out = llm.AppendHostSecretRedactionNotice(out)
+	out = llm.AppendHostSecretRedactionNotice(ctx, out)
 	// Cached prefixes extend through stable history.
 	if len(out) > 0 {
 		lastStableIdx = len(out) - 1

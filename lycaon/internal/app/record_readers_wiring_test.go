@@ -169,7 +169,7 @@ func TestProfileWithholdsCoordinationRecordsFromPromptAndSQL(t *testing.T) {
 	reachWith := func(profile sandbox.ToolProfile) recordrelations.Reach {
 		t.Helper()
 		boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{profile})
-		reach, ok := boundary.ProfileRecordsReach(t.Context(), sess.ID, profile.ID, recordrelations.Topology{
+		reach, ok := boundary.ProfileRecordsReach(t.Context(), sess.ID, profile.ID, recordrelations.CommandScopeUnscoped, recordrelations.Topology{
 			SessionID: sess.ID, ChildWorkerSessions: map[string]string{"w-stable-1": "sess-child"},
 		})
 		if !ok {

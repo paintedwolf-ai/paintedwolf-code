@@ -35,7 +35,7 @@ func TestRecordGrantsSurviveProfileChanges(t *testing.T) {
 				current.Records[0] = recordrelations.RootKind
 			}
 			current = load(tc.live)
-			reach, ok := b.ProfileRecordsReach(ctx, "child", current.ID, recordrelations.Topology{IsWorker: true, WorkerID: "w"})
+			reach, ok := b.ProfileRecordsReach(ctx, "child", current.ID, recordrelations.CommandScopeUnscoped, recordrelations.Topology{IsWorker: true, WorkerID: "w"})
 			if !ok {
 				t.Fatal("lost the child profile")
 			}

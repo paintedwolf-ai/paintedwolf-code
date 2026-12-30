@@ -20,6 +20,14 @@ func ValidCommandScope(s CommandScope) bool {
 	return s == CommandScopeUnscoped || s == CommandScopeRecords
 }
 
+// Narrow combines two limits on one command surface; the tighter one holds.
+func (s CommandScope) Narrow(other CommandScope) CommandScope {
+	if s == CommandScopeRecords || other == CommandScopeRecords {
+		return CommandScopeRecords
+	}
+	return CommandScopeUnscoped
+}
+
 // Reasons a worker was refused a relation it can never have rows of.
 const (
 	OnlyCoordinatorRows = "only_coordinator_rows"
@@ -82,7 +90,7 @@ type Reach struct {
 	// Nil means all five kinds are allowed.
 	Kinds map[Kind]bool
 	// Withheld lists relations whose required tool the profile does not allow.
-	Withheld map[Name]bool
+	Withheld         map[Name]bool
 	CommandScope     CommandScope
 	RootRelations    []string
 	CommandExecution bool
@@ -134,6 +142,15 @@ var recordsCommandForms = []RecordsCommandForm{
 	{Name: "cat", SkillReadOnlyTargets: true},
 	{Name: "head", SkillReadOnlyTargets: true},
 	{Name: "sed", RequireQuietFlag: true, SkillReadOnlyTargets: true},
+}
+
+// RecordsCommandForms names the command forms a reader of host records runs.
+func RecordsCommandForms() []string {
+	names := make([]string, 0, len(recordsCommandForms))
+	for _, form := range recordsCommandForms {
+		names = append(names, form.Name)
+	}
+	return names
 }
 
 // LookupRecordsCommandForm returns the typed records-scope form policy for name.
@@ -232,6 +249,7 @@ func (r Reach) CanRead(name Name) bool {
 	allowed, _ := r.CanReadObject(string(name), rel.Database == RootDatabase)
 	return allowed
 }
+
 // Width is how far a read of session records goes.
 type Width int
 

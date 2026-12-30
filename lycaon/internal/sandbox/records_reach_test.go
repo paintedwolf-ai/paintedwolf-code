@@ -77,7 +77,7 @@ func TestWebResearchBundledProfileRecordsContract(t *testing.T) {
 	// Boundary.ProfileRecordsReach must deny sandbox (except endpoint_readiness via loopback_probe),
 	// deny command_results, allow scans on root DB, and deny definitions on root DB.
 	b := NewBoundary(Config{}, profiles)
-	reach, ok := b.ProfileRecordsReach(context.Background(), "s1", "web_research", recordrelations.Topology{IsWorker: true})
+	reach, ok := b.ProfileRecordsReach(context.Background(), "s1", "web_research", recordrelations.CommandScopeUnscoped, recordrelations.Topology{IsWorker: true})
 	if !ok {
 		t.Fatal("ProfileRecordsReach returned !ok for web_research")
 	}
