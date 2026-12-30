@@ -186,6 +186,8 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		kind := fseffect.RemoveFile
 		if req.IsDir {
 			kind = fseffect.RemoveFolder
+		} else if info, statErr := os.Lstat(target.Abs); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			kind = fseffect.RemoveLink
 		}
 		if err := removeAgentPath(ctx, d.decided(req.Unrecoverable), target, kind, req.BaseRevision.DiskSHA256, nil, func(before agentFileEvidence) {
 			d.recordDeleteEdit(req.Target, target, before)
@@ -345,7 +347,11 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		// move already landed, report the landed revision (matching renameLanded)
 		// rather than returning an error without a committed revision.
 		sha := req.SourceBaseRevision.DiskSHA256
-		if f, err := fseffect.OpenRead(to.Location); err == nil {
+		if info, statErr := os.Lstat(to.Abs); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			if linkTarget, lerr := os.Readlink(to.Abs); lerr == nil {
+				sha = pythondocuments.SHA256Hex([]byte(linkTarget))
+			}
+		} else if f, err := fseffect.OpenRead(to.Location); err == nil {
 			if streamed, hashErr := streamFileSHA256(ctx, f); hashErr == nil {
 				sha = streamed
 			}
@@ -413,6 +419,7 @@ func checkEntryRevision(
 	ctx context.Context,
 	lstat func() (os.FileInfo, error),
 	open func() (*os.File, error),
+	readlink func() (string, error),
 	target pythonruntime.CanonicalTarget,
 	base pythondocuments.DocumentRevision,
 ) *pythonruntime.RevisionConflict {
@@ -442,6 +449,32 @@ func checkEntryRevision(
 		}
 	}
 	if info.IsDir() || base.DiskSHA256 == "" {
+		return nil
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if readlink == nil {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity(),
+				ActualRevision:   "symlink-unreadable",
+			}
+		}
+		linkTarget, err := readlink()
+		if err != nil {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity(),
+				ActualRevision:   fmt.Sprintf("readlink-error:%v", err),
+			}
+		}
+		actualSHA := pythondocuments.SHA256Hex([]byte(linkTarget))
+		if actualSHA != base.DiskSHA256 {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity(),
+				ActualRevision:   "sha256=" + actualSHA,
+			}
+		}
 		return nil
 	}
 	f, err := open()
@@ -477,7 +510,7 @@ func checkHeldTargetRevision(
 	target pythonruntime.CanonicalTarget,
 	base pythondocuments.DocumentRevision,
 ) *pythonruntime.RevisionConflict {
-	return checkEntryRevision(ctx, current.Lstat, current.Open, target, base)
+	return checkEntryRevision(ctx, current.Lstat, current.Open, nil, target, base)
 }
 
 func checkLocationRevision(
@@ -492,6 +525,7 @@ func checkLocationRevision(
 		ctx,
 		func() (os.FileInfo, error) { return os.Lstat(abs) },
 		func() (*os.File, error) { return fseffect.OpenRead(fseffect.Location{Root: rootDir, Rel: rel}) },
+		func() (string, error) { return os.Readlink(abs) },
 		target,
 		base,
 	)

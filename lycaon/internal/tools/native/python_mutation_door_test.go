@@ -761,3 +761,65 @@ func (l *postCommitHookLedger) Record(ctx context.Context, input sourceledger.Re
 	}
 	return err
 }
+
+func TestPythonMutationDoorSymlinkRenameAndRemove(t *testing.T) {
+	ctx := t.Context()
+	rootDir := t.TempDir()
+	targetFile := filepath.Join(rootDir, "real.txt")
+	if err := os.WriteFile(targetFile, []byte("keep-me"), 0o644); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	linkPath := filepath.Join(rootDir, "alias.txt")
+	if err := os.Symlink("real.txt", linkPath); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+	door := NewPythonMutationDoor(tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-link", ToolCallID: "call-link"},
+		Source:   tools.SourceContext{Roots: []projectroot.RootRef{{ID: "r1", Path: rootDir}}},
+	}, []pythondocuments.HostRootConfig{{RootID: "r1", Dir: rootDir}})
+
+	linkRev := pythondocuments.DocumentRevision{
+		RootID:     "r1",
+		DiskSHA256: pythondocuments.SHA256Hex([]byte("real.txt")),
+	}
+	staleRev := pythondocuments.DocumentRevision{
+		RootID:     "r1",
+		DiskSHA256: pythondocuments.SHA256Hex([]byte("other.txt")),
+	}
+
+	// Mismatched link text must report a revision conflict without removing the link.
+	if res, err := door.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
+		Target:       pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "alias.txt"},
+		BaseRevision: staleRev,
+	}); err == nil || res.Conflict == nil {
+		t.Fatalf("stale symlink RemovePath = (%+v, %v), want conflict", res, err)
+	}
+
+	// Matching link text renames the symlink cleanly.
+	rnRes, err := door.RenamePath(ctx, pythondocuments.PublishRenameRequest{
+		Source:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "alias.txt"},
+		Target:             pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "renamed.txt"},
+		SourceBaseRevision: linkRev,
+		TargetBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", Absent: true},
+	})
+	if err != nil {
+		t.Fatalf("RenamePath symlink failed: %v", err)
+	}
+	if rnRes.CommittedRevision.DiskSHA256 != linkRev.DiskSHA256 {
+		t.Fatalf("renamed symlink digest = %q, want %q", rnRes.CommittedRevision.DiskSHA256, linkRev.DiskSHA256)
+	}
+
+	// Matching link text removes the renamed symlink without touching the target file.
+	if _, err := door.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
+		Target:       pythonruntime.CanonicalTarget{RootID: "r1", RelPath: "renamed.txt"},
+		BaseRevision: linkRev,
+	}); err != nil {
+		t.Fatalf("RemovePath symlink failed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(rootDir, "renamed.txt")); !os.IsNotExist(err) {
+		t.Fatalf("renamed symlink still exists: %v", err)
+	}
+	if got, err := os.ReadFile(targetFile); err != nil || string(got) != "keep-me" {
+		t.Fatalf("target file after symlink removal = (%q, %v), want keep-me", string(got), err)
+	}
+}
