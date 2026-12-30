@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"bytes"
 	"database/sql"
 	"testing"
 
@@ -47,5 +48,12 @@ func TestNoteCarrierBackfillsEveryDerivedNote(t *testing.T) {
 	}
 	if _, err := tx.Exec(`UPDATE messages SET note_carrier_id = 'carrier' WHERE id = 'quiet'`); err == nil {
 		t.Fatal("a carrier on a row that is not a note was accepted")
+	}
+}
+
+func TestNoteCarrierSourceIncludesGoBackfillLogic(t *testing.T) {
+	src := NoteCarrier().Source
+	if !bytes.Contains(src, []byte("ALTER TABLE")) || !bytes.Contains(src, []byte("func migrateNoteCarrier")) {
+		t.Fatalf("NoteCarrier().Source (%d bytes) must include both SQL and Go backfill logic", len(src))
 	}
 }
