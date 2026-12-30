@@ -86,11 +86,6 @@ func (r *programRun) custodyVersionsMatchLocked(ctx context.Context) (bool, erro
 	return true, nil
 }
 
-func (r *programRun) storedCustodyFrom(ctx context.Context, store programCustodyReader) (evidence.RecordedOrigins, map[string]int, error) {
-	stored, _, seqs, err := r.readStoredCustody(ctx, store)
-	return stored, seqs, err
-}
-
 func (r *programRun) readStoredCustody(ctx context.Context, store programCustodyReader) (evidence.RecordedOrigins, map[string]evidence.CustodyVersion, map[string]int, error) {
 	var stored sessionOrigins
 	ids := r.custodySessionIDs()

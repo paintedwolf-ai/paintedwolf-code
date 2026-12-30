@@ -96,7 +96,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			return ProgramOutcome{}, err
 		}
 	}
-	prov, err := r.programHTTPProvenance(ctx, run, staged.hasVisibleOutput())
+	prov, err := run.programHTTPProvenance(ctx)
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
@@ -284,15 +284,6 @@ func (outputs screenedProgramOutputs) screeningLimit(state api.CommandProgramSta
 		}
 	}
 	return nil
-}
-
-func (outputs screenedProgramOutputs) hasVisibleOutput() bool {
-	for _, output := range outputs {
-		if output.inline != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // screenProgramOutputs screens both streams with inline windows sized from the

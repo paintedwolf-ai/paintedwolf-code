@@ -1012,3 +1012,26 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestExchangeWithoutAddressKeepsOutsideContent(t *testing.T) {
+	run := &programRun{custody: newFakeProvenanceStore()}
+	tracker := run.beginOpTracker()
+	tracker.addExchange(evidence.ExchangeProvenance{
+		External:     true,
+		WroteStdout:  true,
+		WrittenFiles: []string{"saved"},
+		JoinedFiles:  []string{"combined"},
+		WrittenTrees: []string{"folder"},
+	})
+	run.finishOpTracker(t.Context(), tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
+	got, err := run.programHTTPProvenance(t.Context())
+	testutil.FailErr(t, "collect exchange origins", err)
+	if !got.UntrustedContent || len(got.ObservedURLs) != 0 || len(got.Origins) != 3 {
+		t.Fatalf("exchange without address = %+v", got)
+	}
+	for _, origin := range got.Origins {
+		if !origin.External || len(origin.URLs) != 0 || origin.Folder != (origin.Path == "folder") {
+			t.Fatalf("file origin = %+v", origin)
+		}
+	}
+}

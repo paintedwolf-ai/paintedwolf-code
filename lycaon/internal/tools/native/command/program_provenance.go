@@ -345,13 +345,13 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 				seqs = tracker.beforeSeqs
 			}
 		}
-		if !ex.External || len(ex.ObservedURLs) == 0 {
+		if !ex.External {
 			for _, f := range ex.WrittenFiles {
 				r.provenance.origins.replaceAt(r.normalizeProvenancePath(f), evidence.ExternalContent{}, false, seqs)
 			}
 			continue
 		}
-		content := evidence.ExternalContentFrom(ex.ObservedURLs...)
+		content := evidence.ExternalContent{Held: true, URLs: ex.ObservedURLs}
 		for _, f := range ex.WrittenFiles {
 			r.provenance.origins.replaceAt(r.normalizeProvenancePath(f), content, false, seqs)
 		}
@@ -416,16 +416,12 @@ func (r *programRun) custodyError() error {
 	return r.provenance.custodyErr
 }
 
-func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *programRun, hasModelVisibleOutput bool) (evidence.ProgramHTTPProvenance, error) {
+func (run *programRun) programHTTPProvenance(ctx context.Context) (evidence.ProgramHTTPProvenance, error) {
 	if err := run.custodyError(); err != nil {
 		return evidence.ProgramHTTPProvenance{}, err
 	}
 	origins, err := run.provenance.origins.changes(func() (evidence.RecordedOrigins, error) {
-		if run.custody != nil {
-			stored, _, err := run.storedCustody(context.WithoutCancel(ctx))
-			return stored, err
-		}
-		stored, _, err := run.storedCustodyFrom(context.WithoutCancel(ctx), r.Provenance)
+		stored, _, err := run.storedCustody(context.WithoutCancel(ctx))
 		return stored, err
 	})
 	if err != nil {
@@ -456,7 +452,7 @@ func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools
 	return run.observeSources(ctx, tracker), func() error {
 		endCtx := context.WithoutCancel(ctx)
 		run.finishOpTracker(endCtx, tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
-		prov, err := r.programHTTPProvenance(endCtx, run, true)
+		prov, err := run.programHTTPProvenance(endCtx)
 		if err != nil {
 			return fmt.Errorf("read the origins of what %s used: %w", tool, err)
 		}
