@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -479,6 +480,112 @@ func TestExtractArchiveWithoutOverwritePreservesConcurrentFile(t *testing.T) {
 	testutil.FailErr(t, "read a.txt", err)
 	if string(gotA) != "concurrent-writer" {
 		t.Fatalf("a.txt = %q, want concurrent-writer preserved", gotA)
+	}
+	gotB, err := os.ReadFile(filepath.Join(outDir, "b.txt"))
+	testutil.FailErr(t, "read b.txt", err)
+	if string(gotB) != "second-entry" {
+		t.Fatalf("b.txt = %q, want second-entry", gotB)
+	}
+}
+
+func TestExtractArchiveWithoutOverwriteSkipsConcurrentlyCreatedFile(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	body := []byte("from archive\n")
+	testutil.FailErr(t, "tar header", tw.WriteHeader(&tar.Header{
+		Name: "item.txt",
+		Mode: 0o644,
+		Size: int64(len(body)),
+	}))
+	_, err := tw.Write(body)
+	testutil.FailErr(t, "tar write", err)
+	testutil.FailErr(t, "tar close", tw.Close())
+
+	archivePath := filepath.Join(dir, "bundle.tar")
+	testutil.FailErr(t, "write archive", os.WriteFile(archivePath, buf.Bytes(), 0o644))
+	destDir := filepath.Join(dir, "out")
+	testutil.FailErr(t, "mkdir dest", os.MkdirAll(destDir, 0o755))
+
+	tc := nativefixture.Context(dir)
+	raced := false
+	tc.Files.FileChangeReview = func(_ context.Context, _ []tools.FileChange) error {
+		if !raced {
+			raced = true
+			return os.WriteFile(filepath.Join(destDir, "item.txt"), []byte("created concurrently\n"), 0o644)
+		}
+		return nil
+	}
+	tool := &ExtractArchiveTool{Boundary: nativefixture.Boundary(t)}
+	res, err := tool.Extract(t.Context(), ExtractInput{
+		Archive:   "bundle.tar",
+		Dest:      "out",
+		Overwrite: false,
+	}, tc)
+	testutil.FailErr(t, "extract archive", err)
+	raw, err := os.ReadFile(filepath.Join(destDir, "item.txt"))
+	testutil.FailErr(t, "read extracted path", err)
+	if string(raw) != "created concurrently\n" {
+		t.Fatalf("concurrently created file was overwritten: got %q, want %q", string(raw), "created concurrently\n")
+	}
+	if !slices.Contains(res.Skipped, "item.txt") {
+		t.Fatalf("expected item.txt in Skipped, got %+v", res.Skipped)
+	}
+}
+
+func TestExtractArchiveWithoutOverwriteSkipsFileAppearingBeforeRename(t *testing.T) {
+	tmpDir := t.TempDir()
+	outDir := filepath.Join(tmpDir, "out")
+	testutil.FailErr(t, "mkdir out", os.MkdirAll(outDir, 0o755))
+	zipPath := filepath.Join(tmpDir, "sdk.zip")
+	writeTestZip(t, zipPath, map[string]string{
+		"a.txt": "from-archive",
+		"b.txt": "second-entry",
+	})
+
+	tctx := nativefixture.Context(tmpDir)
+	concurrentPath := filepath.Join(outDir, "a.txt")
+	reviewed := false
+	createdAfterCheck := false
+	tctx.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+		for _, change := range changes {
+			if filepath.Clean(change.Path) == filepath.Clean(concurrentPath) {
+				reviewed = true
+			}
+		}
+		return nil
+	}
+	// Create the target inside the post-snapshot policy check, which runs after
+	// verifyHeldMutationSnapshot has already observed absence and right before
+	// renameNoReplace publishes the staged file.
+	ctx := tools.WithAgentPolicy(t.Context(), func(_ context.Context, targets []agentpolicy.Target) error {
+		if reviewed && !createdAfterCheck {
+			for _, target := range targets {
+				if filepath.Clean(target.Path) == filepath.Clean(concurrentPath) {
+					createdAfterCheck = true
+					return os.WriteFile(concurrentPath, []byte("late-arriver"), 0o644)
+				}
+			}
+		}
+		return nil
+	})
+
+	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+	res, err := tool.Extract(ctx, ExtractInput{Archive: "sdk.zip", Dest: "out", Overwrite: false}, tctx)
+	testutil.FailErr(t, "extract without overwrite", err)
+	if !createdAfterCheck {
+		t.Fatal("policy hook never fired after snapshot check for a.txt")
+	}
+	if !slices.Contains(res.Skipped, "a.txt") {
+		t.Fatalf("Skipped = %v, want a.txt", res.Skipped)
+	}
+	if res.Entries != 1 {
+		t.Fatalf("Entries = %d, want 1 (b.txt only)", res.Entries)
+	}
+	gotA, err := os.ReadFile(concurrentPath)
+	testutil.FailErr(t, "read a.txt", err)
+	if string(gotA) != "late-arriver" {
+		t.Fatalf("a.txt = %q, want late-arriver preserved", gotA)
 	}
 	gotB, err := os.ReadFile(filepath.Join(outDir, "b.txt"))
 	testutil.FailErr(t, "read b.txt", err)

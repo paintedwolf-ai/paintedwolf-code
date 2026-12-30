@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -16,6 +17,25 @@ import (
 type trackedEntry struct {
 	path, mode, oid string
 	unmerged        string
+	stages          []git.ExpectedIndexEntry
+}
+
+func expectedIndexEntries(expected map[string]trackedEntry) []git.ExpectedIndexEntry {
+	out := make([]git.ExpectedIndexEntry, 0, len(expected))
+	for path, entry := range expected {
+		if len(entry.stages) > 0 {
+			out = append(out, entry.stages...)
+			continue
+		}
+		if entry.oid != "" && entry.mode != "" {
+			p := entry.path
+			if p == "" {
+				p = path
+			}
+			out = append(out, git.ExpectedIndexEntry{Path: p, Stage: 0, Mode: entry.mode, ObjectID: entry.oid})
+		}
+	}
+	return out
 }
 
 // trackedEntries reads the exact index records, including paths containing
@@ -42,6 +62,7 @@ func trackedEntries(ctx context.Context, p Prepared, root string, paths []string
 	}
 	var entries []trackedEntry
 	conflicts := map[string]string{}
+	conflictStages := map[string][]git.ExpectedIndexEntry{}
 	for _, record := range strings.Split(output.String(), "\x00") {
 		if record == "" {
 			continue
@@ -52,13 +73,23 @@ func trackedEntries(ctx context.Context, p Prepared, root string, paths []string
 			return nil, fmt.Errorf("malformed index record")
 		}
 		if fields[2] != "0" {
+			stageNum, err := strconv.Atoi(fields[2])
+			if err != nil || stageNum < 1 || stageNum > 3 {
+				return nil, fmt.Errorf("malformed index record")
+			}
 			conflicts[name] += meta + ";"
+			conflictStages[name] = append(conflictStages[name], git.ExpectedIndexEntry{
+				Path:     name,
+				Stage:    stageNum,
+				Mode:     fields[0],
+				ObjectID: fields[1],
+			})
 			continue
 		}
 		entries = append(entries, trackedEntry{path: name, mode: fields[0], oid: fields[1]})
 	}
 	for name, records := range conflicts {
-		entries = append(entries, trackedEntry{path: name, unmerged: records})
+		entries = append(entries, trackedEntry{path: name, unmerged: records, stages: conflictStages[name]})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].path < entries[j].path })
 	return entries, nil

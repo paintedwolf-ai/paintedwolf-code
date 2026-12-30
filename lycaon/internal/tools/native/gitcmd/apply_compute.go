@@ -119,6 +119,8 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 	s.indexMod = entry.mode
 	s.indexOID = entry.oid
 	switch {
+	case entry.unmerged != "":
+		return "is unmerged", nil
 	case file.IsNew && entry.oid != "":
 		return "already exists in index", nil
 	case file.IsNew:
@@ -145,6 +147,9 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 		}
 		s.targetIndexMod = targetEntry.mode
 		s.targetIndexOID = targetEntry.oid
+		if targetEntry.unmerged != "" {
+			return "is unmerged", nil
+		}
 		if targetEntry.oid != "" {
 			return "already exists in index", nil
 		}
@@ -159,9 +164,12 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 	return "", nil
 }
 
-type indexRecord struct{ mode, oid string }
+type indexRecord struct {
+	mode, oid string
+	unmerged  string
+}
 
-// indexEntry reads one path's stage-0 index entry through the read door.
+// indexEntry reads one path's index state (stage 0 or unmerged stages) through the read door.
 func (r *applyRun) indexEntry(rel string) (indexRecord, error) {
 	var out bytes.Buffer
 	diagnostics, code, err := (git.CommandReader{}).ReadCommand(r.ctx, r.repo.Root, []string{"ls-files", "--stage", "-z", "--", ":(literal)" + rel}, nil, &out)
@@ -171,14 +179,21 @@ func (r *applyRun) indexEntry(rel string) (indexRecord, error) {
 	if code != 0 {
 		return indexRecord{}, fmt.Errorf("read index entry: %s", bytes.TrimSpace(diagnostics))
 	}
+	var rec indexRecord
 	for _, record := range strings.Split(out.String(), "\x00") {
 		meta, path, ok := strings.Cut(record, "\t")
 		fields := strings.Fields(meta)
-		if ok && path == rel && len(fields) == 3 && fields[2] == "0" {
-			return indexRecord{mode: fields[0], oid: fields[1]}, nil
+		if !ok || path != rel || len(fields) != 3 {
+			continue
+		}
+		if fields[2] == "0" {
+			rec.mode = fields[0]
+			rec.oid = fields[1]
+		} else {
+			rec.unmerged += meta + ";"
 		}
 	}
-	return indexRecord{}, nil
+	return rec, nil
 }
 
 // direct applies a section exactly (offsets allowed, no fuzz) and reports
@@ -289,7 +304,7 @@ func (r *applyRun) checkExpectedIndex(expected map[string]trackedEntry) (string,
 		if err != nil {
 			return "", err
 		}
-		if got.oid != want.oid || got.mode != want.mode {
+		if got.oid != want.oid || got.mode != want.mode || got.unmerged != want.unmerged {
 			return path, nil
 		}
 	}
@@ -369,7 +384,12 @@ func (r *applyRun) stage(sections []*applySection, expected map[string]trackedEn
 	tc := withRepoRoot(r.tc, r.repo.Root)
 	fm := &fileMutation{ctx: r.ctx, p: r.p, tc: tc, repo: r.repo}
 	worktreeWritten := !r.cached && r.effects > 0
-	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, fm.reviewContext(expected, nil), git.OperationRequest{Kind: "stage", Entries: entries, Paths: paths})
+	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, fm.reviewContext(expected, nil), git.OperationRequest{
+		Kind:            "stage",
+		Entries:         entries,
+		Paths:           paths,
+		ExpectedEntries: expectedIndexEntries(expected),
+	})
 	if result.Attempted {
 		r.effects++
 	}
@@ -380,6 +400,9 @@ func (r *applyRun) stage(sections []*applySection, expected map[string]trackedEn
 		return err
 	}
 	if result.Status == git.OperationFailed {
+		if worktreeWritten {
+			writeLine(r.stderr, "error: working tree files were written, but the index was not updated")
+		}
 		writeLine(r.stderr, strings.TrimSpace(result.Diagnostics))
 		r.status = 1
 		return nil
