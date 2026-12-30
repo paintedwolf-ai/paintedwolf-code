@@ -1,4 +1,8 @@
 import { assertNamedControl } from "../../test/controls.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { CODE_SCAN_STATUS, SOURCE_CONTENT_AVAILABILITY, SOURCE_VERSION_STATE } from "../../api/vocab.generated.ts";
+import { createFileRestoration } from "../history/file-restoration-commands.ts";
+import { clearOutsideRoot, recordOutsideRoot } from "../source/outside-namespace.ts";
 import {
   setupFilesEditorTests,
 } from "./files-editor-test-harness.ts";
@@ -474,6 +478,122 @@ describe("bars above the editor", () => {
       await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     } finally {
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    }
+  });
+
+  it("shows a truncated findings notice in the editor when scan findings are incomplete", async () => {
+    const buffer = loadedBuffer({ sha256: "sha-trunc-1" });
+    const client = stubClient({
+      listProjectSourceSymbols: vi.fn(async () => ({ sha256: "sha-trunc-1", symbols: [] })),
+      getProjectSourceAttribution: vi.fn(async () => ({
+        head_sha256: "sha-trunc-1",
+        intervals: [],
+      })),
+      listCodeScans: vi.fn(async () => ({
+        scans: [{ id: "scan-trunc-1", status: CODE_SCAN_STATUS.COMPLETE }],
+      })),
+      queryCodeScan: vi.fn(async (_projectId: string, _scanId: string, opts?: { cursor?: string }) => {
+        if (!opts?.cursor) {
+          return {
+            findings: [
+              {
+                fingerprints: { primary: "fp-1" },
+                level: "high" as const,
+                message: "finding one",
+                rule_id: "rule-1",
+                tool: { driver_id: "driver-1", name: "scanner" },
+                locations: [{ path: buffer.path, start_line: 1, end_line: 1 }],
+              },
+            ],
+            next_cursor: "page-2",
+          };
+        }
+        throw new Error("page 2 failed");
+      }),
+    });
+
+    render(() => (
+      <FilesEditor
+        {...editorProps(buffer)}
+        client={client}
+      />
+    ));
+
+    await waitFor(() => {
+      const chip = screen.getByTestId("files-editor-findings-truncated-chip");
+      expect(chip.textContent).toBe("Findings truncated");
+    });
+  });
+
+  it("offers no restore and ignores deleted-file restore for a deleted file outside the project", async () => {
+    recordOutsideRoot(PROJECT, "outside-root");
+    try {
+      const outsideDeleted: FileBuffer = {
+        ...loadedBuffer({ path: "tmp/external.txt" }),
+        key: "outside-root:tmp/external.txt",
+        rootId: "outside-root",
+        fileId: "file-outside-1",
+        sourcePresent: false,
+        absent: false,
+        deleted: {
+          deleted_at: "2026-08-23T10:00:00Z",
+          previous: {
+            version_id: "ver-prev-outside",
+            state: SOURCE_VERSION_STATE.CONTENT,
+            availability: SOURCE_CONTENT_AVAILABILITY.AVAILABLE,
+            sha256: "sha-prev-outside",
+            size_bytes: 20,
+          },
+        },
+      };
+      const onRestoreDeleted = vi.fn();
+      const onRevertFile = vi.fn();
+
+      render(() => (
+        <FilesEditor
+          {...editorProps(outsideDeleted)}
+          onRestoreDeleted={onRestoreDeleted}
+          onRevertFile={onRevertFile}
+        />
+      ));
+
+      expect(screen.getByTestId("file-deletion-document")).toBeTruthy();
+      expect(document.querySelector('[data-state-action="restore-deleted"]')).toBeNull();
+      expect(onRestoreDeleted).not.toHaveBeenCalled();
+
+      const restoreProjectSourceVersion = vi.fn();
+      const setRestoringVersion = vi.fn();
+      const commands = createFileRestoration({
+        projectId: () => PROJECT,
+        client: () => stubClient({ restoreProjectSourceVersion }),
+        sourceSessionId: () => undefined,
+        activeBuffer: () => outsideDeleted,
+        versionHistoryForBuffer: () => ({
+          status: "ready",
+          gitStatus: "ready",
+          current: { state: "absent" },
+          versions: [],
+          commits: [],
+          arrivals: [],
+          gitHistoryState: "available",
+          trackedSince: null,
+          nextVersionsCursor: null,
+          nextGitCursor: null,
+          loadingMore: false,
+        }),
+        restoringVersion: () => false,
+        setRestoringVersion,
+        setSaveError: vi.fn(),
+        returnToCurrent: vi.fn(),
+        reloadBuffer: vi.fn(),
+        refreshScopeMarks: vi.fn(async () => undefined),
+      });
+
+      await commands.runDeletedFileRestore(outsideDeleted, "ver-prev-outside");
+      expect(restoreProjectSourceVersion).not.toHaveBeenCalled();
+      expect(setRestoringVersion).not.toHaveBeenCalled();
+    } finally {
+      clearOutsideRoot(PROJECT);
     }
   });
 });

@@ -471,6 +471,7 @@ export function FilesEditor(props: FilesEditorProps) {
             historicalActive={historicalActive()}
             buffer={props.buffer}
             secretScreenGap={annotations.secretScreenGap()}
+            findingsTruncated={annotations.findingsTruncated()}
           />
         }
       />

@@ -154,13 +154,14 @@ type EditorAnnotationsOptions = Omit<FilesEditorScope, "editorView"> & {
   setFindingMarks: (marks: FindingLineMark[]) => unknown;
   setFindingRecords: (findings: SecurityFinding[]) => unknown;
   setFindingsScanId: (id: string) => unknown;
+  setFindingsTruncated: (truncated: boolean) => unknown;
   findingDiagnosticHandlers: FindingDiagnosticHandlers;
 };
 
 export function observeEditorAnnotations(options: EditorAnnotationsOptions) {
   const { projectId: currentProjectId, sessionId: currentSessionId, client: currentClient, buffer, live, chromeReady,
     historicalActive, scanUpdate, setAttrMarks, setFindingMarks, setFindingRecords,
-    setFindingsScanId, findingDiagnosticHandlers } = options;
+    setFindingsScanId, setFindingsTruncated, findingDiagnosticHandlers } = options;
   const binding = { get view() { return options.currentView(); } };
   // Attribution follows lines in the active comparison.
   createEffect(() => {
@@ -182,6 +183,7 @@ export function observeEditorAnnotations(options: EditorAnnotationsOptions) {
       setFindingMarks([]);
       setFindingRecords([]);
       setFindingsScanId("");
+      setFindingsTruncated(false);
       clearFilesEditorFindings(key);
       if (binding.view) {
         setLineGutterAttribution(binding.view, []);
@@ -197,6 +199,7 @@ export function observeEditorAnnotations(options: EditorAnnotationsOptions) {
       intervals: SourceAttributionResponse["intervals"],
       findings: SecurityFinding[],
       scanId: string,
+      truncated: boolean,
     ) => {
       if (cancelled || untrack(() => buffer().dirty)) return;
       // Marks describe the saved text they were computed for.
@@ -208,6 +211,7 @@ export function observeEditorAnnotations(options: EditorAnnotationsOptions) {
       setFindingMarks(nextFindings);
       setFindingRecords(nextRecords);
       setFindingsScanId(scanId);
+      setFindingsTruncated(honest && truncated);
       setFilesEditorFindings(key, nextFindings);
       if (binding.view) {
         setLineGutterAttribution(binding.view, nextAttr);
@@ -224,7 +228,7 @@ export function observeEditorAnnotations(options: EditorAnnotationsOptions) {
     // Typing carries the marks already shown; a save or scan refreshes them.
     if (untrack(() => buffer().dirty)) return;
     if (!sha) {
-      applyHonest("", [], [], "");
+      applyHonest("", [], [], "", false);
       return;
     }
 
@@ -235,6 +239,7 @@ export function observeEditorAnnotations(options: EditorAnnotationsOptions) {
         result.attribution.intervals ?? [],
         result.findings,
         result.scanId,
+        result.findingsTruncated,
       );
     });
     return () => { cancelled = true; };
