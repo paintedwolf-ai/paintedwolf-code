@@ -54,8 +54,8 @@ func newRefusalSource(stateRoot string, track ProcessTracker) refusalSource {
 func (s logStreamSource) open(ctx context.Context, selfPID int) (io.ReadCloser, func() error, error) {
 	s.reclaim()
 	predicate := fmt.Sprintf(
-		`(senderImagePath ENDSWITH "/Sandbox" AND (eventMessage CONTAINS %q OR eventMessage ENDSWITH %q)) OR (processID == %d AND eventMessage BEGINSWITH %q)`,
-		refusalTagPrefix, truncatedReportSuffix, selfPID, refusalMarkPrefix,
+		`(senderImagePath ENDSWITH "/Sandbox" AND (eventMessage CONTAINS %q OR eventMessage ENDSWITH %q OR eventMessage CONTAINS %q)) OR (processID == %d AND eventMessage BEGINSWITH %q)`,
+		refusalTagPrefix, truncatedReportSuffix, forbiddenSandboxReinitOp, selfPID, refusalMarkPrefix,
 	)
 	cmd := exec.CommandContext(ctx, "/usr/bin/log", "stream", "--style", "ndjson", "--predicate", predicate)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
