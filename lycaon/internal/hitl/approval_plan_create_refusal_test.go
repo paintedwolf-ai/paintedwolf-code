@@ -44,3 +44,17 @@ func TestApprovedCreationsForSubjectRejectsUnwritableParentAndAllows0311(t *test
 		t.Fatalf("creations on 0311 parent = %+v, want 1 entry with ParentIdentity", creations)
 	}
 }
+
+func TestApprovalCannotBindAParentThatVanishedAfterSelection(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "parent")
+	testutil.FailErr(t, "prepare parent", os.Mkdir(parent, 0o755))
+	subject, err := pathgrant.FileToolSubject("write", filepath.Join(parent, "file"), pathgrant.AccessWrite, nil)
+	testutil.FailErr(t, "select file", err)
+	testutil.FailErr(t, "remove parent after selection", os.Remove(parent))
+	plan, err := PathAccessPlan([]pathgrant.Subject{subject}, ProposedAction{})
+	var unavailable *CreationError
+	if plan != nil || !errors.As(err, &unavailable) || !errors.Is(err, os.ErrNotExist) ||
+		unavailable.Parent.Path != filepath.Dir(subject.Path) || unavailable.Parent.Kind != osrefusal.KindNone {
+		t.Fatalf("missing parent yielded plan=%v, error=%v, details=%+v", plan, err, unavailable)
+	}
+}

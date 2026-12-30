@@ -3,6 +3,7 @@
 package osrefusal
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"os/user"
@@ -20,7 +21,6 @@ func TestDarwinFlagsAndACLInCheckCreateAndClassify(t *testing.T) {
 	}
 	base := t.TempDir()
 
-	// Mode 0555 with an ACL allowing creation must be admitted by CheckCreateInDir.
 	aclDir := filepath.Join(base, "acl-0555")
 	testutil.FailErr(t, "mkdir aclDir", os.Mkdir(aclDir, 0o755))
 	t.Cleanup(func() {
@@ -35,12 +35,18 @@ func TestDarwinFlagsAndACLInCheckCreateAndClassify(t *testing.T) {
 		t.Fatalf("0555 dir with allow ACL refused: %+v", got)
 	}
 
-	// UF_IMMUTABLE is user-clearable -> KindFilePermissions (never system_protection).
+	testutil.FailErr(t, "create folder through ACL", os.Mkdir(filepath.Join(aclDir, "child"), 0o700))
+	testutil.FailErr(t, "create file through ACL", os.WriteFile(filepath.Join(aclDir, "data"), nil, 0o600))
+
 	immDir := filepath.Join(base, "uf-immutable")
 	testutil.FailErr(t, "mkdir immDir", os.Mkdir(immDir, 0o755))
 	t.Cleanup(func() { _ = unix.Chflags(immDir, 0) })
 	testutil.FailErr(t, "chflags UF_IMMUTABLE", unix.Chflags(immDir, unix.UF_IMMUTABLE))
-	got, ok := Classify(syscall.EPERM, immDir)
+	err = os.Mkdir(filepath.Join(immDir, "child"), 0o700)
+	if !errors.Is(err, syscall.EPERM) {
+		t.Fatalf("creating inside immutable folder: %v", err)
+	}
+	got, ok := Classify(err, immDir)
 	if !ok || got.Kind != KindFilePermissions {
 		t.Fatalf("Classify(EPERM, UF_IMMUTABLE) = (%+v, %v), want KindFilePermissions", got, ok)
 	}
@@ -49,12 +55,15 @@ func TestDarwinFlagsAndACLInCheckCreateAndClassify(t *testing.T) {
 		t.Fatalf("CheckCreateInDir(UF_IMMUTABLE) = (%+v, %v), want KindFilePermissions", gotCreate, refused)
 	}
 
-	// UF_APPEND gives EPERM on overwrite/truncate and is not privacy protection -> KindSystemRefused.
 	appFile := filepath.Join(base, "uappnd.txt")
 	testutil.FailErr(t, "write appFile", os.WriteFile(appFile, []byte("x"), 0o600))
 	t.Cleanup(func() { _ = unix.Chflags(appFile, 0) })
 	testutil.FailErr(t, "chflags UF_APPEND", unix.Chflags(appFile, unix.UF_APPEND))
-	gotApp, ok := Classify(syscall.EPERM, appFile)
+	err = os.Truncate(appFile, 0)
+	if !errors.Is(err, syscall.EPERM) {
+		t.Fatalf("truncating append-only file: %v", err)
+	}
+	gotApp, ok := Classify(err, appFile)
 	if !ok || gotApp.Kind != KindSystemRefused {
 		t.Fatalf("Classify(EPERM, UF_APPEND) = (%+v, %v), want KindSystemRefused", gotApp, ok)
 	}

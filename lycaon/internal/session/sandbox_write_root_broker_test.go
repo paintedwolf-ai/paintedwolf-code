@@ -241,10 +241,25 @@ func TestWriteRootAuthorizeAsksForCredentialStoreInsideProjectRoot(t *testing.T)
 	}
 }
 
+func brokerOutsideDirectory(t *testing.T) string {
+	t.Helper()
+	account, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	testutil.FailErr(t, "lookup user", err)
+	// Outside system /tmp so Seatbelt/Landlock write rules do not implicitly allow writes.
+	outsideBase, err := os.MkdirTemp(account.HomeDir, ".paintedwolf-broker-") //nolint:usetesting // Must be outside machine temp.
+	testutil.FailErr(t, "create outside dir", err)
+	t.Cleanup(func() { _ = os.RemoveAll(outsideBase) })
+	outsideBase = pathgrant.Canonical(outsideBase)
+
+	if outsideBase == "" || confine.DefaultWriteRootHolds(outsideBase) {
+		t.Fatalf("fixture expected outside default write roots: %q", outsideBase)
+	}
+	return outsideBase
+}
+
 // Ancestor grants disclose and exclude protected paths.
 func TestWriteRootAuthorizeAsksForStoreAncestorAndDisclosesProtected(t *testing.T) {
-	// Keep the fixture outside ambient writable roots.
-	base := "/opt/lycaon-broker-test-nonexistent"
+	base := brokerOutsideDirectory(t)
 	store := filepath.Join(base, ".docker", "config.json")
 	confine.SetCredentialStorePathsSource(func() []string { return []string{store} })
 	t.Cleanup(func() { confine.SetCredentialStorePathsSource(nil) })
@@ -1208,13 +1223,7 @@ func TestSandboxPathGrantsReachConfinementLive(t *testing.T) {
 	self, err := os.Executable()
 	testutil.FailErr(t, "os.Executable", err)
 
-	account, err := user.LookupId(strconv.Itoa(os.Getuid()))
-	testutil.FailErr(t, "lookup user", err)
-	// Outside system /tmp so Seatbelt/Landlock write rules do not implicitly allow writes.
-	outsideBase, err := os.MkdirTemp(account.HomeDir, ".paintedwolf-ua03-live-") //nolint:usetesting // Must be outside machine temp.
-	testutil.FailErr(t, "create outside dir", err)
-	t.Cleanup(func() { _ = os.RemoveAll(outsideBase) })
-	outsideBase = pathgrant.Canonical(outsideBase)
+	outsideBase := brokerOutsideDirectory(t)
 
 	projectDir := pathgrant.Canonical(t.TempDir())
 	denyRoot := filepath.Join(outsideBase, "denied-reads")

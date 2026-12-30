@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/osrefusal"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -33,7 +32,7 @@ func TestCreationRequiresAUsableParentBeforeAsking(t *testing.T) {
 	root := t.TempDir()
 	for _, tool := range []string{"write", "mkdir"} {
 		t.Run(tool, func(t *testing.T) {
-			parent := pathgrant.Canonical(t.TempDir())
+			parent := brokerOutsideDirectory(t)
 			t.Cleanup(func() { testutil.FailErr(t, "restore parent access", os.Chmod(parent, 0o755)) })
 			child := filepath.Join(parent, "sub", "entry")
 			action := hitl.ProposedAction{
@@ -41,7 +40,7 @@ func TestCreationRequiresAUsableParentBeforeAsking(t *testing.T) {
 				Scope:      hitl.ActionScope{SessionID: "sess", ProjectID: "project", ProjectDir: root},
 			}
 			target := &gate.FileTarget{Path: child, Mode: gate.ModeWrite, OutsideRoots: true}
-			_, decision := gate.Evaluate(gate.Facts{Stage: gate.StagePreSpawn, Ran: gate.ProducerFilePath, File: target}, gate.PostureBalanced)
+			decision := &gate.Decision{Primary: api.GateOutsideRootsWrite, File: target, Posture: gate.PostureBalanced}
 			req := hitl.CheckpointRequest{ProposedAction: &action, Decision: decision}
 			result := &hitl.ApprovalResult{Decision: decision}
 			ask := command.SandboxWriteRootAsk{
