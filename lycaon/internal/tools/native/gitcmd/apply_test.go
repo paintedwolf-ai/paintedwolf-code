@@ -159,6 +159,17 @@ func TestApplyWritesTheWorkTreeOnlyWhenEverySectionApplies(t *testing.T) {
 	if !strings.HasPrefix(r.stderr, "Checking patch a.txt...\nerror: while searching for:\none\ntwo\nthree\n\nerror: patch failed: a.txt:1\n") {
 		t.Fatalf("verbose stderr = %q", r.stderr)
 	}
+	// Breaking only the final section (sub/b.txt) must still prevent earlier
+	// sections (a.txt modification and c.txt creation) from landing.
+	h.clean()
+	h.write("sub/b.txt", "changed final\n")
+	r = h.apply(sample, "-v")
+	if r.result.Status != 1 || r.result.EffectCertainty != toolcontract.EffectNone {
+		t.Fatalf("final-section failure = %+v %v", r.result, r.err)
+	}
+	if h.read("a.txt") != "one\ntwo\nthree\n" || !h.absent("c.txt") || h.read("sub/b.txt") != "changed final\n" {
+		t.Fatalf("earlier sections landed despite final-section failure: a=%q c_absent=%v b=%q", h.read("a.txt"), h.absent("c.txt"), h.read("sub/b.txt"))
+	}
 }
 
 func TestApplyCheckAndPatchDryRunReportTheSameHunks(t *testing.T) {
@@ -369,14 +380,16 @@ func TestApplyOptionsAndDiagnosticsFollowGit(t *testing.T) {
 		status         int
 		stdout, stderr string
 		file, content  string
+		extraFiles     map[string]string
 	}{
 		{name: "whitespace warn", stdin: trailing, stderr: "<stdin>:6: trailing whitespace.\ntwo \nwarning: 1 line adds whitespace errors.\n", file: "a.txt", content: "one\ntwo \nthree\n"},
 		{name: "whitespace nowarn", stdin: trailing, words: []string{"--whitespace=nowarn"}, file: "a.txt", content: "one\ntwo \nthree\n"},
 		{name: "whitespace fix", stdin: trailing, words: []string{"--whitespace=fix"}, stderr: "<stdin>:6: trailing whitespace.\ntwo \nwarning: 1 line applied after fixing whitespace errors.\n", file: "a.txt", content: "one\ntwo\nthree\n"},
 		{name: "whitespace error", stdin: trailing, words: []string{"--whitespace=error"}, status: 128, stderr: "<stdin>:6: trailing whitespace.\ntwo \nerror: 1 line adds whitespace errors.\n", file: "a.txt", content: "one\ntwo\nthree\n"},
 		{name: "check is quiet about whitespace", stdin: trailing, words: []string{"--check"}, file: "a.txt", content: "one\ntwo\nthree\n"},
-		{name: "include", stdin: sample, words: []string{"--include=c.*"}, file: "a.txt", content: "one\ntwo\nthree\n"},
-		{name: "exclude", stdin: sample, words: []string{"--exclude=*.txt", "--include=c.txt"}, file: "c.txt", content: ""},
+		{name: "include", stdin: sample, words: []string{"--include=c.*"}, file: "a.txt", content: "one\ntwo\nthree\n", extraFiles: map[string]string{"c.txt": "c\n", "sub/b.txt": "bee\n"}},
+		{name: "exclude", stdin: sample, words: []string{"--exclude=*.txt", "--include=c.txt"}, file: "c.txt", content: "", extraFiles: map[string]string{"a.txt": "one\ntwo\nthree\n", "sub/b.txt": "bee\n"}},
+		{name: "exclude subdir keeps others", stdin: sample, words: []string{"--exclude=sub/*"}, file: "a.txt", content: "one\ntwo\nthree\nfour\n", extraFiles: map[string]string{"c.txt": "c\n", "sub/b.txt": "bee\n"}},
 		{name: "directory", stdin: "--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-bee\n+BEE\n", words: []string{"--directory=sub"}, file: "sub/b.txt", content: "BEE\n"},
 		{name: "strip zero", stdin: "--- sub/b.txt\n+++ sub/b.txt\n@@ -1 +1 @@\n-bee\n+BEE\n", words: []string{"-p0"}, file: "sub/b.txt", content: "BEE\n"},
 		{name: "verbose", stdin: "--- a/sub/b.txt\n+++ b/sub/b.txt\n@@ -1 +1 @@\n-bee\n+BEE\n", words: []string{"-v"}, stderr: "Checking patch sub/b.txt...\nApplied patch sub/b.txt cleanly.\n", file: "sub/b.txt", content: "BEE\n"},
@@ -399,6 +412,15 @@ func TestApplyOptionsAndDiagnosticsFollowGit(t *testing.T) {
 			}
 			if tc.file != "" && tc.content != "" && h.read(tc.file) != tc.content {
 				t.Fatalf("%s = %q", tc.file, h.read(tc.file))
+			}
+			for extraPath, wantContent := range tc.extraFiles {
+				if wantContent == "" {
+					if !h.absent(extraPath) {
+						t.Fatalf("%s exists", extraPath)
+					}
+				} else if got := h.read(extraPath); got != wantContent {
+					t.Fatalf("%s = %q, want %q", extraPath, got, wantContent)
+				}
 			}
 		})
 	}
