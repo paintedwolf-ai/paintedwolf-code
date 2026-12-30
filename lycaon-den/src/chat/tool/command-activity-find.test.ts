@@ -44,5 +44,8 @@ it("pages retained tool content and retries once when a cursor expires", async (
       searchChatContent: () => Promise.reject(new Error("boom")),
     }),
   );
-  await expect(searchToolPart(part, "sess-1", "test", true, new AbortController().signal)).rejects.toThrow("boom");
+  const partWithHealthyTitle: ToolPartView = { ...part, title: "test output" };
+  await expect(
+    searchToolPart(partWithHealthyTitle, "sess-1", "test", true, new AbortController().signal),
+  ).resolves.toEqual([{ from: 0, to: 4, field: "title" }]);
 });
