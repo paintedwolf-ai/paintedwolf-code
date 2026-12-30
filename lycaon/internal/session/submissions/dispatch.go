@@ -156,7 +156,7 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 	if m.Gate != nil && m.Gate.InProgress(ctx, id) {
 		return false, false
 	}
-	if queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, id); err != nil || len(queued) > 0 {
+	if queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, id); err != nil || len(queued) > 0 {
 		return false, true
 	}
 	if m.queue != nil && len(m.queue.Snapshot(id).QueueItems) > 0 {
@@ -229,7 +229,7 @@ func (m *Service) RouteDraft(ctx context.Context, row *store.PromptSubmission, u
 }
 
 func (m *Service) HeadDispatchable(ctx context.Context, sessionID string) (bool, error) {
-	queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, sessionID)
+	queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
 	if err != nil {
 		return false, fmt.Errorf("read queued prompt order before draft drain: %w", err)
 	}
